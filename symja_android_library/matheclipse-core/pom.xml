@@ -218,6 +218,10 @@
 				<artifactId>maven-compiler-plugin</artifactId>
 				<configuration>
 					<fork>true</fork>
+					<!-- Fork the javac of the JDK that runs Maven. Without this, Windows and Linux
+					take it from JAVA_HOME, which may be an older JDK ("release version 21 not
+					supported"). -->
+					<executable>${java.home}/bin/javac</executable>
 					<annotationProcessorPaths combine.children="append">
 						<path>
 							<groupId>com.google.errorprone</groupId>
