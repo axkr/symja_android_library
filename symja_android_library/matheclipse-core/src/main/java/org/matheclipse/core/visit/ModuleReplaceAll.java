@@ -4,6 +4,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.OptionsPattern;
 import org.matheclipse.core.expression.PatternNested;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
@@ -198,6 +199,18 @@ public class ModuleReplaceAll extends VisitorExpr {
   public IExpr visit(IPatternSequence element) {
     ISymbol symbol = element.getSymbol();
     ISymbol newSymbol = substitutedName(symbol);
+    if (element instanceof OptionsPattern) {
+      // OptionsPattern is a sequence pattern, but rebuilding it as a plain sequence loses
+      // its restriction to option rules and can make forwarding definitions recurse forever.
+      IExpr defaults = ((OptionsPattern) element).getDefaultOptions();
+      IExpr replacedDefaults = defaults.isPresent() ? defaults.accept(this) : F.NIL;
+      if (newSymbol == symbol && replacedDefaults.isNIL()) {
+        return F.NIL;
+      }
+      IExpr newDefaults = replacedDefaults.orElse(defaults);
+      return newDefaults.isPresent() ? F.$OptionsPattern(newSymbol, newDefaults)
+          : F.$OptionsPattern(newSymbol);
+    }
     IExpr newHeadTest = substitutedHeadTest(element.getHeadTest());
     if (newSymbol == symbol && newHeadTest == null) {
       return F.NIL;

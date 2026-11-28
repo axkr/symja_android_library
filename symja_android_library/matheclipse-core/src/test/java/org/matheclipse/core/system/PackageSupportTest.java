@@ -147,6 +147,25 @@ public class PackageSupportTest extends ExprEvaluatorTestCase {
         "{3,4}");
   }
 
+  @Test
+  public void testScopedNamedOptionsPattern() {
+    check("Module({component}, Options(component) = {k -> 3}; "
+        + "component(children__, opts:OptionsPattern()) := "
+        + "component(StringRiffle({children}), opts); "
+        + "component(child_, OptionsPattern()) := {child, OptionValue(k)}; "
+        + "{component(\"hello\"), component(\"hello\", \"world\", k -> 4)})", //
+        "{{hello,3},{hello world,4}}");
+    check("Module({f}, f(x_, opts:OptionsPattern({k -> 3})) := {x, OptionValue(k)}; "
+        + "{f(1), f(1, k -> 4), MatchQ(f(1, 2), f(x_, opts:OptionsPattern()))})", //
+        "{{1,3},{1,4},False}");
+    check("With({value = 3}, scopedOptions(x_, opts:OptionsPattern()) := {x, value, {opts}}); "
+        + "scopedOptions(1, k -> 4)", //
+        "{1,3,{k->4}}");
+    check("Module({defaults, f}, Options(defaults) = {k -> 7}; "
+        + "f(x_, opts:OptionsPattern(defaults)) := OptionValue(k); {f(1), f(1, k -> 9)})", //
+        "{7,9}");
+  }
+
   /** A sequence name which occurs twice stands for the same sequence both times. */
   @Test
   public void testRepeatedSequenceName() {
