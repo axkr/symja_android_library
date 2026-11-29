@@ -5189,6 +5189,12 @@ public final class StringFunctions {
     private static void text(IExpr expr, TextFormat format, StringBuilder buf) {
       if (expr.isString()) {
         buf.append(expr.toString());
+      } else if (expr.isQuantity()
+          && org.matheclipse.core.units.Units.isKnownUnit(expr.second())) {
+        IExpr magnitude = expr.first();
+        text(magnitude.isFraction() ? EvalEngine.get().evalN(magnitude) : magnitude, format, buf);
+        buf.append(' ').append(
+            org.matheclipse.core.units.Units.renderUnit(expr.second(), "Abbreviation"));
       } else if (format.booleans != null && (expr.isTrue() || expr.isFalse())) {
         buf.append(expr.isTrue() ? format.booleans[0] : format.booleans[1]);
       } else if (expr.isAST(S.Missing)) {
@@ -5800,6 +5806,7 @@ public final class StringFunctions {
           false, true, significantFigures - 1, significantFigures + 1);
       factory.setIgnoreNewLine(true);
       factory.setGraphicsPlaceholder(true);
+      factory.setQuantityUnitNames(true);
       return factory.convert(buf, expr) ? buf.toString() : IStringX.inputForm(expr);
     }
 
@@ -5809,6 +5816,9 @@ public final class StringFunctions {
      * @return {@link F#NIL} if <code>form</code> isn't a supported output form
      */
     private static @AllowNIL IExpr toStringForm(IExpr expr, IExpr form, EvalEngine engine) {
+      if (form == S.OutputForm) {
+        return F.stringx(outputForm(formatValues(expr, engine, 0)));
+      }
       if (form == S.StandardForm) {
         if (expr.isString()) {
           return expr;
