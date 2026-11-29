@@ -214,7 +214,7 @@ public final class ListFunctions {
 
     /**
      * An iterator variable which is also a local of a nested <code>Module</code>,
-     * <code>With</code> or <code>Function</code> must not be replaced inside that construct:
+     * <code>With</code>, <code>Function</code> or dynamic block must not be replaced inside it:
      * <code>With({i = i}, f(i))</code> takes the current value of <code>i</code>. The iterator
      * values are then assigned like in a <code>Block</code>.
      *
@@ -223,7 +223,7 @@ public final class ListFunctions {
     private @AllowNIL IExpr evaluateScoped(final ISymbol[] variables, final IExpr[] index) {
       if (fScopeLocals == null) {
         fScopeLocals = org.matheclipse.core.patternmatching.CaptureAvoidance.scopeLocals(fValue);
-        collectIteratorVariables(fValue, fScopeLocals);
+        collectDynamicLocals(fValue, fScopeLocals);
       }
       if (fScopeLocals.isEmpty()) {
         return F.NIL;
@@ -250,13 +250,22 @@ public final class ListFunctions {
      * The iterator variables of the nested <code>Table</code>, <code>Sum</code>,
      * <code>Product</code> and <code>Do</code> constructs in <code>expr</code>. Such a construct
      * binds its variable again: <code>Table(Table(i, {i, 3}), {i, 2})</code> is
-     * <code>{{1,2,3},{1,2,3}}</code>.
+     * <code>{{1,2,3},{1,2,3}}</code>. Block and the internal block variants also bind
+     * their locals again, so substituting iterator values into their declarations is invalid.
      */
-    private static void collectIteratorVariables(IExpr expr, Set<ISymbol> variables) {
+    private static void collectDynamicLocals(IExpr expr, Set<ISymbol> variables) {
       if (!expr.isAST()) {
         return;
       }
       IAST ast = (IAST) expr;
+      if (ast.isAST2() && ast.arg1().isList() && isDynamicBlock(ast.head())) {
+        for (IExpr local : (IAST) ast.arg1()) {
+          IExpr name = local.isAST(S.Set, 3) ? local.first() : local;
+          if (name.isSymbol()) {
+            variables.add((ISymbol) name);
+          }
+        }
+      }
       if (ast.size() > 2 && (ast.isAST(S.Table) || ast.isAST(S.Sum) || ast.isAST(S.Product)
           || ast.isAST(S.Do) || ast.isAST(S.ParallelTable))) {
         for (int i = 2; i < ast.size(); i++) {
@@ -267,8 +276,22 @@ public final class ListFunctions {
         }
       }
       for (int i = 0; i < ast.size(); i++) {
-        collectIteratorVariables(ast.get(i), variables);
+        collectDynamicLocals(ast.get(i), variables);
       }
+    }
+
+    private static boolean isDynamicBlock(IExpr head) {
+      if (head == S.Block) {
+        return true;
+      }
+      if (head.isSymbol()) {
+        ISymbol symbol = (ISymbol) head;
+        if ("Internal`".equals(symbol.getContext().completeContextName())) {
+          String name = symbol.getSymbolName();
+          return "LocalizedBlock".equals(name) || "InheritedBlock".equals(name);
+        }
+      }
+      return false;
     }
 
     @Override
