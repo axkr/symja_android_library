@@ -32,6 +32,36 @@ public class NumericArrayTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNumericArrayExpressionJSON() {
+    check("ExportString(NumericArray({{1.0,2.0},{3.0,4.0}}, \"Real64\"), \"ExpressionJSON\")",
+        "[\"NumericArray\",[\"List\",[\"List\",1.0,2.0],[\"List\",3.0,4.0]],\"'Real64'\"]");
+    check("ExportString(f(NumericArray({0,255}, \"UnsignedInteger8\")), \"ExpressionJSON\")",
+        "[\"f\",[\"NumericArray\",[\"List\",0,255],\"'UnsignedInteger8'\"]]");
+    check("a = NumericArray({{{1.0,2.0,3.0}},{{4.0,5.0,6.0}}}, \"Real64\"); "
+        + "b = ImportString(ExportString(a, \"ExpressionJSON\"), \"ExpressionJSON\"); "
+        + "{Normal(a) === Normal(b), Dimensions(b), NumericArrayType(b)}",
+        "{True,{2,1,3},Real64}");
+    check("a = NumericArray({{0,255}}, \"UnsignedInteger8\"); "
+        + "b = ImportByteArray(ExportByteArray(<|\"data\" -> a|>, \"ExpressionJSON\"), "
+        + "\"ExpressionJSON\")[\"data\"]; "
+        + "{Normal(b) === Normal(a), Dimensions(b), NumericArrayType(b)}",
+        "{True,{1,2},UnsignedInteger8}");
+    check("a = NumericArray({1.0+2.0*I}, \"ComplexReal64\"); "
+        + "ImportString(ExportString(a, \"ExpressionJSON\"), \"ExpressionJSON\") === a", "True");
+  }
+
+  @Test
+  public void testNumericArrayWXFMultiByteDimensions() {
+    check("Take(Normal(BinarySerialize(NumericArray(ConstantArray(1.0,{2,2080,3}), \"Real64\"))),9)",
+        "{56,58,194,35,3,2,160,16,3}");
+    check("Table(Dimensions(BinaryDeserialize(BinarySerialize("
+        + "NumericArray(ConstantArray(1.0,{2,n,3}), \"Real64\")))),{n,{127,128,255,256,2080}})",
+        "{{2,127,3},{2,128,3},{2,255,3},{2,256,3},{2,2080,3}}");
+    check("a = NumericArray(Table(100000.0*i+10*j+k,{i,2},{j,2080},{k,3}), \"Real64\"); "
+        + "Normal(BinaryDeserialize(BinarySerialize(a))) === Normal(a)", "True");
+  }
+
+  @Test
   public void testArrayDepth() {
     check("ArrayDepth({{1, 2}, SparseArray({3, 4}), NumericArray({5, 6}, \"Integer32\")})", //
         "2");
