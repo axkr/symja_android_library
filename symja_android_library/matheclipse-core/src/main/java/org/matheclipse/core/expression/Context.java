@@ -65,6 +65,11 @@ public class Context implements Serializable {
     temporarySymbols.put(symbol.getSymbolName(), symbol);
   }
 
+  /** Forget the temporary symbols, so that JUnit tests can number Module locals from 1 again. */
+  public synchronized void clearTemporary4JUnit() {
+    temporarySymbols = null;
+  }
+
   public synchronized void retainTemporary(ISymbol symbol) {
     if (temporarySymbols != null
         && temporarySymbols.remove(symbol.getSymbolName(), symbol)) {

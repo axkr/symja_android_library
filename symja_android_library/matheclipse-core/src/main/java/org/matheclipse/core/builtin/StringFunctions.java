@@ -5828,7 +5828,9 @@ public final class StringFunctions {
      * @return {@link F#NIL} if <code>form</code> isn't a supported output form
      */
     private static @AllowNIL IExpr toStringForm(IExpr expr, IExpr form, EvalEngine engine) {
-      if (form == S.OutputForm) {
+      // a quantity is written with the name of its unit, like ToString(expr) writes it; everything
+      // else keeps the OutputForm layout below, with x < y spaced
+      if (form == S.OutputForm && (expr.isQuantity() || expr.has(x -> x.isQuantity(), true))) {
         return F.stringx(outputForm(formatValues(expr, engine, 0)));
       }
       if (form == S.StandardForm) {

@@ -684,6 +684,14 @@ public class EvalEngine implements Serializable {
    */
   public static void resetModuleCounter4JUnit() {
     MODULE_COUNTER = new AtomicLong();
+    // a local which is still registered, like a$1, would make the next one skip its number
+    EvalEngine engine = get();
+    if (engine != null) {
+      for (Context context : engine.getContextPath()) {
+        context.clearTemporary4JUnit();
+      }
+      engine.getContext().clearTemporary4JUnit();
+    }
   }
 
   /**
