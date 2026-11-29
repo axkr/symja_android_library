@@ -275,7 +275,7 @@ public class StatisticsDistributionDataTest extends ExprEvaluatorTestCase {
   public void testWaveletFilterCoefficients() {
     check("WaveletFilterCoefficients(BiorthogonalSplineWavelet(1, 1), "
         + "{\"PrimalLowpass\", \"DualHighpass\"}, WorkingPrecision -> Infinity)", //
-        "{{{0,1/2},{1,1/2}},{{0,-1/2},{1,1/2}}}");
+        "{{{0,1/2},{1,1/2}},{{0,1/2},{1,-1/2}}}");
     check("WaveletFilterCoefficients(SymletWavelet(2), \"Properties\")", //
         "{PrimalLowpass,PrimalHighpass,LiftingFilter,AllLiftingFilter,BestLiftingFilter}");
     // an orthogonal wavelet has no dual filters

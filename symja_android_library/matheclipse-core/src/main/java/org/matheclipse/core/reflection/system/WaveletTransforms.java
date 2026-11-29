@@ -30,9 +30,9 @@ import org.matheclipse.core.patternmatching.IPatternMatcher;
  * A wavelet index <code>wind</code> is the list of the digits of the path from the data to a node of
  * the transform tree: <code>0</code> is the low pass child and <code>1</code> the high pass child.
  * For matrices the digit is <code>2*rowDigit + columnDigit</code>. The data has rank 1 or 2.
- * Machine numbers are transformed numerically. Symbolic data, and exact data with
- * <code>WorkingPrecision -> Infinity</code>, is transformed exactly if the filters of the wavelet
- * have a closed form.
+ * Numeric data is transformed numerically, and symbolic data with the machine numbers of the
+ * filters. With <code>WorkingPrecision -> Infinity</code> exact and symbolic data is transformed
+ * exactly if the filters of the wavelet have a closed form.
  */
 public final class WaveletTransforms {
 
@@ -157,6 +157,8 @@ public final class WaveletTransforms {
     final int[] dims;
     final double[] number;
     final IExpr[] exact;
+    /** whether expressions are combined with the machine numbers of the filters */
+    boolean machineFilters;
 
     Tensor(int[] dims, boolean isExact) {
       this.dims = dims;
@@ -204,6 +206,7 @@ public final class WaveletTransforms {
         return this;
       }
       Tensor result = new Tensor(newDims, isExact());
+      result.machineFilters = machineFilters;
       int columns = newDims.length == 1 ? newDims[0] : newDims[1];
       int oldColumns = dims.length == 1 ? dims[0] : dims[1];
       for (int i = 0; i < size(newDims); i++) {
@@ -251,6 +254,7 @@ public final class WaveletTransforms {
       int[] dims = x.dims.clone();
       dims[axis] = length;
       Tensor result = new Tensor(dims, x.isExact());
+      result.machineFilters = x.machineFilters;
       boolean matrix = x.dims.length == 2;
       int lines = matrix ? x.dims[1 - axis] : 1;
       int inStride = matrix && axis == 0 ? x.dims[1] : 1;
@@ -283,8 +287,11 @@ public final class WaveletTransforms {
       for (int i = 0; i < length; i++) {
         sums[i] = F.PlusAlloc(filter.length() + 1);
       }
+      boolean machine = x.machineFilters;
+      double factor = sqrt2 ? Math.sqrt(2.0) : 1.0;
       for (int i = 0; i < size; i++) {
-        IExpr coefficient = filter.exact[taps[i]];
+        IExpr coefficient =
+            machine ? F.num(filter.value[taps[i]] * factor) : filter.exact[taps[i]];
         if (!coefficient.isZero()) {
           IExpr value = sources[i] < 0 ? constant : x.exact[inStart + sources[i] * inStride];
           sums[targets[i]].append(F.Times(coefficient, value));
@@ -293,7 +300,7 @@ public final class WaveletTransforms {
       for (int i = 0; i < length; i++) {
         IExpr sum = sums[i].oneIdentity0();
         result.exact[outStart + i * outStride] =
-            canonical(sqrt2 ? F.Times(F.Sqrt(F.C2), sum) : sum, engine);
+            canonical(sqrt2 && !machine ? F.Times(F.Sqrt(F.C2), sum) : sum, engine);
       }
     }
   }
@@ -302,6 +309,8 @@ public final class WaveletTransforms {
   private static final class Scheme {
     final Kind kind;
     final Padding padding;
+    /** the shifts of the indices of the two filters of a stationary transform */
+    final int[] shift;
     final WaveletFilterBank.Filter[] analysis;
     final WaveletFilterBank.Filter[] synthesis;
     final EvalEngine engine;
@@ -310,25 +319,48 @@ public final class WaveletTransforms {
       this.kind = kind;
       this.padding = padding;
       this.engine = engine;
-      WaveletFilterBank.Filter analysisHigh = bank.analysisHighpass();
-      WaveletFilterBank.Filter synthesisHigh = bank.synthesisHighpass();
+      // a stationary transform of a biorthogonal wavelet takes the data apart with the dual filter
+      boolean swap = kind.isStationary() && bank.isBiorthogonal();
+      WaveletFilterBank.Filter analysisLow = swap ? bank.synthesis : bank.analysis;
+      WaveletFilterBank.Filter synthesisLow = swap ? bank.analysis : bank.synthesis;
+      WaveletFilterBank.Filter analysisHigh = synthesisLow.mirror();
+      WaveletFilterBank.Filter synthesisHigh = analysisLow.mirror();
       if (kind == Kind.LWT) {
         // the lifting transform has details of the opposite sign
         analysisHigh = analysisHigh.negate();
         synthesisHigh = synthesisHigh.negate();
       }
-      this.analysis = new WaveletFilterBank.Filter[] {bank.analysis, analysisHigh};
-      this.synthesis = new WaveletFilterBank.Filter[] {bank.synthesis, synthesisHigh};
+      this.analysis = new WaveletFilterBank.Filter[] {analysisLow, analysisHigh};
+      this.synthesis = new WaveletFilterBank.Filter[] {synthesisLow, synthesisHigh};
+      // in a stationary transform both analysis filters end at the last index of the longer one
+      int last = Math.max(analysisLow.length(), analysisHigh.length()) - 1;
+      this.shift = kind.isStationary()
+          ? new int[] {last - analysisLow.end(), last - analysisHigh.end()}
+          : new int[2];
     }
 
     /** Whether the coefficients of a level also cover the boundary. */
     private boolean isPadded() {
-      return !kind.isStationary() && kind != Kind.LWT && !padding.isPeriodic();
+      return !kind.isStationary() && kind != Kind.LWT;
     }
 
-    /** The first shift of a padded level. */
-    private static int firstShift(WaveletFilterBank.Filter filter) {
-      return -Math.floorDiv(filter.end(), 2);
+    /**
+     * The first shift of a padded level: the first one at which the analysis or the synthesis
+     * filter reaches the data.
+     */
+    private int firstShift(int high) {
+      return -Math.floorDiv(Math.max(analysis[high].end(), synthesis[high].end()), 2);
+    }
+
+    /**
+     * The number of shifts of a padded level. Filters of different lengths, as of the
+     * biorthogonal wavelets, may need more shifts than the length of the analysis filter gives.
+     */
+    private int paddedLength(int n, int high) {
+      WaveletFilterBank.Filter f = analysis[high];
+      int last = Math.max(-Math.floorDiv(f.end(), 2) + (n + f.length() - 1) / 2 - 1,
+          Math.floorDiv(n - 1 - synthesis[high].start, 2));
+      return last - firstShift(high) + 1;
     }
 
     /** The number of coefficients of a child of a vector of length <code>n</code>. */
@@ -336,25 +368,24 @@ public final class WaveletTransforms {
       if (kind.isStationary()) {
         return n;
       }
-      return isPadded() ? (n + analysis[high].length() - 1) / 2 : (n + 1) / 2;
+      return isPadded() ? paddedLength(n, high) : n / 2;
     }
 
     LinearMap analysisMap(int n, int high, int level) {
       WaveletFilterBank.Filter f = analysis[high];
       int length = childLength(n, high);
       LinearMap map = new LinearMap(length, length * f.length(), f, !kind.isStationary());
-      int even = n + (n & 1);
       for (int t = 0; t < length; t++) {
         for (int tap = 0; tap < f.length(); tap++) {
           long i = f.start + tap;
           if (kind.isStationary()) {
+            i += shift[high];
             map.add(t, (int) Math.floorMod(t - (1L << level) * i, (long) n), tap);
           } else if (isPadded()) {
-            map.add(t, padding.index(2L * (firstShift(f) + t) + i, n), tap);
+            map.add(t, padding.index(2L * (firstShift(high) + t) + i, n), tap);
           } else {
-            // an odd length is first extended by one sample
-            int position = (int) Math.floorMod(2L * t + i, (long) even);
-            map.add(t, position < n ? position : padding.index(position, n), tap);
+            // the lifting transform is periodic, its data has an even length
+            map.add(t, (int) Math.floorMod(2L * t + i, (long) n), tap);
           }
         }
       }
@@ -365,23 +396,20 @@ public final class WaveletTransforms {
     LinearMap synthesisMap(int m, int n, int high, int level) {
       WaveletFilterBank.Filter f = synthesis[high];
       LinearMap map = new LinearMap(n, m * f.length(), f, !kind.isStationary());
-      int even = n + (n & 1);
       for (int t = 0; t < m; t++) {
         for (int tap = 0; tap < f.length(); tap++) {
           long i = f.start + tap;
           if (kind.isStationary()) {
             // here t runs over the elements of the parent
+            i += shift[high];
             map.add(t, (int) Math.floorMod(t + (1L << level) * i, (long) n), tap);
           } else if (isPadded()) {
-            long j = 2L * (firstShift(analysis[high]) + t) + i;
+            long j = 2L * (firstShift(high) + t) + i;
             if (j >= 0 && j < n) {
               map.add((int) j, t, tap);
             }
           } else {
-            int j = (int) Math.floorMod(2L * t + i, (long) even);
-            if (j < n) {
-              map.add(j, t, tap);
-            }
+            map.add((int) Math.floorMod(2L * t + i, (long) n), t, tap);
           }
         }
       }
@@ -863,9 +891,15 @@ public final class WaveletTransforms {
     return result;
   }
 
+  /** Whether the expression contains an approximate number. */
+  private static boolean hasInexactNumber(IExpr expr) {
+    return expr.has(IExpr::isInexactNumber, false);
+  }
+
   /**
-   * The tensors of the coefficients of some nodes. They are exact if all coefficients are exact and
-   * the filters have a closed form.
+   * The tensors of the coefficients of some nodes. They are expressions if all coefficients are
+   * exact and the filters have a closed form, or if a coefficient is symbolic; otherwise they are
+   * machine numbers.
    *
    * @return <code>null</code> if a node has no array of numbers as its coefficients
    */
@@ -885,19 +919,27 @@ public final class WaveletTransforms {
         return null;
       }
       for (IExpr entry : entries) {
-        exact = exact && !entry.isInexactNumber();
+        exact = exact && !hasInexactNumber(entry);
       }
       values.put(wind, entries);
       sizes.put(wind, dims[0]);
     }
     Map<List<Integer>, Tensor> result = new LinkedHashMap<>();
-    for (Map.Entry<List<Integer>, IExpr[]> value : values.entrySet()) {
-      int[] dims = sizes.get(value.getKey());
-      Tensor tensor = exact ? exactTensor(value.getValue(), dims)
-          : numericTensor(value.getValue(), dims, engine);
-      if (tensor == null) {
-        return null;
+    if (!exact) {
+      for (Map.Entry<List<Integer>, IExpr[]> value : values.entrySet()) {
+        Tensor tensor = numericTensor(value.getValue(), sizes.get(value.getKey()), engine);
+        if (tensor == null) {
+          break;
+        }
+        result.put(value.getKey(), tensor);
       }
+      if (result.size() == values.size()) {
+        return result;
+      }
+    }
+    for (Map.Entry<List<Integer>, IExpr[]> value : values.entrySet()) {
+      Tensor tensor = exactTensor(value.getValue(), sizes.get(value.getKey()));
+      tensor.machineFilters = !exact;
       result.put(value.getKey(), tensor);
     }
     return result;
@@ -995,7 +1037,7 @@ public final class WaveletTransforms {
       IExpr[] entries = entries(arguments.get(0), dimensions);
       int[] dims = dimensions[0];
       if (entries == null || Arrays.stream(dims).min().getAsInt() < 2) {
-        return Errors.printMessage(kind.symbol, "invdata", F.list(arguments.get(0)), engine);
+        return Errors.printMessage(kind.symbol, "wlist", F.list(arguments.get(0)), engine);
       }
       IExpr wave = arguments.size() > 1 && arguments.get(1) != S.Automatic
           ? unwrap(arguments.get(1))
@@ -1004,27 +1046,35 @@ public final class WaveletTransforms {
       if (bank == null) {
         return Errors.printMessage(kind.symbol, "invw", F.list(wave), engine);
       }
-      int maximum = defaultDepth(Arrays.stream(dims).min().getAsInt());
+      int filterLength = Math.max(bank.analysis.length(), bank.synthesis.length());
+      int shortest = Arrays.stream(dims).min().getAsInt();
+      if (shortest < filterLength) {
+        return Errors.printMessage(kind.symbol, "datl", F.list(wave), engine);
+      }
+      int maximum = defaultDepth(shortest);
       IExpr level = arguments.size() > 2 ? arguments.get(2) : S.Automatic;
       int refinement = level == S.Automatic ? defaultRefinement(kind, dims)
           : level == S.Full ? maximum : level.isInteger() ? level.toIntDefault() : -1;
-      if (refinement < 1 || (!kind.isStationary() && refinement > maximum + 8)) {
-        return Errors.printMessage(kind.symbol, "invr", F.list(level), engine);
+      if (refinement < 1) {
+        return Errors.printMessage(kind.symbol, "refine", F.list(level), engine);
+      }
+      if (refinement > maximum) {
+        return Errors.printMessage(kind.symbol, "maxl", F.list(level, F.ZZ(maximum)), engine);
       }
 
       Tensor data = null;
-      boolean exactData =
-          exactRequested && Arrays.stream(entries).noneMatch(IExpr::isInexactNumber);
+      boolean exactData = exactRequested
+          && Arrays.stream(entries).noneMatch(WaveletTransforms::hasInexactNumber);
       if (!exactData) {
         data = numericTensor(entries, dims, engine);
+      } else if (!hasExactFilters(bank)) {
+        return Errors.printMessage(kind.symbol, "exwave", F.list(wave), engine);
       }
       if (data == null) {
-        if (!hasExactFilters(bank)) {
-          return Errors.printMessage(kind.symbol, "exwave", F.list(wave), engine);
-        }
+        // exact or symbolic entries
         data = exactTensor(entries, dims);
+        data.machineFilters = !exactData;
       }
-      int filterLength = Math.max(bank.analysis.length(), bank.synthesis.length());
       if (!isFeasible(kind, dims, refinement, filterLength, data.isExact())) {
         return Errors.printMessage(kind.symbol, "invr", F.list(level), engine);
       }
@@ -1240,8 +1290,8 @@ public final class WaveletTransforms {
   public static final class DiscreteWaveletData extends AbstractEvaluator {
 
     private static final String[] PROPERTIES = {"BasisIndex", "DataDimensions", "Dimensions",
-        "EnergyFraction", "Padding", "Refinement", "ThresholdValues", "Transform", "Wavelet",
-        "WaveletIndex"};
+        "EnergyFraction", "Padding", "Properties", "Refinement", "ThresholdValues", "Transform",
+        "Wavelet", "WaveletIndex"};
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1277,11 +1327,7 @@ public final class WaveletTransforms {
             return F.NIL;
           }
         }
-        result.append(form.equals("Rules") ? F.Rule(windExpr(wind), value) : value);
-      }
-      List<Integer> single = wind(spec);
-      if (single != null && !single.isEmpty() && result.argSize() == 1 && form.equals("Inverse")) {
-        return result.arg1();
+        result.append(form.equals("Values") ? value : F.Rule(windExpr(wind), value));
       }
       return result;
     }
@@ -1319,18 +1365,17 @@ public final class WaveletTransforms {
       }
     }
 
-    /** The squared norm of the coefficients relative to the one of the basis. */
+    /** The parts of the squared norm of the coefficients of the basis. */
     @AllowNIL
     private static IExpr energyFraction(Data data, EvalEngine engine) {
-      Map<List<Integer>, Tensor> tensors =
-          tensors(data, new ArrayList<>(data.rules.keySet()), false, engine);
-      if (tensors == null) {
+      Map<List<Integer>, Tensor> tensors = tensors(data, data.basis(), false, engine);
+      if (tensors == null || tensors.values().stream().anyMatch(Tensor::isExact)) {
         return F.NIL;
       }
       Map<List<Integer>, Double> energy = new LinkedHashMap<>();
       tensors.forEach((wind, tensor) -> energy.put(wind,
           Arrays.stream(tensor.number).map(x -> x * x).sum()));
-      double total = data.basis().stream().mapToDouble(w -> energy.getOrDefault(w, 0.0)).sum();
+      double total = energy.values().stream().mapToDouble(Double::doubleValue).sum();
       if (!(total > 0.0)) {
         return F.CEmptyList;
       }
@@ -1472,7 +1517,9 @@ public final class WaveletTransforms {
       finestWinds.removeIf(wind -> wind.size() != 1 || wind.get(0) == 0);
       Map<List<Integer>, Tensor> selected = tensors(data, winds, false, engine);
       Map<List<Integer>, Tensor> finestTensors = tensors(data, finestWinds, false, engine);
-      if (selected == null || finestTensors == null) {
+      if (selected == null || finestTensors == null
+          || selected.values().stream().anyMatch(Tensor::isExact)
+          || finestTensors.values().stream().anyMatch(Tensor::isExact)) {
         return Errors.printMessage(head, "invdwd", F.list(ast.arg1()), engine);
       }
       double[] finest = finestTensors.values().stream()
@@ -1487,8 +1534,8 @@ public final class WaveletTransforms {
         }
         double[] all = selected.values().stream().flatMapToDouble(t -> Arrays.stream(t.number))
             .map(Math::abs).sorted().toArray();
-        largest =
-            k == 0 || all.length == 0 ? Double.POSITIVE_INFINITY : all[Math.max(0, all.length - k)];
+        // the threshold is the largest of the coefficients which are removed
+        largest = k >= all.length ? 0.0 : all[all.length - k - 1];
       }
 
       Data result = data.copy();
@@ -1515,10 +1562,27 @@ public final class WaveletTransforms {
           changed.number[i] = threshold(method, values[i], threshold, parameters);
         }
         result.rules.put(node.getKey(), changed.toExpr());
-        thresholds.append(F.Rule(windExpr(node.getKey()), F.num(threshold)));
+        IExpr used = F.num(threshold);
+        if (method.equals("Firm")) {
+          double[] bounds = firmBounds(threshold, parameters);
+          used = F.list(F.num(bounds[0]), F.num(bounds[1]));
+        }
+        thresholds.append(F.Rule(windExpr(node.getKey()), used));
       }
       result.thresholdValues = thresholds;
       return result.toExpr();
+    }
+
+    /**
+     * The two thresholds <code>{delta-delta*p*r, delta-delta*p*r+delta*r}</code> of the firm rule
+     * <code>{"Firm", delta, r, p}</code>. The width <code>r</code> and the position <code>p</code>
+     * are <code>0</code> by default.
+     */
+    private static double[] firmBounds(double delta, double[] parameters) {
+      double r = Double.isNaN(parameters[0]) ? 0.0 : parameters[0];
+      double p = Double.isNaN(parameters[1]) ? 0.0 : parameters[1];
+      double low = delta - delta * p * r;
+      return new double[] {low, low + delta * r};
     }
 
     private static double threshold(String method, double x, double delta, double[] parameters) {
@@ -1529,16 +1593,13 @@ public final class WaveletTransforms {
         case "Soft":
           return a <= delta ? 0.0 : Math.signum(x) * (a - delta);
         case "Firm": {
-          double r = Double.isNaN(parameters[0]) ? 1.0 : parameters[0];
-          double p = Double.isNaN(parameters[1]) ? 0.5 : parameters[1];
-          double low = delta - delta * p * r;
-          double high = low + delta * r;
+          double[] bounds = firmBounds(delta, parameters);
+          double low = bounds[0];
+          double high = bounds[1];
           if (a <= low) {
             return 0.0;
           }
-          return a <= high
-              ? Math.signum(x) * (delta + delta * r - delta * p * r) * (a - low) / (delta * r)
-              : x;
+          return a <= high ? Math.signum(x) * high * (a - low) / (high - low) : x;
         }
         case "PiecewiseGarrote":
           return a <= delta ? 0.0 : x - delta * delta / x;
@@ -1551,8 +1612,8 @@ public final class WaveletTransforms {
         case "Hyperbola":
           return a <= delta ? 0.0 : Math.signum(x) * Math.sqrt(x * x - delta * delta);
         default:
-          // the largest coefficients are kept
-          return a >= delta ? x : 0.0;
+          // the coefficients above the threshold are kept
+          return a > delta ? x : 0.0;
       }
     }
 
@@ -1587,8 +1648,14 @@ public final class WaveletTransforms {
       for (List<Integer> wind : winds) {
         IExpr value = data.rules.get(wind);
         if (value != null) {
-          result.rules.put(wind,
-              engine.evaluate(F.binaryAST2(ast.arg1(), value, windExpr(wind))));
+          IExpr mapped = engine.evaluate(F.binaryAST2(ast.arg1(), value, windExpr(wind)));
+          int[][] oldDims = new int[1][];
+          int[][] newDims = new int[1][];
+          if (entries(value, oldDims) == null || entries(mapped, newDims) == null
+              || !Arrays.equals(oldDims[0], newDims[0])) {
+            return Errors.printMessage(S.WaveletMapIndexed, "sfun", F.list(ast.arg1()), engine);
+          }
+          result.rules.put(wind, mapped);
         }
       }
       return result.toExpr();
@@ -1635,6 +1702,9 @@ public final class WaveletTransforms {
       for (int digit = 0; digit < 1 << data.rank(); digit++) {
         best(List.of(digit), data.refinement(), data.rank(), costs, basis);
       }
+      // by depth, then by the digits
+      basis.sort(Comparator.<List<Integer>>comparingInt(List::size)
+          .thenComparing(Comparator.comparing(List::toString)));
       result.basis = basis;
       return result.toExpr();
     }

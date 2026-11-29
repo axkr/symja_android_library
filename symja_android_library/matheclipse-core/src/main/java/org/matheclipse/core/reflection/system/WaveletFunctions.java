@@ -786,6 +786,13 @@ public class WaveletFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr wave = ast.arg1();
+      if (wave.isAST(S.BiorthogonalSplineWavelet)
+          || wave.isAST(S.ReverseBiorthogonalSplineWavelet) || wave.isAST(S.CDFWavelet)) {
+        return biorthogonalValue(ast);
+      }
+      if (!ast.isAST2()) {
+        return F.NIL;
+      }
       if (wave.isAST(S.ShannonWavelet)) {
         return WaveletFilterBank.shannonLimit(wave) < 0 ? F.NIL : shannonValue(ast.arg2(), engine);
       }
@@ -802,7 +809,7 @@ public class WaveletFunctions {
       if (scaling == null || !x.isReal()) {
         return F.NIL;
       }
-      double value = x.evalf();
+      double value = x.evalf() + offset(wave, scaling);
       double[] support = support(scaling.order());
       if (value < support[0] || value >= support[1]) {
         return x.isInexactNumber() ? F.CD0 : F.C0;
@@ -814,6 +821,30 @@ public class WaveletFunctions {
         return exactHaar((IReal) x);
       }
       return F.NIL;
+    }
+
+    /**
+     * The primal or <code>"Dual"</code> function of a biorthogonal wavelet at a machine number,
+     * from the samples of eight steps of the cascade algorithm.
+     */
+    @AllowNIL
+    private IExpr biorthogonalValue(IAST ast) {
+      WaveletFilterBank bank = WaveletFilterBank.of(ast.arg1());
+      IExpr x = ast.arg2();
+      String side = ast.isAST3() ? ast.arg3().toString() : "Primal";
+      if (bank == null || !x.isReal() || !x.isInexactNumber()
+          || !(side.equals("Primal") || side.equals("Dual"))) {
+        return F.NIL;
+      }
+      return F.num(sampled(bank, side, x.evalf()));
+    }
+
+    /** The function of the low pass and the high pass filter of one side at <code>x</code>. */
+    abstract double sampled(WaveletFilterBank bank, String side, double x);
+
+    /** The difference between the index of the coefficients and the one of the filter. */
+    int offset(IExpr wave, Scaling scaling) {
+      return 0;
     }
 
     /**
@@ -858,7 +889,7 @@ public class WaveletFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     @Override
@@ -919,6 +950,18 @@ public class WaveletFunctions {
     }
 
     @Override
+    double sampled(WaveletFilterBank bank, String side, double x) {
+      WaveletFilterBank.Filter h = bank.named(side + "Lowpass");
+      return cascadeValue(h, h, h.start, h.end(), x);
+    }
+
+    /** The filter of a Coiflet wavelet starts at a negative index. */
+    @Override
+    int offset(IExpr wave, Scaling scaling) {
+      return wave.isAST(S.CoifletWavelet) ? scaling.c.length / 3 : 0;
+    }
+
+    @Override
     IExpr exactHaar(IReal x) {
       return F.C1;
     }
@@ -938,11 +981,11 @@ public class WaveletFunctions {
           F.Subtract(S.Pi, F.Times(F.C2, piX))));
     }
 
-    /** The two frequency bands, shifted by <code>1/2</code>. */
+    /** The two frequency bands, centred at <code>1/2</code>. */
     @Override
     double meyer(int n, double t, int steps) {
       double a = 2.0 * Math.PI / 3.0;
-      double shifted = t + 0.5;
+      double shifted = t - 0.5;
       double rising = WaveletFilterBank.simpson(
           w -> Math.sin(Math.PI / 2.0 * WaveletFilterBank.meyerNu(n, w / a - 1.0))
               * Math.cos(w * shifted),
@@ -965,9 +1008,52 @@ public class WaveletFunctions {
     }
 
     @Override
+    double sampled(WaveletFilterBank bank, String side, double x) {
+      WaveletFilterBank.Filter h = bank.named(side + "Lowpass");
+      WaveletFilterBank.Filter g = bank.named(side + "Highpass");
+      return cascadeValue(g, h, (g.start + h.start) / 2.0, (g.end() + h.end()) / 2.0, x);
+    }
+
+    @Override
     IExpr exactHaar(IReal x) {
       return x.isLT(F.C1D2) ? F.C1 : F.CN1;
     }
+  }
+
+  /** The number of refinement steps of the sampled functions. */
+  private static final int CASCADE_LEVELS = 8;
+
+  /**
+   * The value at <code>x</code> of the function on <code>[a, b]</code> of the cascade algorithm:
+   * the coefficients <code>2*first</code> are refined seven times with <code>2*h</code>. The
+   * samples, with two zeros at each end, are spread evenly over the interval and interpolated
+   * linearly.
+   */
+  private static double cascadeValue(WaveletFilterBank.Filter first, WaveletFilterBank.Filter h,
+      double a, double b, double x) {
+    if (!(x >= a && x <= b)) {
+      return 0.0;
+    }
+    double[] c = new double[first.length()];
+    for (int i = 0; i < c.length; i++) {
+      c[i] = 2.0 * first.value[i];
+    }
+    for (int level = 1; level < CASCADE_LEVELS; level++) {
+      double[] next = new double[2 * (c.length - 1) + h.length()];
+      for (int n = 0; n < c.length; n++) {
+        for (int i = 0; i < h.length(); i++) {
+          next[2 * n + i] += 2.0 * h.value[i] * c[n];
+        }
+      }
+      c = next;
+    }
+    int count = c.length + 4;
+    double position = (x - a) * (count - 1) / (b - a);
+    int index = Math.min((int) position, count - 2);
+    double fraction = position - index;
+    double left = index >= 2 && index - 2 < c.length ? c[index - 2] : 0.0;
+    double right = index >= 1 && index - 1 < c.length ? c[index - 1] : 0.0;
+    return (1.0 - fraction) * left + fraction * right;
   }
 
   private WaveletFunctions() {}

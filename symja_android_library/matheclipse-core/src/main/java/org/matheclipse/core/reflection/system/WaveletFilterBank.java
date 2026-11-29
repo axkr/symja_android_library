@@ -77,16 +77,6 @@ final class WaveletFilterBank {
     }
   }
 
-  /** How the four filters of a family are named. */
-  private enum Naming {
-    /** primal and dual filters are equal */
-    ORTHOGONAL,
-    /** the primal filter is the analysis filter, the high pass filters change their sign */
-    SPLINE,
-    /** the primal filter is the synthesis filter */
-    CDF
-  }
-
   /** The largest order of a Meyer wavelet. */
   private static final int MAX_MEYER_ORDER = 20;
 
@@ -134,58 +124,52 @@ final class WaveletFilterBank {
 
   final Filter analysis;
   final Filter synthesis;
-  private final Naming naming;
+  /** whether the synthesis filter differs from the analysis filter */
+  private final boolean biorthogonal;
   /** whether the filters of the family are finite, not truncated */
   final boolean compact;
 
-  private WaveletFilterBank(Filter analysis, Filter synthesis, Naming naming, boolean compact) {
+  private WaveletFilterBank(Filter analysis, Filter synthesis, boolean biorthogonal,
+      boolean compact) {
     this.analysis = analysis;
     this.synthesis = synthesis;
-    this.naming = naming;
+    this.biorthogonal = biorthogonal;
     this.compact = compact;
   }
 
   private static WaveletFilterBank orthogonal(Filter h, boolean compact) {
-    return new WaveletFilterBank(h, h, Naming.ORTHOGONAL, compact);
+    return new WaveletFilterBank(h, h, false, compact);
   }
 
   /** Whether the family has dual filters which differ from the primal ones. */
   boolean isBiorthogonal() {
-    return naming != Naming.ORTHOGONAL;
-  }
-
-  /** The analysis high pass filter of a transform. */
-  Filter analysisHighpass() {
-    return synthesis.mirror();
-  }
-
-  /** The synthesis high pass filter of a transform. */
-  Filter synthesisHighpass() {
-    return analysis.mirror();
+    return biorthogonal;
   }
 
   /**
    * The filter with the name <code>"PrimalLowpass"</code>, <code>"PrimalHighpass"</code>,
-   * <code>"DualLowpass"</code> or <code>"DualHighpass"</code>.
+   * <code>"DualLowpass"</code> or <code>"DualHighpass"</code>. The primal filters are the analysis
+   * filters.
    *
    * @return <code>null</code> if the family has no such filter
    */
   Filter named(String name) {
-    Filter primal = naming == Naming.CDF ? synthesis : analysis;
-    Filter dual = naming == Naming.CDF ? analysis : synthesis;
     boolean isDual = name.startsWith("Dual");
-    if (isDual && naming == Naming.ORTHOGONAL) {
+    if (isDual && !biorthogonal) {
       return null;
     }
     switch (name) {
       case "PrimalLowpass":
-        return primal;
+        return analysis;
       case "DualLowpass":
-        return dual;
+        return synthesis;
       case "PrimalHighpass":
       case "DualHighpass": {
-        Filter highpass = (isDual ? primal : dual).mirror();
-        return naming == Naming.SPLINE ? highpass.negate() : highpass;
+        Filter highpass = (isDual ? analysis : synthesis).mirror();
+        // biorthogonal filters which are symmetric about 0 have high pass filters of the
+        // opposite sign
+        boolean centred = analysis.start + analysis.end() == 0;
+        return biorthogonal && centred ? highpass.negate() : highpass;
       }
       default:
         return null;
@@ -230,7 +214,9 @@ final class WaveletFilterBank {
     for (int i = 0; i < h.length; i++) {
       h[i] = refinement[i] / 2.0;
     }
-    return orthogonal(new Filter(0, h, exactOrthogonal(h.length, wave)), true);
+    // the Coiflet filter of order n with its 6*n elements starts at the index -2*n
+    int start = wave.isAST(S.CoifletWavelet) ? -h.length / 3 : 0;
+    return orthogonal(new Filter(start, h, exactOrthogonal(h.length, wave)), true);
   }
 
   /** The closed forms of the Haar and the second Daubechies filter. */
@@ -267,8 +253,8 @@ final class WaveletFilterBank {
     Filter spline = rational(filters[0]);
     Filter complement = rational(filters[1]);
     return wave.isAST(S.BiorthogonalSplineWavelet)
-        ? new WaveletFilterBank(complement, spline, Naming.SPLINE, true)
-        : new WaveletFilterBank(spline, complement, Naming.SPLINE, true);
+        ? new WaveletFilterBank(complement, spline, true, true)
+        : new WaveletFilterBank(spline, complement, true, true);
   }
 
   private static Filter rational(java.util.TreeMap<Integer, BigFraction> terms) {
@@ -296,7 +282,7 @@ final class WaveletFilterBank {
     }
     if (type.equals("5/3") || type.equals("CDF5/3")) {
       java.util.TreeMap<Integer, BigFraction>[] filters = WaveletFunctions.biorthogonalSpline(2, 2);
-      return new WaveletFilterBank(rational(filters[1]), rational(filters[0]), Naming.CDF, true);
+      return new WaveletFilterBank(rational(filters[0]), rational(filters[1]), true, true);
     }
     if (type.equals("9/7") || type.equals("CDF9/7")) {
       return cdf97();
@@ -333,7 +319,7 @@ final class WaveletFilterBank {
     quadratic[2] += 1.0;
     Filter synthesis = centered(convolve(cos4, linear));
     Filter analysis = centered(convolve(cos4, quadratic));
-    return new WaveletFilterBank(analysis, synthesis, Naming.CDF, true);
+    return new WaveletFilterBank(analysis, synthesis, true, true);
   }
 
   private static double[] convolve(double[] a, double[] b) {

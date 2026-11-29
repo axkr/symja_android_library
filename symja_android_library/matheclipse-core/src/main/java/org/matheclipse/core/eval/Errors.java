@@ -386,9 +386,9 @@ public class Errors {
       "invcpts",
       "`1` should be a rectangular array of machine-sized real numbers of any depth, whose dimensions are greater than 1.", //
       "inv02", "The argument `2`  in  `1`  is not valid. 0 or 2 arguments expected.", //
+      "datl", "Insufficient data length to perform wavelet decomposition using `1`.", //
       "exwave", "Exact computation is not supported for the wavelet `1`.", //
       "invcspec", "`1` is not a valid cost specification.", //
-      "invdata", "The data `1` is not a rectangular array of numbers of rank 1 or 2.", //
       "invdwd", "`1` is not a valid DiscreteWaveletData object.", //
       "invpad", "`1` is not a valid Padding setting.", //
       "invr", "The refinement level `1` is not a positive integer or too large for the data.", //
@@ -396,6 +396,13 @@ public class Errors {
       "invtspec", "`1` is not a valid threshold specification.", //
       "invw", "`1` is not a valid wavelet.", //
       "invwind", "`1` is not a valid wavelet index specification.", //
+      "maxl",
+      "The refinement specification `1` exceeds maximum allowable decomposition level `2`.", //
+      "refine",
+      "The refinement specification `1` must be Automatic, Full or a nonzero positive machine integer.", //
+      "sfun",
+      "An invalid function argument `1` was specified. The function argument must be of the form func[coeff,wind] and should return an array of the same dimension as the input array.", //
+      "wlist", "Argument `1` should be a rectangular array of numbers of rank 1 or 2.", //
       "invak", "The argument `1` is not a valid Association.", //
       "invcolor", "`1` is an invalid color specification.", //
       "invdt", "The argument is not a rule or a list of rules.", //
