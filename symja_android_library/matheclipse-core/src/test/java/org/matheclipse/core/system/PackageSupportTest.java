@@ -10,6 +10,22 @@ import org.matheclipse.core.basic.Config;
  */
 public class PackageSupportTest extends ExprEvaluatorTestCase {
 
+  @Test
+  public void testTablePreservesNestedBlockLocals() {
+    check("Table(Block({x},x=2;x),{x,0,1})", "{2,2}");
+    check("Table(Block({x=7},x),{x,2})", "{7,7}");
+    check("Table(Block({x=x+10},x),{x,2})", "{11,12}");
+    check("Table({x,Block({x=7},x),x},{x,2})", "{{1,7,1},{2,7,2}}");
+    check("x=99; saved={Table(Block({x=7},x),{x,2}),x}; Clear(x); saved", //
+        "{{7,7},99}");
+    check("Table(Block({x=7},x+y),{x,2},{y,2})", "{{8,9},{8,9}}");
+    check("Table(Block({y=7},x+y),{x,2})", "{8,9}");
+    check("Table(With({x=x+10},x),{x,2})", "{11,12}");
+    check("Table(Module({x=7},x),{x,2})", "{7,7}");
+    check("Table(Function(x,x+1)[4],{x,2})", "{5,5}");
+    check("Table(Table(x,{x,2}),{x,2})", "{{1,2},{1,2}}");
+  }
+
   /** A number before .. or ... is the operand of Repeated, not the real number 0. */
   @Test
   public void testRepeatedAfterANumber() {
