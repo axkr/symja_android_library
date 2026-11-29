@@ -30,6 +30,25 @@ import org.matheclipse.core.patternmatching.RulesData;
 
 public class PatternsTest extends ExprEvaluatorTestCase {
 
+  @Test
+  public void testRepeatedDefinitionsPrecedeSequenceFallback() {
+    check("f(__) := fallback; f(x_, r : Repeated(_Integer)) := specific; "
+        + "{f(a,1), f(a,1,2), f(a,b)}", "{specific,specific,fallback}");
+    check("Clear(f); f(x_, r : Repeated(_Integer)) := specific; f(__) := fallback; "
+        + "{f(a,1), f(a,1,2), f(a,b)}", "{specific,specific,fallback}");
+    check("Clear(f); f(__) := fallback; "
+        + "f(x_, {s_Symbol, lo_?NumericQ, hi_?NumericQ}, "
+        + "r : Repeated({_Symbol | {_Symbol, _?NumericQ | Automatic}, ___?NumericQ}), "
+        + "OptionsPattern()) := specific; f(x,{x,-1,1},{{n,4},1,7,1})", "specific");
+    check("Clear(f); f(___) := fallback; f(RepeatedNull(_Integer)) := specific; "
+        + "{f(),f(1,2),f(a)}", "{specific,specific,fallback}");
+    check("Clear(f); f(__) := fallback; f(Repeated(_Integer,{2,3})) := specific; "
+        + "{f(1),f(1,2),f(1,2,3),f(1,2,3,4)}", "{fallback,specific,specific,fallback}");
+    check("Clear(f); f(__Integer) := 1; f(Repeated(_Real)) := 2; "
+        + "{f(1,2),f(1.0,2.0)}", "{1,2}");
+    check("Clear(f)", "");
+  }
+
   @Override
   public void check(String evalString, String expectedResult) {
     check(evaluator, evalString, expectedResult, "", -1);

@@ -69,6 +69,26 @@ public class DynamicsTest {
     assertEquals("3", eval("Refresh(1+2, UpdateInterval -> 1)").toString());
   }
 
+  @Test
+  public void testRefreshPreservesInvalidHeldCalls() {
+    assertEquals("{HoldFirst,Protected}", eval("Attributes(Refresh)").toString());
+    eval("refreshcount = 0");
+    assertEquals("Refresh(refreshcount++,1)", eval("Quiet(Refresh(refreshcount++,1))").toString());
+    assertEquals("0", eval("refreshcount").toString());
+    assertEquals("3", eval("Refresh(1+2)").toString());
+    assertEquals("3", eval("Refresh(1+2,None)").toString());
+    assertEquals("3", eval("Refresh(1+2,{UpdateInterval->1})").toString());
+    assertEquals("3", eval("Refresh(1+2,None,UpdateInterval->1)").toString());
+    assertEquals("Refresh(1+2,unknownoption->1)",
+        eval("Quiet(Refresh(1+2,unknownoption->1))").toString());
+    eval("Unprotect(Refresh); Refresh /: MakeBoxes(Refresh(body_, interval_?NumericQ), "
+        + "StandardForm) := RowBox({\"custom-refresh\"})");
+    assertEquals("RowBox({custom-refresh})",
+        eval("ToBoxes(Quiet(Refresh(refreshcount++,1)))").toString());
+    assertEquals("0", eval("refreshcount").toString());
+    eval("UpValues(Refresh) = {}; Protect(Refresh)");
+  }
+
   // ---------------------------------------------------------------- display
 
   @Test

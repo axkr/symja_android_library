@@ -11,6 +11,23 @@ import org.matheclipse.core.basic.Config;
 public class PackageSupportTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testImportStringEvaluatesWolframLanguageSource() {
+    check("ImportString(\"importedvalue=17;\", \"WL\"); importedvalue", "17");
+    check("ImportString(\"importeda=1;\\nimportedb=2;\\nimporteda+importedb\", \"WL\")", "3");
+    check("ImportString(\"importedvalue=23; importedvalue\", \"M\")", "23");
+    check("ImportString(\"(* empty package *)\", \"WL\")", "");
+    check("ImportString(\"#! /usr/bin/env symjascript\\nimportedvalue=29; importedvalue\", \"WL\")", "29");
+    check("ImportString(\"importedvalue=99;\", \"String\"); importedvalue", "29");
+    check("ImportString(\"BeginPackage[\\\"ImportedSourceTest`\\\"];\\n"
+        + "reader;\\nBegin[\\\"`Private`\\\"];\\nsecret=42; reader[]:=secret;\\n"
+        + "End[];\\nEndPackage[];\", \"WL\"); "
+        + "{ImportedSourceTest`reader(), ImportedSourceTest`Private`secret}", "{42,42}");
+    check("ImportString(\"Global`importedcallback=Function[t,t[\\\"Data\\\"]];\", \"WL\"); "
+        + "importedcallback(<|\"Data\" -> \"hello\"|>)", "hello");
+    check("ImportByteArray(ByteArray(ToCharacterCode(\"importedvalue=31; importedvalue\")), \"WL\")", "31");
+  }
+
+  @Test
   public void testTablePreservesNestedBlockLocals() {
     check("Table(Block({x},x=2;x),{x,0,1})", "{2,2}");
     check("Table(Block({x=7},x),{x,2})", "{7,7}");

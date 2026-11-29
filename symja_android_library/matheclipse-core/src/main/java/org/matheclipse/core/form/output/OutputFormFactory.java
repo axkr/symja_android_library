@@ -152,6 +152,14 @@ public class OutputFormFactory {
    */
   private boolean fGraphicsPlaceholder = false;
 
+  /** Display quantities with unit names; keep the default developer representation reparsable. */
+  private boolean fQuantityUnitNames = false;
+
+  public void setQuantityUnitNames(boolean quantityUnitNames) {
+    this.fQuantityUnitNames = quantityUnitNames;
+  }
+
+
   /**
    *
    * @param relaxedSyntax if <code>true</code> use &quot;(&quot; and &quot;)&quot; as parenthesis
@@ -548,6 +556,7 @@ public class OutputFormFactory {
         fExponentFigures, fSignificantFigures);
     measure.setIgnoreNewLine(true);
     measure.setGraphicsPlaceholder(fGraphicsPlaceholder);
+    measure.setQuantityUnitNames(fQuantityUnitNames);
     StringBuilder text = new StringBuilder();
     try {
       return measure.convert(text, expr) ? text.toString() : null;
@@ -3069,6 +3078,15 @@ public class OutputFormFactory {
 
   public boolean convertQuantityData(final Appendable buf, final IAST quantity,
       final int precedence) throws IOException {
+    if (fQuantityUnitNames && !fInputForm
+        && org.matheclipse.core.units.Units.isKnownUnit(quantity.arg2())) {
+      IExpr magnitude = quantity.arg1();
+      convert(buf, magnitude);
+      buf.append(' ');
+      buf.append(org.matheclipse.core.units.Units.renderUnit(quantity.arg2(),
+          magnitude.isOne() || magnitude.isMinusOne() ? "SingularForm" : "LongForm"));
+      return true;
+    }
     // by design the output of a quantity looks like the InputForm - Quantity(3,"Meters") - so
     // that unit strings keep their quotes and the output re-parses
     try {
