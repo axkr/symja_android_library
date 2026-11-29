@@ -405,6 +405,9 @@ public class Symbol implements ISymbol, Serializable {
       throw new RuleCreationError(this);
     }
     ensureRulesLoaded();
+    if ((fAttributes & TEMPORARY) != 0) {
+      fContext.retainTemporary(this);
+    }
     fAttributes = NOATTRIBUTE;
     fRulesData = null;
     // attributes and rules are gone, see clear(EvalEngine)
@@ -418,6 +421,9 @@ public class Symbol implements ISymbol, Serializable {
   public void clearAttributes(int attributes) {
     if (isLocked()) {
       throw new RuleCreationError(this);
+    }
+    if ((fAttributes & attributes & TEMPORARY) != 0) {
+      fContext.retainTemporary(this);
     }
     fAttributes &= ~attributes;
     EvalEngine.incEpoch();
@@ -1667,6 +1673,9 @@ public class Symbol implements ISymbol, Serializable {
   public void setAttributes(int attributes) {
     if (isLocked()) {
       throw new RuleCreationError(this);
+    }
+    if ((fAttributes & TEMPORARY) != 0 && (attributes & TEMPORARY) == 0) {
+      fContext.retainTemporary(this);
     }
     fAttributes = attributes;
     EvalEngine.incEpoch();
