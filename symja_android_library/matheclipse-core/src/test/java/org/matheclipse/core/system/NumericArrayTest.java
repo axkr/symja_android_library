@@ -9,6 +9,29 @@ import org.matheclipse.core.eval.EvalEngine;
 public class NumericArrayTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testAutomaticNumericArray() {
+    check("NumericArrayType(NumericArray({{1.0, 2.0}, {3.0, 4.0}}))", "Real64");
+    check("Normal(NumericArray({{0.1, 2.0}, {3.0, 4.0}}))", "{{0.1,2.0},{3.0,4.0}}");
+    check("NumericArrayType(NumericArray({1, 255}))", "UnsignedInteger8");
+    check("NumericArrayType(NumericArray({-1, 127}))", "Integer8");
+    check("NumericArrayType(NumericArray({-1, 255}))", "Integer16");
+    check("NumericArrayType(NumericArray({256, 65535}, Automatic))", "UnsignedInteger16");
+    check("NumericArrayType(NumericArray({0, 2^63}))", "UnsignedInteger64");
+    check("NumericArrayType(NumericArray({1, 2.0}))", "Real64");
+    check("NumericArrayType(NumericArray({1.0, I}))", "ComplexReal64");
+    check("NumericArrayType(NumericArray({1.0, 1/2}))", "Real64");
+    check("NumericArrayType(NumericArray(NumericArray({1.0}, \"Real32\")))", "Real32");
+    check("Normal(NumericArray(ByteArray({0, 255})))", "{0,255}");
+    check("Normal(NumericArray(SparseArray({1, 0, 2})))", "{1,0,2}");
+    check("NumericArray({})", "{}");
+    check("NumericArrayQ(Quiet(NumericArray({1.0, 1/3})))", "False");
+    check("NumericArrayQ(Quiet(NumericArray({1.0, Pi})))", "False");
+    check("NumericArrayQ(Quiet(NumericArray({{1, 2}, {3}})))", "False");
+    check("Normal(BinaryDeserialize(BinarySerialize(NumericArray({{0.1, 2.0}}))))",
+        "{{0.1,2.0}}");
+  }
+
+  @Test
   public void testArrayDepth() {
     check("ArrayDepth({{1, 2}, SparseArray({3, 4}), NumericArray({5, 6}, \"Integer32\")})", //
         "2");
