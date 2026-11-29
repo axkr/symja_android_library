@@ -124,6 +124,26 @@ public class CodeParserTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSemicolonAfterPostfixOperatorEndsStatement() {
+    defineSplitExpression();
+    check("SplitExpression(\"f=(#)&;\\n\\n\\ng[x_]:=x;\")", //
+        "{f=(#)&;,g[x_]:=x;}");
+    check("SplitExpression(\"x++;\\ny!!;\\nz=1\")", //
+        "{x++;,y!!;,z=1}");
+    check("CodeTokenize(\"&;\")[[All, 2]]", //
+        "{&,;}");
+    check("StringJoin(CodeTokenize(\"#&;\\nx++;\\ny=1\")[[All, 2]])", //
+        "#&;\nx++;\ny=1");
+    // Span is still a single operator, with an internal newline before its right endpoint.
+    check("CodeTokenize(\";;\")[[All, 2]]", //
+        "{;;}");
+    check("SplitExpression(\"a;;\\nb\\nc=1\")", //
+        "{a;;\nb,c=1}");
+    check("SplitExpression(\"f[(#)&;\\nx]\\ny=1\") // Length", //
+        "2");
+  }
+
+  @Test
   public void testCodeParseSaysWhatTheSourceMeans() {
     check("Needs(\"CodeParser`\")", //
         "");
