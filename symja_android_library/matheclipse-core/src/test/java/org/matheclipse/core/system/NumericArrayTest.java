@@ -32,6 +32,14 @@ public class NumericArrayTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testComplexNumericArrayOfHigherRank() {
+    check("Normal(NumericArray({{3.0, I}, {4.0, 5.0}}))", "{{3.0,I*1.0},{4.0,5.0}}");
+    check("Normal(NumericArray({{3.0, 4.0}, {I, 5.0}}, \"ComplexReal64\"))",
+        "{{3.0,4.0},{I*1.0,5.0}}");
+    check("Dimensions(NumericArray({{{3.0+I}}, {{4}}}))", "{2,1,1}");
+  }
+
+  @Test
   public void testNumericArrayExpressionJSON() {
     check("ExportString(NumericArray({{1.0,2.0},{3.0,4.0}}, \"Real64\"), \"ExpressionJSON\")",
         "[\"NumericArray\",[\"List\",[\"List\",1.0,2.0],[\"List\",3.0,4.0]],\"'Real64'\"]");

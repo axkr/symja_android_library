@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
@@ -213,20 +214,28 @@ public class ManipulateFunction {
     }
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int optionStart = ast.argSize() > 1 && ast.arg2() == S.None ? 3 : 2;
       if (ast.argSize() > 1 && optionStart == 2 && !ast.arg2().isRuleAST()
           && !ast.arg2().isList()) {
         // An invalid positional argument leaves the held expression available for formatting.
         return Errors.printMessage(S.Refresh, "arg", F.list(ast.arg2()), engine);
       }
-      OptionArgs options = new OptionArgs(S.Refresh, ast, optionStart, engine);
+      // OptionArgs takes a direct argument only as Rule; option :> value names the same option
+      IASTAppendable rules = ast.copyAppendable();
+      for (int i = optionStart; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (option.isRuleDelayed()) {
+          rules.set(i, F.Rule(option.first(), option.second()));
+        }
+      }
+      OptionArgs options = new OptionArgs(S.Refresh, rules, optionStart, engine);
       if (options.isInvalidPosition(ast, optionStart - 1)) {
         return F.NIL;
       }
       // A front end evaluating a frame asks for the next one after this interval.
       org.matheclipse.core.manipulate.Dynamics.noteRefresh(
-          options.getOption(S.UpdateInterval).evalfNaN());
+          engine.evaluate(options.getOption(S.UpdateInterval)).evalfNaN());
       return ast.arg1();
     }
 

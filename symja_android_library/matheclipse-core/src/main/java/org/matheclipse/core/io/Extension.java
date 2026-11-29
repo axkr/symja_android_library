@@ -101,8 +101,6 @@ public enum Extension {
    */
   private static Extension aliasOrValueOf(String ucExtension) {
     switch (ucExtension) {
-      case "WL":
-        return M;
       case "JPG":
         return JPEG;
       case "TIF":
@@ -116,6 +114,15 @@ public enum Extension {
       default:
         return valueOf(ucExtension);
     }
+  }
+
+  /**
+   * The format to import an upper case extension with: {@link #aliasOrValueOf(String)}, and
+   * <code>WL</code> source files are read like <code>M</code> files. This alias is for import only,
+   * because <code>Export</code> has no writer for source files.
+   */
+  private static Extension importAliasOrValueOf(String ucExtension) {
+    return ucExtension.equals("WL") ? M : aliasOrValueOf(ucExtension);
   }
 
   /**
@@ -189,7 +196,7 @@ public enum Extension {
         if (extensionString.equals("G6")) {
           return GRAPH6;
         }
-        return aliasOrValueOf(extensionString);
+        return importAliasOrValueOf(extensionString);
       }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
@@ -246,7 +253,7 @@ public enum Extension {
       if (ucExtension.equals("G6")) {
         return GRAPH6;
       }
-      return aliasOrValueOf(ucExtension);
+      return importAliasOrValueOf(ucExtension);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
     }

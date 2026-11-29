@@ -4279,19 +4279,31 @@ public final class Programming {
     }
   }
 
+  /**
+   * The symbol which stands for a local variable of <code>Module</code>. It lives in the context of
+   * <code>original</code>, or in a context of this engine if that one is shared by all engines.
+   */
   private static ISymbol moduleSymbol(ISymbol original, String suffix, EvalEngine engine) {
     org.matheclipse.core.expression.Context context = original.getContext();
-    if (context == org.matheclipse.core.expression.Context.DUMMY) {
+    if (context == org.matheclipse.core.expression.Context.DUMMY || isSharedContext(context)) {
       context = engine.getContext();
+      if (isSharedContext(context)) {
+        context = engine.getContextPath().getGlobalContext();
+      }
     }
     String name = original.getSymbolName() + suffix;
     while (context.get(name) != null) {
       name = original.getSymbolName() + EvalEngine.uniqueName("$");
     }
-    ISymbol symbol = new org.matheclipse.core.expression.Symbol(name, context);
-    symbol.addAttributes(ISymbol.TEMPORARY);
+    ISymbol symbol = org.matheclipse.core.expression.Symbol.temporary(name, context);
     context.putTemporary(symbol);
     return symbol;
+  }
+
+  /** <code>System`</code> and <code>Rubi`</code> are one instance for all engines of a JVM. */
+  private static boolean isSharedContext(org.matheclipse.core.expression.Context context) {
+    return context.isSystem() || org.matheclipse.core.expression.Context.RUBI_STR
+        .equals(context.getContextName());
   }
 
   /**

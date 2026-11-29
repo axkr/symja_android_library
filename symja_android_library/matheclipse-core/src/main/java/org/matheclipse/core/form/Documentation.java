@@ -356,14 +356,16 @@ public class Documentation {
       EvalEngine engine) {
     if (pattern.isString()) {
       String patternStr = pattern.toString();
+      // a name without wildcards also finds a temporary symbol, which the listings leave out
+      final boolean exactName = patternStr.indexOf('*') < 0 && patternStr.indexOf('@') < 0;
       int indx = patternStr.lastIndexOf('`');
       if (indx < 0) {
         IASTAppendable result = F.ListAlloc();
         IAST pathAsStrings = engine.getContextPath().pathAsStrings();
         for (int i = 1; i < pathAsStrings.size(); i++) {
           String context = pathAsStrings.get(i).toString();
-          IAST subList =
-              getNamesByPattern(symbolNameRegex(context, patternStr, ignoreCase), engine);
+          IAST subList = getNamesByPattern(symbolNameRegex(context, patternStr, ignoreCase),
+              exactName, engine);
           if (subList.argSize() > 0) {
             result.appendArgs(subList);
           }
@@ -371,7 +373,7 @@ public class Documentation {
         return result;
       }
       return getNamesByPattern(symbolNameRegex(patternStr.substring(0, indx + 1),
-          patternStr.substring(indx + 1), ignoreCase), engine);
+          patternStr.substring(indx + 1), ignoreCase), exactName, engine);
     }
     return getNamesByPattern(pattern, ignoreCase, ast, engine);
   }
@@ -411,10 +413,12 @@ public class Documentation {
    * <code>Names[]</code> evaluation down with it - reproducibly about one run in four. The window is
    * a few microseconds, so trying again is enough.
    */
-  private static List<Map.Entry<String, ISymbol>> symbolsOf(Context context) {
+  private static List<Map.Entry<String, ISymbol>> symbolsOf(Context context,
+      boolean withTemporaries) {
     for (int attempt = 0; attempt < 8; attempt++) {
       try {
-        return new ArrayList<>(context.entrySet());
+        return new ArrayList<>(
+            withTemporaries ? context.entrySetWithTemporaries() : context.entrySet());
       } catch (ConcurrentModificationException cme) {
         // a symbol was added while the copy ran
       }
@@ -423,16 +427,21 @@ public class Documentation {
   }
 
   public static IAST getNamesByPattern(java.util.regex.Pattern pattern, EvalEngine engine) {
+    return getNamesByPattern(pattern, false, engine);
+  }
+
+  private static IAST getNamesByPattern(java.util.regex.Pattern pattern, boolean withTemporaries,
+      EvalEngine engine) {
     ContextPath contextPath = engine.getContextPath();
     IASTAppendable list = F.ListAlloc(31);
     Map<String, Context> contextMap = contextPath.getContextMap();
     for (Map.Entry<String, Context> mapEntry : contextMap.entrySet()) {
-      appendMatchingNames(list, mapEntry.getValue(), pattern, contextPath);
+      appendMatchingNames(list, mapEntry.getValue(), pattern, withTemporaries, contextPath);
     }
 
     for (Context context : contextPath) {
       if (!contextMap.containsKey(context.completeContextName())) {
-        appendMatchingNames(list, context, pattern, contextPath);
+        appendMatchingNames(list, context, pattern, withTemporaries, contextPath);
       }
     }
     return list;
@@ -443,9 +452,9 @@ public class Documentation {
    * symbol whose context is on the context path or is the current one is given without its context.
    */
   private static void appendMatchingNames(IASTAppendable list, Context context,
-      java.util.regex.Pattern pattern, ContextPath contextPath) {
+      java.util.regex.Pattern pattern, boolean withTemporaries, ContextPath contextPath) {
     String completeContextName = context.completeContextName();
-    for (Map.Entry<String, ISymbol> entry : symbolsOf(context)) {
+    for (Map.Entry<String, ISymbol> entry : symbolsOf(context, withTemporaries)) {
       String fullName = completeContextName + entry.getKey();
       java.util.regex.Matcher matcher = pattern.matcher(fullName);
       if (matcher.matches()) {

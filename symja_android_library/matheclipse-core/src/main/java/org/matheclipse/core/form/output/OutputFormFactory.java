@@ -3081,10 +3081,18 @@ public class OutputFormFactory {
     if (fQuantityUnitNames && !fInputForm
         && org.matheclipse.core.units.Units.isKnownUnit(quantity.arg2())) {
       IExpr magnitude = quantity.arg1();
-      convert(buf, magnitude);
+      // the two words bind like a product
+      final boolean parenthesized = Precedence.TIMES <= precedence;
+      if (parenthesized) {
+        buf.append('(');
+      }
+      convert(buf, magnitude, magnitude.isReal() ? Integer.MIN_VALUE : Precedence.TIMES, false);
       buf.append(' ');
       buf.append(org.matheclipse.core.units.Units.renderUnit(quantity.arg2(),
           magnitude.isOne() || magnitude.isMinusOne() ? "SingularForm" : "LongForm"));
+      if (parenthesized) {
+        buf.append(')');
+      }
       return true;
     }
     // by design the output of a quantity looks like the InputForm - Quantity(3,"Meters") - so

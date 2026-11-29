@@ -89,6 +89,15 @@ public class DynamicsTest {
     eval("UpValues(Refresh) = {}; Protect(Refresh)");
   }
 
+  @Test
+  public void testRefreshAcceptsDelayedOptions() {
+    assertEquals("12", eval("Refresh(5+7, TrackedSymbols :> {a})").toString());
+    assertEquals("12", eval("Refresh(5+7, UpdateInterval :> 2)").toString());
+    assertEquals("12", eval("Refresh(5+7, None, TrackedSymbols :> {a})").toString());
+    assertEquals("Refresh(5+7,unknownoption:>2)",
+        eval("Quiet(Refresh(5+7, unknownoption :> 2))").toString());
+  }
+
   // ---------------------------------------------------------------- display
 
   @Test

@@ -180,7 +180,7 @@ public class KryoUtil {
     @Override
     public void write(Kryo kryo, Output stream, Context context) {
       stream.writeString(context.getContextName());
-      Set<Entry<String, ISymbol>> entrySet = context.entrySet();
+      Set<Entry<String, ISymbol>> entrySet = context.entrySetWithTemporaries();
       stream.writeInt(entrySet.size());
       for (Entry<String, ISymbol> entry : entrySet) {
         stream.writeString(entry.getKey());

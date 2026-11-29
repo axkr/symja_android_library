@@ -1195,7 +1195,7 @@ public class DateTimeFunctions {
   }
 
   /** Subtract dates before Plus collects them as symbolic terms. */
-  private static IExpr subtractDateObjects(DateObjectExpr to, DateObjectExpr from) {
+  private static @AllowNIL IExpr subtractDateObjects(DateObjectExpr to, DateObjectExpr from) {
     if (!DateObjectExpr.GREGORIAN.equals(to.getCalendar())
         || !DateObjectExpr.GREGORIAN.equals(from.getCalendar())) {
       return F.NIL;

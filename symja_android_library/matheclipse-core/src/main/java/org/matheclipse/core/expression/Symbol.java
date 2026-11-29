@@ -242,6 +242,17 @@ public class Symbol implements ISymbol, Serializable {
   }
 
   /**
+   * A new symbol with the attribute <code>Temporary</code>, like a local variable of
+   * <code>Module</code>. Nothing refers to it yet, so no cached evaluation depends on it and, unlike
+   * {@link #addAttributes(int)}, this advances no epoch.
+   */
+  public static Symbol temporary(String symbolName, Context context) {
+    Symbol symbol = new Symbol(symbolName, context);
+    symbol.fAttributes = TEMPORARY;
+    return symbol;
+  }
+
+  /**
    * Orders two different symbols of one name, so that the order of the terms of a sum or product
    * does not depend on which of them was met first.
    *

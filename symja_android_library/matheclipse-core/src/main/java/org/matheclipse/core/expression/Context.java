@@ -111,7 +111,19 @@ public class Context implements Serializable {
     return result;
   }
 
+  /**
+   * The symbols of this context without the weakly held temporary symbols, for listings. Which
+   * temporary symbols are still there depends on the garbage collector.
+   */
   public Set<Entry<String, ISymbol>> entrySet() {
+    return symbolTable.entrySet();
+  }
+
+  /**
+   * The symbols of this context including the temporary symbols which aren't collected yet, for
+   * saving the context or looking up a symbol by its exact name.
+   */
+  public Set<Entry<String, ISymbol>> entrySetWithTemporaries() {
     if (temporarySymbols == null || temporarySymbols.isEmpty()) {
       return symbolTable.entrySet();
     }
@@ -290,7 +302,7 @@ public class Context implements Serializable {
   private void writeObject(java.io.ObjectOutputStream stream) throws java.io.IOException {
     stream.writeUTF(contextName);
     Map<String, ISymbol> snapshot = new HashMap<>();
-    for (Entry<String, ISymbol> entry : entrySet()) {
+    for (Entry<String, ISymbol> entry : entrySetWithTemporaries()) {
       snapshot.put(entry.getKey(), entry.getValue());
     }
     stream.writeInt(snapshot.size());

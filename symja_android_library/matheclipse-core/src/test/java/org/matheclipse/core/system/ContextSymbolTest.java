@@ -50,6 +50,23 @@ public class ContextSymbolTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testModuleLocalsAreNotListedByWildcards() {
+    check("Module({unlistedlocal}, unlistedlocal = 1); Names(\"Global`unlistedlocal*\")", //
+        "{unlistedlocal}");
+  }
+
+  @Test
+  public void testModuleLocalNamedLikeBuiltInStaysOutOfSystem() {
+    // System` is shared by all engines of a JVM
+    check("heldBuiltIn = Module({Sum = 17}, Hold(Sum)); "
+        + "builtInName = heldBuiltIn /. Hold(s_Symbol) :> SymbolName(Unevaluated(s)); "
+        + "{heldBuiltIn /. Hold(s_Symbol) :> Context(HoldPattern(s)), "
+        + "Length(Names(\"System`\" <> builtInName)), Length(Names(builtInName)), "
+        + "ReleaseHold(heldBuiltIn), ToExpression(builtInName)}", //
+        "{Global`,0,1,17,17}");
+  }
+
+  @Test
   public void testLeadingBacktickIsTheCurrentContext() {
     check("BeginPackage(\"Foo`\")", //
         "");

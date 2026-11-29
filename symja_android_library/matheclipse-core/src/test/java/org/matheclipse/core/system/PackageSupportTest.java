@@ -1,7 +1,9 @@
 package org.matheclipse.core.system;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.io.Extension;
 
 /**
  * Language features which packages written for Mathematica rely on, found by loading FeynCalc
@@ -25,6 +27,15 @@ public class PackageSupportTest extends ExprEvaluatorTestCase {
     check("ImportString(\"Global`importedcallback=Function[t,t[\\\"Data\\\"]];\", \"WL\"); "
         + "importedcallback(<|\"Data\" -> \"hello\"|>)", "hello");
     check("ImportByteArray(ByteArray(ToCharacterCode(\"importedvalue=31; importedvalue\")), \"WL\")", "31");
+  }
+
+  /** <code>Export</code> has no writer for source files, so <code>WL</code> is known to import. */
+  @Test
+  public void testWLExtensionIsAnImportAliasOnly() {
+    assertEquals(Extension.M, Extension.importExtension("WL"));
+    assertEquals(Extension.M, Extension.importFilename("source.wl"));
+    assertEquals(Extension.DAT, Extension.exportExtension("WL"));
+    assertEquals(Extension.DAT, Extension.exportFilename("source.wl"));
   }
 
   @Test

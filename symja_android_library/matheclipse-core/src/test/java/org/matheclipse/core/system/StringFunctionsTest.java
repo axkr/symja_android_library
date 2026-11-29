@@ -132,6 +132,15 @@ public class StringFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testQuantityStringsAreParenthesized() {
+    check("ToString(Quantity(3, \"Meters\")^n)", "(3 meters)^n");
+    check("ToString(Quantity(c+d, \"Meters\"))", "(c+d) meters");
+    check("ToString(Quantity(1+I, \"Meters\"))", "(1+I) meters");
+    check("ToString(Quantity(-1/2, \"Meters\"))", "-1/2 meters");
+    check("ToString(Quantity(c+d, \"Meters\"), OutputForm)", "(c+d) meters");
+  }
+
+  @Test
   public void testTextStringOfLargeMachineReals() {
     // all integer digits below 10^16, six significant digits padded with zeros from there on
     check("{TextString(4567890.), TextString(-2.5*^12), TextString(4567890.25), TextString(3.14159265*^19), TextString(87654.)}", //
