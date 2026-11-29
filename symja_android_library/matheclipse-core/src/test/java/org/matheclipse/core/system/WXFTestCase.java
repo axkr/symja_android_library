@@ -1,6 +1,9 @@
 package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.io.ByteArrayOutputStream;
+import java.util.concurrent.FutureTask;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -129,6 +132,53 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
     check("Head(BinaryDeserialize(ByteArray(Join({56,58}, Flatten(Table({102,1,67,0}, {3000})), "
         + "{67,0}))))", //
         "BinaryDeserialize");
+  }
+
+  /** A thread whose stack can't hold the nesting of the input refuses it instead of overflowing. */
+  @Test
+  public void testDeserializeOnSmallStack() throws Exception {
+    // 0[0[...0[0]...]] with 2000 levels, less than the reader's limit of nesting
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    bytes.writeBytes(new byte[] {56, 58});
+    for (int i = 0; i < 2000; i++) {
+      bytes.writeBytes(new byte[] {102, 1, 67, 0});
+    }
+    bytes.writeBytes(new byte[] {67, 0});
+    byte[] wxf = bytes.toByteArray();
+
+    FutureTask<IExpr> task = new FutureTask<>(() -> WL.deserialize(wxf));
+    new Thread(null, task, "wxf-small-stack", 256 * 1024).start();
+    IExpr result = task.get();
+    // how many levels fit depends on the JVM: refused, or read completely
+    assertTrue(result.isNIL() || result.isAST());
+  }
+
+  /**
+   * A stack which the caller has used up is not the input's fault: the overflow is passed on to the
+   * caller, and valid input is never answered as if it were corrupt.
+   */
+  @Test
+  public void testDeserializeWithExhaustedStack() throws Exception {
+    // {1,2}
+    byte[] wxf = {56, 58, 102, 2, 115, 4, 76, 105, 115, 116, 67, 1, 67, 2};
+    IExpr expected = WL.deserialize(wxf);
+    assertEquals("{1,2}", expected.toString());
+
+    FutureTask<IExpr> task = new FutureTask<>(() -> deserializeAtTheBottom(wxf));
+    new Thread(null, task, "wxf-exhausted-stack", 256 * 1024).start();
+    assertEquals(expected, task.get());
+  }
+
+  /**
+   * Recurse until the stack overflows, then deserialize in the deepest frame which has room left for
+   * it.
+   */
+  private static IExpr deserializeAtTheBottom(byte[] wxf) {
+    try {
+      return deserializeAtTheBottom(wxf);
+    } catch (StackOverflowError soe) {
+      return WL.deserialize(wxf);
+    }
   }
 
   @Test

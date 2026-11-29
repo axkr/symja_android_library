@@ -115,14 +115,22 @@ public class WL {
 
   private static class ReadObject {
     /**
-     * The deepest nesting read. Each level costs stack frames; a deeper input is refused instead of
-     * overflowing the stack.
+     * The deepest nesting read. Each level costs stack frames, so a deeper input is refused. A thread
+     * with a small stack can run out before this depth; {@link #read()} refuses that input too.
      */
     private static final int MAX_DEPTH = 2048;
+
+    /**
+     * Input nested no deeper than this can't fill a stack by itself: if the stack overflows while
+     * reading it, the caller had already used the stack up.
+     */
+    private static final int SHALLOW_DEPTH = 64;
 
     byte[] array;
     int position;
     int depth;
+    /** The largest {@link #depth} reached so far. */
+    int deepest;
 
     public ReadObject(byte[] array) {
       this(array, 2);
@@ -367,6 +375,7 @@ public class WL {
      * Read an object from the input stream.
      *
      * @return {@link F#NIL} if the byte array is <code>null</code> or not valid.
+     * @throws StackOverflowError if the caller left too little stack to read the input
      */
     public IExpr read() {
       try {
@@ -374,6 +383,12 @@ public class WL {
       } catch (RuntimeException rex) {
         // truncated or corrupt input: an index past the end, a malformed number, an abort
         Errors.rethrowsInterruptException(rex);
+      } catch (StackOverflowError soe) {
+        if (deepest <= SHALLOW_DEPTH) {
+          // not the input's fault: the evaluation reports it as an exceeded recursion limit
+          throw soe;
+        }
+        // nested deeper than this thread's stack holds
       }
       return F.NIL;
     }
@@ -383,6 +398,7 @@ public class WL {
       if (++depth > MAX_DEPTH) {
         throw AbortException.ABORTED;
       }
+      deepest = Math.max(deepest, depth);
       try {
         return internalRead(array[position++]);
       } finally {
