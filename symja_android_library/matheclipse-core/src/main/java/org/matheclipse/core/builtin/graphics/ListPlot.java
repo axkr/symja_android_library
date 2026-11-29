@@ -57,6 +57,10 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
    */
   protected static IAST withDatasetRows(IAST ast) {
     IExpr rows = IASTDataset.normalizeDataset(ast.arg1());
+    if (rows.isNumericArray()) {
+      // a packed numeric array is plotted as the array it holds
+      rows = rows.normal(false);
+    }
     return rows == ast.arg1() ? ast : ast.setAtCopy(1, rows);
   }
 

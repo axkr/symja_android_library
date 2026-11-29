@@ -7965,7 +7965,19 @@ public class EvalEngine implements Serializable {
       ast.addFlag(Flag.IS_LISTABLE_THREADED);
       return F.NIL;
     }
+    if (listableHead == S.List && ast.exists(IExpr::isNumericArray)) {
+      // a numeric array isn't a scalar which is combined with every element of a list
+      ast.addFlag(Flag.IS_LISTABLE_THREADED);
+      return F.NIL;
+    }
     if (listableHead == S.List && ast.exists(x -> x instanceof ISparseArray)) {
+      if (ast.isTimes()) {
+        IExpr product =
+            org.matheclipse.core.expression.data.SparseArrayExpr.timesWithLists(ast, this);
+        if (product.isPresent()) {
+          return product;
+        }
+      }
       IAST converted = sparseAndListArgs(ast);
       if (converted.isPresent()) {
         return converted;
@@ -8132,12 +8144,16 @@ public class EvalEngine implements Serializable {
         sameDimensions = false;
       }
     }
-    if (sameDimensions) {
+    // a sum with a dense list of inexact numbers is dense
+    if (sameDimensions && !(ast.isPlus()
+        && ast.exists(x -> x.isList() && x.has(IExpr::isInexactNumber, false)))) {
       IASTMutable sparseCall = ast.copy();
       for (int i = 1; i < ast.size(); i++) {
         final IExpr argument = ast.get(i);
         if (argument.isList()) {
-          SparseArrayExpr sparseArray = SparseArrayExpr.newDenseList((IAST) argument, F.C0);
+          SparseArrayExpr sparseArray = SparseArrayExpr.isFullArray(argument, dimensions, 0)
+              ? SparseArrayExpr.newDenseList((IAST) argument, F.C0)
+              : null;
           if (sparseArray == null) {
             sparseCall = null;
             break;

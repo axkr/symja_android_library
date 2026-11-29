@@ -6434,6 +6434,16 @@ public class S {
       S.initFinalSymbol("ContinuousWaveletTransform", ID.ContinuousWaveletTransform);
 
   /**
+   * ContourIntegrate(x) - TODO describe `ContourIntegrate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ContourIntegrate.md">ContourIntegrate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ContourIntegrate =
+      S.initFinalSymbol("ContourIntegrate", ID.ContourIntegrate);
+
+  /**
    * ContourLabels(x) - TODO describe `ContourLabels`.
    * 
    * @see <a href=

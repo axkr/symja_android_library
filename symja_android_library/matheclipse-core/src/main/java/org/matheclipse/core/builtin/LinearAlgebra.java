@@ -9651,6 +9651,9 @@ public final class LinearAlgebra {
     return F.evalExpand(lu.getDeterminant());
   }
 
+  /** The size from which on the determinant of a constant matrix isn't kept expanded. */
+  private static final long MAX_CONSTANT_EXPAND_LEAVES = 250;
+
   /**
    * Determinant of a matrix with symbolic entries, by a memoized division-free Laplace expansion.
    *
@@ -9668,6 +9671,17 @@ public final class LinearAlgebra {
       return F.NIL;
     }
     final IExpr expanded = engine.evaluate(F.Expand(det));
+    if (expanded.isNumericFunction(true)
+        && expanded.leafCount() >= MAX_CONSTANT_EXPAND_LEAVES) {
+      // a large determinant of constants which doesn't cancel is left as the shorter sum of
+      // products: bringing it over one denominator multiplies the radicals of all terms
+      final IExpr products = engine.evaluate(det);
+      final IExpr shorter = products.leafCount() < expanded.leafCount() ? products : expanded;
+      // one which may be zero is brought over one denominator to show it
+      return engine.evaluate(F.PossibleZeroQ(expanded)).isTrue()
+          ? engine.evaluate(F.Together(shorter))
+          : shorter;
+    }
     if (hasDenominator(matrix, engine)) {
       // the entries carry denominators, so the expansion is a sum of fractions; report the single
       // cancelled fraction instead

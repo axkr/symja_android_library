@@ -7,6 +7,7 @@ import java.io.ObjectOutput;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.Map.Entry;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.hipparchus.Field;
@@ -22,6 +23,7 @@ import org.hipparchus.linear.OpenMapRealVector;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
 import org.hipparchus.util.MathUtils;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.CombinatoricUtil;
 import org.matheclipse.core.eval.Errors;
@@ -39,6 +41,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMap;
@@ -1329,6 +1332,10 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
       } else if (lhs1.toIntDefault() > 0) {
         depth = 1;
         dimension = new int[depth];
+      } else if (defaultDimension > 0) {
+        // a position pattern and a scalar dimension n: a vector of length n
+        depth = 1;
+        dimension = new int[depth];
       }
       if (dimension != null && defaultDimension > 0) {
         // a scalar dimension n for positions of rank r means the dimensions {n, ..., n}, also if
@@ -1778,6 +1785,32 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
   }
 
   /**
+   * Whether a position pattern of a vector is written for the position as a list:
+   * <code>{i_}</code>, <code>{2}|{4}</code>, <code>x_List</code> or one of these with a condition,
+   * a test or a name. Any other pattern is written for the index itself, like
+   * <code>i_?EvenQ</code>.
+   */
+  private static boolean isListPositionPattern(IExpr lhs) {
+    if (lhs.isList()) {
+      return true;
+    }
+    if (lhs instanceof IPatternObject) {
+      return ((IPatternObject) lhs).getHeadTest() == S.List;
+    }
+    if (lhs.isAST(S.Condition, 3) || lhs.isAST(S.PatternTest, 3)
+        || lhs.isAST(S.HoldPattern, 2)) {
+      return isListPositionPattern(lhs.first());
+    }
+    if (lhs.isAST(S.Pattern, 3)) {
+      return isListPositionPattern(lhs.second());
+    }
+    if (lhs.isAST(S.Alternatives) || lhs.isAST(S.Except)) {
+      return ((IAST) lhs).exists(x -> isListPositionPattern(x));
+    }
+    return false;
+  }
+
+  /**
    * Fill the sparse array by evaluating the rules left-hand-side as a pattern-matching expression.
    *
    * @param trie the internal trie structure of the sparse array
@@ -1807,18 +1840,23 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
     IPatternMap patternMap = matcher.getPatternMap();
     IExpr[] patternValuesArray = patternMap.copyPattern();
 
+    // a position of a vector may be written as the index itself: i_?EvenQ matches 2, not {2}
+    final boolean scalarIndex = depth == 1 && !isListPositionPattern(ruleLHS);
     patternPositionsRecursive(trie, dimension, engine, matcher, positionList, 0, positionsKey,
-        patternMap, patternValuesArray);
+        patternMap, patternValuesArray, scalarIndex);
 
     return true;
   }
 
   private static void patternPositionsRecursive(final Trie<int[], IExpr> trie, int[] dimension,
       EvalEngine engine, PatternMatcherAndEvaluator matcher, IASTMutable positionList, int pointer,
-      int[] positionsKey, IPatternMap patternMap, IExpr[] patternValuesArray) {
+      int[] positionsKey, IPatternMap patternMap, IExpr[] patternValuesArray,
+      boolean scalarIndex) {
     if (pointer == dimension.length) {
+      engine.checkTimeLimit();
       try {
-        IExpr result = matcher.eval(positionList, engine);
+        IExpr result =
+            matcher.eval(scalarIndex ? positionList.arg1() : positionList.copy(), engine);
         if (result.isPresent()) {
           trie.putIfAbsent(positionsKey.clone(), result);
         }
@@ -1830,7 +1868,7 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
         positionsKey[pointer] = i;
         positionList.set(pointer + 1, F.ZZ(i));
         patternPositionsRecursive(trie, dimension, engine, matcher, positionList, pointer + 1,
-            positionsKey, patternMap, patternValuesArray);
+            positionsKey, patternMap, patternValuesArray, scalarIndex);
       }
     }
   }
@@ -2491,6 +2529,119 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
   }
 
   /**
+   * A product of sparse arrays with the background <code>0</code>, of nested lists of the same
+   * dimensions and of scalars: the zeros of a sparse array are zeros of the product, so only the
+   * positions which the sparse arrays store are computed and the background stays <code>0</code>.
+   *
+   * @return {@link F#NIL} if the product isn't of this kind
+   */
+  public static @AllowNIL IExpr timesWithLists(IAST ast, EvalEngine engine) {
+    int[] dimension = null;
+    boolean lists = false;
+    boolean sparse = false;
+    for (int i = 1; i < ast.size(); i++) {
+      IExpr arg = ast.get(i);
+      final int[] d;
+      if (arg instanceof SparseArrayExpr) {
+        if (!((SparseArrayExpr) arg).fDefaultValue.equals(F.C0)) {
+          return F.NIL;
+        }
+        sparse = true;
+        d = ((SparseArrayExpr) arg).fDimension;
+      } else if (arg.isList()) {
+        lists = true;
+        d = LinearAlgebraUtil.dimensions((IAST) arg).toIntArray();
+        if (!isFullArray(arg, d, 0)) {
+          // a ragged list has sublists where the sparse arrays have elements
+          return F.NIL;
+        }
+      } else if (arg.isAssociation() || arg.isSparseArray()) {
+        return F.NIL;
+      } else if (arg.isIndeterminate() || arg.isDirectedInfinity()) {
+        // the product of an infinite scalar and the background 0 isn't 0
+        return F.NIL;
+      } else {
+        continue;
+      }
+      if (dimension == null) {
+        dimension = d;
+      } else if (!Arrays.equals(dimension, d)) {
+        return F.NIL;
+      }
+    }
+    if (!lists || !sparse) {
+      return F.NIL;
+    }
+    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
+    int count = 0;
+    for (int[] key : storedPositions(ast, engine)) {
+      if ((++count & 1023) == 0) {
+        engine.checkTimeLimit();
+      }
+      IASTMutable call = ast.copy();
+      boolean zero = false;
+      for (int j = 1; j < ast.size(); j++) {
+        IExpr value = valueAt(ast.get(j), key);
+        // an exact zero factor gives the background
+        zero |= value.equals(F.C0);
+        call.set(j, value);
+      }
+      IExpr product = zero ? F.C0 : engine.evaluate(call);
+      if (!product.equals(F.C0)) {
+        trie.put(key, product);
+      }
+    }
+    return new SparseArrayExpr(trie, dimension.clone(), F.C0, false);
+  }
+
+  /**
+   * Whether the nested list has exactly the given dimensions, with neither a list nor an array as
+   * an element.
+   */
+  public static boolean isFullArray(IExpr arg, int[] dimension, int level) {
+    if (level == dimension.length) {
+      return !arg.isList() && !arg.isSparseArray();
+    }
+    return arg.isList() && arg.argSize() == dimension[level]
+        && ((IAST) arg).forAll(x -> isFullArray(x, dimension, level + 1));
+  }
+
+  /** The positions which at least one of the sparse array arguments of <code>ast</code> stores. */
+  private static Iterable<int[]> storedPositions(IAST ast, EvalEngine engine) {
+    TreeSet<int[]> positions = new TreeSet<int[]>(Arrays::compare);
+    int count = 0;
+    for (int i = 1; i < ast.size(); i++) {
+      if (ast.get(i) instanceof SparseArrayExpr) {
+        for (TrieNode<int[], IExpr> entry : ((SparseArrayExpr) ast.get(i)).fData.nodeSet()) {
+          if ((++count & 1023) == 0) {
+            engine.checkTimeLimit();
+          }
+          positions.add(entry.getKey());
+        }
+      }
+    }
+    return positions;
+  }
+
+  /**
+   * The element at the position <code>key</code> of a sparse array or of a nested list; a scalar is
+   * the same at every position.
+   */
+  private static IExpr valueAt(IExpr arg, int[] key) {
+    if (arg instanceof SparseArrayExpr) {
+      SparseArrayExpr array = (SparseArrayExpr) arg;
+      IExpr stored = array.fData.get(key);
+      return stored != null ? stored : array.fDefaultValue;
+    }
+    if (arg.isList()) {
+      for (int index : key) {
+        arg = ((IAST) arg).get(index);
+      }
+    }
+    return arg;
+  }
+
+  /**
    * A listable function of sparse arrays of the same dimensions and of scalars, element by
    * element: the function of the default values at the positions where no array stores a value,
    * and of the stored values or the defaults at the union of the stored positions, which all stay
@@ -2529,39 +2680,24 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
     // Plus and Times of numbers without the evaluation of a call
     final boolean arithmetic = ast.isPlus() || ast.isTimes();
     int count = 0;
-    for (int i = 1; i < ast.size(); i++) {
-      if (!(ast.get(i) instanceof SparseArrayExpr)) {
-        continue;
+    for (int[] key : storedPositions(ast, engine)) {
+      if ((++count & 1023) == 0) {
+        engine.checkTimeLimit();
       }
-      for (TrieNode<int[], IExpr> entry : ((SparseArrayExpr) ast.get(i)).fData.nodeSet()) {
-        int[] key = entry.getKey();
-        if (trie.get(key) != null) {
-          // the position of an earlier array: every stored position of the result is stored
-          continue;
+      IASTMutable call = ast.copy();
+      IExpr numeric = arithmetic ? (ast.isPlus() ? F.C0 : F.C1) : F.NIL;
+      for (int j = 1; j < ast.size(); j++) {
+        IExpr value = valueAt(ast.get(j), key);
+        call.set(j, value);
+        if (numeric.isPresent()) {
+          numeric = value.isNumber()
+              ? (ast.isPlus() ? ((INumber) numeric).plus((INumber) value)
+                  : ((INumber) numeric).times((INumber) value))
+              : F.NIL;
         }
-        if ((++count & 1023) == 0) {
-          engine.checkTimeLimit();
-        }
-        IASTMutable call = ast.copy();
-        IExpr numeric = arithmetic ? (ast.isPlus() ? F.C0 : F.C1) : F.NIL;
-        for (int j = 1; j < ast.size(); j++) {
-          IExpr value = ast.get(j);
-          if (value instanceof SparseArrayExpr) {
-            SparseArrayExpr array = (SparseArrayExpr) value;
-            IExpr stored = array.fData.get(key);
-            value = stored != null ? stored : array.fDefaultValue;
-            call.set(j, value);
-          }
-          if (numeric.isPresent()) {
-            numeric = value.isNumber()
-                ? (ast.isPlus() ? ((INumber) numeric).plus((INumber) value)
-                    : ((INumber) numeric).times((INumber) value))
-                : F.NIL;
-          }
-        }
-        // a position stored in one of the arrays stays stored, also with the default value
-        trie.put(key, numeric.isPresent() ? numeric : engine.evaluate(call));
       }
+      // a position stored in one of the arrays stays stored, also with the default value
+      trie.put(key, numeric.isPresent() ? numeric : engine.evaluate(call));
     }
     return new SparseArrayExpr(trie, dimension.clone(), defaultValue, false);
   }

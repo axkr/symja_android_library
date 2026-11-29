@@ -50,7 +50,6 @@ import org.matheclipse.core.interfaces.IEvaluator;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.IInteger;
-import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
@@ -1228,31 +1227,79 @@ public class StatisticsFunctions {
         // the bins [xMin+k*dx, xMin+(k+1)*dx) which lie completely below xMax
         return binCountsSteps(vector, xMin, (int) (((long) xMax - xMin) / dx), dx);
       }
-      double dxDouble = arg2.evalfNaN();
-      if (Double.isNaN(dxDouble)) {
+      return binCountsWidth(vector, arg2, engine);
+    }
+
+    /**
+     * <code>Floor</code> or <code>Ceiling</code> of a quotient of the bin arithmetic. A machine
+     * number is rounded as it is: <code>0.3/0.1</code> lies below <code>3</code>, so that
+     * <code>0.3</code> belongs to the bin which ends at <code>3*0.1</code>.
+     *
+     * @return {@link Config#INVALID_LONG} if the result is no machine size integer
+     */
+    private static long roundedBin(IBuiltInSymbol round, IReal quotient, EvalEngine engine) {
+      if (quotient.isMachineNumber()) {
+        double value = quotient.doubleValue();
+        value = round == S.Floor ? Math.floor(value) : Math.ceil(value);
+        return Math.abs(value) < 1.0e15 ? (long) value : Config.INVALID_LONG;
+      }
+      return round.of(engine, quotient).toLongDefault();
+    }
+
+    /**
+     * The counts of the data in the bins <code>[k*dx, (k+1)*dx)</code> which cover the data: from
+     * <code>Ceiling(min-dx, dx)</code> to <code>Floor(max+dx, dx)</code>. An exact rational width
+     * bins exact data exactly; with inexact data, or another real width, the width is taken in
+     * machine precision.
+     */
+    private static @AllowNIL IExpr binCountsWidth(IAST vector, IExpr width, EvalEngine engine) {
+      IExpr value = width.isReal() ? width : engine.evalN(width);
+      if (!value.isReal()) {
+        // The bin specification `1` is invalid for the given data.
+        return Errors.printMessage(S.BinCounts, "bins", F.list(width), engine);
+      }
+      if (!((IReal) value).isPositive() || vector.argSize() < 1) {
         return F.NIL;
       }
-      INum dxNum = F.num(dxDouble);
-      IExpr dXMax = S.Max.of(engine, vector);
-      int xMax = S.Floor.of(engine, F.Divide(F.Plus(dXMax, arg2), arg2)).toIntDefault();
-      if (xMax < 0) {
+      if (vector.exists(x -> x.isInexactNumber())) {
+        value = F.num(((IReal) value).doubleValue());
+      }
+      final IReal dx = (IReal) value;
+      IReal min = (IReal) vector.arg1();
+      IReal max = min;
+      for (int i = 2; i < vector.size(); i++) {
+        IReal x = (IReal) vector.get(i);
+        if (x.isLT(min)) {
+          min = x;
+        }
+        if (max.isLT(x)) {
+          max = x;
+        }
+      }
+      // the bounds are rounded as written: with machine numbers min-dx is a little off a multiple
+      long start = roundedBin(S.Ceiling, ((IReal) min.subtract(dx)).divideBy(dx), engine);
+      long end = roundedBin(S.Floor, max.add(dx).divideBy(dx), engine);
+      if (start == Config.INVALID_LONG || end == Config.INVALID_LONG) {
         return F.NIL;
       }
-      final int capacity = xMax;
+      final long capacity = end - start;
+      if (capacity <= 0) {
+        return F.NIL;
+      }
       if (capacity > Config.MAX_AST_SIZE) {
         ASTElementLimitExceeded.throwIt(capacity);
       }
-      int[] res = new int[capacity];
+      int[] res = new int[(int) capacity];
       for (int i = 1; i < vector.size(); i++) {
-        IExpr temp = vector.get(i);
-        int index = S.Floor.of(engine, (((IReal) temp).divide(dxNum))).toIntDefault();
-        if (F.isNotPresent(index)) {
+        engine.checkTimeLimit();
+        long index = roundedBin(S.Floor, ((IReal) vector.get(i)).divideBy(dx), engine);
+        if (index == Config.INVALID_LONG) {
           return F.NIL;
         }
-        if (index < 0 || index >= res.length) {
-          continue;
+        index -= start;
+        if (index >= 0 && index < res.length) {
+          res[(int) index]++;
         }
-        res[index]++;
       }
       return F.mapRange(0, res.length, i -> F.ZZ(res[i]));
     }

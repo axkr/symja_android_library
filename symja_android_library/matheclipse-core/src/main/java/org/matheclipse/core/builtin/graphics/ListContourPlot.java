@@ -37,6 +37,10 @@ public class ListContourPlot extends ContourPlot {
     }
 
     IExpr dataArg = ast.arg1();
+    if (dataArg.isNumericArray()) {
+      dataArg = dataArg.normal(false);
+      ast = ast.setAtCopy(1, dataArg);
+    }
     if (!dataArg.isList()) {
       // `1` must be a valid array.
       return Errors.printMessage(S.ListContourPlot, "arrayerr", F.list(dataArg), engine);

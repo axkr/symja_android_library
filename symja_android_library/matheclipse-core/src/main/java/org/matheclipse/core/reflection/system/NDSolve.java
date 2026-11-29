@@ -29,6 +29,7 @@ import org.hipparchus.ode.nonstiff.LutherIntegrator;
 import org.hipparchus.ode.nonstiff.MidpointIntegrator;
 import org.hipparchus.ode.sampling.ODEStateInterpolator;
 import org.hipparchus.ode.sampling.ODEStepHandler;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -1198,6 +1199,55 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     result.append(expr);
   }
 
+  /**
+   * The functions which are differentiated in the equations but not asked for, if all the functions
+   * asked for are among the differentiated ones; an empty list otherwise.
+   */
+  private static IAST unrequestedFunctions(IAST ast) {
+    IAST unknowns = NDSolveValue.unknownFunctions(ast.arg1());
+    IAST requested = ast.arg2().makeList();
+    if (requested.argSize() == 0 || unknowns.argSize() <= requested.argSize()
+        || !requested.forAll(f -> unknowns.indexOf(f.isAST() ? f.head() : f) > 0)) {
+      return F.CEmptyList;
+    }
+    IASTAppendable others = F.ListAlloc(unknowns.argSize());
+    for (IExpr unknown : unknowns) {
+      if (!requested.exists(f -> unknown.equals(f.isAST() ? f.head() : f))) {
+        others.append(unknown);
+      }
+    }
+    return others;
+  }
+
+  /**
+   * Solve a system in which only some of the dependent functions are asked for: solve for all of
+   * them and hand back the requested ones.
+   */
+  private static @AllowNIL IExpr solveSubset(IAST ast, IAST others, final IExpr[] options,
+      EvalEngine engine, boolean ruleForm) {
+    IAST requested = ast.arg2().makeList();
+    IASTAppendable all = requested.copyAppendable();
+    all.appendArgs(others);
+    IExpr solution = solve(ast.setAtCopy(2, all), options, engine, true);
+    if (!solution.isListOfLists() || solution.argSize() < 1) {
+      return F.NIL;
+    }
+    IASTAppendable result = F.ListAlloc(solution.argSize());
+    for (IExpr rules : (IAST) solution) {
+      IASTAppendable kept = F.ListAlloc(requested.argSize());
+      for (IExpr rule : (IAST) rules) {
+        if (rule.isRuleAST() && requested.indexOf(rule.first()) > 0) {
+          kept.append(rule);
+        }
+      }
+      result.append(kept);
+    }
+    if (ruleForm) {
+      return result;
+    }
+    return engine.evaluate(F.ReplaceAll(ast.arg2(), result.arg1()));
+  }
+
   static IExpr solve(IAST ast, final IExpr[] options, EvalEngine engine, boolean ruleForm) {
     if (!ast.arg3().isList()) {
       return F.NIL;
@@ -1223,6 +1273,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     if (ast.arg2().makeList().exists(NDSolve::isDerivativeCall)) {
       // solved for the functions, whose derivatives are asked for; not tried a second time
       return solveForDerivatives(ast, options, engine, ruleForm);
+    }
+    if (!(ast.argSize() >= 4 && ast.arg4().isList())) {
+      IAST others = unrequestedFunctions(ast);
+      if (others.argSize() > 0) {
+        return solveSubset(ast, others, options, engine, ruleForm);
+      }
     }
     // the equations are integrated in machine numbers: a number of arbitrary precision, like a
     // literal of 17 or more digits, would only make every evaluation of a right hand side slow

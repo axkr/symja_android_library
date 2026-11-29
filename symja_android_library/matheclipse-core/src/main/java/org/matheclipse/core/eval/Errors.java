@@ -167,6 +167,9 @@ public class Errors {
       "The second argument `1` of Element should be one of: Primes, Integers, Rationals, Algebraics, Reals, Complexes or Booleans.", //
       "bfun", "`1` is not a boolean-valued pure function.", //
       "bldim", "The arguments `1` and `2` do not have compatible dimensions.", //
+      "bins", "The bin specification `1` is invalid for the given data.", //
+      "bnadis", "The function `1` does not currently support traversal of NumericArray objects. "
+          + "Consider using Normal to convert NumericArray objects to normal expressions.", //
       "bmod", "Modulus `1` must be an integer or an irreducible univariate polynomial.", //
       "cadop", "`1` is not a valid CylindricalDecomposition output specification.", //
       "newls",

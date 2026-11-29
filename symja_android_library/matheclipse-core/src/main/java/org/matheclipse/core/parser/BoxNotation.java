@@ -140,6 +140,10 @@ public final class BoxNotation {
    * @return <code>null</code> if the text has no reading
    */
   public static IExpr boxes(String text, SourceParser parser) {
+    if (text.trim().isEmpty()) {
+      // \(\) is the empty box
+      return F.stringx("");
+    }
     try {
       return new BoxNotation(parser).notation(text);
     } catch (Unreadable | SyntaxError e) {
@@ -1141,6 +1145,9 @@ public final class BoxNotation {
       return "Derivative[" + orders + "][" + base + "]";
     }
     String script = source(scriptBox);
+    if (drawsNothing(script)) {
+      script = "Null";
+    }
     if (drawsNothing(base)) {
       // a prefix script has an empty base
       return "Superscript[\"\", " + script + "]";
@@ -1155,6 +1162,10 @@ public final class BoxNotation {
   private String subscriptSource(IExpr baseBox, IExpr scriptBox) {
     String base = source(baseBox);
     String script = source(scriptBox);
+    if (drawsNothing(script)) {
+      // an empty script box
+      script = "Null";
+    }
     String part = script.trim();
     if (part.length() >= 2 && ((part.charAt(0) == '〚' && part.endsWith("〛"))
         || (part.charAt(0) == '⟦' && part.endsWith("⟧")))) {

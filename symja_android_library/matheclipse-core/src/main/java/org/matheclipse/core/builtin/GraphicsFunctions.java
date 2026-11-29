@@ -309,6 +309,19 @@ public class GraphicsFunctions {
           return function == S.Identity ? shown : engine.evaluate(F.unaryAST1(function, shown));
         }
       }
+      for (int i = 1; i < ast.size(); i++) {
+        IExpr arg = ast.get(i);
+        if (arg.isAST(S.Labeled) && arg.argSize() >= 2
+            && (arg.first().isAST(S.Graphics) || arg.first().isAST(S.Graphics3D))) {
+          // the labels of a labeled graphic stay around the combined picture
+          IExpr shown = engine.evaluate(ast.setAtCopy(i, arg.first()));
+          if (!shown.isAST(S.Graphics) && !shown.isAST(S.Graphics3D) && !shown.isAST(S.Labeled)
+              && !shown.isAST(S.Legended)) {
+            return F.NIL;
+          }
+          return ((IAST) arg).setAtCopy(1, shown);
+        }
+      }
       IASTAppendable graphics = F.ListAlloc(ast.argSize());
       IASTAppendable options = F.ListAlloc();
       IASTAppendable legends = F.ListAlloc();

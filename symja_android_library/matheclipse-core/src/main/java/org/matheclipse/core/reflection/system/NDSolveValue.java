@@ -68,7 +68,7 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
   }
 
   /** The function symbols <code>f</code> of the derivatives <code>f'</code> in the equations. */
-  private static IAST unknownFunctions(IExpr equations) {
+  static IAST unknownFunctions(IExpr equations) {
     java.util.Set<IExpr> heads = new java.util.LinkedHashSet<IExpr>();
     equations.has(x -> {
       if (x.isAST() && x.head().isAST(S.Derivative) && x.argSize() == 1

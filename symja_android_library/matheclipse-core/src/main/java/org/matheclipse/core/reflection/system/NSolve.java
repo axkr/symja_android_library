@@ -6,6 +6,7 @@ import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.solvers.AllowedSolution;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.exception.MathRuntimeException;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -108,6 +109,14 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       return repeatedRoots;
     }
     if (precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
+      IExpr trigonometric = solveTrigonometricSystem(ast, engine);
+      if (trigonometric == S.$Failed) {
+        // The system cannot be solved with the methods available to NSolve.
+        return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+      }
+      if (trigonometric.isPresent()) {
+        return trigonometric;
+      }
       IExpr bounded = rootsInBoundedInterval(ast, engine);
       if (bounded.isPresent()) {
         return bounded;
@@ -160,6 +169,151 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     return Solve.sortNumericSolutions(Solve.withNumericValues(result,
         value -> engine.evaluate(F.N(value, precision))));
+  }
+
+  /**
+   * A system in which unknowns occur only as <code>Cos(v)</code> and
+   * <code>Sin(v)</code> is polynomial in these cosines and sines. Each pair is solved for as two
+   * unknowns with <code>c^2+s^2==1</code>, and every solution is mapped back to the principal angle
+   * of <code>v</code>, so that the result lists all solutions modulo <code>2*Pi</code>.
+   *
+   * @return the solutions; {@link S#$Failed} if two or more angles have a continuum of solutions,
+   *         which no list of single points describes; or {@link F#NIL} if the system isn't of this
+   *         kind or its solutions aren't finitely many numbers
+   */
+  private static @AllowNIL IExpr solveTrigonometricSystem(IAST ast, EvalEngine engine) {
+    if (ast.argSize() < 2 || ast.argSize() > 3 || (ast.argSize() == 3 && ast.arg3() != S.Reals)) {
+      return F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    if (variables.argSize() < 1 || !variables.forAll(x -> x.isSymbol())) {
+      return F.NIL;
+    }
+    IExpr system = ast.arg1().isEqual() ? F.list(ast.arg1()) : ast.arg1();
+    if (!system.isList() && !system.isAnd()) {
+      return F.NIL;
+    }
+    if (!((IAST) system).forAll(x -> x.isEqual() && x.argSize() == 2)) {
+      return F.NIL;
+    }
+    IAST equations = (IAST) system;
+    final int n = variables.argSize();
+    final IExpr[] cos = new IExpr[n];
+    final IExpr[] sin = new IExpr[n];
+    IASTAppendable rules = F.ListAlloc();
+    IASTAppendable unknowns = F.ListAlloc();
+    IASTAppendable polynomials = F.ListAlloc();
+    int angles = 0;
+    for (int i = 0; i < n; i++) {
+      final IExpr v = variables.get(i + 1);
+      final IExpr cosV = F.Cos(v);
+      final IExpr sinV = F.Sin(v);
+      if (equations.has(x -> x.equals(cosV) || x.equals(sinV), false)) {
+        angles++;
+        cos[i] = F.Dummy("NSolve$c" + i);
+        sin[i] = F.Dummy("NSolve$s" + i);
+        rules.append(F.Rule(cosV, cos[i]));
+        rules.append(F.Rule(sinV, sin[i]));
+        unknowns.append(cos[i]);
+        unknowns.append(sin[i]);
+        polynomials.append(F.Equal(F.Plus(F.Sqr(cos[i]), F.Sqr(sin[i])), F.C1));
+      } else {
+        unknowns.append(v);
+      }
+    }
+    if (angles < 1) {
+      return F.NIL;
+    }
+    for (IExpr equation : equations) {
+      IExpr substituted = F.subst(equation, rules);
+      // an angle which occurs outside of its cosine and sine leaves a transcendental equation
+      for (int i = 0; i < n; i++) {
+        if (cos[i] != null && !substituted.isFree(variables.get(i + 1))) {
+          return F.NIL;
+        }
+      }
+      IExpr difference = engine.evaluate(F.Subtract(substituted.first(), substituted.second()));
+      if (!difference.isPolynomial(unknowns)) {
+        return F.NIL;
+      }
+      polynomials.append(substituted);
+    }
+    IAST call = ast.argSize() == 3 ? F.ternaryAST3(S.NSolve, polynomials, unknowns, S.Reals)
+        : F.binaryAST2(S.NSolve, polynomials, unknowns);
+    IExpr solutions = engine.evalQuiet(call);
+    if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+      return F.NIL;
+    }
+    if (angles > 1 && ((IAST) solutions)
+        .exists(solution -> hasFreeAngle((IAST) solution, cos, sin))) {
+      return S.$Failed;
+    }
+    IASTAppendable result = F.ListAlloc(solutions.argSize());
+    for (IExpr solution : (IAST) solutions) {
+      if (solution.argSize() != unknowns.argSize()
+          || !((IAST) solution).forAll(r -> r.isRuleAST() && r.second().isNumber())) {
+        // a family of solutions isn't a finite list of angles
+        return F.NIL;
+      }
+      IASTAppendable mapped = F.ListAlloc(n);
+      for (int i = 0; i < n; i++) {
+        final IExpr v = variables.get(i + 1);
+        if (cos[i] == null) {
+          mapped.append(F.Rule(v, v.replaceAll((IAST) solution).orElse(v)));
+          continue;
+        }
+        IExpr c = cos[i].replaceAll((IAST) solution).orElse(cos[i]);
+        IExpr s = sin[i].replaceAll((IAST) solution).orElse(sin[i]);
+        mapped.append(F.Rule(v, angle((INumber) c, (INumber) s)));
+      }
+      if (!result.exists(other -> sameSolution((IAST) other, mapped))) {
+        result.append(mapped);
+      }
+    }
+    return Solve.sortNumericSolutions(result);
+  }
+
+  /** Whether the solution leaves the cosine or the sine of an angle undetermined. */
+  private static boolean hasFreeAngle(IAST solution, IExpr[] cos, IExpr[] sin) {
+    for (int i = 0; i < cos.length; i++) {
+      final IExpr c = cos[i];
+      final IExpr s = sin[i];
+      if (c != null && (!solution.exists(r -> r.isRuleAST() && r.first().equals(c))
+          || !solution.exists(r -> r.isRuleAST() && r.first().equals(s)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The principal angle with the cosine <code>c</code> and the sine <code>s</code>. */
+  private static IExpr angle(INumber c, INumber s) {
+    final double cRe = c.reDoubleValue();
+    final double cIm = c.imDoubleValue();
+    final double sRe = s.reDoubleValue();
+    final double sIm = s.imDoubleValue();
+    if (Math.abs(cIm) <= NOISE * Math.max(1.0, Math.abs(cRe))
+        && Math.abs(sIm) <= NOISE * Math.max(1.0, Math.abs(sRe))) {
+      // a sine which is zero up to rounding errors mustn't decide between Pi and -Pi
+      final double sine = Math.abs(sRe) <= NOISE ? 0.0 : sRe;
+      return F.num(Math.atan2(sine, cRe));
+    }
+    // E^(I*x) = c+I*s and E^(-I*x) = c-I*s have the product 1: the logarithm of the one of the
+    // larger modulus loses no digits by cancellation
+    final double plusRe = cRe - sIm;
+    final double plusIm = cIm + sRe;
+    final double minusRe = cRe + sIm;
+    final double minusIm = cIm - sRe;
+    final double plus = Math.hypot(plusRe, plusIm);
+    final double minus = Math.hypot(minusRe, minusIm);
+    double re = plus >= minus ? Math.atan2(plusIm, plusRe) : -Math.atan2(minusIm, minusRe);
+    final double im = plus >= minus ? -Math.log(plus) : Math.log(minus);
+    if (re <= NOISE - Math.PI) {
+      // the real part of the principal angle lies in (-Pi, Pi]
+      re = Math.PI;
+    }
+    // adding 0.0 turns -0.0 into 0.0
+    return F.complexNum(re + 0.0, im);
   }
 
   /**

@@ -1237,6 +1237,10 @@ public class StructureFunctions {
       IExpr arg1 = ast.arg1();
       // a Dataset walks as rows, not as a structure - see IASTDataset#normalizeDataset
       IExpr arg2 = IASTDataset.normalizeDataset(ast.arg2());
+      if (arg2.isNumericArray()) {
+        // The function `1` does not currently support traversal of NumericArray objects.
+        return Errors.printMessage(S.Map, "bnadis", F.list(S.Map), engine);
+      }
       if (ast.isAST2()) {
         if (arg2.isSparseArray()) {
           return ((ISparseArray) arg2).map(x -> F.unaryAST1(arg1, x));

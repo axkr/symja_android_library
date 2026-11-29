@@ -21641,8 +21641,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "failed");
     check("Check(BinLists({}, 3), failed)", //
         "failed");
+    // the bins [3,6), [6,9) which cover the data, as in BinLists
     check("BinCounts({5, u, 6}, 3)", //
-        "{0,1,1}");
+        "{1,1}");
   }
 
   @Test

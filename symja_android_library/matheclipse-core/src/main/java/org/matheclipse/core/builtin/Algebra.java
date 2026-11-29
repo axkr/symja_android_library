@@ -7018,7 +7018,18 @@ public class Algebra {
         }
       }
       if (arg1.isAST()) {
+        IExpr radicals = withoutRadicalContent(arg1, engine);
+        if (radicals.isPresent()) {
+          arg1 = engine.evaluate(radicals);
+          if (!arg1.isAST()) {
+            return arg1;
+          }
+        }
         IExpr together = engine.evaluate(AlgebraUtil.togetherExpr(arg1, engine));
+        IExpr shared = cancelSharedRadical(together, engine);
+        if (shared.isPresent()) {
+          together = shared;
+        }
         if ((together.isTimes() || together.isPower())
             && hasUnexpandedSumFactor(together, engine)) {
           // b/(b*(b*e)/(b*(1-e)+b*e)-...) is b/(b*(1-e)+b*e) after one pass, and 1 after two
@@ -7049,6 +7060,123 @@ public class Algebra {
         return together;
       }
       return arg1;
+    }
+
+    /**
+     * Cancel a radical <code>p^r</code> of a sum <code>p</code> which every term of the numerator
+     * shares with the power of <code>p</code>, or of a rational multiple of <code>p</code>, in the
+     * denominator: <code>(a*Sqrt(1+c)+b*Sqrt(1+c))/(2+2*c)</code> is
+     * <code>(a+b)/(2*Sqrt(1+c))</code>.
+     *
+     * @return {@link F#NIL} if there is no shared radical
+     */
+    private static @AllowNIL IExpr cancelSharedRadical(IExpr fraction, EvalEngine engine) {
+      if (!fraction.isTimes()) {
+        return F.NIL;
+      }
+      IAST factors = (IAST) fraction;
+      for (int j = 1; j < factors.size(); j++) {
+        if (!factors.get(j).isPlus()) {
+          continue;
+        }
+        IAST sum = (IAST) factors.get(j);
+        IExpr radical = radicalFactor(sum.arg1());
+        if (radical.isNIL() || !sum.forAll(term -> {
+          IExpr other = radicalFactor(term);
+          return other.isPresent() && other.equals(radical);
+        })) {
+          continue;
+        }
+        final IExpr p = radical.base();
+        for (int i = 1; i < factors.size(); i++) {
+          IExpr factor = factors.get(i);
+          if (!factor.isPower() || !factor.base().isPlus() || !factor.exponent().isInteger()
+              || !factor.exponent().isNegative()) {
+            continue;
+          }
+          IExpr multiple = factor.base().equals(p) ? F.C1
+              : engine.evaluate(F.Cancel(F.Divide(factor.base(), p)));
+          if (!multiple.isRational()) {
+            continue;
+          }
+          IExpr inverse = engine.evaluate(F.Power(radical, F.CN1));
+          IASTAppendable result = factors.copyAppendable();
+          result.set(j, engine.evaluate(sum.map(term -> F.Times(inverse, term), 1)));
+          result.set(i, F.Power(p, F.Plus(factor.exponent(), radical.exponent())));
+          if (!multiple.isOne()) {
+            result.append(F.Power(multiple, factor.exponent()));
+          }
+          return engine.evaluate(result);
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The first factor <code>p^r</code> of <code>term</code> with a sum <code>p</code> and
+     * <code>0 &lt; r &lt; 1</code>.
+     */
+    private static @AllowNIL IExpr radicalFactor(IExpr term) {
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+        if (factor.isPower() && factor.base().isPlus() && factor.exponent().isFraction()
+            && factor.exponent().isPositive()
+            && ((IRational) factor.exponent()).isLT(F.C1)) {
+          return factor;
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * Take the numeric content of the base of a radical out of the radical:
+     * <code>Sqrt(4+4*c)</code> becomes <code>2*Sqrt(1+c)</code> and <code>Sqrt(2+2*c)</code> becomes
+     * <code>Sqrt(2)*Sqrt(1+c)</code>, so that radicals of the same sum agree and cancel. The content
+     * is positive, which keeps the principal branch. Only the radicals which are reached through
+     * sums, products and powers are rewritten, so that held arguments and the arguments of other
+     * functions stay as they are.
+     *
+     * @return {@link F#NIL} if there is no such radical
+     */
+    private static @AllowNIL IExpr withoutRadicalContent(IExpr expr, EvalEngine engine) {
+      if (!expr.isPlus() && !expr.isTimes() && !expr.isPower()) {
+        return F.NIL;
+      }
+      IExpr radical = radicalWithoutContent(expr, engine);
+      if (radical.isPresent()) {
+        return radical;
+      }
+      return ((IAST) expr).map(x -> withoutRadicalContent(x, engine), 1);
+    }
+
+    /**
+     * <code>p^r</code> with the numeric content of the sum <code>p</code> taken out of the radical.
+     *
+     * @return {@link F#NIL} if <code>x</code> isn't such a radical
+     */
+    private static @AllowNIL IExpr radicalWithoutContent(IExpr x, EvalEngine engine) {
+      if (!x.isPower() || !x.base().isPlus() || !x.exponent().isFraction()
+          || x.base().isNumericFunction(true)) {
+        // a radical of constants keeps its form
+        return F.NIL;
+      }
+      IAST sum = (IAST) x.base();
+      IInteger numerators = F.C0;
+      IInteger denominators = F.C1;
+      for (IExpr term : sum) {
+        IExpr coefficient = term.isRational() ? term
+            : term.isTimes() && term.first().isRational() ? term.first() : F.C1;
+        IRational value = (IRational) coefficient;
+        numerators = numerators.gcd(value.numerator());
+        denominators = denominators.lcm(value.denominator());
+      }
+      IExpr content = engine.evaluate(F.Divide(numerators, denominators));
+      if (content.isZero() || content.isOne()) {
+        return F.NIL;
+      }
+      IExpr root = engine.evaluate(F.Power(content, x.exponent()));
+      IExpr inverse = engine.evaluate(F.Power(content, F.CN1));
+      IExpr reduced = engine.evaluate(sum.map(term -> F.Times(inverse, term), 1));
+      return F.Times(root, F.Power(reduced, x.exponent()));
     }
 
     /**

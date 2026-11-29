@@ -2347,6 +2347,11 @@ public class MinMaxFunctions {
           }
         }
       }
+      if (best.isNIL() && variables.size() == 1) {
+        // the objective may be no number at any of the fixed starts, like a logarithm of an
+        // exponential which underflows: start where it is one
+        best = sampledSearch(function, constraints, search);
+      }
       if (best.isPresent()) {
         return ranAway(function, constraints, best, search) ? unboundedResult(search) : best;
       }
@@ -2360,6 +2365,47 @@ public class MinMaxFunctions {
       }
       if (violated) {
         search.infeasible = true;
+      }
+      return F.NIL;
+    }
+
+    /** The magnitudes of the sample points of {@link #sampledSearch}. */
+    private static final double[] SAMPLE_MAGNITUDES =
+        {0.01, 0.1, 0.5, 2.0, 5.0, 10.0, 30.0, 100.0, 300.0, 1000.0};
+
+    /**
+     * The optimum of one variable searched from the best sample point at which the constraints hold
+     * and the objective is a number.
+     *
+     * @return {@link F#NIL} if there is no such point or no local search from it ends
+     */
+    private @AllowNIL IExpr sampledSearch(IExpr function, IExpr constraints, Search search) {
+      final IExpr variable = search.vars.getArrayList().get(0);
+      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
+      final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      double start = Double.NaN;
+      double startCost = Double.POSITIVE_INFINITY;
+      for (double magnitude : SAMPLE_MAGNITUDES) {
+        for (double x : new double[] {magnitude, -magnitude}) {
+          search.engine.checkTimeLimit();
+          double value = func.value(new double[] {x});
+          double cost = minimize ? value : -value;
+          if (Double.isFinite(cost) && cost < startCost && isFeasible(constraints,
+              rules(search.vars.getArrayList(), new double[] {x}), search.engine)) {
+            start = x;
+            startCost = cost;
+          }
+        }
+      }
+      if (Double.isNaN(start)) {
+        return F.NIL;
+      }
+      IExpr result = localSearch(function, constraints, F.list(F.list(variable, F.num(start))),
+          true, search.engine);
+      if (result.isPresent()
+          && isFeasible(constraints, (IAST) result.second(), search.engine)
+          && !Double.isNaN(result.first().evalfNaN())) {
+        return result;
       }
       return F.NIL;
     }

@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.IdentityHashMap;
+import java.util.Locale;
 import java.util.Map;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -299,6 +300,47 @@ public class BoxesFunctions {
       return F.binaryAST2(box, standardFormRecursive(base, precedence, form, engine), F.$str(mark));
     }
 
+    /**
+     * The boxes of the argument of <code>DisplayForm</code>: a box like <code>SqrtBox(...)</code>
+     * stays as it is, with the expressions among its arguments written in boxes.
+     */
+    private static IExpr displayBoxes(IExpr expr, IExpr form, EvalEngine engine) {
+      if (expr.isString()) {
+        return expr;
+      }
+      if (expr.isAST() && isBoxHead(expr.head())) {
+        return ((IAST) expr).map(x -> boxArgument(x, form, engine), 1);
+      }
+      return standardFormRecursive(expr, 0, form, engine);
+    }
+
+    /**
+     * An argument of a box: options stay, and the lists of rows and cells, like the ones of
+     * <code>GridBox</code>, stay lists.
+     */
+    private static IExpr boxArgument(IExpr arg, IExpr form, EvalEngine engine) {
+      if (arg.isRuleAST()) {
+        return arg;
+      }
+      if (arg.isList()) {
+        return ((IAST) arg).map(x -> boxArgument(x, form, engine), 1);
+      }
+      return displayBoxes(arg, form, engine);
+    }
+
+    /**
+     * A head like <code>SqrtBox</code>. <code>Checkbox</code> is a control and
+     * <code>UnitBox</code> is a function.
+     */
+    private static boolean isBoxHead(IExpr head) {
+      if (head instanceof IBuiltInSymbol) {
+        // the names of built-in symbols may be stored in lower case
+        return head != S.Checkbox && head != S.UnitBox
+            && ((ISymbol) head).getSymbolName().toLowerCase(Locale.US).endsWith("box");
+      }
+      return head.isSymbol() && ((ISymbol) head).getSymbolName().endsWith("Box");
+    }
+
     private static IExpr standardFormRecursive(final IExpr expr, final int precedence,
         final IExpr form, final EvalEngine engine) {
       IExpr boxes = upValueBoxes(expr, form, engine);
@@ -347,6 +389,10 @@ public class BoxesFunctions {
       }
       if (expr.isAST(S.Defer, 2)) {
         return heldBoxes(expr.first(), precedence, form, engine);
+      }
+      if (expr.isAST(S.DisplayForm, 2)) {
+        // the argument of DisplayForm is written in boxes already
+        return F.binaryAST2(S.TagBox, displayBoxes(expr.first(), form, engine), S.DisplayForm);
       }
       if (expr.isAST(S.TraditionalForm, 2)) {
         return F.ternaryAST3(S.TagBox,
@@ -508,7 +554,9 @@ public class BoxesFunctions {
             }
           }
           IASTAppendable list = F.ListAlloc(4);
-          list.append(standardFormRecursive(function.head(), precedence, form, engine));
+          // a head which is an operator expression needs parentheses: (a+b)[c] isn't a+b[c]
+          list.append(
+              standardFormRecursive(function.head(), Precedence.APPLY_HEAD, form, engine));
           list.append("[");
           appendArgumentRow(list, function, form, engine);
           list.append("]");
