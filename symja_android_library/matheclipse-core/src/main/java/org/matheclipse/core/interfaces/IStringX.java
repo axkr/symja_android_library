@@ -233,6 +233,41 @@ public interface IStringX extends IExpr, IAtomicConstant, IAtomicEvaluate {
   }
 
   /**
+   * The regular expression of a string with the abbreviated patterns <code>*</code> and
+   * <code>@</code>. A backslash makes a following <code>*</code> or <code>@</code> literal.
+   *
+   * @param str the string pattern
+   * @param anyRun the regular expression of <code>*</code>
+   * @param someCharacters the regular expression of <code>@</code>
+   */
+  static String abbreviatedPatternRegex(String str, String anyRun, String someCharacters) {
+    StringBuilder pieces = new StringBuilder();
+    int beginIndex = 0;
+    int endIndex = 0;
+    final int len = str.length();
+    while (endIndex < len) {
+      char c = str.charAt(endIndex);
+      if (c == '\\' && endIndex + 1 < len
+          && (str.charAt(endIndex + 1) == '*' || str.charAt(endIndex + 1) == '@')) {
+        // a backslash makes the following * or @ literal; any other backslash is itself
+        pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
+        pieces.append(Pattern.quote(str.substring(endIndex + 1, endIndex + 2)));
+        endIndex += 2;
+        beginIndex = endIndex;
+      } else if (c == '*' || c == '@') {
+        pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
+        pieces.append(c == '*' ? anyRun : someCharacters);
+        endIndex += 1;
+        beginIndex = endIndex;
+      } else {
+        endIndex += 1;
+      }
+    }
+    pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
+    return pieces.toString();
+  }
+
+  /**
    * Convert the <code>StringExpression( ... )</code> to a java regex string.
    *
    * @param ast
@@ -447,37 +482,8 @@ public interface IStringX extends IExpr, IAtomicConstant, IAtomicEvaluate {
     if (partOfRegex.isString()) {
       final String str = partOfRegex.toString();
       if (abbreviatedPatterns) {
-        StringBuilder pieces = new StringBuilder();
-        int beginIndex = 0;
-        int endIndex = 0;
-        final int len = str.length();
-        while (endIndex < len) {
-          char c = str.charAt(endIndex);
-          if (c == '\\' && endIndex + 1 < len
-              && (str.charAt(endIndex + 1) == '*' || str.charAt(endIndex + 1) == '@')) {
-            // a backslash makes the following * or @ literal; any other backslash is itself
-            pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
-            pieces.append(Pattern.quote(str.substring(endIndex + 1, endIndex + 2)));
-            endIndex += 2;
-            beginIndex = endIndex;
-          } else if (c == '*') {
-            pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
-            // any run of characters, newlines included
-            pieces.append("[\\s\\S]*");
-            endIndex += 1;
-            beginIndex = endIndex;
-          } else if (c == '@') {
-            pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
-            // one or more characters, excluding upper case letters
-            pieces.append("\\P{javaUpperCase}+");
-            endIndex += 1;
-            beginIndex = endIndex;
-          } else {
-            endIndex += 1;
-          }
-        }
-        pieces.append(Pattern.quote(str.substring(beginIndex, endIndex)));
-        return pieces.toString();
+        // any run of characters, newlines included; "@" excludes upper case letters
+        return abbreviatedPatternRegex(str, "[\\s\\S]*", "\\P{javaUpperCase}+");
       } else {
         return Pattern.quote(str);
       }

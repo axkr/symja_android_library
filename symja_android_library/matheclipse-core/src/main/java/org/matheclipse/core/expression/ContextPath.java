@@ -555,6 +555,11 @@ public final class ContextPath implements Iterable<Context> {
     fContext = context;
   }
 
+  /** A copy of the contexts searched for a name, in search order. */
+  public List<Context> getPath() {
+    return new ArrayList<>(path);
+  }
+
   /**
    * Replace the contexts searched for a name, as an assignment to <code>$ContextPath</code> does.
    * The current context stays what it is.

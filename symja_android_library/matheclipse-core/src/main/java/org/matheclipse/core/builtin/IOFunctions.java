@@ -435,17 +435,16 @@ public class IOFunctions {
 
       IExpr arg1 = ast.arg1();
       boolean ignoreCase = ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS;
+      boolean resolveAliases = true;
       if (ast.size() > 2) {
         final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine, true);
         IExpr option = options.getOption(S.IgnoreCase);
         if (option.isTrue()) {
           ignoreCase = true;
         }
-        if (arg1.isString() && options.getOption(S.ResolveContextAliases).isFalse()) {
-          return sortedNames(Documentation.getNamesByPattern(arg1, ignoreCase, ast, engine));
-        }
+        resolveAliases = !options.getOption(S.ResolveContextAliases).isFalse();
       }
-      if (arg1.isString()) {
+      if (arg1.isString() && resolveAliases) {
         // a pattern may name a context by its $ContextAliases alias
         arg1 = F.$str(engine.getContextPath().expandAlias(arg1.toString()));
       }

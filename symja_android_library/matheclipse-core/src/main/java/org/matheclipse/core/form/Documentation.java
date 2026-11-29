@@ -342,8 +342,10 @@ public class Documentation {
   }
 
   /**
-   * Returns a list of {@link IStringX} of the defined symbol names in all available contexts on the
-   * context path.
+   * Returns the symbol names which match <code>pattern</code>. A string pattern with a context mark
+   * is matched against the full name, one without against the symbols of the contexts on the
+   * context path. In both cases the wildcards in the part for the symbol name don't match a context
+   * mark, so <code>ctx`*</code> doesn't list the symbols of <code>ctx`sub`</code>.
    * 
    * @param pattern
    * @param ignoreCase
@@ -354,29 +356,42 @@ public class Documentation {
       EvalEngine engine) {
     if (pattern.isString()) {
       String patternStr = pattern.toString();
-      int indx = pattern.toString().indexOf("`");
+      int indx = patternStr.lastIndexOf('`');
       if (indx < 0) {
         IASTAppendable result = F.ListAlloc();
         IAST pathAsStrings = engine.getContextPath().pathAsStrings();
-        IStringX str;
         for (int i = 1; i < pathAsStrings.size(); i++) {
           String context = pathAsStrings.get(i).toString();
-          str = F.$str(context + patternStr);
-          Map<ISymbol, String> groups = new IdentityHashMap<ISymbol, String>();
-          java.util.regex.Pattern regexPattern =
-              IStringX.toRegexPattern(str, true, ignoreCase, ast, groups, engine);
-          if (regexPattern == null) {
-            return F.NIL;
-          }
-          IAST subList = getNamesByPattern(regexPattern, engine);
+          IAST subList =
+              getNamesByPattern(symbolNameRegex(context, patternStr, ignoreCase), engine);
           if (subList.argSize() > 0) {
             result.appendArgs(subList);
           }
         }
         return result;
       }
+      return getNamesByPattern(symbolNameRegex(patternStr.substring(0, indx + 1),
+          patternStr.substring(indx + 1), ignoreCase), engine);
     }
     return getNamesByPattern(pattern, ignoreCase, ast, engine);
+  }
+
+  /**
+   * The regular expression for the full names of the symbols which match a string pattern.
+   *
+   * @param contextPattern the part up to the last context mark, which may be empty
+   * @param namePattern the part for the symbol name
+   */
+  private static java.util.regex.Pattern symbolNameRegex(String contextPattern, String namePattern,
+      boolean ignoreCase) {
+    String regex = IStringX.abbreviatedPatternRegex(contextPattern, "[\\s\\S]*",
+        "\\P{javaUpperCase}+")
+        + IStringX.abbreviatedPatternRegex(namePattern, "[^`]*", "[^`\\p{javaUpperCase}]+");
+    int flags = java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
+    if (ignoreCase) {
+      flags |= java.util.regex.Pattern.CASE_INSENSITIVE;
+    }
+    return java.util.regex.Pattern.compile(regex, flags);
   }
 
   /**
@@ -412,20 +427,23 @@ public class Documentation {
     IASTAppendable list = F.ListAlloc(31);
     Map<String, Context> contextMap = contextPath.getContextMap();
     for (Map.Entry<String, Context> mapEntry : contextMap.entrySet()) {
-      appendMatchingNames(list, mapEntry.getValue(), pattern);
+      appendMatchingNames(list, mapEntry.getValue(), pattern, contextPath);
     }
 
     for (Context context : contextPath) {
       if (!contextMap.containsKey(context.completeContextName())) {
-        appendMatchingNames(list, context, pattern);
+        appendMatchingNames(list, context, pattern, contextPath);
       }
     }
     return list;
   }
 
-  /** Append the names of the symbols of <code>context</code> whose full name matches. */
+  /**
+   * Append the names of the symbols of <code>context</code> whose full name matches. The name of a
+   * symbol whose context is on the context path or is the current one is given without its context.
+   */
   private static void appendMatchingNames(IASTAppendable list, Context context,
-      java.util.regex.Pattern pattern) {
+      java.util.regex.Pattern pattern, ContextPath contextPath) {
     String completeContextName = context.completeContextName();
     for (Map.Entry<String, ISymbol> entry : symbolsOf(context)) {
       String fullName = completeContextName + entry.getKey();
@@ -438,9 +456,10 @@ public class Documentation {
             continue;
           }
         }
-        ISymbol value = entry.getValue();
-        if (context.isGlobal() || context.isSystem()) {
-          list.append(F.$str(value.toString()));
+        if (context.isSystem()) {
+          list.append(F.$str(entry.getValue().toString()));
+        } else if (contextPath.isShortName(context)) {
+          list.append(F.$str(entry.getKey()));
         } else {
           list.append(F.$str(fullName));
         }

@@ -534,6 +534,50 @@ public class EvalEngine implements Serializable {
         && ((IBuiltInSymbol) symbol).getEvaluator() instanceof ISetValueEvaluator;
   }
 
+  /**
+   * Test if the value of <code>symbol</code> is a part of the engine's {@link ContextPath}:
+   * <code>$Context</code>, <code>$ContextPath</code> or <code>$ContextAliases</code>.
+   */
+  private static boolean isContextSymbol(ISymbol symbol) {
+    return (symbol == S.$Context || symbol == S.$ContextPath || symbol == S.$ContextAliases)
+        && ((IBuiltInSymbol) symbol).getEvaluator() instanceof ISetValueEvaluator;
+  }
+
+  /**
+   * Remember the parts of the {@link ContextPath} which a <code>Block</code> localizes.
+   *
+   * @param variablesList initializer variables list from the <code>Block</code> function
+   * @return an action which puts them back, or <code>null</code> if no context variable is local
+   */
+  private Runnable saveContextVariables(IAST variablesList) {
+    Runnable restore = null;
+    for (int i = 1; i < variablesList.size(); i++) {
+      IExpr variable = variablesList.get(i);
+      if (variable.isAST(S.Set, 3)) {
+        variable = variable.first();
+      }
+      final Runnable restoreVariable;
+      if (variable == S.$Context) {
+        final Context context = getContextPath().currentContext();
+        restoreVariable = () -> getContextPath().setCurrentContext(context);
+      } else if (variable == S.$ContextPath) {
+        final List<Context> path = getContextPath().getPath();
+        restoreVariable = () -> getContextPath().setPath(path);
+      } else if (variable == S.$ContextAliases) {
+        final Map<String, String> aliases = getContextPath().contextAliases();
+        restoreVariable = () -> getContextPath().setContextAliases(aliases);
+      } else {
+        continue;
+      }
+      final Runnable previous = restore;
+      restore = previous == null ? restoreVariable : () -> {
+        previous.run();
+        restoreVariable.run();
+      };
+    }
+    return restore;
+  }
+
   private static void rememberBlockVariables(IAST variablesList, final ISymbol[] symbolList,
       final IExpr[] oldAssignedValues, final RulesData[] oldAssignedRules, final int[] outerMarks,
       final boolean[] unprotected, final int[] oldAttributes, final boolean inherited,
@@ -600,9 +644,9 @@ public class EvalEngine implements Serializable {
           if (setFun.arg1().isSymbol()) {
             variableSymbol = symbolList[i];
             IExpr temp = engine.evaluate(setFun.arg2());
-            if (isEngineLimitSymbol(variableSymbol)) {
+            if (isEngineLimitSymbol(variableSymbol) || isContextSymbol(variableSymbol)) {
               // the setter also applies the value to the engine; evalBlock() restores the
-              // engine's limits afterwards
+              // engine's limits and context path afterwards
               ((ISetValueEvaluator) ((IBuiltInSymbol) variableSymbol).getEvaluator())
                   .evaluateSet(temp, false, engine);
             } else {
@@ -3043,6 +3087,7 @@ public class EvalEngine implements Serializable {
     boolean[] unprotected = new boolean[localVariablesList.size()];
     final int oldIterationLimit = fIterationLimit;
     final int oldRecursionLimit = fRecursionLimit;
+    final Runnable restoreContexts = saveContextVariables(localVariablesList);
     boolean completed = false;
     try {
       // the value functions of the variables see all of them local
@@ -3067,6 +3112,9 @@ public class EvalEngine implements Serializable {
           fRecursionLimit = oldRecursionLimit;
           break;
         }
+      }
+      if (restoreContexts != null) {
+        restoreContexts.run();
       }
       if (localVariablesList.size() > 0) {
         // reset local variables to global ones; the value functions see all of them restored

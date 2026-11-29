@@ -211,4 +211,49 @@ public class ContextSymbolTest extends ExprEvaluatorTestCase {
       Config.FILESYSTEM_ENABLED = fileSystem;
     }
   }
+
+  @Test
+  public void testNamesOfAContextLeavesOutItsSubContexts() {
+    check("nmctx`view = 1; nmctx`private`hidden = 2;", //
+        "");
+    check("Names(\"nmctx`*\")", //
+        "{nmctx`view}");
+    check("Names(\"nmctx`*`*\")", //
+        "{nmctx`private`hidden}");
+    // a wildcard in the context part also matches sub contexts
+    check("Names(\"nmct*`hidden\")", //
+        "{nmctx`private`hidden}");
+  }
+
+  @Test
+  public void testNamesAreShortForContextsOnTheContextPath() {
+    check("nmpath`nmshown = 1; nmpath`private`hidden = 2;", //
+        "");
+    check("Block({$ContextPath = Prepend($ContextPath, \"nmpath`\")}, Names(\"nmpath`*\"))", //
+        "{nmshown}");
+    check("Block({$ContextPath = Prepend($ContextPath, \"nmpath`\")}, Names(\"nmshow*\"))", //
+        "{nmshown}");
+    check("Names(\"nmpath`*\")", //
+        "{nmpath`nmshown}");
+  }
+
+  @Test
+  public void testBlockRestoresTheContextVariables() {
+    check("Block({$ContextPath = {\"blkpath`\", \"System`\"}}, $ContextPath)", //
+        "{blkpath`,System`}");
+    check("$ContextPath", //
+        "{System`,Global`}");
+    check("Block({$ContextPath}, AppendTo($ContextPath, \"blkpath`\"); $ContextPath)", //
+        "{System`,Global`,blkpath`}");
+    check("$ContextPath", //
+        "{System`,Global`}");
+    check("Block({$Context = \"blkcontext`\"}, $Context)", //
+        "blkcontext`");
+    check("$Context", //
+        "Global`");
+    check("Block({$ContextAliases = <|\"blk`\" -> \"blkpath`\"|>}, $ContextAliases(\"blk`\"))", //
+        "blkpath`");
+    check("Length($ContextAliases)", //
+        "0");
+  }
 }
