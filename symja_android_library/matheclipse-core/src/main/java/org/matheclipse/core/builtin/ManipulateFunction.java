@@ -2,6 +2,8 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -10,6 +12,7 @@ import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /**
  * The interactive front end heads: <code>Manipulate</code>, <code>Animate</code>,
@@ -201,15 +204,29 @@ public class ManipulateFunction {
   private static class Refresh extends AbstractEvaluator {
 
     @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.HOLDFIRST, Attribute.PROTECTED);
+      setOptions(newSymbol, F.List(F.Rule(S.TrackedSymbols, S.Automatic),
+          F.Rule(S.UpdateInterval, S.Infinity)));
+      newSymbol.putMessage(IPatternMatcher.SET, "arg",
+          F.stringx("The value of the second argument `1` is not None."));
+    }
+
+    @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      // a front end evaluating a frame asks for the next one after the UpdateInterval of the
-      // Refresh it reached; one that is never evaluated asks for nothing
-      for (int i = 2; i < ast.size(); i++) {
-        IExpr option = ast.get(i);
-        if (option.isRuleAST() && option.first() == S.UpdateInterval) {
-          org.matheclipse.core.manipulate.Dynamics.noteRefresh(option.second().evalfNaN());
-        }
+      int optionStart = ast.argSize() > 1 && ast.arg2() == S.None ? 3 : 2;
+      if (ast.argSize() > 1 && optionStart == 2 && !ast.arg2().isRuleAST()
+          && !ast.arg2().isList()) {
+        // An invalid positional argument leaves the held expression available for formatting.
+        return Errors.printMessage(S.Refresh, "arg", F.list(ast.arg2()), engine);
       }
+      OptionArgs options = new OptionArgs(S.Refresh, ast, optionStart, engine);
+      if (options.isInvalidPosition(ast, optionStart - 1)) {
+        return F.NIL;
+      }
+      // A front end evaluating a frame asks for the next one after this interval.
+      org.matheclipse.core.manipulate.Dynamics.noteRefresh(
+          options.getOption(S.UpdateInterval).evalfNaN());
       return ast.arg1();
     }
 
