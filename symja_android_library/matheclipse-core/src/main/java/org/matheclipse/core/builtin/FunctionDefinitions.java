@@ -156,6 +156,28 @@ public final class FunctionDefinitions {
           .setEvaluator(new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletPsi());
       S.WaveletFilterCoefficients.setEvaluator(
           new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFilterCoefficients());
+      S.DiscreteWaveletData.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.DiscreteWaveletData());
+      S.DiscreteWaveletTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.DiscreteWaveletTransform());
+      S.StationaryWaveletTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.StationaryWaveletTransform());
+      S.DiscreteWaveletPacketTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.DiscreteWaveletPacketTransform());
+      S.StationaryWaveletPacketTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.StationaryWaveletPacketTransform());
+      S.LiftingWaveletTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.LiftingWaveletTransform());
+      S.LiftingFilterData.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.LiftingFilterData());
+      S.InverseWaveletTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.InverseWaveletTransform());
+      S.WaveletThreshold.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.WaveletThreshold());
+      S.WaveletMapIndexed.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.WaveletMapIndexed());
+      S.WaveletBestBasis.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletTransforms.WaveletBestBasis());
       S.EasterSunday.setEvaluator(new org.matheclipse.core.reflection.system.EasterSunday());
       S.CityData.setEvaluator(new org.matheclipse.core.data.CityData());
       S.ElementData.setEvaluator(new org.matheclipse.core.data.ElementData());

@@ -383,6 +383,16 @@ public class Errors {
       "invcpts",
       "`1` should be a rectangular array of machine-sized real numbers of any depth, whose dimensions are greater than 1.", //
       "inv02", "The argument `2`  in  `1`  is not valid. 0 or 2 arguments expected.", //
+      "exwave", "Exact computation is not supported for the wavelet `1`.", //
+      "invcspec", "`1` is not a valid cost specification.", //
+      "invdata", "The data `1` is not a rectangular array of numbers of rank 1 or 2.", //
+      "invdwd", "`1` is not a valid DiscreteWaveletData object.", //
+      "invpad", "`1` is not a valid Padding setting.", //
+      "invr", "The refinement level `1` is not a positive integer or too large for the data.", //
+      "invtrans", "The data should come from a wavelet packet transform.", //
+      "invtspec", "`1` is not a valid threshold specification.", //
+      "invw", "`1` is not a valid wavelet.", //
+      "invwind", "`1` is not a valid wavelet index specification.", //
       "invak", "The argument `1` is not a valid Association.", //
       "invcolor", "`1` is an invalid color specification.", //
       "invdt", "The argument is not a rule or a list of rules.", //
