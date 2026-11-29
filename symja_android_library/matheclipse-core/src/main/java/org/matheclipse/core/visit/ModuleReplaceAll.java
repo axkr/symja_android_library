@@ -487,11 +487,14 @@ public class ModuleReplaceAll extends VisitorExpr {
       IExpr temp = ast.get(i).accept(visitor);
       if (temp.isPresent()) {
         // something was substituted — copy the AST and continue
-        IASTMutable result = ast.setAtCopy(i++, temp);
+        // get(i) returns an association's value. Even if that value is a Rule, it must
+        // not replace the whole entry and overwrite the original key.
+        IASTMutable result = ast.copy();
+        result.setValue(i++, temp);
         while (i < size) {
           temp = ast.get(i).accept(visitor);
           if (temp.isPresent()) {
-            result.set(i, temp);
+            result.setValue(i, temp);
           }
           i++;
         }

@@ -856,7 +856,7 @@ public class WL {
       stream.write(WXFVarint.varintBytes(rank));
       int size = 1;
       for (int i = 0; i < rank; i++) {
-        stream.write(dimensions[i]);
+        stream.write(WXFVarint.varintBytes(dimensions[i]));
         size *= dimensions[i];
       }
 

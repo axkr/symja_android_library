@@ -17,6 +17,7 @@ import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.INumericArray;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.parser.client.Scanner;
 import com.fasterxml.jackson.core.JsonGenerationException;
@@ -156,6 +157,13 @@ public class ExpressionJSONConvert {
     }
     if (expr.isString()) {
       return TextNode.valueOf("'" + expr.toString() + "'");
+    }
+    if (expr instanceof INumericArray) {
+      // The display summary is not a symbol. Preserve the data, shape and element type using
+      // the same NumericArray[list, type] representation as the language's ExpressionJSON export.
+      INumericArray array = (INumericArray) expr;
+      return structure("NumericArray", exportExpressionJSON(expr.normal(false)),
+          exportExpressionJSON(F.stringx(array.getStringType())));
     }
     if (expr.isASTOrAssociation()) {
       IAST ast = (IAST) expr;

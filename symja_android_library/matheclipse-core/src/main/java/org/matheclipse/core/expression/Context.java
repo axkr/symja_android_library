@@ -54,6 +54,24 @@ public class Context implements Serializable {
 
   private Map<String, ISymbol> symbolTable;
 
+  // Module locals must be found by the parser while expressions still reference them, but
+  // the context must not keep every discarded local alive for the rest of the session.
+  private transient Map<String, ISymbol> temporarySymbols;
+
+  public synchronized void putTemporary(ISymbol symbol) {
+    if (temporarySymbols == null) {
+      temporarySymbols = new com.google.common.collect.MapMaker().weakValues().makeMap();
+    }
+    temporarySymbols.put(symbol.getSymbolName(), symbol);
+  }
+
+  public synchronized void retainTemporary(ISymbol symbol) {
+    if (temporarySymbols != null
+        && temporarySymbols.remove(symbol.getSymbolName(), symbol)) {
+      symbolTable.put(symbol.getSymbolName(), symbol);
+    }
+  }
+
   private transient Class<?> javaClass = null;
 
   public static final String GLOBAL_CONTEXT_NAME = "Global`";
@@ -79,11 +97,22 @@ public class Context implements Serializable {
     if (this == SYSTEM) {
       return SYSTEM;
     }
-    return new Context(contextName, parentContext, new HashMap<>(symbolTable));
+    Context result = new Context(contextName, parentContext, new HashMap<>(symbolTable));
+    if (temporarySymbols != null) {
+      for (ISymbol symbol : temporarySymbols.values()) {
+        result.putTemporary(symbol);
+      }
+    }
+    return result;
   }
 
   public Set<Entry<String, ISymbol>> entrySet() {
-    return symbolTable.entrySet();
+    if (temporarySymbols == null || temporarySymbols.isEmpty()) {
+      return symbolTable.entrySet();
+    }
+    Map<String, ISymbol> snapshot = new HashMap<>(temporarySymbols);
+    snapshot.putAll(symbolTable);
+    return snapshot.entrySet();
   }
 
   @Override
@@ -98,7 +127,8 @@ public class Context implements Serializable {
   }
 
   public ISymbol get(String key) {
-    return symbolTable.get(key);
+    ISymbol symbol = symbolTable.get(key);
+    return symbol != null || temporarySymbols == null ? symbol : temporarySymbols.get(key);
   }
 
   /**
@@ -160,14 +190,18 @@ public class Context implements Serializable {
     if (this == SYSTEM) {
       SYSTEM_CHANGES.incrementAndGet();
     }
-    return symbolTable.values().remove(symbol);
+    boolean removed = symbolTable.values().remove(symbol);
+    return (temporarySymbols != null
+        && temporarySymbols.remove(symbol.getSymbolName(), symbol)) || removed;
   }
 
   public ISymbol put(String key, ISymbol value) {
     if (this == SYSTEM) {
       SYSTEM_CHANGES.incrementAndGet();
     }
-    return symbolTable.put(key, value);
+    ISymbol temporary = temporarySymbols == null ? null : temporarySymbols.remove(key);
+    ISymbol previous = symbolTable.put(key, value);
+    return previous != null ? previous : temporary;
   }
 
   /** Counts how often a name of the {@link #SYSTEM} context was removed or set again. */
@@ -185,7 +219,8 @@ public class Context implements Serializable {
 
   public synchronized ISymbol computeIfAbsent(String key,
       Function<String, ISymbol> mappingFunction) {
-    return symbolTable.computeIfAbsent(key, mappingFunction);
+    ISymbol existing = get(key);
+    return existing != null ? existing : symbolTable.computeIfAbsent(key, mappingFunction);
   }
 
   private void readObject(java.io.ObjectInputStream stream)
@@ -202,7 +237,12 @@ public class Context implements Serializable {
       table[i] = stream.readUTF();
     }
     for (String key : table) {
-      symbolTable.put(key, (ISymbol) stream.readObject());
+      ISymbol symbol = (ISymbol) stream.readObject();
+      if ((symbol.getAttributes() & ISymbol.TEMPORARY) != 0) {
+        putTemporary(symbol);
+      } else {
+        symbolTable.put(key, symbol);
+      }
     }
   }
 
@@ -210,7 +250,9 @@ public class Context implements Serializable {
     if (this == SYSTEM) {
       SYSTEM_CHANGES.incrementAndGet();
     }
-    return symbolTable.remove(key);
+    ISymbol temporary = temporarySymbols == null ? null : temporarySymbols.remove(key);
+    ISymbol previous = symbolTable.remove(key);
+    return previous != null ? previous : temporary;
   }
 
   /**
@@ -223,7 +265,7 @@ public class Context implements Serializable {
   }
 
   public int size() {
-    return symbolTable.size();
+    return symbolTable.size() + (temporarySymbols == null ? 0 : temporarySymbols.size());
   }
 
   @Override
@@ -242,11 +284,15 @@ public class Context implements Serializable {
 
   private void writeObject(java.io.ObjectOutputStream stream) throws java.io.IOException {
     stream.writeUTF(contextName);
-    stream.writeInt(symbolTable.size());
-    for (String key : symbolTable.keySet()) {
+    Map<String, ISymbol> snapshot = new HashMap<>();
+    for (Entry<String, ISymbol> entry : entrySet()) {
+      snapshot.put(entry.getKey(), entry.getValue());
+    }
+    stream.writeInt(snapshot.size());
+    for (String key : snapshot.keySet()) {
       stream.writeUTF(key);
     }
-    for (ISymbol symbol : symbolTable.values()) {
+    for (ISymbol symbol : snapshot.values()) {
       stream.writeObject(symbol);
     }
   }

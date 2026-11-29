@@ -4273,6 +4273,21 @@ public final class Programming {
     }
   }
 
+  private static ISymbol moduleSymbol(ISymbol original, String suffix, EvalEngine engine) {
+    org.matheclipse.core.expression.Context context = original.getContext();
+    if (context == org.matheclipse.core.expression.Context.DUMMY) {
+      context = engine.getContext();
+    }
+    String name = original.getSymbolName() + suffix;
+    while (context.get(name) != null) {
+      name = original.getSymbolName() + EvalEngine.uniqueName("$");
+    }
+    ISymbol symbol = new org.matheclipse.core.expression.Symbol(name, context);
+    symbol.addAttributes(ISymbol.TEMPORARY);
+    context.putTemporary(symbol);
+    return symbol;
+  }
+
   /**
    * Remember which local variable names (appended with the module counter) we use in the given
    * <code>variablesMap</code>.
@@ -4352,7 +4367,7 @@ public final class Programming {
           return false;
         }
         localVarsMap.add(oldSymbol);
-        newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
+        newSymbol = moduleSymbol(oldSymbol, varAppend, engine);
         variablesMap.put(oldSymbol, newSymbol);
       } else {
         if (varExpr.isAST(S.Set, 3)) {
@@ -4371,7 +4386,7 @@ public final class Programming {
             return false;
           }
           localVarsMap.add(oldSymbol);
-          newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
+          newSymbol = moduleSymbol(oldSymbol, varAppend, engine);
           variablesMap.put(oldSymbol, newSymbol);
           newSymbol.assignValue(engine.evaluate(setFun.arg2()));
         } else {

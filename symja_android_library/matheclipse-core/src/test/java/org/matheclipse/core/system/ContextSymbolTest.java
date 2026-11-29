@@ -24,6 +24,32 @@ import org.matheclipse.core.basic.Config;
 public class ContextSymbolTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testModuleLocalsSurviveNameAndWXFLookup() {
+    check("retained = Module({local = 42}, Hold(local)); "
+        + "localName = retained /. Hold(s_Symbol) :> SymbolName(Unevaluated(s)); "
+        + "{ReleaseHold(retained), ToExpression(localName), "
+        + "ReleaseHold(BinaryDeserialize(BinarySerialize(retained)))}", //
+        "{42,42,42}");
+    check("retained /. Hold(s_Symbol) :> Attributes(s)", "{Temporary}");
+    check("Length(Names(localName))", "1");
+    check("Module({ModuleLookup`Private`code}, ModuleLookup`Private`code=73; "
+        + "retainedPrivate=Hold(ModuleLookup`Private`code)); "
+        + "privateName=StringTake(ToString(retainedPrivate,InputForm),{6,-2}); "
+        + "{ToExpression(privateName), "
+        + "ReleaseHold(BinaryDeserialize(BinarySerialize(retainedPrivate)))}", //
+        "{73,73}");
+    check("retainedPrivate /. Hold(s_Symbol) :> Context(HoldPattern(s))", //
+        "ModuleLookup`Private`");
+    check("callbacks=Module({counter=0}, {Function(Null,++counter),Hold(counter)}); "
+        + "counterName=callbacks[[2]] /. Hold(s_Symbol) :> SymbolName(Unevaluated(s)); "
+        + "{callbacks[[1]][],ToExpression(counterName),callbacks[[1]][],ToExpression(counterName)}", //
+        "{1,1,2,2}");
+    check("retained /. Hold(s_Symbol) :> ClearAttributes(s,Temporary); "
+        + "{ToExpression(localName), retained /. Hold(s_Symbol) :> Attributes(s)}", //
+        "{42,{}}");
+  }
+
+  @Test
   public void testLeadingBacktickIsTheCurrentContext() {
     check("BeginPackage(\"Foo`\")", //
         "");
