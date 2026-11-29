@@ -1117,13 +1117,23 @@ public class DateTimeFunctions {
   // ==================================================================================
 
   /**
-   * Add the time quantity arguments of a <code>Plus(...)</code> expression to its single
-   * {@link DateObjectExpr} or {@link TimeObjectExpr} argument.
+   * Subtract a pair of date objects, or add the time quantity arguments of a <code>Plus(...)</code>
+   * expression to its single {@link DateObjectExpr} or {@link TimeObjectExpr} argument.
    *
-   * @return {@link F#NIL} if the sum contains no date object, more than one date object or no
-   *         quantity with a calendar unit
+   * @return {@link F#NIL} if the sum is neither a supported date difference nor a date shifted by
+   *         quantities with calendar units
    */
   public static @AllowNIL IExpr plusDateObject(IAST ast) {
+    if (ast.isAST2()) {
+      for (int i = 1; i <= 2; i++) {
+        IExpr positive = ast.get(i);
+        IExpr negative = ast.get(3 - i);
+        if (positive instanceof DateObjectExpr && negative.isTimes() && negative.argSize() == 2
+            && negative.first().isMinusOne() && negative.second() instanceof DateObjectExpr) {
+          return subtractDateObjects((DateObjectExpr) positive, (DateObjectExpr) negative.second());
+        }
+      }
+    }
     int datePosition = -1;
     for (int i = 1; i < ast.size(); i++) {
       IExpr arg = ast.get(i);
@@ -1182,6 +1192,52 @@ public class DateTimeFunctions {
     }
     rest.append(shifted);
     return rest;
+  }
+
+  /** Subtract dates before Plus collects them as symbolic terms. */
+  private static IExpr subtractDateObjects(DateObjectExpr to, DateObjectExpr from) {
+    if (!DateObjectExpr.GREGORIAN.equals(to.getCalendar())
+        || !DateObjectExpr.GREGORIAN.equals(from.getCalendar())) {
+      return F.NIL;
+    }
+    DateGranularity granularity = to.getGranularity().ordinal() < from.getGranularity().ordinal()
+        ? to.getGranularity() : from.getGranularity();
+    LocalDateTime start = from.start();
+    LocalDateTime end = to.start();
+    if (!granularity.isDateOnly()) {
+      // Compare instants on the same clock, including named zones with date-specific offsets.
+      DateSpec fromUTC = DateString.inZone(dateSpec(from), from, F.C0, EvalEngine.get());
+      DateSpec toUTC = DateString.inZone(dateSpec(to), to, F.C0, EvalEngine.get());
+      if (fromUTC == null || toUTC == null) {
+        return F.NIL;
+      }
+      start = fromUTC.instant;
+      end = toUTC.instant;
+    }
+    start = granularity.truncate(start);
+    end = granularity.truncate(end);
+    String unit = granularity.getName();
+    if (!granularity.isDateOnly()) {
+      // Instant differences choose seconds, minutes, hours or days according to their size.
+      BigInteger magnitude = nanosBetween(start, end).abs();
+      if (magnitude.compareTo(BigInteger.valueOf(NANOS_PER_DAY)) >= 0) {
+        unit = "Day";
+      } else if (magnitude.compareTo(BigInteger.valueOf(3600_000_000_000L)) >= 0) {
+        unit = "Hour";
+      } else if (magnitude.compareTo(BigInteger.valueOf(60_000_000_000L)) >= 0) {
+        unit = "Minute";
+      } else {
+        unit = granularity == DateGranularity.INSTANT ? "Second" : granularity.getName();
+      }
+    }
+    IExpr value = DateDifference.difference(start, end, unit);
+    if (value.isNIL()) {
+      return F.NIL;
+    }
+    if (to.isRealSeconds() || from.isRealSeconds()) {
+      value = F.num(value.evalf());
+    }
+    return F.Quantity(value, F.stringx(unit + "s"));
   }
 
   /**

@@ -246,6 +246,27 @@ public class DateTimeTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDateObjectSubtraction() {
+    check("DateObject({2026,11,29,12,0,5}) - DateObject({2026,11,29,12,0,0})",
+        "Quantity(5,\"Seconds\")");
+    check("Round(DateObject({2026,11,29,12,0,5.4}) - DateObject({2026,11,29,12,0,0}))",
+        "Quantity(5,\"Seconds\")");
+    check("DateObject({2026,11,29,12,1,30}) - DateObject({2026,11,29,12,0,0})",
+        "Quantity(3/2,\"Minutes\")");
+    check("DateObject({2026,11,29,12,0,0}) - DateObject({2026,11,29,13,0,0})",
+        "Quantity(-1,\"Hours\")");
+    check("DateObject({2026,11,29}) - DateObject({2026,11,28})", "Quantity(1,\"Days\")");
+    check("DateObject({2026,12}) - DateObject({2026,11})", "Quantity(1,\"Months\")");
+    check("DateObject({2026,11,29,12,0,0}, TimeZone -> 3) - "
+        + "DateObject({2026,11,29,12,0,0}, TimeZone -> 0)", "Quantity(-3,\"Hours\")");
+    check("DateObject({2026,11,29,12,0,0}, TimeZone -> 3) - "
+        + "DateObject({2026,11,29,9,0,0}, TimeZone -> 0)", "Quantity(0,\"Seconds\")");
+    check("DateObject({2026,11,29}) - DateObject({2026,11,29})", "Quantity(0,\"Days\")");
+    check("DateObject({2500,1,1,0,0,0}) - DateObject({2000,1,1,0,0,0})",
+        "Quantity(182622,\"Days\")");
+  }
+
+  @Test
   public void testDateObjectPlusQuantity() {
     check("DateObject({2024, 7, 4}) + Quantity(1, \"Day\")", "DateObject({2024,7,5},Day)");
     check("Quantity(1, \"Day\") + DateObject({2024, 7, 4})", "DateObject({2024,7,5},Day)");
