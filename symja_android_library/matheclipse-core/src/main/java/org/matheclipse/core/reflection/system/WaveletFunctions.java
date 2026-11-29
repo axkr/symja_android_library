@@ -793,6 +793,10 @@ public class WaveletFunctions {
       if (!ast.isAST2()) {
         return F.NIL;
       }
+      ContinuousWavelets.Family family = ContinuousWavelets.Family.of(wave);
+      if (family != null) {
+        return continuousValue(family, ast.arg2(), engine);
+      }
       if (wave.isAST(S.ShannonWavelet)) {
         return WaveletFilterBank.shannonLimit(wave) < 0 ? F.NIL : shannonValue(ast.arg2(), engine);
       }
@@ -820,6 +824,12 @@ public class WaveletFunctions {
       if (scaling.order() == 1) {
         return exactHaar((IReal) x);
       }
+      return F.NIL;
+    }
+
+    /** A continuous wavelet family has no scaling function. */
+    @AllowNIL
+    IExpr continuousValue(ContinuousWavelets.Family family, IExpr x, EvalEngine engine) {
       return F.NIL;
     }
 
@@ -952,7 +962,7 @@ public class WaveletFunctions {
     @Override
     double sampled(WaveletFilterBank bank, String side, double x) {
       WaveletFilterBank.Filter h = bank.named(side + "Lowpass");
-      return cascadeValue(h, h, h.start, h.end(), x);
+      return cascadeValue(h, h, h.start, h.end(), zeros(bank), x);
     }
 
     /** The filter of a Coiflet wavelet starts at a negative index. */
@@ -1008,10 +1018,25 @@ public class WaveletFunctions {
     }
 
     @Override
+    @AllowNIL
+    IExpr continuousValue(ContinuousWavelets.Family family, IExpr x, EvalEngine engine) {
+      if (x.isReal() && x.isInexactNumber()) {
+        java.util.function.DoubleFunction<double[]> psi = family.numeric(engine);
+        if (psi == null) {
+          return F.NIL;
+        }
+        double[] value = psi.apply(x.evalf());
+        return family.isComplex() ? F.complexNum(value[0], value[1]) : F.num(value[0]);
+      }
+      return engine.evaluate(family.psiExpr(x));
+    }
+
+    @Override
     double sampled(WaveletFilterBank bank, String side, double x) {
       WaveletFilterBank.Filter h = bank.named(side + "Lowpass");
       WaveletFilterBank.Filter g = bank.named(side + "Highpass");
-      return cascadeValue(g, h, (g.start + h.start) / 2.0, (g.end() + h.end()) / 2.0, x);
+      return cascadeValue(g, h, (g.start + h.start) / 2.0, (g.end() + h.end()) / 2.0, zeros(bank),
+          x);
     }
 
     @Override
@@ -1020,17 +1045,22 @@ public class WaveletFunctions {
     }
   }
 
+  /** The zeros at each end of the samples, more for the wavelets of odd orders. */
+  private static int zeros(WaveletFilterBank bank) {
+    return bank.analysis.start + bank.analysis.end() == 0 ? 2 : 4;
+  }
+
   /** The number of refinement steps of the sampled functions. */
   private static final int CASCADE_LEVELS = 8;
 
   /**
    * The value at <code>x</code> of the function on <code>[a, b]</code> of the cascade algorithm:
    * the coefficients <code>2*first</code> are refined seven times with <code>2*h</code>. The
-   * samples, with two zeros at each end, are spread evenly over the interval and interpolated
-   * linearly.
+   * samples, with <code>zeros</code> zeros at each end, are spread evenly over the interval and
+   * interpolated linearly.
    */
   private static double cascadeValue(WaveletFilterBank.Filter first, WaveletFilterBank.Filter h,
-      double a, double b, double x) {
+      double a, double b, int zeros, double x) {
     if (!(x >= a && x <= b)) {
       return 0.0;
     }
@@ -1047,12 +1077,13 @@ public class WaveletFunctions {
       }
       c = next;
     }
-    int count = c.length + 4;
+    int count = c.length + 2 * zeros;
     double position = (x - a) * (count - 1) / (b - a);
     int index = Math.min((int) position, count - 2);
     double fraction = position - index;
-    double left = index >= 2 && index - 2 < c.length ? c[index - 2] : 0.0;
-    double right = index >= 1 && index - 1 < c.length ? c[index - 1] : 0.0;
+    int i = index - zeros;
+    double left = i >= 0 && i < c.length ? c[i] : 0.0;
+    double right = i + 1 >= 0 && i + 1 < c.length ? c[i + 1] : 0.0;
     return (1.0 - fraction) * left + fraction * right;
   }
 

@@ -311,6 +311,12 @@ public final class WaveletTransforms {
     final Padding padding;
     /** the shifts of the indices of the two filters of a stationary transform */
     final int[] shift;
+    /**
+     * whether the two filters of a level use one window, as for the biorthogonal wavelets, which
+     * starts at the position <code>offset</code>
+     */
+    final boolean commonWindow;
+    final int offset;
     final WaveletFilterBank.Filter[] analysis;
     final WaveletFilterBank.Filter[] synthesis;
     final EvalEngine engine;
@@ -330,13 +336,21 @@ public final class WaveletTransforms {
         analysisHigh = analysisHigh.negate();
         synthesisHigh = synthesisHigh.negate();
       }
+      this.commonWindow = bank.isBiorthogonal() && kind != Kind.LWT;
+      int longest = Math.max(analysisLow.length(), synthesisLow.length());
+      this.offset = -((longest - 1) / 2);
+      if (commonWindow && bank.analysis.start + bank.analysis.end() != 0) {
+        // filters of odd orders have high pass filters of the opposite sign
+        analysisHigh = analysisHigh.negate();
+        synthesisHigh = synthesisHigh.negate();
+      }
       this.analysis = new WaveletFilterBank.Filter[] {analysisLow, analysisHigh};
       this.synthesis = new WaveletFilterBank.Filter[] {synthesisLow, synthesisHigh};
       // in a stationary transform both analysis filters end at the last index of the longer one
       int last = Math.max(analysisLow.length(), analysisHigh.length()) - 1;
-      this.shift = kind.isStationary()
-          ? new int[] {last - analysisLow.end(), last - analysisHigh.end()}
-          : new int[2];
+      this.shift = !kind.isStationary() ? new int[2]
+          : commonWindow ? new int[] {-offset, -offset}
+              : new int[] {last - analysisLow.end(), last - analysisHigh.end()};
     }
 
     /** Whether the coefficients of a level also cover the boundary. */
@@ -352,11 +366,21 @@ public final class WaveletTransforms {
       return -Math.floorDiv(Math.max(analysis[high].end(), synthesis[high].end()), 2);
     }
 
-    /**
-     * The number of shifts of a padded level. Filters of different lengths, as of the
-     * biorthogonal wavelets, may need more shifts than the length of the analysis filter gives.
-     */
+    /** The position of the first coefficient of a padded level for the index 0 of its filter. */
+    private int position(int high) {
+      return commonWindow ? offset : 2 * firstShift(high);
+    }
+
+    /** The number of shifts of a padded level. */
     private int paddedLength(int n, int high) {
+      if (commonWindow) {
+        // as many shifts for both channels; some lengths need one more to be rebuilt
+        int length = (n + Math.max(analysis[0].length(), synthesis[0].length()) - 1) / 2;
+        for (WaveletFilterBank.Filter f : synthesis) {
+          length = Math.max(length, Math.floorDiv(n - 1 - offset - f.start, 2) + 1);
+        }
+        return length;
+      }
       WaveletFilterBank.Filter f = analysis[high];
       int last = Math.max(-Math.floorDiv(f.end(), 2) + (n + f.length() - 1) / 2 - 1,
           Math.floorDiv(n - 1 - synthesis[high].start, 2));
@@ -382,7 +406,7 @@ public final class WaveletTransforms {
             i += shift[high];
             map.add(t, (int) Math.floorMod(t - (1L << level) * i, (long) n), tap);
           } else if (isPadded()) {
-            map.add(t, padding.index(2L * (firstShift(high) + t) + i, n), tap);
+            map.add(t, padding.index(position(high) + 2L * t + i, n), tap);
           } else {
             // the lifting transform is periodic, its data has an even length
             map.add(t, (int) Math.floorMod(2L * t + i, (long) n), tap);
@@ -404,7 +428,7 @@ public final class WaveletTransforms {
             i += shift[high];
             map.add(t, (int) Math.floorMod(t + (1L << level) * i, (long) n), tap);
           } else if (isPadded()) {
-            long j = 2L * (firstShift(high) + t) + i;
+            long j = position(high) + 2L * t + i;
             if (j >= 0 && j < n) {
               map.add((int) j, t, tap);
             }
@@ -1048,7 +1072,8 @@ public final class WaveletTransforms {
       }
       int filterLength = Math.max(bank.analysis.length(), bank.synthesis.length());
       int shortest = Arrays.stream(dims).min().getAsInt();
-      if (shortest < filterLength) {
+      // the packet and lifting transforms also take shorter data
+      if (shortest < filterLength && (kind == Kind.DWT || kind == Kind.SWT)) {
         return Errors.printMessage(kind.symbol, "datl", F.list(wave), engine);
       }
       int maximum = defaultDepth(shortest);
@@ -1635,6 +1660,10 @@ public final class WaveletTransforms {
   public static final class WaveletMapIndexed extends AbstractFunctionEvaluator {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      ContinuousWavelets.Data continuous = ContinuousWavelets.Data.of(ast.arg2());
+      if (continuous != null) {
+        return mapContinuous(ast, continuous, engine);
+      }
       Data data = Data.of(ast.arg2());
       if (data == null) {
         return Errors.printMessage(S.WaveletMapIndexed, "invdwd", F.list(ast.arg2()), engine);
@@ -1656,6 +1685,30 @@ public final class WaveletTransforms {
             return Errors.printMessage(S.WaveletMapIndexed, "sfun", F.list(ast.arg1()), engine);
           }
           result.rules.put(wind, mapped);
+        }
+      }
+      return result.toExpr();
+    }
+
+    /** The function applied to the coefficients of continuous wavelet data. */
+    @AllowNIL
+    private static IExpr mapContinuous(IAST ast, ContinuousWavelets.Data data,
+        EvalEngine engine) {
+      IExpr spec = ast.argSize() > 2 ? ast.arg3() : S.All;
+      List<List<Integer>> selected = data.select(spec, engine);
+      if (selected == null) {
+        return Errors.printMessage(S.WaveletMapIndexed, "invov", F.list(spec), engine);
+      }
+      ContinuousWavelets.Data result = data.copy();
+      for (List<Integer> ov : selected) {
+        IExpr value = data.rules.get(ov);
+        if (value != null) {
+          IExpr mapped = engine.evaluate(F.binaryAST2(ast.arg1(), value,
+              F.list(F.ZZ(ov.get(0).intValue()), F.ZZ(ov.get(1).intValue()))));
+          if (!mapped.isList() || mapped.argSize() != value.argSize()) {
+            return Errors.printMessage(S.WaveletMapIndexed, "sfun", F.list(ast.arg1()), engine);
+          }
+          result.rules.put(ov, mapped);
         }
       }
       return result.toExpr();

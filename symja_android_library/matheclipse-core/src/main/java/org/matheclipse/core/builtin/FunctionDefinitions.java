@@ -176,6 +176,30 @@ public final class FunctionDefinitions {
           new org.matheclipse.core.reflection.system.WaveletTransforms.WaveletThreshold());
       S.WaveletMapIndexed.setEvaluator(
           new org.matheclipse.core.reflection.system.WaveletTransforms.WaveletMapIndexed());
+      S.ContinuousWaveletData.setEvaluator(
+          new org.matheclipse.core.reflection.system.ContinuousWavelets.ContinuousWaveletData());
+      S.ContinuousWaveletTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.ContinuousWavelets.ContinuousWaveletTransform());
+      S.InverseContinuousWaveletTransform.setEvaluator(
+          new org.matheclipse.core.reflection.system.ContinuousWavelets.InverseContinuousWaveletTransform());
+      S.Periodogram.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.Periodogram());
+      S.ShortTimeFourier.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.ShortTimeFourier());
+      S.ShortTimeFourierData.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.ShortTimeFourierData());
+      S.Spectrogram.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.Spectrogram());
+      S.Cepstrogram.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.Cepstrogram());
+      S.WaveletScalogram.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletPlots.WaveletScalogram());
+      S.WaveletListPlot.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletPlots.WaveletListPlot());
+      S.WaveletMatrixPlot.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletPlots.WaveletMatrixPlot());
+      S.WaveletImagePlot.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletPlots.WaveletImagePlot());
       S.WaveletBestBasis.setEvaluator(
           new org.matheclipse.core.reflection.system.WaveletTransforms.WaveletBestBasis());
       S.EasterSunday.setEvaluator(new org.matheclipse.core.reflection.system.EasterSunday());

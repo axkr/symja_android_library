@@ -389,6 +389,11 @@ public class Errors {
       "datl", "Insufficient data length to perform wavelet decomposition using `1`.", //
       "exwave", "Exact computation is not supported for the wavelet `1`.", //
       "invcspec", "`1` is not a valid cost specification.", //
+      "cwtsize",
+      "The transform of `1` values in `2` scales has more than `3` coefficients.", //
+      "vecdata", "`1` is not the wavelet data of a vector.", //
+      "invcwd", "`1` is not a valid ContinuousWaveletData object.", //
+      "invov", "`1` is not a valid octave and voice specification.", //
       "invdwd", "`1` is not a valid DiscreteWaveletData object.", //
       "invpad", "`1` is not a valid Padding setting.", //
       "invr", "The refinement level `1` is not a positive integer or too large for the data.", //
@@ -396,6 +401,7 @@ public class Errors {
       "invtspec", "`1` is not a valid threshold specification.", //
       "invw", "`1` is not a valid wavelet.", //
       "invwind", "`1` is not a valid wavelet index specification.", //
+      "mrank", "`1` is not the wavelet data of a matrix.", //
       "maxl",
       "The refinement specification `1` exceeds maximum allowable decomposition level `2`.", //
       "refine",
