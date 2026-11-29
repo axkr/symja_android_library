@@ -1260,9 +1260,10 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         if (firstPattern.isPatternSequence(false)) {
           break;
         }
-        if (lhsPatternAST.size() - pOffset == 1 && firstPattern.isAST(S.PatternTest, 3)
+        if (firstPattern.isAST(S.PatternTest, 3)
             && firstPattern.first().isPatternSequence(false)) {
-          // the trailing x___?test case below; a test of a single blank, as in
+          // A tested sequence can consume several arguments, even without a name.
+          // A test of a single blank, as in
           // g(a__)^n_Integer?Positive, is matched like any other argument
           break;
         }
@@ -1313,6 +1314,15 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         IPatternSequence patternSequence = (IPatternSequence) lhsPatternAST.arg1();
         return matchBlankSequence(patternSequence, lhsPatternAST, 1, lhsEvalAST, engine,
             stackMatcher);
+      } else if (lhsPatternAST.argSize() > 1
+          && lhsPatternAST.arg1().isAST(S.PatternTest, 3)
+          && lhsPatternAST.arg1().first().isPatternSequence(false)) {
+        IExpr tested = lhsPatternAST.arg1();
+        // Unnamed sequences have no symbol to test on the delayed-match stack. Test each
+        // candidate before matching the tail, preserving the ordinary length backtracking.
+        return matchBlankSequence((IPatternSequence) tested.first(), lhsPatternAST, 1,
+            lhsEvalAST, engine, stackMatcher,
+            seq -> seq.forAll(x -> engine.evalTrue(tested.second(), x)));
       }
       return false;
     }
@@ -2389,7 +2399,13 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
   private boolean matchBlankSequence(final IPatternSequence patternSequence,
       final IAST lhsPatternAST, final int position, final IAST lhsEvalAST, EvalEngine engine,
       StackMatcher stackMatcher) {
+    return matchBlankSequence(patternSequence, lhsPatternAST, position, lhsEvalAST, engine,
+        stackMatcher, seq -> true);
+  }
 
+  private boolean matchBlankSequence(final IPatternSequence patternSequence,
+      final IAST lhsPatternAST, final int position, final IAST lhsEvalAST, EvalEngine engine,
+      StackMatcher stackMatcher, java.util.function.Predicate<IAST> test) {
     boolean isNullSequence = patternSequence.isNullSequence();
     if (position == lhsPatternAST.argSize()) {
       boolean matched = false;
@@ -2397,7 +2413,8 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
       try {
         IASTAppendable seq = F.Sequence();
         seq.appendAll(lhsEvalAST, 1, lhsEvalAST.size());
-        if (patternSequence.matchPatternSequence(seq, fPatternMap, lhsPatternAST.topHead())) {
+        if (patternSequence.matchPatternSequence(seq, fPatternMap, lhsPatternAST.topHead())
+            && test.test(seq)) {
           matched = stackMatcher.matchRest();
           if (matched) {
             return true;
@@ -2446,7 +2463,8 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
         IASTAppendable seq = F.ast(S.Sequence, lhsEvalIndex - startPosition);
         seq.appendAll(lhsEvalAST, startPosition, lhsEvalIndex);
 
-        if (patternSequence.matchPatternSequence(seq, fPatternMap, lhsPatternAST.topHead())) {
+        if (patternSequence.matchPatternSequence(seq, fPatternMap, lhsPatternAST.topHead())
+            && test.test(seq)) {
           matched = matchAST(reducedLHSPatternAST, lhsEvalAST.subList(lhsEvalIndex), engine,
               stackMatcher);
           if (matched) {
