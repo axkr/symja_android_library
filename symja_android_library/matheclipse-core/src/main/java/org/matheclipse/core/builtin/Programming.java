@@ -1733,7 +1733,13 @@ public final class Programming {
         if (builtinSymbol == S.SetDelayed) {
           return threadSetDelayed((IAST) leftHandSide, rightHandSide, engine);
         }
-        // thread over lists
+        if (!rightHandSide.isList()
+            || ((IAST) rightHandSide).size() != ((IAST) leftHandSide).size()) {
+          // Lists `1` and `2` are not the same shape.
+          Errors.printMessage(S.Set, "shape", F.list(leftHandSide, rightHandSide), engine);
+          return rightHandSide;
+        }
+        // thread over lists; a sublist which does not fit its value is reported on its own
         IExpr temp =
             engine.threadASTListArgs(F.Set(leftHandSide, rightHandSide), S.Thread, "tdlen");
         if (temp.isPresent()) {
@@ -4355,7 +4361,7 @@ public final class Programming {
         newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
         variablesMap.put(oldSymbol, newSymbol);
       } else {
-        if (varExpr.isAST(S.Set, 3)) {
+        if (varExpr.isAST(S.Set, 3) || varExpr.isAST(S.SetDelayed, 3)) {
           final IAST setFun = (IAST) varExpr;
           if (!setFun.arg1().isSymbol()) {
             // Local variable specification `1` contains `2`, which is an assignment to `3`; only
@@ -4373,7 +4379,12 @@ public final class Programming {
           localVarsMap.add(oldSymbol);
           newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
           variablesMap.put(oldSymbol, newSymbol);
-          newSymbol.assignValue(engine.evaluate(setFun.arg2()));
+          if (setFun.isAST(S.SetDelayed)) {
+            // {x := value}: the value is evaluated each time the variable is read
+            newSymbol.assignValue(setFun.arg2(), true);
+          } else {
+            newSymbol.assignValue(engine.evaluate(setFun.arg2()));
+          }
         } else {
           // Local variable specification `1` contains `2` which is not a symbol or an assignment to
           // a symbol.

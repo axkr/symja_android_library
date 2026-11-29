@@ -513,8 +513,8 @@ public class ModuleReplaceAll extends VisitorExpr {
         ISymbol symbol = (ISymbol) temp;
         variables = putSingleVariable(symbol, variables, varAppend, isFunction);
       } else {
-        if (temp.isAST(S.Set, 3)) {
-          // lhs = rhs
+        if (temp.isAST(S.Set, 3) || temp.isAST(S.SetDelayed, 3)) {
+          // lhs = rhs or lhs := rhs
           final IAST setFun = (IAST) temp;
           if (setFun.arg1().isSymbol()) {
             ISymbol symbol = (ISymbol) setFun.arg1();

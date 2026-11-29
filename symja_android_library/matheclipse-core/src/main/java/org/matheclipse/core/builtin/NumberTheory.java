@@ -60,6 +60,7 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractTrigArg1;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.eval.interfaces.INumeric;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -6990,7 +6991,8 @@ public final class NumberTheory {
    * 1/4+I*33333/100000
    * </pre>
    */
-  public static final class Rationalize extends AbstractCoreFunctionEvaluator {
+  public static final class Rationalize extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     /**
      * The exact rational value of every inexact number in <code>expr</code>: unlike

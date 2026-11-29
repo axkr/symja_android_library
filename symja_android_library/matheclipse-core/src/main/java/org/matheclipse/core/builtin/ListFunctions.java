@@ -43,6 +43,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.CompensatedSum;
 import org.matheclipse.core.eval.util.ISequence;
 import org.matheclipse.core.eval.util.Iterator;
@@ -260,7 +261,8 @@ public final class ListFunctions {
       IAST ast = (IAST) expr;
       if (ast.isAST2() && ast.arg1().isList() && isDynamicBlock(ast.head())) {
         for (IExpr local : (IAST) ast.arg1()) {
-          IExpr name = local.isAST(S.Set, 3) ? local.first() : local;
+          IExpr name =
+              local.isAST(S.Set, 3) || local.isAST(S.SetDelayed, 3) ? local.first() : local;
           if (name.isSymbol()) {
             variables.add((ISymbol) name);
           }
@@ -808,7 +810,8 @@ public final class ListFunctions {
    * Append(a,b)
    * </pre>
    */
-  private static final class Append extends AbstractCoreFunctionEvaluator {
+  private static final class Append extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -2829,7 +2832,8 @@ public final class ListFunctions {
    * </code>
    * </pre>
    */
-  private static final class CountDistinct extends AbstractCoreFunctionEvaluator {
+  private static final class CountDistinct extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -5388,7 +5392,8 @@ public final class ListFunctions {
    * Rational(1, 3)
    * </pre>
    */
-  private static final class Length extends AbstractCoreFunctionEvaluator {
+  private static final class Length extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -5636,7 +5641,8 @@ public final class ListFunctions {
    * False
    * </pre>
    */
-  private static final class LevelQ extends AbstractCoreFunctionEvaluator {
+  private static final class LevelQ extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -6644,7 +6650,8 @@ public final class ListFunctions {
    * Prepend(a,b)
    * </pre>
    */
-  private static final class Prepend extends AbstractCoreFunctionEvaluator {
+  private static final class Prepend extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -7922,7 +7929,8 @@ public final class ListFunctions {
    * {a,x,b,y,c,z}
    * </pre>
    */
-  private static final class Riffle extends AbstractCoreFunctionEvaluator {
+  private static final class Riffle extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {

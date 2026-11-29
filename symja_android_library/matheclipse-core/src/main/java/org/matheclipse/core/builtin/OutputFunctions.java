@@ -17,6 +17,7 @@ import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
 import org.matheclipse.core.expression.Blank;
@@ -108,7 +109,8 @@ public final class OutputFunctions {
     }
   }
 
-  private static class OutputForm extends AbstractCoreFunctionEvaluator {
+  private static class OutputForm extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST1()) {
@@ -143,7 +145,8 @@ public final class OutputFunctions {
     public void setUp(ISymbol newSymbol) {}
   }
 
-  private static class BaseForm extends AbstractCoreFunctionEvaluator {
+  private static class BaseForm extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -221,7 +224,8 @@ public final class OutputFunctions {
    * "Times(x, Plus(1, x))"
    * </pre>
    */
-  private static class FullForm extends AbstractCoreFunctionEvaluator {
+  private static class FullForm extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -509,7 +513,8 @@ public final class OutputFunctions {
     public void setUp(final ISymbol newSymbol) {}
   }
 
-  private static class InputForm extends AbstractCoreFunctionEvaluator {
+  private static class InputForm extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -575,7 +580,8 @@ public final class OutputFunctions {
    * "F.D(F.Times(F.Sin(F.x),F.Cos(F.x)),F.x)"
    * </pre>
    */
-  private static class JavaForm extends AbstractCoreFunctionEvaluator {
+  private static class JavaForm extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     public static CharSequence javaForm(IExpr arg1, boolean strictJava, boolean usePrefix) {
       SourceCodeProperties p = SourceCodeProperties.of(strictJava, false,
@@ -683,7 +689,7 @@ public final class OutputFunctions {
     }
   }
 
-  private static class JSForm extends AbstractCoreFunctionEvaluator {
+  private static class JSForm extends AbstractCoreFunctionEvaluator implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {

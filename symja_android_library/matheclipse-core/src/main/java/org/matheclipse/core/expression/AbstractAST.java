@@ -51,6 +51,7 @@ import org.matheclipse.core.eval.exception.SymjaMathException;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.ICoreFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IRewrite;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
@@ -2437,6 +2438,18 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
             }
             if (evaled != this) {
               return evaled;
+            }
+          }
+          if (evaluator instanceof IEvaluatedArguments && !engine.isEvalLHSMode()) {
+            // the arguments come first, so that a Sequence(...) value is spliced into the call
+            // before its arguments are counted
+            final IAST call = engine.evaluateArguments(this, (IEvaluatedArguments) evaluator);
+            final IAST spliced = F.flattenSequence(call.isPresent() ? call : this);
+            if (spliced.isPresent()) {
+              return spliced;
+            }
+            if (call.isPresent()) {
+              return call;
             }
           }
           try {

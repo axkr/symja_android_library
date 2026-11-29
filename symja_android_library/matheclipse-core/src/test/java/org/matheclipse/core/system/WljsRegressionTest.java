@@ -1075,8 +1075,8 @@ public class WljsRegressionTest extends ExprEvaluatorTestCase {
         "{After}");
     // the field holds the whole Sequence, which spreads out only when it is evaluated in a
     // position that allows it
-    check("Head[fields[\"After\"]]", //
-        "Sequence");
+    check("{fields[\"After\"]}", //
+        "{cell,___?outputQ}");
     check("Length[{fields[\"After\"]}]", //
         "2");
     // a name which stood for a run of arguments still is spread out

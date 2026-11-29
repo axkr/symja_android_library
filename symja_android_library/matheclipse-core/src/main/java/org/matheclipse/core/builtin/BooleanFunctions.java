@@ -48,6 +48,7 @@ import org.matheclipse.core.eval.interfaces.AbstractArg1;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -2065,7 +2066,8 @@ public final class BooleanFunctions {
     }
   }
 
-  private static class BooleanVariables extends AbstractCoreFunctionEvaluator {
+  private static class BooleanVariables extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -2485,7 +2487,15 @@ public final class BooleanFunctions {
   }
 
   private static class Greater extends AbstractCoreFunctionEvaluator
-      implements ITernaryComparator, IComparatorFunction {
+      implements ITernaryComparator, IComparatorFunction, IEvaluatedArguments {
+
+    @Override
+    public boolean isEvaluatedArgument(IAST ast, int position) {
+      // the comparison evaluates two or more arguments itself, after nested comparisons are
+      // flattened; a single one may stand for several: x = Sequence(2, 1); Less(x)
+      return ast.argSize() == 1;
+    }
+
     // CPD-OFF mirrored comparison and Max/Min evaluators, each with its own assumption handling
     public static final Greater CONST = new Greater();
 
@@ -4660,7 +4670,7 @@ public final class BooleanFunctions {
 
   // CPD-OFF mirrored logic and comparison evaluators
   private static final class SameQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate, IComparatorFunction {
+      implements IPredicate, IComparatorFunction, IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.size() > 2) {
@@ -4959,7 +4969,7 @@ public final class BooleanFunctions {
 
   // CPD-OFF mirrored logic and comparison evaluators
   private static final class UnsameQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate, IComparatorFunction {
+      implements IPredicate, IComparatorFunction, IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.size() > 2) {

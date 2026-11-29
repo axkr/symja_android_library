@@ -96,6 +96,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
       }
     }
     IExpr result = numericEval(ast, engine);
+    if (result.isSequence() && !arg1.isSequence()) {
+      // the argument stands for several ones: N(x) for x = Sequence(1, 2) is N(1, 2). The result
+      // is the exact value, see evalN1() and evalN2(); the argument isn't evaluated once more
+      return ast.setAtCopy(1, result);
+    }
     if (result.isPresent() && !arg1.isFree(N::isDefiniteSum, true)
         && !result.isFree(N::isNumericalSumHead, true)) {
       // the definite sums, products and integrals which stayed unevaluated are numerical ones;
@@ -509,7 +514,8 @@ public final class N extends AbstractCoreFunctionEvaluator {
       // return temp;
       // }
       expr = evaluateExact(expr, engine);
-      if (expr.isInexactNumber()) {
+      if (expr.isInexactNumber() || expr.isSequence()) {
+        // a Sequence(...) stands for several arguments, none of which is numericized here
         return expr;
       }
       if (expr.isListOrAssociation() || expr.isRuleAST()) {
@@ -823,6 +829,10 @@ public final class N extends AbstractCoreFunctionEvaluator {
       lostExactly = PrecisionLoss.lost(engine);
     } finally {
       PrecisionLoss.stop(engine, tracked);
+    }
+    if (expr.isSequence()) {
+      // see evalN1()
+      return expr;
     }
     if (expr.isListOrAssociation() || expr.isRuleAST()) {
       return ((IAST) expr).mapThread(x -> evalN2(x, nDigitPrecision, engine));

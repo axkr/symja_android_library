@@ -12,6 +12,7 @@ import org.matheclipse.core.expression.IntegerSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
@@ -606,13 +607,25 @@ public final class Validate {
     if (ast.get(position).isList()) {
       IAST listOfSymbols = (IAST) ast.get(position);
       listOfSymbols = F.flattenSequence(listOfSymbols).orElse(listOfSymbols);
+      IASTMutable normalized = F.NIL;
       for (int i = 1; i < listOfSymbols.size(); i++) {
         IExpr arg = listOfSymbols.get(i);
         if (arg.isSymbol()) {
           continue;
         }
-        if (arg.isAST(S.Set, 3) || arg.isAST(S.SetDelayed, 3)) {
+        if (arg.isASTSizeGE(S.Set, 2) || arg.isASTSizeGE(S.SetDelayed, 2)) {
           if (arg.first().isSymbol()) {
+            if (arg.size() != 3) {
+              // {x = o} for a pattern variable o___ which matched no or several elements: the
+              // value is the sequence of them
+              IAST assignment = (IAST) arg;
+              IASTAppendable values = F.ast(S.Sequence, assignment.size());
+              values.appendAll(assignment, 2, assignment.size());
+              if (normalized.isNIL()) {
+                normalized = listOfSymbols.copy();
+              }
+              normalized.set(i, F.binaryAST2(assignment.head(), assignment.arg1(), values));
+            }
             continue;
           }
           // Local variable specification `1` contains `2`, which is an assignment to `3`; only
@@ -624,7 +637,7 @@ public final class Validate {
         // a symbol.
         return Errors.printMessage(ast.topHead(), "lvsym", F.list(ast.get(position), arg), engine);
       }
-      return listOfSymbols;
+      return normalized.isPresent() ? normalized : listOfSymbols;
     }
     // Local variable specification `1` is not a List.
     return Errors.printMessage(ast.topHead(), "lvlist", F.list(ast.get(position)), engine);

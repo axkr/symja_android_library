@@ -24,6 +24,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.PureFunctions;
 import org.matheclipse.core.eval.util.positions.FlattenPositions;
 import org.matheclipse.core.eval.util.positions.MapPositions;
@@ -303,7 +304,8 @@ public class StructureFunctions {
    * The walk is iterative. A structural walk is not counted by <code>$RecursionLimit</code>, so a
    * deep expression would end a recursive one in a StackOverflowError rather than in a message.
    */
-  private static class ByteCount extends AbstractCoreFunctionEvaluator {
+  private static class ByteCount extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     /** An object header and the class pointer every node pays before it holds anything. */
     private static final long OBJECT_HEADER = 16L;
@@ -404,7 +406,8 @@ public class StructureFunctions {
    * 2
    * </pre>
    */
-  private static final class Depth extends AbstractCoreFunctionOptionEvaluator {
+  private static final class Depth extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -1069,7 +1072,7 @@ public class StructureFunctions {
    * </code>
    * </pre>
    */
-  private static class Head extends AbstractCoreFunctionEvaluator {
+  private static class Head extends AbstractCoreFunctionEvaluator implements IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -1094,7 +1097,8 @@ public class StructureFunctions {
   }
 
   /** Count the number of leaves of an expression. */
-  public static class LeafCount extends AbstractCoreFunctionOptionEvaluator {
+  public static class LeafCount extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,

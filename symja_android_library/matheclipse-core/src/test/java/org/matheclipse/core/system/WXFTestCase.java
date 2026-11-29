@@ -111,19 +111,19 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
   public void testBinaryDeserializeCorrupt() {
     // truncated: the List has 2 arguments, the bytes end inside the head
     check("BinaryDeserialize(ByteArray({56,58,102,2,115,4,76}))", //
-        "BinaryDeserialize(ByteArray({56,58,102,2,115,4,76}))");
+        "BinaryDeserialize(ByteArray[7 Bytes])");
     // no WXF header
     check("BinaryDeserialize(ByteArray({1,2,67,5}))", //
-        "BinaryDeserialize(ByteArray({1,2,67,5}))");
+        "BinaryDeserialize(ByteArray[4 Bytes])");
     // a function claiming 2^28 arguments in 9 bytes
     check("BinaryDeserialize(ByteArray({56,58,102,128,128,128,128,1,67}))", //
-        "BinaryDeserialize(ByteArray({56,58,102,128,128,128,128,1,67}))");
+        "BinaryDeserialize(ByteArray[9 Bytes])");
     // a Real64 packed array claiming 65535 x 65535 elements
     check("BinaryDeserialize(ByteArray({56,58,193,35,2,255,255,3,255,255,3}))", //
-        "BinaryDeserialize(ByteArray({56,58,193,35,2,255,255,3,255,255,3}))");
+        "BinaryDeserialize(ByteArray[11 Bytes])");
     // a compressed header with a payload that is not a zlib stream
     check("BinaryDeserialize(ByteArray({56,67,58,1,2,3,4}))", //
-        "BinaryDeserialize(ByteArray({56,67,58,1,2,3,4}))");
+        "BinaryDeserialize(ByteArray[7 Bytes])");
     // nested 0[0[...0[0]...]]: 60 levels are read, 3000 levels are refused before the stack
     // overflows
     check("Depth(BinaryDeserialize(ByteArray(Join({56,58}, Flatten(Table({102,1,67,0}, {60})), "

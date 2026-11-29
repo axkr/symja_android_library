@@ -434,7 +434,7 @@ public class Errors {
       "precset",
       "Cannot set $MaxExtraPrecision to `1`; value must be a non-negative number or Infinity.", //
       "limset",
-      "Cannot set $RecursionLimit to `1`; value must be Infinity or an integer at least 20.", //
+      "Cannot set `2` to `1`; value must be Infinity or an integer at least 20.", //
       "linobj",
       "The objective function `1` is not a numeric valued linear function of the variables `2`.", //
       "list", "List expected at position `1` in `2`.", //

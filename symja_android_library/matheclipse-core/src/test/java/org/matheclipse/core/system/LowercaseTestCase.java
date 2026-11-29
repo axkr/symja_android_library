@@ -31975,7 +31975,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("OddQ(1/(b-a*c)[[2]])", //
         "False");
     check("OddQ((1/(b-a*c))[[2]])//Trace", //
-        "{{(1/(b-a*c))[[2]],-1},True}");
+        "{{(1/(b-a*c))[[2]],-1},OddQ(-1),True}");
     check("OddQ({1,3}) && OddQ({5,7})", //
         "{True,True}&&{True,True}");
     check("OddQ(2+4*I, GaussianIntegers->True)", //

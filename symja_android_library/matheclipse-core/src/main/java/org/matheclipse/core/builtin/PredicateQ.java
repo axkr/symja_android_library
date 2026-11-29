@@ -15,6 +15,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCorePredicateEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -390,7 +391,8 @@ public class PredicateQ {
    * True
    * </pre>
    */
-  private static final class ArrayQ extends AbstractCoreFunctionEvaluator implements IPredicate {
+  private static final class ArrayQ extends AbstractCoreFunctionEvaluator
+      implements IPredicate, IEvaluatedArguments {
 
     /**
      * Determine the depth of the given expression <code>expr</code> which should be a full array of
@@ -580,7 +582,7 @@ public class PredicateQ {
    * </pre>
    */
   private static final class DigitQ extends AbstractCorePredicateEvaluator
-      implements Predicate<IExpr>, IPredicate {
+      implements Predicate<IExpr>, IPredicate, IEvaluatedArguments {
 
     @Override
     public boolean evalArg1Boole(final IExpr arg1, EvalEngine engine) {
@@ -618,7 +620,7 @@ public class PredicateQ {
    * decide, otherwise the plain integer test.
    */
   private abstract static class GaussianParityQ extends AbstractCorePredicateEvaluator
-      implements Predicate<IExpr>, IPredicate {
+      implements Predicate<IExpr>, IPredicate, IEvaluatedArguments {
 
     @Override
     public boolean evalArg1Boole(final IExpr arg1, EvalEngine engine, OptionArgs options) {
@@ -730,7 +732,15 @@ public class PredicateQ {
    * True
    * </pre>
    */
-  private static final class FreeQ extends AbstractCoreFunctionEvaluator implements IPredicate {
+  private static final class FreeQ extends AbstractCoreFunctionEvaluator
+      implements IPredicate, IEvaluatedArguments {
+
+    @Override
+    public boolean isEvaluatedArgument(IAST ast, int position) {
+      // the pattern is left to the function; the only argument of the operator form is one, unless
+      // it has no pattern objects, like a variable which may stand for a Sequence(...)
+      return position == 1 && (ast.argSize() >= 2 || ast.arg1().isFreeOfPatterns());
+    }
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -949,7 +959,15 @@ public class PredicateQ {
    * True
    * </pre>
    */
-  private static final class MatchQ extends AbstractCoreFunctionEvaluator implements IPredicate {
+  private static final class MatchQ extends AbstractCoreFunctionEvaluator
+      implements IPredicate, IEvaluatedArguments {
+
+    @Override
+    public boolean isEvaluatedArgument(IAST ast, int position) {
+      // the pattern is left to the function; the only argument of the operator form is one, unless
+      // it has no pattern objects, like a variable which may stand for a Sequence(...)
+      return position == 1 && (ast.argSize() >= 2 || ast.arg1().isFreeOfPatterns());
+    }
 
     @Override
     public IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -1005,7 +1023,8 @@ public class PredicateQ {
    * True
    * </pre>
    */
-  private static final class MatrixQ extends AbstractCoreFunctionEvaluator implements IPredicate {
+  private static final class MatrixQ extends AbstractCoreFunctionEvaluator
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1125,7 +1144,8 @@ public class PredicateQ {
     }
   }
 
-  private static final class NameQ extends AbstractCoreFunctionEvaluator implements IPredicate {
+  private static final class NameQ extends AbstractCoreFunctionEvaluator
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1378,7 +1398,7 @@ public class PredicateQ {
   }
 
   private static final class QuantityQ extends AbstractCorePredicateEvaluator
-      implements Predicate<IExpr>, IPredicate {
+      implements Predicate<IExpr>, IPredicate, IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, final EvalEngine engine) {
@@ -1416,7 +1436,7 @@ public class PredicateQ {
   }
 
   private static final class OrthogonalMatrixQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate {
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1532,7 +1552,7 @@ public class PredicateQ {
    * </pre>
    */
   private static final class PossibleZeroQ extends AbstractCorePredicateEvaluator
-      implements IPredicate {
+      implements IPredicate, IEvaluatedArguments {
     @Override
     public boolean evalArg1Boole(final IExpr arg1, EvalEngine engine, OptionArgs options) {
       IExpr assumptionExpr = options.getOption(S.Assumptions);
@@ -1796,7 +1816,7 @@ public class PredicateQ {
   }
 
   private static final class SparseArrayQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate {
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1815,7 +1835,7 @@ public class PredicateQ {
   }
 
   private static final class SpecialsFreeQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate {
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -1857,7 +1877,7 @@ public class PredicateQ {
    * </pre>
    */
   private static final class SquareMatrixQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate {
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1897,7 +1917,7 @@ public class PredicateQ {
    * </ul>
    */
   private static class SymmetricMatrixQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate {
+      implements IPredicate, IEvaluatedArguments {
 
     /** The element which is expected at the mirrored position of <code>expr</code>. */
     protected IExpr mirrored(IExpr expr) {
@@ -1997,7 +2017,8 @@ public class PredicateQ {
    * True
    * </pre>
    */
-  private static final class SyntaxQ extends AbstractCorePredicateEvaluator implements IPredicate {
+  private static final class SyntaxQ extends AbstractCorePredicateEvaluator
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public boolean evalArg1Boole(final IExpr arg1, EvalEngine engine) {
@@ -2233,7 +2254,8 @@ public class PredicateQ {
    * True
    * </pre>
    */
-  private static final class VectorQ extends AbstractCoreFunctionEvaluator implements IPredicate {
+  private static final class VectorQ extends AbstractCoreFunctionEvaluator
+      implements IPredicate, IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {

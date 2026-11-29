@@ -634,8 +634,10 @@ public class ConstantDefinitions {
       }
       int iterationLimit = rightHandSide.toIntDefault();
       if (iterationLimit < 20) {
-        // Cannot set $IterationLimit to `1`; value must be Infinity or an integer at least 20.
-        return Errors.printMessage(S.$IterationLimit, "limset", F.list(rightHandSide), engine);
+        // Cannot set `2` to `1`; value must be Infinity or an integer at least 20.
+        Errors.printMessage(S.$IterationLimit, "limset", F.list(rightHandSide, S.$IterationLimit),
+            engine);
+        return rightHandSide;
       }
       S.$IterationLimit.assignValue(F.ZZ(iterationLimit), setDelayed);
       engine.setIterationLimit(iterationLimit);
@@ -889,8 +891,10 @@ public class ConstantDefinitions {
       }
       int recursionLimit = rightHandSide.toIntDefault();
       if (recursionLimit < 20) {
-        // Cannot set $RecursionLimit to `1`; value must be Infinity or an integer at least 20.
-        return Errors.printMessage(S.$RecursionLimit, "limset", F.list(rightHandSide), engine);
+        // Cannot set `2` to `1`; value must be Infinity or an integer at least 20.
+        Errors.printMessage(S.$RecursionLimit, "limset", F.list(rightHandSide, S.$RecursionLimit),
+            engine);
+        return rightHandSide;
       }
       S.$RecursionLimit.assignValue(F.ZZ(recursionLimit), setDelayed);
       engine.setRecursionLimit(recursionLimit);

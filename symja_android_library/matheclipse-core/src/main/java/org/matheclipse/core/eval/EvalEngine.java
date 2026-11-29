@@ -51,6 +51,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFastFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
@@ -553,7 +554,7 @@ public class EvalEngine implements Serializable {
     Runnable restore = null;
     for (int i = 1; i < variablesList.size(); i++) {
       IExpr variable = variablesList.get(i);
-      if (variable.isAST(S.Set, 3)) {
+      if (isBlockAssignment(variable)) {
         variable = variable.first();
       }
       final Runnable restoreVariable;
@@ -580,8 +581,8 @@ public class EvalEngine implements Serializable {
 
   private static void rememberBlockVariables(IAST variablesList, final ISymbol[] symbolList,
       final IExpr[] oldAssignedValues, final RulesData[] oldAssignedRules, final int[] outerMarks,
-      final boolean[] unprotected, final int[] oldAttributes, final boolean inherited,
-      final EvalEngine engine) {
+      final boolean[] unprotected, final int[] oldAttributes, final boolean[] oldDelayed,
+      final boolean inherited, final EvalEngine engine) {
     ISymbol variableSymbol;
     for (int i = 1; i < variablesList.size(); i++) {
       if (variablesList.get(i).isSymbol()) {
@@ -595,7 +596,7 @@ public class EvalEngine implements Serializable {
         symbolList[i] = variableSymbol;
         oldAssignedValues[i] = variableSymbol.assignedValue();
         oldAssignedRules[i] = variableSymbol.getRulesData();
-      } else if (variablesList.get(i).isAST(S.Set, 3)) {
+      } else if (isBlockAssignment(variablesList.get(i))) {
         final IAST setFun = (IAST) variablesList.get(i);
         if (setFun.arg1().isSymbol()) {
           variableSymbol = (ISymbol) setFun.arg1();
@@ -614,6 +615,7 @@ public class EvalEngine implements Serializable {
 
     for (int i = 1; i < variablesList.size(); i++) {
       if (symbolList[i] != null) {
+        oldDelayed[i] = symbolList[i].isEvalFlagOn(ISymbol.SETDELAYED_FLAG_ASSIGNED_VALUE);
         oldAttributes[i] = symbolList[i].getAttributes();
         outerMarks[i] = symbolList[i].beginLocalScope();
         if (symbolList[i].isBuiltInSymbol() && symbolList[i].isConstantAttribute()) {
@@ -639,18 +641,22 @@ public class EvalEngine implements Serializable {
           variableSymbol.setRulesData(null);
         }
       } else {
-        if (variablesList.get(i).isAST(S.Set, 3)) {
+        if (isBlockAssignment(variablesList.get(i))) {
           final IAST setFun = (IAST) variablesList.get(i);
           if (setFun.arg1().isSymbol()) {
             variableSymbol = symbolList[i];
-            IExpr temp = engine.evaluate(setFun.arg2());
-            if (isEngineLimitSymbol(variableSymbol) || isContextSymbol(variableSymbol)) {
+            // {x := value}: the value is evaluated each time the variable is read
+            final boolean setter =
+                isEngineLimitSymbol(variableSymbol) || isContextSymbol(variableSymbol);
+            final boolean delayed = setFun.isAST(S.SetDelayed) && !setter;
+            IExpr temp = delayed ? setFun.arg2() : engine.evaluate(setFun.arg2());
+            if (setter) {
               // the setter also applies the value to the engine; evalBlock() restores the
               // engine's limits and context path afterwards
               ((ISetValueEvaluator) ((IBuiltInSymbol) variableSymbol).getEvaluator())
                   .evaluateSet(temp, false, engine);
             } else {
-              variableSymbol.assignValue(temp);
+              variableSymbol.assignValue(temp, delayed);
             }
             RulesData outerRules = oldAssignedRules[i];
             variableSymbol
@@ -3041,12 +3047,17 @@ public class EvalEngine implements Serializable {
     return evalBlock(() -> evaluate(expr), localVariablesList);
   }
 
+  /** A local variable specification <code>x = value</code> or <code>x := value</code>. */
+  private static boolean isBlockAssignment(IExpr variable) {
+    return variable.isAST(S.Set, 3) || variable.isAST(S.SetDelayed, 3);
+  }
+
   /**
-   * A Block variable <code>x</code> or <code>x = value</code> whose old value is put back; a
-   * built-in constant like <code>Pi</code> is one too.
+   * A Block variable <code>x</code>, <code>x = value</code> or <code>x := value</code> whose old
+   * value is put back; a built-in constant like <code>Pi</code> is one too.
    */
   private static boolean isRestoredBlockVariable(IExpr variable) {
-    return variable.isSymbol() || (variable.isAST(S.Set, 3) && variable.first().isSymbol());
+    return variable.isSymbol() || (isBlockAssignment(variable) && variable.first().isSymbol());
   }
 
   /**
@@ -3083,6 +3094,8 @@ public class EvalEngine implements Serializable {
     IExpr[] oldAssignedValues = new IExpr[localVariablesList.size()];
     RulesData[] oldAssignedRulesData = new RulesData[localVariablesList.size()];
     int[] outerMarks = new int[localVariablesList.size()];
+    // whether the outer value was defined by SetDelayed
+    boolean[] oldDelayed = new boolean[localVariablesList.size()];
     // the protection of built-in constants, which a block lifts for its own scope
     boolean[] unprotected = new boolean[localVariablesList.size()];
     final int oldIterationLimit = fIterationLimit;
@@ -3095,7 +3108,8 @@ public class EvalEngine implements Serializable {
       RuntimeException failure;
       try {
         rememberBlockVariables(localVariablesList, symbolList, oldAssignedValues,
-            oldAssignedRulesData, outerMarks, unprotected, oldAttributes, inherited, this);
+            oldAssignedRulesData, outerMarks, unprotected, oldAttributes, oldDelayed, inherited,
+            this);
       } finally {
         failure = callDeferredValueFunctions();
       }
@@ -3125,6 +3139,11 @@ public class EvalEngine implements Serializable {
             final ISymbol variableSymbol = symbolList[i];
             if (variableSymbol != null && isRestoredBlockVariable(localVariablesList.get(i))) {
               restoreBlockVariable(variableSymbol, oldAssignedValues[i], this);
+              if (oldDelayed[i]) {
+                variableSymbol.addEvalFlags(ISymbol.SETDELAYED_FLAG_ASSIGNED_VALUE);
+              } else {
+                variableSymbol.clearEvalFlags(ISymbol.SETDELAYED_FLAG_ASSIGNED_VALUE);
+              }
               variableSymbol.setRulesData(oldAssignedRulesData[i]);
               if (inherited && variableSymbol.getAttributes() != oldAttributes[i]) {
                 variableSymbol.setAttributes(oldAttributes[i]);
@@ -4485,6 +4504,27 @@ public class EvalEngine implements Serializable {
       fMachineUnderflow = new MachineUnderflow(this);
     }
     return fMachineUnderflow;
+  }
+
+  /**
+   * Evaluate the arguments of a core function, which <code>function</code> takes evaluated, as the
+   * arguments of a function without <code>Hold</code> attributes are evaluated.
+   *
+   * @return the call with the values in place of the arguments, or {@link F#NIL} if no argument
+   *         changed
+   */
+  public @AllowNIL IAST evaluateArguments(final IAST ast, final IEvaluatedArguments function) {
+    final boolean numericArg = isNumericArg(ast);
+    final boolean numericMode = fNumericMode;
+    IASTMutable result = F.NIL;
+    for (int i = 1; i < ast.size(); i++) {
+      final IExpr arg = ast.get(i);
+      if (!arg.isUnevaluated() && function.isEvaluatedArgument(ast, i)) {
+        setNumericMode(numericMode);
+        result = evalArg(result, ast, arg, i, numericArg);
+      }
+    }
+    return result;
   }
 
   /**

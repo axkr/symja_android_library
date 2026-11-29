@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.WL;
@@ -39,7 +40,8 @@ public class WXFFunctions {
    * <code>BinarySerialize[expr]</code> and
    * <code>BinarySerialize[expr, PerformanceGoal -&gt; "Size"]</code>, which writes compressed WXF.
    */
-  private static class BinarySerialize extends AbstractCoreFunctionEvaluator {
+  private static class BinarySerialize extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -241,7 +243,8 @@ public class WXFFunctions {
     }
   }
 
-  private static class BinaryDeserialize extends AbstractCoreFunctionEvaluator {
+  private static class BinaryDeserialize extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {

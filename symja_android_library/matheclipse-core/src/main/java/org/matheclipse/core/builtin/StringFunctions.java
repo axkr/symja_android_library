@@ -26,6 +26,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.PackageUtil;
 import org.matheclipse.core.convert.AST2Expr;
@@ -2228,7 +2229,8 @@ public final class StringFunctions {
    * </pre>
    */
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringCases extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringCases extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -2345,7 +2347,8 @@ public final class StringFunctions {
     return F.NIL;
   }
 
-  private static class StringContainsQ extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringContainsQ extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -2395,7 +2398,8 @@ public final class StringFunctions {
    * </pre>
    */
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringCount extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringCount extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -2611,7 +2615,8 @@ public final class StringFunctions {
     }
   }
 
-  private static class StringFreeQ extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringFreeQ extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     private static @AllowNIL IExpr stringFreeQ(IAST ast, IExpr arg1, IExpr arg2, boolean ignoreCase,
         EvalEngine engine) {
@@ -3214,7 +3219,8 @@ public final class StringFunctions {
    * </code>
    * </pre>
    */
-  private static class StringMatchQ extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringMatchQ extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     // CPD-OFF evaluate prologues of sibling string builtins with different options
@@ -3366,7 +3372,8 @@ public final class StringFunctions {
     public void setUp(final ISymbol newSymbol) {}
   }
 
-  private static class StringPosition extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringPosition extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -3548,7 +3555,8 @@ public final class StringFunctions {
   }
 
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringReplace extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringReplace extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -3666,7 +3674,8 @@ public final class StringFunctions {
   /**
    * <code>StringDelete[s, p]</code> - the string with the matches of <code>p</code> removed.
    */
-  private static class StringDelete extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringDelete extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     // CPD-OFF evaluate prologues of sibling string builtins with different options
@@ -3708,7 +3717,8 @@ public final class StringFunctions {
    * rules replaced, the matches taken at every position, overlapping ones included.
    */
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringReplaceList extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringReplaceList extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -4270,7 +4280,8 @@ public final class StringFunctions {
     }
   }
 
-  private static class StringSplit extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringSplit extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -4646,7 +4657,8 @@ public final class StringFunctions {
     }
   }
 
-  private static class StringTrim extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringTrim extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     /** Whitespace at the ends, the no-break space and the other Unicode spaces included. */
     private static final java.util.regex.Pattern WHITESPACE_ENDS = java.util.regex.Pattern
@@ -5982,7 +5994,7 @@ public final class StringFunctions {
    * </pre>
    */
   private static final class UpperCaseQ extends AbstractCoreFunctionEvaluator
-      implements Predicate<IExpr>, IPredicate {
+      implements Predicate<IExpr>, IPredicate, IEvaluatedArguments {
 
     /** {@inheritDoc} */
     @Override

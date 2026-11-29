@@ -76,6 +76,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractTrigArg1;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.eval.interfaces.INumeric;
@@ -6480,7 +6481,8 @@ public final class Arithmetic {
   }
 
 
-  private static final class Accuracy extends AbstractCoreFunctionEvaluator {
+  private static final class Accuracy extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -6564,7 +6566,8 @@ public final class Arithmetic {
     }
   }
 
-  private static final class Precision extends AbstractCoreFunctionEvaluator {
+  private static final class Precision extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -6767,7 +6770,8 @@ public final class Arithmetic {
    * -2/3
    * </pre>
    */
-  private static final class Rational extends AbstractCoreFunctionEvaluator {
+  private static final class Rational extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
