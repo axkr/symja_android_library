@@ -101,6 +101,8 @@ public enum Extension {
    */
   private static Extension aliasOrValueOf(String ucExtension) {
     switch (ucExtension) {
+      case "WL":
+        return M;
       case "JPG":
         return JPEG;
       case "TIF":

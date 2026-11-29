@@ -10,6 +10,7 @@ import org.matheclipse.core.convert.ExpressionJSONConvert;
 import org.matheclipse.core.convert.JSONConvert;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.PackageUtil;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -81,6 +82,10 @@ public class ImportString extends AbstractEvaluator {
       EvalEngine engine) {
     try {
       switch (format) {
+        case M:
+          // Convert and evaluate statements one at a time: Begin/BeginPackage can change the
+          // context in which symbols in subsequent statements must be created.
+          return PackageUtil.evaluatePackage(PackageUtil.parseReader(str1, engine), engine);
         case GRAPH6:
           return Graph6Format.importString(str1, element.isEmpty() ? "Graph" : element, engine);
         case BASE64:
