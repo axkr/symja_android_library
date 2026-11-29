@@ -352,6 +352,27 @@ public class PatternsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testUnnamedTestedSequenceBeforeOtherArguments() {
+    check("MatchQ({x,0,1}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x,a->1}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x,0,1,a->2}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x,0,y}, {_Symbol,___?NumericQ,___Rule})", "False");
+    check("MatchQ({x}, {_Symbol,__?NumericQ,___Rule})", "False");
+    check("MatchQ({x,0,1}, {_Symbol,__?NumericQ,___Rule})", "True");
+    check("{1,2,3} /. {___?IntegerQ, last_Integer} :> last", "3");
+    check("{1,2,3} /. {___?IntegerQ, rest__} :> {rest}", "{1,2,3}");
+    check("{1,2,a,b} /. {__?IntegerQ,rest__?SymbolQ} :> {rest}", "{a,b}");
+    check("MatchQ({1,2,a,b}, {__?IntegerQ,__?SymbolQ})", "True");
+    check("MatchQ({1,2,a,3}, {__?IntegerQ,__?SymbolQ})", "False");
+    check("MatchQ({1,2,a}, {__Integer?Positive,_Symbol})", "True");
+    check("MatchQ({1,-2,a}, {__Integer?Positive,_Symbol})", "False");
+    check("seqControls(body_, params:({_Symbol,___?NumericQ,___Rule}).., OptionsPattern())"
+        + ":=Hold(body,params); seqControls(x,{x,0,1},{y,0,2,a->3})", //
+        "Hold(x,{x,0,1},{y,0,2,a->3})");
+  }
+
+  @Test
   public void testSequenceInAPatternIsSpliced() {
     // the pattern of MatchQ is evaluated: a Sequence in it is spliced
     check("seqOrd = {u^2, v^2}; MatchQ({s, u^2, v^2, w}, {___, Sequence @@ seqOrd, ___})", //
