@@ -139,4 +139,36 @@ public class CutSideAndAlgebraicSystemsTest extends ExprEvaluatorTestCase {
     check("MinValue({x^2-4*x, True}, x)", //
         "-4");
   }
+
+  @Test
+  public void testApartWithASymbolicContent() {
+    check("Apart(x/((x-c)*(d*x-c*d)),x)", //
+        "c/(d*(-c+x)^2)+1/(d*(-c+x))");
+  }
+
+  @Test
+  public void testConstraintsOfArgMinAndOnParameters() {
+    check("ArgMin({x^2-6*x,x>=4},x)", //
+        "4");
+    check("ArgMax({7-(x-2)^2,x<=1},x)", //
+        "1");
+    check("ArgMin({(x-1)^2+y^2,x+y==3},{x,y})", //
+        "{2,1}");
+    check("Minimize({x^2+5,b>1},x)", //
+        "{Piecewise({{5,b>1}},Infinity),{x->Piecewise({{0,b>1}},Indeterminate)}}");
+  }
+
+  @Test
+  public void testRadicalCoefficientsOfAQuotient() {
+    check("PolynomialQuotient(x^3,x-(1+Sqrt(3)),x)", //
+        "4+2*Sqrt(3)+(1+Sqrt(3))*x+x^2");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testDSolveInverseOfAQuadrature() {
+    check("DSolve(7*(1-y(x))*y(x)*y''(x)==4*(1-2*y(x))*y'(x)^2,y(x),x)", //
+        "{{y(x)->InverseFunction(-7/3*(Hypergeometric2F1(3/7,4/7,10/7,#1)*(-#1+#1^2)^(3/7))/(E^C(\n" //
+            + "1)*(1-#1)^(3/7))&)[x+C(2)]}}");
+  }
 }

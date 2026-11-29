@@ -1867,6 +1867,9 @@ public class HypergeometricFunctions {
           return F.CComplexInfinity;
         }
       }
+      if (c.isInexactNumber() && isSeriesPole(c, F.List(a, b), z)) {
+        return F.CComplexInfinity;
+      }
 
       // Evaluation for Hypergeometric2F1(1, 1, n, z) where n > 0
       if (a.isOne() && b.isOne() && c.isInteger()) {
@@ -2529,6 +2532,14 @@ public class HypergeometricFunctions {
       if (a.isList() && b.isList()) {
         if (z.isZero()) {
           return F.C1;
+        }
+      }
+
+      if (a.isList() && b.isList()) {
+        for (IExpr lower : (IAST) b.normal(false)) {
+          if (lower.isInexactNumber() && isSeriesPole(lower, (IAST) a.normal(false), z)) {
+            return F.CComplexInfinity;
+          }
         }
       }
 
@@ -3682,7 +3693,24 @@ public class HypergeometricFunctions {
     return F.NIL;
   }
 
+  /**
+   * Whether the lower parameter <code>lower</code> is a non-positive integer at which the series of
+   * numeric parameters and argument has a pole. A series which ends by an upper parameter is not
+   * decided here.
+   */
+  private static boolean isSeriesPole(IExpr lower, IAST upper, IExpr z) {
+    if (!lower.isReal() || !lower.isNumIntValue() || ((IReal) lower).isPositive() || !z.isNumber()
+        || z.isZero()) {
+      return false;
+    }
+    return upper.forAll(
+        u -> u.isNumber() && !(u.isReal() && u.isNumIntValue() && !((IReal) u).isPositive()));
+  }
+
   public static @AllowNIL IExpr hyperGeometric0F1Symbolic(IExpr b, IExpr z, EvalEngine engine) {
+    if (b.isInexactNumber() && isSeriesPole(b, F.CEmptyList, z)) {
+      return F.CComplexInfinity;
+    }
     if (z.isZero()) {
       return F.C1;
     }

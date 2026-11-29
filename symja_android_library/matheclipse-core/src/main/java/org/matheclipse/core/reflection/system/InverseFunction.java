@@ -56,6 +56,12 @@ public class InverseFunction extends AbstractFunctionEvaluator {
       }
     } else if (arg1.isBuiltInSymbol()) {
       if (ast.isAST1()) {
+        if (arg1 == S.Exp) {
+          return S.Log;
+        }
+        if (arg1 == S.Sqrt) {
+          return F.Function(F.Sqr(F.Slot1));
+        }
         IExpr temp = getUnaryInverseFunction((ISymbol) arg1);
         if (temp != null) {
           return temp;

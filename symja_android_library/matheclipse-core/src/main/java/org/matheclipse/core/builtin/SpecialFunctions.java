@@ -2743,6 +2743,18 @@ public class SpecialFunctions {
                 IRational zr = (IRational) z;
                 IInteger numerator = zr.numerator();
                 int p = numerator.toIntDefault();
+                if (p > 0 && !zr.denominator().isOne() && zr.isGT(F.C1)) {
+                  // PolyGamma(0, r+m) == PolyGamma(0, r) + Sum(1/(r+j), {j, 0, m-1})
+                  final int m = zr.floorFraction().toIntDefault();
+                  if (F.isPresent(m) && m <= 1000) {
+                    final IRational r = zr.subtract(F.ZZ(m));
+                    IRational steps = F.sumRational(j -> r.add(F.ZZ(j)).inverse(), 0, m - 1);
+                    IExpr base = functionExpand(F.PolyGamma(F.C0, r), engine);
+                    if (base.isPresent()) {
+                      return engine.evaluate(F.Plus(base, steps));
+                    }
+                  }
+                }
                 if (p > 0) {
                   IInteger denominator = zr.denominator();
                   int q = denominator.toIntDefault();

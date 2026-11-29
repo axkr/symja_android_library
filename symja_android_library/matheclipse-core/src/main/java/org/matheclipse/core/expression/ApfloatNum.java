@@ -1830,7 +1830,8 @@ public class ApfloatNum implements INum {
     }
     if (x instanceof INumber) {
       try {
-        return F.complexNum(h().gamma(fApfloat, ((INumber) x).apcomplexValue()));
+        return F.complexNum(Num.incompleteGamma(new Apcomplex(fApfloat),
+            ((INumber) x).apcomplexValue(), h()));
       } catch (OverflowException oe) {
         // an intermediate value beyond the exponent range: no value, no message
         return F.NIL;

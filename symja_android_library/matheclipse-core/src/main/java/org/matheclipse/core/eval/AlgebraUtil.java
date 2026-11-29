@@ -3061,6 +3061,10 @@ public class AlgebraUtil {
 
     IExpr base = powerAST.base();
     IExpr exponent = powerAST.exponent();
+    if (base.isZero() && !exponent.isNumber()) {
+      // 0^(1-a) is no quotient 0^1/0^a == 0: the exponent decides between 0, 1 and infinity
+      return Optional.empty();
+    }
     if (exponent.isReal()) {
       IReal sn = (IReal) exponent;
       if (sn.isMinusOne()) {
@@ -3876,6 +3880,17 @@ public class AlgebraUtil {
       IExpr linear = linearFactorsApart(parts[0], (IAST) temp, variable, engine);
       if (linear.isPresent()) {
         return linear;
+      }
+      IAST[] split = ((IAST) temp).filter(t -> t.isFree(variable));
+      final IExpr constant = split[0].oneIdentity1();
+      if (split[1].argSize() == 1 && !constant.isNumber()) {
+        // b*(x-a)^2: the constant divides every term of the decomposition
+        IExpr single = collectPartialFractions(
+            singleFactorApart(parts[0], split[1].arg1(), variable, engine), variable, engine);
+        if (single.isPlus()) {
+          final IExpr inverse = F.Power(constant, F.CN1);
+          return engine.evaluate(((IAST) single).map(t -> F.Times(inverse, t)));
+        }
       }
       // The iterative method no longer requires a 'count' recursion tracker.
       return collectPartialFractions(splitRepeatedFactors(

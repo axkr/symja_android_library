@@ -6178,7 +6178,122 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     // the rules of every solution in the order of the variables, which the elimination of the
     // radicals or the numerical methods do not keep
     result = inVariableOrder(result, ast);
+    result = dropExtraneousRadicalSolutions(ast.arg1(), result, engine);
     return dropIndeterminateSolutions(ast.arg1(), result, engine);
+  }
+
+  /**
+   * Eliminating a square root squares the equation and adds the roots of the other branch. Drop a
+   * solution which is proven to need a value outside of the principal branch: solving
+   * <code>x+Sqrt(x)==2*a</code> for the root and inserting <code>x->(1+4*a+Sqrt(1+8*a))/2</code>
+   * gives <code>Sqrt(x) == -1/2-Sqrt(1+8*a)/2</code>, which has a negative real part for every
+   * <code>a</code>. A root which is valid for some values of the parameters, even only on a branch
+   * cut, is kept.
+   */
+  private static IExpr dropExtraneousRadicalSolutions(IExpr system, IExpr result,
+      EvalEngine engine) {
+    if (!result.isListOfLists() || result.argSize() == 0) {
+      return result;
+    }
+    IAST equations = equationsOf(system);
+    if (equations.isEmpty() || !system.has(Solve::isSquareRoot, true)) {
+      return result;
+    }
+    IAST solutions = (IAST) result;
+    // a single solution is left to the conditions under which it was found
+    if (solutions.argSize() > 1) {
+      solutions =
+          (IAST) solutions.select(solution -> !isExtraneous(equations, (IAST) solution, engine));
+    }
+    return solutions.map(S.List, solution -> expandSumsInSums(solution, engine));
+  }
+
+  /**
+   * The values of a solution with a number times a sum multiplied out:
+   * <code>(1-2*(-100-a)+Sqrt(401+4*a))/2</code> is <code>(201+2*a+Sqrt(401+4*a))/2</code>.
+   */
+  private static IExpr expandSumsInSums(IExpr solution, EvalEngine engine) {
+    if (!solution.isList()) {
+      return solution;
+    }
+    return ((IAST) solution).map(S.List, rule -> {
+      if (!rule.isRuleAST()) {
+        return rule;
+      }
+      final IExpr value = rule.second();
+      if (!value.has(Solve::isSquareRoot, true)) {
+        // only the root formula of the squared equation
+        return rule;
+      }
+      final IExpr expanded = engine.evaluate(F.subst(value,
+          x -> x.isPlus() && ((IAST) x).exists(t -> t.isAST(S.Times, 3) && t.first().isRational()
+              && t.second().isPlus()) ? F.evalExpand(x) : F.NIL));
+      // Together cancels a common factor of the terms with the denominator
+      return expanded.equals(value) ? rule
+          : F.Rule(rule.first(), engine.evaluate(F.Together(expanded)));
+    });
+  }
+
+  private static boolean isSquareRoot(IExpr expr) {
+    return expr.isPower() && (expr.exponent().equals(F.C1D2) || expr.exponent().equals(F.CN1D2));
+  }
+
+  /**
+   * Whether an equation which is linear in its only square root of the variables gives this root a
+   * value with a negative real part at the <code>solution</code>.
+   */
+  private static boolean isExtraneous(IAST equations, IAST solution, EvalEngine engine) {
+    if (!solution.isList() || !solution.forAll(x -> x.isRuleAST())) {
+      return false;
+    }
+    for (IExpr equation : equations) {
+      engine.checkTimeLimit();
+      final IExpr difference = F.Subtract(equation.first(), equation.second());
+      final java.util.Set<IExpr> radicals = new java.util.HashSet<IExpr>();
+      difference.has(x -> {
+        if (isSquareRoot(x) && solution.exists(rule -> x.base().has(rule.first(), true))) {
+          radicals.add(x);
+        }
+        return false;
+      }, true);
+      if (radicals.size() != 1) {
+        continue;
+      }
+      final IExpr radical = radicals.iterator().next();
+      final IExpr dummy = F.Dummy("r$");
+      final IExpr linear = F.subst(difference, x -> x.equals(radical) ? dummy : F.NIL);
+      final IExpr factor = engine.evaluate(F.D(linear, dummy));
+      if (factor.isZero() || factor.has(dummy, true)) {
+        continue;
+      }
+      final IExpr rest =
+          engine.evaluate(F.subst(linear, x -> x.equals(dummy) ? F.C0 : F.NIL));
+      IExpr value = F.Divide(F.Negate(rest), factor);
+      value = engine.evaluate(F.Expand(value.replaceAll(solution).orElse(value)));
+      if (hasNegativeRealPart(value)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether every term is a negative number, or a negative multiple of a square root (which has a
+   * non-negative real part), and at least one term is a negative number.
+   */
+  private static boolean hasNegativeRealPart(IExpr sum) {
+    final IAST terms = sum.isPlus() ? (IAST) sum : F.Plus(sum);
+    boolean negativeNumber = false;
+    for (int i = 1; i <= terms.argSize(); i++) {
+      final IExpr term = terms.get(i);
+      if (term.isRational() && ((IRational) term).isNegative()) {
+        negativeNumber = true;
+      } else if (!(term.isAST(S.Times, 3) && term.first().isRational()
+          && ((IRational) term.first()).isNegative() && isSquareRoot(term.second()))) {
+        return false;
+      }
+    }
+    return negativeNumber;
   }
 
   /** The largest number of branches of a disjunction which are solved one by one. */
@@ -6835,6 +6950,20 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether a denominator contains a root of one of the variables of the <code>solution</code>:
+   * <code>(x-4)/(Sqrt(x)-2)</code> is not defined at <code>x==4</code>, and this is not cancelled
+   * as a common factor of polynomials would be. A constant root like <code>1+Sqrt(2)</code> is a
+   * coefficient.
+   */
+  private static boolean hasRadicalDenominator(IExpr expr, IAST solution) {
+    return expr.has(x -> x.isPower() && x.exponent().isNegativeSigned()
+        && x.base().has(y -> y.isPower() && y.exponent().isFraction()
+            && solution.exists(rule -> rule.isRuleAST() && y.base().has(rule.first(), true)),
+            true),
+        true);
+  }
+
+  /**
    * Drop a solution for which an equation evaluates to <code>Indeterminate</code> or an infinity:
    * <code>x/E^(1/x)==0</code> has no solution <code>x-&gt;0</code>, because <code>0*E^(-1/0)</code>
    * is not <code>0</code>. <code>x/Log(x)==0</code> keeps it, as <code>0/-Infinity</code> is
@@ -6874,7 +7003,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         IExpr difference = F.Subtract(equation.first(), equation.second());
         IExpr value = engine.evalQuiet(difference.replaceAll((IAST) solution).orElse(difference));
         if ((value.isIndeterminate() || value.isDirectedInfinity())
-            && !(keepRemovable && isRemovableZero(difference, (IAST) solution, engine))) {
+            && !(keepRemovable && !hasRadicalDenominator(difference, (IAST) solution)
+                && isRemovableZero(difference, (IAST) solution, engine))) {
           return false;
         }
       }

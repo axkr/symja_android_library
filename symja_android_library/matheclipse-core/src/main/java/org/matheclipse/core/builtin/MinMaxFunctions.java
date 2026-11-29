@@ -109,6 +109,10 @@ public class MinMaxFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr x = ast.arg2();
+      if (ast.arg1().isList()) {
+        // {objective, constraints}: the point of the constrained extremum
+        return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)), x);
+      }
       if (x.isSymbol() || (x.isAST() && !x.isList())) {
         IExpr result = optimize(ast.topHead(), ast.arg1(), x, engine);
         if (result.isList() && result.argSize() >= 1 && result.last().isList()) {
@@ -124,6 +128,24 @@ public class MinMaxFunctions {
     /** The optimization result <code>{value, {x -> point}}</code> of <code>function</code>. */
     protected IExpr optimize(ISymbol head, IExpr function, IExpr x, EvalEngine engine) {
       return Maximize.maximize(head, function, x, engine);
+    }
+
+    /** The optimization of <code>{objective, constraints}</code>. */
+    protected IAST constrained(IExpr problem, IExpr x) {
+      return F.Maximize(problem, x);
+    }
+
+    /** The values of the variables in <code>{value, {x -> point, ...}}</code>. */
+    private static @AllowNIL IExpr constrainedPoint(IExpr result, IExpr x) {
+      if (!result.isList2() || !result.second().isList()
+          || !((IAST) result.second()).forAll(r -> r.isRuleAST())) {
+        return F.NIL;
+      }
+      IAST rules = (IAST) result.second();
+      if (x.isList()) {
+        return rules.map(S.List, r -> r.second());
+      }
+      return rules.isList1() ? rules.arg1().second() : F.NIL;
     }
 
     @Override
@@ -172,6 +194,11 @@ public class MinMaxFunctions {
     @Override
     protected IExpr optimize(ISymbol head, IExpr function, IExpr x, EvalEngine engine) {
       return Minimize.minimize(head, function, x, engine);
+    }
+
+    @Override
+    protected IAST constrained(IExpr problem, IExpr x) {
+      return F.Minimize(problem, x);
     }
   }
 

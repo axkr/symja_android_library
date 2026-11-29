@@ -156,6 +156,11 @@ public class NSum extends Sum {
       IExpr upperLimit = limits.arg3();
       long start = lowerLimit.toLongDefault();
       long end = upperLimit.toLongDefault();
+      if (upperLimit.isInfinity() && F.isPresent(start) && variable.isSymbol()
+          && vanishesAtIntegers(arg1, (ISymbol) variable, start, engine)) {
+        // Sin(Pi*k): the terms are all zero, the numerical terms are only rounding residues
+        return digits > ParserConfig.MACHINE_PRECISION ? F.C0 : F.CD0;
+      }
       // a numerical sum of an infinite series: no search for a closed form, which may take long
       boolean preevaluateSymbolic = false;
       if (F.isPresent(start) && F.isPresent(end) && arg1.isFree(S.NSum, true)) {
@@ -264,6 +269,33 @@ public class NSum extends Sum {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * Whether a term with a trigonometric function of the index is exactly zero for every integer
+   * index, like <code>Sin(Pi*k)/k</code>. The first terms are looked at: <code>Sin(Pi*k)/k</code>
+   * has no term for <code>k == 0</code>.
+   */
+  private static boolean vanishesAtIntegers(IExpr summand, ISymbol k, long start,
+      EvalEngine engine) {
+    if (!summand.has(
+        x -> (x.isAST(S.Sin, 2) || x.isAST(S.Cos, 2) || x.isAST(S.Tan, 2)) && !x.first().isFree(k),
+        true)) {
+      return false;
+    }
+    ISymbol j = F.Dummy("j");
+    IExpr refined = engine.evalQuiet(
+        F.Refine(F.subst(summand, x -> x.equals(k) ? j : F.NIL), F.Element(j, S.Integers)));
+    if (!refined.isZero()) {
+      return false;
+    }
+    for (long n = start; n < start + 10; n++) {
+      final IExpr index = F.ZZ(n);
+      if (!engine.evalQuiet(F.subst(summand, x -> x.equals(k) ? index : F.NIL)).isZero()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** The time budget of {@link #exponentialClosedForm}. */
@@ -464,7 +496,7 @@ public class NSum extends Sum {
    * @return {@link F#NIL} if an arithmetic function is not a factor or a positive integer power of
    *         one, where a bound of it is no bound of the term
    */
-  private static IExpr majorant(IExpr function, ISymbol k) {
+  static IExpr majorant(IExpr function, ISymbol k) {
     IAST factors = function.isTimes() ? (IAST) function : F.Times(function);
     IASTAppendable result = F.TimesAlloc(factors.argSize());
     for (IExpr factor : factors) {
@@ -553,7 +585,7 @@ public class NSum extends Sum {
           S.IntegerExponent, S.BitLength, S.IntegerLength);
 
   /** Test if <code>expr</code> contains a function of the index which isn't smooth. */
-  private static boolean hasArithmeticFunction(IExpr expr) {
+  static boolean hasArithmeticFunction(IExpr expr) {
     return expr.has(x -> x.isAST() && ARITHMETIC_HEADS.contains(x.head()), true);
   }
 

@@ -6392,9 +6392,9 @@ public class Algebra {
         if (divRem == null) {
           return Optional.empty();
         }
-        return Optional.of(new IExpr[] { //
+        return Optional.of(expandRadicalNumbers(new IExpr[] { //
             divRem[0].getExpr(), //
-            divRem[1].getExpr()});
+            divRem[1].getExpr()}, variable));
       } catch (LimitException le) {
         throw le;
       } catch (RuntimeException rex) {
@@ -6403,6 +6403,21 @@ public class Algebra {
         // LOGGER.debug("PolynomialQuotientRemainder.quotientRemainder() failed", rex);
       }
       return Optional.empty();
+    }
+
+    /**
+     * Coefficients which are numbers with radicals multiplied out:
+     * <code>(1/2+Sqrt(5)/2)*(1/2+Sqrt(5)/2)</code> is <code>3/2+Sqrt(5)/2</code>.
+     */
+    private static IExpr[] expandRadicalNumbers(IExpr[] polynomials, IExpr variable) {
+      for (int i = 0; i < polynomials.length; i++) {
+        polynomials[i] = F.subst(polynomials[i],
+            c -> (c.isTimes() || c.isPlus() || c.isPower()) && c.isNumericFunction(true)
+                && c.isFree(variable)
+                && c.has(r -> r.isPower() && r.exponent().isFraction(), true) ? F.evalExpand(c)
+                    : F.NIL);
+      }
+      return polynomials;
     }
 
     public static Optional<IExpr[]> quotientRemainder(final IExpr arg1, IExpr arg2,

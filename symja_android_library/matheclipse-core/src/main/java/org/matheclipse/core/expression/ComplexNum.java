@@ -1208,8 +1208,10 @@ public class ComplexNum implements IComplexNum {
     }
     if (x instanceof INumber) {
       try {
-        Apcomplex gamma =
-            EvalEngine.getApfloatDouble().gamma(apcomplexValue(), ((INumber) x).apcomplexValue());
+        Apcomplex gamma = x.isMachineNumber()
+            ? Num.incompleteGamma(Num.exactBinary(evalfc()),
+                Num.exactBinary(((INumber) x).evalfc()), EvalEngine.getApfloatDouble())
+            : EvalEngine.getApfloatDouble().gamma(apcomplexValue(), ((INumber) x).apcomplexValue());
         return machine(gamma);
       } catch (ArithmeticException | NumericComputationException are) {
         // try as computation with complex numbers
@@ -1311,7 +1313,7 @@ public class ComplexNum implements IComplexNum {
   @Override
   public IExpr harmonicNumber() {
     Apcomplex harmonicNumber = EvalEngine.getApfloatDouble().harmonicNumber(apcomplexValue());
-    return F.complexNum(harmonicNumber);
+    return machine(harmonicNumber);
   }
 
   @Override
@@ -1321,7 +1323,7 @@ public class ComplexNum implements IComplexNum {
         FixedPrecisionApfloatHelper h = EvalEngine.getApfloatDouble();
         Apcomplex harmonicNumber =
             h.harmonicNumber(apcomplexValue(), ((INumber) r).apcomplexValue());
-        return F.complexNum(harmonicNumber);
+        return machine(harmonicNumber);
       } catch (ArithmeticException | NumericComputationException aex) {
 
       }

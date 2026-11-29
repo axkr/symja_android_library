@@ -912,6 +912,9 @@ public class CompareUtil {
     final IAST variables = varSet.getVarList();
     final IAST terms = function.isPlus() ? function : F.List(function);
     final ThreadLocalRandom random = ThreadLocalRandom.current();
+    // a logarithm or a root takes its principal value, which changes far from the real axis
+    final boolean hasPrincipalValue =
+        function.has(x -> x.isLog() || (x.isPower() && x.exponent().isFraction()), true);
     int zeros = 0;
     int undecided = 0;
     for (int trial = 0; trial < PRECISE_SAMPLES + 6 && zeros < PRECISE_SAMPLES; trial++) {
@@ -924,6 +927,10 @@ public class CompareUtil {
           boolean above = trial == 0 || (trial >= 2 && (i + trial) % 2 == 0);
           rules.append(F.Rule(variables.get(i),
               F.CC(F.QQ(-(5 + re), 13), F.QQ(above ? 1 : -1, 60 + im))));
+        } else if (trial < 6 && hasPrincipalValue) {
+          // farther from the real axis than Pi, above and below: Log(E^x) == x ends there
+          rules.append(F.Rule(variables.get(i),
+              F.CC(F.QQ(re - 15, 13), F.QQ(trial == 4 ? 60 + im : -60 - im, 13))));
         } else {
           rules.append(F.Rule(variables.get(i), F.CC(F.QQ(random.nextBoolean() ? re : -re, 13),
               F.QQ(random.nextBoolean() ? im : -im, 17))));

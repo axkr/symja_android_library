@@ -5,6 +5,7 @@ import java.util.List;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -813,18 +814,80 @@ public class Maximize extends AbstractFunctionEvaluator {
         constraints.append(c);
       }
     }
+    List<IExpr> parameterConditions =
+        removeIndependentConditions(constraints, function.first(), variables);
+    changed |= !parameterConditions.isEmpty();
     if (!changed || (!integers.isEmpty() && integers.size() != variables.argSize())) {
       return F.NIL;
     }
     IExpr plain = constraints.argSize() == 0 ? function.first()
         : F.List(function.first(), constraints.oneIdentity1());
+    IAST rewritten;
     if (integers.isEmpty()) {
-      return ast.setAtCopy(1, plain);
+      rewritten = ast.setAtCopy(1, plain);
+    } else if (ast.isAST3() && ast.arg3() != S.Integers) {
+      return F.NIL;
+    } else {
+      rewritten = F.ternaryAST3(ast.head(), plain, ast.arg2(), S.Integers);
     }
-    if (ast.isAST3() && ast.arg3() != S.Integers) {
+    if (parameterConditions.isEmpty()) {
+      return rewritten;
+    }
+    return underParameterConditions(rewritten, parameterConditions, isMax, engine);
+  }
+
+  /**
+   * Take the relations out of the <code>constraints</code> which are on parameters alone: they have
+   * none of the variables, and no symbol of the objective or of the other constraints, so the
+   * extremum doesn't depend on them.
+   */
+  private static List<IExpr> removeIndependentConditions(IASTAppendable constraints,
+      IExpr objective, IAST variables) {
+    List<IExpr> conditions = new ArrayList<>();
+    for (int i = constraints.argSize(); i >= 1; i--) {
+      final IExpr c = constraints.get(i);
+      if (!(c.isRelationalBinary() || c.isOr() || c.isNot() || c.isAST(S.Unequal))
+          || !variables.forAll(v -> c.isFree(v))) {
+        continue;
+      }
+      final IAST parameters = VariablesSet.getVariables(c);
+      final int position = i;
+      if (parameters.argSize() == 0 || !parameters.forAll(s -> objective.isFree(s))) {
+        continue;
+      }
+      boolean shared = false;
+      for (int j = 1; j <= constraints.argSize(); j++) {
+        final IExpr other = constraints.get(j);
+        // a constraint with a variable which also has one of the parameters
+        shared |= j != position && !variables.forAll(v -> other.isFree(v))
+            && !parameters.forAll(s -> other.isFree(s));
+      }
+      if (!shared) {
+        conditions.add(0, c);
+        constraints.remove(i);
+      }
+    }
+    return conditions;
+  }
+
+  /**
+   * The extremum of the problem without the conditions on the parameters, which holds where they
+   * are true. Elsewhere there is no feasible point.
+   */
+  private static @org.matheclipse.core.annotation.AllowNIL IExpr underParameterConditions(IAST problem, List<IExpr> conditions,
+      boolean isMax, EvalEngine engine) {
+    IExpr result = engine.evaluate(problem);
+    if (!result.isList2() || !result.second().isList()
+        || !((IAST) result.second()).forAll(x -> x.isRuleAST())) {
       return F.NIL;
     }
-    return F.ternaryAST3(ast.head(), plain, ast.arg2(), S.Integers);
+    IASTAppendable and = F.ast(S.And, conditions.size());
+    conditions.forEach(and::append);
+    final IExpr condition = engine.evaluate(and.oneIdentity1());
+    final IExpr bound = isMax ? F.CNInfinity : F.CInfinity;
+    return F.list(F.Piecewise(F.list(F.list(result.first(), condition)), bound),
+        ((IAST) result.second()).map(S.List, rule -> F.Rule(rule.first(),
+            F.Piecewise(F.list(F.list(rule.second(), condition)), S.Indeterminate))));
   }
 
   /** The result of a problem without a bound, with its message for the two functions. */

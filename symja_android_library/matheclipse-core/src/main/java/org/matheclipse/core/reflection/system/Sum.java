@@ -1002,6 +1002,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
             if (iterator.getStep().isOne()) {
               if (iterator.getUpperLimit().isDirectedInfinity()) {
                 temp = definiteSumInfinity(arg1, iterator, (IAST) lastArg, engine);
+                if (temp.isPresent()) {
+                  temp = digammaAtElementaryFractions(temp, engine);
+                }
               } else {
                 temp = definiteSum(arg1, iterator, (IAST) lastArg, engine);
                 if (temp.isNIL()) {
@@ -1326,6 +1329,40 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /** The time budget of the sum with a symbolic upper bound in {@link #longRationalRangeSum}. */
   private static final long SYMBOLIC_BOUND_MILLIS = 2_000L;
+
+  /**
+   * <code>PolyGamma(0, p/q)</code> for <code>q = 2, 3, 4, 6</code> written with logarithms and
+   * <code>Pi</code> (Gauss), if this leaves no <code>PolyGamma(0, ...)</code> of a fraction:
+   * <code>EulerGamma+PolyGamma(0,3/2)</code> is <code>2-2*Log(2)</code>.
+   */
+  private static IExpr digammaAtElementaryFractions(IExpr value, EvalEngine engine) {
+    java.util.function.Predicate<IExpr> digamma =
+        x -> x.isAST(S.PolyGamma, 3) && x.first().isZero() && x.second().isFraction();
+    if (!value.has(digamma, true)) {
+      return value;
+    }
+    IExpr expanded = engine.evaluate(F.subst(value, x -> {
+      if (!digamma.test(x)) {
+        return F.NIL;
+      }
+      int q = ((org.matheclipse.core.interfaces.IFraction) x.second()).denominator()
+          .toIntDefault();
+      return q == 2 || q == 3 || q == 4 || q == 6 ? engine.evaluate(F.FunctionExpand(x)) : F.NIL;
+    }));
+    if (expanded.has(digamma, true)) {
+      return value;
+    }
+    expanded = engine.evaluate(F.Expand(expanded));
+    if (expanded.isPlus() && ((IAST) expanded).count(x -> x.has(S.Log, true)) > 2) {
+      // Log(2)+Log(12)+Log(Sqrt(3)/2): the logarithms of positive numbers over the primes. Only
+      // these: Log(b^2) of a parameter of the summand is not 2*Log(b)
+      expanded = engine.evaluate(F.Expand(F.subst(expanded,
+          x -> x.isLog() && x.first().isNumericFunction(true) && x.first().isPositiveResult()
+              ? engine.evaluate(F.PowerExpand(x))
+              : F.NIL)));
+    }
+    return expanded;
+  }
 
   /**
    * The sum of the rational function <code>f</code> of <code>k</code> from <code>a</code> to

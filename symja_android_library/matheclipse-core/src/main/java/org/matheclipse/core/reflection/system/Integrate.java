@@ -870,6 +870,17 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               return ordinary.isPresent() && ordinary.isFree(S.Integrate) ? ordinary : F.NIL;
             }
           }
+          if (forcedMethod == null) {
+            // Integrate(Cos(x)/(1+E^x), {x,-Pi/2,Pi/2}) - averaged with its reflection
+            IExpr reflected = integrateByReflection(arg1, xList, engine);
+            if (reflected.isPresent()) {
+              return reflected;
+            }
+            IExpr reduced = integrateByTrigReduction(arg1, xList, engine);
+            if (reduced.isPresent()) {
+              return reduced;
+            }
+          }
           IExpr sophomore = sophomoresDream(arg1, xList, engine);
           if (sophomore.isPresent()) {
             return sophomore;
@@ -2017,6 +2028,197 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return POWER_TIMES_FUNCTION_MATCHER.apply(list);
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>Integrate(f(x), {x,a,b}) == Integrate(f(x)+f(a+b-x), {x,a,b})/2</code> for an integrand
+   * with a factor <code>1/(c+E^h(x))</code>, <code>c &gt; 0</code>, whose exponential drops out of
+   * <code>f(x)+f(a+b-x)</code>: <code>1/(1+E^x)+1/(1+E^(-x))</code> is <code>1</code>. The other
+   * factors and <code>h</code> are sums and products of powers, sines and cosines, so that
+   * <code>f</code> is bounded on the interval.
+   *
+   * @return {@link F#NIL} if the integrand is not of this form
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr integrateByReflection(IExpr f, IAST xList, EvalEngine engine) {
+    final IExpr x = xList.arg1();
+    final IExpr a = xList.arg2();
+    final IExpr b = xList.arg3();
+    if (a.isDirectedInfinity() || b.isDirectedInfinity() || !a.isRealResult() || !b.isRealResult()
+        || !a.isFree(x) || !b.isFree(x)) {
+      // on an infinite interval a bounded integrand need not be integrable
+      return F.NIL;
+    }
+    boolean denominator = false;
+    boolean singular = false;
+    IASTAppendable others = F.TimesAlloc(f.size());
+    for (IExpr factor : f.isTimes() ? (IAST) f : F.List(f)) {
+      if (isExponentialDenominator(factor, x)) {
+        denominator = true;
+        continue;
+      }
+      if (isSingularExponentialDenominator(factor, x)) {
+        if (singular) {
+          return F.NIL;
+        }
+        denominator = true;
+        singular = true;
+        continue;
+      }
+      if (!isBoundedFactor(factor, x)) {
+        return F.NIL;
+      }
+      others.append(factor);
+    }
+    if (!denominator) {
+      return F.NIL;
+    }
+    if (singular && !engine
+        .evaluate(F.subst(others.oneIdentity1(), x, F.C0)).isZero()) {
+      // 1/(1-E^(k*x)) has a pole at 0, which the other factors have to cancel
+      return F.NIL;
+    }
+    IExpr reflected = F.subst(f, x, F.Subtract(F.Plus(a, b), x));
+    IExpr sum = TimeLimits.callOrNil(engine,
+        () -> engine.evaluate(F.Together(F.Plus(f, reflected))), MachineProfile.millis(2000L));
+    if (sum.isNIL() || !sum.isFree(e -> e.isPower() && e.base().isE() && !e.exponent().isFree(x),
+        true) || !isBoundedFactor(sum, x)) {
+      return F.NIL;
+    }
+    IExpr value = engine.evaluate(F.Integrate(F.Times(F.C1D2, sum), F.List(x, a, b)));
+    return value.isFree(S.Integrate) ? value : F.NIL;
+  }
+
+  /**
+   * <code>Integrate(Cos(x)^2/(1+x^2), {x,0,Infinity})</code>: a power of a sine or cosine over a
+   * denominator without real zeros, which grows at least like <code>x^2</code>, is the sum of the
+   * integrals of the multiple angles.
+   *
+   * @return {@link F#NIL} if the integrand is not of this form
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr integrateByTrigReduction(IExpr f, IAST xList, EvalEngine engine) {
+    final IExpr x = xList.arg1();
+    if (!xList.arg3().isInfinity() || !(xList.arg2().isZero() || xList.arg2().isNegativeInfinity())
+        || !f.isTimes()) {
+      return F.NIL;
+    }
+    boolean trigPower = false;
+    boolean denominator = false;
+    for (IExpr factor : (IAST) f) {
+      if (factor.isFree(x)) {
+        continue;
+      }
+      if (factor.isPower() && (factor.base().isSin() || factor.base().isCos())
+          && factor.exponent().toIntDefault() >= 2 && isLinearThroughOrigin(factor.base().first(), x)) {
+        trigPower = true;
+      } else if (!denominator && factor.isPower() && factor.exponent().isMinusOne()
+          && isPositiveEvenPolynomial(factor.base(), x)) {
+        denominator = true;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (!trigPower || !denominator) {
+      return F.NIL;
+    }
+    IExpr reduced = engine.evaluate(F.unaryAST1(S.TrigReduce, f));
+    if (reduced.equals(f) || reduced.has(e -> e.isPower() && (e.base().isSin() || e.base().isCos()),
+        true)) {
+      return F.NIL;
+    }
+    IExpr value = engine.evaluate(F.Integrate(reduced, xList));
+    if (!value.isFree(S.Integrate)) {
+      return F.NIL;
+    }
+    if (value.has(e -> e.isAST(S.Cosh, 2) || e.isAST(S.Sinh, 2), true)) {
+      value = engine.evaluate(F.Expand(F.unaryAST1(S.TrigToExp, value)));
+    }
+    return value;
+  }
+
+  private static boolean isLinearThroughOrigin(IExpr u, IExpr x) {
+    return u.equals(x) || (u.isTimes() && u.argSize() == 2 && u.first().isRational()
+        && u.second().equals(x));
+  }
+
+  /** <code>c + a*x^2 + b*x^4 + ...</code> with positive numbers, a constant and a power of x. */
+  private static boolean isPositiveEvenPolynomial(IExpr p, IExpr x) {
+    if (!p.isPlus()) {
+      return false;
+    }
+    boolean constant = false;
+    for (IExpr term : (IAST) p) {
+      if (term.isRational() && ((IRational) term).isPositive()) {
+        constant = true;
+        continue;
+      }
+      IExpr power = term;
+      if (term.isTimes() && term.argSize() == 2 && term.first().isRational()
+          && ((IRational) term.first()).isPositive()) {
+        power = term.second();
+      }
+      if (!(power.isPower() && power.base().equals(x) && power.exponent().toIntDefault() >= 2
+          && power.exponent().toIntDefault() % 2 == 0)) {
+        return false;
+      }
+    }
+    return constant;
+  }
+
+  /** <code>1/(1-E^(k*x))</code> with a number <code>k</code>, which has its pole at 0 only. */
+  private static boolean isSingularExponentialDenominator(IExpr factor, IExpr x) {
+    if (!factor.isPower() || !factor.exponent().isMinusOne()) {
+      return false;
+    }
+    IExpr base = factor.base();
+    if (!base.isPlus2() || !base.first().isOne() || !base.second().isTimes()
+        || base.second().argSize() != 2 || !base.second().first().isMinusOne()) {
+      return false;
+    }
+    IExpr exponential = base.second().second();
+    if (!exponential.isPower() || !exponential.base().isE()) {
+      return false;
+    }
+    IExpr h = exponential.exponent();
+    return h.equals(x) || (h.isTimes() && h.argSize() == 2 && h.first().isRational()
+        && h.second().equals(x));
+  }
+
+  /** <code>1/(c+E^h)^n</code> with a positive number <code>c</code> and a real <code>h</code>. */
+  private static boolean isExponentialDenominator(IExpr factor, IExpr x) {
+    if (!factor.isPower() || !factor.exponent().isInteger() || !factor.exponent().isNegative()) {
+      return false;
+    }
+    IExpr base = factor.base();
+    if (!base.isPlus2() || !base.first().isRational() || !base.first().isPositive()) {
+      return false;
+    }
+    IExpr exponential = base.second();
+    return exponential.isPower() && exponential.base().isE() && !exponential.exponent().isFree(x)
+        && isBoundedFactor(exponential.exponent(), x);
+  }
+
+  /** Sums and products of numbers, symbols, non-negative integer powers, sines and cosines. */
+  private static boolean isBoundedFactor(IExpr expr, IExpr x) {
+    if (expr.isFree(x)) {
+      return expr.isFree(e -> e.isComplex() || e == S.I || e.isDirectedInfinity(), true);
+    }
+    if (expr.equals(x)) {
+      return true;
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(e -> isBoundedFactor(e, x));
+    }
+    if (expr.isPower()) {
+      if (expr.base().isE()) {
+        return isBoundedFactor(expr.exponent(), x);
+      }
+      return expr.exponent().isInteger() && expr.exponent().isPositive()
+          && isBoundedFactor(expr.base(), x);
+    }
+    return (expr.isAST(S.Sin, 2) || expr.isAST(S.Cos, 2) || expr.isAST(S.Sinh, 2)
+        || expr.isAST(S.Cosh, 2)) && isBoundedFactor(expr.first(), x);
   }
 
   /** Whether <code>expr</code> has a <code>Piecewise</code> with a condition depending on x. */
