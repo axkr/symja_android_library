@@ -653,6 +653,18 @@ public class NSum extends Sum {
     return F.NIL;
   }
 
+  /**
+   * The sum without an imaginary part far below the accuracy of the series algorithms, which the
+   * complex arithmetic leaves on a sum of real terms.
+   */
+  private static Complex chopImaginary(Complex sum) {
+    if (sum.getImaginary() != 0.0
+        && Math.abs(sum.getImaginary()) <= 1.0e-12 * Math.abs(sum.getReal())) {
+      return new Complex(sum.getReal());
+    }
+    return sum;
+  }
+
   private static IExpr sumStartToInfinity(IExpr function, IExpr variable, IExpr lowerLimit,
       IExpr upperLimit) {
     if (upperLimit.isInfinity()) {
@@ -664,7 +676,7 @@ public class NSum extends Sum {
         Iterable<Complex> seq = Sequences.toIterable(longComplexFunction, start);
         SeriesAlgorithmComplex alg = new EnsembleComplex(1e-8, 1000, 5);
         SeriesSolutionComplex limit = alg.limit(seq, true);
-        return F.inexactNum(limit.limit);
+        return F.inexactNum(chopImaginary(limit.limit));
 
         // LongDoubleFunction longDoubleFunction = new LongDoubleFunction(function, variable);
         //
@@ -689,9 +701,9 @@ public class NSum extends Sum {
           if (result.isNaN()) {
             alg = new EnsembleComplex(1e-8, 1000, 5);
             limit = alg.limit(seq, true);
-            return F.inexactNum(limit.limit);
+            return F.inexactNum(chopImaginary(limit.limit));
           }
-          return F.inexactNum(result);
+          return F.inexactNum(chopImaginary(result));
           // Complex result = Complex.ZERO;
           // for (final Complex e : seq) {
           // result = result.add(e);

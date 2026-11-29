@@ -60,6 +60,7 @@ import org.matheclipse.core.interfaces.statistics.ICentralMoment;
 import org.matheclipse.core.interfaces.statistics.ICovariance;
 import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
 import org.matheclipse.core.interfaces.statistics.IDistribution;
+import org.matheclipse.core.interfaces.statistics.IIntegerDistribution;
 import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IRandomVariate;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
@@ -142,6 +143,8 @@ public class StatisticsFunctions {
           .setEvaluator(new org.matheclipse.core.builtin.StochasticProcesses.CovarianceFunction());
       S.CorrelationFunction
           .setEvaluator(new org.matheclipse.core.builtin.StochasticProcesses.CorrelationFunction());
+      S.AbsoluteCorrelationFunction.setEvaluator(
+          new org.matheclipse.core.builtin.StochasticProcesses.AbsoluteCorrelationFunction());
       S.PartialCorrelationFunction.setEvaluator(
           new org.matheclipse.core.builtin.StochasticProcesses.PartialCorrelationFunction());
       S.LocationTest.setEvaluator(new org.matheclipse.core.reflection.system.LocationTest());
@@ -4293,6 +4296,17 @@ public class StatisticsFunctions {
    */
   private static class PDF extends AbstractFunctionEvaluator {
 
+    /**
+     * The density of an integer valued distribution at a list or at a number which is no integer,
+     * or {@link F#NIL} if the distribution has no density, as for invalid parameters.
+     */
+    private static @AllowNIL IExpr offIntegers(IPDF pdf, IAST dist, IExpr x, EvalEngine engine) {
+      if (pdf.pdf(dist, F.Dummy("k"), engine).isNIL()) {
+        return F.NIL;
+      }
+      return x.isList() ? ((IAST) x).map(v -> F.PDF(dist, v), 1) : F.C0;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST1() || ast.isAST2()) {
@@ -4308,6 +4322,10 @@ public class StatisticsFunctions {
             if (pdf != null) {
               dist = pdf.checkParameters(dist);
               if (dist.isPresent()) {
+                if (pdf instanceof IIntegerDistribution && xArg.isPresent()
+                    && (xArg.isList() || (xArg.isNumber() && !xArg.isNumIntValue()))) {
+                  return offIntegers(pdf, dist, xArg, engine);
+                }
                 return pdf.pdf(dist, xArg, engine);
               }
             }

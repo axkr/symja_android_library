@@ -62,11 +62,19 @@ public class HypothesisTestData extends AbstractEvaluator {
       case "FittedDistribution":
         return fields.getValue(F.stringx("FittedDistribution"));
       case "TestData":
-        return testEntry(testData, chosen, 0);
+        return testEntries(testData, chosen, 0);
       case "TestStatistic":
-        return testEntry(testData, chosen, 1);
+        return testEntries(testData, chosen, 1);
       case "PValue":
-        return testEntry(testData, chosen, 2);
+        return testEntries(testData, chosen, 2);
+      case "ShortTestConclusion": {
+        // only for tests which record their significance level
+        IExpr level = fields.getValue(F.stringx("SignificanceLevel"));
+        IExpr p = testEntry(testData, chosen, 2);
+        return level.isReal() && p.isReal()
+            ? F.stringx(p.evalfNaN() < level.evalfNaN() ? "Reject" : "Do not reject")
+            : F.Missing(S.NotAvailable, property);
+      }
       case "TestDataTable":
         return table(fields, testData, automatic, test, true, true);
       case "TestStatisticTable":
@@ -93,6 +101,15 @@ public class HypothesisTestData extends AbstractEvaluator {
     return !(name.isString("CramerVonMises") && sampleSize < 7);
   }
 
+  /** One part of the entry of a test, or of every test for <code>All</code>. */
+  private static IExpr testEntries(IAssociation testData, IExpr test, int part) {
+    if (test == S.All) {
+      return F.mapRange(1, testData.argSize() + 1,
+          i -> testEntry(testData, testData.getRule(i).first(), part));
+    }
+    return testEntry(testData, test, part);
+  }
+
   /** <code>{statistic, p}</code> (part 0), the statistic (1) or the p-value (2) of a test. */
   private static IExpr testEntry(IAssociation testData, IExpr test, int part) {
     IExpr entry = testData.getValue(test);
@@ -106,6 +123,10 @@ public class HypothesisTestData extends AbstractEvaluator {
     switch (test.toString()) {
       case "AndersonDarling":
         return F.stringx("Anderson\u2010Darling");
+      case "BrownForsythe":
+        return F.stringx("Brown\u2010Forsythe");
+      case "FisherRatio":
+        return F.stringx("Fisher Ratio");
       case "CramerVonMises":
         return F.stringx("Cram\u00E9r\u2010von Mises");
       case "KolmogorovSmirnov":
@@ -164,7 +185,7 @@ public class HypothesisTestData extends AbstractEvaluator {
    * The grid of a table of test results: the header row and a row per test, set off by dividers
    * after the first row and column.
    */
-  static IAST grid(IAST rows) {
+  public static IAST grid(IAST rows) {
     return F.function(S.Grid, rows, F.Rule(S.Alignment, F.List(S.Left, S.Automatic)),
         F.Rule(S.Dividers,
             F.List(F.List(F.Rule(F.C2, F.GrayLevel(F.num(0.7)))),

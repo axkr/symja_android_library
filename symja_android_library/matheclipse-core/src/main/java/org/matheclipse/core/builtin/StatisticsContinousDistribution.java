@@ -10752,7 +10752,10 @@ public class StatisticsContinousDistribution {
    * of independent exponentially distributed variables with the given rates.
    */
   private static final class HypoexponentialDistribution extends AbstractEvaluator
-      implements IContinuousDistribution, IStatistics {
+      implements IContinuousDistribution, IStatistics, IPDF, ICDF, IRandomVariate {
+
+    /** The relative difference below which two machine rates are taken as equal. */
+    private static final double CLOSE_RATES = 1.0e-8;
 
     /** The list of rates, or <code>null</code> if the argument is not a list of rates. */
     private static IAST rates(IAST dist) {
@@ -10760,6 +10763,53 @@ public class StatisticsContinousDistribution {
         return (IAST) dist.arg1();
       }
       return null;
+    }
+
+    /** By the exact sign of a real number, numerically for a constant such as <code>-Pi</code>. */
+    private static boolean isNotPositive(IExpr rate) {
+      if (rate.isReal()) {
+        return !rate.isPositive();
+      }
+      return rate.isNumericFunction() && !(rate.evalfNaN() > 0.0);
+    }
+
+    /** Whether two numeric rates are one rate, at least one of them being inexact. */
+    private static boolean isSameRate(IExpr a, IExpr b) {
+      if (!a.isNumericFunction() || !b.isNumericFunction()) {
+        return false;
+      }
+      if (EvalEngine.get().evaluate(F.Subtract(a, b)).isZero()) {
+        return true;
+      }
+      if (!a.isMachineNumber() && !b.isMachineNumber()) {
+        return false;
+      }
+      double value = a.evalfNaN();
+      return Math.abs(b.evalfNaN() - value) <= CLOSE_RATES * Math.abs(value);
+    }
+
+    /**
+     * The rates as machine numbers if all are numbers which stay positive, otherwise the rates.
+     * Close exact rates are one rate then, where the large terms of their partial fractions would
+     * cancel in machine arithmetic.
+     */
+    private static IAST machineRates(IAST rates, EvalEngine engine) {
+      if (!rates.forAll(r -> r.isNumericFunction() && r.evalfNaN() > 0.0)) {
+        return rates;
+      }
+      return rates.map(r -> engine.evaluate(F.N(r)), 1);
+    }
+
+    /** Whether an argument, or an element of a list argument, is a machine number. */
+    private static boolean isMachineArgument(IExpr x) {
+      return x.isPresent()
+          && (x.isMachineNumber() || (x.isList() && ((IAST) x).exists(v -> v.isMachineNumber())));
+    }
+
+    /** The rates, or <code>null</code> if one of them is a number which is not positive. */
+    private static IAST positiveRates(IAST dist) {
+      IAST rates = rates(dist);
+      return rates == null || rates.exists(r -> isNotPositive(r)) ? null : rates;
     }
 
     @Override
@@ -10772,9 +10822,166 @@ public class StatisticsContinousDistribution {
       return ARGS_1_1;
     }
 
+    /**
+     * The survival function and the density from the partial fractions of the Laplace transform
+     * <code>Product(lambda_i/(s+lambda_i))</code>. With the distinct rates <code>r_i</code> of the
+     * multiplicities <code>m_i</code> and
+     * <code>g_i(s) = r_i^m_i*Product((r_j/(s+r_j))^m_j, j != i)</code> the coefficient of
+     * <code>1/(s+r_i)^k</code> is <code>c = D(g_i, {s, m_i-k})/(m_i-k)!</code> at
+     * <code>s = -r_i</code>. Its part of the density is
+     * <code>c*x^(k-1)*E^(-r_i*x)/(k-1)!</code>, of the survival function
+     * <code>c*E^(-r_i*x)*Sum((r_i*x)^j/j!, {j, 0, k-1})/r_i^k</code>.
+     *
+     * @return <code>{survival, density}</code> at <code>x</code>
+     */
+    private static IExpr[] survivalAndDensity(IAST rates, IExpr x) {
+      EvalEngine engine = EvalEngine.get();
+      java.util.Map<IExpr, Integer> multiplicities = multiplicities(rates);
+      ISymbol s = F.Dummy("s");
+      IASTAppendable survival = F.PlusAlloc(rates.argSize());
+      IASTAppendable density = F.PlusAlloc(rates.argSize());
+      for (java.util.Map.Entry<IExpr, Integer> entry : multiplicities.entrySet()) {
+        IExpr rate = entry.getKey();
+        int multiplicity = entry.getValue();
+        IASTAppendable g = F.TimesAlloc(multiplicities.size());
+        g.append(F.Power(rate, F.ZZ(multiplicity)));
+        multiplicities.forEach((other, m) -> {
+          if (!other.equals(rate)) {
+            g.append(F.Power(F.Divide(other, F.Plus(s, other)), F.ZZ(m)));
+          }
+        });
+        IExpr derivative = g.oneIdentity1();
+        IExpr decay = F.Exp(F.Times(F.CN1, rate, x));
+        for (int k = multiplicity; k >= 1; k--) {
+          if (k < multiplicity) {
+            derivative = engine.evaluate(F.D(derivative, s));
+          }
+          IExpr coefficient = engine.evaluate(F.Divide(
+              F.subst(derivative, s, F.Negate(rate)), F.Factorial(F.ZZ(multiplicity - k))));
+          if (coefficient.isZero()) {
+            continue;
+          }
+          density.append(F.Divide(F.Times(coefficient, F.Power(x, F.ZZ(k - 1)), decay),
+              F.Factorial(F.ZZ(k - 1))));
+          IASTAppendable sum = F.PlusAlloc(k);
+          for (int j = 0; j < k; j++) {
+            sum.append(F.Divide(F.Power(F.Times(rate, x), F.ZZ(j)), F.Factorial(F.ZZ(j))));
+          }
+          survival.append(F.Times(coefficient, F.Power(rate, F.ZZ(-k)), decay,
+              sum.oneIdentity0()));
+          engine.checkTimeLimit();
+        }
+      }
+      return new IExpr[] {survival.oneIdentity0(), density.oneIdentity0()};
+    }
+
+    /**
+     * The distinct rates with their numbers of occurrences. With an inexact rate the numeric rates
+     * are compared by value, and the inexact one stands for those equal to it; machine numbers
+     * closer than {@link #CLOSE_RATES} are one rate, since the partial fractions divide by their
+     * difference.
+     */
+    private static java.util.Map<IExpr, Integer> multiplicities(IAST rates) {
+      boolean inexact = rates.exists(r -> r.isInexactNumber());
+      java.util.List<IExpr> ordered = new java.util.ArrayList<>(rates.argSize());
+      for (IExpr rate : rates) {
+        ordered.add(rate);
+      }
+      if (inexact) {
+        // the inexact rates first, they become the keys
+        ordered.sort(java.util.Comparator.comparing(r -> !r.isInexactNumber()));
+      }
+      java.util.Map<IExpr, Integer> multiplicities = new java.util.LinkedHashMap<>();
+      for (IExpr rate : ordered) {
+        IExpr key = rate;
+        if (inexact) {
+          for (IExpr other : multiplicities.keySet()) {
+            if (isSameRate(other, rate)) {
+              key = other;
+              break;
+            }
+          }
+        }
+        multiplicities.merge(key, 1, Integer::sum);
+      }
+      return multiplicities;
+    }
+
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
+      IAST rates = positiveRates(dist);
+      if (rates == null) {
+        return F.NIL;
+      }
+      if (isMachineArgument(x)) {
+        rates = machineRates(rates, engine);
+      }
+      IExpr density = survivalAndDensity(rates, F.Slot1)[1];
+      return callFunction(
+          F.Function(F.Piecewise(F.list(F.list(density, F.Greater(F.Slot1, F.C0))), F.C0)), x);
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr x, EvalEngine engine) {
+      IAST rates = positiveRates(dist);
+      if (rates == null) {
+        return F.NIL;
+      }
+      if (isMachineArgument(x)) {
+        rates = machineRates(rates, engine);
+      }
+      IExpr distribution = F.Expand(F.Subtract(F.C1, survivalAndDensity(rates, F.Slot1)[0]));
+      return callFunction(F.Function(
+          F.Piecewise(F.list(F.list(distribution, F.Greater(F.Slot1, F.C0))), F.C0)), x);
+    }
+
+    /** The quantile of a probability, by bisection of the CDF for numeric rates. */
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr q, EvalEngine engine) {
+      IAST rates = positiveRates(dist);
+      if (rates == null || !q.isReal() || !rates.forAll(r -> r.isReal() && r.isPositive())) {
+        return F.NIL;
+      }
+      double probability = q.evalf();
+      if (!(probability > 0.0 && probability < 1.0)) {
+        return F.NIL;
+      }
+      IExpr survival =
+          engine.evaluate(F.N(survivalAndDensity(machineRates(rates, engine), F.Slot1)[0]));
+      double quantile = ClosedFormDistributions.bisectQuantile(
+          t -> t <= 0.0 ? 0.0
+              : 1.0 - engine.evaluate(F.subst(survival, F.Slot1, F.num(t))).evalfNaN(),
+          probability, engine);
+      return Double.isNaN(quantile) ? F.NIL : F.num(quantile);
+    }
+
+    /** A sum of exponential samples. */
+    @Override
+    public @AllowNIL IExpr randomVariate(Random random, IAST dist, int size) {
+      IAST rates = positiveRates(dist);
+      if (rates == null) {
+        return F.NIL;
+      }
+      double[] lambda = new double[rates.argSize()];
+      for (int i = 0; i < lambda.length; i++) {
+        lambda[i] = rates.get(i + 1).evalfNaN();
+        if (!(lambda[i] > 0.0) || Double.isInfinite(lambda[i])) {
+          return F.NIL;
+        }
+      }
+      double[] samples = new double[size];
+      for (int j = 0; j < size; j++) {
+        for (double l : lambda) {
+          samples[j] -= Math.log1p(-random.nextDouble()) / l;
+        }
+        EvalEngine.get().checkTimeLimit();
+      }
+      return ClosedFormDistributions.reals(samples);
+    }
+
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      IAST rates = rates(dist);
+      IAST rates = positiveRates(dist);
       // Sum(1/lambda_i)
       return rates != null ? rates.map(S.Plus, x -> F.Power(x, F.CN1)) : F.NIL;
     }
@@ -10787,7 +10994,7 @@ public class StatisticsContinousDistribution {
      */
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      IAST rates = rates(dist);
+      IAST rates = positiveRates(dist);
       if (rates == null) {
         return F.NIL;
       }
@@ -10860,7 +11067,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
-      IAST rates = rates(dist);
+      IAST rates = positiveRates(dist);
       // Sum(1/lambda_i^2)
       return rates != null ? rates.map(S.Plus, x -> F.Power(x, F.CN2)) : F.NIL;
     }

@@ -101,6 +101,8 @@ public class Errors {
       "Arguments `1` and `2` of `3` should be either non-negative integers or one-character strings.", //
       "arg1", "The first argument `1` is expected to be `2`.", //
       "arg2", "Cannot divide sides of an equation or inequality by 0.", //
+      "arg2frac",
+      "The second argument `1` is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.", //
       "asm", "The sum of angles `1` and `2` should be less than `3`.", //
       "astrobody", "`1` is not a supported celestial body in `2`.", //
       "astrocenter", "Value of option `1` -> `2` is not a position, a body name or Automatic.", //
@@ -361,7 +363,16 @@ public class Errors {
       "ipnfm", "Positive machine-sized integer or Infinity expected at position `1` in `2`.", //
       "intm", "Machine-sized integer expected at position `2` in `1`.", //
       "intp", "Positive integer expected at position `2` in `1`.", //
+      "invarg", "Expecting a real-valued numeric or Boolean vector or matrix instead of `1`.", //
+      "data", "`1` is `2`.", //
+      "freq", "`1` should be a non-negative real number or a vector of such numbers.", //
+      "stdone", "Cannot compute the standard deviation of one element.", //
+      "dtlnth", "The argument `1` at position `2` is expected to have length at least `3`.", //
+      "zrvr", "The input data has zero variance. The statistic cannot be computed.", //
+      "rctneqln", "The arguments to `1` are not a pair of vectors or matrices of equal length.", //
+      "insffnt", "There is insufficient data to proceed with the computation.", //
       "intpm", "Positive machine-sized integer expected at position `2` in `1`.", //
+      "filterlen", "A filter of length `1` is too long for `2` values.", //
       "intpoint", "`1` is expected to contain a list of lists of integers.", //
       "intpp", "Positive integer argument expected in `1`.", //
       "intrange", "Integer expected in range `1` to `2`.", //
@@ -524,8 +535,11 @@ public class Errors {
       "nonn1",
       "The arguments are expected to be vectors of equal length, and the number of arguments is expected to be 1 less than their length.", //
       "nonwkst", "The process is not weakly stationary.", //
+      "nonunate",
+      "The Boolean expression `1` is not positive unate. Use UnateQ to test if a Boolean expression is unate.", //
       "nonopt",
       "Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule or a list of rules.", //
+      "negdom", "The lower domain boundary of `1` is negative.", //
       "nocont", "Context `1` was not created when Needs was evaluated.", //
       "noawt",
       "`1` needs AWT, which this runtime does not provide (a native image on macOS has none); use SVG output instead.", //

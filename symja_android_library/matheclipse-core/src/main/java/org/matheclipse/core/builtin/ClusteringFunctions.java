@@ -2,8 +2,10 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.AbstractMap;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1080,6 +1082,95 @@ public class ClusteringFunctions {
   }
 
   /**
+   * <code>ClusteringComponents(array, n, level)</code>: the array with each element at
+   * <code>level</code> (the lowest level by default) replaced by the number of its cluster of
+   * {@link S#FindClusters}, at most <code>n</code> clusters; the clusters are numbered in the order
+   * of their first element.
+   */
+  private static final class ClusteringComponents extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr array = ast.arg1().normal(false);
+      if (!array.isList() || array.argSize() == 0) {
+        return F.NIL;
+      }
+      int level = ast.isAST3() ? ast.arg3().toIntDefault(-1) : depth(array);
+      if (level < 1 || level > depth(array)) {
+        return F.NIL;
+      }
+      IASTAppendable items = F.ListAlloc();
+      collect((IAST) array, level, items);
+      if (items.argSize() == 0) {
+        return F.NIL;
+      }
+      IExpr n = ast.argSize() > 1 ? ast.arg2() : S.Automatic;
+      if (n != S.Automatic && n.toIntDefault(0) < 1) {
+        return F.NIL;
+      }
+      IExpr clusters = n.isOne() ? F.list(items)
+          : engine.evaluate(n == S.Automatic ? F.unaryAST1(S.FindClusters, items)
+              : F.binaryAST2(S.FindClusters, items, n));
+      if (!clusters.isList() || !((IAST) clusters).forAll(c -> c.isList())) {
+        return F.NIL;
+      }
+      // the clusters of each value
+      Map<IExpr, ArrayDeque<Integer>> clusterOf = new HashMap<>();
+      for (int c = 1; c <= clusters.argSize(); c++) {
+        for (IExpr element : (IAST) clusters.getAt(c)) {
+          clusterOf.computeIfAbsent(element, k -> new ArrayDeque<>()).add(c);
+        }
+      }
+      Map<Integer, Integer> numbers = new HashMap<>();
+      IASTAppendable labels = F.ListAlloc(items.argSize());
+      for (IExpr item : items) {
+        ArrayDeque<Integer> found = clusterOf.get(item);
+        if (found == null || found.isEmpty()) {
+          return F.NIL;
+        }
+        Integer cluster = found.poll();
+        labels.append(F.ZZ(numbers.computeIfAbsent(cluster, k -> numbers.size() + 1)));
+      }
+      return shape((IAST) array, level, labels, new int[] {1});
+    }
+
+    /** The number of nested list levels of the first elements. */
+    private static int depth(IExpr array) {
+      int depth = 0;
+      while (array.isList() && array.argSize() > 0) {
+        depth++;
+        array = array.first();
+      }
+      return depth;
+    }
+
+    private static void collect(IAST array, int level, IASTAppendable items) {
+      for (IExpr element : array) {
+        if (level > 1 && element.isList()) {
+          collect((IAST) element, level - 1, items);
+        } else {
+          items.append(element);
+        }
+      }
+    }
+
+    private static IExpr shape(IAST array, int level, IAST labels, int[] next) {
+      IASTAppendable result = F.ListAlloc(array.argSize());
+      for (IExpr element : array) {
+        result.append(level > 1 && element.isList()
+            ? shape((IAST) element, level - 1, labels, next)
+            : labels.get(next[0]++));
+      }
+      return result;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_3;
+    }
+  }
+
+  /**
    * See <a href="https://pangin.pro/posts/computation-in-static-initializer">Beware of computation
    * in static initializer</a>
    */
@@ -1092,6 +1183,7 @@ public class ClusteringFunctions {
       S.ChessboardDistance.setEvaluator(new ChessboardDistance());
       S.ClassifierFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.ClassifierFunction());
+      S.ClusteringComponents.setEvaluator(new ClusteringComponents());
       S.ClassifierMeasurements
           .setEvaluator(new org.matheclipse.core.reflection.system.ClassifierMeasurements());
       S.Classify.setEvaluator(new org.matheclipse.core.reflection.system.Classify());

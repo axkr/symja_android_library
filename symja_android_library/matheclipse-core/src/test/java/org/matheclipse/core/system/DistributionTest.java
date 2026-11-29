@@ -2482,4 +2482,36 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("CDF(UniformSumDistribution(5), 2.2)", //
         "0.325816");
   }
+
+  @Test
+  public void testPDFOfNonIntegers() {
+    check("{PDF(PoissonDistribution(3), 7/2), PDF(BinomialDistribution(5, 1/3), 1.5), "
+        + "PDF(GeometricDistribution(1/4), 9/4), PDF(HypergeometricDistribution(4, 5, 11), 3/2)}", //
+        "{0,0,0,0}");
+    check("{PDF(BernoulliDistribution(1/5), {1/3, 0}), "
+        + "PDF(DiscreteUniformDistribution({2, 6}), {9/2, 4}), PDF(ZipfDistribution(3), {7/3, 1})}", //
+        "{{0,4/5},{0,1/5},{0,90/Pi^4}}");
+    // machine integers are integers
+    check("{PDF(ZipfDistribution(3), 1.0), PDF(LogSeriesDistribution(1/3), 1.0), "
+        + "PDF(WaringYuleDistribution(3), 2.0)}", //
+        "{0.923938,0.822101,0.05}");
+    check("PDF(MultivariatePoissonDistribution(2, {3, 4}), {3/2, 2})", //
+        "0");
+    // the parameters are validated first
+    check("Head(PDF(PoissonDistribution(-3), {1/2, 2}))", //
+        "PDF");
+    // symbolic arguments are kept
+    check("PDF(PoissonDistribution(3), x)", //
+        "Piecewise({{3^x/(E^3*x!),x>=0}},0)");
+  }
+
+  @Test
+  public void testDiscreteUniformNeedsIntegerBounds() {
+    check("Head /@ {PDF(DiscreteUniformDistribution({1/3, 7/3}), 1), "
+        + "CDF(DiscreteUniformDistribution({1/3, 7/3}), 1), "
+        + "Mean(DiscreteUniformDistribution({1/3, 7/3}))}", //
+        "{PDF,CDF,Mean}");
+    check("DistributionParameterQ(DiscreteUniformDistribution({1/3, 7/3}))", //
+        "False");
+  }
 }

@@ -702,6 +702,13 @@ public final class FunctionDefinitions {
     StatisticsContinousDistribution.initialize();
     StatisticsDiscreteDistributions.initialize();
     StatisticsDerivedDistributions.initialize();
+    ClosedFormDistributions.initialize();
+    SystemDistributions.initialize();
+    ProcessDistributions.initialize();
+    DescriptiveStatisticsFunctions.initialize();
+    HypothesisTestFunctions.initialize();
+    WarpingFunctions.initialize();
+    SignalFunctions.initialize();
     StatisticsNumericDistributions.initialize();
     StatisticalMomentFunctions.initialize();
     HypergeometricFunctions.initialize();

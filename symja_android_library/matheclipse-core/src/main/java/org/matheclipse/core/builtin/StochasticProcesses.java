@@ -170,6 +170,171 @@ public final class StochasticProcesses {
   }
 
   /**
+   * <code>AbsoluteCorrelationFunction(data, h)</code>: the mean
+   * <code>Sum(x(t)*x(t+h), t=1..n-h)/n</code> of the products of the values <code>h</code> apart,
+   * without subtracting the mean; the lags of {@link CovarianceFunction}.
+   * <code>AbsoluteCorrelationFunction(proc, t1, t2)</code> is the expectation of
+   * <code>x(t1)*x(t2)</code> of a process.
+   */
+  public static final class AbsoluteCorrelationFunction extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isAST()) {
+        return F.NIL;
+      }
+      IAST process = (IAST) ast.arg1();
+      if (ast.isAST3()) {
+        if (isZeroMeanArma(process)) {
+          return F.ternaryAST3(S.CovarianceFunction, process, ast.arg2(), ast.arg3());
+        }
+        return productExpectation(process, ast.arg2(), ast.arg3());
+      }
+      IExpr lag = ast.arg2();
+      IAST paths = CovarianceFunction.dataPaths(process, engine);
+      if (paths.isNIL()) {
+        return isZeroMeanArma(process) ? F.binaryAST2(S.CovarianceFunction, process, lag) : F.NIL;
+      }
+      if (lag.isList()) {
+        IAST lags = CovarianceFunction.lagRange((IAST) lag, engine);
+        if (lags.isNIL()) {
+          return CovarianceFunction.badLag(ast, lag, engine);
+        }
+        IASTAppendable values = F.ListAlloc(lags.argSize());
+        for (int i = 1; i <= lags.argSize(); i++) {
+          IExpr value = sampleValue(paths, CovarianceFunction.lagIndex(lags.get(i)), engine);
+          if (value.isNIL()) {
+            return CovarianceFunction.badLag(ast, lag, engine);
+          }
+          values.append(value);
+        }
+        return values;
+      }
+      if (!lag.isNumber()) {
+        return CovarianceFunction.badLag(ast, lag, engine);
+      }
+      IExpr value = sampleValue(paths, CovarianceFunction.lagIndex(lag), engine);
+      return value.isNIL() ? CovarianceFunction.badLag(ast, lag, engine) : value;
+    }
+
+    /** A moving average or autoregressive process without a constant, which has the mean 0. */
+    private static boolean isZeroMeanArma(IAST process) {
+      return process.isAST(S.ARProcess, 3) || process.isAST(S.MAProcess, 3)
+          || process.isAST(S.ARMAProcess, 4);
+    }
+
+    /** The mean over the paths at the lag <code>h</code>, or {@link F#NIL}. */
+    private static @AllowNIL IExpr sampleValue(IAST paths, int h, EvalEngine engine) {
+      if (h < 0) {
+        return F.NIL;
+      }
+      IASTAppendable means = F.PlusAlloc(paths.argSize());
+      for (int p = 1; p <= paths.argSize(); p++) {
+        IAST path = (IAST) paths.get(p);
+        int n = path.argSize();
+        if (h >= n) {
+          return F.NIL;
+        }
+        IASTAppendable sum = F.PlusAlloc(n - h);
+        for (int t = 1; t + h <= n; t++) {
+          sum.append(F.Times(path.get(t), path.get(t + h)));
+        }
+        means.append(F.Times(F.QQ(1, n), engine.evaluate(sum.oneIdentity0())));
+        engine.checkTimeLimit();
+      }
+      return engine.evaluate(F.Times(F.QQ(1, paths.argSize()), means.oneIdentity0()));
+    }
+
+    /** <code>E(x(s)*x(t))</code> of a process, or {@link F#NIL}. */
+    private static @AllowNIL IExpr productExpectation(IAST process, IExpr s, IExpr t) {
+      IExpr minimum = F.Min(s, t);
+      if (process.isAST(S.WienerProcess, 1) || process.isAST(S.WienerProcess, 3)) {
+        IExpr mu = process.isAST0() ? F.C0 : process.arg1();
+        IExpr sigma = process.isAST0() ? F.C1 : process.arg2();
+        return F.Plus(F.Times(F.Sqr(mu), s, t), F.Times(F.Sqr(sigma), minimum));
+      }
+      if (process.isAST(S.PoissonProcess, 2)) {
+        IExpr rate = process.arg1();
+        return F.Plus(F.Times(F.Sqr(rate), s, t), F.Times(rate, minimum));
+      }
+      if (process.isAST(S.BinomialProcess, 2)) {
+        IExpr p = process.arg1();
+        return F.Plus(F.Times(F.Sqr(p), s, t), F.Times(p, F.Subtract(F.C1, p), minimum));
+      }
+      if (process.isAST(S.BernoulliProcess, 2)) {
+        IExpr p = process.arg1();
+        return F.Piecewise(
+            F.list(F.list(p, F.Equal(s, t)), F.list(F.Sqr(p), F.Unequal(s, t))), F.C0);
+      }
+      if (process.isAST(S.OrnsteinUhlenbeckProcess, 4)
+          || process.isAST(S.OrnsteinUhlenbeckProcess, 5)) {
+        IExpr mu = process.arg1();
+        IExpr theta = process.arg3();
+        IExpr scale = F.Divide(F.Sqr(process.arg2()), F.Times(F.C2, theta));
+        IExpr apart = F.Exp(F.Times(F.CN1, theta, F.Abs(F.Subtract(s, t))));
+        if (process.argSize() == 3) {
+          return F.Plus(F.Sqr(mu), F.Times(scale, apart));
+        }
+        // started at x0: the means at the two times and their covariance
+        IExpr difference = F.Subtract(process.arg4(), mu);
+        return F.Plus(
+            F.Times(F.Plus(mu, F.Times(difference, F.Exp(F.Times(F.CN1, theta, s)))),
+                F.Plus(mu, F.Times(difference, F.Exp(F.Times(F.CN1, theta, t))))),
+            F.Times(scale, F.Subtract(apart, F.Exp(F.Times(F.CN1, theta, F.Plus(s, t))))));
+      }
+      if (process.isAST(S.GeometricBrownianMotionProcess, 4)) {
+        return F.Times(F.Sqr(process.arg3()), F.Exp(F.Plus(F.Times(process.arg1(), F.Plus(s, t)),
+            F.Times(F.Sqr(process.arg2()), minimum))));
+      }
+      if (process.isAST(S.BrownianBridgeProcess, 4) && process.arg2().isList2()
+          && process.arg3().isList2()) {
+        // from {t0, a} to {t1, b} with the volatility sigma
+        IExpr t0 = process.arg2().first();
+        IExpr a = process.arg2().second();
+        IExpr t1 = process.arg3().first();
+        IExpr b = process.arg3().second();
+        IExpr length = F.Subtract(t1, t0);
+        IExpr slope = F.Divide(F.Subtract(b, a), length);
+        return F.Plus(
+            F.Times(F.Plus(a, F.Times(slope, F.Subtract(s, t0))),
+                F.Plus(a, F.Times(slope, F.Subtract(t, t0)))),
+            F.Times(F.Sqr(process.arg1()), F.Subtract(minimum, t0),
+                F.Subtract(t1, F.Max(s, t)), F.Power(length, F.CN1)));
+      }
+      if (process.isAST(S.WhiteNoiseProcess) && process.argSize() <= 2) {
+        IExpr distribution = whiteNoiseDistribution(process);
+        IExpr mean = F.C0;
+        IExpr variance = F.C1;
+        if (distribution.isPresent()) {
+          // the values of a white noise are centred: only a distribution with the mean 0 is one
+          IExpr center = EvalEngine.get().evaluate(F.Mean(distribution));
+          if (!center.isPossibleZero(true)) {
+            return F.NIL;
+          }
+          variance = F.unaryAST1(S.Variance, distribution);
+        } else if (process.argSize() == 1) {
+          variance = F.Sqr(process.arg1());
+        } else if (process.argSize() == 2) {
+          mean = process.arg1();
+          variance = F.Sqr(process.arg2());
+        }
+        return F.Plus(F.Sqr(mean),
+            F.Times(variance, F.unaryAST1(S.DiscreteDelta, F.Subtract(s, t))));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_3;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.EXPERIMENTAL;
+    }
+  }
+
+  /**
    * <code>PartialCorrelationFunction(proc, h)</code> - the partial autocorrelation at the lag
    * <code>h &gt;= 1</code>, the correlation of the values <code>h</code> apart with the values in
    * between removed, from the autocorrelations by the Durbin-Levinson recursion; the processes and
@@ -1292,6 +1457,7 @@ public final class StochasticProcesses {
           : IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
     if (process.isAST(S.WienerProcess, 1) || process.isAST(S.WienerProcess, 3)
+        || process.isAST(S.GeometricBrownianMotionProcess, 4)
         || process.isAST(S.OrnsteinUhlenbeckProcess, 4)
         || process.isAST(S.OrnsteinUhlenbeckProcess, 5)) {
       for (IExpr parameter : (IAST) process) {
@@ -1474,6 +1640,19 @@ public final class StochasticProcesses {
       for (int i = 1; i < n; i++) {
         double dt = times[i] - times[i - 1];
         x[i] = x[i - 1] + mu * dt + sigma * Math.sqrt(dt) * random.nextGaussian();
+      }
+      return x;
+    }
+    if (process.isAST(S.GeometricBrownianMotionProcess)) {
+      // x0*E^((mu-sigma^2/2)*t + sigma*W(t)) with W(0) == 0
+      double drift = parameters[0] - 0.5 * parameters[1] * parameters[1];
+      double w = 0.0;
+      double previous = 0.0;
+      for (int i = 0; i < n; i++) {
+        double t = Math.max(times[i], 0.0);
+        w += Math.sqrt(t - previous) * random.nextGaussian();
+        previous = t;
+        x[i] = parameters[2] * Math.exp(drift * t + parameters[1] * w);
       }
       return x;
     }
