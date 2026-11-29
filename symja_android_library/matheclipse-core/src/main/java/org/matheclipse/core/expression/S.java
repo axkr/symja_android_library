@@ -27513,6 +27513,16 @@ public class S {
   public final static IBuiltInSymbol Resampling = S.initFinalSymbol("Resampling", ID.Resampling);
 
   /**
+   * ResamplingMethod(x) - TODO describe `ResamplingMethod`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ResamplingMethod.md">ResamplingMethod
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ResamplingMethod =
+      S.initFinalSymbol("ResamplingMethod", ID.ResamplingMethod);
+
+  /**
    * Rescale(list) - returns `Rescale(list,{Min(list), Max(list)})`.
    * 
    * @see <a href=
