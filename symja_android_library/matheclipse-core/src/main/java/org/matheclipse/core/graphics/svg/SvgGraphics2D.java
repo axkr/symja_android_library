@@ -312,6 +312,21 @@ public class SvgGraphics2D {
    * @return <code>null</code> if the graphic has no extent to measure
    */
   public static double[][] plotRange(IAST graphics) {
+    return plotRange(graphics, false);
+  }
+
+  /**
+   * The plot range a two dimensional graphic is drawn in, without its padding: as
+   * {@link #plotRange(IAST)}, with a range of zero width opened around its value as the drawing
+   * does.
+   *
+   * @return <code>null</code> if the graphic has no extent to measure
+   */
+  public static double[][] drawnPlotRange(IAST graphics) {
+    return plotRange(graphics, true);
+  }
+
+  private static double[][] plotRange(IAST graphics, boolean openZeroWidth) {
     SvgGraphics2D renderer = new SvgGraphics2D();
     renderer.layout(graphics);
     Bounds2D b = renderer.bounds;
@@ -328,9 +343,22 @@ public class SvgGraphics2D {
         }
       }
     }
-    for (double[] axis : range) {
-      if (Double.isNaN(axis[0]) || Double.isNaN(axis[1])) {
-        return null;
+    for (int axis = 0; axis < 2; axis++) {
+      boolean log = axis == 0 ? renderer.viewport.isLogX() : renderer.viewport.isLogY();
+      if (Double.isNaN(range[axis][0]) || Double.isNaN(range[axis][1])) {
+        if (!b.isEmpty()) {
+          return null;
+        }
+        // nothing to span: the range drawn for an empty axis
+        double[] empty = GraphicsOptions2D.emptyAxisRange(log);
+        for (int side = 0; side < 2; side++) {
+          if (Double.isNaN(range[axis][side])) {
+            range[axis][side] = empty[side];
+          }
+        }
+      }
+      if (openZeroWidth) {
+        GraphicsOptions2D.openZeroWidth(range[axis], log);
       }
     }
     return range;
@@ -1088,12 +1116,26 @@ public class SvgGraphics2D {
     }
     double[] y = {bounds.yMin, bounds.yMax};
     if (isLinearScale(renderer.options.scalingY)) {
-      if (y[1] - y[0] <= Math.ulp(1.0) * Math.max(Math.abs(y[0]), 1.0)) {
+      // zero width relative to the values, so that a range of tiny values stays
+      if (y[1] - y[0] <= Math.ulp(1.0) * Math.max(Math.abs(y[0]), Math.abs(y[1]))) {
         double c = y[0];
         y[0] = c == 0.0 ? -1.0 : Math.min(2.0 * c, 0.0);
         y[1] = c == 0.0 ? 1.0 : Math.max(2.0 * c, 0.0);
       } else {
         org.matheclipse.core.graphics.GraphicsOptions.reachToZero(y);
+      }
+    } else if (y[0] > 0.0 && y[0] < y[1]) {
+      // on the scale of the axis: a logarithmic one reaches to 1, where the logarithm is 0
+      DoubleUnaryOperator fy = GraphicsOptions.getScalingFunction(renderer.options.scalingY);
+      DoubleUnaryOperator gy = GraphicsOptions.getInverseScalingFunction(renderer.options.scalingY);
+      double[] scaled = {fy.applyAsDouble(y[0]), fy.applyAsDouble(y[1])};
+      double[] reached = scaled.clone();
+      org.matheclipse.core.graphics.GraphicsOptions.reachToZero(reached);
+      if (reached[0] != scaled[0]) {
+        y[0] = gy.applyAsDouble(reached[0]);
+      }
+      if (reached[1] != scaled[1]) {
+        y[1] = gy.applyAsDouble(reached[1]);
       }
     }
     return y;

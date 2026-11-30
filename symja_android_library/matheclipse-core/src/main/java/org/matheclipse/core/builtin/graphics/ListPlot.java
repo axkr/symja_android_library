@@ -143,6 +143,9 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       // the size points are drawn with, as a fraction of the width of the plot
       graphicsOptions.setCurveStyleLead(F.list(F.PointSize(F.num(LIST_PLOT_POINT_SIZE))));
     }
+    if (arg1.isEmptyList()) {
+      return emptyListPlot(options, graphicsOptions, ast, originalAST);
+    }
     IAST graphicsPrimitives = listPlot(ast, options, graphicsOptions, engine);
     if (graphicsPrimitives.isPresent()) {
       if (highlights.isPresent() && highlights.argSize() > 0 && graphicsPrimitives.isList()) {
@@ -326,7 +329,8 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
    * <code>0</code> when its near end is at most a sixth of the far end, else out by a 48th of the
    * span; y goes to <code>0</code> when its near end is at most half the far end, else out by an
    * 18th of the span. <code>PlotRange -&gt; All</code> moves x out by a 48th of the span without
-   * ever reaching <code>0</code>, and keeps the outliers of y. Only linear axes are resolved.
+   * ever reaching <code>0</code>, and keeps the outliers of y. An axis that
+   * <code>ScalingFunctions</code> makes logarithmic keeps the range of its drawn values.
    *
    * @param graphics the <code>Graphics</code> of the plot, possibly <code>Legended</code>
    * @param originalAST the plot call with its options
@@ -339,6 +343,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
         || !isLinearScale(graphicsOptions.yScale())) {
       return graphics;
     }
+    boolean[] log = logAxes(originalAST);
     IExpr plotRange = GraphicsOptions.optionValue(originalAST, S.PlotRange, S.Automatic);
     IExpr xSpec;
     IExpr ySpec;
@@ -368,35 +373,119 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     if (drawn == null) {
       return graphics;
     }
+    // a logarithmic axis keeps the drawn range, which never reaches 0
+    IAST xAutomatic = log[0] ? F.list(F.num(drawn[0][0]), F.num(drawn[0][1]))
+        : valueData ? F.list(F.num(Math.min(0.0, drawn[0][0])), F.num(drawn[0][1]))
+            : listAxisRange(drawn[0][0], drawn[0][1], 1.0 / 6.0, 1.0 / 48.0);
+    IAST yAutomatic = log[1] ? F.list(F.num(drawn[1][0]), F.num(drawn[1][1]))
+        : listAxisRange(drawn[1][0], drawn[1][1], 0.5, 1.0 / 18.0);
     IExpr xRange = xSpec;
     if (xSpec == S.All) {
-      xRange = listAxisRange(drawn[0][0], drawn[0][1], 0.0, 1.0 / 48.0);
+      xRange = log[0] ? xAutomatic : listAxisRange(drawn[0][0], drawn[0][1], 0.0, 1.0 / 48.0);
     } else if (xSpec == S.Automatic) {
-      xRange = valueData ? F.list(F.num(Math.min(0.0, drawn[0][0])), F.num(drawn[0][1]))
-          : listAxisRange(drawn[0][0], drawn[0][1], 1.0 / 6.0, 1.0 / 48.0);
+      xRange = xAutomatic;
     }
-    IExpr yRange =
-        yAuto ? listAxisRange(drawn[1][0], drawn[1][1], 0.5, 1.0 / 18.0) : ySpec;
+    IExpr yRange = yAuto ? yAutomatic : ySpec;
     if (xOpen || yOpen) {
       double[][] all = org.matheclipse.core.graphics.svg.SvgGraphics2D
           .plotRange(withOption(plot, S.PlotRange, S.All));
       if (all != null) {
         if (xOpen) {
-          double[] automatic = rangeValues(valueData
-              ? F.list(F.num(Math.min(0.0, drawn[0][0])), F.num(drawn[0][1]))
-              : listAxisRange(drawn[0][0], drawn[0][1], 1.0 / 6.0, 1.0 / 48.0));
-          xRange = resolveRangeEnds((IAST) xSpec, automatic, all[0]);
+          xRange = resolveRangeEnds((IAST) xSpec, rangeValues(xAutomatic), all[0]);
         }
         if (yOpen) {
-          double[] automatic =
-              rangeValues(listAxisRange(drawn[1][0], drawn[1][1], 0.5, 1.0 / 18.0));
-          yRange = resolveRangeEnds((IAST) ySpec, automatic, all[1]);
+          yRange = resolveRangeEnds((IAST) ySpec, rangeValues(yAutomatic), all[1]);
         }
       }
     }
     return withPlotRange(graphics, originalAST, xRange,
         xAuto ? RESOLVED_AXIS_PADDING : resolvedAxisPadding(xSpec, xRange), yRange,
         yAuto ? RESOLVED_AXIS_PADDING : resolvedAxisPadding(ySpec, yRange));
+  }
+
+  /** The plot of an empty data list: no primitives, the range from {@link #withEmptyPlotRange}. */
+  protected IExpr emptyListPlot(IExpr[] options, GraphicsOptions graphicsOptions, IAST ast,
+      IAST originalAST) {
+    graphicsOptions.setScalingFunctions(options);
+    graphicsOptions.addPadding();
+    return withEmptyPlotRange(createGraphicsFunction(F.CEmptyList, graphicsOptions, ast),
+        originalAST, logAxes(originalAST));
+  }
+
+  /**
+   * Whether the <code>ScalingFunctions</code> of the call make the x and the y axis logarithmic.
+   * Like the drawing, which takes <code>ScalingFunctions</code> from the call only.
+   */
+  private static boolean[] logAxes(IAST originalAST) {
+    return logAxes(GraphicsOptions.optionValue(originalAST, S.ScalingFunctions, S.None));
+  }
+
+  /** Whether the scaling <code>scaling</code> makes the x and the y axis logarithmic. */
+  private static boolean[] logAxes(IExpr scaling) {
+    if (scaling.isList2()) {
+      return new boolean[] {isLogScale(scaling.first()), isLogScale(scaling.second())};
+    }
+    if (scaling.isList()) {
+      return new boolean[] {scaling.argSize() == 1 && isLogScale(scaling.first()), false};
+    }
+    return new boolean[] {false, isLogScale(scaling)};
+  }
+
+  private static boolean isLogScale(IExpr scale) {
+    return scale.isString() && isLogScale(scale.toString());
+  }
+
+  /**
+   * The plot of no data with the range of each axis the call leaves open written as its
+   * <code>PlotRange</code>: <code>{-1, 1}</code> for <code>Automatic</code> and <code>Full</code>,
+   * <code>{0, 1}</code> for <code>All</code>, and an open end of a pair taken from these. A
+   * logarithmic axis spans <code>{0.1, 10}</code> instead. A whole <code>PlotRange -&gt; All</code>
+   * is kept as it is.
+   */
+  private static IExpr withEmptyPlotRange(IExpr graphics, IAST originalAST, boolean[] log) {
+    IExpr plotRange = GraphicsOptions.optionValue(originalAST, S.PlotRange, S.Automatic);
+    IExpr xSpec;
+    IExpr ySpec;
+    if (plotRange == S.Automatic || plotRange == S.Full) {
+      xSpec = S.Automatic;
+      ySpec = S.Automatic;
+    } else if (GraphicsOptions.isVerticalRangePair(plotRange)) {
+      xSpec = S.Automatic;
+      ySpec = GraphicsOptions.numericRangePair(plotRange);
+    } else if (plotRange.isList2()) {
+      xSpec = plotRange.first();
+      ySpec = plotRange.second();
+    } else {
+      return graphics;
+    }
+    IExpr xRange = emptyAxisRange(xSpec, log[0]);
+    IExpr yRange = emptyAxisRange(ySpec, log[1]);
+    if (xRange.isNIL() || yRange.isNIL()) {
+      return graphics;
+    }
+    return withPlotRange(graphics, originalAST, xRange, resolvedAxisPadding(xSpec, xRange), yRange,
+        resolvedAxisPadding(ySpec, yRange));
+  }
+
+  /**
+   * The range of an axis without data given as <code>spec</code>, logarithmic or not, or
+   * {@link F#NIL}.
+   */
+  private static @AllowNIL IExpr emptyAxisRange(IExpr spec, boolean log) {
+    final double[] automatic =
+        log ? org.matheclipse.core.graphics.svg.GraphicsOptions2D.emptyAxisRange(true)
+            : new double[] {-1.0, 1.0};
+    final double[] all = log ? automatic : new double[] {0.0, 1.0};
+    if (spec == S.Automatic || spec == S.Full) {
+      return F.list(F.num(automatic[0]), F.num(automatic[1]));
+    }
+    if (spec == S.All) {
+      return F.list(F.num(all[0]), F.num(all[1]));
+    }
+    if (spec.isList2()) {
+      return resolveRangeEnds((IAST) spec, automatic, all);
+    }
+    return F.NIL;
   }
 
   /** Whether both ends of the pair <code>range</code> are numbers. */
@@ -665,6 +754,12 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
 
     // Use standard options initially (no data transformation)
     GraphicsOptions graphicsOptions = listPlotGraphicsOptions(options, originalAST, engine);
+    if (ast.argSize() >= 1 && ast.arg1().isEmptyList()) {
+      graphicsOptions.addPadding();
+      graphicsOptions.addOption(F.Rule(S.$Scaling, scaling));
+      return withEmptyPlotRange(createGraphicsFunction(F.CEmptyList, graphicsOptions, ast),
+          originalAST, logAxes(scaling));
+    }
 
     // Generate raw points
     IAST graphicsPrimitives = listPlot(ast, options, graphicsOptions, engine);
@@ -967,7 +1062,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       GraphicsOptions graphicsOptions, IExpr style, Function<IExpr, IExpr> xFunction,
       Function<IExpr, IExpr> yFunction, EvalEngine engine) {
     double[] boundingbox = graphicsOptions.boundingBox();
-    if (pointList.size() > 2) {
+    if (pointList.size() > 1) {
       IAST lastPoint = F.NIL;
       IAST lastArg = F.NIL;
       boolean isConnected = false;
@@ -988,6 +1083,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
         xBoundingBox(boundingbox, xFunction.apply(lastPoint.arg1()), engine);
         yBoundingBox(boundingbox, yFunction.apply(lastPoint.arg2()), engine);
 
+        final int styleStart = graphicsPrimitives.size();
         if (style.isPresent()) {
           if (style.isList()) {
             graphicsPrimitives.appendArgs((IAST) style);
@@ -995,9 +1091,12 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
             graphicsPrimitives.append(style);
           }
         }
+        final int styleEnd = graphicsPrimitives.size();
 
         IASTAppendable pointPrimitives = F.ListAlloc();
         IASTAppendable graphicsExtraPrimitives = F.ListAlloc();
+        // joined data of a single point, without gaps, is a line from the point to itself
+        boolean lone = graphicsOptions.isJoined() && pointList.argSize() == 1;
         for (int i = start; i < pointList.size(); i++) {
           IExpr arg = pointList.get(i);
           IAST point = getPoint2D(arg);
@@ -1046,15 +1145,25 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
               lastPoint, lastArg, xFunction, yFunction);
         }
 
+        if (lone && pointPrimitives.argSize() == 1) {
+          pointPrimitives.append(pointPrimitives.arg1());
+        }
         appendPoints(graphicsPrimitives, pointPrimitives, graphicsOptions);
         if (graphicsExtraPrimitives.argSize() > 0) {
           graphicsPrimitives.append(graphicsExtraPrimitives);
+        }
+        if (graphicsPrimitives.size() == styleEnd && styleEnd > styleStart) {
+          // nothing was drawn, as for a single point of joined data: no style without a primitive
+          graphicsPrimitives.removeRange(styleStart, styleEnd);
         }
       }
     }
   }
 
-  /** Append the points as one primitive; a point alone in joined data isn't drawn. */
+  /**
+   * Append the points as one primitive; a point of joined data next to a gap, with no neighbour to
+   * be joined to, isn't drawn.
+   */
   private static void appendPoints(IASTAppendable graphicsPrimitives, IASTAppendable points,
       GraphicsOptions graphicsOptions) {
     if (points.argSize() > (graphicsOptions.isJoined() ? 1 : 0)) {
@@ -1113,6 +1222,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     xBoundingBox(boundingbox, xFunction.apply(F.num(startX)), engine);
     xBoundingBox(boundingbox, xFunction.apply(F.num(endX)), engine);
 
+    final int styleStart = graphicsPrimitives.size();
     if (style.isPresent()) {
       if (style.isList()) {
         graphicsPrimitives.appendArgs((IAST) style);
@@ -1120,6 +1230,7 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
         graphicsPrimitives.append(style);
       }
     }
+    final int styleEnd = graphicsPrimitives.size();
 
     IExpr lastPoint = F.NIL;
     IExpr lastArg = F.NIL;
@@ -1144,6 +1255,8 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       IASTAppendable graphicsExtraPrimitives = F.ListAlloc();
 
       int count = pointList.argSize();
+      // joined data of a single value, without gaps, is a line from the point to itself
+      boolean lone = graphicsOptions.isJoined() && pointList.argSize() == 1;
 
       for (int i = start; i < pointList.size(); i++) {
         IExpr arg = pointList.get(i);
@@ -1202,10 +1315,17 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
             xFunction.apply(F.num(xLastRaw)), yFunction.apply(lastPoint), lastArg);
       }
 
+      if (lone && pointPrimitives.argSize() == 1) {
+        pointPrimitives.append(pointPrimitives.arg1());
+      }
       appendPoints(graphicsPrimitives, pointPrimitives, graphicsOptions);
       if (graphicsExtraPrimitives.argSize() > 0) {
         graphicsPrimitives.append(graphicsExtraPrimitives);
       }
+    }
+    if (graphicsPrimitives.size() == styleEnd && styleEnd > styleStart) {
+      // nothing was drawn, as for values alone between gaps: no style without a primitive
+      graphicsPrimitives.removeRange(styleStart, styleEnd);
     }
   }
 

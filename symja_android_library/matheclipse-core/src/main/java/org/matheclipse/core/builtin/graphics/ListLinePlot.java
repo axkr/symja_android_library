@@ -20,7 +20,8 @@ public class ListLinePlot extends ListPlot {
       IAST originalAST) {
     ast = withQuantityMagnitudes(withDatasetRows(ast), originalAST, engine);
     IExpr arg1 = ast.arg1();
-    if (!checkList(engine, arg1)) {
+    boolean empty = arg1.isEmptyList() && ast.topHead() == S.ListLinePlot;
+    if (!empty && !checkList(engine, arg1)) {
       // `1` is not a list of numbers or pairs of numbers.
       return Errors.printMessage(ast.topHead(), "lpn", F.List(arg1), engine);
     }
@@ -48,6 +49,9 @@ public class ListLinePlot extends ListPlot {
     graphicsOptions.setCurveStyleLead(F.list(F.PointSize(F.QQ(7, 360))));
     // the PlotRange and ClippingStyle of the call cut the lines
     graphicsOptions.setCallAST(originalAST);
+    if (empty) {
+      return emptyListPlot(options, graphicsOptions, ast, originalAST);
+    }
     IAST graphicsPrimitives = listPlot(ast, options, graphicsOptions, engine);
     if (graphicsPrimitives.isPresent()) {
       graphicsOptions.addPadding();

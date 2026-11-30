@@ -125,6 +125,188 @@ public class PlotRangeTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testEmptyPlot() {
+    // no numeric sample: an Automatic axis is the single value 0, drawn as -1..1; an All axis 0..1
+    check("PlotRange(Plot(noValue(t), {t, -2, 9}))", //
+        "{{-2.0,9.0},{-1.0,1.0}}");
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, PlotRange -> Automatic))", //
+        "{{-1.0,1.0},{-1.0,1.0}}");
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, PlotRange -> All))", //
+        "{{0.0,1.0},{0.0,1.0}}");
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, PlotRange -> {All, {-3, 4}}))", //
+        "{{0.0,1.0},{-3.0,4.0}}");
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, PlotRange -> {-3, 4}))", //
+        "{{-1.0,1.0},{-3.0,4.0}}");
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, PlotRange -> {{1, 6}, Automatic}))", //
+        "{{1.0,6.0},{-1.0,1.0}}");
+    // the Automatic end of a partly given range is 0
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, PlotRange -> {Automatic, {-3, Automatic}}))", //
+        "{{-1.0,1.0},{-3.0,0.0}}");
+    check("PlotRange /. Options(Plot(noValue(t), {t, 2, 5}, PlotRange -> Automatic))", //
+        "{{0.0,0.0},{0.0,0.0}}");
+    // a logarithmic axis without values: one to ten
+    check("PlotRange(Plot(noValue(t), {t, 2, 5}, ScalingFunctions -> \"Log\"))", //
+        "{{2.0,5.0},{0.1,10.0}}");
+    // a graphic without content spans 0..1 on every open axis
+    check("PlotRange(Graphics({}))", //
+        "{{0.0,1.0},{0.0,1.0}}");
+    check("PlotRange(Graphics({}, PlotRange -> Automatic))", //
+        "{{0.0,1.0},{0.0,1.0}}");
+    check("PlotRange(Graphics({}, PlotRange -> {Automatic, {2, 3}}))", //
+        "{{0.0,1.0},{2.0,3.0}}");
+    // a y range given for a plot with values keeps its x range
+    check("PlotRange(Plot(t, {t, 2, 5}, PlotRange -> {-3, 4}))", //
+        "{{2.0,5.0},{-3.0,4.0}}");
+  }
+
+  @Test
+  public void testZeroWidthRange() {
+    // a single value v on an axis spans v-|v|..v+|v|
+    check("PlotRange(Graphics(Point({3, 5})))", //
+        "{{0.0,6.0},{0.0,10.0}}");
+    check("PlotRange(Graphics(Point({-2, 1/2})))", //
+        "{{-4.0,0.0},{0.0,1.0}}");
+    check("PlotRange(Graphics(Line({{-1, -7}, {4, -7}})))", //
+        "{{-1.0,4.0},{-14.0,0.0}}");
+    // and -1..1 around 0
+    check("PlotRange(Graphics(Line({{0, 1}, {0, 3}})))", //
+        "{{-1.0,1.0},{1.0,3.0}}");
+    check("PlotRange(Plot(3, {x, 0, 2}))", //
+        "{{0.0,2.0},{0.0,6.0}}");
+    // a logarithmic axis opens the same way in the logarithm
+    check("PlotRange(Plot(2, {x, 1, 3}, ScalingFunctions -> \"Log\"))", //
+        "{{1.0,3.0},{1.0,4.0}}");
+    check("PlotRange(Plot(1, {x, 1, 3}, ScalingFunctions -> \"Log\"))", //
+        "{{1.0,3.0},{0.367879,2.71828}}");
+    // where the square of the value leaves the doubles a decade either way
+    check("PlotRange(ListLogPlot({1.0*^200, 1.0*^200}))[[2]] * 10^-200", //
+        "{0.1,10.0}");
+    check("PlotRange(ListLogPlot({1.0*^-200, 1.0*^-200}))[[2]] * 10^200", //
+        "{0.1,10.0}");
+    // and stays inside the positive doubles
+    check("Map(Positive(#) && # < Infinity &, PlotRange(ListLogPlot({1.0*^308, 1.0*^308}))[[2]])", //
+        "{True,True}");
+  }
+
+  @Test
+  public void testListPlotWithoutData() {
+    check("PlotRange(ListPlot({}))", //
+        "{{-1.0,1.0},{-1.0,1.0}}");
+    check("PlotRange(ListPlot({}, PlotRange -> All))", //
+        "{{0.0,1.0},{0.0,1.0}}");
+    check("PlotRange(ListPlot({}, PlotRange -> {Automatic, {2, 3}}))", //
+        "{{-1.0,1.0},{2.0,3.0}}");
+    // a single point is drawn
+    check("Cases(ListPlot({{3, -1}}), _Point, Infinity)", //
+        "{Point({{3,-1}})}");
+    check("PlotRange(ListPlot({{3, -1}}))", //
+        "{{0.0,6.0},{-2.0,0.0}}");
+    // a single point of joined data is a line from the point to itself
+    check("Cases(ListLinePlot({{3, -1}}), _Line, Infinity)", //
+        "{Line({{3,-1},{3,-1}})}");
+    // a point next to a gap isn't drawn, also when it is the only one
+    check("Cases(ListLinePlot({5, None}), _Line, Infinity)", //
+        "{}");
+    check("Cases(ListLinePlot({None, 5}), _Line, Infinity)", //
+        "{}");
+    check("Cases(ListLinePlot({5}), _Line, Infinity)", //
+        "{Line({{1.0,5},{1.0,5}})}");
+    check("PlotRange(ListLinePlot({{3, -1}}))", //
+        "{{0.0,6.0},{-2.0,0.0}}");
+    // a point alone between gaps isn't drawn
+    check("Cases(ListLinePlot({1, None, 3, 4}), _Line, Infinity)", //
+        "{Line({{3.0,3},{4.0,4}})}");
+    check("PlotRange(ListLinePlot({}))", //
+        "{{-1.0,1.0},{-1.0,1.0}}");
+    check("PlotRange(ListLinePlot({}, PlotRange -> All))", //
+        "{{0.0,1.0},{0.0,1.0}}");
+    // a logarithmic axis without data spans 0.1..10
+    check("PlotRange(ListPlot({}, ScalingFunctions -> \"Log\"))", //
+        "{{-1.0,1.0},{0.1,10.0}}");
+    check("PlotRange(ListPlot({}, ScalingFunctions -> {\"Log\", \"Log\"}))", //
+        "{{0.1,10.0},{0.1,10.0}}");
+  }
+
+  @Test
+  public void testTinyAndHugeRanges() {
+    // distinct values far below 1 keep their range
+    check("PlotRange(Graphics(Point({{0, 1.*^-20}, {1, 3.*^-20}})))", //
+        "{{0.0,1.0},{1.*10^-20,3.*10^-20}}");
+    check("PlotRange(ListPlot({1.*^-20, 3.*^-20}))", //
+        "{{0.0,2.0},{0.0,3.*10^-20}}");
+    // a single value near the end of the doubles opens to the largest double
+    check("PlotRange(Graphics(Point({1, 1.5*^308})))", //
+        "{{0.0,2.0},{0.0,1.79769*10^308}}");
+    check("PlotRange(Graphics(Point({1, -1.5*^308})))", //
+        "{{0.0,2.0},{-1.79769*10^308,0.0}}");
+    // values alone between gaps draw nothing and leave no style behind
+    check("ListLinePlot({5, None, 7})[[1]]", //
+        "{}");
+  }
+
+  @Test
+  public void testAutomaticRangeCutsFarEnds() {
+    // a side running far past the body is cut 1.4 body spans past it, a nearer one is kept
+    check("PlotRange(Plot(Log(x), {x, 0.1, 100}))[[2, 1]] > 0.6", //
+        "True");
+    check("PlotRange(Plot(Log(x), {x, 0.5, 100}))[[2, 1]]", //
+        "-0.693143");
+    check("PlotRange(Plot(Exp(5*x), {x, 0, 1}))[[2, 2]]", //
+        "148.4131");
+    check("8000 < PlotRange(Plot(Exp(10*x), {x, 0, 1}))[[2, 2]] < 10000", //
+        "True");
+    check("0.5 < PlotRange(Plot(1/(1 + 100*x^2), {x, -1, 1}))[[2, 2]] < 0.65", //
+        "True");
+    // a body of tiny values is still cut
+    check("0 < PlotRange(Plot(Exp(-1000*x^2), {x, -1, 1}))[[2, 2]] < 10^-10", //
+        "True");
+    // the steep start of a curve is no jump
+    check("Length(Cases(Plot(Log(x), {x, 0.1, 100}), _Line, Infinity))", //
+        "1");
+  }
+
+  @Test
+  public void testLogPlotsWithoutData() {
+    check("PlotRange(ListLogPlot({}))", //
+        "{{-1.0,1.0},{0.1,10.0}}");
+    check("PlotRange(ListLogLogPlot({}))", //
+        "{{0.1,10.0},{0.1,10.0}}");
+    check("PlotRange(DateListPlot({}))", //
+        "{{-1.0,1.0},{-1.0,1.0}}");
+  }
+
+  @Test
+  public void testLogPlotRange() {
+    // sampled on the logarithmic scale, reaching to 1 as a linear axis reaches to 0
+    check("PlotRange(LogPlot(x, {x, 1, 100}))", //
+        "{{1.0,100.0},{1.0,100.0}}");
+    check("PlotRange(LogLogPlot(x^2, {x, 1, 100}))", //
+        "{{1.0,100.0},{1.0,9999.998}}");
+    // the near end within 0.1228 of the span from log 0 reaches to 1, a farther one stays
+    check("PlotRange(LogPlot(Exp(x), {x, 1, 10}))", //
+        "{{1.0,10.0},{1.0,22026.46}}");
+    check("PlotRange(LogPlot(Exp(x), {x, 2, 10}))", //
+        "{{2.0,10.0},{7.38906,22026.46}}");
+    check("PlotRange(LogPlot(10 + x, {x, 0, 1}))", //
+        "{{0.0,1.0},{10.0,11.0}}");
+    // an infinite end of an explicit range is left as it is
+    check("PlotRange(Graphics(Point({1, 2}), PlotRange -> {{0, 1}, {1, Infinity}}))", //
+        "{{0.0,1.0},{1.0,Infinity}}");
+  }
+
+  @Test
+  public void testListPlotLogScalingFunctions() {
+    // a logarithmic axis keeps the range of the drawn values, it never reaches 0
+    check("PlotRange(ListPlot({2, 20, 200}, ScalingFunctions -> \"Log\"))", //
+        "{{0.0,3.0},{2.0,200.0}}");
+    check("PlotRange(ListPlot({{2, 1}, {20, 3}}, ScalingFunctions -> {\"Log\", None}))", //
+        "{{2.0,20.0},{0.0,3.0}}");
+    check("PlotRange(ListPlot({2, 20, 200}, ScalingFunctions -> \"Log\", "
+        + "PlotRange -> {Automatic, {All, 1000}}))", //
+        "{{0.0,3.0},{2.0,1000.0}}");
+  }
+
+  @Test
   public void testOptionsInAList() {
     check("PlotRange(Graphics(Point({3, 4}), {PlotRange -> {{1, 5}, {2, 6}}}))", //
         "{{1.0,5.0},{2.0,6.0}}");

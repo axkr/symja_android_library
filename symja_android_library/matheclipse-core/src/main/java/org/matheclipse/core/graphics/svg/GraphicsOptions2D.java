@@ -496,7 +496,8 @@ public final class GraphicsOptions2D {
   }
 
   private void applyFrame(IExpr value) {
-    if (value.isTrue() || value == S.All) {
+    // a bare Automatic draws the frame, as an Automatic edge does
+    if (isEdgeDrawn(value)) {
       java.util.Arrays.fill(frame, true);
       return;
     }
@@ -662,6 +663,65 @@ public final class GraphicsOptions2D {
         }
       }
       plotRangeAutomatic = false;
+    }
+  }
+
+  /**
+   * The range of an open axis that has no content to span: {@code 0..1}, or one to ten decades on a
+   * logarithmic axis.
+   *
+   * @param log whether the axis is logarithmic
+   */
+  public static double[] emptyAxisRange(boolean log) {
+    return log ? new double[] {0.1, 10.0} : new double[] {0.0, 1.0};
+  }
+
+  /**
+   * Opens a range of zero width {@code v..v} in place: to {@code v-|v|..v+|v|} (kept inside the
+   * doubles), to {@code -1..1} around 0. A range is of zero width when its ends agree to the
+   * precision of the doubles, so a range of tiny but distinct values stays. A logarithmic axis opens the same way in the logarithm {@code l = log(v)}: to
+   * {@code exp(l-|l|)..exp(l+|l|)}, so {@code 1..v^2} for {@code v > 1}, {@code 1/e..e} for
+   * {@code v = 1}, {@code v/10..10v} (kept inside the positive doubles) where the square leaves them, and
+   * {@link #emptyAxisRange(boolean)} for a {@code v} that has no logarithm.
+   *
+   * @param range the lower and the upper end
+   * @param log whether the axis is logarithmic
+   */
+  public static void openZeroWidth(double[] range, boolean log) {
+    if (!Double.isFinite(range[0]) || !Double.isFinite(range[1])) {
+      // an open or unknown end has no width to measure
+      return;
+    }
+    double magnitude = Math.max(Math.abs(range[0]), Math.abs(range[1]));
+    double width = Math.abs(range[1] - range[0]);
+    // a subnormal width can't be divided by
+    if (width > 1e-15 * magnitude && width >= Double.MIN_NORMAL) {
+      return;
+    }
+    double value = range[0];
+    if (log && !(value > 0.0)) {
+      double[] empty = emptyAxisRange(true);
+      range[0] = empty[0];
+      range[1] = empty[1];
+    } else if (log) {
+      double l = Math.log(value);
+      double decades = l == 0.0 ? 1.0 : Math.abs(l);
+      double low = Math.exp(l - decades);
+      double high = Math.exp(l + decades);
+      if (low > 0.0 && Double.isFinite(high)) {
+        range[0] = low;
+        range[1] = high;
+      } else {
+        // the square of a value near the ends of the doubles is not one: a decade either way
+        range[0] = Math.max(value / 10.0, Double.MIN_VALUE);
+        range[1] = Math.min(value * 10.0, Double.MAX_VALUE);
+      }
+    } else if (value == 0.0) {
+      range[0] = -1.0;
+      range[1] = 1.0;
+    } else {
+      range[0] = Math.max(value - Math.abs(value), -Double.MAX_VALUE);
+      range[1] = Math.min(value + Math.abs(value), Double.MAX_VALUE);
     }
   }
 

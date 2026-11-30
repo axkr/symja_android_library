@@ -1063,7 +1063,8 @@ public class GraphicsFunctions {
       if (!ast.isAST1() || !ast.arg1().isAST(S.Graphics)) {
         return F.NIL;
       }
-      double[][] range = org.matheclipse.core.graphics.svg.SvgGraphics2D.plotRange((IAST) ast.arg1());
+      double[][] range = org.matheclipse.core.graphics.svg.SvgGraphics2D
+          .drawnPlotRange((IAST) ast.arg1());
       if (range == null) {
         return F.NIL;
       }
