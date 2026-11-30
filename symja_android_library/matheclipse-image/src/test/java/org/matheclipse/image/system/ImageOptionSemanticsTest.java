@@ -131,6 +131,36 @@ public class ImageOptionSemanticsTest extends AbstractTestCase {
   }
 
   @Test
+  public void copyingAnImageWithOptionsPreservesItsSampleType() {
+    check("a=Image({{{128,64,32},{255,0,0}}},\"Byte\"); "
+        + "b=Image(a,Interleaving->True,ImageResolution->Automatic); "
+        + "{ImageType(b),ImageData(b,\"Byte\")}", //
+        "{Byte,{{{128,64,32},{255,0,0}}}}");
+    check("ImageType(Image(Image({{0,1}},\"Bit\"),ImageSize->100))", //
+        "Bit");
+    check("ImageType(Image(Image({{0,65535}},\"Bit16\"),Interleaving->True))", //
+        "Bit16");
+    check("ImageType(Image(Image({{0.0,1.0}},\"Real64\"),Interleaving->True))", //
+        "Real64");
+  }
+
+  @Test
+  public void adjustedByteImagesKeepTheirScaleWhenCopied() {
+    check("a=ImageAdjust(Image({{{128,64,32},{255,0,0}}},\"Byte\")); "
+        + "b=Image(a,Interleaving->True,ImageResolution->Automatic); "
+        + "{ImageType(b),ImageData(b,\"Byte\")}", //
+        "{Byte,{{{0,255,255},{255,0,0}}}}");
+  }
+
+  @Test
+  public void copyingAnImageStillHonoursAnExplicitSampleType() {
+    check("a=Image({{{128,64,32}}},\"Byte\"); "
+        + "b=Image(a,\"Real32\",Interleaving->True); "
+        + "{ImageType(b),ImageData(b,\"Byte\")}", //
+        "{Real32,{{{128,64,32}}}}");
+  }
+
+  @Test
   public void anUnknownSampleTypeIsReported() {
     check("Image({{0.0,0.5}},\"Bogus\")", //
         "Image({{0.0,0.5}},Bogus)");

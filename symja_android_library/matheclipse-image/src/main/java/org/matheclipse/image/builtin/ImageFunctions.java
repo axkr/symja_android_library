@@ -638,6 +638,7 @@ public class ImageFunctions {
     @Override
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      String arrayType = null;
       if (ast.arg1() instanceof ImageExpr) {
         // Image[image, type, options]: the same picture, its pixels read on the scale type names
         // and built again with the options given - which is how the WLJS notebook asks for the
@@ -667,11 +668,12 @@ public class ImageFunctions {
           return F.NIL;
         }
         ast = ast.setAtCopy(1, pixels);
+        // Options alone must not reinterpret raw byte or 16-bit samples as normalized reals.
+        arrayType = newType;
       }
       // Image[NumericArray[data, "UnsignedInteger8"], ...]: writes an image in InputForm,
       // and what the pixels of an image pasted out of a notebook are. The type of the array is
       // the type of the image unless one is given.
-      String arrayType = null;
       if (ast.arg1().isSparseArray()) {
         // the pixels of a sparse array are those of its dense array
         IExpr list = ast.arg1().normal(false);
