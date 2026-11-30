@@ -639,6 +639,8 @@ public class ImageFunctions {
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
       String arrayType = null;
+      // the image Image[image, ...] copies, or null
+      ImageOptions source = null;
       if (ast.arg1() instanceof ImageExpr) {
         // Image[image, type, options]: the same picture, its pixels read on the scale type names
         // and built again with the options given - which is how the WLJS notebook asks for the
@@ -647,29 +649,23 @@ public class ImageFunctions {
         if (argSize == 1 && ast.argSize() == 1) {
           return image;
         }
-        java.awt.image.BufferedImage picture = image.getBufferedImage();
-        if (picture == null) {
-          return F.NIL;
-        }
-        IAST matrix = image.getMatrix();
-        String currentType = image.sampleType();
         String newType =
             argSize >= 2 && ast.arg2().isString() ? Pixels.imageType(ast.arg2().toString())
-                : currentType;
+                : image.sampleType();
         if (!Pixels.isImageType(newType)) {
           return Errors.printMessage(S.Image, "imgtype", F.list(ast.arg2()), engine);
         }
-        // only the matrix knows the samples of channels the picture has no place for
-        int channels = image.channels();
-        boolean inPicture = channels == 1 || channels == 3 || channels == 4;
-        IExpr pixels = inPicture ? Pixels.toData(picture, newType, true, false)
-            : image.raster().toMatrix(newType);
-        if (!pixels.isAST()) {
+        // the exact samples of the matrix the image kept - 16 bit or real samples, HSB or CMYK
+        // samples, channels the picture has no place for - else those of its 8 bit picture
+        Raster raster = image.raster();
+        if (raster == null) {
           return F.NIL;
         }
-        ast = ast.setAtCopy(1, pixels);
-        // Options alone must not reinterpret raw byte or 16-bit samples as normalized reals.
+        ast = ast.setAtCopy(1, raster.toMatrix(newType));
+        // the copy keeps the type of its samples, rather than reading them as reals
         arrayType = newType;
+        source = image.getOptions();
+        options = inheritOptions(options, source);
       }
       // Image[NumericArray[data, "UnsignedInteger8"], ...]: writes an image in InputForm,
       // and what the pixels of an image pasted out of a notebook are. The type of the array is
@@ -727,6 +723,15 @@ public class ImageFunctions {
       }
       // Automatic reads the data the way it is usually written, which is interleaved
       boolean interleaved = !interleavingValue.isFalse();
+      if (source != null && !interleaved) {
+        // the samples of a copied image are interleaved; one that stores its data as planes gets
+        // them as planes
+        IAST planes = Pixels.relayout(data, false);
+        if (planes == null) {
+          return F.NIL;
+        }
+        data = planes;
+      }
 
       ImageOptions imageOptions = new ImageOptions(options[OPTION_COLOR_SPACE], interleaved,
           options[OPTION_IMAGE_SIZE], options[OPTION_IMAGE_RESOLUTION],
@@ -798,6 +803,35 @@ public class ImageFunctions {
             F.list(F.stringx(colorSpace), F.ZZ(samples.channels())), engine);
       }
       return null;
+    }
+
+    /**
+     * The options of a copy of an image: an option left at its default takes the value of the
+     * image copied, so that a copy given an <code>ImageSize</code> keeps its colour space, its
+     * layout and its other options.
+     */
+    private static IExpr[] inheritOptions(IExpr[] options, ImageOptions source) {
+      IExpr[] result = options.clone();
+      inherit(result, OPTION_ALIGNMENT_POINT, S.Center, source.alignmentPoint());
+      inherit(result, OPTION_BASELINE_POSITION, S.Automatic, source.baselinePosition());
+      inherit(result, OPTION_COLOR_SPACE, S.Automatic, source.colorSpace());
+      inherit(result, OPTION_IMAGE_RESOLUTION, S.Automatic, source.imageResolution());
+      inherit(result, OPTION_IMAGE_SIZE, S.Automatic, source.imageSize());
+      inherit(result, OPTION_INTERLEAVING, S.Automatic,
+          source.interleaved() ? S.True : S.False);
+      inherit(result, OPTION_MAGNIFICATION, S.Automatic, source.magnification());
+      IExpr meta = result[OPTION_META_INFORMATION];
+      if (meta.isEmptyList() || (meta.isAssociation() && meta.argSize() == 0)) {
+        result[OPTION_META_INFORMATION] = source.metaInformation();
+      }
+      return result;
+    }
+
+    private static void inherit(IExpr[] options, int index, IExpr defaultValue,
+        IExpr sourceValue) {
+      if (options[index] == defaultValue && sourceValue != null) {
+        options[index] = sourceValue;
+      }
     }
 
     /** <code>MetaInformation</code> is an association, and a list of rules is read as one. */

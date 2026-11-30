@@ -9,6 +9,7 @@ import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import org.apfloat.Apfloat;
 import org.matheclipse.external.apfloat.ApfloatRounding;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
@@ -425,12 +426,12 @@ public class WMACompress {
       return failed ? null : result;
     }
 
-    private IExpr fail() {
+    private @AllowNIL IExpr fail() {
       failed = true;
       return F.NIL;
     }
 
-    private IExpr readExpr() {
+    private @AllowNIL IExpr readExpr() {
       if (failed || position >= data.length) {
         return fail();
       }
@@ -556,7 +557,7 @@ public class WMACompress {
      * lists. The token determines the element width; bytes after the array may belong to another
      * expression.
      */
-    private IExpr readArray(int kind) {
+    private @AllowNIL IExpr readArray(int kind) {
       int rank = readInt();
       if (failed || rank < 0 || rank > 64) {
         return fail();
@@ -617,7 +618,7 @@ public class WMACompress {
     }
 
     /** Fold a flat run of elements into lists of the given dimensions. */
-    private IExpr nest(int[] dimensions, int level, IExpr[] values, int[] next) {
+    private @AllowNIL IExpr nest(int[] dimensions, int level, IExpr[] values, int[] next) {
       if (level == dimensions.length) {
         return next[0] < values.length ? values[next[0]++] : fail();
       }

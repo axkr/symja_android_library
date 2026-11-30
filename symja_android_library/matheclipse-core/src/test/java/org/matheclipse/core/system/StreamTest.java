@@ -54,6 +54,22 @@ public class StreamTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testUncompressRawArraySignedness() {
+    // RawArray[type, data] names its type before the data: the type decides the signedness
+    check("Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBII5nXklqemqRRRIjkMMMxP8ZGAH8gAoY\"))", // Integer8
+        "{-1,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBAkBOaF5xZnpeaopnXklqemqRRRIjUJAZiP8zMAIAejANXQ==\"))", // UnsignedInteger8
+        "{255,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBgkBOaF5xZnpeaopnXklqemqRoVkGI1CUmQEMGv7/BwCwJA8R\"))", // UnsignedInteger16
+        "{0,32768,65535}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBgkBOaF5xZnpeaopnXklqemqRsVEeI1CUmQEOGv4DAQAD8hET\"))", // UnsignedInteger32
+        "{0,2147483648,4294967295}");
+  }
+
+  @Test
   public void testUncompressPackedArrayTokens() {
     check("Uncompress(\"1:eJxTTMoPSmJkYGBgBmKGhv8AGNEDKg==\")", // b
         "{0,128,255}");

@@ -134,6 +134,55 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
         "BinaryDeserialize");
   }
 
+  /** Packed arrays of every value type a packed array may hold, and of any rank. */
+  @Test
+  public void testBinaryDeserializePackedArrayTypes() {
+    // Integer16 matrix
+    check("BinaryDeserialize(ByteArray({56,58,193,1,2,2,2,44,1,251,255,7,0,40,35}))", //
+        "{{300,-5},{7,9000}}");
+    // Integer32 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,2,1,3,0,0,0,0,112,17,1,0,144,238,254,255}))", //
+        "{0,70000,-70000}");
+    // Integer64 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,3,1,2,0,0,0,0,0,1,0,0,"
+        + "253,255,255,255,255,255,255,255}))", //
+        "{1099511627776,-3}");
+    // Integer8 of rank 3
+    check("BinaryDeserialize(ByteArray({56,58,193,0,3,1,2,2,1,254,3,4}))", //
+        "{{{1,-2},{3,4}}}");
+    // Real64 of rank 3
+    check("BinaryDeserialize(ByteArray({56,58,193,35,3,1,2,2,0,0,0,0,0,0,224,63,0,0,0,0,0,0,240,63,"
+        + "0,0,0,0,0,0,0,64,0,0,0,0,0,0,16,64}))", //
+        "{{{0.5,1.0},{2.0,4.0}}}");
+    // Real32 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,34,1,2,0,0,192,63,0,0,80,192}))", //
+        "{1.5,-3.25}");
+    // ComplexReal64 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,52,1,2,0,0,0,0,0,0,248,63,0,0,0,0,0,0,0,64,"
+        + "0,0,0,0,0,0,10,192,0,0,0,0,0,0,0,0}))", //
+        "{1.5+I*2.0,-3.25}");
+    // ComplexReal32 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,51,1,2,0,0,192,63,0,0,0,64,0,0,80,192,0,0,0,0}))", //
+        "{1.5+I*2.0,-3.25}");
+    // the column indices of a sparse array with more than 127 columns are written as Integer16
+    check("s=SparseArray({{1,200}->7,{2,1}->-3},{2,300}); BinaryDeserialize(BinarySerialize(s))==s", //
+        "True");
+  }
+
+  /** A packed array of an unsigned type, of rank 0 or cut short is refused. */
+  @Test
+  public void testBinaryDeserializePackedArrayRefused() {
+    // UnsignedInteger8 is a type of numeric arrays only
+    check("BinaryDeserialize(ByteArray({56,58,193,16,1,2,1,2}))", //
+        "BinaryDeserialize(ByteArray[8 Bytes])");
+    // rank 0
+    check("BinaryDeserialize(ByteArray({56,58,193,0,0,5}))", //
+        "BinaryDeserialize(ByteArray[6 Bytes])");
+    // an Integer32 vector of 2 elements with only 6 bytes of data
+    check("BinaryDeserialize(ByteArray({56,58,193,2,1,2,1,0,0,0,2,0}))", //
+        "BinaryDeserialize(ByteArray[12 Bytes])");
+  }
+
   /** A thread whose stack can't hold the nesting of the input refuses it instead of overflowing. */
   @Test
   public void testDeserializeOnSmallStack() throws Exception {
