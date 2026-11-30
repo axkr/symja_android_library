@@ -1051,6 +1051,9 @@ public final class BoxNotation {
           // a number form name as the tag: TagBox[InterpretationBox[...], NumberForm]
           return slot(args.get(1)) + "[" + source(args.get(0)) + "]";
         }
+        if (size >= 2 && (isSymbol(args.get(1), "Column") || args.get(1).isString("Column"))) {
+          return columnSource(args.get(0));
+        }
         if (size >= 2 && (isSymbol(args.get(1), "Grid") || args.get(1).isString("Grid"))) {
           // TagBox[GridBox[rows, ...], "Grid"]; a frame around every cell is Frame -> All
           return "Grid[" + source(args.get(0)) + gridOptions(args.get(0)) + "]";
@@ -1177,6 +1180,64 @@ public final class BoxNotation {
     }
     return drawsNothing(base) ? "Subscript[\"\", " + script + "]"
         : "Subscript[" + base + ", " + script + "]";
+  }
+
+  /** Read the cells of a tagged single-column grid without flattening list-valued cells. */
+  private String columnSource(IExpr grid) {
+    if (!isHead(grid, "gridbox") || grid.argSize() < 1 || !grid.first().isList()) {
+      throw new Unreadable();
+    }
+    StringBuilder buf = new StringBuilder("Column[{");
+    IAST rows = (IAST) grid.first();
+    for (int i = 1; i < rows.size(); i++) {
+      IExpr row = rows.get(i);
+      if (!row.isList1()) {
+        throw new Unreadable();
+      }
+      if (i > 1) {
+        buf.append(", ");
+      }
+      buf.append(source(row.first()));
+    }
+    buf.append('}');
+    for (IExpr option : (IAST) grid) {
+      if (!option.isRuleAST()) {
+        continue;
+      }
+      IExpr name = option.first();
+      if (isSymbol(name, "GridBoxAlignment")) {
+        IExpr alignment = columnAxisValue(option.second(), "Columns");
+        if (alignment != null && !isSymbol(alignment, "Left")) {
+          buf.append(", Alignment -> ").append(slot(alignment));
+        }
+      } else if (isSymbol(name, "GridBoxSpacings")) {
+        IExpr spacing = columnAxisValue(option.second(), "Rows");
+        if (spacing != null && !isSymbol(spacing, "Automatic")) {
+          buf.append(", Spacings -> ").append(slot(spacing));
+        }
+      } else if (isSymbol(name, "GridBoxFrame")) {
+        if (option.second().has(x -> x.isTrue() || isSymbol(x, "True"), false)) {
+          buf.append(", Frame -> All");
+        }
+      } else if (!isSymbol(name, "GridBoxItemSize") && !isSymbol(name, "DefaultBaseStyle")
+          && !isSymbol(name, "AutoDelete")) {
+        buf.append(", ").append(slot(option));
+      }
+    }
+    return buf.append(']').toString();
+  }
+
+  /** The repeated value in an axis specification such as "Rows" -> {{value}}. */
+  private static IExpr columnAxisValue(IExpr spec, String axis) {
+    if (spec.isList()) {
+      for (IExpr rule : (IAST) spec) {
+        if (rule.isRuleAST() && rule.first().isString(axis) && rule.second().isList1()
+            && rule.second().first().isList1()) {
+          return rule.second().first().first();
+        }
+      }
+    }
+    return null;
   }
 
   private String gridSource(IAST rows) {

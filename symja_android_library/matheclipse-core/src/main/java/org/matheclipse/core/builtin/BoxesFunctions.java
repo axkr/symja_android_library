@@ -647,6 +647,10 @@ public class BoxesFunctions {
 
     private static final ISymbol GRID_BOX_FRAME = S.initFinalHiddenSymbol("GridBoxFrame");
 
+    private static final ISymbol GRID_BOX_ALIGNMENT = S.initFinalHiddenSymbol("GridBoxAlignment");
+
+    private static final ISymbol GRID_BOX_SPACINGS = S.initFinalHiddenSymbol("GridBoxSpacings");
+
     /** The name of the option of a <code>GridBox</code> which draws lines between its cells. */
     private static final ISymbol GRID_BOX_DIVIDERS = S.initFinalHiddenSymbol("GridBoxDividers");
 
@@ -1373,6 +1377,9 @@ public class BoxesFunctions {
           return F.binaryAST2(S.TemplateBox, F.list(size), F.$str("Spacer1"));
         }
       }
+      if (ast.isAST(S.Column) && ast.argSize() >= 1 && ast.arg1().isList()) {
+        return columnBox(ast, form, engine);
+      }
       if (ast.isAST(S.Row, 2) && ast.arg1().isList()) {
         // Row({e1, e2, ...}): the boxes of the elements side by side
         IAST elements = (IAST) ast.arg1();
@@ -1420,7 +1427,7 @@ public class BoxesFunctions {
           ast.isAST(S.Grid) && ast.argSize() >= 2 && ast.forAll(x -> x.isRuleAST(), 2);
       if (ast.isAST(S.TableForm, 2) || ast.isAST(S.Grid, 2) || gridWithOptions) {
         IExpr table = ast.arg1();
-        if (table.isList() && ((IAST) table).argSize() > 0) {
+        if (table.isList() && (table.argSize() > 0 || ast.isAST(S.Grid))) {
           IAST rows = (IAST) table;
           boolean matrix = rows.forAll(x -> x.isList());
           if (!matrix && ast.isAST(S.Grid)) {
@@ -1449,6 +1456,53 @@ public class BoxesFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /** A column has one cell per element, including elements which are themselves lists. */
+    private static @AllowNIL IExpr columnBox(IAST ast, IExpr form, EvalEngine engine) {
+      IExpr alignment = S.Left;
+      IExpr spacing = S.Automatic;
+      int optionStart = 2;
+      if (optionStart < ast.size() && !ast.get(optionStart).isRuleAST()) {
+        alignment = ast.get(optionStart++);
+      }
+      if (optionStart < ast.size() && !ast.get(optionStart).isRuleAST()) {
+        spacing = ast.get(optionStart++);
+      }
+      for (int i = optionStart; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (!option.isRuleAST()) {
+          return F.NIL;
+        }
+        if (option.first() == S.Alignment) {
+          alignment = option.second();
+        } else if (option.first() == S.Spacings) {
+          spacing = option.second();
+        }
+      }
+      IASTAppendable grid = F.ast(S.GridBox, ast.argSize() + 5);
+      grid.append(gridRows((IAST) ast.arg1(), false, form, engine));
+      grid.append(F.Rule(GRID_BOX_ALIGNMENT,
+          F.list(F.Rule(F.$str("Columns"), F.list(F.list(alignment))))));
+      grid.append(F.Rule(S.DefaultBaseStyle, F.$str("Column")));
+      for (int i = optionStart; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (option.first() == S.Alignment || option.first() == S.Spacings) {
+          continue;
+        }
+        if (option.first() == S.Frame && option.second() == S.All) {
+          grid.append(F.Rule(GRID_BOX_FRAME, columnsAndRows(S.True)));
+        } else {
+          grid.append(option);
+        }
+      }
+      grid.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));
+      if (spacing != S.Automatic) {
+        grid.append(F.Rule(GRID_BOX_SPACINGS,
+            F.list(F.Rule(F.$str("Columns"), F.list(F.list(S.Automatic))),
+                F.Rule(F.$str("Rows"), F.list(F.list(spacing))))));
+      }
+      return F.binaryAST2(S.TagBox, grid, F.$str("Column"));
     }
 
     /**

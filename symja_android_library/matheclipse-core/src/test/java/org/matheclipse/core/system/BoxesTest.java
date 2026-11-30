@@ -318,6 +318,51 @@ public class BoxesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testColumnIsATaggedSingleColumnGrid() {
+    check("ToBoxes(Column({1,2})) // InputForm", //
+        "TagBox(GridBox({{\"1\"},{\"2\"}},GridBoxAlignment->{\"Columns\"->{{Left}}},"
+            + "DefaultBaseStyle->\"Column\",GridBoxItemSize->{\"Columns\"->{{Automatic}},\"Rows\"->{{Automatic}}}),\"Column\")");
+    check("MakeBoxes(Column({1,2}),TraditionalForm)===MakeBoxes(Column({1,2}),StandardForm)", //
+        "True");
+    check("Column({1,2}) // InputForm", //
+        "Column({1,2})");
+    check("ToExpression(ToBoxes(Column({1,2})))", //
+        "Column({1,2})");
+    check("ToBoxes(Column(1))[[0]]", //
+        "RowBox");
+  }
+
+  @Test
+  public void testColumnAlignmentSpacingAndNestedCells() {
+    check("ToExpression(ToBoxes(Column({{a,b},c},Right,2)))", //
+        "Column({{a,b},c},Alignment->Right,Spacings->2)");
+    check("ToBoxes(Column({a,b},Right,2))===ToBoxes(Column({a,b},Alignment->Right,Spacings->2))", //
+        "True");
+    check("ToExpression(ToBoxes(Column({a,b},Frame->All)))", //
+        "Column({a,b},Frame->All)");
+    check("Length(Cases(ToBoxes(Grid({{Column({1,2}),3}})),_GridBox,Infinity))", //
+        "2");
+    check("n=0; MakeBoxes(Column({n++})); n", //
+        "0");
+    check("n=0; ToBoxes(Column({n++})); n", //
+        "1");
+  }
+
+  @Test
+  public void testEmptyColumnAndGridHaveLayoutBoxes() {
+    check("ToBoxes(Column({}))[[1,0]]", //
+        "GridBox");
+    check("ToBoxes(Grid({}))[[1,0]]", //
+        "GridBox");
+    check("ToExpression(ToBoxes(Column({})))", //
+        "Column({})");
+    check("ToExpression(ToBoxes(Grid({})))", //
+        "Grid({})");
+    check("ToExpression(ToBoxes(Grid({{a,b},{c}})))", //
+        "Grid({{a,b},{c}})");
+  }
+
+  @Test
   public void testGridIsATaggedGridBox() {
     check("ToBoxes(Grid({{u, \"w\"}, {1, v}}))", //
         "TagBox(GridBox({{u,\"w\"},{1,v}},AutoDelete->False,GridBoxItemSize->{Columns->{{Automatic}},Rows->{{Automatic}}}),Grid)");
