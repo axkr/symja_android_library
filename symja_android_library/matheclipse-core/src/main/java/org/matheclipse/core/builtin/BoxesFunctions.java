@@ -660,6 +660,29 @@ public class BoxesFunctions {
           F.Rule(F.$str("Rows"), F.list(F.list(value))));
     }
 
+    /**
+     * Whether an option name is <code>symbol</code>, written as the symbol or as its name. The
+     * name is compared ignoring case, because a built-in symbol may be stored under its lower case
+     * name.
+     */
+    private static boolean isOptionName(IExpr name, ISymbol symbol) {
+      return name == symbol
+          || (name.isString() && name.toString().equalsIgnoreCase(symbol.getSymbolName()));
+    }
+
+    /**
+     * Append an option of a <code>Grid</code> or <code>Column</code> to its grid box: a frame around
+     * every cell is the grid box's own option, any other option is kept as it is and read back with
+     * the grid.
+     */
+    private static void appendGridOption(IASTAppendable gridBox, IExpr option) {
+      if (isOptionName(option.first(), S.Frame) && option.second() == S.All) {
+        gridBox.append(F.Rule(GRID_BOX_FRAME, columnsAndRows(S.True)));
+      } else {
+        gridBox.append(option);
+      }
+    }
+
     /** The elementary functions <code>TraditionalForm</code> writes in lower case. */
     private static final Map<ISymbol, String> TRADITIONAL_NAMES = new IdentityHashMap<>();
 
@@ -1440,14 +1463,7 @@ public class BoxesFunctions {
             gridBox.append(gridRows);
             gridBox.append(F.Rule(S.AutoDelete, S.False));
             for (int i = 2; i < ast.size(); i++) {
-              IExpr option = ast.get(i);
-              if (option.first() == S.Frame && option.second() == S.All) {
-                // a frame around every cell
-                gridBox.append(F.Rule(GRID_BOX_FRAME, columnsAndRows(S.True)));
-              } else {
-                // any other option is kept as it is, and read back with the grid
-                gridBox.append(option);
-              }
+              appendGridOption(gridBox, ast.get(i));
             }
             gridBox.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));
             return F.binaryAST2(S.TagBox, gridBox, F.$str("Grid"));
@@ -1469,31 +1485,33 @@ public class BoxesFunctions {
       if (optionStart < ast.size() && !ast.get(optionStart).isRuleAST()) {
         spacing = ast.get(optionStart++);
       }
+      boolean baseStyle = false;
       for (int i = optionStart; i < ast.size(); i++) {
         IExpr option = ast.get(i);
         if (!option.isRuleAST()) {
           return F.NIL;
         }
-        if (option.first() == S.Alignment) {
+        if (isOptionName(option.first(), S.Alignment)) {
           alignment = option.second();
-        } else if (option.first() == S.Spacings) {
+        } else if (isOptionName(option.first(), S.Spacings)) {
           spacing = option.second();
+        } else if (isOptionName(option.first(), S.DefaultBaseStyle)) {
+          baseStyle = true;
         }
       }
       IASTAppendable grid = F.ast(S.GridBox, ast.argSize() + 5);
       grid.append(gridRows((IAST) ast.arg1(), false, form, engine));
       grid.append(F.Rule(GRID_BOX_ALIGNMENT,
           F.list(F.Rule(F.$str("Columns"), F.list(F.list(alignment))))));
-      grid.append(F.Rule(S.DefaultBaseStyle, F.$str("Column")));
+      if (!baseStyle) {
+        // the style of a column, unless the column names its own
+        grid.append(F.Rule(S.DefaultBaseStyle, F.$str("Column")));
+      }
       for (int i = optionStart; i < ast.size(); i++) {
         IExpr option = ast.get(i);
-        if (option.first() == S.Alignment || option.first() == S.Spacings) {
-          continue;
-        }
-        if (option.first() == S.Frame && option.second() == S.All) {
-          grid.append(F.Rule(GRID_BOX_FRAME, columnsAndRows(S.True)));
-        } else {
-          grid.append(option);
+        if (!isOptionName(option.first(), S.Alignment)
+            && !isOptionName(option.first(), S.Spacings)) {
+          appendGridOption(grid, option);
         }
       }
       grid.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));

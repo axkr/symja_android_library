@@ -349,6 +349,37 @@ public class BoxesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testColumnAndGridOptionNames() {
+    // an option name may be written as a string
+    check("ToBoxes(Column({a,b},\"Alignment\"->Right,\"Spacings\"->2))"
+        + "===ToBoxes(Column({a,b},Alignment->Right,Spacings->2))", //
+        "True");
+    check("ToBoxes(Grid({{a,b}},\"Frame\"->All))===ToBoxes(Grid({{a,b}},Frame->All))", //
+        "True");
+    check("ToBoxes(Column({a,b},\"Frame\"->All))===ToBoxes(Column({a,b},Frame->All))", //
+        "True");
+  }
+
+  @Test
+  public void testColumnKeepsItsOtherOptions() {
+    check("ToExpression(ToBoxes(Column({a,b},Dividers->All)))", //
+        "Column({a,b},Dividers->All)");
+    check("ToExpression(ToBoxes(Column({a,b},AutoDelete->True)))", //
+        "Column({a,b},AutoDelete->True)");
+    // a style of its own replaces the style of a column
+    check("ToExpression(ToBoxes(Column({a,b},DefaultBaseStyle->\"Text\"))) // InputForm", //
+        "Column({a,b},DefaultBaseStyle->\"Text\")");
+    check("Count(ToBoxes(Column({a},DefaultBaseStyle->\"Text\")),DefaultBaseStyle->_,Infinity)", //
+        "1");
+    // an argument after the options which is no option: the column written as it is
+    check("ToBoxes(Column({a,b},Right,2,x))[[0]]", //
+        "RowBox");
+    // a column box with two cells in a row is no column
+    check("ToExpression(TagBox(GridBox({{\"a\",\"b\"}}),\"Column\"))", //
+        "$Failed");
+  }
+
+  @Test
   public void testEmptyColumnAndGridHaveLayoutBoxes() {
     check("ToBoxes(Column({}))[[1,0]]", //
         "GridBox");

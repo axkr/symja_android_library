@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -769,8 +770,11 @@ public final class BoxNotation {
    * <code>GridBoxFrame -&gt; {"Columns" -&gt; {{True}}, "Rows" -&gt; {{True}}}</code> is
    * <code>Frame -&gt; All</code>, an option which isn't one of the grid box itself is the grid's
    * option.
+   *
+   * @param generated whether an option is one the writer of the grid box added by itself, which
+   *        the grid wasn't given
    */
-  private String gridOptions(IExpr gridBox) {
+  private String gridOptions(IExpr gridBox, Predicate<IExpr> generated) {
     if (!gridBox.isAST()) {
       return "";
     }
@@ -779,16 +783,41 @@ public final class BoxNotation {
       if (!option.isRuleAST()) {
         continue;
       }
-      IExpr name = option.first();
-      if (isSymbol(name, "GridBoxFrame")) {
+      if (isSymbol(option.first(), "GridBoxFrame")) {
         if (option.second().has(x -> x.isTrue() || isSymbol(x, "True"), false)) {
           buf.append(", Frame -> All");
         }
-      } else if (!isSymbol(name, "AutoDelete") && !isSymbol(name, "GridBoxItemSize")) {
+      } else if (!generated.test(option)) {
         buf.append(", ").append(slot(option));
       }
     }
     return buf.toString();
+  }
+
+  /** The options a <code>Grid</code> writes into its grid box by itself. */
+  private static boolean isGeneratedGridOption(IExpr option) {
+    return isSymbol(option.first(), "AutoDelete") || isSymbol(option.first(), "GridBoxItemSize");
+  }
+
+  /**
+   * The options a <code>Column</code> writes into its grid box by itself; its alignment and
+   * spacings are read separately.
+   */
+  private static boolean isGeneratedColumnOption(IExpr option) {
+    IExpr name = option.first();
+    return isSymbol(name, "GridBoxAlignment") || isSymbol(name, "GridBoxSpacings")
+        || isSymbol(name, "GridBoxItemSize")
+        || (isSymbol(name, "DefaultBaseStyle") && option.second().isString("Column"));
+  }
+
+  /** The value of the option <code>name</code> of a grid box, or <code>null</code>. */
+  private static IExpr gridBoxOption(IAST gridBox, String name) {
+    for (IExpr option : gridBox) {
+      if (option.isRuleAST() && isSymbol(option.first(), name)) {
+        return option.second();
+      }
+    }
+    return null;
   }
 
   /** The arguments without the options, which say how a box is drawn. */
@@ -1056,7 +1085,8 @@ public final class BoxNotation {
         }
         if (size >= 2 && (isSymbol(args.get(1), "Grid") || args.get(1).isString("Grid"))) {
           // TagBox[GridBox[rows, ...], "Grid"]; a frame around every cell is Frame -> All
-          return "Grid[" + source(args.get(0)) + gridOptions(args.get(0)) + "]";
+          return "Grid[" + source(args.get(0))
+              + gridOptions(args.get(0), BoxNotation::isGeneratedGridOption) + "]";
         }
         if (size >= 1) {
           return source(args.get(0));
@@ -1200,36 +1230,21 @@ public final class BoxNotation {
       buf.append(source(row.first()));
     }
     buf.append('}');
-    for (IExpr option : (IAST) grid) {
-      if (!option.isRuleAST()) {
-        continue;
-      }
-      IExpr name = option.first();
-      if (isSymbol(name, "GridBoxAlignment")) {
-        IExpr alignment = columnAxisValue(option.second(), "Columns");
-        if (alignment != null && !isSymbol(alignment, "Left")) {
-          buf.append(", Alignment -> ").append(slot(alignment));
-        }
-      } else if (isSymbol(name, "GridBoxSpacings")) {
-        IExpr spacing = columnAxisValue(option.second(), "Rows");
-        if (spacing != null && !isSymbol(spacing, "Automatic")) {
-          buf.append(", Spacings -> ").append(slot(spacing));
-        }
-      } else if (isSymbol(name, "GridBoxFrame")) {
-        if (option.second().has(x -> x.isTrue() || isSymbol(x, "True"), false)) {
-          buf.append(", Frame -> All");
-        }
-      } else if (!isSymbol(name, "GridBoxItemSize") && !isSymbol(name, "DefaultBaseStyle")
-          && !isSymbol(name, "AutoDelete")) {
-        buf.append(", ").append(slot(option));
-      }
+    IExpr alignment = columnAxisValue(gridBoxOption((IAST) grid, "GridBoxAlignment"), "Columns");
+    if (alignment != null && !isSymbol(alignment, "Left")) {
+      buf.append(", Alignment -> ").append(slot(alignment));
     }
+    IExpr spacing = columnAxisValue(gridBoxOption((IAST) grid, "GridBoxSpacings"), "Rows");
+    if (spacing != null && !isSymbol(spacing, "Automatic")) {
+      buf.append(", Spacings -> ").append(slot(spacing));
+    }
+    buf.append(gridOptions(grid, BoxNotation::isGeneratedColumnOption));
     return buf.append(']').toString();
   }
 
   /** The repeated value in an axis specification such as "Rows" -> {{value}}. */
   private static IExpr columnAxisValue(IExpr spec, String axis) {
-    if (spec.isList()) {
+    if (spec != null && spec.isList()) {
       for (IExpr rule : (IAST) spec) {
         if (rule.isRuleAST() && rule.first().isString(axis) && rule.second().isList1()
             && rule.second().first().isList1()) {
