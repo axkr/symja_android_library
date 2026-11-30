@@ -785,6 +785,17 @@ public class TeXFormTest extends ExprEvaluatorTestCase {
    * the meaning. https://github.com/axkr/symja_android_library/issues/1599
    */
   @Test
+  public void testPowerMoreArguments() {
+    // a held Power with more than 2 arguments prints as the tower of binary powers
+    check("TeXForm(Hold(Power(a,b,c)))", //
+        "\\text{Hold}({a}^{{b}^{c}})");
+    check("TeXForm(Hold(Power(a,b,c,d)))", //
+        "\\text{Hold}({a}^{{b}^{{c}^{d}}})");
+    check("TeXForm(Hold(Power(a,b+1,c)))", //
+        "\\text{Hold}({a}^{{\\left( b + 1\\right) }^{c}})");
+  }
+
+  @Test
   public void testComplexFactorInSum() {
     check("TeXForm((1+I*Sqrt(3))/2)", //
         "\\frac{1}{2} \\cdot \\left( 1 + i  \\cdot \\sqrt{3}\\right) ");

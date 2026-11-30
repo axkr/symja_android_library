@@ -2143,6 +2143,53 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * The numeric value of <code>Power(base, exponent)</code> which needs the exponent before it is
+   * evaluated to an inexact number:
+   * <ul>
+   * <li><code>E^x</code> is <code>Exp(x)</code>: one function, one result and one message for the
+   * literal <code>E^(-700.)</code> and a computed inexact exponent like <code>N(E^(-700))</code>
+   * <li>a machine number to an exact rational or integer power, also beyond the double range
+   * <li>the <code>n</code>-th root of an exact number beyond the double range
+   * </ul>
+   *
+   * @param power a binary {@link S#Power} function
+   * @param isNumericArgument <code>true</code> if <code>power</code> contains an inexact number
+   * @return the result wrapped in a unary <code>Power</code> or <code>Exp</code>, which evaluates to
+   *         the result itself; <code>F.NIL</code> if the arguments are evaluated as usual
+   */
+  private @AllowNIL IASTMutable evalPowerExactExponent(final IAST power,
+      final boolean isNumericArgument) {
+    final IExpr base = power.base();
+    final IExpr exponent = power.exponent();
+    if (base == S.E) {
+      if ((isNumericArgument && exponent.isInexactNumber())
+          || (isDoubleMode() && exponent.isNumericFunction())) {
+        // don't use F.Exp() here; it creates a `Power(E, exponent)` expression again
+        return F.unaryAST1(S.Exp, exponent);
+      }
+      return F.NIL;
+    }
+    if (isArbitraryMode()) {
+      return F.NIL;
+    }
+    IExpr temp = F.NIL;
+    if (base instanceof Num) {
+      if (isNumericArgument) {
+        if (exponent instanceof IFraction) {
+          temp = Arithmetic.Power.machineHalfPower((Num) base, (IFraction) exponent);
+        } else if (exponent.isInteger()) {
+          // a power beyond the double range by squaring
+          temp = Arithmetic.Power.machineIntegerPower((Num) base, (IInteger) exponent);
+        }
+      }
+    } else if (fNumericMode) {
+      temp = ApfloatNum.intPowerFractionNumeric(power, this);
+    }
+    // the evaluation needs an IASTMutable back: a unary `Power` instead of the number itself
+    return temp.isPresent() ? F.unaryAST1(S.Power, temp) : F.NIL;
+  }
+
+  /**
    * Evaluate the arguments of the given ast, taking the attributes <code>
    * HoldFirst, NHoldFirst, HoldRest, NHoldRest, NumericFunction</code> into account.
    *
@@ -2161,46 +2208,16 @@ public class EvalEngine implements Serializable {
       }
       boolean numericMode = fNumericMode;
       boolean localNumericMode = fNumericMode;
-      final boolean isNumericFunction;
-      if (Attribute.NUMERICFUNCTION.isSetIn(attributes)) {
-        isNumericFunction = true;
-        if (isDoubleMode() && ast.isPower()) {
-          IExpr temp = ApfloatNum.intPowerFractionNumeric(ast, this);
-          if (temp.isPresent()) {
-            // we need to get an IASTMutable back; so we use a unary `Power` expression instead of
-            // the variable itself
-            return F.unaryAST1(S.Power, temp);
-          }
-        }
-      } else {
-        isNumericFunction = numericFunction;
-      }
+      final boolean isNumericFunction =
+          numericFunction || Attribute.NUMERICFUNCTION.isSetIn(attributes);
       // every use below needs a numeric function or a power: the test walks all nested lists, so
       // evaluating {{{...}}} level by level used to cost the square of the depth
       final boolean isNumericArgument =
           (isNumericFunction || ast.isPower()) && ast.isNumericArgument(true);
-      if (isNumericArgument && ast.isPower() && ast.base() == S.E
-          && ast.exponent().isInexactNumber()) {
-        // E^x with a computed inexact exponent is the same Exp(x) as the literal E^(-700.) below:
-        // one function, one result and one message for both
-        return F.unaryAST1(S.Exp, ast.exponent());
-      }
-      if (isNumericArgument && ast.isPower() && ast.base() instanceof Num
-          && ast.exponent() instanceof IFraction && !isArbitraryMode()) {
-        // while the exponent is still exact
-        IExpr temp =
-            Arithmetic.Power.machineHalfPower((Num) ast.base(), (IFraction) ast.exponent());
+      if (ast.isPower()) {
+        IASTMutable temp = evalPowerExactExponent(ast, isNumericArgument);
         if (temp.isPresent()) {
-          return F.unaryAST1(S.Power, temp);
-        }
-      }
-      if (isNumericArgument && ast.isPower() && ast.base() instanceof Num
-          && ast.exponent().isInteger() && !isArbitraryMode()) {
-        // while the exponent is still exact: a power beyond the double range by squaring
-        IExpr temp =
-            Arithmetic.Power.machineIntegerPower((Num) ast.base(), (IInteger) ast.exponent());
-        if (temp.isPresent()) {
-          return F.unaryAST1(S.Power, temp);
+          return temp;
         }
       }
       if (!fNumericMode) {

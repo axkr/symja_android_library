@@ -34463,6 +34463,24 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check("Power(5,2,3) // FullForm", //
         "390625");
+    // more than 2 arguments: a tower evaluated from the right
+    check("Power(a,b,c,d) // FullForm", //
+        "Power(a, Power(b, Power(c, d)))");
+    check("Power(x,y,2,3)", //
+        "x^y^8");
+    check("Power(2,3,4,0)", //
+        "8");
+    check("Power(x,2,-1)", //
+        "Sqrt(x)");
+    check("Power({2,3},2,{1,2})", //
+        "{4,81}");
+    check("Trace(Power(a,b,c,d))", //
+        "{Power(a,b,c,d),a^b^c^d}");
+    // a long tower stays below the recursion limit
+    check("Apply(Power, Join({2}, Table(1,{600}), {2, 1/2}))", //
+        "2");
+    check("Depth(Apply(Power, Table(x,{600})))", //
+        "600");
     check("Power(Power(5,2),3) // FullForm", //
         "15625");
     // check(

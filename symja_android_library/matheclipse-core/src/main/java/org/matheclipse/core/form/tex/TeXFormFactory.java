@@ -1078,6 +1078,14 @@ public class TeXFormFactory {
 
     @Override
     public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
+      if (f.size() > 3) {
+        // Power(a,b,c,d) is the tower Power(a, Power(b, Power(c, d)))
+        IExpr tower = f.last();
+        for (int i = f.argSize() - 1; i >= 1; i--) {
+          tower = F.Power(f.get(i), tower);
+        }
+        return convert(buffer, (IAST) tower, precedence);
+      }
       if (f.size() != 3) {
         return super.convert(buffer, f, precedence);
       }

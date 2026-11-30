@@ -5647,29 +5647,19 @@ public final class Arithmetic {
     }
 
     /**
-     * <code>Power(a,b,c,d)</code> ==> <code>Power(a, b, Power(c, d)))</code>
+     * <code>Power(a,b,c,d)</code> ==> <code>Power(a, Power(b, Power(c, d)))</code>, evaluated one
+     * binary power at a time from the innermost one outwards. The loop keeps a long tower like
+     * <code>Power(2,1,1,...,1)</code> off the recursion depth of a nested expression.
      *
-     * @param ast
-     * @param engine
-     * @return
+     * @param ast a <code>Power</code> function with more than 2 arguments
+     * @param engine the evaluation engine
      */
     private static IExpr powerFoldRight(final IAST ast, EvalEngine engine) {
-      IExpr last = ast.last();
-      for (int i = ast.size() - 2; i > 0; i--) {
-        final IExpr arg = ast.get(i);
-        IExpr temp = Power.ofNIL(engine, arg, last);
-        if (temp.isPresent()) {
-          last = temp;
-        } else {
-          if (i <= 1) {
-            return F.Power(arg, last);
-          }
-          IASTAppendable result = ast.copyUntil(i);
-          result.append(F.Power(arg, last));
-          return result;
-        }
+      IExpr result = ast.last();
+      for (int i = ast.argSize() - 1; i >= 1; i--) {
+        result = engine.evaluate(F.Power(ast.get(i), result));
       }
-      return last;
+      return result;
     }
 
     /**

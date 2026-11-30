@@ -112,12 +112,14 @@ public class ApfloatNum implements INum {
   }
 
   /**
-   * Eval in double numeric mode by "widen the input domain" to Apfloat values.
-   * 
+   * The <code>n</code>-th root <code>base^(1/n)</code> of an exact number <code>base</code> whose
+   * machine value is out of the double range, computed with Apfloat values.
+   *
    * @param powerAST2 "binary {@link S#Power} function"
    * @param engine the {@link EvalEngine} to use for evaluation
+   * @return <code>F.NIL</code> if <code>powerAST2</code> isn't such a root
    */
-  public static IExpr intPowerFractionNumeric(IAST powerAST2, EvalEngine engine) {
+  public static @AllowNIL IExpr intPowerFractionNumeric(IAST powerAST2, EvalEngine engine) {
     final IExpr base = powerAST2.base();
     final IExpr exponent = powerAST2.exponent();
     if ((base instanceof IBigNumber) && exponent.isFraction()) {
@@ -151,10 +153,6 @@ public class ApfloatNum implements INum {
           engine.setNumericPrecision(oldPrecision);
         }
       }
-    }
-    if (base == S.E && exponent.isNumericFunction()) {
-      // don't use F.Exp() here; it creates a `Power(E, exponent)` expression again
-      return F.unaryAST1(S.Exp, exponent);
     }
     return F.NIL;
   }
