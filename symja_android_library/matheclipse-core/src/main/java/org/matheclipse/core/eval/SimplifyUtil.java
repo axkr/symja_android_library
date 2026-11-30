@@ -1693,6 +1693,162 @@ public class SimplifyUtil extends VisitorExpr {
     return !fFullSimplifyFunction && hasNestedSquareRoot(expr) && !hasNestedSquareRoot(rewritten);
   }
 
+  /** The time for the proof that a sum of radicals is zero. */
+  private static final long ALGEBRAIC_ZERO_MILLIS = 1000L;
+
+  /** The largest sum of radicals which is tested for zero. */
+  private static final int ALGEBRAIC_ZERO_LEAFCOUNT = 120;
+
+  /** The largest denominator of a rational number a sum of radicals is tested for. */
+  private static final int ALGEBRAIC_RATIONAL_DENOMINATOR = 10000;
+
+  /**
+   * The sum with its summands which are radicals of rational numbers replaced by the rational
+   * number they add up to: <code>Sqrt(1+Sqrt(2))-(3+2*Sqrt(2))^(1/4)</code> is <code>0</code> in
+   * <code>x+5+Sqrt(1+Sqrt(2))-(3+2*Sqrt(2))^(1/4)</code>, which is <code>x+5</code>.
+   *
+   * @return {@link F#NIL} if there are no such summands
+   */
+  private @AllowNIL IExpr withoutAlgebraicZero(IAST plusAST) {
+    IASTAppendable radicals = F.PlusAlloc(plusAST.size());
+    IASTAppendable rest = F.PlusAlloc(plusAST.size());
+    plusAST.forEach(
+        x -> (!x.isRational() && isAlgebraicConstant(x) ? radicals : rest).append(x));
+    if (radicals.argSize() < 2) {
+      return F.NIL;
+    }
+    IExpr value = algebraicRationalValue(radicals);
+    if (value.isNIL()) {
+      return F.NIL;
+    }
+    if (!value.isZero()) {
+      rest.append(value);
+    }
+    return rest.isAST0() ? F.C0 : eval(rest.oneIdentity0());
+  }
+
+  /**
+   * The rational number which a variable free sum of radicals of rational numbers is. A sum which
+   * is near a rational number with a small denominator is proved to be it by its minimal
+   * polynomial (<code>RootReduce</code>), under a time limit.
+   *
+   * @return {@link F#NIL} if the sum isn't shown to be rational
+   */
+  private @AllowNIL IExpr algebraicRationalValue(IAST plusAST) {
+    if (plusAST.leafCount() > ALGEBRAIC_ZERO_LEAFCOUNT
+        || !plusAST.has(x -> x.isPower() && !x.exponent().isInteger(), false)) {
+      return F.NIL;
+    }
+    try {
+      org.hipparchus.complex.Complex value = plusAST.evalfc();
+      double scale = 0.0;
+      for (int i = 1; i < plusAST.size(); i++) {
+        scale += plusAST.get(i).evalfc().norm();
+      }
+      double tolerance = 1.0e-10 * scale;
+      if (!(Math.abs(value.getImaginary()) <= tolerance)) {
+        return F.NIL;
+      }
+      double real = value.getReal();
+      if (!(Math.abs(real) <= tolerance)) {
+        org.hipparchus.fraction.Fraction nearest =
+            new org.hipparchus.fraction.Fraction(real, ALGEBRAIC_RATIONAL_DENOMINATOR);
+        if (!(Math.abs(nearest.doubleValue() - real) <= tolerance)) {
+          return F.NIL;
+        }
+      }
+      IExpr reduced =
+          TimeLimits.evaluateOrNil(F.Quiet(F.RootReduce(plusAST)), ALGEBRAIC_ZERO_MILLIS);
+      return reduced.isPresent() && reduced.isRational() ? reduced : F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * A root of a positive sum of radicals of rational numbers, other than a square root, written
+   * with square roots only: <code>(7+5*Sqrt(2))^(1/3) == 1+Sqrt(2)</code>,
+   * <code>(3+2*Sqrt(2))^(1/4) == Sqrt(1+Sqrt(2))</code>. The root of a negative radicand, and a
+   * root which needs a cube or higher root, like <code>(8+6*3^(1/3)+6*3^(2/3))^(1/3)</code>, stay.
+   *
+   * @return {@link F#NIL} if the root isn't denested
+   */
+  private @AllowNIL IExpr denestedHigherRoot(IAST powerAST) {
+    IExpr base = powerAST.base();
+    if (!base.isAST() || powerAST.leafCount() > ALGEBRAIC_ZERO_LEAFCOUNT
+        || !isAlgebraicConstant(base) || !isInQuadraticField(base)) {
+      // only a radicand a+b*Sqrt(d) goes through RootReduce: the root of another radicand is
+      // seldom written with square roots, and RootReduce of it may take long
+      return F.NIL;
+    }
+    try {
+      org.hipparchus.complex.Complex radicand = base.evalfc();
+      if (radicand.getImaginary() != 0.0 || !(radicand.getReal() > 0.0)) {
+        return F.NIL;
+      }
+      IExpr denested = TimeLimits
+          .evaluateOrNil(F.Quiet(F.ToRadicals(F.RootReduce(powerAST))), ALGEBRAIC_ZERO_MILLIS);
+      if (denested.isNIL() || denested.equals(powerAST)
+          || denested.has(SimplifyUtil::isRootAboveSquareRoot, true)) {
+        return F.NIL;
+      }
+      org.hipparchus.complex.Complex value = powerAST.evalfc();
+      if (!(denested.evalfc().subtract(value).norm() <= 1.0e-10 * value.norm())) {
+        return F.NIL;
+      }
+      return denested;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * Is the variable free expression a number of a quadratic field: all its radicals are square
+   * roots <code>d^(k/2)</code> of one rational number <code>d</code>?
+   */
+  private static boolean isInQuadraticField(IExpr expr) {
+    java.util.Set<IExpr> radicands = new java.util.HashSet<IExpr>();
+    boolean otherRadical = expr.has(x -> {
+      if (!x.isPower()) {
+        return false;
+      }
+      if (x.base().isRational() && x.exponent().isFraction()
+          && ((IFraction) x.exponent()).denominator().equals(F.C2)) {
+        radicands.add(x.base());
+        return radicands.size() > 1;
+      }
+      return true;
+    }, false);
+    return !otherRadical && radicands.size() == 1;
+  }
+
+  /** A <code>Root</code> object or a power whose exponent isn't an integer or a half integer. */
+  private static boolean isRootAboveSquareRoot(IExpr expr) {
+    if (expr == S.Root || expr == S.RootSum) {
+      return true;
+    }
+    if (expr.isPower() && expr.exponent().isFraction()) {
+      return !((IFraction) expr.exponent()).denominator().equals(F.C2);
+    }
+    return expr.isPower() && !expr.exponent().isRational();
+  }
+
+  /** Rational numbers, also complex ones, and their sums, products and rational powers. */
+  private static boolean isAlgebraicConstant(IExpr expr) {
+    if (expr.isNumber()) {
+      return expr.isRational() || (expr.isComplex() && expr.isExactNumber());
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(SimplifyUtil::isAlgebraicConstant);
+    }
+    if (expr.isPower()) {
+      return expr.exponent().isRational() && isAlgebraicConstant(expr.base());
+    }
+    return false;
+  }
+
   /** A square root whose radicand has a square root. */
   private static boolean hasNestedSquareRoot(IExpr expr) {
     return expr.has(
@@ -3752,6 +3908,12 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   private IExpr visitPlus(IASTMutable plusAST, SimplifiedResult sResult) {
+    if (fFullSimplifyFunction) {
+      IExpr withoutZero = withoutAlgebraicZero(plusAST);
+      if (withoutZero.isPresent()) {
+        return withoutZero;
+      }
+    }
     IExpr temp = tryArg1IsOnePlus(plusAST, sResult);
     if (temp.isPresent()) {
       return temp;
@@ -3827,11 +3989,17 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   private @AllowNIL IExpr visitPower(IAST powerAST, SimplifiedResult sResult) {
+    if (fFullSimplifyFunction && powerAST.exponent().isFraction()
+        && !powerAST.exponent().equals(F.C1D2)) {
+      // other roots are denested only into square roots, see denestedHigherRoot()
+      IExpr denested = denestedHigherRoot(powerAST);
+      if (denested.isPresent() && sResult.checkLessPlusTimesPower(denested)) {
+        return denested;
+      }
+    }
     if (fFullSimplify && powerAST.exponent().equals(F.C1D2) && !powerAST.base().isRational()
         && powerAST.base().isAST()) {
-      // a nested square root of a field of radicals: Sqrt(c)*A/B with A, B in that field. Cube
-      // and higher roots stay as they are: (8+6*3^(1/3)+6*3^(2/3))^(1/3) isn't written as
-      // 2^(1/3)+6^(1/3)
+      // a nested square root of a field of radicals: Sqrt(c)*A/B with A, B in that field
       IExpr denested = KummerDenest.denest(powerAST.base(), 2, fEngine);
       if (denested.isPresent() && !denestsInSimplify(powerAST, denested)
           && (denestedLoses(denested) ? sResult.checkLess(denested)

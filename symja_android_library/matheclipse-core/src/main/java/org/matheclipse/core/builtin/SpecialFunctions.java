@@ -3025,6 +3025,12 @@ public class SpecialFunctions {
         }
         return nielsenNumeric(n, x, z);
       }
+      if (x instanceof IInexactNumber) {
+        IExpr closedForm = polyLogOfOrderZeroOrOne(n, (IInexactNumber) x);
+        if (closedForm.isPresent()) {
+          return closedForm;
+        }
+      }
       IExpr temp = polyLogSymbolic(n, x);
       if (temp.isPresent()) {
         return temp.eval(engine);
@@ -3038,6 +3044,10 @@ public class SpecialFunctions {
         IInexactNumber v = (IInexactNumber) ast.arg1();
         IInexactNumber z = (IInexactNumber) ast.arg2();
 
+        IExpr closedForm = polyLogOfOrderZeroOrOne(v, z);
+        if (closedForm.isPresent()) {
+          return closedForm;
+        }
         IExpr temp = polyLogSymbolic(v, z);
         if (temp.isPresent()) {
           return temp.eval(engine);
@@ -3046,6 +3056,30 @@ public class SpecialFunctions {
         return v.polyLog(z);
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>PolyLog(n, z)</code> of an inexact <code>z</code> for the order <code>n == 0, 1, -1</code>
+     * in the arithmetic of <code>z</code>: <code>z/(1-z)</code>, <code>-Log(1-z)</code>,
+     * <code>z/(1-z)^2</code>. Evaluating these forms as expressions would turn their exact
+     * constants into numbers of the engine's precision, which may be lower than that of
+     * <code>z</code>.
+     *
+     * @return {@link F#NIL} for another order, or for <code>z == 1</code>
+     */
+    private static @AllowNIL IExpr polyLogOfOrderZeroOrOne(IExpr n, IInexactNumber z) {
+      if (!(n.isZero() || n.isOne() || n.isMinusOne())) {
+        return F.NIL;
+      }
+      INumber oneMinusZ = z.negate().plus(F.C1);
+      if (oneMinusZ.isZero() || !(oneMinusZ instanceof IInexactNumber)) {
+        return F.NIL;
+      }
+      if (n.isOne()) {
+        return ((IInexactNumber) oneMinusZ).log().negate();
+      }
+      INumber denominator = n.isZero() ? oneMinusZ : oneMinusZ.times(oneMinusZ);
+      return z.times(denominator.inverse());
     }
 
     private @AllowNIL IExpr polyLogSymbolic(IExpr n, IExpr z) {

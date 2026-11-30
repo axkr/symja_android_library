@@ -2627,6 +2627,13 @@ public class Num implements INum {
       try {
         Apcomplex polylog = EvalEngine.getApfloatDouble().polylog(apfloatValue(),
             ((INumber) arg2).apcomplexValue());
+        if (arg2 instanceof IReal && !((IReal) arg2).isLE(F.C1)) {
+          // below the cut x > 1 the imaginary part is -Pi*Log(x)^(s-1)/Gamma(s), which may lie far
+          // below the precision of the real part near x == 1
+          double imaginary = polyLogImaginaryPartOnCut(((IReal) arg2).doubleValue());
+          return imaginary == 0.0 ? F.num(polylog.real().doubleValue())
+              : F.complexNum(polylog.real().doubleValue(), imaginary);
+        }
         return ComplexNum.machine(polylog);
       } catch (LossOfPrecisionException lope) {
         // Complete loss of precision
@@ -2636,6 +2643,19 @@ public class Num implements INum {
       }
     }
     return INum.super.polyLog(arg2);
+  }
+
+  /**
+   * The imaginary part <code>-Pi*Log(x)^(s-1)/Gamma(s)</code> of <code>PolyLog(s, x)</code> of
+   * this order <code>s</code> below the branch cut <code>x &gt; 1</code>; <code>0</code> for an
+   * order <code>0, -1, -2, ...</code>.
+   */
+  private double polyLogImaginaryPartOnCut(double x) {
+    if (value <= 0.0 && value == Math.rint(value)) {
+      return 0.0;
+    }
+    return -Math.PI * Math.pow(Math.log(x), value - 1.0)
+        / org.hipparchus.special.Gamma.gamma(value);
   }
 
   @Override

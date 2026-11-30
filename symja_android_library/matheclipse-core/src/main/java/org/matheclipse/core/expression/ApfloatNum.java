@@ -2722,10 +2722,20 @@ public class ApfloatNum implements INum {
     if (arg2 instanceof INumber) {
       if (fApfloat.isInteger() && fApfloat.signum() > 0 && fApfloat.scale() < 10) {
         // the power series for |z| <= 3/4
-        Apcomplex series = ApcomplexZetaMath.polylogOfSmallArgument(fApfloat.longValue(),
-            ApcomplexNum.precisionOfParts(((INumber) arg2).apcomplexValue(), h().precision()));
+        Apcomplex z =
+            ApcomplexNum.precisionOfParts(((INumber) arg2).apcomplexValue(), h().precision());
+        Apcomplex series = ApcomplexZetaMath.polylogOfSmallArgument(fApfloat.longValue(), z);
         if (series != null) {
           return arg2 instanceof IReal ? valueOf(series.real()) : F.complexNum(series);
+        }
+        // the inversion formula for |z| >= 4/3; real below -4/3, below the cut above 4/3
+        Apcomplex inversion = ApcomplexZetaMath.polylogOfLargeArgument(fApfloat.longValue(), z);
+        if (inversion != null) {
+          if (arg2 instanceof IReal) {
+            return ((IReal) arg2).isNegative() ? valueOf(inversion.real())
+                : F.complexNum(inversion.real(), polyLogImaginaryPartOnCut(z.real()));
+          }
+          return F.complexNum(inversion);
         }
       }
       if (arg2 instanceof IReal && ((IReal) arg2).isLE(F.C1)) {
@@ -2737,7 +2747,14 @@ public class ApfloatNum implements INum {
       }
 
       try {
-        return F.complexNum(h().polylog(fApfloat, ((INumber) arg2).apcomplexValue()));
+        Apcomplex value = h().polylog(fApfloat, ((INumber) arg2).apcomplexValue());
+        if (arg2 instanceof IReal && !((IReal) arg2).isLE(F.C1)) {
+          // the imaginary part may lie far below the precision of the real part near z == 1
+          Apfloat imaginary = polyLogImaginaryPartOnCut(((IReal) arg2).apfloatValue());
+          return imaginary.signum() == 0 ? valueOf(value.real())
+              : F.complexNum(value.real(), imaginary);
+        }
+        return F.complexNum(value);
       } catch (LossOfPrecisionException lope) {
         // Complete loss of precision
       } catch (InfiniteExpansionException iee) {
@@ -2746,6 +2763,22 @@ public class ApfloatNum implements INum {
       }
     }
     return INum.super.polyLog(arg2);
+  }
+
+  /**
+   * The imaginary part <code>-Pi*Log(x)^(s-1)/Gamma(s)</code> of <code>PolyLog(s, x)</code> of
+   * this real order <code>s</code> below the branch cut <code>x &gt; 1</code>.
+   *
+   * @param x a real number greater than <code>1</code>
+   * @return the imaginary part, <code>0</code> for an order <code>0, -1, -2, ...</code>
+   */
+  private Apfloat polyLogImaginaryPartOnCut(Apfloat x) {
+    if (fApfloat.signum() <= 0 && fApfloat.isInteger()) {
+      return Apfloat.ZERO;
+    }
+    FixedPrecisionApfloatHelper h = h();
+    Apfloat logPower = h.pow(h.log(x), h.subtract(fApfloat, Apfloat.ONE));
+    return h.negate(h.divide(h.multiply(h.pi(), logPower), h.gamma(fApfloat)));
   }
 
   @Override
