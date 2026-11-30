@@ -67,7 +67,15 @@ import org.matheclipse.parser.client.Scanner;
  * </tr>
  * <tr>
  * <td><code>n</code></td>
- * <td>packed integers: type, rank, dimensions, then the numbers</td>
+ * <td>packed 32-bit integers: rank, dimensions, then the numbers</td>
+ * </tr>
+ * <tr>
+ * <td><code>h</code></td>
+ * <td>packed 16-bit integers: rank, dimensions, then the numbers</td>
+ * </tr>
+ * <tr>
+ * <td><code>l</code></td>
+ * <td>packed 32-bit reals: rank, dimensions, then the numbers</td>
  * </tr>
  * <tr>
  * <td><code>b</code></td>
@@ -465,16 +473,40 @@ public class WMACompress {
           if (failed) {
             return F.NIL;
           }
+          boolean rawArray = head.isSymbol()
+              && ((ISymbol) head).getSymbolName().equalsIgnoreCase("RawArray");
+          boolean numericArray = head.equals(S.NumericArray);
+          int arrayTag = 0;
           IASTAppendable ast = F.ast(head, argSize);
           for (int i = 0; i < argSize; i++) {
+            if (argSize == 2 && ((numericArray && i == 0) || (rawArray && i == 1))
+                && position < data.length) {
+              arrayTag = data[position];
+            }
             IExpr argument = readExpr();
             if (failed) {
               return F.NIL;
             }
             ast.append(argument);
           }
-          if (argSize == 2 && head.isSymbol() && ast.arg1().isString()
-              && ((ISymbol) head).getSymbolName().equalsIgnoreCase("RawArray")) {
+          if (argSize == 2 && (numericArray || rawArray)) {
+            int valueIndex = rawArray ? 2 : 1;
+            IExpr type = ast.get(rawArray ? 1 : 2);
+            if (type.isString()) {
+              long adjustment = 0;
+              if (arrayTag == 'b' && type.toString().equals("Integer8")) {
+                adjustment = -256L;
+              } else if (arrayTag == 'h' && type.toString().equals("UnsignedInteger16")) {
+                adjustment = 65536L;
+              } else if (arrayTag == 'n' && type.toString().equals("UnsignedInteger32")) {
+                adjustment = 4294967296L;
+              }
+              if (adjustment != 0) {
+                ast.set(valueIndex, adjustPackedIntegers(ast.get(valueIndex), adjustment));
+              }
+            }
+          }
+          if (argSize == 2 && rawArray && ast.arg1().isString()) {
             // RawArray[type, data] is what a NumericArray was called before it had that name, and
             // what the pixels of an image in a notebook still are written as
             return F.binaryAST2(S.NumericArray, ast.arg2(), ast.arg1());
@@ -483,6 +515,10 @@ public class WMACompress {
         }
         case 'e':
           return readArray(ARRAY_REAL);
+        case 'l':
+          return readArray(ARRAY_FLOAT);
+        case 'h':
+          return readArray(ARRAY_SHORT);
         case 'n':
           return readArray(ARRAY_INTEGER);
         case 'b':
@@ -495,16 +531,32 @@ public class WMACompress {
     private static final int ARRAY_REAL = 0;
     private static final int ARRAY_INTEGER = 1;
     private static final int ARRAY_BYTE = 2;
+    private static final int ARRAY_SHORT = 3;
+    private static final int ARRAY_FLOAT = 4;
+
+    /** The enclosing NumericArray type determines the signedness of its packed storage. */
+    private IExpr adjustPackedIntegers(IExpr expr, long adjustment) {
+      if (expr.isList()) {
+        IAST list = (IAST) expr;
+        IASTAppendable result = F.ListAlloc(list.argSize());
+        for (int i = 1; i < list.size(); i++) {
+          result.append(adjustPackedIntegers(list.get(i), adjustment));
+        }
+        return result;
+      }
+      long value = ((IInteger) expr).toBigNumerator().longValue();
+      if ((adjustment > 0 && value < 0) || (adjustment < 0 && value >= 128)) {
+        return F.ZZ(value + adjustment);
+      }
+      return expr;
+    }
 
     /**
      * A packed array: its dimensions, then its elements in row-major order, rebuilt as nested
-     * lists. The integer form is preceded by a type field which says nothing this reader needs -
-     * the element width follows from how many bytes are left.
+     * lists. The token determines the element width; bytes after the array may belong to another
+     * expression.
      */
     private IExpr readArray(int kind) {
-      if (kind == ARRAY_INTEGER) {
-        readInt(); // the element type, which the width below tells us anyway
-      }
       int rank = readInt();
       if (failed || rank < 0 || rank > 64) {
         return fail();
@@ -530,18 +582,11 @@ public class WMACompress {
         case ARRAY_BYTE:
           width = 1;
           break;
+        case ARRAY_SHORT:
+          width = 2;
+          break;
         default:
-          int rest = data.length - position;
-          if (elements == 0) {
-            width = 1;
-          } else if (rest % elements != 0) {
-            return fail();
-          } else {
-            width = rest / elements;
-            if (width != 1 && width != 2 && width != 4 && width != 8) {
-              return fail();
-            }
-          }
+          width = 4;
           break;
       }
       if ((long) elements * width > data.length - position) {
@@ -555,6 +600,8 @@ public class WMACompress {
         }
         if (kind == ARRAY_REAL) {
           values[i] = F.num(Double.longBitsToDouble(readLong()));
+        } else if (kind == ARRAY_FLOAT) {
+          values[i] = F.num(Float.intBitsToFloat(readInt()));
         } else if (kind == ARRAY_BYTE) {
           values[i] = F.ZZ(data[position++] & 0xFF);
         } else {
