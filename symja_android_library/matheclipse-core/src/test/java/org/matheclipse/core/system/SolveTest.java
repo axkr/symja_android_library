@@ -4183,4 +4183,17 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("x/.NSolve(Expand((x-0.3)^8)==0,x)", //
         "{0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3}");
   }
+
+  @Test
+  public void testExponentialKernelWithRationalValue() {
+    // 2*(-1/2+v) is no factorization of the kernel polynomial -1+2*v
+    check("Solve(E^(I*t)==1/2, t)", //
+        "{{t->ConditionalExpression(2*Pi*C(1)+I*Log(2),C(1)∈Integers)}}");
+    check("Solve(2*E^(I*t)==1, t)", //
+        "{{t->ConditionalExpression(2*Pi*C(1)+I*Log(2),C(1)∈Integers)}}");
+    check("Solve(E^(I*t)==3/2, t)", //
+        "{{t->ConditionalExpression(2*Pi*C(1)-I*Log(3/2),C(1)∈Integers)}}");
+    check("Solve(E^(I*t)==1/2, t, Reals)", //
+        "{}");
+  }
 }

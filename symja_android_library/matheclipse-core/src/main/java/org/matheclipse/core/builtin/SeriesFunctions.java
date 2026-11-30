@@ -3327,6 +3327,10 @@ public class SeriesFunctions {
         }
 
         IExpr g0 = engine.evaluate(F.subst(gExpr, x, x0));
+        if (!engine.evalQuiet(F.unaryAST1(fHead, g0)).isSpecialsFree()) {
+          // a singularity of the outer function: no derivatives there
+          return F.NIL;
+        }
 
         IASTAppendable gDerivs = F.ListAlloc(nInt);
         IExpr currentGDeriv = gExpr;
@@ -3357,9 +3361,55 @@ public class SeriesFunctions {
       return F.NIL;
     }
 
+    /** The functions whose coefficient at a singular point is being read off their series. */
+    private static final ThreadLocal<java.util.Set<IExpr>> SINGULAR_GUARD =
+        ThreadLocal.withInitial(java.util.HashSet::new);
+
+    /** The largest order which is read off the series at a singular point. */
+    private static final int MAX_LAURENT_ORDER = 1000;
+
+    /**
+     * The coefficient at a point where the function has no value, as at a pole: the derivatives
+     * there give no coefficients, the Laurent (or Puiseux) series does.
+     *
+     * @return {@link F#NIL} if there is no series with plain coefficients, as at an essential
+     *         singularity
+     */
+    private static @AllowNIL IExpr laurentCoefficient(IExpr function, IExpr x, IExpr x0, int n,
+        EvalEngine engine) {
+      final IExpr key = F.List(function, x, x0);
+      // the series asks for coefficients itself
+      if (Math.abs(n) > MAX_LAURENT_ORDER || !SINGULAR_GUARD.get().add(key)) {
+        return F.NIL;
+      }
+      try {
+        ASTSeriesData series =
+            ASTSeriesData.seriesDataRecursive(function, x, x0, Math.max(n, 0) + 1, engine);
+        // arg3() are the coefficients; coefficientList() is the polynomial in x for x0 != 0
+        if (series == null || !series.arg3().isFree(
+            e -> e instanceof ASTSeriesData || e.isIndeterminate() || e.isDirectedInfinity()
+                || e == S.O || e == S.SeriesData || e == S.SeriesCoefficient || e == S.Limit
+                || e.equals(x),
+            true)) {
+          return F.NIL;
+        }
+        final int index = n * series.puiseuxDenominator();
+        if (index >= series.truncateOrder()) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Together(series.coefficient(index)));
+      } finally {
+        SINGULAR_GUARD.get().remove(key);
+      }
+    }
+
     private static @AllowNIL IExpr taylorCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,
         EvalEngine engine) {
       final int nInt = n.toIntDefault();
+      if (n.isInteger() && F.isPresent(nInt)
+          && !engine.evalQuiet(F.subst(function, x, x0)).isSpecialsFree()) {
+        return laurentCoefficient(function, x, x0, nInt, engine);
+      }
       if (nInt < 0) {
         return F.NIL;
       }

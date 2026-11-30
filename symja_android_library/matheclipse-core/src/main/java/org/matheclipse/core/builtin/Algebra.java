@@ -2270,7 +2270,8 @@ public class Algebra {
       IExpr factorization =
           AlgebraUtil.factorComplex(subsPolynomial, varList, S.Times, gaussianIntegers, engine);
 
-      if (factorization.isNIL() || factorization.size() == 2) {
+      if (factorization.isNIL() || factorization.size() == 2
+          || isConstantTimesLinearFactor(factorization, varList, engine)) {
         VariablesSet newVariables = new VariablesSet(subsPolynomial);
         if (newVariables.size() == 1) {
           IAST resultList = QuarticSolver.solve(subsPolynomial, newVariables.firstVariable());
@@ -2288,6 +2289,38 @@ public class Algebra {
       }
       return solveEquationTrigRecursive(factorization, originalVarList, substitutions, varSet,
           solveData, engine);
+    }
+
+    /**
+     * Whether the factorization is a constant times a single factor which is linear in the
+     * variables, like <code>2*(-1/2+v)</code>. Solving that factor for the kernel gives the equation
+     * which is being solved again.
+     */
+    private static boolean isConstantTimesLinearFactor(IExpr factorization, IAST varList,
+        EvalEngine engine) {
+      if (!factorization.isTimes()) {
+        return false;
+      }
+      int dependent = 0;
+      for (IExpr factor : (IAST) factorization) {
+        boolean free = true;
+        for (IExpr variable : varList) {
+          free &= factor.isFree(variable);
+        }
+        if (free) {
+          continue;
+        }
+        if (++dependent > 1 || factor.isPower() || !factor.isPolynomial(varList)) {
+          return false;
+        }
+        for (IExpr variable : varList) {
+          if (!factor.isFree(variable)
+              && !engine.evaluate(F.Exponent(factor, variable)).isOne()) {
+            return false;
+          }
+        }
+      }
+      return dependent == 1;
     }
 
     /**

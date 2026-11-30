@@ -3,6 +3,7 @@ package org.matheclipse.core.integrate;
 import java.util.ArrayList;
 import java.util.List;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
@@ -624,7 +625,7 @@ public final class ResidueIntegration {
   }
 
   /** The result under the assumptions, in a readable form. */
-  private static IExpr simplify(Context ctx, IExpr result) {
+  static IExpr simplify(Context ctx, IExpr result) {
     ctx.simplifyDeadline = System.currentTimeMillis() + MachineProfile.millis(SIMPLIFY_MILLIS);
     IExpr evaluated = ctx.eval(result);
     IExpr reduced = reduceSingleRadical(ctx, evaluated);
@@ -883,7 +884,7 @@ public final class ResidueIntegration {
   // poles
   // --------------------------------------------------------------------------------------------
 
-  private static final class Pole {
+  static final class Pole {
     final IExpr root;
     final int multiplicity;
 
@@ -894,7 +895,7 @@ public final class ResidueIntegration {
   }
 
   /** The roots of a polynomial <code>denominator</code> in <code>z</code>. */
-  private static final class Poles extends ArrayList<Pole> {
+  static final class Poles extends ArrayList<Pole> {
     private static final long serialVersionUID = 1L;
     final IExpr denominator;
     final IExpr z;
@@ -918,7 +919,7 @@ public final class ResidueIntegration {
    * The distinct roots of the polynomial <code>denominator</code> with their multiplicities, or
    * <code>null</code> if not all of them are found.
    */
-  private static Poles roots(Context ctx, IExpr denominator, IExpr z) {
+  static Poles roots(Context ctx, IExpr denominator, IExpr z) {
     Poles roots = new Poles(denominator, z);
     if (denominator.isFree(z)) {
       return roots;
@@ -1005,7 +1006,7 @@ public final class ResidueIntegration {
    * <code>z0</code> matter, and those are derivatives of the denominator: no division by a
    * polynomial whose root is a radical.
    */
-  private static IExpr residue(Context ctx, IExpr numerator, Poles poles, int index) {
+  static @AllowNIL IExpr residue(Context ctx, IExpr numerator, Poles poles, int index) {
     final IExpr z = poles.z;
     final IExpr root = poles.get(index).root;
     final int m = poles.get(index).multiplicity;
@@ -1065,7 +1066,7 @@ public final class ResidueIntegration {
   }
 
   /** <code>{numerator, denominator}</code>, both polynomials in <code>z</code>, or null. */
-  private static IExpr[] rational(Context ctx, IExpr r, IExpr z) {
+  static IExpr[] rational(Context ctx, IExpr r, IExpr z) {
     IExpr together = ctx.eval(F.Together(r));
     IExpr numerator = ctx.eval(F.Numerator(together));
     IExpr denominator = ctx.eval(F.Denominator(together));

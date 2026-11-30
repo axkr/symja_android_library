@@ -2266,7 +2266,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    *
    * @return {@link F#NIL} or <code>True</code> if nothing is assumed
    */
-  private static IExpr assumptionsInForce(IExpr assumptionOption) {
+  static IExpr assumptionsInForce(IExpr assumptionOption) {
     IExpr global = S.$Assumptions.assignedValue();
     global = global == null ? F.NIL : conjunction(global);
     if (assumptionOption == S.$Assumptions) {
