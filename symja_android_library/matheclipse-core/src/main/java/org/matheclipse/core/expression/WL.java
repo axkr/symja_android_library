@@ -484,57 +484,95 @@ public class WL {
       throw AbortException.ABORTED;
     }
 
+    /**
+     * A packed array: its value type, rank, dimensions and the elements in row-major order, rebuilt
+     * as nested lists. A packed array holds signed integers of 8 to 64 bits, reals of 32 or 64 bits
+     * or complex numbers of two such reals; an unsigned type is refused. A vector or matrix of
+     * 64-bit reals becomes an {@link ASTRealVector} or {@link ASTRealMatrix}.
+     */
     private IExpr readPackedArray() throws AbortException {
       byte arrayType = array[position++];
       switch (arrayType) {
-        case NumericArrayExpr.Integer8: {
-          int[] dimensions = parseDimensions(1);
-          int rank = dimensions.length;
-          if (rank == 1) {
-            IASTAppendable list = F.ListAlloc(dimensions[0]);
-            for (int i = 0; i < dimensions[0]; i++) {
-              int value = parseInteger8();
-              list.append(value);
-            }
-            return list;
-          } else if (rank == 2) {
-            IASTAppendable m = F.ListAlloc(dimensions[0]);
-            for (int i = 0; i < dimensions[0]; i++) {
-              IASTAppendable row = F.ListAlloc(dimensions[1]);
-              for (int j = 0; j < dimensions[1]; j++) {
-                row.append(parseInteger8());
-              }
-              m.append(row);
-            }
-
-            return m;
-          }
-        }
+        case NumericArrayExpr.Integer8:
+        case NumericArrayExpr.Integer16:
+        case NumericArrayExpr.Integer32:
+        case NumericArrayExpr.Integer64:
+        case NumericArrayExpr.Real32:
+        case NumericArrayExpr.Real64:
+        case NumericArrayExpr.ComplexReal32:
+        case NumericArrayExpr.ComplexReal64:
           break;
-        case NumericArrayExpr.Real64: {
-          int[] dimensions = parseDimensions(8);
-          int rank = dimensions.length;
-          if (rank == 1) {
-            double[] vector = new double[dimensions[0]];
-            for (int i = 0; i < vector.length; i++) {
-              double d = parseDouble();
-              vector[i] = d;
-            }
-            return new ASTRealVector(vector, false);
-          } else if (rank == 2) {
-            double[][] matrix = new double[dimensions[0]][dimensions[1]];
-            for (int i = 0; i < dimensions[0]; i++) {
-              for (int j = 0; j < dimensions[1]; j++) {
-                double d = parseDouble();
-                matrix[i][j] = d;
-              }
-            }
-            return new ASTRealMatrix(matrix, false);
-          }
-        }
-          break;
+        default:
+          throw AbortException.ABORTED;
       }
-      throw AbortException.ABORTED;
+      int[] dimensions = parseDimensions(numericElementBytes(arrayType));
+      int rank = dimensions.length;
+      if (rank == 0) {
+        // a packed array is a list
+        throw AbortException.ABORTED;
+      }
+      if (arrayType == NumericArrayExpr.Real64) {
+        if (rank == 1) {
+          double[] vector = new double[dimensions[0]];
+          for (int i = 0; i < vector.length; i++) {
+            vector[i] = parseDouble();
+          }
+          return new ASTRealVector(vector, false);
+        }
+        if (rank == 2) {
+          double[][] matrix = new double[dimensions[0]][dimensions[1]];
+          for (int i = 0; i < dimensions[0]; i++) {
+            for (int j = 0; j < dimensions[1]; j++) {
+              matrix[i][j] = parseDouble();
+            }
+          }
+          return new ASTRealMatrix(matrix, false);
+        }
+      }
+      return readPackedLevel(arrayType, dimensions, 0);
+    }
+
+    /** The elements of one level of a packed array, read in row-major order. */
+    private IAST readPackedLevel(byte arrayType, int[] dimensions, int level) {
+      int length = dimensions[level];
+      IASTAppendable list = F.ListAlloc(length);
+      if (level + 1 < dimensions.length) {
+        for (int i = 0; i < length; i++) {
+          list.append(readPackedLevel(arrayType, dimensions, level + 1));
+        }
+      } else {
+        for (int i = 0; i < length; i++) {
+          list.append(readPackedElement(arrayType));
+        }
+      }
+      return list;
+    }
+
+    private IExpr readPackedElement(byte arrayType) {
+      switch (arrayType) {
+        case NumericArrayExpr.Integer8:
+          return F.ZZ(parseInteger8());
+        case NumericArrayExpr.Integer16:
+          return F.ZZ(parseInteger16());
+        case NumericArrayExpr.Integer32:
+          return F.ZZ(parseInteger32());
+        case NumericArrayExpr.Integer64:
+          return F.ZZ(parseInteger64());
+        case NumericArrayExpr.Real32:
+          return F.num(parseFloat());
+        case NumericArrayExpr.Real64:
+          return F.num(parseDouble());
+        case NumericArrayExpr.ComplexReal32: {
+          double re = parseFloat();
+          return F.complexNum(re, parseFloat());
+        }
+        case NumericArrayExpr.ComplexReal64: {
+          double re = parseDouble();
+          return F.complexNum(re, parseDouble());
+        }
+        default:
+          throw AbortException.ABORTED;
+      }
     }
 
     private IExpr readSymbol() {

@@ -1973,8 +1973,8 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Residue(Gamma(z) / z, {z, 0})", "-EulerGamma");
     // == (6*EulerGamma^2+Pi^2)/12
     check("Residue(Gamma(z) / z^2, {z, 0})", "1/12*(6*EulerGamma^2+Pi^2)");
-    // the Laurent expansion of Gamma at a negative integer isn't known - don't guess
-    check("Residue(Gamma(z) / (z + 1), {z, -1})", "Residue(Gamma(z)/(1+z),{z,-1})");
+    // a double pole: the Laurent expansion of Gamma at -1 gives the coefficient
+    check("Residue(Gamma(z) / (z + 1), {z, -1})", "-1+EulerGamma");
 
     check("Residue(Zeta(z), {z, 1})", "1");
     check("Residue(Zeta(z) / z, {z, 1})", "1");
@@ -2566,4 +2566,60 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("(1 + O(z)^5)*(1 + O(z)^5)*(1 + 2*z + O(z)^5)", //
         "1+2*z+O(z)^5");
   }
+  /** Series at the poles of the trigonometric functions, not only at 0 and Pi/2. */
+  @Test
+  public void testSeriesAtTrigonometricPoles() {
+    check("Series(Tan(z), {z,-Pi/2,1})", //
+        "-1/(Pi/2+z)+1/3*(Pi/2+z)+O(Pi/2+z)^2");
+    check("Series(Coth(z), {z,I*Pi,1})", //
+        "1/(-I*Pi+z)+1/3*(-I*Pi+z)+O(-I*Pi+z)^2");
+    check("Series(Csch(z), {z,I*Pi,1})", //
+        "-1/(-I*Pi+z)+1/6*(-I*Pi+z)+O(-I*Pi+z)^2");
+    check("SeriesCoefficient(Tan(z), {z,3*Pi/2,-1})", //
+        "-1");
+    check("SeriesCoefficient(Tan(z), {z,-Pi/2,1})", //
+        "1/3");
+    check("SeriesCoefficient(Coth(z), {z,I*Pi,1})", //
+        "1/3");
+    check("Residue(Tan(z), {z,-Pi/2})", //
+        "-1");
+    check("Residue(Tan(2*z), {z,-Pi/4})", //
+        "-1/2");
+    check("Residue(Coth(z), {z,I*Pi})", //
+        "1");
+    check("Residue(Tanh(z), {z,-I*Pi/2})", //
+        "1");
+    check("Residue(Csch(z), {z,I*Pi})", //
+        "-1");
+    check("Residue(Sech(z), {z,I*Pi/2})", //
+        "-I");
+  }
+
+  /** The coefficients at a pole come from the Laurent series, not from derivatives. */
+  @Test
+  public void testSeriesCoefficientAtPole() {
+    check("SeriesCoefficient(1/(z^2*(E^z-1)), {z,0,-1})", //
+        "1/12");
+    check("SeriesCoefficient(1/(z^2*(E^z-1)), {z,0,1})", //
+        "-1/720");
+    check("SeriesCoefficient(1/(z*(E^z-1)), {z,0,-1})", //
+        "-1/2");
+    check("SeriesCoefficient(1/(E^z-1), {z,0,-1})", //
+        "1");
+    check("SeriesCoefficient(E^z/(z-1)^2, {z,1,-2})", //
+        "E");
+    check("Residue(1/(z^2*(E^z-1)), {z,0})", //
+        "1/12");
+    check("Residue(1/(z*(E^z-1)^2), {z,0})", //
+        "5/12");
+    // a removable singularity
+    check("SeriesCoefficient(Sin(z)/z, {z,0,2})", //
+        "-1/6");
+    // an essential singularity has no Laurent coefficients here
+    check("SeriesCoefficient(E^(1/z), {z,0,0})", //
+        "SeriesCoefficient(E^(1/z),{z,0,0})");
+    check("Residue(E^(1/z), {z,0})", //
+        "1");
+  }
+
 }

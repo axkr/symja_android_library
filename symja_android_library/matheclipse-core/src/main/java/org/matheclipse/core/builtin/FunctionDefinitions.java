@@ -350,6 +350,8 @@ public final class FunctionDefinitions {
           .setEvaluator(new org.matheclipse.core.reflection.system.NFourierTransform());
       S.NIntegrate.setEvaluator(new org.matheclipse.core.reflection.system.NIntegrate());
       S.NResidue.setEvaluator(new org.matheclipse.core.reflection.system.NResidue());
+      S.ContourIntegrate
+          .setEvaluator(new org.matheclipse.core.reflection.system.ContourIntegrate());
       S.NonCommutativeMultiply
           .setEvaluator(new org.matheclipse.core.reflection.system.NonCommutativeMultiply());
       S.Normal.setEvaluator(new org.matheclipse.core.reflection.system.Normal());

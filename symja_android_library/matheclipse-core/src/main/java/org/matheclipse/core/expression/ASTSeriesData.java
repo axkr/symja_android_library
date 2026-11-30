@@ -925,6 +925,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (result == null) {
       result = simpleSeries(function, x, x0, n, denominator, direction, engine);
     }
+    if (result == null) {
+      result = poleQuotientSeries(function, x, x0, n, direction, engine);
+    }
 
     if (result != null) {
       int pDen = result.puiseuxDenominator();
@@ -964,6 +967,56 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     }
     return result;
+  }
+
+  /**
+   * The series of <code>Tan(u)</code> or another trigonometric or hyperbolic function at one of
+   * its poles, as a quotient of the series of entire functions of <code>u</code>.
+   *
+   * @return <code>null</code> if the function is no such function or <code>u</code> is not at a
+   *         pole at the expansion point
+   */
+  private static ASTSeriesData poleQuotientSeries(final IExpr function, IExpr x, IExpr x0,
+      final int n, final int direction, EvalEngine engine) {
+    if (!function.isAST1() || function.first().isFree(x)) {
+      return null;
+    }
+    final IExpr u = function.first();
+    final IExpr head = function.head();
+    IExpr numerator = F.C1;
+    final IExpr denominator;
+    if (head == S.Tan) {
+      numerator = F.Sin(u);
+      denominator = F.Cos(u);
+    } else if (head == S.Cot) {
+      numerator = F.Cos(u);
+      denominator = F.Sin(u);
+    } else if (head == S.Sec) {
+      denominator = F.Cos(u);
+    } else if (head == S.Csc) {
+      denominator = F.Sin(u);
+    } else if (head == S.Tanh) {
+      numerator = F.Sinh(u);
+      denominator = F.Cosh(u);
+    } else if (head == S.Coth) {
+      numerator = F.Cosh(u);
+      denominator = F.Sinh(u);
+    } else if (head == S.Sech) {
+      denominator = F.Cosh(u);
+    } else if (head == S.Csch) {
+      denominator = F.Sinh(u);
+    } else {
+      return null;
+    }
+    final IExpr point = engine.evalQuiet(F.subst(u, x, x0));
+    if (!point.isSpecialsFree()
+        || !engine.evalQuiet(F.unaryAST1(head, point)).isDirectedInfinity()) {
+      return null;
+    }
+    // F.Power and F.Times aren't evaluated, which would write the quotient as the function again
+    final IExpr reciprocal = F.Power(denominator, F.CN1);
+    return seriesDataRecursive(numerator.isOne() ? reciprocal : F.Times(numerator, reciprocal), x,
+        x0, n, direction, engine);
   }
 
   /**

@@ -3182,9 +3182,7 @@ public class ExpTrigsFunctions {
         if (F.isExactZero(num)) {
           return F.Indeterminate;
         }
-        if (num.isNegative()) {
-          return engine.evaluate(F.Plus(num.negate().log(), F.Times(CI, S.Pi)));
-        }
+        // log() of a negative number gives Log(-num)+I*Pi at the precision of num
         return num.log();
       }
       if (ast.argSize() == 2) {
