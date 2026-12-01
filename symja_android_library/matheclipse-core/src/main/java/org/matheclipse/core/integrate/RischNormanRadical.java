@@ -14,8 +14,8 @@ import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
- * Parallel (Risch-Norman) integration over a tower of <code>Log</code>, <code>Exp</code> and
- * <code>Tan</code> generators with one square root <code>y = Sqrt(q)</code> in it, after S. Blake,
+ * Parallel (Risch-Norman) integration over a tower of <code>Log</code>, <code>Exp</code>,
+ * <code>Tan</code> and <code>Tanh</code> generators with one square root <code>y = Sqrt(q)</code> in it, after S. Blake,
  * <i>Parallel Integration over Simple Radical Extensions</i> (I and II: mixed towers).
  *
  * <p>
@@ -55,7 +55,7 @@ final class RischNormanRadical {
     IExpr surface;
     /** D(symbol) in terms of x, the generators and (still unreplaced) roots */
     IExpr derivative;
-    /** the head of the building block: Log, Exp or Tan, or null for a flattened root */
+    /** the head of the building block: Log, Exp, Tan or Tanh, or null for a flattened root */
     final ISymbol kind;
 
     Generator(ISymbol symbol, IExpr surface, IExpr derivative, ISymbol kind) {
@@ -293,6 +293,13 @@ final class RischNormanRadical {
         IExpr tan = convert(F.Tan(base.first()));
         return F.Power(F.Plus(F.C1, F.Sqr(tan)), F.ZZ(base.isAST(S.Sec, 2) ? k : -k));
       }
+      if ((base.isAST(S.Sech, 2) || base.isAST(S.Cosh, 2)) && exponent.isInteger()
+          && ((org.matheclipse.core.interfaces.IInteger) exponent).isEven()) {
+        // Sech(u)^(2k) = (1 - Tanh(u)^2)^k and Cosh(u)^(2k) = (1 - Tanh(u)^2)^(-k)
+        int k = exponent.toIntDefault() / 2;
+        IExpr tanh = convert(F.Tanh(base.first()));
+        return F.Power(F.Subtract(F.C1, F.Sqr(tanh)), F.ZZ(base.isAST(S.Sech, 2) ? k : -k));
+      }
       if (exponent.isInteger() || exponent.isRational()) {
         return F.Power(convert(base), exponent);
       }
@@ -307,6 +314,15 @@ final class RischNormanRadical {
     }
     if (expr.isAST(S.Tan, 2)) {
       return generator(expr, S.Tan, convert(expr.first()));
+    }
+    if (expr.isAST(S.Tanh, 2)) {
+      return generator(expr, S.Tanh, convert(expr.first()));
+    }
+    if (expr.isAST(S.Cot, 2)) {
+      return F.Power(convert(F.Tan(expr.first())), F.CN1);
+    }
+    if (expr.isAST(S.Coth, 2)) {
+      return F.Power(convert(F.Tanh(expr.first())), F.CN1);
     }
     throw new Decline();
   }
@@ -328,6 +344,8 @@ final class RischNormanRadical {
       dt = F.Divide(du, u);
     } else if (kind == S.Exp) {
       dt = F.Times(t, du);
+    } else if (kind == S.Tanh) {
+      dt = F.Times(F.Subtract(F.C1, F.Sqr(t)), du);
     } else {
       dt = F.Times(F.Plus(F.C1, F.Sqr(t)), du);
     }
@@ -936,6 +954,10 @@ final class RischNormanRadical {
         terms.add(F.Log(gen.symbol));
       } else if (gen.kind == S.Tan) {
         terms.add(F.Log(F.Plus(F.C1, F.Sqr(gen.symbol))));
+      } else if (gen.kind == S.Tanh) {
+        // the special polynomial 1 - t^2 splits
+        terms.add(F.Log(F.Plus(F.C1, gen.symbol)));
+        terms.add(F.Log(F.Subtract(F.C1, gen.symbol)));
       }
     }
     if (y != null) {

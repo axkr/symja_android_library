@@ -1149,6 +1149,17 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             return result;
           }
         }
+        if (Config.INTEGRATE_ALGORITHMS && RischNorman.isRadicalTangentTower(fx, x)) {
+          // A root of a polynomial beside a tangent, like the derivative of Sqrt(x)*Tan(x)*Tanh(x):
+          // the rules split it into terms which aren't elementary on their own. The radical tower
+          // stage after the rules has the larger budget for what this one leaves.
+          result = quietStage(engine, fx, x, "parallel integration over a radical tower",
+              () -> IntegrateTimeBudget.runWithin(() -> RischNorman.integrate(fx, x, engine),
+                  MachineProfile.millis(Config.INTEGRATE_RISCH_NORMAN_TIMELIMIT_MILLIS)));
+          if (result.isPresent()) {
+            return result;
+          }
+        }
         // A polynomial which is a perfect power is handed to the rules already written as one.
         // Their own rule for this (2007) builds the candidate root as Rt(a0,n) + Rt(an,n)*x, which
         // only ever has a *positive* middle term, so it recognizes (1+x)^2 in 1+2*x+x^2 but not

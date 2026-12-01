@@ -3815,6 +3815,33 @@ public class SimplifyUtil extends VisitorExpr {
         Errors.rethrowsInterruptException(rex);
       }
     }
+    if (!fFullSimplify && (ast.isPlus() || ast.isTimes()) && GammaSimp.isCandidate(ast)) {
+      // a quotient of Gamma values of a variable-free factor, like Gamma(2/3)/Gamma(5/3); a
+      // variable-free expression as a whole gets these rewrites from Simplify itself
+      try {
+        temp = gammaQuotientOfConstants(ast);
+        if (temp.isPresent() && !temp.equals(ast) && sResult.checkLess(temp)) {
+          if (temp.isPlus() || temp.isTimes()) {
+            ast = (IASTMutable) temp;
+          } else {
+            return temp;
+          }
+        }
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+      }
+    }
+    if ((ast.isPlus() || ast.isTimes()) && Hypergeometric2F1BetaFamily.isCandidate(ast, fEngine)) {
+      // F(a,b;b+1;z) beside its derivative F(a+1,b+1;b+2;z): one first order relation joins them
+      temp = hypergeometricBetaFamily(ast, sResult);
+      if (temp.isPresent()) {
+        if (temp.isPlus() || temp.isTimes()) {
+          ast = (IASTMutable) temp;
+        } else {
+          return temp;
+        }
+      }
+    }
     if (ast.isPower() || ast.isTimes()) {
       temp = negativeBaseExponentSplit(ast);
       // ties are taken: (-1)^(1+x)*a and -(-1)^x*a cost the same, the number goes out front
@@ -3853,6 +3880,218 @@ public class SimplifyUtil extends VisitorExpr {
     }
     functionExpand(ast, sResult);
     return sResult.result;
+  }
+
+  /**
+   * The Gamma quotients of a variable-free sum or product, or of the variable-free factors of a
+   * product, combined: <code>5/4*Gamma(5/4)/Gamma(9/4)</code> is <code>1</code>.
+   *
+   * @return the evaluated result or {@link F#NIL} if there are no such factors
+   */
+  private @AllowNIL IExpr gammaQuotientOfConstants(IAST ast) {
+    if (ast.isNumericFunction(true)) {
+      return eval(GammaSimp.combsimp(ast));
+    }
+    if (!ast.isTimes()) {
+      return F.NIL;
+    }
+    IASTAppendable constants = F.TimesAlloc(ast.argSize());
+    IASTAppendable rest = F.TimesAlloc(ast.argSize());
+    for (IExpr factor : ast) {
+      (factor.isNumericFunction(true) ? constants : rest).append(factor);
+    }
+    if (constants.argSize() < 2 || !GammaSimp.isCandidate(constants)) {
+      return F.NIL;
+    }
+    IExpr combined = eval(GammaSimp.combsimp(constants));
+    if (combined.equals(constants)) {
+      return F.NIL;
+    }
+    return eval(F.Times(combined, rest));
+  }
+
+  /**
+   * A sum with <code>Sinc(u)</code> beside a trigonometric function of the same <code>u</code>, or
+   * with an inverse hyperbolic function beside a <code>Log</code>, or with a root of a sum with a
+   * rational content: the first written as <code>Sin(u)/u</code>, the second as the logarithm which
+   * it is for every complex argument (<code>ArcSinh(u) == Log(u + Sqrt(1 + u^2))</code>), the third
+   * with the content taken out, so that the terms can cancel.
+   *
+   * @return <code>0</code> or a smaller sum, otherwise {@link F#NIL}
+   */
+  private @AllowNIL IExpr elementaryForms(IASTMutable plusAST, SimplifiedResult sResult) {
+    if (plusAST.leafCount() > 1000) {
+      return F.NIL;
+    }
+    final java.util.Set<IExpr> trigArguments = new java.util.HashSet<IExpr>();
+    final boolean[] found = new boolean[4];
+    final java.util.Set<IExpr> radicands = new java.util.HashSet<IExpr>();
+    plusAST.isFree(e -> {
+      if (e.isPower() && e.exponent().isFraction() && e.base().isPlus()) {
+        radicands.add(e.base());
+      } else if (e.isAST1()) {
+        IExpr h = e.head();
+        if (h == S.Sinc) {
+          found[0] = true;
+        } else if (h == S.Sin || h == S.Cos || h == S.Tan || h == S.Cot || h == S.Csc
+            || h == S.Sec) {
+          trigArguments.add(e.first());
+        } else if (h == S.ArcSinh || h == S.ArcCosh || h == S.ArcTanh || h == S.ArcCoth) {
+          found[1] = true;
+        } else if (h == S.Log) {
+          found[2] = true;
+        }
+      }
+      return false;
+    }, true);
+    final boolean sinc = found[0] && !trigArguments.isEmpty();
+    final boolean arcHyperbolic = found[1] && found[2];
+    // a root whose radicand without its content is the radicand of another root of the sum
+    final java.util.Map<IExpr, IExpr> contents = new java.util.HashMap<IExpr, IExpr>();
+    // every radicand without its content, computed once
+    final java.util.Map<IExpr, IExpr> primitives = new java.util.HashMap<IExpr, IExpr>();
+    if (radicands.size() >= 2) {
+      final java.util.Map<IExpr, IExpr> radicandContents = new java.util.HashMap<IExpr, IExpr>();
+      for (IExpr base : radicands) {
+        IExpr c = radicandContent(base);
+        if (c.isPresent()) {
+          radicandContents.put(base, c);
+          primitives.put(base, eval(F.Expand(F.Divide(base, c))));
+        } else {
+          primitives.put(base, base);
+        }
+      }
+      for (java.util.Map.Entry<IExpr, IExpr> entry : radicandContents.entrySet()) {
+        final IExpr base = entry.getKey();
+        final IExpr primitive = primitives.get(base);
+        if (radicands.contains(primitive) || primitives.entrySet().stream()
+            .anyMatch(other -> other.getKey() != base && primitive.equals(other.getValue()))) {
+          contents.put(base, entry.getValue());
+        }
+      }
+    }
+    final boolean content = !contents.isEmpty();
+    if (!sinc && !arcHyperbolic && !content) {
+      return F.NIL;
+    }
+    try {
+      IExpr rewritten = plusAST.replaceAll(e -> {
+        if (sinc && e.isAST(S.Sinc, 2) && trigArguments.contains(e.first())) {
+          return F.Times(F.Sin(e.first()), F.Power(e.first(), F.CN1));
+        }
+        if (arcHyperbolic && e.isAST1() && (e.isAST(S.ArcSinh, 2) || e.isAST(S.ArcCosh, 2)
+            || e.isAST(S.ArcTanh, 2) || e.isAST(S.ArcCoth, 2))) {
+          IExpr log = eval(F.TrigToExp(e));
+          return log.isFree(e.head(), true) ? log : F.NIL;
+        }
+        if (content && e.isPower() && e.exponent().isFraction()) {
+          IExpr c = contents.get(e.base());
+          if (c != null) {
+            return F.Times(F.Power(c, e.exponent()),
+                F.Power(primitives.get(e.base()), e.exponent()));
+          }
+        }
+        return F.NIL;
+      });
+      if (rewritten.isNIL()) {
+        return F.NIL;
+      }
+      IExpr evaluated = eval(rewritten);
+      for (IExpr candidate : new IExpr[] {evaluated, eval(F.Together(evaluated))}) {
+        if (candidate.isZero()) {
+          return candidate;
+        }
+        if (sResult.checkLess(candidate)) {
+          return sResult.result;
+        }
+      }
+      if (!arcHyperbolic && !sinc) {
+        return F.NIL;
+      }
+      // Log(1+u/2) beside Log(2+u): the logarithms cancel only over their content; Sin(u)*Cos(u)/u
+      // beside Sin(2*u)/u: the trigonometric functions cancel only after an expansion. The
+      // rewritten sum has no inverse hyperbolic function and no rewritten Sinc left for this step
+      IExpr simplified = simplifyWithTheseSettings(evaluated);
+      if (simplified.isZero() || sResult.checkLess(simplified)) {
+        return simplified.isZero() ? simplified : sResult.result;
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * A complete simplification of <code>expr</code> with the complexity function and the mode of
+   * this run; the assumptions are the engine's.
+   *
+   * @return the simplified expression, or <code>expr</code> itself if nothing is simpler
+   */
+  private IExpr simplifyWithTheseSettings(IExpr expr) {
+    IExpr simplified = simplifyStep(expr, F.NIL, fComplexityFunction,
+        fComplexityFunction.apply(expr), fFullSimplify, fFullSimplifyFunction, fNoApart, fEngine);
+    return simplified.orElse(expr);
+  }
+
+  /**
+   * The positive rational content of a sum, the gcd of the numbers of its terms, if it isn't
+   * <code>1</code>: <code>(5+5*y^3)^(1/3) == 5^(1/3)*(1+y^3)^(1/3)</code> for every complex
+   * <code>y</code>.
+   *
+   * @return {@link F#NIL} for content <code>1</code> or a base which isn't a sum
+   */
+  private static @AllowNIL IExpr radicandContent(IExpr base) {
+    if (!base.isPlus() || base.argSize() > 32) {
+      return F.NIL;
+    }
+    IInteger numerator = F.C0;
+    IInteger denominator = F.C1;
+    for (IExpr term : (IAST) base) {
+      IExpr number = term.isRational() ? term
+          : term.isTimes() && term.first().isRational() ? term.first() : F.C1;
+      IRational r = ((IRational) number).abs();
+      numerator = numerator.gcd(r.numerator());
+      denominator = denominator.lcm(r.denominator());
+    }
+    IRational c = F.QQ(numerator, denominator);
+    return c.isOne() || c.isZero() ? F.NIL : c;
+  }
+
+  /**
+   * The calls <code>Hypergeometric2F1(a, b, b+1, z)</code> of <code>ast</code> written through
+   * one of them, see {@link Hypergeometric2F1BetaFamily}; as it evaluates, expanded or over a
+   * common denominator.
+   *
+   * @return the simplest of these forms if it is not larger than <code>ast</code>, otherwise
+   *         {@link F#NIL}
+   */
+  private @AllowNIL IExpr hypergeometricBetaFamily(IASTMutable ast, SimplifiedResult sResult) {
+    try {
+      IExpr rewritten = Hypergeometric2F1BetaFamily.rewrite(ast, fEngine);
+      if (rewritten.isNIL()) {
+        return F.NIL;
+      }
+      IExpr evaluated = eval(rewritten);
+      boolean found = false;
+      for (IExpr candidate : new IExpr[] {evaluated, eval(F.Expand(evaluated)),
+          eval(F.Together(evaluated))}) {
+        if (candidate.isZero()) {
+          return candidate;
+        }
+        found |= sResult.checkLessEqual(candidate);
+      }
+      // the relations bring Gamma quotients and powers together which only the rewrites of the
+      // whole expression simplify; the joined calls leave no second member for this step
+      IExpr simplified = simplifyWithTheseSettings(evaluated);
+      if (simplified.isZero()) {
+        return simplified;
+      }
+      found |= sResult.checkLessEqual(simplified);
+      return found ? sResult.result : F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
   }
 
   /**
@@ -3914,7 +4153,11 @@ public class SimplifyUtil extends VisitorExpr {
         return withoutZero;
       }
     }
-    IExpr temp = tryArg1IsOnePlus(plusAST, sResult);
+    IExpr temp = elementaryForms(plusAST, sResult);
+    if (temp.isPresent()) {
+      return temp;
+    }
+    temp = tryArg1IsOnePlus(plusAST, sResult);
     if (temp.isPresent()) {
       return temp;
     }
