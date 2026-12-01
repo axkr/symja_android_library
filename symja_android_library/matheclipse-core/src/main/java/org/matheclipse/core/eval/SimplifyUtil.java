@@ -4028,10 +4028,25 @@ public class SimplifyUtil extends VisitorExpr {
    * @return the simplified expression, or <code>expr</code> itself if nothing is simpler
    */
   private IExpr simplifyWithTheseSettings(IExpr expr) {
-    IExpr simplified = simplifyStep(expr, F.NIL, fComplexityFunction,
-        fComplexityFunction.apply(expr), fFullSimplify, fFullSimplifyFunction, fNoApart, fEngine);
-    return simplified.orElse(expr);
+    // Not nested: the simplification can bring back the form which started it, as FullSimplify
+    // turns Log(5)+Log((1+Cos(x))/(1-Cos(x)))/2 back into Log(5)+ArcTanh(Cos(x)) for 0<x<Pi
+    if (IN_SIMPLIFY_WITH_THESE_SETTINGS.get()) {
+      return expr;
+    }
+    IN_SIMPLIFY_WITH_THESE_SETTINGS.set(Boolean.TRUE);
+    try {
+      IExpr simplified = simplifyStep(expr, F.NIL, fComplexityFunction,
+          fComplexityFunction.apply(expr), fFullSimplify, fFullSimplifyFunction, fNoApart,
+          fEngine);
+      return simplified.orElse(expr);
+    } finally {
+      IN_SIMPLIFY_WITH_THESE_SETTINGS.set(Boolean.FALSE);
+    }
   }
+
+  /** Set while {@link #simplifyWithTheseSettings(IExpr)} runs on this thread. */
+  private static final ThreadLocal<Boolean> IN_SIMPLIFY_WITH_THESE_SETTINGS =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   /**
    * The positive rational content of a sum, the gcd of the numbers of its terms, if it isn't
