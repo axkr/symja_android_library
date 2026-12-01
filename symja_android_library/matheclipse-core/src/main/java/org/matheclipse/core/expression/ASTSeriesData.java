@@ -902,6 +902,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     } else if (function.isAST(S.QPochhammer, 3) && n >= 0
         && (result = qPochhammerSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // the infinite product truncated where its factors are 1 up to the order n
+    } else if (function.isAST(S.EllipticTheta, 4) && n >= 0
+        && (result = ellipticThetaSeries((IAST) function, x, x0, n, direction, engine)) != null) {
+      // the q-series truncated where its terms are beyond the order n
     } else if (function.isAST2() && n >= 0 && function.first().isInteger()
         && (result = specialFunctionSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // from the power series of the function: its derivatives at 0 are no closed forms
@@ -1126,6 +1129,59 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       result = result.plusPS(aPower.times(c));
     }
     return factorCoefficients(result, n, engine);
+  }
+
+  /**
+   * The series of <code>EllipticTheta(a, z, q)</code> where <code>z</code> is free of
+   * <code>x</code> and the nome <code>q</code> vanishes at the expansion point, from the q-series
+   * <ul>
+   * <li><code>EllipticTheta(1, z, q) == 2*q^(1/4)*Sum((-1)^k*q^(k*(k+1))*Sin((2*k+1)*z), {k, 0, Infinity})</code></li>
+   * <li><code>EllipticTheta(2, z, q) == 2*q^(1/4)*Sum(q^(k*(k+1))*Cos((2*k+1)*z), {k, 0, Infinity})</code></li>
+   * <li><code>EllipticTheta(3, z, q) == 1 + 2*Sum(q^(k^2)*Cos(2*k*z), {k, 1, Infinity})</code></li>
+   * <li><code>EllipticTheta(4, z, q) == 1 + 2*Sum((-1)^k*q^(k^2)*Cos(2*k*z), {k, 1, Infinity})</code></li>
+   * </ul>
+   * truncated after the last term whose order is at most <code>n</code>.
+   *
+   * @return <code>null</code> if <code>q</code> doesn't vanish at the point
+   */
+  private static ASTSeriesData ellipticThetaSeries(final IAST function, IExpr x, IExpr x0,
+      final int n, final int direction, EvalEngine engine) {
+    final int a = function.arg1().toIntDefault();
+    final IExpr z = function.arg2();
+    final IExpr q = function.arg3();
+    if (a < 1 || a > 4 || !z.isFree(x) || q.isFree(x)) {
+      return null;
+    }
+    ASTSeriesData qSeries = seriesDataRecursive(q, x, x0, n, direction, engine);
+    if (qSeries == null || qSeries.puiseuxDenominator() != 1) {
+      return null;
+    }
+    int leadQ = actualMinExponent(qSeries);
+    if (!F.isPresent(leadQ) || leadQ < 1) {
+      return null;
+    }
+    final IASTAppendable sum = F.PlusAlloc(8);
+    if (a >= 3) {
+      sum.append(F.C1);
+      for (long k = 1; leadQ * k * k <= n; k++) {
+        engine.checkTimeLimit();
+        IExpr sign = a == 4 && (k & 1L) == 1L ? F.CN2 : F.C2;
+        sum.append(F.Times(sign, F.Power(q, F.ZZ(k * k)), F.Cos(F.Times(F.ZZ(2 * k), z))));
+      }
+    } else {
+      for (long k = 0; leadQ * k * (k + 1) <= n; k++) {
+        engine.checkTimeLimit();
+        IExpr sign = a == 1 && (k & 1L) == 1L ? F.CN1 : F.C1;
+        IExpr angle = F.Times(F.ZZ(2 * k + 1), z);
+        sum.append(F.Times(sign, F.Power(q, F.ZZ(k * (k + 1))),
+            a == 1 ? F.Sin(angle) : F.Cos(angle)));
+      }
+    }
+    IExpr qSum = engine.evaluate(sum);
+    if (a <= 2) {
+      qSum = engine.evaluate(F.Times(F.C2, F.Power(q, F.C1D4), qSum));
+    }
+    return seriesDataRecursive(qSum, x, x0, n, direction, engine);
   }
 
   /** Factors the symbolic coefficients of <code>series</code> up to the order <code>n</code>. */

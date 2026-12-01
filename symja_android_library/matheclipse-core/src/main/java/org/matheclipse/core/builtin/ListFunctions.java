@@ -7949,6 +7949,26 @@ public final class ListFunctions {
       }
 
       IAST list = (IAST) arg1;
+      if (ast.isAST3()) {
+        IExpr spec = engine.evaluate(ast.arg3());
+        if (!isRifflePositions(spec)) {
+          // `1` is not a valid `2` specification.
+          return Errors.printMessage(S.Riffle, "bspec", F.list(spec, F.stringx("position")),
+              engine);
+        }
+        if (arg2.isList() && arg2.isEmpty()) {
+          // nothing to insert, as in the two argument form
+          return list;
+        }
+        IExpr result = riffleAtPositions(list, arg2, (IAST) spec);
+        if (result.isNIL()) {
+          // The start and end positions and the spacing between riffled elements given in `1`
+          // cannot be satisfied for the input list of length `2`.
+          return Errors.printMessage(S.Riffle, "inclen", F.list(spec, F.ZZ(list.argSize())),
+              engine);
+        }
+        return result;
+      }
       if (arg2.isASTOrAssociation()) {
         return riffleAST(list, (IAST) arg2);
       } else {
@@ -7956,9 +7976,83 @@ public final class ListFunctions {
       }
     }
 
+    /**
+     * Test if <code>spec</code> is <code>{imin, imax, n}</code> with non-zero machine integers
+     * <code>imin</code> and <code>imax</code> and a positive machine integer <code>n</code>.
+     */
+    private static boolean isRifflePositions(IExpr spec) {
+      if (!spec.isList3()) {
+        return false;
+      }
+      final int imin = spec.first().toIntDefault();
+      final int imax = spec.second().toIntDefault();
+      final int step = spec.last().toIntDefault();
+      return imin != 0 && imax != 0 && step >= 1 && F.isPresent(imin) && F.isPresent(imax);
+    }
+
+    /**
+     * <code>Riffle(list, x, {imin, imax, n})</code>: the result has <code>x</code> at all the
+     * positions <code>imin, imin+n, imin+2*n, ...</code> up to <code>imax</code> and the elements
+     * of <code>list</code> in order at the other positions. A negative position counts from the end
+     * of the result, whose length is the length of <code>list</code> plus the number of
+     * insertions; <code>imax</code> has to be a position of the result. The elements of a list
+     * <code>x</code> are inserted cyclically. <code>{2, -2, 2}</code> is the two argument form.
+     *
+     * @param spec a list <code>{imin, imax, n}</code> of machine integers, see
+     *        {@link #isRifflePositions(IExpr)}
+     * @param x the element or the non-empty list of elements to insert
+     * @return {@link F#NIL} if no number of insertions satisfies the specification, or if the number
+     *         isn't unique: with <code>n == 1</code>, <code>imin &gt; 0</code> and
+     *         <code>imax &lt; 0</code> every long enough run of insertions at the end may do
+     */
+    private static @AllowNIL IExpr riffleAtPositions(IAST list, IExpr x, IAST spec) {
+      final int imin = spec.arg1().toIntDefault();
+      final int imax = spec.arg2().toIntDefault();
+      final int step = spec.arg3().toIntDefault();
+      final int m = list.argSize();
+      final IAST xs = x.isList() ? (IAST) x : null;
+      // a bound of the insertions: with n >= 2 at most m+1, with n == 1 at most |imin| or imax
+      final long maxInsertions = (long) m + 1L + Math.abs((long) imin) + Math.abs((long) imax);
+      if (maxInsertions > Math.min(Config.MAX_AST_SIZE, 1_000_000)) {
+        return F.NIL;
+      }
+      int insertions = -1;
+      for (int r = (int) maxInsertions; r >= 0; r--) {
+        final long length = (long) m + r;
+        final long first = imin > 0 ? imin : length + 1 + imin;
+        final long last = imax > 0 ? imax : length + 1 + imax;
+        if (first < 1 || last > length || last < 0) {
+          continue;
+        }
+        // r positions first, first+step, ... are <= last and the next one is beyond it
+        if (first + (long) (r - 1) * step <= last && last < first + (long) r * step) {
+          insertions = r;
+          break;
+        }
+      }
+      if (insertions < 0 || insertions == maxInsertions) {
+        // the bound itself satisfies the specification only if every larger number does too
+        return F.NIL;
+      }
+      final int length = m + insertions;
+      final int first = imin > 0 ? imin : length + 1 + imin;
+      IASTAppendable result = list.copyHead(length + 1);
+      int listIndex = 1;
+      int inserted = 0;
+      for (int position = 1; position <= length; position++) {
+        if (inserted < insertions && position == first + inserted * step) {
+          result.append(xs == null ? x : xs.get(inserted % xs.argSize() + 1));
+          inserted++;
+        } else {
+          result.append(list.get(listIndex++));
+        }
+      }
+      return result;
+    }
+
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     public static IExpr riffleAtom(IAST arg1, final IExpr arg2) {

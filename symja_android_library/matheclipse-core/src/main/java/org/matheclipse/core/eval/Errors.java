@@ -345,6 +345,8 @@ public class Errors {
       "imgarray",
       "The specified argument `1` should be an array of rank 3 or 4 with machine-sized numbers or a list of images of consistent dimension and color space.", //
       "imgtype", "`1` is not a valid image type; Bit, Byte, Bit16, Real32 or Real64 expected.", //
+      "inclen",
+      "The start and end positions and the spacing between riffled elements given in `1` cannot be satisfied for the input list of length `2`.", //
       "incomp", "Expressions `1` and `2` have incompatible shapes.", //
       "incompCF", "Warning: `1` terminated before `2` terms.", //
       "incpt", "incompatible elements in `1` cannot be joined.", //

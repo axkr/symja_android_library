@@ -38955,6 +38955,54 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testRifflePositions() {
+    // {imin, imax, n}: x at imin, imin+n, ... up to imax; a negative position counts from the end
+    check("Riffle({p, q, r, s}, t, {2, -1, 2})", //
+        "{p,t,q,t,r,t,s,t}");
+    check("Riffle({p, q, r, s}, t, {1, -1, 2})", //
+        "{t,p,t,q,t,r,t,s,t}");
+    check("Riffle({p, q, r, s}, t, {2, 5, 2})", //
+        "{p,t,q,t,r,s}");
+    // the two argument form
+    check("Riffle({p, q, r, s}, t, {2, -2, 2})", //
+        "{p,t,q,t,r,t,s}");
+    check("Riffle({p, q, r, s}, t, {3, -1, 3})", //
+        "{p,q,t,r,s,t}");
+    // a list is inserted cyclically
+    check("Riffle({p, q, r, s}, {u, v}, {2, -1, 2})", //
+        "{p,u,q,v,r,u,s,v}");
+    check("Riffle({p, q, r, s}, {u, v, w}, {1, -1, 2})", //
+        "{u,p,v,q,w,r,u,s,v}");
+    check("Riffle({p, q, r}, t, {-2, -1, 1})", //
+        "{p,q,r,t,t}");
+    check("Riffle({}, t, {1, -1, 2})", //
+        "{t}");
+    check("Riffle({p}, t, {2, -2, 2})", //
+        "{p}");
+    // imax beyond the result, or no number of insertions reaches it
+    check("Riffle({p, q, r}, t, {5, 9, 2})", //
+        "Riffle({p,q,r},t,{5,9,2})");
+    check("Riffle({p, q}, t, {1, -1, 1})", //
+        "Riffle({p,q},t,{1,-1,1})");
+    // every run of insertions at the end fits: no unique result
+    check("Riffle({p, q}, t, {3, -1, 1})", //
+        "Riffle({p,q},t,{3,-1,1})");
+    check("Riffle({p, q, r}, t, {2, 3, 1})", //
+        "{p,t,t,q,r}");
+    // nothing to insert
+    check("Riffle({p, q}, {}, {2, -1, 2})", //
+        "{p,q}");
+    check("Riffle({p, q}, t, u)", //
+        "Riffle({p,q},t,u)");
+    check("Riffle({p, q}, t, {1, 2})", //
+        "Riffle({p,q},t,{1,2})");
+    check("Riffle({p, q, r}, t, {0, 3, 1})", //
+        "Riffle({p,q,r},t,{0,3,1})");
+    check("Accumulate(Apply(Times, Partition(Riffle({2, 3, 5, 7}^2, {1, -1}, {2, -1, 2}), 2), {1}))", //
+        "{4,-5,20,-29}");
+  }
+
+  @Test
   public void testRogersTanimotoDissimilarity() {
     check("RogersTanimotoDissimilarity({1, 0, 1, 1, 0}, {1, 1, 0, 1, 1})", //
         "3/4");
