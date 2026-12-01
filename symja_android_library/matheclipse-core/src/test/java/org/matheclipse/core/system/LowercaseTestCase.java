@@ -16359,14 +16359,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testRootNormalForm() {
     // a positive leading coefficient
+    check("Root(-3*#^5 + 2*# - 2 &, 1)", //
+        "Root(2-2*#1+3*#1^5&,1,0)");
+    // -1 is the only real root of the reducible 3*#^5-#+2
     check("Root(-3*#^5 + # - 2 &, 1)", //
-        "Root(2-#1+3*#1^5&,1,0)");
+        "-1");
     // integer coefficients
+    check("Root(#^5/3 + #/3 - 1/6 &, 1)", //
+        "Root(-1+2*#1+2*#1^5&,1,0)");
+    // 1 is the only real root of the reducible 2*#^5+#-3
     check("Root(#^5/3 + #/6 - 1/2 &, 1)", //
-        "Root(-3+#1+2*#1^5&,1,0)");
+        "1");
     // without a common factor
-    check("Root(4*#^5 - 2*# + 6 &, 1)", //
-        "Root(3-#1+2*#1^5&,1,0)");
+    check("Root(9*#^5 + 6*# - 6 &, 1)", //
+        "Root(-2+2*#1+3*#1^5&,1,0)");
   }
 
   @Test
@@ -33595,7 +33601,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{-1/Sqrt(-e/d)+x,{0,-1/(2*d*e^2*Sqrt(-e/d))}}");
 
     check("PolynomialExtendedGCD(e*x^2+d,-2*d*e^2*Sqrt(-e/d)*x+2*d*e^2,z)", //
-        "{1,{0,1/(2*d*e^2-2*d*e^2*Sqrt(-e/d)*x)}}");
+        "{1,{1/(d+e*x^2),0}}");
     check("PolynomialExtendedGCD(e*x^2+d,-2*d*e^2*Sqrt(-e/d)*x+2*d*e^2,Infinity)", //
         "PolynomialExtendedGCD(e*x^2+d,-2*d*e^2*Sqrt(-e/d)*x+2*d*e^2,Infinity)");
     check("PolynomialExtendedGCD({},3*x,f(x,y))", //
@@ -33605,13 +33611,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PolynomialExtendedGCD(Infinity,3*x,f(x,y))", //
         "PolynomialExtendedGCD(Infinity,3*x,f(x,y))");
     check("PolynomialExtendedGCD(2*x^2+3,3*x,f(x,y))", //
-        "{1,{0,1/(3*x)}}");
+        "{1,{1/(3+2*x^2),0}}");
     check("PolynomialExtendedGCD(a[x],b[x],x)", //
         "{b(x),{0,1}}");
     check("PolynomialExtendedGCD(a[x],b,x)", //
         "{1,{0,1/b}}");
     check("PolynomialExtendedGCD(a,b,x)", //
-        "{1,{0,1/b}}");
+        "{1,{1/a,0}}");
 
     // TODO make result consistent with PolynomiaGCD
     // the GCD is the root of the linear argument, i.e. x == 1/Sqrt(-e/d). That is a square root

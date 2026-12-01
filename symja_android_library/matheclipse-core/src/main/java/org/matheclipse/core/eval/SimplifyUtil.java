@@ -1303,6 +1303,21 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   /**
+   * Test if <code>expr</code> is real, by itself or under the assumptions of the evaluation. A
+   * numeric expression counts only if it is real by itself.
+   */
+  private boolean isProvablyReal(IExpr expr) {
+    if (expr.isRealResult()) {
+      return true;
+    }
+    if (fEngine.getAssumptions() == null || expr.isNumericFunction(true)) {
+      return false;
+    }
+    return fRealCache.computeIfAbsent(expr,
+        e -> fEngine.evalTrue(F.Refine(F.Element(e, S.Reals))));
+  }
+
+  /**
    * Decide whether <code>Log(z) + Log(w) == Log(z*w)</code> holds, and return the evaluated product
    * if it does.
    *
@@ -1339,6 +1354,12 @@ public class SimplifyUtil extends VisitorExpr {
    */
   private boolean isNotNegativeReal(IExpr z) {
     if (z.isPositiveResult()) {
+      return true;
+    }
+    if (z.isPower() && z.exponent().isInteger() && ((IInteger) z.exponent()).isEven()
+        && isProvablyReal(z.base())) {
+      // an even power of a real number is not negative: Log(Sec(u)^2) + Log(Cos(u)^2) folds for a
+      // real u only; for Re(u) == Pi/2 and Im(u) != 0 the square Cos(u)^2 is a negative real
       return true;
     }
     if (!z.isNumericFunction(true)) {
@@ -1433,6 +1454,9 @@ public class SimplifyUtil extends VisitorExpr {
 
   /** The results of {@link #isProvablyPositive(IExpr)} under the assumptions of this call. */
   private final Map<IExpr, Boolean> fPositiveCache = new HashMap<>();
+
+  /** Memoizes {@link #isProvablyReal(IExpr)} under the assumptions of the evaluation. */
+  private final Map<IExpr, Boolean> fRealCache = new HashMap<>();
 
   private IExpr eval(IExpr a) {
     return fEngine.evaluate(a);
@@ -3815,6 +3839,13 @@ public class SimplifyUtil extends VisitorExpr {
         Errors.rethrowsInterruptException(rex);
       }
     }
+    if ((ast.isPlus() || ast.isTimes()) && ast.isNumericFunction(true)) {
+      // an algebraic constant which is a rational number, like Cos(Pi/7)-Cos(2*Pi/7)+Cos(3*Pi/7)
+      temp = rationalAlgebraicConstant(ast);
+      if (temp.isPresent()) {
+        return temp;
+      }
+    }
     if (!fFullSimplify && (ast.isPlus() || ast.isTimes()) && GammaSimp.isCandidate(ast)) {
       // a quotient of Gamma values of a variable-free factor, like Gamma(2/3)/Gamma(5/3); a
       // variable-free expression as a whole gets these rewrites from Simplify itself
@@ -3880,6 +3911,34 @@ public class SimplifyUtil extends VisitorExpr {
     }
     functionExpand(ast, sResult);
     return sResult.result;
+  }
+
+  /**
+   * The value of an algebraic constant if it is a rational number: a constant of trigonometric
+   * functions of rational multiples of <code>Pi</code>, see {@link RationalAngleConstants}, or one
+   * with <code>Root</code> objects, whose minimal polynomial is linear. Both decisions are exact.
+   *
+   * @return the rational value or {@link F#NIL}
+   */
+  private @AllowNIL IExpr rationalAlgebraicConstant(IAST ast) {
+    final boolean trigonometric = RationalAngleConstants.isCandidate(ast);
+    if (!trigonometric
+        && (ast.leafCount() > 400 || ast.isFree(x -> x.isAST(S.Root), true))) {
+      return F.NIL;
+    }
+    // a step on the way: a constant which takes too long keeps its form
+    return TimeLimits.callOrNil(fEngine, () -> {
+      try {
+        if (trigonometric) {
+          return RationalAngleConstants.rationalValue(ast, fEngine);
+        }
+        IExpr reduced = eval(F.Quiet(F.RootReduce(ast)));
+        return reduced.isRational() ? reduced : F.NIL;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+    }, ALGEBRAIC_ZERO_MILLIS);
   }
 
   /**

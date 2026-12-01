@@ -4316,14 +4316,13 @@ public class Algebra {
       }
       try {
         IExpr variable = variables.get(1);
-        if (expr1.isFree(variable) || expr2.isFree(variable)) {
-          IASTAppendable list = F.ListAlloc(2);
-          list.append(F.C1);
-          IASTAppendable subList = F.ListAlloc(2);
-          subList.append(F.C0);
-          subList.append(F.Power(expr2, F.CN1));
-          list.append(subList);
-          return list;
+        // a nonzero constant is a unit: 1 == (1/c)*c + 0*p with the inverse at the constant, at the
+        // first one if both are constants
+        if (expr1.isFree(variable) && !expr1.isZero()) {
+          return F.list(F.C1, F.list(F.Power(expr1, F.CN1), F.C0));
+        }
+        if (expr2.isFree(variable) && !expr2.isZero()) {
+          return F.list(F.C1, F.list(F.C0, F.Power(expr2, F.CN1)));
         }
         if (!expr1.isPolynomial(variables) && !expr2.isPolynomial(variables)) {
           IASTAppendable list = F.ListAlloc(2);
@@ -4345,6 +4344,13 @@ public class Algebra {
           return polynomialExtendedExpr(expr1, expr2, variables, engine);
         }
         GenPolynomial<BigRational>[] result = poly1.egcd(poly2);
+        if (!result[0].isZERO() && !result[0].leadingBaseCoefficient().isONE()) {
+          // a zero argument returns the other one as it stands: make the gcd monic
+          BigRational inverse = result[0].leadingBaseCoefficient().inverse();
+          for (int i = 0; i < 3; i++) {
+            result[i] = result[i].multiply(inverse);
+          }
+        }
         IASTAppendable list = F.ListAlloc(2);
         list.append(jas.rationalPoly2Expr(result[0], true));
         IASTAppendable subList = F.ListAlloc(2);

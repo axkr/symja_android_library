@@ -3,7 +3,6 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.numbertheory.AlgebraicNumberField;
 
-import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.CompareUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -67,8 +66,8 @@ public class RootReduce extends AbstractFunctionEvaluator {
     try {
       // Only attempt if the expression is numeric (no free symbolic variables)
       // i.e. it's a closed-form algebraic number expression
-      VariablesSet vars = new VariablesSet(arg1);
-      if (!vars.isEmpty() && !AlgebraicNumberField.isObject(arg1)) {
+      // the slot of the polynomial of a Root object is no variable of the number
+      if (!arg1.isNumericFunction(true) && !AlgebraicNumberField.isObject(arg1)) {
         // has symbolic variables - there's nothing to reduce, so RootReduce is the identity here
         return arg1;
       }
