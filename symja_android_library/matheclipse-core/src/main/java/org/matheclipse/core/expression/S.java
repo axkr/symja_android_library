@@ -5624,6 +5624,15 @@ public class S {
   public final static IBuiltInSymbol ColumnForm = S.initFinalSymbol("ColumnForm", ID.ColumnForm);
 
   /**
+   * ColumnKeys(x) - TODO describe `ColumnKeys`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ColumnKeys.md">ColumnKeys
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ColumnKeys = S.initFinalSymbol("ColumnKeys", ID.ColumnKeys);
+
+  /**
    * ColumnSpacings(x) - TODO describe `ColumnSpacings`.
    * 
    * @see <a href=
@@ -31666,6 +31675,25 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol Tabular = S.initFinalSymbol("Tabular", ID.Tabular);
+
+  /**
+   * TabularColumn(x) - TODO describe `TabularColumn`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/TabularColumn.md">TabularColumn
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol TabularColumn =
+      S.initFinalSymbol("TabularColumn", ID.TabularColumn);
+
+  /**
+   * TabularRow(x) - TODO describe `TabularRow`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/TabularRow.md">TabularRow
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol TabularRow = S.initFinalSymbol("TabularRow", ID.TabularRow);
 
   /**
    * TabView(x) - TODO describe `TabView`.
