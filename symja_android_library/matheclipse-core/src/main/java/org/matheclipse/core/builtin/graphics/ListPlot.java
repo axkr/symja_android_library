@@ -398,9 +398,38 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+    // an automatic range reaches to an AxesOrigin outside it, so that the axes cross in the picture
+    IExpr axesOrigin = GraphicsOptions.optionValue(originalAST, S.AxesOrigin, F.NIL);
+    if (axesOrigin.isList2()) {
+      if (xSpec == S.Automatic) {
+        xRange = reaching(xRange, axesOrigin.first().evalfNaN());
+      }
+      if (ySpec == S.Automatic) {
+        yRange = reaching(yRange, axesOrigin.second().evalfNaN());
+      }
+    }
     return withPlotRange(graphics, originalAST, xRange,
         xAuto ? RESOLVED_AXIS_PADDING : resolvedAxisPadding(xSpec, xRange), yRange,
         yAuto ? RESOLVED_AXIS_PADDING : resolvedAxisPadding(ySpec, yRange));
+  }
+
+  /** The numeric range <code>{min, max}</code> widened to hold <code>value</code>. */
+  protected static IExpr reaching(IExpr range, double value) {
+    if (!range.isList2() || !Double.isFinite(value)) {
+      return range;
+    }
+    double min = range.first().evalfNaN();
+    double max = range.second().evalfNaN();
+    if (!Double.isFinite(min) || !Double.isFinite(max)) {
+      return range;
+    }
+    if (value < min) {
+      return F.list(F.num(value), range.second());
+    }
+    if (value > max) {
+      return F.list(range.first(), F.num(value));
+    }
+    return range;
   }
 
   /** The plot of an empty data list: no primitives, the range from {@link #withEmptyPlotRange}. */
@@ -873,17 +902,26 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     if (arg1.isListOfLists()) {
       IAST listOfLists = (IAST) arg1;
       final IASTAppendable graphicsPrimitives = F.ListAlloc();
+      // the curves one function of a plot drew share its style
+      final int[] groups = graphicsOptions.curveGroups() != null
+          && graphicsOptions.curveGroups().length == listOfLists.size()
+              ? graphicsOptions.curveGroups()
+              : null;
+      final int groupCount = groups == null ? listOfLists.argSize() : groups[groups.length - 1];
+      IAST groupColor = null;
       for (int j = 1; j < listOfLists.size(); j++) {
         IAST curveData = (IAST) listOfLists.get(j);
         PlotWrapper curveWrapper =
             curveWrappers != null && j < curveWrappers.length ? curveWrappers[j] : null;
-        IAST defaultColor = graphicsOptions.nextCurveStyle();
+        final int group = groups == null ? j : groups[j];
+        IAST defaultColor = groupColor != null && group == groups[j - 1] ? groupColor
+            : graphicsOptions.nextCurveStyle();
+        groupColor = groups == null ? null : defaultColor;
         IExpr style = defaultColor;
         // a curve styled None isn't drawn, but a filling toward it still is
         boolean hidden = false;
         if (!plotStyle.isNone()) {
-          IExpr userStyle =
-              GraphicsOptions.curvePlotStyle(plotStyle, j - 1, listOfLists.argSize());
+          IExpr userStyle = GraphicsOptions.curvePlotStyle(plotStyle, group - 1, groupCount);
           hidden = userStyle.isNone();
           if (!hidden) {
             style = GraphicsOptions.withUserStyle(defaultColor, userStyle);

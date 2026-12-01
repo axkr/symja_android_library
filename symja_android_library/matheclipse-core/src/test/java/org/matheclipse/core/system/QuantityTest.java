@@ -1554,4 +1554,17 @@ public class QuantityTest extends ExprEvaluatorTestCase {
     check("Head(QuantityArray({4, 6}, \"Grams\") + z)", //
         "Plus");
   }
+
+  @Test
+  public void testEqualAcrossDimensions() {
+    // a quantity with a dimension isn't compared with a number, nor with another dimension
+    check("{Quantity(4, \"Kilograms\") == 4, Quantity(5, \"Seconds\") == Quantity(5, \"Meters\")}", //
+        "{Quantity(4,\"Kilograms\")==4,Quantity(5,\"Seconds\")==Quantity(5,\"Meters\")}");
+    check("{Quantity(4, \"Kilograms\") == y, Quantity(b, \"Kilograms\") == 4}", //
+        "{Quantity(4,\"Kilograms\")==y,Quantity(b,\"Kilograms\")==4}");
+    // a dimensionless quantity equals the number it stands for
+    check("{Quantity(50, \"Percent\") == 1/2, Quantity(50, \"Percent\") == 0.4}", //
+        "{True,False}");
+  }
+
 }

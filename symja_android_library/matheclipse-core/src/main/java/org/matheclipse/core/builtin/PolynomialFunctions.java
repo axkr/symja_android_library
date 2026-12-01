@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
@@ -561,7 +562,28 @@ public class PolynomialFunctions {
       }
 
       IExpr arg2 = ast.arg2();
-      if (arg2.isSymbol() && ast.arg1().isFree(arg2, true)) {
+      // a symbolic kernel - a symbol, a function call like Sin(x), or a power of one like Sin(x)^2 -
+      // is looked for as it is; a product or sum may hide in another term, and a number like
+      // Sqrt(5) is only seen once the expression is expanded
+      boolean kernel = !arg2.isNumericFunction(true) && !arg2.isTimes() && !arg2.isPlus()
+          && !arg2.isList();
+      if (arg2.isPower() && isVariableKernel(arg2.base()) && arg2.exponent().isRational()
+          && !arg2.exponent().isZero()
+          && (ast.isAST2() || (ast.isAST3() && ast.arg3().isRational()))) {
+        // the coefficient of (x^m)^k is the coefficient of x^(m*k), also for a function call x
+        IExpr k = ast.isAST3() ? ast.arg3() : F.C1;
+        return F.Coefficient(ast.arg1(), arg2.base(), arg2.exponent().times(k));
+      }
+      if (kernel && arg2.isPower() && arg2.base().isNumericFunction(true)
+          && (ast.isAST2() || (ast.isAST3() && ast.arg3().isRational()))) {
+        // b^e with a number b: every b^(r*e) with a rational r is (b^e)^r
+        IExpr result = numericBasePowerCoefficient(ast, (IAST) arg2, engine);
+        if (result.isPresent()) {
+          return result;
+        }
+      }
+      IExpr core = arg2.isPower() && !arg2.base().isNumericFunction(true) ? arg2.base() : arg2;
+      if (kernel && ast.arg1().isFree(core, true)) {
         // the expression doesn't contain the variable at all. Don't expand it, because
         // Coefficient() only expands with respect to the given variable.
         if (ast.isAST3() && ast.arg3().isZero()) {
@@ -569,12 +591,20 @@ public class PolynomialFunctions {
         }
         return F.C0;
       }
-      if (arg2.isPower() && arg2.base().isSymbol() && arg2.exponent().isRational()
-          && !arg2.exponent().isZero()
-          && (ast.isAST2() || (ast.isAST3() && ast.arg3().isRational()))) {
-        // the coefficient of (x^m)^k is the coefficient of x^(m*k)
-        IExpr k = ast.isAST3() ? ast.arg3() : F.C1;
-        return F.Coefficient(ast.arg1(), arg2.base(), arg2.exponent().times(k));
+      if (kernel && !arg2.isSymbol() && !(arg2.isPower() && arg2.base().isSymbol())
+          && ast.arg1().isPlus() && (ast.isAST2() || ast.arg3().isNumber())) {
+        // the terms free of a function call, or of the base of a power of one, belong to its
+        // power 0 as they are; the other powers of a variable are found once the sum is expanded
+        IAST sum = (IAST) ast.arg1();
+        IASTAppendable free = F.PlusAlloc(sum.argSize());
+        IASTAppendable bound = F.PlusAlloc(sum.argSize());
+        for (IExpr term : sum) {
+          (term.isFree(core, true) ? free : bound).append(term);
+        }
+        if (free.argSize() > 0 && bound.argSize() > 0) {
+          IExpr rest = ast.setAtCopy(1, bound.oneIdentity0());
+          return ast.isAST3() && ast.arg3().isZero() ? F.Plus(free.oneIdentity0(), rest) : rest;
+        }
       }
       // list of variable expressions extracted from the second argument
       IASTAppendable listOfVariables = null;
@@ -631,12 +661,23 @@ public class PolynomialFunctions {
         IAST subst =
             Algebra.substituteVariablesInPolynomial(expr, listOfVariables, "§Coefficient", false);
         if (subst.isPresent()) {
+          IAST variables = listOfVariables;
           expr = subst.arg1();
           listOfVariables = (IASTAppendable) subst.arg2();
           SymbolicPolynomialRing ring =
               new SymbolicPolynomialRing(ExprRingFactory.CONST, listOfVariables);
           SymbolicPolynomial poly = ring.create(expr, true, false, false);
           IExpr temp = poly.coefficient(expArr);
+          // a kernel inside a coefficient, like f(x) in g(f(x)), was replaced by its dummy too
+          IASTAppendable back = F.ListAlloc(variables.argSize());
+          for (int i = 1; i < variables.size(); i++) {
+            if (listOfVariables.get(i) != variables.get(i)) {
+              back.append(F.Rule(listOfVariables.get(i), variables.get(i)));
+            }
+          }
+          if (back.argSize() > 0) {
+            temp = engine.evaluate(F.subst(temp, back));
+          }
           engine.putCache(ast, temp);
           return temp;
         }
@@ -648,6 +689,63 @@ public class PolynomialFunctions {
         // LOGGER.debug("Coefficient.evaluate() failed", ae);
         return F.C0;
       }
+    }
+
+    /** A symbol or a function call like <code>f(x)</code>, which a power of can stand for. */
+    private static boolean isVariableKernel(IExpr base) {
+      if (base.isSymbol()) {
+        return !base.isNumericFunction(true);
+      }
+      return base.isAST() && !base.isPlus() && !base.isTimes() && !base.isPower() && !base.isList()
+          && !base.isNumericFunction(true);
+    }
+
+    /**
+     * The coefficient of <code>b^e</code>, with a number <code>b</code>, in the expanded
+     * expression with every <code>b^(r*e)</code> (<code>r</code> rational) written as a power of a
+     * dummy variable; {@link F#NIL} if no such power occurs.
+     */
+    private static @AllowNIL IExpr numericBasePowerCoefficient(IAST ast, IAST kernelPower,
+        EvalEngine engine) {
+      final IExpr base = kernelPower.base();
+      final IExpr exponent = kernelPower.exponent();
+      final ISymbol dummy = F.Dummy("§CoefficientPower");
+      final Predicate<IExpr> powerOfBase = x -> x.isPower() && x.base().equals(base);
+      IExpr arg1 = ast.arg1();
+      IExpr free = F.NIL;
+      if (arg1.isPlus()) {
+        // the terms without a power of b belong to the power 0 as they are, unexpanded
+        IAST sum = (IAST) arg1;
+        IASTAppendable freeTerms = F.PlusAlloc(sum.argSize());
+        IASTAppendable bound = F.PlusAlloc(sum.argSize());
+        for (IExpr term : sum) {
+          (term.isFree(powerOfBase, true) ? freeTerms : bound).append(term);
+        }
+        if (freeTerms.argSize() > 0 && bound.argSize() > 0) {
+          free = freeTerms.oneIdentity0();
+          arg1 = bound.oneIdentity0();
+        }
+      }
+      IExpr expanded = F.evalExpandAll(arg1, engine);
+      IExpr replaced = expanded.replaceAll(x -> {
+        if (x.isPower() && x.base().equals(base)) {
+          IExpr ratio = engine.evaluate(F.Divide(x.exponent(), exponent));
+          if (ratio.isRational()) {
+            return F.Power(dummy, ratio);
+          }
+        }
+        return F.NIL;
+      });
+      if (replaced.isNIL()) {
+        return F.NIL;
+      }
+      IExpr result = engine.evaluate(ast.isAST3() ? F.Coefficient(replaced, dummy, ast.arg3())
+          : F.Coefficient(replaced, dummy));
+      result = engine.evaluate(F.subst(result, dummy, kernelPower));
+      if (free.isPresent() && ast.isAST3() && ast.arg3().isZero()) {
+        return engine.evaluate(F.Plus(free, result));
+      }
+      return result;
     }
 
     @Override

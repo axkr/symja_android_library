@@ -231,4 +231,13 @@ public class VectorPlotTest extends ExprEvaluatorTestCase {
             + "{Length(Cases(g, Arrow(_Tube), Infinity)), Length(Union(Cases(g, _RGBColor, Infinity)))}", //
         "{24,3}");
   }
+
+  @Test
+  public void testVectorPlotArrowsInsidePlotRange() {
+    // the arrows are laid out in the part of the domain an explicit PlotRange shows
+    check("MinMax(Cases(VectorPlot({1, 0}, {x, 0, 2}, {y, 0, 10}, VectorPoints -> 4, "
+        + "PlotRange -> {Automatic, {2, 6}})[[1]], Arrow(p_) :> Mean(p)[[2]], Infinity))", //
+        "{2.26795,5.73205}");
+  }
+
 }

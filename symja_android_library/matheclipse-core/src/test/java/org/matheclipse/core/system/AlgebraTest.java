@@ -882,4 +882,29 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
     check("Apart((x+z)/((x-2)*(z+1)))", //
         "1/(-2+x)+(-1+x)/((-2+x)*(1+z))");
   }
+
+  @Test
+  public void testCoefficientOfAbsentKernel() {
+    // an expression free of a symbolic kernel is its own coefficient of the power 0, unexpanded;
+    // a number like Sqrt(7) is only seen in the expanded expression
+    check("{Coefficient((2 + y)^3, Cos(y), 0), Coefficient((2 + y)^3, Sqrt(7), 0), "
+        + "Coefficient((2 + y)^3, g(y), 1)}", //
+        "{(2+y)^3,8+12*y+6*y^2+y^3,0}");
+    // the terms of a sum free of the kernel stay as they are; a power of a kernel looks for it
+    check("{Coefficient((2 + y)^3 + Cos(y), Cos(y), 0), Coefficient((2 + y)^3 + Cos(y), Cos(y), 1), "
+        + "Coefficient((1 + y)^2, Sin(y)^2, 0)}", //
+        "{(2+y)^3,1,(1+y)^2}");
+    // a power of a function call keeps the free terms too; a kernel nested in a coefficient stays
+    check("{Coefficient((3 + w)^2 + h(w) + h(w)^2, h(w)^2, 0), "
+        + "Coefficient(5 + k(h(w)) + a*h(w), h(w), 0), Coefficient(k(h(w))*h(w) + 2, h(w))}", //
+        "{(3+w)^2,5+k(h(w)),k(h(w))}");
+    // a power of a function call stands for a power of the call; E^(2*w) is (E^w)^2
+    check("{Coefficient(h(w)^6 + 7*h(w)^3 + h(w), h(w)^3, 2), Coefficient(Cos(w)^4 + 1, Cos(w)^2), "
+        + "Coefficient(4*E^(3*w) + E^w + 2, E^w, 3), Coefficient(5*E^(2*w) + 1, E^w, 0)}", //
+        "{1,0,4,1}");
+    // the terms without a power of the base stay as written
+    check("{Coefficient((3 + w)^2 + E^(2*w), E^w, 0), Coefficient((3 + w)^2 + 2^w + 5*2^(2*w), 2^w, 2)}", //
+        "{(3+w)^2,5}");
+  }
+
 }

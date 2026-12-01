@@ -821,6 +821,28 @@ public final class Plot3DTools {
     return F.Directive(SURFACE_SPECULARITY, surfaceColor(index, plotStyle));
   }
 
+  /**
+   * The style directive for surface number {@code index}: the faces a {@code MeshShading} list of
+   * colours paints are lit like plain colours, without the highlight of the default style.
+   */
+  public static IExpr surfaceStyle(int index, IExpr plotStyle, IExpr meshShading) {
+    return meshShading.isList() ? F.Directive(surfaceColor(index, plotStyle))
+        : surfaceStyle(index, plotStyle);
+  }
+
+  /**
+   * Whether {@code MeshShading} paints the surface: mesh functions are given (not
+   * {@code Automatic}, {@code None} or an empty list) and the mesh is not {@code None} or
+   * {@code False}. A count of zero still counts: the surface is one band.
+   */
+  public static boolean meshShades(IExpr meshFunctions, IExpr mesh) {
+    if (meshFunctions == S.Automatic || meshFunctions.isNone()
+        || (meshFunctions.isList() && meshFunctions.argSize() == 0)) {
+      return false;
+    }
+    return !mesh.isNone() && !mesh.isFalse();
+  }
+
   /** The colour of surface number {@code index}, without the highlight that goes with it. */
   public static IExpr surfaceColor(int index, IExpr plotStyle) {
     IExpr explicit = explicitStyle(index, plotStyle);

@@ -315,4 +315,49 @@ public class PlotRangeTest extends ExprEvaluatorTestCase {
     check("AbsoluteOptions(Graphics(Disk(), {PlotRange -> {{-3, 3}, {-2, 2}}}), PlotRange)", //
         "{PlotRange->{{-3.0,3.0},{-2.0,2.0}}}");
   }
+
+  @Test
+  public void testPlotRangeReachesAxesOrigin() {
+    check("PlotRange(Plot(x^2, {x, 1, 3}, AxesOrigin -> {-1, 0}))", //
+        "{{-1.0,3.0},{0.0,9.0}}");
+    check("PlotRange(Plot(x^2, {x, 1, 3}, AxesOrigin -> {2, 12}))", //
+        "{{1.0,3.0},{1.0,12.0}}");
+    check("PlotRange(ListPlot({1, 2, 3}, AxesOrigin -> {-3, 0}))", //
+        "{{-3.0,3.0},{0.0,3.0}}");
+    // an explicit range stays
+    check("PlotRange(Plot(x^2, {x, 1, 3}, AxesOrigin -> {-1, 0}, PlotRange -> {{1, 3}, All}))", //
+        "{{1.0,3.0},{1.0,9.0}}");
+  }
+
+  @Test
+  public void testCurvesOfOneFunctionShareItsStyle() {
+    check("Cases(Plot({Table(j*x, {j, 2}), {x + 3, x + 4}, x - 2}, {x, 0, 1}), _RGBColor, Infinity)", //
+        "{RGBColor(0.24,0.6,0.8),RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425),RGBColor(0.455,0.7,0.21),RGBColor(0.922526,0.385626,0.209179)}");
+    // a function written in the call whose value is a list is one group, also alone
+    check("Cases(Plot(Table(j*x, {j, 3}), {x, 0, 1}), _RGBColor, Infinity)", //
+        "{RGBColor(0.24,0.6,0.8),RGBColor(0.24,0.6,0.8),RGBColor(0.24,0.6,0.8)}");
+    check("Cases(Plot(Evaluate(Table(j*x, {j, 3})), {x, 0, 1}), _RGBColor, Infinity)", //
+        "{RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425),RGBColor(0.455,0.7,0.21)}");
+    check("Cases(Plot({Table(j*x, {j, 2}), x - 2}, {x, 0, 1}, PlotStyle -> {Green, Gray}), "
+        + "_RGBColor|_GrayLevel, Infinity)", //
+        "{RGBColor(0,1,0),RGBColor(0,1,0),GrayLevel(0.5)}");
+    // the legend names the groups: a call whose value is a list has no entry of its own, and the
+    // labels beyond the number of groups are dropped
+    check("Cases(Plot(Table(j*x, {j, 3}), {x, 0, 1}, PlotLegends -> Automatic), _LineLegend, "
+        + "Infinity)", //
+        "{}");
+    check("Cases(Plot({Table(j*x, {j, 2}), x - 2}, {x, 0, 1}, PlotLegends -> {\"u\", \"v\", \"z\"}), "
+        + "LineLegend(c_, l_) :> {c, l}, Infinity)", //
+        "{{{RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425)},{u,v}}}");
+    // a symbol stands for its value, a curve per entry, also inside a list
+    check("ws = {x + 1, x - 1}; Length(Union(Cases(Plot({ws, x}, {x, 0, 1}), _RGBColor, Infinity)))", //
+        "3");
+    check("ws = {x + 1, x - 1}; Union(Cases(Plot(ws, {x, 0, 1}), _RGBColor, Infinity))", //
+        "{RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425)}");
+    // Evaluate inside a display wrapper also gives a curve per entry
+    check("Cases(Plot(Style(Evaluate(Table(j*x, {j, 2})), Thick), {x, 0, 1}, "
+        + "PlotLegends -> Automatic), LineLegend(c_, l_) :> {c, l}, Infinity)", //
+        "{{{RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425)},{x,2*x}}}");
+  }
+
 }

@@ -1305,6 +1305,46 @@ public class GraphicsOptions {
         F.AbsoluteThickness(F.num(absoluteThickness)));
   }
 
+  /** See {@link #curveGroups}. */
+  public int[] curveGroups() {
+    return curveGroups;
+  }
+
+  /** See {@link #curveGroups}. */
+  public void setCurveGroups(int[] curveGroups) {
+    this.curveGroups = curveGroups;
+  }
+
+  /**
+   * The legend of curves drawn in style groups names the groups, not the curves: a list of labels,
+   * also inside <code>Placed</code>, keeps one label per group, and label <code>i</code> takes the
+   * colour of group <code>i</code>.
+   *
+   * @param spec the <code>PlotLegends</code> value
+   * @param groups the group of each curve, indexed from 1, or <code>null</code>
+   * @return <code>spec</code> itself when it isn't a list longer than the number of groups
+   */
+  public static IExpr groupedLegend(IExpr spec, int[] groups) {
+    IAST placed = F.NIL;
+    IExpr labels = spec;
+    if (spec.isAST(S.Placed) && spec.argSize() >= 1) {
+      placed = (IAST) spec;
+      labels = spec.first();
+    }
+    if (groups == null || !labels.isList()) {
+      return spec;
+    }
+    int groupCount = 0;
+    for (int i = 1; i < groups.length; i++) {
+      groupCount = Math.max(groupCount, groups[i]);
+    }
+    if (labels.argSize() <= groupCount) {
+      return spec;
+    }
+    IAST perGroup = ((IAST) labels).copyUntil(groupCount + 1);
+    return placed.isPresent() ? placed.setAtCopy(1, perGroup) : perGroup;
+  }
+
   /**
    * The default style of the next curve: the next colour of this plot's colour cycle, which a
    * {@code PlotTheme} may have changed, with the stroke width.
@@ -1754,6 +1794,12 @@ public class GraphicsOptions {
   int fontSize = GraphicsOptions.MEDIUM_FONTSIZE;
   IAST rgbColor;
   int colorIndex = 0;
+
+  /**
+   * The function of the call each curve comes from, indexed by curve from 1, where a function drew
+   * several curves; <code>null</code> otherwise. Curves of one function share its style.
+   */
+  int[] curveGroups = null;
   boolean joined = false;
   IExpr axes = S.False;
   IExpr axesLabel = S.None;
@@ -2887,6 +2933,7 @@ public class GraphicsOptions {
     graphicsOptions.boundingbox = new double[boundingbox.length];
     System.arraycopy(this.boundingbox, 0, graphicsOptions.boundingbox, 0, boundingbox.length);
     graphicsOptions.colorIndex = this.colorIndex;
+    graphicsOptions.curveGroups = this.curveGroups;
     graphicsOptions.filling = this.filling;
     graphicsOptions.callAST = this.callAST;
     graphicsOptions.fontSize = this.fontSize;

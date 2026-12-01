@@ -87,6 +87,8 @@ public class Plot extends ListPlot {
     if (!isCurveRange(ast, argSize)) {
       return pllimMessage(ast, argSize, S.Plot, engine);
     }
+    // the first argument as written tells a function whose value is a list from a list written out
+    IExpr heldFunction = heldFirstArgument();
     originalAST = withScalarPlotRangeAsVertical(originalAST, options, engine);
 
     GraphicsOptions graphicsOptions = setGraphicsOptions(options, engine, originalAST);
@@ -112,7 +114,7 @@ public class Plot extends ListPlot {
         }
       }
     }
-    expressionLegends(graphicsOptions, originalAST.arg1(), function);
+    expressionLegends(graphicsOptions, originalAST.arg1(), function, heldFunction);
     if (ast.arg2().isList3()) {
       final IAST rangeList = (IAST) ast.arg2();
       IExpr variable = rangeList.arg1();
@@ -140,10 +142,13 @@ public class Plot extends ListPlot {
                         .toIntDefault(-1),
                     GraphicsOptions.optionValue(originalAST, S.RegionFunction, S.Automatic),
                     GraphicsOptions.optionValue(originalAST, S.EvaluationMonitor, S.None),
-                    sampledX);
+                    sampledX, heldFunction.isPresent() ? heldFunction : originalAST.arg1());
             if (listOfLines.isNIL()) {
               return F.NIL;
             }
+            // the legend has an entry per style group
+            graphicsOptions.setPlotLegends(GraphicsOptions.groupedLegend(
+                graphicsOptions.plotLegends(), graphicsOptions.curveGroups()));
 
             // simulate ListPlot data
             GraphicsOptions listPlotOptions = graphicsOptions.copy();
@@ -179,8 +184,10 @@ public class Plot extends ListPlot {
    * @param written the first argument of the call as it was written
    * @param evaluated the first argument evaluated, which is the list of curves when the written
    *        one only stands for it, like a symbol or <code>Evaluate(...)</code>
+   * @param held the first argument before any evaluation, or {@link F#NIL}
    */
-  static void expressionLegends(GraphicsOptions graphicsOptions, IExpr written, IExpr evaluated) {
+  static void expressionLegends(GraphicsOptions graphicsOptions, IExpr written, IExpr evaluated,
+      IExpr held) {
     IExpr spec = graphicsOptions.plotLegends();
     IAST placed = F.NIL;
     if (spec.isAST(S.Placed) && spec.argSize() >= 1) {
@@ -190,13 +197,20 @@ public class Plot extends ListPlot {
     if (spec != S.Automatic && !(spec.isString() && spec.toString().equals("Expressions"))) {
       return;
     }
+    IExpr heldCurves = held.isPresent() ? PlotWrapper.strip(held) : F.NIL;
+    if (heldCurves.isAST() && !heldCurves.isList() && !PlotWrapper.isEvaluateWrapped(held)
+        && PlotWrapper.strip(evaluated).isList() && PlotWrapper.strip(evaluated).argSize() > 1) {
+      // a call like Table(...) draws its curves as one group, which no written entry names
+      graphicsOptions.setPlotLegends(S.None);
+      return;
+    }
     IExpr curves = PlotWrapper.strip(written);
     if (!curves.isList()) {
       IExpr evaluatedCurves = PlotWrapper.strip(evaluated);
       if (evaluatedCurves.isList()) {
         curves = evaluatedCurves;
       } else {
-        curves = F.list(written.isAST(S.Evaluate, 2) ? evaluatedCurves : curves);
+        curves = F.list(PlotWrapper.isEvaluateWrapped(written) ? evaluatedCurves : curves);
       }
     }
     IAST labels = ((IAST) curves).map(curve -> F.HoldForm(PlotWrapper.strip(curve)), 1);
@@ -322,9 +336,20 @@ public class Plot extends ListPlot {
           .plotRange(withOption(plot, S.PlotRange, S.All));
       yRange = resolveRangeEnds((IAST) ySpec, automatic, all == null ? null : all[1]);
     }
+    // an automatic range reaches to an AxesOrigin outside it, so that the axes cross in the picture
+    IExpr axesOrigin = GraphicsOptions.optionValue(originalAST, S.AxesOrigin, F.NIL);
+    if (axesOrigin.isList2()) {
+      if (xSpec == S.Full || xSpec == S.Automatic) {
+        xRange = reaching(xRange, axesOrigin.first().evalfNaN());
+      }
+      if (ySpec == S.Full || ySpec == S.Automatic) {
+        yRange = reaching(yRange, axesOrigin.second().evalfNaN());
+      }
+    }
     return withPlotRange(graphics, originalAST, xRange, resolvedAxisPadding(xSpec, xRange), yRange,
         resolvedAxisPadding(ySpec, yRange));
   }
+
 
   /**
    * The lower or upper end of the iterator range: as it was written when it is a real number, else
@@ -353,7 +378,7 @@ public class Plot extends ListPlot {
   private IAST plotToListPoints(IExpr functionOrListOfFunctions, final IAST rangeList,
       final IAST ast, GraphicsOptions graphicsOptions, EvalEngine engine, int plotPoints,
       int maxRecursion, IExpr exclusions, int workingPrecision, IExpr regionFunction,
-      IExpr monitor, double[] sampledX) {
+      IExpr monitor, double[] sampledX, IExpr heldFunction) {
     if (!rangeList.arg1().isSymbol()) {
       // `1` is not a valid variable.
       return Errors.printMessage(ast.topHead(), "ivar", F.list(rangeList.arg1()), engine);
@@ -391,9 +416,11 @@ public class Plot extends ListPlot {
     // f(x) with f(u_?NumericQ) := {Sin(u), Cos(u)} is two curves, which only its value can say
     final List<IAST> probes =
         PlotShapeProbe.rangeProbes(new IExpr[] {x}, new double[] {xMinD}, new double[] {xMaxD});
-    final PlotWrapper.Curves curves = PlotWrapper.curves(functionOrListOfFunctions).splitEach(
+    final PlotWrapper.Curves curves = PlotWrapper.curves(functionOrListOfFunctions)
+        .heldAs(heldFunction).splitEach(
         f -> PlotShapeProbe.split(f, probes, PlotShapeProbe.SCALAR, false, engine));
     final IAST list = curves.functions;
+    graphicsOptions.setCurveGroups(curves.groups());
     int size = list.size();
     List<double[][]> dataList = new ArrayList<double[][]>(size - 1);
     final IASTAppendable listOfLines = F.ListAlloc(size - 1);

@@ -2196,6 +2196,14 @@ public final class BooleanFunctions {
       if (a1.isQuantity() && a2.isQuantity()) {
         return BooleanFunctions.quantityEquals((IAST) a1, (IAST) a2);
       }
+      if (a1.isQuantity() || a2.isQuantity()) {
+        IExpr result = a1.isQuantity()
+            ? org.matheclipse.core.units.QuantityOps.equalsNumber((IAST) a1, a2, engine)
+            : org.matheclipse.core.units.QuantityOps.equalsNumber((IAST) a2, a1, engine);
+        if (result.isPresent()) {
+          return result;
+        }
+      }
       if ((a1.isExactNumber() || a1.isString()) && (a2.isExactNumber() || a2.isString())) {
         return a1.equals(a2) ? S.True : S.False;
       }
