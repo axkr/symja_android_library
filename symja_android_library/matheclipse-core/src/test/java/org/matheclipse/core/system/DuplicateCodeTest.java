@@ -3,14 +3,12 @@ package org.matheclipse.core.system;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -20,8 +18,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import net.sourceforge.pmd.cpd.CPD;
 import net.sourceforge.pmd.cpd.CPDConfiguration;
+import net.sourceforge.pmd.cpd.CpdAnalysis;
 import net.sourceforge.pmd.cpd.Mark;
 import net.sourceforge.pmd.cpd.Match;
 
@@ -111,32 +109,36 @@ public class DuplicateCodeTest {
     }
   }
 
-  // PMD 6 offers CPD only through its deprecated API
-  @SuppressWarnings("deprecation")
   private static List<Match> findDuplicates() throws IOException {
     assertTrue(Files.isDirectory(SOURCE_ROOT),
         "run from the matheclipse-core module directory: " + SOURCE_ROOT.toAbsolutePath());
     CPDConfiguration config = new CPDConfiguration();
-    config.setLanguage(CPDConfiguration.getLanguageFromString("java"));
+    config.setOnlyRecognizeLanguage(config.getLanguageRegistry().getLanguageById("java"));
     config.setMinimumTileSize(MINIMUM_TOKENS);
-    config.setEncoding(StandardCharsets.UTF_8.name());
+    config.setSourceEncoding(StandardCharsets.UTF_8);
     config.setIgnoreLiterals(false);
     config.setIgnoreIdentifiers(false);
     config.setIgnoreAnnotations(true);
-    CPDConfiguration.setSystemProperties(config);
 
-    List<File> files;
+    List<Path> files;
     try (Stream<Path> stream = Files.walk(SOURCE_ROOT)) {
       files = stream.filter(p -> p.toString().endsWith(".java"))
-          .filter(p -> !EXCLUDES.matcher(relative(p.toString())).matches()).map(Path::toFile)
-          .sorted().collect(Collectors.toList());
+          .filter(p -> !EXCLUDES.matcher(relative(p.toString())).matches()).sorted()
+          .collect(Collectors.toList());
     }
-    CPD cpd = new CPD(config);
-    cpd.add(files);
-    cpd.go();
     List<Match> result = new ArrayList<>();
-    for (Iterator<Match> it = cpd.getMatches(); it.hasNext();) {
-      result.add(it.next());
+    try (CpdAnalysis cpd = CpdAnalysis.create(config)) {
+      for (Path file : files) {
+        cpd.files().addFile(file);
+      }
+      cpd.performAnalysis(report -> {
+        assertTrue(report.getProcessingErrors().isEmpty(),
+            "CPD processing errors: " + report.getProcessingErrors());
+        assertTrue(report.getNumberOfTokensPerFile().size() == files.size(),
+            "CPD tokenized " + report.getNumberOfTokensPerFile().size() + " of " + files.size()
+                + " files");
+        result.addAll(report.getMatches());
+      });
     }
     return result;
   }
@@ -158,7 +160,7 @@ public class DuplicateCodeTest {
   private static String key(Match match) {
     TreeSet<String> files = new TreeSet<>();
     for (Mark mark : match) {
-      files.add(relative(mark.getFilename()));
+      files.add(relative(mark.getLocation().getFileId().getOriginalPath()));
     }
     return String.join(" | ", files);
   }
@@ -168,8 +170,8 @@ public class DuplicateCodeTest {
     buf.append("  ").append(match.getTokenCount()).append(" tokens, ")
         .append(match.getLineCount()).append(" lines:\n");
     for (Mark mark : match) {
-      buf.append("    ").append(relative(mark.getFilename())).append(':')
-          .append(mark.getBeginLine()).append('\n');
+      buf.append("    ").append(relative(mark.getLocation().getFileId().getOriginalPath()))
+          .append(':').append(mark.getLocation().getStartLine()).append('\n');
     }
     return buf.toString();
   }

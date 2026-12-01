@@ -176,10 +176,10 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<!-- CPD engine for DuplicateCodeTest; same PMD version as maven-pmd-plugin 3.21.2 -->
+			<!-- CPD engine for DuplicateCodeTest, the same PMD version as maven-pmd-plugin -->
 			<groupId>net.sourceforge.pmd</groupId>
 			<artifactId>pmd-java</artifactId>
-			<version>7.30.0</version>
+			<version>${pmd.version}</version>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
