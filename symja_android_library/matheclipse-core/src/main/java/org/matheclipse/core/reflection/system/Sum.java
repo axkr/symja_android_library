@@ -8,12 +8,14 @@ import static org.matheclipse.core.expression.F.Subtract;
 import static org.matheclipse.core.expression.F.Times;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import org.matheclipse.core.builtin.ListFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.HypergeometricSummation;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.exception.ValidateException;
@@ -63,35 +65,134 @@ public class Sum extends ListFunctions.Table implements SumRules {
      * <code>Sum(term, {var, from, to})</code> for a hypergeometric <code>term</code>, an integer
      * <code>from &gt;= 0</code> and a symbolic <code>to</code>, if the series stops by itself after
      * <code>to</code>: an upper parameter is <code>from-to</code>, as for <code>Binomial(n,k)^3</code>
-     * summed up to <code>n</code>. The result is <code>t(from)*pFq(a; b; z)</code>.
+     * summed up to <code>n</code>. The result is <code>t(from)*pFq(a; b; z)</code>, or its closed
+     * form by a classical summation theorem, see {@link HypergeometricSummation}. A symbolic
+     * <code>from</code> is shifted to <code>0</code>; then only a closed form is returned.
      *
+     * @param theoremsOnly if <code>true</code>, return only a closed form of a summation theorem
      * @return {@link F#NIL} if the sum isn't of this kind
      */
     public static IExpr terminatingSum(IExpr term, ISymbol var, IExpr from, IExpr to,
-        EvalEngine engine) {
+        boolean theoremsOnly, EvalEngine engine) {
       try {
         if (to.isNumber() || !to.isFree(var, true)) {
           return F.NIL;
+        }
+        if (!from.isInteger()) {
+          // a symbolic lower bound: sum from 0 to to-from, the result needs a closed form
+          IExpr count = engine.evaluate(F.Subtract(to, from));
+          if (from.isNumber() || !from.isFree(var, true) || count.isNumber()) {
+            return F.NIL;
+          }
+          IExpr shifted = engine.evaluate(F.xreplace(term, var, F.Plus(var, from)));
+          IExpr result = terminatingSum(shifted, var, F.C0, count, theoremsOnly, engine);
+          return isClosedForm(result) ? result : F.NIL;
         }
         IExpr[] parameters = parameters(term, var, from, engine);
         if (parameters == null) {
           return F.NIL;
         }
         IAST aList = (IAST) parameters[0];
+        IAST bList = (IAST) parameters[1];
         IExpr stop = engine.evaluate(F.Subtract(from, to));
         if (!aList.exists(a -> a.equals(stop))) {
           return F.NIL;
         }
-        IExpr hyper = buildHypergeometric(aList, (IAST) parameters[1], parameters[2], engine);
         IExpr firstTerm = engine.evaluate(F.xreplace(term, var, from));
+        if (theoremsOnly) {
+          // the classical summation theorems for the -N of a terminating series
+          IExpr closed = HypergeometricSummation.terminating(aList, bList, parameters[2],
+              engine.evaluate(F.Negate(stop)), engine);
+          if (closed.isPresent()) {
+            IExpr count = engine.evaluate(F.Negate(stop));
+            IExpr candidate = cancelBoundBinomials(engine.evaluate(F.Times(firstTerm, closed)),
+                count, engine);
+            candidate = refineForIntegers(candidate, to, engine);
+            if (candidate.isFreeAST(S.Sum)
+                && agreesOnSmallBounds(candidate, term, var, from, to, engine)) {
+              return SumZeilberger.agreesForIntegerParameter(candidate, term, var, from, to,
+                  engine) ? candidate
+                      : SumZeilberger.regularize(candidate, term, var, from, to, engine);
+            }
+          }
+          return F.NIL;
+        }
+        IExpr hyper = buildHypergeometric(aList, bList, parameters[2], engine);
         IExpr result = engine.evaluate(F.Times(firstTerm, hyper));
         if (!result.isFreeAST(S.Sum) || !agreesOnSmallBounds(result, term, var, from, to, engine)) {
           return F.NIL;
         }
-        return result;
+        return SumZeilberger.agreesForIntegerParameter(result, term, var, from, to, engine)
+            ? result
+            : SumZeilberger.regularize(result, term, var, from, to, engine);
       } catch (RuntimeException rex) {
         return F.NIL;
       }
+    }
+
+    /**
+     * <code>result</code> with each <code>Binomial(x, count)</code> written as
+     * <code>(-1)^count*Pochhammer(-x, count)/count!</code> if a Pochhammer symbol cancels then, like
+     * <code>Binomial(m,n)/Pochhammer(-m,n)</code>, which is 0/0 for an integer <code>m</code> with
+     * <code>0 &lt;= m &lt; n</code>. A remaining <code>(-1)^count*Pochhammer(y,count)/count!</code>
+     * becomes <code>Binomial(-y, count)</code> again.
+     */
+    private static IExpr cancelBoundBinomials(IExpr result, IExpr count, EvalEngine engine) {
+      IExpr rewritten = result.replaceAll(x -> x.isAST(S.Binomial, 3) && x.second().equals(count)
+          ? F.Times(F.Power(F.CN1, count), F.Pochhammer(F.Negate(x.first()), count),
+              F.Power(F.Factorial(count), F.CN1))
+          : F.NIL);
+      if (rewritten.isNIL()) {
+        return result;
+      }
+      IExpr evaluated = engine.evaluate(rewritten);
+      if (countPochhammers(evaluated) >= countPochhammers(rewritten)) {
+        return result;
+      }
+      if (evaluated.isTimes()) {
+        IAST times = (IAST) evaluated;
+        int sign = times.indexOf(F.Power(F.CN1, count));
+        int factorial = times.indexOf(F.Power(F.Factorial(count), F.CN1));
+        int pochhammer =
+            times.indexOf(x -> x.isAST(S.Pochhammer, 3) && x.second().equals(count));
+        if (sign > 0 && factorial > 0 && pochhammer > 0) {
+          IASTAppendable binomial = times.copyAppendable();
+          binomial.set(pochhammer,
+              F.Binomial(F.Negate(times.get(pochhammer).first()), count));
+          binomial.set(sign, F.C1);
+          binomial.set(factorial, F.C1);
+          return engine.evaluate(binomial);
+        }
+      }
+      return evaluated;
+    }
+
+    /** The number of <code>Pochhammer</code> subexpressions of <code>expr</code>. */
+    private static int countPochhammers(IExpr expr) {
+      if (expr.isAST(S.Pochhammer, 3)) {
+        return 1;
+      }
+      int count = 0;
+      if (expr.isAST()) {
+        for (IExpr arg : (IAST) expr) {
+          count += countPochhammers(arg);
+        }
+      }
+      return count;
+    }
+
+    /**
+     * Simplify powers like <code>(-1)^(2*n)</code> in <code>result</code> for integer values of
+     * the symbols of the upper bound <code>to</code>.
+     */
+    private static IExpr refineForIntegers(IExpr result, IExpr to, EvalEngine engine) {
+      IAST symbols = new VariablesSet(to).getVarList();
+      if (symbols.argSize() != 1 || result.isFree(x -> x.isPower() && x.base().isNumber(), true)) {
+        return result;
+      }
+      IExpr refined =
+          engine.evalQuiet(F.Refine(result, F.Element(symbols.arg1(), S.Integers)));
+      return refined.isPresent() && refined.isFreeAST(S.Refine) ? refined : result;
     }
 
     /**
@@ -251,6 +352,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
       List<IExpr> result = new ArrayList<>();
       int d = degreeOf(poly, var, engine);
       if (d <= 0) {
+        return result;
+      }
+      // the ratio of a product of Pochhammer symbols and factorials splits into linear factors;
+      // Solve would build radicals of the expanded polynomial in the free parameters
+      List<IExpr> alphas = linearFactorRoots(poly, var, engine);
+      if (alphas != null) {
+        for (IExpr alpha : alphas) {
+          result.add(engine.evaluate(F.Negate(alpha)));
+        }
         return result;
       }
       IExpr p = poly;
@@ -437,8 +547,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (withValues.isPresent()) {
       return withValues;
     }
-    // Optional Method -> "Polynomial" | "Geometric" | "Gosper" as last argument forces one
-    // summation algorithm strictly.
+    // Optional Method -> "Polynomial" | "Geometric" | "Gosper" | "Zeilberger" as last argument
+    // forces one summation algorithm strictly.
     String forcedMethod = null;
     if (ast.argSize() >= 2 && ast.last().isRuleAST() && ast.last().first() == S.Method) {
       forcedMethod = methodName(ast.last().second());
@@ -817,6 +927,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (name.equalsIgnoreCase("Gosper")) {
         return "Gosper";
       }
+      if (name.equalsIgnoreCase("Zeilberger")) {
+        return "Zeilberger";
+      }
     }
     return null;
   }
@@ -1013,6 +1126,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
                       iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
                 if (temp.isNIL()) {
+                  // a terminating series summed by a classical theorem: cheaper than Gosper's
+                  // algorithm, which can't sum most of them
+                  temp = SumHypergeometric.terminatingSum(arg1, iterator.getVariable(),
+                      iterator.getLowerLimit(), iterator.getUpperLimit(), true, engine);
+                }
+                if (temp.isNIL()) {
                   // Polynomial -> Geometric -> Gosper algorithm cascade
                   temp = summationByMethod(arg1, iterator.getVariable(), iterator.getLowerLimit(),
                       iterator.getUpperLimit(), null, engine);
@@ -1040,9 +1159,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
                       iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
                 if (temp.isNIL()) {
+                  // a sum which is a hypergeometric term in the upper bound: Zeilberger's
+                  // recurrence of order 1
+                  temp = SumZeilberger.sum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                      iterator.getUpperLimit(), engine);
+                }
+                if (temp.isNIL()) {
                   // a series which stops by itself at the upper bound
                   temp = SumHypergeometric.terminatingSum(arg1, iterator.getVariable(),
-                      iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
+                      iterator.getLowerLimit(), iterator.getUpperLimit(), false, engine);
                 }
                 if (temp.isNIL()) {
                   // DIFFERENCE ROOT FALLBACK
@@ -1192,7 +1317,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
    *
    * @return <code>false</code> also if the bound isn't of this kind
    */
-  private static boolean agreesOnSmallBounds(IExpr closedForm, IExpr term, ISymbol var,
+  static boolean agreesOnSmallBounds(IExpr closedForm, IExpr term, ISymbol var,
       IExpr from, IExpr to, EvalEngine engine) {
     if (!from.isInteger()) {
       return false;
@@ -1229,8 +1354,67 @@ public class Sum extends ListFunctions.Table implements SumRules {
           && !numericallyZero(difference, F.List(actual, expected), var, engine)) {
         return false;
       }
+      if (nonZeroAtSmallParameters(difference, F.List(actual, expected), engine)) {
+        return false;
+      }
     }
     return true;
+  }
+
+  /**
+   * Whether <code>residual</code> is a nonzero number for small integer values of its free
+   * symbols, tried with three sets of values. Parameter values above the bound can make both sides of a comparison vanish, like
+   * <code>Binomial(n-2*k, m)</code> for <code>m &gt; n</code>; values which don't evaluate to a
+   * number are no evidence either way.
+   *
+   * @param scaleParts the terms whose difference is <code>residual</code>
+   */
+  private static boolean nonZeroAtSmallParameters(IExpr residual, IAST scaleParts,
+      EvalEngine engine) {
+    IAST variables = new VariablesSet(residual).getVarList();
+    if (variables.isEmpty()) {
+      return false;
+    }
+    int[] parameterValues = {3, 2, 4, 5, 6, 7, 8, 9, 10, 11};
+    if (variables.argSize() > parameterValues.length) {
+      return false;
+    }
+    for (int shift = 0; shift < 3; shift++) {
+      IASTAppendable rules = F.ListAlloc(variables.size());
+      int p = 0;
+      for (IExpr v : variables) {
+        rules.append(F.Rule(v, F.ZZ(parameterValues[p++] + shift)));
+      }
+      if (isNonZeroNumber(residual, scaleParts, rules, engine)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether <code>residual</code> with the values <code>rules</code> is an exact nonzero number or a
+   * numeric value which isn't small compared to the <code>scaleParts</code>.
+   */
+  private static boolean isNonZeroNumber(IExpr residual, IAST scaleParts, IAST rules,
+      EvalEngine engine) {
+    IExpr value = engine.evalQuiet(F.ReplaceAll(residual, rules));
+    if (value.isNumber() && value.isExactNumber()) {
+      return !value.isZero();
+    }
+    double residualValue = numericAbs(value, engine);
+    if (Double.isNaN(residualValue)) {
+      return false;
+    }
+    double scale = 1.0;
+    for (IExpr part : scaleParts) {
+      double partValue = numericAbs(engine.evalQuiet(F.ReplaceAll(part, rules)), engine);
+      if (Double.isNaN(partValue)) {
+        return false;
+      }
+      scale = Math.max(scale, partValue);
+    }
+    return residualValue > 1.0e-8 * scale;
   }
 
   /**
@@ -1330,6 +1514,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /** The time budget of the sum with a symbolic upper bound in {@link #longRationalRangeSum}. */
   private static final long SYMBOLIC_BOUND_MILLIS = 2_000L;
+
+  /** The time budget of Gosper's algorithm. */
+  private static final long GOSPER_MILLIS = 5_000L;
 
   /**
    * <code>PolyGamma(0, p/q)</code> for <code>q = 2, 3, 4, 6</code> written with logarithms and
@@ -3017,7 +3204,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /**
    * Strictly evaluate a single-iterator or indefinite <code>Sum</code> with a forced algorithm
-   * (<code>Method-&gt;"Polynomial" | "Geometric" | "Gosper"</code>).
+   * (<code>Method-&gt;"Polynomial" | "Geometric" | "Gosper" | "Zeilberger"</code>).
    */
   private static IExpr forcedSummation(IAST sum, String method, EvalEngine engine) {
     if (!sum.isAST2()) {
@@ -3047,6 +3234,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
       if (to.isDirectedInfinity()) {
         return F.NIL;
+      }
+      if (method.equals("Zeilberger")) {
+        return SumZeilberger.sum(term, var, from, to, engine);
       }
       return summationByMethod(term, var, from, to, method, engine);
     }
@@ -3080,7 +3270,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       antidiff = geometricAntidifference(term, var, engine);
     }
     if (antidiff.isNIL() && (forcedMethod == null || forcedMethod.equals("Gosper"))) {
-      antidiff = gosperAntidifference(term, var, engine);
+      // the normal form and the key equation of a term with many free parameters can take very
+      // long
+      antidiff = TimeLimits.callOrNil(engine, () -> gosperAntidifference(term, var, engine),
+          org.matheclipse.core.basic.MachineProfile.millis(GOSPER_MILLIS));
     }
     if (antidiff.isNIL()) {
       return F.NIL;
@@ -3094,9 +3287,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr upper = F.xreplace(antidiff, var, F.Plus(to, F.C1));
     IExpr lower = F.xreplace(antidiff, var, from);
     IExpr result = engine.evaluate(F.Subtract(upper, lower));
-    if (dependsOnBound(term, to) && !agreesOnSmallBounds(result, term, var, from, to, engine)) {
-      // the antidifference holds for a generic bound only
-      return F.NIL;
+    if (dependsOnBound(term, to)) {
+      if (!agreesOnSmallBounds(result, term, var, from, to, engine)) {
+        // the antidifference holds for a generic bound only
+        return F.NIL;
+      }
+      if (!SumZeilberger.agreesForIntegerParameter(result, term, var, from, to, engine)) {
+        // 0/0 for some integer values of a parameter
+        return SumZeilberger.regularize(result, term, var, from, to, engine);
+      }
     }
     return result;
   }
@@ -3116,7 +3315,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (engine.evaluate(F.Simplify(residual)).isZero()) {
         return true;
       }
-      return numericallyZero(residual, F.List(shifted, antidiff, term), var, engine);
+      IAST scaleParts = F.List(shifted, antidiff, term);
+      return numericallyZero(residual, scaleParts, var, engine)
+          && !nonZeroAtSmallParameters(residual, scaleParts, engine);
     } catch (RuntimeException rex) {
       return false;
     }
@@ -3316,35 +3517,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (ratioND == null) {
         return F.NIL;
       }
-      // Gosper-Petkovsek normal form: ratio = (a(var)/b(var)) * c(var+1)/c(var)
-      IExpr a = ratioND[0];
-      IExpr b = ratioND[1];
-      IExpr c = F.C1;
-      ISymbol h = F.Dummy("gosH");
-      IExpr bShiftH = F.xreplace(b, var, F.Plus(var, h));
-      IExpr resultant = engine.evaluate(F.Resultant(a, bShiftH, var));
-      for (int j : nonNegativeIntegerRoots(resultant, h, engine)) {
-        while (true) {
-          IExpr bShiftJ = F.xreplace(b, var, F.Plus(var, F.ZZ(j)));
-          IExpr g = engine.evaluate(F.PolynomialGCD(a, bShiftJ));
-          if (degreeOf(g, var, engine) <= 0) {
-            break;
-          }
-          a = engine.evaluate(F.PolynomialQuotient(a, g, var));
-          IExpr gShiftMinusJ = F.xreplace(g, var, F.Subtract(var, F.ZZ(j)));
-          b = engine.evaluate(F.PolynomialQuotient(b, gShiftMinusJ, var));
-          IASTAppendable prod = F.TimesAlloc(j + 1);
-          prod.append(c);
-          for (int i = 1; i <= j; i++) {
-            prod.append(F.xreplace(g, var, F.Subtract(var, F.ZZ(i))));
-          }
-          c = engine.evaluate(prod);
-        }
+      IExpr[] normalForm = gosperNormalForm(ratioND[0], ratioND[1], var, engine);
+      if (normalForm == null) {
+        return F.NIL;
       }
+      IExpr a = normalForm[0];
+      IExpr b = normalForm[1];
+      IExpr c = normalForm[2];
       // key equation: a(var) x(var+1) - b(var-1) x(var) = c(var)
       IExpr bShiftM1 = engine.evaluate(F.xreplace(b, var, F.Subtract(var, F.C1)));
-      int maxDeg = Math.max(Math.max(degreeOf(a, var, engine), degreeOf(b, var, engine)),
-          degreeOf(c, var, engine)) + 2;
+      int maxDeg = gosperDegreeBound(a, bShiftM1, c, var, engine);
       if (maxDeg > 24) {
         maxDeg = 24;
       }
@@ -3374,6 +3556,43 @@ public class Sum extends ListFunctions.Table implements SumRules {
     } catch (RuntimeException rex) {
       return F.NIL;
     }
+  }
+
+  /**
+   * The Gosper-Petkovsek normal form <code>a(var)/b(var)*c(var+1)/c(var)</code> of the ratio
+   * <code>num/den</code> of polynomials in <code>var</code>: <code>a(var)</code> and
+   * <code>b(var+j)</code> have no common factor for any integer <code>j &gt;= 0</code>.
+   *
+   * @return <code>{a, b, c}</code> or <code>null</code> if the shifts aren't found in time
+   */
+  static IExpr[] gosperNormalForm(IExpr num, IExpr den, ISymbol var, EvalEngine engine) {
+    IExpr a = num;
+    IExpr b = den;
+    IExpr c = F.C1;
+    int[] dispersion = dispersionSet(a, b, var, engine);
+    if (dispersion == null) {
+      return null;
+    }
+    for (int j : dispersion) {
+      while (true) {
+        engine.checkTimeLimit();
+        IExpr bShiftJ = F.xreplace(b, var, F.Plus(var, F.ZZ(j)));
+        IExpr g = engine.evaluate(F.PolynomialGCD(a, bShiftJ));
+        if (degreeOf(g, var, engine) <= 0) {
+          break;
+        }
+        a = engine.evaluate(F.PolynomialQuotient(a, g, var));
+        IExpr gShiftMinusJ = F.xreplace(g, var, F.Subtract(var, F.ZZ(j)));
+        b = engine.evaluate(F.PolynomialQuotient(b, gShiftMinusJ, var));
+        IASTAppendable prod = F.TimesAlloc(j + 1);
+        prod.append(c);
+        for (int i = 1; i <= j; i++) {
+          prod.append(F.xreplace(g, var, F.Subtract(var, F.ZZ(i))));
+        }
+        c = engine.evaluate(prod);
+      }
+    }
+    return new IExpr[] {a, b, c};
   }
 
   /**
@@ -3716,8 +3935,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (f.isFree(var, true)) {
       return F.C1;
     }
-    // Factorial/Gamma/Binomial factors (also raised to an integer power) reduce exactly to a
-    // rational function of var via the shift ratio of their arguments.
+    // Factorial/Gamma/Binomial/Pochhammer factors (also raised to an integer power) reduce
+    // exactly to a rational function of var via the shift ratio of their arguments.
     {
       IExpr base = f;
       IExpr expo = F.C1;
@@ -3807,8 +4026,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /**
    * The shift ratio <code>g(var+1)/g(var)</code> as a rational function of <code>var</code> for the
-   * "hypergeometric" heads <code>Factorial</code>, <code>Gamma</code> and <code>Binomial</code>
-   * with arguments that are linear in <code>var</code> with an integer slope, or {@link F#NIL}
+   * "hypergeometric" heads <code>Factorial</code>, <code>Gamma</code>, <code>Binomial</code> and
+   * <code>Pochhammer</code> with arguments that are linear in <code>var</code> with an integer slope,
+   * or {@link F#NIL}
    */
   private static IExpr specialHeadRatio(IExpr base, ISymbol var, EvalEngine engine) {
     if (base.isAST(S.Factorial, 2)) {
@@ -3842,6 +4062,19 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr g3 = gammaShiftRatio(F.Plus(F.Subtract(n, m), F.C1), sn - sm, engine);
       return engine.evaluate(F.Times(g1, F.Power(g2, F.CN1), F.Power(g3, F.CN1)));
     }
+    if (base.isAST(S.Pochhammer, 3)) {
+      IExpr x = base.first();
+      IExpr m = base.second();
+      Integer sx = shiftSlope(x, var);
+      Integer sm = shiftSlope(m, var);
+      if (sx == null || sm == null) {
+        return F.NIL;
+      }
+      // Pochhammer(x,m) = Gamma(x+m)/Gamma(x)
+      IExpr g1 = gammaShiftRatio(F.Plus(x, m), sx + sm, engine);
+      IExpr g2 = gammaShiftRatio(x, sx, engine);
+      return engine.evaluate(F.Times(g1, F.Power(g2, F.CN1)));
+    }
     return F.NIL;
   }
 
@@ -3865,7 +4098,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * <code>Gamma(x+s)/Gamma(x)</code> expanded as a rational function using rising/falling
    * factorials for the integer shift <code>s</code>.
    */
-  private static IExpr gammaShiftRatio(IExpr x, int s, EvalEngine engine) {
+  static IExpr gammaShiftRatio(IExpr x, int s, EvalEngine engine) {
     if (s == 0) {
       return F.C1;
     }
@@ -3885,27 +4118,145 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * The bound of the degree of a polynomial solution <code>x</code> of Gosper's key equation
+   * <code>a(var)*x(var+1) - bShift(var)*x(var) == c(var)</code> with <code>bShift = b(var-1)</code>.
+   * With <code>d</code> the larger degree of <code>a</code> and <code>bShift</code> it is
+   * <code>deg(c)-d</code> if their degrees or leading coefficients differ; else, with
+   * <code>a = lambda*var^d+alpha*var^(d-1)+...</code> and
+   * <code>bShift = lambda*var^d+beta*var^(d-1)+...</code>, the larger of <code>deg(c)-d+1</code> and
+   * <code>(beta-alpha)/lambda</code> if that is a nonnegative integer. A negative bound means that
+   * there is no solution; the linear system for a large degree with free parameters can take
+   * seconds.
+   */
+  static int gosperDegreeBound(IExpr a, IExpr bShift, IExpr c, ISymbol var,
+      EvalEngine engine) {
+    // expanded, so that the degrees and the comparison of the leading coefficients don't depend
+    // on how the parameters are written, like (1+m)^2 and 1+2*m+m^2
+    a = engine.evaluate(F.Expand(a));
+    bShift = engine.evaluate(F.Expand(bShift));
+    c = engine.evaluate(F.Expand(c));
+    int da = degreeOf(a, var, engine);
+    int db = degreeOf(bShift, var, engine);
+    int dc = degreeOf(c, var, engine);
+    if (da < 0 || db < 0 || dc < 0) {
+      return Math.max(Math.max(da, db), dc) + 2;
+    }
+    int d = Math.max(da, db);
+    IExpr lambda = engine.evaluate(F.Coefficient(a, var, F.ZZ(d)));
+    if (da != db || !engine
+        .evaluate(F.Together(F.Subtract(lambda, F.Coefficient(bShift, var, F.ZZ(d))))).isZero()) {
+      return dc - d;
+    }
+    int bound = dc - d + 1;
+    if (d > 0) {
+      IExpr alpha = F.Coefficient(a, var, F.ZZ(d - 1));
+      IExpr beta = F.Coefficient(bShift, var, F.ZZ(d - 1));
+      int root = engine.evaluate(F.Together(F.Divide(F.Subtract(beta, alpha), lambda)))
+          .toIntDefault();
+      if (root != Integer.MIN_VALUE && root > bound) {
+        bound = root;
+      }
+    }
+    return bound;
+  }
+
+  /**
    * Solve the polynomial identity <code>equation(var) == 0</code> (which must hold for all
-   * <code>var</code>) for the given <code>unknowns</code>. The {@link SolveAlways} builtin is used
-   * first; if it solves for free parameters of the summand instead of the requested coefficients
-   * the method falls back to an explicit linear system on the coefficients of <code>var</code>.
-   * Returns the first solution (a list of rules) or <code>F.NIL</code>.
+   * <code>var</code>) for the given <code>unknowns</code>. An equation with rational coefficients
+   * in its symbols is solved exactly by {@link #solveByNullSpace(IExpr, ISymbol, IAST, EvalEngine)}.
+   * Otherwise, with free parameters in the equation it is solved as the linear system of the
+   * coefficients of <code>var</code>, so that the parameters stay arbitrary, and without them the
+   * {@link SolveAlways} builtin is used first, with the linear system as the fallback. Returns the
+   * first solution (a list of rules) or <code>F.NIL</code>.
    */
   private static IExpr solveForUnknowns(IExpr equation, ISymbol var, IAST unknowns,
       EvalEngine engine) {
     IExpr expanded = engine.evaluate(F.Expand(equation));
+    IExpr exact = solveByNullSpace(expanded, var, unknowns, engine);
+    if (exact != null) {
+      return exact;
+    }
+    if (hasFreeParameters(expanded, var, unknowns)) {
+      // the equation is linear in the unknowns: SolveAlways would treat the free parameters as
+      // unknowns too, which can take very long, and a solution which fixes a parameter doesn't
+      // give an antidifference for all its values
+      return solveCoefficientSystem(expanded, var, unknowns, engine);
+    }
 
     // 1) SolveAlways(equation == 0, var): values of the parameters making the identity hold for all
     // values of var.
     // an ansatz which has no solution only means the method doesn't apply: no message
     IExpr solveAlways = engine.evalQuiet(solveAlways(F.Equal(expanded, F.C0), var));
     if (solveAlways.isList() && solveAlways.size() >= 2 && solveAlways.first().isList()
-        && rulesCover(solveAlways.first(), unknowns)) {
+        && solvesUnknownsOnly(solveAlways.first(), unknowns)) {
       return solveAlways.first();
     }
 
     // 2) Fallback: set every coefficient of var to zero and solve the linear system for the
     // unknowns explicitly (keeps free summand parameters symbolic).
+    return solveCoefficientSystem(expanded, var, unknowns, engine);
+  }
+
+  /**
+   * Solve the linear system of the coefficients of <code>var</code> in <code>expanded</code>, an
+   * equation <code>L(x) - c == 0</code> which is linear in the <code>unknowns</code> <code>x</code>,
+   * with {@link RecurrenceHyper#linearNullSpace(IExpr, ISymbol, List, EvalEngine)}: a null vector
+   * of the homogeneous <code>L(x) - t*c</code> with <code>t != 0</code> gives the solution
+   * <code>x/t</code>. Unknowns which the system leaves free get the value 0.
+   *
+   * @return the solution as a list of rules, {@link F#NIL} if there is none, or <code>null</code>
+   *         if the equation isn't a polynomial with rational coefficients in its symbols
+   */
+  private static IExpr solveByNullSpace(IExpr expanded, ISymbol var, IAST unknowns,
+      EvalEngine engine) {
+    List<ISymbol> columns = new ArrayList<>(unknowns.argSize() + 1);
+    IASTAppendable zeros = F.ListAlloc(unknowns.argSize());
+    for (IExpr unknown : unknowns) {
+      if (!unknown.isSymbol()) {
+        return null;
+      }
+      columns.add((ISymbol) unknown);
+      zeros.append(F.Rule(unknown, F.C0));
+    }
+    // E(x) + (t-1)*E(0) == L(x) - t*c
+    ISymbol t = F.Dummy("gosT");
+    columns.add(t);
+    IExpr constant = engine.evaluate(F.ReplaceAll(expanded, zeros));
+    IExpr homogeneous =
+        engine.evaluate(F.Expand(F.Plus(expanded, F.Times(F.Plus(t, F.CN1), constant))));
+    List<IExpr[]> basis = RecurrenceHyper.linearNullSpace(homogeneous, var, columns, engine);
+    if (basis == null) {
+      return null;
+    }
+    int last = columns.size() - 1;
+    for (IExpr[] vector : basis) {
+      if (vector[last].isZero()) {
+        continue;
+      }
+      IASTAppendable rules = F.ListAlloc(last);
+      for (int j = 0; j < last; j++) {
+        rules.append(
+            F.Rule(columns.get(j), engine.evaluate(F.Together(F.Divide(vector[j], vector[last])))));
+      }
+      return rules;
+    }
+    return F.NIL;
+  }
+
+  /** Whether <code>expr</code> has symbols besides <code>var</code> and the <code>unknowns</code>. */
+  private static boolean hasFreeParameters(IExpr expr, ISymbol var, IAST unknowns) {
+    return new VariablesSet(expr).getVarList()
+        .exists(v -> !v.equals(var) && !unknowns.contains(v));
+  }
+
+  /**
+   * Solve the linear system of the coefficients of <code>var</code> in <code>expanded</code> for
+   * the <code>unknowns</code>.
+   *
+   * @return the first solution or {@link F#NIL}
+   */
+  private static IExpr solveCoefficientSystem(IExpr expanded, ISymbol var, IAST unknowns,
+      EvalEngine engine) {
     IExpr coefficients = engine.evaluate(F.CoefficientList(expanded, var));
     if (!coefficients.isList()) {
       return F.NIL;
@@ -3930,10 +4281,19 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return ast;
   }
 
-  /** Check that the solution <code>ruleList</code> contains a rule for every requested unknown. */
-  private static boolean rulesCover(IExpr ruleList, IAST unknowns) {
+  /**
+   * Check that the solution <code>ruleList</code> contains a rule for every requested unknown and
+   * no other rule. A rule for a free parameter of the summand, like <code>m-&gt;0</code>, makes the
+   * antidifference hold for that value only.
+   */
+  private static boolean solvesUnknownsOnly(IExpr ruleList, IAST unknowns) {
     if (!ruleList.isList()) {
       return false;
+    }
+    for (IExpr rule : (IAST) ruleList) {
+      if (!rule.isRuleAST() || !unknowns.contains(rule.first())) {
+        return false;
+      }
     }
     for (IExpr unknown : unknowns) {
       boolean found = false;
@@ -3968,9 +4328,104 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * The (integer) degree of <code>poly</code> in <code>var</code> or a negative number if it cannot
    * be determined.
    */
-  private static int degreeOf(IExpr poly, ISymbol var, EvalEngine engine) {
+  static int degreeOf(IExpr poly, ISymbol var, EvalEngine engine) {
     int d = engine.evaluate(F.Exponent(poly, var)).toIntDefault();
     return d == Integer.MIN_VALUE ? -1 : d;
+  }
+
+  /**
+   * The shifts <code>j &gt;= 0</code> for which <code>a(var)</code> and <code>b(var+j)</code> have a
+   * common factor, in descending order and with <code>0</code>. If both polynomials split into
+   * linear factors <code>var+alpha</code> and <code>var+beta</code>, these are the integer
+   * differences <code>alpha-beta</code>; otherwise the non-negative integer roots of the resultant
+   * of <code>a(var)</code> and <code>b(var+h)</code> in <code>h</code>. A resultant with many free
+   * parameters can take very long, so it gets a time limit.
+   *
+   * @return <code>null</code> if the resultant doesn't finish in time
+   */
+  private static int[] dispersionSet(IExpr a, IExpr b, ISymbol var, EvalEngine engine) {
+    List<IExpr> alphas = linearFactorRoots(a, var, engine);
+    List<IExpr> betas = alphas == null ? null : linearFactorRoots(b, var, engine);
+    if (betas != null) {
+      java.util.TreeSet<Integer> shifts = new java.util.TreeSet<>();
+      shifts.add(0);
+      for (IExpr alpha : alphas) {
+        for (IExpr beta : betas) {
+          // a(var) has the root -alpha, b(var+j) the root -beta-j
+          int j = engine.evaluate(F.Expand(F.Subtract(alpha, beta))).toIntDefault();
+          if (j != Integer.MIN_VALUE && j >= 0) {
+            shifts.add(j);
+          }
+        }
+      }
+      return shifts.descendingSet().stream().mapToInt(Integer::intValue).toArray();
+    }
+    ISymbol h = F.Dummy("gosH");
+    IExpr bShiftH = F.xreplace(b, var, F.Plus(var, h));
+    IExpr resultant = TimeLimits.callOrNil(engine,
+        () -> engine.evaluate(F.Resultant(a, bShiftH, var)),
+        org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_BOUND_MILLIS));
+    if (resultant.isNIL()) {
+      return null;
+    }
+    return nonNegativeIntegerRoots(resultant, h, engine);
+  }
+
+  /**
+   * The roots <code>-alpha</code> of a polynomial in <code>var</code> written as a product of powers
+   * of factors <code>c*(var+alpha)</code> and factors free of <code>var</code>, as the
+   * <code>alpha</code>'s.
+   *
+   * @return <code>null</code> if <code>poly</code> has a factor of a higher degree or
+   *         <code>Factor</code> doesn't finish in time
+   */
+  static List<IExpr> linearFactorRoots(IExpr poly, ISymbol var, EvalEngine engine) {
+    List<Map.Entry<IExpr, Integer>> factors = factorPowers(poly, var,
+        org.matheclipse.core.basic.MachineProfile.millis(SIMPLIFY_TAIL_MILLIS), engine);
+    if (factors == null) {
+      return null;
+    }
+    List<IExpr> result = new ArrayList<>();
+    for (Map.Entry<IExpr, Integer> entry : factors) {
+      IExpr[] linear = entry.getKey().linear(var);
+      if (linear == null || linear[1].isZero() || !linear[1].isFree(var, true)) {
+        return null;
+      }
+      IExpr alpha = engine.evaluate(F.Divide(linear[0], linear[1]));
+      for (int i = 0; i < entry.getValue(); i++) {
+        result.add(alpha);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The factors of <code>Factor(poly)</code> which depend on <code>var</code>, in the order of the
+   * product, each with its positive integer exponent as multiplicity.
+   *
+   * @return <code>null</code> if <code>Factor</code> doesn't finish within <code>millis</code>
+   */
+  static List<Map.Entry<IExpr, Integer>> factorPowers(IExpr poly, ISymbol var, long millis,
+      EvalEngine engine) {
+    IExpr factored =
+        TimeLimits.callOrNil(engine, () -> engine.evaluate(F.Factor(poly)), millis);
+    if (factored.isNIL()) {
+      return null;
+    }
+    List<Map.Entry<IExpr, Integer>> result = new ArrayList<>();
+    IAST factors = factored.isTimes() ? (IAST) factored : F.Times(factored);
+    for (IExpr factor : factors) {
+      IExpr base = factor;
+      int multiplicity = 1;
+      if (factor.isPower() && factor.exponent().isInteger() && factor.exponent().isPositive()) {
+        base = factor.base();
+        multiplicity = factor.exponent().toIntDefault();
+      }
+      if (!base.isFree(var, true)) {
+        result.add(Map.entry(base, multiplicity));
+      }
+    }
+    return result;
   }
 
   /**

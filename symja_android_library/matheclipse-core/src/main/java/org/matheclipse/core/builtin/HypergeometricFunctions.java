@@ -1799,7 +1799,8 @@ public class HypergeometricFunctions {
   // CPD-ON
 
 
-  private static class Hypergeometric2F1 extends AbstractFunctionEvaluator {
+  private static class Hypergeometric2F1 extends AbstractFunctionEvaluator
+      implements IFunctionExpand {
 
     @Override
     public IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -1808,6 +1809,18 @@ public class HypergeometricFunctions {
       IExpr c = ast.arg3();
       IExpr z = ast.arg4();
       return hypergeometric2F1Symbolic(a, b, c, z, engine);
+    }
+
+    /**
+     * Gamma product formulas, see {@link Hypergeometric2F1GammaProducts}.
+     */
+    @Override
+    public @AllowNIL IExpr functionExpand(IAST ast, EvalEngine engine) {
+      if (ast.argSize() != 4) {
+        return F.NIL;
+      }
+      return Hypergeometric2F1GammaProducts.functionExpand(ast.arg1(), ast.arg2(), ast.arg3(),
+          ast.arg4(), engine);
     }
 
     private static @AllowNIL IExpr hypergeometric2F1Symbolic(IExpr a, IExpr b, IExpr c, IExpr z,

@@ -244,9 +244,9 @@ public class ProductTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testProduct013() {
-    // TODO
-    // check("Product(1-4*x^2/(2*n-1)^2,{n,1,Infinity})", //
-    // "Cos(Pi*x)");
+    // the Gamma quotient of the infinite product, Gamma(1/2)^2/(Gamma(1/2-x)*Gamma(1/2+x))
+    check("Product(1-4*x^2/(2*n-1)^2,{n,1,Infinity})", //
+        "Cos(Pi*x)");
     check("Product(1-4*x^2/(1-4*n+4*n^2),{n,1,Infinity})", //
         "Cos(Pi*x)");
     check("Product(1-x^2/n^2,{n,1,Infinity})", //
@@ -529,5 +529,123 @@ public class ProductTest extends ExprEvaluatorTestCase {
     check("Product((1 + z^k)^3/(1 - z^(3*k))^2, {k, 1, 12}) === "
         + "Times @@ Table((1 + z^k)^3/(1 - z^(3*k))^2, {k, 1, 12})", //
         "True");
+  }
+
+  /** Roots of the factors which contain parameters, and a symbolic lower bound. */
+  @Test
+  public void testProductParametricRoots() {
+    check("Product(k^2+a,{k,1,n})", //
+        "Pochhammer(1-I*Sqrt(a),n)*Pochhammer(1+I*Sqrt(a),n)");
+    check("Product(k^2+1,{k,m,n})", //
+        "Pochhammer(-I+m,1-m+n)*Pochhammer(I+m,1-m+n)");
+    // the root sums agree: a Gamma quotient
+    check("Product((k+a)*(k+b)/((k+c)*(k+a+b-c)),{k,1,Infinity})", //
+        "(Gamma(1+a+b-c)*Gamma(1+c))/(Gamma(1+a)*Gamma(1+b))");
+    // they differ by a symbolic amount: not Pochhammer(1+a,Infinity)
+    check("Product((k+a)*(k+b)/((k+c)*(k+d)),{k,1,Infinity})", //
+        "Product(((a+k)*(b+k))/((c+k)*(d+k)),{k,1,Infinity})");
+    check("Product(1-x^2/(k+1/3)^2,{k,0,Infinity})", //
+        "Gamma(1/3)^2/(Gamma(1/3-x)*Gamma(1/3+x))");
+  }
+
+  /** Irreducible factors p(k) == c*q(k+j) of the numerator and the denominator cancel. */
+  @Test
+  public void testProductShiftTelescoping() {
+    check("Product(((k+2)^2+1)/(k^2+1),{k,1,n})", //
+        "1/10*(2+2*n+n^2)*(5+4*n+n^2)");
+    check("Product(((k+3)^2+2)/(k^2+2),{k,1,n})", //
+        "1/198*(3+2*n+n^2)*(6+4*n+n^2)*(11+6*n+n^2)");
+    // a shift of 1 together with linear factors
+    check("Product((k^2+3*k+5)/(k^2+k+3)*(k+3)/(k+1),{k,0,n})", //
+        "1/6*(2+n)*(3+n)*(5+3*n+n^2)");
+    // a negative shift
+    check("Product((k^2+1)/((k+2)^2+1),{k,1,n})", //
+        "10/((2+2*n+n^2)*(5+4*n+n^2))");
+    // over a symbolic lower bound linear factors cancel too
+    check("Product((k+1)/(k+4),{k,m,n})", //
+        "((1+m)*(2+m)*(3+m))/((2+n)*(3+n)*(4+n))");
+  }
+
+  /** Gamma, factorials, Pochhammer, Binomial and powers k^k of the index. */
+  @Test
+  public void testProductGammaTypeFactors() {
+    check("Product(k!,{k,1,n})", //
+        "BarnesG(2+n)");
+    check("Product(Gamma(k),{k,1,n})", //
+        "BarnesG(1+n)");
+    check("Product((k+2)!,{k,1,n})", //
+        "BarnesG(4+n)/2");
+    check("Product(Gamma(n-k+1),{k,0,n})", //
+        "BarnesG(2+n)");
+    check("Product(Binomial(n,k),{k,0,n})", //
+        "Gamma(1+n)^(1+n)/BarnesG(2+n)^2");
+    check("Product(Binomial(k,2),{k,2,n})", //
+        "2^(1-n)*Gamma(n)*Gamma(1+n)");
+    check("Product(k^k,{k,3,n})", //
+        "Hyperfactorial(n)/4");
+    check("Product((k+1)^k,{k,1,n})", //
+        "Hyperfactorial(1+n)/Gamma(2+n)");
+    check("Product((k+2)^(2*k+1),{k,0,n})", //
+        "Hyperfactorial(2+n)^2/Gamma(3+n)^3");
+    // the base -1 is negative
+    check("Product((k-2)^k,{k,1,n})", //
+        "Product((-2+k)^k,{k,1,n})");
+  }
+
+  /** Finite q-Pochhammer products and products which telescope by doubling. */
+  @Test
+  public void testProductQPochhammerAndDoubling() {
+    check("Product(1-q^k,{k,1,n})", //
+        "QPochhammer(q,q,n)");
+    check("Product(1-a*q^k,{k,0,n})", //
+        "QPochhammer(a,q,1+n)");
+    check("Product((1-q^k)^2,{k,1,n})", //
+        "QPochhammer(q,q,n)^2");
+    check("Product(1+x^(2^k),{k,0,n})", //
+        "(-1+x^2^(1+n))/(-1+x)");
+    check("Product(Cos(2^k*x),{k,0,n})", //
+        "(Csc(x)*Sin(2^(1+n)*x))/2^(1+n)");
+    check("Product(Cos(x/2^k),{k,1,n})", //
+        "(Csc(x/2^n)*Sin(x))/2^n");
+    check("Product(Cos(x/2^k),{k,1,Infinity})", //
+        "Sin(x)/x");
+    // the first factor is Cos(Pi) == Sin(2*Pi)/(2*Sin(Pi)), 0/0: no closed form
+    check("Product(Cos(2^k*Pi/4),{k,2,n})", //
+        "Product(Cos(Pi/2^(2-k)),{k,2,n})");
+    // m(k) == x^(2^k) tends to 0
+    check("Product(1+x^(2^k),{k,0,Infinity})", //
+        "1/(1-x)");
+    check("Product(1+(1/2)^(2^k),{k,0,Infinity})", //
+        "2");
+  }
+
+  /**
+   * Infinite products of rational functions which don't converge to a nonzero number: 0, or
+   * Product::div and unevaluated if the partial products grow beyond every bound.
+   */
+  @Test
+  public void testInfiniteProductDivergence() {
+    check("Product((k+3)/(k+1),{k,1,Infinity})", //
+        "Product((3+k)/(1+k),{k,1,Infinity})");
+    check("Product((k+1)/(3*k+1),{k,1,Infinity})", //
+        "0");
+    check("Product(k^2/(k+1),{k,1,Infinity})", //
+        "Product(k^2/(1+k),{k,1,Infinity})");
+    // degree 5, no roots known: the sums of the roots decide
+    check("Product((k^5+2)/(k^5+k^4+1),{k,1,Infinity})", //
+        "0");
+    check("Product((k^5+k^4+2)/(k^5+1),{k,1,Infinity})", //
+        "Product((2+k^4+k^5)/(1+k^5),{k,1,Infinity})");
+    // converges, but there is no closed form
+    check("Product((k^5+2)/(k^5+k+1),{k,1,Infinity})", //
+        "Product((2+k^5)/(1+k+k^5),{k,1,Infinity})");
+    // a parameter, but the sums of the roots differ by -1 or 1
+    check("Product((k+a)/(k+a+1),{k,1,Infinity})", //
+        "0");
+    check("Product((k+a+1)/(k+a),{k,1,Infinity})", //
+        "Product((1+a+k)/(a+k),{k,1,Infinity})");
+    // they differ by a-1, whose sign isn't known
+    check("Product((k+a)/(k+1),{k,1,Infinity})", //
+        "Product((a+k)/(1+k),{k,1,Infinity})");
   }
 }

@@ -33,15 +33,12 @@ public class RSolve extends AbstractFunctionEvaluator {
   // Canonical Sequences (Fibonacci & LucasL Mapping)
   // Direct Orthogonal Basis Projection for Golden Ratio polynomials
   // ====================================================================================
-  private static IExpr recognizeFibonacciAndLucas(IExpr expr, IExpr nVar, EvalEngine engine) {
+  static IExpr recognizeFibonacciAndLucas(IExpr expr, IExpr nVar, EvalEngine engine) {
     if (expr.isFree(x -> x.isSqrt() || x == S.GoldenRatio, false)) {
       return F.NIL;
     }
 
-    IASTAppendable rules = F.ListAlloc();
     ISymbol xSym = F.Dummy("x");
-    IPattern xPat = F.$p(xSym);
-
     IExpr fibX = F.Fibonacci(xSym);
     IExpr lucasX = F.LucasL(xSym);
 
@@ -52,32 +49,41 @@ public class RSolve extends AbstractFunctionEvaluator {
     IExpr psiSub =
         engine.evaluate(F.Subtract(F.Times(F.C1D2, lucasX), F.Times(F.C1D2, F.CSqrt5, fibX)));
 
-    // Precompute exact canonical golden ratio bases
+    // the golden ratio bases, and the structurally different (1/2+Sqrt(5)/2) forms
     IExpr phi = engine.evaluate(F.Times(F.C1D2, F.Plus(F.C1, F.CSqrt5)));
     IExpr psi = engine.evaluate(F.Times(F.C1D2, F.Subtract(F.C1, F.CSqrt5)));
-
-    rules.append(F.RuleDelayed(F.Power(phi, xPat), phiSub));
-    rules.append(F.RuleDelayed(engine.evaluate(F.Power(phi, xPat)), phiSub));
-
-    rules.append(F.RuleDelayed(F.Power(psi, xPat), psiSub));
-    rules.append(F.RuleDelayed(engine.evaluate(F.Power(psi, xPat)), psiSub));
-
-    // mathematically equivalent to phi/psi but structurally different
     IExpr phiExp = engine.evaluate(F.Plus(F.C1D2, F.Times(F.C1D2, F.CSqrt5)));
     IExpr psiExp = engine.evaluate(F.Subtract(F.C1D2, F.Times(F.C1D2, F.CSqrt5)));
+    // the evaluator may split phi^n into 2^(-n)*(1+Sqrt(5))^n: (1+Sqrt(5))^n == 2^n*phi^n
+    IExpr twoPhi = engine.evaluate(F.Plus(F.C1, F.CSqrt5));
+    IExpr twoPsi = engine.evaluate(F.Subtract(F.C1, F.CSqrt5));
 
-    rules.append(F.RuleDelayed(F.Power(phiExp, xPat), phiSub));
-    rules.append(F.RuleDelayed(engine.evaluate(F.Power(phiExp, xPat)), phiSub));
+    // each power gets its own exponent, like 1+n in phi^(1+n)
+    IExpr replaced = expr.replaceAll(x -> {
+      if (x.isPower()) {
+        IExpr base = x.base();
+        IExpr exponent = x.exponent();
+        if (base.equals(phi) || base.equals(phiExp)) {
+          return F.subst(phiSub, xSym, exponent);
+        }
+        if (base.equals(psi) || base.equals(psiExp)) {
+          return F.subst(psiSub, xSym, exponent);
+        }
+        if (base.equals(twoPhi)) {
+          return F.Times(F.Power(F.C2, exponent), F.subst(phiSub, xSym, exponent));
+        }
+        if (base.equals(twoPsi)) {
+          return F.Times(F.Power(F.C2, exponent), F.subst(psiSub, xSym, exponent));
+        }
+      }
+      return F.NIL;
+    });
 
-    rules.append(F.RuleDelayed(F.Power(psiExp, xPat), psiSub));
-    rules.append(F.RuleDelayed(engine.evaluate(F.Power(psiExp, xPat)), psiSub));
-
-    IExpr mapped = engine.evaluate(F.subst(expr, rules));
-
-    if (!mapped.equals(expr)) {
+    if (replaced.isPresent()) {
+      IExpr mapped = engine.evaluate(replaced);
       mapped = engine.evaluate(F.ExpandAll(mapped));
       mapped = engine.evaluate(F.Simplify(mapped));
-      return engine.evaluate(F.subst(mapped, xSym, nVar));
+      return mapped;
     }
 
     return F.NIL;

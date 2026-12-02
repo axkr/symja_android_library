@@ -756,7 +756,6 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
    * arguments are inside the unit circle.
    */
   @Test
-  @Tag(TestTags.SLOW)
   public void testPossibleZeroQAppellF1() {
     // the symmetry in the two pairs of arguments
     check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, u, v) - AppellF1(2/3, 1/2, 1/5, 7/4, v, u))", //
@@ -779,6 +778,27 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
         "False");
     // numbers, as before
     check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, 1/3, 1/6) - AppellF1(2/3, 1/2, 1/5, 7/4, 1/6, 1/3))", //
+        "True");
+    // a variable outside of the series takes values in every quadrant: Sqrt(w^2)-w is 0 for
+    // Re(w) > 0 only
+    check("PossibleZeroQ(AppellF1(p, q1, q2, r, u, v)*(Sqrt(w^2)-w))", //
+        "False");
+    check("PossibleZeroQ(Hypergeometric2F1(p, q, r, u)*(Sqrt(w^2)-w))", //
+        "False");
+    check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, u, v) - AppellF1(2/3, 1/2, 1/5, 7/4, v, u) + Sqrt(w^2) - w)", //
+        "False");
+    // a factor which isn't 0 on the real axis left of -2 only: the variable outside of the series
+    // keeps the points next to the negative real axis and the large real ones
+    check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, u, v)*(Sqrt((2-t)/(2+t))*(2+t) - Sqrt(4-t^2)))", //
+        "False");
+    check("PossibleZeroQ(Hypergeometric2F1(1/3, 1/2, 5/4, u)*(Sqrt((2-t)/(2+t))*(2+t) - Sqrt(4-t^2)))", //
+        "False");
+    check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, u, v) - AppellF1(2/3, 1/2, 1/5, 7/4, v, u) + Sqrt((2-t)/(2+t))*(2+t) - Sqrt(4-t^2))", //
+        "False");
+    // and a true zero with such a variable stays one
+    check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, u, v)*(Sin(t)^2 + Cos(t)^2 - 1))", //
+        "True");
+    check("PossibleZeroQ(Hypergeometric2F1(1/3, 1/2, 5/4, u)*(Exp(2*Log(t)) - t^2))", //
         "True");
   }
 

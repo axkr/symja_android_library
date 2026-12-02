@@ -1055,4 +1055,23 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Table(CoefficientList(Denominator(Together((1-x)*Sum(Fibonacci(k)^n*x^k, {k, 0, Infinity}))), x), {n, 1, 4})", //
         "{{-1,1,1},{1,-2,-2,1},{1,-3,-6,3,1},{1,-4,-19,-4,1}}");
   }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testGosperFreeParameter() {
+    // the key equation has a solution for m == 0 only; it isn't an antidifference for symbolic m.
+    // Binomial(n-2*k,m) vanishes for m > n, so large sample values of m don't reveal that
+    check("Sum(Binomial(n-k,k)*Binomial(n-2*k,m)*(-1/4)^k,k)", //
+        "Sum((-1/4)^k*Binomial(-2*k+n,m)*Binomial(-k+n,k),k)");
+    check("Sum(Binomial(n-k,k)*Binomial(n-2*k,m)*(-1/4)^k,{k,0,n},Method->\"Gosper\")", //
+        "Sum(Binomial(n-k,k)*Binomial(n-2*k,m)*(-1/4)^k,{k,0,n},Method->Gosper)");
+    // Zeilberger's algorithm sums it for an integer m
+    check("Sum(Binomial(n-k,k)*Binomial(n-2*k,m)*(-1/4)^k,{k,0,n})", //
+        "ConditionalExpression(2^(m-n)*Binomial(1+m+n,-m+n),m>=0)");
+    // Gosper sums with a free parameter
+    check("Sum((-1)^k*Binomial(n,k),{k,0,m})", //
+        "(-(-1)^(1+m)*(1+m)*Binomial(n,1+m))/n");
+    check("Sum(Pochhammer(a,k)/k!,{k,0,n})", //
+        "((1+n)*Pochhammer(a,1+n))/(a*(1+n)!)");
+  }
 }

@@ -494,6 +494,149 @@ public class CompareUtil {
         || (h.isPower() && h.exponent().isInteger());
   }
 
+  /**
+   * <code>expr</code> with each <code>AppellF1(a, b1, b2, c, x, y)</code> in a canonical form: the
+   * pairs <code>(b1, x)</code> and <code>(b2, y)</code> in canonical order, which the symmetry
+   * <code>AppellF1(a, b1, b2, c, x, y) == AppellF1(a, b2, b1, c, y, x)</code> allows, and
+   * <code>Hypergeometric2F1(a, b1, c, x)</code> for <code>b2 == 0</code> or <code>y == 0</code>.
+   *
+   * @return <code>expr</code> itself if nothing changes
+   */
+  private static IExpr canonicalAppellF1(IExpr expr) {
+    return expr.replaceAll(h -> {
+      if (!h.isAST(S.AppellF1, 7)) {
+        return F.NIL;
+      }
+      IAST f = (IAST) h;
+      IExpr a = f.arg1();
+      IExpr b1 = f.arg2();
+      IExpr b2 = f.arg3();
+      IExpr c = f.arg4();
+      IExpr x = f.arg5();
+      IExpr y = f.get(6);
+      if (b2.isZero() || y.isZero()) {
+        return F.Hypergeometric2F1(a, b1, c, x);
+      }
+      if (b1.isZero() || x.isZero()) {
+        return F.Hypergeometric2F1(a, b2, c, y);
+      }
+      if (F.List(b1, x).compareTo(F.List(b2, y)) > 0) {
+        return F.AppellF1(a, b2, b1, c, y, x);
+      }
+      return F.NIL;
+    }).orElse(expr);
+  }
+
+  /**
+   * The arguments in which the series of the <code>AppellF1</code> and
+   * <code>Hypergeometric2F1</code> calls in <code>function</code> are expanded.
+   */
+  private static java.util.List<IExpr> seriesArguments(IExpr function) {
+    final java.util.List<IExpr> seriesArguments = new java.util.ArrayList<IExpr>();
+    function.isFreeAST(h -> {
+      if (h.isAST(S.AppellF1, 7)) {
+        seriesArguments.add(((IAST) h).get(5));
+        seriesArguments.add(((IAST) h).get(6));
+      } else if (h.isAST(S.Hypergeometric2F1, 5)) {
+        seriesArguments.add(((IAST) h).get(4));
+      }
+      return false;
+    });
+    return seriesArguments;
+  }
+
+  /**
+   * The variables of <code>function</code> which occur only in the parameters of its
+   * <code>AppellF1</code> and <code>Hypergeometric2F1</code> calls: neither in an argument in
+   * which a series is expanded nor outside of these calls. Only these may be sampled away from
+   * the negative real axis; a variable outside of the calls, as <code>w</code> in
+   * <code>(Sqrt(w^2)-w)*AppellF1(...)</code>, needs values in every quadrant.
+   */
+  private static IAST parameterVariables(IExpr function, IAST variables,
+      java.util.List<IExpr> seriesArguments) {
+    final IAST seriesVariables =
+        new VariablesSet(F.List(seriesArguments.toArray(new IExpr[0]))).getVarList();
+    final IExpr outside = function
+        .replaceAll(h -> h.isAST(S.AppellF1, 7) || h.isAST(S.Hypergeometric2F1, 5) ? F.C1 : F.NIL)
+        .orElse(function);
+    final IAST outsideVariables = new VariablesSet(outside).getVarList();
+    final IASTAppendable result = F.ListAlloc(variables.argSize());
+    for (IExpr v : variables) {
+      if (!seriesVariables.contains(v) && !outsideVariables.contains(v)) {
+        result.append(v);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The variables of <code>function</code> which occur in an argument of its
+   * <code>AppellF1</code> or <code>Hypergeometric2F1</code> calls. The others don't change how
+   * fast a series converges, and they are sampled like the variables of any other function.
+   */
+  private static IAST seriesCallVariables(IExpr function, IAST variables) {
+    final IASTAppendable calls = F.ListAlloc();
+    function.isFreeAST(h -> {
+      if (h.isAST(S.AppellF1, 7) || h.isAST(S.Hypergeometric2F1, 5)) {
+        calls.append(h);
+      }
+      return false;
+    });
+    final IAST callVariables = new VariablesSet(calls).getVarList();
+    final IASTAppendable result = F.ListAlloc(variables.argSize());
+    for (IExpr v : variables) {
+      if (callVariables.contains(v)) {
+        result.append(v);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * An exact point at which every series argument is inside the circle with radius 0.6, for the
+   * precise samples of a function with <code>AppellF1</code> or <code>Hypergeometric2F1</code>:
+   * far outside of it a value with 40 digits takes seconds. The variables which occur only in
+   * parameters get a real part from 0.3 to 1.3, away from the poles at 0, -1, -2, ...
+   *
+   * @param parameterVariables the variables which occur only in parameters
+   * @param real whether the point is real
+   * @return {@link F#NIL} if no such point is found
+   */
+  private static @AllowNIL IAST seriesSamplePoint(IAST variables, IAST parameterVariables,
+      java.util.List<IExpr> seriesArguments, boolean real, ThreadLocalRandom random,
+      IASTAppendable machineRules, EvalEngine engine) {
+    for (int draw = 0; draw < 200; draw++) {
+      IASTAppendable rules = F.ListAlloc(variables.argSize());
+      for (IExpr v : variables) {
+        IRational re;
+        IRational im;
+        if (!parameterVariables.contains(v)) {
+          re = F.QQ(random.nextInt(-15, 16), 13);
+          im = F.QQ(random.nextInt(-15, 16), 17);
+        } else {
+          re = F.QQ(random.nextInt(4, 18), 13);
+          im = F.QQ(random.nextInt(-8, 9), 17);
+        }
+        rules.append(F.Rule(v, real ? re : F.CC(re, im)));
+      }
+      boolean inside = true;
+      for (int k = 0; inside && k < seriesArguments.size(); k++) {
+        double radius = engine.evalQuiet(F.N(F.Abs(F.subst(seriesArguments.get(k), rules))))
+            .evalfNaN();
+        inside = radius < 0.6;
+      }
+      if (inside) {
+        if (machineRules != null) {
+          for (IExpr rule : rules) {
+            machineRules.append(F.Rule(rule.first(), engine.evalQuiet(F.N(rule.second()))));
+          }
+        }
+        return rules;
+      }
+    }
+    return F.NIL;
+  }
+
   /** The number of sample points near the origin. */
   private static final int NEAR_ORIGIN_SAMPLES = 12;
 
@@ -518,22 +661,18 @@ public class CompareUtil {
     int zeros = 0;
     int undecided = 0;
     // the arguments in which the series are expanded
-    final java.util.List<IExpr> seriesArguments = new java.util.ArrayList<IExpr>();
-    function.isFreeAST(h -> {
-      if (h.isAST(S.AppellF1, 7)) {
-        seriesArguments.add(((IAST) h).get(5));
-        seriesArguments.add(((IAST) h).get(6));
-      } else if (h.isAST(S.Hypergeometric2F1, 5)) {
-        seriesArguments.add(((IAST) h).get(4));
-      }
-      return false;
-    });
+    final java.util.List<IExpr> seriesArguments = seriesArguments(function);
+    // the variables which occur only in the parameters: values with a real part from 0.3 to 1.3
+    // keep away from the poles at 0, -1, -2, ... where a series converges slowly
+    final IAST parameterVariables = parameterVariables(function, variables, seriesArguments);
     for (int i = 0; i < NEAR_ORIGIN_SAMPLES; i++) {
       // a point at which every series argument is well inside the unit circle
       IASTAppendable rules = F.NIL;
       for (int draw = 0; draw < 200 && rules.isNIL(); draw++) {
-        IASTAppendable candidate = F.mapList(variables, t -> F.Rule(t,
-            F.complexNum(tlr.nextDouble(-1.2, 1.2), tlr.nextDouble(-1.2, 1.2))));
+        IASTAppendable candidate = F.mapList(variables,
+            t -> F.Rule(t, parameterVariables.contains(t)
+                ? F.complexNum(tlr.nextDouble(0.3, 1.3), tlr.nextDouble(-0.5, 0.5))
+                : F.complexNum(tlr.nextDouble(-1.2, 1.2), tlr.nextDouble(-1.2, 1.2))));
         boolean inside = true;
         for (int k = 0; inside && k < seriesArguments.size(); k++) {
           double radius = engine
@@ -915,25 +1054,50 @@ public class CompareUtil {
     // a logarithm or a root takes its principal value, which changes far from the real axis
     final boolean hasPrincipalValue =
         function.has(x -> x.isLog() || (x.isPower() && x.exponent().isFraction()), true);
+    // AppellF1 and Hypergeometric2F1 have values with 40 digits in time near the origin only
+    final java.util.List<IExpr> seriesArguments = seriesArguments(function);
+    final IAST parameterVariables = parameterVariables(function, variables, seriesArguments);
+    // the variables in the calls get points near the origin; the others, as t in
+    // AppellF1(a,b1,b2,c,x,y)*(Sqrt((2-t)/(2+t))*(2+t)-Sqrt(4-t^2)), keep the points next to the
+    // negative real axis and the large real ones, where such a factor isn't zero
+    final IAST seriesVariables = seriesArguments.isEmpty() ? F.CEmptyList
+        : seriesCallVariables(function, variables);
+    final IASTAppendable freeVariables = F.ListAlloc(variables.argSize());
+    for (IExpr v : variables) {
+      if (!seriesVariables.contains(v)) {
+        freeVariables.append(v);
+      }
+    }
     int zeros = 0;
     int undecided = 0;
     for (int trial = 0; trial < PRECISE_SAMPLES + 6 && zeros < PRECISE_SAMPLES; trial++) {
       IASTAppendable rules = F.ListAlloc(variables.argSize());
-      for (int i = 1; i <= variables.argSize(); i++) {
+      if (!seriesArguments.isEmpty()) {
+        // also without variables in the calls: a numeric series argument outside of the circle
+        // has no value with 40 digits in time
+        IAST point = seriesSamplePoint(seriesVariables, parameterVariables, seriesArguments,
+            false, random, null, engine);
+        if (point.isNIL()) {
+          return false;
+        }
+        rules.appendArgs(point);
+      }
+      for (int i = 1; i <= freeVariables.argSize(); i++) {
         int re = random.nextInt(1, 30);
         int im = random.nextInt(1, 30);
         if (trial < 4) {
           // next to the negative real axis: above, below, and alternately
           boolean above = trial == 0 || (trial >= 2 && (i + trial) % 2 == 0);
-          rules.append(F.Rule(variables.get(i),
+          rules.append(F.Rule(freeVariables.get(i),
               F.CC(F.QQ(-(5 + re), 13), F.QQ(above ? 1 : -1, 60 + im))));
         } else if (trial < 6 && hasPrincipalValue) {
           // farther from the real axis than Pi, above and below: Log(E^x) == x ends there
-          rules.append(F.Rule(variables.get(i),
+          rules.append(F.Rule(freeVariables.get(i),
               F.CC(F.QQ(re - 15, 13), F.QQ(trial == 4 ? 60 + im : -60 - im, 13))));
         } else {
-          rules.append(F.Rule(variables.get(i), F.CC(F.QQ(random.nextBoolean() ? re : -re, 13),
-              F.QQ(random.nextBoolean() ? im : -im, 17))));
+          rules.append(F.Rule(freeVariables.get(i),
+              F.CC(F.QQ(random.nextBoolean() ? re : -re, 13),
+                  F.QQ(random.nextBoolean() ? im : -im, 17))));
         }
       }
       COMPARE_TERNARY zero = isZeroAtPrecisePoint(terms, rules, engine);
@@ -960,7 +1124,23 @@ public class CompareUtil {
     for (int i = 0; i < realSamples; i++) {
       engine.checkTimeLimit();
       IASTAppendable machineRules = F.ListAlloc(variables.argSize());
-      IAST rules = realSamplePoint(variables, i, realSamples, random, machineRules);
+      IASTAppendable rules = F.ListAlloc(variables.argSize());
+      if (!seriesArguments.isEmpty()) {
+        IAST point = seriesSamplePoint(seriesVariables, parameterVariables, seriesArguments, true,
+            random, machineRules, engine);
+        if (point.isNIL() && freeVariables.argSize() > 0) {
+          // no real point inside the circles of convergence: the free variables are still real
+          point = seriesSamplePoint(seriesVariables, parameterVariables, seriesArguments, false,
+              random, machineRules, engine);
+        }
+        if (point.isNIL()) {
+          break;
+        }
+        rules.appendArgs(point);
+      }
+      if (freeVariables.argSize() > 0) {
+        rules.appendArgs(realSamplePoint(freeVariables, i, realSamples, random, machineRules));
+      }
       if (isPossibleZeroApproximate(function.replaceAll(machineRules),
           engine) != IExpr.COMPARE_TERNARY.TRUE) {
         // not 0 as a machine number, or no machine number: 40 digits say what it is
@@ -1279,6 +1459,14 @@ public class CompareUtil {
           }
         }
 
+        if (!function.isFree(S.AppellF1, true)) {
+          // the symmetry of AppellF1 and its reductions to Hypergeometric2F1 decide some
+          // identities exactly; the numeric samples below depend on how fast the series converge
+          IExpr canonical = canonicalAppellF1(function);
+          if (canonical != function && engine.evalQuiet(canonical).isZero()) {
+            return true;
+          }
+        }
         if (!function.isFree(S.AppellF1, true)
             && function.isFreeAST(h -> !isSeriesNearOrigin(h) && isSpecialNumericFunction(h))) {
           COMPARE_TERNARY sampled = isPossibleZeroNearOrigin(function, variables, engine);

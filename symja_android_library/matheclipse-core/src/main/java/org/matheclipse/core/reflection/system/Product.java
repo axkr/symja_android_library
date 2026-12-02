@@ -1,9 +1,12 @@
 package org.matheclipse.core.reflection.system;
 
 import static org.matheclipse.core.expression.F.Times;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.ListFunctions;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -18,6 +21,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IIterator;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.patternmatching.Matcher;
 import org.matheclipse.core.reflection.system.rulesets.ProductRules;
 import com.google.common.base.Suppliers;
@@ -96,11 +100,19 @@ public class Product extends ListFunctions.Table implements ProductRules {
       IExpr to = engine.evaluate(ast.arg2().last());
       IExpr pochhammer = pochhammerProduct(arg1, k, from, to, engine);
       if (pochhammer.isPresent()) {
-        return pochhammer;
+        // if the form doesn't agree with the multiplied out products, the products of the factors
+        // below are 0 or a pole for every n too
+        return agreesWithPartialProducts(pochhammer, arg1, k, from, to, engine) ? pochhammer
+            : F.NIL;
       }
       IExpr telescoping = telescopingProduct(arg1, k, from, to, engine);
-      if (telescoping.isPresent()) {
+      if (telescoping.isPresent()
+          && agreesWithPartialProducts(telescoping, arg1, k, from, to, engine)) {
         return telescoping;
+      }
+      IExpr shifted = shiftTelescopingProduct(arg1, k, from, to, engine);
+      if (shifted.isPresent() && agreesWithPartialProducts(shifted, arg1, k, from, to, engine)) {
+        return shifted;
       }
     }
     // the products of the factors of an infinite product may diverge, while their product doesn't;
@@ -223,13 +235,26 @@ public class Product extends ListFunctions.Table implements ProductRules {
             final IExpr to = iterator.getUpperLimit();
 
             if (to.isInfinity() && preevaledProduct.isAST2()) {
-              IExpr qForm = qPochhammerProduct(arg1, var, from, engine);
+              IExpr qForm = qPochhammerProduct(arg1, var, from, F.NIL, engine);
               if (qForm.isPresent()) {
                 return qForm;
               }
               IExpr gammaForm = infiniteRationalProduct(arg1, var, from, engine);
               if (gammaForm.isPresent()) {
+                if (gammaForm.isDirectedInfinity()) {
+                  // the partial products grow beyond every bound
+                  return Errors.printMessage(S.Product, "div", F.List(), engine);
+                }
                 return gammaForm;
+              }
+              IExpr doubling = infiniteDoublingProduct(arg1, var, from, engine);
+              if (doubling.isPresent()) {
+                return doubling;
+              }
+              if (isRationalWithParameters(arg1, var, engine)) {
+                // the root sums differ by a symbolic amount: whether the partial products tend
+                // to 0 or diverge depends on its sign, which Limit doesn't know either
+                return F.NIL;
               }
               // the limit of the partial products: a closed form with Infinity substituted is
               // Gamma(Infinity)^2/Gamma(Infinity)^2, Indeterminate
@@ -240,6 +265,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
                     F.Limit(partial, F.Rule(upper, F.CInfinity)), F.ZZ(LIMIT_SECONDS)));
                 if (limit.isFree(x -> x.isAST(S.Limit) || x == S.Indeterminate || x == S.$Aborted,
                     true) && limit.isFree(upper)) {
+                  if (limit.isDirectedInfinity()) {
+                    return Errors.printMessage(S.Product, "div", F.List(), engine);
+                  }
                   return engine.evaluate(F.Simplify(limit));
                 }
               }
@@ -247,9 +275,23 @@ public class Product extends ListFunctions.Table implements ProductRules {
             // Divert to the Hypergeometric Symbolic Product Engine
             IExpr symProd = tryClosedFormReduction(arg1, var, from, to, engine);
             if (symProd.isPresent() && to.isInfinity()
-                && !engine.evalQuiet(symProd).isFree(S.Indeterminate, true)) {
-              // no value of the partial products' limit: not Indeterminate
+                && (!engine.evalQuiet(symProd).isFree(S.Indeterminate, true)
+                    || hasInfiniteSpecialArgument(symProd))) {
+              // no value of the partial products' limit: not Indeterminate, and not
+              // Pochhammer(1+a, Infinity)
               symProd = F.NIL;
+            }
+            if (symProd.isPresent() && !to.isInfinity() && preevaledProduct.isAST2()
+                && !agreesWithPartialProducts(symProd, arg1, var, from, to, engine)) {
+              symProd = F.NIL;
+            }
+            if (symProd.isNIL() && !to.isInfinity()) {
+              // Product(1 - a*q^k, {k, 0, n}) == QPochhammer(a, q, n+1)
+              IExpr qForm = qPochhammerProduct(arg1, var, from, to, engine);
+              if (qForm.isPresent() && (!preevaledProduct.isAST2()
+                  || agreesWithPartialProducts(qForm, arg1, var, from, to, engine))) {
+                symProd = qForm;
+              }
             }
             if (symProd.isPresent()) {
 
@@ -338,7 +380,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
    *
    * @return {@link F#NIL} if <code>f</code> isn't of this kind
    */
-  private static IExpr pochhammerProduct(IExpr f, ISymbol k, IExpr from, IExpr to,
+  private static @AllowNIL IExpr pochhammerProduct(IExpr f, ISymbol k, IExpr from, IExpr to,
       EvalEngine engine) {
     if (!from.isInteger() || to.isInteger() || to.isInfinity() || !to.isFree(k, true)
         || f.isFree(k, true)) {
@@ -365,7 +407,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
    *
    * @return {@link F#NIL} if <code>f</code> isn't of this kind
    */
-  private static IExpr telescopingProduct(IExpr f, ISymbol k, IExpr from, IExpr to,
+  private static @AllowNIL IExpr telescopingProduct(IExpr f, ISymbol k, IExpr from, IExpr to,
       EvalEngine engine) {
     if (!from.isInteger() || to.isNumber() || to.isInfinity() || !to.isFree(k, true)
         || f.isFree(k, true)) {
@@ -520,7 +562,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
       if (!exponent.isFree(k)) {
         if (!base.isFree(k)) {
           // k^k: a base of the index is no constant of the product of the powers
-          return F.NIL;
+          return hyperfactorialProduct(base, exponent, k, lower, upper, pochhammerForm, engine);
         }
         // Exponential product: base^f(k) -> base^Sum(f(k))
         IExpr sum = engine.evaluate(F.Sum(exponent, F.List(k, lower, upper)));
@@ -534,6 +576,12 @@ public class Product extends ListFunctions.Table implements ProductRules {
           return engine.evaluate(F.Power(baseProd, exponent));
         }
       }
+    }
+
+    // Gamma, factorials, Pochhammer and Binomial of the index; doubling products
+    IExpr special = specialFactorProduct(pK, k, lower, upper, pochhammerForm, engine);
+    if (special.isPresent()) {
+      return special;
     }
 
     // 2. Intercept already-factored terms (e.g. (k + 1/2) * (k + 3/2)); a linear 2*k is a single
@@ -654,12 +702,16 @@ public class Product extends ListFunctions.Table implements ProductRules {
    * <code>Product((1 + m(k))^s, {k, from, Infinity})</code> for a geometric term <code>m</code>
    * with the ratio <code>r = m(k+1)/m(k)</code> free of <code>k</code> and an integer
    * <code>s</code> free of <code>k</code>: <code>QPochhammer(-m(from), r)^s</code>. A number
-   * <code>r</code> has to be inside the unit circle, where the product converges.
+   * <code>r</code> has to be inside the unit circle, where the product converges. Up to a finite
+   * <code>upper</code> the product is <code>QPochhammer(-m(from), r, upper-from+1)^s</code> for
+   * every <code>r</code>.
    *
+   * @param upper the upper bound, {@link F#NIL} for <code>Infinity</code>
    * @return {@link F#NIL} if the term isn't of this form
    */
-  private static IExpr qPochhammerProduct(IExpr term, ISymbol k, IExpr from, EvalEngine engine) {
-    if (!from.isInteger()) {
+  private static @AllowNIL IExpr qPochhammerProduct(IExpr term, ISymbol k, IExpr from, IExpr upper,
+      EvalEngine engine) {
+    if (upper.isNIL() ? !from.isInteger() : !from.isFree(k) || !upper.isFree(k)) {
       return F.NIL;
     }
     IExpr base = term;
@@ -682,11 +734,15 @@ public class Product extends ListFunctions.Table implements ProductRules {
     if (!ratio.isFree(k) || ratio.isZero() || ratio.isOne()) {
       return F.NIL;
     }
+    IExpr a = engine.evaluate(F.Negate(F.subst(m, k, from)));
+    if (upper.isPresent()) {
+      IExpr count = engine.evaluate(F.Plus(F.Subtract(upper, from), F.C1));
+      return engine.evaluate(F.Power(F.ternaryAST3(S.QPochhammer, a, ratio, count), exponent));
+    }
     if (ratio.isNumericFunction(true)
         && !engine.evalQuiet(F.Less(F.Abs(ratio), F.C1)).isTrue()) {
       return F.NIL;
     }
-    IExpr a = engine.evaluate(F.Negate(F.subst(m, k, from)));
     return engine.evaluate(F.Power(F.binaryAST2(S.QPochhammer, a, ratio), exponent));
   }
 
@@ -702,7 +758,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
    * @return {@link F#NIL} if <code>R</code> isn't of this form, a root can't be found exactly or a
    *         factor of the denominator vanishes in the range
    */
-  private static IExpr infiniteRationalProduct(IExpr term, ISymbol k, IExpr from,
+  private static @AllowNIL IExpr infiniteRationalProduct(IExpr term, ISymbol k, IExpr from,
       EvalEngine engine) {
     if (!from.isInteger()) {
       return F.NIL;
@@ -711,13 +767,17 @@ public class Product extends ListFunctions.Table implements ProductRules {
       IExpr together = engine.evaluate(F.Together(term));
       IExpr numerator = engine.evaluate(F.Numerator(together));
       IExpr denominator = engine.evaluate(F.Denominator(together));
-      if (denominator.isFree(k) || !engine.evaluate(F.Variables(together)).equals(F.list(k))
-          || !numerator.isPolynomial(F.list(k)) || !denominator.isPolynomial(F.list(k))) {
+      if (denominator.isFree(k) || !numerator.isPolynomial(F.list(k))
+          || !denominator.isPolynomial(F.list(k))) {
         return F.NIL;
       }
       IExpr degree = engine.evaluate(F.Exponent(numerator, k));
-      if (!degree.isInteger() || !degree.equals(engine.evaluate(F.Exponent(denominator, k)))) {
+      IExpr denominatorDegree = engine.evaluate(F.Exponent(denominator, k));
+      if (!degree.isInteger() || !denominatorDegree.isInteger()) {
         return F.NIL;
+      }
+      if (!degree.equals(denominatorDegree)) {
+        return divergentProduct(numerator, denominator, k, from, engine);
       }
       IExpr previous = engine.evaluate(F.Subtract(degree, F.C1));
       // equal leading coefficients and equal sums of the roots
@@ -726,8 +786,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
       IExpr ratio = engine.evaluate(F.Subtract(
           F.Divide(F.Coefficient(numerator, k, previous), leadingNumerator),
           F.Divide(F.Coefficient(denominator, k, previous), leadingDenominator)));
-      if (!leadingNumerator.equals(leadingDenominator) || !ratio.isZero()) {
-        return F.NIL;
+      if (!engine.evaluate(F.Together(F.Subtract(leadingNumerator, leadingDenominator))).isZero()
+          || !engine.evaluate(F.Together(ratio)).isZero()) {
+        return divergentProduct(numerator, denominator, k, from, engine);
       }
       IASTAppendable numeratorStarts = F.ListAlloc();
       IASTAppendable denominatorStarts = F.ListAlloc();
@@ -791,12 +852,20 @@ public class Product extends ListFunctions.Table implements ProductRules {
           return -1;
         }
         IExpr root = solution.first().second();
-        if (!root.isFree(k) || !root.isNumericFunction(true)
-            || !root.isFree(h -> h == S.Root || h == S.RootSum, true)) {
+        if (!root.isFree(k) || !root.isFree(h -> h == S.Root || h == S.RootSum, true)
+            || root.isAST(S.ConditionalExpression)) {
           return -1;
         }
-        // Solve returns (-1)^(2/3); the real and imaginary parts are needed for the reflection
-        root = engine.evaluate(F.Expand(F.ComplexExpand(root)));
+        if (root.isNumericFunction(true)) {
+          // Solve returns (-1)^(2/3); the real and imaginary parts are needed for the reflection
+          root = engine.evaluate(F.Expand(F.ComplexExpand(root)));
+        } else if (factorDegree <= 2) {
+          // a root with parameters, I*Sqrt(a) for k^2+a; the formulas of higher degrees are too
+          // large to be of use
+          root = engine.evaluate(F.Expand(root));
+        } else {
+          return -1;
+        }
         IExpr start = engine.evaluate(F.Subtract(from, root));
         if (start.isInteger() && !start.isPositive()) {
           result = 1;
@@ -823,9 +892,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
    * @return {@link F#NIL} if <code>p</code> isn't such a polynomial, a root can't be found exactly
    *         or a factor of the product is zero
    */
-  private static IExpr polynomialRootProduct(IExpr p, IExpr k, IExpr lower, IExpr upper,
+  private static @AllowNIL IExpr polynomialRootProduct(IExpr p, IExpr k, IExpr lower, IExpr upper,
       EvalEngine engine) {
-    if (!k.isSymbol() || !p.isPolynomial(F.list(k)) || !lower.isNumber()) {
+    if (!k.isSymbol() || !p.isPolynomial(F.list(k)) || !lower.isFree(k)) {
       return F.NIL;
     }
     IExpr degreeExpr = engine.evaluate(F.Exponent(p, k));
@@ -846,6 +915,15 @@ public class Product extends ListFunctions.Table implements ProductRules {
     IASTAppendable numerator = F.TimesAlloc(degree + 1);
     // Gamma(upper + 1 - root) == Gamma(count + start), count = upper - lower + 1
     IExpr shift = engine.evaluate(F.Plus(F.Subtract(upper, lower), F.C1));
+    if (!gammaArgs.forAll(s -> s.isNumericFunction(true))) {
+      // a symbolic lower bound or roots with parameters: Pochhammer(start, count) is defined for
+      // every start, Gamma(start) may be a pole
+      for (IExpr start : gammaArgs) {
+        numerator.append(F.Pochhammer(start, shift));
+      }
+      numerator.append(F.Power(leadingCoefficient, shift));
+      return engine.evaluate(numerator);
+    }
     for (IExpr start : gammaArgs) {
       numerator.append(F.Gamma(F.Plus(shift, start)));
     }
@@ -912,8 +990,10 @@ public class Product extends ListFunctions.Table implements ProductRules {
     }
     IExpr c = engine.evaluate(F.Times(F.C1D2, twoC));
     IExpr z = engine.evaluate(F.Expand(F.Subtract(s1, c)));
-    if ((z.isRational() && (!rationalShifts || z.isInteger())) || !z.isNumericFunction(true)) {
-      // a rational z belongs to linear factors, which are multiplied elsewhere
+    if ((z.isRational() && (!rationalShifts || z.isInteger()))
+        || (!rationalShifts && !z.isNumericFunction(true))) {
+      // a rational z belongs to linear factors, which are multiplied elsewhere; a symbolic z only
+      // in the constant of an infinite product, Gamma(1/2+x)*Gamma(1/2-x) == Pi/Cos(Pi*x)
       return F.NIL;
     }
     int twoCInt = twoC.toIntDefault();
@@ -946,6 +1026,544 @@ public class Product extends ListFunctions.Table implements ProductRules {
       }
     }
     return engine.evaluate(result);
+  }
+
+  /** Whether <code>f</code> is a rational function of <code>k</code> with other variables. */
+  private static boolean isRationalWithParameters(IExpr f, ISymbol k, EvalEngine engine) {
+    IExpr together = engine.evaluate(F.Together(f));
+    return !engine.evaluate(F.Variables(together)).equals(F.list(k))
+        && engine.evaluate(F.Numerator(together)).isPolynomial(F.list(k))
+        && engine.evaluate(F.Denominator(together)).isPolynomial(F.list(k));
+  }
+
+  /** Values of the parameters when a closed form is compared with partial products. */
+  private static final IExpr[] PARAMETER_VALUES = {F.QQ(2, 7), F.QQ(3, 11), F.QQ(5, 13),
+      F.QQ(7, 17), F.QQ(11, 19), F.QQ(13, 23), F.QQ(17, 29), F.QQ(19, 31)};
+
+  /** The time one comparison of a closed form with a partial product may take. */
+  private static final long PARTIAL_PRODUCT_MILLIS = 2000L;
+
+  /**
+   * Whether <code>closedForm</code>, the product of <code>f</code> from <code>from</code> to
+   * <code>to</code>, agrees with the products multiplied out for the first three values of
+   * <code>to</code>, with fixed rational values of the parameters. The bound is <code>c*s+d</code>
+   * with integers <code>c &gt; 0</code>, <code>d</code> and one symbol <code>s</code>.
+   *
+   * @return <code>false</code> only if a value differs; <code>true</code> also if the bound isn't
+   *         of this kind or the values aren't numbers
+   */
+  private static boolean agreesWithPartialProducts(IExpr closedForm, IExpr f, ISymbol k,
+      IExpr from, IExpr to, EvalEngine engine) {
+    if (!from.isInteger() || to.isInfinity()) {
+      return true;
+    }
+    IAST toSymbols = new VariablesSet(to).getVarList();
+    if (toSymbols.argSize() != 1 || !toSymbols.arg1().isSymbol() || toSymbols.arg1().equals(k)) {
+      // Product(k^p, {k, 1, k-1}): the bound is the outer k, which can't be told apart here
+      return true;
+    }
+    final ISymbol s = (ISymbol) toSymbols.arg1();
+    IExpr[] linear = to.linear(s);
+    if (linear == null || !linear[0].isInteger() || !linear[1].isInteger()
+        || !linear[1].isPositive()) {
+      return true;
+    }
+    IExpr first = engine.evaluate(F.Ceiling(F.Divide(F.Subtract(from, linear[0]), linear[1])));
+    if (!first.isInteger()) {
+      return true;
+    }
+    IASTAppendable parameterRules = F.ListAlloc();
+    int p = 0;
+    for (IExpr v : new VariablesSet(F.List(f, closedForm)).getVarList()) {
+      if (v.equals(k) || v.equals(s)) {
+        continue;
+      }
+      if (p >= PARAMETER_VALUES.length) {
+        return true;
+      }
+      parameterRules.append(F.Rule(v, PARAMETER_VALUES[p++]));
+    }
+    final IExpr term = parameterRules.argSize() == 0 ? f : f.replaceAll(parameterRules).orElse(f);
+    final IExpr form = parameterRules.argSize() == 0 ? closedForm
+        : closedForm.replaceAll(parameterRules).orElse(closedForm);
+    final long millis =
+        org.matheclipse.core.basic.MachineProfile.millis(PARTIAL_PRODUCT_MILLIS);
+    for (int i = 0; i < 3; i++) {
+      final IInteger value = ((IInteger) first).add(F.ZZ(i));
+      final IExpr bound = engine.evaluate(F.subst(to, s, value));
+      IExpr expected = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.N(
+          engine.evalQuiet(F.Product(F.subst(term, s, value), F.List(k, from, bound))),
+          F.ZZ(30))), millis);
+      IExpr actual = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.N(engine.evalQuiet(F.subst(form, s, value)), F.ZZ(30))),
+          millis);
+      if (expected.isNumber() && actual.isPresent()
+          && (actual.isDirectedInfinity() || actual.isIndeterminate())) {
+        // a closed form with a pole or 0/0 where the product is a number
+        return false;
+      }
+      if (expected.isNIL() || actual.isNIL() || !expected.isNumber() || !actual.isNumber()) {
+        // a pole or a value which isn't to be had: no evidence either way
+        continue;
+      }
+      double scale = engine.evalQuiet(F.Abs(expected)).evalfNaN();
+      double difference = engine.evalQuiet(F.Abs(F.Subtract(actual, expected))).evalfNaN();
+      if (!Double.isNaN(scale) && !Double.isNaN(difference)
+          && difference > 1.0e-15 * Math.max(1.0, scale)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether a <code>Gamma</code>, <code>Pochhammer</code> or similar function in
+   * <code>expr</code> has an infinite argument: the upper bound <code>Infinity</code> put into a
+   * finite closed form, <code>Pochhammer(1+a, Infinity)</code>, isn't the limit.
+   */
+  private static boolean hasInfiniteSpecialArgument(IExpr expr) {
+    return !expr.isFree(x -> (x.isAST(S.Pochhammer) || x.isAST(S.Gamma) || x.isAST(S.Factorial)
+        || x.isAST(S.BarnesG) || x.isAST(S.Hyperfactorial) || x.isAST(S.QPochhammer))
+        && !((IAST) x).isFree(y -> y.isDirectedInfinity(), true), true);
+  }
+
+  /** The largest shift between the factors which {@link #shiftTelescopingProduct} pairs. */
+  private static final int MAX_TELESCOPING_SHIFT = 16;
+
+  /**
+   * <code>Product(f, {k, a, n})</code> for a rational function <code>f</code> with irreducible
+   * factors <code>p</code> of the numerator and <code>q</code> of the denominator of degree 2 or
+   * more with <code>p(k) == c*q(k+j)</code> for an integer <code>j</code>: the quotients
+   * <code>q(k+j)/q(k)</code> cancel but for <code>2*|j|</code> of them,
+   * <code>Product(((k+2)^2+1)/(k^2+1), {k,1,n}) == ((n+1)^2+1)*((n+2)^2+1)/10</code>. Such a
+   * <code>q</code> has no rational root, so no factor of the product vanishes. The other factors
+   * are multiplied by <code>Product</code>.
+   *
+   * @return {@link F#NIL} if no factors are paired, or the other factors have no closed form
+   */
+  private static @AllowNIL IExpr shiftTelescopingProduct(IExpr f, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (from.isNumber() && !from.isInteger() || !from.isFree(k, true) || to.isNumber()
+        || to.isInfinity() || !to.isFree(k, true) || f.isFree(k, true)) {
+      return F.NIL;
+    }
+    IExpr together = engine.evaluate(F.Together(f));
+    IExpr numerator = engine.evaluate(F.Numerator(together));
+    IExpr denominator = engine.evaluate(F.Denominator(together));
+    if (numerator.isFree(k) || denominator.isFree(k) || !numerator.isPolynomial(F.list(k))
+        || !denominator.isPolynomial(F.list(k))) {
+      return F.NIL;
+    }
+    // over a symbolic lower bound linear factors too: their Pochhammer quotient is the same
+    // rational function, Product((k+1)/(k+4), {k,m,n}) == (1+m)*(2+m)*(3+m)/((2+n)*(3+n)*(4+n))
+    final int minDegree = from.isInteger() ? 2 : 1;
+    java.util.List<IExpr> upperFactors = nonlinearFactors(numerator, k, minDegree, engine);
+    java.util.List<IExpr> lowerFactors = nonlinearFactors(denominator, k, minDegree, engine);
+    if (upperFactors.isEmpty() || lowerFactors.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr count = engine.evaluate(F.Plus(F.Subtract(to, from), F.C1));
+    IASTAppendable closedForm = F.TimesAlloc(8);
+    IExpr rest = together;
+    boolean[] used = new boolean[lowerFactors.size()];
+    for (IExpr p : upperFactors) {
+      for (int i = 0; i < lowerFactors.size(); i++) {
+        if (used[i]) {
+          continue;
+        }
+        IExpr q = lowerFactors.get(i);
+        int j = shiftBetween(p, q, k, engine);
+        if (j != 0) {
+          used[i] = true;
+          IExpr c = engine.evaluate(F.Divide(leadingCoefficient(p, k, engine),
+              leadingCoefficient(q, k, engine)));
+          closedForm.append(F.Power(c, count));
+          // p/q == c*q(k+j)/q(k), and for j < 0 == c*p(k)/p(k-j)
+          closedForm.append(j > 0 ? shiftQuotient(q, j, k, from, to)
+              : F.Power(shiftQuotient(p, -j, k, from, to), F.CN1));
+          rest = F.Times(rest, q, F.Power(p, F.CN1));
+          break;
+        }
+      }
+    }
+    if (closedForm.argSize() == 0) {
+      return F.NIL;
+    }
+    rest = engine.evaluate(F.Together(rest));
+    IExpr restProduct = rest.isFree(k) ? F.Power(rest, count)
+        : engine.evalQuiet(F.Product(rest, F.List(k, from, to)));
+    if (!restProduct.isFree(S.Product, true)) {
+      return F.NIL;
+    }
+    closedForm.append(restProduct);
+    return engine.evaluate(closedForm);
+  }
+
+  /**
+   * The irreducible factors of degree <code>minDegree</code> or more of <code>poly</code>, each as
+   * often as it occurs.
+   */
+  private static java.util.List<IExpr> nonlinearFactors(IExpr poly, ISymbol k, int minDegree,
+      EvalEngine engine) {
+    java.util.List<IExpr> result = new java.util.ArrayList<IExpr>();
+    IExpr factorList = engine.evaluate(F.FactorList(poly));
+    if (!factorList.isList()) {
+      return result;
+    }
+    for (IExpr pair : (IAST) factorList) {
+      if (!pair.isList2() || pair.first().isFree(k)) {
+        continue;
+      }
+      int degree = engine.evaluate(F.Exponent(pair.first(), k)).toIntDefault();
+      int multiplicity = pair.second().toIntDefault();
+      if (degree >= minDegree && multiplicity > 0 && multiplicity <= MAX_TELESCOPING_SHIFT) {
+        for (int i = 0; i < multiplicity; i++) {
+          result.add(pair.first());
+        }
+      }
+    }
+    return result;
+  }
+
+  private static IExpr leadingCoefficient(IExpr poly, ISymbol k, EvalEngine engine) {
+    return engine.evaluate(F.Coefficient(poly, k, F.Exponent(poly, k)));
+  }
+
+  /**
+   * The integer <code>j</code> with <code>p(k) == c*q(k+j)</code> for a constant <code>c</code>,
+   * read off the two highest coefficients and checked.
+   *
+   * @return <code>0</code> if there is no such <code>j</code> up to
+   *         {@link #MAX_TELESCOPING_SHIFT}
+   */
+  private static int shiftBetween(IExpr p, IExpr q, ISymbol k, EvalEngine engine) {
+    IExpr degree = engine.evaluate(F.Exponent(p, k));
+    if (!degree.isInteger() || !degree.equals(engine.evaluate(F.Exponent(q, k)))) {
+      return 0;
+    }
+    int d = degree.toIntDefault();
+    if (d < 1) {
+      return 0;
+    }
+    IExpr leadP = leadingCoefficient(p, k, engine);
+    IExpr leadQ = leadingCoefficient(q, k, engine);
+    IExpr previous = F.ZZ(d - 1);
+    IExpr shift = engine.evaluate(F.Together(F.Divide(
+        F.Subtract(F.Divide(F.Coefficient(p, k, previous), leadP),
+            F.Divide(F.Coefficient(q, k, previous), leadQ)),
+        degree)));
+    int j = shift.isInteger() ? shift.toIntDefault() : 0;
+    if (j == 0 || j == Integer.MIN_VALUE || Math.abs(j) > MAX_TELESCOPING_SHIFT) {
+      return 0;
+    }
+    IExpr check = engine.evaluate(F.Together(F.Expand(F.Subtract(p,
+        F.Times(F.Divide(leadP, leadQ), F.subst(q, k, F.Plus(k, F.ZZ(j))))))));
+    return check.isZero() ? j : 0;
+  }
+
+  /** <code>Product(q(k+j)/q(k), {k, from, to})</code> for an integer <code>j &gt; 0</code>. */
+  private static IExpr shiftQuotient(IExpr q, int j, ISymbol k, IExpr from, IExpr to) {
+    IASTAppendable result = F.TimesAlloc(2 * j);
+    for (int i = 1; i <= j; i++) {
+      result.append(F.Expand(F.subst(q, k, F.Plus(to, F.ZZ(i)))));
+    }
+    for (int i = 0; i < j; i++) {
+      result.append(F.Power(F.Expand(F.subst(q, k, F.Plus(from, F.ZZ(i)))), F.CN1));
+    }
+    return result;
+  }
+
+  /**
+   * <code>Product((k+a)^(c*(k+a)+d), {k, lower, upper})</code> for a positive integer
+   * <code>lower+a</code>, where every base is a positive integer:
+   * <code>(Hyperfactorial(upper+a)/Hyperfactorial(lower+a-1))^c</code> times the product of
+   * <code>(k+a)^d</code>.
+   *
+   * @return {@link F#NIL} if the power isn't of this form
+   */
+  private static @AllowNIL IExpr hyperfactorialProduct(IExpr base, IExpr exponent, IExpr k, IExpr lower,
+      IExpr upper, boolean pochhammerForm, EvalEngine engine) {
+    IExpr a = engine.evaluate(F.Expand(F.Subtract(base, k)));
+    if (!a.isFree(k)) {
+      return F.NIL;
+    }
+    IExpr start = engine.evaluate(F.Plus(lower, a));
+    if (!start.isInteger() || !start.isPositive()) {
+      return F.NIL;
+    }
+    IExpr c = engine.evaluate(F.Together(F.Coefficient(F.Expand(exponent), k)));
+    IExpr d = engine.evaluate(F.Expand(F.Subtract(exponent, F.Times(c, base))));
+    if (c.isZero() || !c.isFree(k) || !d.isFree(k)) {
+      return F.NIL;
+    }
+    IExpr hyperfactorials = F.Power(F.Divide(F.Hyperfactorial(F.Plus(upper, a)),
+        F.Hyperfactorial(F.Subtract(start, F.C1))), c);
+    if (d.isZero()) {
+      return engine.evaluate(hyperfactorials);
+    }
+    IExpr rest =
+        tryClosedFormReduction(F.Power(base, d), k, lower, upper, pochhammerForm, engine);
+    return rest.isPresent() ? engine.evaluate(F.Times(hyperfactorials, rest)) : F.NIL;
+  }
+
+  /**
+   * The product of a <code>Gamma</code>, factorial, <code>Pochhammer</code> or
+   * <code>Binomial</code> of the index, through
+   * <code>Product(Gamma(k+a), {k, lower, upper}) == BarnesG(upper+a+1)/BarnesG(lower+a)</code>,
+   * and the doubling products <code>Product(1+m(k), ...)</code> with <code>m(k+1) == m(k)^2</code>
+   * and <code>Product(Cos(y(k)), ...)</code> with <code>y(k+1) == 2*y(k)</code> or
+   * <code>y(k) == 2*y(k+1)</code>, which telescope by <code>1+m == (1-m^2)/(1-m)</code> and
+   * <code>Cos(y) == Sin(2*y)/(2*Sin(y))</code>.
+   *
+   * @return {@link F#NIL} if <code>pK</code> isn't of these forms
+   */
+  private static @AllowNIL IExpr specialFactorProduct(IExpr pK, IExpr k, IExpr lower, IExpr upper,
+      boolean pochhammerForm, EvalEngine engine) {
+    if (pK.isFree(k) || !k.isSymbol()) {
+      return F.NIL;
+    }
+    if (pK.isAST(S.Factorial, 2)) {
+      return tryClosedFormReduction(F.Gamma(engine.evaluate(F.Plus(pK.first(), F.C1))), k,
+          lower, upper, pochhammerForm, engine);
+    }
+    if (pK.isAST(S.Pochhammer, 3) && pK.first().isFree(k)) {
+      IExpr gammaForm = engine.evaluate(
+          F.Divide(F.Gamma(F.Plus(pK.first(), pK.second())), F.Gamma(pK.first())));
+      return gammaForm.isAST(S.Pochhammer) ? F.NIL
+          : tryClosedFormReduction(gammaForm, k, lower, upper, pochhammerForm, engine);
+    }
+    if (pK.isAST(S.Binomial, 3)) {
+      IExpr x = pK.first();
+      IExpr y = pK.second();
+      IExpr gammaForm = engine.evaluate(F.Divide(F.Gamma(F.Plus(x, F.C1)),
+          F.Times(F.Gamma(F.Plus(y, F.C1)), F.Gamma(F.Plus(F.Subtract(x, y), F.C1)))));
+      return gammaForm.isAST(S.Binomial) ? F.NIL
+          : tryClosedFormReduction(gammaForm, k, lower, upper, pochhammerForm, engine);
+    }
+    if (pK.isAST(S.Gamma, 2)) {
+      IExpr x = pK.first();
+      IExpr slope = engine.evaluate(F.Coefficient(x, k));
+      IExpr a = engine.evaluate(F.Expand(F.Subtract(x, F.Times(slope, k))));
+      if (!a.isFree(k)) {
+        return F.NIL;
+      }
+      if (slope.isOne()) {
+        // Gamma(lower+a)*...*Gamma(upper+a)
+        IExpr first = engine.evaluate(F.Plus(lower, a));
+        if (first.isInteger() && !first.isPositive()) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Divide(F.BarnesG(F.Plus(upper, a, F.C1)), F.BarnesG(first)));
+      }
+      if (slope.isMinusOne()) {
+        // Gamma(a-upper)*...*Gamma(a-lower)
+        IExpr first = engine.evaluate(F.Subtract(a, upper));
+        IExpr last = engine.evaluate(F.Subtract(a, lower));
+        if ((first.isInteger() && !first.isPositive())
+            || (last.isInteger() && !last.isPositive())) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Divide(F.BarnesG(F.Plus(last, F.C1)), F.BarnesG(first)));
+      }
+      return F.NIL;
+    }
+    final ISymbol var = (ISymbol) k;
+    IExpr count = F.Plus(F.Subtract(upper, lower), F.C1);
+    if (pK.isPlus()) {
+      IExpr m = doublingTerm(pK, var, engine);
+      if (m.isPresent()) {
+        IExpr denominator = engine.evaluate(F.Subtract(F.C1, F.subst(m, k, lower)));
+        if (denominator.isZero()) {
+          // 1+m(lower) == 2 and the quotients (1-m^2)/(1-m) are 0/0
+          return F.NIL;
+        }
+        return engine.evaluate(
+            F.Divide(F.Subtract(F.C1, F.subst(m, k, F.Plus(upper, F.C1))), denominator));
+      }
+      return F.NIL;
+    }
+    if (pK.isAST(S.Cos, 2) && hasExponentialIn(pK.first(), var)) {
+      IExpr y = pK.first();
+      IExpr next = F.subst(y, k, F.Plus(k, F.C1));
+      if (holdsAtSamples(next, F.Times(F.C2, y), var, engine)) {
+        IExpr sinLower = engine.evaluate(F.Sin(F.subst(y, k, lower)));
+        if (sinLower.isZero()) {
+          // Cos(y) == Sin(2*y)/(2*Sin(y)) is 0/0 for the first factor
+          return F.NIL;
+        }
+        return engine.evaluate(F.Divide(F.Sin(F.subst(y, k, F.Plus(upper, F.C1))),
+            F.Times(F.Power(F.C2, count), sinLower)));
+      }
+      if (holdsAtSamples(F.Times(F.C2, next), y, var, engine)) {
+        return engine.evaluate(F.Divide(F.Sin(F.subst(y, k, F.Subtract(lower, F.C1))),
+            F.Times(F.Power(F.C2, count), F.Sin(F.subst(y, k, upper)))));
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * <code>m = term-1</code> if <code>m(k+1) == m(k)^2</code> and <code>m</code> contains an
+   * exponential in <code>k</code>, like <code>x^(2^k)</code>.
+   *
+   * @return {@link F#NIL} otherwise
+   */
+  private static @AllowNIL IExpr doublingTerm(IExpr term, ISymbol k, EvalEngine engine) {
+    if (!term.isPlus()) {
+      return F.NIL;
+    }
+    IExpr m = engine.evaluate(F.Subtract(term, F.C1));
+    if (hasExponentialIn(m, k)
+        && holdsAtSamples(F.subst(m, k, F.Plus(k, F.C1)), F.Sqr(m), k, engine)) {
+      return m;
+    }
+    return F.NIL;
+  }
+
+  /** Whether <code>expr</code> contains a power with a base free of <code>k</code> and an exponent which isn't. */
+  private static boolean hasExponentialIn(IExpr expr, ISymbol k) {
+    return expr.has(x -> x.isPower() && x.base().isFree(k) && !x.exponent().isFree(k), true);
+  }
+
+  /**
+   * <code>Product(1+m(k), {k, from, Infinity})</code> with <code>m(k+1) == m(k)^2</code>, where
+   * <code>m(k)</code> tends to <code>0</code>: <code>1/(1-m(from))</code>. For a number
+   * <code>m(from)</code> inside the unit circle only; with symbols this circle is assumed.
+   *
+   * @return {@link F#NIL} if the factor isn't of this form
+   */
+  private static @AllowNIL IExpr infiniteDoublingProduct(IExpr term, ISymbol k, IExpr from,
+      EvalEngine engine) {
+    IExpr m = doublingTerm(term, k, engine);
+    if (m.isNIL()) {
+      return F.NIL;
+    }
+    IExpr first = engine.evaluate(F.subst(m, k, from));
+    if (first.isNumericFunction(true)
+        && !engine.evalQuiet(F.Less(F.Abs(first), F.C1)).isTrue()) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Divide(F.C1, F.Subtract(F.C1, first)));
+  }
+
+  /** Complex values of the parameters in {@link #holdsAtSamples}. */
+  private static final IExpr[] COMPLEX_PARAMETER_VALUES = {F.CC(F.QQ(1, 3), F.QQ(1, 5)),
+      F.CC(F.QQ(-2, 7), F.QQ(3, 11)), F.CC(F.QQ(3, 13), F.QQ(-4, 17)),
+      F.CC(F.QQ(-5, 19), F.QQ(-2, 23))};
+
+  /**
+   * Whether <code>lhs == rhs</code> for the integers <code>k = 1, 2, 3</code> and complex values of
+   * the other variables, to 25 digits.
+   */
+  private static boolean holdsAtSamples(IExpr lhs, IExpr rhs, ISymbol k, EvalEngine engine) {
+    IAST variables = new VariablesSet(F.List(lhs, rhs)).getVarList();
+    IASTAppendable rules = F.ListAlloc(variables.argSize() + 1);
+    int p = 0;
+    for (IExpr v : variables) {
+      if (v.equals(k)) {
+        continue;
+      }
+      if (p >= COMPLEX_PARAMETER_VALUES.length) {
+        return false;
+      }
+      rules.append(F.Rule(v, COMPLEX_PARAMETER_VALUES[p++]));
+    }
+    final long millis =
+        org.matheclipse.core.basic.MachineProfile.millis(PARTIAL_PRODUCT_MILLIS);
+    for (int i = 1; i <= 3; i++) {
+      IASTAppendable point = rules.copyAppendable();
+      point.append(F.Rule(k, F.ZZ(i)));
+      IExpr left = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.N(F.ReplaceAll(lhs, point), F.ZZ(30))), millis);
+      IExpr right = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.N(F.ReplaceAll(rhs, point), F.ZZ(30))), millis);
+      if (left.isNIL() || right.isNIL() || !left.isNumber() || !right.isNumber()) {
+        return false;
+      }
+      double scale = engine.evalQuiet(F.Abs(left)).evalfNaN();
+      double difference = engine.evalQuiet(F.Abs(F.Subtract(left, right))).evalfNaN();
+      if (Double.isNaN(scale) || Double.isNaN(difference)
+          || difference > 1.0e-25 * Math.max(1.0, scale)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The value of <code>Product(num/den, {k, from, Infinity})</code> which doesn't converge to a
+   * nonzero number: the factors behave like <code>L*k^e*(1+s/k)</code>, <code>L</code> the quotient
+   * of the leading coefficients, <code>e</code> the difference of the degrees and <code>s</code>
+   * the difference of the sums of the roots of the denominator and the numerator. The partial
+   * products tend to <code>0</code> if <code>e &lt; 0</code>, <code>|L| &lt; 1</code> or
+   * <code>|L| == 1, s &lt; 0</code>; they grow beyond every bound if <code>e &gt; 0</code>,
+   * <code>|L| &gt; 1</code> or <code>|L| == 1, s &gt; 0</code>. Parameters may occur if
+   * <code>L</code> and <code>s</code> are numbers: <code>Product((k+a)/(k+a+1), {k, 1, Infinity})
+   * </code> is <code>0</code>.
+   *
+   * @return <code>0</code>, {@link F#CInfinity} if the product diverges, or {@link F#NIL} if
+   *         <code>L</code> or <code>s</code> isn't a real number, or a factor of the denominator
+   *         vanishes
+   */
+  private static @AllowNIL IExpr divergentProduct(IExpr numerator, IExpr denominator, ISymbol k,
+      IExpr from, EvalEngine engine) {
+    if (!from.isInteger() || hasIntegerRootFrom(denominator, k, (IInteger) from, engine)) {
+      return F.NIL;
+    }
+    if (hasIntegerRootFrom(numerator, k, (IInteger) from, engine)) {
+      return F.C0;
+    }
+    int dN = engine.evaluate(F.Exponent(numerator, k)).toIntDefault();
+    int dD = engine.evaluate(F.Exponent(denominator, k)).toIntDefault();
+    if (dN < 0 || dD < 0 || dN == Integer.MIN_VALUE || dD == Integer.MIN_VALUE) {
+      return F.NIL;
+    }
+    IExpr leadN = engine.evaluate(F.Coefficient(numerator, k, F.ZZ(dN)));
+    IExpr leadD = engine.evaluate(F.Coefficient(denominator, k, F.ZZ(dD)));
+    IExpr quotient = engine.evaluate(F.Together(F.Divide(leadN, leadD)));
+    if (!quotient.isReal()) {
+      return F.NIL;
+    }
+    int e = dN - dD;
+    if (e < 0) {
+      return F.C0;
+    }
+    if (e > 0) {
+      return F.CInfinity;
+    }
+    IExpr absQuotient = engine.evaluate(F.Abs(quotient));
+    if (engine.evaluate(F.Less(absQuotient, F.C1)).isTrue()) {
+      return F.C0;
+    }
+    if (engine.evaluate(F.Greater(absQuotient, F.C1)).isTrue()) {
+      return F.CInfinity;
+    }
+    if (dN < 1) {
+      return F.NIL;
+    }
+    IExpr s = engine.evaluate(F.Together(F.Subtract(
+        F.Divide(F.Coefficient(numerator, k, F.ZZ(dN - 1)), leadN),
+        F.Divide(F.Coefficient(denominator, k, F.ZZ(dD - 1)), leadD))));
+    if (!s.isReal() || s.isZero()) {
+      // a parameter in s, or a product of factors -1+O(1/k^2), which oscillates
+      return F.NIL;
+    }
+    return s.isNegative() ? F.C0 : F.CInfinity;
+  }
+
+  /** Whether a linear factor of the polynomial <code>p</code> has an integer root <code>&gt;= from</code>. */
+  private static boolean hasIntegerRootFrom(IExpr p, ISymbol k, IInteger from,
+      EvalEngine engine) {
+    IExpr factorList = engine.evaluate(F.FactorList(p));
+    if (!factorList.isList()) {
+      return true;
+    }
+    for (IExpr pair : (IAST) factorList) {
+      if (pair.isList2() && !pair.first().isFree(k) && hasIntegerRootFrom(pair.first(), k, from)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static IExpr productPowerFormula(IExpr powerAST, IExpr k, IExpr from, IExpr to) {
@@ -1011,6 +1629,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
   @Override
   public void setUp(final ISymbol newSymbol) {
     newSymbol.setAttributes(Attribute.HOLDALL);
+    newSymbol.putMessage(IPatternMatcher.SET, "div", F.stringx("Product does not converge."));
     MATCHER1 = Suppliers.memoize(ProductRules::init1);
   }
 }

@@ -9188,7 +9188,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("FactorSquareFree((9*p^4+10*p^2*q^2*r^2*s^2+q^4*r^4*s^4)^2*(q*r*s-p))", //
         "(-p+q*r*s)*(9*p^4+10*p^2*q^2*r^2*s^2+q^4*r^4*s^4)^2");
     check("Factor(9*p^4+10*p^2*q^2*r^2*s^2+q^4*r^4*s^4, GaussianIntegers->True)", //
-        "(-I*p+q*r*s)*(I*p+q*r*s)*(-I*3*p+q*r*s)*(I*3*p+q*r*s)");
+        "(p-I*q*r*s)*(3*p-I*q*r*s)*(p+I*q*r*s)*(3*p+I*q*r*s)");
     // nothing to merge
     check("Factor(q^3*r^2-p^2*q*r*s+2*s)", //
         "q^3*r^2+2*s-p^2*q*r*s");
