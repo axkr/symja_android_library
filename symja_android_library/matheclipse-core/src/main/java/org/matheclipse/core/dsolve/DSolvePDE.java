@@ -30,13 +30,15 @@ final class DSolvePDE {
   private static final long FAMILIES_MILLIS = 20000;
 
   /**
-   * The time budget of the characteristics in three variables: every order of the variables is an
-   * attempt with ordinary differential equations of its own.
+   * The time budget of the characteristics in three or more variables: every order of the
+   * variables is an attempt with ordinary differential equations of its own.
    */
-  private static final long THREE_VARIABLES_MILLIS = 20000;
+  private static final long CHARACTERISTICS_MILLIS = 20000;
 
   /**
-   * Solves a partial differential equation in two independent variables.
+   * Solves a partial differential equation in two independent variables, or a first-order one in
+   * three to {@link DSolvePDECharacteristics#MAX_VARIABLES} variables without conditions, which
+   * {@link DSolvePDECharacteristics} solves.
    *
    * <p>
    * The order the methods are tried in carries meaning. An equation which is quasi-linear may also
@@ -47,14 +49,15 @@ final class DSolvePDE {
    *
    * @param equation the equation, or an expression which is meant to be zero
    * @param uFunc the unknown, either <code>u</code> or <code>u(x,y)</code>
-   * @param xVars the two independent variables
+   * @param xVars the independent variables
    */
   static IExpr solvePDE(IExpr equation, IExpr uFunc, IAST xVars, DSolveContext ctx) {
     EvalEngine engine = ctx.engine;
-    if (xVars.argSize() == 3 && ctx.conditions.argSize() == 0) {
+    if (xVars.argSize() >= 3 && xVars.argSize() <= DSolvePDECharacteristics.MAX_VARIABLES
+        && ctx.conditions.argSize() == 0) {
       return TimeLimits.call(engine,
-          () -> DSolvePDEThreeVariables.solve(equation, uFunc, xVars, ctx),
-          MachineProfile.millis(THREE_VARIABLES_MILLIS), () -> F.NIL);
+          () -> DSolvePDECharacteristics.solve(equation, uFunc, xVars, ctx),
+          MachineProfile.millis(CHARACTERISTICS_MILLIS), () -> F.NIL);
     }
     if (xVars.argSize() != 2) {
       return F.NIL;
@@ -942,7 +945,7 @@ final class DSolvePDE {
 
     // Strategy: Decoupled system — each equation involves exactly one unknown function.
     // For each function, find the unique equation that involves only that function.
-    IExpr[] funcSolutions = new IExpr[numFuncs];
+    IAST[] funcSolutions = new IAST[numFuncs];
     boolean[] eqUsed = new boolean[numEqs];
 
     int savedCounter = engine.getConstantCounter();
@@ -989,28 +992,37 @@ final class DSolvePDE {
           return F.NIL;
         }
 
-        // Extract the Rule from the result {{func -> solution}}
-        if (pdeResult.isList() && ((IAST) pdeResult).argSize() > 0) {
-          IAST innerList = (IAST) ((IAST) pdeResult).arg1();
-          if (innerList.isList() && innerList.argSize() > 0) {
-            funcSolutions[fi] = innerList.arg1();
-          } else {
-            return F.NIL;
-          }
-        } else {
+        // the rule of every branch {{func -> solution1}, {func -> solution2}, ...}
+        if (!pdeResult.isList() || pdeResult.argSize() == 0) {
           return F.NIL;
         }
+        IASTAppendable branchRules = F.ListAlloc(pdeResult.argSize());
+        for (IExpr branch : (IAST) pdeResult) {
+          if (!branch.isList() || branch.argSize() == 0) {
+            return F.NIL;
+          }
+          branchRules.append(branch.first());
+        }
+        funcSolutions[fi] = branchRules;
 
         // Advance the counter permanently so the next PDE uses a different C(n)
         // engine.incConstantCounter();
       }
 
-      // Build combined result: {{u(x,y) -> ..., v(x,y) -> ...}}
-      IASTAppendable rules = F.ListAlloc(numFuncs);
+      // Build combined result {{u(x,y) -> ..., v(x,y) -> ...}, ...}: every combination of the
+      // branches of the functions is a solution of the system
+      IASTAppendable combined = F.ListAlloc();
+      combined.append(F.CEmptyList);
       for (int fi = 0; fi < numFuncs; fi++) {
-        rules.append(funcSolutions[fi]);
+        IASTAppendable next = F.ListAlloc(combined.argSize() * funcSolutions[fi].argSize());
+        for (IExpr partial : combined) {
+          for (IExpr rule : (IAST) funcSolutions[fi]) {
+            next.append(((IAST) partial).appendClone(rule));
+          }
+        }
+        combined = next;
       }
-      return F.List(rules);
+      return combined;
     } finally {
       engine.setConstantCounter(savedCounter);
     }
