@@ -2194,14 +2194,26 @@ public final class BooleanFunctions {
     static @AllowNIL IExpr decideEqual(final IExpr a1, final IExpr a2, EvalEngine engine,
         IExpr[] expanded) {
       if (a1.isQuantity() && a2.isQuantity()) {
-        return BooleanFunctions.quantityEquals((IAST) a1, (IAST) a2);
+        IExpr result = BooleanFunctions.quantityEquals((IAST) a1, (IAST) a2);
+        if (result.isNIL()
+            && org.matheclipse.core.units.QuantityOps.incompatibleUnits((IAST) a1, (IAST) a2)) {
+          // Invalid comparison of quantities `1` and `2` with incompatible units.
+          Errors.printMessage(S.Equal, "nordq", F.list(a1, a2), engine);
+        }
+        return result;
       }
       if (a1.isQuantity() || a2.isQuantity()) {
-        IExpr result = a1.isQuantity()
-            ? org.matheclipse.core.units.QuantityOps.equalsNumber((IAST) a1, a2, engine)
-            : org.matheclipse.core.units.QuantityOps.equalsNumber((IAST) a2, a1, engine);
+        IAST quantity = (IAST) (a1.isQuantity() ? a1 : a2);
+        IExpr other = a1.isQuantity() ? a2 : a1;
+        IExpr result =
+            org.matheclipse.core.units.QuantityOps.equalsNumber(quantity, other, engine);
         if (result.isPresent()) {
           return result;
+        }
+        if (org.matheclipse.core.units.QuantityOps.dimensionedAgainstNumber(quantity, other)) {
+          // Comparison of `1` and `2` is invalid.
+          Errors.printMessage(S.Equal, "nord2", F.list(a1, a2), engine);
+          return F.NIL;
         }
       }
       if ((a1.isExactNumber() || a1.isString()) && (a2.isExactNumber() || a2.isString())) {
@@ -2482,6 +2494,24 @@ public final class BooleanFunctions {
    */
   private static boolean printInvalidComparison(ISymbol head, IExpr arg1, IExpr arg2,
       EvalEngine engine) {
+    if (arg1.isQuantity() && arg2.isQuantity()) {
+      if (org.matheclipse.core.units.QuantityOps.incompatibleUnits((IAST) arg1, (IAST) arg2)) {
+        // Invalid comparison of quantities `1` and `2` with incompatible units.
+        Errors.printMessage(head, "nordq", F.list(arg1, arg2), engine);
+        return true;
+      }
+      return false;
+    }
+    if (arg1.isQuantity() || arg2.isQuantity()) {
+      if (org.matheclipse.core.units.QuantityOps
+          .dimensionedAgainstNumber((IAST) (arg1.isQuantity() ? arg1 : arg2),
+              arg1.isQuantity() ? arg2 : arg1)) {
+        // Comparison of `1` and `2` is invalid.
+        Errors.printMessage(head, "nord2", F.list(arg1, arg2), engine);
+        return true;
+      }
+      return false;
+    }
     if (isNumericOrInfinity(arg1) && isNumericOrInfinity(arg2)) {
       final IExpr nonReal =
           isNonRealValue(arg1, engine) ? arg1 : isNonRealValue(arg2, engine) ? arg2 : F.NIL;
@@ -2704,6 +2734,18 @@ public final class BooleanFunctions {
 
     @Override
     public IExpr.COMPARE_TERNARY compareTernary(final IExpr a0, final IExpr a1) {
+      IExpr[] dimensionless = org.matheclipse.core.units.QuantityOps.dimensionlessOperands(a0, a1,
+          EvalEngine.get());
+      if (dimensionless != null) {
+        // a dimensionless quantity is ordered as the number it stands for; not through the
+        // overridden compareTernary(), which a subclass like Less calls with swapped arguments
+        return greaterTernary(dimensionless[0], dimensionless[1]);
+      }
+      return greaterTernary(a0, a1);
+    }
+
+    /** Whether <code>a0 &gt; a1</code> holds. */
+    private IExpr.COMPARE_TERNARY greaterTernary(final IExpr a0, final IExpr a1) {
       if (a0.equals(a1) && a0.isRealResult() && a1.isRealResult()) {
         return IExpr.COMPARE_TERNARY.FALSE;
       }
@@ -3133,6 +3175,12 @@ public final class BooleanFunctions {
 
     @Override
     public IExpr.COMPARE_TERNARY compareTernary(final IExpr a0, final IExpr a1) {
+      IExpr[] dimensionless = org.matheclipse.core.units.QuantityOps.dimensionlessOperands(a0, a1,
+          EvalEngine.get());
+      if (dimensionless != null) {
+        // a dimensionless quantity is ordered as the number it stands for
+        return compareTernary(dimensionless[0], dimensionless[1]);
+      }
       if (a0.equals(a1) && a0.isRealResult() && a1.isRealResult()) {
         return IExpr.COMPARE_TERNARY.TRUE;
       } else if (a0.isQuantity() && a1.isQuantity()) {
@@ -3494,6 +3542,12 @@ public final class BooleanFunctions {
 
     @Override
     public IExpr.COMPARE_TERNARY compareTernary(final IExpr a0, final IExpr a1) {
+      IExpr[] dimensionless = org.matheclipse.core.units.QuantityOps.dimensionlessOperands(a0, a1,
+          EvalEngine.get());
+      if (dimensionless != null) {
+        // a dimensionless quantity is ordered as the number it stands for
+        return compareTernary(dimensionless[0], dimensionless[1]);
+      }
       if (a0.equals(a1) && a0.isRealResult() && a1.isRealResult()) {
         return IExpr.COMPARE_TERNARY.TRUE;
       } else if (a0.isQuantity() && a1.isQuantity()) {

@@ -33,6 +33,14 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
         "2*Pi");
     check("ArcLength({3*Cos(t), 3*Sin(t)}, {t, 0, Pi})", "3*Pi");
     check("ArcLength({Cos(t), Sin(t), t}, {t, 0, 2*Pi})", "2*Sqrt(2)*Pi");
+    // an inexact curve or end is integrated numerically
+    check("ArcLength({2.0*Cos(t), Sin(t)}, {t, 0, Pi/2})", //
+        "2.42211");
+    check("ArcLength({3*Cos(t), 3*Sin(t)}, {t, 0, 1.})", //
+        "3.0");
+    // without an antiderivative the integral of the speed stays
+    check("ArcLength({t, Cos(t^4)}, {t, 0, 1})", //
+        "Integrate(Sqrt(1+16*t^6*Sin(t^4)^2),{t,0,1})");
 
     // Infinite lengths
     check("ArcLength(HalfLine({{0, 0}, {1, 1}}))", "Infinity");

@@ -401,6 +401,19 @@ public class OutputFormTest extends ExprEvaluatorTestCase {
    * reads back as the variable <code>x0</code> times <code>0.0*y</code>.
    */
   @Test
+  public void testHeldSubtractionOfNumber() {
+    // Times(-1, b) of a held a - b with a number b prints as a subtraction
+    check("{With({a = -7, b = 0}, ToString(HoldForm(a - b))), "
+        + "With({a = 2.5, b = -0.5}, ToString(HoldForm(a - b))), "
+        + "With({a = u, b = 5}, ToString(HoldForm(a - b)))}", //
+        "{-7-0,2.5-(-0.5),u-5}");
+    // and of a multiple of a number
+    check("{ToString(HoldForm(u - 3*I)), ToString(HoldForm(u - 3*I), InputForm), "
+        + "ToString(HoldForm(u - 1/2*I)), ToString(HoldForm(u + 1/2*I))}", //
+        "{u-3*I,HoldForm(u - 3*I),u-(1/2)*I,u+(1/2)*I}");
+  }
+
+  @Test
   public void testZeroCoefficientKeepsPlusIssue1597() {
     check("Hold(x+0.0*y)", //
         "Hold(x+0.0*y)");

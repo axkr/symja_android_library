@@ -58,8 +58,8 @@ public class VectorPlotTest extends ExprEvaluatorTestCase {
             + "LABColor(0.644456,0.537992,0.732112),LABColor(0.816797,0.145001,0.828253)}");
     // halfway between the second and the third stop
     check(
-        "Cases(VectorPlot({1 + y, 0}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> {1, 3}), "
-            + "{c_, _Arrow} :> c, Infinity)[[2]]", //
+        "Cases(VectorPlot({1 + y, 0}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> {2, 3}), "
+            + "{c_, _Arrow} :> c, Infinity)[[3]]", //
         "LABColor(0.523393,0.530103,0.19277)");
   }
 
@@ -233,11 +233,53 @@ public class VectorPlotTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testVectorPointsCountsAlongAxes() {
+    // {nx, ny}: rows of the count along the longer side, half a cell inside the domain, but no
+    // closer than in a hexagonal lattice
+    check("g = VectorPlot({1, 0}, {x, 0, 6}, {y, 0, 6}, VectorPoints -> {3, 2}); "
+        + "Union(Cases(g[[1]], Arrow(p_) :> Round(Mean(p)[[2]], 0.0001), Infinity))", //
+        "{1.0,5.0}");
+    check("g = VectorPlot({1, 0}, {x, 0, 6}, {y, 0, 6}, VectorPoints -> {2, 3}); "
+        + "{Union(Cases(g[[1]], Arrow(p_) :> Round(Mean(p)[[2]], 0.0001), Infinity)), "
+        + "Union(Cases(g[[1]], Arrow(p_) :> Round(Mean(p)[[1]], 0.0001), Infinity))}", //
+        "{{0.4019,3.0,5.5981},{1.5,3.0,4.5}}");
+    // a count below 2 draws no arrows
+    check("Check(VectorPlot({1, 0}, {x, 0, 6}, {y, 0, 6}, VectorPoints -> {4, 1}), \"msg\")", //
+        "msg");
+    check("{Check(VectorPlot({1, 0}, {x, 0, 6}, {y, 0, 6}, VectorPoints -> {0, 3}), \"msg\"), "
+        + "Check(VectorPlot({1, 0}, {x, 0, 6}, {y, 0, 6}, VectorPoints -> 1), \"msg\")}", //
+        "{msg,msg}");
+    check("Quiet(Cases(VectorPlot({1, 0}, {x, 0, 6}, {y, 0, 6}, VectorPoints -> -2), _Arrow, "
+        + "Infinity))", //
+        "{}");
+  }
+
+  @Test
+  public void testVectorPlotRangePadding() {
+    // an axis with numeric PlotRange ends is not padded
+    check("Options(VectorPlot({1, y}, {x, 0, 3}, {y, 0, 3}, PlotRange -> {{0, 3}, {1, 2}}), "
+        + "PlotRangePadding)", //
+        "{PlotRangePadding->{{0,0},{0,0}}}");
+    check("Options(VectorPlot({1, y}, {x, 0, 3}, {y, 0, 3}, PlotRange -> {Automatic, {1, 2}}), "
+        + "PlotRangePadding)", //
+        "{PlotRangePadding->{{Scaled(0.02),Scaled(0.02)},{0,0}}}");
+  }
+
+  @Test
   public void testVectorPlotArrowsInsidePlotRange() {
-    // the arrows are laid out in the part of the domain an explicit PlotRange shows
+    // the lattice spans the domain, as dense as the shown part asks for; only the points inside an
+    // explicit PlotRange get an arrow
     check("MinMax(Cases(VectorPlot({1, 0}, {x, 0, 2}, {y, 0, 10}, VectorPoints -> 4, "
         + "PlotRange -> {Automatic, {2, 6}})[[1]], Arrow(p_) :> Mean(p)[[2]], Infinity))", //
-        "{2.26795,5.73205}");
+        "{2.83494,5.43301}");
+    check("Round(10^2*Sort(Cases(VectorPlot({1, 1}, {x, 0, 8}, {y, 0, 8}, VectorPoints -> 4, "
+        + "PlotRange -> {{0, 4}, Automatic})[[1]], Arrow(p_) :> Mean(p), Infinity)))", //
+        "{{100,54},{100,746},{200,400},{300,54},{300,746},{400,400}}");
+    // a shown range larger than the domain spreads the rows further apart
+    check("Union(Cases(VectorPlot({1, 0}, {x, 0, 3}, {y, 0, 6}, VectorPoints -> 5, "
+        + "PlotRange -> {Automatic, {-3, 12}})[[1]], Arrow(p_) :> Round(Mean(p)[[2]], 0.0001), "
+        + "Infinity))", //
+        "{0.4019,3.0,5.5981}");
   }
 
 }

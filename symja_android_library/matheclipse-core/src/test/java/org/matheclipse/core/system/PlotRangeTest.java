@@ -330,6 +330,28 @@ public class PlotRangeTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testPlotRangeFullKeepsEveryValue() {
+    // Full keeps the sampled values an automatic range cuts off as outliers, the steep start too
+    check("Last(PlotRange /. AbsoluteOptions(Plot(2 - 2*Exp(-150*t) + 0.03*Cos(9*t), {t, 0, 20}, "
+        + "PlotRange -> Full), PlotRange))[[1]] < 0.05", //
+        "True");
+    check("Last(PlotRange /. AbsoluteOptions(Plot(2 - 2*Exp(-150*t) + 0.03*Cos(9*t), {t, 0, 20}, "
+        + "PlotRange -> {Automatic, Full}), PlotRange))[[1]] < 0.05", //
+        "True");
+    // the curve is still broken at a pole
+    check("{Length(Cases(Plot(Tan(x), {x, 0, 3}, PlotRange -> All), _Line, Infinity)), "
+        + "Length(Cases(Plot(1/(x - 1), {x, 0, 3}, PlotRange -> Full), _Line, Infinity))}", //
+        "{2,2}");
+    // a ListPlot with Full reaches an AxesOrigin outside its points
+    check("PlotRange /. AbsoluteOptions(ListPlot({{2, 3}, {4, 5}}, PlotRange -> Full, "
+        + "AxesOrigin -> {-1, -2}), PlotRange)", //
+        "{{-1.0,4.0},{-2.0,5.0}}");
+    check("Last(PlotRange /. AbsoluteOptions(Plot(2 - 2*Exp(-150*t) + 0.03*Cos(9*t), {t, 0, 20}), "
+        + "PlotRange))[[1]] > 1.8", //
+        "True");
+  }
+
+  @Test
   public void testCurvesOfOneFunctionShareItsStyle() {
     check("Cases(Plot({Table(j*x, {j, 2}), {x + 3, x + 4}, x - 2}, {x, 0, 1}), _RGBColor, Infinity)", //
         "{RGBColor(0.24,0.6,0.8),RGBColor(0.24,0.6,0.8),RGBColor(0.95,0.627,0.1425),RGBColor(0.455,0.7,0.21),RGBColor(0.922526,0.385626,0.209179)}");

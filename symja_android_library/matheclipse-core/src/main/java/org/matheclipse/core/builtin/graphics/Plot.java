@@ -282,9 +282,9 @@ public class Plot extends ListPlot {
     IExpr ySpec;
     IExpr xRange;
     if (plotRange.isNIL() || plotRange == S.Automatic || plotRange == S.Full) {
-      // the x axis of a plot is Full by default
+      // the x axis of a plot is Full by default; Full also keeps every sampled y value
       xSpec = plotRange.isNIL() ? S.Full : plotRange;
-      ySpec = S.Automatic;
+      ySpec = plotRange == S.Full ? S.Full : S.Automatic;
       xRange = xSpec;
     } else if (plotRange == S.All) {
       xSpec = S.All;
@@ -324,9 +324,15 @@ public class Plot extends ListPlot {
       xRange = resolveRangeEnds((IAST) xRange, points, new double[] {sampledX[2], sampledX[3]});
     }
     IExpr yRange = ySpec;
-    if (ySpec == S.Automatic || ySpec == S.Full) {
+    if (ySpec == S.Automatic) {
       double[] y = sampled ? org.matheclipse.core.graphics.svg.SvgGraphics2D
           .functionPlotYRange(withOption(plot, S.PlotRange, S.Automatic)) : origin;
+      yRange = y == null ? S.Automatic : F.list(F.num(y[0]), F.num(y[1]));
+    } else if (ySpec == S.Full) {
+      // no outlier is cut off: the range of all sampled values
+      double[][] all = sampled ? org.matheclipse.core.graphics.svg.SvgGraphics2D
+          .plotRange(withOption(plot, S.PlotRange, S.All)) : null;
+      double[] y = all != null ? all[1] : sampled ? null : origin;
       yRange = y == null ? S.Automatic : F.list(F.num(y[0]), F.num(y[1]));
     } else if (ySpec.isList2()) {
       // the curves were cut at the numeric ends; an open end is the end of what is left
@@ -424,7 +430,11 @@ public class Plot extends ListPlot {
     int size = list.size();
     List<double[][]> dataList = new ArrayList<double[][]>(size - 1);
     final IASTAppendable listOfLines = F.ListAlloc(size - 1);
-    double[] yMinMax = new double[] {Double.MAX_VALUE, Double.MIN_VALUE};
+    double[] yMinMax = new double[] {Double.MAX_VALUE, -Double.MAX_VALUE};
+    // with every value kept, the automatic range still tells a pole, where the curve jumps from
+    // beyond one end of it to beyond the other
+    final boolean keepAll = keepsEveryY(graphicsOptions.plotRange());
+    final double[] automaticMinMax = new double[] {Double.MAX_VALUE, -Double.MAX_VALUE};
 
     // Ensure we have a valid scale string
     String scale = graphicsOptions.xScale();
@@ -494,16 +504,27 @@ public class Plot extends ListPlot {
             sampledX[1] = Math.max(sampledX[1], data[0][j]);
           }
         }
-        GraphicsUtil.automaticPlotRange2D(//
-            graphicsOptions.plotRange().isAutomatic() ? function : null, //
-            data[1], yMinMax);
+        if (keepAll) {
+          // no sampled value is cut off as an outlier, so none is clipped from the curve
+          for (double y : data[1]) {
+            if (Double.isFinite(y)) {
+              GraphicsUtil.setYRange(y, y, yMinMax);
+            }
+          }
+          GraphicsUtil.automaticPlotRange2D(function, data[1], automaticMinMax);
+        } else {
+          GraphicsUtil.automaticPlotRange2D(//
+              graphicsOptions.plotRange().isAutomatic() ? function : null, //
+              data[1], yMinMax);
+        }
       }
     }
     // graphicsOptions.mergeOptions(graphicsOptions.options().getListOfRules(), yMinMax);
     boolean drawn = false;
     for (int i = 0; i < dataList.size(); i++) {
       IExpr temp = dataList.get(i) == null ? F.NIL
-          : plotLine(dataList.get(i), x, xMinD, xMaxD, yMinMax, graphicsOptions, engine,
+          : plotLine(dataList.get(i), x, xMinD, xMaxD, yMinMax, keepAll ? automaticMinMax : null,
+              graphicsOptions, engine,
               exclusions);
       if (temp.isPresent()) {
         // the curve is handed on wrapped exactly as a caller could have typed it into ListPlot,
@@ -603,8 +624,25 @@ public class Plot extends ListPlot {
     return isLogScale(graphicsOptions.yScale());
   }
 
+  /** Whether a <code>PlotRange</code> asks for every value on the vertical axis: All or Full. */
+  private static boolean keepsEveryY(IExpr plotRange) {
+    if (plotRange == null) {
+      return false;
+    }
+    IExpr y = plotRange.isList2() && !GraphicsOptions.isVerticalRangePair(plotRange)
+        ? plotRange.second()
+        : plotRange;
+    return y == S.All || y == S.Full;
+  }
+
+  /**
+   * @param poleRange the automatic range when every value is kept: the curve is not clipped then,
+   *        but broken where it jumps from beyond one end of this range to beyond the other; or
+   *        <code>null</code> to clip the curve to <code>yMinMax</code>
+   */
   private static IAST plotLine(double[][] data, final ISymbol xVar, final double xMin,
-      final double xMax, double[] yMinMax, GraphicsOptions graphicsOptions, final EvalEngine engine,
+      final double xMax, double[] yMinMax, double[] poleRange, GraphicsOptions graphicsOptions,
+      final EvalEngine engine,
       IExpr exclusions) {
     // Exclusions -> None keeps the curve unbroken across a jump; an explicit list breaks it where
     // the caller says instead of where the jump detector thinks
@@ -660,7 +698,7 @@ public class Plot extends ListPlot {
 
       // Clipping: a curve leaving the range is broken there only while jumps are detected; with
       // Exclusions -> None or an explicit list it runs on, and the range cuts it where it is drawn
-      if (detectJumps && (curY < yMinMax[0] || curY > yMinMax[1])) {
+      if (detectJumps && poleRange == null && (curY < yMinMax[0] || curY > yMinMax[1])) {
         if (lineList.isPresent()) {
           lineList.append(graphicsOptions.point(curX, curY));
           listOfLines.append(lineList);
@@ -703,6 +741,11 @@ public class Plot extends ListPlot {
           if (neighbour < flatSlopeThreshold) {
             breakLine = true;
           }
+        }
+        if (detectJumps && poleRange != null
+            && ((lasty > poleRange[1] && curY < poleRange[0])
+                || (lasty < poleRange[0] && curY > poleRange[1]))) {
+          breakLine = true;
         }
         for (double cut : excluded) {
           if (cut > Math.min(lastx, curX) && cut <= Math.max(lastx, curX)) {

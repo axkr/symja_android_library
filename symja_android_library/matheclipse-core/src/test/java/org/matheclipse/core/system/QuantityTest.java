@@ -1565,6 +1565,19 @@ public class QuantityTest extends ExprEvaluatorTestCase {
     // a dimensionless quantity equals the number it stands for
     check("{Quantity(50, \"Percent\") == 1/2, Quantity(50, \"Percent\") == 0.4}", //
         "{True,False}");
+    // and is ordered as that number
+    check("{Quantity(3, \"Percent\") < 1/10, 1/10 > Quantity(3, \"Percent\"), "
+        + "Quantity(30, \"Percent\") <= 0.2, Quantity(30, \"Percent\") >= 0.3, "
+        + "Quantity(z, \"Percent\") < 1}", //
+        "{True,True,False,True,Quantity(z,\"Percent\")<1}");
+    // incompatible units and a dimension against a nonzero number give a message
+    check("{Check(Quantity(4, \"Kilograms\") == Quantity(4, \"Meters\"), \"msg\"), "
+        + "Check(Quantity(2, \"Hours\") == E, \"msg\"), Check(Quantity(2, \"Hours\") == 0, \"msg\")}", //
+        "{msg,msg,Quantity(2,\"Hours\")==0}");
+    // the same messages come from an ordering, under its own head
+    check("{Check(Quantity(5, \"Hours\") > 2, \"msg\"), Check(Quantity(5, \"Hours\") > 0, \"msg\"), "
+        + "Check(Quantity(2, \"Hours\") < Quantity(3, \"Kilograms\"), \"msg\")}", //
+        "{msg,Quantity(5,\"Hours\")>0,msg}");
   }
 
 }

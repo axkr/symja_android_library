@@ -28,6 +28,10 @@ public class ColorFunctionsTest extends AbstractTestCase {
     check("ColorConvert(RGBColor(1.0,0.0,0.0),\"Grayscale\")", "GrayLevel(0.299)");
     check("ColorConvert(GrayLevel(0.5),\"RGB\")", "RGBColor(0.5,0.5,0.5)");
     check("ColorConvert(CMYKColor(0.0,1.0,1.0,0.0),\"RGB\")", "RGBColor(1.0,0.0,0.0)");
+    // three channels have no black; the channels convert without float noise
+    check("ColorConvert(CMYKColor(0, 0.5, 0.25), \"RGB\")", "RGBColor(1.0,0.5,0.75)");
+    check("ColorConvert(CMYKColor(0.2, 0.4, 0.6, 0), \"RGB\")", "RGBColor(0.8,0.6,0.4)");
+    check("{ColorQ(CMYKColor(0.1, 0.2, 0.3)), ColorQ(CMYKColor(0.1, 0.2))}", "{True,False}");
   }
 
   /**

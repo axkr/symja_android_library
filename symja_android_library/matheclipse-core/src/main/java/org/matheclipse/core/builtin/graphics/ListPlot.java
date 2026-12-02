@@ -347,9 +347,11 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     IExpr plotRange = GraphicsOptions.optionValue(originalAST, S.PlotRange, S.Automatic);
     IExpr xSpec;
     IExpr ySpec;
-    if (plotRange == S.Automatic || plotRange == S.All) {
-      xSpec = plotRange;
-      ySpec = plotRange;
+    // Full keeps every point, as All does, and also reaches an AxesOrigin outside the data
+    final boolean full = plotRange == S.Full;
+    if (plotRange == S.Automatic || plotRange == S.All || full) {
+      xSpec = full ? S.All : plotRange;
+      ySpec = xSpec;
     } else if (GraphicsOptions.isVerticalRangePair(plotRange)) {
       // {ymin, ymax} constrains the y axis only; an All or Automatic end is resolved below
       xSpec = S.Automatic;
@@ -401,10 +403,10 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
     // an automatic range reaches to an AxesOrigin outside it, so that the axes cross in the picture
     IExpr axesOrigin = GraphicsOptions.optionValue(originalAST, S.AxesOrigin, F.NIL);
     if (axesOrigin.isList2()) {
-      if (xSpec == S.Automatic) {
+      if (xSpec == S.Automatic || full) {
         xRange = reaching(xRange, axesOrigin.first().evalfNaN());
       }
-      if (ySpec == S.Automatic) {
+      if (ySpec == S.Automatic || full) {
         yRange = reaching(yRange, axesOrigin.second().evalfNaN());
       }
     }

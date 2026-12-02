@@ -583,6 +583,9 @@ public class Errors {
       "`1` is not a known property or size specification for `2`. Use `2`(\"Properties\") for a list of properties.", //
       "nrom", "String `1` does not represent a valid roman numeral.", //
       "nord", "Invalid comparison with `1` attempted.", //
+      "nord2", "Comparison of `1` and `2` is invalid.", //
+      "ppts", "The value of the option PlotPoints -> `1` is not an integer >= 2.", //
+      "nordq", "Invalid comparison of quantities `1` and `2` with incompatible units.", //
       "ltmat",
       "The matrix m = `1` is not a lower triangular matrix or cannot be converted to one. Use LowerTriangularMatrix(LowerTriangularize(m)) to just use the lower triangular entries.", //
       "maxiter",

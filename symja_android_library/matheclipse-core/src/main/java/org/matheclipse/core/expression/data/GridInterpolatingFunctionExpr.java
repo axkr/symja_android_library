@@ -304,6 +304,18 @@ public class GridInterpolatingFunctionExpr
       // the values at a list of points
       return ((IAST) ast.arg1()).map(x -> engine.evaluate(F.unaryAST1(this, x)));
     }
+    if (dimension > 1 && ast.isAST1() && ast.arg1().isList()) {
+      IAST list = (IAST) ast.arg1();
+      if (list.argSize() == dimension && list.forAll(x -> !x.isList())) {
+        // one point given as the list of its numeric coordinates; a symbolic one stays as it is
+        return list.forAll(x -> x.isNumericFunction(true)) ? engine.evaluate(list.apply(this))
+            : F.NIL;
+      }
+      if (list.argSize() > 0) {
+        // the values at a list of points, or the function mapped over the entries of the list
+        return list.map(x -> engine.evaluate(F.unaryAST1(this, x)));
+      }
+    }
     if (ast.argSize() != dimension) {
       return F.NIL;
     }

@@ -89,8 +89,16 @@ public class ArcLength extends AbstractFunctionEvaluator {
         // e.g., Sqrt(Cos(t)^2 + Sin(t)^2) -> 1
         integrand = engine.evaluate(F.Simplify(integrand));
 
-        // 4. Integrate the speed over the interval
-        return engine.evaluate(F.Integrate(integrand, F.List(t, tmin, tmax)));
+        // 4. Integrate the speed over the interval: numerically for a curve or interval with an
+        // inexact number and numeric ends
+        IAST range = F.List(t, tmin, tmax);
+        if (tmin.isNumericFunction(true) && tmax.isNumericFunction(true)
+            && (curve.has(x -> x.isInexactNumber(), true) || tmin.isInexactNumber()
+                || tmax.isInexactNumber())) {
+          IExpr result = engine.evaluate(F.NIntegrate(integrand, range));
+          return result.isNumber() ? result : F.NIL;
+        }
+        return engine.evaluate(F.Integrate(integrand, range));
       }
     }
     return F.NIL;

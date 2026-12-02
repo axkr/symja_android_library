@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin.graphics;
 
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -143,14 +144,13 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       colored = false;
     }
     if (dimension == 2 && explicitPoints == null) {
-      // the arrows are laid out in the part of the domain an explicit PlotRange shows
-      double[] latticeMin = min.clone();
-      double[] latticeMax = max.clone();
-      narrowToPlotRange(ast, dimension, latticeMin, latticeMax, engine);
-      IAST graphics = planeGraphics(point -> fieldAt(field, variables, point, engine), latticeMin,
-          latticeMax,
-          planeVectorPoints(ast, 4, engine), scale, scaledLengths, !styleColored, style, colored,
-          region, graphicsOptions, engine);
+      // the lattice spans the domain; the arrows are drawn in the part an explicit PlotRange shows
+      double[] shownMin = min.clone();
+      double[] shownMax = max.clone();
+      shownPlotRange(ast, dimension, shownMin, shownMax, engine);
+      IAST graphics = planeGraphics(point -> fieldAt(field, variables, point, engine), shownMin,
+          shownMax, min, max, planeVectorPoints(ast, 4, engine), scale, scaledLengths,
+          !styleColored, style, colored, region, graphicsOptions, engine);
       return withStreams(graphics, field, variables, min, max, region, streamOptions, engine);
     }
 
@@ -327,15 +327,15 @@ public class VectorPlot extends AbstractFunctionEvaluator {
   /**
    * The sample points of a plane field for <code>VectorPoints</code>: <code>Automatic</code> is 16
    * points along the longer side of the plot, <code>Coarse</code> 10 and <code>Fine</code> 25;
-   * <code>{nx, ny}</code> puts the larger count along its axis and spreads the smaller count of
-   * rows across the other one.
+   * <code>{nx, ny}</code> are the counts along x and y, of which the one along the longer side of
+   * the plot is the points of a row and the other one the number of rows. A count below 2 gives
+   * a message and no arrows.
    *
-   * @return <code>{n, rows, alongX}</code>: <code>rows</code> is 0 for rows as far apart as in a
-   *         hexagonal lattice, <code>alongX</code> is 1 or 0 for the axis of the <code>n</code>
-   *         points and -1 for the longer side
+   * @return <code>{n, 0, 0}</code> for rows as far apart as in a hexagonal lattice, or
+   *         <code>{nx, ny, 1}</code>
    */
   static double[] planeVectorPoints(IAST ast, int start, EvalEngine engine) {
-    double[] result = {16, 0, -1};
+    double[] result = {16, 0, 0};
     for (int i = start; i < ast.size(); i++) {
       IExpr option = ast.get(i);
       if (!option.isRuleAST() || option.first() != S.VectorPoints) {
@@ -350,22 +350,37 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       } else if (value.isList2()) {
         int nx = value.first().toIntDefault();
         int ny = value.second().toIntDefault();
-        if (nx >= 1 && ny >= 1) {
-          result[0] = Math.max(nx, ny);
-          result[1] = Math.min(nx, ny);
-          result[2] = nx >= ny ? 1 : 0;
+        if (nx != Config.INVALID_INT && ny != Config.INVALID_INT) {
+          if (nx < 2 || ny < 2) {
+            return tooFewPoints(ast, nx < 2 ? nx : ny, engine);
+          }
+          result[0] = nx;
+          result[1] = ny;
+          result[2] = 1;
         }
       } else {
         int n = value.toIntDefault();
-        if (n >= 1) {
+        if (n != Config.INVALID_INT) {
+          if (n < 2) {
+            return tooFewPoints(ast, n, engine);
+          }
           result[0] = n;
         }
       }
     }
     // some 50000 arrows are plenty
     result[0] = Math.min(result[0], 200);
-    result[1] = Math.min(result[1], 250);
+    result[1] = Math.min(result[1], 200);
     return result;
+  }
+
+  /**
+   * The message for a <code>VectorPoints</code> count below 2, and a lattice without points.
+   */
+  private static double[] tooFewPoints(IAST ast, int count, EvalEngine engine) {
+    // The value of the option PlotPoints -> `1` is not an integer >= 2.
+    Errors.printMessage(ast.topHead(), "ppts", F.list(F.ZZ(count)), engine);
+    return new double[] {0, 0, 1};
   }
 
   /**
@@ -380,6 +395,19 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       double[] max, double[] lattice, double scale, boolean scaledLengths, boolean plain,
       IExpr style, boolean colored, RegionFunctionFilter region, IAST graphicsOptions,
       EvalEngine engine) {
+    return planeGraphics(field, min, max, min, max, lattice, scale, scaledLengths, plain, style,
+        colored, region, graphicsOptions, engine);
+  }
+
+  /**
+   * The <code>Graphics</code> of a plane field shown over the rectangle from <code>min</code> to
+   * <code>max</code>, with the lattice of {@link #planeArrows} laid over the domain from
+   * <code>domainMin</code> to <code>domainMax</code>.
+   */
+  static IAST planeGraphics(java.util.function.Function<double[], double[]> field, double[] min,
+      double[] max, double[] domainMin, double[] domainMax, double[] lattice, double scale,
+      boolean scaledLengths, boolean plain, IExpr style, boolean colored,
+      RegionFunctionFilter region, IAST graphicsOptions, EvalEngine engine) {
     IASTAppendable primitives = F.ListAlloc();
     if (!colored && plain) {
       primitives.append(plainColor());
@@ -394,9 +422,46 @@ public class VectorPlot extends AbstractFunctionEvaluator {
     // Arrowheads in the VectorStyle are the ones in force, so the arrows get none of their own
     boolean ownArrowheads =
         !style.isPresent() || style.isFree(x -> x.isAST(S.Arrowheads), false);
-    planeArrows(field, min, max, lattice, scale, scaledLengths, colored, ownArrowheads, region,
-        graphicsOptions, primitives, engine);
-    return fieldGraphics(primitives, graphicsOptions, min[0], max[0], min[1], max[1]);
+    planeArrows(field, min, max, domainMin, domainMax, lattice, scale, scaledLengths, colored,
+        ownArrowheads, region, graphicsOptions, primitives, engine);
+    IASTAppendable result =
+        fieldGraphics(primitives, graphicsOptions, min[0], max[0], min[1], max[1]);
+    if (!hasOption(graphicsOptions, S.PlotRangePadding)) {
+      result.append(F.Rule(S.PlotRangePadding, plotRangePadding(graphicsOptions)));
+    }
+    return result;
+  }
+
+  /**
+   * The <code>PlotRangePadding</code> of a plane field plot: none on an axis an explicit
+   * <code>PlotRange</code> gives numeric ends, a fiftieth of the range at each end of another one.
+   */
+  private static IAST plotRangePadding(IAST graphicsOptions) {
+    IExpr range = S.Automatic;
+    for (IExpr option : graphicsOptions) {
+      if (option.isRuleAST() && option.first() == S.PlotRange) {
+        range = option.second();
+      }
+    }
+    IExpr xSpec = S.Automatic;
+    IExpr ySpec = S.Automatic;
+    if (range.isList2() && range.first().isList() || range.isList2() && range.second().isList()) {
+      xSpec = range.first();
+      ySpec = range.second();
+    } else if (range.isList2()) {
+      // {y1, y2} ranges the vertical axis
+      ySpec = range;
+    }
+    return F.list(axisPadding(xSpec), axisPadding(ySpec));
+  }
+
+  private static IAST axisPadding(IExpr spec) {
+    if (spec.isList2() && Double.isFinite(spec.first().evalfNaN())
+        && Double.isFinite(spec.second().evalfNaN())) {
+      return F.list(F.C0, F.C0);
+    }
+    IExpr scaled = F.Scaled(0.02);
+    return F.list(scaled, scaled);
   }
 
   /**
@@ -427,16 +492,19 @@ public class VectorPlot extends AbstractFunctionEvaluator {
    * <p>
    * The points form a staggered (hexagonal) lattice along the longer side of the square plot: rows
    * of <code>n</code> points at the cell centres alternate with rows of <code>n - 1</code> at the
-   * cell edges, beginning with a full row. Without a row count the rows are <code>Sqrt[3]/2</code>
-   * cells apart and centred across the plot. Every arrow is <code>scale / Max[n, 12]</code> of the
+   * cell edges, beginning with a full row. The lattice is laid over the domain, which an explicit
+   * <code>PlotRange</code> may show only a part of: its <code>n</code> cells span the domain on the
+   * screen, and only the points inside the shown rectangle get an arrow. Without a row count the
+   * rows are <code>Sqrt[3]/2</code> cells apart and centred across the domain. Every arrow is <code>scale / Max[n, 12]</code> of the
    * plot's side long on the screen - with <code>VectorScaling -> Automatic</code> between a third
    * of that and all of it, by the field's strength - centred on its point and pointing along the
    * vector as the axes show it, and it carries its head of half its length and its colour.
    */
   private static void planeArrows(java.util.function.Function<double[], double[]> field,
-      double[] min, double[] max, double[] lattice, double scale, boolean scaledLengths,
-      boolean colored, boolean ownArrowheads, RegionFunctionFilter region, IAST graphicsOptions,
-      IASTAppendable primitives, EvalEngine engine) {
+      double[] min, double[] max, double[] domainMin, double[] domainMax, double[] lattice,
+      double scale, boolean scaledLengths, boolean colored, boolean ownArrowheads,
+      RegionFunctionFilter region, IAST graphicsOptions, IASTAppendable primitives,
+      EvalEngine engine) {
     double width = max[0] - min[0];
     double height = max[1] - min[1];
     // the plot's sides on the screen: square unless an AspectRatio is given
@@ -452,14 +520,25 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         }
       }
     }
-    int n = (int) lattice[0];
-    int rowCount = (int) lattice[1];
-    boolean alongX = lattice[2] < 0 ? screenWidth >= screenHeight : lattice[2] > 0;
+    // the lattice runs along the longer side of the screen; {nx, ny} counts along x and y
+    boolean alongX = screenWidth >= screenHeight;
+    boolean grid = lattice[2] > 0;
+    int n = (int) (grid && !alongX ? lattice[1] : lattice[0]);
+    int rowCount = grid ? (int) (alongX ? lattice[1] : lattice[0]) : 0;
+    if (n < 1) {
+      return;
+    }
     double longSide = Math.max(screenWidth, screenHeight);
-    double shortSide = Math.min(screenWidth, screenHeight);
+    // the domain on the screen, along the lattice and across it
+    double domainWidth = domainMax[0] - domainMin[0];
+    double domainHeight = domainMax[1] - domainMin[1];
+    double domainScreenWidth = screenWidth * domainWidth / width;
+    double domainScreenHeight = screenHeight * domainHeight / height;
+    double alongSide = alongX ? domainScreenWidth : domainScreenHeight;
+    double acrossSide = alongX ? domainScreenHeight : domainScreenWidth;
     double[] rows;
     if (rowCount == 0) {
-      double step = longSide / n * Math.sqrt(3.0) / 2.0 / shortSide;
+      double step = alongSide / n * Math.sqrt(3.0) / 2.0 / acrossSide;
       int count = Math.max(1, (int) Math.ceil(1.0 / step - 1e-9));
       double first = (1.0 - (count - 1) * step) / 2.0;
       rows = new double[count];
@@ -467,10 +546,16 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         rows[j] = first + j * step;
       }
     } else {
-      double edge = 0.5 / n;
+      // the rows reach from half a cell inside one side to half a cell inside the other, but are
+      // no closer than in a hexagonal lattice; centred across the domain
+      double cell = alongSide / n;
+      double edge = cell / 2.0 / acrossSide;
+      double spread = rowCount > 1 ? (1.0 - 2.0 * edge) / (rowCount - 1) : 0.0;
+      double step = Math.max(spread, cell * Math.sqrt(3.0) / 2.0 / acrossSide);
+      double first = (1.0 - (rowCount - 1) * step) / 2.0;
       rows = new double[rowCount];
       for (int j = 0; j < rowCount; j++) {
-        rows[j] = rowCount == 1 ? 0.5 : edge + j * (1.0 - 2.0 * edge) / (rowCount - 1);
+        rows[j] = first + j * step;
       }
     }
 
@@ -485,7 +570,10 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         double along = j % 2 == 0 ? (i + 0.5) / n : (double) i / n;
         double u = alongX ? along : rows[j];
         double v = alongX ? rows[j] : along;
-        double[] point = {min[0] + u * width, min[1] + v * height};
+        double[] point = {domainMin[0] + u * domainWidth, domainMin[1] + v * domainHeight};
+        if (!inside(point[0], min[0], max[0], width) || !inside(point[1], min[1], max[1], height)) {
+          continue;
+        }
         double[] vector = field.apply(point);
         if (vector == null) {
           continue;
@@ -529,6 +617,12 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       primitives.append(
           ownArrowheads ? F.list(arrowheads(length / 2.0 / screenWidth), drawn) : drawn);
     }
+  }
+
+  /** Whether <code>value</code> lies in <code>low..high</code>, up to a rounding error. */
+  private static boolean inside(double value, double low, double high, double size) {
+    double tolerance = 1e-9 * Math.abs(size);
+    return value >= low - tolerance && value <= high + tolerance;
   }
 
   /**
@@ -607,12 +701,12 @@ public class VectorPlot extends AbstractFunctionEvaluator {
   }
 
   /**
-   * Narrow the ranges <code>min..max</code> of the variables to the numeric ends of an explicit
+   * Set the shown ranges <code>min..max</code> to the numeric ends of an explicit
    * <code>PlotRange</code> of the call: <code>{{x1, x2}, {y1, y2}}</code>, with
    * <code>Automatic</code> for an axis left open, or <code>{y1, y2}</code> for the vertical axis.
-   * A range the <code>PlotRange</code> doesn't overlap stays as it is.
+   * A shown range may be larger than the domain.
    */
-  private static void narrowToPlotRange(IAST ast, int dimension, double[] min, double[] max,
+  private static void shownPlotRange(IAST ast, int dimension, double[] min, double[] max,
       EvalEngine engine) {
     for (int i = dimension + 2; i < ast.size(); i++) {
       IExpr option = ast.get(i);
@@ -637,9 +731,9 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         if (!axis.isList2()) {
           continue;
         }
-        double low = Math.max(min[d], axis.first().evalfNaN());
-        double high = Math.min(max[d], axis.second().evalfNaN());
-        if (low < high) {
+        double low = axis.first().evalfNaN();
+        double high = axis.second().evalfNaN();
+        if (Double.isFinite(low) && Double.isFinite(high) && low < high) {
           min[d] = low;
           max[d] = high;
         }

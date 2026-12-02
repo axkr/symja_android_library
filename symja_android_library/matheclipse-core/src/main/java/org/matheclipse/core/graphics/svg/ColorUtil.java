@@ -230,13 +230,14 @@ public final class ColorUtil {
   }
 
   private static Color parseCMYK(IAST ast) {
-    if (ast.argSize() < 4) {
+    if (ast.argSize() < 3) {
       return null;
     }
     double c = dbl(ast.arg1(), 0);
     double m = dbl(ast.arg2(), 0);
     double y = dbl(ast.arg3(), 0);
-    double k = dbl(ast.arg4(), 0);
+    // CMYKColor(c, m, y) has no black
+    double k = ast.argSize() >= 4 ? dbl(ast.arg4(), 0) : 0.0;
     float a = ast.argSize() >= 5 ? fclamp(dbl(ast.get(5), 1)) : 1.0f;
     return new Color(fclamp((1 - c) * (1 - k)), fclamp((1 - m) * (1 - k)),
         fclamp((1 - y) * (1 - k)), a);

@@ -7,6 +7,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -283,18 +284,82 @@ public final class QuantityOps {
    * @return {@link S#True}, {@link S#False} or {@code F.NIL} if not decided
    */
   public static @AllowNIL IExpr equalsNumber(IAST quantity, IExpr number, EvalEngine engine) {
-    if (!quantity.arg1().isNumericFunction(true) || !number.isNumericFunction(true)) {
+    if (!number.isNumericFunction(true)) {
       return F.NIL;
     }
-    java.util.Map<String, org.matheclipse.core.interfaces.IRational> dimensions = Units.dimensions(quantity.arg2());
-    if (dimensions == null) {
+    IExpr value = dimensionlessNumber(quantity, engine);
+    if (value.isNIL()) {
       return F.NIL;
     }
-    if (!dimensions.isEmpty()) {
-      return F.NIL;
-    }
-    IExpr result = engine.evaluate(F.Equal(toBaseMagnitude(quantity, engine), number));
+    IExpr result = engine.evaluate(F.Equal(value, number));
     return result.isTrue() || result.isFalse() ? result : F.NIL;
+  }
+
+  /**
+   * Whether two quantities can never be equal or ordered, since their units measure different
+   * dimensions, like meters and seconds.
+   */
+  public static boolean incompatibleUnits(IAST q1, IAST q2) {
+    java.util.Map<String, org.matheclipse.core.interfaces.IRational> d1 =
+        Units.dimensions(q1.arg2());
+    java.util.Map<String, org.matheclipse.core.interfaces.IRational> d2 =
+        Units.dimensions(q2.arg2());
+    return d1 != null && d2 != null && !d1.equals(d2);
+  }
+
+  /**
+   * Whether a quantity whose unit has a dimension, like meters, is compared with a nonzero number,
+   * which has none.
+   */
+  public static boolean dimensionedAgainstNumber(IAST quantity, IExpr number) {
+    if (!number.isNumericFunction(true) || number.isZero()
+        || (number.isNumber() && ((INumber) number).isZero())) {
+      return false;
+    }
+    java.util.Map<String, org.matheclipse.core.interfaces.IRational> dimensions =
+        Units.dimensions(quantity.arg2());
+    return dimensions != null && !dimensions.isEmpty();
+  }
+
+  /**
+   * The number a dimensionless quantity with a numeric magnitude stands for, like
+   * <code>1/100</code> for <code>Quantity(1, "Percent")</code>.
+   *
+   * @return {@code F.NIL} for any other expression
+   */
+  public static @AllowNIL IExpr dimensionlessNumber(IExpr expr, EvalEngine engine) {
+    if (!expr.isQuantity() || !expr.first().isNumericFunction(true)) {
+      return F.NIL;
+    }
+    java.util.Map<String, org.matheclipse.core.interfaces.IRational> dimensions =
+        Units.dimensions(expr.second());
+    if (dimensions == null || !dimensions.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr number = toBaseMagnitude((IAST) expr, engine);
+    return number.isNumericFunction(true) ? number : F.NIL;
+  }
+
+  /**
+   * A quantity and a number compared with each other, with a dimensionless quantity replaced by
+   * its number.
+   *
+   * @return <code>{a0, a1}</code> with the quantity replaced, or <code>null</code> if neither
+   *         operand is such a quantity or the other one is no number
+   */
+  public static IExpr[] dimensionlessOperands(IExpr a0, IExpr a1, EvalEngine engine) {
+    if (a0.isQuantity() == a1.isQuantity()) {
+      return null;
+    }
+    IExpr other = a0.isQuantity() ? a1 : a0;
+    if (!other.isNumericFunction(true)) {
+      return null;
+    }
+    IExpr number = dimensionlessNumber(a0.isQuantity() ? a0 : a1, engine);
+    if (number.isNIL()) {
+      return null;
+    }
+    return a0.isQuantity() ? new IExpr[] {number, a1} : new IExpr[] {a0, number};
   }
 
   /** The magnitude of the quantity converted to SI base units (replaces the old valueSI()). */

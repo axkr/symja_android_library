@@ -482,7 +482,7 @@ public class ContourIntegrateTest extends ExprEvaluatorTestCase {
     check(
         "ContourIntegrate(1/(z-8*I), Element(z,"
             + " Polygon({{0,10},{6,-8},{-10,3},{10,3},{-6,-8}})))", //
-        "ContourIntegrate(1/(z+(-8)*I),z∈Polygon({{0,10},{6,-8},{-10,3},{10,3},{-6,-8}}))");
+        "ContourIntegrate(1/(z-8*I),z∈Polygon({{0,10},{6,-8},{-10,3},{10,3},{-6,-8}}))");
     check(
         "ContourIntegrate(1/z, Element(z, Polygon({{0,10},{6,-8},{-10,3},{10,3},{-6,-8}})))", //
         "ContourIntegrate(1/z,z∈Polygon({{0,10},{6,-8},{-10,3},{10,3},{-6,-8}}))");

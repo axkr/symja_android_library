@@ -82,7 +82,7 @@ public class TeXConverterTestCase  {
   @Test
   public void testTeX008() {
     check("1 + 2 - 3 \\times 4 \\div 5", //
-        "(-4/5)*3+1+2");
+        "-4/5*3+1+2");
   }
 
   @Test

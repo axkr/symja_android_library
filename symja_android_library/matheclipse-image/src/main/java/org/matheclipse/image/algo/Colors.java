@@ -52,11 +52,9 @@ public final class Colors {
         return withAlpha(hsbToRgb(hsb), ast, 4);
       }
       if (head == S.CMYKColor) {
-        float[] cmyk = components(ast, 4);
-        if (cmyk == null) {
-          return null;
-        }
-        return withAlpha(cmykToRgb(cmyk), ast, 5);
+        double[] rgba = toRgbaDouble(ast);
+        return rgba == null ? null
+            : new float[] {(float) rgba[0], (float) rgba[1], (float) rgba[2], (float) rgba[3]};
       }
       if (head == S.XYZColor || head == S.LABColor || head == S.LCHColor) {
         double[] rgba = toRgbaDouble(ast);
@@ -119,6 +117,24 @@ public final class Colors {
         }
       }
       return result;
+    }
+    if (expr.isAST(S.CMYKColor)) {
+      // CMYKColor(c, m, y) has no black; a fifth channel is the alpha
+      IAST ast = (IAST) expr;
+      int n = ast.argSize();
+      if (n < 3 || n > 5) {
+        return null;
+      }
+      double[] cmyka = {0.0, 0.0, 0.0, 0.0, 1.0};
+      for (int i = 1; i <= n; i++) {
+        cmyka[i - 1] = ast.get(i).evalfNaN();
+        if (Double.isNaN(cmyka[i - 1])) {
+          return null;
+        }
+      }
+      double k = cmyka[3];
+      return new double[] {(1.0 - cmyka[0]) * (1.0 - k), (1.0 - cmyka[1]) * (1.0 - k),
+          (1.0 - cmyka[2]) * (1.0 - k), cmyka[4]};
     }
     if (expr.isAST(S.XYZColor) || expr.isAST(S.LABColor) || expr.isAST(S.LCHColor)) {
       double[] xyza = toXyzaDouble(expr);

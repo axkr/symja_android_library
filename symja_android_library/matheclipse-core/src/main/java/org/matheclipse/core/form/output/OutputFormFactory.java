@@ -1551,6 +1551,16 @@ public class OutputFormFactory {
   public void convertPlusArgument(final Appendable buf, IExpr plusArg, boolean caller)
   // CPD-ON
       throws IOException {
+    if (plusArg.isTimes() && plusArg.isAST2() && plusArg.first().isReal()
+        && plusArg.first().isNegative() && plusArg.second().isNumber()) {
+      // a held subtraction of a number or a multiple of one, Times(-1, 3) in HoldForm(x - 3) and
+      // Times(-2, I) in HoldForm(x - 2*I), prints as x-3 and x-2*I
+      append(buf, caller == PLUS_CALL && fInputForm ? " - " : "-");
+      IExpr factor = plusArg.first().negate();
+      convert(buf, factor.isOne() ? plusArg.second() : ((IAST) plusArg).setAtCopy(1, factor),
+          Precedence.TIMES, false);
+      return;
+    }
     if (plusArg.isTimes()) {
       final IAST timesAST = (IAST) plusArg;
       // IExpr arg1 = timesAST.arg1();

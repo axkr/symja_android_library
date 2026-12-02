@@ -143,7 +143,8 @@ public final class GraphicsDirectiveFunctions {
       case ID.GrayLevel:
         return (n == 1 || n == 2) && realChannels(ast);
       case ID.CMYKColor:
-        return (n == 4 || n == 5) && realChannels(ast);
+        // CMYKColor(c, m, y) has no black
+        return n >= 3 && n <= 5 && realChannels(ast);
       default:
         return false;
     }

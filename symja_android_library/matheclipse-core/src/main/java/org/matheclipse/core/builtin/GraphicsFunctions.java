@@ -1133,9 +1133,11 @@ public class GraphicsFunctions {
         return new ColorValue(S.GrayLevel, new IExpr[] {directive.arg1()},
             n == 2 ? directive.arg2() : null);
       }
-      if (directive.isAST(S.CMYKColor) && (n == 4 || n == 5)) {
+      if (directive.isAST(S.CMYKColor) && (n == 3 || n == 4 || n == 5)) {
+        // CMYKColor(c, m, y) has no black
         return new ColorValue(S.CMYKColor,
-            new IExpr[] {directive.arg1(), directive.arg2(), directive.arg3(), directive.arg4()},
+            new IExpr[] {directive.arg1(), directive.arg2(), directive.arg3(),
+                n >= 4 ? directive.arg4() : F.C0},
             n == 5 ? directive.arg5() : null);
       }
       if (directive.isAST(S.Hue) && n != 2 && n <= 4) {

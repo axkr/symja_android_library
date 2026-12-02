@@ -7102,8 +7102,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "-3+I*(-2.8867513459481288225)");
     check("DirichletL(9,2,{0.75,1.5})", //
         "{1.13214+I*0.468291,1.12282+I*0.309729}");
+    // the pole of a principal character stays unevaluated, also at an inexact s
     check("DirichletL(9,1,1.0)", //
-        "ComplexInfinity");
+        "DirichletL(9,1,1.0)");
     check("DirichletL(9,7,2)", //
         "DirichletL(9,7,2)");
   }
@@ -14971,6 +14972,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "g = Interpolation(Flatten(Table({{x, y}, x^2 - y}, {x, 0, 2}, {y, 0, 1}), 1)); "
             + "{g(1/2, 1/2), g(\"InterpolationOrder\")}", //
         "{-1/4,{2,1}}");
+    // a point as the list of its numeric coordinates, and a list of points; a symbolic point stays
+    check("g = Interpolation(Flatten(Table({{x, y}, x + 2*y}, {x, 0, 2}, {y, 0, 2}), 1)); "
+        + "{g({1/2, 1}), g({{1, 1}, {2, 0}}), g({u, 1})}", //
+        "{5/2,{3,2},InterpolatingFunction({{0,2},{0,2}},<>)({u,1})}");
     check(
         "v = Interpolation(Flatten(Table({{x, y}, {x*y, x - y}}, {x, 0, 2}, {y, 0, 2}), 1)); v(1/2, 3/2)", //
         "{3/4,-1}");

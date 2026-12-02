@@ -240,7 +240,8 @@ public final class DirichletFunctions {
     IExpr sMinus1 = engine.evaluate(F.Subtract(s, F.C1));
     if (sMinus1.isZero()) {
       if (table.isPrincipal()) {
-        return F.CComplexInfinity;
+        // the pole of a principal character stays unevaluated, as at the exact s = 1
+        return F.NIL;
       }
       IExpr closed = exactAtOne(table, engine);
       if (closed == null) {
