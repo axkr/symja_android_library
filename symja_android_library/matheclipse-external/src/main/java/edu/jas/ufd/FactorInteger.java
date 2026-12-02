@@ -1278,7 +1278,10 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
                 }
                 //System.out.println("trialParts = " + tp);
                 if (tp.univPoly != null) {
-                    if (tp.ldcfEval.size() != 0) {
+                    // Symja: a leading coefficient without non-constant factors, e.g. a constant one
+                    // removed from lfacs above, gives no ldcfEval; such a trial was never kept and the
+                    // search ended at its iteration limit after factoring hundreds of univariate images
+                    if (tp.ldcfEval.size() != 0 || lfacs.isEmpty()) {
                         tParts.add(tp);
                     }
                 }
@@ -1314,6 +1317,39 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
         ufactors = tpmin.univFactors;
         cei = tpmin.ldcfEval; // unused
         lf = tpmin.ldcfFactors;
+
+        // Symja: a constant leading coefficient c is given to every factor (Wang). The primitive
+        // univariate factors g_i get the leading coefficient c and c^(r-1)*pd is lifted; the
+        // primitive parts of the lifted factors are the factors of pd. The factors and leading
+        // coefficients of a trial whose univariate image has a content don't fit pd itself, and
+        // their lifting gave wrong factors.
+        GenPolynomial<BigInteger> pdl = pd;
+        if (lprr.isConstant()) {
+            BigInteger c = lprr.leadingBaseCoefficient();
+            List<GenPolynomial<BigInteger>> gs = new ArrayList<GenPolynomial<BigInteger>>(ufactors.size());
+            for (GenPolynomial<BigInteger> u : ufactors) {
+                if (!u.isConstant()) {
+                    gs.add(engine.basePrimitivePart(u));
+                }
+            }
+            if (!c.abs().isONE() || gs.size() != ufactors.size()) {
+                List<GenPolynomial<BigInteger>> us = new ArrayList<GenPolynomial<BigInteger>>(gs.size());
+                List<GenPolynomial<BigInteger>> ls = new ArrayList<GenPolynomial<BigInteger>>(gs.size());
+                for (GenPolynomial<BigInteger> g : gs) {
+                    BigInteger l = g.leadingBaseCoefficient();
+                    if (!c.remainder(l).isZERO()) {
+                        throw new RuntimeException("leading coefficient " + l + " doesn't divide " + c);
+                    }
+                    us.add(g.multiply(c.divide(l)));
+                    ls.add(lprr.ring.getONE().multiply(c));
+                }
+                ufactors = us;
+                lf = ls;
+                pe = Power.<GenPolynomial<BigInteger>> multiply(pe.ring, us);
+                pdl = pd.multiply(c.power(us.size() - 1));
+                logger.info("leading coefficient {} for all factors: {}", c, ufactors);
+            }
+        }
         logger.info("iterations    = {}", Math.abs(evStart));
         logger.info("minimal trial = {}", tpmin);
 
@@ -1385,8 +1421,8 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
         logger.debug("univariate modulo p: = {}", Pm);
 
         // coefficient bound
-        BigInteger an = pd.maxNorm();
-        BigInteger mn = an.multiply(ac.abs()).multiply(new BigInteger(2L));
+        BigInteger an = pdl.maxNorm();
+        BigInteger mn = an.multiply(pdl.leadingBaseCoefficient().abs()).multiply(new BigInteger(2L));
         long k = Power.logarithm(cofac.getIntegerModul(), mn) + 1L;
         //System.out.println("mn = " + mn + ", k = " +k);
 
@@ -1413,7 +1449,7 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
 
         // convert C from Z[...] to Z_q[...]
         GenPolynomialRing<MOD> qcfac = new GenPolynomialRing<MOD>(muqfac, pd.ring);
-        GenPolynomial<MOD> pq = PolyUtil.<MOD> fromIntegerCoefficients(qcfac, pd);
+        GenPolynomial<MOD> pq = PolyUtil.<MOD> fromIntegerCoefficients(qcfac, pdl);
         //System.out.println("pd = " + pd);
         logger.info("multivariate modulo p^k: {}", pq);
 
@@ -1427,7 +1463,7 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
         // Hensel lifting of factors
         List<GenPolynomial<MOD>> mlift;
         try {
-            mlift = HenselMultUtil.<MOD> liftHensel(pd, pq, muqfactors, V, k, lf);
+            mlift = HenselMultUtil.<MOD> liftHensel(pdl, pq, muqfactors, V, k, lf);
             logger.info("mlift = {}", mlift);
         } catch (NoLiftingException nle) {
             //System.out.println("exception : " + nle);
@@ -1439,6 +1475,15 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
             //aex.printStackTrace();
             //mlift = new ArrayList<GenPolynomial<MOD>>();
             throw aex;
+        }
+        // Symja: the lifted factors multiply to the lifted polynomial, else the lifting failed and
+        // its factors would make a wrong factorization
+        GenPolynomial<MOD> liftProduct = pq.ring.getONE();
+        for (GenPolynomial<MOD> f : mlift) {
+            liftProduct = liftProduct.multiply(f);
+        }
+        if (!liftProduct.equals(pq)) {
+            throw new RuntimeException("Hensel lifting failed, product of the factors != polynomial");
         }
         if (mlift.size() <= 1) { // irreducible mod I, p^k, can this happen?
             logger.info("modular lift size == 1: {}", mlift);
@@ -1470,6 +1515,10 @@ public class FactorInteger<MOD extends GcdRingElem<MOD> & Modular> extends Facto
                 }
                 GenPolynomial<BigInteger> trial = PolyUtil.integerFromModularCoefficients(pfac, mtrial);
                 trial = engine.basePrimitivePart(trial);
+                if (trial.isConstant()) {
+                    // Symja: a constant divides every polynomial, it is no factor
+                    continue;
+                }
                 //if ( ! isPrimitive ) {
                 //}
                 if (debug) {
