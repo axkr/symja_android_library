@@ -617,4 +617,22 @@ public class BoxesTest extends ExprEvaluatorTestCase {
     check("ToString(Hold(Slot(-2), Slot(1)), InputForm)", //
         "Hold(Slot(-2),#1)");
   }
+
+  @Test
+  public void testQuotientExponent() {
+    // a rational exponent is set on one line, also in TraditionalForm
+    check("ToBoxes(y^(5/3))", //
+        "SuperscriptBox(y,RowBox({5,/,3}))");
+    check("ToBoxes(1/(4*y^(5/3)))", //
+        "FractionBox(1,RowBox({4, ,SuperscriptBox(y,RowBox({5,/,3}))}))");
+    check("ToBoxes(Subscript(p,y)^(5/3))", //
+        "SubsuperscriptBox(p,y,RowBox({5,/,3}))");
+    check("ToBoxes(TraditionalForm(y^(5/3)))", //
+        "TagBox(FormBox(SuperscriptBox(y,RowBox({5,/,3})),TraditionalForm),TraditionalForm,Editable->True)");
+    // a symbolic quotient keeps its fraction box
+    check("ToBoxes(y^((p+q)/(r*s)))", //
+        "SuperscriptBox(y,FractionBox(RowBox({p,+,q}),RowBox({r, ,s})))");
+    check("ToBoxes(y^(-p/q))", //
+        "SuperscriptBox(y,RowBox({-,FractionBox(p,q)}))");
+  }
 }

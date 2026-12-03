@@ -2,13 +2,16 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.DoubleUnaryOperator;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApcomplexMath;
+import org.apfloat.ApfloatMath;
 import org.hipparchus.analysis.CalculusFieldUnivariateFunction;
 import org.hipparchus.analysis.integration.IterativeLegendreGaussIntegrator;
 import org.hipparchus.analysis.integration.RombergIntegrator;
@@ -45,10 +48,13 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApfloatDoubleExponential;
+import org.matheclipse.core.numerics.integral.ApfloatGaussLegendre;
 import org.matheclipse.core.numerics.integral.ClenshawCurtis;
 import org.matheclipse.core.numerics.integral.GaussKronrod;
 import org.matheclipse.core.numerics.integral.GaussLobatto;
@@ -779,6 +785,157 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         maxEvaluations);
   }
 
+  /** The trigonometric heads whose argument sets the period of a periodic integrand. */
+  private static final Set<IExpr> PERIODIC_HEADS =
+      Set.of(S.Sin, S.Cos, S.Tan, S.Cot, S.Sec, S.Csc);
+
+  /**
+   * An integrand over an infinite range in which <code>x</code> appears in trigonometric functions
+   * of <code>w*x+c</code> with commensurate frequencies, and otherwise only in an envelope which
+   * decays - <code>1/((2+Sin(x))*(1+x^2))</code>: integrate period by period and extrapolate with
+   * {@link OscillatoryTail#integratePeriods}.
+   *
+   * @return <code>null</code> if the integrand does not have that shape, or if the integrals over
+   *         periods far out do not decay faster than <code>1/x</code>
+   */
+  private static QuadratureResult integratePeriodic(IExpr function, ISymbol x, UnaryNumerical f,
+      double min, double max, double epsabs, double epsrel, int maxEvaluations,
+      EvalEngine engine) {
+    if (Double.isFinite(min) && Double.isFinite(max)) {
+      return null;
+    }
+    double period = commonPeriod(function, x, engine);
+    if (!(period > 0.0) || !Double.isFinite(period)) {
+      return null;
+    }
+    DoubleUnaryOperator right = f::value;
+    DoubleUnaryOperator left = t -> f.value(-t);
+    if (min == Double.NEGATIVE_INFINITY && max == Double.POSITIVE_INFINITY) {
+      if (!decaysFast(right, 0.0, period, epsabs, epsrel, maxEvaluations)
+          || !decaysFast(left, 0.0, period, epsabs, epsrel, maxEvaluations)) {
+        return null;
+      }
+      QuadratureResult upper =
+          OscillatoryTail.integratePeriods(right, 0.0, period, epsabs, epsrel, maxEvaluations,
+              engine);
+      if (upper.status != QuadratureResult.STATUS_OK) {
+        return upper;
+      }
+      return sum(upper,
+          OscillatoryTail.integratePeriods(left, 0.0, period, epsabs, epsrel, maxEvaluations,
+              engine));
+    }
+    // Integrate(f(x), {x, -Infinity, b}) == Integrate(f(-t), {t, -b, Infinity})
+    DoubleUnaryOperator g = max == Double.POSITIVE_INFINITY ? right : left;
+    double a = max == Double.POSITIVE_INFINITY ? min : -max;
+    if (!decaysFast(g, a, period, epsabs, epsrel, maxEvaluations)) {
+      return null;
+    }
+    return OscillatoryTail.integratePeriods(g, a, period, epsabs, epsrel, maxEvaluations, engine);
+  }
+
+  /**
+   * The period <code>2*Pi/w</code> of the trigonometric functions of <code>w*x+c</code> in the
+   * function, for the largest <code>w</code> of which all their frequencies are integer
+   * multiples.
+   *
+   * @return <code>NaN</code> if there is no such period
+   * @see #commonPeriodExpr(IExpr, ISymbol, EvalEngine)
+   */
+  private static double commonPeriod(IExpr function, ISymbol x, EvalEngine engine) {
+    IExpr period = commonPeriodExpr(function, x, engine);
+    return period.isPresent() ? period.evalfNaN() : Double.NaN;
+  }
+
+  /**
+   * The exact period <code>2*Pi/w</code> of the trigonometric functions of <code>w*x+c</code> in
+   * the function, for the largest <code>w</code> of which all their frequencies are integer
+   * multiples.
+   *
+   * @return {@link F#NIL} if <code>x</code> appears in no such function, in one of a non-linear
+   *         argument, or the frequencies are not commensurate
+   */
+  private static @AllowNIL IExpr commonPeriodExpr(IExpr function, ISymbol x, EvalEngine engine) {
+    List<IExpr> frequencies = new ArrayList<IExpr>();
+    if (!collectFrequencies(function, x, frequencies) || frequencies.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr base = frequencies.get(0);
+    IInteger numerators = F.C0;
+    IInteger denominators = F.C1;
+    for (IExpr w : frequencies) {
+      IExpr ratio = engine.evaluate(F.Divide(w, base));
+      if (!ratio.isRational()) {
+        return F.NIL;
+      }
+      IRational r = (IRational) ratio;
+      numerators = numerators.gcd(r.numerator().abs());
+      denominators = denominators.lcm(r.denominator());
+    }
+    IExpr period = engine.evaluate(
+        F.Abs(F.Divide(F.Times(F.C2Pi, denominators), F.Times(base, numerators))));
+    double value = period.evalfNaN();
+    return value > 0.0 && Double.isFinite(value) ? period : F.NIL;
+  }
+
+  /**
+   * Add the frequencies <code>w</code> of the trigonometric functions of <code>w*x+c</code> in the
+   * expression.
+   *
+   * @return <code>false</code> if <code>x</code> appears in a trigonometric function of another
+   *         argument
+   */
+  private static boolean collectFrequencies(IExpr expr, ISymbol x, List<IExpr> frequencies) {
+    if (!expr.isAST() || expr.isFree(x)) {
+      return true;
+    }
+    if (expr.isAST1() && PERIODIC_HEADS.contains(expr.head())) {
+      IExpr[] linear = expr.first().linear(x);
+      if (linear == null || !linear[0].isFree(x) || !linear[1].isNumericFunction()
+          || linear[1].isZero()) {
+        return false;
+      }
+      frequencies.add(linear[1]);
+      return true;
+    }
+    IAST ast = (IAST) expr;
+    for (int i = 0; i < ast.size(); i++) {
+      if (!collectFrequencies(ast.get(i), x, frequencies)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The integrals over a period near <code>a+100*period</code> and near
+   * <code>a+10000*period</code> fall at least like <code>x^(-3/2)</code>: their series converges,
+   * whether they alternate or not. A positive integrand which decays like <code>1/Sqrt(x)</code>
+   * diverges, and the Levin transformation would still give it a value.
+   */
+  private static boolean decaysFast(DoubleUnaryOperator f, double a, double period, double epsabs,
+      double epsrel, int maxEvaluations) {
+    GaussKronrod rule = new GaussKronrod(epsabs * 1.0e-6, epsrel, maxEvaluations);
+    // out to the right of a, 100 times as far for the second period
+    double x1 = Math.abs(a) + 100.0 * period;
+    double x2 = 100.0 * x1;
+    QuadratureResult near = rule.integrate(f, x1, x1 + period);
+    QuadratureResult far = rule.integrate(f, x2, x2 + period);
+    if (near.status != QuadratureResult.STATUS_OK || far.status != QuadratureResult.STATUS_OK
+        || !Double.isFinite(near.estimate) || !Double.isFinite(far.estimate)) {
+      return false;
+    }
+    double i1 = Math.abs(near.estimate);
+    double i2 = Math.abs(far.estimate);
+    if (i2 == 0.0) {
+      return true;
+    }
+    if (i1 == 0.0) {
+      return false;
+    }
+    return Math.log(i1 / i2) / Math.log(100.0) >= 1.5;
+  }
+
   private static QuadratureResult sum(QuadratureResult first, QuadratureResult second) {
     QuadratureResult worse = first.status >= second.status ? first : second;
     return new QuadratureResult(first.estimate + second.estimate, first.error + second.error,
@@ -1373,6 +1530,15 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
           result = integrateAutomatic(sampler, minDouble, maxDouble, breakPoints, epsabs, epsrel,
               maxIterations);
         }
+        if (result.status != QuadratureResult.STATUS_OK) {
+          // a periodic integrand with a decaying envelope, which the mapping of QAGI turns into
+          // an ever faster oscillation near the mapped end
+          QuadratureResult periodic = integratePeriodic(function, xSymbol, sampler, minDouble,
+              maxDouble, epsabs, epsrel, maxIterations, engine);
+          if (periodic != null && periodic.status == QuadratureResult.STATUS_OK) {
+            result = periodic;
+          }
+        }
         if (result.status == QuadratureResult.STATUS_OK && Double.isFinite(result.estimate)) {
           return Num.valueOf(sign * roundToGoal(result.estimate, roundingDigits));
         }
@@ -1813,6 +1979,10 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    */
   private static IExpr apfloatIntegral(IExpr function, ISymbol x, IExpr min, IExpr max,
       long precision, EvalEngine engine) {
+    // a periodic integrand over an infinite range: double exponential quadrature does not converge
+    final IExpr period = min.isDirectedInfinity() || max.isDirectedInfinity()
+        ? periodicTailPeriod(function, x, min, max, engine)
+        : F.NIL;
     final boolean oldNumericMode = engine.isNumericMode();
     final long oldPrecision = engine.getNumericPrecision();
     final int oldSignificantFigures = engine.getSignificantFigures();
@@ -1842,7 +2012,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       final long samplePrecision = precision + 15;
       // the largest scale of an abscissa at which the integrand lost no digits
       final long[] safeScale = {LARGE_ABSCISSA_SCALE};
-      Apcomplex result = ApfloatDoubleExponential.integrate(z -> {
+      ApfloatDoubleExponential.Sampler sampler = z -> {
         // a point next to an end carries more digits than the working precision; the integrand
         // is evaluated with all of them, or 1-y cancels to 0 there
         // an exact abscissa like 0 has infinite precision
@@ -1874,7 +2044,17 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
           extra *= 2L;
         }
         return value;
-      }, a, b, precision);
+      };
+      Apcomplex result = null;
+      if (period.isPresent()) {
+        result = apfloatPeriodicTail(sampler, a, b, apfloatEnd(period, samplePrecision + 30, engine),
+            precision, engine);
+        if (result == null) {
+          return F.NIL;
+        }
+      } else {
+        result = ApfloatDoubleExponential.integrate(sampler, a, b, precision);
+      }
       if (sign < 0) {
         result = result.negate();
       }
@@ -1894,6 +2074,235 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /** The most periods of an arbitrary precision integral over an infinite range. */
+  private static final int MAX_APFLOAT_PERIODS = 40;
+
+  /** Digits beyond the working precision of the periods, which the extrapolation magnifies. */
+  private static final long PERIOD_GUARD_DIGITS = 20L;
+
+  /**
+   * The period of a periodic integrand with a decaying envelope over the infinite range from
+   * <code>min</code> to <code>max</code>, for {@link #apfloatPeriodicTail}.
+   *
+   * @return {@link F#NIL} if the integrand is not periodic or the integrals over its periods far
+   *         out do not decay fast enough
+   */
+  private static @AllowNIL IExpr periodicTailPeriod(IExpr function, ISymbol x, IExpr min,
+      IExpr max, EvalEngine engine) {
+    IExpr period = commonPeriodExpr(function, x, engine);
+    if (period.isNIL()) {
+      return F.NIL;
+    }
+    double p = period.evalfNaN();
+    double lo = min.evalfNaN();
+    double hi = max.evalfNaN();
+    if (lo > hi) {
+      double swap = lo;
+      lo = hi;
+      hi = swap;
+    }
+    UnaryNumerical f = createSampler(function, x, engine);
+    DoubleUnaryOperator right = f::value;
+    DoubleUnaryOperator left = t -> f.value(-t);
+    final double eps = 1.0e-10;
+    final int evaluations = 2000;
+    if (hi == Double.POSITIVE_INFINITY
+        && !decaysFast(right, Double.isFinite(lo) ? lo : 0.0, p, eps, eps, evaluations)) {
+      return F.NIL;
+    }
+    if (lo == Double.NEGATIVE_INFINITY
+        && !decaysFast(left, Double.isFinite(hi) ? -hi : 0.0, p, eps, eps, evaluations)) {
+      return F.NIL;
+    }
+    return period;
+  }
+
+  /**
+   * The integral of a periodic integrand with a decaying envelope from <code>a</code> to
+   * <code>b</code>, one of them infinite, in arbitrary precision: the sum over its periods, each
+   * integrated by {@link #apfloatPeriod}, extrapolated with the Levin u transformation.
+   *
+   * @param f the integrand
+   * @param a the lower end, <code>null</code> for minus infinity
+   * @param b the upper end, <code>null</code> for infinity
+   * @param period the period
+   * @param precision the number of correct digits wanted
+   * @param engine the engine whose time limit the periods check
+   * @return <code>null</code> if the extrapolations do not settle
+   */
+  private static Apcomplex apfloatPeriodicTail(ApfloatDoubleExponential.Sampler f, Apfloat a,
+      Apfloat b, Apfloat period, long precision, EvalEngine engine) throws ApfloatDoubleExponential.Failure {
+    final Apfloat zero = new Apfloat(0);
+    if (a == null && b == null) {
+      Apcomplex right = apfloatPeriods(f, zero, period, precision, engine);
+      if (right == null) {
+        return null;
+      }
+      Apcomplex left = apfloatPeriods(z -> f.value(z.negate()), zero, period, precision, engine);
+      return left == null ? null : right.add(left);
+    }
+    if (b == null) {
+      return apfloatPeriods(f, a, period, precision, engine);
+    }
+    // Integrate(f(x), {x, -Infinity, b}) == Integrate(f(-t), {t, -b, Infinity})
+    return apfloatPeriods(z -> f.value(z.negate()), b.negate(), period, precision, engine);
+  }
+
+  /**
+   * The integral of <code>f</code> over <code>[a, Infinity)</code>, period by period. Periods which
+   * are <code>0</code> before the first one which is not are added but don't start the series;
+   * two in a row after it end the sum.
+   *
+   * @return <code>null</code> if the extrapolations do not settle, or no period among the first
+   *         {@link OscillatoryTail#MAX_LEADING_PERIODS} is not <code>0</code>
+   */
+  private static Apcomplex apfloatPeriods(ApfloatDoubleExponential.Sampler f, Apfloat a,
+      Apfloat period, long precision, EvalEngine engine) throws ApfloatDoubleExponential.Failure {
+    final long piecePrecision = precision + PERIOD_GUARD_DIGITS;
+    final long workPrecision = piecePrecision + 10L;
+    final Apfloat start = a.precision() < workPrecision ? a.precision(workPrecision) : a;
+    final Apfloat goal = ApfloatMath.pow(new Apfloat(10, workPrecision), -(precision + 2));
+    final Apcomplex[] partialSums = new Apcomplex[MAX_APFLOAT_PERIODS];
+    final Map<Integer, Apfloat[][]> rules = new HashMap<Integer, Apfloat[][]>();
+    Apcomplex sum = Apcomplex.ZERO;
+    Apcomplex previous = null;
+    Apcomplex best = null;
+    Apfloat bestChange = null;
+    // the index of the last partial sum of the series, -1 before its first period
+    int n = -1;
+    boolean lastZero = false;
+    Apfloat upper = start;
+    for (int i = 0; n < MAX_APFLOAT_PERIODS - 1; i++) {
+      engine.checkTimeLimit();
+      if (n < 0 && i > OscillatoryTail.MAX_LEADING_PERIODS) {
+        // no period which counts
+        return null;
+      }
+      Apfloat lower = upper;
+      upper = start.add(period.multiply(new Apfloat(i + 1)));
+      Apcomplex piece = apfloatPeriod(f, lower, upper, piecePrecision, rules);
+      sum = sum.add(piece);
+      final boolean zero = piece.real().signum() == 0 && piece.imag().signum() == 0;
+      if (n < 0 && zero) {
+        // the series starts with the first period which counts: UnitStep(x-10)*Sin(x)/x^2
+        continue;
+      }
+      if (zero && lastZero) {
+        // two periods in a row which are 0: so are the remaining ones
+        return sum;
+      }
+      lastZero = zero;
+      partialSums[++n] = sum;
+      if (n < 3) {
+        continue;
+      }
+      Apcomplex estimate = apfloatLevinU(partialSums, n, workPrecision);
+      if (estimate == null) {
+        continue;
+      }
+      if (previous != null) {
+        Apfloat change = ApcomplexMath.abs(estimate.subtract(previous));
+        Apfloat size = ApcomplexMath.abs(estimate);
+        if (change.compareTo(goal.multiply(size)) <= 0 && n >= 6) {
+          return estimate;
+        }
+        if (bestChange == null || change.compareTo(bestChange) < 0) {
+          bestChange = change;
+          best = estimate;
+        }
+      }
+      previous = estimate;
+    }
+    // the estimate which changed least, if it changed within the precision
+    if (best != null && bestChange
+        .compareTo(goal.multiply(new Apfloat(100)).multiply(ApcomplexMath.abs(best))) <= 0) {
+      return best;
+    }
+    return null;
+  }
+
+  /** The fewest nodes of the Gauss-Legendre rules for a period; the next rules double them. */
+  private static final int PERIOD_NODES = 20;
+
+  /** The most nodes of the Gauss-Legendre rules for a period. */
+  private static final int MAX_PERIOD_NODES = 320;
+
+  /** The factor by which the square of a relative change must stay below the goal. */
+  private static final Apfloat SQUARE_MARGIN = new Apfloat(10000);
+
+  /**
+   * The integral over one period, where the integrand is smooth: Gauss-Legendre rules of
+   * {@link #PERIOD_NODES}, twice as many, ... nodes until the change between two of them shows
+   * that the last one is accurate to the precision. Double exponential quadrature is accurate as
+   * well, with many more samples.
+   *
+   * @param rules the rules computed so far, by their number of nodes
+   */
+  private static Apcomplex apfloatPeriod(ApfloatDoubleExponential.Sampler f, Apfloat a, Apfloat b,
+      long precision, Map<Integer, Apfloat[][]> rules) throws ApfloatDoubleExponential.Failure {
+    final long workPrecision = precision + 10L;
+    final Apfloat half = b.subtract(a).divide(new Apfloat(2, workPrecision));
+    final Apfloat middle = a.add(half);
+    final Apfloat goal = ApfloatMath.pow(new Apfloat(10, workPrecision), -precision);
+    Apcomplex previous = null;
+    for (int m = PERIOD_NODES; m <= MAX_PERIOD_NODES; m *= 2) {
+      Apfloat[][] rule = rules.computeIfAbsent(m, k -> ApfloatGaussLegendre.rule(k, workPrecision));
+      Apcomplex sum = Apcomplex.ZERO;
+      for (int i = 0; i < m; i++) {
+        Apcomplex value = f.value(middle.add(half.multiply(rule[0][i])));
+        if (value == null) {
+          // no numerical value at a node: the double exponential rule reports it
+          return ApfloatDoubleExponential.integrate(f, a, b, precision);
+        }
+        sum = sum.add(value.multiply(rule[1][i]));
+      }
+      Apcomplex estimate = sum.multiply(half);
+      if (previous != null) {
+        // the error falls geometrically with the nodes: the rule of twice the nodes has about the
+        // square of the relative error of the other one, which is about their difference
+        Apfloat size = ApcomplexMath.abs(estimate);
+        Apfloat change = ApcomplexMath.abs(estimate.subtract(previous));
+        if (change.signum() == 0 || size.signum() != 0 && change.multiply(change)
+            .compareTo(goal.multiply(size).multiply(size).divide(SQUARE_MARGIN)) <= 0) {
+          return estimate;
+        }
+      }
+      previous = estimate;
+    }
+    return ApfloatDoubleExponential.integrate(f, a, b, precision);
+  }
+
+  /**
+   * The Levin u transformation <code>L(k, 0)</code> of the partial sums
+   * <code>s[0], ..., s[k]</code>, with the remainder estimates <code>(m+1)*(s[m]-s[m-1])</code>.
+   *
+   * @return <code>null</code> if a term is <code>0</code>
+   */
+  private static Apcomplex apfloatLevinU(Apcomplex[] s, int k, long precision) {
+    Apcomplex numerator = Apcomplex.ZERO;
+    Apcomplex denominator = Apcomplex.ZERO;
+    long binomial = 1L;
+    final Apfloat last = new Apfloat(k + 1, precision);
+    for (int j = 0; j <= k; j++) {
+      Apcomplex term = j == 0 ? s[0] : s[j].subtract(s[j - 1]);
+      if (term.real().signum() == 0 && term.imag().signum() == 0) {
+        return null;
+      }
+      Apcomplex omega = term.multiply(new Apfloat(j + 1));
+      Apfloat factor = new Apfloat(binomial)
+          .multiply(ApfloatMath.pow(new Apfloat(j + 1, precision).divide(last), k - 1));
+      Apcomplex weight = new Apcomplex(factor).divide(omega);
+      if ((j & 1) != 0) {
+        weight = weight.negate();
+      }
+      numerator = numerator.add(weight.multiply(s[j]));
+      denominator = denominator.add(weight);
+      // k <= MAX_APFLOAT_PERIODS: Binomial(40, 20)*20 fits a long
+      binomial = binomial * (k - j) / (j + 1);
+    }
+    return numerator.divide(denominator);
+  }
+
   /** Abscissas of more digits before the decimal point are sampled with extra digits. */
   private static final long LARGE_ABSCISSA_SCALE = 4L;
 
@@ -1903,6 +2312,10 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     engine.setNumericMode(true, digits, significantFigures);
     IExpr value = engine.evalNumericFunction(
         F.subst(function, x, F.num(z.precision() > digits ? z : z.precision(digits))), false);
+    if (value.isAST(S.Underflow, 1)) {
+      // Exp(-x) at an abscissa far out: below every number of the working precision
+      return Apcomplex.ZERO;
+    }
     return value.isNumber() ? ((INumber) value).apcomplexValue() : null;
   }
 

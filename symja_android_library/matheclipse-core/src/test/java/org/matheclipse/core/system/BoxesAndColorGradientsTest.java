@@ -33,7 +33,7 @@ public class BoxesAndColorGradientsTest extends ExprEvaluatorTestCase {
         "TagBox(FormBox(RowBox({SuperscriptBox(\"tan\",\"k\"),\"(\",\"y\",\")\"}),TraditionalForm),TraditionalForm,Editable->True)");
     // a fractional power of a function stays a superscript of the call
     check("ToBoxes(TraditionalForm(Log(y)^(2/3))) // InputForm", //
-        "TagBox(FormBox(SuperscriptBox(RowBox({\"log\",\"(\",\"y\",\")\"}),FractionBox(\"2\",\"3\")),TraditionalForm),TraditionalForm,Editable->True)");
+        "TagBox(FormBox(SuperscriptBox(RowBox({\"log\",\"(\",\"y\",\")\"}),RowBox({\"2\",\"/\",\"3\"})),TraditionalForm),TraditionalForm,Editable->True)");
   }
 
   @Test

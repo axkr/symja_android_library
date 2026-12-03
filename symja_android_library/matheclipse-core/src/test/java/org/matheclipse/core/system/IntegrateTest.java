@@ -1326,6 +1326,43 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNIntegratePeriodicEnvelope() {
+    // a periodic factor which is no sine or cosine: whole periods summed with the Levin
+    // transformation
+    // 0.48941603111194684837...
+    check("NIntegrate(1/((3+Cos(x))*(1+x^2)),{x,0,Infinity})", //
+        "0.489416");
+    // 0.28621263547586564665...
+    check("NIntegrate(1/((3+Cos(x))*(1+x^2)),{x,-Infinity,-1})", //
+        "0.286213");
+    // the frequencies 2 and 3 share the period 2*Pi; 0.33771114764819571537...
+    check("NIntegrate(x/((4+Cos(2*x)+Sin(3*x))*(1+x^3)),{x,0,Infinity})", //
+        "0.337711");
+    // an envelope like 1/Sqrt(x) diverges: no value
+    check("NIntegrate(1/((3+Cos(x))*Sqrt(1+x)),{x,0,Infinity})", //
+        "NIntegrate(1/((3+Cos(x))*Sqrt(1+x)),{x,0,Infinity})");
+    // the first periods are 0: 0.0606296403...
+    check("NIntegrate(UnitStep(x-10)/((2+Sin(x))*(1+x^2)),{x,0,Infinity})", //
+        "0.0606296");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testNIntegrateOscillatoryWorkingPrecision() {
+    // the periods in arbitrary precision: the value has the working precision
+    check("NIntegrate(Sin(2*x)/x,{x,0,Infinity},WorkingPrecision->20)", //
+        "1.5707963267948966192");
+    // Pi/(2*E^2)
+    check("NIntegrate(Cos(x)/(4+x^2),{x,-Infinity,Infinity},WorkingPrecision->25)", //
+        "0.2125841657938181642195612");
+    // an exponential which underflows far out: E*ExpIntegralE(1,1)
+    check("NIntegrate(Exp(-x)/(1+x),{x,0,Infinity},WorkingPrecision->25)", //
+        "0.5963473623231940743410785");
+    check("NIntegrate(Exp(-x^2),{x,-Infinity,Infinity},WorkingPrecision->20)", //
+        "1.7724538509055160273");
+  }
+
+  @Test
   public void testNIntegrateGoals() {
     check("NIntegrate(Sin(x^3),{x,0,2},PrecisionGoal->4)", //
         "0.4519");

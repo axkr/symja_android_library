@@ -4267,13 +4267,28 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (!reference.isNumber()) {
         return false;
       }
-      Complex v = ((INumber) numeric).evalfc();
       Complex r = ((INumber) reference).evalfc();
-      if (v.subtract(r).norm() > 1.0e-5 * (1.0 + r.norm())) {
-        return true;
+      if (differsFrom(numeric, r)) {
+        // terms like Cosh(112/3) which cancel to 10^-4 leave no digit at machine precision: the
+        // value with 30 digits decides; one which takes too long counts as a disagreement
+        IExpr exact = rules.isEmpty() ? value : F.subst(value, rules);
+        IExpr precise = TimeLimits.evaluateOrNil(
+            F.Quiet(F.N(exact, F.ZZ(QUADRATURE_CHECK_DIGITS))), MachineProfile.millis(3000));
+        if (!precise.isNumber() || differsFrom(precise, r)) {
+          return true;
+        }
       }
     }
     return false;
+  }
+
+  /** The digits of the value which a disagreement at machine precision is checked with. */
+  private static final int QUADRATURE_CHECK_DIGITS = 30;
+
+  /** Whether the number differs clearly from the numerical integral <code>reference</code>. */
+  private static boolean differsFrom(IExpr number, Complex reference) {
+    Complex v = ((INumber) number).evalfc();
+    return v.subtract(reference).norm() > 1.0e-5 * (1.0 + reference.norm());
   }
 
   /**

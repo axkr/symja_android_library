@@ -102,4 +102,28 @@ public class FileNameValidationTest extends ExprEvaluatorTestCase {
     check("DirectoryName(\"/a/b/c.m\", -1)", //
         "DirectoryName(/a/b/c.m,-1)");
   }
+
+  @Test
+  public void testDirectoryNameOperatingSystem() {
+    // the conventions of another system: on Windows both separators split, \\ spells the result
+    check("DirectoryName(\"D:\\\\tmp\\\\pkg/init.m\", OperatingSystem -> \"Windows\")", //
+        "D:\\tmp\\pkg\\");
+    check("DirectoryName(\"D:/tmp/pkg/init.m\", 2, {OperatingSystem -> \"Windows\"})", //
+        "D:\\tmp\\");
+    check("DirectoryName(\"D:\\\\\", OperatingSystem -> \"Windows\")", //
+        "");
+    // a backslash is no separator elsewhere
+    check("DirectoryName(\"D:\\\\tmp\\\\init.m\", OperatingSystem -> \"Unix\")", //
+        "");
+    check("DirectoryName(\"u//v/w.m\", OperatingSystem -> \"MacOSX\")", //
+        "u/v/");
+    check("DirectoryName(File(\"u/v/w.m\"), 2)", //
+        "u/");
+    // no other option
+    check("DirectoryName(\"u/v/w.m\", Method -> 1)", //
+        "DirectoryName(u/v/w.m,Method->1)");
+    // no other system
+    check("DirectoryName(\"u/v/w.m\", OperatingSystem -> \"Windos\")", //
+        "DirectoryName(u/v/w.m,operatingsystem->Windos)");
+  }
 }

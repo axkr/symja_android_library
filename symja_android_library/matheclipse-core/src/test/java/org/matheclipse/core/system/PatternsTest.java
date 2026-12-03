@@ -1623,4 +1623,30 @@ public class PatternsTest extends ExprEvaluatorTestCase {
     check("$ng(w : (u_ + 1) : 7) := {w, u}; $ng()", //
         "$ng()");
   }
+
+  @Test
+  public void testConditionsUpToPatternNames() {
+    // a definition whose condition differs only in the names of its patterns replaces the old one
+    check("q1(u_) /; u > 2 := 1; q1(v_) /; v > 2 := 2; DownValues(q1)", //
+        "{HoldPattern(q1(v_)/;v>2):>2}");
+    check("Do(With({k = k}, q2(u_, v_) /; u == k && v > 0 := k), {k, 3}); "
+        + "q2(r_, s_) /; r == 2 && s > 0 := two; {Length(DownValues(q2)), q2(2, 1), q2(3, 1)}", //
+        "{3,two,3}");
+    // the conditions name the patterns in another order: two rules
+    check("q3(u_, v_) /; u > v := 1; q3(v_, u_) /; u > v := 2; {q3(5, 1), q3(1, 5)}", //
+        "{1,2}");
+    // a condition which differs in a symbol which is no pattern
+    check("q4(u_) /; u > c1 := 1; q4(v_) /; v > c2 := 2; Length(DownValues(q4))", //
+        "2");
+    // a condition inside With or Module: the scope and the condition decide, not the value
+    check("q7(u_) := With({c = 2}, u /; u > c); q7(v_) := With({c = 2}, -v /; v > c); "
+        + "q7(w_) := With({d = 2}, w /; w > d); {Length(DownValues(q7)), q7(5)}", //
+        "{2,-5}");
+    check("q8(u_) := Module({c = 2}, u /; u > c); q8(v_) := Module({c = 2}, -v /; v > c); "
+        + "Length(DownValues(q8))", //
+        "1");
+    check("q9(u_) := With({c = 2}, u /; u > c); q9(v_) := With({c = 2}, -v /; v < c); "
+        + "Length(DownValues(q9))", //
+        "2");
+  }
 }

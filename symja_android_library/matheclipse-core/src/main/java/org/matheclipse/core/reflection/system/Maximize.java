@@ -6,6 +6,7 @@ import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.eval.CompareUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -3316,14 +3317,14 @@ public class Maximize extends AbstractFunctionEvaluator {
         return F.NIL;
       }
 
-      // collect the constraints (flatten a top-level And)
-      List<IExpr> conjuncts =
-          constraint.isAST(S.And) ? ((IAST) constraint).asArgsList() : List.of(constraint);
+      // collect the constraints: an And, and chains like 0 <= k < 30, become binary relations
+      List<IExpr> conjuncts = binaryRelations(constraint);
 
       // each constraint becomes a boundary expression E (E <= 0 for inequalities, E == 0 for
       // equalities) plus its normal vector
       List<IExpr> boundary = new ArrayList<>();
       List<Boolean> isEquality = new ArrayList<>();
+      List<Boolean> isStrict = new ArrayList<>();
       List<IExpr[]> normals = new ArrayList<>();
       for (IExpr c : conjuncts) {
         IExpr expr;
@@ -3349,6 +3350,7 @@ public class Maximize extends AbstractFunctionEvaluator {
         System.arraycopy(coeff, 0, normal, 0, n);
         boundary.add(expr);
         isEquality.add(eq);
+        isStrict.add(c.isAST(S.Less) || c.isAST(S.Greater));
         normals.add(normal);
       }
       int m = boundary.size();
@@ -3450,6 +3452,13 @@ public class Maximize extends AbstractFunctionEvaluator {
         }
       }
       if (bestValue.isPresent()) {
+        for (int i = 0; i < m; i++) {
+          if (isStrict.get(i) && engine.evaluate(applyRules(boundary.get(i), bestRules)).isZero()) {
+            // the best vertex lies on the boundary of a strict inequality: it is returned anyway
+            Errors.printMessage(head, "wksol", F.List(isMax ? "maximum" : "minimum"), engine);
+            break;
+          }
+        }
         return engine.evaluate(F.list(bestValue, bestRules));
       }
       return F.NIL;
@@ -3457,6 +3466,31 @@ public class Maximize extends AbstractFunctionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return Errors.printMessage(head, rex);
     }
+  }
+
+  /**
+   * The relations of a constraint as binary relations: the arguments of an {@link S#And}, and the
+   * links of a chain like <code>Inequality(0, LessEqual, k, Less, 30)</code> or
+   * <code>a &lt; b &lt; c</code>.
+   */
+  private static List<IExpr> binaryRelations(IExpr constraint) {
+    List<IExpr> conjuncts = new ArrayList<>();
+    flattenConstraints(constraint, conjuncts);
+    List<IExpr> relations = new ArrayList<>(conjuncts.size());
+    for (IExpr c : conjuncts) {
+      if (c.isAST(S.Inequality) && c.size() >= 6) {
+        relations.addAll(CompareUtil.inequality2And((IAST) c).asArgsList());
+      } else if (c.size() > 3 && (c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
+          || c.isAST(S.GreaterEqual) || c.isAST(S.Equal))) {
+        IAST chain = (IAST) c;
+        for (int i = 2; i < chain.size(); i++) {
+          relations.add(F.binaryAST2(chain.head(), chain.get(i - 1), chain.get(i)));
+        }
+      } else {
+        relations.add(c);
+      }
+    }
+    return relations;
   }
 
   /**

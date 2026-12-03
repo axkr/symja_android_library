@@ -1671,23 +1671,43 @@ public final class RulesData implements Serializable {
       return false;
     }
     IExpr rhs = matcher.getRHS();
-    if (newSlotValuesRHS.isCondition() && rhs.isCondition()) {
-      oldMap = oldMap.copy();
-      oldMap.initSlotValues();
-      IExpr oldSlotValuesRHS = oldMap.substituteSymbols(rhs.second(), F.NIL);
-      return newSlotValuesRHS.second().equals(oldSlotValuesRHS);
-    }
-    // a Module, With or Block body ending in a condition is a conditional rule too: it only
-    // replaces a rule with the same right-hand side
+    // a Module, With or Block body ending in a condition is a conditional rule too: it replaces a
+    // rule with the same scope and the same condition, whatever value it returns
     final boolean oldConditional = rhs.isCondition() || rhs.isBlockModuleOrWithCondition();
     final boolean newConditional =
         newSlotValuesRHS.isCondition() || newSlotValuesRHS.isBlockModuleOrWithCondition();
     if (oldConditional && newConditional) {
       oldMap = oldMap.copy();
       oldMap.initSlotValues();
-      return newSlotValuesRHS.equals(oldMap.substituteSymbols(rhs, F.NIL));
+      return conditionGuard(newSlotValuesRHS)
+          .equals(conditionGuard(oldMap.substituteSymbols(rhs, F.NIL)));
     }
     return !(oldConditional || newConditional);
+  }
+
+  /**
+   * A conditional right-hand side without the value it returns: the value of the
+   * <code>Condition</code> is replaced by <code>Null</code>, the scopes of <code>Module</code>,
+   * <code>With</code> and <code>Block</code> around it and the statements before it are kept.
+   *
+   * @param rhs a right-hand side for which {@link IExpr#isCondition()} or
+   *        {@link IExpr#isBlockModuleOrWithCondition()} is <code>true</code>
+   */
+  private static IExpr conditionGuard(IExpr rhs) {
+    if (rhs.isCondition()) {
+      return F.Condition(S.Null, rhs.second());
+    }
+    if (!rhs.isBlockModuleOrWithCondition()) {
+      return rhs;
+    }
+    IAST scope = (IAST) rhs;
+    IExpr body = scope.last();
+    if (body.isAST(S.CompoundExpression) && body.size() > 1) {
+      body = ((IAST) body).setAtCopy(body.argSize(), conditionGuard(body.last()));
+    } else {
+      body = conditionGuard(body);
+    }
+    return scope.setAtCopy(scope.argSize(), body);
   }
 
   public void putDefaultValues(int pos, IExpr expr) {

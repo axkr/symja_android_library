@@ -6902,10 +6902,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   /**
    * An equation of rational functions which holds identically once the common factors are cancelled
    * constrains nothing: <code>(x^2-1)/(x-1)-x-1==0</code> is solved by every <code>x</code>, so
-   * <code>Solve</code> gives <code>{{}}</code> for it and drops it from a system.
+   * <code>Solve</code> gives <code>{{}}</code> for it and drops it from a system. The same holds
+   * for an identity of trigonometric functions like <code>2.5*Cos(t)^2+2.5*Sin(t)^2==2.5</code>,
+   * while one whose sides differ by a nonzero constant has no solution.
    *
    * @return the <code>Solve(...)</code> ast without these equations, <code>{{}}</code> if no other
-   *         relation remains, or {@link F#NIL} if there is no such equation
+   *         relation remains, <code>{}</code> if an equation has no solution, or {@link F#NIL} if
+   *         there is no such equation
    */
   private static IAST dropRationalIdentities(IAST ast, EvalEngine engine) {
     if (ast.argSize() < 2) {
@@ -6921,10 +6924,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       if (relation.isEqual()) {
         IExpr difference = engine.evaluate(F.Subtract(relation.first(), relation.second()));
         if (difference.isAST() && !difference.isFree(x -> variables.contains(x), true)
-            && !difference.isPolynomial(variables)
-            && engine.evalQuiet(F.Together(difference)).isZero()) {
-          dropped = true;
-          continue;
+            && !difference.isPolynomial(variables)) {
+          IExpr reduced = reducedDifference(difference, variables, engine);
+          if (reduced.isNumber() && ((INumber) reduced).isZero(Config.DEFAULT_ROOTS_CHOP_DELTA)) {
+            dropped = true;
+            continue;
+          }
+          if (reduced.isNumber() && reduced.isReal()) {
+            // the sides differ by a nonzero constant: Cos(t)^2+Sin(t)^2==2.5
+            return F.CEmptyList;
+          }
         }
       }
       remaining.append(relation);
@@ -6936,6 +6945,22 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.list(F.CEmptyList);
     }
     return ast.setAtCopy(1, remaining.isAST1() ? remaining.arg1() : remaining);
+  }
+
+  /**
+   * The difference of the sides of an equation brought over a common denominator, with
+   * trigonometric and hyperbolic functions of the variables rewritten as exponentials first if
+   * that alone doesn't reduce it to a number: <code>6.25*Cos(t)^2+6.25*Sin(t)^2-6.25</code> is
+   * <code>0</code>.
+   */
+  private static IExpr reducedDifference(IExpr difference, IAST variables, EvalEngine engine) {
+    IExpr together = engine.evalQuiet(F.Together(difference));
+    if (together.isNumber() || !together.has(x -> x.isAST1()
+        && (x.isTrigFunction() || x.isHyperbolicFunction())
+        && !x.first().isFree(y -> variables.contains(y), true), false)) {
+      return together;
+    }
+    return engine.evalQuiet(F.Together(F.TrigToExp(difference)));
   }
 
   /**

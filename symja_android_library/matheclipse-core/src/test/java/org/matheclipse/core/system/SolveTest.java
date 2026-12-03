@@ -4196,4 +4196,20 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(E^(I*t)==1/2, t, Reals)", //
         "{}");
   }
+
+  @Test
+  public void testSolveInexactTrigIdentity() {
+    // the sides agree for every t once Cos(t)^2+Sin(t)^2 is 1: nothing is constrained
+    check("Solve(3.5*Cos(t)^2+3.5*Sin(t)^2==3.5,t)", //
+        "{{}}");
+    check("Solve((1.5*Sin(t))^2+(1.5*Cos(t))^2==2.25,t,Reals)", //
+        "{{}}");
+    check("Solve(0.5*Cosh(u)^2-0.5*Sinh(u)^2==0.5,u)", //
+        "{{}}");
+    // the sides differ by a constant: no solution
+    check("Solve(3.5*Cos(t)^2+3.5*Sin(t)^2==4,t)", //
+        "{}");
+    check("Solve({0.5*Cos(t)^2+0.5*Sin(t)^2==0.5,y==3},{y,t})", //
+        "{{y->3}}");
+  }
 }

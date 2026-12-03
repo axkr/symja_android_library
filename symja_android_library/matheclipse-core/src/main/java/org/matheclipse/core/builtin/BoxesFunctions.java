@@ -23,6 +23,8 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.interfaces.IDataExpr;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -1683,11 +1685,25 @@ public class BoxesFunctions {
         return F.ternaryAST3(S.SubsuperscriptBox,
             standardFormRecursive(base.first(), Precedence.POWER, form, engine),
             standardFormRecursive(base.second(), 0, form, engine),
-            standardFormRecursive(exponent, 0, form, engine));
+            exponentBox(exponent, form, engine));
       }
       return F.binaryAST2(S.SuperscriptBox, //
-          powerBaseBox(base, form, engine),
-          standardFormRecursive(exponent, 0, form, engine));
+          powerBaseBox(base, form, engine), exponentBox(exponent, form, engine));
+    }
+
+    /**
+     * The box of an exponent. A rational number is written on one line, <code>x^(3/2)</code> with
+     * the exponent <code>3/2</code>, not as a second fraction stacked in the superscript; a symbolic
+     * quotient keeps its fraction box.
+     */
+    private static IExpr exponentBox(IExpr exponent, IExpr form, EvalEngine engine) {
+      if (exponent instanceof IFraction fraction) {
+        IInteger numerator = fraction.numerator();
+        IExpr quotient = F.RowBox(F.list(F.$str(numerator.abs().toString()), F.$str("/"),
+            F.$str(fraction.denominator().toString())));
+        return numerator.isNegative() ? F.RowBox(F.list(F.$str("-"), quotient)) : quotient;
+      }
+      return standardFormRecursive(exponent, 0, form, engine);
     }
 
     /**
@@ -1745,8 +1761,7 @@ public class BoxesFunctions {
         return traditional;
       }
       return F.binaryAST2(S.SuperscriptBox, //
-          powerBaseBox(base, form, engine),
-          standardFormRecursive(positive, 0, form, engine));
+          powerBaseBox(base, form, engine), exponentBox(positive, form, engine));
     }
 
     private static @AllowNIL IExpr timesBox(IAST times, int precedence, IExpr form, EvalEngine engine) {

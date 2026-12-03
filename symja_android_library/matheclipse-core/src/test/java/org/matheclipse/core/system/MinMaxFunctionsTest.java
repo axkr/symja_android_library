@@ -779,4 +779,21 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
     check("FunctionRange(100.0/(1.0+E^(-Abs(x)))-100.0, x, y)", //
         "-50.0<=y<=0.0");
   }
+
+  @Test
+  public void testLinearProgramRelationChains() {
+    // chains of relations bound the variables like their links
+    check("Maximize({u, u+w==9, Inequality(0, LessEqual, u, Less, 20), "
+        + "Inequality(0, LessEqual, w, Less, 20)}, {u, w})", //
+        "{9,{u->9,w->0}}");
+    check("Minimize({u - w, u+w==9 && 1 <= u <= 5 && 0 <= w <= 10}, {u, w})", //
+        "{-7,{u->1,w->8}}");
+    // the best vertex lies on a strict inequality: a warning, and the point on the boundary
+    check("Check(Maximize({u+w, 0 <= u < 2 && 0 <= w <= 3}, {u, w}), wksol, Maximize::wksol)", //
+        "wksol");
+    check("Check(Minimize({u+2*w, u+w >= 2 && 0 < u && 0 < w}, {u, w}), wksol, Minimize::wksol)", //
+        "wksol");
+    check("Maximize({u+w, 0 <= u < 2 && 0 <= w <= 3}, {u, w})", //
+        "{5,{u->2,w->3}}");
+  }
 }

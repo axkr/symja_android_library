@@ -351,18 +351,41 @@ public class FileSystemFunctions {
   private static class DirectoryName extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (!(ast.arg1() instanceof IStringX)) {
+      IExpr name = ast.arg1().isAST(S.File, 2) ? ast.arg1().first() : ast.arg1();
+      if (!(name instanceof IStringX)) {
         return F.NIL;
       }
       int levels = 1;
-      if (ast.isAST2()) {
+      int firstOption = 2;
+      if (ast.argSize() >= 2 && !ast.arg2().isRuleAST() && !ast.arg2().isListOfRules()) {
         levels = ast.arg2().toIntDefault();
         if (levels < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
           return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
         }
+        firstOption = 3;
       }
-      Path path = namePath(S.DirectoryName, ast.arg1().toString(), engine);
+      String operatingSystem = null;
+      for (int i = firstOption; i < ast.size(); i++) {
+        if (!ast.get(i).isRuleAST() && !ast.get(i).isListOfRules()) {
+          return F.NIL;
+        }
+        IAST rules = ast.get(i).isRuleAST() ? F.list(ast.get(i)) : (IAST) ast.get(i);
+        for (IExpr rule : rules) {
+          // the option is named by a symbol which is no built-in of its own
+          if (!rule.first().isSymbol()
+              || !"operatingsystem".equalsIgnoreCase(((ISymbol) rule.first()).getSymbolName())
+              || !rule.second().isString() || !isOperatingSystem(rule.second().toString())) {
+            return F.NIL;
+          }
+          operatingSystem = rule.second().toString();
+        }
+      }
+      if (operatingSystem != null && isWindows(operatingSystem) != isWindowsHost()) {
+        // the name follows the conventions of another system than this one
+        return F.stringx(directoryName(name.toString(), levels, isWindows(operatingSystem)));
+      }
+      Path path = namePath(S.DirectoryName, name.toString(), engine);
       if (path == null) {
         return F.NIL;
       }
@@ -372,7 +395,7 @@ public class FileSystemFunctions {
       if (path == null) {
         return F.CEmptyString;
       }
-      // WMA ends a directory name with the separator: DirectoryName("/a/b/c.m") is "/a/b/"
+      // a directory name ends with the separator: DirectoryName("/a/b/c.m") is "/a/b/"
       String directory = path.toString();
       String separator = path.getFileSystem().getSeparator();
       return F.stringx(directory.endsWith(separator) ? directory : directory + separator);
@@ -380,8 +403,61 @@ public class FileSystemFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_4;
     }
+  }
+
+  /** Whether the name is one of <code>"Windows"</code>, <code>"Unix"</code> and <code>"MacOSX"</code>. */
+  private static boolean isOperatingSystem(String name) {
+    return "Windows".equalsIgnoreCase(name) || "Unix".equalsIgnoreCase(name)
+        || "MacOSX".equalsIgnoreCase(name);
+  }
+
+  private static boolean isWindows(String operatingSystem) {
+    return "Windows".equalsIgnoreCase(operatingSystem);
+  }
+
+  private static boolean isWindowsHost() {
+    return java.io.File.separatorChar == '\\';
+  }
+
+  /**
+   * The directory <code>levels</code> levels up from a file name of the given convention, as a
+   * string: on Windows both <code>\\</code> and <code>/</code> separate the names and the result is
+   * spelled with <code>\\</code>, elsewhere only <code>/</code> separates. Each level drops the
+   * separators at the end and the name after the last separator. A run of separators counts as
+   * one.
+   *
+   * @return the directory with a separator at its end, or <code>""</code> if the name has no
+   *         directory so many levels up
+   */
+  private static String directoryName(String name, int levels, boolean windows) {
+    final char separator = windows ? '\\' : '/';
+    StringBuilder buf = new StringBuilder(name.length());
+    for (int i = 0; i < name.length(); i++) {
+      char ch = name.charAt(i);
+      boolean isSeparator = ch == '/' || (windows && ch == '\\');
+      if (isSeparator) {
+        if (buf.length() == 0 || buf.charAt(buf.length() - 1) != separator) {
+          buf.append(separator);
+        }
+      } else {
+        buf.append(ch);
+      }
+    }
+    String directory = buf.toString();
+    for (int level = 0; level < levels; level++) {
+      int end = directory.length();
+      while (end > 0 && directory.charAt(end - 1) == separator) {
+        end--;
+      }
+      int cut = directory.lastIndexOf(separator, end - 1);
+      if (cut < 0 || end == 0) {
+        return "";
+      }
+      directory = directory.substring(0, cut + 1);
+    }
+    return directory;
   }
 
   private static class DirectoryQ extends AbstractEvaluator {

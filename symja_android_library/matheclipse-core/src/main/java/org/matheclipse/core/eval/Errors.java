@@ -875,6 +875,8 @@ public class Errors {
       "The weights given on the left-hand side of `1` should be a list of positive numerical quantities having the same length as the list given on the right-hand side.", //
       "wghtvl",
       "The weights given on the left-hand side of `1` should have the same length as the data given on the right-hand side.", //
+      "wksol",
+      "Warning: there is no `1` in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.", //
       "wprec",
       "The value of the option WorkingPrecision -> `1` is not a positive machine-sized real or integer.", //
       "write", "Tag `1` in `2` is Protected.", //

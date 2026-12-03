@@ -388,6 +388,26 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
     return patternExpr1.equals(patternExpr2);
   }
 
+  private static boolean hasCondition(IExpr lhs) {
+    return !lhs.isFree(x -> x.isCondition(), false);
+  }
+
+  /**
+   * Check if two left-hand sides with a condition are equivalent up to the names of their pattern
+   * variables: <code>f(x_)/;x&gt;1</code> and <code>f(y_)/;y&gt;1</code> are the same rule, while
+   * <code>f(x_,y_)/;x&gt;y</code> and <code>f(y_,x_)/;x&gt;y</code> are not. The names in the
+   * conditions are replaced by the slots <code>#1, #2, ...</code> of their patterns first.
+   */
+  private static boolean equivalentConditions(final IExpr lhs1, final IExpr lhs2,
+      final IPatternMap pm1, final IPatternMap pm2) {
+    IPatternMap slots1 = pm1.copy();
+    slots1.initSlotValues();
+    IPatternMap slots2 = pm2.copy();
+    slots2.initSlotValues();
+    return equivalent(slots1.substituteSymbols(lhs1, F.NIL), slots2.substituteSymbols(lhs2, F.NIL),
+        pm1, pm2);
+  }
+
   private static boolean isEquivalent(IExpr arg1, IExpr arg2, final IPatternMap pm1,
       IPatternMap pm2) {
     if (arg1 == arg2) {
@@ -881,7 +901,9 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
     if (isRuleWithoutPatterns()) {
       return fLhsPatternExpr.compareTo(pm.fLhsPatternExpr);
     }
-    if (equivalent(fLhsPatternExpr, pm.fLhsPatternExpr, thisMap, otherMap)) {
+    if (hasCondition(fLhsPatternExpr) || hasCondition(pm.fLhsPatternExpr)
+        ? equivalentConditions(fLhsPatternExpr, pm.fLhsPatternExpr, thisMap, otherMap)
+        : equivalent(fLhsPatternExpr, pm.fLhsPatternExpr, thisMap, otherMap)) {
       return 0;
     }
     // left-hand sides which are ordered alike aren't the same rule
