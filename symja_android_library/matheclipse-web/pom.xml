@@ -194,7 +194,7 @@
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>build-helper-maven-plugin</artifactId>
-				<version>3.8.0</version>
+				<version>3.9.0</version>
 				<executions>
 					<execution>
 						<id>add-io-sources</id>
@@ -397,12 +397,12 @@
 					<dependency>
 						<groupId>com.guardsquare</groupId>
 						<artifactId>proguard-base</artifactId>
-						<version>7.9.1</version>
+						<version>7.10.0</version>
 					</dependency>
 					<dependency>
 						<groupId>com.guardsquare</groupId>
 						<artifactId>proguard-core</artifactId>
-						<version>9.3.2</version>
+						<version>9.4.1</version>
 					</dependency>
 				</dependencies>
 			</plugin>
