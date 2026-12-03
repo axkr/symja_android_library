@@ -7,9 +7,13 @@ import java.util.Optional;
 import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.basic.ToggleFeature;
 import org.matheclipse.core.convert.JASConvert;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
+import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -31,11 +35,14 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.Matcher;
+import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.reflection.system.rulesets.SeriesCoefficientRules;
 import com.google.common.base.Suppliers;
 import edu.jas.arith.BigRational;
+import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
+import edu.jas.poly.Monomial;
 import edu.jas.ps.PolynomialTaylorFunction;
 import edu.jas.ps.TaylorFunction;
 import edu.jas.ps.UnivPowerSeriesRing;
@@ -2656,6 +2663,262 @@ public class SeriesFunctions {
       return spec.isList3() && ((IAST) spec).arg1().isVariable();
     }
 
+    /** Time budget of {@link #polynomialMonomialCoefficient(IAST, EvalEngine)} in milliseconds. */
+    private static final long MONOMIAL_COEFFICIENT_MILLIS = 2000L;
+
+    /**
+     * The fallback for other coefficients expands the whole polynomial: it gives up if a bound of its
+     * number of terms is larger than this.
+     */
+    private static final long MONOMIAL_FALLBACK_TERMS = 20000L;
+
+    /**
+     * <code>SeriesCoefficient(polynomial, {x1,0,n1}, {x2,0,n2},...)</code> for a polynomial in the
+     * distinct variables <code>x1, x2,...</code> and integer orders: the coefficient of
+     * <code>x1^n1*x2^n2*...</code>. Products and powers are computed with every term dropped whose
+     * exponent of some <code>xi</code> exceeds <code>ni</code>, so that only the part of the
+     * polynomial which can reach the requested monomial is built.
+     *
+     * @return {@link F#NIL} if the arguments are not of this form or the computation takes too long
+     */
+    private static @AllowNIL IExpr polynomialMonomialCoefficient(final IAST ast,
+        EvalEngine engine) {
+      int count = ast.argSize() - 1;
+      IASTAppendable variables = F.ListAlloc(count);
+      long[] orders = new long[count];
+      for (int i = 2; i <= ast.argSize(); i++) {
+        if (!ast.get(i).isList3()) {
+          return F.NIL;
+        }
+        IAST spec = (IAST) ast.get(i);
+        if (!spec.arg2().isZero() || !spec.arg1().isVariable() || variables.contains(spec.arg1())) {
+          return F.NIL;
+        }
+        long order = spec.arg3().toLongDefault();
+        if (order == Config.INVALID_LONG) {
+          return F.NIL;
+        }
+        variables.append(spec.arg1());
+        orders[i - 2] = order;
+      }
+      IExpr polynomial = ast.arg1();
+      if (!polynomial.isPolynomial(variables)) {
+        return F.NIL;
+      }
+      long termBound = 1L;
+      for (int j = 0; j < count; j++) {
+        if (orders[j] < 0) {
+          return F.C0;
+        }
+        long degree = degreeBound(polynomial, variables.get(j + 1));
+        if (orders[j] > degree) {
+          return F.C0;
+        }
+        termBound = degree >= MONOMIAL_FALLBACK_TERMS || termBound >= MONOMIAL_FALLBACK_TERMS
+            ? Long.MAX_VALUE
+            : termBound * (degree + 1);
+      }
+      final long fallbackTermBound = termBound;
+      return TimeLimits.callOrNil(engine,
+          () -> monomialCoefficient(polynomial, variables, orders, fallbackTermBound, engine),
+          MachineProfile.millis(MONOMIAL_COEFFICIENT_MILLIS));
+    }
+
+    private static @AllowNIL IExpr monomialCoefficient(IExpr polynomial, IAST variables,
+        long[] orders, long fallbackTermBound, EvalEngine engine) {
+      final int count = orders.length;
+      try {
+        // the other symbols become further variables of the ring, so that a coefficient which is a
+        // polynomial with rational coefficients in them is computed with truncation as well
+        IASTAppendable ringVariables = variables.copyAppendable();
+        for (IExpr symbol : new VariablesSet(polynomial).getVarList()) {
+          if (!ringVariables.contains(symbol)) {
+            ringVariables.append(symbol);
+          }
+        }
+        final int size = ringVariables.argSize();
+        JASConvert<BigRational> jas = new JASConvert<BigRational>(ringVariables, BigRational.ZERO);
+        GenPolynomial<BigRational> rationalPoly =
+            truncatedPolynomial(polynomial, jas, orders, size, engine);
+        IASTAppendable coefficient = F.PlusAlloc(4);
+        for (Monomial<BigRational> monomial : rationalPoly) {
+          ExpVector exponents = monomial.exponent();
+          if (hasOrders(exponents, orders, size)) {
+            BigRational c = monomial.coefficient();
+            IASTAppendable term = F.TimesAlloc(size - count + 1);
+            term.append(F.fraction(c.numerator(), c.denominator()));
+            for (int j = count; j < size; j++) {
+              long exponent = exponents.getVal(size - j - 1);
+              if (exponent != 0L) {
+                term.append(F.Power(ringVariables.get(j + 1), F.ZZ(exponent)));
+              }
+            }
+            coefficient.append(term.oneIdentity1());
+          }
+        }
+        return engine.evaluate(coefficient.oneIdentity0());
+      } catch (JASConversionException jce) {
+        // coefficients which are no polynomials with rational coefficients
+      }
+      if (fallbackTermBound > MONOMIAL_FALLBACK_TERMS) {
+        return F.NIL;
+      }
+      ExprPolynomial poly = new ExprPolynomialRing(variables)
+          .create(engine.evaluate(F.Expand(polynomial)), false, true, false);
+      for (IExpr rule : poly.coefficientRules()) {
+        IAST exponents = (IAST) rule.first();
+        boolean equal = true;
+        for (int j = 0; j < count && equal; j++) {
+          equal = exponents.get(j + 1).toLongDefault() == orders[j];
+        }
+        if (equal) {
+          return engine.evaluate(rule.second());
+        }
+      }
+      return F.C0;
+    }
+
+    /**
+     * Whether the exponents of the first <code>orders.length</code> variables of a JAS monomial in
+     * <code>size</code> variables equal <code>orders</code>.
+     */
+    private static boolean hasOrders(ExpVector exponents, long[] orders, int size) {
+      for (int j = 0; j < orders.length; j++) {
+        if (exponents.getVal(size - j - 1) != orders[j]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * Convert <code>expr</code> into a JAS polynomial with rational coefficients, without the terms
+     * whose exponent of the <code>j</code>-th variable exceeds <code>orders[j]</code>. As every
+     * exponent is non-negative, such a term contributes to no term within the orders of a sum or
+     * product it is part of.
+     *
+     * @throws JASConversionException if a coefficient is no rational number
+     */
+    private static GenPolynomial<BigRational> truncatedPolynomial(IExpr expr,
+        JASConvert<BigRational> jas, long[] orders, int size, EvalEngine engine)
+        throws JASConversionException {
+      if (expr.isPlus()) {
+        IAST plus = (IAST) expr;
+        GenPolynomial<BigRational> sum =
+            truncatedPolynomial(plus.arg1(), jas, orders, size, engine);
+        for (int i = 2; i <= plus.argSize(); i++) {
+          sum = sum.sum(truncatedPolynomial(plus.get(i), jas, orders, size, engine));
+        }
+        return sum;
+      }
+      if (expr.isTimes()) {
+        IAST times = (IAST) expr;
+        GenPolynomial<BigRational> product =
+            truncatedPolynomial(times.arg1(), jas, orders, size, engine);
+        for (int i = 2; i <= times.argSize(); i++) {
+          GenPolynomial<BigRational> factor =
+              truncatedPolynomial(times.get(i), jas, orders, size, engine);
+          product = truncate(product.multiply(factor), orders, size);
+          engine.checkTimeLimit();
+        }
+        return product;
+      }
+      if (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isPositive()
+          && !expr.base().isNumber()) {
+        int exponent = expr.exponent().toIntDefault();
+        if (exponent > 0) {
+          // repeated squaring
+          GenPolynomial<BigRational> base =
+              truncatedPolynomial(expr.base(), jas, orders, size, engine);
+          GenPolynomial<BigRational> result = null;
+          while (true) {
+            if ((exponent & 1) != 0) {
+              result = result == null ? base : truncate(result.multiply(base), orders, size);
+            }
+            exponent >>= 1;
+            if (exponent == 0) {
+              return result;
+            }
+            base = truncate(base.multiply(base), orders, size);
+            engine.checkTimeLimit();
+          }
+        }
+      }
+      GenPolynomial<BigRational> poly = jas.expr2JAS(expr, false);
+      if (poly == null) {
+        // a symbol which is no variable
+        throw JASConversionException.FAILED;
+      }
+      return truncate(poly, orders, size);
+    }
+
+    /** <code>poly</code> without the terms which exceed <code>orders</code> in some variable. */
+    private static GenPolynomial<BigRational> truncate(GenPolynomial<BigRational> poly,
+        long[] orders, int size) {
+      final int count = orders.length;
+      GenPolynomial<BigRational> result = null;
+      for (Map.Entry<ExpVector, BigRational> entry : poly.getMap().entrySet()) {
+        ExpVector exponents = entry.getKey();
+        boolean inside = true;
+        for (int j = 0; j < count && inside; j++) {
+          inside = exponents.getVal(size - j - 1) <= orders[j];
+        }
+        if (!inside) {
+          if (result == null) {
+            // copy the terms before this one
+            result = poly.ring.getZERO().copy();
+            for (Map.Entry<ExpVector, BigRational> previous : poly.getMap().entrySet()) {
+              if (previous.getKey().equals(exponents)) {
+                break;
+              }
+              result.doPutToMap(previous.getKey(), previous.getValue());
+            }
+          }
+        } else if (result != null) {
+          result.doPutToMap(exponents, entry.getValue());
+        }
+      }
+      return result == null ? poly : result;
+    }
+
+    /**
+     * An upper bound of the degree of the polynomial <code>expr</code> in <code>variable</code>;
+     * {@link Long#MAX_VALUE} if it is not known.
+     */
+    private static long degreeBound(IExpr expr, IExpr variable) {
+      if (expr.equals(variable)) {
+        return 1L;
+      }
+      if (expr.isFree(variable)) {
+        return 0L;
+      }
+      if (expr.isPlus() || expr.isTimes()) {
+        IAST ast = (IAST) expr;
+        long bound = 0L;
+        for (int i = 1; i <= ast.argSize(); i++) {
+          long argBound = degreeBound(ast.get(i), variable);
+          if (expr.isPlus()) {
+            bound = Math.max(bound, argBound);
+          } else if (argBound == Long.MAX_VALUE || bound > Long.MAX_VALUE - argBound) {
+            return Long.MAX_VALUE;
+          } else {
+            bound += argBound;
+          }
+        }
+        return bound;
+      }
+      if (expr.isPower()) {
+        long exponent = expr.exponent().toLongDefault();
+        long baseBound = degreeBound(expr.base(), variable);
+        if (exponent < 0 || baseBound == Long.MAX_VALUE
+            || (baseBound > 0 && exponent > Long.MAX_VALUE / baseBound)) {
+          return Long.MAX_VALUE;
+        }
+        return baseBound * exponent;
+      }
+      return Long.MAX_VALUE;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.argSize() > 2) {
@@ -2669,6 +2932,10 @@ public class SeriesFunctions {
           if (!isSeriesSpecification(ast.get(i))) {
             return F.NIL;
           }
+        }
+        IExpr monomialCoefficient = polynomialMonomialCoefficient(ast, engine);
+        if (monomialCoefficient.isPresent()) {
+          return monomialCoefficient;
         }
         IExpr currentExpr = ast.arg1();
         for (int i = 2; i <= ast.argSize(); i++) {

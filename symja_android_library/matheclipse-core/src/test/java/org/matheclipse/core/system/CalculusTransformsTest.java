@@ -12,7 +12,7 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
     check("FourierTransform(Exp(-t^2), t, w)", //
         "1/(Sqrt(2)*E^(w^2/4))");
     check("FourierTransform(Exp(-3*t^2 + t), t, w)", //
-        "(E^((1+I*w)^2/12)*Sqrt(Pi/3))/Sqrt(2*Pi)");
+        "E^((1+I*w)^2/12)/Sqrt(6)");
     check("FourierTransform(Exp(-2*Abs(t)), t, w)", //
         "(2*Sqrt(2))/(Sqrt(Pi)*(4+w^2))");
     check("FourierTransform(HeavisideTheta(t)*Exp(-5*t), t, w)", //

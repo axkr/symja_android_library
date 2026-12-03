@@ -346,6 +346,37 @@ public class ListOptionControlFlowTest extends ExprEvaluatorTestCase {
         "{y,x,xy,xyx}");
     check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {2, 4, 2})", //
         "{{a,b},{a,b,a,a,b}}");
+    // {{t}}: the state at step t only
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {{4}})", //
+        "{a,b,a,a,b}");
+    check("SubstitutionSystem({\"x\" -> \"xy\", \"y\" -> \"x\"}, \"y\", {{4}})", //
+        "xyxxy");
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {{0}})", //
+        "{b}");
+    // {t}: a list of the state at step t
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {3})", //
+        "{{a,b,a}}");
+    check("SubstitutionSystem({\"x\" -> \"xy\", \"y\" -> \"x\"}, \"y\", {3})", //
+        "{xyx}");
+    // {t1, t2}: the steps t1..t2
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {2, 4})", //
+        "{{a,b},{a,b,a},{a,b,a,a,b}}");
+    // no step specification: SubstitutionSystem::steps
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {{1, 5, 2}})", //
+        "SubstitutionSystem({a->{a,b},b->{a}},{b},{{1,5,2}})");
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {{-1}})", //
+        "SubstitutionSystem({a->{a,b},b->{a}},{b},{{-1}})");
+    check("SubstitutionSystem({a -> {a, b}, b -> {a}}, {b}, {3, 1})", //
+        "SubstitutionSystem({a->{a,b},b->{a}},{b},{3,1})");
+    // a rule with a pattern and a condition on the element
+    check("SubstitutionSystem({k_Integer :> {k, k + 1}}, {0}, {{3}})", //
+        "{0,1,1,2,1,2,2,3}");
+    // 4^6 elements, each distinct element is replaced once
+    check("Length(SubstitutionSystem({k_ :> {0, 1, 0, k + 1}}, {0}, {{6}}))", //
+        "4096");
+    // a rule with a side effect is applied to every element anew
+    check("cnt=0; SubstitutionSystem({_ :> (cnt=cnt+1)}, {a, a, a}, {{1}})", //
+        "{1,2,3}");
   }
 
   @Test

@@ -4153,7 +4153,8 @@ public final class ListFunctions {
    * <code>SubstitutionSystem(rules, init, n)</code> - the states <code>0, 1, ..., n</code> of the
    * substitution system which replaces every element of a list (or every substring of a string)
    * by the rules in each step; a list element which is replaced by a list is spliced in.
-   * <code>{m, n}</code> and <code>{m, n, s}</code> select the steps from <code>m</code> to
+   * <code>{n}</code> gives a list of the state at step <code>n</code>, <code>{{n}}</code> that state
+   * alone, <code>{m, n}</code> and <code>{m, n, s}</code> the steps from <code>m</code> to
    * <code>n</code> in steps of <code>s</code>. <code>SubstitutionSystem(rules)</code> stays
    * unevaluated.
    */
@@ -4161,6 +4162,9 @@ public final class ListFunctions {
 
     /** The longest state which is computed. */
     private static final int MAX_STATE_LENGTH = 1_000_000;
+
+    private static final String STEPS_MESSAGE =
+        "Number of steps `1` should be a non-negative machine-sized integer.";
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -4174,22 +4178,39 @@ public final class ListFunctions {
         return F.NIL;
       }
       IExpr spec = ast.arg3();
-      int first = 0;
+      int first;
       int last;
       int step = 1;
-      if (spec.isList() && spec.argSize() >= 2 && spec.argSize() <= 3) {
+      boolean single = false;
+      if (spec.isList1() && spec.first().isList1()) {
+        // {{t}}: the state at step t only
+        single = true;
+        first = spec.first().first().toIntDefault();
+        last = first;
+      } else if (spec.isList1()) {
+        // {t}: a list of the state at step t
+        first = spec.first().toIntDefault();
+        last = first;
+      } else if (spec.isList2() || spec.isList3()) {
+        // {t1, t2} and {t1, t2, dt}: the steps t1..t2
         first = spec.first().toIntDefault();
         last = spec.second().toIntDefault();
-        if (spec.argSize() == 3) {
+        if (spec.isList3()) {
           step = spec.get(3).toIntDefault();
         }
       } else {
+        // t: the steps 0..t
+        first = 0;
         last = spec.toIntDefault();
       }
       if (first < 0 || last < first || step <= 0) {
-        return F.NIL;
+        // Number of steps `1` should be a non-negative machine-sized integer.
+        return Errors.printMessage(S.SubstitutionSystem, "steps", F.list(spec), engine);
       }
       IASTAppendable result = F.ListAlloc((last - first) / step + 1);
+      // with rules which give the same result for the same element every time, each distinct
+      // element is replaced only once
+      Map<IExpr, IExpr> replacements = isDeterministic(rules) ? new HashMap<IExpr, IExpr>() : null;
       for (int i = 0; i <= last; i++) {
         engine.checkTimeLimit();
         if (i >= first && (i - first) % step == 0) {
@@ -4198,16 +4219,48 @@ public final class ListFunctions {
         if (i == last) {
           break;
         }
-        state = substitute(rules, state, engine);
+        state = substitute(rules, state, replacements, engine);
         if (state.isNIL()) {
           return F.NIL;
         }
       }
-      return result;
+      return single ? result.arg1() : result;
     }
 
-    /** One step of the system, or {@link F#NIL} if the state grows too long. */
-    private static @AllowNIL IExpr substitute(IExpr rules, IExpr state, EvalEngine engine) {
+    /** The heads besides numeric functions which a deterministic rule may contain. */
+    private static final java.util.Set<ISymbol> DETERMINISTIC_HEADS = java.util.Set.of(S.Rule,
+        S.RuleDelayed, S.List, S.Condition, S.PatternTest, S.Alternatives, S.Optional,
+        S.HoldPattern, S.Equal, S.Unequal, S.Less, S.LessEqual, S.Greater, S.GreaterEqual, S.And,
+        S.Or, S.Not, S.True, S.False, S.If, S.Which, S.EvenQ, S.OddQ, S.IntegerQ, S.PrimeQ, S.Join,
+        S.Append, S.Prepend, S.Reverse);
+
+    /**
+     * Whether the rules replace equal elements by equal results in every step: no symbol in them
+     * has a definition, and every built-in symbol is a numeric function or one of
+     * {@link #DETERMINISTIC_HEADS}. A rule which calls <code>RandomChoice</code>, assigns a value or
+     * calls a defined function is not.
+     */
+    private static boolean isDeterministic(IExpr rules) {
+      return rules.isFree(x -> {
+        if (!x.isSymbol()) {
+          return false;
+        }
+        ISymbol symbol = (ISymbol) x;
+        if (symbol.isBuiltInSymbol()) {
+          return !symbol.isNumericFunctionAttribute() && !DETERMINISTIC_HEADS.contains(symbol);
+        }
+        return symbol.hasAssignedSymbolValue() || symbol.getRulesData() != null;
+      }, true);
+    }
+
+    /**
+     * One step of the system, or {@link F#NIL} if the state grows too long.
+     *
+     * @param replacements the replacements of the elements seen so far, or <code>null</code> if
+     *        every element is replaced anew
+     */
+    private static @AllowNIL IExpr substitute(IExpr rules, IExpr state,
+        Map<IExpr, IExpr> replacements, EvalEngine engine) {
       if (state.isString()) {
         IExpr next = engine.evaluate(F.binaryAST2(S.StringReplace, state, rules));
         if (!next.isString() || next.toString().length() > MAX_STATE_LENGTH) {
@@ -4218,7 +4271,13 @@ public final class ListFunctions {
       IAST list = (IAST) state;
       IASTAppendable next = F.ListAlloc(list.argSize());
       for (int i = 1; i < list.size(); i++) {
-        IExpr element = engine.evaluate(F.Replace(list.get(i), rules));
+        IExpr element = replacements == null ? null : replacements.get(list.get(i));
+        if (element == null) {
+          element = engine.evaluate(F.Replace(list.get(i), rules));
+          if (replacements != null) {
+            replacements.put(list.get(i), element);
+          }
+        }
         if (element.isList()) {
           next.appendArgs((IAST) element);
         } else {
@@ -4235,6 +4294,12 @@ public final class ListFunctions {
     public int[] expectedArgSize(IAST ast) {
       // SubstitutionSystem(rules) alone names the system, as RulePlot takes it
       return ast.argSize() == 1 ? ARGS_1_1 : ARGS_3_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "steps", F.stringx(STEPS_MESSAGE));
+      super.setUp(newSymbol);
     }
   }
 

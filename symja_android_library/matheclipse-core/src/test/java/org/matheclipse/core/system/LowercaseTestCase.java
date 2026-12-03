@@ -42417,6 +42417,32 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "TimeObject({3,2,1},Instant)");
   }
 
+  /** Radicals of constants with opposite exponents whose bases have a rational quotient. */
+  @Test
+  public void testTimesRadicalQuotientOfConstants() {
+    check("Sqrt(Pi/2)/Sqrt(2*Pi)", //
+        "1/2");
+    check("Sqrt(E/3)/Sqrt(3*E)", //
+        "1/3");
+    check("Sqrt(3*Pi)/Sqrt(Pi)", //
+        "Sqrt(3)");
+    check("(Pi/3)^(1/3)/(3*Pi)^(1/3)", //
+        "1/3^(2/3)");
+    // no rational quotient: the radicals stay apart
+    check("Sqrt(Pi)/Sqrt(2)", //
+        "Sqrt(Pi)/Sqrt(2)");
+    check("Sqrt(Pi)/Sqrt(E)", //
+        "Sqrt(Pi)/Sqrt(E)");
+    check("Sqrt(2+2*Pi)/Sqrt(1+Pi)", //
+        "Sqrt(2+2*Pi)/Sqrt(1+Pi)");
+    check("Pi^(1/3)*(2*Pi)^(-1/3)", //
+        "1/2^(1/3)");
+    check("(Pi/2)^(-1/2)*(2*Pi)^(1/2)", //
+        "2");
+    check("Sqrt(Log(2)/3)/Sqrt(3*Log(2))", //
+        "1/3");
+  }
+
   @Test
   public void testTimes() {
     // positive numeric bases with opposite symbolic exponents merge

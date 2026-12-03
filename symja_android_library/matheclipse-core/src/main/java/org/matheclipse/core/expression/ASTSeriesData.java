@@ -3299,6 +3299,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
               c[order - j]),
           1, k, false);
       c[k] = engine.evaluate(F.Divide(ck, F.ZZ(k)));
+      if (!c[k].isNumber()) {
+        // every c[k] is a sum of products of the earlier ones: expanded as they come, they stay
+        // small, while the nested form expands into a sum exponential in k at the end
+        c[k] = engine.evaluate(F.Expand(c[k]));
+      }
+      engine.checkTimeLimit();
     }
 
     IExpr cMinPower = engine.evaluate(F.Power(cMin, p));
@@ -3311,7 +3317,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       // powers cancel (e.g. f(0)^2 * (.../f(0)^2)), yielding fully simplified coefficients instead
       // of an unexpanded product such as
       // 1/2*f(0)^2*((2*f'(0)^2)/f(0)^2+(2*f''(0))/f(0)).
-      result.setCoeff(newIndex, engine.evaluate(F.Expand(F.Times(cMinPower, c[k]))));
+      // A number c[k] has nothing to distribute over, and Expand would split a power of a sum
+      // in cMinPower: (-1+u)^(3/2) would become -Sqrt(-1+u)+u*Sqrt(-1+u).
+      result.setCoeff(newIndex, c[k].isNumber() ? engine.evaluate(F.Times(cMinPower, c[k]))
+          : engine.evaluate(F.Expand(F.Times(cMinPower, c[k]))));
     }
 
     if (b > 1) {

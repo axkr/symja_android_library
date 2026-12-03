@@ -9400,6 +9400,38 @@ public final class Arithmetic {
         F.Power(base, F.Plus(exponent, exponent2)));
   }
 
+  /**
+   * The quotient <code>base1/base2</code> of two positive exact constant expressions which are no
+   * plain numbers and differ only in a rational factor: <code>(Pi/2)/(2*Pi)</code> is
+   * <code>1/4</code>. The factors are compared structurally, without evaluating the quotient.
+   *
+   * @return {@link F#NIL} if a base is a number, not a positive exact constant, or the bases differ
+   *         in more than a rational factor
+   */
+  private static @AllowNIL IExpr rationalQuotientOfConstants(IExpr base1, IExpr base2) {
+    if (base1.isNumber() || base2.isNumber()) {
+      return F.NIL;
+    }
+    IRational factor1 = F.C1;
+    IExpr rest1 = base1;
+    if (base1.isTimes() && base1.first().isRational()) {
+      factor1 = (IRational) base1.first();
+      rest1 = ((IAST) base1).rest().oneIdentity1();
+    }
+    IRational factor2 = F.C1;
+    IExpr rest2 = base2;
+    if (base2.isTimes() && base2.first().isRational()) {
+      factor2 = (IRational) base2.first();
+      rest2 = ((IAST) base2).rest().oneIdentity1();
+    }
+    if (!rest1.equals(rest2) || !factor1.isPositive() || !factor2.isPositive()
+        || !rest1.isNumericFunction(true) || !rest1.isFree(x -> x.isInexactNumber(), false)
+        || !rest1.isPositiveResult()) {
+      return F.NIL;
+    }
+    return factor1.divideBy(factor2);
+  }
+
   private static @AllowNIL IExpr timesPowerPower(IExpr base1, IExpr exponent1, IExpr base2, IExpr exponent2) {
     if (exponent1.isNumber()) {
       if (exponent2.isNumber()) {
@@ -9440,6 +9472,12 @@ public final class Arithmetic {
             } else {
               return F.Power(base1.divide(base2), exponent1);
             }
+          }
+          IExpr quotient = rationalQuotientOfConstants(base1, base2);
+          if (quotient.isPresent()) {
+            // Sqrt(Pi/2)/Sqrt(2*Pi) => (1/4)^(1/2): the constants cancel in the quotient
+            return exponent1.isNegative() ? F.Power(quotient.inverse(), exponent2)
+                : F.Power(quotient, exponent1);
           }
         }
         if (exponent1.isFraction() && exponent2.isFraction()) {

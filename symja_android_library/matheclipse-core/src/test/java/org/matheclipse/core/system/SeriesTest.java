@@ -2674,6 +2674,55 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "Derivative(0,0,1)[EllipticTheta][3,0,1/2]");
   }
 
+  /** f(c*x) keeps the powers of c as powers, a power of a sum isn't split into a sum. */
+  @Test
+  public void testSeriesScaledArgumentPowers() {
+    check("Series(Sinh(Sqrt(v+2)*x), {x,0,5})", //
+        "Sqrt(2+v)*x+1/6*(2+v)^(3/2)*x^3+1/120*(2+v)^(5/2)*x^5+O(x)^6");
+    check("Series(Cos(Sqrt(2-v)*x), {x,0,4})", //
+        "1+1/2*(-2+v)*x^2+1/24*(2-v)^2*x^4+O(x)^5");
+    // the factor of x cancels against the constant in front
+    check("Series(Sqrt(Pi/3)*Erfi(Sqrt(v+1)*x/Sqrt(3))/Sqrt(v+1), {x,0,5})", //
+        "2/3*x+2/27*(1+v)*x^3+1/135*(1+v)^2*x^5+O(x)^6");
+  }
+
+  /** The reciprocal of a series with polynomial coefficients stays polynomial in size. */
+  @Test
+  public void testSeriesReciprocalPolynomialCoefficients() {
+    check("c=SeriesCoefficient(Series(1/(1-x-(v+1)*x^2-(v+1)^2*x^3/2), {x,0,40}), 40);" //
+        + "(c/.v->1)-SeriesCoefficient(1/(1-x-2*x^2-2*x^3),{x,0,40})", //
+        "0");
+    check("c=SeriesCoefficient(Series(1/(1-Sinh(Sqrt(v+2)*x)/Sqrt(v+2)), {x,0,24}), 24)*24!;" //
+        + "{c/.v->-1, SeriesCoefficient(Series(1/(1-Sinh(x)),{x,0,24}),24)*24!}", //
+        "{10308367338903678098604032,10308367338903678098604032}");
+  }
+
+  /** The coefficient of a monomial of a polynomial in several variables. */
+  @Test
+  public void testSeriesCoefficientPolynomialMonomial() {
+    check("SeriesCoefficient((1+x*y+y^2+x^2*z+z)^20, {x,0,10}, {y,0,8}, {z,0,5})", //
+        "21471334560");
+    check("SeriesCoefficient((c+x*y+y^2)^4, {x,0,2}, {y,0,4})", //
+        "12*c");
+    check("SeriesCoefficient((2+x-y/3)^5, {y,0,2}, {x,0,1})", //
+        "40/3");
+    check("SeriesCoefficient((1+x+y)^5, {x,0,-2}, {y,0,1})", //
+        "0");
+    check("SeriesCoefficient((1+x+y)^5, {x,0,7}, {y,0,1})", //
+        "0");
+    // only the terms within the orders are kept: a high power stays cheap
+    check("SeriesCoefficient((1+x+y)^3000, {x,0,1}, {y,0,1})", //
+        "8997000");
+    // polynomial coefficients in other symbols
+    check("SeriesCoefficient((c+x+y)^300, {x,0,1}, {y,0,1})", //
+        "89700*c^298");
+    check("SeriesCoefficient((a+b*x+y^2)^6, {x,0,2}, {y,0,4})", //
+        "90*a^2*b^2");
+    // other coefficients expand the polynomial
+    check("SeriesCoefficient((Sin(a)+x+y)^4, {x,0,1}, {y,0,1})", //
+        "12*Sin(a)^2");
+  }
+
   @Test
   public void testSeriesCoefficientMultiIndex() {
     check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {2,3})", //
