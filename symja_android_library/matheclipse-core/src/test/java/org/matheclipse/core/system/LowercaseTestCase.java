@@ -5836,6 +5836,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testDeleteCases() {
+    // every argument deleted: the head without arguments
+    check("DeleteCases(p+q, p|q)", //
+        "0");
+    check("DeleteCases(p*q*r, p|q|r)", //
+        "1");
+    check("DeleteCases(g(u,v), u|v)", //
+        "g()");
     check("DeleteCases(Sqrt(Range(10)),_Integer,{1},Infinity)", //
         "{Sqrt(2),Sqrt(3),Sqrt(5),Sqrt(6),Sqrt(7),2*Sqrt(2),Sqrt(10)}");
     check("DeleteCases(Sqrt(Range(10)),_Integer,{1},-1)", //
@@ -10116,6 +10123,39 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testFindClusters() {
     check("FindClusters(DirectedInfinity({-1,-2,3}),Times())", //
         "FindClusters({-Infinity,-Infinity,Infinity},1)");
+    // the number of clusters with the largest mean silhouette width; the elements are kept and
+    // the clusters are in the order of their first elements
+    check("FindClusters({3, 4, 20, 22, 21, 50})", //
+        "{{3,4},{20,22,21},{50}}");
+    check("FindClusters({3, 4, 20, 22, 21, 50}, 2)", //
+        "{{3,4,20,22,21},{50}}");
+    check("FindClusters({7, 1/2, 8, 0, 7.5, 1})", //
+        "{{7,8,7.5},{1/2,0,1}}");
+    check("FindClusters({5, 5, 5, 6})", //
+        "{{5,5,5},{6}}");
+    // two different points are split
+    check("FindClusters({-4, 9})", //
+        "{{-4},{9}}");
+    check("FindClusters({{3,0},{5,0}}, DistanceFunction->CosineDistance)", //
+        "{{{3,0},{5,0}}}");
+    check("FindClusters({11, 12, 47, 45, 46, 88})", //
+        "{{11,12},{47,45,46},{88}}");
+    // no cluster structure: the silhouette width isn't clearly larger than the one of evenly
+    // spread points
+    check("FindClusters({10, 20, 30, 40, 50, 60, 70})", //
+        "{{10,20,30,40,50,60,70}}");
+    check("FindClusters({3, 6, 12, 24, 48, 96})", //
+        "{{3,6,12,24,48,96}}");
+    check("Length(FindClusters(Table({Mod(17*i, 31), Mod(23*i, 37)}, {i, 40})))", //
+        "1");
+    // not more clusters than distinct points
+    check("FindClusters({4, 4, 4}, 2)", //
+        "{{4,4,4}}");
+    check("FindClusters({{0,0},{1,0},{0,1},{10,10},{11,10},{10,11}})", //
+        "{{{0,0},{1,0},{0,1}},{{10,10},{11,10},{10,11}}}");
+    // points of different dimensions
+    check("FindClusters({{1,2},{3},{4,5}})", //
+        "FindClusters({{1,2},{3},{4,5}})");
     // check(
     // "FindClusters({{2, 3}, {5, 10}, {4, 5}, {2, 2}}, DistanceFunction -> CorrelationDistance)",
     // //
@@ -10466,9 +10506,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         + "Method->\"SequentialQuadratic\"))) < 10^-7", //
         "True");
 
-    // message: Constraints in ... are not all 'equality' or 'less equal' or 'greater equal' ...
+    // x!=0 excludes no point near the minimum
     check("FindMinimum({x+y, x^2+y^2<=1, x!=0}, {{x,0.5},{y,0.5}})", //
-        "FindMinimum({x+y,x^2+y^2<=1,x!=0},{{x,0.5},{y,0.5}})");
+        "{-1.41421,{x->-0.707107,y->-0.707107}}");
     // z is no variable of the search
     check("FindMinimum({x+y, x^2+z^2<=1}, {{x,0.5},{y,0.5}})", //
         "FindMinimum({x+y,x^2+z^2<=1},{{x,0.5},{y,0.5}})");
@@ -10548,6 +10588,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "FindRoot(x^2.5+Sqrt(x)-100,x)");
     check("FindRoot(x^2.5 + x^0.5-100,{x,1.0})", //
         "{x->6.24602}");
+    // a PrecisionGoal option after WorkingPrecision doesn't hide it
+    check("FindRoot(x^3-5,{x,2},WorkingPrecision->30,PrecisionGoal->20)", //
+        "{x->1.70997594667669698935310887254}");
+    // Newton's first step goes past the branch point x == 1 and is halved
+    check("FindRoot(1/Sqrt(1-x^2)-3,{x,1/2})", //
+        "{x->0.942809}");
 
     // ???
     check("Chop(FindRoot({2400^4 - tw^4 -1.77*^-6*qw == 0,\n" //
@@ -12610,6 +12656,33 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // no variable in the first argument: the head stays protected
     check("Subscript(Sin, 1) = 2; Subscript(Sin, 1)", //
         "Subscript(Sin,1)");
+    // machine reals which differ in the last bit are the same index
+    check("Subscript(rq, 0.1 + 0.2) = 1; Subscript(rq, 1.5) = 2; "
+        + "{Subscript(rq, 0.3), Subscript(rq, 1.5), Subscript(rq, 0.31)}", //
+        "{1,2,Subscript(rq,0.31)}");
+    check("Subscript(sq, 0.3) = 4; Subscript(sq, 0.1 + 0.2) = 5; {Subscript(sq, 0.3), Length(UpValues(sq))}", //
+        "{5,1}");
+  }
+
+  @Test
+  public void testMachineRealLiteralPatterns() {
+    // a machine real literal matches the reals one bit apart, which are the same for SameQ
+    check("{MatchQ(1.1 + 2.2, 3.3), Cases({1.1 + 2.2, 2.5}, 3.3), Count({3.3, 1.1 + 2.2}, 3.3), "
+        + "Position({2, 1.1 + 2.2}, 3.3), FreeQ({1.1 + 2.2}, 3.3), FreeQ(1.1 + 2.2, 3.3)}", //
+        "{True,{3.3},2,{{2}},False,False}");
+    check("{(1.1 + 2.2) /. 3.3 -> u, {1.1 + 2.2, 4.4} /. {3.3 -> u, 5.5 -> v}, "
+        + "ReplaceList(1.1 + 2.2, {3.3 -> w}), Cases({h(1.1 + 2.2), h(2.5)}, h(3.3) -> 1)}", //
+        "{u,{u,4.4},{w},{1}}");
+    // two bits apart is another number
+    check("{MatchQ(3.3 + 2.0*2^-51, 3.3), 3.3 + 2.0*2^-51 /. 3.3 -> u}", //
+        "{False,3.3}");
+    // one unit above a power of 2 is relatively more than the machine epsilon: another number,
+    // one unit below is the same
+    check("{MatchQ(2.0 + 2.0^-51, 2.0), MatchQ(2.0 - 2.0^-52, 2.0), "
+        + "Cases({2.0 + 2.0^-51, 2.0 - 2.0^-52}, 2.0) // InputForm}", //
+        "{False,True,{1.9999999999999998`}}");
+    check("k(2.0) = 1; {k(2.0 + 2.0^-51), k(2.0 - 2.0^-52)} // InputForm", //
+        "{k(2.0000000000000004`),1}");
   }
 
   @Test
@@ -13776,15 +13849,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check(
         "Cases(ListPlot({2, 4, 3}, Filling -> Top, PlotRange -> {0, 6}), Line(p_) :> p, "
             + "Infinity)", //
-        "{{{{1.0,2},{1.0,6.0}},{{2.0,4},{2.0,6.0}},{{3.0,3},{3.0,6.0}}}}");
+        "{{{1.0,2.0},{1.0,6.0}},{{2.0,4.0},{2.0,6.0}},{{3.0,3.0},{3.0,6.0}}}");
     // without a range, Bottom is the lowest point
     check("Cases(ListPlot({2, 4, 3}, Filling -> Bottom), Line(p_) :> p, Infinity)", //
-        "{{{{1.0,2},{1.0,2.0}},{{2.0,4},{2.0,2.0}},{{3.0,3},{3.0,2.0}}}}");
+        "{{{1.0,2.0},{1.0,2.0}},{{2.0,4.0},{2.0,2.0}},{{3.0,3.0},{3.0,2.0}}}");
     // one end of the range given, the other from the data
     check(
         "Cases(ListPlot({2, 4, 3}, Filling -> Bottom, PlotRange -> {1, Automatic}), "
-            + "Line(p_) :> First(p), Infinity)", //
-        "{{{1.0,2},{1.0,1.0}}}");
+            + "Line(p_) :> Last(p), Infinity)", //
+        "{{1.0,1.0},{2.0,1.0},{3.0,1.0}}");
     // a height with its own style
     check(
         "Cases(Plot(Cos(x), {x, 0, 3}, Filling -> {1 -> {1, Red}}), {s_, Polygon(p_)} :> "
@@ -16286,14 +16359,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testRootNormalForm() {
     // a positive leading coefficient
+    check("Root(-3*#^5 + 2*# - 2 &, 1)", //
+        "Root(2-2*#1+3*#1^5&,1,0)");
+    // -1 is the only real root of the reducible 3*#^5-#+2
     check("Root(-3*#^5 + # - 2 &, 1)", //
-        "Root(2-#1+3*#1^5&,1,0)");
+        "-1");
     // integer coefficients
+    check("Root(#^5/3 + #/3 - 1/6 &, 1)", //
+        "Root(-1+2*#1+2*#1^5&,1,0)");
+    // 1 is the only real root of the reducible 2*#^5+#-3
     check("Root(#^5/3 + #/6 - 1/2 &, 1)", //
-        "Root(-3+#1+2*#1^5&,1,0)");
+        "1");
     // without a common factor
-    check("Root(4*#^5 - 2*# + 6 &, 1)", //
-        "Root(3-#1+2*#1^5&,1,0)");
+    check("Root(9*#^5 + 6*# - 6 &, 1)", //
+        "Root(-2+2*#1+3*#1^5&,1,0)");
   }
 
   @Test
@@ -21568,8 +21647,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "failed");
     check("Check(BinLists({}, 3), failed)", //
         "failed");
+    // the bins [3,6), [6,9) which cover the data, as in BinLists
     check("BinCounts({5, u, 6}, 3)", //
-        "{0,1,1}");
+        "{1,1}");
   }
 
   @Test
@@ -30290,9 +30370,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{{9},-99}");
     check("RealDigits(Pi, 10, 1, -500)", //
         "{{2},-499}");
-    // the digits of N(Pi+42, 30) are cut off: the 31st is 7
+    // the last of the digits of N(Pi+42, 30) is rounded, as it is printed: the 31st is 7
     check("RealDigits(N(Pi+42, 30))", //
-        "{{4,5,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,2},2}");
+        "{{4,5,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,3},2}");
   }
 
   @Test
@@ -30617,15 +30697,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Names(\"System`\" ~~ _ ~~ _) // InputForm", //
         "{\"Do\",\"Dt\",\"If\",\"Im\",\"In\",\"ND\",\"On\",\"Or\",\"Pi\",\"Re\",\"Tr\"}");
     check("Names(RegularExpression(\"System`...\")) // InputForm", //
-        "{\"Abs\",\"All\",\"And\",\"Arg\",\"Cap\",\"CDF\",\"Cos\",\"Cot\",\"Csc\",\"Cup\",\"Del\","//
+        "{\"Abs\",\"All\",\"And\",\"Arg\",\"Bra\",\"Cap\",\"CDF\",\"Cos\",\"Cot\",\"Csc\",\"Cup\",\"Del\","//
             + "\"Det\",\"Div\",\"Dot\",\"End\",\"Erf\",\"Exp\",\"Fit\",\"For\",\"GCD\",\"Get\","//
-            + "\"Hue\",\"Key\",\"LCM\",\"Log\",\"Map\",\"Max\",\"Min\",\"Mod\",\"Nor\",\"Not\","//
+            + "\"Hue\",\"Ket\",\"Key\",\"LCM\",\"Log\",\"Map\",\"Max\",\"Min\",\"Mod\",\"Nor\",\"Not\","//
             + "\"Now\",\"Off\",\"Out\",\"PDF\",\"Put\",\"Red\",\"Row\",\"Run\",\"Sec\",\"Set\","//
             + "\"Sin\","//
             + "\"Sow\",\"Sum\",\"Tan\",\"Top\",\"URL\",\"Vee\",\"Xor\"}");
 
     check("Names(\"Int*\" )", //
-        "{Integer,IntegerDigits,IntegerExponent,IntegerLength,IntegerName,IntegerPart,IntegerPartitions,IntegerQ,IntegerReverse,Integers,IntegerString,Integrate,Interleaving,InterpolatingFunction,InterpolatingPolynomial,Interpolation,InterpolationOrder,Interpretation,InterpretationBox,InterquartileRange,Interrupt,IntersectingQ,Intersection,Interval,IntervalComplement,IntervalData,IntervalIntersection,IntervalMarkers,IntervalMarkersStyle,IntervalMemberQ,IntervalSlider,IntervalUnion,Into}");
+        "{Integer,IntegerDigits,IntegerExponent,IntegerLength,IntegerName,IntegerPart,IntegerPartitions,IntegerQ,IntegerReverse,Integers,IntegerString,Integrate,Interleaving,InterpolatingFunction,InterpolatingFunctionCoordinates,InterpolatingFunctionGrid,InterpolatingFunctionValuesOnGrid,InterpolatingPolynomial,Interpolation,InterpolationOrder,Interpretation,InterpretationBox,Interpreter,InterquartileRange,Interrupt,IntersectingQ,Intersection,Interval,IntervalComplement,IntervalData,IntervalIntersection,IntervalMarkers,IntervalMarkersStyle,IntervalMemberQ,IntervalSlider,IntervalUnion,Into}");
     check("Names(\"Integer*\" )", //
         "{Integer,IntegerDigits,IntegerExponent,IntegerLength,IntegerName,IntegerPart,IntegerPartitions,IntegerQ,IntegerReverse,Integers,IntegerString}");
     check("Names(\"IntegerPart\" )", //
@@ -31901,7 +31981,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("OddQ(1/(b-a*c)[[2]])", //
         "False");
     check("OddQ((1/(b-a*c))[[2]])//Trace", //
-        "{{(1/(b-a*c))[[2]],-1},True}");
+        "{{(1/(b-a*c))[[2]],-1},OddQ(-1),True}");
     check("OddQ({1,3}) && OddQ({5,7})", //
         "{True,True}&&{True,True}");
     check("OddQ(2+4*I, GaussianIntegers->True)", //
@@ -33490,9 +33570,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     checkNumeric("PolyLog(1.0,1.0)", //
         "Infinity");
     checkNumeric("Table(PolyLog(1.0,z), {z,-2.0,2.0,0.1})", //
-        "{-1.0986122886681096,-1.0647107369924282,-1.0296194171811581,-0.9932517730102834,-0.9555114450274365,-0.9162907318741551,-0.8754687373538999,-0.832909122935104,-0.7884573603642703,-0.7419373447293773,Indeterminate,-0.6418538861723947,-0.587786664902119,-0.5306282510621704,-0.47000362924573547,-0.4054651081081644,-0.33647223662121284,-0.2623642644674909,-0.1823215567939546,-0.09531017980432474,0.0,0.1053605156578264,0.22314355131421,0.3566749439387328,0.5108256237659913,0.6931471805599453,0.9162907318741553,1.2039728043259366,1.6094379124341016,2.3025850929940495,Infinity,2.302585092994045+I*(-3.141592653589793),1.6094379124340994+I*(-3.141592653589793),1.203972804325935+I*(-3.141592653589793),0.9162907318741542+I*(-3.141592653589793),0.6931471805599453+I*(-3.141592653589793),0.5108256237659905+I*(-3.141592653589793),0.3566749439387321+I*(-3.141592653589793),0.22314355131420943+I*(-3.141592653589793),0.1053605156578259+I*(-3.141592653589793),I*(-3.141592653589793)}");
+        "{-1.0986122886681096,-1.0647107369924282,-1.0296194171811581,-0.9932517730102834,-0.9555114450274365,-0.9162907318741551,-0.8754687373538999,-0.832909122935104,-0.7884573603642703,-0.7419373447293773,-0.6931471805599453,-0.6418538861723947,-0.587786664902119,-0.5306282510621704,-0.47000362924573547,-0.4054651081081644,-0.33647223662121284,-0.2623642644674909,-0.1823215567939546,-0.09531017980432474,0.0,0.1053605156578264,0.22314355131421,0.3566749439387328,0.5108256237659913,0.6931471805599453,0.9162907318741553,1.2039728043259366,1.6094379124341016,2.3025850929940495,Infinity,2.302585092994045+I*(-3.141592653589793),1.6094379124340994+I*(-3.141592653589793),1.203972804325935+I*(-3.141592653589793),0.9162907318741542+I*(-3.141592653589793),0.6931471805599453+I*(-3.141592653589793),0.5108256237659905+I*(-3.141592653589793),0.3566749439387321+I*(-3.141592653589793),0.22314355131420943+I*(-3.141592653589793),0.1053605156578259+I*(-3.141592653589793),I*(-3.141592653589793)}");
     checkNumeric("Table(N(PolyLog(1,z),20), {z,-2,2,1/10})", //
-        "{-1.0986122886681096913,-1.0647107369924283431,-1.0296194171811582399,-0.99325177301028339016,-0.95551144502743636145,-0.91629073187415506518,-0.87546873735389993562,-0.83290912293510400678,-0.78845736036427016946,-0.74193734472937731248,Indeterminate,-0.64185388617239477599,-0.58778666490211900818,-0.53062825106217039623,-0.47000362924573555365,-0.40546510810816438197,-0.3364722366212129305,-0.26236426446749105203,-0.18232155679395462621,-0.095310179804324860043,"
+        "{-1.0986122886681096913,-1.0647107369924283431,-1.0296194171811582399,-0.99325177301028339016,-0.95551144502743636145,-0.91629073187415506518,-0.87546873735389993562,-0.83290912293510400678,-0.78845736036427016946,-0.74193734472937731248,-0.69314718055994530942,-0.64185388617239477599,-0.58778666490211900818,-0.53062825106217039623,-0.47000362924573555365,-0.40546510810816438197,-0.3364722366212129305,-0.26236426446749105203,-0.18232155679395462621,-0.095310179804324860043,"
             + "0,0.10536051565782630122,0.22314355131420975576,0.35667494393873237891,0.5108256237659906832,0.69314718055994530941,0.91629073187415506518,1.2039728043259359926,1.6094379124341003746,2.302585092994045684,"
             + "Infinity,2.302585092994045684+I*(-3.1415926535897932384),1.6094379124341003746+I*(-3.1415926535897932384),1.2039728043259359926+I*(-3.1415926535897932384),0.9162907318741550651+I*(-3.1415926535897932384),0.6931471805599453094+I*(-3.1415926535897932384),0.5108256237659906832+I*(-3.1415926535897932384),0.3566749439387323789+I*(-3.1415926535897932384),0.2231435513142097557+I*(-3.1415926535897932384),0.1053605156578263012+I*(-3.1415926535897932384),I*(-3.1415926535897932384)}");
 
@@ -33521,7 +33601,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{-1/Sqrt(-e/d)+x,{0,-1/(2*d*e^2*Sqrt(-e/d))}}");
 
     check("PolynomialExtendedGCD(e*x^2+d,-2*d*e^2*Sqrt(-e/d)*x+2*d*e^2,z)", //
-        "{1,{0,1/(2*d*e^2-2*d*e^2*Sqrt(-e/d)*x)}}");
+        "{1,{1/(d+e*x^2),0}}");
     check("PolynomialExtendedGCD(e*x^2+d,-2*d*e^2*Sqrt(-e/d)*x+2*d*e^2,Infinity)", //
         "PolynomialExtendedGCD(e*x^2+d,-2*d*e^2*Sqrt(-e/d)*x+2*d*e^2,Infinity)");
     check("PolynomialExtendedGCD({},3*x,f(x,y))", //
@@ -33531,13 +33611,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PolynomialExtendedGCD(Infinity,3*x,f(x,y))", //
         "PolynomialExtendedGCD(Infinity,3*x,f(x,y))");
     check("PolynomialExtendedGCD(2*x^2+3,3*x,f(x,y))", //
-        "{1,{0,1/(3*x)}}");
+        "{1,{1/(3+2*x^2),0}}");
     check("PolynomialExtendedGCD(a[x],b[x],x)", //
         "{b(x),{0,1}}");
     check("PolynomialExtendedGCD(a[x],b,x)", //
         "{1,{0,1/b}}");
     check("PolynomialExtendedGCD(a,b,x)", //
-        "{1,{0,1/b}}");
+        "{1,{1/a,0}}");
 
     // TODO make result consistent with PolynomiaGCD
     // the GCD is the root of the linear argument, i.e. x == 1/Sqrt(-e/d). That is a square root
@@ -34172,7 +34252,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
             "2),Key(a)},{Key(2)},{Key(3)},{Key(4),0},{Key(4),1},{Key(4),2,0},{Key(4),2,1,0},{Key(\n"
             + //
             "4),2,1,1},{Key(4),2,1,2,0},{Key(4),2,1,2,1},{Key(4),2,1,2,2},{Key(4),2,1,2},{Key(\n" + //
-            "4),2,1},{Key(4),2,2},{Key(4),2},{Key(4)}}");
+            "4),2,1},{Key(4),2,2},{Key(4),2},{Key(4)},{}}");
     check("Position(<|1->1+x^2,2-><|\"a\"->x^2|>,3->x^4,4->a+(1+x^2)^2|>,x_)", //
         "{{0},{Key(1),0},{Key(1),1},{Key(1),2,0},{Key(1),2,1},{Key(1),2,2},{Key(1),2},{Key(\n" + //
             "1)},{Key(2),0},{Key(2),Key(a),0},{Key(2),Key(a),1},{Key(2),Key(a),2},{Key(2),Key(a)},{Key(\n"
@@ -34180,7 +34260,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
             "2)},{Key(3),0},{Key(3),1},{Key(3),2},{Key(3)},{Key(4),0},{Key(4),1},{Key(4),2,0},{Key(\n"
             + //
             "4),2,1,0},{Key(4),2,1,1},{Key(4),2,1,2,0},{Key(4),2,1,2,1},{Key(4),2,1,2,2},{Key(\n" + //
-            "4),2,1,2},{Key(4),2,1},{Key(4),2,2},{Key(4),2},{Key(4)}}");
+            "4),2,1,2},{Key(4),2,1},{Key(4),2,2},{Key(4),2},{Key(4)},{}}");
     check(
         "Position(<|{1 -> 1 + x^2, 2 -> <|\"a\" -> x^2|>, 3 -> x^4, 4 -> a + (1 + x^2)^2}|>, x^_)", //
         "{{Key(1),2},{Key(2),Key(a)},{Key(3)},{Key(4),2,1,2}}");
@@ -34389,6 +34469,24 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check("Power(5,2,3) // FullForm", //
         "390625");
+    // more than 2 arguments: a tower evaluated from the right
+    check("Power(a,b,c,d) // FullForm", //
+        "Power(a, Power(b, Power(c, d)))");
+    check("Power(x,y,2,3)", //
+        "x^y^8");
+    check("Power(2,3,4,0)", //
+        "8");
+    check("Power(x,2,-1)", //
+        "Sqrt(x)");
+    check("Power({2,3},2,{1,2})", //
+        "{4,81}");
+    check("Trace(Power(a,b,c,d))", //
+        "{Power(a,b,c,d),a^b^c^d}");
+    // a long tower stays below the recursion limit
+    check("Apply(Power, Join({2}, Table(1,{600}), {2, 1/2}))", //
+        "2");
+    check("Depth(Apply(Power, Table(x,{600})))", //
+        "600");
     check("Power(Power(5,2),3) // FullForm", //
         "15625");
     // check(
@@ -37589,10 +37687,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{{1,0,1,2,3,4,5,6,7,8,0,0,0,0,0,0},-41}");
     check("RealDigits(1.012345678*^123)", //
         "{{1,0,1,2,3,4,5,6,7,8,0,0,0,0,0,0},124}");
+    // the last digit is rounded with the 31st digit 7
     check(" RealDigits(N(Pi+42 ,30))", //
-        "{{4,5,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,2},2}");
+        "{{4,5,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,3},2}");
     check("N(RealDigits(Pi+42),30)", //
-        "{{4,5,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,2},2}");
+        "{{4,5,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,3},2}");
     check("RealDigits(-42)", //
         "{{4,2},2}");
     check("RealDigits(123.33333)", //
@@ -38790,6 +38889,25 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testPrefixApplyPrecedence() {
+    // the prefix application f@x binds tighter than an infix a~g~b, but looser than @* and /*
+    check("FullForm(Hold(p~q~r@s))", //
+        "Hold(q(p, r(s)))");
+    check("FullForm(Hold(r@s~q~p))", //
+        "Hold(q(r(s), p))");
+    check("{3}~Join~Reverse@{4,5}", //
+        "{3,5,4}");
+    check("FullForm(Hold(p@*q@r))", //
+        "Hold(Composition(p, q)[r])");
+    check("FullForm(Hold(p/*q@r))", //
+        "Hold(RightComposition(p, q)[r])");
+    check("FullForm(Hold(p~q~r@*s))", //
+        "Hold(q(p, Composition(r, s)))");
+    check("FullForm(Hold(p~q~r/@s))", //
+        "Hold(Map(q(p, r), s))");
+  }
+
+  @Test
   public void testRiffle() {
     check("Riffle({a, b, c, d, e, f}, {x, y, z})", //
         "{a,x,b,y,c,z,d,x,e,y,f}");
@@ -38834,6 +38952,54 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{1}");
     check("Riffle({a, b, c, d}, {x, y, z, w})", //
         "{a,x,b,y,c,z,d,w}");
+  }
+
+  @Test
+  public void testRifflePositions() {
+    // {imin, imax, n}: x at imin, imin+n, ... up to imax; a negative position counts from the end
+    check("Riffle({p, q, r, s}, t, {2, -1, 2})", //
+        "{p,t,q,t,r,t,s,t}");
+    check("Riffle({p, q, r, s}, t, {1, -1, 2})", //
+        "{t,p,t,q,t,r,t,s,t}");
+    check("Riffle({p, q, r, s}, t, {2, 5, 2})", //
+        "{p,t,q,t,r,s}");
+    // the two argument form
+    check("Riffle({p, q, r, s}, t, {2, -2, 2})", //
+        "{p,t,q,t,r,t,s}");
+    check("Riffle({p, q, r, s}, t, {3, -1, 3})", //
+        "{p,q,t,r,s,t}");
+    // a list is inserted cyclically
+    check("Riffle({p, q, r, s}, {u, v}, {2, -1, 2})", //
+        "{p,u,q,v,r,u,s,v}");
+    check("Riffle({p, q, r, s}, {u, v, w}, {1, -1, 2})", //
+        "{u,p,v,q,w,r,u,s,v}");
+    check("Riffle({p, q, r}, t, {-2, -1, 1})", //
+        "{p,q,r,t,t}");
+    check("Riffle({}, t, {1, -1, 2})", //
+        "{t}");
+    check("Riffle({p}, t, {2, -2, 2})", //
+        "{p}");
+    // imax beyond the result, or no number of insertions reaches it
+    check("Riffle({p, q, r}, t, {5, 9, 2})", //
+        "Riffle({p,q,r},t,{5,9,2})");
+    check("Riffle({p, q}, t, {1, -1, 1})", //
+        "Riffle({p,q},t,{1,-1,1})");
+    // every run of insertions at the end fits: no unique result
+    check("Riffle({p, q}, t, {3, -1, 1})", //
+        "Riffle({p,q},t,{3,-1,1})");
+    check("Riffle({p, q, r}, t, {2, 3, 1})", //
+        "{p,t,t,q,r}");
+    // nothing to insert
+    check("Riffle({p, q}, {}, {2, -1, 2})", //
+        "{p,q}");
+    check("Riffle({p, q}, t, u)", //
+        "Riffle({p,q},t,u)");
+    check("Riffle({p, q}, t, {1, 2})", //
+        "Riffle({p,q},t,{1,2})");
+    check("Riffle({p, q, r}, t, {0, 3, 1})", //
+        "Riffle({p,q,r},t,{0,3,1})");
+    check("Accumulate(Apply(Times, Partition(Riffle({2, 3, 5, 7}^2, {1, -1}, {2, -1, 2}), 2), {1}))", //
+        "{4,-5,20,-29}");
   }
 
   @Test
@@ -39895,11 +40061,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "-1+x");
     check("Refine(Sqrt(-x^2), Element(x, Reals))", //
         "I*Abs(x)");
-    // an exact 0 whose numerical value is only rounding noise
+    // an exact 0 whose numerical value is only rounding noise: the algebraic number is reduced
     check("Sign((Sqrt(2) + Sqrt(3))^2 - 5 - 2*Sqrt(6))", //
-        "Sign(-5-2*Sqrt(6)+(Sqrt(2)+Sqrt(3))^2)");
+        "0");
     check("Sign(Sqrt(2) + Sqrt(3) - Sqrt(5 + 2*Sqrt(6)))", //
-        "Sign(Sqrt(2)+Sqrt(3)-Sqrt(5+2*Sqrt(6)))");
+        "0");
     check("Sign(Pi - 355/113)", //
         "-1");
     check("Sign(E - 2718281828/1000000000)", //
@@ -40337,9 +40503,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "ff()");
     check("Function(ff(##4))[a,b]", //
         "ff(##4)");
-    // written out, because the parser reads ##-1 as ## - 1
+    // written out, because the parser reads ##-1 as ## - 1; printed the same way
     check("Function(ff(SlotSequence(-1)))[a,b]", //
-        "ff(##-1)");
+        "ff(SlotSequence(-1))");
     // the spliced form now agrees with the standalone form on the boundary
     check("Function(##3)[a,b]", //
         "Identity()");

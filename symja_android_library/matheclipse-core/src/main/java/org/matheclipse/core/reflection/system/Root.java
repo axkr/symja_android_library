@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.Arrays;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -222,9 +223,9 @@ public class Root extends AbstractFunctionEvaluator {
       if (radical.isPresent()) {
         return radical;
       }
-      IExpr repeated = rootOfRepeatedFactor(ast, engine);
-      if (repeated.isPresent()) {
-        return repeated;
+      IExpr reduced = rootOfReducible(ast, engine);
+      if (reduced.isPresent()) {
+        return reduced;
       }
       // In numeric mode (e.g. inside N[...]) there is no reason to insist on a closed form: return
       // the k-th root of the polynomial as a number. This is the only option for polynomials which
@@ -903,15 +904,17 @@ public class Root extends AbstractFunctionEvaluator {
   }
 
   /**
-   * The {@code k}-th root of a polynomial with a repeated factor, as the root of its square free
-   * part it is: {@code Root[(#-2)^2*(#+1)&, 3]} is {@code Root[-2+#&, 1]}, which is {@code 2}. The
-   * roots are counted with their multiplicities, in the order of the {@code Root} index, and the
-   * root is named by the square free factor it belongs to and its index among that factor's roots.
+   * The {@code k}-th root of a reducible polynomial, as the root of the factor it is:
+   * {@code Root[(#-2)^2*(#+1)&, 3]} is {@code Root[-2+#&, 1]}, which is {@code 2}, and
+   * {@code Root[#^6-5*#^3+6&, 2]} is {@code Root[-3+#^3&, 1]}. The roots are counted with their
+   * multiplicities, in the order of the {@code Root} index, and the root is named by the factor it
+   * belongs to and its index among that factor's roots. The factors are irreducible over the
+   * rationals; a polynomial of a high degree is only split into its square free factors.
    *
-   * @return {@link F#NIL} if {@code f} has no rational coefficients, is square free, or the roots
-   *         of different factors cannot be told apart numerically
+   * @return {@link F#NIL} if {@code f} has no rational coefficients, is irreducible (square free
+   *         for a high degree), or the roots of different factors cannot be told apart numerically
    */
-  private static IExpr rootOfRepeatedFactor(final IAST ast, EvalEngine engine) {
+  private static @AllowNIL IExpr rootOfReducible(final IAST ast, EvalEngine engine) {
     IExpr function = ast.arg1();
     if (!function.isFunction() || !function.first().isFree(x -> x.isInexactNumber(), false)) {
       return F.NIL;
@@ -938,14 +941,18 @@ public class Root extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     ISymbol x = F.Dummy("x");
-    IExpr list = engine.evalQuiet(F.FactorSquareFreeList(F.subst(body, F.Slot1, x)));
+    // the factorization is shared with the radicals of ToRadicals, which tried them before
+    IExpr list = RootsFunctions.isHighDegreeGeneric(coefficients)
+        ? engine.evalQuiet(F.FactorSquareFreeList(F.subst(body, F.Slot1, x)))
+        : ToRadicals.factorList(body, x, engine);
     if (!list.isList()) {
       return F.NIL;
     }
     java.util.List<IExpr> factors = new java.util.ArrayList<IExpr>();
     java.util.List<IExpr> values = new java.util.ArrayList<IExpr>();
     java.util.List<int[]> owners = new java.util.ArrayList<int[]>();
-    boolean repeated = false;
+    // more than one factor, or a factor with a multiplicity
+    boolean reducible = false;
     for (IExpr entry : (IAST) list) {
       if (!entry.isList2() || entry.first().isFree(x)) {
         continue;
@@ -954,7 +961,7 @@ public class Root extends AbstractFunctionEvaluator {
       if (multiplicity < 1) {
         return F.NIL;
       }
-      repeated |= multiplicity > 1;
+      reducible |= multiplicity > 1 || !factors.isEmpty();
       IExpr factorBody = F.subst(entry.first(), x, F.Slot1);
       IExpr[] factorCoefficients = polynomialCoefficients(factorBody);
       if (factorCoefficients == null) {
@@ -973,7 +980,7 @@ public class Root extends AbstractFunctionEvaluator {
         }
       }
     }
-    if (!repeated || values.size() != coefficients.length - 1) {
+    if (!reducible || values.size() != coefficients.length - 1) {
       return F.NIL;
     }
     // the square free factors are coprime, so roots of different factors which agree numerically

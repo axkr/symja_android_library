@@ -1,6 +1,9 @@
 package org.matheclipse.core.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.io.ByteArrayOutputStream;
+import java.util.concurrent.FutureTask;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -63,6 +66,168 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
         "{102,91,952,44,981,93,32,8364}");
     check("BinaryDeserialize(BinarySerialize(Hold(\\[Theta], Global`\\[Alpha]x))) === Hold(\\[Theta], Global`\\[Alpha]x)", //
         "True");
+  }
+
+  /** Compressed WXF: the header <code>8C:</code> followed by the zlib-compressed body. */
+  @Test
+  public void testBinarySerializeCompressed() {
+    // the compressed bytes depend on the zlib the JVM links, only the header and the zlib
+    // stream header (120 = 0x78) are fixed
+    check("Take(Normal(BinarySerialize(f(g,2), PerformanceGoal -> \"Size\")), 4)", //
+        "{56,67,58,120}");
+    check("BinarySerialize(f(g,2), PerformanceGoal -> \"Speed\") === BinarySerialize(f(g,2))", //
+        "True");
+    check("BinaryDeserialize(BinarySerialize(f(g,2), PerformanceGoal -> \"Size\"))", //
+        "f(g,2)");
+    check("r = Table(k^2 + 1/k, {k, 1, 40}); "
+        + "BinaryDeserialize(BinarySerialize(r, PerformanceGoal -> \"Size\")) === r", //
+        "True");
+    check("Length(BinarySerialize(Table(7, {300}), PerformanceGoal -> \"Size\")) < "
+        + "Length(BinarySerialize(Table(7, {300})))", //
+        "True");
+    // List(1, "a") compressed with Python's zlib.compress
+    check("BinaryDeserialize(ByteArray({56,67,58,120,156,75,99,42,102,241,201,44,46,113,102,"
+        + "12,102,76,4,0,24,236,3,117}))", //
+        "{1,a}");
+    // the option name as a string, options in a list, the last one wins
+    check("Take(Normal(BinarySerialize(f(g,2), \"PerformanceGoal\" -> \"Size\")), 3)", //
+        "{56,67,58}");
+    check("Take(Normal(BinarySerialize(f(g,2), {PerformanceGoal -> \"Size\"})), 3)", //
+        "{56,67,58}");
+    check("BinarySerialize(f(g,2), PerformanceGoal -> \"Size\", PerformanceGoal -> Automatic) "
+        + "=== BinarySerialize(f(g,2))", //
+        "True");
+    // an invalid option value, an unknown option, a non-option
+    check("BinarySerialize(f(g,2), PerformanceGoal -> \"Fast\")", //
+        "BinarySerialize(f(g,2),PerformanceGoal->Fast)");
+    check("BinarySerialize(f(g,2), Method -> \"Size\")", //
+        "BinarySerialize(f(g,2),Method->Size)");
+    check("BinarySerialize(f(g,2), 7)", //
+        "BinarySerialize(f(g,2),7)");
+  }
+
+  /** Corrupt or hostile input leaves BinaryDeserialize unevaluated instead of throwing. */
+  @Test
+  public void testBinaryDeserializeCorrupt() {
+    // truncated: the List has 2 arguments, the bytes end inside the head
+    check("BinaryDeserialize(ByteArray({56,58,102,2,115,4,76}))", //
+        "BinaryDeserialize(ByteArray[7 Bytes])");
+    // no WXF header
+    check("BinaryDeserialize(ByteArray({1,2,67,5}))", //
+        "BinaryDeserialize(ByteArray[4 Bytes])");
+    // a function claiming 2^28 arguments in 9 bytes
+    check("BinaryDeserialize(ByteArray({56,58,102,128,128,128,128,1,67}))", //
+        "BinaryDeserialize(ByteArray[9 Bytes])");
+    // a Real64 packed array claiming 65535 x 65535 elements
+    check("BinaryDeserialize(ByteArray({56,58,193,35,2,255,255,3,255,255,3}))", //
+        "BinaryDeserialize(ByteArray[11 Bytes])");
+    // a compressed header with a payload that is not a zlib stream
+    check("BinaryDeserialize(ByteArray({56,67,58,1,2,3,4}))", //
+        "BinaryDeserialize(ByteArray[7 Bytes])");
+    // nested 0[0[...0[0]...]]: 60 levels are read, 3000 levels are refused before the stack
+    // overflows
+    check("Depth(BinaryDeserialize(ByteArray(Join({56,58}, Flatten(Table({102,1,67,0}, {60})), "
+        + "{67,0}))))", //
+        "61");
+    check("Head(BinaryDeserialize(ByteArray(Join({56,58}, Flatten(Table({102,1,67,0}, {3000})), "
+        + "{67,0}))))", //
+        "BinaryDeserialize");
+  }
+
+  /** Packed arrays of every value type a packed array may hold, and of any rank. */
+  @Test
+  public void testBinaryDeserializePackedArrayTypes() {
+    // Integer16 matrix
+    check("BinaryDeserialize(ByteArray({56,58,193,1,2,2,2,44,1,251,255,7,0,40,35}))", //
+        "{{300,-5},{7,9000}}");
+    // Integer32 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,2,1,3,0,0,0,0,112,17,1,0,144,238,254,255}))", //
+        "{0,70000,-70000}");
+    // Integer64 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,3,1,2,0,0,0,0,0,1,0,0,"
+        + "253,255,255,255,255,255,255,255}))", //
+        "{1099511627776,-3}");
+    // Integer8 of rank 3
+    check("BinaryDeserialize(ByteArray({56,58,193,0,3,1,2,2,1,254,3,4}))", //
+        "{{{1,-2},{3,4}}}");
+    // Real64 of rank 3
+    check("BinaryDeserialize(ByteArray({56,58,193,35,3,1,2,2,0,0,0,0,0,0,224,63,0,0,0,0,0,0,240,63,"
+        + "0,0,0,0,0,0,0,64,0,0,0,0,0,0,16,64}))", //
+        "{{{0.5,1.0},{2.0,4.0}}}");
+    // Real32 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,34,1,2,0,0,192,63,0,0,80,192}))", //
+        "{1.5,-3.25}");
+    // ComplexReal64 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,52,1,2,0,0,0,0,0,0,248,63,0,0,0,0,0,0,0,64,"
+        + "0,0,0,0,0,0,10,192,0,0,0,0,0,0,0,0}))", //
+        "{1.5+I*2.0,-3.25}");
+    // ComplexReal32 vector
+    check("BinaryDeserialize(ByteArray({56,58,193,51,1,2,0,0,192,63,0,0,0,64,0,0,80,192,0,0,0,0}))", //
+        "{1.5+I*2.0,-3.25}");
+    // the column indices of a sparse array with more than 127 columns are written as Integer16
+    check("s=SparseArray({{1,200}->7,{2,1}->-3},{2,300}); BinaryDeserialize(BinarySerialize(s))==s", //
+        "True");
+  }
+
+  /** A packed array of an unsigned type, of rank 0 or cut short is refused. */
+  @Test
+  public void testBinaryDeserializePackedArrayRefused() {
+    // UnsignedInteger8 is a type of numeric arrays only
+    check("BinaryDeserialize(ByteArray({56,58,193,16,1,2,1,2}))", //
+        "BinaryDeserialize(ByteArray[8 Bytes])");
+    // rank 0
+    check("BinaryDeserialize(ByteArray({56,58,193,0,0,5}))", //
+        "BinaryDeserialize(ByteArray[6 Bytes])");
+    // an Integer32 vector of 2 elements with only 6 bytes of data
+    check("BinaryDeserialize(ByteArray({56,58,193,2,1,2,1,0,0,0,2,0}))", //
+        "BinaryDeserialize(ByteArray[12 Bytes])");
+  }
+
+  /** A thread whose stack can't hold the nesting of the input refuses it instead of overflowing. */
+  @Test
+  public void testDeserializeOnSmallStack() throws Exception {
+    // 0[0[...0[0]...]] with 2000 levels, less than the reader's limit of nesting
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    bytes.writeBytes(new byte[] {56, 58});
+    for (int i = 0; i < 2000; i++) {
+      bytes.writeBytes(new byte[] {102, 1, 67, 0});
+    }
+    bytes.writeBytes(new byte[] {67, 0});
+    byte[] wxf = bytes.toByteArray();
+
+    FutureTask<IExpr> task = new FutureTask<>(() -> WL.deserialize(wxf));
+    new Thread(null, task, "wxf-small-stack", 256 * 1024).start();
+    IExpr result = task.get();
+    // how many levels fit depends on the JVM: refused, or read completely
+    assertTrue(result.isNIL() || result.isAST());
+  }
+
+  /**
+   * A stack which the caller has used up is not the input's fault: the overflow is passed on to the
+   * caller, and valid input is never answered as if it were corrupt.
+   */
+  @Test
+  public void testDeserializeWithExhaustedStack() throws Exception {
+    // {1,2}
+    byte[] wxf = {56, 58, 102, 2, 115, 4, 76, 105, 115, 116, 67, 1, 67, 2};
+    IExpr expected = WL.deserialize(wxf);
+    assertEquals("{1,2}", expected.toString());
+
+    FutureTask<IExpr> task = new FutureTask<>(() -> deserializeAtTheBottom(wxf));
+    new Thread(null, task, "wxf-exhausted-stack", 256 * 1024).start();
+    assertEquals(expected, task.get());
+  }
+
+  /**
+   * Recurse until the stack overflows, then deserialize in the deepest frame which has room left for
+   * it.
+   */
+  private static IExpr deserializeAtTheBottom(byte[] wxf) {
+    try {
+      return deserializeAtTheBottom(wxf);
+    } catch (StackOverflowError soe) {
+      return WL.deserialize(wxf);
+    }
   }
 
   @Test

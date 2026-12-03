@@ -1,7 +1,9 @@
 package org.matheclipse.core.system;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.io.Extension;
 
 /**
  * Language features which packages written for Mathematica rely on, found by loading FeynCalc
@@ -9,6 +11,48 @@ import org.matheclipse.core.basic.Config;
  * these tests.
  */
 public class PackageSupportTest extends ExprEvaluatorTestCase {
+
+  @Test
+  public void testImportStringEvaluatesWolframLanguageSource() {
+    check("ImportString(\"importedvalue=17;\", \"WL\"); importedvalue", "17");
+    check("ImportString(\"importeda=1;\\nimportedb=2;\\nimporteda+importedb\", \"WL\")", "3");
+    check("ImportString(\"importedvalue=23; importedvalue\", \"M\")", "23");
+    check("ImportString(\"(* empty package *)\", \"WL\")", "");
+    check("ImportString(\"#! /usr/bin/env symjascript\\nimportedvalue=29; importedvalue\", \"WL\")", "29");
+    check("ImportString(\"importedvalue=99;\", \"String\"); importedvalue", "29");
+    check("ImportString(\"BeginPackage[\\\"ImportedSourceTest`\\\"];\\n"
+        + "reader;\\nBegin[\\\"`Private`\\\"];\\nsecret=42; reader[]:=secret;\\n"
+        + "End[];\\nEndPackage[];\", \"WL\"); "
+        + "{ImportedSourceTest`reader(), ImportedSourceTest`Private`secret}", "{42,42}");
+    check("ImportString(\"Global`importedcallback=Function[t,t[\\\"Data\\\"]];\", \"WL\"); "
+        + "importedcallback(<|\"Data\" -> \"hello\"|>)", "hello");
+    check("ImportByteArray(ByteArray(ToCharacterCode(\"importedvalue=31; importedvalue\")), \"WL\")", "31");
+  }
+
+  /** <code>Export</code> has no writer for source files, so <code>WL</code> is known to import. */
+  @Test
+  public void testWLExtensionIsAnImportAliasOnly() {
+    assertEquals(Extension.M, Extension.importExtension("WL"));
+    assertEquals(Extension.M, Extension.importFilename("source.wl"));
+    assertEquals(Extension.DAT, Extension.exportExtension("WL"));
+    assertEquals(Extension.DAT, Extension.exportFilename("source.wl"));
+  }
+
+  @Test
+  public void testTablePreservesNestedBlockLocals() {
+    check("Table(Block({x},x=2;x),{x,0,1})", "{2,2}");
+    check("Table(Block({x=7},x),{x,2})", "{7,7}");
+    check("Table(Block({x=x+10},x),{x,2})", "{11,12}");
+    check("Table({x,Block({x=7},x),x},{x,2})", "{{1,7,1},{2,7,2}}");
+    check("x=99; saved={Table(Block({x=7},x),{x,2}),x}; Clear(x); saved", //
+        "{{7,7},99}");
+    check("Table(Block({x=7},x+y),{x,2},{y,2})", "{{8,9},{8,9}}");
+    check("Table(Block({y=7},x+y),{x,2})", "{8,9}");
+    check("Table(With({x=x+10},x),{x,2})", "{11,12}");
+    check("Table(Module({x=7},x),{x,2})", "{7,7}");
+    check("Table(Function(x,x+1)[4],{x,2})", "{5,5}");
+    check("Table(Table(x,{x,2}),{x,2})", "{{1,2},{1,2}}");
+  }
 
   /** A number before .. or ... is the operand of Repeated, not the real number 0. */
   @Test
@@ -145,6 +189,25 @@ public class PackageSupportTest extends ExprEvaluatorTestCase {
         "True");
     check("psff8(x_, opts:OptionsPattern({k -> 3})) := OptionValue(k); {psff8(1), psff8(1, k -> 4)}", //
         "{3,4}");
+  }
+
+  @Test
+  public void testScopedNamedOptionsPattern() {
+    check("Module({component}, Options(component) = {k -> 3}; "
+        + "component(children__, opts:OptionsPattern()) := "
+        + "component(StringRiffle({children}), opts); "
+        + "component(child_, OptionsPattern()) := {child, OptionValue(k)}; "
+        + "{component(\"hello\"), component(\"hello\", \"world\", k -> 4)})", //
+        "{{hello,3},{hello world,4}}");
+    check("Module({f}, f(x_, opts:OptionsPattern({k -> 3})) := {x, OptionValue(k)}; "
+        + "{f(1), f(1, k -> 4), MatchQ(f(1, 2), f(x_, opts:OptionsPattern()))})", //
+        "{{1,3},{1,4},False}");
+    check("With({value = 3}, scopedOptions(x_, opts:OptionsPattern()) := {x, value, {opts}}); "
+        + "scopedOptions(1, k -> 4)", //
+        "{1,3,{k->4}}");
+    check("Module({defaults, f}, Options(defaults) = {k -> 7}; "
+        + "f(x_, opts:OptionsPattern(defaults)) := OptionValue(k); {f(1), f(1, k -> 9)})", //
+        "{7,9}");
   }
 
   /** A sequence name which occurs twice stands for the same sequence both times. */

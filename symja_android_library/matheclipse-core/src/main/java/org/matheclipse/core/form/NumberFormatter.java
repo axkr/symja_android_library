@@ -354,7 +354,9 @@ public class NumberFormatter {
     BigDecimal mantissa = shift == 0 ? abs : abs.movePointLeft(shift);
     if (fractionDigits >= 0 && approximate) {
       int places = fractionDigits;
-      if (kind == FormKind.NUMBER && totalDigits > 0 && mantissa.signum() != 0) {
+      if ((kind == FormKind.NUMBER || kind == FormKind.SCIENTIFIC) && totalDigits > 0
+          && mantissa.signum() != 0) {
+        // ScientificForm(x, {n, f}) has a mantissa of at most n digits, too
         // NumberForm(x, {n, f}) keeps n significant digits and pads the remaining positions with
         // zeros: NumberForm(12345.678, {3, 1}) is 12300.0. The number is rounded once, at the
         // last digit shown, so NumberForm(2.4549, {3, 1}) is 2.5

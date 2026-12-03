@@ -225,17 +225,30 @@ public class Algebra {
         if (variableList.isNIL()) {
           return F.NIL;
         }
+        if (variableList.argSize() == 1 && variableList.arg1().isSymbol()) {
+          IExpr collected = collectedCoefficients(arg1, variableList.arg1(), engine);
+          if (collected.isPresent()) {
+            return collected;
+          }
+          IExpr constant = apartWithConstantKernels(arg1, variableList.arg1(), engine);
+          if (constant.isPresent()) {
+            return constant;
+          }
+        }
       } else {
-        IExpr kernels = engine.evaluate(F.Variables(arg1));
-        if (kernels.isList() && ((IAST) kernels).argSize() > 0) {
-          // the last variable in the order of Variables(); a term free of it stays as it is, like
-          // the coefficient 1/((x-1)*(x+2)) of y^0 in 1/((x-1)*(x+2))+y
-          IExpr last = ((IAST) kernels).last();
+        IAST kernels = apartKernels(arg1, engine);
+        if (kernels.argSize() > 0) {
+          // the last kernel, the symbols ordered before the other kernels like Sin(x) or E^x;
+          // the others are constants
+          IExpr last = kernels.last();
           if (isKernel(last)) {
             return apartInKernel(arg1, last, engine);
           }
-          if (((IAST) kernels).argSize() > 1) {
-            return apartTermwise(arg1, last, false, engine);
+          if (kernels.argSize() > 1) {
+            // with more than one kernel the coefficients are factored without a denominator too:
+            // (1+x)^2+y
+            IExpr collected = collectedCoefficients(arg1, last, false, engine);
+            return collected.isPresent() ? collected : apartTermwise(arg1, last, false, engine);
           }
         }
         if (!eVar.isSize(1)) {
@@ -255,11 +268,135 @@ public class Algebra {
       return variable.isAST() && !variable.isNumericFunction(true);
     }
 
+    /**
+     * The kernels of <code>expr</code> Apart can decompose in: the variables, and the powers of a
+     * number with a symbolic exponent like <code>E^x</code>; the symbols first, each group in
+     * canonical order.
+     */
+    private static IAST apartKernels(IExpr expr, EvalEngine engine) {
+      java.util.Set<IExpr> found = new java.util.TreeSet<>();
+      IExpr variables = engine.evaluate(F.Variables(expr));
+      if (variables.isList()) {
+        for (IExpr v : (IAST) variables) {
+          if (!v.isNumericFunction(true)) {
+            found.add(v);
+          }
+        }
+      }
+      // a traversal of all subexpressions; the predicate collects and never stops it
+      expr.isFree(x -> {
+        if (x.isPower() && x.base().isNumericFunction(true)
+            && !x.exponent().isNumericFunction(true)) {
+          found.add(x);
+        }
+        return false;
+      }, false);
+      IASTAppendable kernels = F.ListAlloc(found.size());
+      found.stream().filter(IExpr::isSymbol).forEach(kernels::append);
+      found.stream().filter(k -> !k.isSymbol()).forEach(kernels::append);
+      return kernels;
+    }
+
     private static IExpr apartInKernel(IExpr arg1, IExpr kernel, EvalEngine engine) {
       ISymbol t = F.Dummy("ap$t");
       IExpr inT = engine.evaluate(F.subst(arg1, kernel, t));
-      IExpr result = apartTermwise(inT, t, true, engine);
+      // in a function kernel like Cos(x) the coefficients are factored without a denominator too:
+      // (1+x)^2+Cos(x)
+      IExpr result = collectedCoefficients(inT, t, false, engine);
+      if (result.isNIL()) {
+        result = apartTermwise(inT, t, true, engine);
+      }
       return engine.evaluate(F.subst(result, t, kernel));
+    }
+
+    /**
+     * A polynomial in <code>variable</code> with fractions in its coefficients has no partial
+     * fractions in it: its coefficients, collected by powers of the variable, are each brought
+     * over a common denominator in factored form, <code>x/((-1+x)*(1+x))+y</code> for
+     * <code>x/(x^2-1)+y</code> in <code>y</code>.
+     *
+     * @return {@link F#NIL} if <code>expr</code> is no such polynomial
+     */
+    private static @AllowNIL IExpr collectedCoefficients(IExpr expr, IExpr variable,
+        EvalEngine engine) {
+      return collectedCoefficients(expr, variable, true, engine);
+    }
+
+    /**
+     * @param withDenominator only a polynomial with a denominator in a coefficient is collected
+     */
+    private static @AllowNIL IExpr collectedCoefficients(IExpr expr, IExpr variable,
+        boolean withDenominator, EvalEngine engine) {
+      if (engine.getSimplifyDepth() > 0 || !expr.isPolynomial(variable)
+          || (withDenominator && !hasDenominatorIn(expr, x -> true))
+          || hasDenominatorIn(expr, variable)) {
+        // not as a rewrite candidate of the simplifier, which compares the decomposed forms
+        return F.NIL;
+      }
+      IExpr coefficients = engine.evaluate(F.CoefficientList(expr, variable));
+      if (!coefficients.isList()) {
+        return F.NIL;
+      }
+      IAST list = (IAST) coefficients;
+      if (!list.forAll(Apart::isRationalFunction)) {
+        // a coefficient with other functions like Log(4)-Log(5) keeps its form
+        return F.NIL;
+      }
+      IASTAppendable sum = F.PlusAlloc(list.argSize());
+      for (int k = 1; k < list.size(); k++) {
+        IExpr coefficient = engine.evaluate(F.Factor(F.Together(list.get(k))));
+        sum.append(F.Times(coefficient, F.Power(variable, F.ZZ(k - 1))));
+      }
+      return engine.evaluate(sum);
+    }
+
+    /**
+     * Whether <code>expr</code> is a rational function of its variables and kernels: no numeric
+     * function like <code>Log(4)</code> or <code>Sqrt(2)</code> stands in it.
+     */
+    private static boolean isRationalFunction(IExpr expr) {
+      return expr.isFree(x -> x.isAST() && !x.isPlus() && !x.isTimes()
+          && !(x.isPower() && x.exponent().isInteger()) && x.isNumericFunction(true), true);
+    }
+
+    /**
+     * Decompose in the symbol <code>variable</code> while the functions of it which are no
+     * polynomials, like <code>y(x)</code> or <code>Sin(x)</code>, are constants:
+     * <code>(x*y(x))/(x^2-1)</code> is <code>y(x)/(2*(-1+x))+y(x)/(2*(1+x))</code>.
+     *
+     * @return {@link F#NIL} if there are no such functions
+     */
+    private static @AllowNIL IExpr apartWithConstantKernels(IExpr expr, IExpr variable,
+        EvalEngine engine) {
+      IAST kernels = apartKernels(expr, engine);
+      IASTAppendable forward = F.ListAlloc();
+      IASTAppendable backward = F.ListAlloc();
+      for (IExpr kernel : kernels) {
+        if (!kernel.isSymbol() && !kernel.isFree(variable)) {
+          ISymbol constant = F.Dummy("ap$c" + forward.size());
+          forward.append(F.Rule(kernel, constant));
+          backward.append(F.Rule(constant, kernel));
+        }
+      }
+      if (forward.isEmpty()) {
+        return F.NIL;
+      }
+      IExpr substituted = engine.evaluate(F.ReplaceAll(expr, forward));
+      if (!substituted.isFree(variable) && substituted.isFree(x -> x.isAST() && !x.isFree(variable)
+          && !x.isPlus() && !x.isTimes() && !x.isPower(), false)) {
+        if (!hasDenominatorIn(substituted, variable)) {
+          // nothing to decompose: the kernels in it change nothing
+          return F.NIL;
+        }
+        IExpr result = collectedCoefficients(substituted, variable, engine);
+        if (result.isNIL()) {
+          result = apartTermwise(substituted, variable, false, engine);
+        }
+        if (result.isPresent()) {
+          return engine.evaluate(F.ReplaceAll(result, backward));
+        }
+      }
+      return F.NIL;
     }
 
     /**
@@ -341,9 +478,11 @@ public class Algebra {
                   return arg1;
                 }
                 IExpr inverse = F.Power(constant, F.CN1);
-                return engine.evaluate(
-                    temp.isPlus() ? ((IAST) temp).map(t -> F.Expand(F.Times(inverse, t)))
-                        : F.Expand(F.Times(inverse, temp)));
+                // the polynomial part is multiplied out; the numerator of a partial fraction
+                // stays one sum: (1+x)/((-1+x)*(-1+y)) in y
+                return engine.evaluate(((IAST) temp)
+                    .map(t -> hasDenominatorIn(t, variable) ? F.Times(inverse, t)
+                        : F.Expand(F.Times(inverse, t))));
               }
             }
           }
@@ -1367,9 +1506,18 @@ public class Algebra {
    */
   private static class Denominator extends AbstractFunctionEvaluator {
 
+    /** The least common denominator of the real and the imaginary part. */
+    static IInteger gaussianDenominator(IComplex z) {
+      return z.re().denominator().lcm(z.im().denominator());
+    }
+
     public static IExpr fractionalPartsRational(final IExpr expr, boolean trig) {
       if (expr.isRational()) {
         return ((IRational) expr).denominator();
+      }
+      if (expr instanceof IComplex) {
+        // a Gaussian rational (a + b*I)/d
+        return gaussianDenominator((IComplex) expr);
       }
       Optional<IExpr[]> parts = AlgebraUtil.fractionalParts(expr, trig);
       if (parts.isPresent()) {
@@ -2122,7 +2270,8 @@ public class Algebra {
       IExpr factorization =
           AlgebraUtil.factorComplex(subsPolynomial, varList, S.Times, gaussianIntegers, engine);
 
-      if (factorization.isNIL() || factorization.size() == 2) {
+      if (factorization.isNIL() || factorization.size() == 2
+          || isConstantTimesLinearFactor(factorization, varList, engine)) {
         VariablesSet newVariables = new VariablesSet(subsPolynomial);
         if (newVariables.size() == 1) {
           IAST resultList = QuarticSolver.solve(subsPolynomial, newVariables.firstVariable());
@@ -2140,6 +2289,38 @@ public class Algebra {
       }
       return solveEquationTrigRecursive(factorization, originalVarList, substitutions, varSet,
           solveData, engine);
+    }
+
+    /**
+     * Whether the factorization is a constant times a single factor which is linear in the
+     * variables, like <code>2*(-1/2+v)</code>. Solving that factor for the kernel gives the equation
+     * which is being solved again.
+     */
+    private static boolean isConstantTimesLinearFactor(IExpr factorization, IAST varList,
+        EvalEngine engine) {
+      if (!factorization.isTimes()) {
+        return false;
+      }
+      int dependent = 0;
+      for (IExpr factor : (IAST) factorization) {
+        boolean free = true;
+        for (IExpr variable : varList) {
+          free &= factor.isFree(variable);
+        }
+        if (free) {
+          continue;
+        }
+        if (++dependent > 1 || factor.isPower() || !factor.isPolynomial(varList)) {
+          return false;
+        }
+        for (IExpr variable : varList) {
+          if (!factor.isFree(variable)
+              && !engine.evaluate(F.Exponent(factor, variable)).isOne()) {
+            return false;
+          }
+        }
+      }
+      return dependent == 1;
     }
 
     /**
@@ -3795,6 +3976,10 @@ public class Algebra {
       if (arg.isRational()) {
         return ((IRational) arg).numerator();
       }
+      if (arg instanceof IComplex) {
+        // a Gaussian rational (a + b*I)/d
+        return arg.times(Denominator.gaussianDenominator((IComplex) arg));
+      }
       Optional<IExpr[]> parts = AlgebraUtil.fractionalParts(arg, trig);
       if (parts.isPresent()) {
         return parts.get()[0];
@@ -3893,8 +4078,9 @@ public class Algebra {
    * numbers: <code>0.5*x^2+x</code> is divided like <code>1/2*x^2+x</code>.
    */
   private static boolean isPolynomialStructure(IExpr expr) {
-    return expr.replaceAll(x -> x.isInexactNumber() ? F.C1 : F.NIL).orElse(expr)
-        .isPolynomialStruct();
+    // a Root object is a number, the pure function in it is no part of the polynomial
+    return expr.replaceAll(x -> x.isInexactNumber() || x.isAST(S.Root) ? F.C1 : F.NIL)
+        .orElse(expr).isPolynomialStruct();
   }
 
   /**
@@ -4130,14 +4316,13 @@ public class Algebra {
       }
       try {
         IExpr variable = variables.get(1);
-        if (expr1.isFree(variable) || expr2.isFree(variable)) {
-          IASTAppendable list = F.ListAlloc(2);
-          list.append(F.C1);
-          IASTAppendable subList = F.ListAlloc(2);
-          subList.append(F.C0);
-          subList.append(F.Power(expr2, F.CN1));
-          list.append(subList);
-          return list;
+        // a nonzero constant is a unit: 1 == (1/c)*c + 0*p with the inverse at the constant, at the
+        // first one if both are constants
+        if (expr1.isFree(variable) && !expr1.isZero()) {
+          return F.list(F.C1, F.list(F.Power(expr1, F.CN1), F.C0));
+        }
+        if (expr2.isFree(variable) && !expr2.isZero()) {
+          return F.list(F.C1, F.list(F.C0, F.Power(expr2, F.CN1)));
         }
         if (!expr1.isPolynomial(variables) && !expr2.isPolynomial(variables)) {
           IASTAppendable list = F.ListAlloc(2);
@@ -4159,6 +4344,13 @@ public class Algebra {
           return polynomialExtendedExpr(expr1, expr2, variables, engine);
         }
         GenPolynomial<BigRational>[] result = poly1.egcd(poly2);
+        if (!result[0].isZERO() && !result[0].leadingBaseCoefficient().isONE()) {
+          // a zero argument returns the other one as it stands: make the gcd monic
+          BigRational inverse = result[0].leadingBaseCoefficient().inverse();
+          for (int i = 0; i < 3; i++) {
+            result[i] = result[i].multiply(inverse);
+          }
+        }
         IASTAppendable list = F.ListAlloc(2);
         list.append(jas.rationalPoly2Expr(result[0], true));
         IASTAppendable subList = F.ListAlloc(2);
@@ -5840,6 +6032,11 @@ public class Algebra {
       // true - do trig transformations
       IExpr trig = options[2];
 
+      if (poly.isList()) {
+        // each polynomial of a list separately
+        return ((IAST) poly).map(p -> originalAST.setAtCopy(1, p));
+      }
+
       // PolynomialMod[poly, {m1, m2, ...}] -> apply sequentially.
       if (m.isList()) {
         IAST mList = (IAST) m;
@@ -6234,9 +6431,9 @@ public class Algebra {
         if (divRem == null) {
           return Optional.empty();
         }
-        return Optional.of(new IExpr[] { //
+        return Optional.of(expandRadicalNumbers(new IExpr[] { //
             divRem[0].getExpr(), //
-            divRem[1].getExpr()});
+            divRem[1].getExpr()}, variable));
       } catch (LimitException le) {
         throw le;
       } catch (RuntimeException rex) {
@@ -6245,6 +6442,21 @@ public class Algebra {
         // LOGGER.debug("PolynomialQuotientRemainder.quotientRemainder() failed", rex);
       }
       return Optional.empty();
+    }
+
+    /**
+     * Coefficients which are numbers with radicals multiplied out:
+     * <code>(1/2+Sqrt(5)/2)*(1/2+Sqrt(5)/2)</code> is <code>3/2+Sqrt(5)/2</code>.
+     */
+    private static IExpr[] expandRadicalNumbers(IExpr[] polynomials, IExpr variable) {
+      for (int i = 0; i < polynomials.length; i++) {
+        polynomials[i] = F.subst(polynomials[i],
+            c -> (c.isTimes() || c.isPlus() || c.isPower()) && c.isNumericFunction(true)
+                && c.isFree(variable)
+                && c.has(r -> r.isPower() && r.exponent().isFraction(), true) ? F.evalExpand(c)
+                    : F.NIL);
+      }
+      return polynomials;
     }
 
     public static Optional<IExpr[]> quotientRemainder(final IExpr arg1, IExpr arg2,
@@ -6860,7 +7072,18 @@ public class Algebra {
         }
       }
       if (arg1.isAST()) {
+        IExpr radicals = withoutRadicalContent(arg1, engine);
+        if (radicals.isPresent()) {
+          arg1 = engine.evaluate(radicals);
+          if (!arg1.isAST()) {
+            return arg1;
+          }
+        }
         IExpr together = engine.evaluate(AlgebraUtil.togetherExpr(arg1, engine));
+        IExpr shared = cancelSharedRadical(together, engine);
+        if (shared.isPresent()) {
+          together = shared;
+        }
         if ((together.isTimes() || together.isPower())
             && hasUnexpandedSumFactor(together, engine)) {
           // b/(b*(b*e)/(b*(1-e)+b*e)-...) is b/(b*(1-e)+b*e) after one pass, and 1 after two
@@ -6891,6 +7114,123 @@ public class Algebra {
         return together;
       }
       return arg1;
+    }
+
+    /**
+     * Cancel a radical <code>p^r</code> of a sum <code>p</code> which every term of the numerator
+     * shares with the power of <code>p</code>, or of a rational multiple of <code>p</code>, in the
+     * denominator: <code>(a*Sqrt(1+c)+b*Sqrt(1+c))/(2+2*c)</code> is
+     * <code>(a+b)/(2*Sqrt(1+c))</code>.
+     *
+     * @return {@link F#NIL} if there is no shared radical
+     */
+    private static @AllowNIL IExpr cancelSharedRadical(IExpr fraction, EvalEngine engine) {
+      if (!fraction.isTimes()) {
+        return F.NIL;
+      }
+      IAST factors = (IAST) fraction;
+      for (int j = 1; j < factors.size(); j++) {
+        if (!factors.get(j).isPlus()) {
+          continue;
+        }
+        IAST sum = (IAST) factors.get(j);
+        IExpr radical = radicalFactor(sum.arg1());
+        if (radical.isNIL() || !sum.forAll(term -> {
+          IExpr other = radicalFactor(term);
+          return other.isPresent() && other.equals(radical);
+        })) {
+          continue;
+        }
+        final IExpr p = radical.base();
+        for (int i = 1; i < factors.size(); i++) {
+          IExpr factor = factors.get(i);
+          if (!factor.isPower() || !factor.base().isPlus() || !factor.exponent().isInteger()
+              || !factor.exponent().isNegative()) {
+            continue;
+          }
+          IExpr multiple = factor.base().equals(p) ? F.C1
+              : engine.evaluate(F.Cancel(F.Divide(factor.base(), p)));
+          if (!multiple.isRational()) {
+            continue;
+          }
+          IExpr inverse = engine.evaluate(F.Power(radical, F.CN1));
+          IASTAppendable result = factors.copyAppendable();
+          result.set(j, engine.evaluate(sum.map(term -> F.Times(inverse, term), 1)));
+          result.set(i, F.Power(p, F.Plus(factor.exponent(), radical.exponent())));
+          if (!multiple.isOne()) {
+            result.append(F.Power(multiple, factor.exponent()));
+          }
+          return engine.evaluate(result);
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The first factor <code>p^r</code> of <code>term</code> with a sum <code>p</code> and
+     * <code>0 &lt; r &lt; 1</code>.
+     */
+    private static @AllowNIL IExpr radicalFactor(IExpr term) {
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.List(term)) {
+        if (factor.isPower() && factor.base().isPlus() && factor.exponent().isFraction()
+            && factor.exponent().isPositive()
+            && ((IRational) factor.exponent()).isLT(F.C1)) {
+          return factor;
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * Take the numeric content of the base of a radical out of the radical:
+     * <code>Sqrt(4+4*c)</code> becomes <code>2*Sqrt(1+c)</code> and <code>Sqrt(2+2*c)</code> becomes
+     * <code>Sqrt(2)*Sqrt(1+c)</code>, so that radicals of the same sum agree and cancel. The content
+     * is positive, which keeps the principal branch. Only the radicals which are reached through
+     * sums, products and powers are rewritten, so that held arguments and the arguments of other
+     * functions stay as they are.
+     *
+     * @return {@link F#NIL} if there is no such radical
+     */
+    private static @AllowNIL IExpr withoutRadicalContent(IExpr expr, EvalEngine engine) {
+      if (!expr.isPlus() && !expr.isTimes() && !expr.isPower()) {
+        return F.NIL;
+      }
+      IExpr radical = radicalWithoutContent(expr, engine);
+      if (radical.isPresent()) {
+        return radical;
+      }
+      return ((IAST) expr).map(x -> withoutRadicalContent(x, engine), 1);
+    }
+
+    /**
+     * <code>p^r</code> with the numeric content of the sum <code>p</code> taken out of the radical.
+     *
+     * @return {@link F#NIL} if <code>x</code> isn't such a radical
+     */
+    private static @AllowNIL IExpr radicalWithoutContent(IExpr x, EvalEngine engine) {
+      if (!x.isPower() || !x.base().isPlus() || !x.exponent().isFraction()
+          || x.base().isNumericFunction(true)) {
+        // a radical of constants keeps its form
+        return F.NIL;
+      }
+      IAST sum = (IAST) x.base();
+      IInteger numerators = F.C0;
+      IInteger denominators = F.C1;
+      for (IExpr term : sum) {
+        IExpr coefficient = term.isRational() ? term
+            : term.isTimes() && term.first().isRational() ? term.first() : F.C1;
+        IRational value = (IRational) coefficient;
+        numerators = numerators.gcd(value.numerator());
+        denominators = denominators.lcm(value.denominator());
+      }
+      IExpr content = engine.evaluate(F.Divide(numerators, denominators));
+      if (content.isZero() || content.isOne()) {
+        return F.NIL;
+      }
+      IExpr root = engine.evaluate(F.Power(content, x.exponent()));
+      IExpr inverse = engine.evaluate(F.Power(content, F.CN1));
+      IExpr reduced = engine.evaluate(sum.map(term -> F.Times(inverse, term), 1));
+      return F.Times(root, F.Power(reduced, x.exponent()));
     }
 
     /**

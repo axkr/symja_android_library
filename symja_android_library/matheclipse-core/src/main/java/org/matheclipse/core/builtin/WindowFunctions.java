@@ -51,6 +51,28 @@ public class WindowFunctions {
       S.BlackmanNuttallWindow.setEvaluator(BLACKMAN_NUTTAL);
       S.BlackmanWindow.setEvaluator(BLACKMAN);
       S.DirichletWindow.setEvaluator(DIRICHLET);
+      // the Blackman window with the coefficients 7938, 9240 and 1430 of 18608
+      S.ExactBlackmanWindow.setEvaluator(new ParametricWindow(
+          (x, a) -> F.Times(F.QQ(1L, 9304L),
+              F.Plus(F.ZZ(3969L), F.Times(F.ZZ(4620L), F.Cos(F.Times(F.C2, S.Pi, x))),
+                  F.Times(F.ZZ(715L), F.Cos(F.Times(F.C4, S.Pi, x))))),
+          null));
+      // (1-2*Abs(x))*Cos(2*Pi*Abs(x)) + Sin(2*Pi*Abs(x))/Pi
+      S.BohmanWindow.setEvaluator(new ParametricWindow((x, a) -> F.Plus(
+          F.Times(F.Subtract(F.C1, F.Times(F.C2, F.Abs(x))),
+              F.Cos(F.Times(F.C2, S.Pi, F.Abs(x)))),
+          F.Times(F.Power(S.Pi, F.CN1), F.Sin(F.Times(F.C2, S.Pi, F.Abs(x))))), null)
+              .expansion((x, a) -> pieces(bohman(x, F.CN1), x, bohman(x, F.C1), true)));
+      // 31/50 - 12/25*Abs(x) + 19/50*Cos(2*Pi*x)
+      S.BartlettHannWindow.setEvaluator(new ParametricWindow(
+          (x, a) -> F.Plus(F.QQ(31L, 50L), F.Times(F.QQ(-12L, 25L), F.Abs(x)),
+              F.Times(F.QQ(19L, 50L), F.Cos(F.Times(F.C2, S.Pi, x)))),
+          null).expansion((x, a) -> pieces(bartlettHann(x, F.CN1), x, bartlettHann(x, F.C1), false)));
+      // E^(-2*a*Abs(x))
+      S.PoissonWindow.setEvaluator(new ParametricWindow(
+          (x, a) -> F.Exp(F.Times(F.CN2, a, F.Abs(x))), F.C3)
+              .expansion((x, a) -> pieces(F.Exp(F.Times(F.C2, a, x)), x,
+                  F.Exp(F.Times(F.CN2, a, x)), false)));
       S.FlatTopWindow.setEvaluator(FLAT_TOP);
       S.GaussianWindow.setEvaluator(GAUSSIAN);
       S.HammingWindow.setEvaluator(HAMMING);
@@ -147,6 +169,14 @@ public class WindowFunctions {
       this.defaultParameter = defaultParameter;
     }
 
+    /** The form of <code>FunctionExpand</code>, if it differs from the value inside. */
+    private BinaryOperator<IExpr> expansion;
+
+    private ParametricWindow expansion(BinaryOperator<IExpr> form) {
+      this.expansion = form;
+      return this;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       if (ast.arg1().isRealResult() && (ast.argSize() == 1 || ast.arg2().isRealResult())) {
@@ -157,6 +187,10 @@ public class WindowFunctions {
 
     @Override
     public IExpr functionExpand(IAST ast, EvalEngine engine) {
+      if (expansion != null) {
+        return expansion.apply(ast.arg1(),
+            ast.argSize() == 2 ? ast.arg2() : defaultParameter);
+      }
       return piecewise(ast);
     }
 
@@ -229,6 +263,31 @@ public class WindowFunctions {
                     F.Times(F.C4, F.Cos(F.Times(F.C4, F.Pi, x))))),
             F.LessEqual(F.CN1D2, x, F.C1D2))),
         F.C0); // $$;
+  }
+
+  /**
+   * The pieces of a window with one formula for <code>-1/2 &lt;= x &lt; 0</code> and one for
+   * <code>0 &lt;= x &lt;= 1/2</code>, listed with the negative one first if
+   * <code>negativeFirst</code>.
+   */
+  private static IExpr pieces(IExpr negative, IExpr x, IExpr positive, boolean negativeFirst) {
+    IAST below = F.list(negative, F.And(F.LessEqual(F.CN1D2, x), F.Less(x, F.C0)));
+    IAST above = F.list(positive, F.LessEqual(F.C0, x, F.C1D2));
+    return F.Piecewise(negativeFirst ? F.list(below, above) : F.list(above, below), F.C0);
+  }
+
+  /** The Bartlett-Hann window on the side of <code>x</code> with the sign <code>sign</code>. */
+  private static IExpr bartlettHann(IExpr x, IExpr sign) {
+    return F.Plus(F.QQ(31L, 50L), F.Times(F.QQ(-12L, 25L), sign, x),
+        F.Times(F.QQ(19L, 50L), F.Cos(F.Times(F.C2, S.Pi, x))));
+  }
+
+  /** The Bohman window on the side of <code>x</code> with the sign <code>sign</code>. */
+  private static IExpr bohman(IExpr x, IExpr sign) {
+    return F.Times(F.Power(S.Pi, F.CN1),
+        F.Plus(F.Times(S.Pi, F.Cos(F.Times(F.C2, S.Pi, x))),
+            F.Times(F.CN2, sign, S.Pi, x, F.Cos(F.Times(F.C2, S.Pi, x))),
+            F.Times(sign, F.Sin(F.Times(F.C2, S.Pi, x)))));
   }
 
   public static IExpr dirichletWindow(IExpr x) {

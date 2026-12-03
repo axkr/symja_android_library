@@ -1190,7 +1190,8 @@ public class SeriesFunctions {
      */
     private static @AllowNIL IExpr mapSeriesOverArguments(IExpr currentExpr, IExpr x, IAST iterator,
         EvalEngine engine) {
-      if (!currentExpr.isAST() || !x.isPresent()) {
+      if (!currentExpr.isAST() || !x.isPresent() || currentExpr.isAST(S.Product)) {
+        // the product of the series of the factors over a range isn't the series of the product
         return F.NIL;
       }
       IAST astFunc = (IAST) currentExpr;
@@ -2684,6 +2685,29 @@ public class SeriesFunctions {
           IExpr arg1 = ast.arg1();
           IExpr arg2 = ast.arg2();
           ASTSeriesData seriesData = (ASTSeriesData) arg1;
+          if (arg2.isList() && arg2.argSize() >= 1 && ((IAST) arg2).forAll(IExpr::isRational)) {
+            // {n1, n2, ...}: the coefficient of the series in the first variable, whose coefficients
+            // are series in the next variables
+            IAST orders = (IAST) arg2;
+            IExpr coefficient =
+                engine.evaluate(F.SeriesCoefficient(seriesData, orders.arg1()));
+            if (orders.argSize() == 1) {
+              return coefficient;
+            }
+            IAST rest = orders.rest();
+            if (coefficient instanceof ASTSeriesData) {
+              return engine.evaluate(F.SeriesCoefficient(coefficient, rest));
+            }
+            if (coefficient.isIndeterminate()) {
+              // beyond the order of the series
+              return coefficient;
+            }
+            if (coefficient.isNumber()) {
+              // a constant coefficient: only its 0th coefficient in the other variables is not 0
+              return rest.forAll(IExpr::isZero) ? coefficient : F.C0;
+            }
+            return F.NIL;
+          }
           IExpr list = seriesData.arg3();
           IExpr nminExpr = seriesData.arg4();
           IExpr nmaxExpr = seriesData.arg5();
@@ -2794,6 +2818,14 @@ public class SeriesFunctions {
         return F.Piecewise(F.list(F.list(function, F.Equal(n, F.C0))), F.C0);
       }
 
+      if (n.isInteger() && x0.isZero()) {
+        // one coefficient of a rational function: power series division, no partial fractions
+        IExpr divisionCoeff = rationalDivisionCoefficient(function, x, n.toIntDefault(), engine);
+        if (divisionCoeff.isPresent()) {
+          return divisionCoeff;
+        }
+      }
+
       // Rational Function Expansion Fast-Path ---
       IExpr rationalCoeff = rationalSeriesCoefficient(function, x, x0, n, engine);
       if (rationalCoeff.isPresent()) {
@@ -2816,6 +2848,21 @@ public class SeriesFunctions {
       if (function.isPlus()) {
         IAST plus = (IAST) function;
         return engine.evaluate(plus.mapThread(F.SeriesCoefficient(F.Slot1, F.List(x, x0, n)), 1));
+      }
+
+      final IExpr point = x0;
+      if (n.isInteger() && !n.isNegative()
+          && function.has(y -> isNomeSeriesCall(y, x, point, engine), true)) {
+        // a q-series has no derivatives at q == 0 (EllipticTheta(2, 0, q) has the branch point
+        // of q^(1/4) there), the coefficient is read off the series
+        IExpr series = engine.evaluate(F.Series(function, F.list(x, x0, n)));
+        if (series instanceof ASTSeriesData) {
+          IExpr coefficient = engine.evaluate(F.SeriesCoefficient(series, n));
+          if (coefficient.isPresent() && !coefficient.has(S.Derivative, true)) {
+            return coefficient;
+          }
+        }
+        return F.NIL;
       }
 
       // --- 2. Holonomic Sequence Fast-Path (Fibonacci, ChebyshevU, DifferenceRoot) ---
@@ -3162,6 +3209,271 @@ public class SeriesFunctions {
       }
     }
 
+    /**
+     * Test if <code>expr</code> is <code>EllipticTheta(a, z, q)</code> or
+     * <code>QPochhammer(a, q)</code> with a nome <code>q</code> which depends on <code>x</code>
+     * and vanishes at <code>x0</code>: there the function is a q-series in <code>x</code>.
+     */
+    private static boolean isNomeSeriesCall(IExpr expr, IExpr x, IExpr x0, EvalEngine engine) {
+      if ((expr.isAST(S.EllipticTheta, 4) || expr.isAST(S.QPochhammer, 3))
+          && !expr.last().isFree(x)) {
+        return engine.evalQuiet(F.subst(expr.last(), x, x0)).isZero();
+      }
+      return false;
+    }
+
+    /** The largest order computed term by term by {@link #rationalDivisionCoefficient}. */
+    private static final int MAX_DIVISION_ORDER = 20_000;
+
+    /**
+     * The largest number of terms {@link #rationalDivisionCoefficient} expands a numerator or a
+     * denominator to.
+     */
+    private static final long MAX_DIVISION_TERMS = 10_000L;
+
+    /**
+     * The coefficient of <code>x^n</code> in the expansion of the rational function
+     * <code>function</code> around <code>0</code>, by power series division of the expanded
+     * numerator by the expanded denominator. The denominator is not factored, so a sparse one of
+     * high degree such as <code>1-4*(x+x^8+x^27+x^64)</code> costs <code>n</code> steps. A quotient
+     * whose order is above <code>n</code> gives <code>0</code> without any expansion:
+     * <code>(x/(1-x))^1000</code> at <code>n=10</code>.
+     *
+     * @return {@link F#NIL} if <code>function</code> is no quotient of polynomials in
+     *         <code>x</code>, or if it is too large to expand
+     */
+    private static @AllowNIL IExpr rationalDivisionCoefficient(IExpr function, IExpr x, int n,
+        EvalEngine engine) {
+      if (n == Integer.MIN_VALUE || n > MAX_DIVISION_ORDER) {
+        return F.NIL;
+      }
+      IExpr den = engine.evaluate(F.Denominator(function));
+      if (den.isFree(x)) {
+        return F.NIL;
+      }
+      IExpr num = engine.evaluate(F.Numerator(function));
+      IAST variables = F.list(x);
+      if (!num.isPolynomial(variables) || !den.isPolynomial(variables)) {
+        return F.NIL;
+      }
+      int numOrder = lowerOrder(num, x);
+      int denOrder = exactOrder(den, x, engine);
+      if (numOrder >= 0 && denOrder >= 0 && (long) numOrder - denOrder > n) {
+        return F.C0;
+      }
+      if (termEstimate(num, x) > MAX_DIVISION_TERMS || termEstimate(den, x) > MAX_DIVISION_TERMS) {
+        return F.NIL;
+      }
+      Map<Integer, IExpr> numMap = sparseCoefficients(engine.evaluate(F.Expand(num)), x);
+      Map<Integer, IExpr> denMap = sparseCoefficients(engine.evaluate(F.Expand(den)), x);
+      if (numMap == null || denMap == null || denMap.isEmpty()) {
+        return F.NIL;
+      }
+      int v = java.util.Collections.min(denMap.keySet());
+      long top = (long) n + v;
+      if (top < 0) {
+        return F.C0;
+      }
+      if (top > MAX_DIVISION_ORDER) {
+        return F.NIL;
+      }
+      if (!denMap.values().stream().allMatch(IExpr::isRational)
+          || !numMap.values().stream().allMatch(IExpr::isRational)) {
+        // symbolic coefficients keep the closed forms of the partial fractions
+        return F.NIL;
+      }
+      final int last = (int) top;
+      // den = x^v*(q0 + q1*x + ...)
+      final IRational q0 = (IRational) denMap.get(v);
+      final int[] shifts = new int[denMap.size()];
+      final IRational[] qs = new IRational[denMap.size()];
+      int size = 0;
+      for (Map.Entry<Integer, IExpr> entry : denMap.entrySet()) {
+        int j = entry.getKey() - v;
+        if (j > 0 && j <= last) {
+          shifts[size] = j;
+          qs[size++] = (IRational) entry.getValue();
+        }
+      }
+      final IRational[] c = new IRational[last + 1];
+      for (int k = 0; k <= last; k++) {
+        if ((k & 0xFF) == 0) {
+          engine.checkTimeLimit();
+        }
+        IRational sum = (IRational) numMap.getOrDefault(k, F.C0);
+        for (int i = 0; i < size; i++) {
+          if (shifts[i] <= k) {
+            sum = sum.subtract(qs[i].multiply(c[k - shifts[i]]));
+          }
+        }
+        c[k] = sum.divideBy(q0);
+      }
+      return c[last];
+    }
+
+    /**
+     * The exponents and coefficients of the expanded polynomial <code>poly</code> in
+     * <code>x</code>, or <code>null</code> if an exponent is no non-negative machine integer.
+     */
+    private static Map<Integer, IExpr> sparseCoefficients(IExpr poly, IExpr x) {
+      Map<IExpr, IExpr> coefficientMap = new HashMap<IExpr, IExpr>();
+      IASTAppendable rest = F.ListAlloc(4);
+      try {
+        ExprPolynomialRing.create(poly, x, coefficientMap, rest);
+      } catch (ArithmeticException ae) {
+        return null;
+      }
+      if (rest.argSize() > 0) {
+        return null;
+      }
+      Map<Integer, IExpr> result = new HashMap<Integer, IExpr>();
+      for (Map.Entry<IExpr, IExpr> entry : coefficientMap.entrySet()) {
+        int exponent = entry.getKey().toIntDefault();
+        if (exponent < 0) {
+          return null;
+        }
+        if (!entry.getValue().isZero()) {
+          result.put(exponent, entry.getValue());
+        }
+      }
+      return result;
+    }
+
+    /**
+     * A lower bound of the order of the polynomial <code>poly</code> in <code>x</code> at
+     * <code>0</code>, or <code>-1</code>.
+     */
+    private static int lowerOrder(IExpr poly, IExpr x) {
+      if (poly.equals(x)) {
+        return 1;
+      }
+      if (poly.isFree(x)) {
+        return 0;
+      }
+      if (poly.isTimes()) {
+        long sum = 0;
+        for (IExpr factor : (IAST) poly) {
+          int order = lowerOrder(factor, x);
+          if (order < 0) {
+            return -1;
+          }
+          sum += order;
+        }
+        return sum > Integer.MAX_VALUE ? -1 : (int) sum;
+      }
+      if (poly.isPlus()) {
+        int min = Integer.MAX_VALUE;
+        for (IExpr term : (IAST) poly) {
+          int order = lowerOrder(term, x);
+          if (order < 0) {
+            return -1;
+          }
+          min = Math.min(min, order);
+        }
+        return min;
+      }
+      if (poly.isPower() && poly.exponent().isInteger()) {
+        int e = poly.exponent().toIntDefault();
+        int order = lowerOrder(poly.base(), x);
+        if (e < 0 || order < 0) {
+          return -1;
+        }
+        long product = (long) e * order;
+        return product > Integer.MAX_VALUE ? -1 : (int) product;
+      }
+      return -1;
+    }
+
+    /**
+     * The order of the polynomial <code>poly</code> in <code>x</code> at <code>0</code>, if it is a
+     * product of powers of <code>x</code> and of factors which don't vanish at <code>0</code>,
+     * otherwise <code>-1</code>.
+     */
+    private static int exactOrder(IExpr poly, IExpr x, EvalEngine engine) {
+      if (poly.equals(x)) {
+        return 1;
+      }
+      if (poly.isTimes()) {
+        long sum = 0;
+        for (IExpr factor : (IAST) poly) {
+          int order = exactOrder(factor, x, engine);
+          if (order < 0) {
+            return -1;
+          }
+          sum += order;
+        }
+        return sum > Integer.MAX_VALUE ? -1 : (int) sum;
+      }
+      if (poly.isPower() && poly.exponent().isInteger() && poly.exponent().isPositive()) {
+        int e = poly.exponent().toIntDefault();
+        int order = exactOrder(poly.base(), x, engine);
+        if (e < 0 || order < 0) {
+          return -1;
+        }
+        long product = (long) e * order;
+        return product > Integer.MAX_VALUE ? -1 : (int) product;
+      }
+      IExpr atZero = engine.evaluate(F.subst(poly, x, F.C0));
+      return atZero.isNumber() && !atZero.isZero() ? 0 : -1;
+    }
+
+    /**
+     * An upper bound of the number of terms of the expanded polynomial <code>poly</code>, capped
+     * near <code>Long.MAX_VALUE</code>.
+     */
+    private static long termEstimate(IExpr poly, IExpr x) {
+      if (poly.isFree(x) || !poly.isAST()) {
+        return 1L;
+      }
+      if (poly.isPlus()) {
+        long sum = 0L;
+        for (IExpr term : (IAST) poly) {
+          sum = saturatedAdd(sum, termEstimate(term, x));
+        }
+        return sum;
+      }
+      if (poly.isTimes()) {
+        long product = 1L;
+        for (IExpr factor : (IAST) poly) {
+          product = saturatedMultiply(product, termEstimate(factor, x));
+        }
+        return product;
+      }
+      if (poly.isPower() && poly.exponent().isInteger()) {
+        long base = termEstimate(poly.base(), x);
+        if (base <= 1L) {
+          return 1L;
+        }
+        if (base > MAX_DIVISION_TERMS) {
+          // a positive power has at least as many terms as its base
+          return Long.MAX_VALUE;
+        }
+        int e = poly.exponent().toIntDefault();
+        if (e < 0) {
+          return Long.MAX_VALUE;
+        }
+        // the number of monomials of degree e in base variables: Binomial(e+base-1, base-1)
+        double count = 1.0;
+        for (long i = 1; i < base && count < 1e18; i++) {
+          count = count * (e + i) / i;
+        }
+        return count >= 1e18 ? Long.MAX_VALUE : Math.round(count);
+      }
+      return 1L;
+    }
+
+    private static long saturatedAdd(long a, long b) {
+      long sum = a + b;
+      return sum < 0L ? Long.MAX_VALUE : sum;
+    }
+
+    private static long saturatedMultiply(long a, long b) {
+      if (a != 0L && b > Long.MAX_VALUE / a) {
+        return Long.MAX_VALUE;
+      }
+      return a * b;
+    }
+
     private static @AllowNIL IExpr rationalSeriesCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,
         EvalEngine engine) {
       IExpr den = engine.evaluate(F.Denominator(function));
@@ -3326,6 +3638,10 @@ public class SeriesFunctions {
         }
 
         IExpr g0 = engine.evaluate(F.subst(gExpr, x, x0));
+        if (!engine.evalQuiet(F.unaryAST1(fHead, g0)).isSpecialsFree()) {
+          // a singularity of the outer function: no derivatives there
+          return F.NIL;
+        }
 
         IASTAppendable gDerivs = F.ListAlloc(nInt);
         IExpr currentGDeriv = gExpr;
@@ -3356,9 +3672,55 @@ public class SeriesFunctions {
       return F.NIL;
     }
 
+    /** The functions whose coefficient at a singular point is being read off their series. */
+    private static final ThreadLocal<java.util.Set<IExpr>> SINGULAR_GUARD =
+        ThreadLocal.withInitial(java.util.HashSet::new);
+
+    /** The largest order which is read off the series at a singular point. */
+    private static final int MAX_LAURENT_ORDER = 1000;
+
+    /**
+     * The coefficient at a point where the function has no value, as at a pole: the derivatives
+     * there give no coefficients, the Laurent (or Puiseux) series does.
+     *
+     * @return {@link F#NIL} if there is no series with plain coefficients, as at an essential
+     *         singularity
+     */
+    private static @AllowNIL IExpr laurentCoefficient(IExpr function, IExpr x, IExpr x0, int n,
+        EvalEngine engine) {
+      final IExpr key = F.List(function, x, x0);
+      // the series asks for coefficients itself
+      if (Math.abs(n) > MAX_LAURENT_ORDER || !SINGULAR_GUARD.get().add(key)) {
+        return F.NIL;
+      }
+      try {
+        ASTSeriesData series =
+            ASTSeriesData.seriesDataRecursive(function, x, x0, Math.max(n, 0) + 1, engine);
+        // arg3() are the coefficients; coefficientList() is the polynomial in x for x0 != 0
+        if (series == null || !series.arg3().isFree(
+            e -> e instanceof ASTSeriesData || e.isIndeterminate() || e.isDirectedInfinity()
+                || e == S.O || e == S.SeriesData || e == S.SeriesCoefficient || e == S.Limit
+                || e.equals(x),
+            true)) {
+          return F.NIL;
+        }
+        final int index = n * series.puiseuxDenominator();
+        if (index >= series.truncateOrder()) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Together(series.coefficient(index)));
+      } finally {
+        SINGULAR_GUARD.get().remove(key);
+      }
+    }
+
     private static @AllowNIL IExpr taylorCoefficient(IExpr function, IExpr x, IExpr x0, IExpr n,
         EvalEngine engine) {
       final int nInt = n.toIntDefault();
+      if (n.isInteger() && F.isPresent(nInt)
+          && !engine.evalQuiet(F.subst(function, x, x0)).isSpecialsFree()) {
+        return laurentCoefficient(function, x, x0, nInt, engine);
+      }
       if (nInt < 0) {
         return F.NIL;
       }
@@ -3381,12 +3743,38 @@ public class SeriesFunctions {
       }
 
       IExpr derivedFunction = S.D.of(engine, function, F.list(x, n));
+      if (!derivedFunction.isFree(S.D, true) && function.isFree(S.D, true)) {
+        // an unevaluated derivative gives no coefficient when x0 is substituted into it
+        return F.NIL;
+      }
       // Same reason as the nInt == 0 branch above, and the same shape every other
       // substitution in this file uses.
       IExpr substituted = engine.evaluate(F.subst(derivedFunction, x, x0));
+      if (nInt < 5 && function.isFree(S.Derivative, true)
+          && substituted.has(y -> isBuiltinDerivativeCall(y), true)) {
+        // derivatives of a built-in function like QPochhammer(z/7,1/7) at the point aren't known,
+        // its series may know the coefficient; an undefined f(x) keeps its derivatives
+        IExpr seriesExp = engine.evaluate(F.Series(function, F.List(x, x0, n)));
+        if (seriesExp instanceof ASTSeriesData) {
+          IExpr coefficient = ((ASTSeriesData) seriesExp)
+              .coefficient(nInt * ((ASTSeriesData) seriesExp).puiseuxDenominator());
+          if (coefficient.isFree(S.Derivative, true)) {
+            return engine.evaluate(F.Together(coefficient));
+          }
+        }
+      }
 
       IExpr rawCoefficient = engine.evaluate(F.Times(F.Power(F.Factorial(n), F.CN1), substituted));
       return engine.evaluate(F.Together(F.ExpandAll(rawCoefficient)));
+    }
+
+    /** <code>true</code> for <code>Derivative(n1, ...)[h][args]</code> of a built-in function h. */
+    private static boolean isBuiltinDerivativeCall(IExpr expr) {
+      if (!expr.isAST() || !expr.head().isAST1()) {
+        return false;
+      }
+      IAST derivative = (IAST) expr.head();
+      return derivative.head().isAST(S.Derivative) && derivative.arg1().isBuiltInSymbol();
     }
 
     private static @AllowNIL IExpr specialFunctionCoefficient(IAST function, IExpr x, IExpr x0, IExpr n) {

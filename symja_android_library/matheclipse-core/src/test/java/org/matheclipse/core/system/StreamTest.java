@@ -26,6 +26,79 @@ public class StreamTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testUncompressPackedNumericArrays() {
+    // NumericArray streams with the type string immediately following the packed payload.
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVGSBRGGZgYGSoZ/jPECwIZIbmFWem56WmeOaVpKanFhmaAQD4Mg/B\"))", // UnsignedInteger16
+        "{{0,1},{127,255}}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVeSBRGAYBRiCuB+L/QBwsCCRC84oz0/NSUzzzSlLTU4uMjQA40w/F\"))", // UnsignedInteger32
+        "{{0,1},{127,255}}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVOSBRGIaABnsGhn9ODAz1zsFsQG5QamKOsREAsX4Mcw==\"))", // Real32
+        "{{0.0,1.0},{127.0,255.0}}");
+    check("Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVSYxAAWYg/s/AGMwBpD3zSlLTU4ssACo0C8U=\"))", // Integer8
+        "{-1,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVGYxAAWYg/v+fgYGRIZgTyPTMK0lNTy0yNAMAYvMM+g==\"))", // Integer16
+        "{-1,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVeYxAAWYg/g8EQIoBxA/mBBKeeSWp6alFxkYAywgO/A==\"))", // Integer32
+        "{-1,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVGYxAAWYGMGj4/z9YEEiH5hVnpuelpnjmlaSmpxYZmgEA4dUQvg==\"))", // unsigned16max
+        "{0,32768,65535}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gESfqW5qUWZyY5FRYmVeYxAAWYGOGj4DwTBgkBWaF5xZnpeaopnXklqemqRsREAQy8SwA==\"))", // unsigned32max
+        "{0,2147483648,4294967295}");
+  }
+
+  @Test
+  public void testUncompressRawArraySignedness() {
+    // RawArray[type, data] names its type before the data: the type decides the signedness
+    check("Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBII5nXklqemqRRRIjkMMMxP8ZGAH8gAoY\"))", // Integer8
+        "{-1,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBAkBOaF5xZnpeaopnXklqemqRRRIjUJAZiP8zMAIAejANXQ==\"))", // UnsignedInteger8
+        "{255,0,1}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBgkBOaF5xZnpeaopnXklqemqRoVkGI1CUmQEMGv7/BwCwJA8R\"))", // UnsignedInteger16
+        "{0,32768,65535}");
+    check(
+        "Normal(Uncompress(\"1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBgkBOaF5xZnpeaopnXklqemqRsVEeI1CUmQEOGv4DAQAD8hET\"))", // UnsignedInteger32
+        "{0,2147483648,4294967295}");
+  }
+
+  @Test
+  public void testUncompressPackedArrayTokens() {
+    check("Uncompress(\"1:eJxTTMoPSmJkYGBgBmKGhv8AGNEDKg==\")", // b
+        "{0,128,255}");
+    check(
+        "Uncompress(\"1:eJxTTMoPSmNiYGAoZgESPpnFJUmMQAYzEDM0/M/UAlIAdOcGOA==\")", // packed array followed by another expression
+        "{{0,128,255},42}");
+    check("Uncompress(\"1:eJxTTMoPymBkYGBgZgCDhv//ASCqBC8=\")", // h
+        "{0,-32768,-1}");
+    check(
+        "Uncompress(\"1:eJxTTMoPSmNiYGAoZgESPpnFJRmMQAYzAxg0/P+fqQWkAYlKBz0=\")", // packed array followed by another expression
+        "{{0,-32768,-1},42}");
+    check("Uncompress(\"1:eJxTTMoPymNkYGBgZoCDhv9AAAAzRwYz\")", // n
+        "{0,-2147483648,-1}");
+    check(
+        "Uncompress(\"1:eJxTTMoPSmNiYGAoZgESPpnFJXmMQAYzAxw0/AeCTC0gCwC03QlB\")", // packed array followed by another expression
+        "{{0,-2147483648,-1},42}");
+  }
+
+  @Test
+  public void testUncompressTruncatedPackedArrays() {
+    check("Quiet(Uncompress(\"1:eJxTTMoPymBkYGBgYgABABVjAbA=\"))", // h
+        "Uncompress(1:eJxTTMoPymBkYGBgYgABABVjAbA=)");
+    check("Quiet(Uncompress(\"1:eJxTTMoPymNkYGBgYoAAABkRAbY=\"))", // n
+        "Uncompress(1:eJxTTMoPymNkYGBgYoAAABkRAbY=)");
+    check("Quiet(Uncompress(\"1:eJxTTMoPymFkYGBgYoAAABj3AbQ=\"))", // l
+        "Uncompress(1:eJxTTMoPymFkYGBgYoAAABj3AbQ=)");
+  }
+
+  @Test
   public void testCompressUncompress() {
     check("str = Compress(Expand((a+b)^3))", //
         "1:eJxTTMoPSmNhYGAoBhEFOaXFaUwgHiuIl1+eWlTMCGQlZjIDyTRmmExJZm5qMUQMq2qwIIiZhE0PRBE2nUlgndhlQDoBeBkdqw==");

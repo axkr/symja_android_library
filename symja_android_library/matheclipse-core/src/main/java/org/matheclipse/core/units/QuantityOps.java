@@ -1,5 +1,6 @@
 package org.matheclipse.core.units;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -34,7 +35,7 @@ public final class QuantityOps {
    * right magnitude is converted. Returns {@code F.NIL} on incompatible units (caller reports
    * {@code Quantity::compat}).
    */
-  public static IExpr plus(IAST q1, IAST q2, EvalEngine engine) {
+  public static @AllowNIL IExpr plus(IAST q1, IAST q2, EvalEngine engine) {
     IExpr u1 = q1.arg2();
     IExpr u2 = q2.arg2();
     // WMA temperature rules apply even for identical units: 20 degC + 5 degC = 571.3 K
@@ -112,7 +113,7 @@ public final class QuantityOps {
   /**
    * Absorbs a non-quantity factor into the magnitude: {@code a*Quantity(m,u) -> Quantity(a*m,u)}.
    */
-  public static IExpr timesScalar(IAST quantity, IExpr scalar, EvalEngine engine) {
+  public static @AllowNIL IExpr timesScalar(IAST quantity, IExpr scalar, EvalEngine engine) {
     if (!scalar.isOne() && isAbsoluteTemperature(quantity)) {
       // an absolute temperature has no absolute zero at its origin, so a scalar factor must not
       // be pushed into the magnitude: -Quantity(3, "DegreesCelsius") keeps the sign outside
@@ -132,7 +133,7 @@ public final class QuantityOps {
    * <em>difference</em> expressed in the difference unit of the first temperature. Rewrites the
    * first such pair found in a {@code Plus(...)} expression; {@code F.NIL} if none applies.
    */
-  public static IExpr temperatureSubtraction(IAST plus, EvalEngine engine) {
+  public static @AllowNIL IExpr temperatureSubtraction(IAST plus, EvalEngine engine) {
     for (int i = 1; i < plus.size(); i++) {
       IExpr positive = plus.get(i);
       if (!positive.isQuantity() || !isAbsoluteTemperature((IAST) positive)) {
@@ -186,7 +187,7 @@ public final class QuantityOps {
    * Raises a quantity to a rational power: {@code Quantity(m,u)^p -> Quantity(m^p, u^p)}. Exponent
    * {@code 0} gives {@code 1}; non-rational exponents return {@code F.NIL}.
    */
-  public static IExpr power(IAST quantity, IExpr exponent, EvalEngine engine) {
+  public static @AllowNIL IExpr power(IAST quantity, IExpr exponent, EvalEngine engine) {
     if (exponent.isZero()) {
       return F.C1;
     }
@@ -259,7 +260,7 @@ public final class QuantityOps {
   }
 
   /** Equality after unit conversion; {@code F.NIL} when incompatible or undecidable. */
-  public static IExpr equalsExpr(IAST q1, IAST q2, EvalEngine engine) {
+  public static @AllowNIL IExpr equalsExpr(IAST q1, IAST q2, EvalEngine engine) {
     IExpr m2 = magnitudeInFirstUnit(q1, q2, engine);
     if (m2.isNIL()) {
       return F.NIL;
@@ -272,6 +273,28 @@ public final class QuantityOps {
       return difference.isZero() ? S.True : S.False;
     }
     return F.NIL;
+  }
+
+  /**
+   * Equality of a quantity and a number: with numeric magnitude and number, a dimensionless
+   * quantity equals the number it stands for. A quantity with a dimension is not compared with a
+   * number.
+   *
+   * @return {@link S#True}, {@link S#False} or {@code F.NIL} if not decided
+   */
+  public static @AllowNIL IExpr equalsNumber(IAST quantity, IExpr number, EvalEngine engine) {
+    if (!quantity.arg1().isNumericFunction(true) || !number.isNumericFunction(true)) {
+      return F.NIL;
+    }
+    java.util.Map<String, org.matheclipse.core.interfaces.IRational> dimensions = Units.dimensions(quantity.arg2());
+    if (dimensions == null) {
+      return F.NIL;
+    }
+    if (!dimensions.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr result = engine.evaluate(F.Equal(toBaseMagnitude(quantity, engine), number));
+    return result.isTrue() || result.isFalse() ? result : F.NIL;
   }
 
   /** The magnitude of the quantity converted to SI base units (replaces the old valueSI()). */

@@ -60,6 +60,7 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractTrigArg1;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.eval.interfaces.INumeric;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -615,6 +616,13 @@ public final class NumberTheory {
         }
       }
       if (n.equals(k)) {
+        if (n.isIndeterminate()) {
+          return S.Indeterminate;
+        }
+        if (n.isDirectedInfinity()) {
+          // Binomial(n, n) is 1 for every n, but no value at infinity follows from that
+          return F.NIL;
+        }
         return F.C1;
       }
 
@@ -2189,6 +2197,10 @@ public final class NumberTheory {
           // The argument `1` in `2` should be nonzero.
           return Errors.printMessage(S.Divisible, "divz", F.list(ast.get(i), ast), engine);
         }
+      }
+      if (ast.exists(x -> x.isDirectedInfinity() || x.isIndeterminate())) {
+        // 2/Infinity is 0, but no integer is a multiple of Infinity
+        return F.NIL;
       }
       if (ast.argSize() > 2) {
         // Divisible(n1, n2, n3, ...): each argument is divisible by the next one
@@ -6979,7 +6991,8 @@ public final class NumberTheory {
    * 1/4+I*33333/100000
    * </pre>
    */
-  public static final class Rationalize extends AbstractCoreFunctionEvaluator {
+  public static final class Rationalize extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     /**
      * The exact rational value of every inexact number in <code>expr</code>: unlike

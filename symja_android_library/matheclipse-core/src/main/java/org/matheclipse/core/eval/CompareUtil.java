@@ -88,6 +88,37 @@ public class CompareUtil {
   }
 
   /**
+   * The sign of a real numeric expression as {@link #numericSign(IExpr, EvalEngine)} gives it; a
+   * value which cannot be told from zero is decided exactly if it is an algebraic number, a
+   * combination of rationals and their radicals: <code>Sqrt(5+2*Sqrt(6))-Sqrt(2)-Sqrt(3)</code> is
+   * <code>0</code>, whatever the rounding errors of its numeric values are.
+   */
+  public static int numericSignOrExactZero(final IExpr x, EvalEngine engine) {
+    final int sign = numericSign(x, engine);
+    if (sign == UNCERTAIN && isRadicalExpression(x)) {
+      final IExpr reduced = engine.evalQuiet(F.RootReduce(x));
+      if (reduced.isZero()) {
+        return 0;
+      }
+    }
+    return sign;
+  }
+
+  /** Is <code>x</code> built from rationals with sums, products and rational powers? */
+  private static boolean isRadicalExpression(IExpr x) {
+    if (x.isRational()) {
+      return true;
+    }
+    if (x.isPower()) {
+      return x.exponent().isRational() && isRadicalExpression(x.base());
+    }
+    if (x.isPlus() || x.isTimes()) {
+      return ((IAST) x).forAll(CompareUtil::isRadicalExpression);
+    }
+    return false;
+  }
+
+  /**
    * The sign of <code>a0 - a1</code> for two real numeric operands, with the certainty of
    * {@link #numericSign(IExpr, EvalEngine)}: the difference is only evaluated when the machine
    * values of the operands cannot tell them apart.
@@ -317,18 +348,39 @@ public class CompareUtil {
     return difference <= 1.0e-10 * scale;
   }
 
-  /** The largest absolute machine value of the terms of a sum, <code>0.0</code> for no sum. */
+  /**
+   * The largest absolute machine value of the terms of a sum, <code>0.0</code> for no sum. For a
+   * product with a sum among its factors the product of the sizes of the factors, each the size of
+   * its largest term: the cancellation in <code>10^20*(Pi-80143857/25510582)</code> is relative to
+   * <code>10^20*Pi</code>.
+   */
   private static double largestTerm(IExpr a, EvalEngine engine) {
+    if (a.isTimes() && ((IAST) a).exists(IExpr::isPlus)) {
+      IAST times = (IAST) a;
+      double product = 1.0;
+      for (int i = 1; i < times.size(); i++) {
+        IExpr factor = times.get(i);
+        double size = factor.isPlus() ? largestTerm(factor, engine) : 0.0;
+        IExpr value = engine.evalNumericFunction(factor);
+        if (value.isNumber()) {
+          size = Math.max(size, ((INumber) value).abs().evalf());
+        }
+        product *= size;
+      }
+      return Double.isFinite(product) ? product : 0.0;
+    }
     double scale = 0.0;
     if (a.isPlus()) {
       IAST plus = (IAST) a;
       for (int i = 1; i < plus.size(); i++) {
+        // a term which is a product with a sum has the size of its largest terms
+        double abs = plus.get(i).isTimes() ? largestTerm(plus.get(i), engine) : 0.0;
         IExpr term = engine.evalNumericFunction(plus.get(i));
         if (term.isNumber()) {
-          double abs = ((INumber) term).abs().evalf();
-          if (abs > scale) {
-            scale = abs;
-          }
+          abs = Math.max(abs, ((INumber) term).abs().evalf());
+        }
+        if (abs > scale) {
+          scale = abs;
         }
       }
     }
@@ -860,6 +912,9 @@ public class CompareUtil {
     final IAST variables = varSet.getVarList();
     final IAST terms = function.isPlus() ? function : F.List(function);
     final ThreadLocalRandom random = ThreadLocalRandom.current();
+    // a logarithm or a root takes its principal value, which changes far from the real axis
+    final boolean hasPrincipalValue =
+        function.has(x -> x.isLog() || (x.isPower() && x.exponent().isFraction()), true);
     int zeros = 0;
     int undecided = 0;
     for (int trial = 0; trial < PRECISE_SAMPLES + 6 && zeros < PRECISE_SAMPLES; trial++) {
@@ -872,6 +927,10 @@ public class CompareUtil {
           boolean above = trial == 0 || (trial >= 2 && (i + trial) % 2 == 0);
           rules.append(F.Rule(variables.get(i),
               F.CC(F.QQ(-(5 + re), 13), F.QQ(above ? 1 : -1, 60 + im))));
+        } else if (trial < 6 && hasPrincipalValue) {
+          // farther from the real axis than Pi, above and below: Log(E^x) == x ends there
+          rules.append(F.Rule(variables.get(i),
+              F.CC(F.QQ(re - 15, 13), F.QQ(trial == 4 ? 60 + im : -60 - im, 13))));
         } else {
           rules.append(F.Rule(variables.get(i), F.CC(F.QQ(random.nextBoolean() ? re : -re, 13),
               F.QQ(random.nextBoolean() ? im : -im, 17))));
@@ -1009,6 +1068,93 @@ public class CompareUtil {
     return variable;
   }
 
+  /**
+   * Whether the expression has a value at a generic rational point which is clearly not 0: the
+   * values at machine precision and at 30 digits agree. A rounding residue of an expression which
+   * is 0 changes with the precision. Only for single-valued functions: a value which isn't 0 then
+   * proves that the function isn't 0, while a root of a variable expression or a Log can sit on
+   * another branch at the point. A value of 0, a pole or an expression with other functions
+   * decides nothing.
+   */
+  private static boolean isNonzeroAtGenericPoint(IAST function, IAST variables,
+      EvalEngine engine) {
+    if (variables.argSize() == 0 || function.leafCount() > Config.MAX_POSSIBLE_ZERO_LEAFCOUNT
+        || !isSingleValued(function, variables)) {
+      return false;
+    }
+    try {
+      IASTAppendable rules = F.ListAlloc(variables.argSize());
+      for (int i = 1; i < variables.size(); i++) {
+        // distinct values: x-y is not 0
+        rules.append(F.Rule(variables.get(i), F.QQ(6180 + 1173 * i, 10000)));
+      }
+      IExpr atPoint = function.replaceAll(rules).orElse(function);
+      IExpr machine = engine.evalQuiet(F.N(atPoint));
+      if (!machine.isNumber() || !machine.isInexactNumber()) {
+        return false;
+      }
+      double size = ((INumber) machine).complexNumValue().dabs();
+      if (!Double.isFinite(size) || size == 0.0) {
+        return false;
+      }
+      // N(expr, 30) leaves its significant figures for the output of its own value
+      final int oldSignificantFigures = engine.getSignificantFigures();
+      IExpr precise;
+      try {
+        precise = engine.evalQuiet(F.N(atPoint, F.ZZ(30)));
+      } finally {
+        engine.setSignificantFigures(oldSignificantFigures);
+      }
+      if (!precise.isNumber() || !precise.isInexactNumber()) {
+        return false;
+      }
+      double difference =
+          ((INumber) precise).subtract((INumber) machine).complexNumValue().dabs();
+      return Double.isFinite(difference) && difference < 1.0e-8 * size;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return false;
+    }
+  }
+
+  /**
+   * Whether every function in the expression is single-valued: sums, products, integer powers,
+   * powers of constants, exponentials and the trigonometric and hyperbolic functions.
+   */
+  private static boolean isSingleValued(IExpr expr, IAST variables) {
+    return expr.isFree(x -> {
+      if (!x.isAST()) {
+        return false;
+      }
+      if (x.isPower()) {
+        // E^u and u^n are single-valued, a root of a variable expression isn't
+        return !(x.exponent().isInteger() || x.base() == S.E
+            || x.base().isFree(v -> variables.contains(v), true));
+      }
+      switch (x.headID()) {
+        case ID.Plus:
+        case ID.Times:
+        case ID.Sin:
+        case ID.Cos:
+        case ID.Tan:
+        case ID.Cot:
+        case ID.Sec:
+        case ID.Csc:
+        case ID.Sinh:
+        case ID.Cosh:
+        case ID.Tanh:
+        case ID.Coth:
+        case ID.Sech:
+        case ID.Csch:
+        case ID.Exp:
+          return false;
+        default:
+          // a constant like Sqrt(3) or Log(2) is no function of the variables
+          return !x.isFree(v -> variables.contains(v), true);
+      }
+    }, true);
+  }
+
   public static boolean isPossibleZeroQ(IAST function, boolean fastTest, double tolerance,
       EvalEngine engine) {
     if (function.isConditionalExpression()) {
@@ -1057,6 +1203,11 @@ public class CompareUtil {
         // an inexact one has the digits it has, and the tolerance is the test.
         return function.has(x -> x.isInexactNumber(), true)
             || isZeroWithRisingPrecision(function, true, engine);
+      }
+
+      if (isNonzeroAtGenericPoint(function, varSet.getVarList(), engine)) {
+        // the symbolic rewrites below cost far more than one numerical value: 3+Tan((2+k)*Pi/5)
+        return false;
       }
 
       boolean expandedAll = false;

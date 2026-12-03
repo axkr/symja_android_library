@@ -48,6 +48,7 @@ import org.matheclipse.core.eval.interfaces.AbstractArg1;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -2065,7 +2066,8 @@ public final class BooleanFunctions {
     }
   }
 
-  private static class BooleanVariables extends AbstractCoreFunctionEvaluator {
+  private static class BooleanVariables extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
@@ -2193,6 +2195,14 @@ public final class BooleanFunctions {
         IExpr[] expanded) {
       if (a1.isQuantity() && a2.isQuantity()) {
         return BooleanFunctions.quantityEquals((IAST) a1, (IAST) a2);
+      }
+      if (a1.isQuantity() || a2.isQuantity()) {
+        IExpr result = a1.isQuantity()
+            ? org.matheclipse.core.units.QuantityOps.equalsNumber((IAST) a1, a2, engine)
+            : org.matheclipse.core.units.QuantityOps.equalsNumber((IAST) a2, a1, engine);
+        if (result.isPresent()) {
+          return result;
+        }
       }
       if ((a1.isExactNumber() || a1.isString()) && (a2.isExactNumber() || a2.isString())) {
         return a1.equals(a2) ? S.True : S.False;
@@ -2485,7 +2495,15 @@ public final class BooleanFunctions {
   }
 
   private static class Greater extends AbstractCoreFunctionEvaluator
-      implements ITernaryComparator, IComparatorFunction {
+      implements ITernaryComparator, IComparatorFunction, IEvaluatedArguments {
+
+    @Override
+    public boolean isEvaluatedArgument(IAST ast, int position) {
+      // the comparison evaluates two or more arguments itself, after nested comparisons are
+      // flattened; a single one may stand for several: x = Sequence(2, 1); Less(x)
+      return ast.argSize() == 1;
+    }
+
     // CPD-OFF mirrored comparison and Max/Min evaluators, each with its own assumption handling
     public static final Greater CONST = new Greater();
 
@@ -3539,6 +3557,42 @@ public final class BooleanFunctions {
     public void setUp(final ISymbol newSymbol) {}
   }
 
+  /**
+   * The arguments of a <code>Max</code> (or <code>Min</code>) with every interval replaced by its
+   * largest (or smallest) value, so that intervals compare with each other and with numbers:
+   * <code>Max(Interval({1,3}), Interval({2,7}))</code> is <code>7</code>.
+   *
+   * @param args the flattened arguments
+   * @param max <code>true</code> for <code>Max</code>, <code>false</code> for <code>Min</code>
+   * @return the new arguments, or {@link F#NIL} if there is no interval which could be replaced
+   */
+  private static @AllowNIL IASTAppendable intervalExtremes(IAST args, boolean max) {
+    IASTAppendable result = F.NIL;
+    for (int i = 1; i < args.size(); i++) {
+      final IExpr arg = args.get(i);
+      IExpr extreme = F.NIL;
+      if (arg.isInterval()) {
+        extreme = max ? IntervalSym.max((IAST) arg) : IntervalSym.min((IAST) arg);
+      } else if (arg.isIntervalData()) {
+        try {
+          IAST intervalData = IntervalDataSym.normalize((IAST) arg);
+          extreme = max
+              ? F.eval(F.mapFunction(S.Max, intervalData, list -> ((IAST) list).arg4()))
+              : F.eval(F.mapFunction(S.Min, intervalData, list -> ((IAST) list).arg1()));
+        } catch (ArgumentTypeException e) {
+          extreme = F.NIL;
+        }
+      }
+      if (extreme.isPresent()) {
+        if (result.isNIL()) {
+          result = args.copyAppendable();
+        }
+        result.set(i, extreme);
+      }
+    }
+    return result;
+  }
+
   private static class Max extends Min {
     // CPD-OFF mirrored comparison and Max/Min evaluators, each with its own assumption handling
     private final static ISymbol MAX_DUMMY_SYMBOL = F.Dummy("$Max");
@@ -3562,21 +3616,14 @@ public final class BooleanFunctions {
         if (ast.isAST0()) {
           return F.CNInfinity;
         }
-        if (ast.arg1().isInterval()) {
-          return IntervalSym.max((IAST) ast.arg1());
-        }
-        if (ast.arg1().isIntervalData()) {
-          try {
-            IAST intervalData = IntervalDataSym.normalize((IAST) ast.arg1());
-            return F.eval(F.mapFunction(S.Max, intervalData, list -> ((IAST) list).arg4()));
-          } catch (ArgumentTypeException e) {
-            return F.NIL;
-          }
-        }
-
         int allocSize = F.allocLevel1(ast, x -> x.isList());
         IASTAppendable result = F.ast(S.Max, allocSize);
         evaled = flattenListRecursive(ast, result, engine) || evaled;
+        final IASTAppendable extremes = intervalExtremes(result, true);
+        if (extremes.isPresent()) {
+          result = extremes;
+          evaled = true;
+        }
         final IAST nonReal = nonRealArguments(result, engine);
         if (nonReal.isPresent()) {
           return unorderedArguments(original, ast, result, nonReal, engine);
@@ -3707,21 +3754,14 @@ public final class BooleanFunctions {
         if (ast.isAST0()) {
           return F.CInfinity;
         }
-        if (ast.arg1().isInterval()) {
-          return IntervalSym.min((IAST) ast.arg1());
-        }
-        if (ast.arg1().isIntervalData()) {
-          try {
-            IAST intervalData = IntervalDataSym.normalize((IAST) ast.arg1());
-            return F.eval(F.mapFunction(S.Min, intervalData, list -> ((IAST) list).arg1()));
-          } catch (ArgumentTypeException e) {
-            return F.NIL;
-          }
-        }
-
         int allocSize = F.allocLevel1(ast, x -> x.isList());
         IASTAppendable result = F.ast(S.Min, allocSize);
         evaled = flattenListRecursive(ast, result, engine) || evaled;
+        final IASTAppendable extremes = intervalExtremes(result, false);
+        if (extremes.isPresent()) {
+          result = extremes;
+          evaled = true;
+        }
         final IAST nonReal = nonRealArguments(result, engine);
         if (nonReal.isPresent()) {
           return unorderedArguments(original, ast, result, nonReal, engine);
@@ -4638,7 +4678,7 @@ public final class BooleanFunctions {
 
   // CPD-OFF mirrored logic and comparison evaluators
   private static final class SameQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate, IComparatorFunction {
+      implements IPredicate, IComparatorFunction, IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.size() > 2) {
@@ -4937,7 +4977,7 @@ public final class BooleanFunctions {
 
   // CPD-OFF mirrored logic and comparison evaluators
   private static final class UnsameQ extends AbstractCoreFunctionEvaluator
-      implements IPredicate, IComparatorFunction {
+      implements IPredicate, IComparatorFunction, IEvaluatedArguments {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.size() > 2) {

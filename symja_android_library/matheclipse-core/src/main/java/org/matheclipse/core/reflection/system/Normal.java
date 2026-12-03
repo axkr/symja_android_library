@@ -62,9 +62,19 @@ public final class Normal extends AbstractFunctionEvaluator {
         return substituted;
       }
     }
+    if (arg1.isAST(S.ContinuousWaveletData, 5)
+        && (heads.isAST0() || heads.exists(y -> y == S.ContinuousWaveletData))) {
+      // the coefficient rules
+      return arg1.first();
+    }
+    if (arg1.isAST(S.DiscreteWaveletData, 5)
+        && (heads.isAST0() || heads.exists(y -> y == S.DiscreteWaveletData))) {
+      // the rules {wind -> coefficients, ...}
+      return arg1.first();
+    }
     if (arg1.isAST(S.TemporalData, 5)
         && (heads.isAST0() || heads.exists(y -> y == S.TemporalData))) {
-      // the path {{t1, x1}, {t2, x2}, ...} of a time series
+      // the path {{t1, x1}, {t2, x2}, ...} of a time series, the list of the paths of other data
       IExpr path = TemporalData.normal(arg1, engine);
       if (path.isPresent()) {
         return path;

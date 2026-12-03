@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
@@ -119,13 +120,52 @@ public class PolynomialFunctions {
    * free of the cancellation of its expanded form.
    */
   /**
+   * The largest degree for which a polynomial function at inexact numbers is evaluated by its
+   * recurrence: the recurrences are linear in the degree, a million steps in machine precision take
+   * about a second.
+   */
+  static final double MAX_RECURRENCE_DEGREE = 1.0e7;
+
+  /**
    * The degree of a polynomial function at inexact arguments: an inexact real with an integer
    * value, as the numeric evaluation makes of an integer degree, or <code>Integer.MIN_VALUE</code>.
    */
+  /**
+   * The work of a recurrence with arbitrary precision arguments, its degree times the digits of
+   * the arguments, which is done without a time limit: about two seconds.
+   */
+  static final double MAX_ARBITRARY_RECURRENCE_WORK = 3.0e7;
+
+  /** The degree which a recurrence with arbitrary precision arguments may always have. */
+  static final double MAX_ARBITRARY_RECURRENCE_DEGREE = 1.0e5;
+
+  /**
+   * The degree <code>ast.arg1()</code> of a polynomial function at inexact arguments as
+   * {@link #inexactIntegerDegree(IExpr)}. If an argument has arbitrary precision, the degree times
+   * its digits is limited to {@link #MAX_ARBITRARY_RECURRENCE_WORK}, each step of the recurrence
+   * costs that much more.
+   */
+  static int inexactIntegerDegree(IAST ast) {
+    final int degree = inexactIntegerDegree(ast.arg1());
+    if (degree == Integer.MIN_VALUE || Math.abs(degree) <= MAX_ARBITRARY_RECURRENCE_DEGREE) {
+      return degree;
+    }
+    long digits = 0;
+    for (IExpr arg : ast) {
+      if (arg.isArbitraryPrecisionNumber()) {
+        digits = Math.max(digits, ((INumber) arg).determinePrecision(true));
+      }
+    }
+    if (digits > 0 && (double) Math.abs(degree) * digits > MAX_ARBITRARY_RECURRENCE_WORK) {
+      return Integer.MIN_VALUE;
+    }
+    return degree;
+  }
+
   static int inexactIntegerDegree(IExpr n) {
     if (n.isReal()) {
       double d = n.evalf();
-      if (d == Math.rint(d) && Math.abs(d) <= 100000.0) {
+      if (d == Math.rint(d) && Math.abs(d) <= MAX_RECURRENCE_DEGREE) {
         return (int) d;
       }
     }
@@ -301,7 +341,7 @@ public class PolynomialFunctions {
       if (ast.argSize() == 2) {
         IInexactNumber n = (IInexactNumber) ast.arg1();
         IInexactNumber z = (IInexactNumber) ast.arg2();
-        int degree = inexactIntegerDegree(n);
+        int degree = inexactIntegerDegree(ast);
         if (degree != Integer.MIN_VALUE && degree != 0) {
           return inexactRecurrence(Math.abs(degree), z, 1, false);
         }
@@ -459,7 +499,7 @@ public class PolynomialFunctions {
       if (ast.argSize() == 2) {
         IInexactNumber n = (IInexactNumber) ast.arg1();
         IInexactNumber z = (IInexactNumber) ast.arg2();
-        int degree = inexactIntegerDegree(n);
+        int degree = inexactIntegerDegree(ast);
         if (degree >= 1) {
           return inexactRecurrence(degree, z, 2, false);
         }
@@ -522,7 +562,28 @@ public class PolynomialFunctions {
       }
 
       IExpr arg2 = ast.arg2();
-      if (arg2.isSymbol() && ast.arg1().isFree(arg2, true)) {
+      // a symbolic kernel - a symbol, a function call like Sin(x), or a power of one like Sin(x)^2 -
+      // is looked for as it is; a product or sum may hide in another term, and a number like
+      // Sqrt(5) is only seen once the expression is expanded
+      boolean kernel = !arg2.isNumericFunction(true) && !arg2.isTimes() && !arg2.isPlus()
+          && !arg2.isList();
+      if (arg2.isPower() && isVariableKernel(arg2.base()) && arg2.exponent().isRational()
+          && !arg2.exponent().isZero()
+          && (ast.isAST2() || (ast.isAST3() && ast.arg3().isRational()))) {
+        // the coefficient of (x^m)^k is the coefficient of x^(m*k), also for a function call x
+        IExpr k = ast.isAST3() ? ast.arg3() : F.C1;
+        return F.Coefficient(ast.arg1(), arg2.base(), arg2.exponent().times(k));
+      }
+      if (kernel && arg2.isPower() && arg2.base().isNumericFunction(true)
+          && (ast.isAST2() || (ast.isAST3() && ast.arg3().isRational()))) {
+        // b^e with a number b: every b^(r*e) with a rational r is (b^e)^r
+        IExpr result = numericBasePowerCoefficient(ast, (IAST) arg2, engine);
+        if (result.isPresent()) {
+          return result;
+        }
+      }
+      IExpr core = arg2.isPower() && !arg2.base().isNumericFunction(true) ? arg2.base() : arg2;
+      if (kernel && ast.arg1().isFree(core, true)) {
         // the expression doesn't contain the variable at all. Don't expand it, because
         // Coefficient() only expands with respect to the given variable.
         if (ast.isAST3() && ast.arg3().isZero()) {
@@ -530,12 +591,20 @@ public class PolynomialFunctions {
         }
         return F.C0;
       }
-      if (arg2.isPower() && arg2.base().isSymbol() && arg2.exponent().isRational()
-          && !arg2.exponent().isZero()
-          && (ast.isAST2() || (ast.isAST3() && ast.arg3().isRational()))) {
-        // the coefficient of (x^m)^k is the coefficient of x^(m*k)
-        IExpr k = ast.isAST3() ? ast.arg3() : F.C1;
-        return F.Coefficient(ast.arg1(), arg2.base(), arg2.exponent().times(k));
+      if (kernel && !arg2.isSymbol() && !(arg2.isPower() && arg2.base().isSymbol())
+          && ast.arg1().isPlus() && (ast.isAST2() || ast.arg3().isNumber())) {
+        // the terms free of a function call, or of the base of a power of one, belong to its
+        // power 0 as they are; the other powers of a variable are found once the sum is expanded
+        IAST sum = (IAST) ast.arg1();
+        IASTAppendable free = F.PlusAlloc(sum.argSize());
+        IASTAppendable bound = F.PlusAlloc(sum.argSize());
+        for (IExpr term : sum) {
+          (term.isFree(core, true) ? free : bound).append(term);
+        }
+        if (free.argSize() > 0 && bound.argSize() > 0) {
+          IExpr rest = ast.setAtCopy(1, bound.oneIdentity0());
+          return ast.isAST3() && ast.arg3().isZero() ? F.Plus(free.oneIdentity0(), rest) : rest;
+        }
       }
       // list of variable expressions extracted from the second argument
       IASTAppendable listOfVariables = null;
@@ -592,12 +661,23 @@ public class PolynomialFunctions {
         IAST subst =
             Algebra.substituteVariablesInPolynomial(expr, listOfVariables, "§Coefficient", false);
         if (subst.isPresent()) {
+          IAST variables = listOfVariables;
           expr = subst.arg1();
           listOfVariables = (IASTAppendable) subst.arg2();
           SymbolicPolynomialRing ring =
               new SymbolicPolynomialRing(ExprRingFactory.CONST, listOfVariables);
           SymbolicPolynomial poly = ring.create(expr, true, false, false);
           IExpr temp = poly.coefficient(expArr);
+          // a kernel inside a coefficient, like f(x) in g(f(x)), was replaced by its dummy too
+          IASTAppendable back = F.ListAlloc(variables.argSize());
+          for (int i = 1; i < variables.size(); i++) {
+            if (listOfVariables.get(i) != variables.get(i)) {
+              back.append(F.Rule(listOfVariables.get(i), variables.get(i)));
+            }
+          }
+          if (back.argSize() > 0) {
+            temp = engine.evaluate(F.subst(temp, back));
+          }
           engine.putCache(ast, temp);
           return temp;
         }
@@ -609,6 +689,63 @@ public class PolynomialFunctions {
         // LOGGER.debug("Coefficient.evaluate() failed", ae);
         return F.C0;
       }
+    }
+
+    /** A symbol or a function call like <code>f(x)</code>, which a power of can stand for. */
+    private static boolean isVariableKernel(IExpr base) {
+      if (base.isSymbol()) {
+        return !base.isNumericFunction(true);
+      }
+      return base.isAST() && !base.isPlus() && !base.isTimes() && !base.isPower() && !base.isList()
+          && !base.isNumericFunction(true);
+    }
+
+    /**
+     * The coefficient of <code>b^e</code>, with a number <code>b</code>, in the expanded
+     * expression with every <code>b^(r*e)</code> (<code>r</code> rational) written as a power of a
+     * dummy variable; {@link F#NIL} if no such power occurs.
+     */
+    private static @AllowNIL IExpr numericBasePowerCoefficient(IAST ast, IAST kernelPower,
+        EvalEngine engine) {
+      final IExpr base = kernelPower.base();
+      final IExpr exponent = kernelPower.exponent();
+      final ISymbol dummy = F.Dummy("§CoefficientPower");
+      final Predicate<IExpr> powerOfBase = x -> x.isPower() && x.base().equals(base);
+      IExpr arg1 = ast.arg1();
+      IExpr free = F.NIL;
+      if (arg1.isPlus()) {
+        // the terms without a power of b belong to the power 0 as they are, unexpanded
+        IAST sum = (IAST) arg1;
+        IASTAppendable freeTerms = F.PlusAlloc(sum.argSize());
+        IASTAppendable bound = F.PlusAlloc(sum.argSize());
+        for (IExpr term : sum) {
+          (term.isFree(powerOfBase, true) ? freeTerms : bound).append(term);
+        }
+        if (freeTerms.argSize() > 0 && bound.argSize() > 0) {
+          free = freeTerms.oneIdentity0();
+          arg1 = bound.oneIdentity0();
+        }
+      }
+      IExpr expanded = F.evalExpandAll(arg1, engine);
+      IExpr replaced = expanded.replaceAll(x -> {
+        if (x.isPower() && x.base().equals(base)) {
+          IExpr ratio = engine.evaluate(F.Divide(x.exponent(), exponent));
+          if (ratio.isRational()) {
+            return F.Power(dummy, ratio);
+          }
+        }
+        return F.NIL;
+      });
+      if (replaced.isNIL()) {
+        return F.NIL;
+      }
+      IExpr result = engine.evaluate(ast.isAST3() ? F.Coefficient(replaced, dummy, ast.arg3())
+          : F.Coefficient(replaced, dummy));
+      result = engine.evaluate(F.subst(result, dummy, kernelPower));
+      if (free.isPresent() && ast.isAST3() && ast.arg3().isZero()) {
+        return engine.evaluate(F.Plus(free, result));
+      }
+      return result;
     }
 
     @Override
@@ -2142,6 +2279,15 @@ public class PolynomialFunctions {
       IExpr n = ast.arg1();
       IExpr z = ast.arg2();
       if (z.isZero()) {
+        if (n.isInteger() && n.isPositive() && ((IInteger) n).isOdd()) {
+          // an odd polynomial
+          return F.C0;
+        }
+        if (n.isInteger() && ((IInteger) n).isEven() && n.isPositive()
+            && ((IInteger) n).bitLength() > 20) {
+          // (-1)^(n/2)*n!/(n/2)! has millions of digits
+          return F.NIL;
+        }
         return hermiteHZero(n);
       }
       int degree = n.toIntDefault();
@@ -2230,7 +2376,7 @@ public class PolynomialFunctions {
         if (largeArgument.isPresent()) {
           return largeArgument;
         }
-        int degree = inexactIntegerDegree(n);
+        int degree = inexactIntegerDegree(ast);
         if (degree >= 1) {
           return inexactRecurrence(degree, z, 2, true);
         }
@@ -2304,7 +2450,7 @@ public class PolynomialFunctions {
 
     /** The recurrence relation of an integer degree <code>n &gt;= 0</code>, or <code>null</code>. */
     private static ApcomplexFunction recurrence(IAST ast) {
-      final int n = inexactIntegerDegree(ast.arg1());
+      final int n = inexactIntegerDegree(ast);
       if (ast.argSize() != 4 || n < 0) {
         return null;
       }
@@ -2483,7 +2629,7 @@ public class PolynomialFunctions {
   static IExpr numericArguments(IAST ast, EvalEngine engine, ApcomplexFunction recurrence) {
     IExpr value = exactArguments(ast, engine);
     if (value.isPresent() || recurrence == null
-        || Math.abs(inexactIntegerDegree(ast.arg1())) < EXACT_ARGUMENTS_DEGREE) {
+        || Math.abs(inexactIntegerDegree(ast)) < EXACT_ARGUMENTS_DEGREE) {
       // a small degree: the explicit sum in the precision of the arguments
       return value;
     }
@@ -2929,7 +3075,7 @@ public class PolynomialFunctions {
      * <code>null</code>.
      */
     private static ApcomplexFunction recurrence(IAST ast) {
-      final int n = inexactIntegerDegree(ast.arg1());
+      final int n = inexactIntegerDegree(ast);
       if (n == Integer.MIN_VALUE) {
         return null;
       }
@@ -2954,7 +3100,7 @@ public class PolynomialFunctions {
           int miAbs = mi < 0 ? -mi : mi;
           ni = ni < 0 ? -ni - 1 : ni;
           if (miAbs > ni) {
-            return F.C0;
+            return mi > 0 ? F.C0 : legendreBeyondDegree(ni, miAbs, z, type, engine);
           }
 
           ISymbol dummyZ = F.Dummy("$z");
@@ -2977,6 +3123,34 @@ public class PolynomialFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>LegendreP(n, -k, z)</code> for an order <code>-k</code> with <code>k &gt; n</code>, where
+     * the identity with <code>LegendreP(n, k, z) == 0</code> doesn't apply:
+     * <code>1/k! * ((1-z)/(1+z))^(k/2) * Hypergeometric2F1(-n, n+1, 1+k, (1-z)/2)</code>, with
+     * <code>((z-1)/(z+1))^(k/2)</code> for type 3. The hypergeometric series ends after
+     * <code>n+1</code> terms.
+     */
+    private static IExpr legendreBeyondDegree(int n, int k, IExpr z, int type, EvalEngine engine) {
+      if (n > Config.MAX_POLYNOMIAL_DEGREE) {
+        PolynomialDegreeLimitExceeded.throwIt(n);
+      }
+      IExpr w = F.Times(F.C1D2, F.Subtract(F.C1, z));
+      IASTAppendable series = F.PlusAlloc(n + 1);
+      IRational coefficient = F.C1;
+      for (int j = 0; j <= n; j++) {
+        series.append(F.Times(coefficient, F.Power(w, F.ZZ(j))));
+        // (-n+j)*(n+1+j)/((1+k+j)*(j+1))
+        coefficient = coefficient.multiply(F.QQ((long) (j - n) * (n + 1 + j), //
+            (long) (1 + k + j) * (j + 1)));
+      }
+      // integer coefficients: the common denominator joins 1/k!
+      IExpr polynomial = engine.evaluate(F.Together(F.Expand(series)));
+      IRational kHalf = F.QQ(k, 2);
+      IExpr numerator = type == 3 ? F.Plus(F.CN1, z) : F.Subtract(F.C1, z);
+      return F.Times(F.Power(F.Factorial(F.ZZ(k)), F.CN1), F.Power(numerator, kHalf),
+          F.Power(F.Plus(F.C1, z), kHalf.negate()), polynomial);
     }
 
     private static IExpr legendreP(int n, IExpr z) {
@@ -3192,7 +3366,7 @@ public class PolynomialFunctions {
      * <code>null</code>.
      */
     private static ApcomplexFunction recurrence(IAST ast) {
-      final int n = inexactIntegerDegree(ast.arg1());
+      final int n = inexactIntegerDegree(ast);
       if (ast.argSize() != 2 || n < 0 || !ast.arg2().isReal()) {
         return null;
       }
@@ -4092,7 +4266,7 @@ public class PolynomialFunctions {
 
     /** The recurrence relation of an integer degree and order, or <code>null</code>. */
     private static ApcomplexFunction recurrence(IAST ast) {
-      final int l = inexactIntegerDegree(ast.arg1());
+      final int l = inexactIntegerDegree(ast);
       final int m = inexactIntegerDegree(ast.arg2());
       if (ast.argSize() != 4 || l == Integer.MIN_VALUE || m == Integer.MIN_VALUE) {
         return null;
@@ -4288,7 +4462,7 @@ public class PolynomialFunctions {
      * <code>0 &lt;= m &lt;= n</code> and an inexact number <code>r</code>, or {@link F#NIL}.
      */
     private static @AllowNIL IExpr recurrenceValue(IAST ast) {
-      final int n = inexactIntegerDegree(ast.arg1());
+      final int n = inexactIntegerDegree(ast);
       final int m = inexactIntegerDegree(ast.arg2());
       if (m < 0 || m > n) {
         return F.NIL;

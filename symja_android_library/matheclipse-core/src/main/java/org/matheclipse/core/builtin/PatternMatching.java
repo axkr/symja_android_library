@@ -20,6 +20,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.ISetEvaluator;
 import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
 import org.matheclipse.core.eval.util.OptionArgs;
@@ -309,6 +310,23 @@ public final class PatternMatching {
     public void setUp(ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
     }
+  }
+
+  /**
+   * The form of an assignment with one value at <code>position</code>. Without a value, or with
+   * several ones, the value is the sequence of them: this is what <code>x = o</code> comes to for a
+   * pattern variable <code>o___</code> which matched no element or several ones, because the
+   * sequence is spliced into the assignment when <code>o</code> is substituted.
+   */
+  private static IAST withOneValue(IAST assignment, int position) {
+    if (assignment.size() == position + 1) {
+      return assignment;
+    }
+    IASTAppendable values = F.ast(S.Sequence, assignment.size());
+    values.appendAll(assignment, position, assignment.size());
+    IASTAppendable result = assignment.copyUntil(position);
+    result.append(values);
+    return result;
   }
 
   /**
@@ -1112,7 +1130,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
   }
 
@@ -1160,7 +1178,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
   }
 
@@ -2194,7 +2212,8 @@ public final class PatternMatching {
   }
 
 
-  private static final class ReleaseHold extends AbstractCoreFunctionEvaluator {
+  private static final class ReleaseHold extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -2588,7 +2607,8 @@ public final class PatternMatching {
   private static final class Set extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public IExpr evaluate(final IAST assignment, EvalEngine engine) {
+      final IAST ast = withOneValue(assignment, 2);
       try {
         final IExpr leftHandSide = ast.arg1();
         IExpr spliced =
@@ -2670,7 +2690,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_1_INFINITY;
     }
 
     private static IExpr createPatternMatcher(IExpr leftHandSide, IExpr rightHandSide,
@@ -2785,7 +2805,8 @@ public final class PatternMatching {
     // public final static SetDelayed CONST = new SetDelayed();
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public IExpr evaluate(final IAST assignment, EvalEngine engine) {
+      final IAST ast = withOneValue(assignment, 2);
       try {
         final IExpr leftHandSide = ast.arg1();
         IExpr spliced = spliceSequences(S.SetDelayed, leftHandSide, ast.arg2(), engine);
@@ -2857,7 +2878,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_1_INFINITY;
       // CPD-ON
     }
 
@@ -3050,7 +3071,9 @@ public final class PatternMatching {
         S.Underscript, S.Overscript, S.Underoverscript, S.SuperDagger, S.CirclePlus, S.CircleTimes,
         S.CircleDot, S.CenterDot, S.Wedge, S.Vee, S.Star, S.Diamond, S.PlusMinus, S.MinusPlus,
         S.Tilde, S.Del, S.Square, S.SmallCircle, S.Cap, S.Cup, S.Colon, S.Backslash, S.VerticalBar,
-        S.DoubleVerticalBar, S.Therefore, S.Because, S.Congruent);
+        S.DoubleVerticalBar, S.Therefore, S.Because, S.Congruent, S.OverBar, S.OverHat,
+        S.OverTilde, S.OverDot, S.OverVector, S.UnderBar, S.SubPlus, S.SubMinus, S.SubStar,
+        S.SuperPlus, S.SuperMinus, S.AngleBracket, S.Bra, S.Ket);
   }
 
   /**
@@ -3437,17 +3460,14 @@ public final class PatternMatching {
   private static class TagSet extends AbstractFunctionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST assignment, EvalEngine engine) {
       try {
-        IExpr arg1 = ast.arg1();
-        if (ast.isAST2()) {
-          // the parser creates TagSet(tag, Unset(lhs)) for the input `tag /: lhs =.`
-          if (arg1.isSymbol() && ast.arg2().isAST(S.Unset, 2)) {
-            return TagUnset.tagUnset((ISymbol) arg1, ast.arg2().first(), engine);
-          }
-          // TagSet called with 2 arguments; 3 arguments are expected.
-          return Errors.printArgMessage(ast, ARGS_3_3, engine);
+        IExpr arg1 = assignment.arg1();
+        // the parser creates TagSet(tag, Unset(lhs)) for the input `tag /: lhs =.`
+        if (assignment.isAST2() && arg1.isSymbol() && assignment.arg2().isAST(S.Unset, 2)) {
+          return TagUnset.tagUnset((ISymbol) arg1, assignment.arg2().first(), engine);
         }
+        final IAST ast = withOneValue(assignment, 3);
         if (arg1.isSymbol()) {
           final ISymbol symbol = (ISymbol) arg1;
           final IExpr leftHandSide = ast.arg2();
@@ -3505,8 +3525,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      // the 2 argument form is the parsed `tag /: lhs =.`, see evaluate()
-      return ARGS_2_3;
+      return ARGS_2_INFINITY;
     }
 
     /**
@@ -3791,7 +3810,8 @@ public final class PatternMatching {
   private static final class TagSetDelayed extends TagSet {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST assignment, EvalEngine engine) {
+      final IAST ast = withOneValue(assignment, 3);
       try {
         IExpr arg1 = ast.arg1();
         if (arg1.isSymbol()) {
@@ -3830,7 +3850,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_3_3;
+      return ARGS_2_INFINITY;
     }
 
     @Override
@@ -4232,7 +4252,8 @@ public final class PatternMatching {
   private static final class UpSet extends AbstractFunctionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST assignment, EvalEngine engine) {
+      final IAST ast = withOneValue(assignment, 2);
       try {
         final IExpr leftHandSide = ast.arg1();
         IExpr rightHandSide = ast.arg2();
@@ -4268,7 +4289,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_1_INFINITY;
     }
 
     /**
@@ -4303,7 +4324,8 @@ public final class PatternMatching {
   private static final class UpSetDelayed extends AbstractFunctionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST assignment, EvalEngine engine) {
+      final IAST ast = withOneValue(assignment, 2);
       try {
         final IExpr leftHandSide = ast.arg1();
         final IExpr rightHandSide = ast.arg2();
@@ -4328,7 +4350,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_1_INFINITY;
     }
 
     /**

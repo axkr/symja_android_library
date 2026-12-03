@@ -12,13 +12,81 @@ public class JacobiTestCase extends ExprEvaluatorTestCase {
         "3.0837");
     check("JacobiAmplitude(0.2+0.1*I, 0.2*I)", //
         "0.200364+I*0.0999307");
+    // a non-real parameter stays on the branch of the nearby real parameter
+    check("JacobiAmplitude(4.0, 3.2+0.2*I)", //
+        "6.44621+I*0.141646");
+    check("JacobiAmplitude(4.0, 3.2)", //
+        "6.43248");
+    check("JacobiAmplitude(-4.0, 3.2+0.2*I)", //
+        "-6.44621+I*(-0.141646)");
+    check("JacobiAmplitude(6.0, 0.3-0.2*I)", //
+        "5.48133+I*0.416912");
+    check("JacobiAmplitude(6.0, 0.3)", //
+        "5.45453");
+    // its sine and cosine are JacobiSN and JacobiCN
+    check("Chop(Flatten(Table({Sin(#) - JacobiSN(u, m), Cos(#) - JacobiCN(u, m)}&[JacobiAmplitude(u, m)], "
+        + "{u, {-7.5, 4.0, 2.0+0.5*I}}, {m, {3.2+0.2*I, 0.3-0.2*I, 1.5-0.7*I}})), 10^-12)", //
+        "{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}");
+    // a real parameter with a complex argument: past an imaginary period sn and cn may both flip
+    check("Chop(Flatten(Table({Sin(#) - JacobiSN(u, m), Cos(#) - JacobiCN(u, m)}&[JacobiAmplitude(u, m)], "
+        + "{u, {1.0+5.0*I, 2.0-7.0*I, -3.0+2.0*I}}, {m, {-1.5, 0.5, 0.9}})), 10^-10)", //
+        "{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}");
+    // at an odd quarter period the amplitude keeps all of its digits
+    check("Chop({JacobiAmplitude(EllipticK(0.5), 0.5) - Pi/2, JacobiAmplitude(3*EllipticK(0.5), 0.5) - 3*Pi/2}, 10^-14)", //
+        "{0,0}");
+    check("N(JacobiAmplitude(EllipticK(1/2), 1/2), 30) - N(Pi/2, 30)", //
+        "0.0*10^-29");
+    // a complex parameter or argument at arbitrary precision takes the same branch
+    check("N(JacobiAmplitude(3, 2+I), 25)", //
+        "5.236918853419916611504086+I*(-0.4496310082194096283226504)");
+    check("JacobiAmplitude(2.5`20, 5/2+I/10)", //
+        "6.0346762462280951485+I*(-0.054146204816380787082)");
+    check("Chop(N({JacobiAmplitude(8, 5+4*I), JacobiAmplitude(-15/2, 3/2-7/10*I), "
+        + "JacobiAmplitude(2+5*I, -3/2), JacobiAmplitude(2+I, 1/2), JacobiAmplitude(2-7*I, -3/2), "
+        + "JacobiAmplitude(1+5*I, 1/2)}, 20) - "
+        + "{JacobiAmplitude(8.0, 5.0+4.0*I), JacobiAmplitude(-7.5, 1.5-0.7*I), "
+        + "JacobiAmplitude(2.0+5.0*I, -1.5), JacobiAmplitude(2.0+1.0*I, 0.5), "
+        + "JacobiAmplitude(2.0-7.0*I, -1.5), JacobiAmplitude(1.0+5.0*I, 0.5)}, 10^-12)", //
+        "{0,0,0,0,0,0}");
+    // m<0: the branch nearest to Pi times the coordinate along 2*K in the period lattice, which
+    // moves by -2*Pi with every imaginary period 4*i*K(1/(1-m))/Sqrt(1-m)
+    check("JacobiAmplitude(2.0-7.0*I, -1.5)", //
+        "9.89464+I*0.29142");
+    check("JacobiAmplitude(2.0+5.0*I, -1.5)", //
+        "-3.5462+I*0.557792");
+    check("Table(Re(JacobiAmplitude(1.0+y*I, -1.5)), {y, -8, 8, 4})", //
+        "{13.05942,7.41335,1.20722,-5.15302,-12.07333}");
+    check("N(JacobiAmplitude(2-7*I, -3/2), 20)", //
+        "9.8946390769593736101+I*0.29141997812225080304");
+    // odd in u, also on the imaginary axis past i*K', where Pi and -Pi are equally near
+    check("{JacobiAmplitude(4.0*I, 0.5), JacobiAmplitude(-4.0*I, 0.5)}", //
+        "{3.14159+I*(-0.293963),-3.14159+I*0.293963}");
+    check("JacobiAmplitude(-2.0+7.0*I, -1.5) + JacobiAmplitude(2.0-7.0*I, -1.5)", //
+        "0.0");
+    // a parameter next to one keeps the digits that tell it from one
+    check("N(JacobiAmplitude(3/2, 1+I/10^60), 30)", //
+        "1.1317283452505090937429693907+I*(-3.72908850670349201361841536129*10^-61)");
     check("JacobiAmplitude(Pi/3, 0.2)", //
         "1.01656");
     // real for a real argument and parameter, also for m>1
     check("JacobiAmplitude(1.3, 1.7)", //
         "0.859667");
+    // above m=1: the principal angle in [0, 2*Pi), plus 2*Pi for every real period of sn
     check("JacobiAmplitude(5.0, 1.7)", //
-        "-0.750078");
+        "5.53311");
+    check("Table(JacobiAmplitude(x, 2.5), {x, {-9.0, -6.0, -3.0, 3.0, 6.0, 9.0}})", //
+        "{-12.57275,-6.88056,-5.68291,5.68291,6.88056,12.57275}");
+    check("Table(JacobiAmplitude(x, 4.0), {x, -4.0, 4.0, 1})", //
+        "{-6.7673,-5.94413,-5.98885,-0.502307,0.0,0.502307,5.98885,5.94413,6.7673}");
+    check("JacobiAmplitude(-11.5`30, 5/2)", //
+        "-18.5985796015533339955690624612");
+    check("N(JacobiAmplitude(9/4, 3), 20)", //
+        "6.0427938215589298966");
+    check("Table(Abs(Sin(JacobiAmplitude(x, 5/2)) - JacobiSN(x, 5/2)) < 10^-25, {x, {-9`30, 6`30}})", //
+        "{True,True}");
+    // the parameter one with an arbitrary precision argument
+    check("JacobiAmplitude(2.25`25, 1)", //
+        "1.360773302097611726111321");
     check(
         "{JacobiAmplitude(z,0), JacobiAmplitude(z,1),JacobiAmplitude(0,m), JacobiAmplitude(EllipticK(m),m)}", //
         "{z,Gudermannian(z),0,Pi/2}");

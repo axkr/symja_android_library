@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
+
 import java.util.Optional;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
@@ -2045,6 +2047,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     ISymbol symbol = (ISymbol) rule.arg1();
     IExpr limit = rule.arg2();
     try {
+      // Airy functions and Subfactorial of a growing argument: as factors they may be replaced by
+      // their leading asymptotic forms, which the machinery below can rank - before the features of
+      // the function are collected: Subfactorial becomes a Gamma
+      if (limit.isInfinity()
+          && function.has(e -> LimitGruntz.isUnrewritableGrowth(e, symbol), true)) {
+        IExpr leading = LimitGruntz.leadingGrowthFactors(function, symbol, direction, true, engine);
+        if (leading.isPresent()) {
+          function = engine.evaluate(leading);
+        }
+      }
+
       // one traversal for the four special-function gates below (Ei/Erfc/Gamma-family)
       SpecialFunctionFeatures special = new SpecialFunctionFeatures(function, symbol);
       // ExpIntegralEi(base + shift), shift -> 0 (Ei(x - E^(-E^x))): the difference
@@ -3505,6 +3518,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             if (base == S.E && containsBoundedHead(exp) && exp.isAST(S.Sin, 2)) {
               return S.E;
             }
+            if (exp.isNegativeSigned() || (exp.isNumber() && !exp.isReal())) {
+              // 1/Sqrt(1-Cos(x)): an upper bound of the base is no bound of its reciprocal
+              return F.Abs(e);
+            }
             // Generalize the bound through powers (e.g. Abs(base)^exp)
             return F.eval(F.Power(magnitudeUpperBound(base, x), exp));
           }
@@ -3572,6 +3589,148 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>0^g(x)</code> next to the limit point: <code>0</code> where <code>g</code> is positive and
+   * <code>ComplexInfinity</code> where it is negative.
+   *
+   * @return {@link F#NIL} if there is no such power whose exponent has a sign next to the point
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr zeroBasePowers(IExpr expr, LimitData data, EvalEngine engine) {
+    final ISymbol symbol = data.variable();
+    if (!expr.has(x -> x.isPower() && x.base().isZero() && !x.exponent().isFree(symbol), true)) {
+      return F.NIL;
+    }
+    final IExpr point = data.limitValue();
+    if (!point.isDirectedInfinity() && data.direction() == Direction.TWO_SIDED) {
+      return F.NIL;
+    }
+    return F.subst(expr, x -> {
+      if (!x.isPower() || !x.base().isZero() || x.exponent().isFree(symbol)) {
+        return F.NIL;
+      }
+      final int sign = signNextToLimit(x.exponent(), data, engine);
+      if (sign == 0) {
+        return F.NIL;
+      }
+      return sign > 0 ? F.C0 : F.CComplexInfinity;
+    });
+  }
+
+  /**
+   * The sign of <code>g</code> next to the limit point: the sign of its limit there, and where the
+   * limit is 0 the sign of <code>g</code> at two points very close to the point.
+   *
+   * @return <code>0</code> if the sign is not known
+   */
+  private static int signNextToLimit(IExpr g, LimitData data, EvalEngine engine) {
+    final ISymbol symbol = data.variable();
+    final IExpr point = data.limitValue();
+    final IExpr limit = engine.evalQuiet(point.isDirectedInfinity() ? F.Limit(g, data.rule())
+        : F.Limit(g, data.rule(), F.Rule(S.Direction, F.ZZ(data.direction().toInt()))));
+    if (limit.isInfinity()) {
+      return 1;
+    }
+    if (limit.isNegativeInfinity()) {
+      return -1;
+    }
+    if (!limit.isZero()) {
+      final IExpr value = engine.evalN(limit);
+      if (!value.isReal() || value.isZero()) {
+        return 0;
+      }
+      return value.isPositive() ? 1 : -1;
+    }
+    int sign = 0;
+    for (int exponent = 30; exponent <= 40; exponent += 10) {
+      final IExpr step = F.Power(F.C10, F.ZZ(exponent));
+      final IExpr sample;
+      if (point.isInfinity()) {
+        sample = step;
+      } else if (point.isNegativeInfinity()) {
+        sample = F.Negate(step);
+      } else {
+        final IExpr distance = F.Power(step, F.CN1);
+        sample = data.direction() == Direction.FROM_ABOVE ? F.Plus(point, distance)
+            : F.Subtract(point, distance);
+      }
+      // the exact value first: 1+10^(-30)-1 is 10^(-30)
+      final IExpr exact =
+          engine.evalQuiet(F.subst(g, y -> y.equals(symbol) ? sample : F.NIL));
+      final IExpr value = engine.evalN(exact);
+      if (!value.isReal() || value.isZero()) {
+        return 0;
+      }
+      final int s = value.isPositive() ? 1 : -1;
+      if (sign != 0 && sign != s) {
+        return 0;
+      }
+      sign = s;
+    }
+    return sign;
+  }
+
+  /** The largest order <code>n</code> of an exponential integral which is expanded at 0. */
+  private static final int MAX_EXPINTEGRAL_ORDER = 4;
+
+  /** <code>ExpIntegralE(n, u)</code> with <code>n >= 1</code> or <code>Gamma(-m, u)</code>. */
+  private static boolean isIntegerExpIntegral(IExpr x) {
+    if (!x.isAST2() || !x.first().isInteger()) {
+      return false;
+    }
+    int n = x.first().toIntDefault();
+    if (F.isNotPresent(n)) {
+      return false;
+    }
+    if (x.isAST(S.ExpIntegralE)) {
+      return n >= 1 && n <= MAX_EXPINTEGRAL_ORDER;
+    }
+    return x.isAST(S.Gamma) && n <= 0 && -n < MAX_EXPINTEGRAL_ORDER;
+  }
+
+  /**
+   * Each exponential integral whose argument <code>u</code> tends to 0 as <code>E_n(u) ==
+   * (-u)^(n-1)/(n-1)!*(PolyGamma(0,n) - Log(u)) - Sum((-u)^k/((k-n+1)*k!), k != n-1)</code> with
+   * the powers up to <code>n + terms</code>.
+   *
+   * @return {@link F#NIL} if there is no such exponential integral
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr expIntegralsAtZero(IExpr expr, IAST rule, int terms, EvalEngine engine) {
+    final IExpr symbol = rule.arg1();
+    final IExpr point = rule.arg2();
+    // replaceAll() is NIL if nothing was replaced: the same limit is not asked again
+    IExpr result = expr.replaceAll(x -> {
+      if (!isIntegerExpIntegral(x) || x.second().isFree(symbol, true)) {
+        return F.NIL;
+      }
+      final IExpr u = x.second();
+      if (!engine.evalQuiet(F.subst(u, symbol, point)).isZero()) {
+        return F.NIL;
+      }
+      int n = x.isAST(S.ExpIntegralE) ? x.first().toIntDefault() : 1 - x.first().toIntDefault();
+      IASTAppendable sum = F.PlusAlloc(n + terms + 2);
+      IExpr psi = F.Negate(S.EulerGamma);
+      for (int k = 1; k < n; k++) {
+        psi = F.Plus(psi, F.QQ(1, k));
+      }
+      sum.append(F.Times(F.Power(F.Negate(u), F.ZZ(n - 1)),
+          F.Power(F.Factorial(F.ZZ(n - 1)), F.CN1), F.Subtract(psi, F.Log(u))));
+      for (int k = 0; k <= n + terms; k++) {
+        if (k != n - 1) {
+          sum.append(F.Times(F.CN1, F.Power(F.Negate(u), F.ZZ(k)),
+              F.Power(F.Times(F.ZZ(k - n + 1), F.Factorial(F.ZZ(k))), F.CN1)));
+        }
+      }
+      if (x.isAST(S.ExpIntegralE)) {
+        return sum;
+      }
+      // Gamma(-m, u) == u^(-m)*E_(m+1)(u)
+      return F.Times(F.Power(u, F.ZZ(1 - n)), sum);
+    });
+    return result.isPresent() ? engine.evalQuiet(result) : F.NIL;
   }
 
   private static IExpr powerLimit(final IAST powerAST, LimitData data, EvalEngine engine) {
@@ -4658,8 +4817,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   /**
    * <code>function</code> with each <code>Gamma(x+c)</code>, <code>c</code> rational, written as
    * <code>Gamma(x+c0)*(x+c0)*(x+c0+1)*...*(x+c-1)</code>, <code>c0</code> the smallest shift which
-   * differs from <code>c</code> by an integer: the Gammas of one class cancel in
-   * <code>Together</code>.
+   * differs from <code>c</code> by an integer: the Gammas of one class cancel in the evaluation of
+   * a product, or in <code>Together</code> of a sum.
    *
    * @return {@link F#NIL} if there are no two such Gammas
    */
@@ -4713,7 +4872,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       return product;
     });
-    return engine.evaluate(F.Together(replaced));
+    IExpr evaluated = engine.evaluate(replaced);
+    if (!evaluated.has(e -> e.isPlus() && e.has(g -> g.isAST(S.Gamma, 2), true), true)) {
+      // a product of Gammas cancels in the evaluation; Together would expand the factors of
+      // Gamma(x)^2*(x+1) into a sum of the Gammas whose Stirling forms don't cancel
+      return evaluated;
+    }
+    return engine.evaluate(F.Together(evaluated));
   }
 
   /**
@@ -5406,6 +5571,53 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /** The largest number of exponential factors whose limits {@link #productOfFactorLimits} takes. */
+  private static final int MAX_FACTOR_LIMITS = 4;
+
+  /**
+   * The product of the limits of the exponential factors and of the product of the other factors,
+   * if each of them is a real number or a signed infinity and no 0 meets an infinity:
+   * <code>x*E^((x+1)^(3/2)-x^(3/2))</code> is <code>Infinity*Infinity</code>, where splitting it into
+   * a quotient of two growing functions would send it through L'Hopital's rule with ever larger
+   * derivatives.
+   *
+   * @return {@link F#NIL} if a factor has no such limit or the product is indeterminate
+   */
+  private static @AllowNIL IExpr productOfFactorLimits(IAST timesAST, LimitData data,
+      EvalEngine engine) {
+    IAST[] exponentials = timesAST.filter(x -> x.isExp() && x.exponent().isPlus()
+        && !x.exponent().isFree(data.variable(), true));
+    if (exponentials[0].argSize() == 0 || exponentials[0].argSize() > MAX_FACTOR_LIMITS) {
+      return F.NIL;
+    }
+    IASTAppendable factors = exponentials[0].copyAppendable();
+    if (exponentials[1].argSize() > 0) {
+      factors.append(exponentials[1].oneIdentity1());
+    }
+    IASTAppendable limits = F.TimesAlloc(factors.argSize());
+    boolean zero = false;
+    boolean infinite = false;
+    for (IExpr factor : factors) {
+      IExpr limit = evalLimitQuiet(factor, data);
+      if (limit.isPresent()) {
+        limit = engine.evaluate(limit);
+      }
+      if (limit.isInfinity() || limit.isNegativeInfinity()) {
+        infinite = true;
+      } else if (limit.isZero()) {
+        zero = true;
+      } else if (!limit.isRealResult() || !limit.isFree(S.Limit)) {
+        return F.NIL;
+      }
+      limits.append(limit);
+    }
+    if (zero && infinite) {
+      return F.NIL;
+    }
+    IExpr product = engine.evalQuiet(limits);
+    return product.isIndeterminate() ? F.NIL : product;
+  }
+
   private static IExpr timesLimit(final IAST timesAST, LimitData data, EvalEngine engine) {
     IAST isFreeResult =
         timesAST.partitionTimes(x -> x.isFree(data.variable(), true), F.C1, F.C1, S.List);
@@ -5498,6 +5710,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
                   data));
         } catch (RuntimeException rex) {
           Errors.rethrowsInterruptException(rex);
+        }
+        IExpr product = productOfFactorLimits(timesAST, data, engine);
+        if (product.isPresent()) {
+          return product;
         }
       }
 
@@ -5962,6 +6178,45 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
 
+      // 0^g jumps between 0, 0^0 and ComplexInfinity with the sign of g: substituting the limit of
+      // g into it, or reading it as E^(g*Log(0)), is no limit
+      final IExpr limitVariableOfPowers = rule.arg1();
+      if (limitVariableOfPowers.isSymbol() && arg1.has(x -> x.isPower() && x.base().isZero()
+          && !x.exponent().isFree(limitVariableOfPowers), true)) {
+        if (direction == Direction.TWO_SIDED && !rule.arg2().isDirectedInfinity()) {
+          IExpr below = engine.evalQuiet(F.Limit(arg1, rule, F.Rule(S.Direction, F.C1)));
+          IExpr above = engine.evalQuiet(F.Limit(arg1, rule, F.Rule(S.Direction, F.CN1)));
+          if (!below.isFree(S.Limit, true) || !above.isFree(S.Limit, true)) {
+            return F.NIL;
+          }
+          return below.equals(above) ? above : S.Indeterminate;
+        }
+        IExpr zeroPowers = zeroBasePowers(arg1,
+            new LimitData((ISymbol) limitVariableOfPowers, rule.arg2(), rule, direction), engine);
+        if (zeroPowers.isPresent()) {
+          arg1 = engine.evalQuiet(zeroPowers);
+          if (arg1.isFree(limitVariableOfPowers, true)) {
+            return arg1;
+          }
+        }
+      }
+
+      // ExpIntegralE(n, u) and Gamma(-n, u) with u -> 0: their logarithm and pole written out, the
+      // rest by the power series. The limit is used if two lengths of the series agree
+      if (rule.arg1().isSymbol() && arg1.has(x -> isIntegerExpIntegral(x), true)) {
+        IExpr shorter = expIntegralsAtZero(arg1, rule, 6, engine);
+        if (shorter.isPresent()) {
+          IExpr first = engine.evalQuiet(F.Limit(shorter, rule, F.Rule(S.Direction, directionOption)));
+          if (first.isFree(S.Limit, true) && first.isIndeterminateFree()) {
+            IExpr longer = expIntegralsAtZero(arg1, rule, 8, engine);
+            if (first.equals(engine
+                .evalQuiet(F.Limit(longer, rule, F.Rule(S.Direction, directionOption))))) {
+              return first;
+            }
+          }
+        }
+      }
+
       // Sqrt(f^2) is Abs(f) - normalize it first so that the Abs rewrite below resolves the
       // branch per direction instead of the series silently picking the positive one
       IExpr normalized = normalizeSqrtOfSquare(arg1, rule.arg1());
@@ -5970,8 +6225,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       // The two sides of a point can take different branches of an even root. If both one-sided
       // limits are found, they decide the two-sided one.
+      // the same for the exponential integrals: Ei(x)-Log(x) is real only on one side of 0
       if (direction == Direction.TWO_SIDED && builtinDepth == 0
-          && (hasEvenRootAtFinitePoint(arg1, rule) || hasCutAtFinitePoint(arg1, rule, engine))) {
+          && (hasEvenRootAtFinitePoint(arg1, rule) || hasCutAtFinitePoint(arg1, rule, engine)
+              || (!rule.arg2().isDirectedInfinity()
+                  && arg1.has(x -> x.isAST(S.ExpIntegralEi, 2) || isIntegerExpIntegral(x), true)))) {
         IExpr fromBelow = engine.evalQuiet(F.Limit(arg1, rule, F.Rule(S.Direction, F.C1)));
         if (fromBelow.isFree(S.Limit, true) && !fromBelow.isConditionalExpression()) {
           IExpr fromAbove = engine.evalQuiet(F.Limit(arg1, rule, F.Rule(S.Direction, F.CN1)));

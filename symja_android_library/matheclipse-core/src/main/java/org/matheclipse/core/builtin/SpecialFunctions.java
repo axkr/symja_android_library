@@ -294,10 +294,24 @@ public class SpecialFunctions {
       // }
       // }
       if (a.isNumber() && b.isNumber()) {
-        if (a.isInteger() && a.isPositive() && b.isInteger() && b.isPositive()) {
-          // http://fungrim.org/entry/082a69/
-          return Times(Factorial(Plus(CN1, a)), Factorial(Plus(CN1, b)),
-              Power(Factorial(Plus(CN1, a, b)), -1));
+        if (a.isInteger() && b.isInteger() && (a.isPositive() || b.isPositive())) {
+          // Beta(m, n) == (n-1)!/Pochhammer(m, n) for a positive integer n: finite also on the
+          // lattice of the poles of Gamma, if m <= -n, and with few factors for a large m
+          IInteger n = (IInteger) (b.isPositive() && (!a.isPositive()
+              || ((IInteger) b).isLE((IInteger) a)) ? b : a);
+          IInteger m = (IInteger) (n == b ? a : b);
+          if (n.isLE(F.ZZ(Config.MAX_POLYNOMIAL_DEGREE))) {
+            if (!m.isPositive() && m.add(n).isPositive()) {
+              // a factor of Pochhammer(m, n) is 0
+              return F.CComplexInfinity;
+            }
+            return Times(Factorial(Plus(CN1, n)), Power(F.Pochhammer(m, n), -1));
+          }
+          if (a.isPositive() && b.isPositive()) {
+            // http://fungrim.org/entry/082a69/
+            return Times(Factorial(Plus(CN1, a)), Factorial(Plus(CN1, b)),
+                Power(Factorial(Plus(CN1, a, b)), -1));
+          }
         }
         // http://fungrim.org/entry/888581/
         return F.Times(F.Gamma(a), F.Gamma(b), F.Power(F.Gamma(F.Plus(a, b)), -1));
@@ -2134,6 +2148,23 @@ public class SpecialFunctions {
           // 4*Catalan
           return F.Times(F.C4, F.Catalan);
         }
+        if (s.isOne() && a.isFraction()) {
+          IExpr alternating = alternatingHarmonic((IFraction) a);
+          if (alternating.isPresent()) {
+            return alternating;
+          }
+        }
+        if (s.isOne() && a.isPositiveResult()) {
+          // the Zeta forms below diverge at s == 1; the alternating series is
+          // (PolyGamma((a+1)/2) - PolyGamma(a/2))/2. For a < 0 the terms are taken with |a+k|,
+          // the PolyGamma form has (a+k) instead
+          return F.Times(F.C1D2, F.Subtract(F.PolyGamma(F.Times(F.C1D2, F.Plus(a, F.C1))),
+              F.PolyGamma(F.Times(F.C1D2, a))));
+        }
+        if (s.isOne() && !a.isInteger()) {
+          // the Zeta forms below are a difference of two poles
+          return F.NIL;
+        }
         if (a.isOne()) {
           // https://functions.wolfram.com/ZetaFunctionsandPolylogarithms/LerchPhi/03/01/05/01/
           // (1-2^(1-s))*Zeta(s)
@@ -2238,6 +2269,84 @@ public class SpecialFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * The largest denominator for which a difference of <code>PolyGamma</code> values is written
+     * by Gauss' digamma theorem: the cosines and sines of multiples of <code>Pi/6</code> are
+     * radicals.
+     */
+    private static final int MAX_GAUSS_DIGAMMA_DENOMINATOR = 6;
+
+    /**
+     * <code>LerchPhi(-1, 1, a)</code> for a rational non-integer <code>a</code>, the sum of
+     * <code>(-1)^k/|a+k|</code>. The terms with <code>a+k &lt; 0</code> are summed up first, the rest
+     * is <code>(PolyGamma((b+1)/2) - PolyGamma(b/2))/2</code> for the first <code>b = a+m &gt; 0</code>.
+     * For a half odd <code>b</code> the fractional parts <code>f</code> and <code>1-f</code> of
+     * the arguments give <code>Pi*Cot(Pi*f)</code> by the reflection formula, for a denominator of
+     * at most 6 the digamma theorem of Gauss gives radicals and logarithms, and
+     * <code>PolyGamma(f+n) = PolyGamma(f) + Sum(1/(f+k), {k, 0, n-1})</code>.
+     *
+     * @return {@link F#NIL} if <code>a</code> is too far from <code>0</code>
+     */
+    private static @AllowNIL IExpr alternatingHarmonic(IFraction a) {
+      IFraction absA = a.abs();
+      if (absA.isGT(F.ZZ(MAX_INTEGER_LERCH_SHIFT))) {
+        return F.NIL;
+      }
+      IRational head = F.C0;
+      IRational b = a;
+      int m = 0;
+      if (a.isNegative()) {
+        m = a.negate().ceilFraction().toIntDefault();
+        for (int k = 0; k < m; k++) {
+          // |a+k| = -(a+k)
+          IRational term = a.add(F.ZZ(k)).negate().inverse();
+          head = (k & 1) == 0 ? head.add(term) : head.subtract(term);
+        }
+        b = a.add(F.ZZ(m));
+      }
+      IRational x1 = b.multiply(F.C1D2);
+      IRational x2 = b.add(F.C1).multiply(F.C1D2);
+      IRational f1 = x1.subtract(x1.floorFraction());
+      IRational f2 = x2.subtract(x2.floorFraction());
+      IRational sign = (m & 1) == 0 ? F.C1D2 : F.CN1D2;
+      IExpr fractionalDifference;
+      if (f1.add(f2).isOne()) {
+        // PolyGamma(1-f) - PolyGamma(f)
+        fractionalDifference = F.Times(S.Pi, F.Cot(F.Times(S.Pi, f1)));
+      } else {
+        IInteger denominator = f1.denominator().lcm(f2.denominator());
+        int d = denominator.toIntDefault();
+        if (d > MAX_GAUSS_DIGAMMA_DENOMINATOR) {
+          return F.Plus(head, F.Times(sign, F.Subtract(F.PolyGamma(x2), F.PolyGamma(x1))));
+        }
+        // Gauss' digamma theorem for PolyGamma(r/d), 0 < r < d: -EulerGamma - Log(2*d) -
+        // Pi/2*Cot(Pi*r/d) + 2*Sum(Cos(2*Pi*n*r/d)*Log(Sin(Pi*n/d)), {n, 1, Floor((d-1)/2)});
+        // the difference of two values has no EulerGamma and no Log(2*d)
+        EvalEngine engine = EvalEngine.get();
+        IASTAppendable gauss = F.PlusAlloc(d);
+        // the cotangents are radicals: Together combines Sqrt(3)+1/Sqrt(3) to one of them
+        gauss.append(F.Times(engine.evaluate(F.Together(F.Times(F.CN1D2,
+            F.Subtract(F.Cot(F.Times(S.Pi, f2)), F.Cot(F.Times(S.Pi, f1)))))), S.Pi));
+        for (int n = 1; n <= (d - 1) / 2; n++) {
+          IInteger twoN = F.ZZ(2 * n);
+          gauss.append(F.Times(F.C2,
+              F.Subtract(F.Cos(F.Times(twoN, S.Pi, f2)), F.Cos(F.Times(twoN, S.Pi, f1))),
+              F.Log(F.Sin(F.Times(S.Pi, F.QQ(n, d))))));
+        }
+        fractionalDifference = engine.evaluate(F.Expand(gauss));
+      }
+      // PolyGamma(f+n) = PolyGamma(f) + Sum(1/(f+k), {k, 0, n-1})
+      IRational shifts = F.C0;
+      for (IRational f = f2; f.isLT(x2); f = f.add(F.C1)) {
+        shifts = shifts.add(f.inverse());
+      }
+      for (IRational f = f1; f.isLT(x1); f = f.add(F.C1)) {
+        shifts = shifts.subtract(f.inverse());
+      }
+      return F.Plus(head.add(sign.multiply(shifts)),
+          F.Expand(F.Times(sign, fractionalDifference)));
     }
 
     @Override
@@ -2634,6 +2743,18 @@ public class SpecialFunctions {
                 IRational zr = (IRational) z;
                 IInteger numerator = zr.numerator();
                 int p = numerator.toIntDefault();
+                if (p > 0 && !zr.denominator().isOne() && zr.isGT(F.C1)) {
+                  // PolyGamma(0, r+m) == PolyGamma(0, r) + Sum(1/(r+j), {j, 0, m-1})
+                  final int m = zr.floorFraction().toIntDefault();
+                  if (F.isPresent(m) && m <= 1000) {
+                    final IRational r = zr.subtract(F.ZZ(m));
+                    IRational steps = F.sumRational(j -> r.add(F.ZZ(j)).inverse(), 0, m - 1);
+                    IExpr base = functionExpand(F.PolyGamma(F.C0, r), engine);
+                    if (base.isPresent()) {
+                      return engine.evaluate(F.Plus(base, steps));
+                    }
+                  }
+                }
                 if (p > 0) {
                   IInteger denominator = zr.denominator();
                   int q = denominator.toIntDefault();
@@ -2904,6 +3025,12 @@ public class SpecialFunctions {
         }
         return nielsenNumeric(n, x, z);
       }
+      if (x instanceof IInexactNumber) {
+        IExpr closedForm = polyLogOfOrderZeroOrOne(n, (IInexactNumber) x);
+        if (closedForm.isPresent()) {
+          return closedForm;
+        }
+      }
       IExpr temp = polyLogSymbolic(n, x);
       if (temp.isPresent()) {
         return temp.eval(engine);
@@ -2917,6 +3044,10 @@ public class SpecialFunctions {
         IInexactNumber v = (IInexactNumber) ast.arg1();
         IInexactNumber z = (IInexactNumber) ast.arg2();
 
+        IExpr closedForm = polyLogOfOrderZeroOrOne(v, z);
+        if (closedForm.isPresent()) {
+          return closedForm;
+        }
         IExpr temp = polyLogSymbolic(v, z);
         if (temp.isPresent()) {
           return temp.eval(engine);
@@ -2925,6 +3056,30 @@ public class SpecialFunctions {
         return v.polyLog(z);
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>PolyLog(n, z)</code> of an inexact <code>z</code> for the order <code>n == 0, 1, -1</code>
+     * in the arithmetic of <code>z</code>: <code>z/(1-z)</code>, <code>-Log(1-z)</code>,
+     * <code>z/(1-z)^2</code>. Evaluating these forms as expressions would turn their exact
+     * constants into numbers of the engine's precision, which may be lower than that of
+     * <code>z</code>.
+     *
+     * @return {@link F#NIL} for another order, or for <code>z == 1</code>
+     */
+    private static @AllowNIL IExpr polyLogOfOrderZeroOrOne(IExpr n, IInexactNumber z) {
+      if (!(n.isZero() || n.isOne() || n.isMinusOne())) {
+        return F.NIL;
+      }
+      INumber oneMinusZ = z.negate().plus(F.C1);
+      if (oneMinusZ.isZero() || !(oneMinusZ instanceof IInexactNumber)) {
+        return F.NIL;
+      }
+      if (n.isOne()) {
+        return ((IInexactNumber) oneMinusZ).log().negate();
+      }
+      INumber denominator = n.isZero() ? oneMinusZ : oneMinusZ.times(oneMinusZ);
+      return z.times(denominator.inverse());
     }
 
     private @AllowNIL IExpr polyLogSymbolic(IExpr n, IExpr z) {
@@ -2946,8 +3101,9 @@ public class SpecialFunctions {
             return F.CComplexInfinity;
           }
         }
-      } else if (z.isMinusOne()) {
-        // (2^(1-arg1)-1)*Zeta(arg1)
+      } else if (z.isMinusOne() && !n.isOne()) {
+        // (2^(1-arg1)-1)*Zeta(arg1); at n == 1 its factors are 0 and ComplexInfinity, the value
+        // is -Log(2) from -Log(1-z) below
         return Times(Plus(CN1, Power(C2, Plus(C1, Negate(n)))), Zeta(n));
       }
 
@@ -3687,6 +3843,13 @@ public class SpecialFunctions {
     if (ast.argSize() == 2) {
       IInexactNumber n = (IInexactNumber) ast.arg1();
       IInexactNumber z = (IInexactNumber) ast.arg2();
+      if (z.isZero() && n.isReal()) {
+        double shifted = n.evalf() + 0.5;
+        if (shifted <= 0.0 && shifted == Math.rint(shifted)) {
+          // the order -k-1/2: +-BesselJ or BesselI of the order k+1/2, which vanish at 0
+          return z;
+        }
+      }
       if (n instanceof Num && z instanceof Num) {
         try {
           double machine =
@@ -3778,6 +3941,10 @@ public class SpecialFunctions {
             if (num != Integer.MIN_VALUE && Math.abs(num) < 42) {
               if (num < 0) {
                 // H_{-n-1/2}(z) = (-1)^n * J_{n+1/2}(z)
+                if (arg2.isZero()) {
+                  // J_{n+1/2}(0) == 0; the closed form of J divides by a power of the machine zero
+                  return arg2;
+                }
                 int n = (-num - 1) / 2;
                 IExpr besselJ = engine.evaluate(F.BesselJ(F.Plus(F.ZZ(n), F.C1D2), arg2));
                 // CPD-ON
@@ -3866,6 +4033,10 @@ public class SpecialFunctions {
             if (num != Integer.MIN_VALUE && Math.abs(num) < 42) {
               if (num < 0) {
                 // L_{-n-1/2}(z) = I_{n+1/2}(z)
+                if (arg2.isZero()) {
+                  // I_{n+1/2}(0) == 0
+                  return arg2;
+                }
                 int n = (-num - 1) / 2;
                 IExpr besselI = engine.evaluate(F.BesselI(F.Plus(F.ZZ(n), F.C1D2), arg2));
                 return engine.evaluate(F.Together(besselI));

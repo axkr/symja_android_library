@@ -51,6 +51,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFastFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
@@ -81,6 +82,7 @@ import org.matheclipse.core.interfaces.EvalFlags.Group;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.external.fastutil.ints.IntArrayList;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IAtomicEvaluate;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
@@ -533,10 +535,54 @@ public class EvalEngine implements Serializable {
         && ((IBuiltInSymbol) symbol).getEvaluator() instanceof ISetValueEvaluator;
   }
 
+  /**
+   * Test if the value of <code>symbol</code> is a part of the engine's {@link ContextPath}:
+   * <code>$Context</code>, <code>$ContextPath</code> or <code>$ContextAliases</code>.
+   */
+  private static boolean isContextSymbol(ISymbol symbol) {
+    return (symbol == S.$Context || symbol == S.$ContextPath || symbol == S.$ContextAliases)
+        && ((IBuiltInSymbol) symbol).getEvaluator() instanceof ISetValueEvaluator;
+  }
+
+  /**
+   * Remember the parts of the {@link ContextPath} which a <code>Block</code> localizes.
+   *
+   * @param variablesList initializer variables list from the <code>Block</code> function
+   * @return an action which puts them back, or <code>null</code> if no context variable is local
+   */
+  private Runnable saveContextVariables(IAST variablesList) {
+    Runnable restore = null;
+    for (int i = 1; i < variablesList.size(); i++) {
+      IExpr variable = variablesList.get(i);
+      if (isBlockAssignment(variable)) {
+        variable = variable.first();
+      }
+      final Runnable restoreVariable;
+      if (variable == S.$Context) {
+        final Context context = getContextPath().currentContext();
+        restoreVariable = () -> getContextPath().setCurrentContext(context);
+      } else if (variable == S.$ContextPath) {
+        final List<Context> path = getContextPath().getPath();
+        restoreVariable = () -> getContextPath().setPath(path);
+      } else if (variable == S.$ContextAliases) {
+        final Map<String, String> aliases = getContextPath().contextAliases();
+        restoreVariable = () -> getContextPath().setContextAliases(aliases);
+      } else {
+        continue;
+      }
+      final Runnable previous = restore;
+      restore = previous == null ? restoreVariable : () -> {
+        previous.run();
+        restoreVariable.run();
+      };
+    }
+    return restore;
+  }
+
   private static void rememberBlockVariables(IAST variablesList, final ISymbol[] symbolList,
       final IExpr[] oldAssignedValues, final RulesData[] oldAssignedRules, final int[] outerMarks,
-      final boolean[] unprotected, final int[] oldAttributes, final boolean inherited,
-      final EvalEngine engine) {
+      final boolean[] unprotected, final int[] oldAttributes, final boolean[] oldDelayed,
+      final boolean inherited, final EvalEngine engine) {
     ISymbol variableSymbol;
     for (int i = 1; i < variablesList.size(); i++) {
       if (variablesList.get(i).isSymbol()) {
@@ -550,7 +596,7 @@ public class EvalEngine implements Serializable {
         symbolList[i] = variableSymbol;
         oldAssignedValues[i] = variableSymbol.assignedValue();
         oldAssignedRules[i] = variableSymbol.getRulesData();
-      } else if (variablesList.get(i).isAST(S.Set, 3)) {
+      } else if (isBlockAssignment(variablesList.get(i))) {
         final IAST setFun = (IAST) variablesList.get(i);
         if (setFun.arg1().isSymbol()) {
           variableSymbol = (ISymbol) setFun.arg1();
@@ -569,6 +615,7 @@ public class EvalEngine implements Serializable {
 
     for (int i = 1; i < variablesList.size(); i++) {
       if (symbolList[i] != null) {
+        oldDelayed[i] = symbolList[i].isEvalFlagOn(ISymbol.SETDELAYED_FLAG_ASSIGNED_VALUE);
         oldAttributes[i] = symbolList[i].getAttributes();
         outerMarks[i] = symbolList[i].beginLocalScope();
         if (symbolList[i].isBuiltInSymbol() && symbolList[i].isConstantAttribute()) {
@@ -594,18 +641,22 @@ public class EvalEngine implements Serializable {
           variableSymbol.setRulesData(null);
         }
       } else {
-        if (variablesList.get(i).isAST(S.Set, 3)) {
+        if (isBlockAssignment(variablesList.get(i))) {
           final IAST setFun = (IAST) variablesList.get(i);
           if (setFun.arg1().isSymbol()) {
             variableSymbol = symbolList[i];
-            IExpr temp = engine.evaluate(setFun.arg2());
-            if (isEngineLimitSymbol(variableSymbol)) {
+            // {x := value}: the value is evaluated each time the variable is read
+            final boolean setter =
+                isEngineLimitSymbol(variableSymbol) || isContextSymbol(variableSymbol);
+            final boolean delayed = setFun.isAST(S.SetDelayed) && !setter;
+            IExpr temp = delayed ? setFun.arg2() : engine.evaluate(setFun.arg2());
+            if (setter) {
               // the setter also applies the value to the engine; evalBlock() restores the
-              // engine's limits afterwards
+              // engine's limits and context path afterwards
               ((ISetValueEvaluator) ((IBuiltInSymbol) variableSymbol).getEvaluator())
                   .evaluateSet(temp, false, engine);
             } else {
-              variableSymbol.assignValue(temp);
+              variableSymbol.assignValue(temp, delayed);
             }
             RulesData outerRules = oldAssignedRules[i];
             variableSymbol
@@ -633,6 +684,14 @@ public class EvalEngine implements Serializable {
    */
   public static void resetModuleCounter4JUnit() {
     MODULE_COUNTER = new AtomicLong();
+    // a local which is still registered, like a$1, would make the next one skip its number
+    EvalEngine engine = get();
+    if (engine != null) {
+      for (Context context : engine.getContextPath()) {
+        context.clearTemporary4JUnit();
+      }
+      engine.getContext().clearTemporary4JUnit();
+    }
   }
 
   /**
@@ -1107,6 +1166,13 @@ public class EvalEngine implements Serializable {
   private transient IExpr fAnswer = null;
 
   /**
+   * The messages generated while the current line is evaluated, as
+   * <code>HoldForm(symbol::tag)</code> entries; <code>null</code> if there are none yet.
+   * {@link #addInOut(IExpr, IExpr)} moves them to the history for <code>MessageList(n)</code>.
+   */
+  private transient IASTAppendable fLineMessages = null;
+
+  /**
    * The last top-level input of the form <code>CompoundExpression(..., expr, Null)</code> (an input
    * ending with <code>;</code>) and the value of <code>expr</code>. The output history stores this
    * value instead of the <code>Null</code> such an input returns.
@@ -1322,10 +1388,61 @@ public class EvalEngine implements Serializable {
     ISymbol ans = F.symbol("$ans", Context.GLOBAL_CONTEXT_NAME, null, this);
     ans.assignValue(fAnswer, false);
     // ans.putDownRule(IPatternMatcher.SET, true, ans, fAnswer, false);
+    final IAST messages = fLineMessages;
+    fLineMessages = null;
     if (fOutListDisabled) {
       return;
     }
-    fEvalHistory.addInOut(inExpr, fAnswer);
+    fEvalHistory.addInOut(inExpr, fAnswer, messages);
+  }
+
+  /**
+   * Remember a message generated while the current line is evaluated, for
+   * <code>MessageList(n)</code>.
+   *
+   * @param message the <code>HoldForm(symbol::tag)</code> entry
+   */
+  public void addLineMessage(IExpr message) {
+    if (fLineMessages == null) {
+      fLineMessages = F.ListAlloc();
+    }
+    fLineMessages.append(message);
+  }
+
+  /**
+   * The messages generated so far while the current line is evaluated.
+   *
+   * @return a list of <code>HoldForm(symbol::tag)</code> entries
+   */
+  public IAST lineMessages() {
+    return fLineMessages == null ? F.CEmptyList : fLineMessages.copy();
+  }
+
+  /**
+   * Forget the messages of the current line; for front ends that end a line without
+   * {@link #addInOut(IExpr, IExpr)}.
+   */
+  public void clearLineMessages() {
+    fLineMessages = null;
+  }
+
+  /**
+   * Empty the caches of results this engine keeps: the remembered expressions, the machine
+   * precision results and the integration results.
+   */
+  public void clearSystemCaches() {
+    if (globalASTCache != null) {
+      globalASTCache.invalidateAll();
+    }
+    if (doublePrecisionCache != null) {
+      doublePrecisionCache.invalidateAll();
+    }
+    if (globalObjectCache != null) {
+      globalObjectCache.invalidateAll();
+    }
+    if (rubiASTCache != null) {
+      rubiASTCache.invalidateAll();
+    }
   }
 
   /**
@@ -2026,6 +2143,53 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * The numeric value of <code>Power(base, exponent)</code> which needs the exponent before it is
+   * evaluated to an inexact number:
+   * <ul>
+   * <li><code>E^x</code> is <code>Exp(x)</code>: one function, one result and one message for the
+   * literal <code>E^(-700.)</code> and a computed inexact exponent like <code>N(E^(-700))</code>
+   * <li>a machine number to an exact rational or integer power, also beyond the double range
+   * <li>the <code>n</code>-th root of an exact number beyond the double range
+   * </ul>
+   *
+   * @param power a binary {@link S#Power} function
+   * @param isNumericArgument <code>true</code> if <code>power</code> contains an inexact number
+   * @return the result wrapped in a unary <code>Power</code> or <code>Exp</code>, which evaluates to
+   *         the result itself; <code>F.NIL</code> if the arguments are evaluated as usual
+   */
+  private @AllowNIL IASTMutable evalPowerExactExponent(final IAST power,
+      final boolean isNumericArgument) {
+    final IExpr base = power.base();
+    final IExpr exponent = power.exponent();
+    if (base == S.E) {
+      if ((isNumericArgument && exponent.isInexactNumber())
+          || (isDoubleMode() && exponent.isNumericFunction())) {
+        // don't use F.Exp() here; it creates a `Power(E, exponent)` expression again
+        return F.unaryAST1(S.Exp, exponent);
+      }
+      return F.NIL;
+    }
+    if (isArbitraryMode()) {
+      return F.NIL;
+    }
+    IExpr temp = F.NIL;
+    if (base instanceof Num) {
+      if (isNumericArgument) {
+        if (exponent instanceof IFraction) {
+          temp = Arithmetic.Power.machineHalfPower((Num) base, (IFraction) exponent);
+        } else if (exponent.isInteger()) {
+          // a power beyond the double range by squaring
+          temp = Arithmetic.Power.machineIntegerPower((Num) base, (IInteger) exponent);
+        }
+      }
+    } else if (fNumericMode) {
+      temp = ApfloatNum.intPowerFractionNumeric(power, this);
+    }
+    // the evaluation needs an IASTMutable back: a unary `Power` instead of the number itself
+    return temp.isPresent() ? F.unaryAST1(S.Power, temp) : F.NIL;
+  }
+
+  /**
    * Evaluate the arguments of the given ast, taking the attributes <code>
    * HoldFirst, NHoldFirst, HoldRest, NHoldRest, NumericFunction</code> into account.
    *
@@ -2044,46 +2208,16 @@ public class EvalEngine implements Serializable {
       }
       boolean numericMode = fNumericMode;
       boolean localNumericMode = fNumericMode;
-      final boolean isNumericFunction;
-      if (Attribute.NUMERICFUNCTION.isSetIn(attributes)) {
-        isNumericFunction = true;
-        if (isDoubleMode() && ast.isPower()) {
-          IExpr temp = ApfloatNum.intPowerFractionNumeric(ast, this);
-          if (temp.isPresent()) {
-            // we need to get an IASTMutable back; so we use a unary `Power` expression instead of
-            // the variable itself
-            return F.unaryAST1(S.Power, temp);
-          }
-        }
-      } else {
-        isNumericFunction = numericFunction;
-      }
+      final boolean isNumericFunction =
+          numericFunction || Attribute.NUMERICFUNCTION.isSetIn(attributes);
       // every use below needs a numeric function or a power: the test walks all nested lists, so
       // evaluating {{{...}}} level by level used to cost the square of the depth
       final boolean isNumericArgument =
           (isNumericFunction || ast.isPower()) && ast.isNumericArgument(true);
-      if (isNumericArgument && ast.isPower() && ast.base() == S.E
-          && ast.exponent().isInexactNumber()) {
-        // E^x with a computed inexact exponent is the same Exp(x) as the literal E^(-700.) below:
-        // one function, one result and one message for both
-        return F.unaryAST1(S.Exp, ast.exponent());
-      }
-      if (isNumericArgument && ast.isPower() && ast.base() instanceof Num
-          && ast.exponent() instanceof IFraction && !isArbitraryMode()) {
-        // while the exponent is still exact
-        IExpr temp =
-            Arithmetic.Power.machineHalfPower((Num) ast.base(), (IFraction) ast.exponent());
+      if (ast.isPower()) {
+        IASTMutable temp = evalPowerExactExponent(ast, isNumericArgument);
         if (temp.isPresent()) {
-          return F.unaryAST1(S.Power, temp);
-        }
-      }
-      if (isNumericArgument && ast.isPower() && ast.base() instanceof Num
-          && ast.exponent().isInteger() && !isArbitraryMode()) {
-        // while the exponent is still exact: a power beyond the double range by squaring
-        IExpr temp =
-            Arithmetic.Power.machineIntegerPower((Num) ast.base(), (IInteger) ast.exponent());
-        if (temp.isPresent()) {
-          return F.unaryAST1(S.Power, temp);
+          return temp;
         }
       }
       if (!fNumericMode) {
@@ -2938,12 +3072,17 @@ public class EvalEngine implements Serializable {
     return evalBlock(() -> evaluate(expr), localVariablesList);
   }
 
+  /** A local variable specification <code>x = value</code> or <code>x := value</code>. */
+  private static boolean isBlockAssignment(IExpr variable) {
+    return variable.isAST(S.Set, 3) || variable.isAST(S.SetDelayed, 3);
+  }
+
   /**
-   * A Block variable <code>x</code> or <code>x = value</code> whose old value is put back; a
-   * built-in constant like <code>Pi</code> is one too.
+   * A Block variable <code>x</code>, <code>x = value</code> or <code>x := value</code> whose old
+   * value is put back; a built-in constant like <code>Pi</code> is one too.
    */
   private static boolean isRestoredBlockVariable(IExpr variable) {
-    return variable.isSymbol() || (variable.isAST(S.Set, 3) && variable.first().isSymbol());
+    return variable.isSymbol() || (isBlockAssignment(variable) && variable.first().isSymbol());
   }
 
   /**
@@ -2980,10 +3119,13 @@ public class EvalEngine implements Serializable {
     IExpr[] oldAssignedValues = new IExpr[localVariablesList.size()];
     RulesData[] oldAssignedRulesData = new RulesData[localVariablesList.size()];
     int[] outerMarks = new int[localVariablesList.size()];
+    // whether the outer value was defined by SetDelayed
+    boolean[] oldDelayed = new boolean[localVariablesList.size()];
     // the protection of built-in constants, which a block lifts for its own scope
     boolean[] unprotected = new boolean[localVariablesList.size()];
     final int oldIterationLimit = fIterationLimit;
     final int oldRecursionLimit = fRecursionLimit;
+    final Runnable restoreContexts = saveContextVariables(localVariablesList);
     boolean completed = false;
     try {
       // the value functions of the variables see all of them local
@@ -2991,7 +3133,8 @@ public class EvalEngine implements Serializable {
       RuntimeException failure;
       try {
         rememberBlockVariables(localVariablesList, symbolList, oldAssignedValues,
-            oldAssignedRulesData, outerMarks, unprotected, oldAttributes, inherited, this);
+            oldAssignedRulesData, outerMarks, unprotected, oldAttributes, oldDelayed, inherited,
+            this);
       } finally {
         failure = callDeferredValueFunctions();
       }
@@ -3009,6 +3152,9 @@ public class EvalEngine implements Serializable {
           break;
         }
       }
+      if (restoreContexts != null) {
+        restoreContexts.run();
+      }
       if (localVariablesList.size() > 0) {
         // reset local variables to global ones; the value functions see all of them restored
         fValueFunctionDeferral++;
@@ -3018,6 +3164,11 @@ public class EvalEngine implements Serializable {
             final ISymbol variableSymbol = symbolList[i];
             if (variableSymbol != null && isRestoredBlockVariable(localVariablesList.get(i))) {
               restoreBlockVariable(variableSymbol, oldAssignedValues[i], this);
+              if (oldDelayed[i]) {
+                variableSymbol.addEvalFlags(ISymbol.SETDELAYED_FLAG_ASSIGNED_VALUE);
+              } else {
+                variableSymbol.clearEvalFlags(ISymbol.SETDELAYED_FLAG_ASSIGNED_VALUE);
+              }
               variableSymbol.setRulesData(oldAssignedRulesData[i]);
               if (inherited && variableSymbol.getAttributes() != oldAttributes[i]) {
                 variableSymbol.setAttributes(oldAttributes[i]);
@@ -4381,6 +4532,27 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Evaluate the arguments of a core function, which <code>function</code> takes evaluated, as the
+   * arguments of a function without <code>Hold</code> attributes are evaluated.
+   *
+   * @return the call with the values in place of the arguments, or {@link F#NIL} if no argument
+   *         changed
+   */
+  public @AllowNIL IAST evaluateArguments(final IAST ast, final IEvaluatedArguments function) {
+    final boolean numericArg = isNumericArg(ast);
+    final boolean numericMode = fNumericMode;
+    IASTMutable result = F.NIL;
+    for (int i = 1; i < ast.size(); i++) {
+      final IExpr arg = ast.get(i);
+      if (!arg.isUnevaluated() && function.isEvaluatedArgument(ast, i)) {
+        setNumericMode(numericMode);
+        result = evalArg(result, ast, arg, i, numericArg);
+      }
+    }
+    return result;
+  }
+
+  /**
    * Evaluate an AST, which may have only the {@link ISymbol#PROTECTED} attribute set in the header
    * symbol. Only the evaluation steps are processed, where no attributes are set.
    * 
@@ -5273,11 +5445,29 @@ public class EvalEngine implements Serializable {
    * @return the list of traced expressions
    */
   public final IAST evalTrace(final IExpr expr, Predicate<IExpr> matcher) {
+    return evalTrace(expr, matcher, null);
+  }
+
+  /**
+   * Evaluate the expression and return the <code>Trace[expr]</code> (i.e. all (sub-)expressions
+   * needed to calculate the result).
+   *
+   * @param expr the expression which should be evaluated.
+   * @param matcher a filter which determines the expressions which should be traced, If the matcher
+   *        is set to <code>null</code>, all expressions are traced.
+   * @param result if not <code>null</code>, <code>result[0]</code> is set to the value of
+   *        <code>expr</code>
+   * @return the list of traced expressions
+   */
+  public final IAST evalTrace(final IExpr expr, Predicate<IExpr> matcher, IExpr[] result) {
     IAST traceList = F.List();
     try {
       setTraceMode(true);
       fTraceStack = new TraceStack(matcher);
-      evaluate(expr);
+      IExpr value = evaluate(expr);
+      if (result != null) {
+        result[0] = value;
+      }
     } finally {
       traceList = endTrace();
     }
@@ -5366,6 +5556,11 @@ public class EvalEngine implements Serializable {
       // a time limit passed while the test ran: answering False would end a While loop early
       // with whatever value its variables had at that moment
       throw flow;
+    } catch (org.matheclipse.core.eval.exception.BreakException
+        | org.matheclipse.core.eval.exception.ContinueException loopControl) {
+      // Break() or Continue() in a test, like the predicate of Select or a condition of Cases,
+      // leaves the test and goes to the enclosing loop
+      throw loopControl;
     } catch (ReturnException re) {
       if (re.getForm() == S.Select && isEvaluatingIteration(S.Select)) {
         // Return(value, Select) in the predicate of Select leaves the Select
@@ -7054,6 +7249,8 @@ public class EvalEngine implements Serializable {
    */
   private void reset() {
     initInstance();
+    // a new top-level input starts without the messages of earlier inputs
+    fLineMessages = null;
     fAbortProtectDepth = 0;
     fProtectedCheckAborts = 0;
 
@@ -7720,6 +7917,71 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Replace every <code>Threaded(v)</code> argument of a listable function call by <code>v</code>
+   * repeated over the leading axes of the deepest other list argument, so that <code>v</code> is
+   * combined with the last axes of that argument: <code>{{1,2},{3,4}} + Threaded({a,b})</code>
+   * becomes <code>{{1,2},{3,4}} + {{a,b},{a,b}}</code>. Without another list argument the call is
+   * applied inside of the wrapper: <code>Threaded({1,2}) + 5</code> becomes
+   * <code>Threaded({1,2} + 5)</code>.
+   *
+   * @param ast a listable function call with at least one <code>Threaded(v)</code> argument
+   * @return the call with the replaced arguments
+   */
+  private static IAST threadedArguments(final IAST ast) {
+    final int size = ast.size();
+    IntArrayList target = null;
+    for (int i = 1; i < size; i++) {
+      final IExpr argument = ast.get(i);
+      if (argument.isList()) {
+        IntArrayList dimensions = LinearAlgebraUtil.dimensions((IAST) argument);
+        if (target == null || dimensions.size() > target.size()) {
+          target = dimensions;
+        }
+      }
+    }
+    if (target == null) {
+      // no list to combine with: the operation is applied inside of the Threaded wrapper
+      IASTMutable inside = ast.copy();
+      for (int i = 1; i < size; i++) {
+        if (ast.get(i).isAST(S.Threaded, 2)) {
+          inside.set(i, ast.get(i).first());
+        }
+      }
+      return F.unaryAST1(S.Threaded, inside);
+    }
+    IASTMutable result = ast.copy();
+    for (int i = 1; i < size; i++) {
+      final IExpr argument = ast.get(i);
+      if (!argument.isAST(S.Threaded, 2)) {
+        continue;
+      }
+      final IExpr value = argument.first();
+      IExpr expanded = value;
+      if (target != null) {
+        IntArrayList valueDimensions =
+            value.isList() ? LinearAlgebraUtil.dimensions((IAST) value) : new IntArrayList();
+        final int leading = target.size() - valueDimensions.size();
+        boolean aligned = leading >= 0;
+        for (int k = 0; aligned && k < valueDimensions.size(); k++) {
+          aligned = valueDimensions.getInt(k) == target.getInt(leading + k);
+        }
+        if (aligned) {
+          for (int k = leading - 1; k >= 0; k--) {
+            final int length = target.getInt(k);
+            IASTAppendable repeated = F.ListAlloc(length);
+            for (int j = 0; j < length; j++) {
+              repeated.append(expanded);
+            }
+            expanded = repeated;
+          }
+        }
+      }
+      result.set(i, expanded);
+    }
+    return result;
+  }
+
+  /**
    * Thread through all lists in the arguments of the IAST (i.e. the ast's head has the attribute
    * {@link ISymbol#LISTABLE} example: <code>Sin[{2,x,Pi}] ==> {Sin[2],Sin[x],Sin[Pi]}</code>
    *
@@ -7740,6 +8002,11 @@ public class EvalEngine implements Serializable {
       return F.NIL;
     }
     final int size = ast.size();
+    for (int i = 1; i < size; i++) {
+      if (ast.get(i).isAST(S.Threaded, 2)) {
+        return threadedArguments(ast);
+      }
+    }
 
     // first pass: determine the container head over which the arguments are threaded. A S.List
     // argument wins over every other container type, even if it appears in the last position, so
@@ -7763,7 +8030,19 @@ public class EvalEngine implements Serializable {
       ast.addFlag(Flag.IS_LISTABLE_THREADED);
       return F.NIL;
     }
+    if (listableHead == S.List && ast.exists(IExpr::isNumericArray)) {
+      // a numeric array isn't a scalar which is combined with every element of a list
+      ast.addFlag(Flag.IS_LISTABLE_THREADED);
+      return F.NIL;
+    }
     if (listableHead == S.List && ast.exists(x -> x instanceof ISparseArray)) {
+      if (ast.isTimes()) {
+        IExpr product =
+            org.matheclipse.core.expression.data.SparseArrayExpr.timesWithLists(ast, this);
+        if (product.isPresent()) {
+          return product;
+        }
+      }
       IAST converted = sparseAndListArgs(ast);
       if (converted.isPresent()) {
         return converted;
@@ -7930,12 +8209,16 @@ public class EvalEngine implements Serializable {
         sameDimensions = false;
       }
     }
-    if (sameDimensions) {
+    // a sum with a dense list of inexact numbers is dense
+    if (sameDimensions && !(ast.isPlus()
+        && ast.exists(x -> x.isList() && x.has(IExpr::isInexactNumber, false)))) {
       IASTMutable sparseCall = ast.copy();
       for (int i = 1; i < ast.size(); i++) {
         final IExpr argument = ast.get(i);
         if (argument.isList()) {
-          SparseArrayExpr sparseArray = SparseArrayExpr.newDenseList((IAST) argument, F.C0);
+          SparseArrayExpr sparseArray = SparseArrayExpr.isFullArray(argument, dimensions, 0)
+              ? SparseArrayExpr.newDenseList((IAST) argument, F.C0)
+              : null;
           if (sparseArray == null) {
             sparseCall = null;
             break;

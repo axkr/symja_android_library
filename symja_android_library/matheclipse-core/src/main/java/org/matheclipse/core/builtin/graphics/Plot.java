@@ -87,6 +87,8 @@ public class Plot extends ListPlot {
     if (!isCurveRange(ast, argSize)) {
       return pllimMessage(ast, argSize, S.Plot, engine);
     }
+    // the first argument as written tells a function whose value is a list from a list written out
+    IExpr heldFunction = heldFirstArgument();
     originalAST = withScalarPlotRangeAsVertical(originalAST, options, engine);
 
     GraphicsOptions graphicsOptions = setGraphicsOptions(options, engine, originalAST);
@@ -96,7 +98,23 @@ public class Plot extends ListPlot {
       ast = ast.copyUntil(argSize + 1);
     }
     IExpr function = ast.arg1();
-    expressionLegends(graphicsOptions, originalAST.arg1(), function);
+    if (ast.arg2().isList3() && ast.arg2().first().isSymbol()
+        && GraphicsOptions.optionValue(originalAST, S.Evaluated, S.Automatic).isTrue()) {
+      // Evaluated -> True: the function is evaluated symbolically, with the variable free, before
+      // it is sampled
+      function = engine.evaluate(F.Block(F.List(ast.arg2().first()), function));
+    }
+    IExpr layout = PlotLayouts.layout(originalAST);
+    if (PlotLayouts.isPanels(layout)) {
+      IExpr curves = PlotWrapper.strip(function);
+      if (curves.isList() && curves.argSize() >= 2) {
+        IExpr panels = PlotLayouts.panels(layout, originalAST, (IAST) curves, engine);
+        if (panels.isPresent()) {
+          return panels;
+        }
+      }
+    }
+    expressionLegends(graphicsOptions, originalAST.arg1(), function, heldFunction);
     if (ast.arg2().isList3()) {
       final IAST rangeList = (IAST) ast.arg2();
       IExpr variable = rangeList.arg1();
@@ -124,10 +142,13 @@ public class Plot extends ListPlot {
                         .toIntDefault(-1),
                     GraphicsOptions.optionValue(originalAST, S.RegionFunction, S.Automatic),
                     GraphicsOptions.optionValue(originalAST, S.EvaluationMonitor, S.None),
-                    sampledX);
+                    sampledX, heldFunction.isPresent() ? heldFunction : originalAST.arg1());
             if (listOfLines.isNIL()) {
               return F.NIL;
             }
+            // the legend has an entry per style group
+            graphicsOptions.setPlotLegends(GraphicsOptions.groupedLegend(
+                graphicsOptions.plotLegends(), graphicsOptions.curveGroups()));
 
             // simulate ListPlot data
             GraphicsOptions listPlotOptions = graphicsOptions.copy();
@@ -163,8 +184,10 @@ public class Plot extends ListPlot {
    * @param written the first argument of the call as it was written
    * @param evaluated the first argument evaluated, which is the list of curves when the written
    *        one only stands for it, like a symbol or <code>Evaluate(...)</code>
+   * @param held the first argument before any evaluation, or {@link F#NIL}
    */
-  static void expressionLegends(GraphicsOptions graphicsOptions, IExpr written, IExpr evaluated) {
+  static void expressionLegends(GraphicsOptions graphicsOptions, IExpr written, IExpr evaluated,
+      IExpr held) {
     IExpr spec = graphicsOptions.plotLegends();
     IAST placed = F.NIL;
     if (spec.isAST(S.Placed) && spec.argSize() >= 1) {
@@ -174,13 +197,20 @@ public class Plot extends ListPlot {
     if (spec != S.Automatic && !(spec.isString() && spec.toString().equals("Expressions"))) {
       return;
     }
+    IExpr heldCurves = held.isPresent() ? PlotWrapper.strip(held) : F.NIL;
+    if (heldCurves.isAST() && !heldCurves.isList() && !PlotWrapper.isEvaluateWrapped(held)
+        && PlotWrapper.strip(evaluated).isList() && PlotWrapper.strip(evaluated).argSize() > 1) {
+      // a call like Table(...) draws its curves as one group, which no written entry names
+      graphicsOptions.setPlotLegends(S.None);
+      return;
+    }
     IExpr curves = PlotWrapper.strip(written);
     if (!curves.isList()) {
       IExpr evaluatedCurves = PlotWrapper.strip(evaluated);
       if (evaluatedCurves.isList()) {
         curves = evaluatedCurves;
       } else {
-        curves = F.list(written.isAST(S.Evaluate, 2) ? evaluatedCurves : curves);
+        curves = F.list(PlotWrapper.isEvaluateWrapped(written) ? evaluatedCurves : curves);
       }
     }
     IAST labels = ((IAST) curves).map(curve -> F.HoldForm(PlotWrapper.strip(curve)), 1);
@@ -227,7 +257,9 @@ public class Plot extends ListPlot {
    * <li>y, by default and for <code>Automatic</code>: the automatic range of the drawn values (see
    * {@link org.matheclipse.core.graphics.svg.SvgGraphics2D#functionPlotYRange(IAST)});</li>
    * <li><code>All</code> is <code>{All, All}</code>; <code>All</code> and explicit ranges of an axis
-   * stay as they were given.</li>
+   * stay as they were given;</li>
+   * <li>without any sampled point the Automatic parts are <code>0</code>, so such an axis is the
+   * zero width range <code>{0., 0.}</code>.</li>
    * </ul>
    *
    * @param graphics the <code>Graphics</code> of the plot, possibly <code>Legended</code>
@@ -243,6 +275,9 @@ public class Plot extends ListPlot {
       return graphics;
     }
     IExpr plotRange = GraphicsOptions.optionValue(originalAST, S.PlotRange, F.NIL);
+    // without any sampled point an Automatic range collapses onto 0
+    final boolean sampled = sampledX[0] <= sampledX[1];
+    final double[] origin = {0.0, 0.0};
     IExpr xSpec;
     IExpr ySpec;
     IExpr xRange;
@@ -260,7 +295,8 @@ public class Plot extends ListPlot {
       // end of y is resolved below
       xSpec = S.Full;
       ySpec = GraphicsOptions.numericRangePair(plotRange);
-      xRange = F.list(F.num(sampledX[2]), F.num(sampledX[3]));
+      xRange = sampled ? F.list(F.num(sampledX[2]), F.num(sampledX[3]))
+          : F.list(F.num(0.0), F.num(0.0));
     } else if (plotRange.isList2()) {
       xSpec = plotRange.first();
       ySpec = plotRange.second();
@@ -273,34 +309,47 @@ public class Plot extends ListPlot {
       xRange = F.list(iteratorBound(rangeList, sampledX, true),
           iteratorBound(rangeList, sampledX, false));
     } else if (xRange == S.Automatic) {
-      double[] points = sampledX[0] < sampledX[1] ? new double[] {sampledX[0], sampledX[1]}
-          : new double[] {sampledX[2], sampledX[3]};
-      if (xScale == null || xScale.isEmpty() || xScale.equals("Linear")) {
+      double[] points = !sampled ? origin
+          : sampledX[0] < sampledX[1] ? new double[] {sampledX[0], sampledX[1]}
+              : new double[] {sampledX[2], sampledX[3]};
+      if (sampled && (xScale == null || xScale.isEmpty() || xScale.equals("Linear"))) {
         GraphicsOptions.reachToZero(points);
       }
       xRange = F.list(F.num(points[0]), F.num(points[1]));
     } else if (xRange.isList2()) {
       // an open end of x: the sampled points for Automatic, else the iterator range
-      double[] points = sampledX[0] < sampledX[1] ? new double[] {sampledX[0], sampledX[1]}
-          : new double[] {sampledX[2], sampledX[3]};
+      double[] points = !sampled ? origin
+          : sampledX[0] < sampledX[1] ? new double[] {sampledX[0], sampledX[1]}
+              : new double[] {sampledX[2], sampledX[3]};
       xRange = resolveRangeEnds((IAST) xRange, points, new double[] {sampledX[2], sampledX[3]});
     }
     IExpr yRange = ySpec;
     if (ySpec == S.Automatic || ySpec == S.Full) {
-      double[] y = org.matheclipse.core.graphics.svg.SvgGraphics2D
-          .functionPlotYRange(withOption(plot, S.PlotRange, S.Automatic));
+      double[] y = sampled ? org.matheclipse.core.graphics.svg.SvgGraphics2D
+          .functionPlotYRange(withOption(plot, S.PlotRange, S.Automatic)) : origin;
       yRange = y == null ? S.Automatic : F.list(F.num(y[0]), F.num(y[1]));
     } else if (ySpec.isList2()) {
       // the curves were cut at the numeric ends; an open end is the end of what is left
-      double[] automatic = org.matheclipse.core.graphics.svg.SvgGraphics2D
-          .functionPlotYRange(withOption(plot, S.PlotRange, S.Automatic));
+      double[] automatic = sampled ? org.matheclipse.core.graphics.svg.SvgGraphics2D
+          .functionPlotYRange(withOption(plot, S.PlotRange, S.Automatic)) : origin;
       double[][] all = org.matheclipse.core.graphics.svg.SvgGraphics2D
           .plotRange(withOption(plot, S.PlotRange, S.All));
       yRange = resolveRangeEnds((IAST) ySpec, automatic, all == null ? null : all[1]);
     }
+    // an automatic range reaches to an AxesOrigin outside it, so that the axes cross in the picture
+    IExpr axesOrigin = GraphicsOptions.optionValue(originalAST, S.AxesOrigin, F.NIL);
+    if (axesOrigin.isList2()) {
+      if (xSpec == S.Full || xSpec == S.Automatic) {
+        xRange = reaching(xRange, axesOrigin.first().evalfNaN());
+      }
+      if (ySpec == S.Full || ySpec == S.Automatic) {
+        yRange = reaching(yRange, axesOrigin.second().evalfNaN());
+      }
+    }
     return withPlotRange(graphics, originalAST, xRange, resolvedAxisPadding(xSpec, xRange), yRange,
         resolvedAxisPadding(ySpec, yRange));
   }
+
 
   /**
    * The lower or upper end of the iterator range: as it was written when it is a real number, else
@@ -326,10 +375,10 @@ public class Plot extends ListPlot {
     return super.createGraphicsFunction(graphicsPrimitives, graphicsOptions, plotAST);
   }
 
-  private static IAST plotToListPoints(IExpr functionOrListOfFunctions, final IAST rangeList,
+  private IAST plotToListPoints(IExpr functionOrListOfFunctions, final IAST rangeList,
       final IAST ast, GraphicsOptions graphicsOptions, EvalEngine engine, int plotPoints,
       int maxRecursion, IExpr exclusions, int workingPrecision, IExpr regionFunction,
-      IExpr monitor, double[] sampledX) {
+      IExpr monitor, double[] sampledX, IExpr heldFunction) {
     if (!rangeList.arg1().isSymbol()) {
       // `1` is not a valid variable.
       return Errors.printMessage(ast.topHead(), "ivar", F.list(rangeList.arg1()), engine);
@@ -367,9 +416,11 @@ public class Plot extends ListPlot {
     // f(x) with f(u_?NumericQ) := {Sin(u), Cos(u)} is two curves, which only its value can say
     final List<IAST> probes =
         PlotShapeProbe.rangeProbes(new IExpr[] {x}, new double[] {xMinD}, new double[] {xMaxD});
-    final PlotWrapper.Curves curves = PlotWrapper.curves(functionOrListOfFunctions).splitEach(
+    final PlotWrapper.Curves curves = PlotWrapper.curves(functionOrListOfFunctions)
+        .heldAs(heldFunction).splitEach(
         f -> PlotShapeProbe.split(f, probes, PlotShapeProbe.SCALAR, false, engine));
     final IAST list = curves.functions;
+    graphicsOptions.setCurveGroups(curves.groups());
     int size = list.size();
     List<double[][]> dataList = new ArrayList<double[][]>(size - 1);
     final IASTAppendable listOfLines = F.ListAlloc(size - 1);
@@ -412,8 +463,28 @@ public class Plot extends ListPlot {
           return unmonitored.applyAsDouble(xValue);
         };
       }
-      data = org.matheclipse.core.sympy.plotting.Plot.computePlot(sampled, data, xMinD, xMaxD,
-          scale, plotPoints, maxRecursion, true);
+      if (logarithmicY(graphicsOptions)) {
+        // the sampling refines where the curve bends on the logarithmic axis it is drawn on; the
+        // points keep the values of the function, a value without a logarithm included
+        final DoubleUnaryOperator linear = sampled;
+        final java.util.Map<Double, Double> values = new java.util.HashMap<>();
+        DoubleUnaryOperator logarithm = xValue -> {
+          double yValue = linear.applyAsDouble(xValue);
+          values.put(xValue, yValue);
+          return yValue > 0.0 ? Math.log(yValue) : Double.NaN;
+        };
+        data = org.matheclipse.core.sympy.plotting.Plot.computePlot(logarithm, data, xMinD,
+            xMaxD, scale, plotPoints, maxRecursion, true);
+        if (data != null) {
+          for (int j = 0; j < data[0].length; j++) {
+            Double yValue = values.get(data[0][j]);
+            data[1][j] = yValue != null ? yValue : Math.exp(data[1][j]);
+          }
+        }
+      } else {
+        data = org.matheclipse.core.sympy.plotting.Plot.computePlot(sampled, data, xMinD, xMaxD,
+            scale, plotPoints, maxRecursion, true);
+      }
       // a function without data keeps its place, so the styles stay with their functions
       dataList.add(data);
       if (data != null) {
@@ -524,6 +595,14 @@ public class Plot extends ListPlot {
     }
   }
 
+  /**
+   * Whether the y axis is logarithmic while the curves are sampled, so that the sampling refines on
+   * the scale the curves are drawn on.
+   */
+  protected boolean logarithmicY(GraphicsOptions graphicsOptions) {
+    return isLogScale(graphicsOptions.yScale());
+  }
+
   private static IAST plotLine(double[][] data, final ISymbol xVar, final double xMin,
       final double xMax, double[] yMinMax, GraphicsOptions graphicsOptions, final EvalEngine engine,
       IExpr exclusions) {
@@ -561,7 +640,8 @@ public class Plot extends ListPlot {
     // flat < 10 means visual angle < 84 degrees (considered "flat" relative to a jump)
     double flatSlopeThreshold = 10.0;
 
-    double lastSlope = 0.0;
+    // the slope of the step before, unknown (NaN) at the start of a line
+    double lastSlope = Double.NaN;
 
     for (int i = 0; i < data[0].length; i++) {
       double curX = data[0][i];
@@ -574,7 +654,7 @@ public class Plot extends ListPlot {
         }
         lastx = Double.NaN;
         lasty = Double.NaN;
-        lastSlope = 0.0;
+        lastSlope = Double.NaN;
         continue;
       }
 
@@ -587,7 +667,7 @@ public class Plot extends ListPlot {
           lineList = F.NIL;
           lastx = Double.NaN;
           lasty = Double.NaN;
-          lastSlope = 0.0;
+          lastSlope = Double.NaN;
         } else {
           lastx = curX;
           lasty = curY;
@@ -612,7 +692,15 @@ public class Plot extends ListPlot {
         // it indicates a discrete jump (Step Function).
         // Continuous steep curves (like Sin[E^x]) are steep for multiple segments.
         if (detectJumps && dx < 0.01 && currentSlope > jumpSlopeThreshold) {
-          if (lastSlope < flatSlopeThreshold) {
+          // the first step of a line is compared with the step after it
+          double neighbour = lastSlope;
+          if (Double.isNaN(neighbour) && i + 1 < data[0].length
+              && Double.isFinite(data[1][i + 1])) {
+            double nextDx = Math.abs(tx.applyAsDouble(data[0][i + 1]) - transX) / spanX;
+            double nextDy = Math.abs(ty.applyAsDouble(data[1][i + 1]) - transY) / spanY;
+            neighbour = nextDx < 1e-9 ? Double.MAX_VALUE : nextDy / nextDx;
+          }
+          if (neighbour < flatSlopeThreshold) {
             breakLine = true;
           }
         }
@@ -624,7 +712,7 @@ public class Plot extends ListPlot {
         }
         lastSlope = currentSlope;
       } else {
-        lastSlope = 0.0; // Reset on new segment
+        lastSlope = Double.NaN; // Reset on new segment
       }
 
       if (breakLine) {

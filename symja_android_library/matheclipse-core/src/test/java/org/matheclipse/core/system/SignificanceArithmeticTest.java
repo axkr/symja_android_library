@@ -425,6 +425,10 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
         "20.34753");
     check("Precision(Log(-2.5`20))", //
         "20.51488");
+    // the imaginary part Pi at the precision of the argument, also when the input has no literal
+    // of that precision
+    check("InputForm(Log(-ToExpression(\"5.0`30\")))", //
+        "1.60943791243410037460075933323`30.2067+I*3.14159265358979323846264338328`30.4971");
     check("Precision((-27.0`20)^(1/3))", //
         "20.47712");
     check("Precision(ArcSec(0.25`20))", //

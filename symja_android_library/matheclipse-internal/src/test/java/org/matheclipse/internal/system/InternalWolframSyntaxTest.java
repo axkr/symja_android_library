@@ -99,6 +99,19 @@ public class InternalWolframSyntaxTest {
   }
 
   @Test
+  public void testTablePreservesInternalBlockLocals() {
+    check("Table[(Internal`LocalizedBlock[{x}, x = #; x] &)[2], {x, 0, 1}]", //
+        "{2,2}");
+    check("With[{fn = Internal`LocalizedBlock[{x,y}, {x,y} = {##}; x*y] &}, "
+        + "Table[fn @@ {x, 1/2}, {x, 0, 1, 1/2}]]", //
+        "{0,1/4,1/2}");
+    check("x = 99; {Table[Internal`LocalizedBlock[{x}, x = 7], {x, 2}], x}", //
+        "{{7,7},99}");
+    check("Clear[x]; Table[Internal`InheritedBlock[{x}, x += 10; x], {x, 2}]", //
+        "{11,12}");
+  }
+
+  @Test
   public void testWithLocalSettings() {
     check("log = {}; {CheckAbort[Internal`WithLocalSettings[AppendTo[log, \"open\"], "
         + "AppendTo[log, \"work\"]; Abort[]; AppendTo[log, \"never\"], "

@@ -738,7 +738,7 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
             // an absent key gives key -> Missing("KeyAbsent", key)
             final IExpr key = listArg.isKey() ? listArg.first() : listArg;
             final IAST rule = assoc.getRule(key);
-            result.appendRule(rule.isPresent() ? rule : F.Rule(key, F.Missing(S.KeyAbsent, key)));
+            result.appendRule(rule.isPresent() ? rule : F.Rule(key, F.Missing(F.stringx("KeyAbsent"), key)));
           } else {
             // a number which is no position, a symbol, a list: nothing of it can be a part
             // The expression `1` cannot be used as a part specification.
@@ -1021,6 +1021,15 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
           .quantityArrayPart((IAST) target, ast.setAtCopy(1, target), engine);
       if (quantityPart.isPresent()) {
         return quantityPart;
+      }
+    }
+    if (!target.isAST() && target.head() == S.InterpolatingFunction
+        && engine.evaluate(ast.arg2()).isOne()) {
+      // the first part of an interpolating function is its domain: f[[1, 1, 2]] is the end of the
+      // first variable's range
+      IExpr domain = engine.evaluate(F.unaryAST1(target, F.stringx("Domain")));
+      if (domain.isList()) {
+        return engine.evaluate(ast.setAtCopy(1, F.list(domain)));
       }
     }
     // the expression which the part specifications are applied to; for a pattern object this is the

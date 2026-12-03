@@ -1,6 +1,7 @@
 package org.matheclipse.graphtheory.graphics;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
@@ -130,6 +131,9 @@ public class Graph3D extends AbstractFunctionOptionEvaluator {
     // the options of the older graph plots: VertexRenderingFunction -> f draws a vertex as
     // f({x, y, z}, v), -> None keeps the spheres; VertexLabeling -> True writes the names
     IExpr vertexRendering = GraphGraphics.vertexRenderingFunction(options, 1);
+    // EdgeRenderingFunction -> f draws an edge as f({p1, p2}, edge, edge), the edge passed twice
+    // whatever EdgeLabels gives (the label is written as Text); -> None draws none
+    IExpr edgeRendering = getOption(options, S.EdgeRenderingFunction, S.Automatic);
     boolean vertexLabeling = options.exists(
         x -> x.isRuleAST() && GraphGraphics.isVertexLabeling(x.first()) && x.second().isTrue());
 
@@ -226,6 +230,16 @@ public class Graph3D extends AbstractFunctionOptionEvaluator {
       if (p1 != null && p2 != null) {
         IAST points = F.List(F.List(F.num(p1.x), F.num(p1.y), F.num(p1.z)),
             F.List(F.num(p2.x), F.num(p2.y), F.num(p2.z)));
+        if (edgeRendering.isNone()) {
+          continue;
+        }
+        if (edgeRendering != S.Automatic) {
+          IAST edgeExpr = directed ? F.DirectedEdge(source, target)
+              : F.UndirectedEdge(source, target);
+          primitives.append(
+              EvalEngine.get().evaluate(F.ternaryAST3(edgeRendering, points, edgeExpr, edgeExpr)));
+          continue;
+        }
         // Arrow[{p1, p2}, setback]: the WLJS notebook reads the
         // points straight from the first argument and dropped the whole scene for Arrow[Line[...]].
         // The setback stops the arrowhead short of the target sphere, or it disappears inside it.
@@ -234,7 +248,7 @@ public class Graph3D extends AbstractFunctionOptionEvaluator {
       }
     }
 
-    appendEdgeLabels(primitives, graph, coordinates, edgeLabels, edgeLabelStyle);
+    appendEdgeLabels(primitives, graph, coordinates, edgeLabels, edgeLabelStyle, directed);
 
     // 2. Draw Vertices
     // Reset style for vertices if needed, or apply VertexStyle
@@ -392,26 +406,43 @@ public class Graph3D extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  /** Writes a label at the midpoint of each edge. */
+  /**
+   * Writes a label at the midpoint of each edge. A label rule names the edge as it is drawn
+   * (undirected unless <code>directed</code>) or as the graph holds it; an automatic label is the
+   * edge as the graph holds it. Two edges drawn on the same line with the same label get it once.
+   */
   private static void appendEdgeLabels(IASTAppendable primitives,
       Graph<IExpr, ? extends IExprEdge> graph, Map<IExpr, Vector3D> coordinates, IExpr edgeLabels,
-      IExpr labelStyle) {
+      IExpr labelStyle, boolean directed) {
     if (edgeLabels.isNone()) {
       return;
     }
     if (labelStyle != S.Automatic && !labelStyle.isNone()) {
       primitives.append(labelStyle);
     }
+    Set<IExpr> written = new HashSet<IExpr>();
     for (IExprEdge edge : graph.edgeSet()) {
       Vector3D p1 = coordinates.get(edge.lhs());
       Vector3D p2 = coordinates.get(edge.rhs());
       if (p1 == null || p2 == null) {
         continue;
       }
+      IExpr drawn = directed ? F.DirectedEdge(edge.lhs(), edge.rhs())
+          : F.UndirectedEdge(edge.lhs(), edge.rhs());
       IExpr key = graph.getType().isDirected() ? F.DirectedEdge(edge.lhs(), edge.rhs())
           : F.UndirectedEdge(edge.lhs(), edge.rhs());
-      IExpr label = labelFor(edgeLabels, key, key);
+      IExpr label = labelFor(edgeLabels, drawn, key);
+      if (label.isNIL()) {
+        label = labelFor(edgeLabels, key, key);
+      }
       if (label.isPresent()) {
+        // the line between the two ends, in either direction unless arrows are drawn
+        IExpr line = directed || edge.lhs().compareTo(edge.rhs()) <= 0
+            ? F.List(edge.lhs(), edge.rhs())
+            : F.List(edge.rhs(), edge.lhs());
+        if (!written.add(F.List(line, label))) {
+          continue;
+        }
         primitives.append(F.Text(label, F.List(F.num((p1.x + p2.x) / 2.0),
             F.num((p1.y + p2.y) / 2.0), F.num((p1.z + p2.z) / 2.0))));
       }
@@ -428,19 +459,35 @@ public class Graph3D extends AbstractFunctionOptionEvaluator {
       return name;
     }
     if (labels.isRuleAST()) {
-      return ((IAST) labels).arg1().equals(key) ? ((IAST) labels).arg2() : F.NIL;
+      return isLabelKey(labels.first(), key) ? labels.second() : F.NIL;
     }
     if (labels.isList()) {
       IAST list = (IAST) labels;
       for (int i = 1; i < list.size(); i++) {
         IExpr entry = list.get(i);
-        if (entry.isRuleAST() && ((IAST) entry).arg1().equals(key)) {
-          return ((IAST) entry).arg2();
+        if (entry.isRuleAST() && isLabelKey(entry.first(), key)) {
+          return entry.second();
         }
       }
       return F.NIL;
     }
     return labels;
+  }
+
+  /**
+   * Whether the left side of a label rule names this vertex or edge: an undirected edge is also
+   * named by <code>a &lt;-&gt; b</code> (<code>TwoWayRule</code>) and by its ends in either order.
+   */
+  private static boolean isLabelKey(IExpr labelKey, IExpr key) {
+    if (labelKey.equals(key)) {
+      return true;
+    }
+    if (key.isAST(S.UndirectedEdge, 3)
+        && (labelKey.isAST(S.UndirectedEdge, 3) || labelKey.isAST(S.TwoWayRule, 3))) {
+      return (labelKey.first().equals(key.first()) && labelKey.second().equals(key.second()))
+          || (labelKey.first().equals(key.second()) && labelKey.second().equals(key.first()));
+    }
+    return false;
   }
 
   private void computeSpringLayout3D(Graph<IExpr, ? extends IExprEdge> graph,

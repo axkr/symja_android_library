@@ -15,7 +15,8 @@ import java.util.List;
  *
  * <p>
  * Everything that is not a comment, a string, a number, a symbol, a bracket or whitespace is one
- * run of operator characters. What is exact is the extent of each token and the bracket nesting,
+ * run of operator characters, with semicolons separated from adjacent operators. What is exact
+ * is the extent of each token and the bracket nesting,
  * which is what tells a top-level newline from one inside an expression.
  */
 public final class CodeTokenizer {
@@ -203,10 +204,21 @@ public final class CodeTokenizer {
         continue;
       }
 
-      // one run of operator characters, or a single character that is none of the above
+      // A statement terminator must not be swallowed by a preceding postfix operator, as in
+      // #&; or x++; otherwise the following newline is mistaken for a continuation. Keep the
+      // two-character Span operator together: unlike a terminator, it can continue on a new line.
+      if (ch == ';') {
+        position += position + 1 < length && source.charAt(position + 1) == ';' ? 2 : 1;
+        tokens.add(
+            new Token("Operator", source.substring(begin, position), begin + 1, position, depth));
+        continue;
+      }
+
+      // one run of non-semicolon operator characters, or a single unrecognized character
       position++;
       while (position < length && isOperatorChar(source.charAt(position))
           && bracketKind(source, position) == null && source.charAt(position) != ','
+          && source.charAt(position) != ';'
           && !(source.charAt(position) == '(' && position + 1 < length
               && source.charAt(position + 1) == '*')) {
         position++;

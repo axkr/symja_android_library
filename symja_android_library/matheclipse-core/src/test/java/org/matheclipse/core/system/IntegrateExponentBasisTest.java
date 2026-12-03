@@ -11,7 +11,9 @@ import org.junit.jupiter.api.Test;
 public class IntegrateExponentBasisTest extends ExprEvaluatorTestCase {
 
   private void checkAntiderivative(String antiderivative) {
-    check("F=" + antiderivative + ";r=TimeConstrained(Integrate(D(F,x),x),10,slow);"
+    // the time limit only stops a hang: the result is checked, not the speed, which on a loaded
+    // machine is several times that of an idle one
+    check("F=" + antiderivative + ";r=TimeConstrained(Integrate(D(F,x),x),60,slow);"
         + "{FreeQ(r,Integrate),Together(r-F)}", //
         "{True,0}");
   }

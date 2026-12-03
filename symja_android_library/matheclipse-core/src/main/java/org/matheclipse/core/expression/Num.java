@@ -1326,6 +1326,30 @@ public class Num implements INum {
     // return INum.super.gamma();
   }
 
+  /**
+   * The upper incomplete gamma function with the precision of the <code>helper</code>.
+   * <code>E^(-z)</code> of a large <code>z</code> loses as many digits as <code>z</code> has before
+   * the decimal point, so these are carried in addition. The arguments are taken as they are
+   * written; pass the numbers of a machine value with all their digits.
+   */
+  static Apcomplex incompleteGamma(Apcomplex a, Apcomplex z,
+      org.apfloat.FixedPrecisionApfloatHelper helper) {
+    final double magnitude =
+        Math.max(Math.abs(z.real().doubleValue()), Math.abs(z.imag().doubleValue()));
+    if (magnitude > 100.0 && Double.isFinite(magnitude)) {
+      final long digits = helper.precision() + 4L + (long) Math.ceil(Math.log10(magnitude));
+      return new org.apfloat.FixedPrecisionApfloatHelper(digits)
+          .gamma(a.precision(digits), z.precision(digits)).precision(helper.precision());
+    }
+    return helper.gamma(a, z);
+  }
+
+  /** The number with all binary digits of the machine parts of <code>c</code>. */
+  static Apcomplex exactBinary(Complex c) {
+    return new Apcomplex(new Apfloat(new java.math.BigDecimal(c.getReal()), 60L),
+        new Apfloat(new java.math.BigDecimal(c.getImaginary()), 60L));
+  }
+
   @Override
   public IExpr gamma(IExpr x) {
     if (isZero() && x.isZero()) {
@@ -1350,8 +1374,11 @@ public class Num implements INum {
     }
     try {
       if (x instanceof INumber) {
-        Apcomplex gamma =
-            EvalEngine.getApfloatDouble().gamma(apcomplexValue(), ((INumber) x).apcomplexValue());
+        final Apcomplex z = ((INumber) x).apcomplexValue();
+        Apcomplex gamma = x.isMachineNumber()
+            ? incompleteGamma(exactBinary(evalfc()),
+                exactBinary(((INumber) x).evalfc()), EvalEngine.getApfloatDouble())
+            : EvalEngine.getApfloatDouble().gamma(apcomplexValue(), z);
         if (x.isReal() && x.isPositive() && gamma.imag().signum() == 0) {
           // a real order and a positive argument: Gamma(0.0, 1.0) is a real number
           return F.num(gamma.real().doubleValue());
@@ -1482,11 +1509,22 @@ public class Num implements INum {
   @Override
   public IExpr harmonicNumber(IExpr r) {
     if (r instanceof INumber) {
+      // Zeta(r) - Zeta(r, n+1) cancels the digits of the pole for r near 1 and those of n near 0:
+      // more of them are needed there
+      org.apfloat.FixedPrecisionApfloatHelper h = EvalEngine.getApfloatDouble();
+      Apfloat n = apfloatValue();
+      final boolean cancels = r instanceof IReal
+          && (Math.abs(doubleValue()) < 0.01 || Math.abs(((IReal) r).doubleValue() - 1.0) < 0.01);
+      if (cancels) {
+        final long digits = 40L;
+        h = new org.apfloat.FixedPrecisionApfloatHelper(digits);
+        n = new Apfloat(new java.math.BigDecimal(doubleValue()), digits);
+        r = F.num(new Apfloat(new java.math.BigDecimal(((IReal) r).doubleValue()), digits));
+      }
       if (r instanceof IReal) {
         if (this.isGE(F.C1) || r.isInteger()) {
           try {
-            Apfloat harmonicNumber = EvalEngine.getApfloatDouble().harmonicNumber(apfloatValue(),
-                ((IReal) r).apfloatValue());
+            Apfloat harmonicNumber = h.harmonicNumber(n, ((IReal) r).apfloatValue());
             return F.num(harmonicNumber.doubleValue());
           } catch (ArithmeticException | NumericComputationException aex) {
 
@@ -1494,8 +1532,10 @@ public class Num implements INum {
         }
       }
       try {
-        Apcomplex harmonicNumber = EvalEngine.getApfloatDouble().harmonicNumber(apfloatValue(),
-            ((INumber) r).apcomplexValue());
+        Apcomplex harmonicNumber = h.harmonicNumber(n, ((INumber) r).apcomplexValue());
+        if (r instanceof IReal && doubleValue() > -1.0 && harmonicNumber.imag().signum() == 0) {
+          return F.num(harmonicNumber.real().doubleValue());
+        }
         return ComplexNum.machine(harmonicNumber);
       } catch (ArithmeticException | NumericComputationException aex) {
 
@@ -2587,6 +2627,13 @@ public class Num implements INum {
       try {
         Apcomplex polylog = EvalEngine.getApfloatDouble().polylog(apfloatValue(),
             ((INumber) arg2).apcomplexValue());
+        if (arg2 instanceof IReal && !((IReal) arg2).isLE(F.C1)) {
+          // below the cut x > 1 the imaginary part is -Pi*Log(x)^(s-1)/Gamma(s), which may lie far
+          // below the precision of the real part near x == 1
+          double imaginary = polyLogImaginaryPartOnCut(((IReal) arg2).doubleValue());
+          return imaginary == 0.0 ? F.num(polylog.real().doubleValue())
+              : F.complexNum(polylog.real().doubleValue(), imaginary);
+        }
         return ComplexNum.machine(polylog);
       } catch (LossOfPrecisionException lope) {
         // Complete loss of precision
@@ -2596,6 +2643,19 @@ public class Num implements INum {
       }
     }
     return INum.super.polyLog(arg2);
+  }
+
+  /**
+   * The imaginary part <code>-Pi*Log(x)^(s-1)/Gamma(s)</code> of <code>PolyLog(s, x)</code> of
+   * this order <code>s</code> below the branch cut <code>x &gt; 1</code>; <code>0</code> for an
+   * order <code>0, -1, -2, ...</code>.
+   */
+  private double polyLogImaginaryPartOnCut(double x) {
+    if (value <= 0.0 && value == Math.rint(value)) {
+      return 0.0;
+    }
+    return -Math.PI * Math.pow(Math.log(x), value - 1.0)
+        / org.hipparchus.special.Gamma.gamma(value);
   }
 
   @Override

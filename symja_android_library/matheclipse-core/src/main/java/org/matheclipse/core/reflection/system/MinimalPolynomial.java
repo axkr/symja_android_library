@@ -8,6 +8,9 @@ import java.util.HashMap;
 import java.util.Map;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.RationalAngleConstants;
+import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -119,7 +122,16 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
     return engine.evaluate(sDegree == 1 ? characteristic : F.Expand(characteristic));
   }
 
-  private IExpr computeMinimalPolynomial(IExpr s, ISymbol x, EvalEngine engine) {
+  /**
+   * The largest product of the degrees of the <code>Root</code> objects of a number which are
+   * eliminated together; the eliminant has up to that degree times the degrees of the radicals.
+   */
+  private static final int MAX_ROOT_ELIMINATION_DEGREE = 16;
+
+  /** The time limit of the elimination of several <code>Root</code> objects. */
+  private static final long ROOT_ELIMINATION_MILLIS = 10000L;
+
+  private @AllowNIL IExpr computeMinimalPolynomial(IExpr s, ISymbol x, EvalEngine engine) {
     if (AlgebraicNumberField.isObject(s) || s.isAST(S.Root, 3) || s.isAST(S.Root, 4)
         || (s.isPower() && s.base().isE())) {
       // AlgebraicNumber and Root objects carry their minimal polynomial, and E^(I*Pi*r) is a root
@@ -135,8 +147,57 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
     if (!s.isFree(expr -> expr.isAST(S.Root), true)) {
       // a Root object is a number, not a variable: compute in its field, or decline
       IRational[] monic = NumberFieldUtils.polynomialInOneRoot(s, engine);
-      return monic == null ? F.NIL
-          : engine.evaluate(NumberFieldUtils.primitiveIntegerPolynomial(monic, x));
+      if (monic != null) {
+        return engine.evaluate(NumberFieldUtils.primitiveIntegerPolynomial(monic, x));
+      }
+      // several Root objects, or a Root object and radicals: every Root object is a variable which
+      // is eliminated with its polynomial
+      IASTAppendable rootVariables = F.ListAlloc();
+      IASTAppendable rootEquations = F.ListAlloc();
+      Map<IExpr, ISymbol> roots = new HashMap<>();
+      boolean[] valid = new boolean[] {true};
+      // the product of the degrees of the Root objects bounds the degree of the eliminant
+      int[] degreeProduct = new int[] {1};
+      IExpr withVariables = s.replaceAll(e -> {
+        if (!e.isAST(S.Root, 3) && !e.isAST(S.Root, 4)) {
+          return F.NIL;
+        }
+        ISymbol variable = roots.get(e);
+        if (variable == null) {
+          IExpr function = e.first();
+          IExpr[] coefficients =
+              function.isFunction() ? Root.polynomialCoefficients(function.first()) : null;
+          if (coefficients == null) {
+            valid[0] = false;
+            return F.NIL;
+          }
+          for (IExpr coefficient : coefficients) {
+            if (!coefficient.isRational()) {
+              valid[0] = false;
+              return F.NIL;
+            }
+          }
+          degreeProduct[0] *= Math.max(1, coefficients.length - 1);
+          if (degreeProduct[0] > MAX_ROOT_ELIMINATION_DEGREE) {
+            valid[0] = false;
+            return F.NIL;
+          }
+          variable = F.Dummy("root" + (roots.size() + 1));
+          roots.put(e, variable);
+          rootVariables.append(variable);
+          rootEquations.append(engine.evaluate(F.Expand(F.subst(function.first(), F.Slot1, variable))));
+        }
+        return variable;
+      }).orElse(s);
+      if (!valid[0] || rootVariables.argSize() == 0
+          || !withVariables.isFree(e -> e.isAST(S.Root), true)) {
+        return F.NIL;
+      }
+      final IExpr substituted = withVariables;
+      IExpr poly = TimeLimits.callOrNil(engine,
+          () -> eliminate(s, substituted, rootEquations, rootVariables, x, engine, false),
+          ROOT_ELIMINATION_MILLIS);
+      return hasRationalCoefficients(poly, x, engine) ? poly : F.NIL;
     }
     IExpr poly = computeMinimalPolynomial(s, x, engine, true);
     // a polynomial with a coefficient like Pi or Gamma(1/4) is no minimal polynomial: the number
@@ -161,16 +222,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
    * The rational <code>r</code> of an argument <code>r*Pi</code>, else <code>null</code>.
    */
   private static IRational rationalMultipleOfPi(IExpr arg) {
-    if (arg == S.Pi) {
-      return F.C1;
-    }
-    if (arg.isTimes() && arg.argSize() == 2 && arg.first().isRational() && arg.second() == S.Pi) {
-      IRational r = (IRational) arg.first();
-      // toIntDefault() is negative for a denominator outside the int range
-      int q = r.denominator().toIntDefault();
-      return q > 0 && q <= MAX_TRIG_DENOMINATOR ? r : null;
-    }
-    return null;
+    return RationalAngleConstants.rationalMultipleOfPi(arg, MAX_TRIG_DENOMINATOR);
   }
 
   /**
@@ -198,14 +250,35 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
    *        {@link #extractRadicals(IExpr, IASTAppendable, IASTAppendable, EvalEngine, Map, int[])}
    *        cannot decompose is rewritten with <code>FunctionExpand</code> and retried once
    */
-  private IExpr computeMinimalPolynomial(IExpr s, ISymbol x, EvalEngine engine,
+  private @AllowNIL IExpr computeMinimalPolynomial(IExpr s, ISymbol x, EvalEngine engine,
       boolean allowFunctionExpand) {
     if (s.isRational()) {
       return normalizePolynomial(F.Subtract(x, s), x, engine);
     }
+    if (RationalAngleConstants.isCandidate(s)) {
+      // trigonometric functions of rational multiples of Pi: an element of a cyclotomic field,
+      // whose minimal polynomial is a resultant, without the elimination below
+      IExpr poly = RationalAngleConstants.minimalPolynomial(s, x, engine);
+      if (poly.isPresent()) {
+        return poly;
+      }
+    }
 
-    IASTAppendable variables = F.ListAlloc();
-    IASTAppendable equations = F.ListAlloc();
+    return eliminate(s, s, F.ListAlloc(), F.ListAlloc(), x, engine, allowFunctionExpand);
+  }
+
+  /**
+   * The minimal polynomial by elimination: the radicals of <code>s</code> become variables with
+   * their defining equations, and the variables are eliminated with a Groebner basis.
+   *
+   * @param original the number, whose numeric value selects the factor of the eliminated
+   *        polynomial
+   * @param s the number, with variables in place of some of its algebraic parts
+   * @param equations the equations of the variables in <code>s</code>
+   * @param variables the variables in <code>s</code>
+   */
+  private @AllowNIL IExpr eliminate(IExpr original, IExpr s, IASTAppendable equations,
+      IASTAppendable variables, ISymbol x, EvalEngine engine, boolean allowFunctionExpand) {
     Map<IExpr, ISymbol> radicalCache = new HashMap<>();
     int[] counter = new int[] {1};
 
@@ -256,7 +329,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
             final int significantFigures = engine.getSignificantFigures();
             IExpr sNumeric;
             try {
-              sNumeric = engine.evaluate(F.N(s, F.ZZ(30)));
+              sNumeric = engine.evalQuiet(F.N(original, F.ZZ(30)));
             } finally {
               engine.setSignificantFigures(significantFigures);
             }

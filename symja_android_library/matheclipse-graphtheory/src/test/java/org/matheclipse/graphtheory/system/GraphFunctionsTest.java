@@ -3345,4 +3345,37 @@ public class GraphFunctionsTest extends AbstractTestCase {
     // super.tearDown();
     Config.SHORTEN_STRING_LENGTH = 80;
   }
+
+  @Test
+  public void testGraphPlot3DEdgeRenderingFunction() {
+    // EdgeRenderingFunction -> f draws an edge as f({p1, p2}, edge, edge), -> None draws none
+    check("Cases(GraphPlot3D({p -> q, q -> r}, EdgeRenderingFunction -> (h(#2, #3) &)), _h, Infinity)", //
+        "{h(p<->q,p<->q),h(q<->r,q<->r)}");
+    check("Length(Cases(GraphPlot3D({p -> q, q -> r}, EdgeRenderingFunction -> (Cylinder(#1, 0.02) &)), "
+        + "_Cylinder, Infinity))", //
+        "2");
+    check("Length(Cases(GraphPlot3D({p -> q, q -> r}, EdgeRenderingFunction -> None), "
+        + "_Line, Infinity))", //
+        "0");
+    // a label EdgeLabels gives an edge (also as a <-> b in either order) is written beside it;
+    // the rendering function still gets the edge
+    check("Cases(GraphPlot3D({p -> q, q -> r}, EdgeLabels -> {q <-> p -> \"s\"}, "
+        + "EdgeRenderingFunction -> (h(#2, #3) &)), _h, Infinity)", //
+        "{h(p<->q,p<->q),h(q<->r,q<->r)}");
+    check("Cases(GraphPlot3D({p -> q, q -> r}, EdgeLabels -> {q <-> p -> \"s\"}, "
+        + "EdgeRenderingFunction -> (h(#2, #3) &)), Text(l_, __) :> l, Infinity)", //
+        "{s}");
+    check("Cases(GraphPlot3D({p -> q, q -> r}, EdgeLabels -> {r <-> q -> \"s\"}), "
+        + "Text(l_, __) :> l, Infinity)", //
+        "{s}");
+    // an automatic label names the edge as the graph holds it
+    check("Cases(GraphPlot3D({p -> q, q -> r}, EdgeLabels -> Automatic), "
+        + "Text(l_, __) :> l, Infinity)", //
+        "{p->q,q->r}");
+    // two edges drawn on one line with the same label get it once
+    check("Cases(GraphPlot3D({p -> q, q -> p}, EdgeLabels -> {p <-> q -> \"s\"}), "
+        + "Text(l_, __) :> l, Infinity)", //
+        "{s}");
+  }
+
 }

@@ -1453,7 +1453,7 @@ public class ApcomplexNum implements IComplexNum {
       // CPD-ON
         return F
             // CPD-OFF numeric special-function dispatch per number type
-            .complexNum(h().gamma(fApcomplex, ((INumber) x).apcomplexValue()));
+            .complexNum(Num.incompleteGamma(fApcomplex, ((INumber) x).apcomplexValue(), h()));
       } catch (ArithmeticException | NumericComputationException are) {
         // Upper gamma with first argument real part non-positive and second argment zero
         return Errors.printMessage(S.Gamma, are, EvalEngine.get());

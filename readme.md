@@ -7,7 +7,7 @@
 [![Build Master Snapshot](https://github.com/axkr/symja_android_library/actions/workflows/maven-build-master-and-publish-snapshot.yml/badge.svg)](https://github.com/axkr/symja_android_library/actions/workflows/maven-build-master-and-publish-snapshot.yml)
 [![Sonatype Nexus (Snapshots)](https://img.shields.io/nexus/s/org.matheclipse/matheclipse?server=https%3A%2F%2Foss.sonatype.org)](https://oss.sonatype.org/content/repositories/snapshots/org/matheclipse/)
 
-**Note**: this repository contains the **Java 11** sources of the core modules. A minimal Android app example can be found in the [symja-example repository ](https://github.com/axkr/symja-example):
+**Note**: this repository contains the **Java 21** sources of the core modules (Hipparchus 5 requires Java 21). A minimal Android app example can be found in the [symja-example repository ](https://github.com/axkr/symja-example):
 
 <img src="https://github.com/axkr/symja-example/blob/main/docs/img_1.png" width="200" height="auto"> <img src="https://github.com/axkr/symja-example/blob/main/docs/img_2.png" width="200" height="auto">
 
@@ -19,7 +19,7 @@ Try the full-blown Android or iOS apps:
     <img src="https://raw.githubusercontent.com/axkr/symja_android_library/master/screenshots/appstore_badge.png" alt="App Store" width="200"></a></li>
 </ul>
 
-or help testing the latest [Android BETA version](https://github.com/axkr/symja_android_library/wiki/BETA-tests) or the web demo at [matheclipse.org](https://matheclipse.org/).
+or help testing the latest [Android BETA version](https://github.com/axkr/symja_android_library/wiki/BETA-tests) or the web demo at [symja.org](https://www.symja.org)).
 
 Read the [Symja Manual](symja_android_library/doc/index.md) :blue_book: for the description of the Symja language or [browse the available functions](symja_android_library/doc/functions/) :green_book: . We encourage everyone to participate in our [Wiki](https://github.com/axkr/symja_android_library/wiki).
 
@@ -80,32 +80,6 @@ Features of the Symja language:
 <img src="https://raw.githubusercontent.com/axkr/symja_android_library/master/screenshots/Symja-screen3.png" width="30%"></img> 
 
 To get an idea of the kinds of expressions Symja handles, see the [JUnit tests in this file](https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/matheclipse-core/src/test/java/org/matheclipse/core/system/LowercaseTestCase.java).
-
-#### Web Examples
-
-> [Solve({x^2==4,x+y^2==6}, {x,y})](https://matheclipse.org/input?i=Solve({x^2==4,x%2By^2==6},%20{x,y}))
-
-> [FactorInteger(2^15-5)](https://matheclipse.org/input?i=FactorInteger(2^15-5))
-
-> [D(Sin(x^3), x)](https://matheclipse.org/input?i=D(Sin(x^3),%20x))
-
-> [Factor(-1+x^16)](https://matheclipse.org/input?i=Factor(-1%2Bx^16))
-
-> [Manipulate(Plot3D(Sin(a * x * y), {x, -1.5, 1.5}, {y, -1.5, 1.5}), {a,1,5})](https://matheclipse.org/input?i=Manipulate(Plot3D(Sin(a*x*y),%20{x,%20-1.5,%201.5},%20{y,%20-1.5,%201.5}),%20{a,1,5}))
- 
->[Plot(Piecewise({{x^2, x < 0}, {x, x >= 0&&x<1},{Cos(x-1), x >= 1}}), {x, -2, 12})](https://matheclipse.org/input?i=Plot(Piecewise({{x^2,%20x%20%3C%200},%20{x,%20x%20%3E=%200%26%26x%3C1},{Cos(x-1),%20x%20%3E=%201}}),%20{x,%20-2,%2012}))
-
-> [Refine(Abs(n*Abs(m)),n<0)](https://matheclipse.org/input?i=Refine(Abs(n*Abs(m)),%20n%3C0))
-
-> [Inverse({{1,2},{3,4}})](https://matheclipse.org/input?i=Inverse({{1,2},{3,4}}))
-
-> [Det({{1,2},{3,4}})](https://matheclipse.org/input?i=Det({{1,2},{3,4}}))
-
-> [Integrate(Cos(x)^5, x)](https://matheclipse.org/input?i=Integrate(Cos(x)^5,%20x))
-
-> [JavaForm((x+1)^2+(x+1)^3, Float)](https://matheclipse.org/input?i=JavaForm%28%28x%2B1%29%5E2%2B%28x%2B1%29%5E3%2C%20Float%29)
-
-> [ToExpression("\\\\frac{x}{\\\\sqrt{5}}", TeXForm)](https://matheclipse.org/input?i=ToExpression%28%22%5C%5C%5C%5Cfrac%7Bx%7D%7B%5C%5C%5C%5Csqrt%7B5%7D%7D%22%2C%20TeXForm%29)
 
 A [Java usage example](https://github.com/axkr/symja_android_library/wiki/Java-usage):
 
@@ -217,7 +191,7 @@ How to use Maven is described in the [Maven wiki page](https://github.com/axkr/s
 
 ### Getting started
 
-First, you'll need a Java Development Kit (JDK) compatible with Java 11 or later.
+First, you'll need a Java Development Kit (JDK) compatible with Java 21 or later.
 
 The Integrated Development Environment (IDE) Eclipse is shipped with a suitable JDK, so you don't have to install a JDK by yourself.
 Install and open the latest version of the Eclipse development IDE for Java Developers:

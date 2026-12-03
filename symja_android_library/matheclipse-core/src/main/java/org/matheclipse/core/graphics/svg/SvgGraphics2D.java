@@ -210,6 +210,7 @@ public class SvgGraphics2D {
 
     boolean hasLegend = LegendRenderer.isSupported(options.plotLegends);
     SvgRenderer2D renderer = new SvgRenderer2D(viewport, options);
+    renderer.setIdSuffix(idSuffix);
     AxesFrameRenderer axes = new AxesFrameRenderer(viewport, options);
 
     List<DomContent> elements = new ArrayList<>();
@@ -235,6 +236,9 @@ public class SvgGraphics2D {
               .attr("height", SvgRenderer2D.fmt(Math.max(0, viewport.plotY2 - viewport.plotY1)))));
       hasDefs = true;
     }
+    // the filters and paint servers of the primitives are only known once they are drawn; the
+    // definitions element is added now and filled at the end
+    int defsIndex = elements.size();
     if (hasDefs) {
       elements.add(defs);
     }
@@ -289,6 +293,15 @@ public class SvgGraphics2D {
       elements.add(group);
     }
 
+    List<ContainerTag<?>> effectDefs = renderer.effectDefinitions();
+    if (!effectDefs.isEmpty()) {
+      for (ContainerTag<?> definition : effectDefs) {
+        defs.with(definition);
+      }
+      if (!hasDefs) {
+        elements.add(defsIndex, defs);
+      }
+    }
     return elements;
   }
 
@@ -299,6 +312,21 @@ public class SvgGraphics2D {
    * @return <code>null</code> if the graphic has no extent to measure
    */
   public static double[][] plotRange(IAST graphics) {
+    return plotRange(graphics, false);
+  }
+
+  /**
+   * The plot range a two dimensional graphic is drawn in, without its padding: as
+   * {@link #plotRange(IAST)}, with a range of zero width opened around its value as the drawing
+   * does.
+   *
+   * @return <code>null</code> if the graphic has no extent to measure
+   */
+  public static double[][] drawnPlotRange(IAST graphics) {
+    return plotRange(graphics, true);
+  }
+
+  private static double[][] plotRange(IAST graphics, boolean openZeroWidth) {
     SvgGraphics2D renderer = new SvgGraphics2D();
     renderer.layout(graphics);
     Bounds2D b = renderer.bounds;
@@ -315,9 +343,22 @@ public class SvgGraphics2D {
         }
       }
     }
-    for (double[] axis : range) {
-      if (Double.isNaN(axis[0]) || Double.isNaN(axis[1])) {
-        return null;
+    for (int axis = 0; axis < 2; axis++) {
+      boolean log = axis == 0 ? renderer.viewport.isLogX() : renderer.viewport.isLogY();
+      if (Double.isNaN(range[axis][0]) || Double.isNaN(range[axis][1])) {
+        if (!b.isEmpty()) {
+          return null;
+        }
+        // nothing to span: the range drawn for an empty axis
+        double[] empty = GraphicsOptions2D.emptyAxisRange(log);
+        for (int side = 0; side < 2; side++) {
+          if (Double.isNaN(range[axis][side])) {
+            range[axis][side] = empty[side];
+          }
+        }
+      }
+      if (openZeroWidth) {
+        GraphicsOptions2D.openZeroWidth(range[axis], log);
       }
     }
     return range;
@@ -361,6 +402,12 @@ public class SvgGraphics2D {
     fitPaddingToWidth(padding);
     fitHeightToAspectRatio(padding);
     viewport.configure(bounds, padding);
+    if (options.imagePadding == null
+        && growPaddingForTexts(padding, collector.scaledPrimitives())) {
+      fitPaddingToWidth(padding);
+      fitHeightToAspectRatio(padding);
+      viewport.configure(bounds, padding);
+    }
     primitives = PrimitiveCollector.resolveScaled(primitives, collector.scaledPrimitives(),
         viewport.minX, viewport.maxX, viewport.minY, viewport.maxY);
     return collector;
@@ -465,6 +512,51 @@ public class SvgGraphics2D {
    * back 70 by 400 and drew as a sliver. Scaling the margins down instead keeps the picture the
    * shape it asked for; the numbers are cramped, which is what asking for a tiny framed plot means.
    */
+  /**
+   * Widen an automatic padding by what the texts written next to the plot range need: a label
+   * placed with <code>Offset</code> beside an edge of the range, as the tick labels which
+   * <code>FullGraphics</code> or <code>AxisObject</code> write, lies outside the drawing area and
+   * would be cut off at the edge of the picture.
+   *
+   * @param scaled the primitives placed with <code>Scaled</code>, which are left out
+   * @return whether the padding was widened
+   */
+  private boolean growPaddingForTexts(double[] padding, java.util.Set<Prim2D> scaled) {
+    double width = options.imageSize[0];
+    double height = options.imageSize[1];
+    double[] overflow = new double[4];
+    for (Prim2D p : primitives) {
+      // a text placed with Scaled sits inside the picture by construction
+      if (!(p instanceof Prim2D.TextPrim) || scaled.contains(p)) {
+        continue;
+      }
+      Prim2D.TextPrim text = (Prim2D.TextPrim) p;
+      double x = viewport.mapX(text.x) + text.shiftX;
+      double y = viewport.mapY(text.y) - text.shiftY;
+      if (!Double.isFinite(x) || !Double.isFinite(y)) {
+        continue;
+      }
+      double fontSize = text.style.fontSize;
+      double w = SvgRenderer2D.estimateTextWidth(text.text, fontSize);
+      double h = 1.2 * fontSize * SvgRenderer2D.lineCount(text.text);
+      // the point of the box the offset names sits at the position
+      double left = x - (text.offsetX + 1.0) / 2.0 * w;
+      double top = y - (1.0 - text.offsetY) / 2.0 * h;
+      overflow[0] = Math.max(overflow[0], 2.0 - left);
+      overflow[1] = Math.max(overflow[1], left + w + 2.0 - width);
+      overflow[2] = Math.max(overflow[2], top + h + 2.0 - height);
+      overflow[3] = Math.max(overflow[3], 2.0 - top);
+    }
+    boolean grown = false;
+    for (int side = 0; side < 4; side++) {
+      if (overflow[side] > 0.5) {
+        padding[side] += Math.min(overflow[side], width / 4.0);
+        grown = true;
+      }
+    }
+    return grown;
+  }
+
   private void fitPaddingToWidth(double[] padding) {
     double share = MAX_PADDING_SHARE * options.imageSize[0];
     double wanted = padding[0] + padding[1];
@@ -1024,12 +1116,26 @@ public class SvgGraphics2D {
     }
     double[] y = {bounds.yMin, bounds.yMax};
     if (isLinearScale(renderer.options.scalingY)) {
-      if (y[1] - y[0] <= Math.ulp(1.0) * Math.max(Math.abs(y[0]), 1.0)) {
+      // zero width relative to the values, so that a range of tiny values stays
+      if (y[1] - y[0] <= Math.ulp(1.0) * Math.max(Math.abs(y[0]), Math.abs(y[1]))) {
         double c = y[0];
         y[0] = c == 0.0 ? -1.0 : Math.min(2.0 * c, 0.0);
         y[1] = c == 0.0 ? 1.0 : Math.max(2.0 * c, 0.0);
       } else {
         org.matheclipse.core.graphics.GraphicsOptions.reachToZero(y);
+      }
+    } else if (y[0] > 0.0 && y[0] < y[1]) {
+      // on the scale of the axis: a logarithmic one reaches to 1, where the logarithm is 0
+      DoubleUnaryOperator fy = GraphicsOptions.getScalingFunction(renderer.options.scalingY);
+      DoubleUnaryOperator gy = GraphicsOptions.getInverseScalingFunction(renderer.options.scalingY);
+      double[] scaled = {fy.applyAsDouble(y[0]), fy.applyAsDouble(y[1])};
+      double[] reached = scaled.clone();
+      org.matheclipse.core.graphics.GraphicsOptions.reachToZero(reached);
+      if (reached[0] != scaled[0]) {
+        y[0] = gy.applyAsDouble(reached[0]);
+      }
+      if (reached[1] != scaled[1]) {
+        y[1] = gy.applyAsDouble(reached[1]);
       }
     }
     return y;

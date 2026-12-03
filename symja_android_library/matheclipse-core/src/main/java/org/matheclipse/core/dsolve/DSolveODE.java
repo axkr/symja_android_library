@@ -1522,14 +1522,26 @@ final class DSolveODE {
     return conditions;
   }
 
-  /** Each condition with the candidate solution put in place of the unknown function. */
+  private static boolean isStepAtZero(IExpr x) {
+    return x.isAST(S.HeavisideTheta, 2) && x.first().isZero();
+  }
+
   /** Each condition with the candidate solution put in place of the unknown function. */
   private static IASTAppendable evaluatedConditions(IExpr root, IAST uFunction1Arg, IExpr xVar,
       IAST boundaryConditions, EvalEngine engine) {
     IAST headRules = F.List(F.Rule(uFunction1Arg.head(), F.Function(F.List(xVar), root)));
     IASTAppendable evaluatedBCs = F.ListAlloc(boundaryConditions.argSize());
     for (int k = 1; k <= boundaryConditions.argSize(); k++) {
-      IExpr evaluatedBC = engine.evaluate(F.subst(boundaryConditions.get(k), headRules));
+      // a HeavisideTheta(0) written in the condition is set aside and stays as it is
+      final ISymbol written = F.Dummy("theta0$");
+      IExpr condition =
+          F.subst(boundaryConditions.get(k), x -> isStepAtZero(x) ? written : F.NIL);
+      IExpr evaluatedBC = engine.evaluate(F.subst(condition, headRules));
+      // a condition at the point of an impulse is the value before it: the left limit of the step
+      evaluatedBC =
+          engine.evaluate(F.subst(evaluatedBC, x -> isStepAtZero(x) ? F.C0 : F.NIL));
+      evaluatedBC = engine.evaluate(F.subst(evaluatedBC,
+          x -> x.equals(written) ? F.unaryAST1(S.HeavisideTheta, F.C0) : F.NIL));
       evaluatedBC = engine.evaluate(DSolveUtil.clearCorruptedIntegrals(evaluatedBC));
       evaluatedBCs.append(evaluatedBC);
     }
@@ -2262,15 +2274,55 @@ final class DSolveODE {
     }
 
     // 4. Transform Forcing Function (Now handled natively by rules!)
+    // an impulse at the initial point x == 0 switches its response on there: it is transformed on
+    // its own, so that the constants stay the values before the impulse
+    IAST impulse = F.DiracDelta(xVar);
+    IASTAppendable impulseTerms = F.PlusAlloc();
     if (!freeTerm.isZero()) {
-      IExpr transFree = engine.evaluate(F.LaplaceTransform(freeTerm, xVar, s));
-      if (!transFree.isFree(S.LaplaceTransform))
-        return F.NIL;
-      sEq.append(transFree);
+      IExpr expanded = engine.evaluate(F.Expand(freeTerm));
+      IASTAppendable otherTerms = F.PlusAlloc();
+      for (IExpr term : expanded.isPlus() ? (IAST) expanded : F.List(expanded)) {
+        (term.has(impulse) ? impulseTerms : otherTerms).append(term);
+      }
+      IExpr other = impulseTerms.argSize() == 0 ? freeTerm : otherTerms.oneIdentity0();
+      if (!other.isZero()) {
+        IExpr transFree = engine.evaluate(F.LaplaceTransform(other, xVar, s));
+        if (!transFree.isFree(S.LaplaceTransform))
+          return F.NIL;
+        sEq.append(transFree);
+      }
     }
 
-    IExpr algebraicEq = engine.evaluate(sEq);
+    IExpr inverse = inverseLaplaceOfRoot(engine.evaluate(sEq), Y, s, xVar, engine);
+    if (inverse.isNIL()) {
+      return F.NIL;
+    }
+    if (impulseTerms.argSize() > 0) {
+      IExpr transImpulse =
+          engine.evaluate(F.LaplaceTransform(impulseTerms.oneIdentity0(), xVar, s));
+      if (!transImpulse.isFree(S.LaplaceTransform)) {
+        return F.NIL;
+      }
+      IASTAppendable response = F.PlusAlloc();
+      for (int k = 0; k <= n; k++) {
+        if (!coeffs[k].isZero()) {
+          response.append(F.Times(coeffs[k], k == 0 ? Y : F.Times(F.Power(s, F.ZZ(k)), Y)));
+        }
+      }
+      response.append(transImpulse);
+      IExpr delayed = inverseLaplaceOfRoot(engine.evaluate(response), Y, s, xVar, engine);
+      if (delayed.isNIL()) {
+        return F.NIL;
+      }
+      return engine.evaluate(F.Plus(inverse, F.Times(F.HeavisideTheta(xVar), delayed)));
+    }
+    return inverse;
+  }
 
+  /** The inverse transform of the root <code>Y</code> of <code>algebraicEq == 0</code>. */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr inverseLaplaceOfRoot(IExpr algebraicEq, IExpr Y, IExpr s, IExpr xVar,
+      EvalEngine engine) {
     // 5. Solve for Y
     IExpr ySolList = engine.evaluate(F.SolveDistinct(F.Equal(algebraicEq, F.C0), Y));
     if (ySolList.isList() && ((IAST) ySolList).argSize() > 0) {
@@ -2278,6 +2330,9 @@ final class DSolveODE {
       IExpr y_s = firstSol.isList() ? firstSol.arg1().second() : firstSol.second();
 
       if (y_s.isPresent()) {
+        if (y_s.isZero()) {
+          return F.C0;
+        }
         // 6. Inverse Transform (Now handled natively by rules!)
         IExpr inverse = engine.evaluate(F.InverseLaplaceTransform(y_s, s, xVar));
         if (inverse.isFree(S.InverseLaplaceTransform)) {
@@ -2597,7 +2652,8 @@ final class DSolveODE {
    * implies, <code>y' == p</code>, <code>y'' == p*p'</code>, ..., have to satisfy the equation at
    * sample points, with the constants and parameters given values. One which does not is dropped.
    *
-   * @return <code>Solve(relation, y(x))</code>, or {@link F#NIL}
+   * @return <code>Solve(relation, y(x))</code>, the inverse function of the quadrature if it has a
+   *         closed form, or {@link F#NIL}
    */
   static IExpr autonomousRelation(IExpr equation, IExpr yFunction, IExpr xVar, IExpr c_n,
       DSolveContext ctx) {
@@ -2637,6 +2693,18 @@ final class DSolveODE {
       return F.NIL;
     }
     int first = c_n.first().toIntDefault();
+    if (!squared) {
+      // a quadrature with a closed form: y is the inverse function of it
+      IExpr antiderivative = DSolveContext
+          .integrate(engine.evaluate(F.Power(p, F.CN1)), yDummy, engine);
+      if (antiderivative.isPresent()
+          && antiderivative.isFree(x -> x.isAST(S.Integrate) || x.isInactiveFunction(S.Integrate),
+              true)) {
+        IExpr g = F.Function(F.subst(antiderivative, yDummy, F.Slot1));
+        return F.list(F.list(F.Rule(yFunction,
+            F.unaryAST1(F.unaryAST1(S.InverseFunction, g), F.Plus(xVar, F.C(first + n - 1))))));
+      }
+    }
     IExpr k1 = F.unaryAST1(S.initFinalHiddenSymbol("K"), F.C1);
     IExpr integrand = engine.evaluate(F.Power(F.subst(p, yDummy, k1), F.CN1));
     IExpr integral = F.binaryAST2(F.Inactive(S.Integrate), integrand, F.list(k1, F.C1, yFunction));
@@ -3934,6 +4002,18 @@ final class DSolveODE {
   }
 
   /**
+   * Rules <code>{{y(x) -> body}}</code> as <code>{{y -> Function({x}, body)}}</code> if the function
+   * <code>y</code> was asked for. Any other answer is returned as it is.
+   */
+  private static IExpr inRequestedForm(IExpr answer, IExpr arg2, IExpr xVar) {
+    if (!answer.isListOfLists() || !arg2.isSymbol() || !xVar.isSymbol()) {
+      return answer;
+    }
+    return ((IAST) answer).map(S.List, rules -> ((IAST) rules).map(S.List,
+        rule -> F.Rule(arg2, F.Function(F.list(xVar), rule.second()))));
+  }
+
+  /**
    * The branches which answer the equation, written the way <code>DSolve</code> returns them. /**
    * The branches which answer the equation, written the way <code>DSolve</code> returns them.
    *
@@ -4148,7 +4228,7 @@ final class DSolveODE {
           // quadrature which is not elementary, and the answer is then that quadrature, inert.
           IExpr relation = autonomousRelation(equation, uFunction1Arg, xVar, c_n, ctx);
           if (relation.isPresent()) {
-            return relation;
+            return inRequestedForm(relation, arg2, xVar);
           }
           if (LinearODEForm.highestDerivativeOrder(equation, uFunction1Arg.head(), xVar) >= 2) {
             // a linear equation whose variation of parameters has integrals without a closed form
@@ -4237,7 +4317,7 @@ final class DSolveODE {
           } else if (boundaryConditions.argSize() == 0) {
             IExpr relation = autonomousRelation(equation, uFunction1Arg, xVar, c_n, ctx);
             if (relation.isPresent()) {
-              return relation;
+              return inRequestedForm(relation, arg2, xVar);
             }
           }
           return F.NIL;

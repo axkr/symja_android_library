@@ -26,6 +26,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.DifferenceRootExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -1002,6 +1003,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
             if (iterator.getStep().isOne()) {
               if (iterator.getUpperLimit().isDirectedInfinity()) {
                 temp = definiteSumInfinity(arg1, iterator, (IAST) lastArg, engine);
+                if (temp.isPresent()) {
+                  temp = digammaAtElementaryFractions(temp, engine);
+                }
               } else {
                 temp = definiteSum(arg1, iterator, (IAST) lastArg, engine);
                 if (temp.isNIL()) {
@@ -1326,6 +1330,40 @@ public class Sum extends ListFunctions.Table implements SumRules {
 
   /** The time budget of the sum with a symbolic upper bound in {@link #longRationalRangeSum}. */
   private static final long SYMBOLIC_BOUND_MILLIS = 2_000L;
+
+  /**
+   * <code>PolyGamma(0, p/q)</code> for <code>q = 2, 3, 4, 6</code> written with logarithms and
+   * <code>Pi</code> (Gauss), if this leaves no <code>PolyGamma(0, ...)</code> of a fraction:
+   * <code>EulerGamma+PolyGamma(0,3/2)</code> is <code>2-2*Log(2)</code>.
+   */
+  private static IExpr digammaAtElementaryFractions(IExpr value, EvalEngine engine) {
+    java.util.function.Predicate<IExpr> digamma =
+        x -> x.isAST(S.PolyGamma, 3) && x.first().isZero() && x.second().isFraction();
+    if (!value.has(digamma, true)) {
+      return value;
+    }
+    IExpr expanded = engine.evaluate(F.subst(value, x -> {
+      if (!digamma.test(x)) {
+        return F.NIL;
+      }
+      int q = ((org.matheclipse.core.interfaces.IFraction) x.second()).denominator()
+          .toIntDefault();
+      return q == 2 || q == 3 || q == 4 || q == 6 ? engine.evaluate(F.FunctionExpand(x)) : F.NIL;
+    }));
+    if (expanded.has(digamma, true)) {
+      return value;
+    }
+    expanded = engine.evaluate(F.Expand(expanded));
+    if (expanded.isPlus() && ((IAST) expanded).count(x -> x.has(S.Log, true)) > 2) {
+      // Log(2)+Log(12)+Log(Sqrt(3)/2): the logarithms of positive numbers over the primes. Only
+      // these: Log(b^2) of a parameter of the summand is not 2*Log(b)
+      expanded = engine.evaluate(F.Expand(F.subst(expanded,
+          x -> x.isLog() && x.first().isNumericFunction(true) && x.first().isPositiveResult()
+              ? engine.evaluate(F.PowerExpand(x))
+              : F.NIL)));
+    }
+    return expanded;
+  }
 
   /**
    * The sum of the rational function <code>f</code> of <code>k</code> from <code>a</code> to
@@ -2034,6 +2072,197 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return engine.evaluate(F.Subtract(series, head));
   }
 
+  /** The largest order of the recurrence {@link #cFiniteSeries} works with. */
+  private static final int MAX_C_FINITE_ORDER = 64;
+
+  /**
+   * The generating function <code>Sum(c*t(k)*z^k, {k, from, Infinity})</code> of a product
+   * <code>t(k)</code> of powers of <code>Fibonacci(a*k+b)</code>, <code>LucasL(a*k+b)</code> and
+   * of polynomials in <code>k</code> with rational coefficients, times powers <code>z^k</code>.
+   * <code>t</code> satisfies a linear recurrence with constant coefficients whose order is at most
+   * the product of the orders of its factors (<code>m+1</code> for the <code>m</code>-th power of a
+   * Fibonacci or Lucas factor, <code>d+1</code> for a polynomial of degree <code>d</code>), so twice
+   * that many terms determine its minimal recurrence by the Berlekamp-Massey algorithm, and the
+   * sum is <code>z^from*P(z)/Q(z)</code>. A numeric <code>z</code> has to be inside the radius of
+   * convergence, the smallest modulus of a root of <code>Q</code>.
+   *
+   * @return {@link F#NIL} if the summand has another form, or has no Fibonacci or Lucas factor
+   */
+  private static IExpr cFiniteSeries(IExpr expr, ISymbol k, IInteger from, EvalEngine engine) {
+    if (!expr.isTimes()) {
+      return F.NIL;
+    }
+    final IASTAppendable constant = F.TimesAlloc(2);
+    final IASTAppendable z = F.TimesAlloc(2);
+    final IASTAppendable sequence = F.TimesAlloc(2);
+    long order = 1L;
+    boolean fibonacci = false;
+    for (IExpr factor : (IAST) expr) {
+      if (factor.isFree(k)) {
+        constant.append(factor);
+        continue;
+      }
+      IExpr base = factor;
+      int m = 1;
+      if (factor.isPower() && factor.exponent().isInteger() && factor.exponent().isPositive()) {
+        base = factor.base();
+        m = factor.exponent().toIntDefault();
+      } else if (factor.isPower() && factor.base().isFree(k)) {
+        IExpr[] linear = factor.exponent().linear(k);
+        if (linear == null) {
+          return F.NIL;
+        }
+        // b^(c+a*k) = b^c*(b^a)^k for integer k
+        if (!linear[0].isZero()) {
+          constant.append(F.Power(factor.base(), linear[0]));
+        }
+        z.append(F.Power(factor.base(), linear[1]));
+        continue;
+      }
+      long factorOrder;
+      if ((base.isAST(S.Fibonacci, 2) || base.isAST(S.LucasL, 2)) && isIntegerLinear(base.first(), k)) {
+        fibonacci = true;
+        factorOrder = m + 1L;
+      } else if (base.isPolynomial(F.list(k)) && isRationalPolynomial(base, k, engine)) {
+        int degree = engine.evaluate(F.Exponent(base, k)).toIntDefault();
+        if (degree < 0) {
+          return F.NIL;
+        }
+        factorOrder = (long) degree * m + 1L;
+      } else {
+        return F.NIL;
+      }
+      order *= factorOrder;
+      if (order > MAX_C_FINITE_ORDER || m > MAX_C_FINITE_ORDER) {
+        return F.NIL;
+      }
+      sequence.append(factor);
+    }
+    if (!fibonacci || z.argSize() == 0) {
+      return F.NIL;
+    }
+    final IExpr zValue = engine.evaluate(z.oneIdentity1());
+    final IExpr t = sequence.oneIdentity1();
+    if (zValue.isZero()) {
+      // 0^0 == 1 in the first term of a power series, every other term vanishes
+      if (from.isNegative()) {
+        return F.NIL;
+      }
+      return from.isZero() ? engine.evaluate(F.Times(constant.oneIdentity1(), F.subst(t, k, F.C0)))
+          : F.C0;
+    }
+    final int termCount = 2 * (int) order;
+    final IRational[] terms = new IRational[termCount];
+    for (int i = 0; i < termCount; i++) {
+      IExpr value = engine.evaluate(F.subst(t, k, from.add(F.ZZ(i))));
+      if (!value.isRational()) {
+        return F.NIL;
+      }
+      terms[i] = (IRational) value;
+    }
+    // t(n) + c(1)*t(n-1) + ... + c(L)*t(n-L) == 0
+    final IRational[] c = berlekampMassey(terms);
+    final int length = c.length - 1;
+    if (length == 0) {
+      // t vanishes
+      return F.C0;
+    }
+    final ISymbol w = F.Dummy("w");
+    final IASTAppendable q = F.PlusAlloc(length + 1);
+    final IASTAppendable p = F.PlusAlloc(length);
+    for (int i = 0; i <= length; i++) {
+      q.append(F.Times(c[i], F.Power(w, F.ZZ(i))));
+    }
+    for (int i = 0; i < length; i++) {
+      // coefficient of w^i in (t(from) + t(from+1)*w + ...)*Q(w)
+      IRational sum = F.C0;
+      for (int j = 0; j <= i; j++) {
+        sum = sum.add(c[j].multiply(terms[i - j]));
+      }
+      p.append(F.Times(sum, F.Power(w, F.ZZ(i))));
+    }
+    if (zValue.isNumericFunction()) {
+      try {
+        double modulus = engine.evaluate(F.N(F.Abs(zValue))).evalf();
+        IExpr roots = engine.evaluate(F.NRoots(F.Equal(q, F.C0), w));
+        double radius = Double.POSITIVE_INFINITY;
+        for (IExpr root : roots.isOr() ? (IAST) roots : F.list(roots)) {
+          if (!root.isAST(S.Equal, 3)) {
+            return F.NIL;
+          }
+          radius = Math.min(radius, engine.evaluate(F.N(F.Abs(root.second()))).evalf());
+        }
+        if (!(modulus < radius * (1.0 - 1.0e-12))) {
+          return F.NIL;
+        }
+      } catch (ArgumentTypeException ate) {
+        return F.NIL;
+      }
+    }
+    IExpr gf = F.Times(constant.oneIdentity1(), F.Power(w, from), p.oneIdentity1(),
+        F.Power(q.oneIdentity1(), F.CN1));
+    return engine.evaluate(F.Together(F.subst(gf, w, zValue)));
+  }
+
+  /** Test if <code>arg</code> is <code>a*k+b</code> with integers <code>a</code> and <code>b</code>. */
+  private static boolean isIntegerLinear(IExpr arg, ISymbol k) {
+    IExpr[] linear = arg.linear(k);
+    return linear != null && linear[0].isInteger() && linear[1].isInteger();
+  }
+
+  /** Test if the polynomial <code>poly</code> in <code>k</code> has rational coefficients. */
+  private static boolean isRationalPolynomial(IExpr poly, ISymbol k, EvalEngine engine) {
+    IExpr coefficients = engine.evaluate(F.CoefficientList(poly, k));
+    return coefficients.isList() && ((IAST) coefficients).forAll(IExpr::isRational);
+  }
+
+  /**
+   * The minimal connection polynomial <code>{1, c(1), ..., c(L)}</code> of <code>s</code>:
+   * <code>s(n) + c(1)*s(n-1) + ... + c(L)*s(n-L) == 0</code> for <code>L &lt;= n &lt;
+   * s.length</code>. It is the minimal recurrence of every sequence of order at most
+   * <code>s.length/2</code> which starts with <code>s</code>.
+   */
+  private static IRational[] berlekampMassey(IRational[] s) {
+    IRational[] c = {F.C1};
+    IRational[] b = {F.C1};
+    int length = 0;
+    int shift = 1;
+    IRational lastDiscrepancy = F.C1;
+    for (int n = 0; n < s.length; n++) {
+      IRational d = s[n];
+      for (int i = 1; i <= length; i++) {
+        d = d.add(c[i].multiply(s[n - i]));
+      }
+      if (d.isZero()) {
+        shift++;
+        continue;
+      }
+      IRational factor = d.divideBy(lastDiscrepancy);
+      IRational[] next = new IRational[Math.max(c.length, b.length + shift)];
+      for (int i = 0; i < next.length; i++) {
+        IRational value = i < c.length ? c[i] : F.C0;
+        if (i >= shift && i - shift < b.length) {
+          value = value.subtract(factor.multiply(b[i - shift]));
+        }
+        next[i] = value;
+      }
+      if (2 * length <= n) {
+        b = c;
+        length = n + 1 - length;
+        lastDiscrepancy = d;
+        shift = 1;
+      } else {
+        shift++;
+      }
+      c = next;
+    }
+    IRational[] result = new IRational[length + 1];
+    for (int i = 0; i <= length; i++) {
+      result[i] = i < c.length ? c[i] : F.C0;
+    }
+    return result;
+  }
+
   /**
    * Evaluate the definite sum: <code>Sum(arg1, {var, from, Infinity})</code>
    *
@@ -2056,6 +2285,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr exponential = polynomialExponentialSeries(expr, var, (IInteger) from, engine);
       if (exponential.isPresent()) {
         return exponential;
+      }
+    }
+    if (to.isInfinity() && from.isInteger()) {
+      IExpr cFinite = cFiniteSeries(expr, var, (IInteger) from, engine);
+      if (cFinite.isPresent()) {
+        return cFinite;
       }
     }
     if (to.isInfinity() && expr.isPower() && expr.base().equals(var)
@@ -3461,6 +3696,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
       IExpr root = engine.evaluate(F.Negate(F.Divide(linear[0], linear[1])));
       if (root.isInteger() && !((IInteger) root).isLT(from)) {
+        IExpr exponent = pair.second();
+        if (!exponent.isFree(var, true)) {
+          // a power like k^(k-2) vanishes at its root k == 0 only if the exponent is positive
+          // there: 0^(-2) is no zero of a denominator
+          exponent = engine.evalQuiet(F.subst(exponent, var, root));
+          if (!exponent.isPositiveResult()) {
+            continue;
+          }
+        }
         roots.add((IInteger) root);
       }
     }

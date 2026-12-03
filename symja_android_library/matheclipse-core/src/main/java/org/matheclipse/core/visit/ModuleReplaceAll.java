@@ -4,6 +4,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.OptionsPattern;
 import org.matheclipse.core.expression.PatternNested;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
@@ -198,6 +199,18 @@ public class ModuleReplaceAll extends VisitorExpr {
   public IExpr visit(IPatternSequence element) {
     ISymbol symbol = element.getSymbol();
     ISymbol newSymbol = substitutedName(symbol);
+    if (element instanceof OptionsPattern) {
+      // OptionsPattern is a sequence pattern, but rebuilding it as a plain sequence loses
+      // its restriction to option rules and can make forwarding definitions recurse forever.
+      IExpr defaults = ((OptionsPattern) element).getDefaultOptions();
+      IExpr replacedDefaults = defaults.isPresent() ? defaults.accept(this) : F.NIL;
+      if (newSymbol == symbol && replacedDefaults.isNIL()) {
+        return F.NIL;
+      }
+      IExpr newDefaults = replacedDefaults.orElse(defaults);
+      return newDefaults.isPresent() ? F.$OptionsPattern(newSymbol, newDefaults)
+          : F.$OptionsPattern(newSymbol);
+    }
     IExpr newHeadTest = substitutedHeadTest(element.getHeadTest());
     if (newSymbol == symbol && newHeadTest == null) {
       return F.NIL;
@@ -474,11 +487,14 @@ public class ModuleReplaceAll extends VisitorExpr {
       IExpr temp = ast.get(i).accept(visitor);
       if (temp.isPresent()) {
         // something was substituted — copy the AST and continue
-        IASTMutable result = ast.setAtCopy(i++, temp);
+        // get(i) returns an association's value. Even if that value is a Rule, it must
+        // not replace the whole entry and overwrite the original key.
+        IASTMutable result = ast.copy();
+        result.setValue(i++, temp);
         while (i < size) {
           temp = ast.get(i).accept(visitor);
           if (temp.isPresent()) {
-            result.set(i, temp);
+            result.setValue(i, temp);
           }
           i++;
         }
@@ -500,8 +516,8 @@ public class ModuleReplaceAll extends VisitorExpr {
         ISymbol symbol = (ISymbol) temp;
         variables = putSingleVariable(symbol, variables, varAppend, isFunction);
       } else {
-        if (temp.isAST(S.Set, 3)) {
-          // lhs = rhs
+        if (temp.isAST(S.Set, 3) || temp.isAST(S.SetDelayed, 3)) {
+          // lhs = rhs or lhs := rhs
           final IAST setFun = (IAST) temp;
           if (setFun.arg1().isSymbol()) {
             ISymbol symbol = (ISymbol) setFun.arg1();

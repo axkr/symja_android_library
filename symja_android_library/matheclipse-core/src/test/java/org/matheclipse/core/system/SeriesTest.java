@@ -1973,8 +1973,8 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Residue(Gamma(z) / z, {z, 0})", "-EulerGamma");
     // == (6*EulerGamma^2+Pi^2)/12
     check("Residue(Gamma(z) / z^2, {z, 0})", "1/12*(6*EulerGamma^2+Pi^2)");
-    // the Laurent expansion of Gamma at a negative integer isn't known - don't guess
-    check("Residue(Gamma(z) / (z + 1), {z, -1})", "Residue(Gamma(z)/(1+z),{z,-1})");
+    // a double pole: the Laurent expansion of Gamma at -1 gives the coefficient
+    check("Residue(Gamma(z) / (z + 1), {z, -1})", "-1+EulerGamma");
 
     check("Residue(Zeta(z), {z, 1})", "1");
     check("Residue(Zeta(z) / z, {z, 1})", "1");
@@ -2566,4 +2566,128 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("(1 + O(z)^5)*(1 + O(z)^5)*(1 + 2*z + O(z)^5)", //
         "1+2*z+O(z)^5");
   }
+  /** Series at the poles of the trigonometric functions, not only at 0 and Pi/2. */
+  @Test
+  public void testSeriesAtTrigonometricPoles() {
+    check("Series(Tan(z), {z,-Pi/2,1})", //
+        "-1/(Pi/2+z)+1/3*(Pi/2+z)+O(Pi/2+z)^2");
+    check("Series(Coth(z), {z,I*Pi,1})", //
+        "1/(-I*Pi+z)+1/3*(-I*Pi+z)+O(-I*Pi+z)^2");
+    check("Series(Csch(z), {z,I*Pi,1})", //
+        "-1/(-I*Pi+z)+1/6*(-I*Pi+z)+O(-I*Pi+z)^2");
+    check("SeriesCoefficient(Tan(z), {z,3*Pi/2,-1})", //
+        "-1");
+    check("SeriesCoefficient(Tan(z), {z,-Pi/2,1})", //
+        "1/3");
+    check("SeriesCoefficient(Coth(z), {z,I*Pi,1})", //
+        "1/3");
+    check("Residue(Tan(z), {z,-Pi/2})", //
+        "-1");
+    check("Residue(Tan(2*z), {z,-Pi/4})", //
+        "-1/2");
+    check("Residue(Coth(z), {z,I*Pi})", //
+        "1");
+    check("Residue(Tanh(z), {z,-I*Pi/2})", //
+        "1");
+    check("Residue(Csch(z), {z,I*Pi})", //
+        "-1");
+    check("Residue(Sech(z), {z,I*Pi/2})", //
+        "-I");
+  }
+
+  /** The coefficients at a pole come from the Laurent series, not from derivatives. */
+  @Test
+  public void testSeriesCoefficientAtPole() {
+    check("SeriesCoefficient(1/(z^2*(E^z-1)), {z,0,-1})", //
+        "1/12");
+    check("SeriesCoefficient(1/(z^2*(E^z-1)), {z,0,1})", //
+        "-1/720");
+    check("SeriesCoefficient(1/(z*(E^z-1)), {z,0,-1})", //
+        "-1/2");
+    check("SeriesCoefficient(1/(E^z-1), {z,0,-1})", //
+        "1");
+    check("SeriesCoefficient(E^z/(z-1)^2, {z,1,-2})", //
+        "E");
+    check("Residue(1/(z^2*(E^z-1)), {z,0})", //
+        "1/12");
+    check("Residue(1/(z*(E^z-1)^2), {z,0})", //
+        "5/12");
+    // a removable singularity
+    check("SeriesCoefficient(Sin(z)/z, {z,0,2})", //
+        "-1/6");
+    // an essential singularity has no Laurent coefficients here
+    check("SeriesCoefficient(E^(1/z), {z,0,0})", //
+        "SeriesCoefficient(E^(1/z),{z,0,0})");
+    check("Residue(E^(1/z), {z,0})", //
+        "1");
+  }
+
+  @Test
+  public void testSeriesCoefficientRationalDivision() {
+    // one coefficient by power series division: the sparse denominator of high degree isn't
+    // factored
+    check("SeriesCoefficient(1/(1-3*(x+x^5+x^40)), {x,0,6})", //
+        "747");
+    check("SeriesCoefficient((2-x^3)/(1-x^2-5*x^100), {x,0,9})", //
+        "-1");
+    check("SeriesCoefficient(1/(1-7*Sum(x^k^3, {k,1,7})), {x,0,7})", //
+        "823543");
+    // 2^301 plus the two words of one part 300 and one part 1, of weight 2
+    check("SeriesCoefficient(1/(1-2*x-x^300), {x,0,301})-2^301", //
+        "4");
+    // the order of the quotient is above n: no expansion
+    check("SeriesCoefficient((x/(1-x))^500, {x,0,20})", //
+        "0");
+    check("SeriesCoefficient((x/(1-x))^500, {x,0,503})", //
+        "20958500");
+    check("SeriesCoefficient(1/(x^3*(1-2*x)), {x,0,-3})", //
+        "1");
+    check("SeriesCoefficient(1/(x^3*(1-2*x)), {x,0,-4})", //
+        "0");
+    check("SeriesCoefficient(x^2/(x-x^4), {x,0,7})", //
+        "1");
+    check("SeriesCoefficient(1/(1-x/3-x^2/5), {x,0,4})", //
+        "241/2025");
+    check("SeriesCoefficient(1/(1-a*x-x^2), {x,0,4})", //
+        "1+3*a^2+a^4");
+  }
+
+  @Test
+  public void testEllipticThetaNomeSeries() {
+    check("Series(EllipticTheta(3, z, q), {q,0,4})", //
+        "1+2*Cos(2*z)*q+2*Cos(4*z)*q^4+O(q)^5");
+    check("Series(EllipticTheta(2, 0, q), {q,0,3})", //
+        "2*q^(1/4)+2*q^(9/4)+O(q)^(13/4)");
+    check("Series(EllipticTheta(3, 0, 2*x^2+x^3), {x,0,8})", //
+        "1+4*x^2+2*x^3+32*x^8+O(x)^9");
+    // sums of three squares
+    check("Table(SeriesCoefficient(EllipticTheta(3, 0, x^2)^3, {x,0,n}), {n,0,12})", //
+        "{1,0,6,0,12,0,8,0,6,0,24,0,24}");
+    check("Table(SeriesCoefficient(EllipticTheta(4, 0, x)^2, {x,0,n}), {n,0,10})", //
+        "{1,-4,4,0,4,-8,0,0,4,-4,8}");
+    check("Table(SeriesCoefficient(QPochhammer(x, x)^2, {x,0,n}), {n,0,10})", //
+        "{1,-2,-1,2,1,2,-2,0,-2,-2,1}");
+    check("SeriesCoefficient(EllipticTheta(2, 0, x^4)^3, {x,0,3})", //
+        "(8*(x^4)^(3/4))/x^3");
+    // a nome which doesn't vanish: the Taylor coefficient
+    check("SeriesCoefficient(EllipticTheta(3, 0, 1/2+x), {x,0,1})", //
+        "Derivative(0,0,1)[EllipticTheta][3,0,1/2]");
+  }
+
+  @Test
+  public void testSeriesCoefficientMultiIndex() {
+    check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {2,3})", //
+        "26");
+    check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {0,0})", //
+        "1");
+    check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {3,4})", //
+        "Indeterminate");
+    check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {1})", //
+        "3+5*y+8*y^2+13*y^3+O(y)^4");
+    check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {-1,2})", //
+        "0");
+    check("s=Series((1+x+y)/((1-2*x)*(1-y-y^2)), {x,0,3}, {y,0,3});SeriesCoefficient(s, {4,0})", //
+        "Indeterminate");
+  }
+
 }

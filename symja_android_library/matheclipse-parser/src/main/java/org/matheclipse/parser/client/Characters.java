@@ -354,6 +354,10 @@ public class Characters {
       CharacterNamesMap.put(NamedCharactersMap.get("Pi"), "Pi");
       CharacterNamesMap.put(NamedCharactersMap.get("Degree"), "Degree");
       CharacterNamesMap.put(NamedCharactersMap.get("ExponentialE"), "E");
+      // the marks of a grid cell which a neighbour spans
+      CharacterNamesMap.put(NamedCharactersMap.get("SpanFromAbove"), "SpanFromAbove");
+      CharacterNamesMap.put(NamedCharactersMap.get("SpanFromBoth"), "SpanFromBoth");
+      CharacterNamesMap.put(NamedCharactersMap.get("SpanFromLeft"), "SpanFromLeft");
     }
   }
 
