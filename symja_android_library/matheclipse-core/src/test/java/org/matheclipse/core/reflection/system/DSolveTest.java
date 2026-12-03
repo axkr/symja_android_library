@@ -1879,10 +1879,10 @@ public class DSolveTest extends ExprEvaluatorTestCase {
     // the temperature a single hot point would have spread to. The integral is left as it stands,
     // having no closed form for a temperature which is not given.
     check("DSolve({D(u(x,t),t) == D(u(x,t),{x,2}), u(x,0) == f(x)}, u(x,t), {x,t})", //
-        "{{u(x,t)->Integrate((E^(-(-K+x)^2/(4*t))*f(K))/Sqrt(4*Pi*t),{K,-Infinity,Infinity})}}");
+        "{{u(x,t)->Integrate(f(K)/(2*E^((-K+x)^2/(4*t))*Sqrt(Pi)*Sqrt(t)),{K,-Infinity,Infinity})}}");
 
     check("DSolve({D(u(x,t),t) == 3*D(u(x,t),{x,2}), u(x,0) == f(x)}, u(x,t), {x,t})", //
-        "{{u(x,t)->Integrate((E^(-(-K+x)^2/(12*t))*f(K))/Sqrt(12*Pi*t),{K,-Infinity,Infinity})}}");
+        "{{u(x,t)->Integrate(f(K)/(2*E^((-K+x)^2/(12*t))*Sqrt(3*Pi)*Sqrt(t)),{K,-Infinity,Infinity})}}");
 
     // Only these two shapes: a term of lower order, a drift along the rod, a diffusivity of the
     // wrong sign, or two displacements instead of a displacement and a speed are all declined.

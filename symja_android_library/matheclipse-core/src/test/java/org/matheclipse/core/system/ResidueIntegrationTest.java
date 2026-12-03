@@ -104,7 +104,7 @@ public class ResidueIntegrationTest extends ExprEvaluatorTestCase {
         "Pi^3/4");
     // outside of the strip the integral does not exist
     check("Integrate(Cosh(c*x)/Cosh(d*x), {x,-Infinity,Infinity}, Assumptions->c>d>0)", //
-        "Integrate(Cosh(c*x)/Cosh(d*x),{x,-Infinity,Infinity},Assumptions->c>d>0)");
+        "Integrate(Cosh(c*x)*Sech(d*x),{x,-Infinity,Infinity},Assumptions->c>d>0)");
   }
 
   @Test
