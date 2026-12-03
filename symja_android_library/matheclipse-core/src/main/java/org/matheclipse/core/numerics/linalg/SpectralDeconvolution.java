@@ -582,7 +582,7 @@ public final class SpectralDeconvolution {
    * in place, a radix 2 transform for a power of two and Bluestein's chirp transform otherwise. The
    * inverse uses <code>exp(+2 Pi I j k/n)</code> and divides by <code>n</code>.
    */
-  static void fft(double[] re, double[] im, boolean inverse) {
+  public static void fft(double[] re, double[] im, boolean inverse) {
     final int n = re.length;
     if (n <= 1) {
       return;

@@ -242,6 +242,17 @@ public class Symbol implements ISymbol, Serializable {
   }
 
   /**
+   * A new symbol with the attribute <code>Temporary</code>, like a local variable of
+   * <code>Module</code>. Nothing refers to it yet, so no cached evaluation depends on it and, unlike
+   * {@link #addAttributes(int)}, this advances no epoch.
+   */
+  public static Symbol temporary(String symbolName, Context context) {
+    Symbol symbol = new Symbol(symbolName, context);
+    symbol.fAttributes = TEMPORARY;
+    return symbol;
+  }
+
+  /**
    * Orders two different symbols of one name, so that the order of the terms of a sum or product
    * does not depend on which of them was met first.
    *
@@ -405,6 +416,9 @@ public class Symbol implements ISymbol, Serializable {
       throw new RuleCreationError(this);
     }
     ensureRulesLoaded();
+    if ((fAttributes & TEMPORARY) != 0) {
+      fContext.retainTemporary(this);
+    }
     fAttributes = NOATTRIBUTE;
     fRulesData = null;
     // attributes and rules are gone, see clear(EvalEngine)
@@ -418,6 +432,9 @@ public class Symbol implements ISymbol, Serializable {
   public void clearAttributes(int attributes) {
     if (isLocked()) {
       throw new RuleCreationError(this);
+    }
+    if ((fAttributes & attributes & TEMPORARY) != 0) {
+      fContext.retainTemporary(this);
     }
     fAttributes &= ~attributes;
     EvalEngine.incEpoch();
@@ -1667,6 +1684,9 @@ public class Symbol implements ISymbol, Serializable {
   public void setAttributes(int attributes) {
     if (isLocked()) {
       throw new RuleCreationError(this);
+    }
+    if ((fAttributes & TEMPORARY) != 0 && (attributes & TEMPORARY) == 0) {
+      fContext.retainTemporary(this);
     }
     fAttributes = attributes;
     EvalEngine.incEpoch();

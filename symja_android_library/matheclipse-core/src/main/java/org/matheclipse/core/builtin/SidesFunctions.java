@@ -5,6 +5,7 @@ import java.util.function.Function;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
@@ -31,7 +32,14 @@ public class SidesFunctions {
    * The evaluator of a function which applies an operation with a second operand to both sides of
    * an equation or inequality, also of one wrapped in <code>ConditionalExpression</code>.
    */
-  private abstract static class AbstractSidesEvaluator extends AbstractCoreFunctionEvaluator {
+  private abstract static class AbstractSidesEvaluator extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
+
+    @Override
+    public boolean isEvaluatedArgument(IAST ast, int position) {
+      // a written equation or inequality stays as it is: x == x is not True here
+      return !ast.get(position).isComparatorFunction();
+    }
 
     /** The operand is required and evaluated before the equation; none may be an equation. */
     private final boolean operandFirst;
@@ -211,7 +219,14 @@ public class SidesFunctions {
     }
   }
 
-  private static class ApplySides extends AbstractCoreFunctionEvaluator {
+  private static class ApplySides extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
+
+    @Override
+    public boolean isEvaluatedArgument(IAST ast, int position) {
+      // a written equation or inequality stays as it is: x == x is not True here
+      return !ast.get(position).isComparatorFunction();
+    }
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {

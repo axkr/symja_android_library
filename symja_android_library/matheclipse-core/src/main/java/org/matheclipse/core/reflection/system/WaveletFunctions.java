@@ -6,6 +6,8 @@ import org.hipparchus.analysis.solvers.LaguerreSolver;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.fraction.BigFraction;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -20,8 +22,10 @@ import org.matheclipse.core.interfaces.ISymbol;
 /**
  * The scaling function <code>WaveletPhi(wave, x)</code> and the wavelet function
  * <code>WaveletPsi(wave, x)</code> of the orthogonal wavelet families with compact support:
- * <code>HaarWavelet()</code>, <code>DaubechiesWavelet(n)</code> (default <code>n = 2</code>) and
- * <code>SymletWavelet(n)</code> (default <code>n = 4</code>).
+ * <code>HaarWavelet()</code>, <code>DaubechiesWavelet(n)</code> (default <code>n = 2</code>),
+ * <code>SymletWavelet(n)</code> (default <code>n = 4</code>) and <code>CoifletWavelet(n)</code>
+ * (default <code>n = 2</code>), and of the band limited <code>ShannonWavelet()</code> and
+ * <code>MeyerWavelet(n)</code>.
  *
  * <p>
  * The low pass filter <code>h</code> of length <code>2n</code> (normalized to
@@ -427,15 +431,46 @@ public class WaveletFunctions {
     });
   }
 
+  /** <code>CoifletWavelet(n)</code> with the orders 1 to 5. */
+  private static Scaling coiflet(IExpr wave) {
+    if (wave.argSize() > 1) {
+      return null;
+    }
+    int n = wave.argSize() == 0 ? 2 : wave.first().toIntDefault();
+    if (n < 1 || n > WaveletFilterBank.COIFLETS.length) {
+      return null;
+    }
+    return CACHE.computeIfAbsent("C" + n, key -> {
+      double[] h = WaveletFilterBank.COIFLETS[n - 1];
+      double[] c = new double[h.length];
+      for (int i = 0; i < h.length; i++) {
+        c[i] = h[i] * Math.sqrt(2.0);
+      }
+      return new Scaling(c);
+    });
+  }
+
   /**
-   * The scaling data of <code>HaarWavelet()</code>, <code>DaubechiesWavelet(n)</code> or
-   * <code>SymletWavelet(n)</code>.
+   * The refinement coefficients <code>2*h_0, ..., 2*h_(L-1)</code> of the low pass filter of an
+   * orthogonal wavelet with compact support, or <code>null</code>.
+   */
+  static double[] refinementCoefficients(IExpr wave) {
+    Scaling scaling = scaling(wave);
+    return scaling == null ? null : scaling.c;
+  }
+
+  /**
+   * The scaling data of <code>HaarWavelet()</code>, <code>DaubechiesWavelet(n)</code>,
+   * <code>SymletWavelet(n)</code> or <code>CoifletWavelet(n)</code>.
    *
    * @return <code>null</code> if <code>wave</code> is no such wavelet
    */
   private static Scaling scaling(IExpr wave) {
     if (!wave.isAST() || wave.argSize() > 1) {
       return null;
+    }
+    if (wave.isAST(S.CoifletWavelet)) {
+      return coiflet(wave);
     }
     if (wave.isAST(S.HaarWavelet)) {
       return wave.argSize() == 0 ? daubechies(1) : null;
@@ -467,7 +502,7 @@ public class WaveletFunctions {
    *
    * @return <code>null</code> if <code>wave</code> is no valid Battle-Lemarie wavelet
    */
-  private static int[] battleLemarie(IExpr wave) {
+  static int[] battleLemarie(IExpr wave) {
     if (!wave.isAST(S.BattleLemarieWavelet) || wave.argSize() > 2) {
       return null;
     }
@@ -495,7 +530,7 @@ public class WaveletFunctions {
    * <code>eps == Mod(n+1, 2)</code>, by numerical integration of
    * <code>m0(w)*Exp(I*k*w)/(2*Pi)</code> over <code>[-Pi, Pi]</code>.
    */
-  private static double[] battleLemarieFilter(int n, int lim) {
+  static double[] battleLemarieFilter(int n, int lim) {
     return CACHE.computeIfAbsent("B" + n + "_" + lim, key -> {
       int p = 2 * (n + 1);
       java.util.function.DoubleUnaryOperator sum = w -> {
@@ -560,7 +595,7 @@ public class WaveletFunctions {
    * with <code>q == (n+m)/2</code>, <code>u == Exp(-I*w)</code> and <code>eps == Mod(n, 2)</code>,
    * as maps from the index to the exact coefficient.
    */
-  private static java.util.TreeMap<Integer, BigFraction>[] biorthogonalSpline(int n, int m) {
+  static java.util.TreeMap<Integer, BigFraction>[] biorthogonalSpline(int n, int m) {
     int eps = n % 2;
     // Laurent polynomials in u^(1/2): the keys are twice the exponents
     java.util.TreeMap<Integer, BigFraction> cosHalf = new java.util.TreeMap<>();
@@ -621,10 +656,30 @@ public class WaveletFunctions {
     java.util.TreeMap<Integer, BigFraction> result = new java.util.TreeMap<>();
     for (Map.Entry<Integer, BigFraction> term : a.entrySet()) {
       if (term.getValue().signum() != 0) {
-        result.put(term.getKey() / 2, term.getValue());
+        // an odd order has odd keys, which are all shifted down
+        result.put(Math.floorDiv(term.getKey(), 2), term.getValue());
       }
     }
     return result;
+  }
+
+  /**
+   * The orders of <code>BiorthogonalSplineWavelet(n, m)</code> or
+   * <code>ReverseBiorthogonalSplineWavelet(n, m)</code>, default <code>(4, 2)</code>.
+   */
+  static int[] biorthogonalOrders(IExpr wave) {
+    if (wave.argSize() == 0) {
+      return new int[] {4, 2};
+    }
+    if (wave.argSize() != 2) {
+      return null;
+    }
+    int n = wave.first().toIntDefault();
+    int m = wave.second().toIntDefault();
+    if (n < 1 || m < 1 || n > 9 || m > 9 || (n + m) % 2 != 0) {
+      return null;
+    }
+    return new int[] {n, m};
   }
 
   /**
@@ -632,21 +687,16 @@ public class WaveletFunctions {
    * </code> - the coefficients <code>{{k, h_k}, ...}</code> of the filter
    * <code>"PrimalLowpass"</code> (default), <code>"PrimalHighpass"</code>,
    * <code>"DualLowpass"</code> or <code>"DualHighpass"</code> of the wavelet, or a list of them.
-   * <code>"Properties"</code> lists the filters of the wavelet.
+   * <code>"Properties"</code> lists the filters of the wavelet and <code>"LiftingFilter"</code>
+   * gives the <code>LiftingFilterData</code> of a wavelet with compact support.
    *
    * <p>
    * The low pass filters are normalized to the sum <code>1</code>. The high pass filters are the
    * quadrature mirrors <code>g_k == (-1)^k*h_(1-k)</code> of the low pass filter of the other kind.
-   * The wavelets are <code>HaarWavelet()</code>, <code>DaubechiesWavelet(n)</code>,
-   * <code>SymletWavelet(n)</code>, <code>BattleLemarieWavelet(n, lim)</code> and
-   * <code>BiorthogonalSplineWavelet(n, m)</code>, whose longer filter is the primal one. The option
-   * <code>WorkingPrecision -> Infinity</code> gives exact coefficients for the Haar and the
-   * biorthogonal spline wavelets.
+   * The option <code>WorkingPrecision -> Infinity</code> gives exact coefficients for the families
+   * which have a closed form.
    */
   public static final class WaveletFilterCoefficients extends AbstractFunctionEvaluator {
-
-    private static final String[] FILTERS =
-        {"PrimalLowpass", "PrimalHighpass", "DualLowpass", "DualHighpass"};
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -664,11 +714,15 @@ public class WaveletFunctions {
         return F.NIL;
       }
       IExpr wave = ast.arg1();
+      WaveletFilterBank bank = WaveletFilterBank.of(wave);
+      if (bank == null) {
+        return Errors.printMessage(S.WaveletFilterCoefficients, "invw", F.list(wave), engine);
+      }
       IExpr spec = argSize == 2 ? ast.arg2() : F.stringx("PrimalLowpass");
       if (spec.isList()) {
         IASTAppendable result = F.ListAlloc(spec.argSize());
         for (IExpr each : (IAST) spec) {
-          IExpr value = filter(wave, each, exact);
+          IExpr value = filter(wave, bank, each, exact);
           if (value.isNIL()) {
             return F.NIL;
           }
@@ -676,121 +730,44 @@ public class WaveletFunctions {
         }
         return result;
       }
-      return filter(wave, spec, exact);
+      return filter(wave, bank, spec, exact);
     }
 
     /** One filter of the wavelet, or the list of the filters for <code>"Properties"</code>. */
-    private static IExpr filter(IExpr wave, IExpr spec, boolean exact) {
+    @AllowNIL
+    private static IExpr filter(IExpr wave, WaveletFilterBank bank, IExpr spec, boolean exact) {
       if (!spec.isString()) {
         return F.NIL;
       }
-      boolean biorthogonal = wave.isAST(S.BiorthogonalSplineWavelet);
       String name = spec.toString();
       if (name.equals("Properties")) {
-        if (!isWavelet(wave)) {
-          return F.NIL;
-        }
         IASTAppendable properties = F.ListAlloc(7);
         properties.append(F.stringx("PrimalLowpass"));
         properties.append(F.stringx("PrimalHighpass"));
-        if (biorthogonal) {
+        if (bank.isBiorthogonal()) {
           properties.append(F.stringx("DualLowpass"));
           properties.append(F.stringx("DualHighpass"));
         }
-        if (!wave.isAST(S.BattleLemarieWavelet)) {
-          // the compactly supported wavelets have lifting filters
+        if (bank.compact) {
           properties.append(F.stringx("LiftingFilter"));
           properties.append(F.stringx("AllLiftingFilter"));
           properties.append(F.stringx("BestLiftingFilter"));
         }
         return properties;
       }
-      int kind = java.util.Arrays.asList(FILTERS).indexOf(name);
-      if (kind < 0) {
+      if (name.equals("LiftingFilter")) {
+        return bank.compact ? F.unaryAST1(S.LiftingFilterData, wave) : F.NIL;
+      }
+      WaveletFilterBank.Filter h = bank.named(name);
+      if (h == null) {
         return F.NIL;
       }
-      boolean dual = kind >= 2;
-      boolean highpass = kind % 2 == 1;
-      if (biorthogonal) {
-        int[] nm = biorthogonalOrders(wave);
-        if (nm == null) {
-          return F.NIL;
-        }
-        java.util.TreeMap<Integer, BigFraction>[] filters = biorthogonalSpline(nm[0], nm[1]);
-        // the longer complementary filter is the primal one; a high pass filter mirrors the low
-        // pass filter of the other kind, with the opposite sign
-        java.util.TreeMap<Integer, BigFraction> lowpass = filters[dual == highpass ? 1 : 0];
-        IASTAppendable result = F.ListAlloc(lowpass.size());
-        java.util.TreeMap<Integer, BigFraction> coefficients = new java.util.TreeMap<>();
-        for (Map.Entry<Integer, BigFraction> term : lowpass.entrySet()) {
-          if (highpass) {
-            int k = 1 - term.getKey();
-            coefficients.put(k, (k & 1) == 0 ? term.getValue().negate() : term.getValue());
-          } else {
-            coefficients.put(term.getKey(), term.getValue());
-          }
-        }
-        for (Map.Entry<Integer, BigFraction> term : coefficients.entrySet()) {
-          IExpr value = F.QQ(term.getValue().getNumerator(), term.getValue().getDenominator());
-          result.append(F.list(F.ZZ(term.getKey()),
-              exact ? value : F.num(term.getValue().doubleValue())));
-        }
-        return result;
-      }
-      if (dual) {
-        // an orthogonal wavelet has no dual filters
-        return F.NIL;
-      }
-      double[] h;
-      int first;
-      int[] battleLemarie = battleLemarie(wave);
-      if (battleLemarie != null) {
-        h = battleLemarieFilter(battleLemarie[0], battleLemarie[1]);
-        first = -battleLemarie[1];
-      } else {
-        Scaling scaling = scaling(wave);
-        if (scaling == null) {
-          return F.NIL;
-        }
-        h = new double[scaling.c.length];
-        for (int i = 0; i < h.length; i++) {
-          h[i] = scaling.c[i] / 2.0;
-        }
-        first = 0;
-      }
-      boolean exactHaar = exact && wave.isAST(S.HaarWavelet);
-      IASTAppendable result = F.ListAlloc(h.length);
-      for (int i = 0; i < h.length; i++) {
-        int k = highpass ? 1 - (first + h.length - 1 - i) : first + i;
-        double value = highpass ? h[h.length - 1 - i] : h[i];
-        if (highpass && (k & 1) != 0) {
-          value = -value;
-        }
-        IExpr coefficient = exactHaar ? (value < 0 ? F.CN1D2 : F.C1D2) : F.num(value);
-        result.append(F.list(F.ZZ(k), coefficient));
+      boolean useExact = exact && h.exact != null;
+      IASTAppendable result = F.ListAlloc(h.length());
+      for (int i = 0; i < h.length(); i++) {
+        result.append(F.list(F.ZZ(h.start + i), useExact ? h.exact[i] : F.num(h.value[i])));
       }
       return result;
-    }
-
-    private static boolean isWavelet(IExpr wave) {
-      return scaling(wave) != null || battleLemarie(wave) != null
-          || (wave.isAST(S.BiorthogonalSplineWavelet) && biorthogonalOrders(wave) != null);
-    }
-
-    /** The orders of <code>BiorthogonalSplineWavelet(n, m)</code>, default <code>(4, 2)</code>. */
-    private static int[] biorthogonalOrders(IExpr wave) {
-      if (wave.argSize() == 0) {
-        return new int[] {4, 2};
-      }
-      if (wave.argSize() != 2) {
-        return null;
-      }
-      int n = wave.first().toIntDefault();
-      int m = wave.second().toIntDefault();
-      if (n < 1 || m < 1 || n > 9 || m > 9 || (n + m) % 2 != 0) {
-        return null;
-      }
-      return new int[] {n, m};
     }
 
     @Override
@@ -808,6 +785,25 @@ public class WaveletFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr wave = ast.arg1();
+      if (wave.isAST(S.BiorthogonalSplineWavelet)
+          || wave.isAST(S.ReverseBiorthogonalSplineWavelet) || wave.isAST(S.CDFWavelet)) {
+        return biorthogonalValue(ast);
+      }
+      if (!ast.isAST2()) {
+        return F.NIL;
+      }
+      ContinuousWavelets.Family family = ContinuousWavelets.Family.of(wave);
+      if (family != null) {
+        return continuousValue(family, ast.arg2(), engine);
+      }
+      if (wave.isAST(S.ShannonWavelet)) {
+        return WaveletFilterBank.shannonLimit(wave) < 0 ? F.NIL : shannonValue(ast.arg2(), engine);
+      }
+      int[] meyer = WaveletFilterBank.meyer(wave);
+      if (meyer != null) {
+        return meyerValue(meyer[0], ast.arg2());
+      }
       int[] battleLemarie = battleLemarie(ast.arg1());
       if (battleLemarie != null) {
         return battleLemarieValue(battleLemarie[0], battleLemarie[1], ast.arg2());
@@ -817,7 +813,7 @@ public class WaveletFunctions {
       if (scaling == null || !x.isReal()) {
         return F.NIL;
       }
-      double value = x.evalf();
+      double value = x.evalf() + offset(wave, scaling);
       double[] support = support(scaling.order());
       if (value < support[0] || value >= support[1]) {
         return x.isInexactNumber() ? F.CD0 : F.C0;
@@ -831,6 +827,36 @@ public class WaveletFunctions {
       return F.NIL;
     }
 
+    /** A continuous wavelet family has no scaling function. */
+    @AllowNIL
+    IExpr continuousValue(ContinuousWavelets.Family family, IExpr x, EvalEngine engine) {
+      return F.NIL;
+    }
+
+    /**
+     * The primal or <code>"Dual"</code> function of a biorthogonal wavelet at a machine number,
+     * from the samples of eight steps of the cascade algorithm.
+     */
+    @AllowNIL
+    private IExpr biorthogonalValue(IAST ast) {
+      WaveletFilterBank bank = WaveletFilterBank.of(ast.arg1());
+      IExpr x = ast.arg2();
+      String side = ast.isAST3() ? ast.arg3().toString() : "Primal";
+      if (bank == null || !x.isReal() || !x.isInexactNumber()
+          || !(side.equals("Primal") || side.equals("Dual"))) {
+        return F.NIL;
+      }
+      return F.num(sampled(bank, side, x.evalf()));
+    }
+
+    /** The function of the low pass and the high pass filter of one side at <code>x</code>. */
+    abstract double sampled(WaveletFilterBank bank, String side, double x);
+
+    /** The difference between the index of the coefficients and the one of the filter. */
+    int offset(IExpr wave, Scaling scaling) {
+      return 0;
+    }
+
     /**
      * The value of the function of <code>BattleLemarieWavelet(n, lim)</code> at a machine number
      * <code>x</code>.
@@ -838,6 +864,30 @@ public class WaveletFunctions {
     IExpr battleLemarieValue(int n, int lim, IExpr x) {
       return F.NIL;
     }
+
+    /** The closed form of the function of the Shannon wavelet. */
+    @AllowNIL
+    abstract IExpr shannonValue(IExpr x, EvalEngine engine);
+
+    /**
+     * The function of the Meyer wavelet of order <code>n</code> at a machine number <code>x</code>,
+     * by numerical integration of its Fourier transform.
+     */
+    @AllowNIL
+    private IExpr meyerValue(int n, IExpr x) {
+      if (!x.isReal() || !x.isInexactNumber()) {
+        return F.NIL;
+      }
+      double t = x.evalf();
+      if (!(Math.abs(t) <= 1000.0)) {
+        return F.NIL;
+      }
+      // a few points per oscillation of the integrand
+      int steps = 2 * (1000 + 4 * (int) Math.abs(t));
+      return F.num(meyer(n, t, steps));
+    }
+
+    abstract double meyer(int n, double t, int steps);
 
     /** The support <code>{a, b}</code> of the function for a wavelet of order <code>n</code>. */
     abstract double[] support(int n);
@@ -849,7 +899,7 @@ public class WaveletFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     @Override
@@ -865,6 +915,24 @@ public class WaveletFunctions {
 
   /** <code>WaveletPhi(wave, x)</code> - the scaling function of the wavelet at <code>x</code>. */
   public static final class WaveletPhi extends AbstractWaveletFunction {
+    /** <code>Sinc(Pi*x)</code> */
+    @Override
+    IExpr shannonValue(IExpr x, EvalEngine engine) {
+      return engine.evaluate(F.Sinc(F.Times(S.Pi, x)));
+    }
+
+    /** The Fourier transform is <code>1</code> up to <code>2*Pi/3</code>. */
+    @Override
+    double meyer(int n, double t, int steps) {
+      double a = 2.0 * Math.PI / 3.0;
+      double flat = Math.abs(t) < 1.0e-12 ? a : Math.sin(a * t) / t;
+      double band = WaveletFilterBank.simpson(
+          w -> Math.cos(Math.PI / 2.0 * WaveletFilterBank.meyerNu(n, w / a - 1.0))
+              * Math.cos(w * t),
+          a, 2.0 * a, steps);
+      return (flat + band) / Math.PI;
+    }
+
     /**
      * The scaling function of the truncated filter <code>h_(-lim), ..., h_lim</code> lives on
      * <code>[-lim, lim]</code>.
@@ -892,6 +960,18 @@ public class WaveletFunctions {
     }
 
     @Override
+    double sampled(WaveletFilterBank bank, String side, double x) {
+      WaveletFilterBank.Filter h = bank.named(side + "Lowpass");
+      return cascadeValue(h, h, h.start, h.end(), zeros(bank), x);
+    }
+
+    /** The filter of a Coiflet wavelet starts at a negative index. */
+    @Override
+    int offset(IExpr wave, Scaling scaling) {
+      return wave.isAST(S.CoifletWavelet) ? scaling.c.length / 3 : 0;
+    }
+
+    @Override
     IExpr exactHaar(IReal x) {
       return F.C1;
     }
@@ -899,6 +979,34 @@ public class WaveletFunctions {
 
   /** <code>WaveletPsi(wave, x)</code> - the wavelet function of the wavelet at <code>x</code>. */
   public static final class WaveletPsi extends AbstractWaveletFunction {
+    /** <code>2*(Sin(2*Pi*x)-Cos(Pi*x))/(Pi-2*Pi*x)</code>, which is <code>1</code> at 1/2. */
+    @Override
+    IExpr shannonValue(IExpr x, EvalEngine engine) {
+      if (x.isNumber() && engine.evaluate(F.Subtract(x, F.C1D2)).isZero()) {
+        return x.isInexactNumber() ? F.CD1 : F.C1;
+      }
+      IExpr piX = F.Times(S.Pi, x);
+      return engine.evaluate(F.Divide(
+          F.Times(F.C2, F.Subtract(F.Sin(F.Times(F.C2, piX)), F.Cos(piX))),
+          F.Subtract(S.Pi, F.Times(F.C2, piX))));
+    }
+
+    /** The two frequency bands, centred at <code>1/2</code>. */
+    @Override
+    double meyer(int n, double t, int steps) {
+      double a = 2.0 * Math.PI / 3.0;
+      double shifted = t - 0.5;
+      double rising = WaveletFilterBank.simpson(
+          w -> Math.sin(Math.PI / 2.0 * WaveletFilterBank.meyerNu(n, w / a - 1.0))
+              * Math.cos(w * shifted),
+          a, 2.0 * a, steps);
+      double falling = WaveletFilterBank.simpson(
+          w -> Math.cos(Math.PI / 2.0 * WaveletFilterBank.meyerNu(n, w / (2.0 * a) - 1.0))
+              * Math.cos(w * shifted),
+          2.0 * a, 4.0 * a, 2 * steps);
+      return (rising + falling) / Math.PI;
+    }
+
     @Override
     double[] support(int n) {
       return new double[] {1.0 - n, n};
@@ -910,9 +1018,73 @@ public class WaveletFunctions {
     }
 
     @Override
+    @AllowNIL
+    IExpr continuousValue(ContinuousWavelets.Family family, IExpr x, EvalEngine engine) {
+      if (x.isReal() && x.isInexactNumber()) {
+        java.util.function.DoubleFunction<double[]> psi = family.numeric(engine);
+        if (psi == null) {
+          return F.NIL;
+        }
+        double[] value = psi.apply(x.evalf());
+        return family.isComplex() ? F.complexNum(value[0], value[1]) : F.num(value[0]);
+      }
+      return engine.evaluate(family.psiExpr(x));
+    }
+
+    @Override
+    double sampled(WaveletFilterBank bank, String side, double x) {
+      WaveletFilterBank.Filter h = bank.named(side + "Lowpass");
+      WaveletFilterBank.Filter g = bank.named(side + "Highpass");
+      return cascadeValue(g, h, (g.start + h.start) / 2.0, (g.end() + h.end()) / 2.0, zeros(bank),
+          x);
+    }
+
+    @Override
     IExpr exactHaar(IReal x) {
       return x.isLT(F.C1D2) ? F.C1 : F.CN1;
     }
+  }
+
+  /** The zeros at each end of the samples, more for the wavelets of odd orders. */
+  private static int zeros(WaveletFilterBank bank) {
+    return bank.analysis.start + bank.analysis.end() == 0 ? 2 : 4;
+  }
+
+  /** The number of refinement steps of the sampled functions. */
+  private static final int CASCADE_LEVELS = 8;
+
+  /**
+   * The value at <code>x</code> of the function on <code>[a, b]</code> of the cascade algorithm:
+   * the coefficients <code>2*first</code> are refined seven times with <code>2*h</code>. The
+   * samples, with <code>zeros</code> zeros at each end, are spread evenly over the interval and
+   * interpolated linearly.
+   */
+  private static double cascadeValue(WaveletFilterBank.Filter first, WaveletFilterBank.Filter h,
+      double a, double b, int zeros, double x) {
+    if (!(x >= a && x <= b)) {
+      return 0.0;
+    }
+    double[] c = new double[first.length()];
+    for (int i = 0; i < c.length; i++) {
+      c[i] = 2.0 * first.value[i];
+    }
+    for (int level = 1; level < CASCADE_LEVELS; level++) {
+      double[] next = new double[2 * (c.length - 1) + h.length()];
+      for (int n = 0; n < c.length; n++) {
+        for (int i = 0; i < h.length(); i++) {
+          next[2 * n + i] += 2.0 * h.value[i] * c[n];
+        }
+      }
+      c = next;
+    }
+    int count = c.length + 2 * zeros;
+    double position = (x - a) * (count - 1) / (b - a);
+    int index = Math.min((int) position, count - 2);
+    double fraction = position - index;
+    int i = index - zeros;
+    double left = i >= 0 && i < c.length ? c[i] : 0.0;
+    double right = i + 1 >= 0 && i + 1 < c.length ? c[i + 1] : 0.0;
+    return (1.0 - fraction) * left + fraction * right;
   }
 
   private WaveletFunctions() {}

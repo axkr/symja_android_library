@@ -29,6 +29,7 @@ import org.matheclipse.core.interfaces.statistics.ICDF;
 import org.matheclipse.core.interfaces.statistics.ICentralMoment;
 import org.matheclipse.core.interfaces.statistics.ICovariance;
 import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
+import org.matheclipse.core.interfaces.statistics.IIntegerDistribution;
 import org.matheclipse.core.interfaces.statistics.IGeneratingFunction;
 import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IRandomVariate;
@@ -262,7 +263,7 @@ public class StatisticsDiscreteDistributions {
    * <code>q</code> the neighbours are decided with the distribution's exact <code>CDF</code>;
    * whatever that cannot decide keeps the double result.
    */
-  private static IExpr refineAtTie(IExpr quantile, long lo, IExpr probability, IAST dist,
+  static IExpr refineAtTie(IExpr quantile, long lo, IExpr probability, IAST dist,
       ICDF icdf, EvalEngine engine) {
     if (!probability.isRational() || !dist.forAll(IExpr::isRational) || !quantile.isInteger()) {
       return quantile;
@@ -309,7 +310,7 @@ public class StatisticsDiscreteDistributions {
    * @param tailRatio the limit, below <code>1</code>, of <code>P(X == x+1)/P(X == x)</code>
    * @return {@link F#NIL} after {@link #SUMMATION_LIMIT} terms
    */
-  private static @AllowNIL IExpr quantileBySummation(double q, long lo, LongToDoubleFunction logProbability,
+  static @AllowNIL IExpr quantileBySummation(double q, long lo, LongToDoubleFunction logProbability,
       double tailRatio) {
     long last = sumProbabilities(lo, SUMMATION_LIMIT, logProbability, tailRatio, q, null);
     return last < 0L ? F.NIL : F.ZZ(last);
@@ -569,7 +570,7 @@ public class StatisticsDiscreteDistributions {
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
   private static final class BernoulliDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IRandomVariate, ICentralMoment,
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IRandomVariate, ICentralMoment,
       IGeneratingFunction {
 
     @Override
@@ -825,7 +826,7 @@ public class StatisticsDiscreteDistributions {
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
   private static final class BinomialDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IRandomVariate, ICentralMoment,
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IRandomVariate, ICentralMoment,
       IGeneratingFunction {
 
     @Override
@@ -1069,7 +1070,7 @@ public class StatisticsDiscreteDistributions {
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
   private static final class DiscreteUniformDistribution extends AbstractEvaluator implements
-      IDiscreteDistribution, IStatistics, ICDF, IPDF, IRandomVariate, IGeneratingFunction {
+      IIntegerDistribution, IStatistics, ICDF, IPDF, IRandomVariate, IGeneratingFunction {
 
     @Override
     public @AllowNIL IExpr pgf(IAST dist, IExpr z, EvalEngine engine) {
@@ -1189,12 +1190,23 @@ public class StatisticsDiscreteDistributions {
     }
     // CPD-ON
 
+    /** Bounds which are no integers leave the properties unevaluated. */
+    @Override
+    public @AllowNIL IAST checkParameters(IAST dist) {
+      return dist.size() == 2 && dist.arg1().isList2()
+          && (isFraction(dist.arg1().first()) || isFraction(dist.arg1().second())) ? F.NIL : dist;
+    }
+
     public IExpr[] minmax(IAST dist) {
       if (dist.size() == 2 && dist.arg1().isList()) {
         IAST list = (IAST) dist.arg1();
         if (list.isAST2()) {
           IExpr min = list.arg1();
           IExpr max = list.arg2();
+          // the values are integers, so are the bounds
+          if (isFraction(min) || isFraction(max)) {
+            return null;
+          }
           return new IExpr[] {min, max};
         // CPD-OFF generated distribution formulas with matching boilerplate
         }
@@ -1260,7 +1272,7 @@ public class StatisticsDiscreteDistributions {
 
 
   private static final class GeometricDistribution extends AbstractEvaluator implements ICDF,
-      IDiscreteDistribution, IPDF, IStatistics, ICentralMoment, IGeneratingFunction, IRandomVariate {
+      IIntegerDistribution, IPDF, IStatistics, ICentralMoment, IGeneratingFunction, IRandomVariate {
 
     @Override
     public @AllowNIL IExpr pgf(IAST dist, IExpr z, EvalEngine engine) {
@@ -1474,7 +1486,7 @@ public class StatisticsDiscreteDistributions {
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
   private static final class HypergeometricDistribution extends AbstractEvaluator implements ICDF,
-      IDiscreteDistribution, IPDF, IStatistics, IRandomVariate, IGeneratingFunction {
+      IIntegerDistribution, IPDF, IStatistics, IRandomVariate, IGeneratingFunction {
 
     @Override
     public @AllowNIL IExpr pgf(IAST dist, IExpr z, EvalEngine engine) {
@@ -1816,6 +1828,10 @@ public class StatisticsDiscreteDistributions {
       if (dist.isAST2()) {
         IExpr m0 = dist.arg1();
         IExpr lambda = dist.arg2();
+        if ((lambda.isList1() && k.isList1() || lambda.isList2() && k.isList2())
+            && ((IAST) k).exists(v -> isFraction(v))) {
+          return F.C0;
+        }
         if (lambda.isList1() && k.isList1()) {
           IExpr m1 = lambda.first();
           IExpr x = k.first();
@@ -1943,7 +1959,7 @@ public class StatisticsDiscreteDistributions {
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
   private static final class PoissonDistribution extends AbstractEvaluator implements ICDF,
-      IDiscreteDistribution, IPDF, IStatistics, IRandomVariate, IGeneratingFunction {
+      IIntegerDistribution, IPDF, IStatistics, IRandomVariate, IGeneratingFunction {
 
     @Override
     public @AllowNIL IExpr pgf(IAST dist, IExpr z, EvalEngine engine) {
@@ -2314,7 +2330,7 @@ public class StatisticsDiscreteDistributions {
   }
 
   private static final class BenfordDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IRandomVariate {
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IRandomVariate {
 
     @Override
     public int getSupportLowerBound(IExpr discreteDistribution) {
@@ -2424,9 +2440,6 @@ public class StatisticsDiscreteDistributions {
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST1()) {
         IExpr b = dist.arg1();
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{Log((1 + #)/#)/Log(b), 1 <= # <= b - 1}}, 0) &
         return callFunction(F.Function(F.Piecewise(
             F.list(F.list(F.Divide(F.Log(F.Divide(F.Plus(F.C1, F.Slot1), F.Slot1)), F.Log(b)),
@@ -2455,7 +2468,7 @@ public class StatisticsDiscreteDistributions {
    * probability is beta distributed.
    */
   private static final class BetaBinomialDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IGeneratingFunction,
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IGeneratingFunction,
       IRandomVariate {
 
     @Override
@@ -2595,9 +2608,6 @@ public class StatisticsDiscreteDistributions {
         IExpr a = dist.arg1();
         IExpr b = dist.arg2();
         IExpr n = dist.arg3();
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{(Binomial(n,#)*Pochhammer(a,#)*Pochhammer(b,n-#))/Pochhammer(a+b,n),
         // 0 <= # <= n}}, 0) &
         return callFunction(F.Function(F.Piecewise(
@@ -2640,7 +2650,7 @@ public class StatisticsDiscreteDistributions {
    * <code>BorelTannerDistribution(alpha, n)</code> - the Borel-Tanner distribution.
    */
   private static final class BorelTannerDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IRandomVariate {
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IRandomVariate {
 
     @Override
     public int getSupportLowerBound(IExpr discreteDistribution) {
@@ -2766,9 +2776,6 @@ public class StatisticsDiscreteDistributions {
       if (dist.isAST2()) {
         IExpr a = dist.arg1();
         IExpr n = dist.arg2();
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{(n*a^(# - n)*#^(# - n - 1))/(E^(a*#)*(# - n)!), # >= n}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(F.list(//
             F.Divide(
@@ -2804,7 +2811,7 @@ public class StatisticsDiscreteDistributions {
    * <code>LogSeriesDistribution(t)</code> - the logarithmic series distribution.
    */
   private static final class LogSeriesDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IGeneratingFunction,
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IGeneratingFunction,
       IRandomVariate {
 
     @Override
@@ -2933,9 +2940,6 @@ public class StatisticsDiscreteDistributions {
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST1()) {
         IExpr t = dist.arg1();
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{-(t^#/(#*Log(1 - t))), # >= 1}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(F.list(//
             F.Negate(F.Divide(F.Power(t, F.Slot1), F.Times(F.Slot1, F.Log(F.Subtract(F.C1, t))))),
@@ -2969,7 +2973,7 @@ public class StatisticsDiscreteDistributions {
    * distribution.
    */
   private static final class PoissonConsulDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IRandomVariate {
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IRandomVariate {
 
     /**
      * <code>Log(P(X == x)) = Log(mu) + (x-1)*Log(mu + lambda*x) - mu - lambda*x - LogGamma(x+1)</code>,
@@ -3089,9 +3093,6 @@ public class StatisticsDiscreteDistributions {
       if (dist.isAST2()) {
         IExpr m = dist.arg1();
         IExpr lambda = dist.arg2();
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{(m*(m + lambda*#)^(# - 1))/(E^(m + lambda*#)*#!), # >= 0}}, 0) &
         IExpr argument = F.Plus(m, F.Times(lambda, F.Slot1));
         return callFunction(F.Function(F.Piecewise(F.list(F.list(//
@@ -3125,7 +3126,7 @@ public class StatisticsDiscreteDistributions {
    * Waring-Yule distribution.
    */
   private static final class WaringYuleDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IRandomVariate {
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IRandomVariate {
 
     /** The two shape parameters; the 1-argument form uses <code>b == 1</code>. */
     private static IExpr[] shapes(IAST dist) {
@@ -3226,9 +3227,6 @@ public class StatisticsDiscreteDistributions {
       if (shapes != null) {
         IExpr a = shapes[0];
         IExpr b = shapes[1];
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{(a*Pochhammer(b, #))/Pochhammer(a + b, 1 + #), # >= 0}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(F.list(//
             F.Divide(F.Times(a, F.Pochhammer(b, F.Slot1)),
@@ -3270,7 +3268,7 @@ public class StatisticsDiscreteDistributions {
    * (finite Zipf distribution).
    */
   private static final class ZipfDistribution extends AbstractEvaluator
-      implements ICDF, IDiscreteDistribution, IPDF, IStatistics, IGeneratingFunction,
+      implements ICDF, IIntegerDistribution, IPDF, IStatistics, IGeneratingFunction,
       IRandomVariate {
 
     @Override
@@ -3441,9 +3439,6 @@ public class StatisticsDiscreteDistributions {
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST1()) {
         IExpr r = dist.arg1();
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{#^(-1 - r)/Zeta(1 + r), # >= 1}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(F.list(//
             // CPD-OFF generated distribution formulas with matching boilerplate
@@ -3454,9 +3449,6 @@ public class StatisticsDiscreteDistributions {
         IExpr n = dist.arg1();
         IExpr r = dist.arg2();
         // CPD-ON
-        if (isZeroProbability(k)) {
-          return F.C0;
-        }
         // Piecewise({{#^(-1 - r)/HarmonicNumber(n, 1 + r), 1 <= # <= n}}, 0) &
         return callFunction(F.Function(F.Piecewise(F.list(F.list(//
             F.Divide(F.Power(F.Slot1, F.Subtract(F.CN1, r)), F.HarmonicNumber(n, F.Plus(F.C1, r))),
@@ -3496,12 +3488,8 @@ public class StatisticsDiscreteDistributions {
     }
   }
 
-  /**
-   * Test whether <code>k</code> is an explicit non-integer number, i.e. a point where the
-   * probability of a discrete distribution is <code>0</code> no matter what the parameters are.
-   */
-  private static boolean isZeroProbability(IExpr k) {
-    return k.isPresent() && k.isNumber() && !k.isInteger();
+  /** Whether an expression is a number which is no integer, also no machine integer. */
+  private static boolean isFraction(IExpr value) {
+    return value.isNumber() && !value.isNumIntValue();
   }
-
 }

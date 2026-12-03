@@ -536,7 +536,7 @@ public class QuantityTest extends ExprEvaluatorTestCase {
     check("Length(Cases(PolarPlot(Quantity(1,\"Meters\"), {x,0,2}), _Line, Infinity))", //
         "1");
     check("Length(Cases(DiscretePlot(Quantity(n,\"Meters\"), {n,1,5}), _Point|_Line, Infinity))", //
-        "2");
+        "6");
     check("Length(Cases(Plot3D(Quantity(x*y,\"Meters\"), {x,0,1},{y,0,1}), _Polygon, Infinity))", //
         "1");
 
@@ -1554,4 +1554,17 @@ public class QuantityTest extends ExprEvaluatorTestCase {
     check("Head(QuantityArray({4, 6}, \"Grams\") + z)", //
         "Plus");
   }
+
+  @Test
+  public void testEqualAcrossDimensions() {
+    // a quantity with a dimension isn't compared with a number, nor with another dimension
+    check("{Quantity(4, \"Kilograms\") == 4, Quantity(5, \"Seconds\") == Quantity(5, \"Meters\")}", //
+        "{Quantity(4,\"Kilograms\")==4,Quantity(5,\"Seconds\")==Quantity(5,\"Meters\")}");
+    check("{Quantity(4, \"Kilograms\") == y, Quantity(b, \"Kilograms\") == 4}", //
+        "{Quantity(4,\"Kilograms\")==y,Quantity(b,\"Kilograms\")==4}");
+    // a dimensionless quantity equals the number it stands for
+    check("{Quantity(50, \"Percent\") == 1/2, Quantity(50, \"Percent\") == 0.4}", //
+        "{True,False}");
+  }
+
 }

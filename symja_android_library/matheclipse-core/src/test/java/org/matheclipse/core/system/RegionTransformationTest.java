@@ -10,6 +10,17 @@ import org.junit.jupiter.api.Test;
 public class RegionTransformationTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testProjectivePointImages() {
+    // a last row other than {0,...,0,1} divides by the homogeneous coordinate
+    check("TransformationFunction({{2, 0, 1}, {0, 1, 0}, {1, 1, 3}})[{{1, 2}, {0, 0}}]", //
+        "{{1/2,1/3},{1/3,0}}");
+    check("TransformationFunction({{1., 0., 2.}, {0., 1., 0.}, {0., 1., 1.}})[{3, 4}]", //
+        "{1.0,0.8}");
+    check("TransformationFunction({{1, 0, 3}, {0, 1, 4}, {0, 0, 1}})[{x, y}]", //
+        "{3+x,4+y}");
+  }
+
+  @Test
   public void testPointListsUnderAffineMaps() {
     check("TranslationTransform({2, -1})[Polygon({{0, 0}, {2, 0}, {0, 2}})]", //
         "Polygon({{2,-1},{4,-1},{2,1}})");
@@ -134,5 +145,13 @@ public class RegionTransformationTest extends ExprEvaluatorTestCase {
       evaluator.getEvalEngine().setErrorPrintStream(old);
     }
     return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+  }
+
+  @Test
+  public void testUniformScalingKeepsASymbolicRadius() {
+    check("ScalingTransform({3,3})[Disk({0,1},s)]", //
+        "Disk({0,3},3*Sqrt(s^2))");
+    check("RotationTransform(Pi/4)[Circle({0,2},s)]", //
+        "Circle({-Sqrt(2),Sqrt(2)},Sqrt(s^2))");
   }
 }

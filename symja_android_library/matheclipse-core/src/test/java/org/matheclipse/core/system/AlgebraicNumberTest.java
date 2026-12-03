@@ -253,9 +253,10 @@ public class AlgebraicNumberTest extends ExprEvaluatorTestCase {
     // the quadratic case is unchanged
     check("NumberFieldIntegralBasis(Sqrt(5))", //
         "{1,1/2*(1+Sqrt(5))}");
-    // a Root object is a number: MinimalPolynomial declines rather than treating it as a variable
+    // a Root object is a number: it is eliminated with its polynomial, and the factor which
+    // vanishes at the number is selected
     check("MinimalPolynomial(Root(#^3+#+1&,1)+Sqrt(2),x)", //
-        "MinimalPolynomial(Sqrt(2)+Root(1+#1+#1^3&,1,0),x)");
+        "-17+14*x+13*x^2+2*x^3-4*x^4+x^6");
   }
 
 }

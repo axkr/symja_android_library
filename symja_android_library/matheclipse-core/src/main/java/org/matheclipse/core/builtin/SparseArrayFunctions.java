@@ -291,7 +291,7 @@ public class SparseArrayFunctions {
       } else if (arg1.isSparseArray()) {
         SparseArrayExpr sparseArray = (SparseArrayExpr) arg1;
         result = sparseArray.resize(dimension, defaultValue);
-      } else if (arg1.isRule()) {
+      } else if (arg1.isRuleAST()) {
         if (SparseArrayExpr.reportMisplacedRule(F.list(arg1), dimension, defaultDimension,
             engine)) {
           return F.NIL;

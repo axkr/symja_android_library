@@ -9,6 +9,67 @@ import org.matheclipse.core.eval.EvalEngine;
 public class NumericArrayTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testAutomaticNumericArray() {
+    check("NumericArrayType(NumericArray({{1.0, 2.0}, {3.0, 4.0}}))", "Real64");
+    check("Normal(NumericArray({{0.1, 2.0}, {3.0, 4.0}}))", "{{0.1,2.0},{3.0,4.0}}");
+    check("NumericArrayType(NumericArray({1, 255}))", "UnsignedInteger8");
+    check("NumericArrayType(NumericArray({-1, 127}))", "Integer8");
+    check("NumericArrayType(NumericArray({-1, 255}))", "Integer16");
+    check("NumericArrayType(NumericArray({256, 65535}, Automatic))", "UnsignedInteger16");
+    check("NumericArrayType(NumericArray({0, 2^63}))", "UnsignedInteger64");
+    check("NumericArrayType(NumericArray({1, 2.0}))", "Real64");
+    check("NumericArrayType(NumericArray({1.0, I}))", "ComplexReal64");
+    check("NumericArrayType(NumericArray({1.0, 1/2}))", "Real64");
+    check("NumericArrayType(NumericArray(NumericArray({1.0}, \"Real32\")))", "Real32");
+    check("Normal(NumericArray(ByteArray({0, 255})))", "{0,255}");
+    check("Normal(NumericArray(SparseArray({1, 0, 2})))", "{1,0,2}");
+    check("NumericArray({})", "{}");
+    check("NumericArrayQ(Quiet(NumericArray({1.0, 1/3})))", "False");
+    check("NumericArrayQ(Quiet(NumericArray({1.0, Pi})))", "False");
+    check("NumericArrayQ(Quiet(NumericArray({{1, 2}, {3}})))", "False");
+    check("Normal(BinaryDeserialize(BinarySerialize(NumericArray({{0.1, 2.0}}))))",
+        "{{0.1,2.0}}");
+  }
+
+  @Test
+  public void testComplexNumericArrayOfHigherRank() {
+    check("Normal(NumericArray({{3.0, I}, {4.0, 5.0}}))", "{{3.0,I*1.0},{4.0,5.0}}");
+    check("Normal(NumericArray({{3.0, 4.0}, {I, 5.0}}, \"ComplexReal64\"))",
+        "{{3.0,4.0},{I*1.0,5.0}}");
+    check("Dimensions(NumericArray({{{3.0+I}}, {{4}}}))", "{2,1,1}");
+  }
+
+  @Test
+  public void testNumericArrayExpressionJSON() {
+    check("ExportString(NumericArray({{1.0,2.0},{3.0,4.0}}, \"Real64\"), \"ExpressionJSON\")",
+        "[\"NumericArray\",[\"List\",[\"List\",1.0,2.0],[\"List\",3.0,4.0]],\"'Real64'\"]");
+    check("ExportString(f(NumericArray({0,255}, \"UnsignedInteger8\")), \"ExpressionJSON\")",
+        "[\"f\",[\"NumericArray\",[\"List\",0,255],\"'UnsignedInteger8'\"]]");
+    check("a = NumericArray({{{1.0,2.0,3.0}},{{4.0,5.0,6.0}}}, \"Real64\"); "
+        + "b = ImportString(ExportString(a, \"ExpressionJSON\"), \"ExpressionJSON\"); "
+        + "{Normal(a) === Normal(b), Dimensions(b), NumericArrayType(b)}",
+        "{True,{2,1,3},Real64}");
+    check("a = NumericArray({{0,255}}, \"UnsignedInteger8\"); "
+        + "b = ImportByteArray(ExportByteArray(<|\"data\" -> a|>, \"ExpressionJSON\"), "
+        + "\"ExpressionJSON\")[\"data\"]; "
+        + "{Normal(b) === Normal(a), Dimensions(b), NumericArrayType(b)}",
+        "{True,{1,2},UnsignedInteger8}");
+    check("a = NumericArray({1.0+2.0*I}, \"ComplexReal64\"); "
+        + "ImportString(ExportString(a, \"ExpressionJSON\"), \"ExpressionJSON\") === a", "True");
+  }
+
+  @Test
+  public void testNumericArrayWXFMultiByteDimensions() {
+    check("Take(Normal(BinarySerialize(NumericArray(ConstantArray(1.0,{2,2080,3}), \"Real64\"))),9)",
+        "{56,58,194,35,3,2,160,16,3}");
+    check("Table(Dimensions(BinaryDeserialize(BinarySerialize("
+        + "NumericArray(ConstantArray(1.0,{2,n,3}), \"Real64\")))),{n,{127,128,255,256,2080}})",
+        "{{2,127,3},{2,128,3},{2,255,3},{2,256,3},{2,2080,3}}");
+    check("a = NumericArray(Table(100000.0*i+10*j+k,{i,2},{j,2080},{k,3}), \"Real64\"); "
+        + "Normal(BinaryDeserialize(BinarySerialize(a))) === Normal(a)", "True");
+  }
+
+  @Test
   public void testArrayDepth() {
     check("ArrayDepth({{1, 2}, SparseArray({3, 4}), NumericArray({5, 6}, \"Integer32\")})", //
         "2");

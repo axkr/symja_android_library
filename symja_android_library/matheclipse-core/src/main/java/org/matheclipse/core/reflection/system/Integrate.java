@@ -870,9 +870,34 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               return ordinary.isPresent() && ordinary.isFree(S.Integrate) ? ordinary : F.NIL;
             }
           }
+          if (forcedMethod == null) {
+            // Integrate(Cos(x)/(1+E^x), {x,-Pi/2,Pi/2}) - averaged with its reflection
+            IExpr reflected = integrateByReflection(arg1, xList, engine);
+            if (reflected.isPresent()) {
+              return reflected;
+            }
+            IExpr reduced = integrateByTrigReduction(arg1, xList, engine);
+            if (reduced.isPresent()) {
+              return reduced;
+            }
+          }
           IExpr sophomore = sophomoresDream(arg1, xList, engine);
           if (sophomore.isPresent()) {
             return sophomore;
+          }
+          final IExpr variable = xList.arg1();
+          if (arg1.has(b -> b.isAST(S.Boole, 2) && !b.first().isFree(variable), true)) {
+            // Boole(c) is the piecewise function 1 where c holds and 0 elsewhere
+            IExpr piecewise = arg1.replaceAll(b -> b.isAST(S.Boole, 2)
+                && !b.first().isFree(variable)
+                    ? F.Piecewise(F.list(F.list(F.C1, b.first())), F.C0)
+                    : F.NIL);
+            if (piecewise.isPresent() && piecewise.isFree(S.Boole)) {
+              IExpr value = engine.evaluate(holdallAST.setAtCopy(1, piecewise));
+              if (value.isFree(S.Integrate)) {
+                return value;
+              }
+            }
           }
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
@@ -1124,6 +1149,17 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             return result;
           }
         }
+        if (Config.INTEGRATE_ALGORITHMS && RischNorman.isRadicalTangentTower(fx, x)) {
+          // A root of a polynomial beside a tangent, like the derivative of Sqrt(x)*Tan(x)*Tanh(x):
+          // the rules split it into terms which aren't elementary on their own. The radical tower
+          // stage after the rules has the larger budget for what this one leaves.
+          result = quietStage(engine, fx, x, "parallel integration over a radical tower",
+              () -> IntegrateTimeBudget.runWithin(() -> RischNorman.integrate(fx, x, engine),
+                  MachineProfile.millis(Config.INTEGRATE_RISCH_NORMAN_TIMELIMIT_MILLIS)));
+          if (result.isPresent()) {
+            return result;
+          }
+        }
         // A polynomial which is a perfect power is handed to the rules already written as one.
         // Their own rule for this (2007) builds the candidate root as Rt(a0,n) + Rt(an,n)*x, which
         // only ever has a *positive* middle term, so it recognizes (1+x)^2 in 1+2*x+x^2 but not
@@ -1200,6 +1236,17 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // inside a rule's substitution was dropped to 0
           boolean constantAnswer = rubiResult.isFree(x, true) && !fx.isFree(x, true)
               && !engine.evalTrue(F.PossibleZeroQ(fx));
+          if (!unfinishedSubstitution && !constantAnswer && rubiResult.isFree(S.Integrate, true)
+              && !rubiResult.equals(ast) && hasRadicalOf(fx, x) && isElementary(rubiResult)
+              && AntiderivativeCheck.contradicts(rubiResult, fx, x, engine)) {
+            // the rules' elementary answer for an algebraic integrand doesn't differentiate back:
+            // its partial fractions are integrated one by one, or the stages below are asked
+            IExpr termwise = integratePartialFractions(fx, x, engine);
+            if (termwise.isPresent()) {
+              return termwise;
+            }
+            rubiResult = ast;
+          }
           if (!rubiResult.equals(ast) && !unfinishedSubstitution && !constantAnswer
               && isFiniteAntiderivative(rubiResult)) {
             if (!rubiResult.isFree(S.Integrate, true)) {
@@ -1994,6 +2041,197 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * <code>Integrate(f(x), {x,a,b}) == Integrate(f(x)+f(a+b-x), {x,a,b})/2</code> for an integrand
+   * with a factor <code>1/(c+E^h(x))</code>, <code>c &gt; 0</code>, whose exponential drops out of
+   * <code>f(x)+f(a+b-x)</code>: <code>1/(1+E^x)+1/(1+E^(-x))</code> is <code>1</code>. The other
+   * factors and <code>h</code> are sums and products of powers, sines and cosines, so that
+   * <code>f</code> is bounded on the interval.
+   *
+   * @return {@link F#NIL} if the integrand is not of this form
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr integrateByReflection(IExpr f, IAST xList, EvalEngine engine) {
+    final IExpr x = xList.arg1();
+    final IExpr a = xList.arg2();
+    final IExpr b = xList.arg3();
+    if (a.isDirectedInfinity() || b.isDirectedInfinity() || !a.isRealResult() || !b.isRealResult()
+        || !a.isFree(x) || !b.isFree(x)) {
+      // on an infinite interval a bounded integrand need not be integrable
+      return F.NIL;
+    }
+    boolean denominator = false;
+    boolean singular = false;
+    IASTAppendable others = F.TimesAlloc(f.size());
+    for (IExpr factor : f.isTimes() ? (IAST) f : F.List(f)) {
+      if (isExponentialDenominator(factor, x)) {
+        denominator = true;
+        continue;
+      }
+      if (isSingularExponentialDenominator(factor, x)) {
+        if (singular) {
+          return F.NIL;
+        }
+        denominator = true;
+        singular = true;
+        continue;
+      }
+      if (!isBoundedFactor(factor, x)) {
+        return F.NIL;
+      }
+      others.append(factor);
+    }
+    if (!denominator) {
+      return F.NIL;
+    }
+    if (singular && !engine
+        .evaluate(F.subst(others.oneIdentity1(), x, F.C0)).isZero()) {
+      // 1/(1-E^(k*x)) has a pole at 0, which the other factors have to cancel
+      return F.NIL;
+    }
+    IExpr reflected = F.subst(f, x, F.Subtract(F.Plus(a, b), x));
+    IExpr sum = TimeLimits.callOrNil(engine,
+        () -> engine.evaluate(F.Together(F.Plus(f, reflected))), MachineProfile.millis(2000L));
+    if (sum.isNIL() || !sum.isFree(e -> e.isPower() && e.base().isE() && !e.exponent().isFree(x),
+        true) || !isBoundedFactor(sum, x)) {
+      return F.NIL;
+    }
+    IExpr value = engine.evaluate(F.Integrate(F.Times(F.C1D2, sum), F.List(x, a, b)));
+    return value.isFree(S.Integrate) ? value : F.NIL;
+  }
+
+  /**
+   * <code>Integrate(Cos(x)^2/(1+x^2), {x,0,Infinity})</code>: a power of a sine or cosine over a
+   * denominator without real zeros, which grows at least like <code>x^2</code>, is the sum of the
+   * integrals of the multiple angles.
+   *
+   * @return {@link F#NIL} if the integrand is not of this form
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr integrateByTrigReduction(IExpr f, IAST xList, EvalEngine engine) {
+    final IExpr x = xList.arg1();
+    if (!xList.arg3().isInfinity() || !(xList.arg2().isZero() || xList.arg2().isNegativeInfinity())
+        || !f.isTimes()) {
+      return F.NIL;
+    }
+    boolean trigPower = false;
+    boolean denominator = false;
+    for (IExpr factor : (IAST) f) {
+      if (factor.isFree(x)) {
+        continue;
+      }
+      if (factor.isPower() && (factor.base().isSin() || factor.base().isCos())
+          && factor.exponent().toIntDefault() >= 2 && isLinearThroughOrigin(factor.base().first(), x)) {
+        trigPower = true;
+      } else if (!denominator && factor.isPower() && factor.exponent().isMinusOne()
+          && isPositiveEvenPolynomial(factor.base(), x)) {
+        denominator = true;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (!trigPower || !denominator) {
+      return F.NIL;
+    }
+    IExpr reduced = engine.evaluate(F.unaryAST1(S.TrigReduce, f));
+    if (reduced.equals(f) || reduced.has(e -> e.isPower() && (e.base().isSin() || e.base().isCos()),
+        true)) {
+      return F.NIL;
+    }
+    IExpr value = engine.evaluate(F.Integrate(reduced, xList));
+    if (!value.isFree(S.Integrate)) {
+      return F.NIL;
+    }
+    if (value.has(e -> e.isAST(S.Cosh, 2) || e.isAST(S.Sinh, 2), true)) {
+      value = engine.evaluate(F.Expand(F.unaryAST1(S.TrigToExp, value)));
+    }
+    return value;
+  }
+
+  private static boolean isLinearThroughOrigin(IExpr u, IExpr x) {
+    return u.equals(x) || (u.isTimes() && u.argSize() == 2 && u.first().isRational()
+        && u.second().equals(x));
+  }
+
+  /** <code>c + a*x^2 + b*x^4 + ...</code> with positive numbers, a constant and a power of x. */
+  private static boolean isPositiveEvenPolynomial(IExpr p, IExpr x) {
+    if (!p.isPlus()) {
+      return false;
+    }
+    boolean constant = false;
+    for (IExpr term : (IAST) p) {
+      if (term.isRational() && ((IRational) term).isPositive()) {
+        constant = true;
+        continue;
+      }
+      IExpr power = term;
+      if (term.isTimes() && term.argSize() == 2 && term.first().isRational()
+          && ((IRational) term.first()).isPositive()) {
+        power = term.second();
+      }
+      if (!(power.isPower() && power.base().equals(x) && power.exponent().toIntDefault() >= 2
+          && power.exponent().toIntDefault() % 2 == 0)) {
+        return false;
+      }
+    }
+    return constant;
+  }
+
+  /** <code>1/(1-E^(k*x))</code> with a number <code>k</code>, which has its pole at 0 only. */
+  private static boolean isSingularExponentialDenominator(IExpr factor, IExpr x) {
+    if (!factor.isPower() || !factor.exponent().isMinusOne()) {
+      return false;
+    }
+    IExpr base = factor.base();
+    if (!base.isPlus2() || !base.first().isOne() || !base.second().isTimes()
+        || base.second().argSize() != 2 || !base.second().first().isMinusOne()) {
+      return false;
+    }
+    IExpr exponential = base.second().second();
+    if (!exponential.isPower() || !exponential.base().isE()) {
+      return false;
+    }
+    IExpr h = exponential.exponent();
+    return h.equals(x) || (h.isTimes() && h.argSize() == 2 && h.first().isRational()
+        && h.second().equals(x));
+  }
+
+  /** <code>1/(c+E^h)^n</code> with a positive number <code>c</code> and a real <code>h</code>. */
+  private static boolean isExponentialDenominator(IExpr factor, IExpr x) {
+    if (!factor.isPower() || !factor.exponent().isInteger() || !factor.exponent().isNegative()) {
+      return false;
+    }
+    IExpr base = factor.base();
+    if (!base.isPlus2() || !base.first().isRational() || !base.first().isPositive()) {
+      return false;
+    }
+    IExpr exponential = base.second();
+    return exponential.isPower() && exponential.base().isE() && !exponential.exponent().isFree(x)
+        && isBoundedFactor(exponential.exponent(), x);
+  }
+
+  /** Sums and products of numbers, symbols, non-negative integer powers, sines and cosines. */
+  private static boolean isBoundedFactor(IExpr expr, IExpr x) {
+    if (expr.isFree(x)) {
+      return expr.isFree(e -> e.isComplex() || e == S.I || e.isDirectedInfinity(), true);
+    }
+    if (expr.equals(x)) {
+      return true;
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(e -> isBoundedFactor(e, x));
+    }
+    if (expr.isPower()) {
+      if (expr.base().isE()) {
+        return isBoundedFactor(expr.exponent(), x);
+      }
+      return expr.exponent().isInteger() && expr.exponent().isPositive()
+          && isBoundedFactor(expr.base(), x);
+    }
+    return (expr.isAST(S.Sin, 2) || expr.isAST(S.Cos, 2) || expr.isAST(S.Sinh, 2)
+        || expr.isAST(S.Cosh, 2)) && isBoundedFactor(expr.first(), x);
+  }
+
   /** Whether <code>expr</code> has a <code>Piecewise</code> with a condition depending on x. */
   private static boolean hasPiecewiseCondition(IExpr expr, IExpr x) {
     return expr.has(e -> e.isAST(S.Piecewise) && e.first().isList()
@@ -2039,7 +2277,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    *
    * @return {@link F#NIL} or <code>True</code> if nothing is assumed
    */
-  private static IExpr assumptionsInForce(IExpr assumptionOption) {
+  static IExpr assumptionsInForce(IExpr assumptionOption) {
     IExpr global = S.$Assumptions.assignedValue();
     global = global == null ? F.NIL : conjunction(global);
     if (assumptionOption == S.$Assumptions) {
@@ -3351,6 +3589,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     IExpr x = xValueList.arg1();
     IExpr lower = xValueList.arg2();
     IExpr upper = xValueList.arg3();
+    // a pole between symbolic limits: the value holds where it is outside of them
+    IASTAppendable poleConditions = F.ListAlloc();
 
 
     // Branch points / poles of the antiderivative (Log arguments, fractional or negative powers,
@@ -3385,8 +3625,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       for (IExpr eq : potentialSingularityEquations) {
         // Solve({eq, x >= lower, x <= upper}, x) - quiet, its messages (InverseFunction::ifun for
         // Sin(x)==0) are about a search the caller never sees
-        IExpr solved = engine
-            .evalQuiet(F.SolveDistinct(F.List(eq, F.GreaterEqual(x, lower), F.LessEqual(x, upper)), x));
+        // the bounds lower <= x <= upper would hide a pole on the other side of a symbolic limit:
+        // Integrate(1/x^3, {x, 2, d}) for d < 0
+        IExpr solved = (!isNumericOrInfinite(lower) || !isNumericOrInfinite(upper))
+            && isPolynomialEquation(eq, x)
+                ? F.NIL
+                : engine.evalQuiet(F.SolveDistinct(
+                    F.List(eq, F.GreaterEqual(x, lower), F.LessEqual(x, upper)), x));
         if (!solved.isList() || (solved.isEmptyList() && !isPolynomialEquation(eq, x))) {
           // E^x == 2 isn't solved together with the bounds; the points inside are picked below.
           // A polynomial equation is, and an empty list says that it has no root between them
@@ -3428,6 +3673,22 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                   return F.NIL;
                 }
                 return F.Plus(left, right);
+              }
+              if (singularPoint.isRealResult() && singularPoint.isNumericFunction()
+                  && !(isNumericOrInfinite(lower) && isNumericOrInfinite(upper))
+                  // a pole at a limit is decided by the limit of the antiderivative there
+                  && !S.PossibleZeroQ.ofQ(engine, F.Subtract(singularPoint, lower))
+                  && !S.PossibleZeroQ.ofQ(engine, F.Subtract(singularPoint, upper))) {
+                IExpr atPole =
+                    engine.evalQuiet(F.Limit(function, F.Rule(x, singularPoint)));
+                IAST outside = F.Or(
+                    F.And(F.Less(singularPoint, lower), F.Less(singularPoint, upper)),
+                    F.And(F.Greater(singularPoint, lower), F.Greater(singularPoint, upper)));
+                if ((atPole.isIndeterminate() || atPole.isDirectedInfinity())
+                    && !poleConditions.contains(outside)) {
+                  // a pole of the function and of the integrand is found twice
+                  poleConditions.append(outside);
+                }
               }
             }
           }
@@ -3498,9 +3759,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           return F.NIL;
         }
         if (upperLimit.isNumericFunction() && lowerLimit.isNumericFunction()) {
-          return realForm(quotient, integrand, engine);
+          return withPoleConditions(realForm(quotient, integrand, engine), poleConditions,
+              engine);
         }
-        return quotient;
+        return withPoleConditions(quotient, poleConditions, engine);
       }
     }
     IExpr difference = engine.evaluate(F.Subtract(upperLimit, lowerLimit));
@@ -3516,7 +3778,60 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (contradictsQuadrature(function, integrand, x, lower, upper, difference, engine)) {
       return F.NIL;
     }
-    return realForm(difference, integrand, engine);
+    return withPoleConditions(realForm(difference, integrand, engine), poleConditions, engine);
+  }
+
+  /** Test if a limit of integration is a number or an infinity, free of parameters. */
+  private static boolean isNumericOrInfinite(IExpr limit) {
+    return limit.isNumericFunction() || limit.isInfinity() || limit.isNegativeInfinity();
+  }
+
+  /** The time in milliseconds after which the simplification of a pole condition is given up. */
+  private static final long REDUCE_CONDITION_MILLIS = 2000L;
+
+  /**
+   * The value of a definite integral, valid where none of the poles lies between the limits.
+   *
+   * @return {@link F#NIL} if a pole lies between the limits for every value of the parameters
+   */
+  private static @AllowNIL IExpr withPoleConditions(IExpr value, IAST poleConditions,
+      EvalEngine engine) {
+    if (poleConditions.isEmpty() || value.isNIL()) {
+      return value;
+    }
+    IExpr condition = engine.evaluate(F.And(poleConditions.toArray(1)));
+    IAST variables = new VariablesSet(condition).getVarList();
+    if (variables.argSize() == 1 && condition.isAnd()) {
+      // one condition per pole: Sin(d)>-2 is True, but not as a part of a conjunction
+      final IExpr variable = variables.arg1();
+      IASTAppendable parts = F.ast(S.And, condition.argSize());
+      for (IExpr part : (IAST) condition) {
+        IExpr reduced = TimeLimits.callOrNil(engine,
+            () -> engine.evalQuiet(F.Reduce(part, variable, S.Reals)), REDUCE_CONDITION_MILLIS);
+        parts.append(reduced.isTrue() || reduced.isFalse() ? reduced : part);
+      }
+      condition = engine.evaluate(parts);
+    }
+    if (variables.argSize() == 1 && !condition.isTrue() && !condition.isFalse()) {
+      // one condition per pole: 1<d && -1<d is d>1. Only a simpler form is taken, so a Reduce
+      // which takes long is given up
+      final IExpr variable = variables.arg1();
+      final IExpr unreduced = condition;
+      IExpr reduced = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.Reduce(unreduced, variable, S.Reals)), REDUCE_CONDITION_MILLIS);
+      if (reduced.isTrue() || reduced.isFalse() || (reduced.isPresent()
+          && !reduced.isAST(S.Reduce) && reduced.leafCount() < condition.leafCount())) {
+        condition = reduced;
+      }
+    }
+    if (condition.isTrue()) {
+      return value;
+    }
+    if (condition.isFalse()) {
+      // a pole lies between the limits for every value of the parameters
+      return F.NIL;
+    }
+    return F.ConditionalExpression(value, condition);
   }
 
   /** Whether <code>eq</code> is an equation of two polynomials in <code>x</code>. */
@@ -4129,6 +4444,46 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return sum;
     }
     return result;
+  }
+
+  /** The heads of an elementary antiderivative. */
+  private static final java.util.Set<ISymbol> ELEMENTARY_HEADS = java.util.Set.of(S.Plus, S.Times,
+      S.Power, S.Log, S.Sin, S.Cos, S.Tan, S.Cot, S.Sec, S.Csc, S.ArcSin, S.ArcCos, S.ArcTan,
+      S.ArcCot, S.ArcSec, S.ArcCsc, S.Sinh, S.Cosh, S.Tanh, S.Coth, S.Sech, S.Csch, S.ArcSinh,
+      S.ArcCosh, S.ArcTanh, S.ArcCoth, S.ArcSech, S.ArcCsch, S.Abs, S.Sqrt, S.Exp);
+
+  /**
+   * Whether every function in <code>result</code> is elementary. The numerical values of special
+   * functions like <code>AppellF1</code> outside of the region of their series are not reliable
+   * enough to reject an antiderivative.
+   */
+  private static boolean isElementary(IExpr result) {
+    return result.isFree(f -> f.isAST() && !(f.head() instanceof ISymbol
+        && ELEMENTARY_HEADS.contains((ISymbol) f.head())), false);
+  }
+
+  /** Whether a power of a base with <code>x</code> in it has a non-integer exponent. */
+  private static boolean hasRadicalOf(IExpr fx, IExpr x) {
+    return fx.has(p -> p.isPower() && !p.exponent().isInteger() && !p.base().isFree(x, true),
+        true);
+  }
+
+  /**
+   * The integral of the partial fractions of the integrand in <code>x</code>, where the factors
+   * which are no polynomials in <code>x</code> are constants of the decomposition. Every fraction
+   * is integrated on its own; one which has no antiderivative stays unevaluated.
+   *
+   * @return {@link F#NIL} if the integrand has no partial fractions
+   */
+  private static @AllowNIL IExpr integratePartialFractions(IAST fx, IExpr x,
+      EvalEngine engine) {
+    IExpr fractions = engine.evalQuiet(F.Apart(fx, x));
+    if (!fractions.isPlus() || fractions.equals(fx)) {
+      return F.NIL;
+    }
+    IExpr integral = engine.evaluate(F.Integrate(fractions, x));
+    return integral.isAST(S.Integrate, 3) && integral.first().equals(fractions) ? F.NIL
+        : integral;
   }
 
   /**

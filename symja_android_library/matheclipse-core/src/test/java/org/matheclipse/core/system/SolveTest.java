@@ -881,8 +881,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(x+Sqrt(a+b*x+c*x^2)==y, x)", //
         "{{x->(-b-2*y-Sqrt(4*a+b^2-4*a*c+4*b*y+4*c*y^2))/(2*(-1+c))},{x->(-b-2*y+Sqrt(4*a+b^\n"
             + "2-4*a*c+4*b*y+4*c*y^2))/(2*(-1+c))}}");
+    // with x == (1+2*y+s)/2 the root Sqrt(x+a) is (1+s)/2, so x+Sqrt(x+a)-y is 1+s, never 0
     check("Solve(x+Sqrt(x+a) == y, x)", //
-        "{{x->1/2*(1+2*y-Sqrt(1+4*a+4*y))},{x->1/2*(1+2*y+Sqrt(1+4*a+4*y))}}");
+        "{{x->1/2*(1+2*y-Sqrt(1+4*a+4*y))}}");
     check("Solve(-2+Sqrt(-2*x+x^2+3) == 0, x)", //
         "{{x->1-Sqrt(2)},{x->1+Sqrt(2)}}");
   }
@@ -1502,8 +1503,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
 
     check("NSolve(2*Log(2)* x^2 - Log(4)*x^2 + x - 1 == 0, x)", //
         "{{x->1.0}}");
+    // x == 0.0117155 is a root too: both sides are 0.1189
     check("NSolve(x^(1/7)-x^(1/5)==x^(1/3)-x^(1/2),x)", //
-        "{{x->1.0}}");
+        "{{x->0.0117155},{x->1.0}}");
     check("NSolve(Log(2,x)+4*Log(x,2)-5==0,x)", //
         "{{x->2.0},{x->16.0}}");
 
@@ -2101,8 +2103,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve({8.0*E - 9 == x0/x1, x0==x1^4.0},{x0, x1}) ", //
         "{{x0->-14.88721+I*(-25.78541),x1->-1.16797+I*(-2.02298)},{x0->29.77443,x1->2.33594},{x0->-14.88721+I*25.78541,x1->-1.16797+I*2.02298}}");
     // eval quiet without message
+    // the numerical search finds one of the solutions
     check("Solve({x0^2.0*Sin(x1)==5.0,x1^3.0*Cos(x0)==5.0},{x0,x1}) ", //
-        "Solve({x0^2.0*Sin(x1)==5.0,x1^3.0*Cos(x0)==5.0},{x0,x1})");
+        "{{x0->76.80692,x1->3.14075}}");
 
     // // ifun message will be printed:
     check("Solve({Sin(x0)==5.0},{x0}, GenerateConditions->False)", //
@@ -4142,5 +4145,55 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // no spurious imaginary parts of rounding size
     check("FreeQ(Solve({x^2+y^2==r^2,y==1.5*x+2},{x,y}),Complex)", //
         "True");
+  }
+
+  @Test
+  public void testRemovableSingularityIsASolution() {
+    // only the roots of the denominator with the common factors cancelled are poles
+    check("Solve((x^3-8)/(x-2)==12,x)", //
+        "{{x->-4},{x->2}}");
+    check("Solve((x^2-2*x)/(x^2-4)==1/2,x)", //
+        "{{x->2}}");
+    check("Solve(x/(x-3)==1,x)", //
+        "{}");
+    // a product with a factor 1/(-5+x) which the evaluator doesn't cancel against (5-x)^2
+    check("Solve((x-5)^2/(x-5)==0,x)", //
+        "{{x->5}}");
+    // the numerical value at a removable singularity is Indeterminate: NSolve drops it
+    check("Solve((x^3-27)/(x-3)==27,x)", //
+        "{{x->-6},{x->3}}");
+    check("NSolve((x^3-27)/(x-3)==27,x)", //
+        "{{x->-6.0}}");
+  }
+
+  @Test
+  public void testRepeatedRootsOfMachinePolynomials() {
+    // the approximations a multiple root splits into are merged into the root
+    check("Round(10^9*x/.Solve(Expand((x-2.3)^2*(x-0.7))==0,x))", //
+        "{700000000,2300000000,2300000000}");
+    check("Round(10^9*z/.NSolve(Expand((z-1.6)^4*(z^2+4))==0,z))", //
+        "{-I*2000000000,I*2000000000,1600000000,1600000000,1600000000,1600000000}");
+    // distinct roots close together stay distinct
+    check("Round(10^6*x/.Solve(Expand((x-3)*(x-3.002)*(x+1))==0,x))", //
+        "{-1000000,3000000,3002000}");
+    // the formulas of a cubic give a double root once
+    check("NRoots(Expand((x-2.5)^2*(x+1)),x)", //
+        "x==-1.0||x==2.5||x==2.5");
+    // Laguerre's method stalls at the 8-fold root, the companion matrix doesn't
+    check("x/.NSolve(Expand((x-0.3)^8)==0,x)", //
+        "{0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3}");
+  }
+
+  @Test
+  public void testExponentialKernelWithRationalValue() {
+    // 2*(-1/2+v) is no factorization of the kernel polynomial -1+2*v
+    check("Solve(E^(I*t)==1/2, t)", //
+        "{{t->ConditionalExpression(2*Pi*C(1)+I*Log(2),C(1)∈Integers)}}");
+    check("Solve(2*E^(I*t)==1, t)", //
+        "{{t->ConditionalExpression(2*Pi*C(1)+I*Log(2),C(1)∈Integers)}}");
+    check("Solve(E^(I*t)==3/2, t)", //
+        "{{t->ConditionalExpression(2*Pi*C(1)-I*Log(3/2),C(1)∈Integers)}}");
+    check("Solve(E^(I*t)==1/2, t, Reals)", //
+        "{}");
   }
 }

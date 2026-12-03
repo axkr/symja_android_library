@@ -553,6 +553,10 @@ public class D extends AbstractFunctionOptionEvaluator {
             x = F.list(xList.arg1());
           } else {
             x = xList.arg1();
+            if (!isDerivativeVariable(x)) {
+              // `1` is not a valid variable.
+              return Errors.printMessage(ast.topHead(), "ivar", F.list(x), engine);
+            }
             if (fx.isAST()) {
               if (xListN.isNegativeResult()
                   || (!xListN.isInteger() && xListN.isNumericFunction())) {
@@ -694,6 +698,12 @@ public class D extends AbstractFunctionOptionEvaluator {
     int[] dim = functionOfX.isPiecewise();
     if (dim != null) {
       return dPiecewise(dim, (IAST) functionOfX, x, ast, engine);
+    }
+    if (functionOfX.isAST(S.ConditionalExpression, 3)) {
+      // the derivative of the expression, valid under the same condition
+      IASTMutable conditionalD = ast.copy();
+      conditionalD.set(1, functionOfX.first());
+      return F.ConditionalExpression(conditionalD, functionOfX.second());
     }
     if ((functionOfX.isAST(S.Max) || functionOfX.isAST(S.Min)) && functionOfX.argSize() > 1
         && functionOfX.isFree(IExpr::isInexactNumber, true)

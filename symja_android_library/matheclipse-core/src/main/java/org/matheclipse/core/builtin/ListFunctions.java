@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -42,6 +43,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.CompensatedSum;
 import org.matheclipse.core.eval.util.ISequence;
 import org.matheclipse.core.eval.util.Iterator;
@@ -213,7 +215,7 @@ public final class ListFunctions {
 
     /**
      * An iterator variable which is also a local of a nested <code>Module</code>,
-     * <code>With</code> or <code>Function</code> must not be replaced inside that construct:
+     * <code>With</code>, <code>Function</code> or dynamic block must not be replaced inside it:
      * <code>With({i = i}, f(i))</code> takes the current value of <code>i</code>. The iterator
      * values are then assigned like in a <code>Block</code>.
      *
@@ -222,7 +224,7 @@ public final class ListFunctions {
     private @AllowNIL IExpr evaluateScoped(final ISymbol[] variables, final IExpr[] index) {
       if (fScopeLocals == null) {
         fScopeLocals = org.matheclipse.core.patternmatching.CaptureAvoidance.scopeLocals(fValue);
-        collectIteratorVariables(fValue, fScopeLocals);
+        collectDynamicLocals(fValue, fScopeLocals);
       }
       if (fScopeLocals.isEmpty()) {
         return F.NIL;
@@ -249,13 +251,23 @@ public final class ListFunctions {
      * The iterator variables of the nested <code>Table</code>, <code>Sum</code>,
      * <code>Product</code> and <code>Do</code> constructs in <code>expr</code>. Such a construct
      * binds its variable again: <code>Table(Table(i, {i, 3}), {i, 2})</code> is
-     * <code>{{1,2,3},{1,2,3}}</code>.
+     * <code>{{1,2,3},{1,2,3}}</code>. Block and the internal block variants also bind
+     * their locals again, so substituting iterator values into their declarations is invalid.
      */
-    private static void collectIteratorVariables(IExpr expr, Set<ISymbol> variables) {
+    private static void collectDynamicLocals(IExpr expr, Set<ISymbol> variables) {
       if (!expr.isAST()) {
         return;
       }
       IAST ast = (IAST) expr;
+      if (ast.isAST2() && ast.arg1().isList() && isDynamicBlock(ast.head())) {
+        for (IExpr local : (IAST) ast.arg1()) {
+          IExpr name =
+              local.isAST(S.Set, 3) || local.isAST(S.SetDelayed, 3) ? local.first() : local;
+          if (name.isSymbol()) {
+            variables.add((ISymbol) name);
+          }
+        }
+      }
       if (ast.size() > 2 && (ast.isAST(S.Table) || ast.isAST(S.Sum) || ast.isAST(S.Product)
           || ast.isAST(S.Do) || ast.isAST(S.ParallelTable))) {
         for (int i = 2; i < ast.size(); i++) {
@@ -266,8 +278,22 @@ public final class ListFunctions {
         }
       }
       for (int i = 0; i < ast.size(); i++) {
-        collectIteratorVariables(ast.get(i), variables);
+        collectDynamicLocals(ast.get(i), variables);
       }
+    }
+
+    private static boolean isDynamicBlock(IExpr head) {
+      if (head == S.Block) {
+        return true;
+      }
+      if (head.isSymbol()) {
+        ISymbol symbol = (ISymbol) head;
+        if ("Internal`".equals(symbol.getContext().completeContextName())) {
+          String name = symbol.getSymbolName();
+          return "LocalizedBlock".equals(name) || "InheritedBlock".equals(name);
+        }
+      }
+      return false;
     }
 
     @Override
@@ -316,7 +342,9 @@ public final class ListFunctions {
       S.Commonest.setEvaluator(new Commonest());
       S.Complement.setEvaluator(new Complement());
       S.Composition.setEvaluator(new Composition());
-      S.Curry.setEvaluator(new Curry());
+      S.Curry.setEvaluator(new Curry(S.Curry));
+      S.OperatorApplied.setEvaluator(new Curry(S.OperatorApplied));
+      S.CurryApplied.setEvaluator(new Curry(S.CurryApplied));
       S.ComposeList.setEvaluator(new ComposeList());
       S.ConstantArray.setEvaluator(new ConstantArray());
       S.Count.setEvaluator(new Count());
@@ -782,7 +810,8 @@ public final class ListFunctions {
    * Append(a,b)
    * </pre>
    */
-  private static final class Append extends AbstractCoreFunctionEvaluator {
+  private static final class Append extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -1929,6 +1958,9 @@ public final class ListFunctions {
       } catch (final ValidateException ve) {
         // see level specification and int number validation
         return Errors.printMessage(S.Cases, ve, engine);
+      } catch (final FlowControlException fce) {
+        // Break(), Continue() or Throw() in a condition of the pattern
+        throw fce;
       } catch (final RuntimeException rex) {
         return Errors.printMessage(S.Cases, rex, engine);
       }
@@ -2305,19 +2337,34 @@ public final class ListFunctions {
    * <code>f(x1, ..., xn)</code>; <code>Curry(f, {i1, ..., in})(x1)...(xn)</code> -
    * <code>f(x_i1, ..., x_in)</code>. The arguments may also be given several at a time; those
    * left over are applied to the result.
+   *
+   * <p>
+   * <code>OperatorApplied</code> is the same operator. <code>CurryApplied(f, n)</code> and
+   * <code>CurryApplied(f, {i1, ..., in})</code> too, but a bare <code>CurryApplied(f)</code> stays
+   * as it is, and <code>CurryApplied(n)(f)</code> is <code>CurryApplied(f, n)</code>.
    */
   private static final class Curry extends AbstractFunctionEvaluator {
+    private final IBuiltInSymbol operator;
+
+    Curry(IBuiltInSymbol operator) {
+      this.operator = operator;
+    }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.head() == S.Curry) {
+      if (ast.head() == operator) {
         // the operator itself
         return F.NIL;
+      }
+      if (operator == S.CurryApplied && ast.head().isAST(S.CurryApplied, 2)
+          && ast.head().first().isInteger() && ast.isAST1()) {
+        // CurryApplied(n)(f)
+        return F.binaryAST2(S.CurryApplied, ast.arg1(), ast.head().first());
       }
       // the applications from the innermost Curry(...)(x1, ...) outwards
       java.util.ArrayDeque<IAST> applications = new java.util.ArrayDeque<IAST>();
       IExpr expr = ast;
-      while (expr.isAST() && expr.head() != S.Curry) {
+      while (expr.isAST() && expr.head() != operator) {
         applications.push((IAST) expr);
         expr = expr.head();
       }
@@ -2327,6 +2374,9 @@ public final class ListFunctions {
       IAST curry = (IAST) expr;
       int[] order;
       if (curry.isAST1()) {
+        if (operator == S.CurryApplied) {
+          return F.NIL;
+        }
         order = new int[] {2, 1};
       } else if (curry.arg2().isList()) {
         IAST list = (IAST) curry.arg2();
@@ -2380,7 +2430,7 @@ public final class ListFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       // the applications of the operator take any number of arguments
-      return ast.head() == S.Curry ? ARGS_1_2 : null;
+      return ast.head() == operator ? ARGS_1_2 : null;
     }
   }
 
@@ -2531,24 +2581,24 @@ public final class ListFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      return evaluateComposeList(ast, F.ListAlloc(8));
+      return evaluateComposeList(ast, F.ListAlloc(8), engine);
     }
 
-    public static @AllowNIL IExpr evaluateComposeList(final IAST ast, final IASTAppendable resultList) {
-      try {
-        if ((ast.isAST2()) && (ast.arg1().isAST())) {
-          // final EvalEngine engine = EvalEngine.get();
-          final IAST list = (IAST) ast.arg1();
-          final IAST constant = F.ast(ast.arg1());
-          ListFunctions.foldLeft(ast.arg2(), list, 1, list.size(), (x, y) -> {
-            final IASTAppendable a = constant.apply(y);
-            a.append(x);
-            return a;
-          }, resultList);
-          return resultList;
+    /**
+     * <code>{x, f1(x), f2(f1(x)), ...}</code>: every element is evaluated once and is the argument
+     * of the next function, so a function is applied once and a long list needs no deep recursion.
+     */
+    public static @AllowNIL IExpr evaluateComposeList(final IAST ast,
+        final IASTAppendable resultList, EvalEngine engine) {
+      if ((ast.isAST2()) && (ast.arg1().isAST())) {
+        final IAST list = (IAST) ast.arg1();
+        IExpr current = ast.arg2();
+        resultList.append(current);
+        for (int i = 1; i < list.size(); i++) {
+          current = engine.evaluate(F.unaryAST1(list.get(i), current));
+          resultList.append(current);
         }
-      } catch (final ArithmeticException e) {
-
+        return resultList;
       }
       return F.NIL;
     }
@@ -2601,7 +2651,8 @@ public final class ListFunctions {
               dim[i - 1] = indx1;
             }
             if (dim.length == 0) {
-              return F.CEmptyList;
+              // an array of no dimensions is the element itself
+              return constantExpr;
             }
             return constantExpr.constantArray(S.List, 0, dim);
           } else if (ast.size() >= 4) {
@@ -2781,7 +2832,8 @@ public final class ListFunctions {
    * </code>
    * </pre>
    */
-  private static final class CountDistinct extends AbstractCoreFunctionEvaluator {
+  private static final class CountDistinct extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -3907,6 +3959,18 @@ public final class ListFunctions {
       }
 
       final IExpr arg1 = ast.arg1();
+      if (arg1.isSparseArray()) {
+        // a sparse array is an atom for the pattern search: only the whole expression at level 0
+        // can match
+        final LevelSpec level = argSize >= 4
+            ? new LevelSpecification(engine.evaluate(ast.arg4()), includeHeads)
+            : new LevelSpec(0, Integer.MAX_VALUE, includeHeads);
+        if (level.getFromLevel() == 0
+            && engine.evalPatternMatcher(engine.evalPattern(ast.arg2())).test(arg1, engine)) {
+          return F.CEmptyList;
+        }
+        return argSize >= 3 ? ast.arg3() : F.CMissingNotFound;
+      }
       IExpr defaultValue = F.CMissingNotFound;
       try {
         if (arg1.isASTOrAssociation()) {
@@ -4090,7 +4154,8 @@ public final class ListFunctions {
    * substitution system which replaces every element of a list (or every substring of a string)
    * by the rules in each step; a list element which is replaced by a list is spliced in.
    * <code>{m, n}</code> and <code>{m, n, s}</code> select the steps from <code>m</code> to
-   * <code>n</code> in steps of <code>s</code>.
+   * <code>n</code> in steps of <code>s</code>. <code>SubstitutionSystem(rules)</code> stays
+   * unevaluated.
    */
   private static final class SubstitutionSystem extends AbstractFunctionEvaluator {
 
@@ -4099,6 +4164,9 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() != 3) {
+        return F.NIL;
+      }
       IExpr rules = ast.arg1();
       IExpr state = ast.arg2();
       if (!(state.isString() || state.isList())
@@ -4165,7 +4233,8 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_3_3;
+      // SubstitutionSystem(rules) alone names the system, as RulePlot takes it
+      return ast.argSize() == 1 ? ARGS_1_1 : ARGS_3_3;
     }
   }
 
@@ -4472,8 +4541,11 @@ public final class ListFunctions {
               new TreeMap<IExpr, IExpr>(Comparators.binaryPredicateComparator(arg2)),
               () -> F.ListAlloc());
         } else {
-          defaultdict =
-              new DefaultDict<IASTAppendable>(new TreeMap<IExpr, IExpr>(), () -> F.ListAlloc());
+          SameQGroups groups = new SameQGroups(arg1AST.size());
+          for (int i = 1; i < arg1AST.size(); i++) {
+            groups.add(arg1AST.get(i), arg1AST.get(i));
+          }
+          return groups.result;
         }
         IASTAppendable result = F.ListAlloc(arg1AST.size());
         for (int i = 1; i < arg1AST.size(); i++) {
@@ -4575,19 +4647,12 @@ public final class ListFunctions {
         return F.Map(F.Function(F.GatherBy(F.Slot1, f)), F.GatherBy(list1, r),
             F.list(F.ZZ(r.argSize())));
       }
-      DefaultDict<IASTAppendable> defaultdict =
-          new DefaultDict<IASTAppendable>(new TreeMap<IExpr, IExpr>(), () -> F.ListAlloc());
-      IASTAppendable result = F.ListAlloc(F.allocMin8(list1.size()));
+      SameQGroups groups = new SameQGroups(F.allocMin8(list1.size()));
       for (int i = 1; i < list1.size(); i++) {
         IExpr list1Element = list1.get(i);
-        IExpr temp = engine.evaluate(F.unaryAST1(arg2, list1Element));
-        IASTAppendable subResult = defaultdict.getValue(temp);
-        if (subResult.isEmpty()) {
-          result.append(subResult);
-        }
-        subResult.append(list1Element);
+        groups.add(engine.evaluate(F.unaryAST1(arg2, list1Element)), list1Element);
       }
-      return result;
+      return groups.result;
     }
 
     @Override
@@ -4608,15 +4673,42 @@ public final class ListFunctions {
    * @param sameTest the comparator which identifies equal elements
    * @return {@link F#NIL} if <code>arg1</code> is no list or association
    */
-  private static @AllowNIL IExpr sortedUnion1(IExpr arg1, SameTestComparator sameTest) {
+  private static @AllowNIL IExpr sortedUnion1(IExpr arg1, IExpr sameTestOption,
+      SameTestComparator sameTest) {
     if (arg1.isASTOrAssociation()) {
       IAST sorted = EvalAttributes.copySort((IAST) arg1);
+      if (sameTestOption != S.Automatic) {
+        return firstOfEachClass(S.List, sorted, sameTest);
+      }
       Set<IExpr> set = sorted.asSortedSet(sameTest);
       if (set != null) {
         return F.ListAlloc(set);
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The elements of <code>sorted</code> which are not the same as an element before them under
+   * <code>sameTest</code>. Each element is compared with every element kept so far: a sorted set
+   * would compare it only with its neighbours in the order, which loses the classes of a test
+   * like <code>Mod(#1-#2,3)==0&amp;</code> whose equal elements are not next to each other.
+   *
+   * @param head the head of the result
+   * @param sorted the elements in canonical order
+   * @param sameTest the test of the <code>SameTest</code> option
+   * @return the first element of each class
+   */
+  private static IASTMutable firstOfEachClass(IExpr head, IAST sorted,
+      SameTestComparator sameTest) {
+    IASTAppendable result = F.ast(head, sorted.argSize());
+    for (int i = 1; i < sorted.size(); i++) {
+      final IExpr element = sorted.get(i);
+      if (!result.exists(kept -> sameTest.compare(kept, element) == 0)) {
+        result.append(element);
+      }
+    }
+    return result;
   }
 
   private static boolean isColumnSpecification(IExpr expr) {
@@ -4766,7 +4858,7 @@ public final class ListFunctions {
         final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
         SameTestComparator sameTest = new Comparators.SameTestComparator(test);
         if (argSize == 1) {
-          return sortedUnion1(ast.arg1(), sameTest);
+          return sortedUnion1(ast.arg1(), option[0], sameTest);
         }
 
         if (ast.arg1().isASTOrAssociation()) {
@@ -5013,6 +5105,9 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        return F.CEmptyList;
+      }
       IExpr bytes = joinByteArrays(ast);
       if (bytes.isPresent()) {
         return bytes;
@@ -5166,7 +5261,8 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      // Join() is the empty list
+      return ARGS_0_INFINITY;
     }
 
     @Override
@@ -5296,7 +5392,8 @@ public final class ListFunctions {
    * Rational(1, 3)
    * </pre>
    */
-  private static final class Length extends AbstractCoreFunctionEvaluator {
+  private static final class Length extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -5544,7 +5641,8 @@ public final class ListFunctions {
    * False
    * </pre>
    */
-  private static final class LevelQ extends AbstractCoreFunctionEvaluator {
+  private static final class LevelQ extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -6422,6 +6520,10 @@ public final class ListFunctions {
         RecursionData recursionData = new RecursionData(resultList, maxResults, level, matcher,
             positionConverter, headOffset);
         recursionData.positionRecursive(ast, cloneList);
+        // the whole expression at level 0 comes after its subexpressions
+        if (maxResults >= resultList.size() && level.isInRange() && matcher.test(expr)) {
+          resultList.append(F.CEmptyList);
+        }
         return resultList;
       }
       if (matcher.test(expr)) {
@@ -6548,7 +6650,8 @@ public final class ListFunctions {
    * Prepend(a,b)
    * </pre>
    */
-  private static final class Prepend extends AbstractCoreFunctionEvaluator {
+  private static final class Prepend extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
@@ -7826,7 +7929,8 @@ public final class ListFunctions {
    * {a,x,b,y,c,z}
    * </pre>
    */
-  private static final class Riffle extends AbstractCoreFunctionEvaluator {
+  private static final class Riffle extends AbstractCoreFunctionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -7845,6 +7949,26 @@ public final class ListFunctions {
       }
 
       IAST list = (IAST) arg1;
+      if (ast.isAST3()) {
+        IExpr spec = engine.evaluate(ast.arg3());
+        if (!isRifflePositions(spec)) {
+          // `1` is not a valid `2` specification.
+          return Errors.printMessage(S.Riffle, "bspec", F.list(spec, F.stringx("position")),
+              engine);
+        }
+        if (arg2.isList() && arg2.isEmpty()) {
+          // nothing to insert, as in the two argument form
+          return list;
+        }
+        IExpr result = riffleAtPositions(list, arg2, (IAST) spec);
+        if (result.isNIL()) {
+          // The start and end positions and the spacing between riffled elements given in `1`
+          // cannot be satisfied for the input list of length `2`.
+          return Errors.printMessage(S.Riffle, "inclen", F.list(spec, F.ZZ(list.argSize())),
+              engine);
+        }
+        return result;
+      }
       if (arg2.isASTOrAssociation()) {
         return riffleAST(list, (IAST) arg2);
       } else {
@@ -7852,9 +7976,83 @@ public final class ListFunctions {
       }
     }
 
+    /**
+     * Test if <code>spec</code> is <code>{imin, imax, n}</code> with non-zero machine integers
+     * <code>imin</code> and <code>imax</code> and a positive machine integer <code>n</code>.
+     */
+    private static boolean isRifflePositions(IExpr spec) {
+      if (!spec.isList3()) {
+        return false;
+      }
+      final int imin = spec.first().toIntDefault();
+      final int imax = spec.second().toIntDefault();
+      final int step = spec.last().toIntDefault();
+      return imin != 0 && imax != 0 && step >= 1 && F.isPresent(imin) && F.isPresent(imax);
+    }
+
+    /**
+     * <code>Riffle(list, x, {imin, imax, n})</code>: the result has <code>x</code> at all the
+     * positions <code>imin, imin+n, imin+2*n, ...</code> up to <code>imax</code> and the elements
+     * of <code>list</code> in order at the other positions. A negative position counts from the end
+     * of the result, whose length is the length of <code>list</code> plus the number of
+     * insertions; <code>imax</code> has to be a position of the result. The elements of a list
+     * <code>x</code> are inserted cyclically. <code>{2, -2, 2}</code> is the two argument form.
+     *
+     * @param spec a list <code>{imin, imax, n}</code> of machine integers, see
+     *        {@link #isRifflePositions(IExpr)}
+     * @param x the element or the non-empty list of elements to insert
+     * @return {@link F#NIL} if no number of insertions satisfies the specification, or if the number
+     *         isn't unique: with <code>n == 1</code>, <code>imin &gt; 0</code> and
+     *         <code>imax &lt; 0</code> every long enough run of insertions at the end may do
+     */
+    private static @AllowNIL IExpr riffleAtPositions(IAST list, IExpr x, IAST spec) {
+      final int imin = spec.arg1().toIntDefault();
+      final int imax = spec.arg2().toIntDefault();
+      final int step = spec.arg3().toIntDefault();
+      final int m = list.argSize();
+      final IAST xs = x.isList() ? (IAST) x : null;
+      // a bound of the insertions: with n >= 2 at most m+1, with n == 1 at most |imin| or imax
+      final long maxInsertions = (long) m + 1L + Math.abs((long) imin) + Math.abs((long) imax);
+      if (maxInsertions > Math.min(Config.MAX_AST_SIZE, 1_000_000)) {
+        return F.NIL;
+      }
+      int insertions = -1;
+      for (int r = (int) maxInsertions; r >= 0; r--) {
+        final long length = (long) m + r;
+        final long first = imin > 0 ? imin : length + 1 + imin;
+        final long last = imax > 0 ? imax : length + 1 + imax;
+        if (first < 1 || last > length || last < 0) {
+          continue;
+        }
+        // r positions first, first+step, ... are <= last and the next one is beyond it
+        if (first + (long) (r - 1) * step <= last && last < first + (long) r * step) {
+          insertions = r;
+          break;
+        }
+      }
+      if (insertions < 0 || insertions == maxInsertions) {
+        // the bound itself satisfies the specification only if every larger number does too
+        return F.NIL;
+      }
+      final int length = m + insertions;
+      final int first = imin > 0 ? imin : length + 1 + imin;
+      IASTAppendable result = list.copyHead(length + 1);
+      int listIndex = 1;
+      int inserted = 0;
+      for (int position = 1; position <= length; position++) {
+        if (inserted < insertions && position == first + inserted * step) {
+          result.append(xs == null ? x : xs.get(inserted % xs.argSize() + 1));
+          inserted++;
+        } else {
+          result.append(list.get(listIndex++));
+        }
+      }
+      return result;
+    }
+
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     public static IExpr riffleAtom(IAST arg1, final IExpr arg2) {
@@ -8228,8 +8426,10 @@ public final class ListFunctions {
 
       int argSize = ast.argSize();
       if (argSize > 1) {
-        if (ast.arg1().isASTOrAssociation()) {
-          IAST list = (IAST) ast.arg1();
+        // a sparse array is searched like the list it represents
+        IExpr arg1 = ast.arg1().isSparseArray() ? ast.arg1().normal(false) : ast.arg1();
+        if (arg1.isASTOrAssociation()) {
+          IAST list = (IAST) arg1;
           IExpr predicateHead = ast.arg2();
           IExpr defaultValue = F.CMissingNotFound;
           if (argSize == 3) {
@@ -8418,7 +8618,7 @@ public final class ListFunctions {
         for (int i = 2; i < list.size(); i++) {
           IExpr listElement = list.get(i);
           current = function.apply(listElement);
-          if (current.equals(last)) {
+          if (current.isSame(last)) {
           } else {
             IExpr subList = splitByFunction(functorList, pos + 1, temp, engine);
             if (subList.isPresent()) {
@@ -9969,7 +10169,7 @@ public final class ListFunctions {
         final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
         SameTestComparator sameTest = new Comparators.SameTestComparator(test);
         if (argSize == 1) {
-          return sortedUnion1(ast.arg1(), sameTest);
+          return sortedUnion1(ast.arg1(), option[0], sameTest);
         }
 
         if (ast.arg1().isASTOrAssociation()) {
@@ -10175,10 +10375,7 @@ public final class ListFunctions {
     unionList.appendArgs(ast1);
     unionList.appendArgs(ast2);
     unionList.sortInplace();
-    SortedSet<IExpr> resultSet = unionList.asSortedSet(sameTest);
-    IASTAppendable result = F.ast(newHead, resultSet.size());
-    result.appendAll(resultSet);
-    return result;
+    return firstOfEachClass(newHead, unionList, sameTest);
   }
 
   /**
@@ -10505,22 +10702,212 @@ public final class ListFunctions {
    */
   private static IAST tallySameQ(IAST list) {
     java.util.Map<IExpr, Integer> map = new LinkedHashMap<IExpr, Integer>();
-    List<IExpr> inexactReals = new ArrayList<IExpr>();
-    iLoop: for (int i = 1; i < list.size(); i++) {
+    SameQIndex inexactKeys = new SameQIndex();
+    for (int i = 1; i < list.size(); i++) {
       IExpr arg = list.get(i);
-      if (arg instanceof INum) {
-        for (int j = 0; j < inexactReals.size(); j++) {
-          IExpr key = inexactReals.get(j);
-          if (Predicates.isDuplicate(key, arg)) {
-            map.merge(key, 1, Integer::sum);
-            continue iLoop;
-          }
+      if (!map.containsKey(arg) && hasInexactNumber(arg)) {
+        IExpr key = inexactKeys.find(arg);
+        if (key.isPresent()) {
+          map.merge(key, 1, Integer::sum);
+          continue;
         }
-        inexactReals.add(arg);
+        inexactKeys.add(arg);
       }
       map.merge(arg, 1, Integer::sum);
     }
     return createResultList(map);
+  }
+
+  /**
+   * Whether <code>expr</code> is or contains an inexact number: such an expression is the same for
+   * <code>SameQ</code> as others with numbers which differ in their last bits, so it can't be looked
+   * up by its hash value.
+   */
+  private static boolean hasInexactNumber(IExpr expr) {
+    return expr.isInexactNumber() || (expr.isAST() && !expr.isFree(x -> x.isInexactNumber(), false));
+  }
+
+  /**
+   * The keys with inexact numbers found so far, to look up the first of them which is the same for
+   * <code>SameQ</code> as a new key, without comparing the new key with all of them. Two such keys
+   * have the same structure, and their machine numbers differ in at most their last bits. So the
+   * keys are sorted into cells by the bit patterns of their first two machine numbers, and a key is
+   * compared with the keys of its own cell and of the adjacent cells only. A key with an arbitrary
+   * precision number among these first numbers is compared with all keys: its tolerance is wider.
+   */
+  private static final class SameQIndex {
+    /**
+     * The low bits of a machine number which are dropped for its cell: many more than the bits in
+     * which two numbers that are the same may differ.
+     */
+    private static final int CELL_SHIFT = 8;
+
+    /** The number of machine numbers which determine the cell of a key. */
+    private static final int CELL_COORDINATES = 2;
+
+    /** A key and its position in the order in which the keys were added. */
+    private static final class Entry {
+      final IExpr key;
+      final int index;
+
+      Entry(IExpr key, int index) {
+        this.key = key;
+        this.index = index;
+      }
+    }
+
+    private final java.util.Map<List<Long>, List<Entry>> cells =
+        new HashMap<List<Long>, List<Entry>>();
+    /** The keys which have no cell. */
+    private final List<Entry> wide = new ArrayList<Entry>();
+    private final List<Entry> all = new ArrayList<Entry>();
+
+    /**
+     * The cell coordinates of a machine number, monotone in its value: neighbouring numbers are in
+     * the same or in adjacent cells.
+     */
+    private static long cellOf(double value) {
+      long bits = Double.doubleToLongBits(value);
+      long monotone = bits >= 0 ? bits : -(bits & Long.MAX_VALUE);
+      return monotone >> CELL_SHIFT;
+    }
+
+    /**
+     * The cell coordinates of the first machine numbers of <code>key</code>, in the order of
+     * <code>SameQ</code>'s comparison, or <code>null</code> if an arbitrary precision number comes
+     * first or there is no machine number.
+     */
+    private static long[] cellOf(IExpr key) {
+      if (key.isSparseArray() || key instanceof IASTDataset) {
+        return null;
+      }
+      long[] cell = new long[CELL_COORDINATES];
+      int count = 0;
+      java.util.ArrayDeque<IExpr> stack = new java.util.ArrayDeque<IExpr>();
+      stack.push(key);
+      while (!stack.isEmpty() && count < CELL_COORDINATES) {
+        IExpr expr = stack.pop();
+        if (expr instanceof Num) {
+          cell[count++] = cellOf(((Num) expr).doubleValue());
+        } else if (expr instanceof org.matheclipse.core.expression.ComplexNum) {
+          org.matheclipse.core.expression.ComplexNum c =
+              (org.matheclipse.core.expression.ComplexNum) expr;
+          cell[count++] = cellOf(c.reDoubleValue());
+          if (count < CELL_COORDINATES) {
+            cell[count++] = cellOf(c.imDoubleValue());
+          }
+        } else if (expr.isInexactNumber()) {
+          return null;
+        } else if (expr.isAST()) {
+          if (expr.isSparseArray() || expr instanceof IASTDataset) {
+            return null;
+          }
+          IAST ast = (IAST) expr;
+          for (int i = ast.size() - 1; i >= 0; i--) {
+            stack.push(ast.get(i));
+          }
+        }
+      }
+      return count == 0 ? null : Arrays.copyOf(cell, count);
+    }
+
+    /**
+     * The first key added which is the same for <code>SameQ</code> as <code>key</code>.
+     *
+     * @return {@link F#NIL} if there is none
+     */
+    @AllowNIL
+    IExpr find(IExpr key) {
+      long[] cell = cellOf(key);
+      Entry first = null;
+      if (cell == null) {
+        for (Entry entry : all) {
+          if (Predicates.isDuplicate(entry.key, key)) {
+            return entry.key;
+          }
+        }
+        return F.NIL;
+      }
+      int neighbours = 1;
+      for (int i = 0; i < cell.length; i++) {
+        neighbours *= 3;
+      }
+      for (int n = 0; n < neighbours; n++) {
+        List<Long> neighbour = new ArrayList<Long>(cell.length);
+        int offsets = n;
+        for (long coordinate : cell) {
+          neighbour.add(coordinate + (offsets % 3) - 1);
+          offsets /= 3;
+        }
+        first = firstSame(cells.get(neighbour), key, first);
+      }
+      first = firstSame(wide, key, first);
+      return first == null ? F.NIL : first.key;
+    }
+
+    /** The earlier of <code>first</code> and the first entry of <code>entries</code> like key. */
+    private static Entry firstSame(List<Entry> entries, IExpr key, Entry first) {
+      if (entries != null) {
+        for (Entry entry : entries) {
+          if (first != null && entry.index > first.index) {
+            break;
+          }
+          if (Predicates.isDuplicate(entry.key, key)) {
+            return entry;
+          }
+        }
+      }
+      return first;
+    }
+
+    void add(IExpr key) {
+      Entry entry = new Entry(key, all.size());
+      all.add(entry);
+      long[] cell = cellOf(key);
+      if (cell == null) {
+        wide.add(entry);
+        return;
+      }
+      List<Long> coordinates = new ArrayList<Long>(cell.length);
+      for (long coordinate : cell) {
+        coordinates.add(coordinate);
+      }
+      cells.computeIfAbsent(coordinates, c -> new ArrayList<Entry>()).add(entry);
+    }
+  }
+
+  /**
+   * Groups of elements whose keys are the same for <code>SameQ</code>, in the order of their first
+   * elements: a key with inexact numbers is looked up in a {@link SameQIndex}, because two numbers
+   * are the same if they differ in their last bits; every other key is looked up by its hash value.
+   */
+  private static final class SameQGroups {
+    private final java.util.Map<IExpr, IASTAppendable> groups = new HashMap<IExpr, IASTAppendable>();
+    private final SameQIndex inexactNumbers = new SameQIndex();
+    final IASTAppendable result;
+
+    SameQGroups(int capacity) {
+      result = F.ListAlloc(capacity);
+    }
+
+    void add(IExpr key, IExpr element) {
+      IASTAppendable group = groups.get(key);
+      if (group == null && hasInexactNumber(key)) {
+        IExpr known = inexactNumbers.find(key);
+        if (known.isPresent()) {
+          group = groups.get(known);
+        }
+        if (group == null) {
+          inexactNumbers.add(key);
+        }
+      }
+      if (group == null) {
+        group = F.ListAlloc();
+        groups.put(key, group);
+        result.append(group);
+      }
+      group.append(element);
+    }
   }
 
   public static IAST tally(IAST list, BiPredicate<IExpr, IExpr> test) {

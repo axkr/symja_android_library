@@ -51,14 +51,18 @@ public class DateListPlot extends AbstractFunctionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
     IExpr data = engine.evaluate(ast.arg1());
-    if (!data.isList() || data.argSize() == 0) {
+    if (!data.isList()) {
       return F.NIL;
     }
     IAST list = (IAST) data;
+    // no data is the empty line plot, framed, without date marks
+    final boolean empty = list.argSize() == 0;
     // the earliest and the latest date, in seconds
     double[] range = {Double.MAX_VALUE, -Double.MAX_VALUE};
     IExpr plotData;
-    if (isDatedPair(list.arg1())) {
+    if (empty) {
+      plotData = F.CEmptyList;
+    } else if (isDatedPair(list.arg1())) {
       plotData = convertSeries(list, range, engine);
     } else {
       IASTAppendable all = F.ListAlloc(list.argSize());
@@ -75,7 +79,7 @@ public class DateListPlot extends AbstractFunctionEvaluator {
       }
       plotData = all;
     }
-    if (plotData.isNIL() || !(range[0] <= range[1])) {
+    if (plotData.isNIL() || (!empty && !(range[0] <= range[1]))) {
       return F.NIL;
     }
 
@@ -90,7 +94,7 @@ public class DateListPlot extends AbstractFunctionEvaluator {
     if (!given(ast, S.Axes)) {
       plot.append(F.Rule(S.Axes, S.False));
     }
-    if (!given(ast, S.FrameTicks)) {
+    if (!empty && !given(ast, S.FrameTicks)) {
       IAST ticks = dateTicks(range[0], range[1]);
       if (ticks.argSize() >= 2) {
         // the top of the frame gets the same marks without labels, as in Mathematica

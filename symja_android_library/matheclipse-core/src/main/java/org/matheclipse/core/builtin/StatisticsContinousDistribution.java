@@ -1,6 +1,7 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import jakarta.annotation.Nullable;
 import java.util.Random;
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
@@ -19,14 +20,18 @@ import org.hipparchus.util.MathUtils;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
+import org.matheclipse.core.eval.exception.TimeoutException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.ASTRealVector;
+import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.DMath;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.numerics.functions.HurwitzZetaKernel;
 import org.matheclipse.core.numerics.functions.OwenTFunction;
+import org.matheclipse.core.numerics.functions.ZetaJS;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.core.interfaces.IAST.PROPERTY;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -46,6 +51,19 @@ import org.matheclipse.core.interfaces.statistics.IStatistics;
 
 public class StatisticsContinousDistribution {
 
+  /**
+   * Test if one of the arguments contains a number of more than machine precision, whose digits a
+   * machine evaluation would drop.
+   */
+  private static boolean hasArbitraryPrecisionNumber(IExpr... args) {
+    for (IExpr arg : args) {
+      if (arg.has(x -> x.isInexactNumber() && !x.isMachineNumber(), false)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** A function of two distribution parameters and a variate in machine precision. */
   @FunctionalInterface
   private interface DoubleTernaryOperator {
@@ -63,7 +81,8 @@ public class StatisticsContinousDistribution {
       DoubleTernaryOperator function) {
     if (!engine.isArbitraryMode() //
         && (p1.isNumericArgument(true) || p2.isNumericArgument(true)
-            || x.isNumericArgument(true))) {
+            || x.isNumericArgument(true))
+        && !hasArbitraryPrecisionNumber(p1, p2, x)) {
       double p1Double = p1.evalfNaN();
       double p2Double = p2.evalfNaN();
       double xDouble = x.evalfNaN();
@@ -101,7 +120,8 @@ public class StatisticsContinousDistribution {
       DoubleUnaryOperator q) {
     if (!engine.isArbitraryMode() //
         && (loc.isNumericArgument(true) || scale.isNumericArgument(true)
-            || k.isNumericArgument(true))) {
+            || k.isNumericArgument(true))
+        && !hasArbitraryPrecisionNumber(loc, scale, k)) {
       double p = k.evalfNaN();
       double locDouble = loc.evalfNaN();
       double scaleDouble = scale.evalfNaN();
@@ -3203,6 +3223,7 @@ public class StatisticsContinousDistribution {
       S.UniformDistribution.setEvaluator(new UniformDistribution());
       S.VonMisesDistribution.setEvaluator(new VonMisesDistribution());
       S.WeibullDistribution.setEvaluator(new WeibullDistribution());
+      S.DavisDistribution.setEvaluator(new DavisDistribution());
       S.KDistribution.setEvaluator(new KDistribution());
       S.LaplaceDistribution.setEvaluator(new LaplaceDistribution());
       S.LogisticDistribution.setEvaluator(new LogisticDistribution());
@@ -3228,6 +3249,7 @@ public class StatisticsContinousDistribution {
       S.NoncentralChiSquareDistribution.setEvaluator(new NoncentralChiSquareDistribution());
       S.RiceDistribution.setEvaluator(new RiceDistribution());
       S.UniformSumDistribution.setEvaluator(new UniformSumDistribution());
+      S.BatesDistribution.setEvaluator(new BatesDistribution());
       S.HypoexponentialDistribution.setEvaluator(new HypoexponentialDistribution());
       S.GaussianOrthogonalMatrixDistribution.setEvaluator(new GaussianMatrixEnsemble(false));
       S.GaussianUnitaryMatrixDistribution.setEvaluator(new GaussianMatrixEnsemble(true));
@@ -5674,6 +5696,34 @@ public class StatisticsContinousDistribution {
   private static final class UniformDistribution extends AbstractEvaluator implements
       IContinuousDistribution, IStatistics, ICDF, IPDF, IRandomVariate, IGeneratingFunction {
 
+    /** A lower bound which isn't less than its upper bound gives no distribution. */
+    @Override
+    public IAST checkParameters(IAST dist) {
+      if (box(dist) == null && minmax(dist) == null && dist.argSize() == 1
+          && dist.arg1().isList() && (isBoxForm((IAST) dist.arg1())
+              || ((IAST) dist.arg1()).isAST2())) {
+        // the bounds were reported by box() or minmax()
+        return F.NIL;
+      }
+      return dist;
+    }
+
+    private static boolean isBoxForm(IAST list) {
+      return list.argSize() >= 1 && list.forAll(x -> x.isList2());
+    }
+
+    /** Whether the bounds <code>a, b</code> are numbers and <code>a</code> isn't less. */
+    private static boolean isReversed(IExpr a, IExpr b) {
+      return a.isReal() && b.isReal() && !a.lessThan(b).isTrue();
+    }
+
+    private static IAST lss(IExpr a, IAST position, IAST dist, IExpr b) {
+      // Parameter `1` at position `2` in `3` is expected to be less than `4`.
+      Errors.printMessage(S.UniformDistribution, "lss", F.List(a, position, dist, b),
+          EvalEngine.get());
+      return F.NIL;
+    }
+
     @Override
     public @AllowNIL IExpr mgf(IAST dist, IExpr t, EvalEngine engine) {
       IExpr[] minMax = minmax(dist);
@@ -5728,6 +5778,25 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      IAST sides = box(dist);
+      if (sides != null) {
+        IAST point = boxPoint(sides, k);
+        if (point == null) {
+          return F.NIL;
+        }
+        // the coordinates are independent: the product of the one-dimensional distributions
+        IASTAppendable product = F.TimesAlloc(sides.argSize());
+        for (int i = 1; i < sides.size(); i++) {
+          IAST side = (IAST) sides.get(i);
+          IExpr a = side.first();
+          IExpr b = side.second();
+          IExpr x = point.get(i);
+          product.append(F.Piecewise(F.list(
+              F.list(F.Divide(F.Subtract(x, a), F.Subtract(b, a)), F.LessEqual(a, x, b)),
+              F.list(F.C1, F.Greater(x, b))), F.C0));
+        }
+        return product;
+      }
       IExpr[] minMax = minmax(dist);
       if (minMax != null) {
         IExpr a = minMax[0];
@@ -5797,6 +5866,13 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
+      IAST sides = box(dist);
+      if (sides != null) {
+        return sides.mapThread(x -> {
+          IAST side = (IAST) x;
+          return F.Times(F.C1D2, F.Plus(side.first(), side.second()));
+        });
+      }
       IExpr[] minMax = minmax(dist);
       if (minMax != null) {
         // (max + min)/2
@@ -5825,6 +5901,14 @@ public class StatisticsContinousDistribution {
         if (list.isAST2()) {
           IExpr l = list.arg1();
           IExpr r = list.arg2();
+          if (l.isList() || r.isList()) {
+            // a box {{a1,b1},{a2,b2}}: one {min, max} pair per coordinate
+            return null;
+          }
+          if (isReversed(l, r)) {
+            lss(l, F.List(F.C1, F.C1), dist, r);
+            return null;
+          }
           return new IExpr[] {l, r};
         }
       } else if (dist.isAST0()) {
@@ -5834,8 +5918,55 @@ public class StatisticsContinousDistribution {
       return null;
     }
 
+    /**
+     * The sides <code>{{a1, b1}, {a2, b2}, ...}</code> of a box <code>a1 <= x1 <= b1, ...</code>,
+     * or <code>null</code> if the distribution has no box argument or, with a message, a side whose
+     * lower bound isn't less than its upper bound.
+     */
+    private static @Nullable IAST box(IAST dist) {
+      if (dist.argSize() == 1 && dist.arg1().isList()) {
+        IAST sides = (IAST) dist.arg1();
+        if (isBoxForm(sides)) {
+          for (int i = 1; i < sides.size(); i++) {
+            IAST side = (IAST) sides.get(i);
+            if (isReversed(side.first(), side.second())) {
+              lss(side.first(), F.List(F.C1, F.ZZ(i), F.C1), dist, side.second());
+              return null;
+            }
+          }
+          return sides;
+        }
+      }
+      return null;
+    }
+
+    /**
+     * A vector point <code>k</code> with one coordinate per side of the box, or <code>null</code>.
+     */
+    private static @Nullable IAST boxPoint(IAST sides, IExpr k) {
+      if (k.isList() && k.argSize() == sides.argSize()) {
+        return (IAST) k;
+      }
+      return null;
+    }
+
     @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
+      IAST sides = box(dist);
+      if (sides != null) {
+        IAST point = boxPoint(sides, k);
+        if (point == null) {
+          return F.NIL;
+        }
+        IASTAppendable volume = F.TimesAlloc(sides.argSize());
+        IASTAppendable inside = F.ast(S.And, sides.argSize());
+        for (int i = 1; i < sides.size(); i++) {
+          IAST side = (IAST) sides.get(i);
+          volume.append(F.Subtract(side.second(), side.first()));
+          inside.append(F.LessEqual(side.first(), point.get(i), side.second()));
+        }
+        return F.Piecewise(F.list(F.list(F.Power(volume, F.CN1), inside)), F.C0);
+      }
       IExpr[] minMax = minmax(dist);
       if (minMax != null) {
         IExpr a = minMax[0];
@@ -5874,6 +6005,13 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
+      IAST sides = box(dist);
+      if (sides != null) {
+        return sides.mapThread(x -> {
+          IAST side = (IAST) x;
+          return F.Times(F.QQ(1L, 12L), F.Sqr(F.Subtract(side.second(), side.first())));
+        });
+      }
       IExpr[] minMax = minmax(dist);
       if (minMax != null) {
         IExpr l = minMax[0];
@@ -6682,6 +6820,513 @@ public class StatisticsContinousDistribution {
       if (dist.isAST2()) {
         // w*(1 - a^2) with the standard mean a
         return F.Times(dist.arg2(), standardVariance(dist.arg1()));
+      }
+      return F.NIL;
+    }
+  }
+
+
+  /**
+   * <code>DavisDistribution(b, n, mu)</code> - the Davis distribution with the scale
+   * <code>b</code>, the shape <code>n</code> and the location <code>mu</code>.
+   *
+   * <p>
+   * <code>X</code> is Davis distributed if <code>T == b/(X - mu)</code> has the density
+   * <code>t^(n-1)/((E^t - 1)*Gamma(n)*Zeta(n))</code> for <code>t &gt; 0</code>, the shape of
+   * Planck's law. Its negative moments are
+   * <code>E[T^-k] == Gamma(n - k)*Zeta(n - k)/(Gamma(n)*Zeta(n))</code> for
+   * <code>k &lt; n - 1</code>; the moments of <code>X</code> of higher orders are infinite.
+   * </p>
+   */
+  private static final class DavisDistribution extends AbstractEvaluator implements ICDF,
+      ICentralMoment, IContinuousDistribution, IPDF, IRandomVariate, IStatistics {
+
+    /** The coefficients <code>B(2*m)/(2*m)!, m = 1, 2, ...</code> of <code>t/(E^t - 1)</code>. */
+    private static final class BernoulliCoefficients {
+      /** Enough terms for machine precision of the series for <code>t &lt; 2</code>. */
+      static final double[] VALUES = new double[20];
+
+      static {
+        for (int m = 1; m <= VALUES.length; m++) {
+          VALUES[m - 1] = AbstractFractionSym.bernoulliNumber(2 * m)
+              .divideBy(F.ZZ(2 * m).factorial()).doubleValue();
+        }
+      }
+    }
+
+    /** The largest number of terms of the series in {@link #probability}. */
+    private static final int MAX_TERMS = 1_000_000;
+
+    /**
+     * The largest number of terms of the series for a small lower tail, which converges like
+     * <code>k^(1-n)</code>.
+     */
+    private static final int MAX_LOWER_TERMS = 10_000;
+
+    /**
+     * <code>E[T^-k] == Zeta(n - k)/(Pochhammer(n - k, k)*Zeta(n))</code>, which is finite for
+     * <code>n &gt; k + 1</code>.
+     */
+    private static IExpr inverseMoment(IExpr n, int k) {
+      IExpr nk = F.Plus(n, F.ZZ(-k));
+      return F.Times(F.Zeta(nk), F.Power(F.Pochhammer(nk, F.ZZ(k)), F.CN1),
+          F.Power(F.Zeta(n), F.CN1));
+    }
+
+    /**
+     * Whether the location <code>mu</code> is a number that isn't real. The statistics that depend
+     * on <code>mu</code> test this themselves, because <code>Mean</code> and <code>Moment</code>
+     * don't call {@link #checkParameters(IAST)}.
+     */
+    private static boolean isNonRealLocation(IExpr mu) {
+      return mu.isNumber() && !mu.isReal();
+    }
+
+    /** <code>Piecewise({{value, n > order + 1}}, Infinity)</code> */
+    private static IExpr ifFinite(IExpr value, IExpr n, int order) {
+      return F.Piecewise(F.list(F.list(value, F.Greater(n, F.ZZ(order + 1)))), F.CInfinity);
+    }
+
+    /**
+     * The central moment of order <code>k</code> of <code>b/T</code> divided by
+     * <code>b^k</code>, for <code>k = 2, 3, 4</code>, in terms of the moments
+     * <code>m1, m2, ...</code> of <code>1/T</code>.
+     */
+    private static IExpr standardCentralMoment(IExpr n, int k) {
+      IExpr m1 = inverseMoment(n, 1);
+      IExpr m2 = inverseMoment(n, 2);
+      switch (k) {
+        case 2:
+          // m2 - m1^2
+          return F.Subtract(m2, F.Sqr(m1));
+        case 3:
+          // m3 - 3*m1*m2 + 2*m1^3
+          return F.Plus(inverseMoment(n, 3), F.Times(F.CN3, m1, m2),
+              F.Times(F.C2, F.Power(m1, F.C3)));
+        case 4:
+          // m4 - 4*m1*m3 + 6*m1^2*m2 - 3*m1^4
+          return F.Plus(inverseMoment(n, 4), F.Times(F.CN4, m1, inverseMoment(n, 3)),
+              F.Times(F.C6, F.Sqr(m1), m2), F.Times(F.CN3, F.Power(m1, F.C4)));
+        default:
+          throw new IllegalArgumentException("order " + k + " is not 2, 3 or 4");
+      }
+    }
+
+    /**
+     * The probability <code>P(T &gt; t)</code>, which is the distribution function of
+     * <code>X</code> at <code>mu + b/t</code>, or <code>P(T &lt; t)</code>, which is the
+     * survival function there, in machine precision.
+     *
+     * <p>
+     * For <code>t &lt; 2</code> the lower tail is
+     * <code>t^(n-1)/(Gamma(n)*Zeta(n))*Sum(c(j)*t^j/(n - 1 + j), {j, 0, Infinity})</code> with
+     * the coefficients <code>c(j)</code> of <code>t/(E^t - 1)</code>, which converges like
+     * <code>(t/(2*Pi))^j</code>. Otherwise the upper tail is
+     * <code>Sum(GammaRegularized(n, k*t)/k^n, {k, 1, Infinity})/Zeta(n)</code>, from the
+     * expansion <code>1/(E^t - 1) == Sum(E^(-k*t), {k, 1, Infinity})</code>, which converges like
+     * <code>E^(-k*t)</code>. The tail that is computed directly has full relative precision; the
+     * other one is its complement.
+     *
+     * @param n the shape, greater than <code>1</code>
+     * @param t a non-negative number
+     * @param upper <code>true</code> for <code>P(T &gt; t)</code>
+     */
+    private static double probability(double n, double t, boolean upper) {
+      if (!(n > 1.0) || Double.isNaN(t)) {
+        return Double.NaN;
+      }
+      if (t <= 0.0) {
+        return upper ? 1.0 : 0.0;
+      }
+      if (t == Double.POSITIVE_INFINITY) {
+        return upper ? 0.0 : 1.0;
+      }
+      double zeta = HurwitzZetaKernel.hurwitzZeta(n, 1.0);
+      if (Double.isNaN(zeta)) {
+        zeta = ZetaJS.zeta(n);
+      }
+      if (t < 2.0) {
+        double[] coefficients = BernoulliCoefficients.VALUES;
+        double sum = 1.0 / (n - 1.0) - 0.5 * t / n;
+        double tSquare = t * t;
+        double power = 1.0;
+        for (int m = 1; m <= coefficients.length; m++) {
+          power *= tSquare;
+          double term = coefficients[m - 1] * power / (n - 1.0 + 2 * m);
+          sum += term;
+          if (Math.abs(term) <= 1.0e-17 * Math.abs(sum)) {
+            break;
+          }
+        }
+        double lower = Math.exp((n - 1.0) * Math.log(t) - Gamma.logGamma(n)) * sum / zeta;
+        return upper ? 1.0 - lower : lower;
+      }
+      double upperValue = gammaSeries(n, t, true, MAX_TERMS) / zeta;
+      if (upper || upperValue <= 0.5) {
+        return upper ? upperValue : 1.0 - upperValue;
+      }
+      // a small lower tail would be lost in 1 - upperValue. For the large n where this happens
+      // Sum(GammaRegularized(n, 0, k*t)/k^n) converges fast
+      double lowerSum = gammaSeries(n, t, false, MAX_LOWER_TERMS);
+      return Double.isNaN(lowerSum) ? 1.0 - upperValue : lowerSum / zeta;
+    }
+
+    /**
+     * <code>Sum(GammaRegularized(n, k*t)/k^n, {k, 1, Infinity})</code> or
+     * <code>Sum(GammaRegularized(n, 0, k*t)/k^n, {k, 1, Infinity})</code>.
+     *
+     * @param upper <code>true</code> for the regularized upper incomplete gamma function
+     * @param maxTerms the largest number of terms
+     * @return <code>NaN</code> if the series did not converge for the lower function
+     */
+    private static double gammaSeries(double n, double t, boolean upper, int maxTerms) {
+      double sum = 0.0;
+      for (int k = 1; k <= maxTerms; k++) {
+        double gamma =
+            upper ? Gamma.regularizedGammaQ(n, k * t) : Gamma.regularizedGammaP(n, k * t);
+        double term = gamma * Math.pow(k, -n);
+        sum += term;
+        // the incomplete gamma function is at most 1, so the rest of Sum(k^-n) bounds the rest of
+        // the series. Past k*t > n the upper terms decrease like E^(-k*t).
+        if (term <= 1.0e-17 * sum && ((upper && k * t > n)
+            || Math.pow(k, 1.0 - n) / (n - 1.0) <= 1.0e-17 * sum)) {
+          return sum;
+        }
+      }
+      if (upper) {
+        throw new ArithmeticException("DavisDistribution: no convergence");
+      }
+      return Double.NaN;
+    }
+
+    /**
+     * The machine value of {@link #probability(double, double, boolean)} at
+     * <code>t == b/(x - mu)</code>, mapped over a list of variates. In the arbitrary precision mode
+     * the value of {@link #arbitraryProbability(IExpr, IExpr, IExpr, EvalEngine, boolean)}.
+     *
+     * @return {@link F#NIL} for non-numeric arguments
+     */
+    private static @AllowNIL IExpr machineProbability(IAST dist, IExpr x, EvalEngine engine,
+        boolean upper) {
+      if (x.isList()) {
+        ISymbol head = upper ? S.CDF : S.SurvivalFunction;
+        return ((IAST) x).map(v -> F.binaryAST2(head, dist, v), 1);
+      }
+      IExpr mu = dist.arg3();
+      if (!x.isNumber() || !mu.isNumber()) {
+        return F.NIL;
+      }
+      // machineValue() takes two parameters; mu only shifts the variate
+      IExpr shifted = engine.evaluate(F.Subtract(x, mu));
+      if (engine.isArbitraryMode()) {
+        return arbitraryProbability(dist.arg1(), dist.arg2(), shifted, engine, upper);
+      }
+      return machineValue(dist.arg1(), dist.arg2(), shifted, engine, (b, n, y) -> {
+        if (y <= 0.0) {
+          return upper ? 0.0 : 1.0;
+        }
+        return probability(n, b / y, upper);
+      });
+    }
+
+    /**
+     * <code>E^u - 1</code> as <code>2*E^(u/2)*Sinh(u/2)</code>, which keeps its relative precision
+     * for <code>u</code> close to <code>0</code>, where <code>E^u - 1</code> cancels.
+     */
+    private static IExpr expM1(IExpr u) {
+      IExpr half = F.Times(F.C1D2, u);
+      return F.Times(F.C2, F.Exp(half), F.Sinh(half));
+    }
+
+    /**
+     * The distribution function (<code>upper == true</code>) or the survival function of
+     * <code>X</code> at <code>mu + y</code> in the precision of the arbitrary precision mode, by
+     * <code>NIntegrate</code> of the density of <code>T</code> over a finite interval. With
+     * <code>t == b/y</code> and <code>c == Gamma(n)*Zeta(n)</code>:
+     *
+     * <pre>
+     * P(T &lt; t) == Integrate(u^(n-1)/(E^u - 1), {u, 0, t})/c
+     * P(T &gt; t) == Integrate((t - Log(w))^(n-1)/(E^t - w), {w, 0, 1})/c
+     * </pre>
+     *
+     * <p>
+     * the second one by <code>u == t - Log(w)</code>. As in
+     * {@link #probability(double, double, boolean)} the smaller tail, chosen by its machine value,
+     * is integrated, and the other one is its complement.
+     *
+     * @return {@link F#NIL} for non-real arguments or if <code>NIntegrate</code> fails
+     */
+    private static @AllowNIL IExpr arbitraryProbability(IExpr b, IExpr n, IExpr y,
+        EvalEngine engine, boolean upper) {
+      if (!b.isReal() || !n.isReal() || !y.isReal() || !b.isPositive()
+          || !((IReal) n).isGT(F.C1)) {
+        return F.NIL;
+      }
+      if (!y.isPositive()) {
+        return upper ? F.C0 : F.C1;
+      }
+      IExpr t = engine.evaluate(F.Divide(b, y));
+      boolean integrateLower = true;
+      try {
+        integrateLower = probability(n.evalf(), t.evalf(), false) <= 0.5;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+      }
+      ISymbol v = F.Dummy("v");
+      IExpr integrand;
+      if (integrateLower) {
+        integrand = F.Times(F.Power(v, F.Subtract(n, F.C1)), F.Power(expM1(v), F.CN1));
+      } else {
+        // E^t - w == (E^t - 1) + (1 - w)
+        integrand = F.Times(F.Power(F.Subtract(t, F.Log(v)), F.Subtract(n, F.C1)),
+            F.Power(F.Plus(expM1(t), F.C1, F.Negate(v)), F.CN1));
+      }
+      IExpr integral = engine.evaluate(F.NIntegrate(integrand,
+          F.list(v, F.C0, integrateLower ? t : F.C1),
+          F.Rule(S.WorkingPrecision, F.ZZ(engine.getNumericPrecision()))));
+      if (!integral.isReal()) {
+        return F.NIL;
+      }
+      IExpr tail = engine.evaluate(F.Divide(integral, F.Times(F.Gamma(n), F.Zeta(n))));
+      // integrateLower gives P(T < t), the survival function of X
+      return upper == integrateLower ? engine.evaluate(F.Subtract(F.C1, tail)) : tail;
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST3() && k.isPresent()) {
+        // no closed form; P(X < x) == P(T > b/(x - mu))
+        return machineProbability(dist, k, engine, true);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr order, EvalEngine engine) {
+      if (dist.isAST3()) {
+        IExpr b = dist.arg1();
+        IExpr n = dist.arg2();
+        int k = order.toIntDefault();
+        switch (k) {
+          case 0:
+            return F.C1;
+          case 1:
+            // undefined if the mean is infinite
+            return F.Piecewise(F.list(F.list(F.C0, F.Greater(n, F.C2))), S.Indeterminate);
+          case 2:
+          case 3:
+          case 4:
+            return ifFinite(F.Times(F.Power(b, F.ZZ(k)), standardCentralMoment(n, k)), n, k);
+          default:
+            break;
+        }
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public IAST checkParameters(IAST dist) {
+      if (dist.isAST3()) {
+        IExpr b = dist.arg1();
+        if (b.isReal() && !b.isPositive()) {
+          // Parameter `1` at position `2` in `3` is expected to be positive.
+          Errors.printMessage(S.DavisDistribution, "posprm", F.list(b, F.C1, dist),
+              EvalEngine.get());
+          return F.NIL;
+        }
+        IExpr n = dist.arg2();
+        if (n.isReal() && !n.isPositive()) {
+          // Parameter `1` at position `2` in `3` is expected to be positive.
+          Errors.printMessage(S.DavisDistribution, "posprm", F.list(n, F.C2, dist),
+              EvalEngine.get());
+          return F.NIL;
+        }
+        if (n.isReal() && !((IReal) n).isGT(F.C1)) {
+          // the density is not normalizable for n <= 1
+          return F.NIL;
+        }
+        IExpr mu = dist.arg3();
+        if (isNonRealLocation(mu)) {
+          // Parameter `1` at position `2` in `3` is expected to be real.
+          Errors.printMessage(S.DavisDistribution, "realprm", F.list(mu, F.C3, dist),
+              EvalEngine.get());
+          return F.NIL;
+        }
+        return dist;
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return F.NIL;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_3_3;
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      // no closed form
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      if (dist.isAST3()) {
+        IExpr n = dist.arg2();
+        // the fourth standardized moment doesn't depend on b and mu
+        return ifFinite(F.Times(standardCentralMoment(n, 4),
+            F.Power(standardCentralMoment(n, 2), F.CN2)), n, 4);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr mean(IAST dist) {
+      if (dist.isAST3() && !isNonRealLocation(dist.arg3())) {
+        IExpr n = dist.arg2();
+        // mu + (b*Zeta(n - 1))/((n - 1)*Zeta(n))
+        return ifFinite(F.Plus(dist.arg3(), F.Times(dist.arg1(), inverseMoment(n, 1))), n, 1);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr median(IAST dist) {
+      // no closed form
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr order) {
+      int k = order.toIntDefault();
+      if (!dist.isAST3() || isNonRealLocation(dist.arg3())) {
+        return F.NIL;
+      }
+      if (k == 0) {
+        return F.C1;
+      }
+      if (k > 0) {
+        IExpr b = dist.arg1();
+        IExpr n = dist.arg2();
+        IExpr mu = dist.arg3();
+        // Sum(Binomial(k, i)*mu^(k - i)*b^i*E[T^-i], {i, 0, k})
+        IASTAppendable sum = F.PlusAlloc(k + 1);
+        for (int i = 0; i <= k; i++) {
+          // the zeroth powers are 1 also for mu == 0, where Power(0, 0) is Indeterminate
+          sum.append(F.Times(F.Binomial(F.ZZ(k), F.ZZ(i)),
+              i == k ? F.C1 : F.Power(mu, F.ZZ(k - i)), i == 0 ? F.C1 : F.Power(b, F.ZZ(i)),
+              inverseMoment(n, i)));
+        }
+        return ifFinite(sum, n, k);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr parameterAssumptions(IAST dist) {
+      if (dist.isAST3()) {
+        return F.And(F.Greater(dist.arg1(), F.C0), F.Greater(dist.arg2(), F.C1),
+            F.Element(dist.arg3(), S.Reals));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST3()) {
+        IExpr b = dist.arg1();
+        IExpr n = dist.arg2();
+        IExpr mu = dist.arg3();
+        // Piecewise({{(b^n*(# - mu)^(-1 - n))/(E^(b/(# - mu))*(1 - E^(-b/(# - mu)))*Gamma(n)
+        // *Zeta(n)), # > mu}}, 0) &
+        // which is b^n*(# - mu)^(-1 - n)/((E^(b/(# - mu)) - 1)*Gamma(n)*Zeta(n)) without an
+        // overflow of E^(b/(# - mu)) for # close to mu
+        IExpr y = F.Subtract(F.Slot1, mu);
+        IExpr exp = F.Exp(F.Negate(F.Divide(b, y)));
+        IExpr density = F.Times(F.Power(b, n), F.Power(y, F.Subtract(F.CN1, n)), exp,
+            F.Power(F.Times(F.Subtract(F.C1, exp), F.Gamma(n), F.Zeta(n)), F.CN1));
+        return callFunction(
+            F.Function(F.Piecewise(F.list(F.list(density, F.Greater(F.Slot1, mu))), F.C0)), k);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr randomVariate(Random random, IAST dist, int size) {
+      if (dist.isAST3()) {
+        // see exception handling in RandomVariate() function
+        double b = dist.arg1().evalfNaN();
+        double n = dist.arg2().evalfNaN();
+        double mu = dist.arg3().evalfNaN();
+        if (b > 0.0 && n > 1.0 && Double.isFinite(mu)) {
+          // T is a mixture of the gamma distributions with the shape n and the scale 1/k, with
+          // the weights k^-n/Zeta(n) of the zeta distribution
+          double[] vector = gammaVariates(random, n, 1.0, size);
+          if (vector != null) {
+            for (int i = 0; i < size; i++) {
+              vector[i] = mu + b * zetaVariate(random, n) / vector[i];
+            }
+            return new ASTRealVector(vector, false);
+          }
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * A variate of the zeta distribution with <code>P(K == k) == k^-s/Zeta(s)</code> for
+     * <code>s &gt; 1</code>, by the rejection method of L. Devroye, Non-Uniform Random Variate
+     * Generation, p. 551.
+     */
+    private static double zetaVariate(Random random, double s) {
+      double exponent = s - 1.0;
+      double b = Math.pow(2.0, exponent);
+      while (true) {
+        if (Thread.currentThread().isInterrupted()) {
+          throw TimeoutException.TIMED_OUT;
+        }
+        double u = 1.0 - random.nextDouble();
+        double v = random.nextDouble();
+        double x = Math.floor(Math.pow(u, -1.0 / exponent));
+        double t = Math.pow(1.0 + 1.0 / x, exponent);
+        if (v * x * (t - 1.0) / (b - 1.0) <= t / b) {
+          return x;
+        }
+      }
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {}
+
+    @Override
+    public @AllowNIL IExpr skewness(IAST dist) {
+      if (dist.isAST3()) {
+        IExpr n = dist.arg2();
+        // the third standardized moment doesn't depend on b and mu
+        return ifFinite(F.Times(standardCentralMoment(n, 3),
+            F.Power(standardCentralMoment(n, 2), F.QQ(-3, 2))), n, 3);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST3() && k.isPresent()) {
+        // P(X > x) == P(T < b/(x - mu))
+        return machineProbability(dist, k, engine, false);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr variance(IAST dist) {
+      if (dist.isAST3()) {
+        IExpr n = dist.arg2();
+        return ifFinite(F.Times(F.Sqr(dist.arg1()), standardCentralMoment(n, 2)), n, 2);
       }
       return F.NIL;
     }
@@ -9664,6 +10309,9 @@ public class StatisticsContinousDistribution {
       implements ICDF, IContinuousDistribution, IPDF, IStatistics {
 
       // CPD-ON
+    /** The largest number of terms for which the piecewise density is written out. */
+    private static final int MAX_PIECEWISE_TERMS = 32;
+
     /** <code>{n, min, max}</code> */
     private static IExpr[] parameters(IAST dist) {
       if (dist.isAST1()) {
@@ -9709,37 +10357,79 @@ public class StatisticsContinousDistribution {
      * The Irwin-Hall distribution function on <code>[j, j+1)</code>:
      * <code>Sum((-1)^i*Binomial(n,i)*(x - i)^n, {i, 0, j})/n!</code>, mirrored as
      * <code>1 - F(n - x)</code> for the upper half.
+     *
+     * @param expand expand the sum into a polynomial in <code>x</code>
      */
-    private static IExpr distributionBranch(int n, int j, IExpr x) {
-      IExpr value = F.Divide(F.Expand(irwinHallSum(n, j, x, n)), F.Factorial(F.ZZ(n)));
+    private static IExpr distributionBranch(int n, int j, IExpr x, boolean expand) {
+      IExpr sum = irwinHallSum(n, j, x, n);
+      IExpr value = F.Divide(expand ? F.Expand(sum) : sum, F.Factorial(F.ZZ(n)));
       return 2 * j > n - 1 ? F.Subtract(F.C1, value) : value;
     }
 
-    /** The condition of the branch <code>[j, j+1)</code>; the last one includes its right end. */
-    private static IExpr branchCondition(int n, int j) {
+    /**
+     * The condition of the branch <code>[shift + j*scale, shift + (j+1)*scale)</code>; the last one
+     * includes its right end.
+     */
+    private static IExpr branchCondition(int n, int j, IExpr shift, IExpr scale) {
+      IExpr lower = F.Plus(shift, F.Times(F.ZZ(j), scale));
+      IExpr upper = F.Plus(shift, F.Times(F.ZZ(j + 1), scale));
       if (j == n - 1) {
-        return F.LessEqual(F.ZZ(j), F.Slot1, F.ZZ(n));
+        return F.LessEqual(lower, F.Slot1, upper);
       }
-      return F.Inequality(F.ZZ(j), S.LessEqual, F.Slot1, S.Less, F.ZZ(j + 1));
+      return F.Inequality(lower, S.LessEqual, F.Slot1, S.Less, upper);
     }
 
-    @Override
-    // CPD-OFF generated distribution formulas with matching boilerplate
-    public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+    /**
+     * The piecewise density or distribution function of <code>shift + scale*y</code>, as a pure
+     * function of <code>#</code>, for the Irwin-Hall distributed <code>y</code> - the sum of
+     * <code>n</code> variables uniformly distributed on <code>[0, 1]</code>.
+     * <code>UniformSumDistribution(n)</code> is <code>shift == 0, scale == 1</code> and
+     * <code>BatesDistribution(n, {min, max})</code> is
+     * <code>shift == min, scale == (max - min)/n</code>.
+     *
+     * @param n the number of terms, a positive integer
+     * @param shift the left end of the support
+     * @param scale the factor of <code>y</code>, positive
+     * @param density <code>true</code> for the density, <code>false</code> for the distribution
+     *        function
+     */
+    private static IExpr irwinHallFunction(int n, IExpr shift, IExpr scale, boolean density) {
+      IExpr y = F.Divide(F.Subtract(F.Slot1, shift), scale);
+      // with symbolic bounds the expanded polynomials would be much longer than the sums
+      boolean expand = shift.isNumber() && scale.isNumber();
+      IASTAppendable branches = F.ListAlloc(n + 1);
+      if (!density || n > 1) {
+        // for n == 1 the density 0 left of the support is the default value of the Piecewise
+        branches.append(F.list(F.C0, F.Less(F.Slot1, shift)));
+      }
+      for (int j = 0; j < n; j++) {
+        IExpr value = density ? F.Divide(densityBranch(n, j, y), scale)
+            : distributionBranch(n, j, y, expand);
+        branches.append(F.list(value, branchCondition(n, j, shift, scale)));
+      }
+      return F.Function(F.Piecewise(branches, density ? F.C0 : F.C1));
+    }
+
+    /**
+     * The piecewise density or distribution function of <code>UniformSumDistribution(n)</code> as a
+     * pure function, or {@link F#NIL} if <code>n</code> is not an integer from <code>1</code> to
+     * {@link #MAX_PIECEWISE_TERMS}.
+     */
+    private static @AllowNIL IExpr piecewiseFunction(IAST dist, boolean density) {
       IExpr[] p = parameters(dist);
       if (p != null && p[1].isZero() && p[2].isOne()) {
         int n = p[0].toIntDefault();
-        if (n > 0 && n <= 32) {
-          IASTAppendable branches = F.ListAlloc(n + 1);
-          // CPD-ON
-          branches.append(F.list(F.C0, F.Less(F.Slot1, F.C0)));
-          for (int j = 0; j < n; j++) {
-            branches.append(F.list(distributionBranch(n, j, F.Slot1), branchCondition(n, j)));
-          }
-          return callFunction(F.Function(F.Piecewise(branches, F.C1)), k);
+        if (n > 0 && n <= MAX_PIECEWISE_TERMS) {
+          return irwinHallFunction(n, F.C0, F.C1, density);
         }
       }
       return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr function = piecewiseFunction(dist, false);
+      return function.isPresent() ? callFunction(function, k) : F.NIL;
     }
 
     @Override
@@ -9787,24 +10477,9 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
-    // CPD-OFF generated distribution formulas with matching boilerplate
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
-      IExpr[] p = parameters(dist);
-      if (p != null && p[1].isZero() && p[2].isOne()) {
-        int n = p[0].toIntDefault();
-        if (n > 0 && n <= 32) {
-          IASTAppendable branches = F.ListAlloc(n + 1);
-          // CPD-ON
-          if (n > 1) {
-            branches.append(F.list(F.C0, F.Less(F.Slot1, F.C0)));
-          }
-          for (int j = 0; j < n; j++) {
-            branches.append(F.list(densityBranch(n, j, F.Slot1), branchCondition(n, j)));
-          }
-          return callFunction(F.Function(F.Piecewise(branches, F.C0)), k);
-        }
-      }
-      return F.NIL;
+      IExpr function = piecewiseFunction(dist, true);
+      return function.isPresent() ? callFunction(function, k) : F.NIL;
     }
 
     @Override
@@ -9832,11 +10507,255 @@ public class StatisticsContinousDistribution {
 
 
   /**
+   * <code>BatesDistribution(n)</code> or <code>BatesDistribution(n, {min, max})</code> - the
+   * distribution of the mean of <code>n</code> variables uniformly distributed on
+   * <code>[min, max]</code>. <code>BatesDistribution(n)</code> is on <code>[0, 1]</code>.
+   *
+   * <p>
+   * The mean of <code>n</code> uniform variables on <code>[min, max]</code> is
+   * <code>min + (max - min)*y/n</code> for the Irwin-Hall distributed sum <code>y</code> of
+   * <code>n</code> variables uniform on <code>[0, 1]</code>, so the density and the distribution
+   * function are the ones of <code>UniformSumDistribution(n)</code>, rescaled.
+   * </p>
+   */
+  private static final class BatesDistribution extends AbstractEvaluator implements ICDF,
+      ICentralMoment, IContinuousDistribution, IPDF, IRandomVariate, IStatistics {
+
+    /**
+     * <code>{n, min, max}</code> or <code>null</code> if the arguments don't match or the numeric
+     * bounds don't satisfy <code>min &lt; max</code>. The arguments have the same form as the ones
+     * of <code>UniformSumDistribution</code>.
+     */
+    private static IExpr[] parameters(IAST dist) {
+      IExpr[] p = UniformSumDistribution.parameters(dist);
+      return p != null && !isReversed(p[1], p[2]) ? p : null;
+    }
+
+    /** Whether the bounds <code>min, max</code> are numbers and <code>min</code> isn't less. */
+    private static boolean isReversed(IExpr min, IExpr max) {
+      return min.isReal() && max.isReal() && !min.lessThan(max).isTrue();
+    }
+
+    /**
+     * The piecewise density or distribution function as a pure function, or {@link F#NIL} if
+     * <code>n</code> is not an integer from <code>1</code> to
+     * {@link UniformSumDistribution#MAX_PIECEWISE_TERMS}.
+     */
+    private static @AllowNIL IExpr piecewiseFunction(IAST dist, boolean density) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        int n = p[0].toIntDefault();
+        if (n > 0 && n <= UniformSumDistribution.MAX_PIECEWISE_TERMS) {
+          // the support [min, max] is split into n pieces of length (max - min)/n
+          IExpr scale = EvalEngine.get().evaluate(F.Divide(F.Subtract(p[2], p[1]), F.ZZ(n)));
+          return UniformSumDistribution.irwinHallFunction(n, p[1], scale, density);
+        }
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr function = piecewiseFunction(dist, false);
+      return function.isPresent() ? callFunction(function, k) : F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr order, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p != null && order.isInteger() && !order.isNegative()) {
+        if (order.isZero()) {
+          return F.C1;
+        }
+        if (((IInteger) order).isOdd()) {
+          // the distribution is symmetric about its mean
+          return F.C0;
+        }
+        IExpr n = p[0];
+        IExpr width = F.Subtract(p[2], p[1]);
+        switch (order.toIntDefault()) {
+          case 2:
+            return variance(dist);
+          case 4:
+            // ((max - min)^4*(5*n - 2))/(240*n^3), from the fourth central moment
+            // n/80 + n*(n - 1)/48 of the Irwin-Hall sum
+            return F.Divide(F.Times(F.Power(width, F.C4), F.Plus(F.Times(F.C5, n), F.CN2)),
+                F.Times(F.ZZ(240), F.Power(n, F.C3)));
+          default:
+            break;
+        }
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public IAST checkParameters(IAST dist) {
+      // the unchecked parameters, to report reversed bounds
+      IExpr[] p = UniformSumDistribution.parameters(dist);
+      if (p != null) {
+        IExpr n = p[0];
+        if (n.isNumber() && !(n.isInteger() && n.isPositive())) {
+          // Parameter `1` at position `2` in `3` is expected to be a positive integer.
+          Errors.printMessage(S.BatesDistribution, "pintprm", F.list(n, F.C1, dist),
+              EvalEngine.get());
+          return F.NIL;
+        }
+        IExpr min = p[1];
+        IExpr max = p[2];
+        if (isReversed(min, max)) {
+          // Parameter `1` at position `2` in `3` is expected to be less than `4`.
+          Errors.printMessage(S.BatesDistribution, "lss",
+              F.List(min, F.List(F.C2, F.C1), dist, max), EvalEngine.get());
+          return F.NIL;
+        }
+        return dist;
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return F.NIL;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p != null && p[0].isOne()) {
+        // the mean of one variable is UniformDistribution({min, max}); no closed form for n > 1
+        IAST uniform = F.unaryAST1(S.UniformDistribution, F.list(p[1], p[2]));
+        IExpr quantile = engine.evaluate(k.isPresent() ? F.binaryAST2(S.InverseCDF, uniform, k)
+            : F.unaryAST1(S.InverseCDF, uniform));
+        return quantile.isAST(S.InverseCDF) ? F.NIL : quantile;
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // 3 - 6/(5*n)
+        return F.Subtract(F.C3, F.Divide(F.C6, F.Times(F.C5, p[0])));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr mean(IAST dist) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // (min + max)/2
+        return F.Times(F.C1D2, F.Plus(p[1], p[2]));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr median(IAST dist) {
+      return mean(dist);
+    }
+
+    @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr order) {
+      int k = order.toIntDefault();
+      if (parameters(dist) != null && k >= 0 && k <= 4) {
+        // Sum(Binomial(k, i)*mean^(k - i)*CentralMoment(i), {i, 0, k})
+        IExpr mean = mean(dist);
+        IASTAppendable sum = F.PlusAlloc(k + 1);
+        for (int i = 0; i <= k; i++) {
+          IExpr centralMoment = centralMoment(dist, F.ZZ(i), EvalEngine.get());
+          if (centralMoment.isNIL()) {
+            return F.NIL;
+          }
+          // the zeroth power is 1 also for a mean of 0, where Power(0, 0) is Indeterminate
+          sum.append(F.Times(F.Binomial(F.ZZ(k), F.ZZ(i)),
+              i == k ? F.C1 : F.Power(mean, F.ZZ(k - i)), centralMoment));
+        }
+        return sum;
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr parameterAssumptions(IAST dist) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        return F.And(F.Element(p[0], S.Integers), F.Greater(p[0], F.C0), F.Less(p[1], p[2]));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr function = piecewiseFunction(dist, true);
+      return function.isPresent() ? callFunction(function, k) : F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr randomVariate(Random random, IAST dist, int size) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // see exception handling in RandomVariate() function
+        int n = p[0].toIntDefault();
+        double min = p[1].evalfNaN();
+        double max = p[2].evalfNaN();
+        if (n > 0 && min < max && Double.isFinite(max - min)) {
+          EvalEngine engine = EvalEngine.get();
+          double[] vector = new double[size];
+          for (int i = 0; i < size; i++) {
+            engine.checkTimeLimit();
+            double sum = 0.0;
+            for (int j = 0; j < n; j++) {
+              // one variate of a large n takes long by itself
+              if ((j & 0x3FF) == 0x3FF) {
+                engine.checkTimeLimit();
+              }
+              sum += random.nextDouble();
+            }
+            vector[i] = min + (max - min) * (sum / n);
+          }
+          return new ASTRealVector(vector, false);
+        }
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {}
+
+    @Override
+    public @AllowNIL IExpr skewness(IAST dist) {
+      // symmetric about the mean
+      return parameters(dist) != null ? F.C0 : F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr variance(IAST dist) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        // (max - min)^2/(12*n)
+        return F.Divide(F.Sqr(F.Subtract(p[2], p[1])), F.Times(F.ZZ(12), p[0]));
+      }
+      return F.NIL;
+    }
+  }
+
+
+  /**
    * <code>HypoexponentialDistribution({lambda1, lambda2, ...})</code> - the distribution of a sum
    * of independent exponentially distributed variables with the given rates.
    */
   private static final class HypoexponentialDistribution extends AbstractEvaluator
-      implements IContinuousDistribution, IStatistics {
+      implements IContinuousDistribution, IStatistics, IPDF, ICDF, IRandomVariate {
+
+    /** The relative difference below which two machine rates are taken as equal. */
+    private static final double CLOSE_RATES = 1.0e-8;
 
     /** The list of rates, or <code>null</code> if the argument is not a list of rates. */
     private static IAST rates(IAST dist) {
@@ -9844,6 +10763,53 @@ public class StatisticsContinousDistribution {
         return (IAST) dist.arg1();
       }
       return null;
+    }
+
+    /** By the exact sign of a real number, numerically for a constant such as <code>-Pi</code>. */
+    private static boolean isNotPositive(IExpr rate) {
+      if (rate.isReal()) {
+        return !rate.isPositive();
+      }
+      return rate.isNumericFunction() && !(rate.evalfNaN() > 0.0);
+    }
+
+    /** Whether two numeric rates are one rate, at least one of them being inexact. */
+    private static boolean isSameRate(IExpr a, IExpr b) {
+      if (!a.isNumericFunction() || !b.isNumericFunction()) {
+        return false;
+      }
+      if (EvalEngine.get().evaluate(F.Subtract(a, b)).isZero()) {
+        return true;
+      }
+      if (!a.isMachineNumber() && !b.isMachineNumber()) {
+        return false;
+      }
+      double value = a.evalfNaN();
+      return Math.abs(b.evalfNaN() - value) <= CLOSE_RATES * Math.abs(value);
+    }
+
+    /**
+     * The rates as machine numbers if all are numbers which stay positive, otherwise the rates.
+     * Close exact rates are one rate then, where the large terms of their partial fractions would
+     * cancel in machine arithmetic.
+     */
+    private static IAST machineRates(IAST rates, EvalEngine engine) {
+      if (!rates.forAll(r -> r.isNumericFunction() && r.evalfNaN() > 0.0)) {
+        return rates;
+      }
+      return rates.map(r -> engine.evaluate(F.N(r)), 1);
+    }
+
+    /** Whether an argument, or an element of a list argument, is a machine number. */
+    private static boolean isMachineArgument(IExpr x) {
+      return x.isPresent()
+          && (x.isMachineNumber() || (x.isList() && ((IAST) x).exists(v -> v.isMachineNumber())));
+    }
+
+    /** The rates, or <code>null</code> if one of them is a number which is not positive. */
+    private static IAST positiveRates(IAST dist) {
+      IAST rates = rates(dist);
+      return rates == null || rates.exists(r -> isNotPositive(r)) ? null : rates;
     }
 
     @Override
@@ -9856,9 +10822,166 @@ public class StatisticsContinousDistribution {
       return ARGS_1_1;
     }
 
+    /**
+     * The survival function and the density from the partial fractions of the Laplace transform
+     * <code>Product(lambda_i/(s+lambda_i))</code>. With the distinct rates <code>r_i</code> of the
+     * multiplicities <code>m_i</code> and
+     * <code>g_i(s) = r_i^m_i*Product((r_j/(s+r_j))^m_j, j != i)</code> the coefficient of
+     * <code>1/(s+r_i)^k</code> is <code>c = D(g_i, {s, m_i-k})/(m_i-k)!</code> at
+     * <code>s = -r_i</code>. Its part of the density is
+     * <code>c*x^(k-1)*E^(-r_i*x)/(k-1)!</code>, of the survival function
+     * <code>c*E^(-r_i*x)*Sum((r_i*x)^j/j!, {j, 0, k-1})/r_i^k</code>.
+     *
+     * @return <code>{survival, density}</code> at <code>x</code>
+     */
+    private static IExpr[] survivalAndDensity(IAST rates, IExpr x) {
+      EvalEngine engine = EvalEngine.get();
+      java.util.Map<IExpr, Integer> multiplicities = multiplicities(rates);
+      ISymbol s = F.Dummy("s");
+      IASTAppendable survival = F.PlusAlloc(rates.argSize());
+      IASTAppendable density = F.PlusAlloc(rates.argSize());
+      for (java.util.Map.Entry<IExpr, Integer> entry : multiplicities.entrySet()) {
+        IExpr rate = entry.getKey();
+        int multiplicity = entry.getValue();
+        IASTAppendable g = F.TimesAlloc(multiplicities.size());
+        g.append(F.Power(rate, F.ZZ(multiplicity)));
+        multiplicities.forEach((other, m) -> {
+          if (!other.equals(rate)) {
+            g.append(F.Power(F.Divide(other, F.Plus(s, other)), F.ZZ(m)));
+          }
+        });
+        IExpr derivative = g.oneIdentity1();
+        IExpr decay = F.Exp(F.Times(F.CN1, rate, x));
+        for (int k = multiplicity; k >= 1; k--) {
+          if (k < multiplicity) {
+            derivative = engine.evaluate(F.D(derivative, s));
+          }
+          IExpr coefficient = engine.evaluate(F.Divide(
+              F.subst(derivative, s, F.Negate(rate)), F.Factorial(F.ZZ(multiplicity - k))));
+          if (coefficient.isZero()) {
+            continue;
+          }
+          density.append(F.Divide(F.Times(coefficient, F.Power(x, F.ZZ(k - 1)), decay),
+              F.Factorial(F.ZZ(k - 1))));
+          IASTAppendable sum = F.PlusAlloc(k);
+          for (int j = 0; j < k; j++) {
+            sum.append(F.Divide(F.Power(F.Times(rate, x), F.ZZ(j)), F.Factorial(F.ZZ(j))));
+          }
+          survival.append(F.Times(coefficient, F.Power(rate, F.ZZ(-k)), decay,
+              sum.oneIdentity0()));
+          engine.checkTimeLimit();
+        }
+      }
+      return new IExpr[] {survival.oneIdentity0(), density.oneIdentity0()};
+    }
+
+    /**
+     * The distinct rates with their numbers of occurrences. With an inexact rate the numeric rates
+     * are compared by value, and the inexact one stands for those equal to it; machine numbers
+     * closer than {@link #CLOSE_RATES} are one rate, since the partial fractions divide by their
+     * difference.
+     */
+    private static java.util.Map<IExpr, Integer> multiplicities(IAST rates) {
+      boolean inexact = rates.exists(r -> r.isInexactNumber());
+      java.util.List<IExpr> ordered = new java.util.ArrayList<>(rates.argSize());
+      for (IExpr rate : rates) {
+        ordered.add(rate);
+      }
+      if (inexact) {
+        // the inexact rates first, they become the keys
+        ordered.sort(java.util.Comparator.comparing(r -> !r.isInexactNumber()));
+      }
+      java.util.Map<IExpr, Integer> multiplicities = new java.util.LinkedHashMap<>();
+      for (IExpr rate : ordered) {
+        IExpr key = rate;
+        if (inexact) {
+          for (IExpr other : multiplicities.keySet()) {
+            if (isSameRate(other, rate)) {
+              key = other;
+              break;
+            }
+          }
+        }
+        multiplicities.merge(key, 1, Integer::sum);
+      }
+      return multiplicities;
+    }
+
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
+      IAST rates = positiveRates(dist);
+      if (rates == null) {
+        return F.NIL;
+      }
+      if (isMachineArgument(x)) {
+        rates = machineRates(rates, engine);
+      }
+      IExpr density = survivalAndDensity(rates, F.Slot1)[1];
+      return callFunction(
+          F.Function(F.Piecewise(F.list(F.list(density, F.Greater(F.Slot1, F.C0))), F.C0)), x);
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr x, EvalEngine engine) {
+      IAST rates = positiveRates(dist);
+      if (rates == null) {
+        return F.NIL;
+      }
+      if (isMachineArgument(x)) {
+        rates = machineRates(rates, engine);
+      }
+      IExpr distribution = F.Expand(F.Subtract(F.C1, survivalAndDensity(rates, F.Slot1)[0]));
+      return callFunction(F.Function(
+          F.Piecewise(F.list(F.list(distribution, F.Greater(F.Slot1, F.C0))), F.C0)), x);
+    }
+
+    /** The quantile of a probability, by bisection of the CDF for numeric rates. */
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr q, EvalEngine engine) {
+      IAST rates = positiveRates(dist);
+      if (rates == null || !q.isReal() || !rates.forAll(r -> r.isReal() && r.isPositive())) {
+        return F.NIL;
+      }
+      double probability = q.evalf();
+      if (!(probability > 0.0 && probability < 1.0)) {
+        return F.NIL;
+      }
+      IExpr survival =
+          engine.evaluate(F.N(survivalAndDensity(machineRates(rates, engine), F.Slot1)[0]));
+      double quantile = ClosedFormDistributions.bisectQuantile(
+          t -> t <= 0.0 ? 0.0
+              : 1.0 - engine.evaluate(F.subst(survival, F.Slot1, F.num(t))).evalfNaN(),
+          probability, engine);
+      return Double.isNaN(quantile) ? F.NIL : F.num(quantile);
+    }
+
+    /** A sum of exponential samples. */
+    @Override
+    public @AllowNIL IExpr randomVariate(Random random, IAST dist, int size) {
+      IAST rates = positiveRates(dist);
+      if (rates == null) {
+        return F.NIL;
+      }
+      double[] lambda = new double[rates.argSize()];
+      for (int i = 0; i < lambda.length; i++) {
+        lambda[i] = rates.get(i + 1).evalfNaN();
+        if (!(lambda[i] > 0.0) || Double.isInfinite(lambda[i])) {
+          return F.NIL;
+        }
+      }
+      double[] samples = new double[size];
+      for (int j = 0; j < size; j++) {
+        for (double l : lambda) {
+          samples[j] -= Math.log1p(-random.nextDouble()) / l;
+        }
+        EvalEngine.get().checkTimeLimit();
+      }
+      return ClosedFormDistributions.reals(samples);
+    }
+
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      IAST rates = rates(dist);
+      IAST rates = positiveRates(dist);
       // Sum(1/lambda_i)
       return rates != null ? rates.map(S.Plus, x -> F.Power(x, F.CN1)) : F.NIL;
     }
@@ -9871,7 +10994,7 @@ public class StatisticsContinousDistribution {
      */
     @Override
     public @AllowNIL IExpr median(IAST dist) {
-      IAST rates = rates(dist);
+      IAST rates = positiveRates(dist);
       if (rates == null) {
         return F.NIL;
       }
@@ -9944,7 +11067,7 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
-      IAST rates = rates(dist);
+      IAST rates = positiveRates(dist);
       // Sum(1/lambda_i^2)
       return rates != null ? rates.map(S.Plus, x -> F.Power(x, F.CN2)) : F.NIL;
     }

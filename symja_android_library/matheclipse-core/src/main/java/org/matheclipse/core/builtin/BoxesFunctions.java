@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.IdentityHashMap;
+import java.util.Locale;
 import java.util.Map;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -18,6 +19,8 @@ import org.matheclipse.core.form.output.NumberFormPrinter;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.interfaces.IDataExpr;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
@@ -235,6 +238,109 @@ public class BoxesFunctions {
       return F.RowBox(scripts);
     }
 
+    /**
+     * The box of a mark around a base: <code>OverBar</code>, <code>OverHat</code>,
+     * <code>OverTilde</code>, <code>OverDot</code>, <code>OverVector</code>, <code>UnderBar</code>,
+     * <code>SubPlus</code>, <code>SubMinus</code>, <code>SubStar</code>, <code>SuperPlus</code> or
+     * <code>SuperMinus</code>; <code>null</code> for any other head.
+     */
+    private static IAST markBox(IBuiltInSymbol head, IExpr base, IExpr form, EvalEngine engine) {
+      IBuiltInSymbol box;
+      String mark;
+      switch (head.ordinal()) {
+        case ID.OverBar:
+          box = S.OverscriptBox;
+          mark = "_";
+          break;
+        case ID.OverHat:
+          box = S.OverscriptBox;
+          mark = "^";
+          break;
+        case ID.OverTilde:
+          box = S.OverscriptBox;
+          mark = "~";
+          break;
+        case ID.OverDot:
+          box = S.OverscriptBox;
+          mark = ".";
+          break;
+        case ID.OverVector:
+          box = S.OverscriptBox;
+          mark = "\u21C0";
+          break;
+        case ID.UnderBar:
+          box = S.UnderscriptBox;
+          mark = "_";
+          break;
+        case ID.SubPlus:
+          box = S.SubscriptBox;
+          mark = "+";
+          break;
+        case ID.SubMinus:
+          box = S.SubscriptBox;
+          mark = "-";
+          break;
+        case ID.SubStar:
+          box = S.SubscriptBox;
+          mark = "*";
+          break;
+        case ID.SuperPlus:
+          box = S.SuperscriptBox;
+          mark = "+";
+          break;
+        case ID.SuperMinus:
+          box = S.SuperscriptBox;
+          mark = "-";
+          break;
+        default:
+          return null;
+      }
+      // a script beside the base binds like a power; one above or below needs no parentheses
+      int precedence = box == S.SubscriptBox || box == S.SuperscriptBox ? Precedence.POWER : 0;
+      return F.binaryAST2(box, standardFormRecursive(base, precedence, form, engine), F.$str(mark));
+    }
+
+    /**
+     * The boxes of the argument of <code>DisplayForm</code>: a box like <code>SqrtBox(...)</code>
+     * stays as it is, with the expressions among its arguments written in boxes.
+     */
+    private static IExpr displayBoxes(IExpr expr, IExpr form, EvalEngine engine) {
+      if (expr.isString()) {
+        return expr;
+      }
+      if (expr.isAST() && isBoxHead(expr.head())) {
+        return ((IAST) expr).map(x -> boxArgument(x, form, engine), 1);
+      }
+      return standardFormRecursive(expr, 0, form, engine);
+    }
+
+    /**
+     * An argument of a box: options stay, and the lists of rows and cells, like the ones of
+     * <code>GridBox</code>, stay lists.
+     */
+    private static IExpr boxArgument(IExpr arg, IExpr form, EvalEngine engine) {
+      if (arg.isRuleAST()) {
+        return arg;
+      }
+      if (arg.isList()) {
+        return ((IAST) arg).map(x -> boxArgument(x, form, engine), 1);
+      }
+      return displayBoxes(arg, form, engine);
+    }
+
+    /**
+     * A head like <code>SqrtBox</code>. <code>Checkbox</code> is a control and
+     * <code>UnitBox</code> is a function.
+     */
+    private static boolean isBoxHead(IExpr head) {
+      if (head instanceof IBuiltInSymbol) {
+        // the names of built-in symbols may be stored in lower case
+        return head != S.Checkbox && head != S.UnitBox
+            && ((ISymbol) head).getSymbolName().toLowerCase(Locale.US).endsWith("box");
+      }
+      return head.isSymbol() && ((ISymbol) head).getSymbolName().endsWith("Box");
+    }
+
     private static IExpr standardFormRecursive(final IExpr expr, final int precedence,
         final IExpr form, final EvalEngine engine) {
       IExpr boxes = upValueBoxes(expr, form, engine);
@@ -265,12 +371,28 @@ public class BoxesFunctions {
         return expr.first();
       }
       if (expr.isAST(S.HoldForm, 2)) {
-        // an invisible wrapper: TagBox keeps it for the way back, the front end shows the content
-        return F.binaryAST2(S.TagBox, heldBoxes(expr.first(), precedence, form, engine),
-            S.HoldForm);
+        // an invisible wrapper: TagBox keeps it for the way back, the front end shows the content;
+        // the parentheses the surrounding operator needs go outside the TagBox
+        IExpr held = heldBoxes(expr.first(), precedence, form, engine);
+        if (precedence > 0 && held.isAST(S.RowBox, 2) && held.first().isList()) {
+          IAST row = (IAST) held.first();
+          if (row.argSize() == 3 && row.arg1().equals(F.$str("("))
+              && row.arg3().equals(F.$str(")"))) {
+            IExpr bare = heldBoxes(expr.first(), 0, form, engine);
+            if (bare.equals(row.arg2())) {
+              return F.RowBox(
+                  F.list(F.$str("("), F.binaryAST2(S.TagBox, bare, S.HoldForm), F.$str(")")));
+            }
+          }
+        }
+        return F.binaryAST2(S.TagBox, held, S.HoldForm);
       }
       if (expr.isAST(S.Defer, 2)) {
         return heldBoxes(expr.first(), precedence, form, engine);
+      }
+      if (expr.isAST(S.DisplayForm, 2)) {
+        // the argument of DisplayForm is written in boxes already
+        return F.binaryAST2(S.TagBox, displayBoxes(expr.first(), form, engine), S.DisplayForm);
       }
       if (expr.isAST(S.TraditionalForm, 2)) {
         return F.ternaryAST3(S.TagBox,
@@ -334,6 +456,25 @@ public class BoxesFunctions {
           if (function.isPlus()) {
             return plusBox(function, precedence, form, engine);
           }
+          if (function.isAST1() && (function.isAST(S.Transpose)
+              || function.isAST(S.ConjugateTranspose)
+              || (form == S.TraditionalForm && function.isAST(S.Conjugate)))) {
+            // a postfix mark: the template of the superscript m^T, which is put in parentheses
+            // like a superscript; a sum, a product or another superscript in it is put in
+            // parentheses like the base of a power. Conjugate(z) is z^* in TraditionalForm only.
+            return F.ternaryAST3(S.TemplateBox,
+                F.list(powerBaseBox(function.arg1(), form, engine)),
+                F.$str(function.isAST(S.Transpose) ? "Transpose"
+                    : function.isAST(S.ConjugateTranspose) ? "ConjugateTranspose" : "Conjugate"),
+                F.Rule(S.SyntaxForm, S.SuperscriptBox));
+          }
+          if (function.isAST1() && function.head().isAST(S.Derivative, 2)
+              && function.arg1().isSymbol()) {
+            IExpr derivative = derivativeBox(function.head().first(), function.arg1(), form, engine);
+            if (derivative.isPresent()) {
+              return derivative;
+            }
+          }
           if (form == S.TraditionalForm) {
             IExpr traditional = traditionalLogicBox(function, precedence, form, engine);
             if (traditional.isPresent()) {
@@ -347,6 +488,14 @@ public class BoxesFunctions {
                       standardFormRecursive(function.arg1(), Precedence.TIMES + 1, form, engine),
                       standardFormRecursive(function.arg2(), Precedence.TIMES + 1, form, engine)),
                   F.$str("Mod"));
+            }
+            if (function.isAST(S.Function, 3)) {
+              // x |-> body and {x, y} |-> body, with the character \[Function]
+              return parenthesizeRow(F.RowBox(F.list(
+                  standardFormRecursive(function.arg1(), 0, form, engine), F.$str("\uF4A1"),
+                  standardFormRecursive(function.arg2(), Precedence.FUNCTION, form,
+                      engine))),
+                  Precedence.FUNCTION, precedence);
             }
           }
           if (function.isNot() && function.argSize() == 1) {
@@ -405,7 +554,9 @@ public class BoxesFunctions {
             }
           }
           IASTAppendable list = F.ListAlloc(4);
-          list.append(standardFormRecursive(function.head(), precedence, form, engine));
+          // a head which is an operator expression needs parentheses: (a+b)[c] isn't a+b[c]
+          list.append(
+              standardFormRecursive(function.head(), Precedence.APPLY_HEAD, form, engine));
           list.append("[");
           appendArgumentRow(list, function, form, engine);
           list.append("]");
@@ -496,6 +647,10 @@ public class BoxesFunctions {
 
     private static final ISymbol GRID_BOX_FRAME = S.initFinalHiddenSymbol("GridBoxFrame");
 
+    private static final ISymbol GRID_BOX_ALIGNMENT = S.initFinalHiddenSymbol("GridBoxAlignment");
+
+    private static final ISymbol GRID_BOX_SPACINGS = S.initFinalHiddenSymbol("GridBoxSpacings");
+
     /** The name of the option of a <code>GridBox</code> which draws lines between its cells. */
     private static final ISymbol GRID_BOX_DIVIDERS = S.initFinalHiddenSymbol("GridBoxDividers");
 
@@ -503,6 +658,29 @@ public class BoxesFunctions {
     private static IAST columnsAndRows(IExpr value) {
       return F.list(F.Rule(F.$str("Columns"), F.list(F.list(value))),
           F.Rule(F.$str("Rows"), F.list(F.list(value))));
+    }
+
+    /**
+     * Whether an option name is <code>symbol</code>, written as the symbol or as its name. The
+     * name is compared ignoring case, because a built-in symbol may be stored under its lower case
+     * name.
+     */
+    private static boolean isOptionName(IExpr name, ISymbol symbol) {
+      return name == symbol
+          || (name.isString() && name.toString().equalsIgnoreCase(symbol.getSymbolName()));
+    }
+
+    /**
+     * Append an option of a <code>Grid</code> or <code>Column</code> to its grid box: a frame around
+     * every cell is the grid box's own option, any other option is kept as it is and read back with
+     * the grid.
+     */
+    private static void appendGridOption(IASTAppendable gridBox, IExpr option) {
+      if (isOptionName(option.first(), S.Frame) && option.second() == S.All) {
+        gridBox.append(F.Rule(GRID_BOX_FRAME, columnsAndRows(S.True)));
+      } else {
+        gridBox.append(option);
+      }
     }
 
     /** The elementary functions <code>TraditionalForm</code> writes in lower case. */
@@ -1159,6 +1337,26 @@ public class BoxesFunctions {
             standardFormRecursive(ast.arg1(), Precedence.POWER, form, engine),
             scriptRow(ast, form, engine));
       }
+      if (ast.isAST1() && ast.head().isBuiltInSymbol()) {
+        // OverBar(x), SubPlus(x), ...: the mark is set above, below or beside the base
+        IAST markBox = markBox((IBuiltInSymbol) ast.head(), ast.arg1(), form, engine);
+        if (markBox != null) {
+          return markBox;
+        }
+      }
+      if (ast.isAST(S.AngleBracket)) {
+        // the arguments as a comma separated row between angle brackets
+        IASTAppendable arguments = F.ListAlloc(2 * ast.argSize());
+        for (int i = 1; i < ast.size(); i++) {
+          if (i > 1) {
+            arguments.append(F.$str(","));
+          }
+          arguments.append(standardFormRecursive(ast.get(i), 0, form, engine));
+        }
+        IExpr inner =
+            arguments.argSize() == 1 ? arguments.arg1() : F.unaryAST1(S.RowBox, arguments);
+        return F.unaryAST1(S.RowBox, F.list(F.$str("\u2329"), inner, F.$str("\u232A")));
+      }
       if (ast.isAST(S.SuperStar, 2) || ast.isAST(S.SuperDagger, 2)) {
         // x^* and x^†: the mark is the superscript
         return F.binaryAST2(S.SuperscriptBox,
@@ -1201,6 +1399,9 @@ public class BoxesFunctions {
         if (size.isReal()) {
           return F.binaryAST2(S.TemplateBox, F.list(size), F.$str("Spacer1"));
         }
+      }
+      if (ast.isAST(S.Column) && ast.argSize() >= 1 && ast.arg1().isList()) {
+        return columnBox(ast, form, engine);
       }
       if (ast.isAST(S.Row, 2) && ast.arg1().isList()) {
         // Row({e1, e2, ...}): the boxes of the elements side by side
@@ -1249,7 +1450,7 @@ public class BoxesFunctions {
           ast.isAST(S.Grid) && ast.argSize() >= 2 && ast.forAll(x -> x.isRuleAST(), 2);
       if (ast.isAST(S.TableForm, 2) || ast.isAST(S.Grid, 2) || gridWithOptions) {
         IExpr table = ast.arg1();
-        if (table.isList() && ((IAST) table).argSize() > 0) {
+        if (table.isList() && (table.argSize() > 0 || ast.isAST(S.Grid))) {
           IAST rows = (IAST) table;
           boolean matrix = rows.forAll(x -> x.isList());
           if (!matrix && ast.isAST(S.Grid)) {
@@ -1262,14 +1463,7 @@ public class BoxesFunctions {
             gridBox.append(gridRows);
             gridBox.append(F.Rule(S.AutoDelete, S.False));
             for (int i = 2; i < ast.size(); i++) {
-              IExpr option = ast.get(i);
-              if (option.first() == S.Frame && option.second() == S.All) {
-                // a frame around every cell
-                gridBox.append(F.Rule(GRID_BOX_FRAME, columnsAndRows(S.True)));
-              } else {
-                // any other option is kept as it is, and read back with the grid
-                gridBox.append(option);
-              }
+              appendGridOption(gridBox, ast.get(i));
             }
             gridBox.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));
             return F.binaryAST2(S.TagBox, gridBox, F.$str("Grid"));
@@ -1278,6 +1472,55 @@ public class BoxesFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /** A column has one cell per element, including elements which are themselves lists. */
+    private static @AllowNIL IExpr columnBox(IAST ast, IExpr form, EvalEngine engine) {
+      IExpr alignment = S.Left;
+      IExpr spacing = S.Automatic;
+      int optionStart = 2;
+      if (optionStart < ast.size() && !ast.get(optionStart).isRuleAST()) {
+        alignment = ast.get(optionStart++);
+      }
+      if (optionStart < ast.size() && !ast.get(optionStart).isRuleAST()) {
+        spacing = ast.get(optionStart++);
+      }
+      boolean baseStyle = false;
+      for (int i = optionStart; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (!option.isRuleAST()) {
+          return F.NIL;
+        }
+        if (isOptionName(option.first(), S.Alignment)) {
+          alignment = option.second();
+        } else if (isOptionName(option.first(), S.Spacings)) {
+          spacing = option.second();
+        } else if (isOptionName(option.first(), S.DefaultBaseStyle)) {
+          baseStyle = true;
+        }
+      }
+      IASTAppendable grid = F.ast(S.GridBox, ast.argSize() + 5);
+      grid.append(gridRows((IAST) ast.arg1(), false, form, engine));
+      grid.append(F.Rule(GRID_BOX_ALIGNMENT,
+          F.list(F.Rule(F.$str("Columns"), F.list(F.list(alignment))))));
+      if (!baseStyle) {
+        // the style of a column, unless the column names its own
+        grid.append(F.Rule(S.DefaultBaseStyle, F.$str("Column")));
+      }
+      for (int i = optionStart; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (!isOptionName(option.first(), S.Alignment)
+            && !isOptionName(option.first(), S.Spacings)) {
+          appendGridOption(grid, option);
+        }
+      }
+      grid.append(F.Rule(GRID_BOX_ITEM_SIZE, columnsAndRows(S.Automatic)));
+      if (spacing != S.Automatic) {
+        grid.append(F.Rule(GRID_BOX_SPACINGS,
+            F.list(F.Rule(F.$str("Columns"), F.list(F.list(S.Automatic))),
+                F.Rule(F.$str("Rows"), F.list(F.list(spacing))))));
+      }
+      return F.binaryAST2(S.TagBox, grid, F.$str("Column"));
     }
 
     /**
@@ -1449,14 +1692,42 @@ public class BoxesFunctions {
 
     /**
      * The base of a superscript. A base which is itself a superscript is put in parentheses, since
-     * <code>(a^b)^c</code> would otherwise read as <code>a^(b^c)</code>.
+     * <code>(a^b)^c</code> would otherwise read as <code>a^(b^c)</code>, and so is a factorial,
+     * whose <code>!</code> would otherwise carry the exponent.
      */
     private static IExpr powerBaseBox(IExpr base, IExpr form, EvalEngine engine) {
       IExpr box = standardFormRecursive(base, Precedence.POWER, form, engine);
-      if (box.isAST(S.SuperscriptBox)) {
+      if (box.isAST(S.SuperscriptBox) || isSuperscriptTemplate(box)
+          || base.isAST(S.Factorial, 2) || base.isAST(S.Factorial2, 2)) {
         return F.RowBox(F.list(F.$str("("), box, F.$str(")")));
       }
       return box;
+    }
+
+    /**
+     * <code>Derivative(n)(f)</code> of a function symbol as <code>f</code> with <code>n</code> prime
+     * marks, from the order <code>4</code> on with the order in parentheses.
+     *
+     * @return {@link F#NIL} for an order which is not a positive machine integer
+     */
+    private static @AllowNIL IExpr derivativeBox(IExpr order, IExpr f, IExpr form,
+        EvalEngine engine) {
+      int n = order.isInteger() ? order.toIntDefault() : -1;
+      if (n < 1) {
+        return F.NIL;
+      }
+      IExpr mark = n <= 3 ? F.$str("′".repeat(n))
+          : F.binaryAST2(S.TagBox,
+              F.RowBox(F.list(F.$str("("), F.$str(Integer.toString(n)), F.$str(")"))),
+              S.Derivative);
+      return F.ternaryAST3(S.SuperscriptBox, standardFormRecursive(f, Precedence.POWER, form, engine),
+          mark, F.Rule(S.MultilineFunction, S.None));
+    }
+
+    /** A template like the one of <code>Transpose(m)</code> which is set as a superscript. */
+    private static boolean isSuperscriptTemplate(IExpr box) {
+      return box.isAST(S.TemplateBox, 4) && box.last().isRuleAST()
+          && box.last().first() == S.SyntaxForm && box.last().second() == S.SuperscriptBox;
     }
 
     /** What <code>a^-n</code> reads as once it stands under the line of a fraction. */

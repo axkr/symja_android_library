@@ -66,6 +66,8 @@ final class UndertowLauncher {
           .addServlets(servlet("query", ajaxServlet).setLoadOnStartup(1).addMapping("/query/"),
               servlet("doc", AJAXDocServlet.class).addMapping("/doc/*"),
               servlet("search", AJAXSearchServlet.class).addMapping("/doc/search/"),
+              // the names of built-in symbols a cell is typing, see complete.js
+              servlet("complete", AJAXCompleteServlet.class).addMapping("/complete/"),
               servlet("notebook", AJAXNotebookServlet.class).addMapping("/notebook/"),
               servlet("manipulate", AJAXManipulateServlet.class).addMapping("/manipulate/"),
               servlet("dynamic", AJAXDynamicServlet.class).addMapping("/dynamic/"),

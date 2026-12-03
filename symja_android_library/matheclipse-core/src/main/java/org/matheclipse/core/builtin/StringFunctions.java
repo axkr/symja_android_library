@@ -26,6 +26,7 @@ import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.PackageUtil;
 import org.matheclipse.core.convert.AST2Expr;
@@ -1869,6 +1870,11 @@ public final class StringFunctions {
       S.StringTakeDrop.setEvaluator(new StringTakeDrop());
       S.StringReplacePart.setEvaluator(new StringReplacePart());
       S.StringTemplate.setEvaluator(new StringTemplate());
+      S.TemplateObject.setEvaluator(new StringTemplate(S.TemplateObject, Attribute.HOLDALLCOMPLETE));
+      S.FileTemplate.setEvaluator(new StringTemplate(S.FileTemplate, null));
+      S.XMLTemplate.setEvaluator(new StringTemplate(S.XMLTemplate, null));
+      S.TemplateExpression.setEvaluator(new TemplateHold(Attribute.HOLDALL));
+      S.TemplateSequence.setEvaluator(new TemplateHold(Attribute.HOLDFIRST));
       S.NeedlemanWunschSimilarity.setEvaluator(new AlignmentSimilarity(true));
       S.PalindromeQ.setEvaluator(new PalindromeQ());
       S.RemoveDiacritics.setEvaluator(new RemoveDiacritics());
@@ -2223,7 +2229,8 @@ public final class StringFunctions {
    * </pre>
    */
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringCases extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringCases extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -2340,7 +2347,8 @@ public final class StringFunctions {
     return F.NIL;
   }
 
-  private static class StringContainsQ extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringContainsQ extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -2390,7 +2398,8 @@ public final class StringFunctions {
    * </pre>
    */
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringCount extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringCount extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -2606,7 +2615,8 @@ public final class StringFunctions {
     }
   }
 
-  private static class StringFreeQ extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringFreeQ extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     private static @AllowNIL IExpr stringFreeQ(IAST ast, IExpr arg1, IExpr arg2, boolean ignoreCase,
         EvalEngine engine) {
@@ -3209,7 +3219,8 @@ public final class StringFunctions {
    * </code>
    * </pre>
    */
-  private static class StringMatchQ extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringMatchQ extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     // CPD-OFF evaluate prologues of sibling string builtins with different options
@@ -3361,7 +3372,8 @@ public final class StringFunctions {
     public void setUp(final ISymbol newSymbol) {}
   }
 
-  private static class StringPosition extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringPosition extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -3543,7 +3555,8 @@ public final class StringFunctions {
   }
 
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringReplace extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringReplace extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -3661,7 +3674,8 @@ public final class StringFunctions {
   /**
    * <code>StringDelete[s, p]</code> - the string with the matches of <code>p</code> removed.
    */
-  private static class StringDelete extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringDelete extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     // CPD-OFF evaluate prologues of sibling string builtins with different options
@@ -3703,7 +3717,8 @@ public final class StringFunctions {
    * rules replaced, the matches taken at every position, overlapping ones included.
    */
   // CPD-OFF evaluate prologues of sibling string builtins with different options
-  private static class StringReplaceList extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringReplaceList extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     protected @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -4265,7 +4280,8 @@ public final class StringFunctions {
     }
   }
 
-  private static class StringSplit extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringSplit extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
@@ -4554,13 +4570,40 @@ public final class StringFunctions {
     }
   }
 
+  /**
+   * A template object: <code>StringTemplate(...)</code>, <code>TemplateObject(...)</code>,
+   * <code>FileTemplate(...)</code> or <code>XMLTemplate(...)</code>. Applied to arguments it
+   * evaluates <code>TemplateApply(template, arguments)</code>.
+   */
   private static class StringTemplate extends AbstractFunctionEvaluator {
+
+    /** The head of the template. */
+    private final IBuiltInSymbol templateHead;
+
+    /** The attribute of the head, or <code>null</code>. */
+    private final Attribute attribute;
+
+    StringTemplate() {
+      this(S.StringTemplate, null);
+    }
+
+    StringTemplate(IBuiltInSymbol templateHead, Attribute attribute) {
+      this.templateHead = templateHead;
+      this.attribute = attribute;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      if (attribute != null) {
+        newSymbol.setAttributes(attribute);
+      }
+    }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
 
       final IExpr head = ast.head();
-      if (head.isAST(S.StringTemplate) && head.argSize() >= 1) {
+      if (head.isAST(templateHead) && head.argSize() >= 1) {
         if (ast.isAST1()) {
           return S.TemplateApply.of(engine, head, ast.arg1());
         }
@@ -4614,7 +4657,8 @@ public final class StringFunctions {
     }
   }
 
-  private static class StringTrim extends AbstractCoreFunctionOptionEvaluator {
+  private static class StringTrim extends AbstractCoreFunctionOptionEvaluator
+      implements IEvaluatedArguments {
 
     /** Whitespace at the ends, the no-break space and the other Unicode spaces included. */
     private static final java.util.regex.Pattern WHITESPACE_ENDS = java.util.regex.Pattern
@@ -4829,6 +4873,28 @@ public final class StringFunctions {
         IAST templateSlot = (IAST) expr;
         return replaceSingleTemplateSlot(map, templateSlot);
       }
+      if (expr.isAST(S.TemplateExpression, 2)) {
+        // the expression with its slots filled, evaluated
+        IExpr body = F.subst(expr.first(), x -> replaceTemplateSlotFunction(x, map));
+        return EvalEngine.get().evaluate(body);
+      }
+      if (expr.isAST(S.TemplateSequence, 3) || expr.isAST(S.TemplateSequence, 4)) {
+        // the template applied to each element, with the separator between them
+        EvalEngine engine = EvalEngine.get();
+        IExpr elements =
+            engine.evaluate(F.subst(expr.second(), x -> replaceTemplateSlotFunction(x, map)));
+        if (!elements.isList()) {
+          return F.NIL;
+        }
+        IASTAppendable sequence = F.ast(S.Sequence, 2 * elements.argSize());
+        for (int i = 1; i < elements.size(); i++) {
+          if (i > 1 && expr.argSize() == 3) {
+            sequence.append(((IAST) expr).arg3());
+          }
+          sequence.append(templateApplyTemplateSlot(expr.first(), ((IAST) elements).get(i)));
+        }
+        return sequence;
+      }
       return F.NIL;
     }
 
@@ -4892,8 +4958,57 @@ public final class StringFunctions {
         return templateWithDefaults((IAST) arg1, arg2, engine);
       } else if (arg1.isAST(S.StringTemplate) && arg1.argSize() > 1 && arg1.first().isString()) {
         return templateWithOptions((IAST) arg1, arg2, engine);
+      } else if (arg1.isAST(S.TemplateObject) && arg1.argSize() >= 1) {
+        // the held expression with its slots filled, evaluated
+        return engine.evaluate(templateApplyTemplateSlot(arg1.first(), arg2));
+      } else if ((arg1.isAST(S.FileTemplate) || arg1.isAST(S.XMLTemplate)) && arg1.argSize() >= 1) {
+        String text = arg1.isAST(S.XMLTemplate) && arg1.first().isString() ? arg1.first().toString()
+            : templateFileText(arg1.first(), engine);
+        if (text == null) {
+          return F.NIL;
+        }
+        if (arg1.isAST(S.XMLTemplate)) {
+          text = xmlSlots(text);
+        }
+        return Errors.templateApply(text, arg2);
       }
       return templateApplyTemplateSlot(arg1, arg2);
+    }
+
+    /** An XML slot element <code>&lt;wolfram:slot id="name"/&gt;</code> or with a body. */
+    private static final java.util.regex.Pattern XML_SLOT = java.util.regex.Pattern.compile(
+        "<wolfram:slot(?:\\s+id=\"([^\"]*)\")?\\s*(?:/>|>([^<]*)</wolfram:slot>)");
+
+    /** The XML template with its slot elements written as <code>`name`</code> slots. */
+    private static String xmlSlots(String xml) {
+      java.util.regex.Matcher slots = XML_SLOT.matcher(xml);
+      StringBuilder buf = new StringBuilder();
+      while (slots.find()) {
+        String name = slots.group(1) != null ? slots.group(1)
+            : slots.group(2) != null ? slots.group(2).trim() : "";
+        slots.appendReplacement(buf, java.util.regex.Matcher.quoteReplacement("`" + name + "`"));
+      }
+      slots.appendTail(buf);
+      return buf.toString();
+    }
+
+    /**
+     * The text of the template file - a file name or <code>File(name)</code> - or
+     * <code>null</code> if it can't be read.
+     */
+    private static String templateFileText(IExpr name, EvalEngine engine) {
+      if (name.isAST(S.File, 2)) {
+        name = name.first();
+      }
+      if (!name.isString() || !Config.isFileSystemEnabled(engine)) {
+        return null;
+      }
+      try {
+        return java.nio.file.Files.readString(java.nio.file.Path.of(name.toString()),
+            java.nio.charset.StandardCharsets.UTF_8);
+      } catch (java.io.IOException | RuntimeException e) {
+        return null;
+      }
     }
 
     /**
@@ -4982,6 +5097,29 @@ public final class StringFunctions {
     }
   }
 
+  /**
+   * <code>TemplateExpression(expr)</code> and <code>TemplateSequence(t, list)</code> - parts of a
+   * template which are evaluated when the template is applied.
+   */
+  private static class TemplateHold extends AbstractCoreFunctionEvaluator {
+
+    private final Attribute attribute;
+
+    TemplateHold(Attribute attribute) {
+      this.attribute = attribute;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return F.NIL;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(attribute);
+    }
+  }
+
   private static class TemplateIf extends AbstractFunctionEvaluator {
 
     @Override
@@ -5063,6 +5201,12 @@ public final class StringFunctions {
     private static void text(IExpr expr, TextFormat format, StringBuilder buf) {
       if (expr.isString()) {
         buf.append(expr.toString());
+      } else if (expr.isQuantity()
+          && org.matheclipse.core.units.Units.isKnownUnit(expr.second())) {
+        IExpr magnitude = expr.first();
+        text(magnitude.isFraction() ? EvalEngine.get().evalN(magnitude) : magnitude, format, buf);
+        buf.append(' ').append(
+            org.matheclipse.core.units.Units.renderUnit(expr.second(), "Abbreviation"));
       } else if (format.booleans != null && (expr.isTrue() || expr.isFalse())) {
         buf.append(expr.isTrue() ? format.booleans[0] : format.booleans[1]);
       } else if (expr.isAST(S.Missing)) {
@@ -5674,6 +5818,7 @@ public final class StringFunctions {
           false, true, significantFigures - 1, significantFigures + 1);
       factory.setIgnoreNewLine(true);
       factory.setGraphicsPlaceholder(true);
+      factory.setQuantityUnitNames(true);
       return factory.convert(buf, expr) ? buf.toString() : IStringX.inputForm(expr);
     }
 
@@ -5683,6 +5828,11 @@ public final class StringFunctions {
      * @return {@link F#NIL} if <code>form</code> isn't a supported output form
      */
     private static @AllowNIL IExpr toStringForm(IExpr expr, IExpr form, EvalEngine engine) {
+      // a quantity is written with the name of its unit, like ToString(expr) writes it; everything
+      // else keeps the OutputForm layout below, with x < y spaced
+      if (form == S.OutputForm && (expr.isQuantity() || expr.has(x -> x.isQuantity(), true))) {
+        return F.stringx(outputForm(formatValues(expr, engine, 0)));
+      }
       if (form == S.StandardForm) {
         if (expr.isString()) {
           return expr;
@@ -5856,7 +6006,7 @@ public final class StringFunctions {
    * </pre>
    */
   private static final class UpperCaseQ extends AbstractCoreFunctionEvaluator
-      implements Predicate<IExpr>, IPredicate {
+      implements Predicate<IExpr>, IPredicate, IEvaluatedArguments {
 
     /** {@inheritDoc} */
     @Override

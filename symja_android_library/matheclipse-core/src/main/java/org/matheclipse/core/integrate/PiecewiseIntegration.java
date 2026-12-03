@@ -66,6 +66,38 @@ public final class PiecewiseIntegration {
   private PiecewiseIntegration() {}
 
   /**
+   * The box, triangle, ramp and clipping functions of <code>x</code> written with
+   * <code>UnitStep, Abs, Max, Min</code>, else {@link F#NIL}.
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr boxForm(IExpr e, IExpr x) {
+    if (!e.isAST() || e.argSize() < 1 || ((IAST) e).arg1().isFree(x, true)) {
+      return F.NIL;
+    }
+    IAST ast = (IAST) e;
+    IExpr u = ast.arg1();
+    if (ast.argSize() == 1) {
+      if (ast.isAST(S.UnitBox) || ast.isAST(S.HeavisidePi)) {
+        // 1 inside of (-1/2, 1/2)
+        return F.Times(F.UnitStep(F.Plus(F.C1D2, u)), F.UnitStep(F.Subtract(F.C1D2, u)));
+      }
+      if (ast.isAST(S.UnitTriangle) || ast.isAST(S.HeavisideLambda)) {
+        return F.Max(F.C0, F.Subtract(F.C1, F.Abs(u)));
+      }
+      if (ast.isAST(S.Ramp)) {
+        return F.Max(F.C0, u);
+      }
+      if (ast.isAST(S.Clip)) {
+        return F.Max(F.CN1, F.Min(F.C1, u));
+      }
+    } else if (ast.isAST(S.Clip, 3) && ast.arg2().isList2()) {
+      IAST bounds = (IAST) ast.arg2();
+      return F.Max(bounds.arg1(), F.Min(bounds.arg2(), u));
+    }
+    return F.NIL;
+  }
+
+  /**
    * <code>Integrate(f, {x, lower, upper})</code> for a piecewise defined <code>f</code>.
    *
    * @return {@link F#NIL} if <code>f</code> isn't piecewise defined in <code>x</code>, a limit
@@ -75,6 +107,9 @@ public final class PiecewiseIntegration {
   public static IExpr integrate(IExpr f, IExpr x, IExpr lower, IExpr upper, EvalEngine engine) {
     if (!x.isSymbol()) {
       return F.NIL;
+    }
+    if (f.has(e -> boxForm(e, x).isPresent(), true)) {
+      f = engine.evaluate(F.subst(f, e -> boxForm(e, x)));
     }
     if (f.has(e -> isIfIn(e, x), true)) {
       // If(c, a, b) with a condition on x is the piecewise function Piecewise({{a, c}}, b)

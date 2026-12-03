@@ -281,8 +281,11 @@ public class Plot3D extends AbstractFunctionOptionEvaluator {
     }
 
     GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colors != null);
-    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, options[X_PLOT_STYLE]),
-        options[X_MESH]);
+    // MeshShading paints the bands between the lines of mesh functions
+    boolean shaded =
+        Plot3DTools.meshShades(options[Plot3DTools.X_MESH_FUNCTIONS], options[X_MESH]);
+    Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(index, options[X_PLOT_STYLE],
+        shaded ? options[Plot3DTools.X_MESH_SHADING] : S.None), options[X_MESH]);
     // explicit mesh functions draw the mesh in place of the sampling grid's lines, not beside them
     IExpr meshFunctions = options[Plot3DTools.X_MESH_FUNCTIONS];
     meshFunctions = Plot3DTools.coordinateMeshFunctions(meshFunctions, options[X_MESH]);

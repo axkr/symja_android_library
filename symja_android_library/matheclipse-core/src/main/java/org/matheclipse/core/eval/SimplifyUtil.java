@@ -1303,6 +1303,21 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   /**
+   * Test if <code>expr</code> is real, by itself or under the assumptions of the evaluation. A
+   * numeric expression counts only if it is real by itself.
+   */
+  private boolean isProvablyReal(IExpr expr) {
+    if (expr.isRealResult()) {
+      return true;
+    }
+    if (fEngine.getAssumptions() == null || expr.isNumericFunction(true)) {
+      return false;
+    }
+    return fRealCache.computeIfAbsent(expr,
+        e -> fEngine.evalTrue(F.Refine(F.Element(e, S.Reals))));
+  }
+
+  /**
    * Decide whether <code>Log(z) + Log(w) == Log(z*w)</code> holds, and return the evaluated product
    * if it does.
    *
@@ -1339,6 +1354,12 @@ public class SimplifyUtil extends VisitorExpr {
    */
   private boolean isNotNegativeReal(IExpr z) {
     if (z.isPositiveResult()) {
+      return true;
+    }
+    if (z.isPower() && z.exponent().isInteger() && ((IInteger) z.exponent()).isEven()
+        && isProvablyReal(z.base())) {
+      // an even power of a real number is not negative: Log(Sec(u)^2) + Log(Cos(u)^2) folds for a
+      // real u only; for Re(u) == Pi/2 and Im(u) != 0 the square Cos(u)^2 is a negative real
       return true;
     }
     if (!z.isNumericFunction(true)) {
@@ -1433,6 +1454,9 @@ public class SimplifyUtil extends VisitorExpr {
 
   /** The results of {@link #isProvablyPositive(IExpr)} under the assumptions of this call. */
   private final Map<IExpr, Boolean> fPositiveCache = new HashMap<>();
+
+  /** Memoizes {@link #isProvablyReal(IExpr)} under the assumptions of the evaluation. */
+  private final Map<IExpr, Boolean> fRealCache = new HashMap<>();
 
   private IExpr eval(IExpr a) {
     return fEngine.evaluate(a);
@@ -1693,10 +1717,180 @@ public class SimplifyUtil extends VisitorExpr {
     return !fFullSimplifyFunction && hasNestedSquareRoot(expr) && !hasNestedSquareRoot(rewritten);
   }
 
+  /** The time for the proof that a sum of radicals is zero. */
+  private static final long ALGEBRAIC_ZERO_MILLIS = 1000L;
+
+  /** The largest sum of radicals which is tested for zero. */
+  private static final int ALGEBRAIC_ZERO_LEAFCOUNT = 120;
+
+  /** The largest denominator of a rational number a sum of radicals is tested for. */
+  private static final int ALGEBRAIC_RATIONAL_DENOMINATOR = 10000;
+
+  /**
+   * The sum with its summands which are radicals of rational numbers replaced by the rational
+   * number they add up to: <code>Sqrt(1+Sqrt(2))-(3+2*Sqrt(2))^(1/4)</code> is <code>0</code> in
+   * <code>x+5+Sqrt(1+Sqrt(2))-(3+2*Sqrt(2))^(1/4)</code>, which is <code>x+5</code>.
+   *
+   * @return {@link F#NIL} if there are no such summands
+   */
+  private @AllowNIL IExpr withoutAlgebraicZero(IAST plusAST) {
+    IASTAppendable radicals = F.PlusAlloc(plusAST.size());
+    IASTAppendable rest = F.PlusAlloc(plusAST.size());
+    plusAST.forEach(
+        x -> (!x.isRational() && isAlgebraicConstant(x) ? radicals : rest).append(x));
+    if (radicals.argSize() < 2) {
+      return F.NIL;
+    }
+    IExpr value = algebraicRationalValue(radicals);
+    if (value.isNIL()) {
+      return F.NIL;
+    }
+    if (!value.isZero()) {
+      rest.append(value);
+    }
+    return rest.isAST0() ? F.C0 : eval(rest.oneIdentity0());
+  }
+
+  /**
+   * The rational number which a variable free sum of radicals of rational numbers is. A sum which
+   * is near a rational number with a small denominator is proved to be it by its minimal
+   * polynomial (<code>RootReduce</code>), under a time limit.
+   *
+   * @return {@link F#NIL} if the sum isn't shown to be rational
+   */
+  private @AllowNIL IExpr algebraicRationalValue(IAST plusAST) {
+    if (plusAST.leafCount() > ALGEBRAIC_ZERO_LEAFCOUNT
+        || !plusAST.has(x -> x.isPower() && !x.exponent().isInteger(), false)) {
+      return F.NIL;
+    }
+    try {
+      org.hipparchus.complex.Complex value = plusAST.evalfc();
+      double scale = 0.0;
+      for (int i = 1; i < plusAST.size(); i++) {
+        scale += plusAST.get(i).evalfc().norm();
+      }
+      double tolerance = 1.0e-10 * scale;
+      if (!(Math.abs(value.getImaginary()) <= tolerance)) {
+        return F.NIL;
+      }
+      double real = value.getReal();
+      if (!(Math.abs(real) <= tolerance)) {
+        org.hipparchus.fraction.Fraction nearest =
+            new org.hipparchus.fraction.Fraction(real, ALGEBRAIC_RATIONAL_DENOMINATOR);
+        if (!(Math.abs(nearest.doubleValue() - real) <= tolerance)) {
+          return F.NIL;
+        }
+      }
+      IExpr reduced =
+          TimeLimits.evaluateOrNil(F.Quiet(F.RootReduce(plusAST)), ALGEBRAIC_ZERO_MILLIS);
+      return reduced.isPresent() && reduced.isRational() ? reduced : F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * A root of a positive sum of radicals of rational numbers, other than a square root, written
+   * with square roots only: <code>(7+5*Sqrt(2))^(1/3) == 1+Sqrt(2)</code>,
+   * <code>(3+2*Sqrt(2))^(1/4) == Sqrt(1+Sqrt(2))</code>. The root of a negative radicand, and a
+   * root which needs a cube or higher root, like <code>(8+6*3^(1/3)+6*3^(2/3))^(1/3)</code>, stay.
+   *
+   * @return {@link F#NIL} if the root isn't denested
+   */
+  private @AllowNIL IExpr denestedHigherRoot(IAST powerAST) {
+    IExpr base = powerAST.base();
+    if (!base.isAST() || powerAST.leafCount() > ALGEBRAIC_ZERO_LEAFCOUNT
+        || !isAlgebraicConstant(base) || !isInQuadraticField(base)) {
+      // only a radicand a+b*Sqrt(d) goes through RootReduce: the root of another radicand is
+      // seldom written with square roots, and RootReduce of it may take long
+      return F.NIL;
+    }
+    try {
+      org.hipparchus.complex.Complex radicand = base.evalfc();
+      if (radicand.getImaginary() != 0.0 || !(radicand.getReal() > 0.0)) {
+        return F.NIL;
+      }
+      IExpr denested = TimeLimits
+          .evaluateOrNil(F.Quiet(F.ToRadicals(F.RootReduce(powerAST))), ALGEBRAIC_ZERO_MILLIS);
+      if (denested.isNIL() || denested.equals(powerAST)
+          || denested.has(SimplifyUtil::isRootAboveSquareRoot, true)) {
+        return F.NIL;
+      }
+      org.hipparchus.complex.Complex value = powerAST.evalfc();
+      if (!(denested.evalfc().subtract(value).norm() <= 1.0e-10 * value.norm())) {
+        return F.NIL;
+      }
+      return denested;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * Is the variable free expression a number of a quadratic field: all its radicals are square
+   * roots <code>d^(k/2)</code> of one rational number <code>d</code>?
+   */
+  private static boolean isInQuadraticField(IExpr expr) {
+    java.util.Set<IExpr> radicands = new java.util.HashSet<IExpr>();
+    boolean otherRadical = expr.has(x -> {
+      if (!x.isPower()) {
+        return false;
+      }
+      if (x.base().isRational() && x.exponent().isFraction()
+          && ((IFraction) x.exponent()).denominator().equals(F.C2)) {
+        radicands.add(x.base());
+        return radicands.size() > 1;
+      }
+      return true;
+    }, false);
+    return !otherRadical && radicands.size() == 1;
+  }
+
+  /** A <code>Root</code> object or a power whose exponent isn't an integer or a half integer. */
+  private static boolean isRootAboveSquareRoot(IExpr expr) {
+    if (expr == S.Root || expr == S.RootSum) {
+      return true;
+    }
+    if (expr.isPower() && expr.exponent().isFraction()) {
+      return !((IFraction) expr.exponent()).denominator().equals(F.C2);
+    }
+    return expr.isPower() && !expr.exponent().isRational();
+  }
+
+  /** Rational numbers, also complex ones, and their sums, products and rational powers. */
+  private static boolean isAlgebraicConstant(IExpr expr) {
+    if (expr.isNumber()) {
+      return expr.isRational() || (expr.isComplex() && expr.isExactNumber());
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(SimplifyUtil::isAlgebraicConstant);
+    }
+    if (expr.isPower()) {
+      return expr.exponent().isRational() && isAlgebraicConstant(expr.base());
+    }
+    return false;
+  }
+
   /** A square root whose radicand has a square root. */
   private static boolean hasNestedSquareRoot(IExpr expr) {
     return expr.has(
         x -> x.isHalfIntegerPower() && x.base().has(IExpr::isHalfIntegerPower, true), true);
+  }
+
+  /**
+   * Can <code>a^c*b^c</code> be written as <code>(a*b)^c</code>? For an integer <code>c</code>, or
+   * if <code>a</code> or <code>b</code> is a nonnegative real, or if <code>a+b</code> is: then the
+   * arguments of <code>a</code> and <code>b</code> add up to an argument in <code>(-Pi, Pi]</code>.
+   * Without that <code>Sqrt(x-1)*Sqrt(x+1)</code> is <code>-Sqrt(x^2-1)</code> at <code>x=-2</code>,
+   * and <code>Sqrt(-2-x)*Sqrt(-2+x)</code> is <code>-Sqrt(4-x^2)</code> at <code>x=0</code>.
+   */
+  private boolean powersMerge(IExpr a, IExpr b, IExpr exponent) {
+    if (exponent.isInteger() || a.isNonNegativeResult() || b.isNonNegativeResult()) {
+      return true;
+    }
+    return eval(F.Plus(a, b)).isNonNegativeResult();
   }
 
   /**
@@ -1766,7 +1960,8 @@ public class SimplifyUtil extends VisitorExpr {
           IExpr rhs = timesAST.get(i + 1);
           if (rhs.isPower() && rhs.exponent().equals(exponent) //
               && ((fFullSimplify && rhs.base().isAST())
-                  || (rhs.base().isPlus() && rhs.base().first().equals(base.first())))) {
+                  || (rhs.base().isPlus() && rhs.base().first().equals(base.first())))
+              && powersMerge(base, rhs.base(), exponent)) {
             if (fFullSimplify) {
               IAST test = F.Times(base, rhs.base());
               long minCounter = fComplexityFunction.apply(test);
@@ -3644,6 +3839,40 @@ public class SimplifyUtil extends VisitorExpr {
         Errors.rethrowsInterruptException(rex);
       }
     }
+    if ((ast.isPlus() || ast.isTimes()) && ast.isNumericFunction(true)) {
+      // an algebraic constant which is a rational number, like Cos(Pi/7)-Cos(2*Pi/7)+Cos(3*Pi/7)
+      temp = rationalAlgebraicConstant(ast);
+      if (temp.isPresent()) {
+        return temp;
+      }
+    }
+    if (!fFullSimplify && (ast.isPlus() || ast.isTimes()) && GammaSimp.isCandidate(ast)) {
+      // a quotient of Gamma values of a variable-free factor, like Gamma(2/3)/Gamma(5/3); a
+      // variable-free expression as a whole gets these rewrites from Simplify itself
+      try {
+        temp = gammaQuotientOfConstants(ast);
+        if (temp.isPresent() && !temp.equals(ast) && sResult.checkLess(temp)) {
+          if (temp.isPlus() || temp.isTimes()) {
+            ast = (IASTMutable) temp;
+          } else {
+            return temp;
+          }
+        }
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+      }
+    }
+    if ((ast.isPlus() || ast.isTimes()) && Hypergeometric2F1BetaFamily.isCandidate(ast, fEngine)) {
+      // F(a,b;b+1;z) beside its derivative F(a+1,b+1;b+2;z): one first order relation joins them
+      temp = hypergeometricBetaFamily(ast, sResult);
+      if (temp.isPresent()) {
+        if (temp.isPlus() || temp.isTimes()) {
+          ast = (IASTMutable) temp;
+        } else {
+          return temp;
+        }
+      }
+    }
     if (ast.isPower() || ast.isTimes()) {
       temp = negativeBaseExponentSplit(ast);
       // ties are taken: (-1)^(1+x)*a and -(-1)^x*a cost the same, the number goes out front
@@ -3682,6 +3911,261 @@ public class SimplifyUtil extends VisitorExpr {
     }
     functionExpand(ast, sResult);
     return sResult.result;
+  }
+
+  /**
+   * The value of an algebraic constant if it is a rational number: a constant of trigonometric
+   * functions of rational multiples of <code>Pi</code>, see {@link RationalAngleConstants}, or one
+   * with <code>Root</code> objects, whose minimal polynomial is linear. Both decisions are exact.
+   *
+   * @return the rational value or {@link F#NIL}
+   */
+  private @AllowNIL IExpr rationalAlgebraicConstant(IAST ast) {
+    final boolean trigonometric = RationalAngleConstants.isCandidate(ast);
+    if (!trigonometric
+        && (ast.leafCount() > 400 || ast.isFree(x -> x.isAST(S.Root), true))) {
+      return F.NIL;
+    }
+    // a step on the way: a constant which takes too long keeps its form
+    return TimeLimits.callOrNil(fEngine, () -> {
+      try {
+        if (trigonometric) {
+          return RationalAngleConstants.rationalValue(ast, fEngine);
+        }
+        IExpr reduced = eval(F.Quiet(F.RootReduce(ast)));
+        return reduced.isRational() ? reduced : F.NIL;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+    }, ALGEBRAIC_ZERO_MILLIS);
+  }
+
+  /**
+   * The Gamma quotients of a variable-free sum or product, or of the variable-free factors of a
+   * product, combined: <code>5/4*Gamma(5/4)/Gamma(9/4)</code> is <code>1</code>.
+   *
+   * @return the evaluated result or {@link F#NIL} if there are no such factors
+   */
+  private @AllowNIL IExpr gammaQuotientOfConstants(IAST ast) {
+    if (ast.isNumericFunction(true)) {
+      return eval(GammaSimp.combsimp(ast));
+    }
+    if (!ast.isTimes()) {
+      return F.NIL;
+    }
+    IASTAppendable constants = F.TimesAlloc(ast.argSize());
+    IASTAppendable rest = F.TimesAlloc(ast.argSize());
+    for (IExpr factor : ast) {
+      (factor.isNumericFunction(true) ? constants : rest).append(factor);
+    }
+    if (constants.argSize() < 2 || !GammaSimp.isCandidate(constants)) {
+      return F.NIL;
+    }
+    IExpr combined = eval(GammaSimp.combsimp(constants));
+    if (combined.equals(constants)) {
+      return F.NIL;
+    }
+    return eval(F.Times(combined, rest));
+  }
+
+  /**
+   * A sum with <code>Sinc(u)</code> beside a trigonometric function of the same <code>u</code>, or
+   * with an inverse hyperbolic function beside a <code>Log</code>, or with a root of a sum with a
+   * rational content: the first written as <code>Sin(u)/u</code>, the second as the logarithm which
+   * it is for every complex argument (<code>ArcSinh(u) == Log(u + Sqrt(1 + u^2))</code>), the third
+   * with the content taken out, so that the terms can cancel.
+   *
+   * @return <code>0</code> or a smaller sum, otherwise {@link F#NIL}
+   */
+  private @AllowNIL IExpr elementaryForms(IASTMutable plusAST, SimplifiedResult sResult) {
+    if (plusAST.leafCount() > 1000) {
+      return F.NIL;
+    }
+    final java.util.Set<IExpr> trigArguments = new java.util.HashSet<IExpr>();
+    final boolean[] found = new boolean[4];
+    final java.util.Set<IExpr> radicands = new java.util.HashSet<IExpr>();
+    plusAST.isFree(e -> {
+      if (e.isPower() && e.exponent().isFraction() && e.base().isPlus()) {
+        radicands.add(e.base());
+      } else if (e.isAST1()) {
+        IExpr h = e.head();
+        if (h == S.Sinc) {
+          found[0] = true;
+        } else if (h == S.Sin || h == S.Cos || h == S.Tan || h == S.Cot || h == S.Csc
+            || h == S.Sec) {
+          trigArguments.add(e.first());
+        } else if (h == S.ArcSinh || h == S.ArcCosh || h == S.ArcTanh || h == S.ArcCoth) {
+          found[1] = true;
+        } else if (h == S.Log) {
+          found[2] = true;
+        }
+      }
+      return false;
+    }, true);
+    final boolean sinc = found[0] && !trigArguments.isEmpty();
+    final boolean arcHyperbolic = found[1] && found[2];
+    // a root whose radicand without its content is the radicand of another root of the sum
+    final java.util.Map<IExpr, IExpr> contents = new java.util.HashMap<IExpr, IExpr>();
+    // every radicand without its content, computed once
+    final java.util.Map<IExpr, IExpr> primitives = new java.util.HashMap<IExpr, IExpr>();
+    if (radicands.size() >= 2) {
+      final java.util.Map<IExpr, IExpr> radicandContents = new java.util.HashMap<IExpr, IExpr>();
+      for (IExpr base : radicands) {
+        IExpr c = radicandContent(base);
+        if (c.isPresent()) {
+          radicandContents.put(base, c);
+          primitives.put(base, eval(F.Expand(F.Divide(base, c))));
+        } else {
+          primitives.put(base, base);
+        }
+      }
+      for (java.util.Map.Entry<IExpr, IExpr> entry : radicandContents.entrySet()) {
+        final IExpr base = entry.getKey();
+        final IExpr primitive = primitives.get(base);
+        if (radicands.contains(primitive) || primitives.entrySet().stream()
+            .anyMatch(other -> other.getKey() != base && primitive.equals(other.getValue()))) {
+          contents.put(base, entry.getValue());
+        }
+      }
+    }
+    final boolean content = !contents.isEmpty();
+    if (!sinc && !arcHyperbolic && !content) {
+      return F.NIL;
+    }
+    try {
+      IExpr rewritten = plusAST.replaceAll(e -> {
+        if (sinc && e.isAST(S.Sinc, 2) && trigArguments.contains(e.first())) {
+          return F.Times(F.Sin(e.first()), F.Power(e.first(), F.CN1));
+        }
+        if (arcHyperbolic && e.isAST1() && (e.isAST(S.ArcSinh, 2) || e.isAST(S.ArcCosh, 2)
+            || e.isAST(S.ArcTanh, 2) || e.isAST(S.ArcCoth, 2))) {
+          IExpr log = eval(F.TrigToExp(e));
+          return log.isFree(e.head(), true) ? log : F.NIL;
+        }
+        if (content && e.isPower() && e.exponent().isFraction()) {
+          IExpr c = contents.get(e.base());
+          if (c != null) {
+            return F.Times(F.Power(c, e.exponent()),
+                F.Power(primitives.get(e.base()), e.exponent()));
+          }
+        }
+        return F.NIL;
+      });
+      if (rewritten.isNIL()) {
+        return F.NIL;
+      }
+      IExpr evaluated = eval(rewritten);
+      for (IExpr candidate : new IExpr[] {evaluated, eval(F.Together(evaluated))}) {
+        if (candidate.isZero()) {
+          return candidate;
+        }
+        if (sResult.checkLess(candidate)) {
+          return sResult.result;
+        }
+      }
+      if (!arcHyperbolic && !sinc) {
+        return F.NIL;
+      }
+      // Log(1+u/2) beside Log(2+u): the logarithms cancel only over their content; Sin(u)*Cos(u)/u
+      // beside Sin(2*u)/u: the trigonometric functions cancel only after an expansion. The
+      // rewritten sum has no inverse hyperbolic function and no rewritten Sinc left for this step
+      IExpr simplified = simplifyWithTheseSettings(evaluated);
+      if (simplified.isZero() || sResult.checkLess(simplified)) {
+        return simplified.isZero() ? simplified : sResult.result;
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * A complete simplification of <code>expr</code> with the complexity function and the mode of
+   * this run; the assumptions are the engine's.
+   *
+   * @return the simplified expression, or <code>expr</code> itself if nothing is simpler
+   */
+  private IExpr simplifyWithTheseSettings(IExpr expr) {
+    // Not nested: the simplification can bring back the form which started it, as FullSimplify
+    // turns Log(5)+Log((1+Cos(x))/(1-Cos(x)))/2 back into Log(5)+ArcTanh(Cos(x)) for 0<x<Pi
+    if (IN_SIMPLIFY_WITH_THESE_SETTINGS.get()) {
+      return expr;
+    }
+    IN_SIMPLIFY_WITH_THESE_SETTINGS.set(Boolean.TRUE);
+    try {
+      IExpr simplified = simplifyStep(expr, F.NIL, fComplexityFunction,
+          fComplexityFunction.apply(expr), fFullSimplify, fFullSimplifyFunction, fNoApart,
+          fEngine);
+      return simplified.orElse(expr);
+    } finally {
+      IN_SIMPLIFY_WITH_THESE_SETTINGS.set(Boolean.FALSE);
+    }
+  }
+
+  /** Set while {@link #simplifyWithTheseSettings(IExpr)} runs on this thread. */
+  private static final ThreadLocal<Boolean> IN_SIMPLIFY_WITH_THESE_SETTINGS =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  /**
+   * The positive rational content of a sum, the gcd of the numbers of its terms, if it isn't
+   * <code>1</code>: <code>(5+5*y^3)^(1/3) == 5^(1/3)*(1+y^3)^(1/3)</code> for every complex
+   * <code>y</code>.
+   *
+   * @return {@link F#NIL} for content <code>1</code> or a base which isn't a sum
+   */
+  private static @AllowNIL IExpr radicandContent(IExpr base) {
+    if (!base.isPlus() || base.argSize() > 32) {
+      return F.NIL;
+    }
+    IInteger numerator = F.C0;
+    IInteger denominator = F.C1;
+    for (IExpr term : (IAST) base) {
+      IExpr number = term.isRational() ? term
+          : term.isTimes() && term.first().isRational() ? term.first() : F.C1;
+      IRational r = ((IRational) number).abs();
+      numerator = numerator.gcd(r.numerator());
+      denominator = denominator.lcm(r.denominator());
+    }
+    IRational c = F.QQ(numerator, denominator);
+    return c.isOne() || c.isZero() ? F.NIL : c;
+  }
+
+  /**
+   * The calls <code>Hypergeometric2F1(a, b, b+1, z)</code> of <code>ast</code> written through
+   * one of them, see {@link Hypergeometric2F1BetaFamily}; as it evaluates, expanded or over a
+   * common denominator.
+   *
+   * @return the simplest of these forms if it is not larger than <code>ast</code>, otherwise
+   *         {@link F#NIL}
+   */
+  private @AllowNIL IExpr hypergeometricBetaFamily(IASTMutable ast, SimplifiedResult sResult) {
+    try {
+      IExpr rewritten = Hypergeometric2F1BetaFamily.rewrite(ast, fEngine);
+      if (rewritten.isNIL()) {
+        return F.NIL;
+      }
+      IExpr evaluated = eval(rewritten);
+      boolean found = false;
+      for (IExpr candidate : new IExpr[] {evaluated, eval(F.Expand(evaluated)),
+          eval(F.Together(evaluated))}) {
+        if (candidate.isZero()) {
+          return candidate;
+        }
+        found |= sResult.checkLessEqual(candidate);
+      }
+      // the relations bring Gamma quotients and powers together which only the rewrites of the
+      // whole expression simplify; the joined calls leave no second member for this step
+      IExpr simplified = simplifyWithTheseSettings(evaluated);
+      if (simplified.isZero()) {
+        return simplified;
+      }
+      found |= sResult.checkLessEqual(simplified);
+      return found ? sResult.result : F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
   }
 
   /**
@@ -3737,7 +4221,17 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   private IExpr visitPlus(IASTMutable plusAST, SimplifiedResult sResult) {
-    IExpr temp = tryArg1IsOnePlus(plusAST, sResult);
+    if (fFullSimplifyFunction) {
+      IExpr withoutZero = withoutAlgebraicZero(plusAST);
+      if (withoutZero.isPresent()) {
+        return withoutZero;
+      }
+    }
+    IExpr temp = elementaryForms(plusAST, sResult);
+    if (temp.isPresent()) {
+      return temp;
+    }
+    temp = tryArg1IsOnePlus(plusAST, sResult);
     if (temp.isPresent()) {
       return temp;
     }
@@ -3812,11 +4306,17 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   private @AllowNIL IExpr visitPower(IAST powerAST, SimplifiedResult sResult) {
+    if (fFullSimplifyFunction && powerAST.exponent().isFraction()
+        && !powerAST.exponent().equals(F.C1D2)) {
+      // other roots are denested only into square roots, see denestedHigherRoot()
+      IExpr denested = denestedHigherRoot(powerAST);
+      if (denested.isPresent() && sResult.checkLessPlusTimesPower(denested)) {
+        return denested;
+      }
+    }
     if (fFullSimplify && powerAST.exponent().equals(F.C1D2) && !powerAST.base().isRational()
         && powerAST.base().isAST()) {
-      // a nested square root of a field of radicals: Sqrt(c)*A/B with A, B in that field. Cube
-      // and higher roots stay as they are: (8+6*3^(1/3)+6*3^(2/3))^(1/3) isn't written as
-      // 2^(1/3)+6^(1/3)
+      // a nested square root of a field of radicals: Sqrt(c)*A/B with A, B in that field
       IExpr denested = KummerDenest.denest(powerAST.base(), 2, fEngine);
       if (denested.isPresent() && !denestsInSimplify(powerAST, denested)
           && (denestedLoses(denested) ? sResult.checkLess(denested)

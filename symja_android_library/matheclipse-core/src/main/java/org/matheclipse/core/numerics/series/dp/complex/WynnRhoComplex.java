@@ -25,6 +25,13 @@ public final class WynnRhoComplex extends OsadaAdaptiveAlgorithmComplex {
     super(tolerance, maxIters, patience);
     myTab = new Complex[2][maxIters + 1];
     myTab2 = new Complex[2][maxIters + 1];
+    // entries a transform stopped short of are zero, as in the real WynnRho, not null
+    for (Complex[] row : myTab) {
+      java.util.Arrays.fill(row, Complex.ZERO);
+    }
+    for (Complex[] row : myTab2) {
+      java.util.Arrays.fill(row, Complex.ZERO);
+    }
   }
 
   @Override

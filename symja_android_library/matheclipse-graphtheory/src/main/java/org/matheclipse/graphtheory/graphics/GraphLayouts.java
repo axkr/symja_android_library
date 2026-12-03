@@ -221,7 +221,7 @@ public final class GraphLayouts {
         return n < 2 ? automatic() : spiral();
       case "RadialEmbedding": {
         IExpr root = subOption(spec, "RootVertex");
-        return radial(root.isPresent() && index.containsKey(root) ? index.get(root) : center(),
+        return radialPieces(root.isPresent() && index.containsKey(root) ? index.get(root) : -1,
             subOption(spec, LAYER_SIZE_FUNCTION));
       }
       default:
@@ -1410,6 +1410,39 @@ public final class GraphLayouts {
       points[k][1] = radius * z;
     }
     return shiftToOrigin(points);
+  }
+
+  /**
+   * The radial drawing of every connected piece on its own, the pieces packed by
+   * {@link #packPieces(List, double[][], double[][])}.
+   *
+   * @param root the root of its piece or <code>-1</code>; every other piece hangs from its centre
+   * @param layerSizeFunction the function or {@link F#NIL}
+   */
+  private double[][] radialPieces(int root, IExpr layerSizeFunction) {
+    List<int[]> pieces = n > MAX_LAYERED_VERTICES ? null : components();
+    if (pieces == null || pieces.size() == 1) {
+      return radial(root >= 0 ? root : center(), layerSizeFunction);
+    }
+    pieces.sort(Comparator.comparingInt(piece -> piece[0]));
+    double[][] points = new double[n][];
+    double[][] sizes = new double[pieces.size()][];
+    for (int i = 0; i < pieces.size(); i++) {
+      EvalEngine.get().checkTimeLimit();
+      int[] piece = pieces.get(i);
+      GraphLayouts layouts = piece(piece);
+      int at = Arrays.binarySearch(piece, root);
+      double[][] piecePoints = layouts.radial(at >= 0 ? at : layouts.center(), layerSizeFunction);
+      double width = 0.0;
+      double height = 0.0;
+      for (int k = 0; k < piece.length; k++) {
+        points[piece[k]] = piecePoints[k];
+        width = Math.max(width, piecePoints[k][0]);
+        height = Math.max(height, piecePoints[k][1]);
+      }
+      sizes[i] = new double[] {width, height};
+    }
+    return packPieces(pieces, sizes, points);
   }
 
   /**

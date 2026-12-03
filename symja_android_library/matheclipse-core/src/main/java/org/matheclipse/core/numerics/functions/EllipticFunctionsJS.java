@@ -482,44 +482,114 @@ public class EllipticFunctionsJS extends JS {
   }
 
   public static Complex jacobiAmplitude(Complex x, Complex m) {
-
-    // if ( m > 1 || isComplex(x) || isComplex(m) ) {
-
-    if (m.getImaginary() == 0.0 && m.getReal() <= 1) {
-
-      Complex K = EllipticIntegralsJS.ellipticK(m.getReal());
-      long n = Math.round(x.getReal() / 2.0 / K.getReal()); // ??? getReal() inserted
-      x = x.subtract(2.0 * n * K.getReal());
-
-      if (m.getReal() < 0.0) {
-
-        Complex Kp = EllipticIntegralsJS.ellipticK(1 - m.getReal());
-        long p = Math.round(x.getImaginary() / 2.0 / Kp.getReal());
-
-        // bitwise test for odd integer
-        if ((p & 1) == 1) {
-          return jacobiSN(x, m).asin().negate().add(n * Math.PI);
-        }
-      }
-
-      return jacobiSN(x, m).asin().add(n * Math.PI);
+    if (m.getReal() > 1.0) {
+      return jacobiAmplitudeAboveOne(x, m);
+    }
+    if (x.getReal() < 0.0 || (x.getReal() == 0.0 && x.getImaginary() < 0.0)) {
+      // odd in x, which also settles the ties between Pi and -Pi on the imaginary axis
+      return jacobiAmplitude(x.negate(), m).negate();
     }
 
-    return jacobiSN(x, m).asin();
+    // am(x + 2 K) = am(x) + Pi moves x into the strip around 0; there the amplitude is the angle
+    // whose sine and cosine are sn and cn, which a shift by an imaginary period may both flip
+    Complex twoK = m.getImaginary() == 0.0
+        ? new Complex(2.0 * EllipticIntegralsJS.ellipticK(m.getReal()).getReal())
+        : EllipticIntegralsJS.ellipticK(m).multiply(2.0);
+    long n = Math.round(x.divide(twoK).getReal());
+    Complex y = x.subtract(twoK.multiply(n));
+    Complex amplitude = amplitudeOf(jacobiSN(y, m), jacobiCN(y, m)).add(n * Math.PI);
+    // the branch whose real part is nearest to Pi times the coordinate of x along 2 K
+    double alpha = latticeCoordinate(x, m, twoK);
+    long turns = Math.round((Math.PI * alpha - amplitude.getReal()) / (2.0 * Math.PI));
+    return turns == 0 ? amplitude : amplitude.add(2.0 * Math.PI * turns);
+  }
 
-    // }
+  /**
+   * The real coordinate <code>&alpha;</code> of <code>x = &alpha; 2K + &beta; 2iK'</code> in the
+   * period lattice, with <code>K = K(m)</code> and <code>iK' = i K(1 - m)</code>. For a real
+   * <code>m &lt; 0</code> the period is <code>iK' = K + i P</code> with
+   * <code>P = K(1/(1 - m))/&radic;(1 - m)</code>, the limit from <code>Im(m) &gt; 0</code>:
+   * <code>K(1 - m)</code> has its cut there, below it the period is <code>-K + i P</code>; for a
+   * real <code>m &ge; 0</code> it is imaginary and <code>&alpha; = Re(x)/(2K)</code>.
+   */
+  private static double latticeCoordinate(Complex x, Complex m, Complex twoK) {
+    if (m.getImaginary() == 0.0) {
+      double alpha = x.getReal() / twoK.getReal();
+      double mr = m.getReal();
+      if (mr >= 0.0 || x.getImaginary() == 0.0) {
+        return alpha;
+      }
+      double twoP =
+          2.0 * EllipticIntegralsJS.ellipticK(1.0 / (1.0 - mr)).getReal() / Math.sqrt(1.0 - mr);
+      return alpha - x.getImaginary() / twoP;
+    }
+    Complex twoIKp = EllipticIntegralsJS.ellipticK(Complex.ONE.subtract(m)).multiply(Complex.I)
+        .multiply(2.0);
+    double det = twoK.getReal() * twoIKp.getImaginary() - twoK.getImaginary() * twoIKp.getReal();
+    return (x.getReal() * twoIKp.getImaginary() - x.getImaginary() * twoIKp.getReal()) / det;
+  }
+
+  /**
+   * The angle with the sine <code>sn</code> and the cosine <code>cn</code> whose real part is in
+   * <code>(-&pi;, &pi;]</code>: <code>-i log(cn + i sn)</code>, which unlike the ArcSin of
+   * <code>sn</code> keeps its digits where <code>sn</code> is near <code>&plusmn;1</code>.
+   */
+  private static Complex amplitudeOf(Complex sn, Complex cn) {
+    return cn.add(sn.multiply(Complex.I)).log().multiply(Complex.I).negate();
+  }
+
+  /**
+   * The amplitude for a parameter with <code>Re(m) &gt; 1</code>, continuous with the real case
+   * <code>m &gt; 1</code>: with <code>&phi; = am(&radic;m x, 1/m)</code> the value is
+   * the angle with the sine <code>sin(&phi;)/&radic;m</code> and the cosine <code>cn(x, m)</code>
+   * plus <code>2&pi;</code> times the nearest integer of <code>Re(&phi;)/(2&pi;)</code>, odd in
+   * <code>x</code>.
+   */
+  private static Complex jacobiAmplitudeAboveOne(Complex x, Complex m) {
+    if (x.getReal() < 0.0 || (x.getReal() == 0.0 && x.getImaginary() < 0.0)) {
+      return jacobiAmplitudeAboveOne(x.negate(), m).negate();
+    }
+    Complex k = m.sqrt();
+    Complex outer = jacobiAmplitude(x.multiply(k), m.reciprocal());
+    long turns = Math.round(outer.getReal() / (2.0 * Math.PI));
+    return amplitudeOf(outer.sin().divide(k), jacobiCN(x, m)).add(2.0 * Math.PI * turns);
   }
 
   public static Complex jacobiAmplitude(double x, double m) {
     if (m > 1) {
-      return jacobiAmplitude(new Complex(x), new Complex(m));
+      return Complex.valueOf(jacobiAmplitudeAboveOne(x, m));
     }
 
     Complex K = EllipticIntegralsJS.ellipticK(m);
     long n = Math.round(x / 2.0 / K.getReal()); // ??? .getReal() inserted
     x = x - 2 * n * K.getReal(); // ??? .getReal() inserted
 
-    return Complex.valueOf(Math.asin(jacobiSN(x, m)) + (n * Math.PI));
+    // the angle from sn and cn keeps its digits where sn is near +-1
+    return Complex.valueOf(Math.atan2(jacobiSN(x, m), jacobiCN(x, m)) + (n * Math.PI));
+  }
+
+  /**
+   * The amplitude for a real parameter <code>m &gt; 1</code>, where <code>sn(x, m)</code> stays
+   * between <code>&plusmn;1/&radic;m</code>: the angle <code>arcsin(sn(|x|, m))</code> taken in
+   * <code>[0, 2&pi;)</code> plus <code>2&pi;</code> for every full real period
+   * <code>4 K(1/m)/&radic;m</code> of <code>sn</code> in <code>|x|</code>, odd in <code>x</code>.
+   * Uses <code>sn(x, m) = sn(&radic;m x, 1/m)/&radic;m</code>.
+   */
+  private static double jacobiAmplitudeAboveOne(double x, double m) {
+    if (x == 0.0) {
+      return x;
+    }
+    double k = Math.sqrt(m);
+    double reciprocal = 1.0 / m;
+    double w = k * Math.abs(x);
+    double period = 4.0 * EllipticIntegralsJS.ellipticK(reciprocal).getReal();
+    double n = Math.floor(w / period);
+    double amplitude = Math.asin(jacobiSN(w - n * period, reciprocal) / k);
+    if (amplitude < 0.0) {
+      amplitude += 2.0 * Math.PI;
+    }
+    amplitude += 2.0 * Math.PI * n;
+    return x < 0.0 ? -amplitude : amplitude;
   }
 
   private static Complex cubicTrigSolution(Complex p, Complex q, int n) {

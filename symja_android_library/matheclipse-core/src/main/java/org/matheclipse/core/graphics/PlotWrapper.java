@@ -128,6 +128,25 @@ public final class PlotWrapper {
   }
 
   /**
+   * Whether the unevaluated item is <code>Evaluate(...)</code>, also inside display wrappers like
+   * <code>Style(Evaluate(...), Thick)</code>; it then stands for its value.
+   */
+  public static boolean isEvaluateWrapped(IExpr item) {
+    IExpr x = item;
+    while (x != null && x.isPresent()) {
+      if (x.isAST(S.Evaluate, 2)) {
+        return true;
+      }
+      IExpr stripped = strip(x);
+      if (stripped == x) {
+        return false;
+      }
+      x = stripped;
+    }
+    return false;
+  }
+
+  /**
    * The plot call with the display wrappers removed from its first argument, so that the shape
    * tests read the data itself.
    *
@@ -241,9 +260,64 @@ public final class PlotWrapper {
 
     private final IExpr[] tooltips;
 
-    private Curves(IAST functions, IExpr[] tooltips) {
+    /**
+     * The style group of each curve, indexed from 1: the curves of one function share it, the
+     * entries of a list written out have one each.
+     */
+    private final int[] groups;
+
+    /** Whether each function was written as a list of curves in the call, indexed from 1. */
+    private final boolean[] written;
+
+    private Curves(IAST functions, IExpr[] tooltips, int[] groups, boolean[] written) {
       this.functions = functions;
       this.tooltips = tooltips;
+      this.groups = groups;
+      this.written = written;
+    }
+
+    /**
+     * These curves with their style groups read from the first argument as the call wrote it: a
+     * function there whose value is a list, like <code>Table(j*x, {j, 3})</code>, is one group for
+     * all its curves, a list written out is a group per entry.
+     *
+     * @param held the unevaluated first argument of the plot
+     */
+    public Curves heldAs(IExpr held) {
+      IExpr list = strip(held);
+      if (list.isSymbol() || isEvaluateWrapped(held)) {
+        // a symbol stands for its value, as Evaluate(...) does: a curve per entry
+        return this;
+      }
+      int[] heldGroups = new int[groups.length];
+      boolean[] heldWritten = new boolean[groups.length];
+      if (!list.isList()) {
+        java.util.Arrays.fill(heldGroups, 1);
+      } else if (list.argSize() == functions.argSize()) {
+        for (int i = 1; i < groups.length; i++) {
+          heldGroups[i] = i;
+          // a symbol or Evaluate(...) entry stands for its value, like a list written out
+          IExpr entry = strip(list.get(i));
+          heldWritten[i] = entry.isList() || entry.isSymbol() || isEvaluateWrapped(list.get(i));
+        }
+      } else {
+        return this;
+      }
+      heldGroups[0] = 0;
+      return new Curves(functions, tooltips, heldGroups, heldWritten);
+    }
+
+    /**
+     * The style group, counted from 1, of each curve, indexed by curve from 1; or <code>null</code>
+     * when every curve has a group of its own.
+     */
+    public int[] groups() {
+      for (int i = 1; i < groups.length; i++) {
+        if (groups[i] != i) {
+          return groups;
+        }
+      }
+      return null;
     }
 
     /** How many curves there are. */
@@ -278,18 +352,34 @@ public final class PlotWrapper {
     public Curves splitEach(java.util.function.Function<IExpr, List<IExpr>> splitter) {
       IASTAppendable split = F.ListAlloc(functions.argSize());
       List<IExpr> splitTooltips = new java.util.ArrayList<>();
+      List<Integer> splitGroups = new java.util.ArrayList<>();
       splitTooltips.add(null);
+      splitGroups.add(0);
+      // a function whose value is a list draws all its curves in its style; a list written out
+      // is a curve per entry, each in a style of its own
+      int group = 0;
+      int lastGroup = -1;
       for (int i = 1; i <= functions.argSize(); i++) {
+        if (!written[i] && groups[i] != lastGroup) {
+          group++;
+          lastGroup = groups[i];
+        }
         for (IExpr curve : splitter.apply(functions.get(i))) {
           split.append(curve);
           splitTooltips.add(tooltips[i]);
+          splitGroups.add(written[i] ? ++group : group);
+        }
+        if (written[i]) {
+          lastGroup = -1;
         }
       }
+      int[] newGroups = splitGroups.stream().mapToInt(Integer::intValue).toArray();
       if (split.argSize() == functions.argSize()) {
         // nothing was split; the same functions may still have been rewritten, so keep them
-        return new Curves(split, tooltips);
+        return new Curves(split, tooltips, newGroups, new boolean[newGroups.length]);
       }
-      return new Curves(split, splitTooltips.toArray(new IExpr[0]));
+      return new Curves(split, splitTooltips.toArray(new IExpr[0]), newGroups,
+          new boolean[newGroups.length]);
     }
 
     /**
@@ -317,13 +407,15 @@ public final class PlotWrapper {
     IAST list = outer.datum.makeList();
     int size = list.size();
     IExpr[] tooltips = new IExpr[size];
+    int[] groups = new int[size];
     IASTAppendable stripped = F.ListAlloc(size - 1);
     for (int i = 1; i < size; i++) {
       PlotWrapper each = PlotWrapper.of(list.get(i));
       stripped.append(each.datum);
       tooltips[i] = outer.tooltipOf(each);
+      groups[i] = i;
     }
-    return new Curves(stripped, tooltips);
+    return new Curves(stripped, tooltips, groups, new boolean[size]);
   }
 
   /**

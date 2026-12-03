@@ -4,23 +4,34 @@ import java.util.Arrays;
 
 /**
  * The automatic range of one axis of a plot: the body of the drawn values, without the far outliers
- * a pole or a stray point produces.
+ * a pole, a steep end or a stray point produces.
  *
  * <p>
- * The body lies between the 10th and the 90th percentile of the values, widened by its own size,
- * and not wider than three interquartile ranges outside the quartiles. With weights the
- * percentiles are taken over what the weights measure, for a curve the stretch of its variable
- * each point stands for, so the points an adaptive sampling crowds next to a pole don't make the
- * pole the body of the data. The steep end of a bounded curve, as of an exponential or a narrow
- * peak, is cut the same way when it covers only a small part of the variable's range.
+ * The body lies between the quantiles {@link #BODY_TAIL} and <code>1 - BODY_TAIL</code> of the
+ * values. A side is cut only if the values run more than {@link #REACH} plus {@link #OUTRUN} body
+ * spans past the body, and then at {@link #REACH} spans past it; otherwise it keeps all of its
+ * values. With weights the quantiles are taken over what the weights measure, for a curve the
+ * stretch of its variable each point stands for, so the points an adaptive sampling crowds next to
+ * a pole don't make the pole the body of the data. The steep end of a bounded curve, as of an
+ * exponential, a logarithm near 0 or a narrow peak, is cut the same way when it covers only a small
+ * part of the variable's range.
  */
 public final class AutomaticPlotRange {
+
+  /** The share of the values below the body, and the share above it. */
+  private static final double BODY_TAIL = 0.175;
+
+  /** How far a cut side reaches past the body, in body spans. */
+  private static final double REACH = 1.4;
+
+  /** How much farther than {@link #REACH} the values of a side have to run before it is cut. */
+  private static final double OUTRUN = 1.25;
 
   private AutomaticPlotRange() {}
 
   /**
-   * The range narrowed to the body of the values. It only ever shrinks, and its ends are values
-   * of the data.
+   * The range narrowed to the body of the values. It only ever shrinks; a cut end lies
+   * {@link #REACH} body spans past the body, between two values of the data.
    *
    * @param values the finite values
    * @param weights the weight of each value, or <code>null</code> to count each value once
@@ -60,50 +71,27 @@ public final class AutomaticPlotRange {
         cumulative[i] /= total;
       }
     }
-    double p10 = quantile(sorted, cumulative, 1, 10);
-    double p90 = quantile(sorted, cumulative, 9, 10);
-    double q1 = quantile(sorted, cumulative, 1, 4);
-    double q3 = quantile(sorted, cumulative, 3, 4);
-    double body = p90 - p10;
-    if (body <= 1e-10) {
-      if (q3 - q1 <= 1e-10) {
-        return null;
-      }
-      p10 = q1;
-      p90 = q3;
-      body = q3 - q1;
+    double lower = quantile(sorted, cumulative, BODY_TAIL);
+    double upper = quantile(sorted, cumulative, 1.0 - BODY_TAIL);
+    double body = upper - lower;
+    // a body of tiny values is still a body; equal values are none
+    if (!(body > 1e-10 * Math.max(Math.abs(lower), Math.abs(upper)))) {
+      return null;
     }
-    double iqr = q3 - q1;
-    double targetMin = Math.max(p10 - body, q1 - 3.0 * iqr);
-    double targetMax = Math.min(p90 + body, q3 + 3.0 * iqr);
-    double newMin = min;
-    double newMax = max;
-    for (int i = 0; i < n; i++) {
-      if (sorted[i] >= targetMin) {
-        newMin = Math.max(sorted[i], min);
-        break;
-      }
-    }
-    for (int i = n - 1; i >= 0; i--) {
-      if (sorted[i] <= targetMax) {
-        newMax = Math.min(sorted[i], max);
-        break;
-      }
-    }
+    double newMin = min < lower - (REACH + OUTRUN) * body ? lower - REACH * body : min;
+    double newMax = max > upper + (REACH + OUTRUN) * body ? upper + REACH * body : max;
     return new double[] {newMin, newMax};
   }
 
   /**
-   * The value at the share <code>numerator / denominator</code>: counted, the value at that index;
-   * weighted, the first value whose cumulative share reaches it.
+   * The value at the share <code>p</code>: counted, the value at that index; weighted, the first
+   * value whose cumulative share reaches it.
    */
-  private static double quantile(double[] sorted, double[] cumulative, int numerator,
-      int denominator) {
+  private static double quantile(double[] sorted, double[] cumulative, double p) {
     int n = sorted.length;
     if (cumulative == null) {
-      return sorted[numerator * n / denominator];
+      return sorted[Math.min(n - 1, (int) (p * n))];
     }
-    double p = (double) numerator / denominator;
     for (int i = 0; i < n; i++) {
       if (cumulative[i] >= p) {
         return sorted[i];

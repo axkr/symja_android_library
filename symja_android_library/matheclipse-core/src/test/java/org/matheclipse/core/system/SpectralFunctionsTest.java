@@ -1,0 +1,87 @@
+package org.matheclipse.core.system;
+
+import org.junit.jupiter.api.Test;
+
+/** Periodograms and the short-time Fourier transform. */
+public class SpectralFunctionsTest extends ExprEvaluatorTestCase {
+
+  @Test
+  public void testPeriodogramArray() {
+    check("PeriodogramArray({2,5,1,4})", //
+        "{36.0,0.5,9.0,0.5}");
+    // the squared magnitudes of the Fourier transform
+    check("x={3,1,4,1,5,9};Chop(PeriodogramArray(x)-Abs(Fourier(x))^2)", //
+        "{0,0,0,0,0,0}");
+    // the average of the partitions
+    check("PeriodogramArray({1,3,2,6,7},2)", //
+        "{20.0,5.0}");
+    // a window as a list of weights, as a function and both
+    check("Chop(PeriodogramArray({2,5,1,4},4,4,{1,1,1,1})-PeriodogramArray({2,5,1,4}))", //
+        "{0,0,0,0}");
+    check("Chop(PeriodogramArray({2,5,1,4},4,4,HannWindow)"
+        + "-PeriodogramArray({2,5,1,4},4,4,Table(HannWindow(x),{x,-1/2,1/2,1/3})))", //
+        "{0,0,0,0}");
+    check("PeriodogramArray({2,5,1,4},FourierParameters->{1,-1})", //
+        "{144.0,2.0,36.0,2.0}");
+    check("PeriodogramArray({{2,1},{1,4}})", //
+        "{{16.0,1.0},{1.0,4.0}}");
+    check("PeriodogramArray({a,b})", //
+        "PeriodogramArray({a,b})");
+    check("PeriodogramArray({1,2,3},7)", //
+        "PeriodogramArray({1,2,3},7)");
+  }
+
+  @Test
+  public void testShortTimeFourier() {
+    // partitions of 4 elements at every third of their length
+    check(
+        "s=ShortTimeFourier(N(Range(8)));{s[\"PartitionSize\"],s[\"PartitionOffset\"],"
+            + "Length(s[\"Data\"]),s[\"SampleRate\"],s[\"DataType\"]}", //
+        "{4,1,8,1,List}");
+    // the plain sums with the exponent -1, a partition repeats the last element of the data
+    check(
+        "s=ShortTimeFourier({3.,1,4,1,5},4,4);"
+            + "Chop(s[\"Data\"]-{Fourier({3.,1,4,1},FourierParameters->{1,-1}),"
+            + "Fourier({5.,5,5,5},FourierParameters->{1,-1})})", //
+        "{{0,0,0,0},{0,0,0,0}}");
+    check("{Length(ShortTimeFourier(Range(12),6)[\"Data\"]),"
+        + "Length(First(ShortTimeFourier(Range(12),6)[\"Data\"]))}", //
+        "{6,6}");
+    check("ShortTimeFourier(Range(8),4,4,SampleRate->8)[\"SampleRate\"]", //
+        "8.0");
+    // an unknown property
+    check("Head(Head(ShortTimeFourier(Range(8))[\"Times\"]))", //
+        "ShortTimeFourierData");
+    check("Head(ShortTimeFourier(Range(12),0))", //
+        "ShortTimeFourier");
+  }
+
+  @Test
+  public void testInvalidOptions() {
+    String data = "{1.,2,3,4}";
+    check("Table(Head(ShortTimeFourier(" + data + ",2,1,o)),{o,{FourierParameters->7,"
+        + "SampleRate->-5,Foo->1}})", //
+        "{ShortTimeFourier,ShortTimeFourier,ShortTimeFourier}");
+    check("ShortTimeFourier(" + data + ",2,1,SampleRate->Automatic)[\"SampleRate\"]", //
+        "1");
+    check("Head(PeriodogramArray(" + data + ",SampleRate->2))", //
+        "PeriodogramArray");
+    check("Table(Head(Periodogram(" + data + ",a,a,a,o)),{a,{Automatic}},"
+        + "{o,{FourierParameters->{1,-1},SampleRate->2}})", //
+        "{{Graphics,Graphics}}");
+  }
+
+  @Test
+  public void testSpectralPlots() {
+    check(
+        "data=Table(Sin(n/5.),{n,200});"
+            + "Table(Head(f(data)),{f,{Periodogram,Spectrogram,Cepstrogram}})", //
+        "{Graphics,Graphics,Graphics}");
+    check("Head(Spectrogram(Table(Sin(n/3.),{n,64}),16,8,HannWindow))", //
+        "Graphics");
+    check("Table(Head(f(Table(Sin(n/3.),{n,64}),16,8,Automatic)),{f,{Spectrogram,Cepstrogram}})", //
+        "{Graphics,Graphics}");
+    check("Head(Spectrogram({a,b,c}))", //
+        "Spectrogram");
+  }
+}

@@ -1078,6 +1078,14 @@ public class TeXFormFactory {
 
     @Override
     public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
+      if (f.size() > 3) {
+        // Power(a,b,c,d) is the tower Power(a, Power(b, Power(c, d)))
+        IExpr tower = f.last();
+        for (int i = f.argSize() - 1; i >= 1; i--) {
+          tower = F.Power(f.get(i), tower);
+        }
+        return convert(buffer, (IAST) tower, precedence);
+      }
       if (f.size() != 3) {
         return super.convert(buffer, f, precedence);
       }
@@ -1209,6 +1217,24 @@ public class TeXFormFactory {
         }
         fFactory.convertInternal(buffer, items.get(i), Precedence.NO_PRECEDENCE, NO_PLUS_CALL);
       }
+      return true;
+    }
+  }
+
+  /** <code>AngleBracket(a, b, ...)</code> as <code>&#92;langle a,b&#92;rangle</code>. */
+  private static final class AngleBracket extends AbstractTeXConverter {
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
+      buffer.append("\\langle ");
+      for (int i = 1; i < f.size(); i++) {
+        if (i > 1) {
+          buffer.append(",");
+        }
+        fFactory.convertInternal(buffer, f.get(i), Precedence.NO_PRECEDENCE, NO_PLUS_CALL);
+      }
+      buffer.append("\\rangle");
       return true;
     }
   }
@@ -2832,6 +2858,20 @@ public class TeXFormFactory {
     initTeXConverter(S.Subsuperscript, new Subsuperscript());
     initTeXConverter(S.Underscript, new Underscript());
     initTeXConverter(S.Overscript, new Overscript());
+    initTeXConverter(S.OverBar, new UnaryFunction("\\overline{", "}"));
+    initTeXConverter(S.OverHat, new UnaryFunction("\\hat{", "}"));
+    initTeXConverter(S.OverTilde, new UnaryFunction("\\tilde{", "}"));
+    initTeXConverter(S.OverDot, new UnaryFunction("\\dot{", "}"));
+    initTeXConverter(S.OverVector, new UnaryFunction("\\vec{", "}"));
+    initTeXConverter(S.UnderBar, new UnaryFunction("\\underline{", "}"));
+    initTeXConverter(S.SubPlus, new UnaryFunction("{", "}_+"));
+    initTeXConverter(S.SubMinus, new UnaryFunction("{", "}_-"));
+    initTeXConverter(S.SubStar, new UnaryFunction("{", "}_*"));
+    initTeXConverter(S.SuperPlus, new UnaryFunction("{", "}^+"));
+    initTeXConverter(S.SuperMinus, new UnaryFunction("{", "}^-"));
+    initTeXConverter(S.SuperStar, new UnaryFunction("{", "}^*"));
+    initTeXConverter(S.SuperDagger, new UnaryFunction("{", "}^\\dagger"));
+    initTeXConverter(S.AngleBracket, new AngleBracket());
     initTeXConverter(S.Underoverscript, new Underoverscript());
     initTeXConverter(S.Sum, new Sum());
     initTeXConverter(S.Superscript, new Superscript());

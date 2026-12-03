@@ -2,6 +2,7 @@ package org.matheclipse.io.servlet;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
@@ -461,7 +462,7 @@ public class AJAXQueryServlet extends HttpServlet {
     }
   }
 
-  private String[] evaluateString(EvalEngine engine, final String inputString,
+  String[] evaluateString(EvalEngine engine, final String inputString,
       final String numericMode, final String function, StringBuilderWriter outWriter,
       StringBuilderWriter errorWriter) {
     String input = inputString.trim();
@@ -479,10 +480,18 @@ public class AJAXQueryServlet extends HttpServlet {
       if (inExpr.isPresent()) {
         StringBuilderWriter outBuffer = null;
         IExpr outExpr = null;
+        // ?f or ??f, which is shown as a box if it is the last expression of the cell
+        IAST information = null;
         // Every expression is evaluated, in the order it was written, and only the last result is
         // shown - as a notebook cell does. They are parsed one at a time so that a `Begin` in one
         // line is in force while the next line is parsed.
         while (inExpr.isPresent()) {
+          if (information != null) {
+            // not the last expression: its information is printed
+            outBuffer = new StringBuilderWriter();
+            outExpr = evalTopLevel(engine, outBuffer, information);
+            information = null;
+          }
           long numberOfLeaves = inExpr.leafCount();
           if (numberOfLeaves > Config.MAX_INPUT_LEAVES) {
             return JSONBuilder.createJSONError("Input expression too big!");
@@ -496,8 +505,32 @@ public class AJAXQueryServlet extends HttpServlet {
             return TraceDialogSession.begin(engine, isRelaxedSyntax(), (IAST) inExpr);
           }
           outBuffer = new StringBuilderWriter();
-          outExpr = evalTopLevel(engine, outBuffer, inExpr);
+          information = InformationBox.informationCall(inExpr);
+          if (information != null) {
+            // the definitions before ?f are made first: f(x_):=x^2; ?f
+            if (information != inExpr) {
+              outExpr = evalTopLevel(engine, outBuffer, ((IAST) inExpr).most());
+            }
+          } else {
+            outExpr = evalTopLevel(engine, outBuffer, inExpr);
+          }
           inExpr = parser.nextScriptExpression();
+        }
+        if (information != null) {
+          String html = InformationBox.toHTML(information, engine);
+          if (html != null) {
+            // evaluated as any input is, for In and Out, but the box replaces its printed text
+            PrintStream out = engine.getOutPrintStream();
+            try (PrintStream discard = new PrintStream(OutputStream.nullOutputStream())) {
+              engine.setOutPrintStream(discard);
+              evalTopLevel(engine, new StringBuilderWriter(), information);
+            } finally {
+              engine.setOutPrintStream(out);
+            }
+            return JSONBuilder.createJSONHTML(engine, html, outWriter, errorWriter);
+          }
+          outBuffer = new StringBuilderWriter();
+          outExpr = evalTopLevel(engine, outBuffer, information);
         }
         if (outExpr != null) {
           return renderCell(engine, outExpr, outWriter, errorWriter);

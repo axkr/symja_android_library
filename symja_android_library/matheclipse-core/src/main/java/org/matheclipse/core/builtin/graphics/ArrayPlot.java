@@ -213,8 +213,16 @@ public class ArrayPlot extends ListPlot {
         }
       }
     }
+    final int before = primitives.argSize();
     IExpr frameTicksOpt = GraphicsOptions.finishMatrixRaster(primitives, cells, rows, cols,
         matrixOptions.mesh, graphicsOptions, originalAST, S.None);
+    // finishMatrixRaster appends the raster and, if there is a mesh, its lines
+    if (primitives.argSize() > before + 1
+        && GraphicsOptions.optionValue(originalAST, S.Frame, F.NIL).isNIL()) {
+      // the mesh outlines the cells and replaces the frame
+      graphicsOptions.setFrame(S.False);
+      graphicsOptions.addOption(F.Rule(S.Frame, S.False));
+    }
     if (levels != null) {
       // the scale of the values as the third argument: 0 is white, the largest magnitude black
       IAST raster = (IAST) primitives.arg1();

@@ -143,7 +143,12 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       colored = false;
     }
     if (dimension == 2 && explicitPoints == null) {
-      IAST graphics = planeGraphics(point -> fieldAt(field, variables, point, engine), min, max,
+      // the arrows are laid out in the part of the domain an explicit PlotRange shows
+      double[] latticeMin = min.clone();
+      double[] latticeMax = max.clone();
+      narrowToPlotRange(ast, dimension, latticeMin, latticeMax, engine);
+      IAST graphics = planeGraphics(point -> fieldAt(field, variables, point, engine), latticeMin,
+          latticeMax,
           planeVectorPoints(ast, 4, engine), scale, scaledLengths, !styleColored, style, colored,
           region, graphicsOptions, engine);
       return withStreams(graphics, field, variables, min, max, region, streamOptions, engine);
@@ -391,11 +396,21 @@ public class VectorPlot extends AbstractFunctionEvaluator {
         !style.isPresent() || style.isFree(x -> x.isAST(S.Arrowheads), false);
     planeArrows(field, min, max, lattice, scale, scaledLengths, colored, ownArrowheads, region,
         graphicsOptions, primitives, engine);
+    return fieldGraphics(primitives, graphicsOptions, min[0], max[0], min[1], max[1]);
+  }
+
+  /**
+   * The <code>Graphics</code> of a plot of a plane field over <code>x0 ... x1</code> times
+   * <code>y0 ... y1</code>: the options given, then that rectangle as the plot range, a frame and
+   * a square aspect ratio, where the options don't say otherwise.
+   */
+  static IASTAppendable fieldGraphics(IAST primitives, IAST graphicsOptions, double x0,
+      double x1, double y0, double y1) {
     IASTAppendable result = F.Graphics(primitives);
     result.appendArgs(graphicsOptions);
     if (!hasOption(graphicsOptions, S.PlotRange)) {
       result.append(F.Rule(S.PlotRange,
-          F.list(F.list(F.num(min[0]), F.num(max[0])), F.list(F.num(min[1]), F.num(max[1])))));
+          F.list(F.list(F.num(x0), F.num(x1)), F.list(F.num(y0), F.num(y1)))));
     }
     if (!hasOption(graphicsOptions, S.Frame)) {
       result.append(F.Rule(S.Frame, S.True));
@@ -589,6 +604,48 @@ public class VectorPlot extends AbstractFunctionEvaluator {
       result[k] = point;
     }
     return result;
+  }
+
+  /**
+   * Narrow the ranges <code>min..max</code> of the variables to the numeric ends of an explicit
+   * <code>PlotRange</code> of the call: <code>{{x1, x2}, {y1, y2}}</code>, with
+   * <code>Automatic</code> for an axis left open, or <code>{y1, y2}</code> for the vertical axis.
+   * A range the <code>PlotRange</code> doesn't overlap stays as it is.
+   */
+  private static void narrowToPlotRange(IAST ast, int dimension, double[] min, double[] max,
+      EvalEngine engine) {
+    for (int i = dimension + 2; i < ast.size(); i++) {
+      IExpr option = ast.get(i);
+      if (!option.isRuleAST() || option.first() != S.PlotRange) {
+        continue;
+      }
+      IExpr range = engine.evaluate(option.second());
+      if (!range.isList()) {
+        return;
+      }
+      IAST spec = (IAST) range;
+      if (dimension == 2 && spec.isList2() && !spec.first().isList()
+          && !spec.second().isList()) {
+        // {y1, y2} ranges the vertical axis
+        spec = F.list(S.Automatic, spec);
+      }
+      if (spec.argSize() != dimension) {
+        return;
+      }
+      for (int d = 0; d < dimension; d++) {
+        IExpr axis = spec.get(d + 1);
+        if (!axis.isList2()) {
+          continue;
+        }
+        double low = Math.max(min[d], axis.first().evalfNaN());
+        double high = Math.min(max[d], axis.second().evalfNaN());
+        if (low < high) {
+          min[d] = low;
+          max[d] = high;
+        }
+      }
+      return;
+    }
   }
 
   /**

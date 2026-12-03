@@ -881,6 +881,10 @@ public class QuarticSolver {
             IExpr minusB = b.negate();
             // the root evaluated, so that Sqrt(-44) shows its factor 2*I*Sqrt(11)
             IExpr root = F.eval(discriminant);
+            if (hasNumberTimesSum(minusB)) {
+              // 1-2*(-100-a) is 201+2*a
+              minusB = F.evalExpand(minusB);
+            }
             long common = commonIntegerFactor(minusB, root);
             if (common > 1) {
               IInteger factor = F.ZZ(common);
@@ -926,6 +930,18 @@ public class QuarticSolver {
   private static boolean isInexactCoefficients(IExpr a, IExpr b, IExpr c) {
     return a.isNumber() && b.isNumber() && c.isNumber()
         && (a.isInexactNumber() || b.isInexactNumber() || c.isInexactNumber());
+  }
+
+  /** Whether a term is a number times a sum, as in <code>1-2*(-100-a)</code>. */
+  private static boolean hasNumberTimesSum(IExpr expr) {
+    if (expr.isPlus()) {
+      return ((IAST) expr).exists(x -> isNumberTimesSum(x));
+    }
+    return isNumberTimesSum(expr);
+  }
+
+  private static boolean isNumberTimesSum(IExpr expr) {
+    return expr.isAST(S.Times, 3) && expr.first().isRational() && expr.second().isPlus();
   }
 
   /**

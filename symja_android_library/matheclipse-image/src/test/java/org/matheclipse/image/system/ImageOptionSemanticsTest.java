@@ -131,6 +131,70 @@ public class ImageOptionSemanticsTest extends AbstractTestCase {
   }
 
   @Test
+  public void copyingAnImageWithOptionsPreservesItsSampleType() {
+    check("a=Image({{{128,64,32},{255,0,0}}},\"Byte\"); "
+        + "b=Image(a,Interleaving->True,ImageResolution->Automatic); "
+        + "{ImageType(b),ImageData(b,\"Byte\")}", //
+        "{Byte,{{{128,64,32},{255,0,0}}}}");
+    check("ImageType(Image(Image({{0,1}},\"Bit\"),ImageSize->100))", //
+        "Bit");
+    check("ImageType(Image(Image({{0,65535}},\"Bit16\"),Interleaving->True))", //
+        "Bit16");
+    check("ImageType(Image(Image({{0.0,1.0}},\"Real64\"),Interleaving->True))", //
+        "Real64");
+  }
+
+  @Test
+  public void adjustedByteImagesKeepTheirScaleWhenCopied() {
+    check("a=ImageAdjust(Image({{{128,64,32},{255,0,0}}},\"Byte\")); "
+        + "b=Image(a,Interleaving->True,ImageResolution->Automatic); "
+        + "{ImageType(b),ImageData(b,\"Byte\")}", //
+        "{Byte,{{{0,255,255},{255,0,0}}}}");
+  }
+
+  @Test
+  public void copyingAnImageStillHonoursAnExplicitSampleType() {
+    check("a=Image({{{128,64,32}}},\"Byte\"); "
+        + "b=Image(a,\"Real32\",Interleaving->True); "
+        + "{ImageType(b),ImageData(b,\"Byte\")}", //
+        "{Real32,{{{128,64,32}}}}");
+  }
+
+  @Test
+  public void copyingAnImageKeepsItsExactSamples() {
+    check("a=Image({{0,1000,40000}},\"Bit16\"); ImageData(Image(a,Interleaving->True),\"Bit16\")", //
+        "{{0,1000,40000}}");
+    check("ImageData(Image(Image({{0.3,1.7}},\"Real64\"),ImageSize->40))", //
+        "{{0.3,1.7}}");
+  }
+
+  @Test
+  public void copyingAnImageKeepsItsColorSpaceAndOptions() {
+    check("a=Image({{{0.5,1.0,1.0}}},ColorSpace->\"HSB\"); b=Image(a,ImageSize->50); "
+        + "{ImageColorSpace(b),ImageData(b)}", //
+        "{HSB,{{{0.5,1.0,1.0}}}}");
+    check("Options(Image(Image({{0.0,1.0}},ImageResolution->144),ImageSize->20),ImageResolution)", //
+        "{ImageResolution->144}");
+    // an option given explicitly wins over the copied image's
+    check("Options(Image(Image({{0.0,1.0}},ImageSize->30),ImageSize->20),ImageSize)", //
+        "{ImageSize->20}");
+  }
+
+  @Test
+  public void copyingAnImageHonoursItsLayout() {
+    // Interleaving -> False stores the same pixels as planes
+    check("a=Image({{{255,0,0},{0,255,0}}},\"Byte\"); b=Image(a,Interleaving->False); "
+        + "{ImageDimensions(b),ImageData(b,\"Byte\"),"
+        + "ImageData(b,\"Byte\",Interleaving->Automatic)}", //
+        "{{2,1},{{{255,0,0},{0,255,0}}},{{{255,0}},{{0,255}},{{0,0}}}}");
+    // a copy of an image stored as planes stays one
+    check("a=Image({{{255,0}},{{0,255}},{{0,0}}},\"Byte\",Interleaving->False); "
+        + "b=Image(a,ImageSize->30); "
+        + "{ImageDimensions(b),ImageData(b,\"Byte\",Interleaving->Automatic)}", //
+        "{{2,1},{{{255,0}},{{0,255}},{{0,0}}}}");
+  }
+
+  @Test
   public void anUnknownSampleTypeIsReported() {
     check("Image({{0.0,0.5}},\"Bogus\")", //
         "Image({{0.0,0.5}},Bogus)");

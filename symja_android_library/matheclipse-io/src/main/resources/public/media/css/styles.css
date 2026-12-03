@@ -1276,3 +1276,146 @@ ul.symjatabpane ul {
   margin: 0;
   padding: 0;
 }
+
+/* the box of ?symbol and ??symbol */
+div.symja-information {
+  display: inline-block;
+  min-width: 240px;
+  max-width: 640px;
+  margin: 2px 0;
+  border: 1px solid #d8d8d8;
+  border-radius: 6px;
+  background: #f8f8f8;
+  font-family: sans-serif;
+  font-size: 1em;
+  overflow: hidden;
+}
+div.symja-information-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 12px;
+  border-bottom: 1px solid #d8d8d8;
+  color: #666666;
+  font-size: 1.05em;
+}
+a.symja-information-icon {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 50%;
+  background: #9fb7cf;
+  color: #ffffff;
+  font-family: serif;
+  font-style: italic;
+  font-weight: bold;
+  text-align: center;
+  text-decoration: none;
+}
+div.symja-information-usage {
+  padding: 14px 12px;
+  border-bottom: 1px solid #d8d8d8;
+  background: #f0f6fc;
+  color: #000000;
+  white-space: pre-wrap;
+}
+div.symja-information details {
+  background: #ffffff;
+}
+div.symja-information details > summary {
+  padding: 4px 12px;
+  border-top: 1px solid #d8d8d8;
+  background: #f8f8f8;
+  color: #666666;
+  cursor: pointer;
+  list-style: none;
+}
+div.symja-information details > summary::-webkit-details-marker {
+  display: none;
+}
+div.symja-information details > summary::before {
+  content: "\2304";
+}
+div.symja-information details[open] > summary::before {
+  content: "\2303";
+}
+/* the summary is the last line of the box, below what it opens */
+div.symja-information details {
+  display: flex;
+  flex-direction: column-reverse;
+}
+table.symja-information-details {
+  border-collapse: collapse;
+  margin: 6px 0;
+}
+table.symja-information-details th {
+  padding: 3px 8px 3px 12px;
+  color: #666666;
+  font-weight: normal;
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+table.symja-information-details td {
+  padding: 3px 12px 3px 4px;
+  color: #000000;
+}
+table.symja-information-details a {
+  color: #1d4fa0;
+  text-decoration: none;
+}
+td.symja-information-definitions {
+  padding: 6px 12px;
+  border-bottom: 1px solid #eeeeee;
+}
+div.symja-information-label {
+  color: #666666;
+  font-size: 0.95em;
+}
+td.symja-information-definitions pre {
+  margin: 4px 0 0 0;
+  font-family: monospace;
+  font-size: 1.05em;
+  white-space: pre-wrap;
+}
+
+/* the names of built-in symbols a cell is typing, see complete.js */
+ul.symja-complete {
+  position: absolute;
+  z-index: 1000;
+  min-width: 220px;
+  max-width: 560px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 2px 0 0 0;
+  padding: 2px 0;
+  list-style: none;
+  border: 1px solid #cccecb;
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15);
+  font-family: sans-serif;
+  font-size: 0.9em;
+}
+ul.symja-complete li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 2px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+ul.symja-complete li.selected {
+  background: #dbe8f6;
+}
+span.symja-complete-name {
+  font-family: monospace;
+  font-size: 1.1em;
+  color: #000000;
+}
+span.symja-complete-usage {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #777777;
+}

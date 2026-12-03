@@ -26,6 +26,11 @@ public class LogLinearPlot extends Plot {
     return super.createGraphicsFunction(graphicsPrimitives, graphicsOptions, plotAST);
   }
 
+  @Override
+  protected boolean logarithmicY(GraphicsOptions graphicsOptions) {
+    return yScaling().isString();
+  }
+
   /**
    * The scaling of the y-axis; the x-axis is always scaled logarithmically.
    *

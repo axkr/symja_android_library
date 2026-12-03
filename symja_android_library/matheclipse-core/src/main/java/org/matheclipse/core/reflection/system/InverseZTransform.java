@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -9,8 +11,13 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.ISymbol;
 
 public class InverseZTransform extends AbstractFunctionEvaluator {
+
+  /** The largest degree of a denominator which is inverted through its numeric poles. */
+  private static final int MAX_NUMERIC_DEGREE = 64;
 
   public InverseZTransform() {}
 
@@ -40,6 +47,12 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
         // InverseZTransform(a_+b_+c_,z_,n_) ->
         // InverseZTransform(a,z,n)+InverseZTransform(b,z,n)+InverseZTransform(c,z,n)
         return fx.mapThread(F.InverseZTransform(F.Slot1, z, n), 1);
+      }
+
+      // a pure delay: Z^-1{ z^-k } = DiscreteDelta(n-k)
+      if (fx.isPower() && fx.base().equals(z) && fx.exponent().isInteger()
+          && fx.exponent().isNegative()) {
+        return F.DiscreteDelta(engine.evaluate(F.Plus(n, fx.exponent())));
       }
 
       // ========================================================================
@@ -120,62 +133,88 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
       if (geometric.isPresent()) {
         return geometric;
       }
-
-      if (fx.isTimes()) {
-        IAST function = (IAST) fx;
-        IASTAppendable constantArgs = F.TimesAlloc();
-        IASTAppendable zArgs = F.TimesAlloc();
-
-        // Safely separate variables without mutating the source AST
-        for (int indx = 1; indx < function.size(); indx++) {
-          IExpr arg = function.get(indx);
-          if (arg.isFree(z)) {
-            constantArgs.append(arg);
-          } else {
-            zArgs.append(arg);
+      if (z.isSymbol()) {
+        IExpr numeric = inverseNumericPoles(fx, (ISymbol) z, n, engine);
+        if (numeric == S.$Failed) {
+          // a repeated numeric pole: the partial fractions must resolve completely, a numeric
+          // answer with a transform left in it isn't of any use
+          IExpr parts = inverseByParts(fx, z, n, engine);
+          if (parts.isNIL()) {
+            return F.NIL;
           }
+          IExpr value = engine.evaluate(parts);
+          return value.has(x -> x.isAST(S.InverseZTransform), true) ? F.NIL : value;
         }
+        if (numeric.isPresent()) {
+          return numeric;
+        }
+      }
+      return inverseByParts(fx, z, n, engine);
+    }
 
-        if (constantArgs.argSize() > 0) {
-          IExpr constantPart = constantArgs.argSize() == 1 ? constantArgs.arg1() : constantArgs;
-          if (zArgs.argSize() == 0) {
-            return F.Times(constantPart, F.DiscreteDelta(n));
-          }
-          IExpr zPart = zArgs.argSize() == 1 ? zArgs.arg1() : zArgs;
-          return F.Times(constantPart, F.InverseZTransform(zPart, z, n));
+    return F.NIL;
+  }
+
+  /**
+   * Split off the factors which are free of <code>z</code>, or expand <code>F(z)/z</code> into
+   * partial fractions, and transform the parts.
+   *
+   * @return {@link F#NIL} if there is nothing to split
+   */
+  private static @AllowNIL IExpr inverseByParts(IExpr fx, IExpr z, IExpr n, EvalEngine engine) {
+    if (fx.isTimes()) {
+      IAST function = (IAST) fx;
+      IASTAppendable constantArgs = F.TimesAlloc();
+      IASTAppendable zArgs = F.TimesAlloc();
+
+      // Safely separate variables without mutating the source AST
+      for (int indx = 1; indx < function.size(); indx++) {
+        IExpr arg = function.get(indx);
+        if (arg.isFree(z)) {
+          constantArgs.append(arg);
+        } else {
+          zArgs.append(arg);
         }
       }
 
-      // ========================================================================
-      // Partial Fraction Expansion: F(z) = z * Apart(F(z)/z, z)
-      // Splits complex rational polynomials into simple transformable table pairs
-      // ========================================================================
-      if (!fx.isFree(z)) {
-        IAST apart = F.Apart(F.Divide(fx, z), z);
-        IExpr fxOverZ = engine.evaluate(apart);
-
-        // If Apart successfully broke the expression into a Sum
-        if (fxOverZ.isPlus()) {
-          IASTAppendable sum = F.PlusAlloc(fxOverZ.argSize());
-          for (IExpr arg : (IAST) fxOverZ) {
-            // Re-multiply by z
-            IExpr zTerm = engine.evaluate(F.Times(z, arg));
-            sum.append(F.InverseZTransform(zTerm, z, n));
-          }
-          return sum;
-        } else {
-          // Apart may have simplified it to a single factored term (e.g. extracting a constant
-          // denominator)
-          IExpr zTerm = engine.evaluate(F.Times(z, fxOverZ));
-
-          // Prevent infinite recursion if Apart did not change the structure
-          if (!zTerm.equals(fx)) {
-            return F.InverseZTransform(zTerm, z, n);
-          }
+      if (constantArgs.argSize() > 0) {
+        IExpr constantPart = constantArgs.argSize() == 1 ? constantArgs.arg1() : constantArgs;
+        if (zArgs.argSize() == 0) {
+          return F.Times(constantPart, F.DiscreteDelta(n));
         }
+        IExpr zPart = zArgs.argSize() == 1 ? zArgs.arg1() : zArgs;
+        return F.Times(constantPart, F.InverseZTransform(zPart, z, n));
       }
     }
 
+    // ========================================================================
+    // Partial Fraction Expansion: F(z) = z * Apart(F(z)/z, z)
+    // Splits complex rational polynomials into simple transformable table pairs
+    // ========================================================================
+    if (!fx.isFree(z)) {
+      IAST apart = F.Apart(F.Divide(fx, z), z);
+      IExpr fxOverZ = engine.evaluate(apart);
+
+      // If Apart successfully broke the expression into a Sum
+      if (fxOverZ.isPlus()) {
+        IASTAppendable sum = F.PlusAlloc(fxOverZ.argSize());
+        for (IExpr arg : (IAST) fxOverZ) {
+          // Re-multiply by z
+          IExpr zTerm = engine.evaluate(F.Times(z, arg));
+          sum.append(F.InverseZTransform(zTerm, z, n));
+        }
+        return sum;
+      } else {
+        // Apart may have simplified it to a single factored term (e.g. extracting a constant
+        // denominator)
+        IExpr zTerm = engine.evaluate(F.Times(z, fxOverZ));
+
+        // Prevent infinite recursion if Apart did not change the structure
+        if (!zTerm.equals(fx)) {
+          return F.InverseZTransform(zTerm, z, n);
+        }
+      }
+    }
     return F.NIL;
   }
 
@@ -283,6 +322,104 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
           F.Power(r, F.Plus(n, F.ZZ(1L - k)))));
     }
     return engine.evaluate(F.Simplify(F.FunctionExpand(sum)));
+  }
+
+  /**
+   * Inverse Z transform of a rational function of <code>z</code> with machine number coefficients,
+   * through its numeric poles. Every simple pole <code>p != 0</code> of <code>F(z)/z</code> gives a
+   * term <code>c*p^n</code>, the pole at the origin gives delayed <code>DiscreteDelta</code> terms.
+   *
+   * @return {@link S#$Failed} if there is a repeated pole other than the origin; {@link F#NIL} if
+   *         <code>fx</code> isn't a rational function with real coefficients, some of them inexact,
+   *         of a degree in the numerator which is at most the one of the denominator
+   */
+  private static @AllowNIL IExpr inverseNumericPoles(IExpr fx, ISymbol z, IExpr n,
+      EvalEngine engine) {
+    if (!fx.has(IExpr::isInexactNumber, false)
+        || !new VariablesSet(fx).getVarList().equals(F.list(z))) {
+      return F.NIL;
+    }
+    // with exact coefficients common factors cancel reliably
+    IExpr exact = engine.evaluate(F.Together(F.binaryAST2(S.SetPrecision, fx, F.CInfinity)));
+    IExpr numerator = engine.evaluate(F.Numerator(exact));
+    IExpr denominator = engine.evaluate(F.Denominator(exact));
+    if (!numerator.isPolynomial(F.list(z)) || !denominator.isPolynomial(F.list(z))) {
+      return F.NIL;
+    }
+    IExpr numeratorList = engine.evaluate(F.CoefficientList(numerator, z));
+    IExpr denominatorList = engine.evaluate(F.CoefficientList(denominator, z));
+    if (!numeratorList.isList() || !denominatorList.isList()
+        || !((IAST) numeratorList).forAll(IExpr::isRational)
+        || !((IAST) denominatorList).forAll(IExpr::isRational)) {
+      return F.NIL;
+    }
+    final IAST top = (IAST) numeratorList;
+    final IAST bottom = (IAST) denominatorList;
+    final int degree = bottom.argSize() - 1;
+    if (degree < 1 || degree > MAX_NUMERIC_DEGREE || top.argSize() - 1 > degree) {
+      return F.NIL;
+    }
+    // the order of the pole at the origin
+    int m = 0;
+    while (bottom.get(m + 1).isZero()) {
+      m++;
+    }
+    IASTAppendable sum = F.PlusAlloc(degree + 1);
+    if (m < degree) {
+      IExpr reduced = engine.evaluate(F.Expand(F.Divide(denominator, F.Power(z, F.ZZ(m)))));
+      IExpr roots = engine.evaluate(F.binaryAST2(S.NSolve, F.Equal(reduced, F.C0), z));
+      if (!roots.isList() || roots.argSize() != degree - m) {
+        return F.NIL;
+      }
+      IExpr derivative = engine.evaluate(F.D(reduced, z));
+      INumber[] poles = new INumber[degree - m];
+      for (int i = 0; i < poles.length; i++) {
+        engine.checkTimeLimit();
+        IExpr root = ((IAST) roots).get(i + 1);
+        if (!root.isList1() || !root.first().isRuleAST() || !root.first().second().isNumber()) {
+          return F.NIL;
+        }
+        poles[i] = (INumber) root.first().second();
+        for (int j = 0; j < i; j++) {
+          if (isSamePole(poles[i], poles[j])) {
+            return S.$Failed;
+          }
+        }
+      }
+      // all poles are compared first: the derivative is zero at a repeated one
+      for (int i = 0; i < poles.length; i++) {
+        engine.checkTimeLimit();
+        IExpr residue = engine.evaluate(F.Divide(F.subst(numerator, z, poles[i]),
+            F.Times(F.Power(poles[i], F.ZZ(m + 1)), F.subst(derivative, z, poles[i]))));
+        if (!residue.isNumber()) {
+          return F.NIL;
+        }
+        if (!residue.isZero()) {
+          sum.append(F.Times(residue, F.Power(poles[i], n)));
+        }
+      }
+    }
+    // the Taylor coefficients of numerator/reduced at the origin
+    IExpr[] taylor = new IExpr[m + 1];
+    for (int k = 0; k <= m; k++) {
+      engine.checkTimeLimit();
+      IExpr value = k < top.argSize() ? top.get(k + 1) : F.C0;
+      for (int j = 1; j <= k && m + j <= degree; j++) {
+        value = F.Subtract(value, F.Times(bottom.get(m + j + 1), taylor[k - j]));
+      }
+      taylor[k] = engine.evaluate(F.Divide(value, bottom.get(m + 1)));
+      if (!taylor[k].isZero()) {
+        sum.append(F.Times(F.num(taylor[k].evalf()),
+            F.DiscreteDelta(engine.evaluate(F.Subtract(n, F.ZZ(m - k))))));
+      }
+    }
+    return engine.evaluate(sum);
+  }
+
+  private static boolean isSamePole(INumber a, INumber b) {
+    double distance = Math.hypot(a.reDoubleValue() - b.reDoubleValue(),
+        a.imDoubleValue() - b.imDoubleValue());
+    return distance <= 1.0e-6 * Math.max(1.0, Math.hypot(a.reDoubleValue(), a.imDoubleValue()));
   }
 
   @Override

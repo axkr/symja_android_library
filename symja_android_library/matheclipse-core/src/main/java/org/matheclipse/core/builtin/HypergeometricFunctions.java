@@ -795,7 +795,7 @@ public class HypergeometricFunctions {
      * <code>null</code>.
      */
     private static PolynomialFunctions.ApcomplexFunction recurrence(IAST ast) {
-      final int n = PolynomialFunctions.inexactIntegerDegree(ast.arg1());
+      final int n = PolynomialFunctions.inexactIntegerDegree(ast);
       if (ast.argSize() == 2 && n >= 1) {
         return precision -> ApcomplexOrthogonalPolynomialMath
             .chebyshevT(n, PolynomialFunctions.apcomplex(ast.arg2()), precision)
@@ -949,6 +949,11 @@ public class HypergeometricFunctions {
           return F.C1;
         }
         int nInt = n.toIntDefault();
+        if (nInt > PolynomialFunctions.MAX_ARBITRARY_RECURRENCE_DEGREE
+            && (l.isInexactNumber() || z.isInexactNumber())) {
+          // beyond the recurrence: a sum of that many terms
+          return F.NIL;
+        }
         if (nInt > 0) {
           // Sum(((-1)^k*Pochhammer(l, n - k)*(2*z)^(n - 2*k))/(k!*(n - 2*k)!), {k, 0, Floor(n/2)})
           return F.sum(k -> F.Times(F.Power(-1, k),
@@ -1024,6 +1029,11 @@ public class HypergeometricFunctions {
       IExpr exactArguments = PolynomialFunctions.numericArguments(ast, engine, recurrence(ast));
       if (exactArguments.isPresent()) {
         return exactArguments;
+      }
+      if (ast.arg1().isNumIntValue()
+          && Math.abs(ast.arg1().evalf()) > PolynomialFunctions.MAX_RECURRENCE_DEGREE) {
+        // beyond the recurrence the closed form in machine numbers has no correct digit
+        return F.NIL;
       }
       if (ast.isAST2() || ast.isAST3()) {
         final IInexactNumber n = (IInexactNumber) ast.arg1();
@@ -1130,6 +1140,35 @@ public class HypergeometricFunctions {
       if (ast.argSize() == 2) {
         IInexactNumber b = (IInexactNumber) ast.arg1();
         IInexactNumber z = (IInexactNumber) ast.arg2();
+        if (b instanceof Num && z instanceof Num) {
+          double bDouble = ((Num) b).doubleValue();
+          double zDouble = ((Num) z).doubleValue();
+          if (bDouble >= 1.0 && Math.abs(zDouble) <= bDouble) {
+            // the term k+1 is the term k times z/((b+k)*(k+1)), at most 1/(k+1) of it
+            double term = 1.0;
+            double sum = 1.0;
+            for (int k = 0; k < 100 && Math.abs(term) > 1.0e-17 * Math.abs(sum); k++) {
+              term *= zDouble / ((bDouble + k) * (k + 1.0));
+              sum += term;
+            }
+            return F.num(sum);
+          }
+        }
+        if (b instanceof Num && z instanceof Num && ((Num) z).doubleValue() > 1.0e12) {
+          double bDouble = ((Num) b).doubleValue();
+          double zDouble = ((Num) z).doubleValue();
+          if (bDouble > 0.0 && bDouble <= Math.sqrt(Math.sqrt(zDouble))) {
+            // for z much larger than b^2 the value is
+            // Gamma(b)*z^(1/4-b/2)*E^(2*Sqrt(z))/(2*Sqrt(Pi)): beyond the exponent range of
+            // every number
+            double logValue = 2.0 * Math.sqrt(zDouble) + (0.25 - 0.5 * bDouble) * Math.log(zDouble)
+                + org.hipparchus.special.Gamma.logGamma(bDouble) - Math.log(2.0 * Math.sqrt(Math.PI));
+            IExpr growth = engine.evaluate(F.Exp(F.num(logValue)));
+            if (growth.isAST(S.Overflow)) {
+              return growth;
+            }
+          }
+        }
         if (b instanceof Num && z instanceof Num) {
           // a large negative argument: the closed forms below take the sine of the rounded
           // square root, which has no digit of the phase from -10^30 on
@@ -1828,6 +1867,9 @@ public class HypergeometricFunctions {
           return F.CComplexInfinity;
         }
       }
+      if (c.isInexactNumber() && isSeriesPole(c, F.List(a, b), z)) {
+        return F.CComplexInfinity;
+      }
 
       // Evaluation for Hypergeometric2F1(1, 1, n, z) where n > 0
       if (a.isOne() && b.isOne() && c.isInteger()) {
@@ -1901,6 +1943,18 @@ public class HypergeometricFunctions {
         if (excess.isReal() && (!excess.isPositive() || excess.isZero())) {
           // the series at 1 has a sum only for Re(c-a-b) > 0; what machine numbers leave of
           // c-a-b = 0 is zero within the tolerance
+          if (excess.isZero() && a.isReal() && b.isReal() && c.isReal()) {
+            // the terms are Gamma(c)/(Gamma(a)*Gamma(b))/n from some n on: the series diverges
+            // logarithmically in the direction of that factor
+            IExpr direction = engine
+                .evaluate(F.Sign(F.Times(F.Gamma(c), F.Power(F.Times(F.Gamma(a), F.Gamma(b)), F.CN1))));
+            if (direction.isOne()) {
+              return F.CInfinity;
+            }
+            if (direction.isMinusOne()) {
+              return F.CNInfinity;
+            }
+          }
           return F.CComplexInfinity;
         }
       }
@@ -2481,6 +2535,14 @@ public class HypergeometricFunctions {
         }
       }
 
+      if (a.isList() && b.isList()) {
+        for (IExpr lower : (IAST) b.normal(false)) {
+          if (lower.isInexactNumber() && isSeriesPole(lower, (IAST) a.normal(false), z)) {
+            return F.CComplexInfinity;
+          }
+        }
+      }
+
       IAST aVector = F.NIL;
       IAST bVector = F.NIL;
       int aLength = a.isVector();
@@ -2956,12 +3018,43 @@ public class HypergeometricFunctions {
       return hypergeometricU(a, b, z, engine).eval(engine);
     }
 
+    /**
+     * <code>HypergeometricU(-n, b, z)</code>, the polynomial
+     * <code>(-1)^n*Pochhammer(b,n)*Hypergeometric1F1(-n,b,z)</code> for every <code>b</code>:
+     * <code>(-1)^n*Sum(Binomial(n,k)*Pochhammer(b+k,n-k)*(-z)^k, {k,0,n})</code>. Its value at
+     * <code>z==0</code> is <code>(-1)^n*Pochhammer(b,n)</code>, where the forms with negative
+     * powers of <code>z</code> are undefined.
+     *
+     * @return {@link F#NIL} if the degree <code>n</code> is too large
+     */
+    private static @AllowNIL IExpr negativeIntegerA(int n, IExpr b, IExpr z) {
+      if (n <= 0 || n > Config.MAX_POLYNOMIAL_DEGREE) {
+        return F.NIL;
+      }
+      IASTAppendable sum = F.PlusAlloc(n + 1);
+      sum.append(F.Pochhammer(b, F.ZZ(n)));
+      for (int k = 1; k <= n; k++) {
+        sum.append(F.Times(F.Binomial(F.ZZ(n), F.ZZ(k)), F.Pochhammer(F.Plus(b, F.ZZ(k)),
+            F.ZZ(n - k)), F.Power(F.Negate(z), F.ZZ(k))));
+      }
+      return F.Expand((n & 1) == 1 ? F.Negate(sum) : sum);
+    }
+
     /** Highest second parameter handed to the arbitrary precision routine. */
     private static final int MAX_HYPERGEOMETRICU_PARAMETER = 200000;
 
     private static @AllowNIL IExpr hypergeometricU(IExpr a, IExpr b, IExpr z, EvalEngine engine) {
       if (a.isZero()) {
         return F.C1;
+      }
+      // also -2.0 with a machine number argument; a nonzero inexact z with a numeric b goes to the
+      // numeric routine, the alternating sum of the polynomial cancels most of its digits
+      if (a.isMathematicalIntegerNegative() && F.isPresent(a.toIntDefault())
+          && !(z.isInexactNumber() && !z.isZero() && b.isNumber())) {
+        IExpr polynomial = negativeIntegerA(-a.toIntDefault(), b, z);
+        if (polynomial.isPresent()) {
+          return polynomial;
+        }
       }
       if (z.isZero()) {
         // https://functions.wolfram.com/HypergeometricFunctions/HypergeometricU/03/01/01/
@@ -3600,7 +3693,24 @@ public class HypergeometricFunctions {
     return F.NIL;
   }
 
+  /**
+   * Whether the lower parameter <code>lower</code> is a non-positive integer at which the series of
+   * numeric parameters and argument has a pole. A series which ends by an upper parameter is not
+   * decided here.
+   */
+  private static boolean isSeriesPole(IExpr lower, IAST upper, IExpr z) {
+    if (!lower.isReal() || !lower.isNumIntValue() || ((IReal) lower).isPositive() || !z.isNumber()
+        || z.isZero()) {
+      return false;
+    }
+    return upper.forAll(
+        u -> u.isNumber() && !(u.isReal() && u.isNumIntValue() && !((IReal) u).isPositive()));
+  }
+
   public static @AllowNIL IExpr hyperGeometric0F1Symbolic(IExpr b, IExpr z, EvalEngine engine) {
+    if (b.isInexactNumber() && isSeriesPole(b, F.CEmptyList, z)) {
+      return F.CComplexInfinity;
+    }
     if (z.isZero()) {
       return F.C1;
     }

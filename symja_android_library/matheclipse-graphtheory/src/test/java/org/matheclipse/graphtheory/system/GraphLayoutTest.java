@@ -283,6 +283,17 @@ public class GraphLayoutTest extends AbstractTestCase {
   }
 
   @Test
+  public void testRadialEmbeddingOfDisconnectedGraph() {
+    // every connected piece is drawn on its own: no two vertices share a point
+    check("g=Graph({a<->b, c<->d, d<->e, f<->h}, GraphLayout->\"RadialEmbedding\");"
+        + "Length(Union(Round(1000*GraphEmbedding(g))))", //
+        "7");
+    check("g=Graph({a<->b, c<->d, d<->e}, GraphLayout->{\"RadialEmbedding\", "
+        + "\"RootVertex\" -> e});Length(Union(Round(1000*GraphEmbedding(g))))", //
+        "5");
+  }
+
+  @Test
   public void testLayeredGraphPlotEdgeLabeling() {
     // the labels of a labelled edge list are drawn, unless EdgeLabeling -> False
     check("Count(LayeredGraphPlot({{k -> m, \"rs\"}, m -> n}), \"rs\", Infinity)", //

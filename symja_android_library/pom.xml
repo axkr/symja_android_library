@@ -122,12 +122,14 @@
 
 	<properties>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-		<maven.compiler.release>11</maven.compiler.release>
+		<maven.compiler.release>21</maven.compiler.release>
 		<release.build>false</release.build>
 		<deployment.suppress>false</deployment.suppress> <!-- child modules can
 		set this true to not be published -->
 		<guava.minimal.version>32.0</guava.minimal.version>
 		<cdk.version>2.14.1</cdk.version>
+		<!-- PMD engine of maven-pmd-plugin (cpd-check) and of DuplicateCodeTest in matheclipse-core -->
+		<pmd.version>7.30.0</pmd.version>
 
 		<!-- Test tiers. The default run is the "fast" tier: everything not
 		tagged.
@@ -210,7 +212,7 @@
 			<dependency>
 				<groupId>io.pebbletemplates</groupId>
 				<artifactId>pebble</artifactId>
-				<version>4.1.3</version>
+				<version>4.2.0</version>
 			</dependency>
 			<dependency>
 				<groupId>io.undertow</groupId>
@@ -290,56 +292,55 @@
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-core</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-clustering</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-fft</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-filtering</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-fitting</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-geometry</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-ode</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-optim</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.hipparchus</groupId>
 				<artifactId>hipparchus-stat</artifactId>
-				<version>4.1</version>
+				<version>5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.jgrapht</groupId>
 				<artifactId>jgrapht-io</artifactId>
 				<version>1.5.3</version>
 			</dependency>
-			<!-- Orekit is only used by the matheclipse-astro module. It is
-			compiled for Java 21, which is why that module and everything
-			depending on it raise maven.compiler.release to 21. -->
+			<!-- Orekit is only used by the matheclipse-astro module. Like
+			Hipparchus 5 it is compiled for Java 21, the release of all modules. -->
 			<dependency>
 				<groupId>org.orekit</groupId>
 				<artifactId>orekit</artifactId>
@@ -368,7 +369,7 @@
 			<dependency>
 				<groupId>org.choco-solver</groupId>
 				<artifactId>choco-solver</artifactId>
-				<version>6.0.2</version>
+				<version>6.0.3</version>
 				<exclusions>
 					<exclusion>
 						<groupId>org.knowm.xchart</groupId>
@@ -393,17 +394,17 @@
 			<dependency>
 				<groupId>org.biojava</groupId>
 				<artifactId>biojava-core</artifactId>
-				<version>7.3.0</version>
+				<version>7.4.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.biojava</groupId>
 				<artifactId>biojava-alignment</artifactId>
-				<version>7.3.0</version>
+				<version>7.4.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.biojava</groupId>
 				<artifactId>biojava-aa-prop</artifactId>
-				<version>7.3.0</version>
+				<version>7.4.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.openscience.cdk</groupId>
@@ -771,7 +772,29 @@
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-pmd-plugin</artifactId>
-					<version>3.21.2</version>
+					<version>3.28.0</version>
+					<dependencies>
+						<dependency>
+							<groupId>net.sourceforge.pmd</groupId>
+							<artifactId>pmd-core</artifactId>
+							<version>${pmd.version}</version>
+						</dependency>
+						<dependency>
+							<groupId>net.sourceforge.pmd</groupId>
+							<artifactId>pmd-java</artifactId>
+							<version>${pmd.version}</version>
+						</dependency>
+						<dependency>
+							<groupId>net.sourceforge.pmd</groupId>
+							<artifactId>pmd-javascript</artifactId>
+							<version>${pmd.version}</version>
+						</dependency>
+						<dependency>
+							<groupId>net.sourceforge.pmd</groupId>
+							<artifactId>pmd-jsp</artifactId>
+							<version>${pmd.version}</version>
+						</dependency>
+					</dependencies>
 					<configuration>
 						<!-- Output format: xml, txt, or csv. XML is structured
 						and ideal for Claude -->

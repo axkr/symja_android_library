@@ -97,6 +97,21 @@ public class MatrixPlotRasterTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMeshReplacesTheFrame() {
+    check("Frame /. Cases(ArrayPlot({{0, 1, 0}, {1, 1, 0}}), _Rule, {1})", //
+        "True");
+    check("Frame /. Cases(ArrayPlot({{0, 1, 0}, {1, 1, 0}}, Mesh -> All), _Rule, {1})", //
+        "False");
+    // an explicit frame stays
+    check("Frame /. Cases(ArrayPlot({{0, 1, 0}, {1, 1, 0}}, Mesh -> 2, Frame -> True), _Rule, {1})", //
+        "True");
+    // also when the picture is read back from its InputForm
+    check("Frame /. Cases(ToExpression(ToString(InputForm(ArrayPlot({{0, 1}}, Mesh -> True)))), "
+        + "_Rule, {1})", //
+        "False");
+  }
+
+  @Test
   public void testMeshCount() {
     // n lines divide the extent into n+1 equal parts, without the edges
     check("Cases(ArrayPlot({{1, 2, 3, 4}, {5, 6, 7, 8}}, Mesh -> 1), _Line, Infinity)", //

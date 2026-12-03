@@ -79,10 +79,12 @@ public final class Viewport2D {
     paddingBottom = padding[2];
     paddingTop = padding[3];
 
-    double dMinX = data.isEmpty() ? (isLogX() ? 0.1 : 0.0) : data.xMin;
-    double dMaxX = data.isEmpty() ? (isLogX() ? 10.0 : 1.0) : data.xMax;
-    double dMinY = data.isEmpty() ? (isLogY() ? 0.1 : 0.0) : data.yMin;
-    double dMaxY = data.isEmpty() ? (isLogY() ? 10.0 : 1.0) : data.yMax;
+    double[] emptyX = GraphicsOptions2D.emptyAxisRange(isLogX());
+    double[] emptyY = GraphicsOptions2D.emptyAxisRange(isLogY());
+    double dMinX = data.isEmpty() ? emptyX[0] : data.xMin;
+    double dMaxX = data.isEmpty() ? emptyX[1] : data.xMax;
+    double dMinY = data.isEmpty() ? emptyY[0] : data.yMin;
+    double dMaxY = data.isEmpty() ? emptyY[1] : data.yMax;
 
     if (options.plotRange != null) {
       if (!Double.isNaN(options.plotRange[0][0])) {
@@ -113,26 +115,14 @@ public final class Viewport2D {
     }
 
     // a zero width range would divide by zero; open it up around its value
-    if (Math.abs(dMaxX - dMinX) < 1e-15) {
-      if (isLogX()) {
-        dMinX = dMinX / 2.0;
-        dMaxX = dMaxX * 2.0;
-      } else {
-        double centre = dMinX;
-        dMinX = centre - 0.5;
-        dMaxX = centre + 0.5;
-      }
-    }
-    if (Math.abs(dMaxY - dMinY) < 1e-15) {
-      if (isLogY()) {
-        dMinY = dMinY / 2.0;
-        dMaxY = dMaxY * 2.0;
-      } else {
-        double centre = dMinY;
-        dMinY = centre - 0.5;
-        dMaxY = centre + 0.5;
-      }
-    }
+    double[] xEnds = {dMinX, dMaxX};
+    GraphicsOptions2D.openZeroWidth(xEnds, isLogX());
+    dMinX = xEnds[0];
+    dMaxX = xEnds[1];
+    double[] yEnds = {dMinY, dMaxY};
+    GraphicsOptions2D.openZeroWidth(yEnds, isLogY());
+    dMinY = yEnds[0];
+    dMaxY = yEnds[1];
 
     // PlotRangePadding in coordinate units belongs in the data's own coordinates: on a
     // logarithmic axis, adding it after the scaling would make it a number of decades instead.

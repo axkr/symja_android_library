@@ -27,6 +27,9 @@ public class ApcomplexThetaMath
     // Most extra digits which are added for the cancellation of a series
     private static final long MAX_EXTRA_PRECISION = 1000;
 
+    // Most extra digits for a parameter of the Jacobi amplitude near one, unless ten times the precision is more
+    private static final long MAXIMUM_CLOSENESS = 1000;
+
     private static final long MAX_TERMS = 100000;
 
     private ApcomplexThetaMath()
@@ -332,16 +335,20 @@ public class ApcomplexThetaMath
     }
 
     /**
-     * Jacobi amplitude <code>am(u, m)</code> for real <code>u</code> and real <code>m &lt; 1</code>: the
-     * continuous function of <code>u</code> with <code>sin(am(u, m)) = sn(u, m)</code> and
-     * <code>am(0, m) = 0</code>.
+     * Jacobi amplitude <code>am(u, m)</code> for real <code>u</code> and real <code>m &ne; 1</code>.
+     * For <code>m &lt; 1</code> it is the continuous function of <code>u</code> with
+     * <code>sin(am(u, m)) = sn(u, m)</code> and <code>am(0, m) = 0</code>. For <code>m &gt; 1</code>,
+     * where <code>sn(u, m)</code> stays between <code>&plusmn;1/&radic;m</code>, it is the angle
+     * <code>arcsin(sn(|u|, m))</code> taken in <code>[0, 2&pi;)</code> plus <code>2&pi;</code> for
+     * every full real period <code>4 K(1/m)/&radic;m</code> of <code>sn</code> in <code>|u|</code>,
+     * odd in <code>u</code>.
      *
      * @param u The argument.
      * @param m The parameter.
      *
      * @return The amplitude.
      *
-     * @exception ArithmeticException If <code>m</code> is not less than one.
+     * @exception ArithmeticException If <code>m</code> is one.
      *
      * @see <a href="https://dlmf.nist.gov/22.16#i">DLMF 22.16(i)</a>
      */
@@ -354,9 +361,14 @@ public class ApcomplexThetaMath
         {
             throw new InfiniteExpansionException("Cannot calculate Jacobi amplitude to infinite precision", "jacobi.infinitePrecision");
         }
-        if (m.compareTo(Apfloat.ONE) >= 0)
+        int compareToOne = m.compareTo(Apfloat.ONE);
+        if (compareToOne == 0)
         {
-            throw new ArithmeticException("Jacobi amplitude of a parameter which is not less than one");
+            throw new ArithmeticException("Jacobi amplitude of the parameter one");
+        }
+        if (compareToOne > 0)
+        {
+            return jacobiAmplitudeAboveOne(u, m, precision);
         }
         // the multiple of pi costs the digits of the size of the result
         long workingPrecision = ApfloatHelperShim.extendPrecision(precision, Math.max(0, u.scale()) + ApfloatHelperShim.EXTRA_PRECISION);
@@ -367,12 +379,205 @@ public class ApcomplexThetaMath
                 half = new Apfloat("0.5", workingPrecision, u.radix()),
                 n = h.floor(h.add(h.divide(u, period), half)),
                 rest = h.subtract(u, h.multiply(period, n));
-        Apfloat amplitude = (rest.signum() == 0 ? Apfloat.ZERO : h.asin(jacobi(rest, m)[0].real()));
+        Apfloat amplitude = Apfloat.ZERO;
+        if (rest.signum() != 0)
+        {
+            // the angle from sn and cn keeps its digits where sn is near +-1
+            Apcomplex[] functions = jacobi(rest, m);
+            amplitude = h.atan2(functions[0].real(), functions[1].real());
+        }
         if (n.signum() != 0)
         {
             amplitude = h.add(amplitude, h.multiply(n, h.pi()));
         }
         return ApfloatHelperShim.limitPrecision(amplitude, precision);
+    }
+
+    // The amplitude for m > 1 through sn(u, m) = sn(sqrt(m) u, 1/m) / sqrt(m)
+    private static Apfloat jacobiAmplitudeAboveOne(Apfloat u, Apfloat m, long precision)
+        throws ApfloatRuntimeException
+    {
+        if (u.signum() == 0)
+        {
+            return Apfloat.ZERO;
+        }
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, Math.max(0, u.scale()) + ApfloatHelperShim.EXTRA_PRECISION);
+        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
+        Apfloat t = ApfloatHelperShim.ensurePrecision(ApfloatMath.abs(u), workingPrecision);
+        m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
+        Apfloat k = h.sqrt(m),
+                reciprocal = h.divide(new Apfloat(1, workingPrecision, u.radix()), m),
+                w = h.multiply(k, t),
+                period = h.multiply(new Apfloat(4, workingPrecision, u.radix()), h.ellipticK(reciprocal).real()),
+                n = h.floor(h.divide(w, period)),
+                rest = h.subtract(w, h.multiply(period, n));
+        Apfloat sn = (rest.signum() == 0 ? Apfloat.ZERO : h.divide(jacobi(rest, reciprocal)[0].real(), k));
+        Apfloat twoPi = h.multiply(new Apfloat(2, workingPrecision, u.radix()), h.pi());
+        Apfloat amplitude = (sn.signum() == 0 ? Apfloat.ZERO : h.asin(sn));
+        if (amplitude.signum() < 0)
+        {
+            amplitude = h.add(amplitude, twoPi);
+        }
+        if (n.signum() != 0)
+        {
+            amplitude = h.add(amplitude, h.multiply(n, twoPi));
+        }
+        amplitude = ApfloatHelperShim.limitPrecision(amplitude, precision);
+        return (u.signum() < 0 ? amplitude.negate() : amplitude);
+    }
+
+    /**
+     * Jacobi amplitude <code>am(u, m)</code> for a complex argument or parameter, <code>m &ne; 1</code>.
+     * The value has <code>sin(am) = sn(u, m)</code> and <code>cos(am) = cn(u, m)</code> and keeps the
+     * branch of the nearby real parameter:
+     * <ul>
+     * <li>for <code>Re(m) &gt; 1</code>, with <code>&phi; = am(&radic;m u, 1/m)</code>, the angle with
+     * the sine <code>sin(&phi;)/&radic;m</code> plus <code>2&pi;</code> times the nearest integer of
+     * <code>Re(&phi;)/(2&pi;)</code>, odd in <code>u</code>;</li>
+     * <li>for any other <code>m</code>, the angle whose real part is nearest to <code>&pi; &alpha;</code>,
+     * where <code>u = &alpha; 2K + &beta; 2iK'</code> with real <code>&alpha;</code>, <code>&beta;</code>
+     * in the period lattice, <code>K = K(m)</code>, <code>iK' = i K(1 - m)</code>, and
+     * <code>iK' = K + i K(1/(1 - m))/&radic;(1 - m)</code> for a real <code>m &lt; 0</code>.</li>
+     * </ul>
+     *
+     * @param u The argument.
+     * @param m The parameter.
+     *
+     * @return The amplitude.
+     *
+     * @exception ArithmeticException If <code>m</code> is one, or closer to one than
+     *            <code>10<sup>-k</sup></code> with <code>k</code> the larger of 1000 and ten times
+     *            the precision.
+     */
+
+    public static Apcomplex jacobiAmplitude(Apcomplex u, Apcomplex m)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = Math.min(u.precision(), m.precision());
+        if (precision == Apfloat.INFINITE)
+        {
+            throw new InfiniteExpansionException("Cannot calculate Jacobi amplitude to infinite precision", "jacobi.infinitePrecision");
+        }
+        if (m.imag().signum() == 0 && m.real().compareTo(Apfloat.ONE) == 0)
+        {
+            throw new ArithmeticException("Jacobi amplitude of the parameter one");
+        }
+        if (u.isZero())
+        {
+            return Apfloat.ZERO;
+        }
+        long size = Math.max(0, Math.max(u.scale(), m.scale()));
+        // a parameter near one needs the digits that tell m and 1/m from one
+        Apcomplex fromOne = m.subtract(Apcomplex.ONE);
+        long distance = Math.max(fromOne.real().signum() == 0 ? Long.MIN_VALUE : fromOne.real().scale(),
+                                 fromOne.imag().signum() == 0 ? Long.MIN_VALUE : fromOne.imag().scale());
+        long closeness = Math.max(0, -distance);
+        if (closeness > Math.max(MAXIMUM_CLOSENESS, 10 * precision))
+        {
+            throw new ArithmeticException("Jacobi amplitude of a parameter too close to one");
+        }
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, size + closeness + ApfloatHelperShim.EXTRA_PRECISION);
+        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
+        u = ApfloatHelperShim.ensurePrecision(u, workingPrecision);
+        m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
+        return ApfloatHelperShim.limitPrecision(complexAmplitude(u, m, h), precision);
+    }
+
+    private static Apcomplex complexAmplitude(Apcomplex u, Apcomplex m, FixedPrecisionApfloatHelper h)
+        throws ApfloatRuntimeException
+    {
+        long workingPrecision = h.precision();
+        int radix = u.radix();
+        Apfloat one = new Apfloat(1, workingPrecision, radix),
+                two = new Apfloat(2, workingPrecision, radix),
+                half = new Apfloat("0.5", workingPrecision, radix);
+        if (m.real().compareTo(Apfloat.ONE) > 0)
+        {
+            int sign = u.real().signum();
+            if (sign < 0 || (sign == 0 && u.imag().signum() < 0))
+            {
+                return complexAmplitude(u.negate(), m, h).negate();
+            }
+            Apcomplex reciprocal = h.divide(one, m);
+            if (reciprocal.imag().signum() == 0 && reciprocal.real().compareTo(one) == 0)
+            {
+                throw new ArithmeticException("Jacobi amplitude of a parameter which is one to the working precision");
+            }
+            Apcomplex k = h.sqrt(m),
+                      outer = complexAmplitude(h.multiply(u, k), reciprocal, h);
+            Apfloat twoPi = h.multiply(two, h.pi()),
+                    turns = h.floor(h.add(h.divide(outer.real(), twoPi), half));
+            // cn(u, m) = dn(sqrt(m) u, 1/m)
+            Apcomplex cn = jacobi(h.multiply(u, k), reciprocal)[2];
+            Apcomplex amplitude = amplitudeOf(h.divide(h.sin(outer), k), cn, h);
+            return (turns.signum() == 0 ? amplitude : h.add(amplitude, h.multiply(turns, twoPi)));
+        }
+        int realSign = u.real().signum();
+        if (realSign < 0 || (realSign == 0 && u.imag().signum() < 0))
+        {
+            // odd in u, which also settles the ties between pi and -pi on the imaginary axis
+            return complexAmplitude(u.negate(), m, h).negate();
+        }
+        Apcomplex twoK = h.multiply(two, h.ellipticK(m));
+        Apfloat n = h.floor(h.add(h.divide(u, twoK).real(), half));
+        Apcomplex rest = h.subtract(u, h.multiply(twoK, n));
+        // the amplitude is the angle whose sine and cosine are sn and cn: a shift by an imaginary
+        // period may flip both
+        Apcomplex amplitude;
+        if (rest.isZero())
+        {
+            amplitude = Apfloat.ZERO;
+        }
+        else
+        {
+            Apcomplex[] snCn = jacobi(rest, m);
+            amplitude = amplitudeOf(snCn[0], snCn[1], h);
+        }
+        if (n.signum() != 0)
+        {
+            amplitude = h.add(amplitude, h.multiply(n, h.pi()));
+        }
+        // the branch whose real part is nearest to pi times the coordinate of u along 2 K
+        Apfloat twoPi = h.multiply(two, h.pi()),
+                alpha = latticeCoordinate(u, m, twoK, h),
+                turns = h.floor(h.add(h.divide(h.subtract(h.multiply(h.pi(), alpha), amplitude.real()), twoPi), half));
+        return (turns.signum() == 0 ? amplitude : h.add(amplitude, h.multiply(turns, twoPi)));
+    }
+
+    // The real coordinate alpha of u = alpha 2K + beta 2iK' in the period lattice, K = K(m), iK' = i K(1 - m).
+    // For a real m < 0 the period is iK' = K + i P with P = K(1/(1 - m))/sqrt(1 - m), the limit from Im(m) > 0
+    // (K(1 - m) has its cut there, below it the period is -K + i P); for a real m >= 0 it is imaginary and
+    // alpha = Re(u)/(2K).
+    private static Apfloat latticeCoordinate(Apcomplex u, Apcomplex m, Apcomplex twoK, FixedPrecisionApfloatHelper h)
+        throws ApfloatRuntimeException
+    {
+        long workingPrecision = h.precision();
+        int radix = u.radix();
+        Apfloat one = new Apfloat(1, workingPrecision, radix),
+                two = new Apfloat(2, workingPrecision, radix);
+        if (m.imag().signum() == 0)
+        {
+            Apfloat alpha = h.divide(u.real(), twoK.real());
+            if (m.real().signum() >= 0 || u.imag().signum() == 0)
+            {
+                return alpha;
+            }
+            Apfloat complement = h.subtract(one, m.real()),
+                    twoP = h.divide(h.multiply(two, h.ellipticK(h.divide(one, complement)).real()), h.sqrt(complement));
+            return h.subtract(alpha, h.divide(u.imag(), twoP));
+        }
+        Apcomplex twoIKp = h.multiply(new Apcomplex(Apfloat.ZERO, two), h.ellipticK(h.subtract(one, m)));
+        Apfloat det = h.subtract(h.multiply(twoK.real(), twoIKp.imag()), h.multiply(twoK.imag(), twoIKp.real()));
+        return h.divide(h.subtract(h.multiply(u.real(), twoIKp.imag()), h.multiply(u.imag(), twoIKp.real())), det);
+    }
+
+    // The angle with the sine sn and the cosine cn whose real part is in (-pi, pi]: -i log(cn + i sn),
+    // which unlike the arcsin of sn keeps its digits where sn is near +-1
+    private static Apcomplex amplitudeOf(Apcomplex sn, Apcomplex cn, FixedPrecisionApfloatHelper h)
+        throws ApfloatRuntimeException
+    {
+        Apcomplex i = new Apcomplex(Apfloat.ZERO, new Apfloat(1, h.precision(), cn.radix()));
+        return h.multiply(i.negate(), h.log(h.add(cn, h.multiply(i, sn))));
     }
 
     /**

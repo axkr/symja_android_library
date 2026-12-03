@@ -590,7 +590,7 @@ public class RootTest extends ExprEvaluatorTestCase {
     try {
       org.matheclipse.core.basic.Config.MAX_POLYNOMIAL_DEGREE = 400;
       check("Reduce(x^201 - 6*x^101 + 9*x == 0, x, Reals)", //
-          "x==0||x==Root(-3*#1+#1^101&,1,0)||x==Root(-3*#1+#1^101&,3,0)");
+          "x==0||x==Root(-3+#1^100&,1,0)||x==Root(-3+#1^100&,2,0)");
     } finally {
       org.matheclipse.core.basic.Config.MAX_POLYNOMIAL_DEGREE = degree;
     }
