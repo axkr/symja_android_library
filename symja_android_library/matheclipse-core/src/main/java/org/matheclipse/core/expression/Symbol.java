@@ -15,6 +15,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.MemoryLimits;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
@@ -370,6 +371,10 @@ public class Symbol implements ISymbol, Serializable {
     // throw new NullPointerException("Symbol " + fSymbolName + " is not free in value: " + value);
     // }
     // }
+    if ((fAttributes & TEMPORARY) == 0) {
+      // the memory a MemoryConstrained evaluation holds; a local variable of Module holds nothing
+      MemoryLimits.store(value, fValue);
+    }
     fValue = value;
     // whoever assigns a value may keep it or have it from another variable, so it is not this
     // symbol's alone, see #reassignSymbolValue(Function, ISymbol, EvalEngine)

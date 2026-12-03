@@ -1,6 +1,7 @@
 package org.matheclipse.core.eval;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.util.ArrayDeque;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -79,8 +80,21 @@ public final class TimeLimits {
   static final class Frame {
     /** The deadline of {@link EvalEngine#deadlineClockMillis()}. */
     final long deadline;
-    /** The earliest deadline of the limits this one runs in, <code>-1</code> for none. */
-    final long enclosing;
+    /**
+     * The earliest deadline of the limits this one runs in, <code>-1</code> for none. Changes when
+     * an enclosing limit is spent, see {@link TimeLimits#spend(RuntimeException, EvalEngine)}.
+     */
+    long enclosing;
+    /**
+     * Guarded by <code>this</code> for the watchdog: the time of this limit was up, and the abort
+     * it caused was caught and not passed on. The limit then stops nothing any more.
+     */
+    private volatile boolean spent;
+    /**
+     * The limit of a <code>TimeConstrained</code> of the user, which may be spent. The internal
+     * limits and the one a host sets for a whole input are never spent.
+     */
+    boolean spendable;
     /** The enclosing frame of the same thread, or <code>null</code>. */
     final Frame parent;
     final Thread thread;
@@ -121,6 +135,11 @@ public final class TimeLimits {
     synchronized boolean ownsInterrupt() {
       return fired || pending;
     }
+
+    /** The earliest deadline of this frame and the ones it runs in, <code>-1</code> for none. */
+    long effectiveDeadline() {
+      return spent ? enclosing : earliest(deadline, enclosing);
+    }
   }
 
   /**
@@ -143,7 +162,13 @@ public final class TimeLimits {
    */
   public static <T> T call(EvalEngine engine, Supplier<T> work, long millis,
       Supplier<T> onTimeout) {
+    return call(engine, work, millis, onTimeout, false);
+  }
+
+  private static <T> T call(EvalEngine engine, Supplier<T> work, long millis,
+      Supplier<T> onTimeout, boolean spendable) {
     final Frame frame = push(engine, millis);
+    frame.spendable = spendable;
     try {
       T result = work.get();
       if (frame.ownsInterrupt() && Thread.currentThread().isInterrupted()) {
@@ -172,7 +197,20 @@ public final class TimeLimits {
    */
   public static IExpr evaluate(IExpr expr, long millis, IExpr defaultValue, EvalEngine engine) {
     return call(engine, () -> engine.evaluate(expr), millis,
-        () -> defaultValue.isPresent() ? defaultValue : S.$Aborted);
+        () -> defaultValue.isPresent() ? defaultValue : S.$Aborted, false);
+  }
+
+  /**
+   * Evaluate <code>expr</code> under the limit of the built-in <code>TimeConstrained</code>, which
+   * <code>CheckAbort(..., PropagateAborts -> False)</code> may spend, see
+   * {@link #spend(RuntimeException, EvalEngine)}.
+   *
+   * @see #evaluate(IExpr, long, IExpr, EvalEngine)
+   */
+  public static IExpr evaluateSpendable(IExpr expr, long millis, IExpr defaultValue,
+      EvalEngine engine) {
+    return call(engine, () -> engine.evaluate(expr), millis,
+        () -> defaultValue.isPresent() ? defaultValue : S.$Aborted, true);
   }
 
   /**
@@ -241,7 +279,7 @@ public final class TimeLimits {
       enclosing = engine.fTimeConstrainedMillis;
     } else if (top.thread == Thread.currentThread()) {
       parent = top;
-      enclosing = earliest(top.deadline, top.enclosing);
+      enclosing = top.effectiveDeadline();
     } else {
       // the frame of another thread which evaluates in this engine - a worker the host gave up on
       // and which hasn't come back yet: its deadline is none of this evaluation's business
@@ -256,7 +294,7 @@ public final class TimeLimits {
       // an enclosing limit which runs out earlier has a watchdog of its own
       frame.watchdog = Watchdog.SCHEDULER.schedule(() -> {
         synchronized (frame) {
-          if (!frame.closed) {
+          if (!frame.closed && !frame.spent) {
             frame.fired = true;
             frame.thread.interrupt();
           }
@@ -310,7 +348,91 @@ public final class TimeLimits {
     }
   }
 
+  /**
+   * <code>rex</code> ends an evaluation because the time of limits of this thread is up, and is
+   * caught and not passed on, as <code>CheckAbort(expr, failexpr, PropagateAborts -> False)</code>
+   * does: these limits are spent and the evaluation goes on without them. A spent
+   * <code>TimeConstrained</code> answers the result of its expression.
+   *
+   * @return <code>false</code> if <code>rex</code> is not the end of a time limit of this thread;
+   *         nothing is spent then
+   */
+  public static boolean spend(RuntimeException rex, EvalEngine engine) {
+    return isTimeout(rex) && spendPassed(engine);
+  }
+
+  /**
+   * Like {@link #spend(RuntimeException, EvalEngine)} for an evaluation which a time limit cut
+   * short with an interrupt of the thread, and which returned anyway, as an interrupted
+   * <code>Pause</code> does.
+   *
+   * @return <code>false</code> if the thread is not interrupted for a time limit of its own;
+   *         nothing is spent then
+   */
+  public static boolean spendInterrupt(EvalEngine engine) {
+    return Thread.currentThread().isInterrupted() && spendPassed(engine);
+  }
+
+  /** Spend the limits of this thread whose time is up, if all of them may be spent. */
+  private static boolean spendPassed(EvalEngine engine) {
+    final Frame top = engine.fTimeLimitFrame;
+    if (top == null || top.thread != Thread.currentThread()) {
+      return false;
+    }
+    final long now = EvalEngine.deadlineClockMillis();
+    for (Frame frame = top; frame != null; frame = frame.parent) {
+      if (now >= frame.deadline && !frame.spent && !frame.spendable) {
+        // an internal limit or the one of the host is up: it goes on
+        return false;
+      }
+      if (frame.parent == null && frame.isEnclosingPassed(now)) {
+        // so is the deadline the engine was started with
+        return false;
+      }
+    }
+    boolean spent = false;
+    for (Frame frame = top; frame != null; frame = frame.parent) {
+      if (now >= frame.deadline && !frame.spent) {
+        synchronized (frame) {
+          frame.spent = true;
+          frame.fired = false;
+          frame.pending = false;
+        }
+        if (frame.watchdog != null) {
+          frame.watchdog.cancel(false);
+        }
+        spent = true;
+      }
+    }
+    if (!spent) {
+      return false;
+    }
+    // the interrupt of a watchdog, if it came before the deadline was noticed
+    Thread.interrupted();
+    reviseEnclosing(top);
+    engine.fTimeConstrainedMillis = top.effectiveDeadline();
+    return true;
+  }
+
+  /** The enclosing deadlines of the frames from the bottom up to <code>frame</code>. */
+  private static void reviseEnclosing(Frame frame) {
+    final ArrayDeque<Frame> frames = new ArrayDeque<>();
+    for (Frame f = frame; f != null; f = f.parent) {
+      frames.push(f);
+    }
+    while (!frames.isEmpty()) {
+      final Frame f = frames.pop();
+      if (f.parent != null) {
+        f.enclosing = f.parent.effectiveDeadline();
+      }
+    }
+  }
+
   private static boolean isOwnTimeout(Frame frame, RuntimeException rex) {
+    if (frame.spent) {
+      // a spent limit stops nothing
+      return false;
+    }
     final long now = EvalEngine.deadlineClockMillis();
     if (now < frame.deadline || frame.isEnclosingPassed(now)) {
       // not passed yet, or an enclosing limit passed as well and takes the timeout

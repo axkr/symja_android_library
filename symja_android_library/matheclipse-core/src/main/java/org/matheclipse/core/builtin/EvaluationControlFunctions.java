@@ -10,6 +10,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.EvalHistory;
+import org.matheclipse.core.eval.MemoryLimits;
 import org.matheclipse.core.eval.exception.GotoException;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -258,21 +259,33 @@ public final class EvaluationControlFunctions {
 
   /**
    * <code>MemoryConstrained(expr, b)</code>, <code>MemoryConstrained(expr, b, failexpr)</code> -
-   * evaluate <code>expr</code>; if the memory runs out, return <code>failexpr</code> or
-   * <code>$Aborted</code>.
+   * evaluate <code>expr</code>, stopping it once the lists it requests need more than <code>b</code>
+   * bytes, see {@link MemoryLimits}; a stopped evaluation returns <code>failexpr</code> or
+   * <code>$Aborted</code>. <code>b</code> is a positive machine-sized integer or
+   * <code>Infinity</code>.
    */
   private static final class MemoryConstrained extends AbstractCoreFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.argSize() < 2 || ast.argSize() > 3) {
         return engine.checkBuiltinArgsSize(ast, this);
       }
-      try {
+      final IExpr budget = engine.evaluate(ast.arg2());
+      if (budget.isInfinity()) {
         return engine.evaluate(ast.arg1());
-      } catch (OutOfMemoryError oome) {
-        return ast.isAST3() ? engine.evaluate(ast.arg3()) : S.$Aborted;
       }
+      final long bytes = budget.isInteger() ? budget.toLongDefault() : Long.MIN_VALUE;
+      if (bytes <= 0L) {
+        // Positive machine-sized integer or Infinity expected at position `1` in `2`.
+        return Errors.printMessage(ast.topHead(), "ipnfm", F.list(F.C2, ast), engine);
+      }
+      final IExpr result = MemoryLimits.evaluateOrNil(ast.arg1(), bytes, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+      // the fail value is evaluated outside of the limit
+      return ast.isAST3() ? engine.evaluate(ast.arg3()) : S.$Aborted;
     }
 
     @Override

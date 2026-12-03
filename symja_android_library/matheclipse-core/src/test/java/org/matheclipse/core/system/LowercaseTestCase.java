@@ -794,6 +794,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArcCot() {
+    // on the imaginary axis, correctly rounded, without the rounding errors of the logarithms
+    check("InputForm(ArcCot(0.4*I))", //
+        "-1.5707963267948966` - 0.42364893019360184`*I");
+    check("InputForm(ArcCot(-0.4*I))", //
+        "1.5707963267948966` + 0.42364893019360184`*I");
+    check("InputForm(ArcCot(2.5*I))", //
+        "0.0` - 0.4236489301936018`*I");
+    check("InputForm(ArcCot(2.0*I))", //
+        "0.0` - 0.5493061443340549`*I");
     // a zero of a higher precision has the value Pi/2 as well
     check("0.25`30*ArcCot(0.0)", //
         "0.39269908169872415480783042291");
@@ -883,6 +892,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArcCsch() {
+    // purely imaginary for an imaginary argument of modulus at least 1
+    check("ArcCsch(N(5*I, 30))", //
+        "I*(-0.20135792079033079145512555222)");
     // odd; calculated with mpmath
     checkNumeric("ArcCsch(-1.75)", //
         "-0.5441712343655167");
@@ -910,6 +922,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArcSec() {
+    // Pi/2 + I*ArcSinh(1/y) on the imaginary axis, without the rounding errors of ArcCos(1/z)
+    check("InputForm(ArcSec(0.5*I))", //
+        "1.5707963267948966` + 1.4436354751788103`*I");
+    check("InputForm(ArcSec(-4.0*I))", //
+        "1.5707963267948966` - 0.24746646154726346`*I");
     // arbitrary precision, and the value inside the cut (-1, 1); calculated with mpmath
     check("N(ArcSec(5/2), 30)", //
         "1.15927948072740859984658379402");
@@ -1029,6 +1046,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "-1.762747174039086+I*(-1.5707963267948966)");
     checkNumeric("ArcTan(2.0*I)", //
         "1.5707963267948966+I*0.5493061443340549");
+    // between the branch points the value is purely imaginary, without a rounding error in the
+    // real part
+    checkNumeric("ArcSinh(0.25*I)", //
+        "I*0.25268025514207865");
+    checkNumeric("ArcSinh(-0.75*I)", //
+        "I*(-0.848062078981481)");
+    checkNumeric("ArcCsch(1.25*I)", //
+        "I*(-0.9272952180016123)");
+    checkNumeric("Re(ArcSinh(N(I/3, 30)))", //
+        "0");
     check("ArcSinh(-1+I)", //
         "I*ArcSin(1+I)");
     check("ArcSinh(0)", //

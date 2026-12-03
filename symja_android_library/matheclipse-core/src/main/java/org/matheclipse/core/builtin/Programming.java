@@ -20,6 +20,7 @@ import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.SymbolicArrayUtil;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.AbortException;
 import org.matheclipse.core.eval.exception.BreakException;
@@ -618,7 +619,24 @@ public final class Programming {
           }
           return result;
         }
-        if (propagate.isFalse() || propagate.isAutomatic()) {
+        if (propagate.isFalse()) {
+          try {
+            IExpr result = engine.evalCheckAbort(ast.arg1(), ast.arg2());
+            if (TimeLimits.spendInterrupt(engine)) {
+              // cut short by the interrupt of the time limit, and returned anyway
+              return engine.evaluate(ast.arg2());
+            }
+            return result;
+          } catch (RuntimeException rex) {
+            // the end of a TimeConstrained is caught too; its limit is spent and the evaluation
+            // goes on
+            if (TimeLimits.spend(rex, engine)) {
+              return engine.evaluate(ast.arg2());
+            }
+            throw rex;
+          }
+        }
+        if (propagate.isAutomatic()) {
           return engine.evalCheckAbort(ast.arg1(), ast.arg2());
         }
         return F.NIL;
@@ -3411,28 +3429,28 @@ public final class Programming {
           // no time limit
           return engine.evaluate(ast.arg1());
         }
-        long millis = 0L;
-        try {
-          if (arg2.isReal()) {
-            // WMA honours fractions of a second: TimeConstrained(expr, 0.3) stops after 0.3 s
-            double seconds = arg2.evalf();
-            if (!(seconds > 0.0) || Double.isInfinite(seconds)) {
-              // Positive machine-sized integer expected at position `2` in `1`.
-              return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
-            }
-            // capped far below Long.MAX_VALUE, the engine still adds to it
-            millis = Math.min(Math.max(1L, Math.round(seconds * 1000.0)), Long.MAX_VALUE / 4L);
-          } else {
-            // Positive machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+        double seconds = Double.NaN;
+        if (arg2.isReal()) {
+          try {
+            seconds = arg2.evalf();
+          } catch (ArithmeticException ae) {
+            // not a machine number
           }
-
-        } catch (ArithmeticException ae) {
-          // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
         }
-        return engine.evalTimeConstrainedMillis(ast.arg1(),
-            ast.argSize() >= 3 ? ast.arg3() : F.NIL, millis);
+        if (Double.isNaN(seconds)) {
+          // `1` is not a valid time specification.
+          return Errors.printMessage(ast.topHead(), "timspc", F.list(arg2), engine);
+        }
+        if (seconds <= 0.0) {
+          // the time is up before the evaluation begins: expr is not evaluated
+          return ast.argSize() >= 3 ? ast.arg3() : S.$Aborted;
+        }
+        // fractions of a second count: TimeConstrained(expr, 0.3) stops after 0.3 s. Capped far
+        // below Long.MAX_VALUE, the engine still adds to it
+        final long millis =
+            Math.min(Math.max(1L, Math.round(seconds * 1000.0)), Long.MAX_VALUE / 4L);
+        return TimeLimits.evaluateSpendable(ast.arg1(), millis,
+            ast.argSize() >= 3 ? ast.arg3() : F.NIL, engine);
       }
       return engine.checkBuiltinArgsSize(ast, this);
     }

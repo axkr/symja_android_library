@@ -34,7 +34,45 @@ public class TimeConstrainedTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testMessage() {
-    check("TimeConstrained(1+1, 0)", //
-        "TimeConstrained(1+1,0)");
+    // a limit which is not a time
+    check("Check(TimeConstrained(1+1, c + c), failed, TimeConstrained::timspc)", //
+        "failed");
+    check("TimeConstrained(1+1, c + c)", //
+        "TimeConstrained(1+1,c+c)");
+    check("TimeConstrained(1+1, {1})", //
+        "TimeConstrained(1+1,{1})");
+  }
+
+  @Test
+  public void testNoTimeLeft() {
+    // the time is up before the evaluation begins: the expression is not evaluated
+    check("ctr = 0; {TimeConstrained(ctr = 1; 2, 0), ctr}", //
+        "{$Aborted,0}");
+    check("TimeConstrained(1+1, 0, fb)", //
+        "fb");
+    check("TimeConstrained(1+1, -3/2, fb)", //
+        "fb");
+    // a limit beyond any deadline
+    check("TimeConstrained(1+1, 1.0*10^25)", //
+        "2");
+  }
+
+  @Test
+  public void testCheckAbortSpendsTheLimit() {
+    // the end of the limit is caught and not passed on: the limit is spent, the evaluation goes on
+    check(
+        "TimeConstrained(r = CheckAbort(While(True), stopped, PropagateAborts -> False); {r, 5}, 0.1)", //
+        "{stopped,5}");
+    // an interrupted Pause returns, the end of the limit is caught as well
+    check(
+        "TimeConstrained(r = CheckAbort(Pause(2), stopped, PropagateAborts -> False); {r, 6}, 0.1)", //
+        "{stopped,6}");
+    // without the option the abort goes on
+    check("TimeConstrained(CheckAbort(While(True), stopped); 5, 0.1)", //
+        "$Aborted");
+    // an enclosing limit whose time is not up yet is not spent
+    check("TimeConstrained(TimeConstrained(CheckAbort(While(True), stopped, "
+        + "PropagateAborts -> False); While(True), 0.05, inner), 0.25, enclosing)", //
+        "enclosing");
   }
 }

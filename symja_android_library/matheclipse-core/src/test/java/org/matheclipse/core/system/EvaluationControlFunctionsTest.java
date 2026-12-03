@@ -57,6 +57,91 @@ public class EvaluationControlFunctionsTest extends ExprEvaluatorTestCase {
         "5");
     check("MemoryConstrained(Factor(x^4 - 1), 10^6, failed)", //
         "(-1+x)*(1+x)*(1+x^2)");
+    check("MemoryConstrained(Length(Table(k, {k, 20})), 10^8)", //
+        "20");
+    check("MemoryConstrained(7*6, Infinity)", //
+        "42");
+  }
+
+  @Test
+  public void testMemoryConstrainedExceeded() {
+    // the list doesn't fit into the budget and isn't filled in
+    check("MemoryConstrained(Table(k^2, {k, 5000}), 1000, toobig)", //
+        "toobig");
+    check("MemoryConstrained(Range(3000), 500)", //
+        "$Aborted");
+    // a list which is dropped again doesn't count after it is built
+    check("MemoryConstrained(Do(Range(40), {k, 2000}), 10^3, toobig)", //
+        "");
+    // eight bytes for each element
+    check("MemoryConstrained(ConstantArray(c, 600), 4000, toobig)", //
+        "toobig");
+    check("MemoryConstrained(Length(ConstantArray(c, 600)), 6000, toobig)", //
+        "600");
+    // the fail value is evaluated after the limit has ended
+    check("MemoryConstrained(Table(k, {k, 4000}), 100, Length(Range(3)))", //
+        "3");
+    // CheckAbort doesn't catch the end of a memory limit
+    check("MemoryConstrained(CheckAbort(Table(k, {k, 4000}), caught), 100)", //
+        "$Aborted");
+    check("{MemoryConstrained(Table(k, {k, 4000}), 100), Total(Range(4))}", //
+        "{$Aborted,10}");
+  }
+
+  @Test
+  public void testMemoryConstrainedHeld() {
+    // the values stored in definitions stay held
+    check("memo(m_) := memo(m) = Range(m); MemoryConstrained(Do(memo(m), {m, 300}), 10^5, toobig)", //
+        "toobig");
+    check("acc = {}; MemoryConstrained(Do(AppendTo(acc, k), {k, 3000}), 10^4, toobig)", //
+        "toobig");
+    check("acc = {}; {MemoryConstrained(Do(AppendTo(acc, k), {k, 300}), 10^4, toobig), Length(acc)}", //
+        "{Null,300}");
+    // a value which replaces another one gives its memory back
+    check("MemoryConstrained(Do(last = Range(40), {k, 2000}), 10^3, toobig)", //
+        "");
+    check("MemoryConstrained(Do(tab(1) = Range(40), {k, 2000}), 10^3, toobig)", //
+        "");
+    // the local variables of Module hold nothing
+    check("MemoryConstrained(Do(Module({loc = Range(40)}, Length(loc)), {k, 2000}), 10^3, toobig)", //
+        "");
+    // Block gives the value back, also when the limit ends the evaluation
+    check("kept = Range(3000); "
+        + "{MemoryConstrained(Block({kept = 0}, Range(5000)), 10^4, toobig), Length(kept)}", //
+        "{toobig,3000}");
+    check("kept = Range(3000); {MemoryConstrained(Block({kept = 0}, kept + 1), 100), Length(kept)}", //
+        "{1,3000}");
+    // the rules a built-in function installs on its first call are not counted
+    check("MemoryConstrained(Integrate(x^2*Cos(x), x), 1000, toobig)", //
+        "2*x*Cos(x)-2*Sin(x)+x^2*Sin(x)");
+  }
+
+  @Test
+  public void testMemoryConstrainedNested() {
+    check("MemoryConstrained(MemoryConstrained(Table(k, {k, 4000}), 100, in1), 10^8, out1)", //
+        "in1");
+    check("MemoryConstrained(MemoryConstrained(Table(k, {k, 4000}), 10^8, in1), 100, out1)", //
+        "out1");
+    check("MemoryConstrained(TimeConstrained(Table(k, {k, 4000}), 100, late), 100, toobig)", //
+        "toobig");
+  }
+
+  @Test
+  public void testMemoryConstrainedInvalidBudget() {
+    check("Check(MemoryConstrained(1, b + b), failed, MemoryConstrained::ipnfm)", //
+        "failed");
+    check("Check(MemoryConstrained(1, 0), failed, MemoryConstrained::ipnfm)", //
+        "failed");
+    check("MemoryConstrained(1, b + b)", //
+        "MemoryConstrained(1,b+b)");
+    check("MemoryConstrained(1, 0)", //
+        "MemoryConstrained(1,0)");
+    check("MemoryConstrained(1, -7)", //
+        "MemoryConstrained(1,-7)");
+    check("MemoryConstrained(1, 2.5)", //
+        "MemoryConstrained(1,2.5)");
+    check("MemoryConstrained(1, 2^80)", //
+        "MemoryConstrained(1,2^80)");
   }
 
   @Test

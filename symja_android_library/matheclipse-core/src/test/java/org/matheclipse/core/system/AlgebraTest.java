@@ -665,6 +665,25 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTogetherIntegerPowerOfFraction() {
+    // an integer power of a sum with a denominator is one fraction, whose denominator is a factor
+    // of the common denominator
+    check("Together((1 + 1/y)^(-3) + y)", //
+        "(y+3*y^2+4*y^3+y^4)/(1+y)^3");
+    check("Together(1/(1 + 1/y)^2 + 1)", //
+        "(1+2*y+2*y^2)/(1+y)^2");
+    check("Together(y/(-4 + 7*y^2/(1 + 2*y^2))^2 + 3)", //
+        "(48+y+24*y^2+4*y^3+3*y^4+4*y^5)/(4+y^2)^2");
+    check("Together(5*(2 - 3/(1 + y))^2 - 1)", //
+        "(4-22*y+19*y^2)/(1+y)^2");
+    check("Together((1 + 1/y)^2 + 1)", //
+        "(1+2*y+2*y^2)/y^2");
+    // a numeric denominator is no factor to keep
+    check("Together((1/2 + y)^2 + 1)", //
+        "1/4*(5+4*y+4*y^2)");
+  }
+
+  @Test
   public void testTogether() {
     // regression: JAS' GenPolynomial.divide asserts its dividend is in descending leading-exponent
     // order and threw an AssertionError (an Error, so it escaped the RuntimeException guard and

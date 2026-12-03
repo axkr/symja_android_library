@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.MemoryLimits;
 import org.matheclipse.core.eval.exception.ConditionException;
 import org.matheclipse.core.eval.exception.ReturnException;
 import org.matheclipse.core.eval.util.OpenFixedSizeMap;
@@ -1174,6 +1175,13 @@ public final class RulesData implements Serializable {
       if (same != null) {
         fEqualDownRules.remove(same.getLHS());
       }
+    }
+    if (MemoryLimits.isActive() && !leftHandSide.topHead().isBuiltInSymbol()) {
+      // the memory a MemoryConstrained evaluation holds. The rules of a built-in function, which
+      // it may install on its first call, are part of the system: cut off, they would stay half
+      // installed
+      PatternMatcherEquals old = fEqualDownRules.get(leftHandSide);
+      MemoryLimits.store(rightHandSide, old == null ? null : old.getRHS());
     }
     PatternMatcherEquals pmEquals =
         new PatternMatcherEquals(setSymbol, leftHandSide, rightHandSide);

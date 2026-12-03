@@ -7079,6 +7079,15 @@ public class Algebra {
             return arg1;
           }
         }
+        if (arg1.isPlus()) {
+          IExpr powers = togetherIntegerPowers((IAST) arg1, engine);
+          if (powers.isPresent()) {
+            arg1 = powers;
+            if (!arg1.isAST()) {
+              return arg1;
+            }
+          }
+        }
         IExpr together = engine.evaluate(AlgebraUtil.togetherExpr(arg1, engine));
         IExpr shared = cancelSharedRadical(together, engine);
         if (shared.isPresent()) {
@@ -7238,6 +7247,62 @@ public class Algebra {
      * expands to another form: <code>b*(1-e)+b*e</code> is <code>b</code>, so
      * <code>1/(b*(1-e)+b*e)</code> is not kept as a fraction with nothing to cancel.
      */
+    /**
+     * Write every integer power <code>b^n</code> in the terms of <code>sum</code>, whose base
+     * <code>b</code> is a sum with a symbolic denominator, as <code>Together(b)^n</code>: one
+     * fraction, whose denominator is then a factor of the common denominator of the sum.
+     * <code>(1+1/x)^2+1</code> becomes <code>(1+x)^2/x^2+1</code>, and
+     * <code>Together(1/(1+1/x)^3+x)</code> gets the denominator <code>(1+x)^3</code>.
+     *
+     * @return {@link F#NIL} if there is no such power
+     */
+    private static @AllowNIL IExpr togetherIntegerPowers(IAST sum, EvalEngine engine) {
+      IASTMutable result = F.NIL;
+      for (int i = 1; i < sum.size(); i++) {
+        final IExpr term = sum.get(i);
+        IExpr newTerm = F.NIL;
+        if (term.isTimes()) {
+          IASTMutable factors = F.NIL;
+          for (int j = 1; j < term.size(); j++) {
+            IExpr power = togetherIntegerPower(term.getAt(j), engine);
+            if (power.isPresent()) {
+              if (factors.isNIL()) {
+                factors = ((IAST) term).copy();
+              }
+              factors.set(j, power);
+            }
+          }
+          newTerm = factors;
+        } else {
+          newTerm = togetherIntegerPower(term, engine);
+        }
+        if (newTerm.isPresent()) {
+          if (result.isNIL()) {
+            result = sum.copy();
+          }
+          result.set(i, newTerm);
+        }
+      }
+      return result.isPresent() ? engine.evaluate(result) : F.NIL;
+    }
+
+    /**
+     * <code>Together(b)^n</code> for a power <code>b^n</code> with an integer exponent and a sum
+     * <code>b</code> which has a symbolic denominator, see
+     * {@link #togetherIntegerPowers(IAST, EvalEngine)}.
+     */
+    private static @AllowNIL IExpr togetherIntegerPower(IExpr factor, EvalEngine engine) {
+      if (factor.isPower() && factor.exponent().isInteger() && factor.base().isPlus()
+          && factor.base().has(x -> x.isPower() && x.exponent().isNegativeResult()
+              && !x.base().isNumber(), false)) {
+        IExpr base = S.Together.of(engine, factor.base());
+        if (!base.equals(factor.base())) {
+          return F.Power(base, factor.exponent());
+        }
+      }
+      return F.NIL;
+    }
+
     /** Has a term of <code>sum</code> a sum as a factor or as the base of a power? */
     private static boolean hasProductOfSum(IAST sum) {
       return sum.exists(term -> {

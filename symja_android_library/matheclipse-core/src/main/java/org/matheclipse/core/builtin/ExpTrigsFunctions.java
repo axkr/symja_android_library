@@ -493,6 +493,12 @@ public class ExpTrigsFunctions {
       re = -re;
       im = -im;
     }
+    if (re == 0.0 && im <= 1.0) {
+      // ArcSinh(I*y) == I*ArcSin(y) between the branch points: the logarithm below has modulus 1,
+      // but would leave a rounding error in its real part
+      Complex result = new Complex(0.0, Math.asin(im));
+      return negate ? result.negate() : result;
+    }
     // z^2 + 1
     Complex square = new Complex(re * re - im * im + 1.0, re == 0.0 || im == 0.0 ? 0.0 : 2.0 * re * im);
     Complex result = new Complex(re == 0.0 ? 0.0 : re, im == 0.0 ? 0.0 : im).add(square.sqrt()).log();
@@ -652,6 +658,17 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ComplexArg(final Complex arg1) {
+      final double y = arg1.getImaginary();
+      if (arg1.getReal() == 0.0 && y != 0.0 && Math.abs(y) != 1.0) {
+        // ArcCot(I*y): -I*ArcCoth(y) off the branch cut, -I*ArcTanh(y) -+ Pi/2 on it; without
+        // the rounding errors of the logarithms below
+        if (Math.abs(y) > 1.0) {
+          // ArcCoth(y) == Log1p(2/(y-1))/2 for y > 1, without the rounding error of 1/y
+          final double arcCoth = 0.5 * FastMath.log1p(2.0 / (Math.abs(y) - 1.0));
+          return F.complexNum(0.0, y > 0.0 ? -arcCoth : arcCoth);
+        }
+        return F.complexNum(y > 0.0 ? -Math.PI / 2.0 : Math.PI / 2.0, -FastMath.atanh(y));
+      }
       // I/arg1
       Complex c = Complex.I.divide(arg1);
 
@@ -954,6 +971,11 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ApcomplexArg(Apcomplex arg1) {
+      if (arg1.real().signum() == 0 && ApfloatMath.abs(arg1.imag()).compareTo(Apfloat.ONE) >= 0) {
+        // ArcCsch(I*y) == -I*ArcSin(1/y) for |y| >= 1, without a rounding error in the real part
+        return F.complexNum(
+            new Apcomplex(Apfloat.ZERO, ApfloatMath.asin(Apfloat.ONE.divide(arg1.imag())).negate()));
+      }
       return ApcomplexNum.valueOf(arg1).acsch();
     }
 
@@ -1078,6 +1100,10 @@ public class ExpTrigsFunctions {
       if (arg1.getImaginary() == 0.0) {
         // the side of the cut of ArcSec(0.5); see ArcCos
         return e1DblArg(arg1.getReal());
+      }
+      if (arg1.getReal() == 0.0) {
+        // ArcSec(I*y) == Pi/2 + I*ArcSinh(1/y), without the rounding errors of ArcCos(1/z)
+        return F.complexNum(Math.PI / 2.0, FastMath.asinh(1.0 / arg1.getImaginary()));
       }
       return F.complexNum(Complex.ONE.divide(arg1).acos());
       // CPD-ON
@@ -1285,6 +1311,11 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ApcomplexArg(Apcomplex arg1) {
+      if (arg1.real().signum() == 0 && ApfloatMath.abs(arg1.imag()).compareTo(Apfloat.ONE) <= 0) {
+        // ArcSinh(I*y) == I*ArcSin(y) between the branch points, without a rounding error in the
+        // real part
+        return F.complexNum(new Apcomplex(Apfloat.ZERO, ApfloatMath.asin(arg1.imag())));
+      }
       return F.complexNum(ApcomplexMath.asinh(arg1));
     }
 

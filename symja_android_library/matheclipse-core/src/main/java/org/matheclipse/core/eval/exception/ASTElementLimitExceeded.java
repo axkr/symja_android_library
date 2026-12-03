@@ -3,6 +3,7 @@ package org.matheclipse.core.eval.exception;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.MemoryLimits;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 
@@ -96,5 +97,7 @@ public class ASTElementLimitExceeded extends LimitException {
       Errors.printMessage(S.General, "nomem", F.CEmptyList, EvalEngine.get());
       throw AbortException.ABORTED;
     }
+    // the budget left by MemoryConstrained
+    MemoryLimits.checkElements(count);
   }
 }

@@ -832,6 +832,7 @@ public class Errors {
       "tllen", "Lists of unequal length in `1` cannot be added.", //
       "tpos", "Cannot thread over positions `1` through `2` in `3`.", //
       "timesys", "`1` is not a known time system.", //
+      "timspc", "`1` is not a valid time specification.", //
       "toggle", "ToggleFeature `1` is disabled.", //
       "tolnn", "Tolerance specification `1` must be a non-negative number.", //
       "tri", "`1` is not triangular.", //
@@ -1650,7 +1651,7 @@ public class Errors {
 
   public static void rethrowsInterruptException(Exception e) {
     if (e instanceof ApfloatInterruptedException || e instanceof PreemptingException
-        || e instanceof TimeoutException) {
+        || e instanceof TimeoutException || MemoryLimits.isExceeded(e)) {
       throw (RuntimeException) e;
     }
     if (e instanceof ExitException) {

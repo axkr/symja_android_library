@@ -870,6 +870,9 @@ public class EvalEngine implements Serializable {
   /** The innermost time limit of this engine, see {@link TimeLimits}. */
   transient TimeLimits.Frame fTimeLimitFrame;
 
+  /** The innermost memory limit of this engine, see {@link MemoryLimits}. */
+  transient MemoryLimits.Frame fMemoryLimitFrame;
+
   /**
    * The evaluation loop compares the clock with {@link #fTimeConstrainedMillis} once in this many
    * calls, plus one. The time limiter's interrupt alone doesn't end an evaluation after its time
