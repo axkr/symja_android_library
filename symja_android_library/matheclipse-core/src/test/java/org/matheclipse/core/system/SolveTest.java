@@ -4212,4 +4212,21 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve({0.5*Cos(t)^2+0.5*Sin(t)^2==0.5,y==3},{y,t})", //
         "{{y->3}}");
   }
+
+  @Test
+  public void testInconsistentSystems() {
+    check("Solve({Exp(a) == 0, b == 2}, {a, b})", //
+        "{}");
+    check("Solve({k == 2, Log(k) == 1}, {k})", //
+        "{}");
+    // a == 5 and b == +-3 contradict Cos(a) == b; {a->5} was returned before
+    check("Solve({a == 5, b^2 == 9, Cos(a) == b}, {a, b})", //
+        "{}");
+    check("Solve({a == 5, b == 3, Cos(a) == b}, {a, b})", //
+        "{}");
+    check("Solve({a == 0, b^2 == 1, Cos(a) == b}, {a, b})", //
+        "{{a->0,b->1}}");
+    check("Solve({x + y == 3, x - y == 1, x*y == 5}, {x, y})", //
+        "{}");
+  }
 }

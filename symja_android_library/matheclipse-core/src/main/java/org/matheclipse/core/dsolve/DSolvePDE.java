@@ -1,5 +1,6 @@
 package org.matheclipse.core.dsolve;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -53,11 +54,14 @@ final class DSolvePDE {
    */
   static IExpr solvePDE(IExpr equation, IExpr uFunc, IAST xVars, DSolveContext ctx) {
     EvalEngine engine = ctx.engine;
-    if (xVars.argSize() >= 3 && xVars.argSize() <= DSolvePDECharacteristics.MAX_VARIABLES
-        && ctx.conditions.argSize() == 0) {
-      return TimeLimits.call(engine,
+    if (xVars.argSize() >= 3 && xVars.argSize() <= DSolvePDECharacteristics.MAX_VARIABLES) {
+      IExpr general = TimeLimits.call(engine,
           () -> DSolvePDECharacteristics.solve(equation, uFunc, xVars, ctx),
           MachineProfile.millis(CHARACTERISTICS_MILLIS), () -> F.NIL);
+      if (ctx.conditions.argSize() == 0 || general.isNIL()) {
+        return general;
+      }
+      return cauchyProblem(equation, uFunc, xVars, general, ctx);
     }
     if (xVars.argSize() != 2) {
       return F.NIL;
@@ -141,7 +145,7 @@ final class DSolvePDE {
       IAST general = body.makeList();
       IASTAppendable fitted = F.ListAlloc(general.argSize());
       for (int i = 1; i <= general.argSize(); i++) {
-        IExpr branch = applyPDEConditions(general.get(i), uApplied, x, y, ctx);
+        IExpr branch = applyPDEConditions(general.get(i), uApplied, F.List(x, y), ctx);
         if (branch.isPresent()) {
           fitted.append(branch);
         }
@@ -199,101 +203,225 @@ final class DSolvePDE {
 
   /**
    * Determines the arbitrary function of a general solution from a condition which prescribes the
-   * values of the unknown along a line where one of the variables is constant.
+   * values of the unknown along a curve, in two variables, or on a hypersurface, in more: the
+   * arguments of the unknown in the condition depend on all variables but one, which are the
+   * parameters of the data, as in <code>u(x, 0) == f(x)</code>, <code>u(x, x^2) == f(x)</code> or
+   * <code>u(x, y, 0) == f(x, y)</code>.
    *
    * <p>
-   * Writing the general solution as <code>S(v1, v2, C(1)(g(v1,v2)))</code> and the condition as
-   * <code>u(v1, k) == f(v1)</code>, the argument of the arbitrary function along that line is
-   * <code>g(v1, k)</code>. Solving it for <code>v1</code> expresses the line in terms of that
-   * argument, and the condition then determines the value of the arbitrary function there.
+   * Writing the general solution as <code>S(v, C(1)(g1(v), ..., gm(v)))</code>, the arguments
+   * <code>gi</code> on the data are functions of the parameters. Solving <code>gi == si</code> for
+   * the parameters expresses the data in terms of the arguments, and the condition then gives the
+   * value of the arbitrary function there. Every branch of that inversion and every root of the
+   * condition is a candidate: one which the condition holds for, after putting it back in, is
+   * taken; then one which holds for the principal branch of the roots; and in two variables the
+   * first one which the condition doesn't refute at sample points, else the one which meets the data
+   * at the most of them, on a part of the curve.
    *
    * @return the solution with the arbitrary function determined, or {@link F#NIL} if the condition
    *         is not of that shape or does not determine it
    */
-  private static IExpr applyPDEConditions(IExpr body, IExpr uApplied, IExpr x, IExpr y,
-      DSolveContext ctx) {
+  @AllowNIL
+  static IExpr applyPDEConditions(IExpr body, IExpr uApplied, IAST vars, DSolveContext ctx) {
     EvalEngine engine = ctx.engine;
     if (ctx.conditions.argSize() != 1) {
       return F.NIL;
     }
+    final int n = vars.argSize();
     IExpr head = uApplied.head();
     IExpr condition = ctx.conditions.arg1();
     IExpr value = F.NIL;
     IExpr applied = F.NIL;
-    if (condition.isEqual() && condition.first().isAST(head, 3)) {
+    if (condition.isEqual() && condition.first().isAST(head, n + 1)) {
       applied = condition.first();
       value = condition.second();
-    } else if (condition.isEqual() && condition.second().isAST(head, 3)) {
+    } else if (condition.isEqual() && condition.second().isAST(head, n + 1)) {
       applied = condition.second();
       value = condition.first();
     }
-    if (applied.isNIL()) {
+    if (applied.isNIL() || !value.isFree(head, true)) {
       return F.NIL;
     }
-    // Exactly one of the two arguments has to be held fixed.
-    IExpr firstArgument = ((IAST) applied).arg1();
-    IExpr secondArgument = ((IAST) applied).arg2();
-    IExpr fixedVariable;
-    IExpr fixedValue;
-    IExpr freeVariable;
-    if (firstArgument.equals(x) && secondArgument.isFree(x) && secondArgument.isFree(y)) {
-      fixedVariable = y;
-      fixedValue = secondArgument;
-      freeVariable = x;
-    } else if (secondArgument.equals(y) && firstArgument.isFree(x) && firstArgument.isFree(y)) {
-      fixedVariable = x;
-      fixedValue = firstArgument;
-      freeVariable = y;
-    } else {
+    // the parameters of the data: the variables its arguments depend on
+    IASTAppendable parameters = F.ListAlloc(n);
+    for (IExpr v : vars) {
+      if (!applied.isFree(v)) {
+        parameters.append(v);
+      }
+    }
+    if (parameters.argSize() != n - 1) {
       return F.NIL;
+    }
+    for (IExpr v : vars) {
+      if (!parameters.contains(v) && !value.isFree(v)) {
+        return F.NIL;
+      }
     }
 
-    // The one arbitrary function of the general solution, and the argument it is applied to.
+    // The one arbitrary function of the general solution, and the arguments it is applied to.
     IExpr arbitrary = findArbitraryFunction(body);
-    if (arbitrary.isNIL()) {
+    if (arbitrary.isNIL() || ((IAST) arbitrary).argSize() != n - 1) {
       return F.NIL;
     }
     IExpr constant = arbitrary.head();
-    IExpr argument = ((IAST) arbitrary).arg1();
-
-    IExpr s = F.Dummy("s");
-    IExpr argumentOnLine = engine.evaluate(F.subst(argument, fixedVariable, fixedValue));
-    IExpr inverted = engine.evaluate(F.SolveDistinct(F.Equal(argumentOnLine, s), F.List(freeVariable)));
-    IAST invertedValues = DSolveUtil.extractSolveResults(inverted);
-    if (invertedValues.argSize() == 0) {
-      return F.NIL;
-    }
-    IExpr line = invertedValues.arg1();
-    if (!line.isFree(freeVariable, true)) {
-      return F.NIL;
-    }
-
-    IExpr onLine = engine.evaluate(F.subst(body, fixedVariable, fixedValue));
-    IExpr residual = engine.evaluate(F.Subtract(onLine, F.subst(value, fixedVariable, fixedValue)));
-    residual = engine.evaluate(F.subst(residual, freeVariable, line));
-    // Solve does not accept C(1)(s) as an unknown, because C is a protected symbol, so the value
-    // of the arbitrary function is solved for under a plain name.
     IExpr unknown = F.Dummy("w");
-    residual = engine.evaluate(F.subst(residual, F.unaryAST1(constant, s), unknown));
-    if (!residual.isFree(constant, true)) {
+    IExpr withUnknown = F.subst(body, arbitrary, unknown);
+    if (!withUnknown.isFree(constant, true)) {
       return F.NIL;
     }
-    IExpr solved = engine.evaluate(F.SolveDistinct(F.Equal(residual, F.C0), F.List(unknown)));
-    IAST values = DSolveUtil.extractSolveResults(solved);
-    if (values.argSize() == 0 || !values.arg1().isFree(unknown, true)) {
+    IASTAppendable onData = F.ListAlloc(n);
+    for (int i = 1; i <= n; i++) {
+      onData.append(F.Rule(vars.get(i), ((IAST) applied).get(i)));
+    }
+    // gi == si on the data
+    IASTAppendable s = F.ListAlloc(n - 1);
+    IASTAppendable equations = F.ListAlloc(n - 1);
+    for (int i = 1; i < n; i++) {
+      IExpr si = F.Dummy("s" + i);
+      s.append(si);
+      IExpr argument = engine.evaluate(F.ReplaceAll(arbitrary.getAt(i), onData));
+      if (!parameters.exists(p -> !argument.isFree(p))) {
+        // the data lie on a characteristic
+        return F.NIL;
+      }
+      equations.append(F.Equal(argument, si));
+    }
+    IExpr inversion = engine.evalQuiet(F.Solve(equations, parameters));
+    if (!inversion.isListOfLists() || inversion.argSize() == 0) {
       return F.NIL;
     }
-    IExpr determined = engine.evaluate(
-        F.subst(body, constant, F.Function(F.List(s), values.arg1())));
-    // Solve answers formally: the value which a squared equation gives the arbitrary function may
-    // belong to the other branch of the root
-    IExpr missed = F.Subtract(F.subst(determined, fixedVariable, fixedValue),
-        F.subst(value, fixedVariable, fixedValue));
-    if (DSolveVerify.refutesCondition(
-        DSolveVerify.pinUnknownFunctions(engine.evaluate(missed), F.CEmptyList, engine), engine)) {
+    // the value of the arbitrary function at the data, in the parameters
+    IExpr residual = engine.evaluate(F.Subtract(F.ReplaceAll(withUnknown, onData), value));
+    IAST roots = DSolveUtil
+        .extractSolveResults(engine.evalQuiet(F.SolveDistinct(F.Equal(residual, F.C0), F.List(unknown))));
+    IExpr notRefuted = F.NIL;
+    IExpr principal = F.NIL;
+    // the branch which vanishes at the most sample points, at least two
+    IExpr partly = F.NIL;
+    int partlyZeros = 1;
+    for (IExpr root : roots) {
+      root = DSolveUtil.stripConditionalExpression(root);
+      if (root.isNIL() || !root.isFree(unknown, true)) {
+        continue;
+      }
+      for (IExpr branch : (IAST) inversion) {
+        engine.checkTimeLimit();
+        IExpr rules = DSolveUtil.stripConditionalExpression(branch);
+        if (rules.isNIL() || !rules.isList() || ((IAST) rules).exists(
+            r -> !r.isRule() || parameters.exists(p -> !r.second().isFree(p)))) {
+          continue;
+        }
+        IExpr valueAt = engine.evaluate(F.ReplaceAll(root, rules));
+        if (parameters.exists(p -> !valueAt.isFree(p))) {
+          continue;
+        }
+        IExpr determined = engine.evaluate(F.subst(body, constant, F.Function(s, valueAt)));
+        IExpr missed = engine.evaluate(F.Subtract(F.ReplaceAll(determined, onData), value));
+        if (isZeroResidual(missed, engine)) {
+          return engine.evaluate(F.Simplify(determined));
+        }
+        if (principal.isNIL() && isZeroResidual(
+            engine.evaluate(F.PowerExpand(factorRadicands(missed, engine))), engine)) {
+          principal = determined;
+        }
+        // Solve answers formally: the value which a squared equation gives the arbitrary function
+        // may belong to the other branch of the root
+        if (notRefuted.isNIL() && n == 2) {
+          IExpr pinned = DSolveVerify.pinUnknownFunctions(missed, F.CEmptyList, engine);
+          if (!DSolveVerify.refutesCondition(pinned, engine)) {
+            notRefuted = determined;
+          } else {
+            // the branch of an inverse which meets the data on a part of the curve only, as a
+            // root of a cubic does between its turning points
+            int zeros = DSolveVerify.vanishingSamples(pinned, engine);
+            if (zeros > partlyZeros) {
+              partly = determined;
+              partlyZeros = zeros;
+            }
+          }
+        }
+      }
+    }
+    IExpr determined =
+        principal.isPresent() ? principal : notRefuted.isPresent() ? notRefuted : partly;
+    return determined.isPresent() ? engine.evaluate(F.Simplify(determined)) : F.NIL;
+  }
+
+  /**
+   * The general solution in three or more variables fitted to data on a hypersurface by
+   * {@link #applyPDEConditions}, each branch on its own and checked against the equation.
+   *
+   * @param general the general solution, a list of lists of one rule
+   */
+  @AllowNIL
+  private static IExpr cauchyProblem(IExpr equation, IExpr uFunc, IAST xVars, IExpr general,
+      DSolveContext ctx) {
+    EvalEngine engine = ctx.engine;
+    if (!general.isListOfLists()) {
       return F.NIL;
     }
-    return engine.evaluate(F.Simplify(determined));
+    IExpr uApplied = uFunc;
+    if (!uFunc.isAST()) {
+      IASTAppendable applied = F.ast(uFunc, xVars.argSize());
+      applied.appendArgs(xVars);
+      uApplied = applied;
+    }
+    IExpr lhs = equation.isEqual()
+        ? engine.evaluate(F.Subtract(equation.first(), equation.second()))
+        : equation;
+    IASTAppendable result = F.ListAlloc(general.argSize());
+    for (IExpr branch : (IAST) general) {
+      if (branch.argSize() != 1 || !branch.first().isRule()) {
+        continue;
+      }
+      IExpr body = engine.evaluate(F.ReplaceAll(uApplied, branch.first()));
+      IExpr fitted = applyPDEConditions(body, uApplied, xVars, ctx);
+      if (fitted.isNIL()
+          || !DSolveVerify.acceptPDE(F.list(lhs), uApplied, xVars, fitted, engine)) {
+        continue;
+      }
+      result.append(
+          F.list(F.Rule(uFunc, uFunc.isAST() ? fitted : F.Function(xVars, fitted))));
+    }
+    return result.argSize() > 0 ? result : F.NIL;
+  }
+
+  /**
+   * <code>expr</code> with the bases of its fractional powers factored, so that the principal
+   * branch of <code>Sqrt(4 - 8*x + 4*x^2)</code> is seen to be <code>2*(x - 1)</code>.
+   */
+  private static IExpr factorRadicands(IExpr expr, EvalEngine engine) {
+    IExpr factored = expr.replaceAll(e -> {
+      if (e.isPower() && e.exponent().isFraction() && e.base().isPlus()) {
+        IExpr base = engine.evaluate(F.Factor(e.base()));
+        return base.equals(e.base()) ? F.NIL : F.Power(base, e.exponent());
+      }
+      return F.NIL;
+    });
+    return factored.isPresent() ? engine.evaluate(factored) : expr;
+  }
+
+  /** The time budget of the simplification which shows that a residual of the data is zero. */
+  private static final long RESIDUAL_MILLIS = 5000;
+
+  /**
+   * Whether the residual of a condition is zero, as written or after simplification. A test at
+   * sample points is not enough: the branch of a root which meets the data on a part of the curve
+   * only is zero at some of them.
+   */
+  private static boolean isZeroResidual(IExpr residual, EvalEngine engine) {
+    if (residual.isZero()) {
+      return true;
+    }
+    if (!residual.isFree(x -> x.isAST(S.C, 2), true)) {
+      return false;
+    }
+    if (engine.evalQuiet(F.Together(residual)).isZero()) {
+      return true;
+    }
+    IExpr simplified = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Simplify(residual)), MachineProfile.millis(RESIDUAL_MILLIS));
+    return simplified.isPresent() && simplified.isZero();
   }
 
   /** The first arbitrary function <code>C(k)(...)</code> of a general solution. */
@@ -302,7 +430,7 @@ final class DSolvePDE {
       return F.NIL;
     }
     IAST ast = (IAST) expr;
-    if (ast.isAST1() && ast.head().isAST(S.C, 2)) {
+    if (ast.argSize() >= 1 && ast.head().isAST(S.C, 2)) {
       return ast;
     }
     for (int i = 0; i < ast.size(); i++) {
@@ -389,7 +517,7 @@ final class DSolvePDE {
     final IExpr head = uApplied.head();
     final int position = solveVar.equals(uApplied.first()) ? 1 : 2;
     IExpr wDummy = F.Dummy("w");
-    IExpr w = F.unaryAST1(wDummy, solveVar);
+    IAST w = F.unaryAST1(wDummy, solveVar);
     IExpr converted = engine.evaluate(F.subst(lhs, e -> {
       if (e.equals(uApplied)) {
         return w;
@@ -411,6 +539,11 @@ final class DSolvePDE {
         ctx);
     if (solved.isNIL()) {
       solved = DSolveODE.odeSolve(engine, F.Equal(converted, F.C0), solveVar, w, constant);
+    }
+    if (solved.isNIL()) {
+      // an integral without a closed form, inert, with the other variable as a parameter
+      solved =
+          DSolveODE.solveWithInertIntegrals(F.Equal(converted, F.C0), solveVar, w, constant, ctx);
     }
     if (solved.isNIL()) {
       return F.NIL;
@@ -781,9 +914,15 @@ final class DSolvePDE {
       return F.NIL;
     }
 
-    IExpr rest = engine.evaluate(F.Subtract(lhs, F.Plus(F.Times(A, ux), F.Times(B, uy))));
+    // expanded: (2+Cos(y)^3)*u_y cancels 2*u_y + Cos(y)^3*u_y only so
+    IExpr rest =
+        engine.evaluate(F.Expand(F.Subtract(lhs, F.Plus(F.Times(A, ux), F.Times(B, uy)))));
 
     if (!A.isFree(ux) || !A.isFree(uy) || !B.isFree(ux) || !B.isFree(uy)) {
+      return F.NIL;
+    }
+    if (!rest.isFree(e -> e.isAST() && isDerivativeOf((IAST) e, uApplied.head()), true)) {
+      // not quasi-linear: the derivatives occur in another way as well, as in u_x^2 + u_y^2
       return F.NIL;
     }
 
@@ -795,7 +934,7 @@ final class DSolvePDE {
     }
 
     IExpr yDummy = F.Dummy("y");
-    IExpr yFuncX = F.unaryAST1(yDummy, x);
+    IAST yFuncX = F.unaryAST1(yDummy, x);
     IExpr yPrimeX = F.D(yFuncX, x);
 
     // Formulate normalized characteristic equation: y'(x) - B/A = 0
@@ -806,9 +945,36 @@ final class DSolvePDE {
     // set if the characteristic is the first of several branches: the answer written with it is
     // then checked at values of every sign
     boolean firstOfSeveralBranches = false;
+    if (!exchanged) {
+      // A characteristic whose first integral is a quadrature without a closed form has no
+      // explicit form either, and the methods for ordinary equations may take long to find that.
+      IExpr invariant = singleCombinationInvariant(ratioAB, x, y, true, engine);
+      if (invariant.isNIL()) {
+        invariant = separableInvariant(ratioAB, x, y, true, engine);
+      }
+      if (invariant.isPresent()) {
+        IExpr along = alongInvariant(uApplied, x, y, A, B, rest, invariant, C_1, ctx);
+        if (along.isPresent()) {
+          return along;
+        }
+        // u can't be found along the first integral; the explicit characteristic may still do
+      }
+    }
     IExpr charSolList = DSolveODE.solveSingleODE(charEq, x, F.List(yFuncX), C_1, ctx);
     if (charSolList.isNIL()) {
       charSolList = DSolveODE.odeSolve(engine, charEq, x, yFuncX, C_1);
+    }
+    if (charSolList.isNIL() && !exchanged) {
+      // y(x) with an integral which has no closed form, inert
+      charSolList = DSolveODE.solveWithInertIntegrals(charEq, x, yFuncX, C_1, ctx);
+    }
+    if ((charSolList.isNIL() || charSolList.isAST(S.Solve)) && !exchanged) {
+      // no explicit characteristic: a first integral g(x,y) of it, constant along every one
+      IExpr invariant = characteristicInvariant(ratioAB, charEq, x, y, yFuncX, C_1, engine);
+      if (invariant.isPresent()) {
+        return alongInvariant(uApplied, x, y, A, B, rest, invariant, C_1, ctx);
+      }
+      return F.NIL;
     }
 
     if (charSolList.isPresent()) {
@@ -829,6 +995,8 @@ final class DSolvePDE {
         firstOfSeveralBranches = true;
       }
       IExpr yxExpr = branchValue(charSolList.isList() ? ((IAST) charSolList).arg1() : charSolList);
+      // the inert integrals of the characteristic go into the integrand of the ones along it
+      yxExpr = DSolveODE.shiftInertVariables(yxExpr, INERT_OFFSET);
 
       // Solve for the characteristic constant: C_1 = g(x,y)
       IExpr eqForC1 = F.Equal(y, yxExpr);
@@ -839,7 +1007,7 @@ final class DSolvePDE {
 
         // Prepare dummy variables for the 1D characteristic ODE
         IExpr uDummy = F.Dummy("u");
-        IExpr uFuncX = F.unaryAST1(uDummy, x);
+        IAST uFuncX = F.unaryAST1(uDummy, x);
         IExpr uPrimeX = F.D(uFuncX, x);
 
         // Formulate the ODE for u: du/dx = -rest / A
@@ -856,10 +1024,7 @@ final class DSolvePDE {
         try {
           IExpr C_2 = F.C(engine.incConstantCounter());
 
-          IExpr uSolList = DSolveODE.solveSingleODE(uEq, x, F.List(uFuncX), C_2, ctx);
-          if (uSolList.isNIL()) {
-            uSolList = DSolveODE.odeSolve(engine, uEq, x, uFuncX, C_2);
-          }
+          IExpr uSolList = solveAlong(uEq, x, uFuncX, C_2, ctx);
 
           if (uSolList.isPresent()) {
             // every branch of the solution along the characteristic is a solution: both roots of
@@ -874,6 +1039,7 @@ final class DSolvePDE {
 
               IExpr arbFunc = F.unaryAST1(C_1, g_xy);
               final_u = engine.evaluate(F.subst(final_u, C_2, arbFunc));
+              final_u = DSolveODE.compactInertVariables(final_u);
               if (firstOfSeveralBranches
                   && !holdsForEverySign(lhs, uApplied, x, y, final_u, engine)) {
                 continue;
@@ -906,6 +1072,201 @@ final class DSolvePDE {
         F.ReplaceAll(lhs, F.Rule(uApplied.head(), F.Function(F.List(x, y), body))));
     return residual.isZero() || (residual.isFree(uApplied.head(), true)
         && engine.evalQuiet(F.PossibleZeroQ(residual)).isTrue());
+  }
+
+  /**
+   * How far the inert variables of an expression are renumbered before it goes into the integrand
+   * of another inert integral; {@link DSolveODE#compactInertVariables} numbers them from 1 again
+   * once the answer is complete.
+   */
+  private static final int INERT_OFFSET = 16;
+
+  /**
+   * The solution of the ordinary equation along a characteristic, with integrals which have no
+   * closed form left inert if nothing answers it without them.
+   */
+  private static IExpr solveAlong(IExpr equation, IExpr t, IAST uOfT, IExpr constant,
+      DSolveContext ctx) {
+    IExpr solution = DSolveODE.solveSingleODE(equation, t, F.List(uOfT), constant, ctx);
+    if (solution.isNIL()) {
+      solution = DSolveODE.odeSolve(ctx.engine, equation, t, uOfT, constant);
+    }
+    if (solution.isNIL()) {
+      solution = DSolveODE.solveWithInertIntegrals(equation, t, uOfT, constant, ctx);
+    }
+    return solution;
+  }
+
+  /**
+   * A first integral <code>g(x,y)</code> of the characteristic equation <code>y' == ratio</code>,
+   * for a characteristic which is not found explicitly: an exact or separable one by
+   * {@link DSolveODE#implicitSolution}, which shows its first integral is one, or a quadrature of
+   * {@link #singleCombinationInvariant} or {@link #separableInvariant}.
+   *
+   * @return {@link F#NIL} if no first integral is found
+   */
+  private static IExpr characteristicInvariant(IExpr ratio, IExpr charEq, IExpr x, IExpr y,
+      IAST yFuncX, IExpr C_1, EvalEngine engine) {
+    IExpr relation = DSolveODE.implicitSolution(charEq, x, yFuncX, C_1, F.CEmptyList, engine);
+    if (relation.isEqual() && relation.second().equals(C_1)) {
+      IExpr g = engine.evaluate(F.subst(relation.first(), yFuncX, y));
+      if (g.isFree(C_1) && g.isFree(yFuncX.head(), true)) {
+        return g;
+      }
+    }
+    IExpr g = singleCombinationInvariant(ratio, x, y, false, engine);
+    if (g.isPresent()) {
+      return g;
+    }
+    return separableInvariant(ratio, x, y, false, engine);
+  }
+
+  /**
+   * The integral of <code>integrand</code> in <code>k</code> up to <code>upper</code>: its closed
+   * form, or inert with the variable <code>K(index)</code>.
+   *
+   * @param inert set when the integral is inert
+   */
+  private static IExpr closedOrInert(IExpr integrand, IExpr k, IExpr upper, int index,
+      boolean[] inert, EvalEngine engine) {
+    IExpr closed = DSolveContext.integrate(integrand, k, engine);
+    if (DSolveContext.isUsable(closed)) {
+      return engine.evaluate(F.subst(closed, k, upper));
+    }
+    inert[0] = true;
+    return DSolveODE.inertIntegral(integrand, k, upper, index);
+  }
+
+  /**
+   * The first integral of <code>y' == h(q*x + y)</code> for a constant <code>q</code>: along a
+   * characteristic <code>s == q*x + y</code> has <code>s' == q + h(s)</code>, so
+   * <code>Integrate(1/(q + h(K)), {K, 1, s}) - x</code> is constant. The slope is of this kind when
+   * the quotient of its two partial derivatives is a constant; <code>q == 0</code> is an
+   * autonomous characteristic equation.
+   *
+   * @param inertOnly whether only a first integral with an inert integral is wanted
+   */
+  @AllowNIL
+  private static IExpr singleCombinationInvariant(IExpr ratio, IExpr x, IExpr y,
+      boolean inertOnly, EvalEngine engine) {
+    IExpr slopeY = engine.evaluate(F.D(ratio, y));
+    if (slopeY.isZero()) {
+      return F.NIL;
+    }
+    IExpr q = engine.evaluate(F.Together(F.Divide(F.D(ratio, x), slopeY)));
+    if (!q.isFree(x) || !q.isFree(y)) {
+      return F.NIL;
+    }
+    IExpr s = engine.evaluate(F.Plus(F.Times(q, x), y));
+    IExpr k = F.Dummy("k");
+    // f(a*x + b*(k - a*x/b)) is f(b*k): the arguments are expanded
+    IExpr h = engine
+        .evaluate(F.Together(F.ExpandAll(F.subst(ratio, y, F.Subtract(k, F.Times(q, x))))));
+    if (!h.isFree(x)) {
+      return F.NIL;
+    }
+    IExpr speed = engine.evaluate(F.Together(F.Plus(q, h)));
+    if (speed.isZero()) {
+      return F.NIL;
+    }
+    boolean[] inert = new boolean[1];
+    IExpr integral = closedOrInert(F.Power(speed, F.CN1), k, s, 2, inert, engine);
+    if (inertOnly && !inert[0]) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Subtract(integral, x));
+  }
+
+  /**
+   * The first integral <code>Integrate(1/Y(K), {K, 1, y}) - Integrate(X(K), {K, 1, x})</code> of
+   * the separable <code>y' == X(x)*Y(y)</code>.
+   *
+   * @param inertOnly whether only a first integral with an inert integral is wanted
+   */
+  @AllowNIL
+  private static IExpr separableInvariant(IExpr ratio, IExpr x, IExpr y, boolean inertOnly,
+      EvalEngine engine) {
+    IExpr slope = engine.evaluate(F.Factor(F.Together(ratio)));
+    IASTAppendable xPart = F.TimesAlloc(4);
+    IASTAppendable yPart = F.TimesAlloc(4);
+    IAST factors = slope.isTimes() ? (IAST) slope : F.Times(slope);
+    for (IExpr factor : factors) {
+      boolean hasX = !factor.isFree(x);
+      boolean hasY = !factor.isFree(y);
+      if (hasX && hasY) {
+        return F.NIL;
+      }
+      (hasY ? yPart : xPart).append(factor);
+    }
+    IExpr xFactor = engine.evaluate(xPart.oneIdentity1());
+    IExpr yFactor = engine.evaluate(yPart.oneIdentity1());
+    if (yFactor.isFree(y) || xFactor.isFree(x)) {
+      return F.NIL;
+    }
+    IExpr k = F.Dummy("k");
+    boolean[] inert = new boolean[1];
+    IExpr yIntegral = closedOrInert(engine.evaluate(F.Power(F.subst(yFactor, y, k), F.CN1)), k,
+        y, 2, inert, engine);
+    IExpr xIntegral = closedOrInert(F.subst(xFactor, x, k), k, x, 3, inert, engine);
+    if (inertOnly && !inert[0]) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Subtract(yIntegral, xIntegral));
+  }
+
+  /**
+   * The solution of the equation <code>A*u_x + B*u_y + rest == 0</code> on the characteristics
+   * <code>g(x,y) == C(1)</code> which are known as a first integral only. Without
+   * <code>rest</code> it is <code>C(1)(g)</code>. Otherwise <code>u</code> is solved along a
+   * characteristic as a function of <code>x</code>, if <code>-rest/A</code> is free of
+   * <code>y</code>, or of <code>y</code>, if <code>-rest/B</code> is free of <code>x</code>: the
+   * point of the characteristic is not needed then.
+   */
+  @AllowNIL
+  private static IExpr alongInvariant(IExpr uApplied, IExpr x, IExpr y, IExpr A,
+      IExpr B, IExpr rest, IExpr invariant, IExpr C_1, DSolveContext ctx) {
+    EvalEngine engine = ctx.engine;
+    IExpr g = DSolveODE.shiftInertVariables(invariant, INERT_OFFSET);
+    if (rest.isZero()) {
+      return DSolveODE.compactInertVariables(F.unaryAST1(C_1, g));
+    }
+    for (int pass = 0; pass < 2; pass++) {
+      IExpr t = pass == 0 ? x : y;
+      IExpr other = pass == 0 ? y : x;
+      IExpr rate = engine.evaluate(F.Simplify(F.Divide(F.Negate(rest), pass == 0 ? A : B)));
+      IAST uOfT = F.unaryAST1(F.Dummy("u"), t);
+      IExpr rateOfT = F.subst(rate, uApplied, uOfT);
+      if (!rateOfT.isFree(other) || !rateOfT.isFree(uApplied.head(), true)) {
+        continue;
+      }
+      IExpr uEq = F.Equal(F.Subtract(F.D(uOfT, t), rateOfT), F.C0);
+      IExpr C_2 = F.C(engine.incConstantCounter());
+      try {
+        IExpr solution = solveAlong(uEq, t, uOfT, C_2, ctx);
+        if (solution.isNIL()) {
+          continue;
+        }
+        IAST branches = solution.isList() ? (IAST) solution : F.List(solution);
+        IASTAppendable solutions = F.ListAlloc(branches.argSize());
+        for (int i = 1; i <= branches.argSize(); i++) {
+          IExpr value = branchValue(branches.get(i));
+          if (!value.isFree(uOfT.head(), true) || !value.isFree(S.Solve, true)) {
+            continue;
+          }
+          IExpr body = engine.evaluate(F.subst(value, C_2, F.unaryAST1(C_1, g)));
+          body = DSolveODE.compactInertVariables(body);
+          if (!solutions.contains(body)) {
+            solutions.append(body);
+          }
+        }
+        if (solutions.argSize() > 0) {
+          return solutions.argSize() == 1 ? solutions.arg1() : solutions;
+        }
+      } finally {
+        engine.decConstantCounter();
+      }
+    }
+    return F.NIL;
   }
 
   /** The value of one branch of a solution: of a rule, of a list with one rule, or the branch. */

@@ -1376,11 +1376,28 @@ public class SimplifyUtil extends VisitorExpr {
     return re >= 0.0;
   }
 
+  /**
+   * The most bits the power <code>r^n</code> of {@link #tryTimesLog} may have: a larger one is no
+   * simpler than <code>n*Log(r)</code>, and its squarings can't be interrupted by a time limit.
+   */
+  private static final long MAX_TIMES_LOG_BITS = 4096L;
+
   private static @AllowNIL IExpr tryTimesLog(IAST timesAST) {
     if (timesAST.size() > 2 && timesAST.first().isInteger() && !timesAST.first().isMinusOne()) {
-
+      long n = ((IInteger) timesAST.first()).toLongDefault(Long.MAX_VALUE);
+      if (n == Long.MAX_VALUE || n == Long.MIN_VALUE) {
+        return F.NIL;
+      }
+      long exponent = Math.abs(n);
       for (int i = 2; i < timesAST.size(); i++) {
         IExpr temp = timesAST.get(i);
+        if (temp.isLog() && temp.first().isRational()) {
+          IRational r = (IRational) temp.first();
+          long bits = Math.max(r.numerator().bitLength(), r.denominator().bitLength());
+          if (bits > 0 && exponent > MAX_TIMES_LOG_BITS / bits) {
+            return F.NIL;
+          }
+        }
         if (temp.isLog() && temp.first().isReal()) {
           IAST result = timesAST.splice(i, 1, F.Log(S.Power.of(temp.first(), timesAST.first())));
           return result.splice(1).oneIdentity0();

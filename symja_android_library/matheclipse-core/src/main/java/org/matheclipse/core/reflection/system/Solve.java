@@ -1456,6 +1456,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                 return F.NIL;
               });
               return crossChecking(termsEqualZeroList, result, engine);
+            } else if (subResult.isEmptyList()) {
+              // no solution with this value of the variable, which may be one branch of several:
+              // the system is left to the next variable and the methods after this one
+              continue;
             } else if (subResult.isList()) { // important for NSolve
               IExpr value = oneVariableRule.second();
               replaced = value.replaceAll((IAST) subResult);
@@ -3145,6 +3149,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             result = RadicalEquations.solve(termsEqualZeroList, variables, numericFlag,
                 RadicalEquations.FALLBACK_SOLVE_MILLIS, engine);
           }
+          if (result.isNIL() && inequationsList.isEmpty() && intervalDataMap.isEmpty()
+              && hasNoSolutionInTime(termsEqualZeroList, variables, engine)) {
+            return F.CEmptyList;
+          }
           if (result.isNIL()) {
             // The system cannot be solved with the methods available to Solve.
             return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
@@ -3628,6 +3636,93 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
     }
     return null;
+  }
+
+  /** The most combinations of roots {@link #hasNoSolution} puts into the equations. */
+  private static final int MAX_ROOT_COMBINATIONS = 64;
+
+  /** How long {@link #hasNoSolution} may look for a contradiction before Solve gives up. */
+  private static final long NO_SOLUTION_MILLIS = 2000;
+
+  /** {@link #hasNoSolution}, <code>false</code> if it takes longer than its time limit. */
+  private static boolean hasNoSolutionInTime(IAST termsEqualZeroList, IAST variables,
+      EvalEngine engine) {
+    if (termsEqualZeroList.argSize() < 2) {
+      return false;
+    }
+    return TimeLimits.call(engine, () -> hasNoSolution(termsEqualZeroList, variables, engine),
+        NO_SOLUTION_MILLIS, () -> Boolean.FALSE);
+  }
+
+  /**
+   * Whether a system of equations <code>term == 0</code> which no method solved has no solution:
+   * one of its equations has none on its own, as <code>E^x == 0</code>, or each combination of the
+   * roots of its polynomial equations in one variable makes another equation a false one between
+   * constants, as <code>y == 3</code> makes <code>Log(y) == 2</code>.
+   */
+  private static boolean hasNoSolution(IAST termsEqualZeroList, IAST variables,
+      EvalEngine engine) {
+    if (termsEqualZeroList.argSize() < 2) {
+      return false;
+    }
+    // the roots of the polynomial equations in one variable, by variable
+    java.util.Map<IExpr, IAST> roots = new java.util.LinkedHashMap<>();
+    for (IExpr term : termsEqualZeroList) {
+      engine.checkTimeLimit();
+      IASTAppendable own = F.ListAlloc(variables.argSize());
+      for (IExpr v : variables) {
+        if (!term.isFree(v)) {
+          own.append(v);
+        }
+      }
+      if (own.argSize() == 0) {
+        continue;
+      }
+      IExpr alone = engine.evalQuiet(F.Solve(F.Equal(term, F.C0), own));
+      if (alone.isEmptyList()) {
+        return true;
+      }
+      if (own.argSize() == 1 && term.isPolynomial(own) && alone.isListOfLists()
+          && !roots.containsKey(own.arg1())) {
+        roots.put(own.arg1(), (IAST) alone);
+      }
+    }
+    if (roots.isEmpty()) {
+      return false;
+    }
+    // the combinations of one root of each variable, as lists of rules
+    java.util.List<IAST> combinations = new java.util.ArrayList<>();
+    combinations.add(F.CEmptyList);
+    for (IAST solutions : roots.values()) {
+      java.util.List<IAST> next = new java.util.ArrayList<>();
+      for (IAST combination : combinations) {
+        for (IExpr rules : solutions) {
+          IASTAppendable joined = combination.copyAppendable();
+          joined.appendArgs((IAST) rules);
+          next.add(joined);
+        }
+      }
+      if (next.size() > MAX_ROOT_COMBINATIONS) {
+        return false;
+      }
+      combinations = next;
+    }
+    for (IAST combination : combinations) {
+      engine.checkTimeLimit();
+      boolean contradicted = false;
+      for (IExpr term : termsEqualZeroList) {
+        IExpr value = engine.evalQuiet(F.ReplaceAll(term, combination));
+        if (value.isNumericFunction(true)
+            && engine.evalQuiet(F.PossibleZeroQ(value)).isFalse()) {
+          contradicted = true;
+          break;
+        }
+      }
+      if (!contradicted) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

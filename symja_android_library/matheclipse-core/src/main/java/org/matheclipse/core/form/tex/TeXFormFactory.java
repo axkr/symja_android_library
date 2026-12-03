@@ -41,6 +41,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IIterator;
@@ -1559,14 +1560,20 @@ public class TeXFormFactory {
         return;
       }
       IExpr numerator = parts.get()[0];
-      final IExpr denominator = parts.get()[1];
+      IExpr denominator = parts.get()[1];
       if (!denominator.isOne()) {
+        IExpr fraction = parts.get()[2];
+        if (fraction != null && fraction.isFraction()) {
+          // one fraction: -3/(2*d) is \frac{-3}{2 d}, not \frac{-3}{2} \cdot \frac{1}{d}
+          numerator = timesFactor(((IFraction) fraction).numerator(), numerator);
+          denominator = timesFactor(((IFraction) fraction).denominator(), denominator);
+          fraction = null;
+        }
         boolean isNegative = numerator.isNegativeSigned();
         if (isNegative) {
           numerator = numerator.negate();
         }
         precedenceOpen(buf, precedence);
-        final IExpr fraction = parts.get()[2];
         if (fraction != null) {
           fFactory.convertNumber(buf, fraction, Precedence.PLUS, caller);
           buf.append(fFactory.symbolOptions.getTimesSymbol());
@@ -1613,6 +1620,27 @@ public class TeXFormFactory {
         return;
       }
       convertTimesOperator(buf, timesAST, oper, precedence, caller);
+    }
+
+    /**
+     * The product of the integer <code>factor</code> and <code>expr</code>, with the integer as the
+     * first factor and without evaluation.
+     */
+    private static IExpr timesFactor(IInteger factor, IExpr expr) {
+      if (factor.isOne()) {
+        return expr;
+      }
+      if (expr.isOne()) {
+        return factor;
+      }
+      IASTAppendable product = F.TimesAlloc(expr.isTimes() ? expr.size() : 2);
+      product.append(factor);
+      if (expr.isTimes()) {
+        product.appendArgs((IAST) expr);
+      } else {
+        product.append(expr);
+      }
+      return product;
     }
 
     private void convertTimesOperator(final StringBuilder buf, final IAST timesAST,

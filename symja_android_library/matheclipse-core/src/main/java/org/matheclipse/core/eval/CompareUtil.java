@@ -1335,8 +1335,309 @@ public class CompareUtil {
     }, true);
   }
 
+  /** The time budget of the common denominator of a combined integrand. */
+  private static final long MERGE_TOGETHER_MILLIS = 2000;
+
+  /** The most terms of a sum whose inert integrals {@link #mergeInertIntegrals} combines. */
+  private static final int MAX_INERT_MERGE_TERMS = 64;
+
+  /**
+   * The sum <code>expr</code> with its inert integrals over the same interval combined into one,
+   * by linearity: <code>c1*Inactive(Integrate)[f1, {K, a, b}] + c2*Inactive(Integrate)[f2, {L, a,
+   * b}]</code> is <code>Inactive(Integrate)[c1*f1 + c2*f2, {K, a, b}]</code> for factors
+   * <code>c1, c2</code> free of the variables of integration. A combined integrand which is zero
+   * removes the integrals: the derivative of an integral with a parameter in its integrand has two
+   * of them, which cancel only together.
+   *
+   * @return <code>expr</code> itself if no two integrals combine
+   */
+  public static IExpr mergeInertIntegrals(IExpr expr, double tolerance, EvalEngine engine) {
+    if (!expr.has(x -> x.isInactiveFunction(S.Integrate), true)) {
+      return expr;
+    }
+    IExpr expanded = engine.evaluate(F.Expand(expr));
+    if (!expanded.isPlus() || expanded.argSize() > MAX_INERT_MERGE_TERMS) {
+      return expr;
+    }
+    // the interval {a, b} of each group, its variable, and the sum of its integrands
+    java.util.List<IExpr[]> groups = new java.util.ArrayList<IExpr[]>();
+    java.util.List<IASTAppendable> integrands = new java.util.ArrayList<IASTAppendable>();
+    IASTAppendable others = F.PlusAlloc(expanded.argSize());
+    for (IExpr term : (IAST) expanded) {
+      IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+      // the term's one inert integral, as a factor of its own
+      int position = -1;
+      int count = 0;
+      for (int i = 1; i <= factors.argSize(); i++) {
+        if (factors.get(i).isInactiveFunction(S.Integrate)) {
+          position = i;
+          count++;
+        }
+      }
+      IExpr integral = count == 1 ? factors.get(position) : F.NIL;
+      if (integral.isNIL() || !integral.isAST2() || !integral.second().isList3()) {
+        others.append(term);
+        continue;
+      }
+      IAST range = (IAST) integral.second();
+      IExpr variable = range.arg1();
+      IExpr coefficient = factors.splice(position).oneIdentity1();
+      if (!isFreeOutsideIntegrals(coefficient, variable)) {
+        others.append(term);
+        continue;
+      }
+      int group = -1;
+      for (int g = 0; g < groups.size(); g++) {
+        IExpr[] key = groups.get(g);
+        if (key[1].equals(range.arg2()) && key[2].equals(range.arg3())
+            && isFreeOutsideIntegrals(coefficient, key[0])
+            && (key[0].equals(variable) || integral.first().isFree(key[0]))) {
+          group = g;
+          break;
+        }
+      }
+      if (group < 0) {
+        groups.add(new IExpr[] {variable, range.arg2(), range.arg3(), term});
+        integrands.add(F.PlusAlloc(4));
+        group = groups.size() - 1;
+      }
+      IExpr integrand = F.subst(integral.first(), variable, groups.get(group)[0]);
+      integrands.get(group).append(F.Times(coefficient, integrand));
+    }
+    boolean merged = false;
+    for (int g = 0; g < groups.size(); g++) {
+      IASTAppendable sum = integrands.get(g);
+      IExpr[] key = groups.get(g);
+      if (sum.argSize() < 2) {
+        // a single integral is kept as it was written
+        others.append(key[3]);
+        continue;
+      }
+      merged = true;
+      // over one denominator, if that is quick: the integrand of a derivative of an integral can
+      // be large, and the values at sample points decide as well
+      IExpr together = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Together(sum)),
+          org.matheclipse.core.basic.MachineProfile.millis(MERGE_TOGETHER_MILLIS));
+      if (together.isNIL()) {
+        together = sum;
+      } else if (together.isZero() || (together.isAST()
+          && isPossibleZeroQ((IAST) together, false, tolerance, engine))) {
+        continue;
+      }
+      others.append(
+          F.binaryAST2(F.Inactive(S.Integrate), together, F.list(key[0], key[1], key[2])));
+    }
+    return merged ? engine.evaluate(others.oneIdentity0()) : expr;
+  }
+
+  /** The number of sample points of {@link #isZeroWithInertIntegralsAtSamples}. */
+  private static final int INERT_SAMPLES = 3;
+
+  /**
+   * Whether <code>expr</code> with inert integrals is zero at a few sample points, with each
+   * integral computed numerically: <code>1</code> if it is zero at all of them relative to the size
+   * of its terms, <code>-1</code> if it clearly isn't at any of them, and <code>0</code> if a value
+   * is not a number - as with an unknown function in an integrand - or the values don't decide.
+   *
+   * <p>
+   * The symbols get values above 1, where logarithms and the powers of the variables are real, and
+   * a point which isn't zero is not enough to say no: the quadrature of an integrand with a
+   * singularity near the interval can be off at one point.
+   */
+  private static int isZeroWithInertIntegralsAtSamples(IExpr expr, EvalEngine engine) {
+    IExpr pinned = pinUnknownFunctions(expr, engine);
+    // the variables before the integrals get variables of their own, which are bound
+    VariablesSet varSet = new VariablesSet(pinned);
+    IAST vars = varSet.getVarList();
+    int zeros = 0;
+    int nonzeros = 0;
+    for (int point = 0; point < INERT_SAMPLES; point++) {
+      IASTAppendable rules = F.ListAlloc(vars.argSize());
+      for (int i = 1; i <= vars.argSize(); i++) {
+        rules.append(F.Rule(vars.get(i), F.QQ(31 + 7 * i + 13 * point, 23 + 5 * i)));
+      }
+      double value;
+      double scale = 1.0;
+      try {
+        // each integral is computed once at the point, and its value put in its place
+        IExpr atPoint = engine.evalQuiet(F.ReplaceAll(pinned, rules));
+        Map<IExpr, IExpr> integrals = new HashMap<IExpr, IExpr>();
+        boolean[] failed = new boolean[1];
+        IExpr withValues = atPoint.replaceAll(e -> {
+          if (!e.isInactiveFunction(S.Integrate) || failed[0]) {
+            return F.NIL;
+          }
+          IExpr known = integrals.get(e);
+          if (known == null) {
+            known = engine.evalQuiet(F.N(activateNumerically(e)));
+            if (!known.isNumber()) {
+              failed[0] = true;
+              return F.NIL;
+            }
+            integrals.put(e, known);
+          }
+          return known;
+        });
+        if (failed[0]) {
+          return 0;
+        }
+        IExpr numeric = withValues.isPresent() ? withValues : atPoint;
+        value = magnitude(engine.evalQuiet(F.N(numeric)));
+        if (numeric.isPlus()) {
+          for (IExpr term : (IAST) numeric) {
+            scale += magnitude(engine.evalQuiet(F.N(term)));
+          }
+        }
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return 0;
+      }
+      if (Double.isNaN(value) || Double.isNaN(scale)) {
+        return 0;
+      }
+      if (value > 1.0e-3 * scale) {
+        nonzeros++;
+      } else if (value <= 1.0e-7 * scale) {
+        zeros++;
+      }
+    }
+    if (zeros == INERT_SAMPLES) {
+      return 1;
+    }
+    return nonzeros == INERT_SAMPLES ? -1 : 0;
+  }
+
+  /**
+   * <code>expr</code> with each function which isn't known - <code>f(x)</code>, an arbitrary
+   * function <code>C(1)(x, y)</code> - replaced by a function with numeric values, so that an
+   * identity in them can be sampled. Their derivatives are those of the replacements.
+   */
+  private static IExpr pinUnknownFunctions(IExpr expr, EvalEngine engine) {
+    // the variables K(1) of the inert integrals are bound, not unknown functions
+    Set<IExpr> bound = new java.util.HashSet<IExpr>();
+    expr.isFree(e -> {
+      if (e.isInactiveFunction(S.Integrate) && e.isAST2() && e.second().isList3()) {
+        bound.add(e.second().first());
+      }
+      return false;
+    }, true);
+    Map<IExpr, Integer> arities = new java.util.LinkedHashMap<IExpr, Integer>();
+    expr.isFree(e -> {
+      if (e.isAST() && e.argSize() >= 1 && !bound.contains(e)) {
+        IExpr head = e.head();
+        boolean unknown = (head.isSymbol() && !head.isBuiltInSymbol())
+            || (head.isAST(S.C, 2) && head.first().isInteger());
+        if (unknown && !arities.containsKey(head)) {
+          arities.put(head, e.argSize());
+        }
+      }
+      return false;
+    }, true);
+    if (arities.isEmpty()) {
+      return expr;
+    }
+    return engine.evalQuiet(F.ReplaceAll(expr, pinningRules(arities)));
+  }
+
+  /**
+   * The rules which replace each function of <code>arities</code>, with its number of arguments,
+   * by a function with numeric values: <code>Cos(k/3 + sum((i+1)/2*xi)) + (2*k+3)/2</code> for the
+   * <code>k</code>-th one. Their values are generic, and differ from one function to the next.
+   */
+  public static IAST pinningRules(Map<IExpr, Integer> arities) {
+    IASTAppendable rules = F.ListAlloc(arities.size());
+    int k = 0;
+    for (Map.Entry<IExpr, Integer> entry : arities.entrySet()) {
+      k++;
+      int arity = entry.getValue();
+      IASTAppendable parameters = F.ListAlloc(arity);
+      IASTAppendable argument = F.PlusAlloc(arity + 1);
+      argument.append(F.QQ(k, 3));
+      for (int i = 1; i <= arity; i++) {
+        ISymbol parameter = F.Dummy("pin" + i);
+        parameters.append(parameter);
+        argument.append(F.Times(F.QQ(i + 1, 2), parameter));
+      }
+      rules.append(F.Rule(entry.getKey(),
+          F.Function(parameters, F.Plus(F.Cos(argument), F.QQ(2 * k + 3, 2)))));
+    }
+    return rules;
+  }
+
+  /** The absolute value of a number, or <code>NaN</code> if <code>value</code> isn't one. */
+  private static double magnitude(IExpr value) {
+    if (!value.isNumber()) {
+      return Double.NaN;
+    }
+    double re = ((INumber) value).reDoubleValue();
+    double im = ((INumber) value).imDoubleValue();
+    return Math.hypot(re, im);
+  }
+
+  /** <code>expr</code> with every inert integral, inner ones included, as an <code>NIntegrate</code>. */
+  private static IExpr activateNumerically(IExpr expr) {
+    if (!expr.isAST()) {
+      return expr;
+    }
+    IAST ast = (IAST) expr;
+    IASTMutable copy = ast.copy();
+    for (int i = 1; i < ast.size(); i++) {
+      copy.set(i, activateNumerically(ast.get(i)));
+    }
+    if (ast.isInactiveFunction(S.Integrate) && ast.isAST2() && copy.arg2().isList3()) {
+      // NIntegrate takes a symbol as its variable, not K(1)
+      IAST range = (IAST) copy.arg2();
+      IExpr variable = range.arg1();
+      IExpr integrand = copy.arg1();
+      if (!variable.isSymbol()) {
+        ISymbol dummy = F.Dummy("t");
+        integrand = F.subst(integrand, variable, dummy);
+        variable = dummy;
+      }
+      return F.binaryAST2(S.NIntegrate, integrand, F.list(variable, range.arg2(), range.arg3()));
+    }
+    return copy;
+  }
+
+  /**
+   * Whether <code>expr</code> is free of <code>variable</code> except inside the inert integrals
+   * which have it as their own variable of integration: there it is bound.
+   */
+  private static boolean isFreeOutsideIntegrals(IExpr expr, IExpr variable) {
+    IExpr outside = expr.replaceAll(e -> e.isInactiveFunction(S.Integrate) && e.isAST2()
+        && e.second().isList3() && e.second().first().equals(variable) ? S.Null : F.NIL);
+    return (outside.isPresent() ? outside : expr).isFree(variable);
+  }
+
   public static boolean isPossibleZeroQ(IAST function, boolean fastTest, double tolerance,
       EvalEngine engine) {
+    if (function.has(x -> x.isInactiveFunction(S.Integrate), true)) {
+      IExpr merged = mergeInertIntegrals(function, tolerance, engine);
+      if (merged.isZero()) {
+        return true;
+      }
+      if (!merged.isAST()) {
+        return merged.isPossibleZero(fastTest, tolerance);
+      }
+      if (merged != function) {
+        // what is left of the derivative of an integral with a parameter is a rational function
+        // of the parameters, which is zero over one denominator
+        IExpr together = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Together(merged)),
+            org.matheclipse.core.basic.MachineProfile.millis(MERGE_TOGETHER_MILLIS));
+        if (together.isPresent() && together.isZero()) {
+          return true;
+        }
+      }
+      // the values of the integrals at sample points decide; the test below would take an inert
+      // integral for a symbol
+      int sampled = isZeroWithInertIntegralsAtSamples(merged, engine);
+      if (sampled != 0) {
+        return sampled > 0;
+      }
+      if (merged != function) {
+        return isPossibleZeroQ((IAST) merged, fastTest, tolerance, engine);
+      }
+    }
     if (function.isConditionalExpression()) {
       IExpr arg1 = function.arg1();
       if (arg1.isZero()) {

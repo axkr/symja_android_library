@@ -1,5 +1,6 @@
 package org.matheclipse.core.dsolve;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.basic.MachineProfile;
@@ -288,6 +289,24 @@ final class DSolveContext {
    * and the rules spent 160 seconds finding that out - most of it factoring inside a zero test.
    */
   static IExpr integrate(IExpr function, IExpr variable, int baseSeconds, EvalEngine engine) {
+    java.util.Map<IExpr, Integer> failed = FAILED_INTEGRALS.get();
+    IExpr key = failed != null ? F.subst(function, variable, CANONICAL_VARIABLE) : F.NIL;
+    if (failed != null) {
+      Integer budget = failed.get(key);
+      if (budget != null && budget >= baseSeconds) {
+        return F.NIL;
+      }
+    }
+    IExpr result = integrateOnce(function, variable, baseSeconds, engine);
+    if (result.isNIL() && failed != null) {
+      failed.merge(key, baseSeconds, Math::max);
+    }
+    return result;
+  }
+
+  @AllowNIL
+  private static IExpr integrateOnce(IExpr function, IExpr variable, int baseSeconds,
+      EvalEngine engine) {
     IExpr result;
     try {
       result = IntegrateTimeBudget.runWithin(
@@ -306,6 +325,29 @@ final class DSolveContext {
       return F.NIL;
     }
     return isUsable(result) ? result : F.NIL;
+  }
+
+  /**
+   * The integrals which found no usable antiderivative during the current outermost
+   * <code>DSolve</code> call, by the integrand in {@link #CANONICAL_VARIABLE}, with the largest
+   * budget they had. The methods of the cascade ask for the same integral again and again, and an
+   * integral which takes seconds to fail took that long for each of them. <code>null</code> outside
+   * a call.
+   */
+  private static final ThreadLocal<java.util.Map<IExpr, Integer>> FAILED_INTEGRALS =
+      new ThreadLocal<>();
+
+  /** The variable of integration in the keys of {@link #FAILED_INTEGRALS}. */
+  private static final IExpr CANONICAL_VARIABLE = F.Dummy("integrationVariable");
+
+  /** Starts remembering failed integrals, for an outermost <code>DSolve</code> call. */
+  static void openFailedIntegrals() {
+    FAILED_INTEGRALS.set(new java.util.HashMap<>());
+  }
+
+  /** Forgets the failed integrals at the end of an outermost <code>DSolve</code> call. */
+  static void closeFailedIntegrals() {
+    FAILED_INTEGRALS.remove();
   }
 
   /** Whether an antiderivative is in a form the solvers can go on working with. */

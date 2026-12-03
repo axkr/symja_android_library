@@ -742,6 +742,25 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       } else {
         arg2 = holdallAST.arg2();
       }
+      IExpr indexed = arg2.isList() && arg2.argSize() > 0 ? arg2.first() : arg2;
+      if (NIntegrate.isIndexedVariable(indexed)) {
+        // an indexed variable such as K(1) is integrated as a new symbol, in the integrand as
+        // given: the rationalized one has K(1) in place of K(1.0). An integrand which evaluates
+        // further is evaluated first, then integrated once in the next evaluation step.
+        IExpr given = engine.evaluateNIL(arg1Holdall);
+        if (given.isPresent() || arg2 != holdallAST.arg2()) {
+          IASTMutable evaluated = originalAST.copy();
+          evaluated.set(1, given.orElse(arg1Holdall));
+          evaluated.set(2, arg2);
+          return evaluated;
+        }
+        ISymbol dummy = F.Dummy("t");
+        IASTMutable inSymbol = originalAST.copy();
+        inSymbol.set(1, F.subst(arg1Holdall, indexed, dummy));
+        inSymbol.set(2, F.subst(arg2, indexed, dummy));
+        IExpr symbolic = engine.evaluate(inSymbol);
+        return symbolic.isFreeAST(S.Integrate) ? F.subst(symbolic, dummy, indexed) : F.NIL;
+      }
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {

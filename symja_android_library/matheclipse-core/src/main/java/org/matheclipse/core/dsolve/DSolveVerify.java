@@ -9,7 +9,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
-import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.eval.CompareUtil;
 
 /**
  * Back substitution of a candidate solution into the equation it claims to solve.
@@ -478,6 +478,21 @@ final class DSolveVerify {
     return false;
   }
 
+  /** At how many of the sample points the residual of a condition vanishes. */
+  static int vanishingSamples(IExpr residual, EvalEngine engine) {
+    IExpr evaluated = engine.evaluate(residual);
+    if (evaluated.isZero()) {
+      return SAMPLES.length;
+    }
+    int zeros = 0;
+    for (double magnitude : relativeMagnitudes(evaluated, F.NIL, F.NIL, engine)) {
+      if (!Double.isNaN(magnitude) && magnitude <= TOLERANCE) {
+        zeros++;
+      }
+    }
+    return zeros;
+  }
+
   /**
    * Whether the residual is seen to vanish: several sample points come out zero and none of them
    * clearly does not. A point the evaluation cannot reach at all is passed over rather than held
@@ -593,23 +608,7 @@ final class DSolveVerify {
     if (arities.isEmpty()) {
       return expr;
     }
-    IASTAppendable rules = F.ListAlloc(arities.size());
-    int k = 0;
-    for (Map.Entry<IExpr, Integer> entry : arities.entrySet()) {
-      k++;
-      int arity = entry.getValue();
-      IASTAppendable parameters = F.ListAlloc(arity);
-      IASTAppendable argument = F.PlusAlloc(arity + 1);
-      argument.append(F.QQ(k, 3));
-      for (int i = 1; i <= arity; i++) {
-        ISymbol parameter = F.Dummy("pin" + i);
-        parameters.append(parameter);
-        argument.append(F.Times(F.QQ(i + 1, 2), parameter));
-      }
-      rules.append(F.Rule(entry.getKey(),
-          F.Function(parameters, F.Plus(F.Cos(argument), F.QQ(2 * k + 3, 2)))));
-    }
-    return engine.evaluate(F.ReplaceAll(expr, rules));
+    return engine.evaluate(F.ReplaceAll(expr, CompareUtil.pinningRules(arities)));
   }
 
   /** The heads of the calls <code>f(...)</code> and <code>Derivative(...)[f](...)</code>. */

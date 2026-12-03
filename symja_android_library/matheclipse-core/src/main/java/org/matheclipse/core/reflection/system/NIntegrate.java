@@ -1281,6 +1281,41 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The call with a new symbol in place of each indexed variable of integration, such as
+   * <code>K(1)</code> in <code>NIntegrate(f, {K(1), a, b})</code>. The substitution also reaches
+   * the limits of the other iterators, which may depend on an outer variable.
+   *
+   * @return {@link F#NIL} if every variable of integration is a symbol
+   */
+  @AllowNIL
+  private static IAST withSymbolVariables(IAST ast, int argSize) {
+    IASTMutable result = F.NIL;
+    for (int i = 2; i <= argSize; i++) {
+      IExpr iterator = ast.get(i);
+      if (iterator.isList() && iterator.argSize() >= 3 && isIndexedVariable(iterator.first())) {
+        IExpr variable = iterator.first();
+        ISymbol dummy = F.Dummy("t");
+        if (result.isNIL()) {
+          result = ast.copy();
+        }
+        for (int j = 1; j <= argSize; j++) {
+          result.set(j, F.subst(result.get(j), variable, dummy));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Whether <code>expr</code> is an indexed variable <code>x(i, ...)</code>: a call of a symbol
+   * which isn't built in.
+   */
+  static boolean isIndexedVariable(IExpr expr) {
+    return expr.isAST() && !expr.isList() && expr.head().isSymbol()
+        && !expr.head().isBuiltInSymbol();
+  }
+
+  /**
    * Function for <a href="http://en.wikipedia.org/wiki/Numerical_integration">numerical
    * integration</a> of univariate real functions.
    *
@@ -1306,6 +1341,10 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       // a list of integrands is integrated element by element
       final IAST call = originalAST;
       return F.mapList((IAST) function, f -> engine.evaluate(call.setAtCopy(1, f)));
+    }
+    IAST withSymbols = withSymbolVariables(originalAST, argSize);
+    if (withSymbols.isPresent()) {
+      return engine.evaluate(withSymbols);
     }
     int maxPoints = DEFAULT_MAX_POINTS;
     if (!option[1].isAutomatic()) {

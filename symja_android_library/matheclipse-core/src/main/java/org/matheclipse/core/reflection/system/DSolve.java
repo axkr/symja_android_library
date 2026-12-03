@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.dsolve.DSolveEngine;
@@ -116,6 +117,7 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
     final int savedCounter = engine.getConstantCounter();
     if (depth[0] == 0) {
       engine.setConstantCounter(1);
+      DSolveEngine.openFailedIntegrals();
     }
     depth[0]++;
     try {
@@ -124,6 +126,7 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
       depth[0]--;
       if (depth[0] == 0) {
         engine.setConstantCounter(savedCounter);
+        DSolveEngine.closeFailedIntegrals();
       }
     }
   }
@@ -168,6 +171,59 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
       result = engine.evaluate(renameParameters(result, parameterHead));
     }
     return result;
+  }
+
+  /**
+   * One equation in three or more variables with conditions: the equation is the one entry which
+   * has the unknown and its derivatives at the point of the variables only, and the others are
+   * the conditions.
+   *
+   * @return {@link F#NIL} if there isn't exactly one such entry or nothing solves the problem
+   */
+  @AllowNIL
+  private static IExpr severalVariablesWithConditions(IAST entries, IExpr unknown, IAST vars,
+      DSolveEngine solver, EvalEngine engine) {
+    IExpr head = unknown.isAST() ? unknown.head() : unknown;
+    IExpr equation = F.NIL;
+    IASTAppendable conditions = F.ListAlloc(entries.argSize());
+    for (IExpr entry : entries) {
+      if (DSolveEngine.differentiates(entry, head) && atVariablesOnly(entry, head, vars)) {
+        if (equation.isPresent()) {
+          return F.NIL;
+        }
+        equation = entry;
+      } else {
+        conditions.append(entry);
+      }
+    }
+    if (equation.isNIL() || conditions.argSize() == 0) {
+      return F.NIL;
+    }
+    return solver.solvePDE(equation, unknown, vars, conditions);
+  }
+
+  /** Whether every call of <code>head</code> or of its derivatives has the variables as arguments. */
+  private static boolean atVariablesOnly(IExpr expr, IExpr head, IAST vars) {
+    return expr.isFree(e -> {
+      if (!e.isAST()) {
+        return false;
+      }
+      IExpr h = e.head();
+      boolean call = h.equals(head)
+          || (h.isAST1() && h.first().equals(head) && h.head().isAST(S.Derivative));
+      if (!call) {
+        return false;
+      }
+      if (e.argSize() != vars.argSize()) {
+        return true;
+      }
+      for (int i = 1; i <= vars.argSize(); i++) {
+        if (!e.getAt(i).equals(vars.get(i))) {
+          return true;
+        }
+      }
+      return false;
+    }, true);
   }
 
   private static boolean isVariableRange(IExpr expr) {
@@ -238,6 +294,11 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
                 }
               }
               if (pdeVars.argSize() != 2) {
+                IExpr cauchy = severalVariablesWithConditions((IAST) arg1, unknown, pdeVars,
+                    solver, engine);
+                if (cauchy.isPresent()) {
+                  return cauchy;
+                }
                 return system ? solver.solveSystemPDE(arg1, (IAST) arg2, pdeVars) : F.NIL;
               }
               // A condition may prescribe a derivative as well as a value, so it is not the

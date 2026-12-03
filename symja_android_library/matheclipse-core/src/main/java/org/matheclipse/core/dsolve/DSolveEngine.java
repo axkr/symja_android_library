@@ -94,6 +94,19 @@ public final class DSolveEngine {
     context.flushMessages();
   }
 
+  /**
+   * Starts remembering the integrals which fail, at the start of an outermost <code>DSolve</code>
+   * call, so that the methods of the cascade don't repeat them.
+   */
+  public static void openFailedIntegrals() {
+    DSolveContext.openFailedIntegrals();
+  }
+
+  /** Forgets the failed integrals at the end of an outermost <code>DSolve</code> call. */
+  public static void closeFailedIntegrals() {
+    DSolveContext.closeFailedIntegrals();
+  }
+
   /** The highest derivative order the solvers read an equation for. */
   public static int maxDerivativeOrder() {
     return DSolveODE.MAX_DERIVATIVE_ORDER;

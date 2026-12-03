@@ -796,6 +796,17 @@ public class TeXFormTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testRationalCoefficientInFraction() {
+    // one fraction, not \frac{5}{3} \cdot \frac{1}{d}
+    check("TeXForm(-5/(3*d))", //
+        " - \\frac{5}{3 \\cdot d}");
+    check("TeXForm(7*x/(4*y))", //
+        "\\frac{7 \\cdot x}{4 \\cdot y}");
+    check("TeXForm(a - 3/(2*d))", //
+        "a - \\frac{3}{2 \\cdot d}");
+  }
+
+  @Test
   public void testComplexFactorInSum() {
     check("TeXForm((1+I*Sqrt(3))/2)", //
         "\\frac{1}{2} \\cdot \\left( 1 + i  \\cdot \\sqrt{3}\\right) ");

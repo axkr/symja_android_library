@@ -1,5 +1,6 @@
 package org.matheclipse.core.dsolve;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -2054,6 +2055,56 @@ final class DSolveODE {
     return F.unaryAST1(S.initFinalHiddenSymbol("K"), F.ZZ(k));
   }
 
+  /** The number <code>k</code> of an inert variable <code>K(k)</code>, or <code>0</code>. */
+  private static int inertIndex(IExpr expr) {
+    if (expr.isAST(S.initFinalHiddenSymbol("K"), 2) && expr.first().isInteger()) {
+      int k = expr.first().toIntDefault();
+      return k > 0 ? k : 0;
+    }
+    return 0;
+  }
+
+  /**
+   * The inert variables <code>K(k)</code> of <code>expr</code> renumbered by <code>offset</code>:
+   * an expression with inert integrals which goes into the integrand of another one keeps its
+   * variables apart from the ones of the new integral.
+   */
+  static IExpr shiftInertVariables(IExpr expr, int offset) {
+    IExpr shifted = expr.replaceAll(e -> {
+      int k = inertIndex(e);
+      return k > 0 ? inertVariable(k + offset) : F.NIL;
+    });
+    return shifted.isPresent() ? shifted : expr;
+  }
+
+  /**
+   * The inert variables <code>K(k)</code> of <code>expr</code> renumbered <code>1, 2, ...</code> in
+   * the order of their numbers. Distinct numbers stay distinct, so no integral takes over the
+   * variable of another.
+   */
+  static IExpr compactInertVariables(IExpr expr) {
+    java.util.TreeSet<Integer> indices = new java.util.TreeSet<>();
+    expr.isFree(e -> {
+      int k = inertIndex(e);
+      if (k > 0) {
+        indices.add(k);
+      }
+      return false;
+    }, true);
+    if (indices.isEmpty() || indices.last() == indices.size()) {
+      return expr;
+    }
+    java.util.Map<Integer, Integer> numbers = new java.util.HashMap<>();
+    for (int k : indices) {
+      numbers.put(k, numbers.size() + 1);
+    }
+    IExpr renumbered = expr.replaceAll(e -> {
+      int k = inertIndex(e);
+      return k > 0 ? inertVariable(numbers.get(k)) : F.NIL;
+    });
+    return renumbered.isPresent() ? renumbered : expr;
+  }
+
   /**
    * The integral of <code>integrand</code> from <code>1</code> to <code>upper</code>, inert:
    * <code>Inactive(Integrate)[f(K(k)), {K(k), 1, upper}]</code>. The variable is renamed
@@ -3053,7 +3104,7 @@ final class DSolveODE {
     }
     IExpr xFactor = engine.evaluate(xPart.oneIdentity1());
     IExpr yFactor = engine.evaluate(yPart.oneIdentity1());
-    if (yFactor.isFree(yDummy) || xFactor.isFree(xVar)) {
+    if (yFactor.isFree(yDummy)) {
       return F.NIL;
     }
     IExpr yIntegrand = engine.evaluate(F.Power(yFactor, F.CN1));
@@ -3275,6 +3326,10 @@ final class DSolveODE {
       IExpr guess = F.Times(k, m);
       IExpr residual = engine.evaluate(
           F.Subtract(F.D(guess, xVar), F.Plus(F.Times(a, F.Sqr(guess)), F.Times(b, guess), c)));
+      IExpr exact = constantOfParticular(residual, k, xVar, engine);
+      if (exact.isPresent()) {
+        return engine.evaluate(F.Times(exact, m));
+      }
       IExpr atPoint = engine.evaluate(F.subst(residual, xVar, point));
       if (!atPoint.isFree(xVar) || atPoint.isFree(k)) {
         continue;
@@ -3305,6 +3360,50 @@ final class DSolveODE {
       }
     }
     return riccatiPolynomialParticular(a, b, c, xVar, engine);
+  }
+
+  /**
+   * The constant <code>k</code> which makes the residual <code>A2*k^2 + A1*k + A0</code> of the
+   * guess <code>k*m</code> vanish for every <code>x</code>: a root of
+   * <code>k^2 + (A1/A2)*k + A0/A2</code> when both quotients are free of <code>x</code>, or
+   * <code>-A0/A1</code> without a square. Found this way the constant has no trace of a sample
+   * point: <code>k</code> fitted at <code>x == 7/10</code> for <code>m == x^(-n-1)</code> is written
+   * with <code>(7/10)^n</code>, and is the constant on a principal branch only.
+   *
+   * @return {@link F#NIL} if the quotients depend on <code>x</code> or the only root is 0
+   */
+  @AllowNIL
+  private static IExpr constantOfParticular(IExpr residual, IExpr k, IExpr xVar,
+      EvalEngine engine) {
+    // ExpandAll: the exponent 2*(-1-n)+n of x in a*k^2*x^(2*(-1-n)+n) is -2-n
+    IExpr expanded = engine.evaluate(F.ExpandAll(residual));
+    IExpr a2 = engine.evaluate(F.Coefficient(expanded, k, F.C2));
+    IExpr a1 = engine.evaluate(F.Coefficient(expanded, k, F.C1));
+    IExpr a0 = engine.evaluate(F.Coefficient(expanded, k, F.C0));
+    if (!engine.evaluate(F.Expand(F.Subtract(expanded,
+        F.Plus(F.Times(a2, F.Sqr(k)), F.Times(a1, k), a0)))).isZero()) {
+      return F.NIL;
+    }
+    if (a2.isZero()) {
+      if (a1.isZero()) {
+        return F.NIL;
+      }
+      IExpr value = engine.evaluate(F.Together(F.Divide(F.Negate(a0), a1)));
+      return value.isFree(xVar) && !value.isZero() ? value : F.NIL;
+    }
+    IExpr p = engine.evaluate(F.Together(F.Divide(a1, a2)));
+    IExpr q = engine.evaluate(F.Together(F.Divide(a0, a2)));
+    if (!p.isFree(xVar) || !q.isFree(xVar)) {
+      return F.NIL;
+    }
+    IAST roots = DSolveUtil.extractSolveResults(engine.evaluate(
+        F.SolveDistinct(F.Equal(F.Plus(F.Sqr(k), F.Times(p, k), q), F.C0), F.List(k))));
+    for (IExpr root : roots) {
+      if (!root.isZero() && root.isFree(k) && root.isFree(xVar)) {
+        return root;
+      }
+    }
+    return F.NIL;
   }
 
   /** Whether <code>expr</code> is a quotient of two polynomials in <code>xVar</code>. */
@@ -4214,6 +4313,25 @@ final class DSolveODE {
             }
             if (separable.isPresent()) {
               IASTAppendable answer = acceptBranches(F.list(separable), listOfEquations,
+                  uFunction1Arg, arg2, xVar, boundaryConditions, c_n, false, new boolean[2],
+                  engine);
+              if (answer.argSize() > 0) {
+                return answer;
+              }
+            }
+          }
+          if (temp.isNIL() && boundaryConditions.argSize() == 0) {
+            // y' == F(a*x + b*y) or x*y' == F(a*y + b*Log(x)) whose quadrature in the combination
+            // has no closed form
+            IExpr lhs = equation.isEqual() ? F.Subtract(equation.first(), equation.second())
+                : equation;
+            IExpr reduced = DSolveFirstOrderReduction.solveWithInertIntegrals(lhs, uFunction1Arg,
+                xVar, c_n, ctx);
+            if (reduced.isAST(S.Solve)) {
+              return reduced;
+            }
+            if (reduced.isPresent()) {
+              IASTAppendable answer = acceptBranches(reduced.makeList(), listOfEquations,
                   uFunction1Arg, arg2, xVar, boundaryConditions, c_n, false, new boolean[2],
                   engine);
               if (answer.argSize() > 0) {

@@ -1,7 +1,9 @@
 package org.matheclipse.core.dsolve;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -27,15 +29,12 @@ final class DSolveFirstOrderReduction {
    * The general solution of the equation, or {@link F#NIL} if neither change of variables applies.
    */
   static IExpr solve(IExpr lhs, IExpr yFunction, IExpr xVar, IExpr c_n, DSolveContext ctx) {
-    EvalEngine engine = ctx.engine;
     IExpr yDummy = F.Dummy("Y");
-    IExpr right =
-        DSolveUtil.solveForFirstDerivative(lhs, yFunction, xVar, yDummy, engine, MAX_LEAF_COUNT);
-    if (right.isNIL() || right.isFree(yDummy)) {
+    IExpr right = rightHandSide(lhs, yFunction, xVar, yDummy, ctx.engine);
+    if (right.isNIL()) {
       return F.NIL;
     }
-
-    IExpr shifted = alongOneLine(right, yFunction, xVar, yDummy, c_n, ctx);
+    IExpr shifted = alongOneCombination(right, yFunction, xVar, yDummy, c_n, false, ctx);
     if (shifted.isPresent()) {
       return shifted;
     }
@@ -43,43 +42,116 @@ final class DSolveFirstOrderReduction {
   }
 
   /**
-   * The right hand side seen through one linear combination <code>v == y + r*x</code>.
+   * <code>y'</code> solved from the equation, in <code>yDummy</code> for <code>y</code>, or
+   * {@link F#NIL} if it can't be solved for or doesn't depend on <code>y</code>.
+   */
+  @AllowNIL
+  private static IExpr rightHandSide(IExpr lhs, IExpr yFunction, IExpr xVar, IExpr yDummy,
+      EvalEngine engine) {
+    IExpr right =
+        DSolveUtil.solveForFirstDerivative(lhs, yFunction, xVar, yDummy, engine, MAX_LEAF_COUNT);
+    return right.isNIL() || right.isFree(yDummy) ? F.NIL : right;
+  }
+
+  /**
+   * {@link #alongOneLine} through <code>y + r*x</code>, then through <code>y + r*Log(x)</code> if
+   * the right hand side has <code>Log(x)</code> in it.
+   */
+  @AllowNIL
+  private static IExpr alongOneCombination(IExpr right, IExpr yFunction, IExpr xVar,
+      IExpr yDummy, IExpr c_n, boolean inert, DSolveContext ctx) {
+    IExpr shifted = alongOneLine(right, yFunction, xVar, yDummy, c_n, false, inert, ctx);
+    if (shifted.isNIL() && !right.isFree(F.Log(xVar))) {
+      shifted = alongOneLine(right, yFunction, xVar, yDummy, c_n, true, inert, ctx);
+    }
+    return shifted;
+  }
+
+  /**
+   * The change of variables of {@link #solve} whose equation in the combination has a quadrature
+   * without a closed form: the inverse function of the inert integral, or the relation for
+   * <code>Solve</code>. Only after every method which answers without inert integrals.
+   *
+   * @return {@link F#NIL} if the right hand side doesn't depend on one combination alone
+   */
+  @AllowNIL
+  static IExpr solveWithInertIntegrals(IExpr lhs, IExpr yFunction, IExpr xVar, IExpr c_n,
+      DSolveContext ctx) {
+    IExpr yDummy = F.Dummy("Y");
+    IExpr right = rightHandSide(lhs, yFunction, xVar, yDummy, ctx.engine);
+    if (right.isNIL()) {
+      return F.NIL;
+    }
+    return alongOneCombination(right, yFunction, xVar, yDummy, c_n, true, ctx);
+  }
+
+  /**
+   * The right hand side seen through one linear combination <code>v == y + r*x</code>, or
+   * <code>v == y + r*Log(x)</code> if <code>logarithmic</code>.
    *
    * <p>
    * It depends on that combination alone exactly when the ratio of its two partial derivatives is
    * the constant <code>r</code>, and then <code>v' == F(v) + r</code> has no <code>x</code> in it.
    * This covers <code>y' == F(a*x + b*y + c)</code> and the ratios of two linear expressions whose
-   * lines are parallel.
+   * lines are parallel. In <code>t == Log(x)</code> the rate is <code>x*y'</code>, and
+   * <code>x*y' == F(a*y + b*Log(x))</code> becomes <code>x*v' == F(v) + r</code>.
+   *
+   * @param inert answer the separable equation in <code>v</code> with inert integrals
    */
+  @AllowNIL
   private static IExpr alongOneLine(IExpr right, IExpr yFunction, IExpr xVar, IExpr yDummy,
-      IExpr c_n, DSolveContext ctx) {
+      IExpr c_n, boolean logarithmic, boolean inert, DSolveContext ctx) {
     EvalEngine engine = ctx.engine;
-    IExpr byY = engine.evaluate(F.D(right, yDummy));
+    IExpr rate = logarithmic ? engine.evaluate(F.Times(xVar, right)) : right;
+    IExpr byY = engine.evaluate(F.D(rate, yDummy));
     if (byY.isZero()) {
       return F.NIL;
     }
-    IExpr slope = engine.evaluate(F.Cancel(F.Together(F.Divide(F.D(right, xVar), byY))));
+    IExpr byX = engine.evaluate(F.D(rate, xVar));
+    if (logarithmic) {
+      byX = F.Times(xVar, byX);
+    }
+    IExpr slope = engine.evaluate(F.Cancel(F.Together(F.Divide(byX, byY))));
     if (!slope.isFree(xVar) || !slope.isFree(yDummy, true) || slope.isZero()) {
       return F.NIL;
     }
 
+    IExpr phi = logarithmic ? F.Log(xVar) : xVar;
     IExpr combination = F.Dummy("v");
     IExpr autonomous = engine.evaluate(F.Simplify(
-        F.subst(right, yDummy, F.Subtract(combination, F.Times(slope, xVar)))));
+        F.subst(rate, yDummy, F.Subtract(combination, F.Times(slope, phi)))));
     if (!autonomous.isFree(xVar)) {
       return F.NIL;
     }
 
-    // v' == F(v) + r, which has no x in it and is therefore separable.
+    // v' == F(v) + r (x*v' in t == Log(x)), which has no x in it and is therefore separable.
     IExpr vFunction = F.unaryAST1(F.Dummy("vf"), xVar);
-    IExpr equation = F.Equal(F.Subtract(engine.evaluate(F.D(vFunction, xVar)),
-        F.Plus(F.subst(autonomous, combination, vFunction), slope)), F.C0);
-    IAST branches = DSolveODE.solveSubODE(equation, xVar, vFunction, c_n, ctx);
+    IExpr derivative = engine.evaluate(F.D(vFunction, xVar));
+    IExpr equation =
+        F.Equal(F.Subtract(logarithmic ? F.Times(xVar, derivative) : derivative,
+            F.Plus(F.subst(autonomous, combination, vFunction), slope)), F.C0);
+    IAST branches;
+    if (inert) {
+      IExpr separable = DSolveODE.separableRelationWithInertIntegrals(equation, xVar,
+          (IAST) vFunction, c_n, engine);
+      if (separable.isNIL()) {
+        return F.NIL;
+      }
+      if (separable.isAST(S.Solve, 3)) {
+        // the relation in v == y + r*phi, for y
+        return F.Solve(
+            F.subst(separable.first(), vFunction, F.Plus(yFunction, F.Times(slope, phi))),
+            yFunction);
+      }
+      branches = F.list(separable);
+    } else {
+      branches = DSolveODE.solveSubODE(equation, xVar, vFunction, c_n, ctx);
+    }
 
     IASTAppendable results = F.ListAlloc(branches.argSize());
     for (int i = 1; i <= branches.argSize(); i++) {
       IExpr body = engine.evaluate(
-          F.Subtract(branches.get(i), F.Times(slope, xVar)));
+          F.Subtract(branches.get(i), F.Times(slope, phi)));
       if (body.isPresent() && body.isFree(combination, true)) {
         results.append(body);
       }

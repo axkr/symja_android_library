@@ -53,6 +53,12 @@ final class DSolvePDECharacteristics {
   private static final int MAX_INTEGRAL_DEGREE = 2;
 
   /**
+   * How far the inert variables of each characteristic are renumbered, so that the integrals of
+   * one characteristic and those which have it in their integrand don't share a variable.
+   */
+  private static final int INERT_OFFSET = 16;
+
+  /**
    * The general solution as a list of one list with one rule, or {@link F#NIL}.
    *
    * @param equation the equation, or an expression which is meant to be zero
@@ -321,6 +327,9 @@ final class DSolvePDECharacteristics {
       if (on[i].isNIL()) {
         return F.NIL;
       }
+      // its inert integrals go into the integrands of the later ones: their variables are kept
+      // apart
+      on[i] = DSolveODE.shiftInertVariables(on[i], INERT_OFFSET * i);
       phi[i] = ratio.isZero() ? v : solvedFor(F.Equal(v, on[i]), c[i], engine);
       if (phi[i].isNIL()) {
         return F.NIL;
@@ -378,6 +387,7 @@ final class DSolvePDECharacteristics {
         return F.NIL;
       }
     }
+    body = DSolveODE.compactInertVariables(body);
     return solves(lhs, uApplied, vars, body, engine) ? body : F.NIL;
   }
 
@@ -557,8 +567,11 @@ final class DSolvePDECharacteristics {
       return F.NIL;
     }
     IExpr value = solution.first().first().second();
-    if (!value.isFree(fOfB.head(), true) || !value.isFree(S.Integrate, true)
-        || !value.isFree(S.Inactive, true)) {
+    // an integral without a closed form is kept inert; an unevaluated Integrate or Solve is no
+    // solution
+    if (!value.isFree(fOfB.head(), true) || !value.isFree(x -> x.isAST(S.Integrate), true)
+        || !value.isFree(S.Solve, true) || !value.isFree(S.InverseFunction, true)
+        || !value.isFree(x -> x.isInactiveFunction(S.Sum), true)) {
       return F.NIL;
     }
     IExpr[] constant = new IExpr[] {F.NIL};
