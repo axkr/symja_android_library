@@ -196,4 +196,28 @@ public class CurveSamplingAndMeshTest extends ExprEvaluatorTestCase {
         + "PlotRange -> All), PlotRange))[[2]] > 1000", //
         "True");
   }
+
+  @Test
+  public void testMeshShadingWithoutHighlight() {
+    // the faces a MeshShading list paints are lit like plain colours
+    check("FreeQ(First(ParametricPlot3D({u, v, u*v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 4, "
+        + "MaxRecursion -> 0, MeshFunctions -> {#2 &}, Mesh -> {{0.5}}, "
+        + "MeshShading -> {Orange, Cyan})), Specularity)", //
+        "True");
+    check("FreeQ(First(Plot3D(x + y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 4, MaxRecursion -> 0, "
+        + "MeshFunctions -> {#2 &}, Mesh -> {{0.5}}, MeshShading -> {Orange, Cyan})), Specularity)", //
+        "True");
+    // without mesh functions there are no bands to paint
+    check("FreeQ(First(ParametricPlot3D({u, v, u*v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 4, "
+        + "MaxRecursion -> 0, MeshShading -> {Orange, Cyan})), Specularity)", //
+        "False");
+    // nor with an empty list of mesh functions
+    check("FreeQ(First(Plot3D(x + y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 4, MaxRecursion -> 0, "
+        + "MeshFunctions -> {}, MeshShading -> {Orange, Cyan})), Specularity)", //
+        "False");
+    // a mesh of no lines leaves one band, still painted without the highlight
+    check("FreeQ(First(Plot3D(x + y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 4, MaxRecursion -> 0, "
+        + "MeshFunctions -> {#2 &}, Mesh -> 0, MeshShading -> {Orange, Cyan})), Specularity)", //
+        "True");
+  }
 }

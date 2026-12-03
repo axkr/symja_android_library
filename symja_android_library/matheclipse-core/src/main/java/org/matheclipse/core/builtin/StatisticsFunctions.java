@@ -1,6 +1,7 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import jakarta.annotation.Nullable;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Random;
@@ -49,7 +50,6 @@ import org.matheclipse.core.interfaces.IEvaluator;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.IInteger;
-import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
@@ -59,6 +59,7 @@ import org.matheclipse.core.interfaces.statistics.ICentralMoment;
 import org.matheclipse.core.interfaces.statistics.ICovariance;
 import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
 import org.matheclipse.core.interfaces.statistics.IDistribution;
+import org.matheclipse.core.interfaces.statistics.IIntegerDistribution;
 import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IRandomVariate;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
@@ -139,6 +140,12 @@ public class StatisticsFunctions {
           new org.matheclipse.core.builtin.StochasticProcesses.WeakStationarity());
       S.CovarianceFunction
           .setEvaluator(new org.matheclipse.core.builtin.StochasticProcesses.CovarianceFunction());
+      S.CorrelationFunction
+          .setEvaluator(new org.matheclipse.core.builtin.StochasticProcesses.CorrelationFunction());
+      S.AbsoluteCorrelationFunction.setEvaluator(
+          new org.matheclipse.core.builtin.StochasticProcesses.AbsoluteCorrelationFunction());
+      S.PartialCorrelationFunction.setEvaluator(
+          new org.matheclipse.core.builtin.StochasticProcesses.PartialCorrelationFunction());
       S.LocationTest.setEvaluator(new org.matheclipse.core.reflection.system.LocationTest());
       S.MannWhitneyTest
           .setEvaluator(new org.matheclipse.core.reflection.system.MannWhitneyTest());
@@ -165,7 +172,9 @@ public class StatisticsFunctions {
       S.PrincipalComponents.setEvaluator(new PrincipalComponents());
       S.Probability.setEvaluator(new Probability());
       S.Quantile.setEvaluator(new Quantile());
+      S.QuartileDeviation.setEvaluator(new QuartileDeviation());
       S.Quartiles.setEvaluator(new Quartiles());
+      S.QuartileSkewness.setEvaluator(new QuartileSkewness());
       S.RandomVariate.setEvaluator(new RandomVariate());
       S.Rescale.setEvaluator(new Rescale());
       S.RootMeanSquare.setEvaluator(new RootMeanSquare());
@@ -1218,31 +1227,79 @@ public class StatisticsFunctions {
         // the bins [xMin+k*dx, xMin+(k+1)*dx) which lie completely below xMax
         return binCountsSteps(vector, xMin, (int) (((long) xMax - xMin) / dx), dx);
       }
-      double dxDouble = arg2.evalfNaN();
-      if (Double.isNaN(dxDouble)) {
+      return binCountsWidth(vector, arg2, engine);
+    }
+
+    /**
+     * <code>Floor</code> or <code>Ceiling</code> of a quotient of the bin arithmetic. A machine
+     * number is rounded as it is: <code>0.3/0.1</code> lies below <code>3</code>, so that
+     * <code>0.3</code> belongs to the bin which ends at <code>3*0.1</code>.
+     *
+     * @return {@link Config#INVALID_LONG} if the result is no machine size integer
+     */
+    private static long roundedBin(IBuiltInSymbol round, IReal quotient, EvalEngine engine) {
+      if (quotient.isMachineNumber()) {
+        double value = quotient.doubleValue();
+        value = round == S.Floor ? Math.floor(value) : Math.ceil(value);
+        return Math.abs(value) < 1.0e15 ? (long) value : Config.INVALID_LONG;
+      }
+      return round.of(engine, quotient).toLongDefault();
+    }
+
+    /**
+     * The counts of the data in the bins <code>[k*dx, (k+1)*dx)</code> which cover the data: from
+     * <code>Ceiling(min-dx, dx)</code> to <code>Floor(max+dx, dx)</code>. An exact rational width
+     * bins exact data exactly; with inexact data, or another real width, the width is taken in
+     * machine precision.
+     */
+    private static @AllowNIL IExpr binCountsWidth(IAST vector, IExpr width, EvalEngine engine) {
+      IExpr value = width.isReal() ? width : engine.evalN(width);
+      if (!value.isReal()) {
+        // The bin specification `1` is invalid for the given data.
+        return Errors.printMessage(S.BinCounts, "bins", F.list(width), engine);
+      }
+      if (!((IReal) value).isPositive() || vector.argSize() < 1) {
         return F.NIL;
       }
-      INum dxNum = F.num(dxDouble);
-      IExpr dXMax = S.Max.of(engine, vector);
-      int xMax = S.Floor.of(engine, F.Divide(F.Plus(dXMax, arg2), arg2)).toIntDefault();
-      if (xMax < 0) {
+      if (vector.exists(x -> x.isInexactNumber())) {
+        value = F.num(((IReal) value).doubleValue());
+      }
+      final IReal dx = (IReal) value;
+      IReal min = (IReal) vector.arg1();
+      IReal max = min;
+      for (int i = 2; i < vector.size(); i++) {
+        IReal x = (IReal) vector.get(i);
+        if (x.isLT(min)) {
+          min = x;
+        }
+        if (max.isLT(x)) {
+          max = x;
+        }
+      }
+      // the bounds are rounded as written: with machine numbers min-dx is a little off a multiple
+      long start = roundedBin(S.Ceiling, ((IReal) min.subtract(dx)).divideBy(dx), engine);
+      long end = roundedBin(S.Floor, max.add(dx).divideBy(dx), engine);
+      if (start == Config.INVALID_LONG || end == Config.INVALID_LONG) {
         return F.NIL;
       }
-      final int capacity = xMax;
+      final long capacity = end - start;
+      if (capacity <= 0) {
+        return F.NIL;
+      }
       if (capacity > Config.MAX_AST_SIZE) {
         ASTElementLimitExceeded.throwIt(capacity);
       }
-      int[] res = new int[capacity];
+      int[] res = new int[(int) capacity];
       for (int i = 1; i < vector.size(); i++) {
-        IExpr temp = vector.get(i);
-        int index = S.Floor.of(engine, (((IReal) temp).divide(dxNum))).toIntDefault();
-        if (F.isNotPresent(index)) {
+        engine.checkTimeLimit();
+        long index = roundedBin(S.Floor, ((IReal) vector.get(i)).divideBy(dx), engine);
+        if (index == Config.INVALID_LONG) {
           return F.NIL;
         }
-        if (index < 0 || index >= res.length) {
-          continue;
+        index -= start;
+        if (index >= 0 && index < res.length) {
+          res[(int) index]++;
         }
-        res[index]++;
       }
       return F.mapRange(0, res.length, i -> F.ZZ(res[i]));
     }
@@ -2755,14 +2812,7 @@ public class StatisticsFunctions {
         // columnwise, like every other head in this family. This has to come before the vector
         // branch below: the quartiles of a 3-column matrix are themselves a 3-list, which that
         // branch would otherwise read as one vector's {q1,q2,q3}.
-        if (dimensions.size() == 2) {
-          final IExpr param = parameter;
-          return arg1.mapMatrixColumns(dimensions.toIntArray(),
-              x -> param.isNIL() ? F.InterquartileRange(x)
-                  : F.binaryAST2(S.InterquartileRange, x, param))
-              .normal(false);
-        }
-        return F.ArrayReduce(F.Function(ast.setAtCopy(1, F.Slot1)), arg1, F.C1);
+        return columnwise(ast, arg1, dimensions);
       }
       if (dimensions.size() == 1) {
         IExpr resultQuartiles = parameter.isNIL() //
@@ -3084,8 +3134,13 @@ public class StatisticsFunctions {
             // The argument `1` should have at least `2` elements.
             return Errors.printMessage(ast.topHead(), "shlen", F.List(list, F.C2), engine);
           }
+          IAST scaledList = squareSafeVector(list);
+          if (scaledList != null) {
+            // the kurtosis doesn't depend on the scale of the data
+            return F.unaryAST1(S.Kurtosis, scaledList);
+          }
           IExpr centralMoment = engine.evaluate(F.CentralMoment(list, 2));
-          if (centralMoment.isPossibleZero(true, Config.SPECIAL_FUNCTIONS_TOLERANCE)) {
+          if (isVanishingVariance(list, centralMoment, engine)) {
             return S.Indeterminate;
           }
           // TODO
@@ -3225,6 +3280,13 @@ public class StatisticsFunctions {
         }
         if (arg1.isListOrAssociation()) {
           final IAST list = (IAST) arg1;
+          if (list.isEmptyList() || (list.isList() && list.exists(x -> x.isList())
+              && LinearAlgebraUtil.dimensions(list, S.List, Integer.MAX_VALUE, false)
+                  .size() < 2)) {
+            // a ragged array like {{1,2},3} has the dimensions of a vector
+            // Rectangular array expected at position `1` in `2`.
+            return Errors.printMessage(S.Mean, "rectn", F.List(F.C1, F.Mean(list)), engine);
+          }
           return F.Times(list.apply(S.Plus), F.Power(F.ZZ(list.argSize()), F.CN1));
         }
 
@@ -3734,7 +3796,9 @@ public class StatisticsFunctions {
           LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
       if (dimensions.size() > 0) {
         // Rectangular array of real numbers is expected at position `1` in `2`.
-        if (!isRealOrQuantityData(arg1)) {
+        if (!isRealOrQuantityData(arg1)
+            || (dimensions.size() == 1 && arg1.isList() && ((IAST) arg1).exists(x -> x.isList()))) {
+          // a ragged array like {{1,2},3} has the dimensions of a vector
           return Errors.printMessage(S.Median, "rectn", F.List(F.C1, F.Median(arg1)), engine);
         }
         if (dimensions.size() >= 2) {
@@ -4279,6 +4343,17 @@ public class StatisticsFunctions {
    */
   private static class PDF extends AbstractFunctionEvaluator {
 
+    /**
+     * The density of an integer valued distribution at a list or at a number which is no integer,
+     * or {@link F#NIL} if the distribution has no density, as for invalid parameters.
+     */
+    private static @AllowNIL IExpr offIntegers(IPDF pdf, IAST dist, IExpr x, EvalEngine engine) {
+      if (pdf.pdf(dist, F.Dummy("k"), engine).isNIL()) {
+        return F.NIL;
+      }
+      return x.isList() ? ((IAST) x).map(v -> F.PDF(dist, v), 1) : F.C0;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST1() || ast.isAST2()) {
@@ -4294,6 +4369,10 @@ public class StatisticsFunctions {
             if (pdf != null) {
               dist = pdf.checkParameters(dist);
               if (dist.isPresent()) {
+                if (pdf instanceof IIntegerDistribution && xArg.isPresent()
+                    && (xArg.isList() || (xArg.isNumber() && !xArg.isNumIntValue()))) {
+                  return offIntegers(pdf, dist, xArg, engine);
+                }
                 return pdf.pdf(dist, xArg, engine);
               }
             }
@@ -4871,6 +4950,131 @@ public class StatisticsFunctions {
     @Override
     public void setUp(final ISymbol newSymbol) {
       super.setUp(newSymbol);
+    }
+  }
+
+
+  /**
+   * Apply the statistic <code>ast</code> to each column of the matrix <code>data</code>, or
+   * reduce an array of higher rank across its first index. The other arguments of
+   * <code>ast</code>, like a quantile parameterization, reach each column unchanged.
+   *
+   * @param ast the statistic, for example <code>InterquartileRange(data, {{a,b},{c,d}})</code>
+   * @param data the array, which replaces the first argument of <code>ast</code>
+   * @param dimensions the dimensions of <code>data</code>, at least two of them
+   */
+  private static IExpr columnwise(IAST ast, IExpr data, IntList dimensions) {
+    if (dimensions.size() == 2) {
+      return data.mapMatrixColumns(dimensions.toIntArray(), x -> ast.setAtCopy(1, x))
+          .normal(false);
+    }
+    return F.ArrayReduce(F.Function(ast.setAtCopy(1, F.Slot1)), data, F.C1);
+  }
+
+  /**
+   * Test if <code>expr</code> contains a <code>Quantile</code> or <code>InverseCDF</code> which
+   * could not be computed, for example of a distribution without a closed-form quantile.
+   */
+  private static boolean hasUnevaluatedQuantile(IExpr expr) {
+    return expr.has(x -> x.isAST(S.Quantile) || x.isAST(S.InverseCDF), true);
+  }
+
+  /**
+   *
+   *
+   * <pre>
+   * <code>QuartileDeviation(data)
+   * </code>
+   * </pre>
+   *
+   * <p>
+   * returns half the interquartile range <code>(q3 - q1)/2</code> of the <code>data</code> or of a
+   * distribution.
+   * </p>
+   */
+  private static final class QuartileDeviation extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr arg1 = normalizeData(ast.arg1());
+      final IntList dimensions =
+          LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
+      if (dimensions.size() >= 2) {
+        // columnwise, so that a column without a result stays QuartileDeviation(column)
+        return columnwise(ast, arg1, dimensions);
+      }
+      // InterquartileRange takes the same arguments: a data list, WeightedData, quantities, a
+      // distribution, and an optional quantile parameterization
+      IExpr range = engine.evaluate(ast.setAtCopy(1, arg1).apply(S.InterquartileRange, 1));
+      if (range.isAST(S.InterquartileRange) || hasUnevaluatedQuantile(range)) {
+        return F.NIL;
+      }
+      return F.Times(F.C1D2, range);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+  }
+
+
+  /**
+   *
+   *
+   * <pre>
+   * <code>QuartileSkewness(data)
+   * </code>
+   * </pre>
+   *
+   * <p>
+   * returns the quartile skewness coefficient (Bowley skewness)
+   * <code>(q1 - 2*q2 + q3)/(q3 - q1)</code> of the <code>data</code> or of a distribution, with
+   * the quartiles <code>{q1, q2, q3}</code> from <code>Quartiles</code>.
+   * </p>
+   */
+  private static final class QuartileSkewness extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr arg1 = normalizeData(ast.arg1());
+      // QuartileSkewness(data, {{a,b},{c,d}}) uses that parameterization for the quartiles
+      IExpr parameter = ast.isAST2() ? ast.arg2() : F.NIL;
+
+      final IntList dimensions =
+          LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
+      if (dimensions.size() >= 2) {
+        // columnwise, like InterquartileRange. The quartiles of a 3-column matrix are a 3-list
+        // themselves, which must not be read as one vector's {q1,q2,q3}.
+        return columnwise(ast, arg1, dimensions);
+      }
+      if (arg1.isDistribution() && parameter.isPresent()) {
+        // distributions take no parameterization
+        return F.NIL;
+      }
+      IExpr quartiles = engine.evaluate(ast.setAtCopy(1, arg1).apply(S.Quartiles, 1));
+      if (!quartiles.isList3() || hasUnevaluatedQuantile(quartiles)) {
+        return F.NIL;
+      }
+      if (isQuantityVector(arg1)) {
+        // the coefficient is dimensionless; Quartiles gives all three in the unit of the first
+        // element
+        quartiles = engine.evaluate(F.QuantityMagnitude(quartiles));
+      }
+      IExpr q1 = quartiles.first();
+      IExpr q2 = quartiles.second();
+      IExpr q3 = quartiles.getAt(3);
+      IExpr range = engine.evaluate(F.Subtract(q3, q1));
+      if (range.isZero()) {
+        // q1 == q2 == q3: the coefficient is 0/0
+        return S.Indeterminate;
+      }
+      return F.Divide(F.Plus(q1, F.Times(F.CN2, q2), q3), range);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
     }
   }
 
@@ -5520,6 +5724,13 @@ public class StatisticsFunctions {
     private static IExpr rootMeanSquareVector(IAST list) {
       if (list.isRealVector()) {
         double[] doubleVector = list.toDoubleVector();
+        int exponent = squareSafeExponent(doubleVector);
+        if (exponent != 0) {
+          // the squares would underflow or overflow
+          double quadraticMean =
+              new DescriptiveStatistics(scaled(doubleVector, exponent)).getQuadraticMean();
+          return F.num(Math.scalb(quadraticMean, exponent));
+        }
         DescriptiveStatistics descriptiveStatistics = new DescriptiveStatistics(doubleVector);
         double quadraticMean = descriptiveStatistics.getQuadraticMean();
         if (Double.isFinite(quadraticMean)) {
@@ -5574,6 +5785,11 @@ public class StatisticsFunctions {
       IExpr arg1 = ast.arg1();
       if (arg1.isList()) {
         IAST list = (IAST) ast.arg1();
+        IAST scaledList = squareSafeVector(list);
+        if (scaledList != null) {
+          // the skewness doesn't depend on the scale of the data
+          return F.unaryAST1(S.Skewness, scaledList);
+        }
         return F.Divide(F.CentralMoment(list, 3), F.Power(F.CentralMoment(list, 2), F.C3D2));
       }
       if (arg1.isAST()) {
@@ -5681,6 +5897,12 @@ public class StatisticsFunctions {
               }
               org.hipparchus.stat.descriptive.moment.StandardDeviation sd =
                   new org.hipparchus.stat.descriptive.moment.StandardDeviation();
+              int exponent = squareSafeExponent(values);
+              if (exponent != 0) {
+                // squares of the deviations would underflow or overflow
+                double deviation = sd.evaluate(scaled(values, exponent));
+                return F.num(Math.scalb(deviation, exponent));
+              }
               double deviation = sd.evaluate(values);
               if (Double.isFinite(deviation)) {
                 return F.num(deviation);
@@ -6496,6 +6718,85 @@ public class StatisticsFunctions {
       incremental += (values[i] - incremental) / (i + 1);
     }
     return incremental;
+  }
+
+  /**
+   * The exponent <code>k</code> of a power of two which brings the largest magnitude of the values
+   * near <code>1</code>, if it is outside of about <code>[10^-72, 10^72]</code>; inside that range
+   * squares and fourth powers neither underflow nor overflow. <code>0</code> if the values are
+   * already inside that range.
+   */
+  static int squareSafeExponent(double[] values) {
+    double max = 0.0;
+    for (double v : values) {
+      max = Math.max(max, Math.abs(v));
+    }
+    if (max == 0.0 || !Double.isFinite(max)) {
+      return 0;
+    }
+    int exponent = Math.getExponent(max);
+    if (exponent > -240 && exponent < 240) {
+      return 0;
+    }
+    if (exponent < Double.MIN_EXPONENT) {
+      // subnormal: the exponent of the normalized value
+      exponent = Math.getExponent(max * 0x1.0p64) - 64;
+    }
+    return exponent;
+  }
+
+  /** The values divided by <code>2^exponent</code>; the division by a power of two is exact. */
+  static double[] scaled(double[] values, int exponent) {
+    double[] result = new double[values.length];
+    for (int i = 0; i < values.length; i++) {
+      result[i] = Math.scalb(values[i], -exponent);
+    }
+    return result;
+  }
+
+  /**
+   * The real machine values of <code>list</code> divided by a power of two that keeps their
+   * squares in range, or <code>null</code> if <code>list</code> isn't a real machine vector or
+   * needs no scaling. The statistics which don't depend on the scale give the same value for it.
+   */
+  static @Nullable IAST squareSafeVector(IAST list) {
+    if (!list.isRealVector() || !list.forAll(x -> x.isInexactNumber())) {
+      return null;
+    }
+    double[] values = list.toDoubleVector();
+    if (values == null) {
+      return null;
+    }
+    int exponent = squareSafeExponent(values);
+    if (exponent == 0) {
+      return null;
+    }
+    double[] scaledValues = scaled(values, exponent);
+    return F.mapRange(0, scaledValues.length, i -> F.num(scaledValues[i]));
+  }
+
+  /**
+   * Test if the second central moment of the data vanishes: exactly, or for machine data relative
+   * to the square of its largest magnitude (equal machine numbers leave rounding noise in the
+   * mean).
+   */
+  static boolean isVanishingVariance(IAST list, IExpr centralMoment, EvalEngine engine) {
+    if (centralMoment.isZero()) {
+      return true;
+    }
+    if (centralMoment.isReal() && centralMoment.isInexactNumber() && list.isRealVector()) {
+      double[] values = list.toDoubleVector();
+      if (values != null) {
+        double max = 0.0;
+        for (double v : values) {
+          max = Math.max(max, Math.abs(v));
+        }
+        // divided by max twice, so that max^2 can't overflow
+        return max > 0.0 && Math.abs(centralMoment.evalf()) / max / max <= 1.0e-28;
+      }
+    }
+    return !centralMoment.isNumber()
+        && centralMoment.isPossibleZero(true, Config.SPECIAL_FUNCTIONS_TOLERANCE);
   }
 
   public static void initialize() {

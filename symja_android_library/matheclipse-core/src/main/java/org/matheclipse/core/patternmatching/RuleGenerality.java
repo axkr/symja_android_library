@@ -9,6 +9,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.OptionsPattern;
 import org.matheclipse.core.expression.PatternNested;
 import org.matheclipse.core.expression.PatternSequence;
+import org.matheclipse.core.expression.RepeatedPattern;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.WildPattern;
 import org.matheclipse.core.interfaces.IAST;
@@ -28,7 +29,8 @@ import org.matheclipse.core.interfaces.ISymbol;
  * compared position by position, with <code>__</code> and <code>___</code> taking runs of
  * arguments. Heads with the attributes <code>Flat</code>, <code>Orderless</code> or
  * <code>OneIdentity</code>, conditions and tests of the more general side, and pattern functions
- * like <code>Except</code> or <code>Repeated</code> are not compared.
+ * like <code>Except</code> are not compared. A repetition of single expressions is supported on
+ * the specific side; no generality is inferred for a rule containing a repetition.
  */
 final class RuleGenerality {
 
@@ -495,6 +497,15 @@ final class RuleGenerality {
       }
       return new Arity(sequence.isNullSequence() ? 0 : 1, false, sequence.getHeadTest(), true);
     }
+    if (argument instanceof RepeatedPattern) {
+      RepeatedPattern repeated = (RepeatedPattern) argument;
+      Arity unit = arity(repeated.getRepeatedExpr());
+      // Repeated[__] and other multi-argument units need a different cardinality analysis.
+      if (unit == null || unit.isRun || unit.min != 1 || !unit.atMostOne) {
+        return null;
+      }
+      return new Arity(repeated.getMin(), repeated.getMax() <= 1, repeated, true);
+    }
     if (argument instanceof IPatternSequence) {
       return null;
     }
@@ -514,6 +525,9 @@ final class RuleGenerality {
     }
     if (argument instanceof PatternNested) {
       IExpr inner = ((PatternNested) argument).getPatternExpr();
+      if (inner instanceof RepeatedPattern) {
+        return arity(inner);
+      }
       return containsArgumentRun(inner) ? null : new Arity(1, true, argument, false);
     }
     if (argument.isAST()) {
@@ -560,7 +574,10 @@ final class RuleGenerality {
     Arity[] g = new Arity[gSize];
     Arity[] s = new Arity[sSize];
     for (int i = 0; i < gSize; i++) {
-      if ((g[i] = arity(general.get(i + 1))) == null) {
+      if ((g[i] = arity(general.get(i + 1))) == null
+          || g[i].element instanceof RepeatedPattern) {
+        // Named inner patterns can constrain all repetitions to the same value. Only use a
+        // repetition on the narrower side, where such constraints cannot broaden the match.
         return false;
       }
     }
@@ -608,6 +625,10 @@ final class RuleGenerality {
       return specific.isOptions && (general.isOptions || general.element == null);
     }
     final IExpr headTest = general.element;
+    if (specific.element instanceof RepeatedPattern) {
+      return headTest == null
+          || hasHead(headTest, ((RepeatedPattern) specific.element).getRepeatedExpr());
+    }
     if (specific.isRun) {
       return headTest == null || headTest.equals(specific.element);
     }

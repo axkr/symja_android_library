@@ -221,4 +221,27 @@ public class SharedJvmTest extends ExprEvaluatorTestCase {
     Config.SHARED_JVM = true;
     assertTrue(S.Derivative.hasProtectedAttribute());
   }
+
+  /** Each engine has its own context path, so names are short or full for that engine only. */
+  @Test
+  public void testContextNamesInASharedJvm() throws Exception {
+    Config.SHARED_JVM = true;
+    check("shrctx`shrname = 1; shrctx`private`hidden = 2;", //
+        "");
+    check("Names(\"shrctx`*\")", //
+        "{shrctx`shrname}");
+    check("Block({$ContextPath = Prepend($ContextPath, \"shrctx`\")}, Names(\"shrctx`*\"))", //
+        "{shrname}");
+    check("Block({$Context = \"shrctx`\"}, {$Context, Names(\"shrctx`*\")})", //
+        "{shrctx`,{shrname}}");
+    check("Block({$ContextAliases = <|\"shr`\" -> \"shrctx`\"|>}, Names(\"shr`*\"))", //
+        "{shrctx`shrname}");
+    check("Block({$ContextPath}, AppendTo($ContextPath, \"shrctx`\"); $ContextPath)", //
+        "{System`,Global`,shrctx`}");
+    check("{$Context, $ContextPath, Length($ContextAliases)}", //
+        "{Global`,{System`,Global`},0}");
+
+    assertIsolated("$ContextPath = {\"shrother`\", \"System`\"}", "$ContextPath");
+    assertIsolated("Block({$ContextPath = {\"System`\"}}, $ContextPath)", "$ContextPath");
+  }
 }

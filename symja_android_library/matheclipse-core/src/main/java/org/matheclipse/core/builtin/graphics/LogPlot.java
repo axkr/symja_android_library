@@ -19,6 +19,11 @@ public class LogPlot extends Plot {
   }
 
   @Override
+  protected boolean logarithmicY(GraphicsOptions graphicsOptions) {
+    return true;
+  }
+
+  @Override
   public int status() {
     return ImplementationStatus.EXPERIMENTAL;
   }

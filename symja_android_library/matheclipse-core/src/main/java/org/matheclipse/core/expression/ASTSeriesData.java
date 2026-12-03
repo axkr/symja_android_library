@@ -902,6 +902,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     } else if (function.isAST(S.QPochhammer, 3) && n >= 0
         && (result = qPochhammerSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // the infinite product truncated where its factors are 1 up to the order n
+    } else if (function.isAST(S.EllipticTheta, 4) && n >= 0
+        && (result = ellipticThetaSeries((IAST) function, x, x0, n, direction, engine)) != null) {
+      // the q-series truncated where its terms are beyond the order n
     } else if (function.isAST2() && n >= 0 && function.first().isInteger()
         && (result = specialFunctionSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // from the power series of the function: its derivatives at 0 are no closed forms
@@ -924,6 +927,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
 
     if (result == null) {
       result = simpleSeries(function, x, x0, n, denominator, direction, engine);
+    }
+    if (result == null) {
+      result = poleQuotientSeries(function, x, x0, n, direction, engine);
     }
 
     if (result != null) {
@@ -967,6 +973,56 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   }
 
   /**
+   * The series of <code>Tan(u)</code> or another trigonometric or hyperbolic function at one of
+   * its poles, as a quotient of the series of entire functions of <code>u</code>.
+   *
+   * @return <code>null</code> if the function is no such function or <code>u</code> is not at a
+   *         pole at the expansion point
+   */
+  private static ASTSeriesData poleQuotientSeries(final IExpr function, IExpr x, IExpr x0,
+      final int n, final int direction, EvalEngine engine) {
+    if (!function.isAST1() || function.first().isFree(x)) {
+      return null;
+    }
+    final IExpr u = function.first();
+    final IExpr head = function.head();
+    IExpr numerator = F.C1;
+    final IExpr denominator;
+    if (head == S.Tan) {
+      numerator = F.Sin(u);
+      denominator = F.Cos(u);
+    } else if (head == S.Cot) {
+      numerator = F.Cos(u);
+      denominator = F.Sin(u);
+    } else if (head == S.Sec) {
+      denominator = F.Cos(u);
+    } else if (head == S.Csc) {
+      denominator = F.Sin(u);
+    } else if (head == S.Tanh) {
+      numerator = F.Sinh(u);
+      denominator = F.Cosh(u);
+    } else if (head == S.Coth) {
+      numerator = F.Cosh(u);
+      denominator = F.Sinh(u);
+    } else if (head == S.Sech) {
+      denominator = F.Cosh(u);
+    } else if (head == S.Csch) {
+      denominator = F.Sinh(u);
+    } else {
+      return null;
+    }
+    final IExpr point = engine.evalQuiet(F.subst(u, x, x0));
+    if (!point.isSpecialsFree()
+        || !engine.evalQuiet(F.unaryAST1(head, point)).isDirectedInfinity()) {
+      return null;
+    }
+    // F.Power and F.Times aren't evaluated, which would write the quotient as the function again
+    final IExpr reciprocal = F.Power(denominator, F.CN1);
+    return seriesDataRecursive(numerator.isOne() ? reciprocal : F.Times(numerator, reciprocal), x,
+        x0, n, direction, engine);
+  }
+
+  /**
    * The series of the infinite product <code>QPochhammer(a, q) == Product(1 - a*q^k, {k, 0, Infinity})</code>
    * where <code>q</code> vanishes at the expansion point: the factor <code>1 - a*q^k</code> is
    * <code>1 + O(x^(m+1))</code> once the order of <code>a*q^k</code> exceeds <code>m</code>, so
@@ -974,12 +1030,20 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    * poles too and all factors are expanded to the order <code>m = n</code> plus the sum of these
    * pole orders. Symbolic coefficients are factored.
    *
+   * <p>
+   * If <code>q</code> is free of <code>x</code> and <code>a</code> vanishes at the point, the
+   * series is the composition with the power series in <code>a</code>, see
+   * {@link #qPochhammerSumSeries(IExpr, IExpr, IExpr, IExpr, int, int, EvalEngine)}.
+   *
    * @return <code>null</code> if <code>q</code> doesn't vanish at the point
    */
   private static ASTSeriesData qPochhammerSeries(final IAST function, IExpr x, IExpr x0,
       final int n, final int direction, EvalEngine engine) {
     final IExpr a = function.arg1();
     final IExpr q = function.arg2();
+    if (q.isFree(x)) {
+      return qPochhammerSumSeries(a, q, x, x0, n, direction, engine);
+    }
     ASTSeriesData qSeries = seriesDataRecursive(q, x, x0, n, direction, engine);
     if (qSeries == null || qSeries.puiseuxDenominator() != 1) {
       return null;
@@ -1024,13 +1088,112 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       // every factor is 1 up to the order n
       return seriesDataRecursive(F.C1, x, x0, n, direction, engine);
     }
-    for (int i = result.minExponent(); i <= n && i < result.truncateOrder(); i++) {
-      IExpr coefficient = result.coefficient(i);
-      if (!coefficient.isNumber()) {
-        result.setCoeff(i, engine.evaluate(F.Factor(coefficient)));
+    return factorCoefficients(result, n, engine);
+  }
+
+  /**
+   * The series of <code>QPochhammer(a, q)</code> where <code>q</code> is free of <code>x</code>
+   * and <code>a</code> vanishes at the expansion point, by the power series
+   * <code>QPochhammer(a, q) == Sum((-1)^k*q^(k*(k-1)/2)/QPochhammer(q, q, k)*a^k, {k, 0, Infinity})</code>
+   * which holds for <code>|q| &lt; 1</code> and as a formal series in <code>q</code>.
+   *
+   * @return <code>null</code> if <code>a</code> doesn't vanish at the point or a number
+   *         <code>q</code> isn't inside the unit circle
+   */
+  private static ASTSeriesData qPochhammerSumSeries(final IExpr a, final IExpr q, IExpr x,
+      IExpr x0, final int n, final int direction, EvalEngine engine) {
+    if (q.isNumericFunction(true) && !engine.evalQuiet(F.Less(F.Abs(q), F.C1)).isTrue()) {
+      return null;
+    }
+    ASTSeriesData aSeries = seriesDataRecursive(a, x, x0, n, direction, engine);
+    if (aSeries == null || aSeries.puiseuxDenominator() != 1) {
+      return null;
+    }
+    int leadA = actualMinExponent(aSeries);
+    if (!F.isPresent(leadA)) {
+      // a vanishes up to the order n
+      return seriesDataRecursive(F.C1, x, x0, n, direction, engine);
+    }
+    if (leadA < 1) {
+      return null;
+    }
+    ASTSeriesData result = seriesDataRecursive(F.C1, x, x0, n, direction, engine);
+    ASTSeriesData aPower = null;
+    IExpr c = F.C1;
+    for (int k = 1; (long) k * leadA <= n; k++) {
+      engine.checkTimeLimit();
+      // c(k) == -q^(k-1)/(1-q^k)*c(k-1)
+      c = engine.evaluate(F.Times(F.CN1, F.Power(q, F.ZZ(k - 1)),
+          F.Power(F.Subtract(F.C1, F.Power(q, F.ZZ(k))), F.CN1), c));
+      aPower = aPower == null ? aSeries : aPower.timesPS(aSeries);
+      result = result.plusPS(aPower.times(c));
+    }
+    return factorCoefficients(result, n, engine);
+  }
+
+  /**
+   * The series of <code>EllipticTheta(a, z, q)</code> where <code>z</code> is free of
+   * <code>x</code> and the nome <code>q</code> vanishes at the expansion point, from the q-series
+   * <ul>
+   * <li><code>EllipticTheta(1, z, q) == 2*q^(1/4)*Sum((-1)^k*q^(k*(k+1))*Sin((2*k+1)*z), {k, 0, Infinity})</code></li>
+   * <li><code>EllipticTheta(2, z, q) == 2*q^(1/4)*Sum(q^(k*(k+1))*Cos((2*k+1)*z), {k, 0, Infinity})</code></li>
+   * <li><code>EllipticTheta(3, z, q) == 1 + 2*Sum(q^(k^2)*Cos(2*k*z), {k, 1, Infinity})</code></li>
+   * <li><code>EllipticTheta(4, z, q) == 1 + 2*Sum((-1)^k*q^(k^2)*Cos(2*k*z), {k, 1, Infinity})</code></li>
+   * </ul>
+   * truncated after the last term whose order is at most <code>n</code>.
+   *
+   * @return <code>null</code> if <code>q</code> doesn't vanish at the point
+   */
+  private static ASTSeriesData ellipticThetaSeries(final IAST function, IExpr x, IExpr x0,
+      final int n, final int direction, EvalEngine engine) {
+    final int a = function.arg1().toIntDefault();
+    final IExpr z = function.arg2();
+    final IExpr q = function.arg3();
+    if (a < 1 || a > 4 || !z.isFree(x) || q.isFree(x)) {
+      return null;
+    }
+    ASTSeriesData qSeries = seriesDataRecursive(q, x, x0, n, direction, engine);
+    if (qSeries == null || qSeries.puiseuxDenominator() != 1) {
+      return null;
+    }
+    int leadQ = actualMinExponent(qSeries);
+    if (!F.isPresent(leadQ) || leadQ < 1) {
+      return null;
+    }
+    final IASTAppendable sum = F.PlusAlloc(8);
+    if (a >= 3) {
+      sum.append(F.C1);
+      for (long k = 1; leadQ * k * k <= n; k++) {
+        engine.checkTimeLimit();
+        IExpr sign = a == 4 && (k & 1L) == 1L ? F.CN2 : F.C2;
+        sum.append(F.Times(sign, F.Power(q, F.ZZ(k * k)), F.Cos(F.Times(F.ZZ(2 * k), z))));
+      }
+    } else {
+      for (long k = 0; leadQ * k * (k + 1) <= n; k++) {
+        engine.checkTimeLimit();
+        IExpr sign = a == 1 && (k & 1L) == 1L ? F.CN1 : F.C1;
+        IExpr angle = F.Times(F.ZZ(2 * k + 1), z);
+        sum.append(F.Times(sign, F.Power(q, F.ZZ(k * (k + 1))),
+            a == 1 ? F.Sin(angle) : F.Cos(angle)));
       }
     }
-    return result;
+    IExpr qSum = engine.evaluate(sum);
+    if (a <= 2) {
+      qSum = engine.evaluate(F.Times(F.C2, F.Power(q, F.C1D4), qSum));
+    }
+    return seriesDataRecursive(qSum, x, x0, n, direction, engine);
+  }
+
+  /** Factors the symbolic coefficients of <code>series</code> up to the order <code>n</code>. */
+  private static ASTSeriesData factorCoefficients(ASTSeriesData series, final int n,
+      EvalEngine engine) {
+    for (int i = series.minExponent(); i <= n && i < series.truncateOrder(); i++) {
+      IExpr coefficient = series.coefficient(i);
+      if (!coefficient.isNumber()) {
+        series.setCoeff(i, engine.evaluate(F.Factor(coefficient)));
+      }
+    }
+    return series;
   }
 
   /**
@@ -1691,6 +1854,11 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
 
       derivedFunction = engine.evalQuiet(F.D(derivedFunction, x));
+      if (!derivedFunction.isFree(S.D, true) && function.isFree(S.D, true)) {
+        // an unevaluated derivative, for example of an unevaluated Product, isn't a function
+        // of x any more: substituting the point into D(f(x), x) gives no coefficient
+        return null;
+      }
     }
 
     if (!foundNonZero) {

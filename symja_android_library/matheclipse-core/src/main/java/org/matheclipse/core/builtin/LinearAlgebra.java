@@ -8,6 +8,7 @@ import static org.matheclipse.core.expression.F.List;
 import static org.matheclipse.core.expression.F.Norm;
 import static org.matheclipse.core.expression.F.Plus;
 import static org.matheclipse.core.expression.F.Times;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -52,7 +53,6 @@ import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.SymbolicArrayUtil;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeStopException;
-import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.exception.ValidateException;
@@ -5201,6 +5201,54 @@ public final class LinearAlgebra {
       return solution;
     }
 
+    /**
+     * The unique solution of a nonsingular system with exact symbolic entries (algebraic numbers
+     * or parameters) as <code>adjugate . vector / determinant</code>: one division per entry
+     * against the common denominator. An elimination divides at every pivot, and its entries grow
+     * with every step when the field arithmetic isn't reduced.
+     *
+     * @return {@link F#NIL} if the matrix has inexact or no symbolic entries, is singular, or the
+     *         cofactor expansion grows past its budget
+     */
+    private static @AllowNIL IExpr cramerSolve(IExpr matrixList, IExpr vectorList,
+        Predicate<IExpr> zeroChecker, EvalEngine engine) {
+      final FieldMatrix<IExpr> matrix = Convert.list2Matrix(matrixList, false);
+      final FieldVector<IExpr> vector = Convert.list2Vector(vectorList);
+      if (matrix == null || vector == null || !isSymbolicMatrix(matrix)
+          || !matrixList.isFree(IExpr::isInexactNumber, false)
+          || !vectorList.isFree(IExpr::isInexactNumber, false)) {
+        return F.NIL;
+      }
+      final SymbolicDeterminant expansion = SymbolicDeterminant.create(matrix, engine);
+      if (expansion == null) {
+        return F.NIL;
+      }
+      final IExpr det = expansion.determinant();
+      if (det.isNIL()) {
+        return F.NIL;
+      }
+      final IExpr expandedDet = engine.evaluate(F.Expand(det));
+      if (expandedDet.isZero() || zeroChecker.test(expandedDet)) {
+        // singular: the row reduction finds the solutions or reports that there is none
+        return F.NIL;
+      }
+      final IExpr[][] adjugate = expansion.adjugate();
+      if (adjugate == null) {
+        return F.NIL;
+      }
+      final int n = matrix.getRowDimension();
+      final IASTAppendable result = F.ListAlloc(n);
+      for (int i = 0; i < n; i++) {
+        final IASTAppendable sum = F.PlusAlloc(n);
+        for (int j = 0; j < n; j++) {
+          sum.append(F.Times(adjugate[i][j], vector.getEntry(j)));
+        }
+        final IExpr numerator = engine.evaluate(F.Expand(sum));
+        result.append(engine.evaluate(F.Together(F.Divide(numerator, expandedDet))));
+      }
+      return result;
+    }
+
     /** The order of a sparse numerical system above which the dense path isn't taken. */
     private static final int MAX_DENSE_FALLBACK = 2000;
 
@@ -5450,6 +5498,10 @@ public final class LinearAlgebra {
             && zeroChecker instanceof AbstractMatrix1Expr.PossibleZeroQTest
             && ast.arg2().isVector() == matrixDims[0]) {
           IExpr exact = exactRationalSolve(ast.arg1(), ast.arg2());
+          if (exact.isPresent()) {
+            return exact;
+          }
+          exact = cramerSolve(ast.arg1(), ast.arg2(), zeroChecker, engine);
           if (exact.isPresent()) {
             return exact;
           }
@@ -5993,6 +6045,9 @@ public final class LinearAlgebra {
 
           int p = arg2.toMachineInt();
           if (F.isNotPresent(p)) {
+            if (arg2.isInteger() && !ast.isAST3()) {
+              return integerMatrixPower(matrix, ((IInteger) arg2).toBigNumerator(), ast, engine);
+            }
             return matrixPowerFunction(ast, dimensions, engine);
           }
           if (ast.isAST3()) {
@@ -6015,27 +6070,7 @@ public final class LinearAlgebra {
 
             return Convert.matrix2List(resultMatrix);
           }
-          int iterationLimit = engine.getIterationLimit();
-          if (iterationLimit >= 0 && iterationLimit <= p) {
-            IterationLimitExceeded.throwIt(p, ast);
-          }
-
-          if (matrix.getRowDimension() != matrix.getColumnDimension()) {
-            // Argument `1` at position `2` is not a non-empty square matrix.
-            return Errors.printMessage(ast.topHead(), "matsq", F.list(arg1, F.C1), engine);
-          }
-          if (p < 0) {
-            resultMatrix = inverseMatrix(matrix,
-                x -> x.isPossibleZero(false, Config.SPECIAL_FUNCTIONS_TOLERANCE));
-            matrix = resultMatrix;
-            p *= (-1);
-          } else {
-            resultMatrix = matrix;
-          }
-          for (int i = 1; i < p; i++) {
-            resultMatrix = resultMatrix.multiply(matrix);
-          }
-          return Convert.matrix2List(resultMatrix);
+          return integerMatrixPower(matrix, BigInteger.valueOf(p), ast, engine);
         }
         return F.NIL;
       } catch (final RuntimeException e) {
@@ -6043,6 +6078,38 @@ public final class LinearAlgebra {
       } finally {
         engine.setTogetherMode(togetherMode);
       }
+    }
+
+    /**
+     * The integer power of a square matrix by repeated squaring, a negative power through the
+     * inverse.
+     */
+    private static @AllowNIL IExpr integerMatrixPower(FieldMatrix<IExpr> matrix,
+        BigInteger exponent, final IAST ast, EvalEngine engine) {
+      if (matrix.getRowDimension() != matrix.getColumnDimension()) {
+        // Argument `1` at position `2` is not a non-empty square matrix.
+        return Errors.printMessage(ast.topHead(), "matsq", F.list(ast.arg1(), F.C1), engine);
+      }
+      if (exponent.signum() < 0) {
+        matrix = inverseMatrix(matrix,
+            x -> x.isPossibleZero(false, Config.SPECIAL_FUNCTIONS_TOLERANCE));
+        if (matrix == null) {
+          return F.NIL;
+        }
+        exponent = exponent.negate();
+      }
+      FieldMatrix<IExpr> result = null;
+      FieldMatrix<IExpr> square = matrix;
+      for (int bit = 0, bits = exponent.bitLength(); bit < bits; bit++) {
+        if (exponent.testBit(bit)) {
+          result = result == null ? square : result.multiply(square);
+        }
+        if (bit + 1 < bits) {
+          engine.checkTimeLimit();
+          square = square.multiply(square);
+        }
+      }
+      return Convert.matrix2List(result);
     }
 
     /**
@@ -7751,6 +7818,7 @@ public final class LinearAlgebra {
      * @return {@link F#NIL} if a coefficient can't be decided to be zero
      */
     private static @AllowNIL IExpr exactQR(IAST matrix, int[] dim, EvalEngine engine) {
+      final boolean complexEntries = matrix.has(x -> x.isComplex(), false);
       final int m = dim[0];
       final int n = dim[1];
       // the orthogonal (not normalized) vectors, their squared norms and their pivot columns
@@ -7796,7 +7864,11 @@ public final class LinearAlgebra {
       for (int b = 0; b < k; b++) {
         final IExpr[] v = basis.get(b);
         final IExpr scale = F.Power(norms.get(b), F.CN1D2);
-        q.append(F.mapRange(0, m, i -> engine.evaluate(F.Times(scale, v[i]))));
+        // the rows of q are the conjugates of the orthonormal vectors, so that
+        // matrix == ConjugateTranspose(q) . r
+        q.append(F.mapRange(0, m, i -> engine.evaluate(complexEntries //
+            ? F.Conjugate(F.Times(scale, v[i]))
+            : F.Times(scale, v[i]))));
         final int pivot = pivots.get(b);
         r.append(F.mapRange(1, n + 1, j -> {
           if (j < pivot) {
@@ -9579,6 +9651,9 @@ public final class LinearAlgebra {
     return F.evalExpand(lu.getDeterminant());
   }
 
+  /** The size from which on the determinant of a constant matrix isn't kept expanded. */
+  private static final long MAX_CONSTANT_EXPAND_LEAVES = 250;
+
   /**
    * Determinant of a matrix with symbolic entries, by a memoized division-free Laplace expansion.
    *
@@ -9596,6 +9671,17 @@ public final class LinearAlgebra {
       return F.NIL;
     }
     final IExpr expanded = engine.evaluate(F.Expand(det));
+    if (expanded.isNumericFunction(true)
+        && expanded.leafCount() >= MAX_CONSTANT_EXPAND_LEAVES) {
+      // a large determinant of constants which doesn't cancel is left as the shorter sum of
+      // products: bringing it over one denominator multiplies the radicals of all terms
+      final IExpr products = engine.evaluate(det);
+      final IExpr shorter = products.leafCount() < expanded.leafCount() ? products : expanded;
+      // one which may be zero is brought over one denominator to show it
+      return engine.evaluate(F.PossibleZeroQ(expanded)).isTrue()
+          ? engine.evaluate(F.Together(shorter))
+          : shorter;
+    }
     if (hasDenominator(matrix, engine)) {
       // the entries carry denominators, so the expansion is a sum of fractions; report the single
       // cancelled fraction instead

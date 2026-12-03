@@ -14,7 +14,9 @@ import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -59,9 +61,84 @@ public class ToRadicals extends AbstractFunctionEvaluator {
           return radical;
         }
       }
+      if (x.isAST(S.RootSum, 3)) {
+        return rootSumToRadicals((IAST) x, useCubics, useQuartics, engine);
+      }
       return F.NIL;
     });
     return result.orElse(arg1);
+  }
+
+  /** The largest degree of the polynomial of a <code>RootSum</code> which is expanded. */
+  private static final int MAX_ROOTSUM_DEGREE = 12;
+
+  /**
+   * <code>RootSum(p, f)</code> as the sum of <code>f(r)</code> over the roots <code>r</code> of
+   * <code>p</code>, counted with their multiplicity, each <code>Root(p, k)</code> written in
+   * radicals.
+   *
+   * @return {@link F#NIL} if a root has no radical form here
+   */
+  private static @AllowNIL IExpr rootSumToRadicals(IAST rootSum, boolean cubics,
+      boolean quartics, EvalEngine engine) {
+    IExpr polynomial = rootSum.arg1();
+    IExpr function = rootSum.arg2();
+    if (!polynomial.isFunction()) {
+      return F.NIL;
+    }
+    ISymbol variable = F.Dummy("t");
+    IExpr inVariable = engine.evaluate(F.unaryAST1(polynomial, variable));
+    if (!inVariable.isPolynomial(variable)) {
+      return F.NIL;
+    }
+    int degree = engine.evaluate(F.Exponent(inVariable, variable)).toIntDefault();
+    if (degree < 1 || degree > MAX_ROOTSUM_DEGREE) {
+      return F.NIL;
+    }
+    IASTAppendable sum = F.PlusAlloc(degree);
+    for (int k = 1; k <= degree; k++) {
+      IAST root = F.binaryAST2(S.Root, polynomial, F.ZZ(k));
+      IExpr radical = rootToRadicals(root, engine, maxDegree(root, cubics, quartics, engine));
+      if (radical.isNIL() || !radical.isFree(x -> x.isAST(S.Root), true)) {
+        return F.NIL;
+      }
+      sum.append(F.unaryAST1(function, radical));
+    }
+    return engine.evaluate(sum);
+  }
+
+  /**
+   * The factorizations of the polynomials of the <code>Root</code> objects which were evaluated
+   * last, in <code>Slot1</code>: a <code>Root</code> object is evaluated again and again, and its
+   * polynomial is factored for its radicals and for the factor its root belongs to.
+   */
+  private static final java.util.Map<IExpr, IExpr> FACTOR_LIST_CACHE =
+      java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<IExpr, IExpr>(64, 0.75f,
+          true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<IExpr, IExpr> eldest) {
+          return size() > 64;
+        }
+      });
+
+  /**
+   * <code>FactorList</code> of the polynomial <code>body</code> in <code>Slot1</code>, with the
+   * variable <code>x</code> in place of the slot.
+   */
+  static IExpr factorList(IExpr body, ISymbol x, EvalEngine engine) {
+    IExpr factors = FACTOR_LIST_CACHE.get(body);
+    if (factors == null) {
+      ISymbol slotVariable = F.Dummy("x");
+      factors = engine.evaluate(F.FactorList(F.subst(body, F.Slot1, slotVariable)));
+      if (!factors.isList()) {
+        return factors;
+      }
+      factors = F.subst(factors, slotVariable, F.Slot1);
+      FACTOR_LIST_CACHE.put(body, factors);
+    }
+    return F.subst(factors, F.Slot1, x);
   }
 
   /**
@@ -78,7 +155,7 @@ public class ToRadicals extends AbstractFunctionEvaluator {
       return 4;
     }
     ISymbol x = F.Dummy("x");
-    IExpr factors = engine.evaluate(F.FactorList(F.subst(body, F.Slot1, x)));
+    IExpr factors = factorList(body, x, engine);
     if (!factors.isList()) {
       return 4;
     }
@@ -574,7 +651,7 @@ public class ToRadicals extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     ISymbol x = F.Dummy("x");
-    IExpr factorList = engine.evaluate(F.FactorList(F.subst(body, F.Slot1, x)));
+    IExpr factorList = factorList(body, x, engine);
     if (!factorList.isList()) {
       return F.NIL;
     }

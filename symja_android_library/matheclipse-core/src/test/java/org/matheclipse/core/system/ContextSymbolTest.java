@@ -24,6 +24,49 @@ import org.matheclipse.core.basic.Config;
 public class ContextSymbolTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testModuleLocalsSurviveNameAndWXFLookup() {
+    check("retained = Module({local = 42}, Hold(local)); "
+        + "localName = retained /. Hold(s_Symbol) :> SymbolName(Unevaluated(s)); "
+        + "{ReleaseHold(retained), ToExpression(localName), "
+        + "ReleaseHold(BinaryDeserialize(BinarySerialize(retained)))}", //
+        "{42,42,42}");
+    check("retained /. Hold(s_Symbol) :> Attributes(s)", "{Temporary}");
+    check("Length(Names(localName))", "1");
+    check("Module({ModuleLookup`Private`code}, ModuleLookup`Private`code=73; "
+        + "retainedPrivate=Hold(ModuleLookup`Private`code)); "
+        + "privateName=StringTake(ToString(retainedPrivate,InputForm),{6,-2}); "
+        + "{ToExpression(privateName), "
+        + "ReleaseHold(BinaryDeserialize(BinarySerialize(retainedPrivate)))}", //
+        "{73,73}");
+    check("retainedPrivate /. Hold(s_Symbol) :> Context(HoldPattern(s))", //
+        "ModuleLookup`Private`");
+    check("callbacks=Module({counter=0}, {Function(Null,++counter),Hold(counter)}); "
+        + "counterName=callbacks[[2]] /. Hold(s_Symbol) :> SymbolName(Unevaluated(s)); "
+        + "{callbacks[[1]][],ToExpression(counterName),callbacks[[1]][],ToExpression(counterName)}", //
+        "{1,1,2,2}");
+    check("retained /. Hold(s_Symbol) :> ClearAttributes(s,Temporary); "
+        + "{ToExpression(localName), retained /. Hold(s_Symbol) :> Attributes(s)}", //
+        "{42,{}}");
+  }
+
+  @Test
+  public void testModuleLocalsAreNotListedByWildcards() {
+    check("Module({unlistedlocal}, unlistedlocal = 1); Names(\"Global`unlistedlocal*\")", //
+        "{unlistedlocal}");
+  }
+
+  @Test
+  public void testModuleLocalNamedLikeBuiltInStaysOutOfSystem() {
+    // System` is shared by all engines of a JVM
+    check("heldBuiltIn = Module({Sum = 17}, Hold(Sum)); "
+        + "builtInName = heldBuiltIn /. Hold(s_Symbol) :> SymbolName(Unevaluated(s)); "
+        + "{heldBuiltIn /. Hold(s_Symbol) :> Context(HoldPattern(s)), "
+        + "Length(Names(\"System`\" <> builtInName)), Length(Names(builtInName)), "
+        + "ReleaseHold(heldBuiltIn), ToExpression(builtInName)}", //
+        "{Global`,0,1,17,17}");
+  }
+
+  @Test
   public void testLeadingBacktickIsTheCurrentContext() {
     check("BeginPackage(\"Foo`\")", //
         "");
@@ -138,6 +181,39 @@ public class ContextSymbolTest extends ExprEvaluatorTestCase {
             + "   ^");
   }
 
+  /**
+   * A symbol name given as a string, as <code>Attributes</code>, <code>Clear</code> and
+   * <code>Context</code> take it, means the symbol the same name means in an input.
+   */
+  @Test
+  public void testSymbolNamesAsStrings() {
+    // Ctx`x is x in that context, also where another context on $ContextPath has an x
+    check("strx = 1; Begin(\"StrCtx`\"); End(); Context(\"StrCtx`strx\")", //
+        "StrCtx`");
+    check("Context(\"strx\")", //
+        "Global`");
+    check("Context(\"`strx\")", //
+        "Global`");
+    check("SetAttributes(StrCtx`strx, Listable); Attributes(\"StrCtx`strx\")", //
+        "{Listable}");
+    check("Attributes(strx)", //
+        "{}");
+    // a System` name is a built-in or nothing: the shared context gets no new symbol
+    check("Attributes(\"System`Plus\")", //
+        "{Flat,Listable,NumericFunction,OneIdentity,Orderless,Protected}");
+    check("Attributes(\"System`strnosuchname\")", //
+        "Attributes(System`strnosuchname)");
+    check("Names(\"System`strnosuchname\")", //
+        "{}");
+    // neither a number nor a context name nor a doubled ` is a symbol name
+    check("Attributes(\"2x\")", //
+        "Attributes(2x)");
+    check("Attributes(\"StrCtx`\")", //
+        "Attributes(StrCtx`)");
+    check("Attributes(\"a``b\")", //
+        "Attributes(a``b)");
+  }
+
   @Test
   public void testPrecisionMarksAreNotContexts() {
     // the backtick of a precision mark must not start a context
@@ -177,5 +253,50 @@ public class ContextSymbolTest extends ExprEvaluatorTestCase {
     } finally {
       Config.FILESYSTEM_ENABLED = fileSystem;
     }
+  }
+
+  @Test
+  public void testNamesOfAContextLeavesOutItsSubContexts() {
+    check("nmctx`view = 1; nmctx`private`hidden = 2;", //
+        "");
+    check("Names(\"nmctx`*\")", //
+        "{nmctx`view}");
+    check("Names(\"nmctx`*`*\")", //
+        "{nmctx`private`hidden}");
+    // a wildcard in the context part also matches sub contexts
+    check("Names(\"nmct*`hidden\")", //
+        "{nmctx`private`hidden}");
+  }
+
+  @Test
+  public void testNamesAreShortForContextsOnTheContextPath() {
+    check("nmpath`nmshown = 1; nmpath`private`hidden = 2;", //
+        "");
+    check("Block({$ContextPath = Prepend($ContextPath, \"nmpath`\")}, Names(\"nmpath`*\"))", //
+        "{nmshown}");
+    check("Block({$ContextPath = Prepend($ContextPath, \"nmpath`\")}, Names(\"nmshow*\"))", //
+        "{nmshown}");
+    check("Names(\"nmpath`*\")", //
+        "{nmpath`nmshown}");
+  }
+
+  @Test
+  public void testBlockRestoresTheContextVariables() {
+    check("Block({$ContextPath = {\"blkpath`\", \"System`\"}}, $ContextPath)", //
+        "{blkpath`,System`}");
+    check("$ContextPath", //
+        "{System`,Global`}");
+    check("Block({$ContextPath}, AppendTo($ContextPath, \"blkpath`\"); $ContextPath)", //
+        "{System`,Global`,blkpath`}");
+    check("$ContextPath", //
+        "{System`,Global`}");
+    check("Block({$Context = \"blkcontext`\"}, $Context)", //
+        "blkcontext`");
+    check("$Context", //
+        "Global`");
+    check("Block({$ContextAliases = <|\"blk`\" -> \"blkpath`\"|>}, $ContextAliases(\"blk`\"))", //
+        "blkpath`");
+    check("Length($ContextAliases)", //
+        "0");
   }
 }

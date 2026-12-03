@@ -1012,4 +1012,47 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Sum((-1)^j*Binomial(m, j), {j, 0, m}) /. m -> 0", //
         "1");
   }
+
+  @Test
+  public void testFibonacciGeneratingFunction() {
+    check("Sum(Fibonacci(k)^3*z^k, {k, 0, Infinity})", //
+        "(z-2*z^2-z^3)/(1-3*z-6*z^2+3*z^3+z^4)");
+    check("Sum(LucasL(k)^2*z^k, {k, 2, Infinity})", //
+        "(z^2*(9-2*z-z^2))/(1-2*z-2*z^2+z^3)");
+    check("Sum(k^2*Fibonacci(3*k-1)*z^k, {k, 1, Infinity})", //
+        "(z*(-1-8*z+6*z^2-16*z^3+3*z^4))/(-1+12*z-45*z^2+40*z^3+45*z^4+12*z^5+z^6)");
+    check("Sum(Fibonacci(k)*LucasL(2*k)*z^(3*k+1), {k, 0, Infinity})", //
+        "(z*(3*z^3-2*z^6-3*z^9))/(1-3*z^3-6*z^6+3*z^9+z^12)");
+    check("Sum(b*Fibonacci(k)^2*(2*z)^k, {k, 0, Infinity})", //
+        "(2*b*(z-2*z^2))/(1-4*z-8*z^2+8*z^3)");
+    check("Sum(Fibonacci(-k)*z^k, {k, 0, Infinity})", //
+        "-z/(-1-z+z^2)");
+    check("Sum(Fibonacci(k)*Sqrt(3)^k*z^k, {k, 0, Infinity})", //
+        "(Sqrt(3)*z)/(1-Sqrt(3)*z-3*z^2)");
+    check("Sum(Fibonacci(k)*(1/3)^(k/2), {k, 0, Infinity})", //
+        "Sqrt(3)/(2-Sqrt(3))");
+    // inside the radius of convergence 1/GoldenRatio
+    check("Sum(Fibonacci(k)/3^k, {k, 0, Infinity})", //
+        "3/5");
+    check("Sum(Fibonacci(k)^2/7^k, {k, 1, Infinity})", //
+        "21/116");
+    check("Sum(Fibonacci(k)*(-1/2)^k, {k, 0, Infinity})", //
+        "-2/5");
+    check("Sum(Fibonacci(k)*(4/7)^k, {k, 0, Infinity})", //
+        "28/5");
+    check("Sum(Fibonacci(k)*(I/2)^k, {k, 0, Infinity})", //
+        "-4/29+I*10/29");
+    // 0^0 == 1 in the first term
+    check("Sum(LucasL(k)*0^k, {k, 0, Infinity})", //
+        "2");
+    check("Sum(LucasL(k)*0^k, {k, 1, Infinity})", //
+        "0");
+    check("Sum(Fibonacci(k)*2^(k+1)*z^k, {k, 0, Infinity})", //
+        "(-4*z)/(-1+2*z+4*z^2)");
+    check("Sum(Fibonacci(k)*(5/8)^k, {k, 0, Infinity})", //
+        "Sum((5/8)^k*Fibonacci(k),{k,0,Infinity})");
+    // the denominators of (1-x)*Sum(Fibonacci(k)^n*x^k, ...)
+    check("Table(CoefficientList(Denominator(Together((1-x)*Sum(Fibonacci(k)^n*x^k, {k, 0, Infinity}))), x), {n, 1, 4})", //
+        "{{-1,1,1},{1,-2,-2,1},{1,-3,-6,3,1},{1,-4,-19,-4,1}}");
+  }
 }

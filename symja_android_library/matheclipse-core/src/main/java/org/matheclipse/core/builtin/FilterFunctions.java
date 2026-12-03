@@ -32,6 +32,7 @@ public class FilterFunctions {
       S.MeanFilter.setEvaluator(new MeanFilter());
       S.MedianFilter.setEvaluator(new MedianFilter());
       S.MinFilter.setEvaluator(new MinFilter());
+      S.StandardDeviationFilter.setEvaluator(new StandardDeviationFilter());
       S.TotalVariationFilter.setEvaluator(new TotalVariationFilter());
     }
   }
@@ -819,6 +820,29 @@ public class FilterFunctions {
     @Override
     protected IExpr filterHead() {
       return S.GeometricMean;
+    }
+  }
+
+  /**
+   * <code>StandardDeviationFilter(data, r)</code> - the sample standard deviation of the elements
+   * up to <code>r</code> places away; it needs at least 2 elements.
+   */
+  private static class StandardDeviationFilter extends MinFilter {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr data = ast.arg1();
+      if (data.isList() && (ast.arg2().isZero() || data.argSize() == 0
+          || (long) data.argSize()
+              * (data.first().isList() ? data.first().argSize() : 1) < 2)) {
+        // Cannot compute the standard deviation of one element.
+        return Errors.printMessage(ast.topHead(), "stdone", F.CEmptyList, engine);
+      }
+      return super.evaluate(ast, engine);
+    }
+
+    @Override
+    protected IExpr filterHead() {
+      return S.StandardDeviation;
     }
   }
 

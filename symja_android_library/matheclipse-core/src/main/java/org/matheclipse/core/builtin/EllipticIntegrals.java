@@ -2205,12 +2205,17 @@ public class EllipticIntegrals {
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr z = ast.arg1();
       IExpr m = ast.arg2();
-      if (isArbitrary(z, m, engine) && z.isReal() && m.isReal()) {
+      if (isArbitrary(z, m, engine) && !m.isOne()) {
         final int digits = (int) engine.getNumericPrecision();
         try {
-          return F.num(ApcomplexThetaMath.jacobiAmplitude(
-              WorkingPrecision.apcomplex(z, digits).real(),
-              WorkingPrecision.apcomplex(m, digits).real()));
+          if (z.isReal() && m.isReal()) {
+            return F.num(ApcomplexThetaMath.jacobiAmplitude(
+                WorkingPrecision.apcomplex(z, digits).real(),
+                WorkingPrecision.apcomplex(m, digits).real()));
+          }
+          return WorkingPrecision.round(ApcomplexThetaMath.jacobiAmplitude(
+              WorkingPrecision.apcomplex(z, digits), WorkingPrecision.apcomplex(m, digits)),
+              digits);
         } catch (ArithmeticException | ApfloatRuntimeException ex) {
           Errors.rethrowsInterruptException(ex);
           return F.NIL;

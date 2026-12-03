@@ -164,7 +164,66 @@ public class ApcomplexThetaMathTest
                     ApcomplexThetaMath.jacobiAmplitude(q(40, 1), q(9, 10)), PRECISION - 2);
         assertClose("am(-40, 9/10)", new Apfloat("-24.0967706752357467381611460164339393760210725"),
                     ApcomplexThetaMath.jacobiAmplitude(q(-40, 1), q(9, 10)), PRECISION - 2);
-        assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.jacobiAmplitude(q(1, 3), q(3, 2)));
+        // above m = 1 the principal angle in [0, 2 pi), plus 2 pi per real period of sn
+        assertClose("am(1/3, 3/2)", new Apfloat("0.324346003500013737921157996296397048965435323"),
+                    ApcomplexThetaMath.jacobiAmplitude(q(1, 3), q(3, 2)), PRECISION - 2);
+        assertClose("am(-10, 3/2)", new Apfloat("-12.5062540445831109622384493052438949692350008"),
+                    ApcomplexThetaMath.jacobiAmplitude(q(-10, 1), q(3, 2)), PRECISION - 2);
+        assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.jacobiAmplitude(q(1, 3), q(1, 1)));
+    }
+
+    @Test
+    public void testJacobiAmplitudeComplex()
+    {
+        // Re(m) > 1 keeps the branch of the real parameter: about 2 pi - 1
+        assertClose("am(3 | 2+i)", new Apcomplex(new Apfloat("5.236918853419916611504085735"), new Apfloat("-0.44963100821940962832265041")),
+                    ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(3, 1)), new Apcomplex(q(2, 1), q(1, 1))), PRECISION - 5);
+        // the sine and the cosine of the amplitude are sn and cn
+        // 1+5i and 2-7i lie beyond the imaginary periods of the real parameters, where sn and cn may both change sign
+        Apcomplex[] arguments = { new Apcomplex(q(-15, 2)), new Apcomplex(q(4, 1)), new Apcomplex(q(2, 1), q(1, 2)), new Apcomplex(q(1, 1), q(5, 1)), new Apcomplex(q(2, 1), q(-7, 1)) };
+        Apcomplex[] parameters = { new Apcomplex(q(16, 5), q(1, 5)), new Apcomplex(q(3, 10), q(-1, 5)), new Apcomplex(q(3, 2), q(-7, 10)), new Apcomplex(q(-3, 2)), new Apcomplex(q(1, 2)) };
+        for (Apcomplex u : arguments)
+        {
+            for (Apcomplex m : parameters)
+            {
+                Apcomplex amplitude = ApcomplexThetaMath.jacobiAmplitude(u, m);
+                Apcomplex[] functions = ApcomplexThetaMath.jacobi(u, m);
+                assertClose("sin(am(" + u + " | " + m + "))", functions[0], org.apfloat.ApcomplexMath.sin(amplitude), PRECISION - 5);
+                assertClose("cos(am(" + u + " | " + m + "))", functions[1], org.apfloat.ApcomplexMath.cos(amplitude), PRECISION - 5);
+            }
+        }
+        // odd in u
+        Apcomplex m = new Apcomplex(q(5, 1), q(4, 1));
+        assertClose("am(-8 | 5+4i)", ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(8, 1)), m).negate(),
+                    ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(-8, 1)), m), PRECISION - 5);
+        // m < 0: the branch nearest to pi times the coordinate of u along 2K in the period lattice
+        assertClose("am(2-7i | -3/2)", new Apcomplex(new Apfloat("9.894639076959373610077561"), new Apfloat("0.2914199781222508030452584")),
+                    ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(2, 1), q(-7, 1)), new Apcomplex(q(-3, 2))), 20);
+        // a parameter next to one with a real part of exactly one
+        Apcomplex besideOne = new Apcomplex(new Apfloat(1, 30), new Apfloat("1e-60", 30));
+        assertClose("am(3/2 | 1 + 1e-60 i)", new Apfloat("1.13172834525050909374296939069"),
+                    ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(new Apfloat("1.5", 30)), besideOne), 25);
+        // a parameter closer to one than the working digits allow
+        Apcomplex tooClose = new Apcomplex(new Apfloat(1, 30), new Apfloat("1e-2000", 30));
+        assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(new Apfloat("1.5", 30)), tooClose));
+        // odd in u on the imaginary axis past iK', where pi and -pi are equally near
+        Apcomplex upper = ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(Apfloat.ZERO, new Apfloat(4, PRECISION)), new Apcomplex(q(1, 2))),
+                  lower = ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(Apfloat.ZERO, new Apfloat(-4, PRECISION)), new Apcomplex(q(1, 2)));
+        assertClose("am(-4i | 1/2)", upper.negate(), lower, PRECISION - 5);
+        // a parameter above one by less than the precision of the argument keeps its distance from one:
+        // near u = 0 the Gudermannian, past half the real period of sn (about 236) near 2 pi
+        Apcomplex nearOne = new Apcomplex(new Apfloat("1.00000000000000000000000000000000000000000000000001", 60), new Apfloat("1e-60", 60));
+        assertClose("am(3/2 | 1 + 1e-50)", new Apfloat("1.13172834525050909374296939069564412383"),
+                    ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(3, 2)), nearOne), PRECISION - 5);
+        Apcomplex far = ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(150, 1)), nearOne);
+        assertTrue(far.real().doubleValue() > 3 * Math.PI / 2 && far.real().doubleValue() < 2 * Math.PI, "am(150 | 1 + 1e-50) = " + far);
+        // the amplitude at the quarter period keeps all of its digits
+        Apfloat quarter = org.apfloat.ApcomplexMath.ellipticK(q(1, 2)).real();
+        assertClose("am(K(1/2) | 1/2)", org.apfloat.ApfloatMath.pi(PRECISION).divide(new Apfloat(2)),
+                    ApcomplexThetaMath.jacobiAmplitude(quarter, q(1, 2)), PRECISION - 2);
+        assertClose("am(K(1/2) | 1/2 + 0 i)", org.apfloat.ApfloatMath.pi(PRECISION).divide(new Apfloat(2)),
+                    ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(quarter, new Apfloat("1e-40", PRECISION)), new Apcomplex(q(1, 2), new Apfloat("1e-40", PRECISION))), PRECISION - 2);
+        assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.jacobiAmplitude(new Apcomplex(q(1, 3)), new Apcomplex(q(1, 1))));
     }
 
     @Test

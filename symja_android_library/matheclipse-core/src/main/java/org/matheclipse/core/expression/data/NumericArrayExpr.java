@@ -137,7 +137,7 @@ public class NumericArrayExpr extends DataExpr<Object> implements INumericArray,
         doubleArr[index[0]++] = value.getReal();
         doubleArr[index[0]++] = value.getImaginary();
       } else {
-        if (!arg.isList() || !arrayDoubleRecursive((IAST) arg, level, doubleArr, index)) {
+        if (!arg.isList() || !arrayComplexDoubleRecursive((IAST) arg, level, doubleArr, index)) {
           return false;
         }
       }

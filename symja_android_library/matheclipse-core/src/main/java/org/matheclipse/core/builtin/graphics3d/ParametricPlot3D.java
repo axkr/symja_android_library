@@ -88,7 +88,11 @@ public class ParametricPlot3D extends AbstractFunctionOptionEvaluator {
       for (int i = 0; i < functions.size(); i++) {
         PlotWrapper each = PlotWrapper.of(functions.get(i));
         GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, colorBuilder != null);
-        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle), meshOption);
+        // MeshShading paints the bands between the lines of mesh functions
+        boolean shaded =
+            Plot3DTools.meshShades(options[Plot3DTools.X_MESH_FUNCTIONS], meshOption);
+        Plot3DTools.applyStyle(builder, Plot3DTools.surfaceStyle(i, plotStyle,
+            shaded ? options[Plot3DTools.X_MESH_SHADING] : S.None), meshOption);
         if (each.hasStyle()) {
           builder.setStyle(each.style);
         }

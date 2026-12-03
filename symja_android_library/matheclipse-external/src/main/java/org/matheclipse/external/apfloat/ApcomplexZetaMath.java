@@ -8,6 +8,7 @@ import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.Apint;
+import org.apfloat.ApintMath;
 import org.apfloat.InfiniteExpansionException;
 import org.apfloat.spi.Util;
 import java.util.function.LongFunction;
@@ -607,6 +608,116 @@ public class ApcomplexZetaMath
             sum = sum.add(power.divide(ApfloatMath.pow(new Apfloat(k, workingPrecision, radix), n)));
         }
         return ApfloatHelperShim.limitPrecision(sum, precision);
+    }
+
+    // The largest order for which the inversion formula is used
+    private static final long MAX_INVERSION_ORDER = 100;
+
+    /**
+     * Polylogarithm Li<sub>n</sub>(<i>z</i>) for an integer order <i>n</i> &ge; 2 and |<i>z</i>| &ge; 4/3,
+     * by the inversion formula<p>
+     *
+     * Li<sub>n</sub>(<i>z</i>) = -(-1)<sup><i>n</i></sup> Li<sub>n</sub>(1/<i>z</i>)
+     * - (2&pi;<i>i</i>)<sup><i>n</i></sup> / <i>n</i>! <i>B</i><sub><i>n</i></sub>(1/2 + ln(-<i>z</i>) / (2&pi;<i>i</i>))<p>
+     *
+     * with the principal logarithm and the Bernoulli polynomial <i>B</i><sub><i>n</i></sub>, and the
+     * power series of {@link #polylogOfSmallArgument(long, Apcomplex)} for 1/<i>z</i>. On the cut
+     * <i>z</i> &gt; 1 the logarithm of -<i>z</i> is ln <i>z</i> + &pi;<i>i</i>, which gives the
+     * value below the cut, with the imaginary part -&pi; ln(<i>z</i>)<sup><i>n</i>-1</sup> / (<i>n</i>-1)!.<p>
+     *
+     * <code>ApcomplexMath.polylog()</code> takes two seconds for Li<sub>2</sub>(3) to 200 digits.
+     *
+     * @param n The order.
+     * @param z The argument, whose precision is the precision of the result.
+     *
+     * @return Li<sub>n</sub>(<i>z</i>), or <code>null</code> if the order is less than 2 or above 100,
+     *         |<i>z</i>| &lt; 4/3 or the precision is infinite.
+     *
+     * @see <a href="https://dlmf.nist.gov/25.12#E12">DLMF 25.12.12</a>
+     */
+
+    public static Apcomplex polylogOfLargeArgument(long n, Apcomplex z)
+        throws ApfloatRuntimeException
+    {
+        if (n < 2 || n > MAX_INVERSION_ORDER)
+        {
+            return null;
+        }
+        long precision = z.precision();
+        if (precision == Apfloat.INFINITE)
+        {
+            return null;
+        }
+        Apfloat abs = ApcomplexMath.abs(z);
+        if (abs.compareTo(new Apfloat(4, Apfloat.INFINITE, z.radix()).divide(new Apfloat(3, precision, z.radix()))) < 0)
+        {
+            return null;
+        }
+        int radix = z.radix();
+        double log2Pi = Math.log(2 * Math.PI),
+               logFactor = n * log2Pi - logFactorial(n);
+        long guard = 0;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            long workingPrecision = ApfloatHelperShim.extendPrecision(precision) + guard;
+            Apcomplex x = ApfloatHelperShim.ensurePrecision(z, workingPrecision);
+            Apfloat one = new Apfloat(1, workingPrecision, radix),
+                    two = new Apfloat(2, workingPrecision, radix);
+            Apcomplex series = polylogOfSmallArgument(n, one.divide(x));
+            if (series == null)
+            {
+                return null;
+            }
+            Apcomplex twoPiI = new Apcomplex(Apfloat.ZERO, ApfloatMath.pi(workingPrecision, radix).multiply(two)),
+                      w = one.divide(two).add(ApcomplexMath.log(x.negate()).divide(twoPiI));
+            double logW = Math.log(ApcomplexMath.abs(w).doubleValue());
+            // the Bernoulli polynomial sum of binomial(n, k) B_k w^(n-k), from k = n down to 0
+            Apcomplex polynomial = Apfloat.ZERO,
+                      wPower = one;
+            Apint binomial = new Apint(1, radix);
+            double largestTerm = Double.NEGATIVE_INFINITY;
+            for (long k = n; k >= 0; k--)
+            {
+                ApfloatHelperShim.checkInterrupted();
+                if (k == 1 || (k & 1) == 0)
+                {
+                    Apfloat b = bernoulli(k, workingPrecision);
+                    polynomial = polynomial.add(wPower.multiply(b.multiply(binomial)));
+                    double logTerm = Math.log(Math.abs(b.doubleValue())) + Math.log(binomial.doubleValue()) + (n - k) * logW;
+                    largestTerm = Math.max(largestTerm, logTerm);
+                }
+                wPower = wPower.multiply(w);
+                if (k > 0)
+                {
+                    binomial = binomial.multiply(new Apint(k, radix)).divide(new Apint(n - k + 1, radix));
+                }
+            }
+            Apcomplex inversion = ApcomplexMath.pow(twoPiI, n).multiply(polynomial).divide(new Apfloat(1, workingPrecision, radix).multiply(ApintMath.factorial(n, radix))),
+                      result = ((n & 1) == 0 ? series.negate() : series).subtract(inversion);
+            double logResult = Math.log(ApcomplexMath.abs(result).doubleValue()),
+                   lostDigits = (largestTerm + logFactor - logResult) / Math.log(radix);
+            if (Double.isNaN(lostDigits) || lostDigits > precision)
+            {
+                // a result which cancels to nothing at this precision
+                return null;
+            }
+            if (!(lostDigits > guard) || attempt == 1)
+            {
+                return ApfloatHelperShim.limitPrecision(result, precision);
+            }
+            guard = (long) Math.ceil(lostDigits) + 1;
+        }
+        return null;
+    }
+
+    private static double logFactorial(long n)
+    {
+        double sum = 0;
+        for (long k = 2; k <= n; k++)
+        {
+            sum += Math.log(k);
+        }
+        return sum;
     }
 
     // Up to this index the rational Bernoulli number of the library is taken

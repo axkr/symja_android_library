@@ -30,6 +30,25 @@ import org.matheclipse.core.patternmatching.RulesData;
 
 public class PatternsTest extends ExprEvaluatorTestCase {
 
+  @Test
+  public void testRepeatedDefinitionsPrecedeSequenceFallback() {
+    check("f(__) := fallback; f(x_, r : Repeated(_Integer)) := specific; "
+        + "{f(a,1), f(a,1,2), f(a,b)}", "{specific,specific,fallback}");
+    check("Clear(f); f(x_, r : Repeated(_Integer)) := specific; f(__) := fallback; "
+        + "{f(a,1), f(a,1,2), f(a,b)}", "{specific,specific,fallback}");
+    check("Clear(f); f(__) := fallback; "
+        + "f(x_, {s_Symbol, lo_?NumericQ, hi_?NumericQ}, "
+        + "r : Repeated({_Symbol | {_Symbol, _?NumericQ | Automatic}, ___?NumericQ}), "
+        + "OptionsPattern()) := specific; f(x,{x,-1,1},{{n,4},1,7,1})", "specific");
+    check("Clear(f); f(___) := fallback; f(RepeatedNull(_Integer)) := specific; "
+        + "{f(),f(1,2),f(a)}", "{specific,specific,fallback}");
+    check("Clear(f); f(__) := fallback; f(Repeated(_Integer,{2,3})) := specific; "
+        + "{f(1),f(1,2),f(1,2,3),f(1,2,3,4)}", "{fallback,specific,specific,fallback}");
+    check("Clear(f); f(__Integer) := 1; f(Repeated(_Real)) := 2; "
+        + "{f(1,2),f(1.0,2.0)}", "{1,2}");
+    check("Clear(f)", "");
+  }
+
   @Override
   public void check(String evalString, String expectedResult) {
     check(evaluator, evalString, expectedResult, "", -1);
@@ -349,6 +368,27 @@ public class PatternsTest extends ExprEvaluatorTestCase {
         "pq7(3,w,{u},{v})");
     check("pq7(1, 2, z, 5) /. pq7(n__?IntegerQ, s_Symbol, r___) :> {{n}, s, {r}}", //
         "{{1,2},z,{5}}");
+  }
+
+  @Test
+  public void testUnnamedTestedSequenceBeforeOtherArguments() {
+    check("MatchQ({x,0,1}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x,a->1}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x,0,1,a->2}, {_Symbol,___?NumericQ,___Rule})", "True");
+    check("MatchQ({x,0,y}, {_Symbol,___?NumericQ,___Rule})", "False");
+    check("MatchQ({x}, {_Symbol,__?NumericQ,___Rule})", "False");
+    check("MatchQ({x,0,1}, {_Symbol,__?NumericQ,___Rule})", "True");
+    check("{1,2,3} /. {___?IntegerQ, last_Integer} :> last", "3");
+    check("{1,2,3} /. {___?IntegerQ, rest__} :> {rest}", "{1,2,3}");
+    check("{1,2,a,b} /. {__?IntegerQ,rest__?SymbolQ} :> {rest}", "{a,b}");
+    check("MatchQ({1,2,a,b}, {__?IntegerQ,__?SymbolQ})", "True");
+    check("MatchQ({1,2,a,3}, {__?IntegerQ,__?SymbolQ})", "False");
+    check("MatchQ({1,2,a}, {__Integer?Positive,_Symbol})", "True");
+    check("MatchQ({1,-2,a}, {__Integer?Positive,_Symbol})", "False");
+    check("seqControls(body_, params:({_Symbol,___?NumericQ,___Rule}).., OptionsPattern())"
+        + ":=Hold(body,params); seqControls(x,{x,0,1},{y,0,2,a->3})", //
+        "Hold(x,{x,0,1},{y,0,2,a->3})");
   }
 
   @Test

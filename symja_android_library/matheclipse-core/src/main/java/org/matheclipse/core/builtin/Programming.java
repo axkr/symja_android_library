@@ -667,6 +667,10 @@ public final class Programming {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       final int argSize = ast.argSize();
+      if (EvaluationControlFunctions.hasLabel(ast)) {
+        // Goto(tag) continues after Label(tag)
+        return EvaluationControlFunctions.evaluateWithLabels(ast, engine);
+      }
       IExpr result = S.Null;
       for (int i = 1; i <= argSize; i++) {
         if (i == argSize && i > 1 && ast.get(i) == S.Null) {
@@ -1729,7 +1733,13 @@ public final class Programming {
         if (builtinSymbol == S.SetDelayed) {
           return threadSetDelayed((IAST) leftHandSide, rightHandSide, engine);
         }
-        // thread over lists
+        if (!rightHandSide.isList()
+            || ((IAST) rightHandSide).size() != ((IAST) leftHandSide).size()) {
+          // Lists `1` and `2` are not the same shape.
+          Errors.printMessage(S.Set, "shape", F.list(leftHandSide, rightHandSide), engine);
+          return rightHandSide;
+        }
+        // thread over lists; a sublist which does not fit its value is reported on its own
         IExpr temp =
             engine.threadASTListArgs(F.Set(leftHandSide, rightHandSide), S.Thread, "tdlen");
         if (temp.isPresent()) {
@@ -2603,6 +2613,9 @@ public final class Programming {
         engine.setOnOffMode(false, null, false);
         return S.Null;
       }
+      if (EvaluationControlFunctions.switchAssertions(ast, false, engine)) {
+        return S.Null;
+      }
 
       return switchMessages(ast, engine, true);
     }
@@ -2731,6 +2744,9 @@ public final class Programming {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST0()) {
         engine.setOnOffMode(true, null, false);
+        return S.Null;
+      }
+      if (EvaluationControlFunctions.switchAssertions(ast, true, engine)) {
         return S.Null;
       }
 
@@ -3751,17 +3767,22 @@ public final class Programming {
      * wrapped by Hold (i.e. <code>Hold[{...}]</code>.
      */
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      final int argSize = ast.argSize();
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // TraceDepth -> n options at the end
+      final int argSize = EvaluationControlFunctions.traceArgSize(ast);
       if (argSize >= 1 && argSize <= 2) {
         try {
+          final int maxDepth = EvaluationControlFunctions.traceDepth(ast, argSize, engine);
+          if (maxDepth < 0) {
+            return F.NIL;
+          }
           final IExpr temp = ast.arg1();
           IPatternMatcher matcher = null;
-          if (ast.isAST2()) {
+          if (argSize == 2) {
             matcher = engine.evalPatternMatcher(ast.arg2());
           }
 
-          return engine.evalTrace(temp, matcher);
+          return EvaluationControlFunctions.pruneTrace(engine.evalTrace(temp, matcher), maxDepth);
         } catch (RuntimeException rex) {
           Errors.rethrowsInterruptException(rex);
           Errors.printMessage(S.Trace, rex, EvalEngine.get());
@@ -3772,7 +3793,7 @@ public final class Programming {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_3;
     }
 
     @Override
@@ -4259,6 +4280,33 @@ public final class Programming {
   }
 
   /**
+   * The symbol which stands for a local variable of <code>Module</code>. It lives in the context of
+   * <code>original</code>, or in a context of this engine if that one is shared by all engines.
+   */
+  private static ISymbol moduleSymbol(ISymbol original, String suffix, EvalEngine engine) {
+    org.matheclipse.core.expression.Context context = original.getContext();
+    if (context == org.matheclipse.core.expression.Context.DUMMY || isSharedContext(context)) {
+      context = engine.getContext();
+      if (isSharedContext(context)) {
+        context = engine.getContextPath().getGlobalContext();
+      }
+    }
+    String name = original.getSymbolName() + suffix;
+    while (context.get(name) != null) {
+      name = original.getSymbolName() + EvalEngine.uniqueName("$");
+    }
+    ISymbol symbol = org.matheclipse.core.expression.Symbol.temporary(name, context);
+    context.putTemporary(symbol);
+    return symbol;
+  }
+
+  /** <code>System`</code> and <code>Rubi`</code> are one instance for all engines of a JVM. */
+  private static boolean isSharedContext(org.matheclipse.core.expression.Context context) {
+    return context.isSystem() || org.matheclipse.core.expression.Context.RUBI_STR
+        .equals(context.getContextName());
+  }
+
+  /**
    * Remember which local variable names (appended with the module counter) we use in the given
    * <code>variablesMap</code>.
    *
@@ -4337,10 +4385,10 @@ public final class Programming {
           return false;
         }
         localVarsMap.add(oldSymbol);
-        newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
+        newSymbol = moduleSymbol(oldSymbol, varAppend, engine);
         variablesMap.put(oldSymbol, newSymbol);
       } else {
-        if (varExpr.isAST(S.Set, 3)) {
+        if (varExpr.isAST(S.Set, 3) || varExpr.isAST(S.SetDelayed, 3)) {
           final IAST setFun = (IAST) varExpr;
           if (!setFun.arg1().isSymbol()) {
             // Local variable specification `1` contains `2`, which is an assignment to `3`; only
@@ -4356,9 +4404,14 @@ public final class Programming {
             return false;
           }
           localVarsMap.add(oldSymbol);
-          newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
+          newSymbol = moduleSymbol(oldSymbol, varAppend, engine);
           variablesMap.put(oldSymbol, newSymbol);
-          newSymbol.assignValue(engine.evaluate(setFun.arg2()));
+          if (setFun.isAST(S.SetDelayed)) {
+            // {x := value}: the value is evaluated each time the variable is read
+            newSymbol.assignValue(setFun.arg2(), true);
+          } else {
+            newSymbol.assignValue(engine.evaluate(setFun.arg2()));
+          }
         } else {
           // Local variable specification `1` contains `2` which is not a symbol or an assignment to
           // a symbol.

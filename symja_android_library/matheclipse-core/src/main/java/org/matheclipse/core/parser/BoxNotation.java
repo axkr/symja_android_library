@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -140,6 +141,10 @@ public final class BoxNotation {
    * @return <code>null</code> if the text has no reading
    */
   public static IExpr boxes(String text, SourceParser parser) {
+    if (text.trim().isEmpty()) {
+      // \(\) is the empty box
+      return F.stringx("");
+    }
     try {
       return new BoxNotation(parser).notation(text);
     } catch (Unreadable | SyntaxError e) {
@@ -765,8 +770,11 @@ public final class BoxNotation {
    * <code>GridBoxFrame -&gt; {"Columns" -&gt; {{True}}, "Rows" -&gt; {{True}}}</code> is
    * <code>Frame -&gt; All</code>, an option which isn't one of the grid box itself is the grid's
    * option.
+   *
+   * @param generated whether an option is one the writer of the grid box added by itself, which
+   *        the grid wasn't given
    */
-  private String gridOptions(IExpr gridBox) {
+  private String gridOptions(IExpr gridBox, Predicate<IExpr> generated) {
     if (!gridBox.isAST()) {
       return "";
     }
@@ -775,16 +783,41 @@ public final class BoxNotation {
       if (!option.isRuleAST()) {
         continue;
       }
-      IExpr name = option.first();
-      if (isSymbol(name, "GridBoxFrame")) {
+      if (isSymbol(option.first(), "GridBoxFrame")) {
         if (option.second().has(x -> x.isTrue() || isSymbol(x, "True"), false)) {
           buf.append(", Frame -> All");
         }
-      } else if (!isSymbol(name, "AutoDelete") && !isSymbol(name, "GridBoxItemSize")) {
+      } else if (!generated.test(option)) {
         buf.append(", ").append(slot(option));
       }
     }
     return buf.toString();
+  }
+
+  /** The options a <code>Grid</code> writes into its grid box by itself. */
+  private static boolean isGeneratedGridOption(IExpr option) {
+    return isSymbol(option.first(), "AutoDelete") || isSymbol(option.first(), "GridBoxItemSize");
+  }
+
+  /**
+   * The options a <code>Column</code> writes into its grid box by itself; its alignment and
+   * spacings are read separately.
+   */
+  private static boolean isGeneratedColumnOption(IExpr option) {
+    IExpr name = option.first();
+    return isSymbol(name, "GridBoxAlignment") || isSymbol(name, "GridBoxSpacings")
+        || isSymbol(name, "GridBoxItemSize")
+        || (isSymbol(name, "DefaultBaseStyle") && option.second().isString("Column"));
+  }
+
+  /** The value of the option <code>name</code> of a grid box, or <code>null</code>. */
+  private static IExpr gridBoxOption(IAST gridBox, String name) {
+    for (IExpr option : gridBox) {
+      if (option.isRuleAST() && isSymbol(option.first(), name)) {
+        return option.second();
+      }
+    }
+    return null;
   }
 
   /** The arguments without the options, which say how a box is drawn. */
@@ -1047,9 +1080,13 @@ public final class BoxNotation {
           // a number form name as the tag: TagBox[InterpretationBox[...], NumberForm]
           return slot(args.get(1)) + "[" + source(args.get(0)) + "]";
         }
+        if (size >= 2 && (isSymbol(args.get(1), "Column") || args.get(1).isString("Column"))) {
+          return columnSource(args.get(0));
+        }
         if (size >= 2 && (isSymbol(args.get(1), "Grid") || args.get(1).isString("Grid"))) {
           // TagBox[GridBox[rows, ...], "Grid"]; a frame around every cell is Frame -> All
-          return "Grid[" + source(args.get(0)) + gridOptions(args.get(0)) + "]";
+          return "Grid[" + source(args.get(0))
+              + gridOptions(args.get(0), BoxNotation::isGeneratedGridOption) + "]";
         }
         if (size >= 1) {
           return source(args.get(0));
@@ -1141,6 +1178,9 @@ public final class BoxNotation {
       return "Derivative[" + orders + "][" + base + "]";
     }
     String script = source(scriptBox);
+    if (drawsNothing(script)) {
+      script = "Null";
+    }
     if (drawsNothing(base)) {
       // a prefix script has an empty base
       return "Superscript[\"\", " + script + "]";
@@ -1155,6 +1195,10 @@ public final class BoxNotation {
   private String subscriptSource(IExpr baseBox, IExpr scriptBox) {
     String base = source(baseBox);
     String script = source(scriptBox);
+    if (drawsNothing(script)) {
+      // an empty script box
+      script = "Null";
+    }
     String part = script.trim();
     if (part.length() >= 2 && ((part.charAt(0) == '〚' && part.endsWith("〛"))
         || (part.charAt(0) == '⟦' && part.endsWith("⟧")))) {
@@ -1166,6 +1210,49 @@ public final class BoxNotation {
     }
     return drawsNothing(base) ? "Subscript[\"\", " + script + "]"
         : "Subscript[" + base + ", " + script + "]";
+  }
+
+  /** Read the cells of a tagged single-column grid without flattening list-valued cells. */
+  private String columnSource(IExpr grid) {
+    if (!isHead(grid, "gridbox") || grid.argSize() < 1 || !grid.first().isList()) {
+      throw new Unreadable();
+    }
+    StringBuilder buf = new StringBuilder("Column[{");
+    IAST rows = (IAST) grid.first();
+    for (int i = 1; i < rows.size(); i++) {
+      IExpr row = rows.get(i);
+      if (!row.isList1()) {
+        throw new Unreadable();
+      }
+      if (i > 1) {
+        buf.append(", ");
+      }
+      buf.append(source(row.first()));
+    }
+    buf.append('}');
+    IExpr alignment = columnAxisValue(gridBoxOption((IAST) grid, "GridBoxAlignment"), "Columns");
+    if (alignment != null && !isSymbol(alignment, "Left")) {
+      buf.append(", Alignment -> ").append(slot(alignment));
+    }
+    IExpr spacing = columnAxisValue(gridBoxOption((IAST) grid, "GridBoxSpacings"), "Rows");
+    if (spacing != null && !isSymbol(spacing, "Automatic")) {
+      buf.append(", Spacings -> ").append(slot(spacing));
+    }
+    buf.append(gridOptions(grid, BoxNotation::isGeneratedColumnOption));
+    return buf.append(']').toString();
+  }
+
+  /** The repeated value in an axis specification such as "Rows" -> {{value}}. */
+  private static IExpr columnAxisValue(IExpr spec, String axis) {
+    if (spec != null && spec.isList()) {
+      for (IExpr rule : (IAST) spec) {
+        if (rule.isRuleAST() && rule.first().isString(axis) && rule.second().isList1()
+            && rule.second().first().isList1()) {
+          return rule.second().first().first();
+        }
+      }
+    }
+    return null;
   }
 
   private String gridSource(IAST rows) {
@@ -1250,6 +1337,11 @@ public final class BoxNotation {
     if (tag.equals("Mod") && parts.size() == 2) {
       // the notation m mod n
       return "Mod[" + source(parts.get(0)) + ", " + source(parts.get(1)) + "]";
+    }
+    if ((tag.equals("Transpose") || tag.equals("ConjugateTranspose") || tag.equals("Conjugate"))
+        && parts.size() == 1) {
+      // the postfix marks m^T, m^H and z^*
+      return tag + "[" + source(parts.get(0)) + "]";
     }
     if (parts.isEmpty()) {
       throw new Unreadable();

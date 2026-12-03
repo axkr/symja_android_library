@@ -110,6 +110,37 @@ public class StringFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testQuantityStrings() {
+    check("ToString(Quantity(37, \"Minutes\"))", "37 minutes");
+    check("ToString(Quantity(37, \"Minutes\"), OutputForm)", "37 minutes");
+    check("ToString(Quantity(37, \"Minutes\"), FormatType -> OutputForm)", "37 minutes");
+    check("TextString(Quantity(37, \"Minutes\"))", "37 min");
+    check("\"Saved \" <> TextString(Quantity(37, \"Minutes\")) <> \" ago\"", "Saved 37 min ago");
+    check("{StringQ(ToString(Quantity(37, \"Minutes\"))), "
+        + "StringQ(TextString(Quantity(37, \"Minutes\")))}", "{True,True}");
+    check("ToString /@ {Quantity(1, \"Minutes\"), Quantity(-1, \"Minutes\"), "
+        + "Quantity(0, \"Minutes\")}", "{1 minute,-1 minute,0 minutes}");
+    check("TextString({Quantity(37, \"Minutes\"), Quantity(2, \"Meters\")})", "{37 min, 2 m}");
+    check("ToString({Quantity(37, \"Minutes\"), Quantity(2, \"Meters\")})", "{37 minutes,2 meters}");
+    check("TextString(<|\"age\" -> Quantity(37, \"Minutes\")|>)", "<|age -> 37 min|>");
+    check("TextString(Quantity(1/2, \"Hours\"))", "0.5 h");
+    check("TextString(Quantity(5, \"Meters\"/\"Seconds\"))", "5 m/s");
+    check("ToString(Quantity(5, \"Meters\"/\"Seconds\"))", "5 meters per second");
+    check("q = Quantity(37, \"Minutes\"); ToExpression(ToString(q, InputForm)) === q", "True");
+    check("TextString(Round(DateObject({2026,11,29,12,37,0}) "
+        + "- DateObject({2026,11,29,12,0,0})))", "37 min");
+  }
+
+  @Test
+  public void testQuantityStringsAreParenthesized() {
+    check("ToString(Quantity(3, \"Meters\")^n)", "(3 meters)^n");
+    check("ToString(Quantity(c+d, \"Meters\"))", "(c+d) meters");
+    check("ToString(Quantity(1+I, \"Meters\"))", "(1+I) meters");
+    check("ToString(Quantity(-1/2, \"Meters\"))", "-1/2 meters");
+    check("ToString(Quantity(c+d, \"Meters\"), OutputForm)", "(c+d) meters");
+  }
+
+  @Test
   public void testTextStringOfLargeMachineReals() {
     // all integer digits below 10^16, six significant digits padded with zeros from there on
     check("{TextString(4567890.), TextString(-2.5*^12), TextString(4567890.25), TextString(3.14159265*^19), TextString(87654.)}", //

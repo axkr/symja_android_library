@@ -155,6 +155,25 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
     return call;
   }
 
+  /**
+   * The first argument of the call being evaluated as the call wrote it, before it was evaluated
+   * symbolically; see {@link #heldFirstArgument()}.
+   */
+  private static final ThreadLocal<IExpr> HELD_FIRST_ARGUMENT = new ThreadLocal<>();
+
+  /**
+   * The first argument of the call this thread evaluates, as the call wrote it: a function that
+   * evaluates to a list, like <code>Table(j*x, {j, 3})</code>, still stands as written. Read it at
+   * the start of {@link #evaluate(IAST, int, IExpr[], EvalEngine, IAST)}, before anything else is
+   * evaluated.
+   *
+   * @return the written first argument, or {@link F#NIL} outside such a call
+   */
+  protected static @org.matheclipse.core.annotation.AllowNIL IExpr heldFirstArgument() {
+    IExpr held = HELD_FIRST_ARGUMENT.get();
+    return held == null ? F.NIL : held;
+  }
+
   private IExpr evaluateLocalVariables(IAST held, EvalEngine engine,
       Function<IAST, IExpr> body) {
     IAST variables = localVariables(held);
@@ -181,13 +200,19 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
         call.append(first);
       }
       call.appendArgs((IAST) arguments);
-      int regionOffset = dependentRangeOffset();
-      if (regionOffset != org.matheclipse.core.builtin.graphics.DependentRange.UNSUPPORTED) {
-        // {y, ymin(x), ymax(x)}: plotted over the numbers the bounds reach, as a region
-        return body.apply(org.matheclipse.core.builtin.graphics.DependentRange.rewrite(call,
-            regionOffset, engine));
+      IExpr previous = HELD_FIRST_ARGUMENT.get();
+      HELD_FIRST_ARGUMENT.set(held.argSize() > 0 ? held.arg1() : null);
+      try {
+        int regionOffset = dependentRangeOffset();
+        if (regionOffset != org.matheclipse.core.builtin.graphics.DependentRange.UNSUPPORTED) {
+          // {y, ymin(x), ymax(x)}: plotted over the numbers the bounds reach, as a region
+          return body.apply(org.matheclipse.core.builtin.graphics.DependentRange.rewrite(call,
+              regionOffset, engine));
+        }
+        return body.apply(call);
+      } finally {
+        HELD_FIRST_ARGUMENT.set(previous);
       }
-      return body.apply(call);
     }, variables);
   }
 

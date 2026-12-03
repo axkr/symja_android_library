@@ -1,11 +1,15 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Random;
+import java.util.function.IntFunction;
 import org.hipparchus.exception.MathIllegalArgumentException;
 import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.CholeskyDecomposition;
 import org.hipparchus.linear.RealMatrix;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -144,17 +148,358 @@ public final class StochasticProcesses {
   }
 
   /**
+   * <code>CorrelationFunction(proc, h)</code> - the autocorrelation at the lag <code>h</code>, the
+   * autocovariance divided by the variance; the processes, the data and the lag specifications of
+   * {@link CovarianceFunction}.
+   */
+  public static final class CorrelationFunction extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return CovarianceFunction.covarianceFunction(ast, true, engine);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_3;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.EXPERIMENTAL;
+    }
+  }
+
+  /**
+   * <code>AbsoluteCorrelationFunction(data, h)</code>: the mean
+   * <code>Sum(x(t)*x(t+h), t=1..n-h)/n</code> of the products of the values <code>h</code> apart,
+   * without subtracting the mean; the lags of {@link CovarianceFunction}.
+   * <code>AbsoluteCorrelationFunction(proc, t1, t2)</code> is the expectation of
+   * <code>x(t1)*x(t2)</code> of a process.
+   */
+  public static final class AbsoluteCorrelationFunction extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isAST()) {
+        return F.NIL;
+      }
+      IAST process = (IAST) ast.arg1();
+      if (ast.isAST3()) {
+        if (isZeroMeanArma(process)) {
+          return F.ternaryAST3(S.CovarianceFunction, process, ast.arg2(), ast.arg3());
+        }
+        return productExpectation(process, ast.arg2(), ast.arg3());
+      }
+      IExpr lag = ast.arg2();
+      IAST paths = CovarianceFunction.dataPaths(process, engine);
+      if (paths.isNIL()) {
+        return isZeroMeanArma(process) ? F.binaryAST2(S.CovarianceFunction, process, lag) : F.NIL;
+      }
+      if (lag.isList()) {
+        IAST lags = CovarianceFunction.lagRange((IAST) lag, engine);
+        if (lags.isNIL()) {
+          return CovarianceFunction.badLag(ast, lag, engine);
+        }
+        IASTAppendable values = F.ListAlloc(lags.argSize());
+        for (int i = 1; i <= lags.argSize(); i++) {
+          IExpr value = sampleValue(paths, CovarianceFunction.lagIndex(lags.get(i)), engine);
+          if (value.isNIL()) {
+            return CovarianceFunction.badLag(ast, lag, engine);
+          }
+          values.append(value);
+        }
+        return values;
+      }
+      if (!lag.isNumber()) {
+        return CovarianceFunction.badLag(ast, lag, engine);
+      }
+      IExpr value = sampleValue(paths, CovarianceFunction.lagIndex(lag), engine);
+      return value.isNIL() ? CovarianceFunction.badLag(ast, lag, engine) : value;
+    }
+
+    /** A moving average or autoregressive process without a constant, which has the mean 0. */
+    private static boolean isZeroMeanArma(IAST process) {
+      return process.isAST(S.ARProcess, 3) || process.isAST(S.MAProcess, 3)
+          || process.isAST(S.ARMAProcess, 4);
+    }
+
+    /** The mean over the paths at the lag <code>h</code>, or {@link F#NIL}. */
+    private static @AllowNIL IExpr sampleValue(IAST paths, int h, EvalEngine engine) {
+      if (h < 0) {
+        return F.NIL;
+      }
+      IASTAppendable means = F.PlusAlloc(paths.argSize());
+      for (int p = 1; p <= paths.argSize(); p++) {
+        IAST path = (IAST) paths.get(p);
+        int n = path.argSize();
+        if (h >= n) {
+          return F.NIL;
+        }
+        IASTAppendable sum = F.PlusAlloc(n - h);
+        for (int t = 1; t + h <= n; t++) {
+          sum.append(F.Times(path.get(t), path.get(t + h)));
+        }
+        means.append(F.Times(F.QQ(1, n), engine.evaluate(sum.oneIdentity0())));
+        engine.checkTimeLimit();
+      }
+      return engine.evaluate(F.Times(F.QQ(1, paths.argSize()), means.oneIdentity0()));
+    }
+
+    /** <code>E(x(s)*x(t))</code> of a process, or {@link F#NIL}. */
+    private static @AllowNIL IExpr productExpectation(IAST process, IExpr s, IExpr t) {
+      IExpr minimum = F.Min(s, t);
+      if (process.isAST(S.WienerProcess, 1) || process.isAST(S.WienerProcess, 3)) {
+        IExpr mu = process.isAST0() ? F.C0 : process.arg1();
+        IExpr sigma = process.isAST0() ? F.C1 : process.arg2();
+        return F.Plus(F.Times(F.Sqr(mu), s, t), F.Times(F.Sqr(sigma), minimum));
+      }
+      if (process.isAST(S.PoissonProcess, 2)) {
+        IExpr rate = process.arg1();
+        return F.Plus(F.Times(F.Sqr(rate), s, t), F.Times(rate, minimum));
+      }
+      if (process.isAST(S.BinomialProcess, 2)) {
+        IExpr p = process.arg1();
+        return F.Plus(F.Times(F.Sqr(p), s, t), F.Times(p, F.Subtract(F.C1, p), minimum));
+      }
+      if (process.isAST(S.BernoulliProcess, 2)) {
+        IExpr p = process.arg1();
+        return F.Piecewise(
+            F.list(F.list(p, F.Equal(s, t)), F.list(F.Sqr(p), F.Unequal(s, t))), F.C0);
+      }
+      if (process.isAST(S.OrnsteinUhlenbeckProcess, 4)
+          || process.isAST(S.OrnsteinUhlenbeckProcess, 5)) {
+        IExpr mu = process.arg1();
+        IExpr theta = process.arg3();
+        IExpr scale = F.Divide(F.Sqr(process.arg2()), F.Times(F.C2, theta));
+        IExpr apart = F.Exp(F.Times(F.CN1, theta, F.Abs(F.Subtract(s, t))));
+        if (process.argSize() == 3) {
+          return F.Plus(F.Sqr(mu), F.Times(scale, apart));
+        }
+        // started at x0: the means at the two times and their covariance
+        IExpr difference = F.Subtract(process.arg4(), mu);
+        return F.Plus(
+            F.Times(F.Plus(mu, F.Times(difference, F.Exp(F.Times(F.CN1, theta, s)))),
+                F.Plus(mu, F.Times(difference, F.Exp(F.Times(F.CN1, theta, t))))),
+            F.Times(scale, F.Subtract(apart, F.Exp(F.Times(F.CN1, theta, F.Plus(s, t))))));
+      }
+      if (process.isAST(S.GeometricBrownianMotionProcess, 4)) {
+        return F.Times(F.Sqr(process.arg3()), F.Exp(F.Plus(F.Times(process.arg1(), F.Plus(s, t)),
+            F.Times(F.Sqr(process.arg2()), minimum))));
+      }
+      if (process.isAST(S.BrownianBridgeProcess, 4) && process.arg2().isList2()
+          && process.arg3().isList2()) {
+        // from {t0, a} to {t1, b} with the volatility sigma
+        IExpr t0 = process.arg2().first();
+        IExpr a = process.arg2().second();
+        IExpr t1 = process.arg3().first();
+        IExpr b = process.arg3().second();
+        IExpr length = F.Subtract(t1, t0);
+        IExpr slope = F.Divide(F.Subtract(b, a), length);
+        return F.Plus(
+            F.Times(F.Plus(a, F.Times(slope, F.Subtract(s, t0))),
+                F.Plus(a, F.Times(slope, F.Subtract(t, t0)))),
+            F.Times(F.Sqr(process.arg1()), F.Subtract(minimum, t0),
+                F.Subtract(t1, F.Max(s, t)), F.Power(length, F.CN1)));
+      }
+      if (process.isAST(S.WhiteNoiseProcess) && process.argSize() <= 2) {
+        IExpr distribution = whiteNoiseDistribution(process);
+        IExpr mean = F.C0;
+        IExpr variance = F.C1;
+        if (distribution.isPresent()) {
+          // the values of a white noise are centred: only a distribution with the mean 0 is one
+          IExpr center = EvalEngine.get().evaluate(F.Mean(distribution));
+          if (!center.isPossibleZero(true)) {
+            return F.NIL;
+          }
+          variance = F.unaryAST1(S.Variance, distribution);
+        } else if (process.argSize() == 1) {
+          variance = F.Sqr(process.arg1());
+        } else if (process.argSize() == 2) {
+          mean = process.arg1();
+          variance = F.Sqr(process.arg2());
+        }
+        return F.Plus(F.Sqr(mean),
+            F.Times(variance, F.unaryAST1(S.DiscreteDelta, F.Subtract(s, t))));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_3;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.EXPERIMENTAL;
+    }
+  }
+
+  /**
+   * <code>PartialCorrelationFunction(proc, h)</code> - the partial autocorrelation at the lag
+   * <code>h &gt;= 1</code>, the correlation of the values <code>h</code> apart with the values in
+   * between removed, from the autocorrelations by the Durbin-Levinson recursion; the processes and
+   * the data of {@link CovarianceFunction}. <code>{hmax}</code> gives the lags
+   * <code>1, ..., hmax</code>.
+   */
+  public static final class PartialCorrelationFunction extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr lag = ast.arg2();
+      if (!lag.isList() && !lag.isNumericFunction(true)) {
+        return symbolicLag(ast.arg1(), lag, engine);
+      }
+      IAST lags = F.NIL;
+      if (lag.isList()) {
+        IAST spec = (IAST) lag;
+        // {hmax} starts at the lag 1, the first with a partial autocorrelation
+        lags = CovarianceFunction.lagRange(
+            spec.isList1() && spec.arg1().isInteger() ? F.List(F.C1, spec.arg1()) : spec, engine);
+        if (lags.isNIL()) {
+          return F.NIL;
+        }
+      }
+      // the partial autocorrelations are symmetric in the lag
+      int h = lags.isPresent() ? CovarianceFunction.maxLag(lags) : CovarianceFunction.lagIndex(lag);
+      IExpr[] r = h < 1 ? null
+          : CovarianceFunction.autocorrelations(ast.arg1(),
+              Math.min(h, CovarianceFunction.MAX_LAG), engine);
+      if (r == null) {
+        return lags.isPresent() ? lags.mapThread(ast, 2) : F.NIL;
+      }
+      // all lags from one recursion
+      IExpr[] pacf = partialAutocorrelations(r, engine);
+      if (lags.isNIL()) {
+        return h < pacf.length ? pacf[h] : F.NIL;
+      }
+      return lags.map(x -> {
+        int k = CovarianceFunction.lagIndex(x);
+        return k >= 1 && k < pacf.length ? pacf[k] : ast.setAtCopy(2, x);
+      });
+    }
+
+    /**
+     * The partial autocorrelation of an AR(p) process with numeric parameters at the symbolic lag
+     * <code>h</code>: its values at the lags <code>h = +-1, ..., +-p</code>, equal values in one
+     * case, and <code>0</code> beyond, for integers <code>h != 0</code>.
+     *
+     * @return {@link F#NIL} for another process
+     */
+    private static @AllowNIL IExpr symbolicLag(IExpr arg1, IExpr lag, EvalEngine engine) {
+      if (!arg1.isAST(S.ARProcess)) {
+        return F.NIL;
+      }
+      IAST process = (IAST) arg1;
+      if (process.argSize() != 2 && process.argSize() != 3) {
+        return F.NIL;
+      }
+      IExpr coefficients = process.argSize() == 3 ? process.arg2() : process.arg1();
+      if (!coefficients.isList() || coefficients.argSize() < 1) {
+        return F.NIL;
+      }
+      int p = coefficients.argSize();
+      IExpr[] r = CovarianceFunction.autocorrelations(arg1, p, engine);
+      if (r == null || r.length <= p) {
+        return F.NIL;
+      }
+      IExpr[] pacf = partialAutocorrelations(r, engine);
+      Map<IExpr, IASTAppendable> cases = new LinkedHashMap<>();
+      for (int k = 1; k <= p; k++) {
+        if (!pacf[k].isZero()) {
+          IASTAppendable condition = cases.computeIfAbsent(pacf[k], x -> F.ast(S.Or));
+          condition.append(F.Equal(lag, F.ZZ(k)));
+          condition.append(F.Equal(lag, F.ZZ(-k)));
+        }
+      }
+      IASTAppendable list = F.ListAlloc(cases.size());
+      cases.forEach((value, condition) -> list.append(F.list(value, condition)));
+      return F.ConditionalExpression(F.Piecewise(list, F.C0),
+          F.And(F.Element(lag, S.Integers), F.Unequal(lag, F.C0)));
+    }
+
+    /**
+     * The partial autocorrelations <code>phi(k,k)</code> for the lags <code>k = 1, ...</code> of
+     * the autocorrelations <code>r(0), r(1), ...</code> by the Durbin-Levinson recursion
+     * <code>phi(k,k) = (r(k) - Sum(phi(k-1,j)*r(k-j))) / (1 - Sum(phi(k-1,j)*r(j)))</code>; the
+     * entry <code>0</code> is <code>1</code>.
+     */
+    private static IExpr[] partialAutocorrelations(IExpr[] r, EvalEngine engine) {
+      int h = r.length - 1;
+      IExpr[] pacf = new IExpr[h + 1];
+      pacf[0] = F.C1;
+      if (h < 1) {
+        return pacf;
+      }
+      pacf[1] = r[1];
+      IExpr[] phi = new IExpr[] {F.C0, r[1]};
+      for (int k = 2; k <= h; k++) {
+        engine.checkTimeLimit();
+        IASTAppendable numerator = F.PlusAlloc(k);
+        IASTAppendable denominator = F.PlusAlloc(k);
+        numerator.append(r[k]);
+        denominator.append(F.C1);
+        for (int j = 1; j < k; j++) {
+          numerator.append(F.Times(F.CN1, phi[j], r[k - j]));
+          denominator.append(F.Times(F.CN1, phi[j], r[j]));
+        }
+        IExpr kk = engine.evaluate(F.Divide(numerator, denominator));
+        IExpr[] next = new IExpr[k + 1];
+        next[0] = F.C0;
+        for (int j = 1; j < k; j++) {
+          next[j] = engine.evaluate(F.Subtract(phi[j], F.Times(kk, phi[k - j])));
+        }
+        next[k] = kk;
+        phi = next;
+        pacf[k] = kk;
+      }
+      return pacf;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.EXPERIMENTAL;
+    }
+  }
+
+  /**
    * <code>CovarianceFunction(proc, h)</code> - the autocovariance at the lag <code>h</code> of a
    * weakly stationary <code>ARProcess</code>, <code>MAProcess</code> or <code>ARMAProcess</code>
    * with numeric parameters; <code>CovarianceFunction(proc, s, t)</code> is the covariance of the
-   * values at the times <code>s</code> and <code>t</code>. Exact parameters give exact values.
+   * values at the times <code>s</code> and <code>t</code>. Exact parameters give exact values. A
+   * symbolic lag or symbolic times give the closed form in <code>|h|</code> of an AR(1), an MA(q)
+   * or an ARMA(1,q) process, whose parameters may also be symbolic; integer lags of symbolic
+   * parameters give the closed form at the lag.
+   *
+   * <p>
+   * <code>CovarianceFunction(data, h)</code> - the sample autocovariance
+   * <code>Sum((x(t)-m)*(x(t+h)-m), t=1..n-h)/n</code> of a list of numbers, of a list of
+   * uniformly spaced <code>{time, value}</code> pairs or of the paths of a
+   * <code>TemporalData</code> object with the mean <code>m</code>. Several paths are taken around
+   * the mean of all their values and their autocovariances are averaged.
+   *
+   * <p>
+   * The lag <code>h</code> may also be <code>{hmax}</code> for the lags <code>0, ..., hmax</code>,
+   * <code>{hmin, hmax}</code> or <code>{hmin, hmax, dh}</code>.
    */
   public static final class CovarianceFunction extends AbstractFunctionEvaluator {
     /** The largest lag whose autocovariance is computed by the recursion. */
-    private static final int MAX_LAG = 100_000;
+    static final int MAX_LAG = 100_000;
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return covarianceFunction(ast, false, engine);
+    }
+
+    /**
+     * The autocovariance or, for <code>correlation</code>, the autocorrelation of a process or of
+     * data.
+     */
+    static @AllowNIL IExpr covarianceFunction(final IAST ast, boolean correlation,
+        EvalEngine engine) {
       if (!ast.arg1().isAST()) {
         return F.NIL;
       }
@@ -162,30 +507,498 @@ public final class StochasticProcesses {
       if (ast.isAST2()) {
         lag = ast.arg2();
       } else if (ast.isAST3()) {
-        lag = engine.evaluate(F.Abs(F.Subtract(ast.arg3(), ast.arg2())));
+        lag = engine.evaluate(F.Abs(F.Subtract(ast.arg2(), ast.arg3())));
       } else {
         return F.NIL;
       }
+      if (!lag.isList() && !lag.isNumericFunction(true)) {
+        // a symbolic lag or symbolic times: a function of the lag |h|
+        IExpr result =
+            symbolicLag(ast.arg1(), ast.isAST2() ? F.Abs(lag) : lag, correlation, engine);
+        if (result.isNIL() && ast.isAST2() && dataPaths(ast.arg1(), engine).isPresent()) {
+          // data has values at integer lags only
+          return badLag(ast, lag, engine);
+        }
+        return result;
+      }
+      IAST lags = F.NIL;
       if (lag.isList()) {
-        return ast.isAST2() ? ((IAST) lag).mapThread(ast, 2) : F.NIL;
+        if (!ast.isAST2()) {
+          return F.NIL;
+        }
+        lags = lagRange((IAST) lag, engine);
+        if (lags.isNIL()) {
+          return badLag(ast, lag, engine);
+        }
       }
-      IAST process = (IAST) ast.arg1();
-      IExpr[] parameters = armaParameters(process);
+      int h = lags.isPresent() ? maxLag(lags) : lagIndex(lag);
+      IAST paths = dataPaths(ast.arg1(), engine);
+      if (paths.isPresent() && !ast.isAST2()) {
+        return F.NIL;
+      }
+      if (lags.isNIL() && lag.isNumber() && (h < 0
+          || (paths.isPresent() && !paths.forAll(path -> h < path.argSize())))) {
+        // a numeric lag which is no integer, not a machine integer or without pairs in the data
+        return badLag(ast, lag, engine);
+      }
+      if (paths.isNIL() && hasSymbolicParameters(ast.arg1())) {
+        // the closed form at the integer lags
+        if (notStationary((IAST) ast.arg1(), engine)) {
+          return F.NIL;
+        }
+        if (lags.isNIL()) {
+          return h < 0 ? F.NIL : symbolicLag(ast.arg1(), F.ZZ(h), correlation, engine);
+        }
+        return lags.map(x -> {
+          int k = lagIndex(x);
+          IExpr value = k >= 0 ? symbolicLag(ast.arg1(), F.ZZ(k), correlation, engine) : F.NIL;
+          return value.isPresent() ? value : ast.setAtCopy(2, x);
+        });
+      }
+      IntFunction<IExpr> gamma = h < 0 ? null
+          : paths.isPresent() ? new SampleAutocovariances(paths, engine)
+              : processAutocovariances(ast.arg1(), h, engine);
+      if (gamma == null) {
+        return lags.isPresent() ? lags.mapThread(ast, 2) : F.NIL;
+      }
+      IExpr variance = correlation ? variance(gamma) : null;
+      if (lags.isNIL()) {
+        return lagValue(gamma, h, variance, engine);
+      }
+      // all lags from the same deviations of the data or the same recursion of the process
+      return lags.map(x -> {
+        int k = lagIndex(x);
+        IExpr value = k >= 0 ? lagValue(gamma, k, variance, engine) : F.NIL;
+        return value.isPresent() ? value : ast.setAtCopy(2, x);
+      });
+    }
+
+    /**
+     * The autocovariance or, for <code>correlation</code>, the autocorrelation of an AR(1), an MA(q)
+     * or an ARMA(1,q) process as a function of the symbolic lag <code>absLag = |h|</code>. The
+     * parameters may be symbolic; numeric ones must give a weakly stationary process.
+     *
+     * @return {@link F#NIL} for another process
+     */
+    private static @AllowNIL IExpr symbolicLag(IExpr arg1, IExpr absLag, boolean correlation,
+        EvalEngine engine) {
+      if (!arg1.isAST()) {
+        return F.NIL;
+      }
+      IAST process = (IAST) arg1;
+      IExpr[] parameters = armaParameters(process, false);
       if (parameters == null) {
-        return F.NIL;
-      }
-      Arma arma = Arma.of(process);
-      if (arma == null || arma.d > 0 || !arma.isStationary()) {
-        return F.NIL;
-      }
-      int h = lag.isInteger() ? Math.abs(lag.toIntDefault()) : -1;
-      if (h < 0 || h > MAX_LAG) {
         return F.NIL;
       }
       IAST a = (IAST) parameters[0];
       IAST b = (IAST) parameters[1];
-      IExpr[] gamma = autocovariances(a, b, parameters[2], h, engine);
-      return gamma == null ? F.NIL : gamma[h];
+      if (notStationary(process, engine)) {
+        return F.NIL;
+      }
+      IExpr gamma = closedForm(a, b, parameters[2], absLag, engine);
+      if (gamma.isNIL()) {
+        return F.NIL;
+      }
+      if (!correlation) {
+        return engine.evaluate(gamma);
+      }
+      if (a.argSize() == 1 && b.isEmpty() && a.arg1().isZero()) {
+        // white noise
+        return engine.evaluate(F.Piecewise(F.list(F.list(F.C1, F.Equal(absLag, F.C0))), F.C0));
+      }
+      if (a.argSize() == 1 && b.isEmpty()) {
+        // the autocorrelation a^|h| of an AR(1) process
+        return engine.evaluate(F.Power(a.arg1(), absLag));
+      }
+      IExpr variance = engine.evaluate(closedForm(a, b, parameters[2], F.C0, engine));
+      return engine.evaluate(F.Divide(gamma, variance));
+    }
+
+    /**
+     * The autocovariance at the lag <code>lag &gt;= 0</code> of an AR(1) process,
+     * <code>v*a^lag/(1-a^2)</code>, of an MA(q) process, <code>v*Sum(b(j)*b(j+k))</code> with
+     * <code>b(0) = 1</code> at the lags <code>k = q, ..., 0</code> (equal values in one case) and
+     * <code>0</code> beyond, or of an ARMA(1,q) process, <code>gamma(q)*a^(lag-q)</code> for
+     * <code>lag &gt; q-1</code>, the values at the lags <code>q-2, ..., 0</code> and
+     * <code>gamma(q-1)</code> otherwise.
+     *
+     * @return {@link F#NIL} for other orders
+     */
+    private static @AllowNIL IExpr closedForm(IAST a, IAST b, IExpr v, IExpr lag,
+        EvalEngine engine) {
+      int p = a.argSize();
+      int q = b.argSize();
+      if (p == 1 && a.arg1().isZero()) {
+        // no autoregressive part: white noise or an MA(q) process
+        return q == 0 ? F.Piecewise(F.list(F.list(v, F.Equal(lag, F.C0))), F.C0)
+            : closedForm(F.CEmptyList, b, v, lag, engine);
+      }
+      if (p == 1 && q == 0) {
+        IExpr phi = a.arg1();
+        return F.Times(F.Power(phi, lag), v, F.Power(F.Subtract(F.C1, F.Sqr(phi)), F.CN1));
+      }
+      if (p == 0 && q > 0) {
+        // the lags of each nonzero value, in the order of their smallest lag
+        Map<IExpr, IASTAppendable> values = new LinkedHashMap<>();
+        for (int k = q; k >= 0; k--) {
+          engine.checkTimeLimit();
+          IASTAppendable sum = F.PlusAlloc(q - k + 1);
+          for (int j = 0; j + k <= q; j++) {
+            sum.append(F.Times(j == 0 ? F.C1 : b.get(j), j + k == 0 ? F.C1 : b.get(j + k)));
+          }
+          IExpr value = factored(F.Times(v, sum.oneIdentity0()), engine);
+          if (!value.isZero()) {
+            IASTAppendable lags = values.remove(value);
+            if (lags == null) {
+              lags = F.ast(S.Or);
+            }
+            lags.append(1, F.Equal(lag, F.ZZ(k)));
+            values.put(value, lags);
+          }
+        }
+        IASTAppendable cases = F.ListAlloc(values.size());
+        values.forEach((value, lags) -> cases.append(F.list(value, lags.oneIdentity1())));
+        return F.Piecewise(cases, F.C0);
+      }
+      if (p == 1 && q > 0) {
+        IExpr phi = a.arg1();
+        // the moving average weights psi(j) = Sum(b(i)*phi^(j-i), i=0..j)
+        IExpr[] psi = new IExpr[q + 1];
+        psi[0] = F.C1;
+        for (int j = 1; j <= q; j++) {
+          psi[j] = engine.evaluate(F.Plus(F.Times(phi, psi[j - 1]), b.get(j)));
+        }
+        // gamma(k) - phi*gamma(k-1) = v*Sum(b(j)*psi(j-k), j=k..q) with gamma(-1) = gamma(1)
+        IExpr[] c = new IExpr[q + 1];
+        for (int k = 0; k <= q; k++) {
+          engine.checkTimeLimit();
+          IASTAppendable sum = F.PlusAlloc(q - k + 1);
+          for (int j = k; j <= q; j++) {
+            sum.append(F.Times(j == 0 ? F.C1 : b.get(j), psi[j - k]));
+          }
+          c[k] = F.Times(v, sum.oneIdentity0());
+        }
+        // the numerators of gamma(k) = n(k)/(1-phi^2)
+        IExpr scale = engine.evaluate(F.Subtract(F.C1, F.Sqr(phi)));
+        IExpr[] n = new IExpr[q + 1];
+        n[0] = engine.evaluate(F.Expand(F.Plus(c[0], F.Times(phi, c[1]))));
+        for (int k = 1; k <= q; k++) {
+          n[k] = engine.evaluate(F.Expand(F.Plus(F.Times(phi, n[k - 1]), F.Times(c[k], scale))));
+        }
+        IExpr[] gamma = new IExpr[q + 1];
+        for (int k = 0; k <= q; k++) {
+          gamma[k] = engine.evaluate(F.Times(factored(n[k], engine), F.Power(scale, F.CN1)));
+        }
+        IASTAppendable cases = F.ListAlloc(q);
+        cases.append(F.list(F.Times(gamma[q], F.Power(phi, F.Plus(F.ZZ(-q), lag))),
+            F.Greater(lag, F.ZZ(q - 1))));
+        for (int k = q - 2; k >= 0; k--) {
+          cases.append(F.list(gamma[k], F.Equal(lag, F.ZZ(k))));
+        }
+        return F.Piecewise(cases, gamma[q - 1]);
+      }
+      return F.NIL;
+    }
+
+    /** The value, factored if it is symbolic and exact. */
+    private static IExpr factored(IExpr value, EvalEngine engine) {
+      IExpr result = engine.evaluate(value);
+      if (result.isNumber() || !result.isFree(x -> x.isInexactNumber(), false)) {
+        return result;
+      }
+      return engine.evaluate(F.Factor(result));
+    }
+
+    /**
+     * The message for a lag specification of data or of a process without a value.
+     *
+     * @return {@link F#NIL}
+     */
+    private static @AllowNIL IExpr badLag(IAST ast, IExpr lag, EvalEngine engine) {
+      IExpr arg1 = ast.arg1();
+      if (dataPaths(arg1, engine).isPresent()
+          || (arg1.isAST() && armaParameters((IAST) arg1, true) != null)) {
+        // CovarianceFunction::bdlag: The lag specification `1` should be ...
+        return Errors.printMessage(ast.topHead(), "bdlag", F.List(lag), engine);
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The absolute value of an integer lag.
+     *
+     * @return <code>-1</code> for another lag or one which is not a machine integer
+     */
+    static int lagIndex(IExpr lag) {
+      if (!lag.isInteger()) {
+        return -1;
+      }
+      int h = lag.toIntDefault();
+      return h == Config.INVALID_INT ? -1 : Math.abs(h);
+    }
+
+    /** The greatest {@link #lagIndex(IExpr)} of the lags, <code>-1</code> if there is none. */
+    static int maxLag(IAST lags) {
+      int max = -1;
+      for (IExpr lag : lags) {
+        max = Math.max(max, lagIndex(lag));
+      }
+      return max;
+    }
+
+    /** The scale of the autocorrelations: the real variance of data, the lag 0 of a process. */
+    private static IExpr variance(IntFunction<IExpr> gamma) {
+      return gamma instanceof SampleAutocovariances ? ((SampleAutocovariances) gamma).variance()
+          : gamma.apply(0);
+    }
+
+    /**
+     * The autocovariance at the lag <code>h</code>, divided by the <code>variance</code> unless it
+     * is <code>null</code>.
+     *
+     * @return {@link F#NIL} if the lag has no value
+     */
+    private static @AllowNIL IExpr lagValue(IntFunction<IExpr> gamma, int h, IExpr variance,
+        EvalEngine engine) {
+      IExpr value = gamma.apply(h);
+      if (value.isNIL() || variance == null) {
+        return value;
+      }
+      return engine.evaluate(F.Divide(value, variance));
+    }
+
+    /**
+     * The autocovariances of a weakly stationary process with numeric parameters for the lags up
+     * to <code>hmax</code>, at most {@link #MAX_LAG}; a greater lag has no value.
+     *
+     * @return <code>null</code> for another expression
+     */
+    private static IntFunction<IExpr> processAutocovariances(IExpr arg1, int hmax,
+        EvalEngine engine) {
+      if (!arg1.isAST()) {
+        return null;
+      }
+      IAST process = (IAST) arg1;
+      IExpr[] parameters = armaParameters(process, true);
+      if (parameters == null) {
+        return null;
+      }
+      Arma arma = Arma.of(process);
+      if (arma == null || arma.d > 0) {
+        return null;
+      }
+      if (!arma.isStationary()) {
+        Errors.printMessage((ISymbol) process.head(), "nonwkst", F.CEmptyList, engine);
+        return null;
+      }
+      IExpr[] gamma = autocovariances((IAST) parameters[0], (IAST) parameters[1], parameters[2],
+          Math.min(hmax, MAX_LAG), engine);
+      if (gamma == null) {
+        return null;
+      }
+      return k -> k < gamma.length ? gamma[k] : F.NIL;
+    }
+
+    /**
+     * The lags of <code>{hmax}</code>, <code>{hmin, hmax}</code> or
+     * <code>{hmin, hmax, dh}</code>.
+     *
+     * @return {@link F#NIL} for another list or one of more than {@link #MAX_LAG} lags
+     */
+    static @AllowNIL IAST lagRange(IAST spec, EvalEngine engine) {
+      if (spec.argSize() < 1 || spec.argSize() > 3
+          || !spec.forAll(x -> x.isInteger() && x.toIntDefault() != Config.INVALID_INT)) {
+        return F.NIL;
+      }
+      long first = spec.argSize() == 1 ? 0 : spec.arg1().toIntDefault();
+      long last = spec.argSize() == 1 ? spec.arg1().toIntDefault() : spec.arg2().toIntDefault();
+      long step = spec.argSize() == 3 ? spec.arg3().toIntDefault() : 1;
+      if (step != 0 && (last - first) / step >= MAX_LAG) {
+        // the lags would not have values anyway
+        return F.NIL;
+      }
+      IExpr range = spec.argSize() == 1 ? F.Range(F.C0, spec.arg1())
+          : spec.argSize() == 2 ? F.Range(spec.arg1(), spec.arg2())
+              : F.Range(spec.arg1(), spec.arg2(), spec.arg3());
+      IExpr lags = engine.evaluate(range);
+      return lags.isList() ? (IAST) lags : F.NIL;
+    }
+
+    /**
+     * The paths of data as lists of values: a list of numbers is one path, a
+     * list of uniformly spaced <code>{time, value}</code> pairs is the path of its values and a
+     * <code>TemporalData</code> object gives the values of each of its paths.
+     *
+     * @return {@link F#NIL} for another expression
+     */
+    private static @AllowNIL IAST dataPaths(IExpr arg1, EvalEngine engine) {
+      IASTAppendable paths;
+      if (arg1.isAST(S.TemporalData)) {
+        IExpr all = engine.evaluate(F.unaryAST1(arg1, F.stringx("ValueList")));
+        if (!all.isList() || all.argSize() == 0 || !((IAST) all).forAll(path -> path.isList())) {
+          return F.NIL;
+        }
+        paths = ((IAST) all).copyAppendable();
+      } else if (arg1.isList() && arg1.argSize() > 0) {
+        IAST values = ((IAST) arg1).forAll(IExpr::isNumber) ? (IAST) arg1 : pairValues(arg1);
+        if (values.isNIL()) {
+          return F.NIL;
+        }
+        paths = F.ListAlloc(1);
+        paths.append(values);
+      } else {
+        return F.NIL;
+      }
+      return paths.forAll(path -> path.argSize() > 0 && ((IAST) path).forAll(IExpr::isNumber))
+          ? paths
+          : F.NIL;
+    }
+
+    /**
+     * The values of a list of <code>{time, value}</code> pairs whose times are uniformly spaced.
+     *
+     * @return {@link F#NIL} for another expression
+     */
+    private static @AllowNIL IAST pairValues(IExpr pairs) {
+      if (!pairs.isList() || pairs.argSize() == 0
+          || !((IAST) pairs).forAll(p -> p.isList2() && p.first().isReal())) {
+        return F.NIL;
+      }
+      IAST list = (IAST) pairs;
+      if (list.argSize() > 1) {
+        IExpr step = list.arg2().first().subtract(list.arg1().first());
+        if (!step.isPositive()) {
+          return F.NIL;
+        }
+        for (int i = 2; i < list.argSize(); i++) {
+          IExpr next = list.get(i + 1).first().subtract(list.get(i).first());
+          if (!next.subtract(step).isPossibleZero(true)) {
+            return F.NIL;
+          }
+        }
+      }
+      return list.map(IExpr::second);
+    }
+
+    /**
+     * The sample autocovariances of the paths of data: the mean over the paths of
+     * <code>Sum((x(t)-m)*(x(t+h)-m), t=1..n-h)/n</code> with the length <code>n</code> of the
+     * path and the mean <code>m</code> of all values. A lag of at least the length of a path has
+     * no value. Complex values are not conjugated; their variance
+     * <code>Sum(Abs(x(t)-m)^2)/n</code>, the scale of the autocorrelations, is real.
+     */
+    private static final class SampleAutocovariances implements IntFunction<IExpr> {
+      private final IExpr[][] deviations;
+      private final EvalEngine engine;
+
+      SampleAutocovariances(IAST paths, EvalEngine engine) {
+        this.engine = engine;
+        IExpr mean = engine.evaluate(F.Mean(F.Flatten(paths)));
+        deviations = new IExpr[paths.argSize()][];
+        for (int p = 0; p < deviations.length; p++) {
+          IAST path = (IAST) paths.get(p + 1);
+          int n = path.argSize();
+          deviations[p] = new IExpr[n];
+          for (int t = 0; t < n; t++) {
+            if ((t & 0xFF) == 0) {
+              engine.checkTimeLimit();
+            }
+            deviations[p][t] = engine.evaluate(F.Subtract(path.get(t + 1), mean));
+          }
+        }
+      }
+
+      @Override
+      public @AllowNIL IExpr apply(int h) {
+        return mean(h, false);
+      }
+
+      /** The variance <code>Sum(Abs(x(t)-m)^2)/n</code>, averaged over the paths. */
+      IExpr variance() {
+        return mean(0, true);
+      }
+
+      private @AllowNIL IExpr mean(int h, boolean absolute) {
+        IASTAppendable sum = F.PlusAlloc(deviations.length);
+        for (int p = 0; p < deviations.length; p++) {
+          IExpr[] path = deviations[p];
+          if (h >= path.length) {
+            return F.NIL;
+          }
+          IASTAppendable products = F.PlusAlloc(path.length - h);
+          for (int t = 0; t + h < path.length; t++) {
+            if ((t & 0xFF) == 0) {
+              engine.checkTimeLimit();
+            }
+            IExpr x = path[t + h];
+            products.append(absolute && !x.isReal() ? F.Times(x, F.Conjugate(x))
+                : F.Times(x, path[t]));
+          }
+          sum.append(
+              F.Divide(engine.evaluate(products.oneIdentity0()), F.ZZ(path.length)));
+        }
+        return engine.evaluate(F.Divide(sum.oneIdentity0(), F.ZZ(deviations.length)));
+      }
+    }
+
+    /**
+     * The autocorrelations <code>r(0), r(1), ...</code> of a process or of data up to the lag
+     * <code>h</code>, for data only the lags less than the length of every path.
+     *
+     * @return <code>null</code> if <code>arg1</code> is neither
+     */
+    static IExpr[] autocorrelations(IExpr arg1, int h, EvalEngine engine) {
+      IAST paths = dataPaths(arg1, engine);
+      IntFunction<IExpr> gamma = paths.isPresent() ? new SampleAutocovariances(paths, engine)
+          : processAutocovariances(arg1, h, engine);
+      if (gamma == null) {
+        return null;
+      }
+      IExpr variance = variance(gamma);
+      IExpr[] r = new IExpr[h + 1];
+      for (int k = 0; k <= h; k++) {
+        r[k] = lagValue(gamma, k, variance, engine);
+        if (r[k].isNIL()) {
+          return java.util.Arrays.copyOf(r, k);
+        }
+      }
+      return r;
+    }
+
+    /**
+     * Whether the process is known not to be weakly stationary or integrated: by its numeric
+     * parameters, or by a numeric autoregressive coefficient of an order 1 process outside the
+     * unit interval. A process which is not weakly stationary reports the message
+     * <code>nonwkst</code>.
+     */
+    private static boolean notStationary(IAST process, EvalEngine engine) {
+      IExpr[] parameters = armaParameters(process, false);
+      if (parameters == null) {
+        return true;
+      }
+      IAST a = (IAST) parameters[0];
+      if (armaParameters(process, true) != null) {
+        Arma arma = Arma.of(process);
+        if (arma == null || arma.d > 0) {
+          return true;
+        }
+        if (!arma.isStationary()) {
+          Errors.printMessage((ISymbol) process.head(), "nonwkst", F.CEmptyList, engine);
+          return true;
+        }
+      } else if (a.argSize() == 1 && a.arg1().isNumber()
+          && !engine.evalTrue(F.Less(F.Abs(a.arg1()), F.C1))) {
+        // a numeric autoregressive coefficient outside the unit interval
+        Errors.printMessage((ISymbol) process.head(), "nonwkst", F.CEmptyList, engine);
+        return true;
+      }
+      return false;
+    }
+
+    /** Whether the expression is an ARMA family process with symbolic parameters. */
+    private static boolean hasSymbolicParameters(IExpr arg1) {
+      return arg1.isAST() && armaParameters((IAST) arg1, false) != null
+          && armaParameters((IAST) arg1, true) == null;
     }
 
     /**
@@ -193,9 +1006,11 @@ public final class StochasticProcesses {
      * <code>ARProcess</code>, <code>MAProcess</code> or <code>ARMAProcess</code>, with or without
      * a constant.
      *
-     * @return <code>null</code> for another expression or non-numeric parameters
+     * @param numeric whether the parameters must be numbers
+     * @return <code>null</code> for another expression or, for <code>numeric</code>, non-numeric
+     *         parameters
      */
-    private static IExpr[] armaParameters(IAST process) {
+    private static IExpr[] armaParameters(IAST process, boolean numeric) {
       int offset = process.argSize() > 0 && !process.arg1().isList() ? 1 : 0;
       IExpr a;
       IExpr b;
@@ -212,8 +1027,8 @@ public final class StochasticProcesses {
         return null;
       }
       IExpr v = process.last();
-      if (!a.isList() || !b.isList() || !((IAST) a).forAll(IExpr::isNumber)
-          || !((IAST) b).forAll(IExpr::isNumber) || !v.isNumber()) {
+      if (!a.isList() || !b.isList() || (numeric && (!((IAST) a).forAll(IExpr::isNumber)
+          || !((IAST) b).forAll(IExpr::isNumber) || !v.isNumber()))) {
         return null;
       }
       return new IExpr[] {a, b, v};
@@ -642,6 +1457,7 @@ public final class StochasticProcesses {
           : IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
     if (process.isAST(S.WienerProcess, 1) || process.isAST(S.WienerProcess, 3)
+        || process.isAST(S.GeometricBrownianMotionProcess, 4)
         || process.isAST(S.OrnsteinUhlenbeckProcess, 4)
         || process.isAST(S.OrnsteinUhlenbeckProcess, 5)) {
       for (IExpr parameter : (IAST) process) {
@@ -824,6 +1640,19 @@ public final class StochasticProcesses {
       for (int i = 1; i < n; i++) {
         double dt = times[i] - times[i - 1];
         x[i] = x[i - 1] + mu * dt + sigma * Math.sqrt(dt) * random.nextGaussian();
+      }
+      return x;
+    }
+    if (process.isAST(S.GeometricBrownianMotionProcess)) {
+      // x0*E^((mu-sigma^2/2)*t + sigma*W(t)) with W(0) == 0
+      double drift = parameters[0] - 0.5 * parameters[1] * parameters[1];
+      double w = 0.0;
+      double previous = 0.0;
+      for (int i = 0; i < n; i++) {
+        double t = Math.max(times[i], 0.0);
+        w += Math.sqrt(t - previous) * random.nextGaussian();
+        previous = t;
+        x[i] = parameters[2] * Math.exp(drift * t + parameters[1] * w);
       }
       return x;
     }

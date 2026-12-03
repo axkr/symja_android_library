@@ -14,6 +14,28 @@ import org.matheclipse.core.interfaces.IAssociation;
 
 public class AssociationTest extends ExprEvaluatorTestCase {
 
+  @Test
+  public void testScopedRuleValuesPreserveAssociationKeys() {
+    check("With({h=f}, <|\"Rule\" -> (h(1) -> g(1))|>)", //
+        "<|Rule->f(1)->g(1)|>");
+    check("Module({x=2}, <|\"Rule\" -> (f(x) -> g(x))|>)", //
+        "<|Rule->f(2)->g(2)|>");
+    // Exercise both the first changed value and subsequent writes to the same copy.
+    check("With({x=3}, <|\"same\"->0, \"first\"->(f(x)->g(x)), "
+        + "\"second\"->(h(x):>k(x))|>)", //
+        "<|same->0,first->f(3)->g(3),second->h(3):>k(3)|>");
+    check("Normal(With({x=4}, <|\"Rule\" :> (f(x) :> g(x))|>))", //
+        "{Rule:>f(4):>g(4)}");
+    check("With({x=5}, <|\"outer\" -> <|\"Rule\" -> (f(x)->g(x))|>|>)", //
+        "<|outer-><|Rule->f(5)->g(5)|>|>");
+    check("With({h=f}, assocFactory(h(d_)) := <|\"Rule\" -> (h(d)->g(d))|>); "
+        + "assocFactory(f(42))[\"Rule\"]", //
+        "f(42)->g(42)");
+    check("With({x=6}, <|\"value\" -> x, \"unchanged\" -> y|>)", //
+        "<|value->6,unchanged->y|>");
+    check("With({x=7}, {f(x)->g(x), x})", "{f(7)->g(7),7}");
+  }
+
   /** joining, transposing and sorting associations. */
   @Test
   public void testAssociationJoinSortWMA() {

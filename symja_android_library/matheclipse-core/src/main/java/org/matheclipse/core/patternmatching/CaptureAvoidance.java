@@ -56,7 +56,8 @@ public final class CaptureAvoidance {
       for (IExpr local : list) {
         if (local.isSymbol()) {
           locals.add((ISymbol) local);
-        } else if (local.isAST(S.Set, 3) && local.first().isSymbol()) {
+        } else if ((local.isAST(S.Set, 3) || local.isAST(S.SetDelayed, 3))
+            && local.first().isSymbol()) {
           locals.add((ISymbol) local.first());
         }
       }

@@ -109,6 +109,10 @@ public class MinMaxFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr x = ast.arg2();
+      if (ast.arg1().isList()) {
+        // {objective, constraints}: the point of the constrained extremum
+        return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)), x);
+      }
       if (x.isSymbol() || (x.isAST() && !x.isList())) {
         IExpr result = optimize(ast.topHead(), ast.arg1(), x, engine);
         if (result.isList() && result.argSize() >= 1 && result.last().isList()) {
@@ -124,6 +128,24 @@ public class MinMaxFunctions {
     /** The optimization result <code>{value, {x -> point}}</code> of <code>function</code>. */
     protected IExpr optimize(ISymbol head, IExpr function, IExpr x, EvalEngine engine) {
       return Maximize.maximize(head, function, x, engine);
+    }
+
+    /** The optimization of <code>{objective, constraints}</code>. */
+    protected IAST constrained(IExpr problem, IExpr x) {
+      return F.Maximize(problem, x);
+    }
+
+    /** The values of the variables in <code>{value, {x -> point, ...}}</code>. */
+    private static @AllowNIL IExpr constrainedPoint(IExpr result, IExpr x) {
+      if (!result.isList2() || !result.second().isList()
+          || !((IAST) result.second()).forAll(r -> r.isRuleAST())) {
+        return F.NIL;
+      }
+      IAST rules = (IAST) result.second();
+      if (x.isList()) {
+        return rules.map(S.List, r -> r.second());
+      }
+      return rules.isList1() ? rules.arg1().second() : F.NIL;
     }
 
     @Override
@@ -172,6 +194,11 @@ public class MinMaxFunctions {
     @Override
     protected IExpr optimize(ISymbol head, IExpr function, IExpr x, EvalEngine engine) {
       return Minimize.minimize(head, function, x, engine);
+    }
+
+    @Override
+    protected IAST constrained(IExpr problem, IExpr x) {
+      return F.Minimize(problem, x);
     }
   }
 
@@ -1787,6 +1814,11 @@ public class MinMaxFunctions {
                 i -> F.Rule(listOfVariables.get(i), S.Indeterminate));
             return F.list(getGoalType() == GoalType.MINIMIZE ? F.CInfinity : F.CNInfinity, rules);
           }
+          if (isUnboundedResult(best)) {
+            // The problem is unbounded.
+            Errors.printMessage(ast.topHead(), "ubnd", F.CEmptyList, engine);
+            return best;
+          }
           return withWorkingPrecision(best, function, constraints, ast, engine);
         }
       } catch (ValidateException ve) {
@@ -1956,9 +1988,36 @@ public class MinMaxFunctions {
       if (second.isNIL()) {
         return first;
       }
-      double a = first.first().evalf();
-      double b = second.first().evalf();
+      double a = objective(first);
+      double b = objective(second);
       return (getGoalType() == GoalType.MINIMIZE ? b < a : b > a) ? second : first;
+    }
+
+    /** The value of a result <code>{value, rules}</code>, infinite for an unbounded problem. */
+    private static double objective(IExpr result) {
+      IExpr value = result.first();
+      if (value.isNegativeInfinity()) {
+        return Double.NEGATIVE_INFINITY;
+      }
+      if (value.isInfinity()) {
+        return Double.POSITIVE_INFINITY;
+      }
+      return value.evalf();
+    }
+
+    /**
+     * The result of a problem which has no optimum because the objective falls (for
+     * <code>NMaximize</code> rises) without bound on the points which satisfy the constraints:
+     * <code>{-Infinity, {x -> Indeterminate, ...}}</code>.
+     */
+    private IAST unboundedResult(Search search) {
+      IAST variables = search.listOfVariables;
+      return F.list(getGoalType() == GoalType.MINIMIZE ? F.CNInfinity : F.CInfinity,
+          F.mapRange(1, variables.size(), i -> F.Rule(variables.get(i), S.Indeterminate)));
+    }
+
+    private static boolean isUnboundedResult(IExpr result) {
+      return result.isList2() && (result.first().isInfinity() || result.first().isNegativeInfinity());
     }
 
     /**
@@ -2054,6 +2113,9 @@ public class MinMaxFunctions {
             search.infeasible = true;
             return F.NIL;
           }
+          if (mise.getSpecifier() == LocalizedOptimFormats.UNBOUNDED_SOLUTION) {
+            return unboundedResult(search);
+          }
           throw mise;
         }
       }
@@ -2131,12 +2193,7 @@ public class MinMaxFunctions {
         return F.NIL;
       }
       if (isUnbounded(cost, best, bestCost, cost.value(init))) {
-        // The problem is unbounded.
-        Errors.printMessage(minimize ? S.NMinimize : S.NMaximize, "ubnd", F.CEmptyList,
-            search.engine);
-        IAST variables = search.listOfVariables;
-        return F.list(minimize ? F.CNInfinity : F.CInfinity,
-            F.mapRange(1, variables.size(), i -> F.Rule(variables.get(i), S.Indeterminate)));
+        return unboundedResult(search);
       }
       return F.list(F.num(func.value(best)), rules(search.vars.getArrayList(), best));
     }
@@ -2174,6 +2231,20 @@ public class MinMaxFunctions {
      */
     private static boolean isUnbounded(MultivariateFunction cost, double[] point,
         double pointCost, double originCost) {
+      return isUnbounded(cost, point, pointCost, originCost, p -> true);
+    }
+
+    /**
+     * <code>true</code> if the search ran away to points which satisfy the constraints: its end
+     * point is far from the origin, and further out on a ray through it the points satisfy the
+     * constraints and the cost does not rise. The ray scales all coordinates of the end point, or
+     * only its large ones, so that a variable which a constraint like <code>y == 1</code> holds
+     * stays where it is.
+     *
+     * @param feasible tests if a point satisfies the constraints
+     */
+    private static boolean isUnbounded(MultivariateFunction cost, double[] point,
+        double pointCost, double originCost, Predicate<double[]> feasible) {
       if (pointCost == Double.NEGATIVE_INFINITY) {
         return true;
       }
@@ -2187,14 +2258,25 @@ public class MinMaxFunctions {
         // an oscillating objective whose amplitude grows without bound
         return true;
       }
+      return isRisingNowhere(cost, point, pointCost, 0.0, feasible)
+          || isRisingNowhere(cost, point, pointCost, 0.1 * norm, feasible);
+    }
+
+    /**
+     * <code>true</code> if on the ray which scales the coordinates of <code>point</code> whose
+     * absolute value exceeds <code>threshold</code> the points satisfy the constraints and the cost
+     * does not rise.
+     */
+    private static boolean isRisingNowhere(MultivariateFunction cost, double[] point,
+        double pointCost, double threshold, Predicate<double[]> feasible) {
       double previous = pointCost;
       double[] further = new double[point.length];
       for (double scale = 2.0; scale <= 1e7; scale *= scale < 8.0 ? 2.0 : 100.0) {
         for (int d = 0; d < point.length; d++) {
-          further[d] = scale * point[d];
+          further[d] = Math.abs(point[d]) > threshold ? scale * point[d] : point[d];
         }
         double value = cost.value(further);
-        if (Double.isNaN(value) || value > previous) {
+        if (Double.isNaN(value) || value > previous || !feasible.test(further)) {
           return false;
         }
         previous = value;
@@ -2258,13 +2340,19 @@ public class MinMaxFunctions {
       // A local search may end where it starts: the origin is a stationary point of x^2, so the
       // search for the maximum of x^2 under x^2<=4 stays at the minimum 0. The best of the local
       // optima of all starts is the answer; of equal ones the first.
+      // With two or more variables the starts {1,-1,1,...} and {-1,1,-1,...} leave the diagonal:
+      // on it x*y is x^2, and the searches for the minimum of x*y under x+y<=7 stopped at the
+      // saddle point 0.
       IExpr best = F.NIL;
       double bestCost = Double.POSITIVE_INFINITY;
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
-      for (int i = 0; i < starts.length; i++) {
+      final int startCount = variables.size() >= 2 ? starts.length + 2 : starts.length;
+      for (int i = 0; i < startCount; i++) {
         IASTAppendable specs = F.ListAlloc(variables.size());
-        for (IExpr variable : variables) {
-          specs.append(F.list(variable, starts[i]));
+        for (int d = 0; d < variables.size(); d++) {
+          IExpr start = i < starts.length ? starts[i]
+              : (d % 2 == 0) == (i == starts.length) ? F.C1 : F.CN1;
+          specs.append(F.list(variables.get(d), start));
         }
         lastSpecs = specs;
         // the failures of the local searches are quiet: there may be no point to find
@@ -2286,8 +2374,13 @@ public class MinMaxFunctions {
           }
         }
       }
+      if (best.isNIL() && variables.size() == 1) {
+        // the objective may be no number at any of the fixed starts, like a logarithm of an
+        // exponential which underflows: start where it is one
+        best = sampledSearch(function, constraints, search);
+      }
       if (best.isPresent()) {
-        return best;
+        return ranAway(function, constraints, best, search) ? unboundedResult(search) : best;
       }
       if (!violated) {
         // no local search ended: the constraints may have no point at all
@@ -2301,6 +2394,84 @@ public class MinMaxFunctions {
         search.infeasible = true;
       }
       return F.NIL;
+    }
+
+    /** The magnitudes of the sample points of {@link #sampledSearch}. */
+    private static final double[] SAMPLE_MAGNITUDES =
+        {0.01, 0.1, 0.5, 2.0, 5.0, 10.0, 30.0, 100.0, 300.0, 1000.0};
+
+    /**
+     * The optimum of one variable searched from the best sample point at which the constraints hold
+     * and the objective is a number.
+     *
+     * @return {@link F#NIL} if there is no such point or no local search from it ends
+     */
+    private @AllowNIL IExpr sampledSearch(IExpr function, IExpr constraints, Search search) {
+      final IExpr variable = search.vars.getArrayList().get(0);
+      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
+      final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      double start = Double.NaN;
+      double startCost = Double.POSITIVE_INFINITY;
+      for (double magnitude : SAMPLE_MAGNITUDES) {
+        for (double x : new double[] {magnitude, -magnitude}) {
+          search.engine.checkTimeLimit();
+          double value = func.value(new double[] {x});
+          double cost = minimize ? value : -value;
+          if (Double.isFinite(cost) && cost < startCost && isFeasible(constraints,
+              rules(search.vars.getArrayList(), new double[] {x}), search.engine)) {
+            start = x;
+            startCost = cost;
+          }
+        }
+      }
+      if (Double.isNaN(start)) {
+        return F.NIL;
+      }
+      IExpr result = localSearch(function, constraints, F.list(F.list(variable, F.num(start))),
+          true, search.engine);
+      if (result.isPresent()
+          && isFeasible(constraints, (IAST) result.second(), search.engine)
+          && !Double.isNaN(result.first().evalfNaN())) {
+        return result;
+      }
+      return F.NIL;
+    }
+
+    /**
+     * <code>true</code> if the local constrained search ran away to points which satisfy the
+     * constraints and where the objective keeps falling (for <code>NMaximize</code> rising):
+     * <code>NMaximize({x*y, x+y<=7}, {x,y})</code> has no maximum, its search ended at
+     * <code>x == y == -2.8*10^14</code>.
+     *
+     * @param best the result <code>{value, {x -> x0, ...}}</code> of the local search
+     */
+    private boolean ranAway(IExpr function, IExpr constraints, IExpr best, Search search) {
+      final List<IExpr> variables = search.vars.getArrayList();
+      final IAST rules = (IAST) best.second();
+      final double[] point = new double[variables.size()];
+      for (int d = 0; d < point.length; d++) {
+        IExpr variable = variables.get(d);
+        IExpr value = F.NIL;
+        for (IExpr rule : rules) {
+          if (rule.first().equals(variable)) {
+            value = rule.second();
+          }
+        }
+        double v = value.isPresent() ? value.evalfNaN() : Double.NaN;
+        if (!Double.isFinite(v)) {
+          return false;
+        }
+        point[d] = v;
+      }
+      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
+      final MultivariateFunction cost =
+          getGoalType() == GoalType.MINIMIZE ? func : p -> -func.value(p);
+      final double pointCost = cost.value(point);
+      if (Double.isNaN(pointCost)) {
+        return false;
+      }
+      return isUnbounded(cost, point, pointCost, cost.value(new double[point.length]),
+          p -> isFeasible(constraints, rules(variables, p), search.engine));
     }
 
     /**
@@ -2755,6 +2926,10 @@ public class MinMaxFunctions {
         IExpr relaxed = optimum(function, node, search);
         if (relaxed.isNIL()) {
           continue;
+        }
+        if (isUnboundedResult(relaxed)) {
+          // a relaxation which runs away along a ray runs away on its integer points as well
+          return relaxed;
         }
         if (incumbent.isPresent()) {
           double bound = relaxed.first().evalf();

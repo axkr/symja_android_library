@@ -127,7 +127,26 @@ import org.matheclipse.core.numerics.optim.LocalConstrainedMinimizer;
  * &quot;BOBYQA&quot;; other equations and inequalities like <code>x+y&gt;=4</code> or
  * <code>x^2+y^2&lt;3</code> need the &quot;SequentialQuadratic&quot; method and must be
  * symbolically differentiable. <code>&lt;</code> and <code>&gt;</code> are read as
- * <code>&lt;=</code> and <code>&gt;=</code>.
+ * <code>&lt;=</code> and <code>&gt;=</code>. A constraint can also be
+ * <code>Element({x,y,...}, region)</code> (the inequalities of <code>RegionMember</code>),
+ * <code>Element(x, Interval({a,b}))</code>,
+ * <code>Element(x, IntervalData({a,Less,LessEqual,b}))</code>,
+ * <code>Element(x, Reals)</code> or a vector inequality like
+ * <code>VectorGreaterEqual({{x,y},{a,b}})</code>. With a disjunction (<code>Or</code>,
+ * <code>Not</code> of a conjunction, <code>x != a</code>, a union of intervals) the result is the
+ * best extremum of its branches; an extremum on the excluded point of <code>x != a</code> is
+ * reported next to it. With integer variables <code>Element(x, Integers)</code> the result is the
+ * integer optimum of <code>NMinimize</code>.
+ * </p>
+ *
+ * <pre>
+ * <code>FindMinimum(f, Element(x, domain))
+ * </code>
+ * </pre>
+ *
+ * <p>
+ * is the search for a local minimum of one variable in the <code>domain</code>, the same as
+ * <code>FindMinimum({f, Element(x, domain)}, x)</code>.
  * </p>
  * <p>
  * A search specification can be <code>x</code> or <code>{x}</code> (start value chosen
@@ -227,6 +246,15 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   /** The position of the inner point of a golden section search. */
   private static final double GOLDEN_SECTION = 0.5 * (3.0 - Math.sqrt(5.0));
 
+  /**
+   * The distance kept from the excluded points of <code>a != b</code>: an extremum which would be
+   * there is reported next to them.
+   */
+  private static final double UNEQUAL_GAP = 1.0e-4;
+
+  /** The most conjunctions of relations which the disjunctions among the constraints expand to. */
+  private static final int MAX_BRANCHES = 64;
+
   /** The best value of a search stopped by MaxIterations which went off towards infinity. */
   private static final double RAN_AWAY = 1e100;
 
@@ -235,6 +263,10 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       IAST originalAST) {
     if (argSize > 0 && argSize < ast.size()) {
       ast = ast.copyUntil(argSize + 1);
+    }
+    ast = domainSpecification(ast, engine);
+    if (ast == null) {
+      return F.NIL;
     }
     try {
       IExpr result = findExtremum(ast, goalType(), engine, options);
@@ -289,6 +321,34 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The search specification <code>Element(x, domain)</code> of one variable as the variable
+   * <code>x</code> with the constraint <code>Element(x, domain)</code>:
+   * <code>FindMinimum(f, Element(x, Interval({a, b})))</code> is
+   * <code>FindMinimum({f, Element(x, Interval({a, b}))}, x)</code>. A list of variables
+   * <code>Element({x, y}, region)</code> is no search specification.
+   *
+   * @return <code>ast</code> itself if its second argument has not this form, <code>null</code>
+   *         after the message <code>ivar</code> for a list of variables
+   */
+  private static IAST domainSpecification(IAST ast, EvalEngine engine) {
+    if (ast.argSize() < 2 || !ast.arg2().isAST(S.Element, 3)) {
+      return ast;
+    }
+    IAST element = (IAST) ast.arg2();
+    if (element.first().isList() || element.first().isAlternatives()) {
+      // `1` is not a valid variable.
+      Errors.printMessage(ast.topHead(), "ivar", F.List(element.first()), engine);
+      return null;
+    }
+    if (!element.first().isVariable()) {
+      return ast;
+    }
+    IExpr problem = ast.arg1().isList() ? ((IAST) ast.arg1()).appendClone(element)
+        : F.list(ast.arg1(), element);
+    return ast.setAtCopy(1, problem).setAtCopy(2, element.first());
+  }
+
+  /**
    * A machine extremum <code>rules</code> of <code>function</code> under <code>constraints</code>
    * refined to <code>precision</code> digits: Newton's method on the Lagrange conditions
    * <code>grad(f) + Sum(lambda_i*grad(g_i)) == 0</code>, <code>g_i == 0</code> of the equations
@@ -305,9 +365,24 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       boolean maximize, EvalEngine engine) {
     final int n = rules.argSize();
     IAST variables = F.mapRange(1, n + 1, i -> rules.get(i).first());
-    java.util.List<IExpr> relations = new java.util.ArrayList<IExpr>();
+    IASTAppendable conjunction = F.ast(S.And);
     for (IExpr constraint : constraints) {
-      if (!collectRelations(engine.evaluate(constraint), relations)) {
+      appendConstraints(engine.evaluate(constraint), conjunction, engine);
+    }
+    // with disjunctions: the conjunction of relations which holds at the machine point
+    List<IAST> branches = disjunctiveBranches(conjunction, engine);
+    if (branches == null) {
+      return F.NIL;
+    }
+    IAST branch = branches.stream()
+        .filter(b -> b.forAll(relation -> holdsAt(relation, rules, engine))).findFirst()
+        .orElse(null);
+    if (branch == null) {
+      return F.NIL;
+    }
+    java.util.List<IExpr> relations = new java.util.ArrayList<IExpr>();
+    for (IExpr constraint : branch) {
+      if (!collectRelations(constraint, relations, engine)) {
         return F.NIL;
       }
     }
@@ -331,10 +406,8 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       }
       boolean isEquation = relation.isEqual();
       if (isEquation || Math.abs(value) <= 1.0e-7 * (1.0 + scale)) {
-        if (relation.isAST(S.Less) || relation.isAST(S.Greater)) {
-          // a strict inequality: the extremum is no point of its boundary
-          return F.NIL;
-        }
+        // a strict inequality is read as the non-strict one, like the machine search does, so its
+        // boundary is where the extremum is refined
         active.append(g);
         inequality.add(!isEquation);
       }
@@ -406,13 +479,18 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
    *
    * @return <code>false</code> if a part isn't a relation of two sides
    */
-  private static boolean collectRelations(IExpr constraint, java.util.List<IExpr> relations) {
+  private static boolean collectRelations(IExpr constraint, java.util.List<IExpr> relations,
+      EvalEngine engine) {
     if (constraint.isTrue()) {
       return true;
     }
+    IExpr expanded = expandConstraint(constraint, engine);
+    if (expanded != constraint) {
+      return collectRelations(expanded, relations, engine);
+    }
     if (constraint.isAnd() || constraint.isList()) {
       for (IExpr part : (IAST) constraint) {
-        if (!collectRelations(part, relations)) {
+        if (!collectRelations(part, relations, engine)) {
           return false;
         }
       }
@@ -588,7 +666,28 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     IASTAppendable constraints = F.ast(S.And, relationList.argSize());
     for (int i = 2; i < relationList.size(); i++) {
       // the constraints are held: Thread(vars >= 0) is a list of constraints
-      appendConstraints(engine.evaluate(relationList.get(i)), constraints);
+      appendConstraints(engine.evaluate(relationList.get(i)), constraints, engine);
+    }
+    if (constraints.exists(FindMinimum::isIntegerDomain)) {
+      // integer variables: the integer optimum which NMinimize / NMaximize find
+      return engine.evaluate(F.binaryAST2(
+          goalType == GoalType.MINIMIZE ? S.NMinimize : S.NMaximize,
+          F.list(function, constraints), varsList));
+    }
+    List<IAST> branches = disjunctiveBranches(constraints, engine);
+    if (branches == null) {
+      IAST unreadable = constraints.filter(F.ListAlloc(),
+          c -> !isRelations(c) && disjuncts(c, engine) == null);
+      // Constraints in `1` are not all equality or inequality constraints. Constraints with
+      // Unequal(!=) are not supported.
+      return Errors.printMessage(head, "eqineq",
+          F.List(unreadable.argSize() > 0 ? unreadable : constraints), engine);
+    }
+    if (branches.size() > 1) {
+      // Or, Unequal, the negation of a conjunction or a union of intervals: the best extremum of
+      // the conjunctions of relations they are made of
+      return bestBranch(head, function, branches, specs, goalType, maxIterations,
+          explicitIterations, method, automaticMethod, evaluationMonitor, stepMonitor, engine);
     }
     if (automaticMethod && !specBounds && constraints.argSize() > 0) {
       // a linear objective with linear constraints is a linear program
@@ -648,9 +747,13 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         && !createLinearConstraints(constraints, varsList, engine, optimizationData)
         && !createNonlinearConstraints(constraints, varsList, initialValues, engine,
             optimizationData)) {
-      // Constraints in `1` are not all 'equality' or 'less equal' or 'greater equal'
-      // constraints. Constraints with Unequal(!=) are not supported.
-      return Errors.printMessage(head, "eqgele", F.List(constraints), engine);
+      IAST unreadable = constraints.filter(F.ListAlloc(), c -> !isRelations(c));
+      if (unreadable.argSize() > 0) {
+        // Constraints in `1` are not all equality or inequality constraints. Constraints with
+        // Unequal(!=) are not supported.
+        return Errors.printMessage(head, "eqineq", F.List(unreadable), engine);
+      }
+      return nonNumericConstraints(head, constraints, varsList, initialValues, engine);
     }
 
     if (simpleBounds != null) {
@@ -1008,15 +1111,385 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     return F.list(F.num(maximize ? -result.value : result.value), ruleList);
   }
 
-  /** Append the conditions of a conjunction or a list of constraints. */
-  private static void appendConstraints(IExpr relation, IASTAppendable constraints) {
+  /**
+   * Append the conditions of a conjunction or a list of constraints, with the constraints which
+   * {@link #expandConstraint(IExpr, EvalEngine)} rewrites as relations replaced by these relations.
+   */
+  private static void appendConstraints(IExpr relation, IASTAppendable constraints,
+      EvalEngine engine) {
     if (relation.isAnd() || relation.isList()) {
       for (IExpr arg : (IAST) relation) {
-        appendConstraints(arg, constraints);
+        appendConstraints(arg, constraints, engine);
       }
     } else if (!relation.isTrue()) {
-      constraints.append(relation);
+      IExpr expanded = expandConstraint(relation, engine);
+      if (expanded != relation) {
+        appendConstraints(expanded, constraints, engine);
+      } else {
+        constraints.append(relation);
+      }
     }
+  }
+
+  /**
+   * The message for relations which the constrained search can't take at the start point: the
+   * values <code>g(x0)</code> of the constraints <code>g(x) &gt;= 0</code>,
+   * <code>h(x) == 0</code> if one of them is no real number (a symbol which is no variable of the
+   * search, a point outside the real domain of a function), otherwise the Jacobian matrix of the
+   * constraints.
+   *
+   * @return {@link F#NIL}
+   */
+  private static IExpr nonNumericConstraints(ISymbol head, IAST constraints, IAST varsList,
+      double[] initialValues, EvalEngine engine) {
+    IAST startPoint = F.mapRange(1, varsList.size(), i -> F.num(initialValues[i - 1]));
+    IAST startRules = F.mapRange(1, varsList.size(),
+        i -> F.Rule(varsList.get(i), F.num(initialValues[i - 1])));
+    IASTAppendable values = F.ListAlloc(constraints.argSize());
+    boolean real = true;
+    for (IExpr constraint : constraints) {
+      IAST relation = (IAST) constraint;
+      final boolean less = relation.isAST(S.Less) || relation.isAST(S.LessEqual);
+      for (int j = 1; j < relation.argSize(); j++) {
+        IExpr difference = less ? F.Subtract(relation.get(j + 1), relation.get(j))
+            : F.Subtract(relation.get(j), relation.get(j + 1));
+        IExpr value = engine.evalN(F.subst(difference, startRules));
+        real &= value.isReal();
+        values.append(value);
+      }
+    }
+    if (!real) {
+      // The Function value `1` is not a real number at `2`=`3`.
+      return Errors.printMessage(head, "nrnum", F.List(values, varsList, startPoint), engine);
+    }
+    // The Jacobian is not a matrix of numbers at `1` = `2`.
+    return Errors.printMessage(head, "njnum", F.List(varsList, startPoint), engine);
+  }
+
+  /**
+   * A constraint which is no relation, rewritten as relations:
+   * <ul>
+   * <li>a chain of different relations <code>Inequality(a, LessEqual, x, Less, b)</code>, the form
+   * of <code>a &lt;= x &lt; b</code>, is <code>a &lt;= x &amp;&amp; x &lt; b</code>,</li>
+   * <li><code>Element(x, Reals)</code> (also for a list or alternatives of variables) is
+   * <code>True</code>,</li>
+   * <li><code>Element(x, Interval({a, b}))</code> is <code>a &lt;= x &lt;= b</code>, and
+   * <code>Element(x, IntervalData({a, Less, LessEqual, b}))</code> is
+   * <code>a &lt; x &lt;= b</code> with the ends of the interval,</li>
+   * <li><code>Element({x, y, ...}, region)</code> is the condition
+   * <code>RegionMember(region, {x, y, ...})</code> if that is a conjunction of relations,</li>
+   * <li>the vector inequalities <code>VectorGreaterEqual({u, v})</code>,
+   * <code>VectorGreater({u, v})</code>, <code>VectorLessEqual({u, v})</code> and
+   * <code>VectorLess({u, v})</code>, also with the cone <code>"NonNegativeCone"</code> or
+   * <code>Automatic</code> as second argument, are the inequalities of the components; a scalar
+   * side is compared with every component of the other side.</li>
+   * </ul>
+   *
+   * @return <code>constraint</code> itself (the same reference) if it has none of these forms
+   */
+  private static IExpr expandConstraint(IExpr constraint, EvalEngine engine) {
+    if (constraint.isAST(S.Inequality) && constraint.argSize() >= 3
+        && constraint.argSize() % 2 == 1) {
+      // Inequality(a, op1, b, op2, c, ...) is op1(a, b) && op2(b, c) && ...
+      IASTAppendable and = F.ast(S.And, constraint.argSize() / 2);
+      for (int i = 2; i < constraint.argSize(); i += 2) {
+        IExpr operator = constraint.get(i);
+        if (operator != S.Equal && operator != S.Less && operator != S.LessEqual
+            && operator != S.Greater && operator != S.GreaterEqual) {
+          return constraint;
+        }
+        and.append(F.binaryAST2(operator, constraint.get(i - 1), constraint.get(i + 1)));
+      }
+      return conjunction(and);
+    }
+    if (constraint.isAST(S.Element, 3)) {
+      IExpr variables = constraint.first();
+      IExpr domain = constraint.second();
+      if (domain == S.Reals && isVariables(variables)) {
+        return S.True;
+      }
+      if (domain.isAST(S.Interval, 2) && domain.first().isList2() && variables.isVariable()) {
+        IExpr lower = domain.first().first();
+        IExpr upper = domain.first().second();
+        IASTAppendable and = F.ast(S.And, 2);
+        if (!lower.isNegativeInfinity()) {
+          and.append(F.LessEqual(lower, variables));
+        }
+        if (!upper.isInfinity()) {
+          and.append(F.LessEqual(variables, upper));
+        }
+        return conjunction(and);
+      }
+      if (domain.isAST(S.IntervalData, 2) && domain.first().isList()
+          && domain.first().argSize() == 4
+          && variables.isVariable()) {
+        // IntervalData({a, Less|LessEqual, Less|LessEqual, b}): a single piece, open or closed ends
+        IAST piece = (IAST) domain.first();
+        IExpr lowerEnd = piece.arg2();
+        IExpr upperEnd = piece.arg3();
+        if ((lowerEnd == S.Less || lowerEnd == S.LessEqual)
+            && (upperEnd == S.Less || upperEnd == S.LessEqual)) {
+          IASTAppendable and = F.ast(S.And, 2);
+          if (!piece.arg1().isNegativeInfinity()) {
+            and.append(F.binaryAST2(lowerEnd, piece.arg1(), variables));
+          }
+          if (!piece.arg4().isInfinity()) {
+            and.append(F.binaryAST2(upperEnd, variables, piece.arg4()));
+          }
+          return conjunction(and);
+        }
+      }
+      if (variables.isList() && variables.argSize() > 0
+          && ((IAST) variables).forAll(x -> x.isVariable())
+          && domain.isAST() && !domain.isList()) {
+        IExpr member = engine.evaluate(F.RegionMember(domain, variables));
+        if (member.isTrue() || isRelations(member)) {
+          return member;
+        }
+      }
+      return constraint;
+    }
+    IBuiltInSymbol relation = null;
+    if (constraint.isAST(S.VectorGreaterEqual)) {
+      relation = S.GreaterEqual;
+    } else if (constraint.isAST(S.VectorGreater)) {
+      relation = S.Greater;
+    } else if (constraint.isAST(S.VectorLessEqual)) {
+      relation = S.LessEqual;
+    } else if (constraint.isAST(S.VectorLess)) {
+      relation = S.Less;
+    }
+    if (relation != null) {
+      IExpr u;
+      IExpr v;
+      // VectorGreaterEqual({u, v}) or VectorGreaterEqual({u, v}, cone): only the componentwise
+      // order of the non-negative orthant is a list of inequalities
+      if (!constraint.first().isList2() || (constraint.argSize() != 1
+          && !(constraint.argSize() == 2 && (constraint.second().isString("NonNegativeCone")
+              || constraint.second() == S.Automatic)))) {
+        return constraint;
+      }
+      u = constraint.first().first();
+      v = constraint.first().second();
+      if (u.isList() && v.isList() && u.argSize() != v.argSize()) {
+        return constraint;
+      }
+      if (!u.isList() && !v.isList()) {
+        return F.binaryAST2(relation, u, v);
+      }
+      int size = u.isList() ? u.argSize() : v.argSize();
+      IASTAppendable and = F.ast(S.And, size);
+      for (int i = 1; i <= size; i++) {
+        IExpr ui = u.isList() ? ((IAST) u).get(i) : u;
+        IExpr vi = v.isList() ? ((IAST) v).get(i) : v;
+        if (ui.isList() || vi.isList()) {
+          return constraint;
+        }
+        and.append(F.binaryAST2(relation, ui, vi));
+      }
+      return conjunction(and);
+    }
+    return constraint;
+  }
+
+  /**
+   * The conjunction of the relations in <code>and</code>: <code>True</code> or the single
+   * relation if there are fewer than two.
+   */
+  private static IExpr conjunction(IASTAppendable and) {
+    return and.argSize() == 0 ? S.True : and.argSize() == 1 ? and.arg1() : and;
+  }
+
+  /** A variable, or a list or alternatives of variables. */
+  private static boolean isVariables(IExpr expr) {
+    if (expr.isList() || expr.isAlternatives()) {
+      return expr.argSize() > 0 && ((IAST) expr).forAll(x -> x.isVariable());
+    }
+    return expr.isVariable();
+  }
+
+  /**
+   * <code>Element(x, Integers)</code>, also for a list or alternatives of variables.
+   */
+  private static boolean isIntegerDomain(IExpr constraint) {
+    return constraint.isAST(S.Element, 3) && constraint.second() == S.Integers
+        && isVariables(constraint.first());
+  }
+
+  /**
+   * The ways a constraint which is a disjunction can hold, or <code>null</code> if it is none:
+   * <ul>
+   * <li>the parts of <code>Or(c1, c2, ...)</code>,</li>
+   * <li><code>a != b</code> as <code>a - b &lt;= -d || a - b &gt;= d</code> with the gap
+   * {@link #UNEQUAL_GAP}, so that an extremum on the excluded points is one next to them,</li>
+   * <li>the negation <code>Not(c)</code> of a conjunction or chain of relations as the negations of
+   * the relations, and of a disjunction as the conjunction of the negations,</li>
+   * <li><code>Element(x, Interval({a, b}, {c, d}, ...))</code> and the same with
+   * <code>IntervalData</code> as one interval each.</li>
+   * </ul>
+   */
+  private static IAST disjuncts(IExpr constraint, EvalEngine engine) {
+    if (constraint.isOr()) {
+      return (IAST) constraint;
+    }
+    if (constraint.isAST(S.Unequal, 3)) {
+      IExpr difference = F.Subtract(constraint.first(), constraint.second());
+      return F.Or(F.LessEqual(difference, F.num(-UNEQUAL_GAP)),
+          F.GreaterEqual(difference, F.num(UNEQUAL_GAP)));
+    }
+    if (constraint.isAST(S.Not, 2)) {
+      IExpr negated = constraint.first();
+      if (negated.isOr()) {
+        IAST negations = ((IAST) negated).mapThread(c -> F.Not(c));
+        return F.Or(engine.evaluate(negations.setAtCopy(0, S.And)));
+      }
+      IASTAppendable relations = F.ast(S.And);
+      appendConstraints(negated, relations, engine);
+      if (relations.argSize() == 0 || !relations.forAll(FindMinimum::isRelations)) {
+        return null;
+      }
+      // the links of a chain a < x < b one by one: Not of a chain stays unevaluated
+      IASTAppendable negations = F.ast(S.Or);
+      for (IExpr relation : relations) {
+        for (IExpr link : ((IAST) relation).chainToAnd()) {
+          IExpr negation = engine.evaluate(F.Not(link));
+          if (negation.isAST(S.Not)) {
+            return null;
+          }
+          negations.append(negation);
+        }
+      }
+      return negations;
+    }
+    if (constraint.isAST(S.Element, 3) && constraint.first().isVariable()
+        && (constraint.second().isAST(S.Interval) || constraint.second().isAST(S.IntervalData))
+        && constraint.second().argSize() > 1) {
+      IAST domain = (IAST) constraint.second();
+      return F.mapRange(S.Or, 1, domain.size(),
+          i -> F.Element(constraint.first(), F.unaryAST1(domain.head(), domain.get(i))));
+    }
+    return null;
+  }
+
+  /**
+   * The conjunctions of relations the constraints are made of, one per combination of the ways the
+   * disjunctions among them can hold: a single conjunction if there is no disjunction.
+   *
+   * @return <code>null</code> if a constraint is no relation and no disjunction, or there would be
+   *         more than {@link #MAX_BRANCHES} conjunctions
+   */
+  private static List<IAST> disjunctiveBranches(IAST constraints, EvalEngine engine) {
+    List<IAST> branches = new ArrayList<IAST>();
+    if (!collectBranches(constraints, engine, branches)) {
+      return null;
+    }
+    return branches;
+  }
+
+  private static boolean collectBranches(IAST conjunction, EvalEngine engine,
+      List<IAST> branches) {
+    for (int i = 1; i < conjunction.size(); i++) {
+      IExpr constraint = conjunction.get(i);
+      if (isRelations(constraint)) {
+        continue;
+      }
+      IAST alternatives = disjuncts(constraint, engine);
+      if (alternatives == null) {
+        return false;
+      }
+      for (IExpr alternative : alternatives) {
+        IASTAppendable branch = conjunction.copyAppendable();
+        branch.remove(i);
+        appendConstraints(alternative, branch, engine);
+        if (!collectBranches(branch, engine, branches) || branches.size() > MAX_BRANCHES) {
+          return false;
+        }
+      }
+      return true;
+    }
+    branches.add(conjunction);
+    return true;
+  }
+
+  /**
+   * The best of the extrema under each conjunction of relations, the first of equal ones. The
+   * searches are quiet, so that a conjunction without an extremum prints nothing; if no conjunction
+   * has one, the first is searched again to print why.
+   */
+  private static IExpr bestBranch(ISymbol head, IExpr function, List<IAST> branches,
+      List<VariableSpec> specs, GoalType goalType, int maxIterations, boolean explicitIterations,
+      String method, boolean automaticMethod, IExpr evaluationMonitor, IExpr stepMonitor,
+      EvalEngine engine) {
+    IExpr best = F.NIL;
+    double bestValue = Double.NaN;
+    for (IAST branch : branches) {
+      IExpr result;
+      boolean quiet = engine.isQuietMode();
+      try {
+        engine.setQuietMode(true);
+        result = findExtremum(head, function, F.list(function, branch), specs, goalType,
+            maxIterations, explicitIterations, method, automaticMethod, evaluationMonitor,
+            stepMonitor, engine);
+      } catch (MathRuntimeException mre) {
+        continue;
+      } finally {
+        engine.setQuietMode(quiet);
+      }
+      if (!result.isList2() || !result.second().isListOfRules()) {
+        continue;
+      }
+      double value = result.first().evalfNaN();
+      if (Double.isNaN(value)) {
+        continue;
+      }
+      if (best.isNIL()
+          || (goalType == GoalType.MINIMIZE ? value < bestValue : value > bestValue)) {
+        best = result;
+        bestValue = value;
+      }
+    }
+    if (best.isPresent()) {
+      return best;
+    }
+    return findExtremum(head, function, F.list(function, branches.get(0)), specs, goalType,
+        maxIterations, explicitIterations, method, automaticMethod, evaluationMonitor, stepMonitor,
+        engine);
+  }
+
+  /**
+   * The relation holds at the point <code>rules</code> up to the rounding of a machine search.
+   */
+  private static boolean holdsAt(IExpr relation, IAST rules, EvalEngine engine) {
+    if (!(relation instanceof IAST) || relation.argSize() < 2) {
+      return false;
+    }
+    IAST chain = (IAST) relation;
+    for (IExpr link : chain.chainToAnd()) {
+      double lhs = engine.evalN(F.subst(link.first(), rules)).evalfNaN();
+      double rhs = engine.evalN(F.subst(link.second(), rules)).evalfNaN();
+      double tolerance = 1.0e-7 * (1.0 + Math.abs(lhs) + Math.abs(rhs));
+      boolean holds;
+      if (link.isAST(S.Equal)) {
+        holds = Math.abs(lhs - rhs) <= tolerance;
+      } else if (link.isAST(S.Less) || link.isAST(S.LessEqual)) {
+        holds = lhs <= rhs + tolerance;
+      } else {
+        holds = lhs + tolerance >= rhs;
+      }
+      if (!holds) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** A relation (a chain of <code>==, &lt;, &lt;=, &gt;, &gt;=</code>) or a conjunction of them. */
+  private static boolean isRelations(IExpr expr) {
+    if (expr.isAnd()) {
+      return ((IAST) expr).forAll(FindMinimum::isRelations);
+    }
+    return expr.argSize() >= 2 && (expr.isAST(S.Equal) || expr.isAST(S.Less)
+        || expr.isAST(S.LessEqual) || expr.isAST(S.Greater) || expr.isAST(S.GreaterEqual));
   }
 
   /**

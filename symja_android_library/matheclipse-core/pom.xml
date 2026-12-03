@@ -176,10 +176,10 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<!-- CPD engine for DuplicateCodeTest; same PMD version as maven-pmd-plugin 3.21.2 -->
+			<!-- CPD engine for DuplicateCodeTest, the same PMD version as maven-pmd-plugin -->
 			<groupId>net.sourceforge.pmd</groupId>
 			<artifactId>pmd-java</artifactId>
-			<version>6.55.0</version>
+			<version>${pmd.version}</version>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
@@ -218,6 +218,10 @@
 				<artifactId>maven-compiler-plugin</artifactId>
 				<configuration>
 					<fork>true</fork>
+					<!-- Fork the javac of the JDK that runs Maven. Without this, Windows and Linux
+					take it from JAVA_HOME, which may be an older JDK ("release version 21 not
+					supported"). -->
+					<executable>${java.home}/bin/javac</executable>
 					<annotationProcessorPaths combine.children="append">
 						<path>
 							<groupId>com.google.errorprone</groupId>

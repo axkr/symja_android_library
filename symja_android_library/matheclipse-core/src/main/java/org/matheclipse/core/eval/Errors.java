@@ -101,6 +101,8 @@ public class Errors {
       "Arguments `1` and `2` of `3` should be either non-negative integers or one-character strings.", //
       "arg1", "The first argument `1` is expected to be `2`.", //
       "arg2", "Cannot divide sides of an equation or inequality by 0.", //
+      "arg2frac",
+      "The second argument `1` is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.", //
       "asm", "The sum of angles `1` and `2` should be less than `3`.", //
       "astrobody", "`1` is not a supported celestial body in `2`.", //
       "astrocenter", "Value of option `1` -> `2` is not a position, a body name or Automatic.", //
@@ -158,11 +160,16 @@ public class Errors {
       "elmntavs", "\"`1`\" is not an available property. Did you mean \"`2`\" instead?", //
       "elemdrepl", "The ElementData property `1` was replaced by `2`.", //
       "bdpt", "Evaluation point `1` is not a valid set of polar or hyperspherical coordinates.", //
+      "bdlag",
+      "The lag specification `1` should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.", //
       "bdrad", "`1` is not a valid neighborhood range specification.", //
       "bset",
       "The second argument `1` of Element should be one of: Primes, Integers, Rationals, Algebraics, Reals, Complexes or Booleans.", //
       "bfun", "`1` is not a boolean-valued pure function.", //
       "bldim", "The arguments `1` and `2` do not have compatible dimensions.", //
+      "bins", "The bin specification `1` is invalid for the given data.", //
+      "bnadis", "The function `1` does not currently support traversal of NumericArray objects. "
+          + "Consider using Normal to convert NumericArray objects to normal expressions.", //
       "bmod", "Modulus `1` must be an integer or an irreducible univariate polynomial.", //
       "cadop", "`1` is not a valid CylindricalDecomposition output specification.", //
       "newls",
@@ -256,8 +263,6 @@ public class Errors {
       "eqin", "`1` should be an equation or inequality.", //
       "eqineq",
       "Constraints in `1` are not all equality or inequality constraints. Constraints with Unequal(!=) are not supported.", //
-      "eqgele",
-      "Constraints in `1` are not all 'equality' or 'less equal' or 'greater equal' linear constraints. Constraints with Unequal(!=) are not supported.", //
       "eqn", "`1` is not an equation.", //
       "error", "`1`", // without terminating '.'
       "estmd", "Unable to estimate a reference distribution from the data.", //
@@ -291,6 +296,7 @@ public class Errors {
       "fnsym", "First argument in `1` is not a symbol or a string naming a symbol.", //
       "geoell", "`1` is not a known reference ellipsoid.", //
       "geoprop", "`1` is not a known property of the reference ellipsoid `2`.", //
+      "gpts1", "Data value `1` must be a list of at least 3 points in 3D.", //
       "gmeth2",
       "The value of the option Method -> `1` should be Automatic, \"Buchberger\" or \"GroebnerWalk\".", //
       "juliantype", "`1` is not a known Julian date type.", //
@@ -339,6 +345,8 @@ public class Errors {
       "imgarray",
       "The specified argument `1` should be an array of rank 3 or 4 with machine-sized numbers or a list of images of consistent dimension and color space.", //
       "imgtype", "`1` is not a valid image type; Bit, Byte, Bit16, Real32 or Real64 expected.", //
+      "inclen",
+      "The start and end positions and the spacing between riffled elements given in `1` cannot be satisfied for the input list of length `2`.", //
       "incomp", "Expressions `1` and `2` have incompatible shapes.", //
       "incompCF", "Warning: `1` terminated before `2` terms.", //
       "incpt", "incompatible elements in `1` cannot be joined.", //
@@ -360,7 +368,16 @@ public class Errors {
       "ipnfm", "Positive machine-sized integer or Infinity expected at position `1` in `2`.", //
       "intm", "Machine-sized integer expected at position `2` in `1`.", //
       "intp", "Positive integer expected at position `2` in `1`.", //
+      "invarg", "Expecting a real-valued numeric or Boolean vector or matrix instead of `1`.", //
+      "data", "`1` is `2`.", //
+      "freq", "`1` should be a non-negative real number or a vector of such numbers.", //
+      "stdone", "Cannot compute the standard deviation of one element.", //
+      "dtlnth", "The argument `1` at position `2` is expected to have length at least `3`.", //
+      "zrvr", "The input data has zero variance. The statistic cannot be computed.", //
+      "rctneqln", "The arguments to `1` are not a pair of vectors or matrices of equal length.", //
+      "insffnt", "There is insufficient data to proceed with the computation.", //
       "intpm", "Positive machine-sized integer expected at position `2` in `1`.", //
+      "filterlen", "A filter of length `1` is too long for `2` values.", //
       "intpoint", "`1` is expected to contain a list of lists of integers.", //
       "intpp", "Positive integer argument expected in `1`.", //
       "intrange", "Integer expected in range `1` to `2`.", //
@@ -371,6 +388,29 @@ public class Errors {
       "invcpts",
       "`1` should be a rectangular array of machine-sized real numbers of any depth, whose dimensions are greater than 1.", //
       "inv02", "The argument `2`  in  `1`  is not valid. 0 or 2 arguments expected.", //
+      "datl", "Insufficient data length to perform wavelet decomposition using `1`.", //
+      "exwave", "Exact computation is not supported for the wavelet `1`.", //
+      "invcspec", "`1` is not a valid cost specification.", //
+      "cwtsize",
+      "The transform of `1` values in `2` scales has more than `3` coefficients.", //
+      "vecdata", "`1` is not the wavelet data of a vector.", //
+      "invcwd", "`1` is not a valid ContinuousWaveletData object.", //
+      "invov", "`1` is not a valid octave and voice specification.", //
+      "invdwd", "`1` is not a valid DiscreteWaveletData object.", //
+      "invpad", "`1` is not a valid Padding setting.", //
+      "invr", "The refinement level `1` is not a positive integer or too large for the data.", //
+      "invtrans", "The data should come from a wavelet packet transform.", //
+      "invtspec", "`1` is not a valid threshold specification.", //
+      "invw", "`1` is not a valid wavelet.", //
+      "invwind", "`1` is not a valid wavelet index specification.", //
+      "mrank", "`1` is not the wavelet data of a matrix.", //
+      "maxl",
+      "The refinement specification `1` exceeds maximum allowable decomposition level `2`.", //
+      "refine",
+      "The refinement specification `1` must be Automatic, Full or a nonzero positive machine integer.", //
+      "sfun",
+      "An invalid function argument `1` was specified. The function argument must be of the form func[coeff,wind] and should return an array of the same dimension as the input array.", //
+      "wlist", "Argument `1` should be a rectangular array of numbers of rank 1 or 2.", //
       "invak", "The argument `1` is not a valid Association.", //
       "invcolor", "`1` is an invalid color specification.", //
       "invdt", "The argument is not a rule or a list of rules.", //
@@ -391,7 +431,7 @@ public class Errors {
       "intnz", "Nonzero integer expected at position `1` in `2`.", //
       "itraw", "Raw object `1` cannot be used as an iterator.", //
       "input",
-      "Argument `1` at position `2` is not a 2x2 or larger numerica matrix of real values.", //
+      "Argument `1` at position `2` is not a 2 x 2 or larger numerical matrix of real values.", //
       "ivar", "`1` is not a valid variable.", //
       "jointype", "`1` is not a known join type. Use \"Inner\", \"Left\", \"Right\" or \"Outer\".", //
       "kval", "The value for the key `1` does not exist.", //
@@ -409,7 +449,7 @@ public class Errors {
       "precset",
       "Cannot set $MaxExtraPrecision to `1`; value must be a non-negative number or Infinity.", //
       "limset",
-      "Cannot set $RecursionLimit to `1`; value must be Infinity or an integer at least 20.", //
+      "Cannot set `2` to `1`; value must be Infinity or an integer at least 20.", //
       "linobj",
       "The objective function `1` is not a numeric valued linear function of the variables `2`.", //
       "list", "List expected at position `1` in `2`.", //
@@ -422,6 +462,7 @@ public class Errors {
       "loc2",
       "The location function `1` evaluated to a list for one or more of the columns.", //
       "locked", "Symbol `1` is locked.", //
+      "lss", "Parameter `1` at position `2` in `3` is expected to be less than `4`.", //
       "lowlen", "Required length `1` is smaller than maximum `2` of support of `3`.", //
       "lrank", "Rank `1` is incompatible with group of order `2`.", //
       "lpbb", "The search for an integer solution stopped after `1` subproblems.", //
@@ -445,6 +486,7 @@ public class Errors {
       "matrix", "Argument `1` at position `2` is not a non-empty rectangular matrix.", //
       "matsq", "Argument `1` at position `2` is not a non-empty square matrix.", //
       "maxrts", "The value `1` of the `2` options is not a positive integer, Infinity or Automatic", //
+      "maxorder", "The order `1` is larger than the largest order `2` that is computed.", //
       "memlimit",
       "This computation has exceeded the memeory limit settings of this evaluation engines instance.", //
       "meprec", "Internal precision limit `1` reached while evaluating `2`.", //
@@ -490,12 +532,19 @@ public class Errors {
       "nmint", "`1` is not a machine-sized integer.", //
       "nmod", "`1` is not valid modulo `2`.", //
       "nmtx", "The first two levels of `1` cannot be transposed.", //
+      "njnum", "The Jacobian is not a matrix of numbers at `1` = `2`.", //
       "nnintprm",
       "Parameter `1` at position `2` in `3` is expected to be a non-negative integer.", //
       "nnum", "The function value `1` is not a number at `2` = `3`.", //
       "nnumeq",
       "`1` is expected to be a polynomial equation in the variable `2` with numeric coefficients.", //
       "nocatch", "Uncaught `1` returned to top level.", //
+      "confirmnotag", "`1` has no tag or surrounding Enclose.", //
+      "asrtf", "Assertion `1` failed.", //
+      "nolabel", "Label `1` not found.", //
+      "tree", "Tree expected at position `1` in `2`.", //
+      "struct",
+      "`1` is not a valid expression structure. Valid structures include \"HeadTrees\", \"Heads\", \"Subexpressions\" and \"Atoms\".", //
       "nupi",
       "`1` is not a univariate polynomial function with integer coefficients of degree greater than 1.", //
       "nodim", "Invalid dimension specification `1`.", //
@@ -514,8 +563,11 @@ public class Errors {
       "nonn1",
       "The arguments are expected to be vectors of equal length, and the number of arguments is expected to be 1 less than their length.", //
       "nonwkst", "The process is not weakly stationary.", //
+      "nonunate",
+      "The Boolean expression `1` is not positive unate. Use UnateQ to test if a Boolean expression is unate.", //
       "nonopt",
       "Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule or a list of rules.", //
+      "negdom", "The lower domain boundary of `1` is negative.", //
       "nocont", "Context `1` was not created when Needs was evaluated.", //
       "noawt",
       "`1` needs AWT, which this runtime does not provide (a native image on macOS has none); use SVG output instead.", //
@@ -531,12 +583,20 @@ public class Errors {
       "`1` is not a known property or size specification for `2`. Use `2`(\"Properties\") for a list of properties.", //
       "nrom", "String `1` does not represent a valid roman numeral.", //
       "nord", "Invalid comparison with `1` attempted.", //
+      "ltmat",
+      "The matrix m = `1` is not a lower triangular matrix or cannot be converted to one. Use LowerTriangularMatrix(LowerTriangularize(m)) to just use the lower triangular entries.", //
+      "maxiter",
+      "Maximum number of iterations reached. Point may not actually be in the Mandelbrot set, but just extremely close.", //
+      "npolys",
+      "`1` and `2` should be polynomials with exact coefficients and the degree of `1` in `3` should not be less than the degree of `2` in `3`.", //
       "norel", "Expressions `1` and `2` cannot be related by a permutation.", //
       "norep", "Assignment on `2` for `1` not found.", //
       "norest", "Cannot take Rest of expression `1` with length zero.", //
       "normal", "Nonatomic expression expected at position `1` in `2`.", //
       "nosol", "Linear equation encountered that has no solution.", //
       "nostr", "`1` is not a string.", //
+      "utmat",
+      "The matrix m = `1` is not an upper triangular matrix or cannot be converted to one. Use UpperTriangularMatrix(UpperTriangularize(m)) to just use the upper triangular entries.", //
       "notinenc",
       "The character '`1`' (code point `2`) cannot be represented in character encoding `3`.", //
       "notstr", "The format type `1` is valid only for string input.", //
@@ -595,6 +655,7 @@ public class Errors {
       "pair", "Argument `1` is expected to be a pair, a list of pairs or an Interval object.", //
       "pairs", "The first argument `1` of `2` is not a list of pairs.", //
       "par", "Inappropriate parameter: `1`.", //
+      "perfgoal", "Value of option PerformanceGoal -> `1` is not Automatic, \"Speed\" or \"Size\".", //
       "parinv", "Invalid image effect parameters given in `1`.", //
       "parmthd",
       "Value of option `1` -> `2` is not Automatic, \"CoarsestGrained\", \"FinestGrained\", \"EvaluationsPerKernel\" -> e or \"ItemsPerEvaluation\" -> m.", //
@@ -616,6 +677,8 @@ public class Errors {
       "svars", "Equations may not give solutions for all \"solve\" variables.", //
       "htdrng", "The `1` test is only valid for sample sizes between `2` and `3`.", //
       "plld", "Endpoints for `1` in `2` must have distinct machine-precision numerical values.", //
+      "plldc",
+      "Corners for `1` in `2` must have distinct machine-precision real and imaginary parts.", //
       "pllim", "Range specification `1` is not of the form {x, xmin, xmax}.", //
       "plln", "Limiting value `1` in `2` is not a machine-size real number.", //
       "pkspec1", "The expression `1` cannot be used as a part specification.", //
@@ -651,6 +714,8 @@ public class Errors {
       "pspec", "Part specification `1` is neither an integer nor a list of integer.", //
       "psv", "`1` is not a list of nonincreasing positive numbers.", //
       "pts", "`1` should be a non-empty list of points.", //
+      "pvrng",
+      "Singular points must be specified in the integration range in order to use PrincipalValue.", //
       "mcell", "`1` is not a valid mesh cell specification.", //
       "ptype",
       "The second argument of Norm, `1`, should be a symbol, Infinity, or a number greater equal 1 for p-norms, or \"Frobenius\" for matrix norms.",
@@ -725,6 +790,8 @@ public class Errors {
       "sfr", "Item `1` requested in `2` out of range. `3` itms available.", //
       "shape", "Lists `1` and `2` are not the same shape.", //
       "shapespec", "Shape specification `1` is invalid.", //
+      "slice",
+      "Slice specification `1` should be a named slice, equation, surface or volume region or list of slices.", //
       "slota", "Named slot `1` in `2` cannot be filled from `3`.", //
       "slotn", "Slot number `1` in `2` cannot be filled from `3`.", //
       "slots", "SlotSequence[`1`] in `2` cannot be filled from `3`.", //
@@ -1221,14 +1288,16 @@ public class Errors {
     if (engine.isQuietMode()) {
       return;
     }
+    final IAST messageEntry = F.HoldForm(F.binaryAST2(S.MessageName, symbol, F.stringx(tag)));
+    // MessageList(n) lists the messages of the line n
+    engine.addLineMessage(messageEntry);
     // the value of $MessageList belongs to this engine
     final IExpr messageList = engine.getDollarValue(S.$MessageList);
     if (messageList.isList()) {
       // Block[{$MessageList = {}}, ...] collects the names of the messages generated inside;
       // a changed value invalidates what was cached for the old one
       EvalEngine.incEpoch();
-      engine.setDollarValue(S.$MessageList, ((IAST) messageList)
-          .appendClone(F.HoldForm(F.binaryAST2(S.MessageName, symbol, F.stringx(tag)))));
+      engine.setDollarValue(S.$MessageList, ((IAST) messageList).appendClone(messageEntry));
     }
     ArrayDeque<CheckScope> scopes = CHECK_SCOPES.get();
     if (scopes.isEmpty()) {

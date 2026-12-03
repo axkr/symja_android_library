@@ -250,6 +250,18 @@ public class GraphicsOptions {
     return interpolateColor(t, FIELD_COLORS);
   }
 
+  /**
+   * The colours of the default scalar field gradient, evenly spaced: <code>Blend(colors, t)</code>
+   * is {@link #getFieldColor(double)} as an expression.
+   */
+  public static IAST fieldGradientColors() {
+    IASTAppendable colors = F.ListAlloc(FIELD_COLORS.length);
+    for (double[] c : FIELD_COLORS) {
+      colors.append(F.RGBColor(c[0], c[1], c[2]));
+    }
+    return colors;
+  }
+
   private static IAST interpolateColor(double t, double[][] map) {
     if (t < 0)
       t = 0;
@@ -298,6 +310,12 @@ public class GraphicsOptions {
           return 12.0;
         case ID.Large:
           return 18.0;
+        case ID.Larger:
+          return current * 1.2;
+        case ID.Smaller:
+          return current / 1.2;
+        case ID.Inherited:
+          return current;
         default:
           return current;
       }
@@ -505,7 +523,8 @@ public class GraphicsOptions {
         .add(S.Automatic, S.PlotPoints, S.MaxRecursion, S.WorkingPrecision, S.PlotTheme,
             S.LabelStyle, S.ColorFunction, S.ColorFunctionScaling, S.ScalingFunctions,
             S.PerformanceGoal, S.ClippingStyle, S.RegionFunction, S.ExclusionsStyle,
-            S.EvaluationMonitor, S.MeshFunctions, S.MeshShading, S.MeshStyle)
+            S.EvaluationMonitor, S.MeshFunctions, S.MeshShading, S.MeshStyle, S.Evaluated,
+            S.PlotLayout)
         .add(S.None, S.Mesh, S.Exclusions, S.PlotMarkers).add(S.Automatic, PASS_THROUGH_OPTIONS);
   }
 
@@ -515,6 +534,7 @@ public class GraphicsOptions {
         .add(S.Automatic, S.InterpolationOrder, S.PlotTheme, S.LabelStyle, S.ColorFunction,
             S.ColorFunctionScaling, S.ScalingFunctions, S.ClippingStyle, S.LabelingFunction,
             S.LabelingSize, S.MeshStyle, S.PerformanceGoal, S.TargetUnits)
+        .add(F.stringx("Overlaid"), S.PlotLayout)
         // None, not Automatic: Automatic is the standard sequence of markers, a setting of its own
         .add(S.None, S.Mesh, S.PlotMarkers).add(S.Automatic, PASS_THROUGH_OPTIONS);
   }
@@ -601,7 +621,8 @@ public class GraphicsOptions {
   public static OptionSet polarExtras(OptionSet set) {
     return set
         .add(S.Automatic, S.PolarAxes, S.PolarGridLines, S.PolarTicks, S.PlotPoints, S.MaxRecursion,
-            S.MeshStyle, S.PlotTheme, S.LabelStyle, S.RegionFunction, S.ColorFunction)
+            S.MeshStyle, S.PlotTheme, S.LabelStyle, S.RegionFunction, S.ColorFunction,
+            S.PolarAxesOrigin)
         .add(S.True, S.ColorFunctionScaling).add(S.None, S.Mesh, S.PlotMarkers);
   }
 
@@ -1284,6 +1305,46 @@ public class GraphicsOptions {
         F.AbsoluteThickness(F.num(absoluteThickness)));
   }
 
+  /** See {@link #curveGroups}. */
+  public int[] curveGroups() {
+    return curveGroups;
+  }
+
+  /** See {@link #curveGroups}. */
+  public void setCurveGroups(int[] curveGroups) {
+    this.curveGroups = curveGroups;
+  }
+
+  /**
+   * The legend of curves drawn in style groups names the groups, not the curves: a list of labels,
+   * also inside <code>Placed</code>, keeps one label per group, and label <code>i</code> takes the
+   * colour of group <code>i</code>.
+   *
+   * @param spec the <code>PlotLegends</code> value
+   * @param groups the group of each curve, indexed from 1, or <code>null</code>
+   * @return <code>spec</code> itself when it isn't a list longer than the number of groups
+   */
+  public static IExpr groupedLegend(IExpr spec, int[] groups) {
+    IAST placed = F.NIL;
+    IExpr labels = spec;
+    if (spec.isAST(S.Placed) && spec.argSize() >= 1) {
+      placed = (IAST) spec;
+      labels = spec.first();
+    }
+    if (groups == null || !labels.isList()) {
+      return spec;
+    }
+    int groupCount = 0;
+    for (int i = 1; i < groups.length; i++) {
+      groupCount = Math.max(groupCount, groups[i]);
+    }
+    if (labels.argSize() <= groupCount) {
+      return spec;
+    }
+    IAST perGroup = ((IAST) labels).copyUntil(groupCount + 1);
+    return placed.isPresent() ? placed.setAtCopy(1, perGroup) : perGroup;
+  }
+
   /**
    * The default style of the next curve: the next colour of this plot's colour cycle, which a
    * {@code PlotTheme} may have changed, with the stroke width.
@@ -1733,6 +1794,12 @@ public class GraphicsOptions {
   int fontSize = GraphicsOptions.MEDIUM_FONTSIZE;
   IAST rgbColor;
   int colorIndex = 0;
+
+  /**
+   * The function of the call each curve comes from, indexed by curve from 1, where a function drew
+   * several curves; <code>null</code> otherwise. Curves of one function share its style.
+   */
+  int[] curveGroups = null;
   boolean joined = false;
   IExpr axes = S.False;
   IExpr axesLabel = S.None;
@@ -2572,16 +2639,13 @@ public class GraphicsOptions {
     if (value == null || value == S.Automatic || value.isNone() || !value.isSymbol()) {
       return LABELING_NONE;
     }
-    // Above and Below are not builtin symbols, so the placements are matched by name. The
-    // comparison ignores case because the relaxed parser lower-cases symbols it does not know.
-    String name = value.toString();
-    if ("Above".equalsIgnoreCase(name) || "Top".equalsIgnoreCase(name)) {
+    if (value == S.Above || value == S.Top) {
       return LABELING_ABOVE;
     }
-    if ("Below".equalsIgnoreCase(name) || "Bottom".equalsIgnoreCase(name)) {
+    if (value == S.Below || value == S.Bottom) {
       return LABELING_BELOW;
     }
-    if ("Center".equalsIgnoreCase(name)) {
+    if (value == S.Center) {
       return LABELING_CENTER;
     }
     return LABELING_NONE;
@@ -2869,6 +2933,7 @@ public class GraphicsOptions {
     graphicsOptions.boundingbox = new double[boundingbox.length];
     System.arraycopy(this.boundingbox, 0, graphicsOptions.boundingbox, 0, boundingbox.length);
     graphicsOptions.colorIndex = this.colorIndex;
+    graphicsOptions.curveGroups = this.curveGroups;
     graphicsOptions.filling = this.filling;
     graphicsOptions.callAST = this.callAST;
     graphicsOptions.fontSize = this.fontSize;

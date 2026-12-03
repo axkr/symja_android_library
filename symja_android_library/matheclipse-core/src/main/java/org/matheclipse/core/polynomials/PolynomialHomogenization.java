@@ -671,6 +671,11 @@ public class PolynomialHomogenization {
       if (ast.isPower()) {
         final IExpr base = ast.base();
         final IExpr exp = ast.exponent();
+        if (base.isZero() && !exp.isNumber()) {
+          // 0^(1-a) is no product 0^1*0^(-a) == 0
+          register(ast, fractionalOnly);
+          return;
+        }
         if (exp.isReal()) {
           IRational rat = ((IReal) exp).rationalFactor();
           if (rat == null) {
@@ -884,6 +889,9 @@ public class PolynomialHomogenization {
         }
         final IExpr base = ast.base();
         final IExpr exp = ast.exponent();
+        if (base.isZero() && !exp.isNumber()) {
+          return ast;
+        }
         if (exp.isReal()) {
           IRational rat = ((IReal) exp).rationalFactor();
           if (rat != null) {

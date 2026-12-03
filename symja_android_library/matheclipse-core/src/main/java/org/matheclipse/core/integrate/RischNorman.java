@@ -155,16 +155,8 @@ public class RischNorman {
     if (RADICAL_TOWER_OFF.get().booleanValue() || f.hasRadicalIn(x)) {
       return false;
     }
-    final Set<IExpr> tangents = tangentArguments(f, x);
-    if (tangents.isEmpty()) {
-      return false;
-    }
-    for (IExpr tangent : tangents) {
-      if (!tangent.first().isPolynomial(x)) {
-        return false;
-      }
-    }
-    if (!f.isFree(e -> e.isSymbol() && !e.equals(x) && !(e instanceof IBuiltInSymbol), true)) {
+    final Set<IExpr> tangents = polynomialTangentsWithoutParameters(f, x);
+    if (tangents == null) {
       return false;
     }
     if (tangents.size() > 1) {
@@ -172,6 +164,53 @@ public class RischNorman {
     }
     return !f.isFree(e -> (e.isAST(S.Log, 2) || (e.isPower() && e.base().isE()))
         && !e.isFree(x, true), true);
+  }
+
+  /**
+   * Is <code>f</code> a function of square roots of one polynomial in <code>x</code> and of
+   * <code>Tan(u)</code> or <code>Tanh(u)</code> kernels with polynomial arguments, without
+   * parameters, like the derivative of <code>Sqrt(x)*Tan(x)*Tanh(x)</code>? The rules split such
+   * integrands into terms which aren't elementary on their own and spend their budget on them,
+   * while the parallel integration over the radical tower answers or gives up in about a second.
+   */
+  public static boolean isRadicalTangentTower(IExpr f, IExpr x) {
+    if (RADICAL_TOWER_OFF.get().booleanValue() || !f.hasRadicalIn(x)
+        || polynomialTangentsWithoutParameters(f, x) == null) {
+      return false;
+    }
+    // the roots are roots of polynomials in x, and of only one of them
+    final Set<IExpr> radicands = new HashSet<>();
+    final boolean otherRoot = !f.isFree(e -> {
+      if (e.isPower() && e.exponent().isFraction() && !e.base().isFree(x, true)) {
+        radicands.add(e.base());
+        return !e.base().isPolynomial(x);
+      }
+      return false;
+    }, true);
+    return !otherRoot && radicands.size() == 1;
+  }
+
+  /**
+   * The tangents <code>Tan(u)</code> and <code>Tanh(u)</code> of <code>f</code> if there is one,
+   * every <code>u</code> is a polynomial in <code>x</code> and <code>f</code> has no symbol but
+   * <code>x</code>.
+   *
+   * @return <code>null</code> otherwise
+   */
+  private static Set<IExpr> polynomialTangentsWithoutParameters(IExpr f, IExpr x) {
+    final Set<IExpr> tangents = tangentArguments(f, x);
+    if (tangents.isEmpty()) {
+      return null;
+    }
+    for (IExpr tangent : tangents) {
+      if (!tangent.first().isPolynomial(x)) {
+        return null;
+      }
+    }
+    if (!f.isFree(e -> e.isSymbol() && !e.equals(x) && !(e instanceof IBuiltInSymbol), true)) {
+      return null;
+    }
+    return tangents;
   }
 
   private static IExpr integrateTerms(IExpr integrand, IExpr x, EvalEngine engine,

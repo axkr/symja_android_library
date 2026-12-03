@@ -117,6 +117,15 @@ public enum Extension {
   }
 
   /**
+   * The format to import an upper case extension with: {@link #aliasOrValueOf(String)}, and
+   * <code>WL</code> source files are read like <code>M</code> files. This alias is for import only,
+   * because <code>Export</code> has no writer for source files.
+   */
+  private static Extension importAliasOrValueOf(String ucExtension) {
+    return ucExtension.equals("WL") ? M : aliasOrValueOf(ucExtension);
+  }
+
+  /**
    * Determine <code>Extension</code> format from the filename's extension. If no <code>Extension
    * </code> can be determined return <code>DAT</code>.
    *
@@ -187,7 +196,7 @@ public enum Extension {
         if (extensionString.equals("G6")) {
           return GRAPH6;
         }
-        return aliasOrValueOf(extensionString);
+        return importAliasOrValueOf(extensionString);
       }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
@@ -244,7 +253,7 @@ public enum Extension {
       if (ucExtension.equals("G6")) {
         return GRAPH6;
       }
-      return aliasOrValueOf(ucExtension);
+      return importAliasOrValueOf(ucExtension);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
     }

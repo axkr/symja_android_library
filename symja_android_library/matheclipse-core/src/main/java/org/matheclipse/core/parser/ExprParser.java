@@ -1955,7 +1955,8 @@ public class ExprParser extends Scanner {
         || fToken == TT_IDENTIFIER || fToken == TT_STRING || fToken == TT_DIGIT || fToken == TT_SLOT
         || fToken == TT_SLOTSEQUENCE || fToken == TT_FLOOR_OPEN || fToken == TT_CEILING_OPEN
         || fToken == TT_ANGLE_OPEN || fToken == TT_BRACKETING_BAR_OPEN
-        || fToken == TT_DOUBLE_BRACKETING_BAR_OPEN || isBlankToken() || isDifferentialDToken();
+        || fToken == TT_DOUBLE_BRACKETING_BAR_OPEN || fToken == TT_BOX_ESCAPE || isBlankToken()
+        || isDifferentialDToken();
   }
 
   /** <code>f \uF74Cx</code> is the product of <code>f</code> and <code>DifferentialD(x)</code>. */

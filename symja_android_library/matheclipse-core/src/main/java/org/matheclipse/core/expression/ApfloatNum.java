@@ -112,12 +112,14 @@ public class ApfloatNum implements INum {
   }
 
   /**
-   * Eval in double numeric mode by "widen the input domain" to Apfloat values.
-   * 
+   * The <code>n</code>-th root <code>base^(1/n)</code> of an exact number <code>base</code> whose
+   * machine value is out of the double range, computed with Apfloat values.
+   *
    * @param powerAST2 "binary {@link S#Power} function"
    * @param engine the {@link EvalEngine} to use for evaluation
+   * @return <code>F.NIL</code> if <code>powerAST2</code> isn't such a root
    */
-  public static IExpr intPowerFractionNumeric(IAST powerAST2, EvalEngine engine) {
+  public static @AllowNIL IExpr intPowerFractionNumeric(IAST powerAST2, EvalEngine engine) {
     final IExpr base = powerAST2.base();
     final IExpr exponent = powerAST2.exponent();
     if ((base instanceof IBigNumber) && exponent.isFraction()) {
@@ -151,10 +153,6 @@ public class ApfloatNum implements INum {
           engine.setNumericPrecision(oldPrecision);
         }
       }
-    }
-    if (base == S.E && exponent.isNumericFunction()) {
-      // don't use F.Exp() here; it creates a `Power(E, exponent)` expression again
-      return F.unaryAST1(S.Exp, exponent);
     }
     return F.NIL;
   }
@@ -1830,7 +1828,8 @@ public class ApfloatNum implements INum {
     }
     if (x instanceof INumber) {
       try {
-        return F.complexNum(h().gamma(fApfloat, ((INumber) x).apcomplexValue()));
+        return F.complexNum(Num.incompleteGamma(new Apcomplex(fApfloat),
+            ((INumber) x).apcomplexValue(), h()));
       } catch (OverflowException oe) {
         // an intermediate value beyond the exponent range: no value, no message
         return F.NIL;
@@ -2721,10 +2720,20 @@ public class ApfloatNum implements INum {
     if (arg2 instanceof INumber) {
       if (fApfloat.isInteger() && fApfloat.signum() > 0 && fApfloat.scale() < 10) {
         // the power series for |z| <= 3/4
-        Apcomplex series = ApcomplexZetaMath.polylogOfSmallArgument(fApfloat.longValue(),
-            ApcomplexNum.precisionOfParts(((INumber) arg2).apcomplexValue(), h().precision()));
+        Apcomplex z =
+            ApcomplexNum.precisionOfParts(((INumber) arg2).apcomplexValue(), h().precision());
+        Apcomplex series = ApcomplexZetaMath.polylogOfSmallArgument(fApfloat.longValue(), z);
         if (series != null) {
           return arg2 instanceof IReal ? valueOf(series.real()) : F.complexNum(series);
+        }
+        // the inversion formula for |z| >= 4/3; real below -4/3, below the cut above 4/3
+        Apcomplex inversion = ApcomplexZetaMath.polylogOfLargeArgument(fApfloat.longValue(), z);
+        if (inversion != null) {
+          if (arg2 instanceof IReal) {
+            return ((IReal) arg2).isNegative() ? valueOf(inversion.real())
+                : F.complexNum(inversion.real(), polyLogImaginaryPartOnCut(z.real()));
+          }
+          return F.complexNum(inversion);
         }
       }
       if (arg2 instanceof IReal && ((IReal) arg2).isLE(F.C1)) {
@@ -2736,7 +2745,14 @@ public class ApfloatNum implements INum {
       }
 
       try {
-        return F.complexNum(h().polylog(fApfloat, ((INumber) arg2).apcomplexValue()));
+        Apcomplex value = h().polylog(fApfloat, ((INumber) arg2).apcomplexValue());
+        if (arg2 instanceof IReal && !((IReal) arg2).isLE(F.C1)) {
+          // the imaginary part may lie far below the precision of the real part near z == 1
+          Apfloat imaginary = polyLogImaginaryPartOnCut(((IReal) arg2).apfloatValue());
+          return imaginary.signum() == 0 ? valueOf(value.real())
+              : F.complexNum(value.real(), imaginary);
+        }
+        return F.complexNum(value);
       } catch (LossOfPrecisionException lope) {
         // Complete loss of precision
       } catch (InfiniteExpansionException iee) {
@@ -2745,6 +2761,22 @@ public class ApfloatNum implements INum {
       }
     }
     return INum.super.polyLog(arg2);
+  }
+
+  /**
+   * The imaginary part <code>-Pi*Log(x)^(s-1)/Gamma(s)</code> of <code>PolyLog(s, x)</code> of
+   * this real order <code>s</code> below the branch cut <code>x &gt; 1</code>.
+   *
+   * @param x a real number greater than <code>1</code>
+   * @return the imaginary part, <code>0</code> for an order <code>0, -1, -2, ...</code>
+   */
+  private Apfloat polyLogImaginaryPartOnCut(Apfloat x) {
+    if (fApfloat.signum() <= 0 && fApfloat.isInteger()) {
+      return Apfloat.ZERO;
+    }
+    FixedPrecisionApfloatHelper h = h();
+    Apfloat logPower = h.pow(h.log(x), h.subtract(fApfloat, Apfloat.ONE));
+    return h.negate(h.divide(h.multiply(h.pi(), logPower), h.gamma(fApfloat)));
   }
 
   @Override
