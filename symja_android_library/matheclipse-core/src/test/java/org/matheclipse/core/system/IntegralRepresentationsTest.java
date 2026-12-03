@@ -320,7 +320,7 @@ public class IntegralRepresentationsTest extends ExprEvaluatorTestCase {
         "Integrate(x^2*BesselJ(1,x)*BesselY(1,2*x),{x,0,Infinity},Method->MeijerConvolution)");
     // not integrable at the origin
     check("Integrate(BesselJ(0,x)*BesselJ(0,3*x)/x^3, {x,0,Infinity}, Method->\"MeijerConvolution\")", //
-        "Integrate(BesselJ(0,x)*BesselJ(0,3*x)/x^3,{x,0,Infinity},Method->MeijerConvolution)");
+        "Integrate((BesselJ(0,x)*BesselJ(0,3*x))/x^3,{x,0,Infinity},Method->MeijerConvolution)");
     // real poles on the path: Re(-4) > 0 is refuted
     check("Integrate(Cos(a*x)/(x^2-4), {x,0,Infinity}, Assumptions->a>0, Method->\"MeijerConvolution\")", //
         "Integrate(Cos(a*x)/(-4+x^2),{x,0,Infinity},Assumptions->a>0,Method->MeijerConvolution)");

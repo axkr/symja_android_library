@@ -14,6 +14,7 @@
 package org.matheclipse.core.parser;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Locale;
 import org.matheclipse.core.basic.Config;
@@ -1733,7 +1734,35 @@ public class ExprParser extends Scanner {
     if (fDeterminePrecision) {
       fEngine.setDeterminePrecision(temp, true);
     }
+    cacheHashCodes(temp);
     return temp;
+  }
+
+  /**
+   * Compute the hash code of every compound subexpression of the parsed input. The evaluation sorts
+   * the arguments of an <code>Orderless</code> expression in place only while its hash code isn't
+   * computed, see {@link EvalEngine#evalAttributes(ISymbol, IASTMutable)}. The input is still held
+   * by the caller - as the right-hand side of <code>Set</code>, a <code>Function</code> body, the
+   * held argument of <code>RecurrenceTable</code> or <code>Hold</code> - so it must not be
+   * reordered by its own evaluation.
+   */
+  private static void cacheHashCodes(final IExpr expr) {
+    if (!(expr instanceof IAST)) {
+      return;
+    }
+    final ArrayDeque<IAST> stack = new ArrayDeque<IAST>();
+    stack.push((IAST) expr);
+    while (!stack.isEmpty()) {
+      final IAST ast = stack.pop();
+      final int size = ast.size();
+      for (int i = 0; i < size; i++) {
+        final IExpr arg = ast.get(i);
+        if (arg instanceof IAST) {
+          stack.push((IAST) arg);
+        }
+      }
+      ast.hashCode();
+    }
   }
 
   private IExpr parseArguments(IExpr head) {

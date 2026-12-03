@@ -58,7 +58,7 @@ public class ResidueIntegrationTest extends ExprEvaluatorTestCase {
         "1/5*(-Pi-Log(2))");
     // a pole of order 2 has no principal value
     check("Integrate(1/((x-2)^2*(x^2+1)), {x,0,Infinity}, PrincipalValue->True)", //
-        "Integrate(1/((-2+x)^2*(1+x^2)),{x,0,Infinity},PrincipalValue->True)");
+        "Integrate(1/((2-x)^2*(1+x^2)),{x,0,Infinity},PrincipalValue->True)");
   }
 
   @Test

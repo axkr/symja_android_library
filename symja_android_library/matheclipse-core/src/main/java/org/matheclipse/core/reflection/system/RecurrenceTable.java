@@ -631,7 +631,12 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
-    IExpr arg1 = engine.evaluate(ast.arg1());
+    final IExpr evaluatedEquations = engine.evaluateNIL(ast.arg1());
+    if (evaluatedEquations.isPresent()) {
+      // the equations are evaluated first: a table which can't be computed shows them evaluated
+      return ast.setAtCopy(1, evaluatedEquations);
+    }
+    final IExpr arg1 = ast.arg1();
     IAST equations;
     if (arg1.isList() || arg1.isAnd()) {
       equations = (IAST) arg1;
@@ -759,9 +764,15 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
     if (conditions.size() != totalOrder) {
       // The number of constraints or initial conditions given, `1`, should be the same as the
       // total order of the system, `2`.
-      return Errors.printMessage(S.RecurrenceTable, "rtnc",
+      Errors.printMessage(S.RecurrenceTable, "rtnc",
           F.list(F.ZZ(conditions.size()), F.ZZ(totalOrder)), engine);
+      if (conditions.size() < totalOrder) {
+        return F.NIL;
+      }
+      // more conditions than needed: the table is still computed if the recurrence agrees with
+      // the conditions on later indices
     }
+    final boolean overdetermined = conditions.size() > totalOrder;
 
     try {
       List<Map<Integer, IExpr>> values = initialValues(conditions, heads, engine);
@@ -802,6 +813,16 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
                 break;
               }
               headValues.put(next[h], value);
+            } else if (overdetermined) {
+              IExpr value = step(byHead[h], next[h], n, values, engine);
+              if (value.isNIL()) {
+                break;
+              }
+              IExpr difference = engine.evaluate(F.Subtract(value, headValues.get(next[h])));
+              if (!difference.isZero() && !S.PossibleZeroQ.ofQ(engine, difference)) {
+                // a condition contradicts the recurrence
+                return F.NIL;
+              }
             }
             next[h]++;
             progress = true;

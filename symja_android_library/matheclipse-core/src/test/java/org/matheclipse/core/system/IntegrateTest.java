@@ -552,9 +552,31 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
         "-3+Pi");
     check("Integrate(Sign(Sin(x)), {x,0,10})", //
         "-10+4*Pi");
-    // the jumps of Floor aren't found as break points
+    // the jumps of Floor, Ceiling, Round, FractionalPart of a linear argument are break points
     check("Integrate(Abs(Floor(x)-1), {x,0,3})", //
-        "Integrate(Abs(-1+Floor(x)),{x,0,3})");
+        "2");
+    check("Integrate(Floor(x), {x,0,3})", //
+        "3");
+    check("Integrate(Floor(2*x+1/3)*x, {x,-1,2})", //
+        "139/24");
+    check("Integrate(Round(x), {x,0,3})", //
+        "9/2");
+    check("Integrate(FractionalPart(x), {x,-1,5/2})", //
+        "5/8");
+    check("Integrate(Ceiling(x/3)^2, {x,0,7})", //
+        "24");
+    check("Integrate(Sign(Floor(x)-2)*x, {x,0,4})", //
+        "3/2");
+    check("Integrate(UnitStep(Floor(x)-1)*x, {x,0,3})", //
+        "4");
+    // jumps of a polynomial argument: the zeros of x^2-k
+    check("Integrate(Floor(x^2), {x,0,2})", //
+        "5-Sqrt(2)-Sqrt(3)");
+    check("Integrate(Round(x^2-x), {x,-1,2})", //
+        "6-Sqrt(3)-Sqrt(7)");
+    // infinitely many jumps
+    check("Integrate(Floor(x), {x,0,Infinity})", //
+        "Integrate(Floor(x),{x,0,Infinity})");
     check("Integrate(HeavisideTheta(x-1)*x^2, {x,0,3})", //
         "26/3");
     check("Integrate(Sign(x-1/2)*x, {x,0,1})", //
@@ -622,9 +644,27 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
         "Integrate(UnitStep(-a+x)*UnitStep(-b+x),{x,0,1})");
     check("Integrate(Piecewise({{x, x<a && a>1/2}}, 0), {x,0,1})", //
         "Integrate(Piecewise({{x,x<a&&a>1/2}},0),{x,0,1})");
-    // a divergent piece
+    // a piece which doesn't converge: Integrate::idiv for the whole integral
+    // Integrate: Integral of 1/Abs(x) does not converge on {x,-1,1}.
     check("Integrate(Abs(1/x),{x,-1,1})", //
-        "Integrate(Abs(1/x),{x,-1,1})");
+        "Integrate(1/Abs(x),{x,-1,1})");
+    check("Integrate(1/Abs(x),{x,0,2})", //
+        "Integrate(1/Abs(x),{x,0,2})");
+    check("Integrate(Sign(x)/x,{x,-3,1})", //
+        "Integrate(Sign(x)/x,{x,-3,1})");
+    check("Integrate(UnitStep(x)/x,{x,-2,1})", //
+        "Integrate(UnitStep(x)/x,{x,-2,1})");
+    check("Integrate(x-Abs(1/x),{x,-1,1})", //
+        "Integrate(x-1/Abs(x),{x,-1,1})");
+    check("Integrate(UnitStep(x-1),{x,0,Infinity})", //
+        "Integrate(UnitStep(-1+x),{x,0,Infinity})");
+    // pieces which diverge to Infinity and -Infinity, and a pole inside a piece
+    check("Integrate(Abs(x)/x^3,{x,-1,1})", //
+        "Integrate(Abs(x)/x^3,{x,-1,1})");
+    check("Integrate(Abs(x)/(x-1/3)^2,{x,-1,1})", //
+        "Integrate(Abs(x)/(1/3-x)^2,{x,-1,1})");
+    check("Integrate(Abs(x)/(x-1/2),{x,-1,1})", //
+        "Integrate(Abs(x)/(-1/2+x),{x,-1,1})");
   }
 
   @Test
@@ -1303,7 +1343,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     // -ExpIntegralEi(-1)+ExpIntegralEi(1)
     // message - Integrate: Integral of 1/Sin(x) does not converge on {x,-1,1}.
     check("Integrate(1/Sin(x),{x,-1,1})", //
-        "Integrate(1/Sin(x),{x,-1,1})");
+        "Integrate(Csc(x),{x,-1,1})");
     // message - Integrate: Integral of E^x/x does not converge on {x,-1,1}.
     check("Integrate(Exp(x)/x,{x,-1,1})", //
         "Integrate(E^x/x,{x,-1,1})");
@@ -1340,7 +1380,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     check("NIntegrate(Abs(1/(x-1/3)),{x,0,1})", //
         "NIntegrate(Abs(1/(x-1/3)),{x,0,1})");
     check("N(Integrate(Abs(1/x),{x,-1,1}))", //
-        "Integrate(Abs(1/x),{x,-1,1})");
+        "Integrate(1/Abs(x),{x,-1,1})");
     check("NIntegrate(1/x^2,{x,-1,1})", //
         "NIntegrate(1/x^2,{x,-1,1})");
   }
@@ -1373,7 +1413,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     check("Integrate(Boole(True)*x,{x,100,200})", //
         "15000");
     check("Integrate(Boole(True)*x,{x,-Infinity,Infinity})", //
-        "Integrate(Boole(True)*x,{x,-Infinity,Infinity})");
+        "Integrate(x,{x,-Infinity,Infinity})");
     check("Integrate(Boole(False)*x,{x,-Infinity,Infinity})", //
         "0");
     check("Integrate(Boole(65<=x<=80||100<=x<=200)*x,{x,-Infinity,Infinity})", //
@@ -1748,8 +1788,18 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     // the limits in reverse order
     check("Integrate(Abs(x-b), {x,0,3*b}, Assumptions->b<0)", //
         "-5/2*b^2");
+    // the order of the limits isn't known: constant factors are taken out of Abs and Sign
     check("Integrate(Abs(x-b), {x,0,3*b})", //
-        "Integrate(Abs(-b+x),{x,0,3*b})");
+        "5/2*b*Abs(b)");
+    check("Integrate(x*Sign(x-2*c), {x,c,5*c})", //
+        "9*c^2*Sign(c)");
+    check("Integrate(Abs(x-b)*x, {x,-b,2*b})", //
+        "1/6*b^2*Abs(b)");
+    // UnitStep(b*(3*t-1)) == UnitStep(b)*UnitStep(3*t-1) + UnitStep(-b)*UnitStep(1-3*t)
+    check("Integrate(UnitStep(x-b), {x,0,3*b})", //
+        "b*UnitStep(-b)+2*b*UnitStep(b)");
+    check("Integrate(x*UnitStep(x-c), {x,-c,2*c})", //
+        "3/2*c^2*UnitStep(c)");
     check("Integrate(Sign(x-2*b), {x,0,3*b}, Assumptions->b>0)", //
         "-b");
     check("Integrate(Min(x,b), {x,0,4*b}, Assumptions->b>0)", //

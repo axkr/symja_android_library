@@ -710,6 +710,15 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           }
         }
       }
+      if (argSize == 2 && arg1Holdall.isFree(IExpr::isInexactNumber, true)) {
+        // The integrand is evaluated before the methods are tried, as the limits above: an
+        // integral which stays unevaluated shows its evaluated integrand, and the methods run once,
+        // on the evaluated integral. An inexact integrand is rationalized first, below.
+        final IExpr integrand = engine.evaluateNIL(arg1Holdall);
+        if (integrand.isPresent()) {
+          return holdallAST.setAtCopy(1, integrand);
+        }
+      }
       final IExpr a1 = AbstractFractionSym.rationalize(arg1Holdall, false).orElse(arg1Holdall);
       IExpr arg1 = engine.evaluateNIL(a1);
       if (arg1.isPresent()) {
@@ -808,6 +817,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             // active branches piece by piece
             IExpr pieces = PiecewiseIntegration.integrate(arg1, xList.arg1(), xList.arg2(),
                 xList.arg3(), engine);
+            if (pieces == PiecewiseIntegration.DIVERGENT) {
+              // Integral of `1` does not converge on `2`.
+              return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
+            }
             if (pieces.isPresent()) {
               return pieces;
             }

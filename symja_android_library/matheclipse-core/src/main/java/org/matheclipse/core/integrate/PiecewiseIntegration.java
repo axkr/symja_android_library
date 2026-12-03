@@ -56,6 +56,12 @@ public final class PiecewiseIntegration {
   /** Two break points closer than this (relative) are the same point. */
   private static final double EPSILON = 1.0e-12;
 
+  /**
+   * The result of {@link #integrate(IExpr, IExpr, IExpr, IExpr, EvalEngine)} if a piece of the
+   * integral doesn't converge. Compared by identity.
+   */
+  public static final IExpr DIVERGENT = F.stringx("Integrate::idiv");
+
   /** The symbolic break point found while collecting the break points. */
   private static final class SymbolicPoint {
     /** The break point, linear in {@link #parameter}. */
@@ -102,7 +108,7 @@ public final class PiecewiseIntegration {
    *
    * @return {@link F#NIL} if <code>f</code> isn't piecewise defined in <code>x</code>, a limit
    *         isn't numeric, the break points can't be determined or one of the pieces can't be
-   *         integrated
+   *         integrated; {@link #DIVERGENT} if a piece doesn't converge
    */
   public static IExpr integrate(IExpr f, IExpr x, IExpr lower, IExpr upper, EvalEngine engine) {
     if (!x.isSymbol()) {
@@ -130,7 +136,9 @@ public final class PiecewiseIntegration {
       if (low > up) {
         // Integrate(f, {x, b, a}) == -Integrate(f, {x, a, b})
         IExpr reversed = integrate(f, x, upper, lower, engine);
-        return reversed.isPresent() ? engine.evaluate(F.Negate(reversed)) : F.NIL;
+        return reversed.isPresent() && reversed != DIVERGENT
+            ? engine.evaluate(F.Negate(reversed))
+            : reversed;
       }
       TreeMap<Double, IExpr> points = new TreeMap<Double, IExpr>();
       points.put(low, lower);
@@ -180,13 +188,21 @@ public final class PiecewiseIntegration {
       IExpr length = engine.evaluate(F.Subtract(upper, lower));
       if (length.isNegativeResult()) {
         IExpr reversed = withNumericLimits(f, x, upper, lower, engine);
-        return reversed.isPresent() ? engine.evaluate(F.Negate(reversed)) : F.NIL;
-      }
-      if (!length.isPositiveResult()) {
-        return F.NIL;
+        return reversed.isPresent() && reversed != DIVERGENT
+            ? engine.evaluate(F.Negate(reversed))
+            : reversed;
       }
       transformed = F.Times(length, F.subst(f, x, F.Plus(lower, F.Times(length, t))));
       newUpper = F.C1;
+      if (!length.isPositiveResult()) {
+        // The substitution holds for both signs of the length. The factors free of t are taken
+        // out of Abs and Sign, so that their branches are decided by t alone:
+        // Abs(3*b*t-b) == Abs(b)*Abs(3*t-1).
+        transformed = separateConstantFactors(engine.evaluate(transformed), t, engine);
+        if (transformed.isNIL()) {
+          return F.NIL;
+        }
+      }
     }
     transformed = engine.evaluate(transformed);
     if (!isPiecewiseIn(transformed, t)) {
@@ -194,6 +210,53 @@ public final class PiecewiseIntegration {
     }
     IExpr result = integrate(transformed, t, F.C0, newUpper, engine);
     return result.isPresent() && result.isFree(t, true) ? result : F.NIL;
+  }
+
+  /**
+   * <code>Abs(c*u)</code> as <code>Abs(c)*Abs(u)</code> and <code>Sign(c*u)</code> as
+   * <code>Sign(c)*Sign(u)</code> (also for <code>RealAbs, RealSign</code>) for the factors
+   * <code>c</code> of the argument which are free of <code>t</code>. <code>UnitStep(c*u)</code> is
+   * <code>UnitStep(c)*UnitStep(u) + UnitStep(-c)*UnitStep(-u)</code> (also for
+   * <code>HeavisideTheta</code>) up to the zeros of <code>c*u</code>, which don't change the
+   * integral.
+   *
+   * @return {@link F#NIL} if a piecewise defined function of <code>t</code> still has a parameter
+   *         in its argument afterwards
+   */
+  private static IExpr separateConstantFactors(IExpr f, IExpr t, EvalEngine engine) {
+    IExpr separated = F.subst(f, e -> {
+      if (e.isAST1() && !e.isFree(t) && (e.isAST(S.Abs) || e.isAST(S.RealAbs)
+          || e.isAST(S.Sign) || e.isAST(S.RealSign) || e.isAST(S.UnitStep)
+          || e.isAST(S.HeavisideTheta))) {
+        IExpr factored = engine.evaluate(F.Factor(((IAST) e).arg1()));
+        if (!factored.isTimes()) {
+          return F.NIL;
+        }
+        IASTAppendable constant = F.TimesAlloc(factored.argSize());
+        IASTAppendable variable = F.TimesAlloc(factored.argSize());
+        for (IExpr factor : (IAST) factored) {
+          (factor.isFree(t) ? constant : variable).append(factor);
+        }
+        if (constant.argSize() == 0) {
+          return F.NIL;
+        }
+        IExpr head = e.head();
+        IExpr c = constant.oneIdentity1();
+        IExpr u = variable.oneIdentity1();
+        if (head == S.UnitStep || head == S.HeavisideTheta) {
+          return F.Plus(F.Times(F.unaryAST1(head, c), F.unaryAST1(head, u)),
+              F.Times(F.unaryAST1(head, F.Negate(c)), F.unaryAST1(head, F.Negate(u))));
+        }
+        return F.Times(F.unaryAST1(head, c), F.unaryAST1(head, u));
+      }
+      return F.NIL;
+    });
+    separated = engine.evaluate(separated);
+    if (separated.has(e -> e.isAST() && isPiecewiseHead(e.head()) && !e.isFree(t)
+        && hasVariables(F.subst(e, t, F.C0)), true)) {
+      return F.NIL;
+    }
+    return separated;
   }
 
   /**
@@ -288,7 +351,8 @@ public final class PiecewiseIntegration {
    *        branches (a symbolic node is represented by a numeric value in its case)
    * @param parameterRules the rule <code>{a -&gt; value}</code> for the parameter of a symbolic
    *        break point, or the empty list
-   * @return {@link F#NIL} if a piece can't be integrated
+   * @return {@link F#NIL} if a piece can't be integrated, {@link #DIVERGENT} if a piece doesn't
+   *         converge
    */
   private static IExpr integratePieces(IExpr f, IExpr x, List<IExpr> nodes,
       List<IExpr> representatives, IAST parameterRules, EvalEngine engine) {
@@ -299,14 +363,63 @@ public final class PiecewiseIntegration {
       if (piece.isNIL()) {
         return F.NIL;
       }
-      // a piece which diverges is left to the other methods, which report it
       IExpr integral = engine.evalQuiet(F.Integrate(piece, F.list(x, nodes.get(i - 1), nodes.get(i))));
       if (!integral.isFreeAST(S.Integrate) || !integral.isSpecialsFree()) {
-        return F.NIL;
+        // a piece which doesn't converge makes the whole integral diverge, even if another piece
+        // diverges with the opposite sign; any other piece which can't be integrated is left to
+        // the other methods
+        return isDivergentPiece(piece, x, nodes.get(i - 1), nodes.get(i), engine) ? DIVERGENT
+            : F.NIL;
       }
       sum.append(integral);
     }
     return engine.evaluate(sum.oneIdentity0());
+  }
+
+  /**
+   * Whether the integral of <code>piece</code> over <code>(a, b)</code> doesn't converge. The
+   * interval is split at the real poles of <code>piece</code>; the integral diverges if its
+   * antiderivative has an infinite one-sided limit at the end of a sub-interval.
+   *
+   * @return <code>false</code> if the divergence can't be shown
+   */
+  private static boolean isDivergentPiece(IExpr piece, IExpr x, IExpr a, IExpr b,
+      EvalEngine engine) {
+    final double low = limitValue(a);
+    final double up = limitValue(b);
+    if (Double.isNaN(low) || Double.isNaN(up)) {
+      return false;
+    }
+    IExpr denominator = engine.evaluate(F.Denominator(engine.evaluate(F.Together(piece))));
+    TreeMap<Double, IExpr> ends = new TreeMap<Double, IExpr>();
+    ends.put(low, a);
+    ends.put(up, b);
+    SymbolicPoint symbolic = new SymbolicPoint();
+    if (!addZeros(denominator, x, a, b, low, up, ends, symbolic, engine)
+        || symbolic.point.isPresent()) {
+      return false;
+    }
+    IExpr antiderivative = engine.evalQuiet(F.Integrate(piece, x));
+    if (!antiderivative.isFreeAST(S.Integrate)) {
+      return false;
+    }
+    List<IExpr> nodes = new ArrayList<IExpr>(ends.values());
+    for (int i = 1; i < nodes.size(); i++) {
+      engine.checkTimeLimit();
+      if (isInfiniteLimit(antiderivative, x, nodes.get(i - 1), "FromAbove", engine)
+          || isInfiniteLimit(antiderivative, x, nodes.get(i), "FromBelow", engine)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the one-sided limit of <code>g</code> for <code>x -&gt; point</code> is infinite. */
+  private static boolean isInfiniteLimit(IExpr g, IExpr x, IExpr point, String direction,
+      EvalEngine engine) {
+    IExpr limit = engine.evalQuiet(F.Limit(g, F.Rule(x, point),
+        F.Rule(S.Direction, F.stringx(direction))));
+    return limit.isDirectedInfinity();
   }
 
   /**
@@ -563,7 +676,7 @@ public final class PiecewiseIntegration {
     for (int c = 0; c < representatives.size(); c++) {
       IExpr value = caseValue(f, x, numericNodes, p, a, alpha, beta, representatives.get(c),
           insertAt.get(c), engine);
-      if (value.isNIL()) {
+      if (value.isNIL() || value == DIVERGENT) {
         return F.NIL;
       }
       values.add(engine.evaluate(F.Together(F.Expand(value))));
@@ -701,7 +814,17 @@ public final class PiecewiseIntegration {
   private static boolean isPiecewiseHead(IExpr head) {
     return head == S.Piecewise || head == S.UnitStep || head == S.HeavisideTheta
         || head == S.Abs || head == S.RealAbs || head == S.Sign || head == S.RealSign
-        || head == S.Max || head == S.Min;
+        || head == S.Max || head == S.Min || isStepHead(head);
+  }
+
+  /**
+   * The step functions <code>Floor, Ceiling, Round, IntegerPart, FractionalPart</code>: they jump
+   * where their argument is an integer (a half-integer for <code>Round</code>) and are constant
+   * (<code>FractionalPart(u)</code>: <code>u</code> plus a constant) between the jumps.
+   */
+  private static boolean isStepHead(IExpr head) {
+    return head == S.Floor || head == S.Ceiling || head == S.Round || head == S.IntegerPart
+        || head == S.FractionalPart;
   }
 
   /**
@@ -780,9 +903,125 @@ public final class PiecewiseIntegration {
    * piecewise defined function which contains one of them has break points which aren't found.
    */
   private static boolean hasJumps(IExpr u, IExpr x) {
-    return u.has(e -> e.isAST() && !e.isFree(x) && (e.head() == S.Floor || e.head() == S.Ceiling
-        || e.head() == S.Round || e.head() == S.IntegerPart || e.head() == S.FractionalPart
-        || e.head() == S.Mod || e.head() == S.Quotient), true);
+    return u.has(e -> e.isAST() && !e.isFree(x) && (isStepHead(e.head()) || e.head() == S.Mod
+        || e.head() == S.Quotient), true);
+  }
+
+  /**
+   * An argument <code>u</code> which depends on <code>x</code> only through step functions, like
+   * <code>Floor(x)-1</code>, is constant between their jumps: its break points are these jumps.
+   *
+   * @return <code>false</code> if <code>u</code> has another form or a jump can't be located
+   */
+  private static boolean addStepArgumentJumps(IExpr u, IExpr x, IExpr lower, IExpr upper,
+      double low, double up, TreeMap<Double, IExpr> points, SymbolicPoint symbolic,
+      EvalEngine engine) {
+    if (!F.subst(u, e -> e.isAST() && isStepHead(e.head()) && !e.isFree(x) ? F.C0 : F.NIL)
+        .isFree(x)) {
+      return false;
+    }
+    if (u.has(e -> e.isAST() && (e.head() == S.Mod || e.head() == S.Quotient) && !e.isFree(x),
+        true)) {
+      return false;
+    }
+    return collectBreakPoints(u, x, lower, upper, low, up, points, symbolic, engine);
+  }
+
+  /**
+   * The jumps of a step function with a polynomial argument <code>u</code> with numeric
+   * coefficients inside the finite interval <code>(low, up)</code>: the points where
+   * <code>u</code> is an integer, or a half-integer if <code>halfIntegers</code> is set.
+   *
+   * @return <code>false</code> if <code>u</code> has another form, the interval isn't finite or
+   *         there are too many jumps
+   */
+  private static boolean addJumps(IExpr u, IExpr x, boolean halfIntegers, IExpr lower,
+      IExpr upper, double low, double up, TreeMap<Double, IExpr> points, EvalEngine engine) {
+    if (u.isFree(x)) {
+      return !hasVariables(u);
+    }
+    if (Double.isInfinite(low) || Double.isInfinite(up) || !u.isPolynomial(F.list(x))) {
+      return false;
+    }
+    if (!engine.evaluate(F.Exponent(u, x)).isOne()) {
+      return addPolynomialJumps(u, x, halfIntegers, lower, upper, low, up, points, engine);
+    }
+    final IExpr p = engine.evaluate(F.Coefficient(u, x, F.C1));
+    final IExpr q = engine.evaluate(F.Coefficient(u, x, F.C0));
+    if (!p.isNumericFunction(true) || !p.isRealResult() || !q.isNumericFunction(true)
+        || !q.isRealResult() || p.isZero()) {
+      return false;
+    }
+    final double pValue = p.evalf();
+    final double qValue = q.evalf();
+    final double offset = halfIntegers ? 0.5 : 0.0;
+    final double first = Math.min(pValue * low, pValue * up) + qValue - offset;
+    final double last = Math.max(pValue * low, pValue * up) + qValue - offset;
+    final double kStart = Math.ceil(first);
+    final double kEnd = Math.floor(last);
+    if (kEnd - kStart + 1 + points.size() > MAX_BREAK_POINTS) {
+      return false;
+    }
+    final IExpr shift = halfIntegers ? F.C1D2 : F.C0;
+    for (long k = (long) kStart; k <= (long) kEnd; k++) {
+      engine.checkTimeLimit();
+      IExpr point = engine.evaluate(F.Divide(F.Subtract(F.Plus(F.ZZ(k), shift), q), p));
+      double value = point.evalf();
+      if (low < value && value < up && !containsPoint(points, value)) {
+        points.put(value, point);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The jumps of a step function with a polynomial argument <code>u</code> of degree 2 or more:
+   * the range of <code>u</code> on <code>[low, up]</code> is spanned by its values at the ends and
+   * at the zeros of its derivative, and every integer (half-integer) <code>k</code> in that range
+   * adds the zeros of <code>u-k</code>.
+   *
+   * @return <code>false</code> if <code>u</code> has symbolic coefficients, a zero can't be located
+   *         or there are too many jumps
+   */
+  private static boolean addPolynomialJumps(IExpr u, IExpr x, boolean halfIntegers, IExpr lower,
+      IExpr upper, double low, double up, TreeMap<Double, IExpr> points, EvalEngine engine) {
+    if (hasVariables(F.subst(u, x, F.C0)) || hasVariables(lower) || hasVariables(upper)) {
+      return false;
+    }
+    TreeMap<Double, IExpr> extrema = new TreeMap<Double, IExpr>();
+    extrema.put(low, lower);
+    extrema.put(up, upper);
+    SymbolicPoint symbolic = new SymbolicPoint();
+    if (!addZeros(engine.evaluate(F.D(u, x)), x, lower, upper, low, up, extrema, symbolic,
+        engine) || symbolic.point.isPresent()) {
+      return false;
+    }
+    double min = Double.POSITIVE_INFINITY;
+    double max = Double.NEGATIVE_INFINITY;
+    for (IExpr extremum : extrema.values()) {
+      double value = engine.evalDouble(F.subst(u, x, extremum));
+      if (Double.isNaN(value) || Double.isInfinite(value)) {
+        return false;
+      }
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    final IExpr shift = halfIntegers ? F.C1D2 : F.C0;
+    final double offset = halfIntegers ? 0.5 : 0.0;
+    final double kStart = Math.ceil(min - offset);
+    final double kEnd = Math.floor(max - offset);
+    if (kEnd - kStart + 1 + points.size() > MAX_BREAK_POINTS) {
+      return false;
+    }
+    for (long k = (long) kStart; k <= (long) kEnd; k++) {
+      engine.checkTimeLimit();
+      IExpr level = engine.evaluate(F.Subtract(u, F.Plus(F.ZZ(k), shift)));
+      if (!addZeros(level, x, lower, upper, low, up, points, symbolic, engine)
+          || symbolic.point.isPresent()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -854,6 +1093,9 @@ public final class PiecewiseIntegration {
           }
         }
       }
+    } else if (isStepHead(head)) {
+      return ast.isAST1()
+          && addJumps(ast.arg1(), x, head == S.Round, lower, upper, low, up, points, engine);
     } else if (ast.isAST(S.Boole, 2)) {
       return addComparisonPoints(ast.arg1(), x, lower, upper, low, up, points, symbolic, engine);
     } else if (head == S.Piecewise) {
@@ -939,8 +1181,10 @@ public final class PiecewiseIntegration {
       // a sign which depends on a parameter alone could change inside a sub-interval of it
       return !hasVariables(u);
     }
-    if (hasJumps(u, x)
-        || !addTrigPoles(u, x, lower, upper, low, up, points, symbolic, engine)) {
+    if (hasJumps(u, x)) {
+      return addStepArgumentJumps(u, x, lower, upper, low, up, points, symbolic, engine);
+    }
+    if (!addTrigPoles(u, x, lower, upper, low, up, points, symbolic, engine)) {
       return false;
     }
     IExpr together = engine.evaluate(F.Together(u));
@@ -1117,12 +1361,26 @@ public final class PiecewiseIntegration {
     }
     IAST rewritten = result.orElse(ast);
     IExpr head = rewritten.head();
+    if (rewritten.isFree(x)) {
+      // the arguments became constants, like Abs(-1+Floor(x)) == Abs(0) between 1 and 2
+      return rewritten;
+    }
     if ((head == S.Abs || head == S.RealAbs) && rewritten.isAST1()) {
       int sign = sign(rewritten.arg1(), rules, engine);
       if (sign == 0) {
         return F.NIL;
       }
       return sign > 0 ? rewritten.arg1() : F.Negate(rewritten.arg1());
+    }
+    if (isStepHead(head) && rewritten.isAST1()) {
+      // constant between the jumps; FractionalPart(u) == u - IntegerPart(u)
+      final IExpr stepHead = head == S.FractionalPart ? S.IntegerPart : head;
+      IExpr value =
+          engine.evaluate(F.unaryAST1(stepHead, substitute(rewritten.arg1(), rules)));
+      if (!value.isInteger()) {
+        return F.NIL;
+      }
+      return head == S.FractionalPart ? F.Subtract(rewritten.arg1(), value) : value;
     }
     if ((head == S.Sign || head == S.RealSign) && rewritten.isAST1()) {
       int sign = sign(rewritten.arg1(), rules, engine);

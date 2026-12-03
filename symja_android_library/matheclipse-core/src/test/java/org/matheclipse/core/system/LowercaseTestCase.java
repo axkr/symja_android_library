@@ -18870,7 +18870,14 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // RecurrenceTable: The number of constraints or initial conditions given, 2, should be the
     // same as the total order of the system, 1.
     check("RecurrenceTable({h(k+1)==2*h(k), h(0)==1, h(1)==2}, h, {k,0,3})", //
-        "RecurrenceTable({h(1+k)==2*h(k),h(0)==1,h(1)==2},h,{k,0,3})");
+        "{1,2,4,8}");
+    check("RecurrenceTable({g(k+1)==3*g(k), g(0)==2, g(2)==18}, g, {k,0,3})", //
+        "{2,6,18,54}");
+    // an extra condition which contradicts the recurrence
+    check("RecurrenceTable({g(k+1)==3*g(k), g(0)==2, g(2)==10}, g, {k,0,3})", //
+        "RecurrenceTable({g(1+k)==3*g(k),g(0)==2,g(2)==10},g,{k,0,3})");
+    check("RecurrenceTable({g(k+1)==3*g(k), g(1)==5, g(0)==2}, g, {k,0,3})", //
+        "RecurrenceTable({g(1+k)==3*g(k),g(1)==5,g(0)==2},g,{k,0,3})");
   }
 
   @Test
@@ -22787,7 +22794,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "-Catalan");
     // a forced method isn't overridden by the zeta stage
     check("Integrate(u^2*Log(u)^2/(1 - u^3), {u, 0, 1}, Method -> \"DiffUnderInt\")", //
-        "Integrate(u^2*Log(u)^2/(1-u^3),{u,0,1},Method->DiffUnderInt)");
+        "Integrate((u^2*Log(u)^2)/(1-u^3),{u,0,1},Method->DiffUnderInt)");
   }
 
   @Test
@@ -29415,6 +29422,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMax() {
+    // the arguments of an unevaluated call are sorted, also when they are already evaluated
+    check("Max(2*y, 5 - y)", //
+        "Max(5-y,2*y)");
+    check("Max(2*y, 5 - y) == Max(5 - y, 2*y)", //
+        "True");
+    check("Min(y^2, 7)", //
+        "Min(7,y^2)");
 
     check("Refine(Max(Infinity,x), x>0)", //
         "Infinity");
@@ -39647,7 +39661,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testSet() {
     check("a=a+1", //
-        "Hold(a=1+a)", //
+        "Hold(a=a+1)", //
         "Recursion depth of 256 exceeded during evaluation of Plus.");
     check("aVar=10", //
         "10");

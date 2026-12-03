@@ -788,7 +788,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("InverseFunction(#*a^#*d &)", //
         "ProductLog((#1*Log(a))/d)/Log(a)&");
     check("InverseFunction(#^2+2^# &)", //
-        "InverseFunction(2^#1+#1^2&)");
+        "InverseFunction(#1^2+2^#1&)");
   }
 
   @Test

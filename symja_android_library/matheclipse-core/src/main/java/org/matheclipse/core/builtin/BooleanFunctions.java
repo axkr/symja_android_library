@@ -3663,10 +3663,15 @@ public final class BooleanFunctions {
         evaled = true;
       }
       if (dummyEvaled.isAST(getDummySymbol())) {
-        copy = (IASTMutable) dummyEvaled;
-        copy.set(0, S.Max);
+        if (dummyEvaled == copy) {
+          copy.set(0, S.Max);
+        } else {
+          // an evaluated result may be shared: change the head of a copy
+          copy = ((IAST) dummyEvaled).setAtCopy(0, S.Max);
+        }
         // CPD-ON
         ast = copy;
+        evaled = evaled || argumentsReordered(ast, original);
         if (ast.isAST0()) {
           return F.CNInfinity;
         }
@@ -3801,10 +3806,15 @@ public final class BooleanFunctions {
         evaled = true;
       }
       if (dummyEvaled.isAST(getDummySymbol())) {
-        copy = (IASTMutable) dummyEvaled;
-        copy.set(0, S.Min);
+        if (dummyEvaled == copy) {
+          copy.set(0, S.Min);
+        } else {
+          // an evaluated result may be shared: change the head of a copy
+          copy = ((IAST) dummyEvaled).setAtCopy(0, S.Min);
+        }
         // CPD-ON
         ast = copy;
+        evaled = evaled || argumentsReordered(ast, original);
         if (ast.isAST0()) {
           return F.CInfinity;
         }
@@ -3870,6 +3880,26 @@ public final class BooleanFunctions {
     /** <code>-Infinity</code> for <code>Max</code> and <code>Infinity</code> for <code>Min</code>. */
     private static boolean isNeutralElement(IExpr x, boolean isMax) {
       return isMax ? x.isNegativeInfinity() : x.isInfinity();
+    }
+
+    /**
+     * The dummy evaluation may sort an unchanged copy in place and report no change. The call is
+     * then still changed if its arguments differ from those of the original call.
+     *
+     * @param ast the call with evaluated, sorted arguments
+     * @param original the call as it came in
+     * @return <code>true</code> if the arguments of <code>ast</code> differ from the original ones
+     */
+    protected static boolean argumentsReordered(IAST ast, IAST original) {
+      if (ast.size() != original.size()) {
+        return true;
+      }
+      for (int i = 1; i < ast.size(); i++) {
+        if (!ast.get(i).equals(original.get(i))) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
