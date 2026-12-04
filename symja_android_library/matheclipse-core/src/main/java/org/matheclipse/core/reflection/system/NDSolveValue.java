@@ -10,6 +10,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.RulesData;
 
 /**
  * Solve a differential equation numerically and return the solution itself, where {@link NDSolve}
@@ -40,7 +41,7 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
         && !isFunctionTarget(target, range.first())) {
       // an expression of the solutions, like y(1) or y(x)^2 + y'(x): solved for the unknown
       // functions of the equations and evaluated with them
-      IAST unknowns = unknownFunctions(ast.arg1());
+      IAST unknowns = unknownFunctions(ast.arg1(), range.first());
       if (unknowns.argSize() > 0) {
         IExpr solution = NDSolve.solve(ast.setAtCopy(2, unknowns), options, engine, true);
         if (solution.isListOfLists() && solution.argSize() >= 1) {
@@ -78,6 +79,42 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
       return false;
     }, true);
     return F.List(heads.toArray(new IExpr[0]));
+  }
+
+  /**
+   * The function symbols <code>f</code> of the derivatives <code>f'</code> in the equations, and of
+   * the functions <code>y(x)</code> of the independent variable <code>x</code> which are never
+   * differentiated, like <code>y</code> in <code>y(x)*q'(x)+q(x)==0</code>. A symbol with a value
+   * or with definitions, like <code>g</code> of <code>g(x_?NumberQ):=x^2</code>, is a known
+   * function which stays unevaluated only for the symbolic <code>x</code>.
+   */
+  static IAST unknownFunctions(IExpr equations, IExpr x) {
+    IAST differentiated = unknownFunctions(equations);
+    if (differentiated.argSize() == 0) {
+      return differentiated;
+    }
+    java.util.Set<IExpr> heads = new java.util.LinkedHashSet<IExpr>();
+    differentiated.forEach(heads::add);
+    equations.has(e -> {
+      if (e.isAST1() && e.first().equals(x) && e.head().isSymbol()
+          && !e.head().isBuiltInSymbol() && isUndefined((ISymbol) e.head())) {
+        heads.add(e.head());
+      }
+      return false;
+    }, true);
+    return F.List(heads.toArray(new IExpr[0]));
+  }
+
+  /**
+   * Whether <code>symbol</code> has neither a value nor definitions for its calls; a cleared symbol
+   * keeps an empty table of rules.
+   */
+  private static boolean isUndefined(ISymbol symbol) {
+    if (symbol.hasAssignedSymbolValue()) {
+      return false;
+    }
+    final RulesData rules = symbol.getRulesData();
+    return rules == null || !rules.hasDownRulesFor(symbol);
   }
 
   @Override

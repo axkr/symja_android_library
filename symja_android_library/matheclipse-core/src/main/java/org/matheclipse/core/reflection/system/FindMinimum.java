@@ -47,6 +47,7 @@ import org.hipparchus.optim.univariate.SearchInterval;
 import org.hipparchus.optim.univariate.UnivariateObjectiveFunction;
 import org.hipparchus.optim.univariate.UnivariatePointValuePair;
 import org.hipparchus.random.RandomDataGenerator;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
@@ -551,6 +552,22 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       this.upper = upper;
       this.secondStart = secondStart;
     }
+  }
+
+  /**
+   * Minimize <code>objective</code> from the start values <code>{{p, p0}, {q, q0}, ...}</code> on
+   * behalf of another function <code>head</code>, which owns the messages: <code>FindFit</code>
+   * minimizes the sum of the squared residuals by the method which its option names.
+   *
+   * @param objective the function, or <code>{function, constraints}</code>
+   * @return <code>{minimum, {p -> value, ...}}</code>, or {@link F#NIL}
+   */
+  public static @AllowNIL IExpr minimizeFor(ISymbol head, IExpr objective, IAST startValues,
+      IExpr maxIterations, IExpr method, IExpr stepMonitor, EvalEngine engine) {
+    final IExpr[] options =
+        {maxIterations, method, S.None, S.MachinePrecision, stepMonitor};
+    return findExtremum(F.binaryAST2(head, objective, startValues), GoalType.MINIMIZE, engine,
+        options);
   }
 
   protected static IExpr findExtremum(IAST ast, GoalType goalType, EvalEngine engine,
@@ -1579,7 +1596,8 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       }
     }
     // the method names of WMA, answered by the method here which is nearest to them
-    if ("Newton".equalsIgnoreCase(method) || "QuasiNewton".equalsIgnoreCase(method)) {
+    if ("Newton".equalsIgnoreCase(method) || "QuasiNewton".equalsIgnoreCase(method)
+        || "Gradient".equalsIgnoreCase(method)) {
       return CONJUGATEGRADIENT_METHOD;
     }
     if ("PrincipalAxis".equalsIgnoreCase(method)) {

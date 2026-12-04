@@ -1192,8 +1192,34 @@ public class PolynomialFunctions {
           return ASTSeriesData.coefficientList(powers.first(), F.list(powers.second()));
         }
       }
-
+      if (hasVariableDenominator(expr, list)) {
+        // a variable in a denominator: the expression is taken as a coefficient, as a radical or
+        // another function of the variables is
+        // `1` is not a polynomial.
+        Errors.printMessage(S.CoefficientList, "poly", F.list(arg1), engine);
+      }
       return ASTSeriesData.coefficientList(expr, list);
+    }
+
+    /**
+     * Whether a term of <code>expr</code> has a factor <code>b^(-n)</code> with a negative integer
+     * exponent and a base <code>b</code> of the variables, like <code>1/(1+x)</code>. A
+     * denominator inside the argument of another function, like <code>Sin(1/x)</code>, belongs to
+     * that function, which is a coefficient as a whole.
+     */
+    private static boolean hasVariableDenominator(IExpr expr, IAST variables) {
+      final IAST terms = expr.isPlus() ? (IAST) expr : F.list(expr);
+      for (IExpr term : terms) {
+        final IAST factors = term.isTimes() ? (IAST) term : F.list(term);
+        for (IExpr factor : factors) {
+          if (factor.isPower() && factor.exponent().isInteger()
+              && factor.exponent().isNegativeResult()
+              && !factor.base().isFree(v -> variables.indexOf(v) > 0, true)) {
+            return true;
+          }
+        }
+      }
+      return false;
     }
 
     @Override

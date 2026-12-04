@@ -292,6 +292,72 @@ public class SimplifyFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr result = simplifyEvaluate(ast, engine);
+      if (result.isPresent()) {
+        return atWorkingPrecision(ast.arg1(), result, engine);
+      }
+      return result;
+    }
+
+    /**
+     * Arbitrary-precision input is simplified at its working precision, the lowest precision of its
+     * numbers: every arbitrary-precision number of the result gets that precision, rather than the
+     * precision which the steps of the simplification left it, so that expanding
+     * <code>3.`4*(1.`4-1.`4*t)^2</code> doesn't lose the digits of a coefficient. A number which
+     * lost {@link #ROUNDING_LOSS} digits or more lost them by cancellation, like the coefficients of
+     * <code>(1.00000000000000000001`25+x)^2-(1`25+x)^2</code>, and keeps its lower precision. All
+     * arbitrary-precision numbers of the result end with the same precision, the lowest of them.
+     *
+     * @param input the expression which was simplified
+     * @return the result, with its arbitrary-precision numbers at one precision; the result itself if
+     *         the input has a machine number or no arbitrary-precision number
+     */
+    private static IExpr atWorkingPrecision(IExpr input, IExpr result, EvalEngine engine) {
+      if (!input.has(IExpr::isArbitraryPrecisionNumber, true)
+          || input.has(IExpr::isMachineNumber, true)
+          || !result.has(IExpr::isArbitraryPrecisionNumber, true)) {
+        return result;
+      }
+      final IExpr precision = engine.evaluate(F.unaryAST1(S.Precision, input));
+      if (!precision.isReal() || !(precision.evalf() > 0.0)) {
+        return result;
+      }
+      final IExpr lifted =
+          result.replaceAll(x -> withPrecision(x, precision, engine)).orElse(result);
+      // a number which lost digits by cancellation sets the precision of all
+      final IExpr lowest = engine.evaluate(F.unaryAST1(S.Precision, lifted));
+      if (!lowest.isReal() || !(lowest.evalf() > 0.0)
+          || lowest.evalf() >= precision.evalf()) {
+        return lifted;
+      }
+      return lifted.replaceAll(x -> withPrecision(x, lowest, engine)).orElse(lifted);
+    }
+
+    /**
+     * The digits of precision which the arithmetic of a simplification loses by rounding: a product
+     * of <code>k</code> numbers loses about <code>Log10(k)</code> digits.
+     */
+    private static final double ROUNDING_LOSS = 2.0;
+
+    /**
+     * An arbitrary-precision number with the precision <code>precision</code>, unless it lost
+     * {@link #ROUNDING_LOSS} digits or more of it.
+     *
+     * @return {@link F#NIL} if <code>x</code> is no arbitrary-precision number or keeps its
+     *         precision
+     */
+    private static @AllowNIL IExpr withPrecision(IExpr x, IExpr precision, EvalEngine engine) {
+      if (!x.isArbitraryPrecisionNumber()) {
+        return F.NIL;
+      }
+      final double own = engine.evaluate(F.unaryAST1(S.Precision, x)).evalf();
+      if (own <= precision.evalf() - ROUNDING_LOSS) {
+        return F.NIL;
+      }
+      return engine.evaluate(F.binaryAST2(S.SetPrecision, x, precision));
+    }
+
+    private @AllowNIL IExpr simplifyEvaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       if (arg1.isAtom() && ast.isAST1()) {
         return arg1;

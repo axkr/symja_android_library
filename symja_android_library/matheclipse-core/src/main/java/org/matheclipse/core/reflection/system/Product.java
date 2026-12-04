@@ -140,6 +140,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
 
   protected static IExpr evaluateProduct(final IAST preevaledProduct, IExpr arg1,
       boolean approximationMode, EvalEngine engine) {
+    if (Sum.hasSymbolicCount(preevaledProduct)) {
+      return F.NIL;
+    }
     if (preevaledProduct.argSize() >= 2) {
       final IExpr lastArg = preevaledProduct.last();
       final IAST list = lastArg.makeList();

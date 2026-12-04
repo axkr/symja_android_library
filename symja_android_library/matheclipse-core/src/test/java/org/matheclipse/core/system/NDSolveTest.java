@@ -565,4 +565,70 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
         + "{(y/.sol[[1]])[[1]],(y/.sol[[1]])[[1,1,2]]}", //
         "{{{0.0,3.0}},3.0}");
   }
+
+  /**
+   * A function which is never differentiated and only appears together with derivatives: the
+   * equations are solved together for the derivatives and the function. Exactly y = (5+3*t)/4 and
+   * q = ((5+3*t)/5)^(-8/3).
+   */
+  @Test
+  public void testAlgebraicFunctionTimesDerivative() {
+    check("s = NDSolve({y(t)*q'(t) + 2*q(t) == 0, y(t)*(q'(t) + 4*q(t)) == 3*(1 + t)*q(t),"
+        + " q(0) == 1}, {q, y}, {t, 0, 2});"
+        + "Max(Abs(({q(2), y(2), q(1), y(1)} /. First(s)) - {(11/5)^(-8/3), 11/4, (8/5)^(-8/3),"
+        + " 2})) < 10^-8", //
+        "True");
+  }
+
+  /**
+   * The equations for the derivative and the function which is never differentiated have two
+   * solutions: the one whose value starts at the given initial value is followed.
+   */
+  @Test
+  public void testAlgebraicFunctionFollowsInitialBranch() {
+    check("s = NDSolve({y(a)*q'(a) == D(q(a)*x(a), a), -y(a)*q'(a) == 4*x(a) - y(a),"
+        + " -(1 - y(a))*q'(a) == (4*(1 - x(a)) - (1 - y(a)))/3, x(0) == 0.4, y(0) == 0.6,"
+        + " q(0) == 8}, {x, y, q}, {a, 0, 1});"
+        + "Max(Abs(({x(1), y(1), q(1)} /. First(s)) - {0.3550606852026396, 0.5505213099370134,"
+        + " 6.3758837744968355})) < 10^-8", //
+        "True");
+    // without y(0) the solution nearest to the guess 1 is followed: y(0) is 0.6, not 4
+    check("s = NDSolve({y(a)*q'(a) == D(q(a)*x(a), a), -y(a)*q'(a) == 4*x(a) - y(a),"
+        + " -(1 - y(a))*q'(a) == (4*(1 - x(a)) - (1 - y(a)))/3, x(0) == 0.4, q(0) == 8},"
+        + " {x, y, q}, {a, 0, 1});"
+        + "Max(Abs(({y(0), x(1), y(1), q(1)} /. First(s)) - {0.6, 0.3550606852026396,"
+        + " 0.5505213099370134, 6.3758837744968355})) < 10^-8", //
+        "True");
+  }
+
+  /** The values of the solutions, also of a function which is never differentiated. */
+  @Test
+  public void testNDSolveValueOfAlgebraicFunction() {
+    check("Max(Abs(NDSolveValue({y(t)*q'(t) + 2*q(t) == 0,"
+        + " y(t)*(q'(t) + 4*q(t)) == 3*(1 + t)*q(t), q(0) == 1}, {q(2), y(2)}, {t, 0, 2})"
+        + " - {(11/5)^(-8/3), 11/4})) < 10^-8", //
+        "True");
+  }
+
+  /** A coefficient function with definitions is no unknown function of the equations. */
+  @Test
+  public void testNDSolveValueDefinedCoefficient() {
+    check("h(s_?NumberQ) := 2*s", //
+        "");
+    check("Abs(NDSolveValue({w'(s) == h(s)*w(s), w(0) == 2}, w(1), {s, 0, 3}) - 2*E) < 10^-6", //
+        "True");
+    check("ClearAll(h)", //
+        "");
+    // a cleared function is unknown again
+    check("v(s_) := s", //
+        "");
+    check("Clear(v)", //
+        "");
+    check("Max(Abs(NDSolveValue({v(s)*p'(s) + 2*p(s) == 0,"
+        + " v(s)*(p'(s) + 4*p(s)) == 3*(1 + s)*p(s), p(0) == 1}, {p(2), v(2)}, {s, 0, 2})"
+        + " - {(11/5)^(-8/3), 11/4})) < 10^-8", //
+        "True");
+    check("ClearAll(v)", //
+        "");
+  }
 }

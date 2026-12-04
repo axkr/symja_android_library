@@ -325,6 +325,17 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   }
 
+  /** Each point is accumulated from the one before: a long exact path takes linear time. */
+  @Test
+  public void testAnglePathLongExact() {
+    check("Last(AnglePath(Flatten(Table({{1, 0}, {0, Pi/2}, {2, 0}, {0, -Pi/2}}, {400}), 1)))", //
+        "{400,800}");
+    check("Last(AnglePath(Pi/3*Table((-1)^n, {n, 0, 600})))", //
+        "{901/2,301/2*Sqrt(3)}");
+    check("AnglePath({{1, 0}, {0, Pi/2}, {2, 0}, {1, Pi/3}})", //
+        "{{0,0},{1,0},{1,0},{1,2},{1-Sqrt(3)/2,5/2}}");
+  }
+
   @Test
   public void testAngleVector() {
     check("AngleVector(x)", //

@@ -434,4 +434,12 @@ public class NumericOptimizationTest extends ExprEvaluatorTestCase {
             + "Array(x, 5))[[2]] // Chop", //
         "{x(1)->1.0,x(2)->1.0,x(3)->1.0,x(4)->1.0,x(5)->1.0}");
   }
+
+  /** The gradient method is answered by the conjugate gradient method. */
+  @Test
+  public void testFindMinimumGradientMethod() {
+    check("Round(10^4*({u, v} /. Last(FindMinimum((u - 3/2)^2 + 2*(v + 1/4)^2 + u*v/10,"
+        + " {{u, 0}, {v, 0}}, Method -> \"Gradient\"))))", //
+        "{15144,-2879}");
+  }
 }

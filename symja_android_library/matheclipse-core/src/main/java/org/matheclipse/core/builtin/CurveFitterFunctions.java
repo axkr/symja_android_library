@@ -4,7 +4,9 @@ import org.matheclipse.core.annotation.AllowNIL;
 import java.util.Arrays;
 import java.util.List;
 import org.hipparchus.analysis.ParametricUnivariateFunction;
+import org.hipparchus.exception.LocalizedCoreFormats;
 import org.hipparchus.exception.MathIllegalArgumentException;
+import org.hipparchus.exception.MathIllegalStateException;
 import org.hipparchus.fitting.AbstractCurveFitter;
 import org.hipparchus.fitting.SimpleCurveFitter;
 import org.hipparchus.fitting.WeightedObservedPoint;
@@ -17,6 +19,7 @@ import org.hipparchus.linear.QRDecomposition;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
 import org.hipparchus.linear.SingularValueDecomposition;
+import org.hipparchus.optim.ConvergenceChecker;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LeastSquaresBuilder;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LeastSquaresProblem;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
@@ -484,6 +487,123 @@ public class CurveFitterFunctions {
     }
 
     /**
+     * The options <code>MaxIterations</code> and <code>StepMonitor</code> of a Levenberg-Marquardt
+     * fit: the monitor is evaluated with the parameters set to every accepted step, and the point
+     * of the last step is the result when the iterations run out.
+     */
+    static final class FitControl {
+      final IExpr stepMonitor;
+      /** The maximum number of iterations, {@link Integer#MAX_VALUE} for no limit. */
+      final int maxIterations;
+      final IAST parameters;
+      final EvalEngine engine;
+      /** The point of the last accepted step, or <code>null</code>. */
+      double[] lastPoint;
+
+      FitControl(IExpr stepMonitor, int maxIterations, IAST parameters, EvalEngine engine) {
+        this.stepMonitor = stepMonitor;
+        this.maxIterations = maxIterations;
+        this.parameters = parameters;
+        this.engine = engine;
+      }
+
+      /** A checker which never ends the iteration itself, but sees every accepted step. */
+      ConvergenceChecker<LeastSquaresProblem.Evaluation> checker() {
+        return (iteration, previous, current) -> {
+          lastPoint = current.getPoint().toArray();
+          if (stepMonitor != S.None) {
+            monitorAt(lastPoint);
+          }
+          return false;
+        };
+      }
+
+      /**
+       * Evaluate the monitor with the parameters set to <code>point</code>; the parameters are
+       * local to the fit, so their values are cleared again afterwards.
+       */
+      private void monitorAt(double[] point) {
+        for (int i = 1; i < parameters.size(); i++) {
+          if (parameters.get(i).isSymbol()) {
+            ((ISymbol) parameters.get(i)).assignValue(F.num(point[i - 1]), false);
+          }
+        }
+        try {
+          engine.evaluate(stepMonitor);
+        } finally {
+          for (int i = 1; i < parameters.size(); i++) {
+            if (parameters.get(i).isSymbol()) {
+              ((ISymbol) parameters.get(i)).clearValue();
+            }
+          }
+        }
+      }
+    }
+
+    /**
+     * The value of the option <code>MaxIterations</code>: a positive integer or
+     * <code>Infinity</code>.
+     *
+     * @return {@link Integer#MAX_VALUE} for <code>Automatic</code> or <code>Infinity</code>, or
+     *         <code>-1</code> after the message <code>ioppfa</code> for any other value
+     */
+    static int maxIterations(IExpr option, EvalEngine engine) {
+      if (option.isAutomatic() || option.isInfinity()) {
+        return Integer.MAX_VALUE;
+      }
+      if (option.isInteger()) {
+        int maxIterations = option.toIntDefault();
+        if (maxIterations > 0) {
+          return maxIterations;
+        }
+      }
+      // The value of the option MaxIterations -> `1` should be a positive integer, Infinity or
+      // Automatic.
+      Errors.printMessage(S.FindFit, "ioppfa", F.list(option), engine);
+      return -1;
+    }
+
+    /**
+     * Whether the option <code>Method</code> asks for the Levenberg-Marquardt iteration, also with
+     * suboptions: <code>{"LevenbergMarquardt", ...}</code>.
+     */
+    static boolean isLevenbergMarquardt(IExpr method) {
+      final IExpr name = method.isList() && method.argSize() >= 1 ? method.first() : method;
+      return name.isAutomatic() || "LevenbergMarquardt".equalsIgnoreCase(name.toString());
+    }
+
+    /**
+     * Fit the model by minimizing the sum of the squared residuals with the method of
+     * <code>FindMinimum</code> which the option <code>Method</code> names.
+     *
+     * @return the rules <code>{p -> value, ...}</code>, or {@link F#NIL}
+     */
+    private static @AllowNIL IExpr minimizedFit(IAST data, IExpr model, IExpr constraints,
+        IAST symbols, IAST variables, double[] initialGuess, IExpr method, IExpr maxIterations,
+        IExpr stepMonitor, EvalEngine engine) {
+      IAST rows = Fit.buildDataMatrix(data, variables.argSize());
+      if (rows.isNIL()) {
+        return F.NIL;
+      }
+      final int n = variables.argSize();
+      IASTAppendable squares = F.PlusAlloc(rows.argSize());
+      for (int i = 1; i < rows.size(); i++) {
+        IAST row = (IAST) rows.get(i);
+        squares.append(F.Sqr(F.Subtract(F.subst(model, Fit.pointRules(variables, row)),
+            row.get(n + 1))));
+      }
+      IExpr objective = constraints.isPresent() ? F.list(squares, constraints) : squares;
+      IAST startValues =
+          F.mapList(symbols, (symbol, i) -> F.list(symbol, F.num(initialGuess[i - 1])));
+      IExpr result = org.matheclipse.core.reflection.system.FindMinimum.minimizeFor(S.FindFit,
+          objective, startValues, maxIterations, method, stepMonitor, engine);
+      if (result.isList2() && result.second().isListOfRules()) {
+        return result.second();
+      }
+      return F.NIL;
+    }
+
+    /**
      * The width of the central difference for a parameter with the value <code>p</code>: the cube
      * root of the machine epsilon, relative to the size of <code>p</code>.
      */
@@ -882,6 +1002,20 @@ public class CurveFitterFunctions {
     static double[] fitMultivariate(IAST data, IExpr function, IAST symbols,
         IAST variables, double[] initialGuess, ParameterConstraints constraints,
         EvalEngine engine) {
+      return fitMultivariate(data, function, symbols, variables, initialGuess, constraints, null,
+          engine);
+    }
+
+    /**
+     * See {@link #fitMultivariate(IAST, IExpr, IAST, IAST, double[], EvalEngine)}.
+     *
+     * @param constraints the constraints on the parameters, or <code>null</code>
+     * @param control the options <code>MaxIterations</code> and <code>StepMonitor</code> of a fit
+     *        without constraints, or <code>null</code>
+     */
+    static double[] fitMultivariate(IAST data, IExpr function, IAST symbols,
+        IAST variables, double[] initialGuess, ParameterConstraints constraints,
+        FitControl control, EvalEngine engine) {
       final int n = variables.argSize();
       int[] dim = data.isMatrix();
       if (dim == null || dim[1] != n + 1) {
@@ -968,14 +1102,27 @@ public class CurveFitterFunctions {
       // round, each round starting where the last one ended
       final int rounds = penalties == 0 ? 1 : PENALTY_ROUNDS;
       for (int round = 0; round < rounds; round++) {
-        LeastSquaresProblem problem = new LeastSquaresBuilder() //
+        LeastSquaresBuilder builder = new LeastSquaresBuilder() //
             .maxEvaluations(Integer.MAX_VALUE) //
-            .maxIterations(Integer.MAX_VALUE) //
+            .maxIterations(control == null ? Integer.MAX_VALUE : control.maxIterations) //
             .start(result) //
             .target(target) //
-            .model(model) //
-            .build();
-        result = new LevenbergMarquardtOptimizer().optimize(problem).getPoint().toArray();
+            .model(model);
+        if (control != null && constraints == null) {
+          builder.checker(control.checker());
+        }
+        try {
+          result = new LevenbergMarquardtOptimizer().optimize(builder.build()).getPoint()
+              .toArray();
+        } catch (MathIllegalStateException mise) {
+          if (control == null || constraints != null
+              || mise.getSpecifier() != LocalizedCoreFormats.MAX_COUNT_EXCEEDED) {
+            throw mise;
+          }
+          // the iterations ran out: the point of the last step
+          Errors.printMessage(S.FindFit, "cvmit", F.list(F.ZZ(control.maxIterations)), engine);
+          return control.lastPoint != null ? control.lastPoint : result;
+        }
         if (penalties > 0 && constraints.holds(constraints.toExternal(result), engine)) {
           break;
         }
@@ -1057,9 +1204,37 @@ public class CurveFitterFunctions {
             // a model of no data stays unevaluated
             return F.NIL;
           }
+          // Fit has only the option WorkingPrecision
+          final IExpr method = options.length > 3 ? options[1] : S.Automatic;
+          final IExpr maxIterationsOption = options.length > 3 ? options[2] : S.Automatic;
+          IExpr stepMonitor = options.length > 3 ? options[3] : S.None;
+          if (renamed.argSize() > 0) {
+            stepMonitor = F.subst(stepMonitor, renamed);
+          }
+          final int maxIterations = maxIterations(maxIterationsOption, engine);
+          if (maxIterations < 0) {
+            return F.NIL;
+          }
           try {
             final IAST symbols = listOfSymbols;
             final IExpr model = function;
+            final boolean levenbergMarquardt = isLevenbergMarquardt(method);
+            final boolean controlled =
+                stepMonitor != S.None || maxIterations != Integer.MAX_VALUE;
+            if (!levenbergMarquardt || (controlled && constraints.isPresent())) {
+              // the steps of a fit with constraints are those of FindMinimum, which takes
+              // MaxIterations and StepMonitor
+              IExpr rules = minimizedFit(data, model, constraints, symbols, variables,
+                  initialGuess, levenbergMarquardt ? S.Automatic : method, maxIterationsOption,
+                  stepMonitor, engine);
+              if (rules.isNIL()) {
+                return F.NIL;
+              }
+              return renamed.argSize() > 0 ? F.subst(rules, F.mapList(renamed,
+                  (IExpr rule) -> F.Rule(rule.second(), rule.first()))) : rules;
+            }
+            final FitControl control =
+                controlled ? new FitControl(stepMonitor, maxIterations, symbols, engine) : null;
             final double[] values;
             if (constraints.isPresent()) {
               values = fitConstrained(data, model, constraints, symbols, variables,
@@ -1068,10 +1243,18 @@ public class CurveFitterFunctions {
               double[] linear = workingPrecision == S.Automatic
                   ? minimumNormLinearFit(data, model, symbols, variables, engine)
                   : null;
-              values = linear != null ? linear
-                  : variables.argSize() == 1
-                      ? fit(data, model, symbols, variables.arg1(), initialGuess, null, engine)
-                      : fitMultivariate(data, model, symbols, variables, initialGuess, engine);
+              if (linear != null) {
+                values = linear;
+              } else if (control != null) {
+                IAST rows = Fit.buildDataMatrix(data, variables.argSize());
+                values = rows.isNIL() ? null
+                    : fitMultivariate(rows, model, symbols, variables, initialGuess, null,
+                        control, engine);
+              } else {
+                values = variables.argSize() == 1
+                    ? fit(data, model, symbols, variables.arg1(), initialGuess, null, engine)
+                    : fitMultivariate(data, model, symbols, variables, initialGuess, engine);
+              }
             }
             if (values != null) {
               IAST rules =
@@ -1118,7 +1301,9 @@ public class CurveFitterFunctions {
 
     @Override
     public void setUp(final ISymbol newSymbol) {
-      setOptions(newSymbol, new IBuiltInSymbol[] {S.WorkingPrecision}, new IExpr[] {S.Automatic});
+      setOptions(newSymbol, //
+          new IBuiltInSymbol[] {S.WorkingPrecision, S.Method, S.MaxIterations, S.StepMonitor},
+          new IExpr[] {S.Automatic, S.Automatic, S.Automatic, S.None});
     }
   }
 
@@ -1182,6 +1367,11 @@ public class CurveFitterFunctions {
 
     /** {@link S#WorkingPrecision} sentinel: use exact/symbolic arithmetic. */
     private static final int EXACT_PRECISION = -1;
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, new IBuiltInSymbol[] {S.WorkingPrecision}, new IExpr[] {S.Automatic});
+    }
 
     @Override
     public @AllowNIL IExpr numericEval(IAST ast, int argSize, IExpr[] options, EvalEngine engine,

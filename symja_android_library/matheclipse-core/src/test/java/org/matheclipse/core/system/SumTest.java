@@ -654,6 +654,24 @@ public class SumTest extends ExprEvaluatorTestCase {
         "1.7726372048266525");
   }
 
+  /** The iterator variable is local: a global value of it does not reach the sum. */
+  @Test
+  public void testNSumLocalIterator() {
+    check("k = 5; {NSum(Exp(I*k/9.0), {k, 1, 12}) - Sum(Exp(I*j/9.0), {j, 1, 12}), k}", //
+        "{0.0,5}");
+    check("k = 5; {NSum(1/(k^2+k), {k, 1, Infinity}), k}", //
+        "{1.0,5}");
+    check("k = 5; NSum(1/(k*j), {k, 1, 4}, {j, 1, 3})", //
+        "3.81944");
+    // a bound with the variable is the local variable too, a later bound the iterator
+    check("k = 4; NSum(1/3^k, {k, 1, k})", //
+        "NSum(1/3^k,{k,1,k})");
+    check("NSum(1/k^3, {k, 1, m})", //
+        "NSum(1/k^3,{k,1,m})");
+    check("k = 4; NSum(1/(j*3^k), {k, 1, 3}, {j, 1, k}) - Sum(1/(j*3^i), {i, 1, 3}, {j, 1, i})", //
+        "0.0");
+  }
+
   @Test
   public void testSumFactorial() {
     // 1!+1!+2!+6!

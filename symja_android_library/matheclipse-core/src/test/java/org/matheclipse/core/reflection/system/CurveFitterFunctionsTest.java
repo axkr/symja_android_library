@@ -350,6 +350,64 @@ public class CurveFitterFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   /**
+   * <code>Method</code> picks the iteration: Levenberg-Marquardt by default, the methods of
+   * <code>FindMinimum</code> on the sum of the squared residuals otherwise.
+   */
+  @Test
+  public void testFindFitMethod() {
+    check("data = Table({t, 4*Exp(-3/10*t)}, {t, 0, 9});"
+        + "Table(Round(10^4*({p, q} /. FindFit(data, p*Exp(-q*t), {{p, 3}, {q, 1/5}}, t,"
+        + " Method -> m))), {m, {Automatic, \"LevenbergMarquardt\", \"Newton\", \"QuasiNewton\","
+        + " \"ConjugateGradient\", \"Gradient\"}})", //
+        "{{40000,3000},{40000,3000},{40000,3000},{40000,3000},{40000,3000},{40000,3000}}");
+    check("FindFit({1, 2, 4}, p*Exp(q*t), {p, q}, t, Method -> \"NoSuchMethod\")", //
+        "FindFit({1,2,4},p*E^(q*t),{p,q},t,Method->NoSuchMethod)");
+    // a method with suboptions
+    check("data = Table({t, 4*Exp(-3/10*t)}, {t, 0, 9});"
+        + "Round(10^4*({p, q} /. FindFit(data, p*Exp(-q*t), {{p, 3}, {q, 1/5}}, t,"
+        + " Method -> {\"LevenbergMarquardt\"})))", //
+        "{40000,3000}");
+  }
+
+  /** The steps of a fit with constraints are monitored too. */
+  @Test
+  public void testFindFitStepMonitorWithConstraints() {
+    check("data = Table({t, 4*Exp(-3/10*t)}, {t, 0, 9});"
+        + "r = Reap(FindFit(data, {p*Exp(-q*t), p > 1}, {{p, 3}, {q, 1/5}}, t,"
+        + " StepMonitor :> Sow(p)));"
+        + "{Length(r[[2, 1]]) > 1, Round(10^3*({p, q} /. r[[1]]))}", //
+        "{True,{4000,300}}");
+  }
+
+  /**
+   * <code>StepMonitor</code> is evaluated with the parameters set to every step, also when it only
+   * names them through another symbol; <code>MaxIterations</code> ends the iteration with the
+   * message <code>cvmit</code> and the point it reached.
+   */
+  @Test
+  public void testFindFitStepMonitorMaxIterations() {
+    check("data = Table({t, 4*Exp(-3/10*t)}, {t, 0, 9}); vars = {p, q};"
+        + "Table(Module({r = Reap(FindFit(data, p*Exp(-q*t), {{p, 3}, {q, 1/5}}, t, Method -> m,"
+        + " StepMonitor :> Sow(vars)))}, {Length(r[[2, 1]]) > 1, MatrixQ(r[[2, 1]], NumberQ),"
+        + " Round(10^3*Last(r[[2, 1]]))}), {m, {Automatic, \"Newton\"}})", //
+        "{{True,True,{4000,300}},{True,True,{4000,300}}}");
+    check("data = Table({t, 4*Exp(-3/10*t)}, {t, 0, 9});"
+        + "{Length(Reap(FindFit(data, p*Exp(-q*t), {{p, 3}, {q, 1/5}}, t, MaxIterations -> 2,"
+        + " StepMonitor :> Sow(p)))[[2, 1]]), Check(FindFit(data, p*Exp(-q*t), {{p, 3}, {q, 1/5}},"
+        + " t, MaxIterations -> 2), cvmit, FindFit::cvmit)}", //
+        "{2,cvmit}");
+    check("Length(Last(Last(Reap(FindFit({1, 5, 10, 17}, a*x^b+1, {a, b}, x,"
+        + " StepMonitor :> Sow(a)))))) > 1", //
+        "True");
+    // no positive number of iterations
+    check("FindFit({1, 2, 4}, p*Exp(q*t), {p, q}, t, MaxIterations -> 0)", //
+        "FindFit({1,2,4},p*E^(q*t),{p,q},t,MaxIterations->0)");
+    // Fit has no such options
+    check("Options(Fit)", //
+        "{WorkingPrecision->Automatic}");
+  }
+
+  /**
    * A model given as a one element list, which is only defined for a numeric parameter: its
    * derivative by the parameter is a central difference.
    */

@@ -33,6 +33,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.exception.ThrowException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -1380,6 +1381,161 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /** The time limit of the algebraic solution in {@link #separateAlgebraicFunctions}. */
+  private static final long SEPARATE_SOLVE_MILLIS = 3000L;
+
+  /**
+   * A function which the equations never differentiate, but which only appears in equations with
+   * derivatives, like <code>y(t)</code> in <code>y(t)*q'(t)+2*q(t)==0</code> and
+   * <code>y(t)*(q'(t)+4*q(t))==3*(1+t)*q(t)</code>: the equations are solved together for the
+   * highest derivatives and the functions which are never differentiated, and replaced by the
+   * solution, <code>q'(t)==...</code> and <code>y(t)==...</code>. Of several solutions the one is
+   * taken whose value of such a function is nearest to its initial value, or without one to the
+   * guess which the algebraic functions start from.
+   *
+   * @return the explicit equations, or {@link F#NIL} if every function which is never
+   *         differentiated has an equation free of derivatives, or the equations have no single
+   *         solution
+   */
+  private static @AllowNIL IAST separateAlgebraicFunctions(IAST equations, IAST conditions,
+      ISymbol[] functions, ISymbol timeVar, EvalEngine engine) {
+    final int n = functions.length;
+    if (equations.argSize() != n) {
+      return F.NIL;
+    }
+    IExpr[] unknownCalls = new IExpr[n];
+    ISymbol[] unknowns = new ISymbol[n];
+    IASTAppendable toUnknowns = F.ListAlloc(n);
+    boolean needed = false;
+    for (int j = 0; j < n; j++) {
+      int order = 0;
+      for (int k = MAX_DERIVATIVE_ORDER; k >= 1; k--) {
+        if (!equations.isFree(ODEUtils.derivative(functions[j], k, timeVar))) {
+          order = k;
+          break;
+        }
+      }
+      unknownCalls[j] = order > 0 ? ODEUtils.derivative(functions[j], order, timeVar)
+          : F.unaryAST1(functions[j], timeVar);
+      if (order == 0) {
+        final IExpr call = unknownCalls[j];
+        if (!equations.isFree(call) && !equations.exists(equation -> !equation.isFree(call)
+            && equation.isFree(x -> x.isAST(S.Derivative), true))) {
+          // no equation free of derivatives determines the function
+          needed = true;
+        }
+      }
+      unknowns[j] = F.Dummy("NDSolve$" + functions[j].getSymbolName());
+      toUnknowns.append(F.Rule(unknownCalls[j], unknowns[j]));
+    }
+    if (!needed) {
+      return F.NIL;
+    }
+    IAST system = F.mapList(equations, equation -> F.subst(equation, toUnknowns));
+    // a hard algebraic system leaves the equations to the other ways of the solver
+    IExpr solutions = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Solve(system, F.List(unknowns))), SEPARATE_SOLVE_MILLIS);
+    if (!solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    IAST chosen = F.NIL;
+    double distance = Double.POSITIVE_INFINITY;
+    int candidates = 0;
+    // a solution without a distance, which can't be told apart from others
+    boolean undecided = false;
+    for (IExpr solution : (IAST) solutions) {
+      IExpr[] values = new IExpr[n];
+      for (IExpr rule : (IAST) solution) {
+        for (int j = 0; j < n; j++) {
+          if (rule.isRuleAST() && rule.first().equals(unknowns[j])
+              && rule.second().isFree(x -> x.isSymbol() && contains(unknowns, x), true)) {
+            values[j] = rule.second();
+          }
+        }
+      }
+      if (java.util.Arrays.asList(values).contains(null)) {
+        continue;
+      }
+      candidates++;
+      double d = initialValueDistance(values, unknownCalls, conditions, functions, timeVar, engine);
+      if (Double.isNaN(d)) {
+        undecided = true;
+      }
+      if (chosen.isNIL() || d < distance) {
+        IASTAppendable explicit = F.ListAlloc(n);
+        for (int j = 0; j < n; j++) {
+          explicit.append(F.Equal(unknownCalls[j], values[j]));
+        }
+        chosen = explicit;
+        distance = Double.isNaN(d) ? Double.POSITIVE_INFINITY : d;
+      }
+    }
+    // several solutions and no initial point which tells them all apart, in whatever order the
+    // solutions come
+    return candidates > 1 && undecided ? F.NIL : chosen;
+  }
+
+  private static boolean contains(ISymbol[] symbols, IExpr x) {
+    for (ISymbol symbol : symbols) {
+      if (symbol == x) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * How far the values of a solution for the functions which are never differentiated,
+   * <code>y(t)==g(t, q(t))</code>, are from their initial values <code>y(t0)==c</code>, where the
+   * other functions have their initial values; a function without an initial value is compared
+   * with {@link AlgebraicConstraints#INITIAL_GUESS}.
+   *
+   * @return {@link Double#NaN} if there is no initial point or no value is numeric
+   */
+  private static double initialValueDistance(IExpr[] values, IExpr[] unknownCalls,
+      IAST conditions, ISymbol[] functions, ISymbol timeVar, EvalEngine engine) {
+    double distance = Double.NaN;
+    for (int j = 0; j < values.length; j++) {
+      if (!unknownCalls[j].isAST1() || !unknownCalls[j].head().equals(functions[j])) {
+        continue;
+      }
+      // the initial value of the function, or the guess for it at the initial point of the others
+      IExpr t0 = F.NIL;
+      IExpr given = F.num(AlgebraicConstraints.INITIAL_GUESS);
+      for (IExpr condition : conditions) {
+        if (condition.isEqual() && condition.first().isAST1()
+            && condition.first().head().isSymbol() && condition.first().first().isNumber()) {
+          if (condition.first().head().equals(functions[j])) {
+            t0 = condition.first().first();
+            given = condition.second();
+            break;
+          }
+          if (t0.isNIL()) {
+            t0 = condition.first().first();
+          }
+        }
+      }
+      if (t0.isNIL()) {
+        continue;
+      }
+      IASTAppendable rules = F.ListAlloc();
+      for (IExpr other : conditions) {
+        if (other.isEqual() && other.first().isAST1() && other.first().first().equals(t0)
+            && other.first().head().isSymbol()) {
+          rules.append(F.Rule(other.first(), other.second()));
+        }
+      }
+      IExpr atStart = F.subst(F.subst(values[j], F.Rule(timeVar, t0)), rules);
+      double value = engine.evalQuiet(F.N(atStart)).evalfNaN();
+      double target = engine.evalQuiet(F.N(given)).evalfNaN();
+      if (Double.isFinite(value) && Double.isFinite(target)) {
+        double d = Math.abs(value - target);
+        distance = Double.isNaN(distance) ? d : distance + d;
+      }
+    }
+    return distance;
+  }
+
   /**
    * A function which the equations never differentiate is fixed by an algebraic equation alone,
    * like <code>z(t)==2*x(t)</code> beside <code>x'(t)==-x(t)+z(t)</code>. The equation is solved
@@ -1404,6 +1560,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     IASTAppendable conditions = F.ListAlloc();
     for (IExpr equation : SolveUtils.toEquationList(ast.arg1()).makeList()) {
       (equation.isFree(timeVar) ? conditions : equations).append(equation);
+    }
+    IAST separated = separateAlgebraicFunctions(equations, conditions, functions, timeVar, engine);
+    if (separated.isPresent()) {
+      equations = separated.copyAppendable();
     }
     IExpr[] values = new IExpr[numberOfFunctions];
     int eliminatedCount = 0;

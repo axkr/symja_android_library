@@ -926,4 +926,23 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
         "{(3+w)^2,5}");
   }
 
+  /**
+   * An expression with the variable in a denominator is no polynomial: it is the only coefficient,
+   * with the message poly. A radical or another function of the variable is a coefficient too, but
+   * without the message.
+   */
+  @Test
+  public void testCoefficientListNoPolynomial() {
+    check("{Check(CoefficientList(2/(3 + x), x), poly, CoefficientList::poly),"
+        + " CoefficientList(2/(3 + x), x)}", //
+        "{poly,{2/(3+x)}}");
+    check("Check(CoefficientList(Sqrt(5 + x^2) + x, x), poly)", //
+        "{Sqrt(5+x^2),1}");
+    check("Check(CoefficientList(x^2*Sin(x) + 3^x, x), poly)", //
+        "{3^x,0,Sin(x)}");
+    // a denominator inside a function argument belongs to the function, a coefficient
+    check("Check(CoefficientList(5*x + Cos(2/x), x), poly)", //
+        "{Cos(2/x),5}");
+  }
+
 }

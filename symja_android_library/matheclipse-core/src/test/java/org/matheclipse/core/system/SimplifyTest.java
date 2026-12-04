@@ -1098,4 +1098,25 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
     check("ExpToTrig((-3)^Pi)", //
         "3^Pi*(Cos(Pi^2)+I*Sin(Pi^2))");
   }
+
+  /**
+   * Arbitrary-precision input is simplified at its working precision, the lowest precision of its
+   * numbers; machine numbers stay machine numbers.
+   */
+  @Test
+  public void testSimplifyWorkingPrecision() {
+    check("Map(Precision, List @@ Simplify(5.`5*(1.`5 - 1.`5*t)^2 + 3.5`7*t))", //
+        "{5,5,5}");
+    check("Map(Precision, List @@ FullSimplify(5.`5*(1.`5 - 1.`5*t)^2 + 3.5`7*t))", //
+        "{5,5,5}");
+    check("Simplify(1.5*(1 - t)^2 - 0.4*(1 - t)*t + 0.8*t^2)", //
+        "1.5-3.4*t+2.7*t^2");
+    // an exact coefficient stays exact
+    check("Simplify(3.`4*x + 2*y) // InputForm", //
+        "3`4*x + 2*y");
+    // digits lost by cancellation are not restored, and all numbers have the lowest precision
+    check("With({p = Map(Precision, List @@ "
+        + "Simplify((1.000000000000000000003`30 + x)^2 - (1`30 + x)^2))}, {Equal @@ p, Max(p) < 10})", //
+        "{True,True}");
+  }
 }

@@ -226,9 +226,9 @@ public class ExpTrigsFunctions {
             for (int i = 1; i < list.size(); i++) {
               list2.set(i, F.list(F.C1, list.get(i)));
             }
-            return anglePath(F.C0, F.C0, F.C0, list2);
+            return anglePath(F.C0, F.C0, F.C0, list2, engine);
           } else if (list.forAll(e -> e.isList2())) {
-            return anglePath(F.C0, F.C0, F.C0, list);
+            return anglePath(F.C0, F.C0, F.C0, list, engine);
           }
         }
       } else if (ast.isAST2()) {
@@ -248,9 +248,9 @@ public class ExpTrigsFunctions {
                 for (int i = 1; i < list.size(); i++) {
                   vector.set(i, F.list(F.C1, list.get(i)));
                 }
-                return anglePath(x, y, t0, vector);
+                return anglePath(x, y, t0, vector, engine);
               } else if (list.forAll(e -> e.isList2())) {
-                return anglePath(x, y, t0, list);
+                return anglePath(x, y, t0, list, engine);
               }
             }
           }
@@ -267,41 +267,30 @@ public class ExpTrigsFunctions {
      * Returns:
      * <code>{{x, y}, {x + r1*Cos(t0 + t1), y + r1*Sin(t0 + t1)}, {x + r1*Cos(t0 + t1) + r2*Cos(t0 + t1 + t2), y + r1*Sin(t0 + t1) + r2*Sin(t0 + t1 + t2)},...}</code>
      * 
+     * <p>
+     * The angle and the point are accumulated step by step, each from the one before, so that a
+     * long path takes time linear in its length; the sums of all earlier steps are not built again
+     * for every point.
+     *
      * @param x
      * @param y
      * @param t0
      * @param list
      * @return
      */
-    private static IExpr anglePath(IExpr x, IExpr y, IExpr t0, IAST list) {
-      // {{x, y}, {x + r1*Cos(t0 + t1), y + r1*Sin(t0 + t1)},
-      // {x + r1*Cos(t0 + t1) + r2*Cos(t0 + t1 + t2), y + r1*Sin(t0 + t1) +
-      // r2*Sin(t0 + t1 + t2)},...}
-
-      // IASTAppendable plusResultList2 = F.ListAlloc(list.size());
-      // IASTAppendable plusList = F.PlusAlloc(list.size());
-      // plusList.append(t0);
-      // // plusResultList.append(plusList.copy());
-      // for (int i = 1; i < list.size(); i++) {
-      // plusList.append(list.get(i).second());
-      // plusResultList.append(plusList.copy());
-      // }
-      IAST plusResultList = F.intSumList(i -> list.get(i).second(), t0, 1, list.argSize());
-
+    private static IExpr anglePath(IExpr x, IExpr y, IExpr t0, IAST list, EvalEngine engine) {
       IASTAppendable resultList = F.ListAlloc(list.size());
       resultList.append(F.List(x, y));
+      IExpr angle = t0;
+      IExpr px = x;
+      IExpr py = y;
       for (int i = 1; i < list.size(); i++) {
-        IASTAppendable plusCos = F.PlusAlloc(i);
-        IASTAppendable plusSin = F.PlusAlloc(i);
-        plusCos.append(x);
-        plusSin.append(y);
-        for (int j = 1; j <= i; j++) {
-          IExpr rj = list.get(j).first();
-          IExpr radian = ((IAST) plusResultList.get(j)).oneIdentity0();
-          plusCos.append(F.Times(rj, F.Cos(radian)));
-          plusSin.append(F.Times(rj, F.Sin(radian)));
-        }
-        resultList.append(F.List(plusCos, plusSin));
+        engine.checkTimeLimit();
+        IExpr r = list.get(i).first();
+        angle = engine.evaluate(F.Plus(angle, list.get(i).second()));
+        px = engine.evaluate(F.Plus(px, F.Times(r, F.Cos(angle))));
+        py = engine.evaluate(F.Plus(py, F.Times(r, F.Sin(angle))));
+        resultList.append(F.List(px, py));
       }
       return resultList;
     }

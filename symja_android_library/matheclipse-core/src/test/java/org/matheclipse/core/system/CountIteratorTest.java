@@ -56,6 +56,23 @@ public class CountIteratorTest extends ExprEvaluatorTestCase {
         "(-1+n)!");
     check("Block({k = 0}, {Product(k++; 3, {i, 1, 4}), k})", //
         "{81,4}");
+    // beside other iterators a count which is no number leaves the call
+    check("Sum(y, {m}, {2})", //
+        "Sum(y,{m},{2})");
+    check("Product(y, {k}, {2})", //
+        "Product(y,{k},{2})");
+    check("Sum(y, {2}, {3})", //
+        "6*y");
+    check("Sum(i, {i, 3}, {2})", //
+        "12");
+    // a numeric constant is a count
+    check("Sum(y, {Pi}, {2})", //
+        "6*y");
+    check("Product(y, {Sqrt(2)}, {2})", //
+        "y^2");
+    // a symbol assumed real is no count
+    check("Assuming(Element(m, Reals), Sum(y, {m}, {2}))", //
+        "Sum(y,{m},{2})");
   }
 
   @Test

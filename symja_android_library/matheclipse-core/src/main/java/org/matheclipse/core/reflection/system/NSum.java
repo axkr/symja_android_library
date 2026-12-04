@@ -71,10 +71,39 @@ public class NSum extends Sum {
     // the output: 1/3.0 was printed with 26 digits after NSum(n^(-n), {n, 1, Infinity})
     final int significantFigures = engine.getSignificantFigures();
     try {
+      // the iterator variables are local: k = 3; NSum(Exp(I*k/7.0), {k, 1, 20}) sums over k
+      final IAST locals = iteratorVariables(ast);
+      if (locals.argSize() > 0) {
+        // the bounds too: k = 3; NSum(1/2^k, {k, 1, k}) has the bound k, which is no number
+        return engine.evalBlock(() -> numericSum(ast, engine), locals);
+      }
       return numericSum(ast, engine);
     } finally {
       engine.setSignificantFigures(significantFigures);
     }
+  }
+
+  /**
+   * The variables <code>k</code> of the iterators <code>{k, ...}</code> of the held call which have
+   * a value, without duplicates.
+   */
+  static IAST iteratorVariables(IAST ast) {
+    IASTAppendable variables = F.ListAlloc();
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr iterator = ast.get(i);
+      if (iterator.isList() && iterator.argSize() >= 2 && iterator.first().isSymbol()) {
+        ISymbol variable = (ISymbol) iterator.first();
+        if (variable.hasAssignedSymbolValue() && !variables.contains(variable)) {
+          variables.append(variable);
+        }
+      }
+    }
+    return variables;
+  }
+
+  /** A limit of summation is a number, a numeric constant or an infinity. */
+  private static boolean isNumericLimit(IExpr limit) {
+    return limit.isInfinity() || limit.isNegativeInfinity() || limit.isNumericFunction(true);
   }
 
   private IExpr numericSum(IAST ast, EvalEngine engine) {
@@ -154,6 +183,14 @@ public class NSum extends Sum {
       }
       IExpr lowerLimit = limits.arg2();
       IExpr upperLimit = limits.arg3();
+      if (!isNumericLimit(lowerLimit)) {
+        // Limit of summation `1` is not a number.
+        return Errors.printMessage(S.NSum, "nslim", F.List(lowerLimit));
+      }
+      if (!isNumericLimit(upperLimit)) {
+        // Limit of summation `1` is not a number.
+        return Errors.printMessage(S.NSum, "nslim", F.List(upperLimit));
+      }
       long start = lowerLimit.toLongDefault();
       long end = upperLimit.toLongDefault();
       if (upperLimit.isInfinity() && F.isPresent(start) && variable.isSymbol()
@@ -312,8 +349,10 @@ public class NSum extends Sum {
    */
   private static IExpr exponentialClosedForm(IExpr summand, ISymbol k, IExpr lowerLimit,
       long digits, EvalEngine engine) {
-    if (!lowerLimit.isInteger() || summand.isFree(x -> x.isPower() && !x.exponent().isFree(k)
-        && x.base().isFree(k), true)) {
+    if (!lowerLimit.isInteger() || !summand.isFree(S.NSum, true)
+        || summand.isFree(x -> x.isPower() && !x.exponent().isFree(k) && x.base().isFree(k),
+            true)) {
+      // an inner numerical sum has no closed form, and its bound k is no number
       return F.NIL;
     }
     final IExpr exact =

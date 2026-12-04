@@ -27,6 +27,7 @@ import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.parser.client.operator.ASTNodeFactory;
@@ -408,6 +409,10 @@ public class BoxesFunctions {
       }
       if (expr.isAST() && NumberFormatter.formKind(expr.head()) != null) {
         IExpr formatted = numberFormBox((IAST) expr, engine);
+        if (formatted.isPresent()) {
+          return formatted;
+        }
+        formatted = threadedNumberFormBox((IAST) expr, form, engine);
         if (formatted.isPresent()) {
           return formatted;
         }
@@ -1124,6 +1129,102 @@ public class BoxesFunctions {
       return F.binaryAST2(S.TagBox, F.ternaryAST3(S.InterpretationBox,
           F.binaryAST2(S.StyleBox, shown, F.Rule(S.ShowStringCharacters, S.False)), value,
           editing), tag);
+    }
+
+    /**
+     * A number form wrapper around an expression which is no single number, like
+     * <code>NumberForm({2.71828, 0.0}, {4, 1})</code>: the expression is boxed with each of its
+     * numbers, integers included, shown as the wrapper shows it alone, and the whole is tagged with
+     * the wrapper, like a single number: <code>TagBox(RowBox({"{", RowBox({InterpretationBox(...),
+     * ",", InterpretationBox(...)}), "}"}), NumberForm(#1, {4, 1})&amp;)</code>.
+     *
+     * @return {@link F#NIL} if the expression holds no number which the wrapper formats
+     */
+    private static @AllowNIL IExpr threadedNumberFormBox(IAST formAST, IExpr form,
+        EvalEngine engine) {
+      if (formAST.argSize() < 1) {
+        return F.NIL;
+      }
+      final IExpr arg = formAST.arg1();
+      if (!arg.isAST() && !arg.isFraction()) {
+        return F.NIL;
+      }
+      final boolean[] found = new boolean[1];
+      final IExpr wrapped = wrapRealNumbers(arg, formAST, found,
+          engine == null ? EvalEngine.get() : engine);
+      if (!found[0]) {
+        return F.NIL;
+      }
+      final IExpr tag = formAST.argSize() >= 2 ? F.Function(formAST.setAtCopy(1, F.Slot1))
+          : formAST.head();
+      IExpr boxes = standardFormRecursive(wrapped, 0, form, engine);
+      // the numbers are tagged once, for the whole expression
+      boxes = boxes.replaceAll(
+          box -> box.isAST(S.TagBox, 3) && box.second().equals(tag) ? box.first() : F.NIL)
+          .orElse(boxes);
+      return F.binaryAST2(S.TagBox, boxes, tag);
+    }
+
+    /**
+     * Wrap every real number of <code>expr</code> which <code>formAST</code> formats in the form: a
+     * fraction as the quotient of its wrapped numerator and denominator, an exponent not at all. A
+     * negative coefficient of a product in a sum is wrapped as <code>-1</code> times its absolute
+     * value, so that the sum shows its sign as the operator: <code>u - 1.41 v</code>; elsewhere the
+     * number keeps its sign: <code>-1.41 v</code>.
+     *
+     * @param found set to <code>true</code> if a number was wrapped
+     */
+    private static IExpr wrapRealNumbers(IExpr expr, IAST formAST, boolean[] found,
+        EvalEngine engine) {
+      return wrapRealNumbers(expr, formAST, found, false, engine);
+    }
+
+    /**
+     * @param summand <code>true</code> if <code>expr</code> is a term of a sum
+     */
+    private static IExpr wrapRealNumbers(IExpr expr, IAST formAST, boolean[] found,
+        boolean summand, EvalEngine engine) {
+      if (expr.isFraction()) {
+        // the numerator and the denominator of a fraction are integers shown on their own
+        IFraction fraction = (IFraction) expr;
+        IExpr quotient = F.Times(wrapRealNumbers(fraction.numerator().abs(), formAST, found,
+            engine), F.Power(wrapRealNumbers(fraction.denominator(), formAST, found, engine),
+                F.CN1));
+        return fraction.isNegative() ? F.Times(F.CN1, quotient) : quotient;
+      }
+      if (expr.isReal()) {
+        if (NumberFormPrinter.formatArgument(formAST.setAtCopy(1, expr), engine) != null) {
+          found[0] = true;
+          return formAST.setAtCopy(1, expr);
+        }
+        return expr;
+      }
+      if (!expr.isAST()) {
+        return expr;
+      }
+      IAST ast = (IAST) expr;
+      if (ast.isPower()) {
+        // the exponent keeps its form
+        return F.Power(wrapRealNumbers(ast.base(), formAST, found, engine), ast.exponent());
+      }
+      if (summand && ast.isTimes() && ast.arg1().isReal() && ((IReal) ast.arg1()).isNegative()) {
+        IASTAppendable times = F.TimesAlloc(ast.size() + 1);
+        times.append(F.CN1);
+        // an exact -1 is the sign alone, -1.0 is a coefficient which is shown
+        if (!ast.arg1().isMinusOne() || ast.arg1().isInexactNumber()) {
+          times.append(wrapRealNumbers(((IReal) ast.arg1()).negate(), formAST, found, engine));
+        }
+        for (int i = 2; i < ast.size(); i++) {
+          times.append(wrapRealNumbers(ast.get(i), formAST, found, engine));
+        }
+        return times;
+      }
+      final boolean sum = ast.isPlus();
+      IASTAppendable result = F.ast(ast.head(), ast.argSize());
+      for (int i = 1; i < ast.size(); i++) {
+        result.append(wrapRealNumbers(ast.get(i), formAST, found, sum, engine));
+      }
+      return result;
     }
 
     /**

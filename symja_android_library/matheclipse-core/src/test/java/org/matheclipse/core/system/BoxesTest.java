@@ -635,4 +635,58 @@ public class BoxesTest extends ExprEvaluatorTestCase {
     check("ToBoxes(y^(-p/q))", //
         "SuperscriptBox(y,RowBox({-,FractionBox(p,q)}))");
   }
+
+  /**
+   * A number form of a list or another expression shows each real number as the form shows it
+   * alone, and tags the whole expression once.
+   */
+  @Test
+  public void testNumberFormOfAnExpression() {
+    // a wrapper without an argument is boxed as written
+    check("ToBoxes(NumberForm()) // InputForm", //
+        "RowBox({\"NumberForm\",\"[\",\"]\"})");
+    // an inexact coefficient -1.0 is shown, an exact -1 is the sign alone
+    check("ToBoxes(NumberForm(p - 1.0*w, 3)) // InputForm", //
+        "TagBox(RowBox({\"p\",\"-\",RowBox({InterpretationBox(StyleBox(\"\\\"1.\\\"\","
+            + "ShowStringCharacters->False),1.0`,AutoDelete->True),\" \",\"w\"})}),"
+            + "NumberForm(#1,3)&)");
+    // outside a sum a negative coefficient keeps its sign
+    check("ToBoxes(NumberForm(-1.0*w, 3)) // InputForm", //
+        "TagBox(RowBox({InterpretationBox(StyleBox(\"\\\"-1.\\\"\","
+            + "ShowStringCharacters->False),-1.0`,AutoDelete->True),\" \",\"w\"}),"
+            + "NumberForm(#1,3)&)");
+    check("ToBoxes(NumberForm({-2.5*w}, 3)) // InputForm", //
+        "TagBox(RowBox({\"{\",RowBox({InterpretationBox(StyleBox(\"\\\"-2.5\\\"\","
+            + "ShowStringCharacters->False),-2.5`,AutoDelete->True),\" \",\"w\"}),\"}\"}),"
+            + "NumberForm(#1,3)&)");
+    check("ToBoxes(NumberForm({3.14159, 0.}, {4, 1})) // InputForm", //
+        "TagBox(RowBox({\"{\",RowBox({InterpretationBox(StyleBox(\"\\\"3.1\\\"\","
+            + "ShowStringCharacters->False),3.14159`,AutoDelete->True),\",\","
+            + "InterpretationBox(StyleBox(\"\\\"0.0\\\"\",ShowStringCharacters->False),0.0`,"
+            + "AutoDelete->True)}),\"}\"}),NumberForm(#1,{4,1})&)");
+    // the sign of a negative coefficient is the operator
+    check("ToBoxes(NumberForm(u - 1.41421*v, 3)) // InputForm", //
+        "TagBox(RowBox({\"u\",\"-\",RowBox({InterpretationBox(StyleBox(\"\\\"1.41\\\"\","
+            + "ShowStringCharacters->False),1.41421`,AutoDelete->True),\" \",\"v\"})}),"
+            + "NumberForm(#1,3)&)");
+    check("ToBoxes(AccountingForm({-1.5, 2.}))", //
+        "TagBox(RowBox({{,RowBox({InterpretationBox(StyleBox(\"(1.5)\",ShowStringCharacters->"
+            + "False),-1.5,AutoDelete->True),,,InterpretationBox(StyleBox(\"2.\","
+            + "ShowStringCharacters->False),2.0,AutoDelete->True)}),}}),AccountingForm)");
+    // an integer too, a fraction as the quotient of its integers
+    check("ToBoxes(NumberForm({u, 2}, 3)) // InputForm", //
+        "TagBox(RowBox({\"{\",RowBox({\"u\",\",\",InterpretationBox(StyleBox(\"\\\"2\\\"\","
+            + "ShowStringCharacters->False),2,Editable->False)}),\"}\"}),NumberForm(#1,3)&)");
+    check("ToBoxes(NumberForm(-2/7, 3)) // InputForm", //
+        "TagBox(RowBox({\"-\",FractionBox(InterpretationBox(StyleBox(\"\\\"2\\\"\","
+            + "ShowStringCharacters->False),2,Editable->False),InterpretationBox(StyleBox("
+            + "\"\\\"7\\\"\",ShowStringCharacters->False),7,Editable->False))}),"
+            + "NumberForm(#1,3)&)");
+    // the exponent keeps its form
+    check("ToBoxes(NumberForm(x^2, 3)) // InputForm", //
+        "RowBox({\"NumberForm\",\"[\",RowBox({SuperscriptBox(\"x\",\"2\"),\",\",\"3\"}),\"]\"})");
+    // no number: the form is boxed as it is written
+    check("ToBoxes(NumberForm({u, v}, 3))", //
+        "RowBox({NumberForm,[,RowBox({RowBox({{,RowBox({u,,,v}),}}),,,3}),]})");
+  }
 }

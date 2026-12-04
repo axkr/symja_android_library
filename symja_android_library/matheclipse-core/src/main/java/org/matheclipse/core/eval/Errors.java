@@ -628,6 +628,7 @@ public class Errors {
       "nresnum", "The integrand `1` could not be evaluated to a number on the contour around `2`.", //
       "nres", "Insufficient results generated to return the `1` term in `2`.", //
       "nresopt", "Value of option `1` -> `2` is not valid; the default value is used.", //
+      "nslim", "Limit of summation `1` is not a number.", //
       "nsmet", "The system cannot be solved with the methods available to `1`.", //
       "nspecnl",
       "Rule specification `1` should be an integer, a List, a pure Boolean function, a String or an Association.", //
