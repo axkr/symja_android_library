@@ -10203,6 +10203,16 @@ public class S {
   public final static IBuiltInSymbol EntityClassList =
       S.initFinalSymbol("EntityClassList", ID.EntityClassList);
 
+  /**
+   * EntityInstance(x) - TODO describe `EntityInstance`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/EntityInstance.md">EntityInstance
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol EntityInstance =
+      S.initFinalSymbol("EntityInstance", ID.EntityInstance);
+
   public final static IBuiltInSymbol EntityList = S.initFinalSymbol("EntityList", ID.EntityList);
 
   /**
@@ -24968,6 +24978,15 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol Play = S.initFinalSymbol("Play", ID.Play);
+
+  /**
+   * PlayRange(x) - TODO describe `PlayRange`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PlayRange.md">PlayRange
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PlayRange = S.initFinalSymbol("PlayRange", ID.PlayRange);
 
   /**
    * Plot(function, {x, xMin, xMax}, PlotRange->{yMin,yMax}) - generate a JavaScript control for the
