@@ -9030,6 +9030,16 @@ public class S {
       S.initFinalSymbol("DistributionChart", ID.DistributionChart);
 
   /**
+   * DistributionDomain(x) - TODO describe `DistributionDomain`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DistributionDomain.md">DistributionDomain
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DistributionDomain =
+      S.initFinalSymbol("DistributionDomain", ID.DistributionDomain);
+
+  /**
    * DistributionFitTest(x) - TODO describe `DistributionFitTest`.
    * 
    * @see <a href=
