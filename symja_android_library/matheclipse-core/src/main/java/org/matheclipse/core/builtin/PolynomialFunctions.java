@@ -2143,27 +2143,128 @@ public class PolynomialFunctions {
         }
 
         IExpr eliminated = argSize >= 3 ? ast.arg3() : F.NIL;
-
-        IExpr modulus = options[1];
-        if (!modulus.isZero()) {
-          // A Groebner basis needs a field of coefficients, and Z/nZ is only one for a prime n.
-          // Modulus->0 is the documented way of asking for the rational computation.
-          if (!modulus.isInteger() || !modulus.isPositive()
-              || !((IInteger) modulus).isProbablePrime()) {
-            return F.NIL;
-          }
-          return GroebnerBasisJAS.modularBasis(polys, vars, termOrder, (IInteger) modulus);
-        }
-
+        IAST elimVars = F.NIL;
         if (eliminated.isPresent()) {
-          IAST elimVars = eliminated.isList() ? (IAST) eliminated : F.list(eliminated);
+          elimVars = eliminated.isList() ? (IAST) eliminated : F.list(eliminated);
           if (elimVars.size() <= 1 || !elimVars.forAll(x -> x.isSymbol())) {
             return F.NIL;
           }
+        }
+
+        // a function of the variables, like Sin(y), is a coefficient of the polynomial, as a
+        // parameter is: it is computed with as a symbol of its own
+        IASTAppendable allVariables = F.ListAlloc(vars.argSize() + 2);
+        allVariables.appendArgs(vars);
+        if (elimVars.isPresent()) {
+          allVariables.appendArgs(elimVars);
+        }
+        java.util.Map<IExpr, IExpr> kernels = new java.util.HashMap<IExpr, IExpr>();
+        IASTAppendable generalized = F.ListAlloc(polys.argSize());
+        for (IExpr poly : polys) {
+          IExpr polynomial = coefficientKernels(F.evalExpandAll(poly), allVariables, kernels);
+          if (polynomial.isNIL()) {
+            // a variable under a root or in a denominator: no polynomial
+            return F.NIL;
+          }
+          generalized.append(polynomial);
+        }
+        if (!kernels.isEmpty()) {
+          final IAST eliminatedVariables = elimVars;
+          if (eliminatedVariables.isPresent() && !kernels.keySet().stream()
+              .allMatch(k -> eliminatedVariables.forAll(v -> k.isFree(v, true)))) {
+            // a function of an eliminated variable as a coefficient would keep that variable in
+            // the elimination ideal, and lose its relation to the others
+            return F.NIL;
+          }
+          IASTMutable call = ast.copy();
+          call.set(1, generalized);
+          IExpr basis = evaluate(call, argSize, options, engine, call);
+          if (basis.isNIL()) {
+            return F.NIL;
+          }
+          java.util.Map<IExpr, IExpr> back = new java.util.HashMap<IExpr, IExpr>();
+          kernels.forEach((kernel, symbol) -> back.put(symbol, kernel));
+          return engine.evaluate(F.subst(basis, back));
+        }
+
+        IExpr modulus = options[1];
+        if (!modulus.isZero()) {
+          // Modulus->0 is the documented way of asking for the rational computation
+          if (!modulus.isInteger() || ((IInteger) modulus).abs().isOne()) {
+            // The value of the option `1` should be a prime number or zero.
+            return Errors.printMessage(S.GroebnerBasis, "modp",
+                F.list(F.Rule(S.Modulus, modulus)), engine);
+          }
+          // a negative modulus stands for its absolute value. Z/nZ for a composite n is no field,
+          // but the basis is computed as long as every leading coefficient on the way is a unit.
+          IInteger m = ((IInteger) modulus).abs();
+          IExpr noInverse = denominatorDivisibleBy(polys, m);
+          if (noInverse.isPresent()) {
+            // `1` is not valid modulo `2`.
+            return Errors.printMessage(S.GroebnerBasis, "nmod", F.list(noInverse, m), engine);
+          }
+          if (elimVars.isPresent()) {
+            return GroebnerBasisJAS.modularEliminationBasis(polys, vars, elimVars, termOrder, m);
+          }
+          return GroebnerBasisJAS.modularBasis(polys, vars, termOrder, m);
+        }
+
+        if (elimVars.isPresent()) {
           return GroebnerBasisJAS.eliminationBasis(polys, vars, elimVars, termOrder);
         }
 
         return GroebnerBasisJAS.basis(polys, vars, termOrder);
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The first rational coefficient whose denominator has no inverse modulo <code>m</code>, or
+     * {@link F#NIL} if there is none. Such a coefficient has no value in <code>Z/mZ</code>, so the
+     * ideal has no basis there.
+     */
+    @AllowNIL
+    private static IExpr denominatorDivisibleBy(IAST polys, IInteger m) {
+      return JASModular.fractionWithoutInverse(polys, m);
+    }
+
+    /**
+     * The polynomial with every function of the variables in it, like <code>Sin(y)</code>,
+     * replaced by a symbol of its own, which <code>kernels</code> remembers.
+     *
+     * @return {@link F#NIL} if a variable is under a root or in a denominator, where the
+     *         expression is no polynomial in it
+     */
+    @AllowNIL
+    private static IExpr coefficientKernels(IExpr expr, IAST variables,
+        java.util.Map<IExpr, IExpr> kernels) {
+      if (variables.indexOf(expr) > 0 || variables.forAll(v -> expr.isFree(v, true))) {
+        return expr;
+      }
+      if (expr.isPlus() || expr.isTimes()) {
+        IASTAppendable result = ((IAST) expr).copyHead();
+        for (IExpr arg : (IAST) expr) {
+          IExpr part = coefficientKernels(arg, variables, kernels);
+          if (part.isNIL()) {
+            return F.NIL;
+          }
+          result.append(part);
+        }
+        return result;
+      }
+      if (expr.isPower()) {
+        if (variables.forAll(v -> expr.base().isFree(v, true))) {
+          // E^x or 2^x: a function of the variables in the exponent
+          return kernels.computeIfAbsent(expr, kernel -> F.Dummy());
+        }
+        if (!expr.exponent().isInteger() || expr.exponent().isNegative()) {
+          return F.NIL;
+        }
+        IExpr base = coefficientKernels(expr.base(), variables, kernels);
+        return base.isNIL() ? F.NIL : F.Power(base, expr.exponent());
+      }
+      if (expr.isAST()) {
+        return kernels.computeIfAbsent(expr, kernel -> F.Dummy());
       }
       return F.NIL;
     }

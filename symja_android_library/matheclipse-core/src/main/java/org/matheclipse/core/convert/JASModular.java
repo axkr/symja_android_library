@@ -4,6 +4,7 @@ import java.math.BigInteger;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -124,6 +125,57 @@ public final class JASModular<C extends GcdRingElem<C> & Modular> {
     }
     // The value of the option `1` should be a prime number or zero.
     Errors.printMessage(symbol, "modp", F.List(F.Rule(S.Modulus, option)));
+    return true;
+  }
+
+  /**
+   * The first fraction among the coefficients in <code>expr</code> whose denominator has no
+   * inverse modulo <code>m</code>, or {@link F#NIL} if there is none. Such a coefficient has no
+   * value in <code>Z/mZ</code>. Exponents are no coefficients and are not looked at.
+   */
+  @AllowNIL
+  public static IExpr fractionWithoutInverse(IExpr expr, IInteger m) {
+    return fractionWithoutInverseIn(F.evalExpandAll(expr), m);
+  }
+
+  @AllowNIL
+  private static IExpr fractionWithoutInverseIn(IExpr expr, IInteger m) {
+    if (expr.isFraction()) {
+      return ((IFraction) expr).denominator().gcd(m).isOne() ? F.NIL : expr;
+    }
+    if (expr.isPower()) {
+      return fractionWithoutInverseIn(expr.base(), m);
+    }
+    if (expr.isAST()) {
+      IAST ast = (IAST) expr;
+      for (int i = 1; i < ast.size(); i++) {
+        IExpr found = fractionWithoutInverseIn(ast.get(i), m);
+        if (found.isPresent()) {
+          return found;
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Whether every nonzero polynomial has a leading coefficient with an inverse. The ring of a
+   * composite modulus is created as a field, because the Groebner basis engines refuse any other,
+   * and claims every nonzero residue as a unit: a constant like <code>2</code> modulo
+   * <code>6</code> would be taken for one and the ideal for the whole ring. With invertible
+   * leading coefficients of the generators every later one is checked by its inverse.
+   */
+  public boolean hasUnitLeadingCoefficients(java.util.List<GenPolynomial<C>> polynomials) {
+    BigInteger m = fRingFactory.getIntegerModul().getVal();
+    for (GenPolynomial<C> poly : polynomials) {
+      if (poly.isZERO()) {
+        continue;
+      }
+      BigInteger lc = poly.leadingBaseCoefficient().getInteger().getVal();
+      if (!lc.gcd(m).equals(BigInteger.ONE)) {
+        return false;
+      }
+    }
     return true;
   }
 

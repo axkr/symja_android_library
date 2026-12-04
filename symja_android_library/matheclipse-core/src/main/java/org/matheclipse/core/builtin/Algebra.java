@@ -6525,7 +6525,7 @@ public class Algebra {
         }
 
         ExprPolynomialRing ring = new ExprPolynomialRing(variables);
-        JASQuotient jas = new JASQuotient(variables, parameters);
+        JASQuotient<BigRational> jas = JASQuotient.rational(variables, parameters, null);
         GenPolynomial<Quotient<BigRational>> q1 = jas.expr2JAS(ring.create(arg1));
         GenPolynomial<Quotient<BigRational>> q2 = jas.expr2JAS(ring.create(arg2));
         if (q1 == null || q2 == null || q2.isZERO()) {

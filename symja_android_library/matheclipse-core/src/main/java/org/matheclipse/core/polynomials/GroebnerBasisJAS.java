@@ -2,6 +2,7 @@ package org.matheclipse.core.polynomials;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
 import org.matheclipse.core.convert.JASModular;
@@ -86,18 +87,30 @@ public class GroebnerBasisJAS {
    */
   private static IAST quotientBasis(IAST listOfPolynomials, IAST listOfVariables, IAST parameters,
       TermOrder termOrder) {
+    return quotientBasis(listOfPolynomials, listOfVariables,
+        JASQuotient.rational(listOfVariables, parameters, termOrder), termOrder, null);
+  }
+
+  /**
+   * The Groebner basis over <code>K(parameters)</code>, the field of coefficients of
+   * <code>jas</code>, or {@link F#NIL} if a coefficient is not a rational function of them.
+   *
+   * @param modulus the prime <code>p</code> of <code>K == GF(p)</code>, or <code>null</code> for
+   *        the rational numbers
+   */
+  @AllowNIL
+  private static <C extends GcdRingElem<C>> IAST quotientBasis(IAST listOfPolynomials,
+      IAST listOfVariables, JASQuotient<C> jas, TermOrder termOrder, IInteger modulus) {
     EvalEngine engine = EvalEngine.get();
     try {
-      JASQuotient jas = new JASQuotient(listOfVariables, parameters, termOrder);
       ExprPolynomialRing exprRing =
           new ExprPolynomialRing(listOfVariables, new ExprTermOrder(termOrder.getEvord()));
 
-      List<GenPolynomial<Quotient<BigRational>>> polyList =
-          new ArrayList<GenPolynomial<Quotient<BigRational>>>(listOfPolynomials.argSize());
+      List<GenPolynomial<Quotient<C>>> polyList =
+          new ArrayList<GenPolynomial<Quotient<C>>>(listOfPolynomials.argSize());
       for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
         IExpr expr = F.evalExpandAll(listOfPolynomials.get(i));
-        GenPolynomial<Quotient<BigRational>> poly =
-            jas.expr2JAS(exprRing.create(expr, false, true, true));
+        GenPolynomial<Quotient<C>> poly = jas.expr2JAS(exprRing.create(expr, false, true, true));
         if (poly == null) {
           return F.NIL;
         }
@@ -109,20 +122,24 @@ public class GroebnerBasisJAS {
         return F.NIL;
       }
 
-      GroebnerBaseAbstract<Quotient<BigRational>> gb =
-          TimeLimitedReduction.<Quotient<BigRational>>groebnerBase();
-      List<GenPolynomial<Quotient<BigRational>>> basis = gb.GB(polyList);
+      GroebnerBaseAbstract<Quotient<C>> gb = TimeLimitedReduction.<Quotient<C>>groebnerBase();
+      // in the order of the leading terms, smallest first, as the other bases are
+      List<GenPolynomial<Quotient<C>>> basis = OrderedPolynomialList.sort(gb.GB(polyList));
       IASTAppendable resultList = F.ListAlloc(basis.size());
       for (int i = 0; i < basis.size(); i++) {
         // the basis is written without denominators, as the rational one is
         IExpr poly = engine
             .evaluate(F.Expand(F.Numerator(F.Together(jas.quotientPoly2Expr(basis.get(i))))));
+        if (modulus != null) {
+          // clearing the denominators over Q leaves coefficients which are not reduced
+          poly = engine.evaluate(F.PolynomialMod(poly, modulus));
+        }
         if (poly.isZero()) {
           return F.NIL;
         }
-        resultList.append(normalizeBasisElement(poly, engine));
+        resultList.append(modulus != null ? poly : normalizeBasisElement(poly, engine));
       }
-      return (IAST) engine.evaluate(F.Sort(resultList));
+      return resultList;
     } catch (JASConversionException | ClassCastException | ArithmeticException ex) {
       return F.NIL;
     } catch (RuntimeException rex) {
@@ -160,6 +177,32 @@ public class GroebnerBasisJAS {
   }
 
   /**
+   * The generators as polynomials in the variables with expression coefficients, or
+   * <code>null</code> if one is no polynomial: such a generator isn't an element of a basis either.
+   */
+  private static List<GenPolynomial<IExpr>> exprPolynomials(IAST listOfPolynomials,
+      IAST variables, JASIExpr jas, TermOrder termOrder) {
+    ExprPolynomialRing ring =
+        new ExprPolynomialRing(variables, new ExprTermOrder(termOrder.getEvord()));
+    List<GenPolynomial<IExpr>> polyList =
+        new ArrayList<GenPolynomial<IExpr>>(listOfPolynomials.argSize());
+    for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
+      IExpr expr = F.evalExpandAll(listOfPolynomials.get(i));
+      try {
+        GenPolynomial<IExpr> poly = jas.expr2IExprJAS(ring.create(expr, false, true, true));
+        if (poly == null) {
+          return null;
+        }
+        polyList.add(poly);
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return null;
+      }
+    }
+    return polyList;
+  }
+
+  /**
    * @param listOfPolynomials a list of polynomials
    * @param listOfVariables a list of variable symbols
    * @param termOrder the term order
@@ -173,32 +216,10 @@ public class GroebnerBasisJAS {
     }
     List<IExpr> varList = listOfVariables.asArgsList();
 
-    List<GenPolynomial<IExpr>> polyList =
-        new ArrayList<GenPolynomial<IExpr>>(listOfPolynomials.argSize());
-
     JASIExpr jas = new JASIExpr(varList, ExprRingFactory.CONST_FIELD, termOrder, false);
-    ExprPolynomialRing ring =
-        new ExprPolynomialRing(listOfVariables, new ExprTermOrder(termOrder.getEvord()));
-
-    IASTAppendable rest = F.ListAlloc(listOfPolynomials.argSize());
-
-    for (int i = 1; i < listOfPolynomials.size(); i++) {
-      IExpr expr = F.evalExpandAll(listOfPolynomials.get(i));
-      try {
-        GenPolynomial<IExpr> poly = jas.expr2IExprJAS(ring.create(expr, false, true, true));
-        if (poly == null) {
-          rest.append(expr);
-        } else {
-          polyList.add(poly);
-        }
-      } catch (RuntimeException e) {
-        rest.append(expr);
-      }
-    }
-
-    if (polyList.size() == 0) {
-      // nothing was a polynomial in the given variables: stay unevaluated instead of handing
-      // back the input as if it were a basis
+    List<GenPolynomial<IExpr>> polyList =
+        exprPolynomials(listOfPolynomials, listOfVariables, jas, termOrder);
+    if (polyList == null || polyList.size() == 0) {
       return F.NIL;
     }
 
@@ -207,7 +228,7 @@ public class GroebnerBasisJAS {
     OptimizedPolynomialList<IExpr> opl = gbp.partialGB(polyList, pvars);
     List<GenPolynomial<IExpr>> list = OrderedPolynomialList.sort(opl.list);
 
-    IASTAppendable resultList = F.ListAlloc(list.size() + rest.argSize());
+    IASTAppendable resultList = F.ListAlloc(list.size());
 
     for (int i = 0; i < list.size(); i++) {
       GenPolynomial<IExpr> p = list.get(i);
@@ -260,10 +281,6 @@ public class GroebnerBasisJAS {
       // Convert the normalized Groebner Basis back to IExpr format
       resultList.append(jas.exprPoly2Expr(p));
     }
-
-    // Append the passed-through non-polynomials
-    resultList.appendArgs(rest);
-
     return resultList;
   }
 
@@ -285,10 +302,98 @@ public class GroebnerBasisJAS {
    */
   public static IAST modularBasis(IAST listOfPolynomials, IAST listOfVariables,
       TermOrder termOrder, IInteger modulus) {
+    IAST parameters = JASQuotient.parametersOf(listOfPolynomials, listOfVariables);
+    if (parameters.argSize() > 0) {
+      if (!modulus.isProbablePrime()) {
+        // the rational functions over Z/nZ of a composite n have no greatest common divisors
+        return F.NIL;
+      }
+      // the coefficients are rational functions of the parameters over GF(p); a symbol which is
+      // not a variable must not be passed through as if the expression were no polynomial
+      return quotientBasis(listOfPolynomials, listOfVariables,
+          JASQuotient.modular(listOfVariables, parameters, termOrder, modulus), termOrder,
+          modulus.abs());
+    }
     return modularBasis(listOfPolynomials, listOfVariables,
         JASModular.of(modulus, listOfVariables, termOrder));
   }
 
+  /**
+   * {@link #eliminationBasis} over <code>GF(p)</code>: the elements of the basis in all variables,
+   * <code>eliminatedVariables</code> greatest, which are free of the eliminated variables.
+   *
+   * @return {@link F#NIL} if a generator is no polynomial in the variables
+   */
+  @AllowNIL
+  public static IAST modularEliminationBasis(IAST listOfPolynomials, IAST listOfVariables,
+      IAST eliminatedVariables, TermOrder termOrder, IInteger modulus) {
+    IASTAppendable allVariables =
+        F.ListAlloc(listOfVariables.argSize() + eliminatedVariables.argSize());
+    allVariables.appendArgs(listOfVariables);
+    allVariables.appendArgs(eliminatedVariables);
+    IAST parameters = JASQuotient.parametersOf(listOfPolynomials, allVariables);
+    if (parameters.argSize() > 0) {
+      if (!modulus.isProbablePrime()) {
+        // the rational functions over Z/nZ of a composite n have no greatest common divisors
+        return F.NIL;
+      }
+      // over GF(p)(parameters) in the lexicographic order with the eliminated variables
+      // greatest, which is an elimination order: the elements free of them are the basis of the
+      // elimination ideal
+      IASTAppendable eliminatedFirst = F.ListAlloc(allVariables.argSize());
+      eliminatedFirst.appendArgs(eliminatedVariables);
+      eliminatedFirst.appendArgs(listOfVariables);
+      IAST basis = quotientBasis(listOfPolynomials, eliminatedFirst,
+          JASQuotient.modular(eliminatedFirst, parameters, TermOrderByName.Lexicographic,
+              modulus),
+          TermOrderByName.Lexicographic, modulus);
+      if (basis.isNIL()) {
+        return F.NIL;
+      }
+      return basis.select(poly -> poly.isFree(x -> eliminatedVariables.indexOf(x) > 0, true));
+    }
+    return modularEliminationBasis(listOfPolynomials, listOfVariables.argSize(),
+        eliminatedVariables, JASModular.of(modulus, allVariables, termOrder));
+  }
+
+  @AllowNIL
+  private static <C extends GcdRingElem<C> & Modular> IAST modularEliminationBasis(
+      IAST listOfPolynomials, int kept, IAST eliminatedVariables, JASModular<C> jas) {
+    String[] names = jas.getPolynomialRingFactory().getVars();
+    String[] pvars = java.util.Arrays.copyOfRange(names, 0, kept);
+    String[] evars = java.util.Arrays.copyOfRange(names, kept, names.length);
+    List<GenPolynomial<C>> polyList = new ArrayList<GenPolynomial<C>>(listOfPolynomials.argSize());
+    try {
+      for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
+        polyList.add(jas.expr2JAS(F.evalExpandAll(listOfPolynomials.get(i))));
+      }
+      if (!jas.hasUnitLeadingCoefficients(polyList)) {
+        return F.NIL;
+      }
+      GroebnerBasePartial<C> gbp =
+          new GroebnerBasePartial<C>(TimeLimitedReduction.<C>groebnerBase(), null);
+      List<GenPolynomial<C>> list =
+          OrderedPolynomialList.sort(gbp.elimPartialGB(polyList, evars, pvars).list);
+      IASTAppendable resultList = F.ListAlloc(list.size());
+      for (GenPolynomial<C> p : list) {
+        if (p.isZERO()) {
+          continue;
+        }
+        IExpr poly = jas.poly2Expr(p.monic());
+        if (poly.isFree(x -> eliminatedVariables.indexOf(x) > 0, true)) {
+          resultList.append(poly);
+        }
+      }
+      return resultList;
+    } catch (JASConversionException jce) {
+      return F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  @AllowNIL
   private static <C extends GcdRingElem<C> & Modular> IAST modularBasis(IAST listOfPolynomials,
       IAST listOfVariables, JASModular<C> jas) {
     String[] pvars = variableNames(listOfVariables);
@@ -298,22 +403,22 @@ public class GroebnerBasisJAS {
 
     List<GenPolynomial<C>> polyList =
         new ArrayList<GenPolynomial<C>>(listOfPolynomials.argSize());
-
-    // collect non-polynomial expressions to pass them through, like the rational case does
-    IASTAppendable rest = F.ListAlloc(listOfPolynomials.argSize());
-
     for (int i = 1; i < listOfPolynomials.size(); i++) {
       IExpr expr = F.evalExpandAll(listOfPolynomials.get(i));
       try {
         GenPolynomial<C> poly = jas.expr2JAS(expr);
         if (poly == null) {
-          rest.append(expr);
-        } else {
-          polyList.add(poly);
+          return F.NIL;
         }
+        polyList.add(poly);
       } catch (JASConversionException e) {
-        rest.append(expr);
+        // a generator which is no polynomial isn't an element of a basis either
+        return F.NIL;
       }
+    }
+    if (!jas.hasUnitLeadingCoefficients(polyList)) {
+      // modulo a composite number: a zero divisor would be taken for a unit
+      return F.NIL;
     }
 
     if (polyList.size() == 0) {
@@ -332,7 +437,7 @@ public class GroebnerBasisJAS {
       return F.NIL;
     }
 
-    IASTAppendable resultList = F.ListAlloc(list.size() + rest.argSize());
+    IASTAppendable resultList = F.ListAlloc(list.size());
     for (int i = 0; i < list.size(); i++) {
       GenPolynomial<C> p = list.get(i);
       if (p.isZERO()) {
@@ -341,15 +446,11 @@ public class GroebnerBasisJAS {
       }
       C lc = p.leadingBaseCoefficient();
       if (!lc.isONE()) {
-        // GF(p) is a field, so every basis element can be normalized to a monic one
+        // the leading coefficients are units, so every basis element can be made monic
         p = p.multiply(lc.inverse());
       }
       resultList.append(jas.poly2Expr(p));
     }
-
-    // append the non-polynomials to the final basis
-    resultList.appendArgs(rest);
-
     return resultList;
   }
 
@@ -370,22 +471,10 @@ public class GroebnerBasisJAS {
 
     JASIExpr jas =
         new JASIExpr(allVariables.asArgsList(), ExprRingFactory.CONST_FIELD, termOrder, false);
-    ExprPolynomialRing ring =
-        new ExprPolynomialRing(allVariables, new ExprTermOrder(termOrder.getEvord()));
     List<GenPolynomial<IExpr>> polyList =
-        new ArrayList<GenPolynomial<IExpr>>(listOfPolynomials.argSize());
-    for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
-      IExpr expr = F.evalExpandAll(listOfPolynomials.get(i));
-      try {
-        GenPolynomial<IExpr> poly = jas.expr2IExprJAS(ring.create(expr, false, true, true));
-        if (poly == null) {
-          return F.NIL;
-        }
-        polyList.add(poly);
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
-        return F.NIL;
-      }
+        exprPolynomials(listOfPolynomials, allVariables, jas, termOrder);
+    if (polyList == null) {
+      return F.NIL;
     }
 
     GroebnerBasePartial<IExpr> gbp =

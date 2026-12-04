@@ -57,6 +57,7 @@ import org.matheclipse.core.integrate.RadicalSubstitution;
 import org.matheclipse.core.integrate.RationalIntegration;
 import org.matheclipse.core.integrate.ResidueIntegration;
 import org.matheclipse.core.integrate.RischNorman;
+import org.matheclipse.core.integrate.SquareRootLogIntegration;
 import org.matheclipse.core.integrate.SurdRationalization;
 import org.matheclipse.core.integrate.TranscendentalRisch;
 import org.matheclipse.core.integrate.WeierstrassIntegration;
@@ -288,6 +289,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * remembering it at all is no option: the rules then compute the same partial sub-integrals over
    * and over.
    */
+  /**
+   * The pairs <code>{integrand, x}</code> {@link SquareRootLogIntegration} has no answer for,
+   * forgotten when the outermost integral ends.
+   */
+  private static final ThreadLocal<java.util.Set<IExpr>> SQUARE_ROOT_LOG_DECLINED =
+      ThreadLocal.withInitial(java.util.HashSet::new);
+
   private static final ThreadLocal<java.util.Set<IExpr>> PARTIAL_RUBI_ANSWERS =
       ThreadLocal.withInitial(java.util.HashSet::new);
 
@@ -365,6 +373,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         EVAL_DEPTH.remove();
         IN_RUBI_RULES.remove();
         DEFERRED_ROOTSUM.remove();
+        SQUARE_ROOT_LOG_DECLINED.remove();
         IN_PROGRESS.remove();
         forgetPartialAnswers(engine);
         PARTIAL_RUBI_ANSWERS.remove();
@@ -1109,6 +1118,23 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               () -> RadicalSubstitution.integrate(fx, x, engine));
           if (result.isPresent()) {
             return result;
+          }
+          // Stage: a rational function times the root of a polynomial of degree >= 3 with poles
+          // outside its roots, whose logarithmic part is Log((u+v*y)/(u-v*y)) with y the root. The
+          // rules have no answer for these and search until the deadline; the stage answers or
+          // gives up in milliseconds, and only when there is such a logarithm. The rules ask for
+          // the same few pieces of an integrand they can't answer hundreds of times, so a piece
+          // the stage declined is declined at once until the outermost integral ends.
+          final IAST declinedKey = F.list(fx, x);
+          if (!SQUARE_ROOT_LOG_DECLINED.get().contains(declinedKey)) {
+            result = quietStage(engine, fx, x, "a logarithm over the square root of a polynomial",
+                () -> IntegrateTimeBudget.runWithin(
+                    () -> SquareRootLogIntegration.integrate(fx, x, engine),
+                    MachineProfile.millis(SQUARE_ROOT_LOG_TIMELIMIT_MILLIS)));
+            if (result.isPresent()) {
+              return result;
+            }
+            SQUARE_ROOT_LOG_DECLINED.get().add(declinedKey);
           }
           // Stage: Chebyshev binomial differentials x^m (a+b*x^n)^p (correct-by-construction).
           result = quietStage(engine, fx, x, "the Chebyshev method for binomial differentials",
@@ -2336,6 +2362,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
 
   /** The time for the holonomic ansatz of a product of Bessel or Airy functions. */
   private static final long HOLONOMIC_TIMELIMIT_MILLIS = 8000L;
+
+  /** The time for the logarithms over the square root of a polynomial. */
+  private static final long SQUARE_ROOT_LOG_TIMELIMIT_MILLIS = 3000L;
 
   /**
    * <code>Integrate(c0*x^m*HypergeometricPFQ(a, b, c*x^k), x)</code> for a rational

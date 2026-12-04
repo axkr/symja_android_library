@@ -613,6 +613,12 @@ public class Config {
    */
   public static boolean INTEGRATE_ALGORITHM_WEIERSTRASS = true;
 
+  /**
+   * Enable the stage for a rational function times the square root of a polynomial of degree 3 or
+   * more with logarithms of the form <code>Log((u+v*y)/(u-v*y))</code> in <code>Integrate()</code>.
+   */
+  public static boolean INTEGRATE_ALGORITHM_SQUARE_ROOT_LOG = true;
+
   /** Enable the derivative-divides (Geddes) heuristic stage in <code>Integrate()</code>. */
   public static boolean INTEGRATE_ALGORITHM_DERIVATIVE_DIVIDES = true;
 

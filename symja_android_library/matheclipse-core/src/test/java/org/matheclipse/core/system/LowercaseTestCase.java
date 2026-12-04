@@ -25342,7 +25342,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     // a symbolic coefficient: the basis is computed over the rational function field in `a`
     check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y})", //
-        "{18+4*a*x+27*y+45*y^2+2*a*y^2-3*a*y^3,-4-12*y-19*y^2-15*y^3+a*y^4}");
+        "{-4-12*y-19*y^2-15*y^3+a*y^4,18+4*a*x+27*y+45*y^2+2*a*y^2-3*a*y^3}");
     // and specializing the parameter reproduces the numeric basis
     check(
         "Sort(GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}) /. a->7) === "
@@ -25350,12 +25350,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     // several parameters, no denominators in the result
     check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y})", //
-        "{a*x+b*y,-a^2*y+b^2*y^2}");
-    // non-polynomial generator passthrough
+        "{-a^2*y+b^2*y^2,a*x+b*y}");
+    // a function of a variable is a coefficient: Sin(x) is a nonzero constant, which generates
+    // the whole ring
     check("GroebnerBasis({Sin(x),x*y-2*y, 2*y^2-x^2}, {y,x})", //
-        "{-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2,Sin(x)}");
-    check("GroebnerBasis({Sin(x),x*y-2*y, 2*y^2-x^2}, {y,x})", //
-        "{-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2,Sin(x)}");
+        "{1}");
     check("GroebnerBasis({x*y-2*y, 2*y^2-x^2}, {y, x})", //
         "{-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2}");
     check("GroebnerBasis({x*y-2*y, 2*y^2-x^2}, {x, y})", //
@@ -25393,9 +25392,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{-1+x^2}");
     check("GroebnerBasis({x, x + 1}, {x})", //
         "{1}");
-    // none of the generators is a polynomial in the given variables
     check("GroebnerBasis({Sin(x)}, {x})", //
-        "GroebnerBasis({Sin(x)},{x})");
+        "{1}");
+    // a variable under a root is no polynomial
+    check("GroebnerBasis({Sqrt(x)-y, x*y-1}, {x,y})", //
+        "GroebnerBasis({Sqrt(x)-y,-1+x*y},{x,y})");
   }
 
   /**
@@ -25443,11 +25444,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("GroebnerBasis({x^2 + y, y^2 + x}, {x, y}, Modulus -> 0)", //
         "{y+y^4,x+y^2}");
 
-    // Z/nZ is only a field for a prime n, so a composite or negative modulus stays unevaluated
+    // Z/nZ for a composite n is no field, but all leading coefficients are units here; a
+    // negative modulus stands for its absolute value
     check("GroebnerBasis({x^2 + y, y^2 + x}, {x, y}, Modulus -> 4)", //
-        "GroebnerBasis({x^2+y,x+y^2},{x,y},Modulus->4)");
+        "{y+y^4,x+y^2}");
     check("GroebnerBasis({x^2 + y, y^2 + x}, {x, y}, Modulus -> -3)", //
-        "GroebnerBasis({x^2+y,x+y^2},{x,y},Modulus->-3)");
+        "{y+y^4,x+y^2}");
   }
 
   @Test

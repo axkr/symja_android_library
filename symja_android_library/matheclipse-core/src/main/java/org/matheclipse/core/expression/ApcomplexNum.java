@@ -1243,7 +1243,14 @@ public class ApcomplexNum implements IComplexNum {
       final long requested = engine.getRequestedPrecision();
       if (requested > 0 && engine.isNumericMode() && !isZeroValue(fApcomplex)
           && precision10() > requested) {
-        return valueOf(fApcomplex, requested - log10Abs(fApcomplex));
+        ApcomplexNum lowered = valueOf(fApcomplex, requested - log10Abs(fApcomplex));
+        // The parts are rounded to their known digits, and Log10(Abs(z)) of the rounded value can
+        // differ from the old one in the last bits, so the lowered number may again measure a
+        // little more than the request. Returning it would be a change on every pass of
+        // evalLoop(), an endless loop: only a number which really got less precise is new.
+        if (lowered.precision10() < precision10()) {
+          return lowered;
+        }
       }
       if (fApcomplex.imag().signum() == 0) {
         return knownRealPart(fApcomplex.real());

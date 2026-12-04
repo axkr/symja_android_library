@@ -2,10 +2,15 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
+import org.matheclipse.core.convert.JASModular;
+import org.matheclipse.core.convert.JASQuotient;
+import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -13,6 +18,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
@@ -20,11 +26,14 @@ import org.matheclipse.core.polynomials.longexponent.ExprRingFactory;
 import org.matheclipse.core.polynomials.longexponent.ExprTermOrder;
 import edu.jas.arith.BigInteger;
 import edu.jas.arith.BigRational;
+import edu.jas.arith.Modular;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
 import edu.jas.poly.GenPolynomialRing;
 import edu.jas.poly.TermOrder;
 import edu.jas.poly.TermOrderByName;
+import edu.jas.structure.GcdRingElem;
+import edu.jas.ufd.Quotient;
 
 /**
  * Implementation of PolynomialReduce using JAS. Syntax: PolynomialReduce(poly, {divisors}, {vars})
@@ -58,6 +67,37 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
     try {
       TermOrder termOrder = TermOrderByName.LEX;
       termOrder = JASIExpr.monomialOrder(options[0], termOrder);
+
+      IExpr modulus = options[2];
+      if (!modulus.isZero()) {
+        if (!modulus.isInteger() || ((IInteger) modulus).abs().isOne()) {
+          // The value of the option `1` should be a prime number or zero.
+          return Errors.printMessage(S.PolynomialReduce, "modp",
+              F.list(F.Rule(S.Modulus, modulus)), engine);
+        }
+        // a negative modulus stands for its absolute value; modulo a composite number the
+        // division goes through as long as every leading coefficient it divides by is a unit
+        IInteger m = ((IInteger) modulus).abs();
+        IAST all = F.list(polynomialExpr, divisorsAST);
+        IExpr noInverse = JASModular.fractionWithoutInverse(all, m);
+        if (noInverse.isPresent()) {
+          // `1` is not valid modulo `2`.
+          return Errors.printMessage(S.PolynomialReduce, "nmod", F.list(noInverse, m), engine);
+        }
+        IAST variables = variablesListExpr.argSize() > 0 ? variablesListExpr
+            : new VariablesSet(all).getVarList();
+        IAST parameters = JASQuotient.parametersOf(all, variables);
+        if (parameters.argSize() > 0) {
+          if (!m.isProbablePrime()) {
+            return F.NIL;
+          }
+          // the coefficients are rational functions of the parameters over GF(p)
+          return polynomialReduceQuotient(polynomialExpr, divisorsAST, variables,
+              JASQuotient.modular(variables, parameters, termOrder, m), termOrder, m, engine);
+        }
+        return polynomialReduceModular(polynomialExpr, divisorsAST,
+            JASModular.of(m, variables, termOrder));
+      }
 
       IExpr coefficientDomain = options[1];
       if (coefficientDomain == S.RationalFunctions) {
@@ -165,6 +205,105 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
 
     IExpr remainderExpr = jas.rationalPoly2Expr(result.remainder, false);
     return F.List(quotientsList, remainderExpr);
+  }
+
+  /**
+   * The reduction over <code>GF(p)</code>, the coefficient field of <code>jas</code>, in its term
+   * order.
+   *
+   * @return {@link F#NIL} if an argument is no polynomial in the variables over that field, as one
+   *         with another symbol in it
+   */
+  @AllowNIL
+  private static <C extends GcdRingElem<C> & Modular> IExpr polynomialReduceModular(
+      IExpr polynomialExpr, IAST divisorsAST, JASModular<C> jas) {
+    try {
+      GenPolynomial<C> poly = jas.expr2JAS(F.evalExpandAll(polynomialExpr));
+      List<GenPolynomial<C>> divisors = new ArrayList<>();
+      for (int i = 1; i < divisorsAST.size(); i++) {
+        divisors.add(jas.expr2JAS(F.evalExpandAll(divisorsAST.get(i))));
+      }
+      if (!jas.hasUnitLeadingCoefficients(divisors)) {
+        // modulo a composite number: the quotient of a division by a zero divisor isn't unique
+        return F.NIL;
+      }
+      ReductionResult<C> result =
+          multivariateDivision(poly, divisors, jas.getPolynomialRingFactory());
+      if (result == null) {
+        return F.NIL;
+      }
+      IASTAppendable quotientsList = F.ListAlloc(divisors.size());
+      for (GenPolynomial<C> q : result.quotients) {
+        quotientsList.append(jas.poly2Expr(q));
+      }
+      return F.List(quotientsList, jas.poly2Expr(result.remainder));
+    } catch (JASConversionException jce) {
+      return F.NIL;
+    } catch (RuntimeException rex) {
+      // a coefficient without an inverse on the way
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * The reduction over <code>GF(p)(parameters)</code>, the coefficient field of <code>jas</code>,
+   * with the coefficients of the result reduced modulo <code>p</code>.
+   *
+   * @return {@link F#NIL} if an argument is no polynomial in the variables over that field
+   */
+  @AllowNIL
+  private static <C extends GcdRingElem<C>> IExpr polynomialReduceQuotient(IExpr polynomialExpr,
+      IAST divisorsAST, IAST variables, JASQuotient<C> jas, TermOrder termOrder, IInteger prime,
+      EvalEngine engine) {
+    try {
+      ExprPolynomialRing exprRing =
+          new ExprPolynomialRing(variables, new ExprTermOrder(termOrder.getEvord()));
+      GenPolynomial<Quotient<C>> poly =
+          jas.expr2JAS(exprRing.create(F.evalExpandAll(polynomialExpr), false, true, true));
+      if (poly == null) {
+        return F.NIL;
+      }
+      List<GenPolynomial<Quotient<C>>> divisors = new ArrayList<>();
+      for (int i = 1; i < divisorsAST.size(); i++) {
+        GenPolynomial<Quotient<C>> divisor =
+            jas.expr2JAS(exprRing.create(F.evalExpandAll(divisorsAST.get(i)), false, true, true));
+        if (divisor == null) {
+          return F.NIL;
+        }
+        divisors.add(divisor);
+      }
+      ReductionResult<Quotient<C>> result =
+          multivariateDivision(poly, divisors, jas.getPolynomialRing());
+      if (result == null) {
+        return F.NIL;
+      }
+      IASTAppendable quotientsList = F.ListAlloc(divisors.size());
+      for (GenPolynomial<Quotient<C>> q : result.quotients) {
+        quotientsList.append(reducedModulo(jas.quotientPoly2Expr(q), prime, engine));
+      }
+      return F.List(quotientsList,
+          reducedModulo(jas.quotientPoly2Expr(result.remainder), prime, engine));
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * A rational function of the parameters with its coefficients reduced modulo the prime: a
+   * numeric denominator is replaced by its inverse.
+   */
+  private static IExpr reducedModulo(IExpr expr, IInteger prime, EvalEngine engine) {
+    IExpr together = engine.evaluate(F.Together(expr));
+    IExpr numerator = engine.evaluate(F.Numerator(together));
+    IExpr denominator = engine.evaluate(F.Denominator(together));
+    if (denominator.isInteger()) {
+      IExpr inverse = engine.evaluate(F.PowerMod(denominator, F.CN1, prime));
+      return engine.evaluate(F.PolynomialMod(F.Expand(F.Times(inverse, numerator)), prime));
+    }
+    return engine.evaluate(F.Divide(F.PolynomialMod(numerator, prime),
+        F.PolynomialMod(denominator, prime)));
   }
 
   private static IExpr polynomialReduceIntegers(IExpr polynomialExpr, IAST divisorsAST,
@@ -392,8 +531,9 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
   @Override
   public void setUp(final ISymbol newSymbol) {
     super.setUp(newSymbol);
-    IBuiltInSymbol[] optionKeys = new IBuiltInSymbol[] {S.MonomialOrder, S.CoefficientDomain};
-    IExpr[] optionValues = new IExpr[] {S.Lexicographic, S.RationalFunctions};
+    IBuiltInSymbol[] optionKeys =
+        new IBuiltInSymbol[] {S.MonomialOrder, S.CoefficientDomain, S.Modulus};
+    IExpr[] optionValues = new IExpr[] {S.Lexicographic, S.RationalFunctions, F.C0};
     setOptions(newSymbol, optionKeys, optionValues);
   }
 
