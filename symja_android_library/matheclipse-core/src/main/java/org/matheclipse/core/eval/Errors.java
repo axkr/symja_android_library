@@ -496,6 +496,7 @@ public class Errors {
       "minv", "The `1` arguments to `2` must be ordinary integers.", // or gaussian
       "model", "Improper model specification.", //
       "modelrng", "Calculations for `1` are only valid between the years `2` and `3`.", //
+      "modn", "The value of the option Modulus -> `1` should be an integer.", //
       "modp", "The value of the option `1` should be a prime number or zero.", //
       "mptd", "Object `1` at position {2,`2`} in `3` has only `4` of required `5` dimensions.", //
       "mseqs",
@@ -531,6 +532,8 @@ public class Errors {
       "nmet", "Unable to find the domain with the available methods.", //
       "nmint", "`1` is not a machine-sized integer.", //
       "nmod", "`1` is not valid modulo `2`.", //
+      "nmthd",
+      "Warning: the value of the option Method -> `1` is not valid; use Method -> Automatic instead.", //
       "nmtx", "The first two levels of `1` cannot be transposed.", //
       "njnum", "The Jacobian is not a matrix of numbers at `1` = `2`.", //
       "nnintprm",

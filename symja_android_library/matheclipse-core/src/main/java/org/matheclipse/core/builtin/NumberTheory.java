@@ -1105,30 +1105,45 @@ public final class NumberTheory {
             p = pNext;
             q = qNext;
             if (q.isZero()) {
-              return F.NIL;
+              // a zero term makes the convergent before it a pole
+              // Infinite expression `1` encountered.
+              Errors.printMessage(S.Divide, "infy", F.list(F.Rational(p, F.C0)), engine);
+              resultList.append(F.CComplexInfinity);
+            } else {
+              resultList.append(F.QQ(p, q).normalize());
             }
-            resultList.append(F.QQ(p, q).normalize());
           }
           return resultList;
         }
         if (list.size() > 1) {
-          int size = list.argSize();
+          // the same recurrence on unexpanded expressions; a fraction among the terms would leave
+          // nested fractions, which are combined
+          final boolean together =
+              list.exists(x -> x.isNumber() && x.isExactNumber() && !x.isInteger());
           IASTAppendable resultList = F.ListAlloc(list.size());
-          IASTMutable plus = F.binary(S.Plus, F.C0, list.arg1());
-          IASTMutable result = plus;
-          for (int i = 2; i <= size; i++) {
-            IExpr temp;
-            if (result.isAST()) {
-              temp = engine.evaluate(F.Together(result.copy()));
+          IExpr pPrevious = F.C1;
+          IExpr qPrevious = F.C0;
+          IExpr p = list.arg1();
+          IExpr q = F.C1;
+          resultList.append(p);
+          for (int i = 2; i < list.size(); i++) {
+            IExpr a = list.get(i);
+            IExpr pNext = engine.evaluate(F.Plus(F.Times(a, p), pPrevious));
+            IExpr qNext = engine.evaluate(F.Plus(F.Times(a, q), qPrevious));
+            pPrevious = p;
+            qPrevious = q;
+            p = pNext;
+            q = qNext;
+            if (q.isZero() && !p.isZero()) {
+              // Infinite expression `1` encountered.
+              Errors.printMessage(S.Divide, "infy", F.list(F.Rational(p, F.C0)), engine);
+              resultList.append(F.CComplexInfinity);
+            } else if (together) {
+              resultList.append(engine.evaluate(F.Together(F.Divide(p, q))));
             } else {
-              temp = engine.evaluate(result);
+              resultList.append(engine.evaluate(F.Divide(p, q)));
             }
-            resultList.append(temp);
-            IASTMutable plusAST = F.binary(S.Plus, F.C0, list.get(i));
-            plus.set(1, F.Power(plusAST, F.CN1));
-            plus = plusAST;
           }
-          resultList.append(engine.evaluate(F.Together(result)));
           return resultList;
         } else if (list.size() == 1) {
           return F.CListC0;

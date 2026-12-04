@@ -4715,7 +4715,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Convergents({1,1,1,1,1})", //
         "{1,2,3/2,5/3,8/5}");
     check("Convergents({a,b,c,d})", //
-        "{a,(1+a*b)/b,(a+c+a*b*c)/(1+b*c),(1+a*b+a*d+c*d+a*b*c*d)/(b+d+b*c*d)}");
+        "{a,(1+a*b)/b,(a+(1+a*b)*c)/(1+b*c),(1+a*b+(a+(1+a*b)*c)*d)/(b+(1+b*c)*d)}");
+    // a fraction among symbolic terms: the convergents are combined fractions
+    check("Convergents({3/2,y,4})", //
+        "{3/2,(2+3*y)/(2*y),(11+12*y)/(2*(1+4*y))}");
+    // a zero term: the convergent with denominator 0 is a pole
+    // Divide: Infinite expression 1/0 encountered.
+    check("Convergents({2,0,5,1})", //
+        "{2,ComplexInfinity,7,8}");
+    // Divide: Infinite expression 1/0 encountered.
+    check("Convergents({0,0,4})", //
+        "{0,ComplexInfinity,4}");
   }
 
   @Test

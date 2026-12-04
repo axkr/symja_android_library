@@ -18,7 +18,9 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.complex.ComplexField;
+import org.hipparchus.exception.LocalizedCoreFormats;
 import org.hipparchus.exception.MathIllegalArgumentException;
+import org.hipparchus.exception.MathIllegalStateException;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.BlockFieldMatrix;
 import org.hipparchus.linear.ComplexEigenDecomposition;
@@ -5107,6 +5109,126 @@ public final class LinearAlgebra {
   private static class LinearSolve extends AbstractFunctionOptionEvaluator {
 
     /**
+     * The solver of a matrix over the integers modulo <code>modulus</code>, kept in a
+     * <code>LinearSolveFunction</code>. <code>LinearSolveFunction</code> calls
+     * {@link #linearSolveModulus(IExpr, IExpr, int[], IInteger, EvalEngine)} directly; the field
+     * solver methods do the same and throw a {@link MathIllegalStateException} if there is no
+     * solution.
+     */
+    private static final class ModularSolver implements FieldDecompositionSolver<IExpr> {
+      final IExpr matrix;
+      final int[] matrixDims;
+      final IInteger modulus;
+
+      ModularSolver(IExpr matrix, int[] matrixDims, IInteger modulus) {
+        this.matrix = matrix;
+        this.matrixDims = matrixDims;
+        this.modulus = modulus;
+      }
+
+      private IExpr solveList(IExpr b) {
+        IExpr solution = linearSolveModulus(matrix, b, matrixDims, modulus, EvalEngine.get());
+        if (!solution.isList()) {
+          throw new MathIllegalStateException(LocalizedCoreFormats.SINGULAR_MATRIX);
+        }
+        return solution;
+      }
+
+      @Override
+      public FieldVector<IExpr> solve(FieldVector<IExpr> b) {
+        return Convert.list2Vector(solveList(Convert.vector2List(b)));
+      }
+
+      @Override
+      public FieldMatrix<IExpr> solve(FieldMatrix<IExpr> b) {
+        return Convert.list2Matrix(solveList(Convert.matrix2List(b, false)));
+      }
+
+      @Override
+      public boolean isNonSingular() {
+        return matrixDims[0] == matrixDims[1];
+      }
+
+      @Override
+      public FieldMatrix<IExpr> getInverse() {
+        if (!isNonSingular()) {
+          throw new MathIllegalStateException(LocalizedCoreFormats.SINGULAR_MATRIX);
+        }
+        final int n = matrixDims[0];
+        IAST identity = F.mapRange(0, n, i -> F.mapRange(0, n, j -> i == j ? F.C1 : F.C0));
+        return Convert.list2Matrix(solveList(identity));
+      }
+
+      @Override
+      public int getRowDimension() {
+        return matrixDims[0];
+      }
+
+      @Override
+      public int getColumnDimension() {
+        return matrixDims[1];
+      }
+    }
+
+    /**
+     * <code>LinearSolve(matrix, Modulus -&gt; n)</code>: a <code>LinearSolveFunction</code> which
+     * solves over the integers modulo <code>n</code>. A square matrix must be invertible modulo
+     * <code>n</code>.
+     */
+    private static @AllowNIL IExpr modularLinearSolveFunction(IAST ast, int[] matrixDims,
+        IInteger modulus, EvalEngine engine) {
+      if (matrixDims[0] > matrixDims[1]) {
+        // no LinearSolveFunction can be created for a matrix with more rows than columns
+        return Errors.printMessage(ast.topHead(), "nodim", F.List(ast), engine);
+      }
+      IInteger[][] m = modularMatrix((IAST) ast.arg1().normal(false), modulus);
+      if (m == null) {
+        return F.NIL;
+      }
+      if (matrixDims[0] == matrixDims[1]) {
+        int[] pivotColumns = modularRowReduce(m, modulus);
+        boolean invertible = pivotColumns != null && pivotColumns.length == matrixDims[0];
+        for (int i = 0; invertible && i < pivotColumns.length; i++) {
+          invertible = pivotColumns[i] == i;
+        }
+        if (!invertible) {
+          // Matrix `1` is singular.
+          return Errors.printMessage(ast.topHead(), "sing1", F.list(ast.arg1()), engine);
+        }
+      }
+      return LinearSolveFunctionExpr.createIExpr(
+          new ModularSolver(ast.arg1(), matrixDims, modulus), engine.getNumericPrecision());
+    }
+
+    /**
+     * Solve <code>matrix . x == b</code> over the integers modulo <code>modulus</code> for a vector
+     * <code>b</code>, or for each column of a matrix <code>b</code>.
+     */
+    private static @AllowNIL IExpr linearSolveModulus(IExpr arg1, IExpr b, int[] matrixDims,
+        IInteger modulus, EvalEngine engine) {
+      if (b.isVector() >= 0) {
+        return linearSolveModulus(arg1, (IAST) b.normal(false), matrixDims, modulus, engine);
+      }
+      int[] rightDims = b.isMatrix(false);
+      if (rightDims == null) {
+        return F.NIL;
+      }
+      // a matrix right hand side: one solution for each of its columns
+      final IAST right = (IAST) b.normal(false);
+      IASTAppendable solutions = F.ListAlloc(rightDims[1]);
+      for (int c = 1; c <= rightDims[1]; c++) {
+        final int column = c;
+        IAST vector = F.mapRange(1, rightDims[0] + 1, r -> ((IAST) right.get(r)).get(column));
+        IExpr solution = linearSolveModulus(arg1, vector, matrixDims, modulus, engine);
+        if (!solution.isList()) {
+          return F.NIL;
+        }
+        solutions.append(solution);
+      }
+      return engine.evaluate(F.Transpose(solutions));
+    }
+
+    /**
      * Solve <code>matrix . x == vector</code> over the integers modulo <code>modulus</code> by
      * reducing the augmented matrix. If the system is underdetermined, the free variables are set
      * to <code>0</code>, which is the convention the exact case uses too.
@@ -5116,7 +5238,8 @@ public final class LinearAlgebra {
       final int rows = matrixDims[0];
       final int cols = matrixDims[1];
       if (vector.argSize() != rows) {
-        return Errors.printMessage(S.LinearSolve, "matsq", F.List(arg1, F.C1), engine);
+        // Coefficient matrix and target vector or matrix do not have the same dimensions.
+        return Errors.printMessage(S.LinearSolve, "lslc", F.CEmptyList, engine);
       }
       IInteger[][] m = modularMatrix((IAST) arg1.normal(false), modulus);
       if (m == null) {
@@ -5487,11 +5610,10 @@ public final class LinearAlgebra {
       if (matrixDims != null) {
         IInteger modulus = modulusOption(options[2]);
         if (modulus != null) {
-          if (argSize < 2 || ast.arg2().isVector() < 0) {
-            return F.NIL;
+          if (argSize < 2) {
+            return modularLinearSolveFunction(ast, matrixDims, modulus, engine);
           }
-          return linearSolveModulus(ast.arg1(), (IAST) ast.arg2().normal(false), matrixDims,
-              modulus, engine);
+          return linearSolveModulus(ast.arg1(), ast.arg2(), matrixDims, modulus, engine);
         }
         Predicate<IExpr> zeroChecker = buildZeroChecker(ast, options, engine);
         if (argSize == 2 && matrixDims[0] == matrixDims[1] && matrixDims[0] > 3
@@ -10281,6 +10403,11 @@ public final class LinearAlgebra {
 
   private static @AllowNIL IExpr linearSolve(LinearSolveFunctionExpr<?> linearSolveFunction,
       IExpr vectorOrMatrix, final IAST ast, EvalEngine engine) {
+    if (linearSolveFunction.toData() instanceof LinearSolve.ModularSolver) {
+      LinearSolve.ModularSolver solver = (LinearSolve.ModularSolver) linearSolveFunction.toData();
+      return LinearSolve.linearSolveModulus(solver.matrix, vectorOrMatrix, solver.matrixDims,
+          solver.modulus, engine);
+    }
     int vectorSize = vectorOrMatrix.isVector();
     if (vectorSize < 1) {
       int[] dims = vectorOrMatrix.isMatrix();

@@ -125,6 +125,33 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("Check(LinearSolve({{1,2},{2,4}},{1,3}, Modulus->5), failed, LinearSolve::nosol)", //
         "failed");
 
+    // a matrix right hand side: one solution for each column
+    check("LinearSolve({{5,2},{3,7}},{{1,0},{0,1}}, Modulus->17)", //
+        "{{2,14},{4,16}}");
+    check("Mod({{5,2},{3,7}}.LinearSolve({{5,2},{3,7}},{{4,9},{6,2}}, Modulus->17), 17)", //
+        "{{4,9},{6,2}}");
+    check("LinearSolve({{1,3,0},{0,1,2}},{{2,5},{1,4}}, Modulus->11)", //
+        "{{10,4},{1,4},{0,0}}");
+    // LinearSolve: Linear equation encountered that has no solution.
+    check("LinearSolve({{1,2},{2,4}},{{1,1},{2,3}}, Modulus->5)", //
+        "LinearSolve(\n" //
+            + "{{1,2},\n" //
+            + " {2,4}},{{1,1},{2,3}},Modulus->5)");
+
+    // a LinearSolveFunction modulo 13
+    check("f=LinearSolve({{4,1},{2,3}}, Modulus->13); {Head(f), f({1,0}), "
+        + "Mod({{4,1},{2,3}}.f({{1,2},{3,4}}), 13)}", //
+        "{LinearSolveFunction,{12,5},{{1,2},{3,4}}}");
+    // LinearSolve: Coefficient matrix and target vector or matrix do not have the same dimensions.
+    check("f=LinearSolve({{4,1},{2,3}}, Modulus->13); "
+        + "Check(f({1,2,3}), failed, LinearSolve::lslc)", //
+        "failed");
+    // LinearSolve: Matrix {{2,4},{1,2}} is singular.
+    check("LinearSolve({{2,4},{1,2}}, Modulus->7)", //
+        "LinearSolve(\n" //
+            + "{{2,4},\n" //
+            + " {1,2}},Modulus->7)");
+
     // a composite modulus is only supported as long as every pivot is invertible; a Howell form
     // would be needed otherwise
     // LinearSolve: {{2,4},{1,3}} is not invertible modulo 6.
@@ -2772,7 +2799,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("Permanent(N(HilbertMatrix(5)))", //
         "0.0682502");
     check("Permanent(N(HilbertMatrix(5),40))", //
-        "0.0682502189625850340136054421768707483");
+        "0.0682502189625850340136054421768707482993");
     // 2x2 numeric matrix: 1*4 + 2*3 = 10
     check("Permanent({{1, 2}, {3, 4}})", //
         "10");
@@ -2838,7 +2865,71 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "10");
     check("Permanent({{1, 2}, {3, 4}}, Method -> Automatic)", //
         "10");
+    // Permanent: Warning: the value of the option Method -> Unknown is not valid; use Method ->
+    // Automatic instead.
+    check("Permanent({{1, 2}, {3, 4}}, Method -> \"Unknown\")", //
+        "Permanent({{1,2},{3,4}},Method->Unknown)");
+    check("Options(Permanent)", //
+        "{Method->Automatic,Modulus->0}");
+    check("Permanent({{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}, Modulus -> 0)", //
+        "450");
+    // a negative modulus gives the representative in (modulus, 0]
+    check("Permanent({{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}, Modulus -> -7)", //
+        "-5");
+    check("Permanent({{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}, Modulus -> -9)", //
+        "0");
+    // Permanent: The value of the option Modulus -> y should be an integer.
+    check("Permanent({{1, 2}, {3, 4}}, Modulus -> y)", //
+        "Permanent({{1,2},{3,4}},Modulus->y)");
+  }
 
+  @Test
+  public void testPermanentMethods() {
+    // every method gives the same value
+    check(
+        "m={{3,-1,4,0,2},{1,5,-9,2,6},{5,3,0,5,-8},{9,7,9,-3,2},{3,8,4,-6,2}};"
+            + "Map(Permanent(m, Method->#)&, {Automatic,\"Glynn\",\"Ryser\",\"MixedCoefficient\",\"MemoizedExpansion\"})", //
+        "{10998,10998,10998,10998,10998}");
+    check(
+        "m={{3,-1,4,0,2},{1,5,-9,2,6},{5,3,0,5,-8},{9,7,9,-3,2},{3,8,4,-6,2}};"
+            + "Map(Permanent(m, Method->#, Modulus->8)&, {Automatic,\"Glynn\",\"Ryser\",\"MixedCoefficient\"})", //
+        "{6,6,6,6}");
+    check("Permanent({{3,-1,4,0,2},{1,5,-9,2,6},{5,3,0,5,-8},{9,7,9,-3,2},{3,8,4,-6,2}}, "
+        + "Modulus->1000000007)", //
+        "10998");
+    // Modulus accepts integer entries only
+    // Permanent: {{1/2,1},{2,1/3}} is not valid modulo 11.
+    check("Permanent({{1/2,1},{2,1/3}}, Modulus->11)", //
+        "Permanent({{1/2,1},{2,1/3}},Modulus->11)");
+    // Permanent: {{1/2,1},{2,1/3}} is not valid modulo 6.
+    check("Permanent({{1/2,1},{2,1/3}}, Modulus->6)", //
+        "Permanent({{1/2,1},{2,1/3}},Modulus->6)");
+    check("Permanent({{1/2,1},{2,1/3}})", //
+        "13/6");
+    // the permanent of the n x n tridiagonal matrix of ones is Fibonacci(n+1)
+    check("Permanent(Table(If(Abs(i-j)<=1,1,0),{i,40},{j,40})) == Fibonacci(41)", //
+        "True");
+    // with 2 on the diagonal it is the Pell number Fibonacci(n+1, 2)
+    check("Permanent(SparseArray({Band({1,1})->2, Band({1,2})->1, Band({2,1})->1}, {35,35}))", //
+        "21300003689580");
+    // a symbolic matrix gives the expanded polynomial
+    check("Permanent({{x,1,0},{y,x,1},{0,y,x}})", //
+        "x^3+2*x*y");
+    check("Length(Permanent(Array(c, {6,6})))", //
+        "720");
+    check("Permanent({{1+I,2},{3,I}})", //
+        "5+I");
+    // machine numbers: rounding, and a value outside the range of double
+    check("Permanent({{0.5,0.25,0.125},{1.0,2.0,4.0},{0.1,0.2,0.3}})", //
+        "0.925");
+    check("Permanent(1.0*{{10^200,1},{1,10^200}})", //
+        "1.000000000000000*10^400");
+    check("Permanent(1.0*10^-200*{{1,2},{3,4}})", //
+        "1.000000000000000*10^-399");
+    // a dense matrix outside the range of double: the rows are scaled by powers of two
+    check("m6=Table(1+Mod(3*i+j^2,5),{i,6},{j,6}); p6=Permanent(1.0*10^250*m6);"
+        + "Abs(p6/(10^1500*Permanent(m6))-1)<10^-12", //
+        "True");
   }
 
   @Test
