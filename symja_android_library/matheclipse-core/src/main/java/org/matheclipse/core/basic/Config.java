@@ -304,6 +304,14 @@ public class Config {
   public static boolean EVAL_EPOCH_VALIDATE = Boolean.getBoolean("symja.evalEpoch.validate");
 
   /**
+   * Set to <code>false</code> to multiply two sums of monomials in <code>Expand</code> term by
+   * term, instead of with the heap on packed exponent vectors.
+   *
+   * @see org.matheclipse.core.eval.SparsePolynomialProduct
+   */
+  public static boolean EXPAND_HEAP_PRODUCT = !Boolean.getBoolean("symja.expandHeap.off");
+
+  /**
    * Set to <code>true</code> to collect the counters in
    * {@link org.matheclipse.core.expression.AstAllocationStats}: how appendable argument lists are
    * created, how often they outgrow their initial capacity, and from which call sites. Every

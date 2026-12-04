@@ -127,6 +127,11 @@ public class AlgebraUtil {
   }
 
   public static class Expander {
+    /**
+     * The fewest products of terms for which {@link SparsePolynomialProduct} multiplies two sums.
+     */
+    private static final int HEAP_PRODUCT_MIN_TERMS = 16;
+
     private static IExpr binaryFlatTimes(IExpr expr1, IExpr expr2) {
       if (expr1.isIndeterminate() || expr2.isIndeterminate()) {
         return S.Indeterminate;
@@ -518,6 +523,13 @@ public class AlgebraUtil {
       long numberOfTerms = (long) (plusAST0.argSize()) * (long) (plusAST1.argSize());
       if (numberOfTerms > Config.MAX_AST_SIZE) {
         throw new ASTElementLimitExceeded(numberOfTerms);
+      }
+      if (Config.EXPAND_HEAP_PRODUCT && numberOfTerms >= HEAP_PRODUCT_MIN_TERMS) {
+        // two sums of monomials in symbols: multiplied on packed exponent vectors
+        IExpr product = SparsePolynomialProduct.multiply(plusAST0, plusAST1, engine);
+        if (product.isPresent()) {
+          return product;
+        }
       }
       PlusOp plusOp = new PlusOp((int) numberOfTerms);
       plusAST0.forEach(x -> {
