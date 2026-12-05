@@ -1287,6 +1287,7 @@ public class OutputFormFactory {
       convertComplexInputForm(buf, c, precedence, caller);
       return;
     }
+    // CPD-OFF form factories without a common base for this conversion
     boolean isReZero = c.getRealPart().isZero();
     final boolean isImOne = c.getImaginaryPart().isOne();
     final boolean isImMinusOne = c.getImaginaryPart().isMinusOne();
@@ -1314,6 +1315,7 @@ public class OutputFormFactory {
     } else if (isImMinusOne) {
       append(buf, "-I");
     } else {
+      // CPD-ON
       IRational im = c.getImaginaryPart();
       int oldColumnCounter = fColumnCounter;
       StringBuilder imagBuf = new StringBuilder();
