@@ -681,6 +681,43 @@ public final class LabelText {
     return result.append(BoxNotation.writeEscapes(text.substring(i))).toString();
   }
 
+  /**
+   * The box of an inexact number, with its precision mark: <code>0.7967806891350713`</code>,
+   * <code>5.9`4.</code>, <code>0``10.</code>, <code>1.5`20.*^-7</code>.
+   */
+  private static final java.util.regex.Pattern NUMBER_BOX = java.util.regex.Pattern
+      .compile("-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)``?(?:[0-9]+\\.?[0-9]*)?(?:\\*\\^-?[0-9]+)?");
+
+  /**
+   * The text of the box of an inexact number as the number is displayed: a machine real with the
+   * digits of the output form, <code>0.796781</code>, an arbitrary-precision one with its digits.
+   *
+   * @return <code>null</code> if the box is no such number
+   */
+  private static String displayedNumber(String box) {
+    if (box.indexOf('`') < 0 || !NUMBER_BOX.matcher(box).matches()) {
+      return null;
+    }
+    try {
+      final EvalEngine engine = EvalEngine.get();
+      IExpr number = new ExprParser(engine, false).parse(box);
+      if (!number.isNumber()) {
+        return null;
+      }
+      StringBuilder buf = new StringBuilder();
+      final int significantFigures = engine.getSignificantFigures();
+      org.matheclipse.core.form.output.OutputFormFactory factory =
+          org.matheclipse.core.form.output.OutputFormFactory.get(
+              org.matheclipse.parser.client.ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS, false, true,
+              significantFigures - 1, significantFigures + 1);
+      factory.setIgnoreNewLine(true);
+      return factory.convert(buf, number) ? buf.toString() : null;
+    } catch (RuntimeException rex) {
+      // no reading as a number
+      return null;
+    }
+  }
+
   /** A numerator or denominator: in parentheses if it is more than one item. */
   private static String fractionPart(IExpr box) {
     IExpr items = box;
@@ -719,9 +756,11 @@ public final class LabelText {
     if (box.isString()) {
       String text = box.toString();
       // a string box shows its characters without the quotation marks and escapes
-      return text.length() >= 2 && text.charAt(0) == '"' && text.charAt(text.length() - 1) == '"'
+      text = text.length() >= 2 && text.charAt(0) == '"' && text.charAt(text.length() - 1) == '"'
           ? unescape(text.substring(1, text.length() - 1))
           : text;
+      String number = displayedNumber(text);
+      return number != null ? number : text;
     }
     if (box.isList()) {
       StringBuilder text = new StringBuilder();

@@ -2650,6 +2650,10 @@ public final class LinearAlgebra {
             }
             if (eigenValues.isNIL()) {
               eigenValues = triangularEigenvalues(arg1, dim[0]);
+              if (eigenValues.isPresent()) {
+                // the diagonal in the order of the eigenvalues; eigensystemSymbolic() sorts its own
+                eigenValues = numericEigenvaluesFirst(eigenValues, engine);
+              }
             }
             if (eigenValues.isNIL() && ToggleFeature.EIGENSYSTEM_SYMBOLIC
                 && !arg1.isNumericArgument(true)) {
@@ -10017,7 +10021,7 @@ public final class LinearAlgebra {
             rootCounts.put(root, rootCounts.getOrDefault(root, 0) + 1);
           }
 
-          IAST sortFunction = sortValuesIfNumeric(uniqueRoots, engine);
+          IAST sortFunction = numericEigenvaluesFirst(uniqueRoots, engine);
           IExpr sortedExpr = F.NIL;
           if (sortFunction.isPresent()) {
             sortedExpr = engine.evaluate(sortFunction);
@@ -11021,16 +11025,33 @@ public final class LinearAlgebra {
   }
 
   /**
-   * If the <code>eigenValuesList</code> entries are numeric, the elements are sorted in order of
-   * decreasing absolute value.
-   * 
-   * @param eigenValuesList
-   * @return
+   * The eigenvalues in their order: the numeric ones first, by decreasing absolute value (ties by
+   * increasing real part), then the symbolic ones in canonical order. So the eigenvalues of
+   * <code>{{y, 0, 0}, {0, -5, 0}, {0, 0, 3}}</code> are <code>{-5, 3, y}</code>, not the order of
+   * the diagonal.
+   *
+   * @param values the eigenvalues
+   * @param engine the evaluation engine
+   * @return the sorted eigenvalues
    */
-  private static IAST sortValuesIfNumeric(IASTMutable eigenValuesList, EvalEngine engine) {
+  private static IAST numericEigenvaluesFirst(IAST values, EvalEngine engine) {
+    if (values.argSize() < 2) {
+      return values;
+    }
+    IASTAppendable numeric = F.ListAlloc(values.argSize());
+    IASTAppendable symbolic = F.ListAlloc(values.argSize());
+    for (IExpr value : values) {
+      if (value.isNumericFunction(true)) {
+        numeric.append(value);
+      } else {
+        symbolic.append(value);
+      }
+    }
     Comparator<IExpr> absExprReverseComparator = new Comparators.AbsExprReverseComparator(engine);
-    eigenValuesList.sortInplace(absExprReverseComparator);
-    return eigenValuesList;
+    numeric.sortInplace(absExprReverseComparator);
+    symbolic.sortInplace(Comparators.CANONICAL_COMPARATOR);
+    numeric.appendArgs(symbolic);
+    return numeric;
   }
 
   public static IExpr toPolarCoordinates(IExpr x, IExpr y) {

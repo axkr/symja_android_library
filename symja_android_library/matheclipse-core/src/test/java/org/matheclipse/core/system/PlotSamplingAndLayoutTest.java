@@ -707,6 +707,13 @@ public class PlotSamplingAndLayoutTest extends ExprEvaluatorTestCase {
   @Test
   public void testUnderoverscriptLabelAndSmallTicks() {
     // limits below and above a base are written as scripts on one line
+    // the number boxes of a traditional form string are drawn with their displayed digits
+    check("StringCases(ExportString(Graphics(Text(\"w = \" <> ToString(0.4271935826153749, "
+        + "TraditionalForm))),\"SVG\"),RegularExpression(\">w = [^<>]*<\"))", //
+        "{>w = 0.427194<}");
+    check("StringCases(ExportString(Graphics(Text(ToString(2.5*^-9*s, TraditionalForm))),\"SVG\"),"
+        + "RegularExpression(\">[^<>]*s<\"))", //
+        "{>2.5*10^-9 s<}");
     check("StringCases(ExportString(Graphics(Text(Underoverscript(\"P\", \"j=0\", \"m\"))),\"SVG\"),"
         + "RegularExpression(\">P[^<>]*<\"))", //
         "{>P\u2C7C\u208C\u2080\u1D50<}");

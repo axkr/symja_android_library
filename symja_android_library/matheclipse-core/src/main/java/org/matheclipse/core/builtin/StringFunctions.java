@@ -5748,8 +5748,9 @@ public final class StringFunctions {
 
     /**
      * A traditional form is typeset: the box escape <code>\!\(\*FormBox[..., TraditionalForm]\)
-     * </code>. Boxes which are only text, and number forms on one line, are written as plain text
-     * with the displayed digits.
+     * </code>, also for a number, whose box keeps all of its digits and its precision mark
+     * (<code>0.123456789123`</code>), so that the string reads back as the expression. Number forms
+     * on one line are written as plain text with the displayed digits.
      *
      * @return {@link F#NIL} if no boxes were created
      */
@@ -5763,51 +5764,10 @@ public final class StringFunctions {
       }
       IExpr boxes =
           engine.evaluate(F.binaryAST2(S.ToBoxes, F.Unevaluated(expr), S.TraditionalForm));
-      if (boxes.isAST(S.FormBox, 3)) {
-        StringBuilder text = new StringBuilder();
-        if (appendTraditionalText(boxes.first(), text)) {
-          return F.stringx(text.toString());
-        }
-      }
       if (BoxNotation.isBox(boxes) || boxes.isString()) {
         return F.stringx(BoxNotation.toBoxString(boxes));
       }
       return F.NIL;
-    }
-
-    /** The box string of a machine real number, like <code>14.6325117`</code>. */
-    private static final java.util.regex.Pattern MACHINE_REAL_BOX =
-        java.util.regex.Pattern.compile("-?[0-9]*\\.[0-9]*`(\\*\\^-?[0-9]+)?");
-
-    /**
-     * Append the text of boxes which are a string or a row of strings, a machine real number with
-     * its displayed digits.
-     *
-     * @return <code>false</code> for any other box and for an arbitrary-precision number
-     */
-    private static boolean appendTraditionalText(IExpr boxes, StringBuilder text) {
-      if (boxes.isString()) {
-        String str = boxes.toString();
-        if (MACHINE_REAL_BOX.matcher(str).matches()) {
-          double value = Double.parseDouble(str.replace("`", "").replace("*^", "E"));
-          text.append(outputForm(F.num(value)));
-          return true;
-        }
-        if (str.indexOf('`') >= 0) {
-          return false;
-        }
-        text.append(str);
-        return true;
-      }
-      if (boxes.isAST(S.RowBox, 2) && boxes.first().isList()) {
-        for (IExpr box : (IAST) boxes.first()) {
-          if (!appendTraditionalText(box, text)) {
-            return false;
-          }
-        }
-        return true;
-      }
-      return false;
     }
 
     /** Print <code>expr</code> the way the console shows it. */

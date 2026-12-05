@@ -517,18 +517,32 @@ public class BoxesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testToStringTraditionalFormText() {
-    // boxes which are only text are written as text, with the displayed digits
+    // also boxes which are only text are a box escape; a number keeps all of its digits
     check("ToString(TraditionalForm({2.718281828459045, y})) // InputForm", //
-        "\"{2.71828,y}\"");
+        "\"\\!\\(\\*FormBox[RowBox[{\\\"{\\\", RowBox[{\\\"2.718281828459045`\\\", \\\",\\\", \\\"y\\\"}], \\\"}\\\"}], TraditionalForm]\\)\"");
+    check("ToExpression(ToString(TraditionalForm({2.718281828459045, y}))) // InputForm", //
+        "{2.718281828459045`,y}");
     check("ToString(TraditionalForm(a - b)) // InputForm", //
-        "\"a-b\"");
-    // the text of the boxes, not of the output form
+        "\"\\!\\(\\*FormBox[RowBox[{\\\"a\\\", \\\"-\\\", \\\"b\\\"}], TraditionalForm]\\)\"");
     check("ToString(TraditionalForm(Cos(t))) // InputForm", //
-        "\"cos(t)\"");
-    check("ToString(TraditionalForm(u*v)) // InputForm", //
-        "\"u v\"");
+        "\"\\!\\(\\*FormBox[RowBox[{\\\"cos\\\", \\\"(\\\", \\\"t\\\", \\\")\\\"}], TraditionalForm]\\)\"");
     check("ToString(TraditionalForm(-1.75*w)) // InputForm", //
-        "\"-1.75 w\"");
+        "\"\\!\\(\\*FormBox[RowBox[{RowBox[{\\\"-\\\", \\\"1.75`\\\"}], \\\" \\\", \\\"w\\\"}], TraditionalForm]\\)\"");
+    // an arbitrary-precision number with its number of digits
+    check("ToString(4.25`8*t^3 - 0.5`8, TraditionalForm) // InputForm", //
+        "\"\\!\\(\\*FormBox[RowBox[{RowBox[{\\\"4.25`8.\\\", \\\" \\\", SuperscriptBox[\\\"t\\\", \\\"3\\\"]}], \\\"-\\\", \\\"0.5`8.\\\"}], TraditionalForm]\\)\"");
+    check("ToExpression(ToString(2.5`30*^-12, TraditionalForm)) // InputForm", //
+        "2.5`30*^-12");
+    // a zero of a given accuracy with its accuracy, also one left by a cancellation
+    check("ToBoxes(0``8) // InputForm", //
+        "\"0``8.\"");
+    check("ToExpression(ToString(0``8, TraditionalForm)) // InputForm", //
+        "0``8");
+    check("StringStartsQ(ToBoxes(N(Sqrt(7), 25) - 2.645751311064590590501615753639`25), \"0``2\")", //
+        "True");
+    check("StringLength(ToString(0.25, TraditionalForm))", //
+        "37");
+    // a number form on one line is the text of the displayed digits
     check("ToString(NumberForm(3.14159265, 7), TraditionalForm) // InputForm", //
         "\"3.141593\"");
     // typeset boxes stay a box escape

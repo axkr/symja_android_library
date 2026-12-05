@@ -167,8 +167,8 @@ public class SinRules {
     // Sin(I)=I*Sinh(1)
     ISet(Sin(CI),
       Times(CI,Sinh(C1)), true),
-    // Sin(Pi*x_?NumberQ):=If(x<1,Sin((1-x)*Pi),If(x<2,-Sin((2-x)*Pi),Sin((x-2*Quotient(IntegerPart(x),2))*Pi)))/;x>=1/2
-    ISetDelayed(Sin(Times(Pi,PatternTest(x_,NumberQ))),
+    // Sin(Pi*x_?RealValuedNumberQ):=If(x<1,Sin((1-x)*Pi),If(x<2,-Sin((2-x)*Pi),Sin((x-2*Quotient(IntegerPart(x),2))*Pi)))/;x>=1/2
+    ISetDelayed(Sin(Times(Pi,PatternTest(x_,RealValuedNumberQ))),
       Condition(If(Less(x,C1),Sin(Times(Subtract(C1,x),Pi)),If(Less(x,C2),Negate(Sin(Times(Subtract(C2,x),Pi))),Sin(Times(Plus(x,Times(CN2,Quotient(IntegerPart(x),C2))),Pi)))),GreaterEqual(x,C1D2))),
     // Sin(ArcSin(x_)):=x
     ISetDelayed(Sin(ArcSin(x_)),

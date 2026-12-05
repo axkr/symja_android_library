@@ -101,6 +101,9 @@ public class NSum extends Sum {
     return variables;
   }
 
+  /** The time budget of the symbolic evaluation of the summand. */
+  private static final long SYMBOLIC_SUMMAND_MILLIS = 2000L;
+
   /** A limit of summation is a number, a numeric constant or an infinity. */
   private static boolean isNumericLimit(IExpr limit) {
     return limit.isInfinity() || limit.isNegativeInfinity() || limit.isNumericFunction(true);
@@ -152,7 +155,19 @@ public class NSum extends Sum {
       // without a value the call stays as it was written, not as the nested sums
       return result.isAST(S.NSum) && result.first().isAST(S.NSum) ? F.NIL : result;
     }
-    IExpr arg1 = ast.arg1();
+    // the summand is evaluated once with the index symbolic, and that is what is summed: with
+    // f(n_) := If(EvenQ(n), 2, 1) the summand f(k) is already 1, as EvenQ(k) is False. A summand
+    // which is Indeterminate for a symbolic index, like a function defined only for integers, is
+    // summed as it was given. An inner numerical sum is evaluated only for each number of the outer
+    // index: NSum(f(k)*f(j), {k, 1, 3}, {j, 1, 2}) evaluates f(k) with k = 1, 2, 3
+    final IExpr heldSummand = ast.arg1();
+    IExpr arg1 = heldSummand.isFree(S.NSum, true)
+        ? TimeLimits.callOrNil(engine, () -> engine.evalQuiet(heldSummand),
+            org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_SUMMAND_MILLIS))
+        : F.NIL;
+    if (arg1.isNIL() || arg1.isIndeterminate()) {
+      arg1 = heldSummand;
+    }
     if (arg1.isAST() && arg1.isFree(S.NSum, true)) {
       arg1 = F.expand(arg1, false, false, false);
     }
@@ -190,6 +205,10 @@ public class NSum extends Sum {
       if (!isNumericLimit(upperLimit)) {
         // Limit of summation `1` is not a number.
         return Errors.printMessage(S.NSum, "nslim", F.List(upperLimit));
+      }
+      if (arg1.isZero()) {
+        // all terms are zero, also of an infinite sum
+        return digits > ParserConfig.MACHINE_PRECISION ? F.C0 : F.CD0;
       }
       long start = lowerLimit.toLongDefault();
       long end = upperLimit.toLongDefault();

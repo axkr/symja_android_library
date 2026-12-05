@@ -352,15 +352,39 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   }
 
-  /** Each point is accumulated from the one before: a long exact path takes linear time. */
+  /**
+   * A path of 100 or more numeric steps is computed in machine numbers, also from exact steps; a
+   * shorter one stays exact. Each point is accumulated from the one before: a long symbolic path
+   * takes linear time.
+   */
   @Test
   public void testAnglePathLongExact() {
     check("Last(AnglePath(Flatten(Table({{1, 0}, {0, Pi/2}, {2, 0}, {0, -Pi/2}}, {400}), 1)))", //
-        "{400,800}");
+        "{400.0,800.0}");
     check("Last(AnglePath(Pi/3*Table((-1)^n, {n, 0, 600})))", //
-        "{901/2,301/2*Sqrt(3)}");
+        "{450.5,260.6736}");
+    check("Last(AnglePath(Pi/3*Table((-1)^n, {n, 0, 98})))", //
+        "{74,25*Sqrt(3)}");
+    check("Last(AnglePath(Pi/3*Table((-1)^n, {n, 0, 99})))", //
+        "{75.0,43.30127}");
+    check("AnglePath(Table(c, {300}))[[3]]", //
+        "{Cos(c)+Cos(2*c),Sin(c)+Sin(2*c)}");
     check("AnglePath({{1, 0}, {0, Pi/2}, {2, 0}, {1, Pi/3}})", //
         "{{0,0},{1,0},{1,0},{1,2},{1-Sqrt(3)/2,5/2}}");
+  }
+
+  /** The start point alone, <code>{x, y}</code>, has the start angle 0. */
+  @Test
+  public void testAnglePathStartPoint() {
+    check("AnglePath({3, -1}, {0, Pi/2, Pi/2})", //
+        "{{3,-1},{4,-1},{4,0},{3,0}}");
+    check("AnglePath({p, q}, {{2, Pi/3}})", //
+        "{{p,q},{1+p,Sqrt(3)+q}}");
+    check("AnglePath({3, -1}, Pi/2*Table((-1)^k, {k, 1, 100}))[[1;;2]]", //
+        "{{3.0,-1.0},{3.0,-2.0}}");
+    // arbitrary-precision steps give machine numbers too
+    check("Precision(Last(AnglePath(N(Table(Pi/7, {105}), 30))))", //
+        "16");
   }
 
   @Test
@@ -1196,6 +1220,32 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
             + " {0,-2+2^m,-2+2^(1+m)}}");
   }
 
+  /**
+   * The numeric eigenvalues of a symbolic matrix come first, by decreasing absolute value, then
+   * the symbolic ones in canonical order, also for a triangular matrix.
+   */
+  @Test
+  public void testEigenvaluesNumericFirst() {
+    check("Eigenvalues({{y, 0, 0}, {0, -5, 0}, {0, 0, 3}})", //
+        "{-5,3,y}");
+    check("Eigenvalues({{z, 2, 0}, {0, 4, 0}, {0, 0, 1/3}})", //
+        "{4,1/3,z}");
+    check("Eigenvalues({{y^3, 0, 0}, {0, y, 0}, {0, 0, -2}})", //
+        "{-2,y,y^3}");
+    check("Eigenvalues({{Sqrt(3), 0, 0}, {0, y, 0}, {0, 0, 2}})", //
+        "{2,Sqrt(3),y}");
+    check("Eigenvalues({{y, 0, 0}, {0, 2, 0}, {0, 0, -2}})", //
+        "{-2,2,y}");
+    check("Eigenvalues({{y, 1, 0}, {1, y, 0}, {0, 0, 7}})", //
+        "{7,-1+y,1+y}");
+    check("Eigenvalues({{y, 0, 0}, {0, -5, 0}, {0, 0, 3}}, 2)", //
+        "{-5,3}");
+    check("Eigenvalues({{y, 0, 0}, {0, -5, 0}, {0, 0, 3}}, -1)", //
+        "{y}");
+    check("Eigensystem({{y, 0}, {0, -5}})", //
+        "{{-5,y},{{0,1},{1,0}}}");
+  }
+
   @Test
   public void testEigensystem() {
     check("Eigensystem({{E,0,0},{0,4*E,-4*E},{0,4*E,4*E}})", //
@@ -1205,8 +1255,9 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "{{-2*t,t,t},{{-1,1,1},{1,0,1},{1,1,0}}}");
 
 
+    // the numeric eigenvalues come first
     check("Eigensystem({{0,t,t},{-t,0,-t},{t,-t,0}})", //
-        "{{-t,t,0},{{-1,0,1},{0,-1,1},{-1,-1,1}}}");
+        "{{0,-t,t},{{-1,-1,1},{-1,0,1},{0,-1,1}}}");
     check("Eigensystem({{0}},{-1,-2,3})", //
         "Eigensystem(\n" //
             + "{{0}},{-1,-2,3})");
@@ -1355,8 +1406,9 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     // the eigenvalues of a triangular matrix are its diagonal elements
     check("Eigenvalues(DiagonalMatrix({x, y, z}))", //
         "{x,y,z}");
+    // symbolic eigenvalues in canonical order
     check("Eigenvalues(DiagonalMatrix({x, y, z, w}))", //
-        "{x,y,z,w}");
+        "{w,x,y,z}");
     check("Eigenvalues({{x, 1, 0}, {0, y, 1}, {0, 0, z}})", //
         "{x,y,z}");
     check("Eigenvalues({{x, 0, 0}, {1, y, 0}, {2, 3, z}})", //

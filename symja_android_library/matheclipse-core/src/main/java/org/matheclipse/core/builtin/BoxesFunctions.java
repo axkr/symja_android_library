@@ -1321,9 +1321,50 @@ public class BoxesFunctions {
         return F.FractionBox(F.$str(rational.numerator().toString()),
             F.$str(rational.denominator().toString()));
       }
-      return number instanceof org.matheclipse.core.expression.Num
-          ? F.$str(machineReal(number.reDoubleValue()))
-          : F.$str(number.toString());
+      if (number instanceof org.matheclipse.core.expression.Num) {
+        return F.$str(machineReal(number.reDoubleValue()));
+      }
+      if (number instanceof org.matheclipse.core.expression.ApfloatNum) {
+        return F.$str(arbitraryPrecisionReal((org.matheclipse.core.expression.ApfloatNum) number));
+      }
+      return F.$str(number.toString());
+    }
+
+    /**
+     * The digits of an arbitrary-precision real followed by the precision mark with its number of
+     * digits: <code>0.5`6.</code>, <code>3.25`20.</code>, <code>1.5`30.*^-12</code>. A zero of a
+     * given accuracy is written with its accuracy, <code>0``10.</code>; a value without a limit of
+     * its precision, like a zero left by a cancellation, with the mark alone.
+     */
+    static String arbitraryPrecisionReal(org.matheclipse.core.expression.ApfloatNum number) {
+      final org.apfloat.Apfloat value = number.apfloatValue();
+      if (value.signum() == 0) {
+        final double accuracy = number.significanceAccuracy();
+        if (number.isSignificanceTracked() && Double.isFinite(accuracy)) {
+          return "0``" + precisionDigits(accuracy);
+        }
+        return "0.`";
+      }
+      final double precision = number.precision10();
+      final String mark =
+          Double.isFinite(precision) ? "`" + precisionDigits(precision) : "`";
+      java.math.BigDecimal decimal =
+          new java.math.BigDecimal(value.toString(false)).stripTrailingZeros();
+      return decimalDigits(decimal, mark);
+    }
+
+    /**
+     * A number of digits as it's written after the precision mark: <code>6.</code>,
+     * <code>5.19597</code>.
+     */
+    private static String precisionDigits(double digits) {
+      final double rounded = Math.rint(digits);
+      if (Math.abs(digits - rounded) < 1.0e-9) {
+        return Long.toString((long) rounded) + ".";
+      }
+      return new java.math.BigDecimal(digits)
+          .round(new java.math.MathContext(6, java.math.RoundingMode.HALF_EVEN))
+          .stripTrailingZeros().toPlainString();
     }
 
     /** <code>I</code>, <code>2 I</code> or <code>(1/2) I</code> for a positive imaginary part. */
@@ -1346,18 +1387,26 @@ public class BoxesFunctions {
       }
       java.math.BigDecimal decimal =
           new java.math.BigDecimal(Double.toString(value)).stripTrailingZeros();
+      if (decimal.signum() == 0) {
+        return "0.`";
+      }
+      return decimalDigits(decimal, "`");
+    }
+
+    /**
+     * The digits of a nonzero decimal number followed by its precision <code>mark</code>, with a
+     * <code>*^</code> exponent for a number of 10^6 or more or of less than 10^-5.
+     */
+    private static String decimalDigits(java.math.BigDecimal decimal, String mark) {
       String digits = decimal.unscaledValue().abs().toString();
       // the position of the decimal point relative to the first digit
       int exponent = digits.length() - decimal.scale() - 1;
       StringBuilder buf = new StringBuilder();
-      if (value < 0) {
+      if (decimal.signum() < 0) {
         buf.append('-');
       }
-      if (decimal.signum() == 0) {
-        return buf.append("0.`").toString();
-      }
       if (exponent >= 6 || exponent <= -6) {
-        buf.append(digits.charAt(0)).append('.').append(digits, 1, digits.length()).append('`')
+        buf.append(digits.charAt(0)).append('.').append(digits, 1, digits.length()).append(mark)
             .append("*^").append(exponent);
         return buf.toString();
       }
@@ -1377,7 +1426,7 @@ public class BoxesFunctions {
         buf.append(digits, 0, exponent + 1).append('.').append(digits, exponent + 1,
             digits.length());
       }
-      return buf.append('`').toString();
+      return buf.append(mark).toString();
     }
 
     /**

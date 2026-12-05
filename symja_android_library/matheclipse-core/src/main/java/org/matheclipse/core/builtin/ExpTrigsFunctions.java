@@ -235,12 +235,14 @@ public class ExpTrigsFunctions {
         IExpr arg1 = ast.first();
         IExpr arg2 = ast.arg2();
         if (arg1.isList2()) {
-          if (arg1.first().isList2()) {
-            IAST list2 = (IAST) arg1.first();
+          // {{x, y}, t0} or the start point {x, y} with the angle 0
+          final boolean withAngle = arg1.first().isList2();
+          if (withAngle || !(arg1.first().isList() || arg1.second().isList())) {
+            IAST list2 = withAngle ? (IAST) arg1.first() : (IAST) arg1;
 
             IExpr x = list2.arg1();
             IExpr y = list2.arg2();
-            IExpr t0 = arg1.second();
+            IExpr t0 = withAngle ? arg1.second() : F.C0;
             if (arg2.isList()) {
               IAST list = (IAST) arg2;
               if (!list.isListOfLists()) {
@@ -279,6 +281,12 @@ public class ExpTrigsFunctions {
      * @return
      */
     private static IExpr anglePath(IExpr x, IExpr y, IExpr t0, IAST list, EvalEngine engine) {
+      if (list.argSize() >= MACHINE_PATH_LENGTH) {
+        IExpr machinePath = machineAnglePath(x, y, t0, list, engine);
+        if (machinePath.isPresent()) {
+          return machinePath;
+        }
+      }
       IASTAppendable resultList = F.ListAlloc(list.size());
       resultList.append(F.List(x, y));
       IExpr angle = t0;
@@ -293,6 +301,58 @@ public class ExpTrigsFunctions {
         resultList.append(F.List(px, py));
       }
       return resultList;
+    }
+
+    /** The number of steps from which a path of numeric steps is computed in machine numbers. */
+    private static final int MACHINE_PATH_LENGTH = 100;
+
+    /**
+     * A path of at least {@link #MACHINE_PATH_LENGTH} steps whose start, angle, lengths and turns
+     * are all real numeric values, computed in machine numbers even from exact or
+     * arbitrary-precision values.
+     *
+     * @return {@link F#NIL} if a value isn't a real machine-size number
+     */
+    private static @AllowNIL IExpr machineAnglePath(IExpr x, IExpr y, IExpr t0, IAST list,
+        EvalEngine engine) {
+      final int n = list.argSize();
+      final double[] values = new double[2 * n + 3];
+      values[0] = machineValue(x, engine);
+      values[1] = machineValue(y, engine);
+      values[2] = machineValue(t0, engine);
+      for (int i = 1; i <= n; i++) {
+        values[2 * i + 1] = machineValue(list.get(i).first(), engine);
+        values[2 * i + 2] = machineValue(list.get(i).second(), engine);
+      }
+      for (double value : values) {
+        if (!Double.isFinite(value)) {
+          return F.NIL;
+        }
+      }
+      IASTAppendable resultList = F.ListAlloc(n + 1);
+      double px = values[0];
+      double py = values[1];
+      double angle = values[2];
+      resultList.append(F.List(F.num(px), F.num(py)));
+      for (int i = 1; i <= n; i++) {
+        final double r = values[2 * i + 1];
+        angle += values[2 * i + 2];
+        px += r * Math.cos(angle);
+        py += r * Math.sin(angle);
+        resultList.append(F.List(F.num(px), F.num(py)));
+      }
+      return resultList;
+    }
+
+    /**
+     * The machine number of a real numeric value, <code>NaN</code> if it has none.
+     */
+    private static double machineValue(IExpr value, EvalEngine engine) {
+      if (!value.isNumericFunction(true)) {
+        return Double.NaN;
+      }
+      IExpr number = engine.evalN(value);
+      return number.isReal() ? number.evalf() : Double.NaN;
     }
 
     @Override

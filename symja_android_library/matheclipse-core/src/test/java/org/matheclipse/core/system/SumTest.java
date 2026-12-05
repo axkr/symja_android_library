@@ -672,6 +672,36 @@ public class SumTest extends ExprEvaluatorTestCase {
         "0.0");
   }
 
+  /**
+   * The summand is evaluated once with the index symbolic, and that is what is summed: a test of
+   * the index in a definition sees the symbol, not the numbers.
+   */
+  @Test
+  public void testNSumSymbolicSummand() {
+    check("gOdd(n_) := If(OddQ(n), 3, 1); NSum(gOdd(k), {k, 1, 10})", //
+        "10.0");
+    check("NSum(Boole(OddQ(k)), {k, 1, 20})", //
+        "0.0");
+    // a comparison with the symbolic index stays unevaluated
+    check("NSum(If(k > 3, 1, 0), {k, 1, 6})", //
+        "3.0");
+    check("hEven(n_?EvenQ) := 5; hEven(n_) := 2; NSum(hEven(k), {k, 1, 4})", //
+        "8.0");
+    // a definition for integers doesn't match the symbol
+    check("uInt(n_Integer) := n^2; NSum(uInt(k), {k, 1, 4})", //
+        "30.0");
+    // the global value of the index isn't used
+    check("kk = 7; vOdd(n_) := If(OddQ(n), 3, 1); {NSum(vOdd(kk), {kk, 1, 10}), kk}", //
+        "{10.0,7}");
+    // the outer index is a number when the summand of the inner sum is evaluated
+    check("fEven(n_) := If(EvenQ(n), 2, 5); NSum(fEven(i)*fEven(m), {i, 1, 4}, {m, 1, 3})", //
+        "210.0");
+    check("NSum(uNone(i), {i, 1, 2}, {m, 1, 3})", //
+        "NSum(unone(i),{i,1,2},{m,1,3})");
+    // all terms are zero
+    check("NSum(If(OddQ(k), 1/k^3, 0), {k, 1, Infinity})", //
+        "0.0");  }
+
   @Test
   public void testSumFactorial() {
     // 1!+1!+2!+6!

@@ -40301,6 +40301,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testSin() {
+    // an imaginary multiple of Pi isn't compared with 1/2: no message
+    check("Check(Sin(I*Pi/7) + Tan(2*I*Pi/9), failed)", //
+        "I*Sinh(Pi/7)+I*Tanh(2/9*Pi)");
     check("Sin(1/Infinity)", //
         "0");
     check("Sin(1/(-Infinity))", //
