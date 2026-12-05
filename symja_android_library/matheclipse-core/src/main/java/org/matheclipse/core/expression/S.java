@@ -8856,6 +8856,16 @@ public class S {
       S.initFinalSymbol("DiscreteUniformDistribution", ID.DiscreteUniformDistribution);
 
   /**
+   * DiscreteVariables(x) - TODO describe `DiscreteVariables`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DiscreteVariables.md">DiscreteVariables
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DiscreteVariables =
+      S.initFinalSymbol("DiscreteVariables", ID.DiscreteVariables);
+
+  /**
    * DiscreteWaveletData(x) - TODO describe `DiscreteWaveletData`.
    * 
    * @see <a href=
