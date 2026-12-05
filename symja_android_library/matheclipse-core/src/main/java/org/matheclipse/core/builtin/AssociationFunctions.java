@@ -918,12 +918,14 @@ public class AssociationFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       try {
-        if (ast.arg1().isListOrAssociation()) {
-          final IAST arg1 = (IAST) ast.arg1();
+        // a single rule is a list of one rule
+        final IExpr first = ast.arg1().isRuleAST() ? F.list(ast.arg1()) : ast.arg1();
+        if (first.isListOrAssociation()) {
+          final IAST arg1 = (IAST) first;
           if (arg1.forAll(x -> x.isListOfRulesOrAssociation(true))) {
             return arg1.mapThread(ast, 1);
           }
-          if (arg1.isListOfRulesOrAssociation(true)) {
+          if (arg1.isListOfRulesOrAssociation(true) && !mixesAssociationsAndRules(arg1)) {
             IAST arg2 = ast.arg2().makeList();
             IAssociation assoc = F.NIL;
             if (arg1.isAssociation()) {
@@ -1011,9 +1013,12 @@ public class AssociationFunctions {
       return F.NIL;
     }
 
+    /** Key(k) names exactly one key; its operator form Key(k)[assoc] looks the key up. */
+    private static final int[] ARGS_1_1_OPERATOR_FORM = new int[] {1, 1, 0};
+
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_1_0;
+      return ARGS_1_1_OPERATOR_FORM;
     }
   }
 
@@ -1862,18 +1867,18 @@ public class AssociationFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       try {
-        if (ast.arg1().isListOfRulesOrAssociation(true) || ast.arg1().isListOfLists()) {
-          final IAST arg1 = (IAST) ast.arg1();
-          if (arg1.forAll(x -> x.isListOfRulesOrAssociation(true))) {
-            return arg1.mapThread(ast, 1);
-          }
-          IAST arg2 = ast.arg2().makeList();
-
-          return keyTake(arg1, arg2);
-        } else {
+        // a single rule is a list of one rule
+        final IExpr first = ast.arg1().isRuleAST() ? F.list(ast.arg1()) : ast.arg1();
+        if (!(first.isListOfRulesOrAssociation(true) || first.isListOfLists())
+            || mixesAssociationsAndRules((IAST) first)) {
           // The argument `1` is not a valid Association or a list of rules.
           return Errors.printMessage(ast.topHead(), "invrl", F.List(ast.arg1()), engine);
         }
+        final IAST arg1 = (IAST) first;
+        if (arg1.forAll(x -> x.isListOfRulesOrAssociation(true))) {
+          return arg1.mapThread(ast, 1);
+        }
+        return keyTake(arg1, ast.arg2().makeList());
       } catch (final ValidateException ve) {
         Errors.printMessage(ast.topHead(), ve, engine);
       } catch (final RuntimeException rex) {
@@ -2053,13 +2058,27 @@ public class AssociationFunctions {
     return associations;
   }
 
+  /**
+   * <code>true</code> for a list which mixes associations with rules, such as
+   * <code>{&lt;|a-&gt;1|&gt;, b-&gt;2}</code>: neither one association nor a list of them.
+   */
+  private static boolean mixesAssociationsAndRules(final IAST list) {
+    return list.isList() && list.exists(x -> x.isAssociation())
+        && list.exists(x -> x.isRuleAST());
+  }
+
+  /**
+   * The association without the keys of <code>list2</code>. A key <code>Key(k)</code> is the key
+   * <code>k</code>, which names a key that is itself a list: <code>Key({1, 2})</code>.
+   */
   private static IAST keyDrop(final IAssociation list1, final IAST list2) {
     IAssociation assoc = list1;
     final IAssociation result = assoc.copyAppendable();
     final int size = list2.size();
     boolean evaled = false;
     for (int i = 1; i < size; i++) {
-      final IExpr rule = result.removeRule(list2.get(i));
+      final IExpr key = list2.get(i).isAST(S.Key, 2) ? list2.get(i).first() : list2.get(i);
+      final IExpr rule = result.removeRule(key);
       if (rule.isPresent()) {
         evaled = true;
       }

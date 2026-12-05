@@ -4221,4 +4221,38 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("VectorQ({a, b, c})", //
         "True");
   }
+
+  /** The spectral norm of a single row or column is the norm of its entries. */
+  @Test
+  public void testNormRowOrColumnMatrix() {
+    check("Norm({{p, q, r}})", //
+        "Sqrt(p*Conjugate(p)+q*Conjugate(q)+r*Conjugate(r))");
+    check("Norm({{p}, {q}})", //
+        "Sqrt(p*Conjugate(p)+q*Conjugate(q))");
+    check("Norm({{1+I, 1}})", //
+        "Sqrt(3)");
+    check("Norm({{p, q, r}}) /. {p->2, q->3, r->6}", //
+        "7");
+    check("Norm({{5, 12}})", //
+        "13");
+    check("Norm({{0.6}, {0.8}})", //
+        "1.0");
+  }
+
+  /** The largest singular value of a symbolic 2x2 matrix in closed form. */
+  @Test
+  public void testNormSymbolic2x2() {
+    check("Head(Norm({{a, b}, {c, d}}))", //
+        "Max");
+    check("N(Norm({{a, b}, {c, d}}) /. {a->2, b->-1, c->1, d->3})", //
+        "3.19258");
+    check("Norm(N({{2, -1}, {1, 3}}))", //
+        "3.19258");
+    // entries too large for a useful closed form stay unevaluated
+    check("Head(Check(Norm({{(p + q + r)^25, s}, {t, u}}), failed))", //
+        "Norm");
+    // larger symbolic matrices stay unevaluated without a message
+    check("Head(Check(Norm({{a, b}, {c, d}, {e, f}}), failed))", //
+        "Norm");
+  }
 }

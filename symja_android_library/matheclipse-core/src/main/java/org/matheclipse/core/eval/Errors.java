@@ -644,6 +644,8 @@ public class Errors {
       "nwargs",
       "Argument `2` in `1` is not of the form i, {i,j}, {i,Infinity}, or All, where i and j are non-negative machine-sized integers.", //
       "obs", "`1` is obsolete. Switching to `2`.", //
+      "oidiv",
+      "The odd integrand `1` is being considered as zero over the specified region but may actually be divergent.", //
       "openx", "`1` is not open.", //
       "optb", "Optional object `1` in `2` is not a single blank.", //
       "optnf", "Option name `2` not found in defaults for `1`.", //

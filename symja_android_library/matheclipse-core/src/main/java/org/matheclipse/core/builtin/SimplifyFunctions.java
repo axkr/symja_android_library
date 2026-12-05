@@ -306,11 +306,13 @@ public class SimplifyFunctions {
      * <code>3.`4*(1.`4-1.`4*t)^2</code> doesn't lose the digits of a coefficient. A number which
      * lost {@link #ROUNDING_LOSS} digits or more lost them by cancellation, like the coefficients of
      * <code>(1.00000000000000000001`25+x)^2-(1`25+x)^2</code>, and keeps its lower precision. All
-     * arbitrary-precision numbers of the result end with the same precision, the lowest of them.
+     * arbitrary-precision numbers which the simplification computed end with the same precision, the
+     * lowest of them. A number of the input which the simplification passed through unchanged, like
+     * the elements of <code>{1.5`20, 2.0`10}</code>, keeps its own precision.
      *
      * @param input the expression which was simplified
-     * @return the result, with its arbitrary-precision numbers at one precision; the result itself if
-     *         the input has a machine number or no arbitrary-precision number
+     * @return the result, with its computed arbitrary-precision numbers at one precision; the result
+     *         itself if the input has a machine number or no arbitrary-precision number
      */
     private static IExpr atWorkingPrecision(IExpr input, IExpr result, EvalEngine engine) {
       if (!input.has(IExpr::isArbitraryPrecisionNumber, true)
@@ -322,15 +324,26 @@ public class SimplifyFunctions {
       if (!precision.isReal() || !(precision.evalf() > 0.0)) {
         return result;
       }
-      final IExpr lifted =
-          result.replaceAll(x -> withPrecision(x, precision, engine)).orElse(result);
-      // a number which lost digits by cancellation sets the precision of all
+      // the numbers of the input, by identity: a computed number of the same value is new
+      final java.util.Set<IExpr> inputNumbers =
+          java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<IExpr, Boolean>());
+      input.has(x -> {
+        if (x.isArbitraryPrecisionNumber()) {
+          inputNumbers.add(x);
+        }
+        return false;
+      }, true);
+      final IExpr lifted = result
+          .replaceAll(x -> withPrecision(x, precision, inputNumbers, engine)).orElse(result);
+      // a number which lost digits by cancellation sets the precision of all computed numbers;
+      // the numbers of the input have at least the working precision
       final IExpr lowest = engine.evaluate(F.unaryAST1(S.Precision, lifted));
       if (!lowest.isReal() || !(lowest.evalf() > 0.0)
           || lowest.evalf() >= precision.evalf()) {
         return lifted;
       }
-      return lifted.replaceAll(x -> withPrecision(x, lowest, engine)).orElse(lifted);
+      return lifted.replaceAll(x -> withPrecision(x, lowest, inputNumbers, engine))
+          .orElse(lifted);
     }
 
     /**
@@ -343,11 +356,13 @@ public class SimplifyFunctions {
      * An arbitrary-precision number with the precision <code>precision</code>, unless it lost
      * {@link #ROUNDING_LOSS} digits or more of it.
      *
+     * @param inputNumbers the numbers of the input, which keep their precision
      * @return {@link F#NIL} if <code>x</code> is no arbitrary-precision number or keeps its
      *         precision
      */
-    private static @AllowNIL IExpr withPrecision(IExpr x, IExpr precision, EvalEngine engine) {
-      if (!x.isArbitraryPrecisionNumber()) {
+    private static @AllowNIL IExpr withPrecision(IExpr x, IExpr precision,
+        java.util.Set<IExpr> inputNumbers, EvalEngine engine) {
+      if (!x.isArbitraryPrecisionNumber() || inputNumbers.contains(x)) {
         return F.NIL;
       }
       final double own = engine.evaluate(F.unaryAST1(S.Precision, x)).evalf();

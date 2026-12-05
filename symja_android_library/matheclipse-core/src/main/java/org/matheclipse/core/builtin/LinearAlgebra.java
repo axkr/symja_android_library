@@ -50,6 +50,7 @@ import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
 import org.matheclipse.core.eval.CombinatoricUtil;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.SymbolicArrayUtil;
@@ -6742,6 +6743,29 @@ public final class LinearAlgebra {
             }
           }
         }
+        if (matrixNorm == F.C2 && (dims[0] == 1 || dims[1] == 1)) {
+          // a single row or column has one singular value, the norm of its entries: also for
+          // symbolic entries, whose Gram matrix has eigenvalues 0 and that norm squared
+          final IExpr entries = engine.evaluate(F.Flatten(arg1.normal(false)));
+          if (entries.isList() && !entries.isNumericArgument(true)) {
+            return F.Sqrt(sumOfSquaredModuli((IAST) entries));
+          }
+          return F.Norm(entries);
+        }
+        if (matrixNorm == F.C2 && dims[0] == 2 && dims[1] == 2 && !engine.isNumericMode()
+            && !arg1.isNumericArgument(true)
+            && ((IAST) arg1.normal(false)).exists(row -> row.isList()
+                && ((IAST) row).exists(entry -> !entry.isNumber()))) {
+          // a symbolic entry: numbers have their singular values computed below. Large entries
+          // give a closed form too large to be of use, and the matrix stays as it is
+          final IAST m = (IAST) arg1.normal(false);
+          final IExpr norm = TimeLimits.callOrNil(engine,
+              () -> symbolicSpectralNorm2x2(m, engine), SYMBOLIC_NORM_MILLIS);
+          if (norm.isPresent()) {
+            return norm;
+          }
+          return F.NIL;
+        }
         if ((matrixNorm == F.C1 || matrixNorm == F.CInfinity) && (arbitraryPrecision
             || (!engine.isNumericMode() && arg1.isFree(x -> x.isInexactNumber(), false)))) {
           // exact or symbolic entries: the largest column sum (1-norm) or row sum (infinity-norm)
@@ -6795,7 +6819,8 @@ public final class LinearAlgebra {
             }
           }
           if (ast.isAST1()) {
-            IExpr singularValueList = engine.evaluate(F.SingularValueList(arg1));
+            // a symbolic matrix may have no singular values; that is no error of Norm
+            IExpr singularValueList = engine.evalQuiet(F.SingularValueList(arg1));
             if (singularValueList.isList() && singularValueList.argSize() > 0) {
               return singularValueList.first();
             }
@@ -6829,6 +6854,50 @@ public final class LinearAlgebra {
       }
       // The first Norm argument should be a scalar, vector or matrix.
       return Errors.printMessage(ast.topHead(), "nvm", F.CEmptyList, engine);
+    }
+
+    /** The time for the closed form of the norm of a symbolic 2x2 matrix. */
+    private static final long SYMBOLIC_NORM_MILLIS = 2000L;
+
+    /** The most leaves of the entries and of the expanded determinant term of that closed form. */
+    private static final int SYMBOLIC_NORM_MAX_LEAVES = 2000;
+
+    /** <code>e1*Conjugate(e1) + e2*Conjugate(e2) + ...</code>, the trace of the Gram matrix. */
+    private static IExpr sumOfSquaredModuli(final IAST entries) {
+      final IASTAppendable sum = F.PlusAlloc(entries.argSize());
+      entries.forEach(e -> sum.append(F.Times(e, F.Conjugate(e))));
+      return sum.oneIdentity0();
+    }
+
+    /**
+     * The largest singular value of the symbolic matrix <code>{{p, q}, {s, w}}</code>: the square
+     * root of the larger eigenvalue <code>(t + Sqrt(t^2 - 4*d))/2</code> of its Gram matrix, with
+     * <code>t</code> the sum of the squared moduli of the entries and <code>d</code> the squared
+     * modulus of the determinant.
+     *
+     * @return {@link F#NIL} if the entries or the expanded squared modulus of the determinant have
+     *         more than {@link #SYMBOLIC_NORM_MAX_LEAVES} leaves
+     */
+    private static @AllowNIL IExpr symbolicSpectralNorm2x2(final IAST m, EvalEngine engine) {
+      if (m.leafCount() > SYMBOLIC_NORM_MAX_LEAVES) {
+        return F.NIL;
+      }
+      final IExpr trace = engine.evaluate(sumOfSquaredModuli((IAST) F.Flatten(m).eval(engine)));
+      final IExpr p = m.getPart(1, 1);
+      final IExpr q = m.getPart(1, 2);
+      final IExpr s = m.getPart(2, 1);
+      final IExpr w = m.getPart(2, 2);
+      final IExpr det = F.Subtract(F.Times(p, w), F.Times(q, s));
+      // the conjugate of each entry, as Conjugate(q*s) stays a product inside Conjugate
+      final IExpr conjugateDet = F.Subtract(F.Times(F.Conjugate(p), F.Conjugate(w)),
+          F.Times(F.Conjugate(q), F.Conjugate(s)));
+      final IExpr detModulus = engine.evaluate(F.Expand(F.Times(det, conjugateDet)));
+      if (detModulus.leafCount() > SYMBOLIC_NORM_MAX_LEAVES) {
+        return F.NIL;
+      }
+      final IExpr root = F.Sqrt(F.Subtract(F.Sqr(trace), F.Times(F.C4, detModulus)));
+      return F.Max(F.Times(F.C1DSqrt2, F.Sqrt(F.Subtract(trace, root))),
+          F.Times(F.C1DSqrt2, F.Sqrt(F.Plus(trace, root))));
     }
 
     @Override

@@ -1755,4 +1755,37 @@ public class AssociationTest extends ExprEvaluatorTestCase {
     Config.MAX_AST_SIZE = 1000000;
     Config.SHORTEN_STRING_LENGTH = 80;
   }
+
+  /** KeyDrop takes Key off a key, which names a key that is a list; KeyTake keeps it. */
+  @Test
+  public void testKeyDropKeyOfList() {
+    check("KeyDrop(<|{2,3}->7, 4->1|>, Key({2,3}))", //
+        "<|4->1|>");
+    check("KeyDrop(<|{2,3}->7, 4->1|>, {Key({2,3}), 4})", //
+        "<||>");
+    check("KeyTake(<|{2,3}->7, 4->1|>, Key({2,3}))", //
+        "<||>");
+    // a single rule is a list of one rule
+    check("KeyTake(u->1, u)", //
+        "<|u->1|>");
+    check("KeyDrop(u->1, u)", //
+        "<||>");
+    check("Check(Key(), failed)", //
+        "failed");
+    check("Check(Key(u, v), failed)", //
+        "failed");
+    check("Key(u)[<|u->6|>]", //
+        "6");
+    check("Map(Key(u), {<|u->6|>, <|u->8|>})", //
+        "{6,8}");
+    // a list which mixes associations and rules is neither
+    check("Check(KeyTake({<|a->1, b->2|>, a->3}, a), failed)", //
+        "failed");
+    check("Check(KeyDrop({<|a->1, b->2|>, a->3}, a), failed)", //
+        "failed");
+    check("KeyTake({<|a->1, b->2|>, <|a->3|>}, a)", //
+        "{<|a->1|>,<|a->3|>}");
+    check("KeyTake({a->1, b->2}, a)", //
+        "<|a->1|>");
+  }
 }

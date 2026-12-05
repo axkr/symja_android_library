@@ -31572,11 +31572,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testNorm() {
 
-    // TODO make it work for simple cases with variable names:
     check("Refine(Norm({{1, x}, {3, 4}}),Element(x, Reals))", //
-        "Norm(\n" //
-            + "{{1,x},\n"//
-            + " {3,4}})");
+        "Max(Sqrt(26+x^2-Sqrt((26+x^2)^2-4*(16-24*x+9*x^2)))/Sqrt(2),Sqrt(26+x^2+Sqrt((26+x^\n" //
+            + "2)^2-4*(16-24*x+9*x^2)))/Sqrt(2))");
 
     check("Norm({{1, 2, 3}, {4, 5, 6}, {7, 8, 9}})", //
         "Sqrt(3/2*(95+Sqrt(8881)))");

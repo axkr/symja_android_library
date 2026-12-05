@@ -1114,6 +1114,11 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
     // an exact coefficient stays exact
     check("Simplify(3.`4*x + 2*y) // InputForm", //
         "3`4*x + 2*y");
+    // a number which is passed through unchanged keeps its precision
+    check("Map(Precision, Simplify({1.5`20, 2.0`10}))", //
+        "{20,10}");
+    check("Map(Precision, Simplify({1.5`20*x, 2.0`10*y}))", //
+        "{20,10}");
     // digits lost by cancellation are not restored, and all numbers have the lowest precision
     check("With({p = Map(Precision, List @@ "
         + "Simplify((1.000000000000000000003`30 + x)^2 - (1`30 + x)^2))}, {Equal @@ p, Max(p) < 10})", //

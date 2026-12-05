@@ -32,6 +32,7 @@ import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -1462,6 +1463,28 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       }
       workingPrecision = (int) Math.ceil(digits);
     }
+    double minDouble = list.arg2().evalfNaN();
+    double maxDouble = list.arg3().evalfNaN();
+    if (argSize == 2 && minDouble != 0.0 && minDouble == -maxDouble && option[6] == S.None
+        && x.isSymbol() && isSymmetricRange(list.arg2(), list.arg3(), engine)
+        && isOddIntegrand(function, (ISymbol) x, engine)) {
+      // an odd integrand over a range symmetric about 0 is 0; the integral over the right half
+      // tells whether the integral exists: NIntegrate(1/x, {x, -1, 1}) is reported. Whether it
+      // converges is a question for machine precision, which also gives up on a divergent half
+      // much sooner than a higher working precision.
+      final IAST half = originalAST.setAtCopy(2, F.list(x, F.C0, list.arg3()))
+          .removeIf(arg -> arg.isRuleAST() && arg.first() == S.WorkingPrecision);
+      if (!engine.evaluate(half).isNumber()) {
+        // The odd integrand `1` is being considered as zero over the specified region but may
+        // actually be divergent.
+        Errors.printMessage(ast.topHead(), "oidiv", F.list(originalAST.arg1()), engine);
+      }
+      if (workingPrecision > ParserConfig.MACHINE_PRECISION) {
+        // a zero known to the working precision behind the decimal point
+        return ApfloatNum.zero(Math.min(workingPrecision, Config.MAX_PRECISION_APFLOAT));
+      }
+      return F.CD0;
+    }
     if (workingPrecision > ParserConfig.MACHINE_PRECISION && x.isSymbol()) {
       IExpr result = apfloatIntegral(function, (ISymbol) x, list.arg2(), list.arg3(),
           Math.min(workingPrecision, Config.MAX_PRECISION_APFLOAT), engine);
@@ -1472,8 +1495,6 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     // without interior points a principal value is the ordinary integral
     final String method =
         option[0].isAutomatic() || isPrincipalValueMethod(option[0]) ? null : option[0].toString();
-    double minDouble = list.arg2().evalfNaN();
-    double maxDouble = list.arg3().evalfNaN();
     if (Double.isNaN(minDouble) || Double.isNaN(maxDouble)) {
       return integrateComplexOrPrintInvalidLimits(ast, function, list, maxIterations, maxPoints,
           engine);
@@ -1995,6 +2016,40 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_INFINITY;
+  }
+
+  /**
+   * Is the range from <code>min</code> to <code>max</code> symmetric about 0: <code>min + max</code>
+   * is exactly 0, or the limits are the two infinities. Limits which agree only in their machine
+   * values, like <code>-1</code> and <code>1 + 10^-20</code>, or which are too large for a machine
+   * number, like <code>-10^400</code> and <code>10^401</code>, are no symmetric range.
+   */
+  private static boolean isSymmetricRange(IExpr min, IExpr max, EvalEngine engine) {
+    if (min.isInfinity() || min.isNegativeInfinity() || max.isInfinity()
+        || max.isNegativeInfinity()) {
+      return (min.isNegativeInfinity() && max.isInfinity())
+          || (min.isInfinity() && max.isNegativeInfinity());
+    }
+    return engine.evalQuiet(F.Plus(min, max)).isZero();
+  }
+
+  /** The time for deciding that an integrand is odd. */
+  private static final long ODD_TEST_MILLIS = 1000L;
+
+  /**
+   * Is <code>f</code> a numeric function of <code>x</code> with <code>f(-x) == -f(x)</code>: the sum
+   * <code>f(x)+f(-x)</code> evaluates to <code>0</code>, as it is or put together.
+   */
+  private static boolean isOddIntegrand(IExpr f, ISymbol x, EvalEngine engine) {
+    if (f.isFree(x) || !f.isNumericFunction(new VariablesSet(x))) {
+      return false;
+    }
+    final IExpr sum = F.Plus(f, F.subst(f, x, F.Negate(x)));
+    final IExpr zero = TimeLimits.callOrNil(engine, () -> {
+      IExpr value = engine.evalQuiet(sum);
+      return value.isZero() ? value : engine.evalQuiet(F.Together(value));
+    }, ODD_TEST_MILLIS);
+    return zero.isZero();
   }
 
   private static IBuiltInSymbol[] defaultOptionKeys() {

@@ -1282,12 +1282,15 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
         "0.75");
     check("NIntegrate(Clip(3*x-1),{x,-1,1})", //
         "-0.666667");
-    // a pole at the centre node of [-1,1]: split there, and recognized as divergent
-    check("NIntegrate(1/Sin(x),{x,-1,1})", //
-        "NIntegrate(1/Sin(x),{x,-1,1})");
-    // QAGI would fold x+(-x) to 0
-    check("NIntegrate(x,{x,-Infinity,Infinity})", //
-        "NIntegrate(x,{x,-Infinity,Infinity})");
+    // an odd integrand with a pole at the centre node of [-1,1]: 0, with the messages that the
+    // half [0,1] diverges and the odd integrand is taken as zero
+    check("Check(NIntegrate(1/Sin(x),{x,-1,1}), failed)", //
+        "failed");
+    check("Quiet(NIntegrate(1/Sin(x),{x,-1,1}))", //
+        "0.0");
+    // the same for an odd integrand without a limit at infinity
+    check("Check(NIntegrate(x,{x,-Infinity,Infinity}), failed)", //
+        "failed");
   }
 
   @Test
@@ -1386,9 +1389,10 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
         "Integrate(E^x/x,{x,-1,1})");
     check("Integrate(Cot(x),{x,-1,1})", //
         "Integrate(Cot(x),{x,-1,1})");
-    // the NIntegrate symbolic fallback no longer returns 0.0 and 2.1145
-    check("NIntegrate(1/Sin(x),{x,-1,1})", //
-        "NIntegrate(1/Sin(x),{x,-1,1})");
+    // the NIntegrate symbolic fallback no longer returns 2.1145; the odd 1/Sin(x) is 0 with
+    // the message NIntegrate::oidiv
+    check("Check(NIntegrate(1/Sin(x),{x,-1,1}), failed)", //
+        "failed");
     check("NIntegrate(Exp(x)/x,{x,-1,1})", //
         "NIntegrate(E^x/x,{x,-1,1})");
 
@@ -2052,5 +2056,38 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     // still divergent
     check("Integrate(Log(x)/x, {x, 1, Infinity})", //
         "Integrate(Log(x)/x,{x,1,Infinity})");
+  }
+
+  /**
+   * An odd integrand over a range symmetric about 0 is 0; NIntegrate::oidiv follows when the
+   * integral over the right half doesn't converge.
+   */
+  @Test
+  public void testNIntegrateOddIntegrandSymmetricRange() {
+    check("Check(NIntegrate(x^5*Exp(-x^2), {x, -Infinity, Infinity}), failed)", //
+        "0.0");
+    check("Check(NIntegrate(Sin(x)^3, {x, -2, 2}), failed)", //
+        "0.0");
+    check("Check(NIntegrate(1/x^5, {x, -3, 3}), failed)", //
+        "failed");
+    check("Quiet(NIntegrate(1/x^5, {x, -3, 3}))", //
+        "0.0");
+    check("NIntegrate(x^4, {x, -1, 1})", //
+        "0.4");
+    check("Quiet(NIntegrate(1/x^3, {x, 2, -2}))", //
+        "0.0");
+    // a zero known to the working precision behind the decimal point
+    check("NIntegrate(x^3*Exp(-x^2), {x, -2, 2}, WorkingPrecision->30)", //
+        "0.0*10^-30");
+    check("Check(NIntegrate(1/x^3, {x, -1, 1}, WorkingPrecision->30), failed)", //
+        "failed");
+    // limits with equal machine values are no symmetric range: the integral is 10^-20+5*10^-41
+    check("Abs(10^20*NIntegrate(x, {x, -1, 1 + 10^-20}, WorkingPrecision->30) - 1) < 10^-15", //
+        "True");
+    // nor are limits too large for a machine number: the integral is Log(10)
+    check("Abs(NIntegrate(x/(1 + x^2), {x, -10^400, 10^401}) - Log(10)) < 10^-6", //
+        "True");
+    check("NIntegrate(x^3, {x, -1/3, 1/3})", //
+        "0.0");
   }
 }

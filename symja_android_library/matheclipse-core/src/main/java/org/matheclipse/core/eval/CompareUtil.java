@@ -91,18 +91,36 @@ public class CompareUtil {
    * The sign of a real numeric expression as {@link #numericSign(IExpr, EvalEngine)} gives it; a
    * value which cannot be told from zero is decided exactly if it is an algebraic number, a
    * combination of rationals and their radicals: <code>Sqrt(5+2*Sqrt(6))-Sqrt(2)-Sqrt(3)</code> is
-   * <code>0</code>, whatever the rounding errors of its numeric values are.
+   * <code>0</code>, whatever the rounding errors of its numeric values are. <code>GoldenRatio</code>
+   * is such a radical. A value with other constants is <code>0</code> if its expanded form is:
+   * <code>(-4-4*Pi)/4+(4+4*Pi)/4</code>.
    */
   public static int numericSignOrExactZero(final IExpr x, EvalEngine engine) {
     final int sign = numericSign(x, engine);
-    if (sign == UNCERTAIN && isRadicalExpression(x)) {
-      final IExpr reduced = engine.evalQuiet(F.RootReduce(x));
+    if (sign != UNCERTAIN) {
+      return sign;
+    }
+    final IExpr radical = F.subst(x, S.GoldenRatio, GOLDEN_RATIO_RADICAL);
+    if (isRadicalExpression(radical)) {
+      final IExpr reduced = engine.evalQuiet(F.RootReduce(radical));
       if (reduced.isZero()) {
+        return 0;
+      }
+    } else if (x.isPlus() || x.isTimes()) {
+      final IExpr expanded =
+          TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.ExpandAll(x)), EXPAND_MILLIS);
+      if (expanded.isZero()) {
         return 0;
       }
     }
     return sign;
   }
+
+  /** <code>GoldenRatio</code> as a radical: <code>(1+Sqrt(5))/2</code>. */
+  private static final IExpr GOLDEN_RATIO_RADICAL = F.Times(F.C1D2, F.Plus(F.C1, F.CSqrt5));
+
+  /** The time for expanding a value whose sign the numeric evaluation can't tell. */
+  private static final long EXPAND_MILLIS = 1000L;
 
   /** Is <code>x</code> built from rationals with sums, products and rational powers? */
   private static boolean isRadicalExpression(IExpr x) {

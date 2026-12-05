@@ -32,4 +32,22 @@ public class SignOfCancellationTest extends ExprEvaluatorTestCase {
         + "+Log((1+E^120)^(2/3)+E^40*(1+E^120)^(1/3)+E^80),30))", //
         "0");
   }
+
+  /**
+   * A value which cancels exactly is 0 also with constants: GoldenRatio is a radical, other
+   * constants cancel in the expanded form. No N::meprec message.
+   */
+  @Test
+  public void testExactZeroWithConstants() {
+    check("Check(Sign((-6-6*GoldenRatio)/6+(6+6*GoldenRatio)/6), failed)", //
+        "0");
+    check("Check(Sign(GoldenRatio^2-GoldenRatio-1), failed)", //
+        "0");
+    check("Check(Sign((-7-7*E)/7+(7+7*E)/7), failed)", //
+        "0");
+    check("Check(Sign((-2-2*Pi)/2+(2+2*Pi)/2), failed)", //
+        "0");
+    check("Sign((-6-6*GoldenRatio)/6+(6+6*GoldenRatio)/6+10^(-70))", //
+        "1");
+  }
 }
