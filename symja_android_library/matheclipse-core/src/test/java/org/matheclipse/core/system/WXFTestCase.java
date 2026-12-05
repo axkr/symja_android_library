@@ -213,18 +213,19 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
     IExpr expected = WL.deserialize(wxf);
     assertEquals("{1,2}", expected.toString());
 
-    FutureTask<IExpr> task = new FutureTask<>(() -> deserializeAtTheBottom(wxf));
+    FutureTask<IExpr> task = new FutureTask<>(() -> deserializeAtTheBottom(wxf, 0));
     new Thread(null, task, "wxf-exhausted-stack", 256 * 1024).start();
     assertEquals(expected, task.get());
   }
 
   /**
    * Recurse until the stack overflows, then deserialize in the deepest frame which has room left for
-   * it.
+   * it. The recursion ends only with the {@link StackOverflowError}; <code>depth</code> counts the
+   * frames.
    */
-  private static IExpr deserializeAtTheBottom(byte[] wxf) {
+  private static IExpr deserializeAtTheBottom(byte[] wxf, int depth) {
     try {
-      return deserializeAtTheBottom(wxf);
+      return deserializeAtTheBottom(wxf, depth + 1);
     } catch (StackOverflowError soe) {
       return WL.deserialize(wxf);
     }

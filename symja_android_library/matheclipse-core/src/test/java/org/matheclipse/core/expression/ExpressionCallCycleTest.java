@@ -100,8 +100,11 @@ class ExpressionCallCycleTest {
     URL url = F.class.getResource("F.class");
     // a jar on the class path, as in a build which takes core from the local repository, has no
     // directory to walk
-    assumeTrue(url != null && "file".equals(url.getProtocol()),
-        "classes of org.matheclipse.core.expression are not in a directory: " + url);
+    if (url == null || !"file".equals(url.getProtocol())) {
+      assumeTrue(false,
+          "classes of org.matheclipse.core.expression are not in a directory: " + url);
+      return;
+    }
     Path dir = Paths.get(url.toURI()).getParent();
     graph = new TreeMap<>();
     List<Path> files;

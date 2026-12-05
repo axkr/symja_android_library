@@ -2732,9 +2732,14 @@ public class GraphicsOptions {
   /**
    * Read <code>ColorFunctionScaling</code>, <code>ColorFunction</code>, <code>ColorRules</code> and
    * <code>Mesh</code> off the rules of <code>originalAST</code>.
+   *
+   * @param originalAST the call with its options, or <code>null</code> for the defaults
    */
   public static MatrixPlotOptions readMatrixPlotOptions(IAST originalAST) {
     MatrixPlotOptions result = new MatrixPlotOptions();
+    if (originalAST == null) {
+      return result;
+    }
     for (IExpr opt : originalAST) {
       if (opt.isRuleAST()) {
         IExpr key = ((IAST) opt).arg1();

@@ -1518,7 +1518,8 @@ public class Product extends ListFunctions.Table implements ProductRules {
     }
     int dN = engine.evaluate(F.Exponent(numerator, k)).toIntDefault();
     int dD = engine.evaluate(F.Exponent(denominator, k)).toIntDefault();
-    if (dN < 0 || dD < 0 || dN == Integer.MIN_VALUE || dD == Integer.MIN_VALUE) {
+    // toIntDefault() returns Integer.MIN_VALUE, a negative number, for a non-integer exponent
+    if (dN < 0 || dD < 0) {
       return F.NIL;
     }
     IExpr leadN = engine.evaluate(F.Coefficient(numerator, k, F.ZZ(dN)));

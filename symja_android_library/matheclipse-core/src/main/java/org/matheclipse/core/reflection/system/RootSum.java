@@ -256,7 +256,8 @@ public class RootSum extends AbstractFunctionEvaluator {
    */
   private static IAST arbitraryPrecisionRoots(IExpr f, IExpr px, ISymbol r, EvalEngine engine) {
     int degree = engine.evaluate(F.Exponent(px, r)).toIntDefault();
-    if (degree <= 0 || degree == Integer.MIN_VALUE) {
+    // toIntDefault() returns Integer.MIN_VALUE, a negative number, for a non-integer exponent
+    if (degree <= 0) {
       return null;
     }
     IASTAppendable roots = F.ListAlloc(degree);
