@@ -50,6 +50,7 @@ import org.matheclipse.external.apfloat.ApcomplexWeberMath;
 import org.matheclipse.core.numerics.functions.BesselJS;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import com.google.common.math.IntMath;
+import com.google.common.math.DoubleMath;
 
 public class BesselFunctions {
 
@@ -1028,7 +1029,7 @@ public class BesselFunctions {
         m = order.numerator().toIntDefault() / 2;
       } else if (n instanceof INum) {
         double order = Math.abs(((INum) n).doubleValue()) - 0.5;
-        if (order != Math.rint(order) || order < 0) {
+        if (!DoubleMath.isMathematicalInteger(order) || order < 0) {
           return F.NIL;
         }
         m = (int) order;

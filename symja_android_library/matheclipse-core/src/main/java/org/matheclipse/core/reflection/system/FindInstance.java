@@ -233,7 +233,7 @@ public class FindInstance extends Solve {
     if (formula.isAST(S.LessEqual, 3) || formula.isAST(S.Less, 3)
         || formula.isAST(S.GreaterEqual, 3) || formula.isAST(S.Greater, 3)) {
       hasInequality[0] = true;
-    } else if (formula.isAST(S.Inequality) && formula.argSize() % 2 == 1) {
+    } else if (formula.isAST(S.Inequality) && formula.argSize() % 2 != 0) {
       hasInequality[0] = true;
       if (vars.argSize() > 1) {
         // a chain a < b <= c: every compared expression is linear

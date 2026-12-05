@@ -643,7 +643,8 @@ public class ParametricPlot extends Plot {
     double fm = 0.0;
     for (int n = 0; n < 40; n++) {
       double mid = 0.5 * (a + b);
-      if (mid == a || mid == b) {
+      // no machine number is left between the ends
+      if (!(Math.min(a, b) < mid && mid < Math.max(a, b))) {
         break;
       }
       try {
@@ -867,7 +868,8 @@ public class ParametricPlot extends Plot {
     double[] edge = null;
     for (int n = 0; n < 48; n++) {
       double mid = 0.5 * (inside + outside);
-      if (mid == inside || mid == outside) {
+      // no machine number is left between the ends
+      if (!(Math.min(inside, outside) < mid && mid < Math.max(inside, outside))) {
         break;
       }
       double[] point = curvePoint(fx, fy, tSym, mid, engine);

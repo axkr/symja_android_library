@@ -351,7 +351,7 @@ public final class SpectralDeconvolution {
         } else {
           b = u;
         }
-        if (fu <= fw || w == x) {
+        if (fu <= fw || Double.compare(w, x) == 0) {
           v = w;
           fv = fw;
           w = u;

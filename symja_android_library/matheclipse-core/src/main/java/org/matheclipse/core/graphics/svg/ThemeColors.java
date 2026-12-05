@@ -175,9 +175,10 @@ public final class ThemeColors {
     }
     double s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
     double h;
-    if (max == r) {
+    // the hue is measured from the channel which is the maximum
+    if (r >= g && r >= b) {
       h = ((g - b) / d + (g < b ? 6.0 : 0.0)) / 6.0;
-    } else if (max == g) {
+    } else if (g >= b) {
       h = ((b - r) / d + 2.0) / 6.0;
     } else {
       h = ((r - g) / d + 4.0) / 6.0;

@@ -2,6 +2,7 @@ package org.matheclipse.core.dsolve;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -339,24 +340,24 @@ final class DSolvePDEFamilies {
         return true;
       }
       // before the exponential form, which grows to minutes for the sine-Gordon kink
-      Boolean sampled = isZeroAtSamplePoints(together);
-      if (sampled != null) {
-        return sampled;
+      IExpr sampled = isZeroAtSamplePoints(together);
+      if (sampled.isPresent()) {
+        return sampled.isTrue();
       }
       return engine.evaluate(F.Simplify(F.Together(F.TrigToExp(together)), assumptions))
           .isZero();
     }
 
     /**
-     * Whether <code>expr</code> is 0 at three points with positive values of its symbols, or null
-     * if a value isn't a number. The space variable of data on the whole line is negative at two
+     * Whether <code>expr</code> is 0 at three points with positive values of its symbols:
+     * {@link S#True}, {@link S#False}, or {@link F#NIL} if a value isn't a number. The space variable of data on the whole line is negative at two
      * of the points. The sum is compared with its largest term: computed with 30 digits a sum
      * which is 0 comes out 25 digits below it, however small or large the terms are.
      */
-    private Boolean isZeroAtSamplePoints(IExpr expr) {
+    private @AllowNIL IExpr isZeroAtSamplePoints(IExpr expr) {
       IAST symbols = new VariablesSet(expr).getVarList();
       if (symbols.argSize() == 0) {
-        return null;
+        return F.NIL;
       }
       IExpr expanded = engine.evaluate(F.Expand(expr));
       IAST terms = expanded.isPlus() ? (IAST) expanded : F.List(expanded);
@@ -376,20 +377,20 @@ final class DSolvePDEFamilies {
           for (IExpr term : terms) {
             IExpr value = engine.evalQuiet(F.N(F.ReplaceAll(term, rules), F.ZZ(30)));
             if (!value.isNumber()) {
-              return null;
+              return F.NIL;
             }
             values.append(value);
             scale = engine.evalQuiet(F.Max(scale, F.Abs(value)));
           }
           IExpr sum = engine.evalQuiet(F.Abs(values));
           if (!sum.isReal() || !scale.isReal()) {
-            return null;
+            return F.NIL;
           }
           if (engine.evalTrue(F.Greater(sum, F.Times(F.num(1.0e-25), scale)))) {
-            return Boolean.FALSE;
+            return S.False;
           }
         }
-        return Boolean.TRUE;
+        return S.True;
       } finally {
         engine.setSignificantFigures(significantFigures);
       }

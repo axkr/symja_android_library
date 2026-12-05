@@ -77,6 +77,7 @@ import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApcomplexStruveMath;
 import org.matheclipse.external.apfloat.ApfloatMarcumMath;
 import org.matheclipse.external.apfloat.ApfloatOwenMath;
+import com.google.common.math.DoubleMath;
 
 public class SpecialFunctions {
 
@@ -3845,7 +3846,7 @@ public class SpecialFunctions {
       IInexactNumber z = (IInexactNumber) ast.arg2();
       if (z.isZero() && n.isReal()) {
         double shifted = n.evalf() + 0.5;
-        if (shifted <= 0.0 && shifted == Math.rint(shifted)) {
+        if (shifted <= 0.0 && DoubleMath.isMathematicalInteger(shifted)) {
           // the order -k-1/2: +-BesselJ or BesselI of the order k+1/2, which vanish at 0
           return z;
         }

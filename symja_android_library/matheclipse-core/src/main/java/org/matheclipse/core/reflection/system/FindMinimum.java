@@ -1206,7 +1206,7 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
    */
   private static IExpr expandConstraint(IExpr constraint, EvalEngine engine) {
     if (constraint.isAST(S.Inequality) && constraint.argSize() >= 3
-        && constraint.argSize() % 2 == 1) {
+        && constraint.argSize() % 2 != 0) {
       // Inequality(a, op1, b, op2, c, ...) is op1(a, b) && op2(b, c) && ...
       IASTAppendable and = F.ast(S.And, constraint.argSize() / 2);
       for (int i = 2; i < constraint.argSize(); i += 2) {

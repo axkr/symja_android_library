@@ -411,7 +411,7 @@ public class StatisticsNumericDistributions {
       double f2 = finite(f.applyAsDouble(c + d));
       k += GK_WK[i] * (f1 + f2);
       abs += GK_WK[i] * (Math.abs(f1) + Math.abs(f2));
-      if (i % 2 == 1) {
+      if (i % 2 != 0) {
         g += GK_WG[i / 2] * (f1 + f2);
       }
     }

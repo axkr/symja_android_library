@@ -355,7 +355,7 @@ public class SidesFunctions {
 
   /** <code>Inequality(a, op1, b, op2, c, ...)</code> with the operators at the even positions. */
   private static boolean isInequalityChain(IExpr expr) {
-    return expr.isAST(S.Inequality) && expr.argSize() >= 3 && expr.argSize() % 2 == 1;
+    return expr.isAST(S.Inequality) && expr.argSize() >= 3 && expr.argSize() % 2 != 0;
   }
 
   /** Whether <code>condition</code>, a sign of the operand <code>c</code>, is known to hold. */

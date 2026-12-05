@@ -337,7 +337,8 @@ public class PeakFunctions {
       double u = -d[i] / (2.0 * c);
       double lo = i == 0 ? 0.0 : -0.5;
       double hi = i == n - 1 ? 0.0 : 0.5;
-      if ((u >= lo && u < hi) || (u == hi && i == n - 1)) {
+      // the right end of the last interval belongs to it
+      if (u >= lo && (u < hi || (i == n - 1 && u <= hi))) {
         peaks.add(new double[] {i + 1.0 + u, y[i] + d[i] * u + c * u * u});
       }
     }

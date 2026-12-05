@@ -134,7 +134,7 @@ public class CurveFitterFunctions {
         return true;
       }
       if (constraint.isAST(S.Inequality) && constraint.argSize() >= 3
-          && constraint.argSize() % 2 == 1) {
+          && constraint.argSize() % 2 != 0) {
         IAST inequality = (IAST) constraint;
         for (int i = 1; i + 2 <= inequality.argSize(); i += 2) {
           IExpr relation = inequality.get(i + 1);

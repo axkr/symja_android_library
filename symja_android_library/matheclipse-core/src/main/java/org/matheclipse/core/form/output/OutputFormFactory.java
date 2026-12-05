@@ -946,7 +946,7 @@ public class OutputFormFactory {
     if (Precedence.PLUS < precedence) {
       if (caller == PLUS_CALL) {
         // CPD-OFF form factories without a common base for this conversion
-        append(buf, fInputForm ? " + " : "+");
+        append(buf, "+");
         caller = false;
       }
       append(buf, "(");
@@ -986,7 +986,7 @@ public class OutputFormFactory {
         append(buf, "*I");
       } else {
         if (caller == PLUS_CALL) {
-          append(buf, fInputForm ? " + " : "+");
+          append(buf, "+");
           caller = false;
         }
         append(buf, "I*");
@@ -1292,7 +1292,7 @@ public class OutputFormFactory {
     final boolean isImMinusOne = c.getImaginaryPart().isMinusOne();
     if (!isReZero && (Precedence.PLUS < precedence)) {
       if (caller == PLUS_CALL) {
-        append(buf, fInputForm ? " + " : "+");
+        append(buf, "+");
         caller = false;
       }
       append(buf, "(");
@@ -1303,50 +1303,39 @@ public class OutputFormFactory {
     if (isImOne) {
       if (isReZero) {
         if (caller == PLUS_CALL) {
-          append(buf, fInputForm ? " + " : "+");
+          append(buf, "+");
           caller = false;
         }
         append(buf, "I");
         return;
       } else {
-        append(buf, fInputForm ? " + I" : "+I");
+        append(buf, "+I");
       }
     } else if (isImMinusOne) {
-      if (fInputForm && isReZero && caller != PLUS_CALL) {
-        // a negative imaginary unit as a factor: (-I)*x, (-I)/Sqrt[3]
-        append(buf, Precedence.TIMES <= precedence ? "(-I)" : "-I");
-      } else {
-        append(buf, fInputForm ? " - I" : "-I");
-      }
+      append(buf, "-I");
     } else {
       IRational im = c.getImaginaryPart();
-      // a negative imaginary number as a factor in input form: (-2*I)*x
-      final boolean negativeFactor = fInputForm && isReZero && caller != PLUS_CALL
-          && im.isNegative() && Precedence.TIMES <= precedence;
-      // the minus sign is an infix operator only after a real part or another summand
-      final boolean infixMinus = fInputForm
-          && (!isReZero || (caller == PLUS_CALL && precedence <= Precedence.TIMES));
       int oldColumnCounter = fColumnCounter;
       StringBuilder imagBuf = new StringBuilder();
       try {
         if (im.isNegative()) {
-          if (isReZero && (Precedence.TIMES < precedence || negativeFactor)) {
+          if (isReZero && Precedence.TIMES < precedence) {
             if (caller == PLUS_CALL) {
-              append(buf, fInputForm ? " + " : "+");
+              append(buf, "+");
             }
             append(buf, "(");
           }
-          append(buf, infixMinus ? " - " : "-");
+          append(buf, "-");
           im = im.negate();
         } else if (isReZero) {
           if (caller == PLUS_CALL) {
-            append(buf, fInputForm ? " + " : "+");
+            append(buf, "+");
           }
           if (Precedence.TIMES < precedence) {
             append(buf, "(");
           }
         } else {
-          append(buf, fInputForm ? " + " : "+");
+          append(buf, "+");
         }
         oldColumnCounter = fColumnCounter;
         fColumnCounter = 0;
@@ -1365,7 +1354,7 @@ public class OutputFormFactory {
         newLine(buf);
       }
       append(buf, str);
-      if (isReZero && (Precedence.TIMES < precedence || negativeFactor)) {
+      if (isReZero && Precedence.TIMES < precedence) {
         append(buf, ")");
       }
     }

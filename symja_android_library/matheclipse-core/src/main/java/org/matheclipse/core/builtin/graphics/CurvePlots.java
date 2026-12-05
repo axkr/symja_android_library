@@ -281,7 +281,7 @@ public final class CurvePlots {
         for (int i = 0; i < digitCount; i++) {
           boolean yDigit = i % 2 == 0;
           int flip = yDigit ? xSum : ySum;
-          int e = flip % 2 == 1 ? 2 - digits[i] : digits[i];
+          int e = flip % 2 != 0 ? 2 - digits[i] : digits[i];
           if (yDigit) {
             y = y * 3 + e;
             ySum += digits[i];

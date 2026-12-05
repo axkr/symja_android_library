@@ -68,7 +68,8 @@ public class MannWhitneyTest extends AbstractFunctionEvaluator {
         for (double yj : y) {
           if (shifted > yj) {
             u1Twice += 2;
-          } else if (shifted == yj) {
+          } else if (shifted >= yj) {
+            // a tie
             u1Twice++;
           }
         }

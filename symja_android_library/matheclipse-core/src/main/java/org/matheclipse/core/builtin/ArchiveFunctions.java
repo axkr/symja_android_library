@@ -199,11 +199,11 @@ public class ArchiveFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr format = ast.size() > 2 ? ast.arg2() : F.stringx("ExpressionJSON");
       if (isWXF(format)) {
-        Boolean compressed = WXFFunctions.sizeGoal(ast, 3, engine);
-        if (compressed == null) {
+        IExpr.COMPARE_TERNARY compressed = WXFFunctions.sizeGoal(ast, 3, engine);
+        if (compressed == IExpr.COMPARE_TERNARY.UNDECIDABLE) {
           return F.NIL;
         }
-        return WXFFunctions.serialize(ast.arg1(), compressed);
+        return WXFFunctions.serialize(ast.arg1(), compressed == IExpr.COMPARE_TERNARY.TRUE);
       }
       IExpr text = org.matheclipse.core.reflection.system.ExportString
           .exportText(F.binaryAST2(S.ExportString, ast.arg1(), format), engine);

@@ -75,7 +75,7 @@ public final class LFunctions {
         double magnitude =
             Math.exp(k * logAbs - org.hipparchus.special.Gamma.logGamma(k + 1.0)) / k;
         double term = magnitude / zeta(k + 1);
-        if (logX < 0.0 && (k % 2 == 1)) {
+        if (logX < 0.0 && (k % 2 != 0)) {
           term = -term;
         }
         sum += term;

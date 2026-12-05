@@ -50,11 +50,11 @@ public class WXFFunctions {
         for (int i = 1; i < evaled.size(); i++) {
           evaled.set(i, engine.evaluate(ast.get(i)));
         }
-        Boolean compressed = sizeGoal(evaled, 2, engine);
-        if (compressed == null) {
+        IExpr.COMPARE_TERNARY compressed = sizeGoal(evaled, 2, engine);
+        if (compressed == IExpr.COMPARE_TERNARY.UNDECIDABLE) {
           return F.NIL;
         }
-        return serialize(evaled.arg1(), compressed);
+        return serialize(evaled.arg1(), compressed == IExpr.COMPARE_TERNARY.TRUE);
       }
       return F.NIL;
     }
@@ -76,11 +76,11 @@ public class WXFFunctions {
    * WXF with <code>PerformanceGoal -&gt; "Size"</code>. An option is a rule or a list of rules, its
    * name the symbol or the string <code>PerformanceGoal</code>; the last one given wins.
    *
-   * @return <code>true</code> for <code>"Size"</code>, <code>false</code> for <code>"Speed"</code>,
-   *         <code>Automatic</code> or no option, <code>null</code> after a message if an argument
-   *         is not an option, names another option or has another value
+   * @return <code>TRUE</code> for <code>"Size"</code>, <code>FALSE</code> for <code>"Speed"</code>,
+   *         <code>Automatic</code> or no option, <code>UNDECIDABLE</code> after a message if an
+   *         argument is not an option, names another option or has another value
    */
-  public static Boolean sizeGoal(IAST ast, int from, EvalEngine engine) {
+  public static IExpr.COMPARE_TERNARY sizeGoal(IAST ast, int from, EvalEngine engine) {
     boolean compressed = false;
     for (int i = from; i < ast.size(); i++) {
       IExpr option = ast.get(i);
@@ -91,13 +91,13 @@ public class WXFFunctions {
           // or a list of rules.
           Errors.printMessage(ast.topHead(), "nonopt", F.list(option, F.ZZ(from - 1), ast),
               engine);
-          return null;
+          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
         }
         IExpr name = rule.first();
         if (name != S.PerformanceGoal && !name.isString("PerformanceGoal")) {
           // Unknown option `1` in `2`.
           Errors.printMessage(ast.topHead(), "optx", F.list(rule, ast), engine);
-          return null;
+          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
         }
         IExpr value = rule.second();
         if (value.isString("Size")) {
@@ -107,11 +107,11 @@ public class WXFFunctions {
         } else {
           // Value of option PerformanceGoal -> `1` is not Automatic, "Speed" or "Size".
           Errors.printMessage(ast.topHead(), "perfgoal", F.list(value), engine);
-          return null;
+          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
         }
       }
     }
-    return compressed;
+    return compressed ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
   }
 
   private static class ByteArray extends AbstractFunctionEvaluator {

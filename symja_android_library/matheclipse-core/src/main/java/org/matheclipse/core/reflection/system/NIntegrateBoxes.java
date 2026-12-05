@@ -546,7 +546,8 @@ final class NIntegrateBoxes {
     for (Factor factor : factors) {
       used |= factor.mask;
     }
-    long all = n == 64 ? -1L : (1L << n) - 1L;
+    // n <= 60, so the shift doesn't overflow
+    long all = (1L << n) - 1L;
     if (factors.size() <= 1 && used == all) {
       return F.NIL;
     }

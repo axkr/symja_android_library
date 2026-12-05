@@ -849,11 +849,11 @@ public final class ContourIntegration {
     if (samples.isEmpty()) {
       return proven ? result : F.NIL;
     }
-    final Boolean agrees = compare(c, result, samples.get(0));
-    if (agrees == null) {
+    final IExpr.COMPARE_TERNARY agrees = compare(c, result, samples.get(0));
+    if (agrees == IExpr.COMPARE_TERNARY.UNDECIDABLE) {
       return proven ? result : F.NIL;
     }
-    return agrees ? result : F.NIL;
+    return agrees == IExpr.COMPARE_TERNARY.TRUE ? result : F.NIL;
   }
 
   /** Whether the value of one case agrees with the numerical integral at a point of the case. */
@@ -862,8 +862,7 @@ public final class ContourIntegration {
     if (samples.isEmpty()) {
       return true;
     }
-    final Boolean agrees = compare(c, result, samples.get(0));
-    return agrees == null || agrees;
+    return compare(c, result, samples.get(0)) != IExpr.COMPARE_TERNARY.FALSE;
   }
 
   /** Values of the parameters which satisfy the assumptions and the condition. */
@@ -895,18 +894,23 @@ public final class ContourIntegration {
     return !condition.isPresent() || c.eval(F.subst(condition, rules)).isTrue();
   }
 
-  /** <code>null</code> if there is no numerical value of one of the two sides. */
-  private static Boolean compare(Call c, IExpr result, IAST sample) {
+  /**
+   * Whether <code>result</code> agrees with the numerical integral at <code>sample</code>;
+   * <code>UNDECIDABLE</code> if there is no numerical value of one of the two sides.
+   */
+  private static IExpr.COMPARE_TERNARY compare(Call c, IExpr result, IAST sample) {
     final Complex value = c.ctx.numeric(result, sample);
     if (value == null) {
-      return null;
+      return IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
     final Complex reference = quadrature(c, sample);
     if (reference == null) {
-      return null;
+      return IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
     final double tolerance = c.passages.isEmpty() ? 1e-6 : 5e-3;
-    return value.subtract(reference).norm() <= tolerance * (1.0 + reference.norm());
+    return value.subtract(reference).norm() <= tolerance * (1.0 + reference.norm())
+        ? IExpr.COMPARE_TERNARY.TRUE
+        : IExpr.COMPARE_TERNARY.FALSE;
   }
 
   private static Complex quadrature(Call c, IAST sample) {

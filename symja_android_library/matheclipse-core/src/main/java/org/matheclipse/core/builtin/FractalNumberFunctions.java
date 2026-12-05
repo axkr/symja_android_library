@@ -244,7 +244,7 @@ public final class FractalNumberFunctions {
     /** The term <code>2 (-1)^(k+1) 2^-exponent</code>. */
     private static IExpr term(int k, long exponent) {
       IExpr value = F.Power(F.C2, F.ZZ(1 - exponent));
-      return k % 2 == 1 ? value : F.Negate(value);
+      return k % 2 != 0 ? value : F.Negate(value);
     }
 
     @Override

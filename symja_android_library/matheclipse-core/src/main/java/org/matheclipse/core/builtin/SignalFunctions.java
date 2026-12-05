@@ -584,7 +584,7 @@ public final class SignalFunctions {
       IExpr kernel = engine.evaluate(ast.isAST3()
           ? F.binaryAST2(S.GaborMatrix, ast.arg2(), ast.arg3())
           : F.ternaryAST3(S.GaborMatrix, ast.arg2(), ast.arg3(), ast.arg4()));
-      if (!kernel.isList() || kernel.argSize() % 2 != 1) {
+      if (!kernel.isList() || kernel.argSize() % 2 == 0) {
         return F.NIL;
       }
       int side = kernel.argSize();

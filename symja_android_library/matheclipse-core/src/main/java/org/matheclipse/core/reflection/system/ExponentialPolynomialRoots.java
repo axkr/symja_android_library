@@ -54,7 +54,7 @@ public final class ExponentialPolynomialRoots {
     }
 
     double sign(double x) {
-      return Math.signum(c) * (k % 2 == 1 && x < 0.0 ? -1.0 : 1.0);
+      return Math.signum(c) * (k % 2 != 0 && x < 0.0 ? -1.0 : 1.0);
     }
   }
 
@@ -195,7 +195,8 @@ public final class ExponentialPolynomialRoots {
   private static double bisect(Term[] terms, double lo, double hi, boolean loNegative) {
     for (int i = 0; i < BISECTIONS; i++) {
       double mid = lo / 2.0 + hi / 2.0;
-      if (mid == lo || mid == hi) {
+      // no machine number is left between the ends
+      if (!(Math.min(lo, hi) < mid && mid < Math.max(lo, hi))) {
         break;
       }
       if ((scaledValue(terms, mid) < 0.0) == loNegative) {

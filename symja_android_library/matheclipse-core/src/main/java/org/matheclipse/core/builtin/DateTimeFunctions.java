@@ -33,6 +33,7 @@ import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
+import com.google.common.math.DoubleMath;
 
 /**
  * Date and time functions.
@@ -1454,7 +1455,7 @@ public class DateTimeFunctions {
           return F.NIL;
         }
         double shift = (hours - timeZoneHours(engine)) * 3600.0;
-        return seconds.isInteger() && shift == Math.rint(shift)
+        return seconds.isInteger() && DoubleMath.isMathematicalInteger(shift)
             ? seconds.plus(F.ZZ((long) shift))
             : F.num(seconds.evalf() + shift);
       }

@@ -111,18 +111,18 @@ public class DiscreteAsymptotic extends AbstractFunctionOptionEvaluator {
     /**
      * Whether the sequence grows without bound.
      *
-     * @return <code>null</code> if a deciding component is unknown
+     * @return <code>UNDECIDABLE</code> if a deciding component is unknown
      */
-    Boolean tendsToInfinity() {
+    IExpr.COMPARE_TERNARY tendsToInfinity() {
       for (int i = 0; i < 4; i++) {
         if (Double.isNaN(c[i])) {
-          return null;
+          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
         }
         if (Math.abs(c[i]) > EPS) {
-          return c[i] > 0.0;
+          return c[i] > 0.0 ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
         }
       }
-      return Boolean.FALSE;
+      return IExpr.COMPARE_TERNARY.FALSE;
     }
 
     boolean isConstant() {
@@ -327,7 +327,7 @@ public class DiscreteAsymptotic extends AbstractFunctionOptionEvaluator {
             return leadLog(x);
           case org.matheclipse.core.expression.ID.Zeta: {
             Term l = lead(x);
-            if (l == null || l.zero || !Boolean.TRUE.equals(l.growth.tendsToInfinity())) {
+            if (l == null || l.zero || l.growth.tendsToInfinity() != IExpr.COMPARE_TERNARY.TRUE) {
               return null;
             }
             double v = numeric(l.expr);
@@ -534,7 +534,7 @@ public class DiscreteAsymptotic extends AbstractFunctionOptionEvaluator {
         }
         return new Term(eval(F.Log(l.expr)), Growth.ONE);
       }
-      if (!Boolean.TRUE.equals(l.growth.tendsToInfinity())) {
+      if (l.growth.tendsToInfinity() != IExpr.COMPARE_TERNARY.TRUE) {
         return null;
       }
       // the Log of the leading term, expanded into a sum of simpler pieces
@@ -618,7 +618,7 @@ public class DiscreteAsymptotic extends AbstractFunctionOptionEvaluator {
       if (k.isFree(n)) {
         // Binomial(x, k) ~ x^k/k! for a fixed k
         Term l = lead(x);
-        if (l == null || l.zero || !Boolean.TRUE.equals(l.growth.tendsToInfinity())) {
+        if (l == null || l.zero || l.growth.tendsToInfinity() != IExpr.COMPARE_TERNARY.TRUE) {
           return null;
         }
         double kf = numeric(k);

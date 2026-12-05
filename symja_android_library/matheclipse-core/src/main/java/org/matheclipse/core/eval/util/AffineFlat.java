@@ -183,11 +183,11 @@ public final class AffineFlat {
         minor = engine.evaluate(F.Subtract(F.Times(all[j][j], all[i][i]), F.Sqr(all[j][i])));
         scale = all[j][j].evalfNaN() * all[i][i].evalfNaN();
       }
-      Boolean independent = independent(minor, scale);
-      if (independent == null) {
+      IExpr.COMPARE_TERNARY independent = independent(minor, scale);
+      if (independent == IExpr.COMPARE_TERNARY.UNDECIDABLE) {
         return null;
       }
-      if (!independent) {
+      if (independent == IExpr.COMPARE_TERNARY.FALSE) {
         if (!span) {
           return null;
         }
@@ -228,19 +228,20 @@ public final class AffineFlat {
    *
    * @param scale the product of the diagonal entries of that minor, the size a machine number
    *        minor is compared with
-   * @return <code>null</code> if the minor isn't a number
+   * @return <code>UNDECIDABLE</code> if the minor isn't a number
    */
-  private static Boolean independent(IExpr minor, double scale) {
+  private static IExpr.COMPARE_TERNARY independent(IExpr minor, double scale) {
     if (!minor.isNumber()) {
-      return null;
+      return IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
     if (minor.isZero()) {
-      return Boolean.FALSE;
+      return IExpr.COMPARE_TERNARY.FALSE;
     }
     if (minor.isInexactNumber()) {
-      return Math.abs(minor.evalfNaN()) > MACHINE_TOLERANCE * scale;
+      return Math.abs(minor.evalfNaN()) > MACHINE_TOLERANCE * scale ? IExpr.COMPARE_TERNARY.TRUE
+          : IExpr.COMPARE_TERNARY.FALSE;
     }
-    return Boolean.TRUE;
+    return IExpr.COMPARE_TERNARY.TRUE;
   }
 
   /**

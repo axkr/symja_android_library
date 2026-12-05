@@ -805,7 +805,7 @@ final class NIntegrateRegions {
     if (atom.isAST(S.Unequal)) {
       return result;
     }
-    if (atom.isAST(S.Inequality) && atom.argSize() >= 3 && atom.argSize() % 2 == 1) {
+    if (atom.isAST(S.Inequality) && atom.argSize() >= 3 && atom.argSize() % 2 != 0) {
       for (int i = 1; i + 2 <= atom.argSize(); i += 2) {
         IExpr a = atom.getAt(i);
         IExpr op = atom.getAt(i + 1);
