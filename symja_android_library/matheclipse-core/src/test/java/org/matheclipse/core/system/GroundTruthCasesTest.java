@@ -121,6 +121,15 @@ public class GroundTruthCasesTest extends ExprEvaluatorTestCase {
         "1+I*2");
     check("Mod((2 + 3*I)*ModularInverse(2 + 3*I, 5), 5)", //
         "1");
+    // modulo an integer the real and the imaginary part are each reduced:
+    // (4+I)*(8+9*I) is 23+44*I
+    check("ModularInverse(4 + I, 11)", //
+        "8+I*9");
+    check("ModularInverse(4 + I, -11)", //
+        "-3-I*2");
+    // ModularInverse: The two arguments to ModularInverse must be ordinary or Gaussian integers.
+    check("Check(ModularInverse(3/4, 11), failed, ModularInverse::minv)", //
+        "failed");
   }
 
   @Test

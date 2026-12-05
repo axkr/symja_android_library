@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
+import java.io.IOException;
 import java.math.BigInteger;
+import java.security.NoSuchAlgorithmException;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -33,29 +35,19 @@ public class FileHash extends AbstractFunctionEvaluator {
         return F.NIL;
       }
     }
-    if (arg1 instanceof FileExpr) {
-      try {
-        BigInteger hashValue = Hash.hash((FileExpr) arg1, algorithm);
-        if (hashValue != null) {
-          return F.ZZ(hashValue);
-        }
-      } catch (Exception e) {
-        e.printStackTrace();
-        return F.NIL;
-      }
+    if (!(arg1 instanceof FileExpr) && !(arg1 instanceof InputStreamExpr)) {
+      return F.NIL;
     }
-    if (arg1 instanceof InputStreamExpr) {
-      try {
-        BigInteger hashValue = Hash.hash((InputStreamExpr) arg1, algorithm);
-        if (hashValue != null) {
-          return F.ZZ(hashValue);
-        }
-      } catch (Exception e) {
-        e.printStackTrace();
-        return F.NIL;
-      }
+    try {
+      BigInteger hashValue = arg1 instanceof FileExpr ? Hash.hash((FileExpr) arg1, algorithm)
+          : Hash.hash((InputStreamExpr) arg1, algorithm);
+      return hashValue == null ? F.NIL : F.ZZ(hashValue);
+    } catch (NoSuchAlgorithmException nsae) {
+      // `1` is not a known type of hash.
+      return Errors.printMessage(S.FileHash, "hshtype", F.List(F.$str(algorithm)), engine);
+    } catch (IOException ioe) {
+      return Errors.printMessage(S.FileHash, ioe, engine);
     }
-    return F.NIL;
   }
 
   @Override

@@ -545,9 +545,9 @@ public class ImageAdjustFunctions {
    * <code>unitRange</code>. The threshold is the start of the bin that ends the darker group, or
    * the middle between two bins if only they are in use; a constant image has the threshold 1.
    *
-   * @param cut <code>true</code> for the value to split the samples at, which is the end of the bin
-   *        of real levels the threshold names, because that bin still belongs to the darker group;
-   *        all levels of a constant image are at it
+   * @param cut <code>true</code> for the value to split the samples at: the threshold itself, so
+   *        that the levels inside the bin it starts are bright; all levels of a constant image are
+   *        at it
    */
   static double otsu(double[] levels, String type, boolean unitRange, boolean cut) {
     double low = Double.POSITIVE_INFINITY;
@@ -602,7 +602,7 @@ public class ImageAdjustFunctions {
         bestBin = k;
       }
     }
-    return origin + (cut && !integer ? bestBin + 1 : bestBin) * width;
+    return origin + bestBin * width;
   }
 
   /** The <code>Method</code> option, looked for from <code>startIndex</code> on. */

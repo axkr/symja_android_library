@@ -26664,6 +26664,94 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testInterpolatingPolynomialModulus() {
+    // the Newton form with the divided differences in [0, 13): -8/3 is 6 and 17/12 is 9
+    check("InterpolatingPolynomial({{2,9},{5,1},{6,4}}, x, Modulus->13)", //
+        "9+(6+9*(-5+x))*(-2+x)");
+    check("p=InterpolatingPolynomial({{2,9},{5,1},{6,4}}, x, Modulus->13); "
+        + "Mod(p /. x->{2,5,6}, 13)", //
+        "{9,1,4}");
+    // the values at 1, 2, 3, ...
+    check("InterpolatingPolynomial({2,7,1,8}, y, Modulus->17)", //
+        "2+(5+(3+4*(-3+y))*(-2+y))*(-1+y)");
+    check("p=InterpolatingPolynomial({2,7,1,8}, y, Modulus->17); "
+        + "{Exponent(Expand(p),y), Mod(p /. y->{1,2,3,4}, 17)}", //
+        "{3,{2,7,1,8}}");
+    // rational data with denominators invertible modulo 11: 1/3 is 4 and 1/5 is 9
+    check("InterpolatingPolynomial({{1/3,2},{5,1/5}}, x, Modulus->11)", //
+        "2+7*(-4+x)");
+    // values and derivatives at the points: p(2)=9, p'(2)=4, p(5)=1 modulo 13
+    check("InterpolatingPolynomial({{{2},9,4},{{5},1}}, x, Modulus->13)", //
+        "9+(4+5*(-2+x))*(-2+x)");
+    check("p=InterpolatingPolynomial({{{2},9,4},{{5},1}}, x, Modulus->13); "
+        + "Mod({p /. x->2, D(p,x) /. x->2, p /. x->5}, 13)", //
+        "{9,4,1}");
+    // 2! is zero modulo 2
+    check("InterpolatingPolynomial({{{1},1,1,1}}, x, Modulus->2)", //
+        "InterpolatingPolynomial({{{1},1,1,1}},x,Modulus->2)");
+    // a symbolic value: (a-9)/3 modulo 13
+    check("InterpolatingPolynomial({{2,9},{5,a}}, x, Modulus->13)", //
+        "9+(10+9*a)*(-2+x)");
+    // a number in place of the variable is put into the Newton form, not reduced: 9+6*(3-2)
+    check("InterpolatingPolynomial({{2,9},{5,1}}, 3, Modulus->13)", //
+        "15");
+    // InterpolatingPolynomial: The value of the option Modulus->-13 should be a prime number
+    // or zero.
+    check("Check(InterpolatingPolynomial({{2,9},{5,1}}, x, Modulus->-13), failed, "
+        + "InterpolatingPolynomial::modp)", //
+        "failed");
+    check("Check(InterpolatingPolynomial({{1,4},{3,5}}, x, Modulus->4), failed, "
+        + "InterpolatingPolynomial::modp)", //
+        "failed");
+    check("Check(InterpolatingPolynomial({1,4,9}, x, Modulus->y), failed, "
+        + "InterpolatingPolynomial::modp)", //
+        "failed");
+    // InterpolatingPolynomial: When interpolating data with a prime modulus p, values must be
+    // exact and valid modulo p.
+    check("Check(InterpolatingPolynomial({{2,9.5},{5,1}}, x, Modulus->13), failed, "
+        + "InterpolatingPolynomial::moddata)", //
+        "failed");
+    check("Check(InterpolatingPolynomial({{2,1/13},{5,1}}, x, Modulus->13), failed, "
+        + "InterpolatingPolynomial::moddata)", //
+        "failed");
+    // a symbolic coefficient whose denominator is a multiple of p
+    check("Check(InterpolatingPolynomial({{1,4},{4,b/7+1}}, x, Modulus->7), failed, "
+        + "InterpolatingPolynomial::moddata)", //
+        "failed");
+    // the rational and Gaussian rational coefficients of symbolic values are reduced to [0,p)
+    check("InterpolatingPolynomial({{1,4},{4,b/3+1}}, x, Modulus->7)", //
+        "4+(6+4*b)*(-1+x)");
+    check("InterpolatingPolynomial({{1,4},{4,Sqrt(3)}}, x, Modulus->7)", //
+        "4+(1+5*Sqrt(3))*(-1+x)");
+    check("InterpolatingPolynomial({{1,4},{4,E}}, x, Modulus->7)", //
+        "4+(1+5*E)*(-1+x)");
+    check("InterpolatingPolynomial({{1,4},{4,2-I}}, x, Modulus->7)", //
+        "4+(4+I*2)*(-1+x)");
+    check("InterpolatingPolynomial({{1,4},{4,Cos(b)}}, x, Modulus->7)", //
+        "4+(-1+x)*(1+5*Cos(b))");
+    // the option given in a list
+    check("InterpolatingPolynomial({{1,4},{4,5}}, x, {Modulus->7})", //
+        "4+5*(-1+x)");
+    check("InterpolatingPolynomial({{1,4},{4,5}}, x, {Modulus->0})", //
+        "4+1/3*(-1+x)");
+    // InterpolatingPolynomial: The abscissas are not distinct. (3 and 10 modulo 7)
+    check("Check(InterpolatingPolynomial({{3,1},{10,2}}, x, Modulus->7), failed, "
+        + "InterpolatingPolynomial::ipdup)", //
+        "failed");
+    // InterpolatingPolynomial: Options expected (instead of 5) beyond position 2 in ...
+    check("InterpolatingPolynomial({1,4,9}, x, 5)", //
+        "InterpolatingPolynomial({1,4,9},x,5)");
+    // Modulus->0 is the exact polynomial
+    check("InterpolatingPolynomial({{2,9},{5,1}}, x, Modulus->0)", //
+        "9+8/3*(2-x)");
+    // 60 points modulo a word prime
+    check("pts=Table({k, Mod(k^7+3*k, 101)}, {k, 60}); "
+        + "q=InterpolatingPolynomial(pts, x, Modulus->1000003); "
+        + "{Exponent(Expand(q),x), Union(Table(Mod((q /. x->pts[[k,1]])-pts[[k,2]], 1000003), {k, 60}))}", //
+        "{59,{0}}");
+  }
+
+  @Test
   public void testInterpolatingPolynomial() {
     check("InterpolatingPolynomial( {{0.1,0.3}, {0.5,0.6},  {1,-0.2},  {2.0,3.0}},x)", //
         "0.3+(0.75+(-2.61111+3.05848*(-1+x))*(-0.5+x))*(-0.1+x)");

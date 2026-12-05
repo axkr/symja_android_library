@@ -365,6 +365,7 @@ public class Errors {
       "intlevel", "Level specification value greater equal `1` expected instead of `2`.", //
       "intnn", "Non-negative integer expected.", //
       "intnm", "Non-negative machine-sized integer expected at position `2` in `1`.", //
+      "ipdup", "The abscissas are not distinct.", //
       "ipnfm", "Positive machine-sized integer or Infinity expected at position `1` in `2`.", //
       "intm", "Machine-sized integer expected at position `2` in `1`.", //
       "intp", "Positive integer expected at position `2` in `1`.", //
@@ -493,8 +494,10 @@ public class Errors {
       "mindet", "Input matrix contains an indeterminate entry.", //
       "mkinv",
       "Expecting either an image or graphics with dimensions `1` or a list of positions to specify markers instead of `2`.", //
-      "minv", "The `1` arguments to `2` must be ordinary integers.", // or gaussian
+      "minv", "The two arguments to `1` must be ordinary or Gaussian integers.", //
       "model", "Improper model specification.", //
+      "moddata",
+      "When interpolating data with a prime modulus p, values must be exact and valid modulo p.", //
       "modelrng", "Calculations for `1` are only valid between the years `2` and `3`.", //
       "modn", "The value of the option Modulus -> `1` should be an integer.", //
       "modp", "The value of the option `1` should be a prime number or zero.", //

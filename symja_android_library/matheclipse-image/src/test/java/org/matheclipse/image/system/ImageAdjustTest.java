@@ -25,7 +25,13 @@ public class ImageAdjustTest extends AbstractTestCase {
 
   @Test
   public void binarizeSplitsAtTheFoundThreshold() {
-    check("ImageData(Binarize(Image({{0.0,0.1,0.9,1.0}})),\"Byte\")", "{{0,0,255,255}}");
+    // the threshold is the start of the bin of 0.1, which is above it
+    check("ImageData(Binarize(Image({{0.0,0.1,0.9,1.0}})),\"Byte\")", "{{0,255,255,255}}");
+    check("ImageData(Binarize(Image({{0.2,0.25,0.31,0.5,0.55,0.6}})))", //
+        "{{0,0,1,1,1,1}}");
+    check("With({i = Image({{0.2,0.25,0.31,0.5,0.55,0.6}})}, "
+        + "ImageData(Binarize(i)) == ImageData(Binarize(i, FindThreshold(i))))", //
+        "True");
   }
 
   @Test

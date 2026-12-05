@@ -5491,8 +5491,8 @@ public final class NumberTheory {
         // an integer is a Gaussian integer too
         return gaussianInverse(arg1, arg2, engine);
       }
-      // The `1` arguments to `2` must be ordinary integers.
-      return Errors.printMessage(S.ModularInverse, "minv", F.List(F.C2, S.ModularInverse), engine);
+      // The two arguments to `1` must be ordinary or Gaussian integers.
+      return Errors.printMessage(S.ModularInverse, "minv", F.List(S.ModularInverse), engine);
     }
 
 
@@ -5514,6 +5514,12 @@ public final class NumberTheory {
           return Errors.printMessage(S.ModularInverse, "ninv", F.List(k, n), engine);
         }
         IExpr s = extendedGCD.second().first();
+        if (n.isInteger()) {
+          // modulo an ordinary integer the real and the imaginary part are reduced separately
+          IExpr inverse = engine.evaluate(F.Divide(s, gcd));
+          return F.Plus(S.Mod.of(engine, F.Re(inverse), n),
+              F.Times(F.CI, S.Mod.of(engine, F.Im(inverse), n)));
+        }
         return S.Mod.of(engine, F.Divide(s, gcd), n);
       }
       return F.NIL;
