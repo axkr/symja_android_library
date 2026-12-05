@@ -129,6 +129,11 @@ public class Errors {
       "astrotimezone", "`1` in `2` is not a time zone offset or an IANA time zone name.", //
       "attnf", "`1` is not a known attribute.", //
       "base", "Requested base `1` in `2` should be between 2 and `3`.", //
+      "badmtd", "`1` is not a known value of the option Method.", //
+      "reg", "The region `1` cannot be integrated over in the variables `2`.", //
+      "dupv", "Duplicate variable `1` found in `2`.", //
+      "moptxn", "The option `1` of the method `2` is not one of `3`.", //
+      "nsr", "`1` is not a valid specification of an integration strategy or rule.", //
       "bbrac",
       "`1` is only applicable for univariate real functions and requires two real starting values that bracket the root.", //
       "bdmtd",
