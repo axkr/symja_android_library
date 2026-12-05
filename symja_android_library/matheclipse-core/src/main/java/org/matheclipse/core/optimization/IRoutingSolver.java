@@ -11,22 +11,19 @@ package org.matheclipse.core.optimization;
  */
 public interface IRoutingSolver {
 
-  /** The installed solver, or <code>null</code>. */
-  IRoutingSolver[] INSTANCE = new IRoutingSolver[1];
-
   /** Install the solver. Called from <code>org.matheclipse.ortools.OrToolsInit</code>. */
   static void install(IRoutingSolver solver) {
-    INSTANCE[0] = solver;
+    IRoutingSolverHolder.instance = solver;
   }
 
   /** @return the installed solver, or <code>null</code> */
   static IRoutingSolver get() {
-    return INSTANCE[0];
+    return IRoutingSolverHolder.instance;
   }
 
   /** @return <code>true</code> if a solver is installed */
   static boolean isAvailable() {
-    return INSTANCE[0] != null;
+    return IRoutingSolverHolder.instance != null;
   }
 
   /**
@@ -39,4 +36,11 @@ public interface IRoutingSolver {
    *         repeating it at the end; <code>null</code> if no tour was found
    */
   int[] shortestTour(long[][] distances, double timeLimit);
+}
+
+/** The installed solver, or <code>null</code>. */
+final class IRoutingSolverHolder {
+  static IRoutingSolver instance;
+
+  private IRoutingSolverHolder() {}
 }

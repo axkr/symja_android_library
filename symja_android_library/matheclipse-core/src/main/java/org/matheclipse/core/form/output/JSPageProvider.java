@@ -13,17 +13,14 @@ package org.matheclipse.core.form.output;
  */
 public interface JSPageProvider {
 
-  /** The installed provider, or <code>null</code> when <code>matheclipse-jsgraphics</code> is absent. */
-  JSPageProvider[] INSTANCE = new JSPageProvider[1];
-
   /** Install the provider. Called from <code>org.matheclipse.jsgraphics.JSGraphicsInit</code>. */
   static void install(JSPageProvider provider) {
-    INSTANCE[0] = provider;
+    JSPageProviderHolder.instance = provider;
   }
 
   /** @return the installed provider, or <code>null</code> */
   static JSPageProvider get() {
-    return INSTANCE[0];
+    return JSPageProviderHolder.instance;
   }
 
   /**
@@ -57,7 +54,7 @@ public interface JSPageProvider {
    * @return <code>null</code> when no provider is installed or it does not know {@code type}
    */
   static String iframeOf(String type, String js) {
-    JSPageProvider provider = INSTANCE[0];
+    JSPageProvider provider = JSPageProviderHolder.instance;
     return provider == null ? null : provider.iframe(type, js);
   }
 
@@ -67,7 +64,14 @@ public interface JSPageProvider {
    * @return <code>null</code> when no provider is installed or it does not know {@code type}
    */
   static String pageOf(String type, String js) {
-    JSPageProvider provider = INSTANCE[0];
+    JSPageProvider provider = JSPageProviderHolder.instance;
     return provider == null ? null : provider.page(type, js);
   }
+}
+
+/** The installed provider, or <code>null</code> when <code>matheclipse-jsgraphics</code> is absent. */
+final class JSPageProviderHolder {
+  static JSPageProvider instance;
+
+  private JSPageProviderHolder() {}
 }

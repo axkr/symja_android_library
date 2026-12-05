@@ -6315,7 +6315,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       if (besselFactors.isPresent()) {
         arg1 = engine.evaluate(besselFactors);
       }
-      if (rule.arg2().isInfinity() && BESSEL_EXPANSION.get() == Boolean.FALSE
+      if (rule.arg2().isInfinity() && !BESSEL_EXPANSION.get().booleanValue()
           && arg1.has(y -> (y.isAST(S.BesselI, 3) || y.isAST(S.BesselK, 3))
               && y.second().equals(rule.arg1()) && y.first().isFree(rule.arg1(), true), true)) {
         // inside of a sum the leading term is not enough: the limit is taken with two truncations
@@ -6442,7 +6442,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           }
         }
         if (temp.isConditionalExpression() && temp.first().isIndeterminate()
-            && CONDITION_RETRY.get() == Boolean.FALSE) {
+            && !CONDITION_RETRY.get().booleanValue()) {
           // a factor has its limit under a condition only: take the whole limit under it
           CONDITION_RETRY.set(Boolean.TRUE);
           try {

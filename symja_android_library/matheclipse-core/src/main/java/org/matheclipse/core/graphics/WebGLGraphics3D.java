@@ -254,8 +254,8 @@ public class WebGLGraphics3D {
     options.parse(target);
 
     ArrayNode elements = root.putArray("elements");
-    PrimitiveCollector3D collector = new PrimitiveCollector3D(elements, options.scaling);
-    collector.setClipBox(options.plotRange);
+    PrimitiveCollector3D collector = new PrimitiveCollector3D(elements, options.scalings());
+    collector.setClipBox(options.plotRanges());
     collector.setIntervalMarkers(options.intervalMarkers, options.intervalMarkersStyle);
     if (target.argSize() >= 1) {
       Style3D initial = new Style3D();
@@ -286,8 +286,9 @@ public class WebGLGraphics3D {
   private static double[][] resolveRanges(Bounds3D bounds, GraphicsOptions3D options) {
     double[][] ranges = bounds.ranges();
     for (int i = 0; i < 3; i++) {
-      if (options.plotRange[i] != null) {
-        ranges[i] = options.plotRange[i].clone();
+      double[] range = options.plotRange(i);
+      if (range != null) {
+        ranges[i] = range;
       }
     }
     // PlotRangePadding widens what the box covers, so it is applied to the range rather than to
@@ -322,8 +323,8 @@ public class WebGLGraphics3D {
     root.put("diagonal", diagonal);
 
     ArrayNode scaling = root.putArray("scaling");
-    for (String s : options.scaling) {
-      scaling.add(s);
+    for (int i = 0; i < 3; i++) {
+      scaling.add(options.scaling(i));
     }
 
     ArrayNode axes = root.putArray("axes");
@@ -331,7 +332,8 @@ public class WebGLGraphics3D {
       axes.add(on);
     }
     ArrayNode axesLabel = root.putArray("axesLabel");
-    for (String label : options.axesLabel) {
+    for (int i = 0; i < 3; i++) {
+      String label = options.axesLabel(i);
       if (label == null) {
         axesLabel.addNull();
       } else {
@@ -342,8 +344,9 @@ public class WebGLGraphics3D {
     for (int i = 0; i < 3; i++) {
       if (options.axesEdgeNone[i]) {
         axesEdge.add("None");
-      } else if (options.axesEdge[i] != null) {
-        axesEdge.addArray().add(options.axesEdge[i][0]).add(options.axesEdge[i][1]);
+      } else if (options.axesEdge(i) != null) {
+        double[] edge = options.axesEdge(i);
+        axesEdge.addArray().add(edge[0]).add(edge[1]);
       } else {
         axesEdge.add("Automatic");
       }
@@ -425,7 +428,7 @@ public class WebGLGraphics3D {
         for (int i = 0; i < options.clipPlanes.length; i++) {
           IExpr style = options.clipPlanesStyle[Math.min(i, options.clipPlanesStyle.length - 1)];
           Style3D resolved = new Style3D();
-          new PrimitiveCollector3D(mapper.createArrayNode(), options.scaling)
+          new PrimitiveCollector3D(mapper.createArrayNode(), options.scalings())
               .applyBaseStyle(style, resolved);
           ObjectNode node = styles.addObject();
           node.put("color", rgb(resolved.effectiveFace()));
@@ -490,14 +493,14 @@ public class WebGLGraphics3D {
       if (!options.showTicks) {
         continue;
       }
-      boolean log = "Log".equals(options.scaling[axis]);
-      boolean reverse = "Reverse".equals(options.scaling[axis]);
+      boolean log = "Log".equals(options.scaling(axis));
+      boolean reverse = "Reverse".equals(options.scaling(axis));
       double lo = ranges[axis][0];
       double hi = ranges[axis][1];
 
       List<TickGenerator.Tick> ticks;
-      if (options.ticksSpec[axis] != null) {
-        ticks = TickGenerator.explicit(options.ticksSpec[axis]);
+      if (options.ticksSpec(axis) != null) {
+        ticks = TickGenerator.explicit(options.ticksSpec(axis));
       } else if (log) {
         ticks = TickGenerator.logarithmic(Math.pow(10, lo), Math.pow(10, hi));
       } else if (reverse) {

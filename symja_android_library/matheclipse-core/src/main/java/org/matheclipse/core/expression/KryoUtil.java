@@ -120,14 +120,12 @@ public class KryoUtil {
           // Symbol already exists in the system memory pool. Use it!
           symbol = (Symbol) existing;
         } else {
-          if (symbol == null) {
-            // Symbol does not exist. Create it...
-            symbol = new Symbol(symbolName, context);
-            // ...and IMMEDIATELY register it in the context so future
-            // references in this stream use this exact instance.
-            context.put(symbolName, symbol);
-            isNew = true;
-          }
+          // Symbol does not exist. Create it...
+          symbol = new Symbol(symbolName, context);
+          // ...and IMMEDIATELY register it in the context so future
+          // references in this stream use this exact instance.
+          context.put(symbolName, symbol);
+          isNew = true;
         }
       } else if (symbol == null) {
         symbol = new Symbol(symbolName, null);

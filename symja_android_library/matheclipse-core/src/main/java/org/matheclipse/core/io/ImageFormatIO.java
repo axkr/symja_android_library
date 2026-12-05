@@ -22,12 +22,6 @@ import org.matheclipse.core.interfaces.IExpr;
  */
 public interface ImageFormatIO {
 
-  /**
-   * The installed reader/writer, or <code>null</code> when <code>matheclipse-image</code> is not
-   * present.
-   */
-  ImageFormatIO[] INSTANCE = new ImageFormatIO[1];
-
   /** Whether {@link #importImage(InputStream, Extension)} can read <code>format</code>. */
   boolean canImport(Extension format);
 
@@ -51,11 +45,21 @@ public interface ImageFormatIO {
 
   /** Install the reader/writer. Called from <code>org.matheclipse.image.ImageInit</code>. */
   static void install(ImageFormatIO imageFormatIO) {
-    INSTANCE[0] = imageFormatIO;
+    ImageFormatIOHolder.instance = imageFormatIO;
   }
 
   /** @return the installed reader/writer, or <code>null</code> */
   static ImageFormatIO get() {
-    return INSTANCE[0];
+    return ImageFormatIOHolder.instance;
   }
+}
+
+/**
+ * The installed reader/writer, or <code>null</code> when <code>matheclipse-image</code> is not
+ * present.
+ */
+final class ImageFormatIOHolder {
+  static ImageFormatIO instance;
+
+  private ImageFormatIOHolder() {}
 }

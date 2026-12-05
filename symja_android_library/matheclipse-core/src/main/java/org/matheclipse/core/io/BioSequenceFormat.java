@@ -18,9 +18,6 @@ import org.matheclipse.core.interfaces.IExpr;
  */
 public interface BioSequenceFormat {
 
-  /** The installed writer, or <code>null</code> when <code>matheclipse-bio</code> is not present. */
-  BioSequenceFormat[] INSTANCE = new BioSequenceFormat[1];
-
   /**
    * Write <code>expr</code> — a biomolecular sequence or a list of them — in FASTA format.
    *
@@ -30,11 +27,18 @@ public interface BioSequenceFormat {
 
   /** Install the writer. Called from <code>org.matheclipse.bio.BioInit</code>. */
   static void install(BioSequenceFormat format) {
-    INSTANCE[0] = format;
+    BioSequenceFormatHolder.instance = format;
   }
 
   /** @return the installed writer, or <code>null</code> */
   static BioSequenceFormat get() {
-    return INSTANCE[0];
+    return BioSequenceFormatHolder.instance;
   }
+}
+
+/** The installed writer, or <code>null</code> when <code>matheclipse-bio</code> is not present. */
+final class BioSequenceFormatHolder {
+  static BioSequenceFormat instance;
+
+  private BioSequenceFormatHolder() {}
 }

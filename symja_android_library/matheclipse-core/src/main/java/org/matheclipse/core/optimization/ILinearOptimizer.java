@@ -18,25 +18,19 @@ package org.matheclipse.core.optimization;
  */
 public interface ILinearOptimizer {
 
-  /**
-   * The installed solver, or <code>null</code> when <code>matheclipse-or-tools</code> is not
-   * present.
-   */
-  ILinearOptimizer[] INSTANCE = new ILinearOptimizer[1];
-
   /** Install the solver. Called from <code>org.matheclipse.ortools.OrToolsInit</code>. */
   static void install(ILinearOptimizer optimizer) {
-    INSTANCE[0] = optimizer;
+    ILinearOptimizerHolder.instance = optimizer;
   }
 
   /** @return the installed solver, or <code>null</code> */
   static ILinearOptimizer get() {
-    return INSTANCE[0];
+    return ILinearOptimizerHolder.instance;
   }
 
   /** @return <code>true</code> if a solver is installed */
   static boolean isAvailable() {
-    return INSTANCE[0] != null;
+    return ILinearOptimizerHolder.instance != null;
   }
 
   /** The outcome of a solve. */
@@ -142,4 +136,14 @@ public interface ILinearOptimizer {
    * @return the result; never <code>null</code>
    */
   Result solve(Problem problem);
+}
+
+/**
+ * The installed solver, or <code>null</code> when <code>matheclipse-or-tools</code> is not
+ * present.
+ */
+final class ILinearOptimizerHolder {
+  static ILinearOptimizer instance;
+
+  private ILinearOptimizerHolder() {}
 }

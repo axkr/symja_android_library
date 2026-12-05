@@ -115,7 +115,7 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
     for (int f = 0; f < grids.length; f++) {
       for (double value : levelSets[f]) {
         IExpr style = levelColors != null ? F.NIL
-            : levelStyle(surfaceIndex, value, levelColors, ownLights, styleSource, min, max);
+            : uncolouredLevelStyle(surfaceIndex, ownLights, styleSource);
         surfaceIndex++;
         GraphicsComplexBuilder builder = new GraphicsComplexBuilder(true, false);
         if (region == null) {
@@ -313,6 +313,14 @@ public class ContourPlot3D extends AbstractFunctionOptionEvaluator {
       return levelColors.color((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0,
           (min[2] + max[2]) / 2.0, value);
     }
+    return uncolouredLevelStyle(surfaceIndex, ownLights, styleSource);
+  }
+
+  /**
+   * The style of contour surface number <code>surfaceIndex</code> without a colour function: lit
+   * in its own colour, else from the style option.
+   */
+  static IExpr uncolouredLevelStyle(int surfaceIndex, boolean ownLights, IExpr styleSource) {
     if (ownLights) {
       return litSurfaceStyle(surfaceIndex);
     }

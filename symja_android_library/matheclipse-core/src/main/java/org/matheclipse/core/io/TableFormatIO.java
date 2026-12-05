@@ -33,12 +33,6 @@ import org.matheclipse.core.interfaces.IExpr;
  */
 public interface TableFormatIO {
 
-  /**
-   * The installed reader/writer, or <code>null</code> when <code>matheclipse-dataset</code> is not
-   * present.
-   */
-  TableFormatIO[] INSTANCE = new TableFormatIO[1];
-
   /** Whether {@link #importTable(InputStream, Extension, IAST)} can read <code>format</code>. */
   boolean canImport(Extension format);
 
@@ -80,11 +74,21 @@ public interface TableFormatIO {
 
   /** Install the reader/writer. Called from <code>org.matheclipse.dataset.DatasetInit</code>. */
   static void install(TableFormatIO tableFormatIO) {
-    INSTANCE[0] = tableFormatIO;
+    TableFormatIOHolder.instance = tableFormatIO;
   }
 
   /** @return the installed reader/writer, or <code>null</code> */
   static TableFormatIO get() {
-    return INSTANCE[0];
+    return TableFormatIOHolder.instance;
   }
+}
+
+/**
+ * The installed reader/writer, or <code>null</code> when <code>matheclipse-dataset</code> is not
+ * present.
+ */
+final class TableFormatIOHolder {
+  static TableFormatIO instance;
+
+  private TableFormatIOHolder() {}
 }

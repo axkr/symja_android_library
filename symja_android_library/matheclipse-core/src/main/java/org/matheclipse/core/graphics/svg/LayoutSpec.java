@@ -74,11 +74,11 @@ public final class LayoutSpec {
     public boolean covered = false;
 
     /** {@code Item[...]} overrides, all null or NaN when the cell carries none. */
-    public Color background = null;
-    public IExpr frame = null;
-    public IExpr frameStyle = null;
-    public IExpr itemSize = null;
-    public IExpr baseStyle = null;
+    public Color background;
+    public IExpr frame;
+    public IExpr frameStyle;
+    public IExpr itemSize;
+    public IExpr baseStyle;
     public double alignH = Double.NaN;
     public double alignV = Double.NaN;
 

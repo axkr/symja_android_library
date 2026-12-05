@@ -1118,6 +1118,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return null;
     }
     ASTSeriesData result = seriesDataRecursive(F.C1, x, x0, n, direction, engine);
+    if (result == null) {
+      return null;
+    }
     ASTSeriesData aPower = null;
     IExpr c = F.C1;
     for (int k = 1; (long) k * leadA <= n; k++) {
@@ -1126,7 +1129,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       c = engine.evaluate(F.Times(F.CN1, F.Power(q, F.ZZ(k - 1)),
           F.Power(F.Subtract(F.C1, F.Power(q, F.ZZ(k))), F.CN1), c));
       aPower = aPower == null ? aSeries : aPower.timesPS(aSeries);
-      result = result.plusPS(aPower.times(c));
+      ASTSeriesData term = aPower.times(c);
+      if (term == null) {
+        // the coefficient has no series in x
+        return null;
+      }
+      result = result.plusPS(term);
     }
     return factorCoefficients(result, n, engine);
   }

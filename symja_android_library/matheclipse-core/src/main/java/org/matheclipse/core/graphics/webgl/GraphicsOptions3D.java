@@ -31,10 +31,10 @@ public final class GraphicsOptions3D {
   public final boolean[] axes = {false, false, false};
 
   /** {@code AxesLabel} entries, or {@code null} where none was given. */
-  public final String[] axesLabel = {null, null, null};
+  private final String[] axesLabel = {null, null, null};
 
   /** {@code AxesEdge} entries: a two element {@code {+-1, +-1}}, or {@code null} for automatic. */
-  public final double[][] axesEdge = new double[3][];
+  private final double[][] axesEdge = new double[3][];
 
   /** Per axis: false when {@code AxesEdge -> None} asks for that axis to be left out. */
   public final boolean[] axesEdgeNone = {false, false, false};
@@ -105,13 +105,13 @@ public final class GraphicsOptions3D {
   public IExpr prolog = null;
 
   /** Per axis {@code {min, max}}, or {@code null} where the range is left to the data. */
-  public final double[][] plotRange = new double[3][];
+  private final double[][] plotRange = new double[3][];
 
   /** {@code Ticks -> None} suppresses tick marks and their labels. */
   public boolean showTicks = true;
 
   /** An explicit {@code Ticks} specification per axis, or {@code null} for automatic. */
-  public final IExpr[] ticksSpec = new IExpr[3];
+  private final IExpr[] ticksSpec = new IExpr[3];
 
   public Color ticksColor = null;
 
@@ -167,7 +167,7 @@ public final class GraphicsOptions3D {
   public boolean sphericalRegion = false;
 
   /** Per axis scaling function name, one of {@code Identity}, {@code Log}, {@code Reverse}. */
-  public final String[] scaling = {"Identity", "Identity", "Identity"};
+  private final String[] scaling = {"Identity", "Identity", "Identity"};
 
   public Color labelColor = null;
   public double labelFontSize = 12.0;
@@ -536,6 +536,45 @@ public final class GraphicsOptions3D {
   /** Whether an explicit {@code PlotRange} fixed this axis. */
   public boolean plotRangePinned(int axis) {
     return plotRange[axis] != null;
+  }
+
+  /** The explicit {@code {min, max}} of an axis, or {@code null} where the data decides. */
+  public double[] plotRange(int axis) {
+    return plotRange[axis] == null ? null : plotRange[axis].clone();
+  }
+
+  /** The explicit {@code {min, max}} per axis, {@code null} where the data decides. */
+  public double[][] plotRanges() {
+    double[][] result = new double[3][];
+    for (int i = 0; i < 3; i++) {
+      result[i] = plotRange(i);
+    }
+    return result;
+  }
+
+  /** The {@code AxesLabel} entry of an axis, or {@code null} where none was given. */
+  public String axesLabel(int axis) {
+    return axesLabel[axis];
+  }
+
+  /** The {@code AxesEdge} entry {@code {+-1, +-1}} of an axis, or {@code null} for automatic. */
+  public double[] axesEdge(int axis) {
+    return axesEdge[axis] == null ? null : axesEdge[axis].clone();
+  }
+
+  /** The explicit {@code Ticks} specification of an axis, or {@code null} for automatic. */
+  public IExpr ticksSpec(int axis) {
+    return ticksSpec[axis];
+  }
+
+  /** The scaling function name of an axis: {@code Identity}, {@code Log} or {@code Reverse}. */
+  public String scaling(int axis) {
+    return scaling[axis];
+  }
+
+  /** The scaling function names of the three axes. */
+  public String[] scalings() {
+    return scaling.clone();
   }
 
   /** {@code ViewMatrix -> {t, p}}, or a single matrix used as the transformation alone. */

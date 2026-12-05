@@ -21,25 +21,19 @@ import org.matheclipse.core.interfaces.ISymbol;
  */
 public interface IExprCompiler {
 
-  /**
-   * The installed compiler, or <code>null</code> when <code>matheclipse-compile</code> is not
-   * present.
-   */
-  IExprCompiler[] INSTANCE = new IExprCompiler[1];
-
   /** Install the compiler. Called from <code>org.matheclipse.compile.CompileInit</code>. */
   static void install(IExprCompiler compiler) {
-    INSTANCE[0] = compiler;
+    IExprCompilerHolder.instance = compiler;
   }
 
   /** @return the installed compiler, or <code>null</code> */
   static IExprCompiler get() {
-    return INSTANCE[0];
+    return IExprCompilerHolder.instance;
   }
 
   /** @return <code>true</code> if a compiler is installed */
   static boolean isAvailable() {
-    return INSTANCE[0] != null;
+    return IExprCompilerHolder.instance != null;
   }
 
   /**
@@ -56,4 +50,14 @@ public interface IExprCompiler {
    * @return the compiled function, or <code>null</code> if the expression cannot be compiled
    */
   ICompiledFunction compileReal(IExpr function, ISymbol variable, EvalEngine engine);
+}
+
+/**
+ * The installed compiler, or <code>null</code> when <code>matheclipse-compile</code> is not
+ * present.
+ */
+final class IExprCompilerHolder {
+  static IExprCompiler instance;
+
+  private IExprCompilerHolder() {}
 }

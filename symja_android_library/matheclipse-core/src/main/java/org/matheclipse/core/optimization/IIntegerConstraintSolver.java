@@ -16,22 +16,19 @@ import org.matheclipse.core.interfaces.ISymbol;
  */
 public interface IIntegerConstraintSolver {
 
-  /** The installed solver, or <code>null</code>. */
-  IIntegerConstraintSolver[] INSTANCE = new IIntegerConstraintSolver[1];
-
   /** Install the solver. Called from <code>org.matheclipse.ortools.OrToolsInit</code>. */
   static void install(IIntegerConstraintSolver solver) {
-    INSTANCE[0] = solver;
+    IIntegerConstraintSolverHolder.instance = solver;
   }
 
   /** @return the installed solver, or <code>null</code> */
   static IIntegerConstraintSolver get() {
-    return INSTANCE[0];
+    return IIntegerConstraintSolverHolder.instance;
   }
 
   /** @return <code>true</code> if a solver is installed */
   static boolean isAvailable() {
-    return INSTANCE[0] != null;
+    return IIntegerConstraintSolverHolder.instance != null;
   }
 
   /**
@@ -59,4 +56,11 @@ public interface IIntegerConstraintSolver {
   IAST solve(IAST equationsAndInequations, IAST variables, IAST userDefinedVariables,
       int maximumNumberOfResults, ISymbol domain, long lowerBound, long upperBound,
       EvalEngine engine);
+}
+
+/** The installed solver, or <code>null</code>. */
+final class IIntegerConstraintSolverHolder {
+  static IIntegerConstraintSolver instance;
+
+  private IIntegerConstraintSolverHolder() {}
 }

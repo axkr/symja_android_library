@@ -27,17 +27,9 @@ public interface IASTDataset extends IASTMutable {
    * The same shape of trap caught <code>ASTSeriesData</code> before this, and <code>Total</code>
    * still carries the branch that was written for it.
    */
-  /**
-   * Builds a <code>Dataset</code> from a list of associations. Installed by
-   * <code>org.matheclipse.dataset.DatasetInit</code>; <code>null</code> when
-   * <code>matheclipse-dataset</code> is not on the classpath, in which case a result that would
-   * have been re-wrapped stays the plain list it already is.
-   */
-  java.util.function.Function<IExpr, IExpr>[] ROW_FACTORY = new java.util.function.Function[1];
-
   /** Install the factory. Called from <code>DatasetInit</code>. */
   static void installRowFactory(java.util.function.Function<IExpr, IExpr> factory) {
-    ROW_FACTORY[0] = factory;
+    DatasetRowFactory.factory = factory;
   }
 
   /**
@@ -94,12 +86,12 @@ public interface IASTDataset extends IASTMutable {
    * dataset of numbers is a number and not a dataset of one.
    */
   static IExpr restoreDataset(IExpr result) {
-    if (ROW_FACTORY[0] == null || !(result.isList() || result.isAssociation())) {
+    if (DatasetRowFactory.factory == null || !(result.isList() || result.isAssociation())) {
       // never an atom: a dataset wraps a collection, and the reference gives a scalar back bare -
       // Total of a dataset of numbers is a number, not a dataset of one
       return result;
     }
-    IExpr dataset = ROW_FACTORY[0].apply(result);
+    IExpr dataset = DatasetRowFactory.factory.apply(result);
     return dataset.isPresent() ? dataset : result;
   }
 
@@ -171,4 +163,16 @@ public interface IASTDataset extends IASTMutable {
   public IASTDataset summary();
 
   public String datasetToJSForm() throws IOException;
+}
+
+/**
+ * Builds a <code>Dataset</code> from a list of associations. Installed by
+ * <code>org.matheclipse.dataset.DatasetInit</code>; <code>null</code> when
+ * <code>matheclipse-dataset</code> is not on the classpath, in which case a result that would
+ * have been re-wrapped stays the plain list it already is.
+ */
+final class DatasetRowFactory {
+  static java.util.function.Function<IExpr, IExpr> factory;
+
+  private DatasetRowFactory() {}
 }

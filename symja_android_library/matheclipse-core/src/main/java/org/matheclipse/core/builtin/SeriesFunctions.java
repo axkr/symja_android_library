@@ -1664,7 +1664,7 @@ public class SeriesFunctions {
      * @return {@link F#NIL} if the two sides cannot be compared term by term
      */
     private static @AllowNIL IExpr twoSidedSeries(IExpr function, IExpr x, int n, EvalEngine engine) {
-      if (BRANCH_SIDES.get() == Boolean.TRUE) {
+      if (BRANCH_SIDES.get().booleanValue()) {
         return F.NIL;
       }
       BRANCH_SIDES.set(Boolean.TRUE);

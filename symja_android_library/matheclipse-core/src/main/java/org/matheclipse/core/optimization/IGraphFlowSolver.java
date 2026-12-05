@@ -15,22 +15,19 @@ package org.matheclipse.core.optimization;
  */
 public interface IGraphFlowSolver {
 
-  /** The installed solver, or <code>null</code>. */
-  IGraphFlowSolver[] INSTANCE = new IGraphFlowSolver[1];
-
   /** Install the solver. Called from <code>org.matheclipse.ortools.OrToolsInit</code>. */
   static void install(IGraphFlowSolver solver) {
-    INSTANCE[0] = solver;
+    IGraphFlowSolverHolder.instance = solver;
   }
 
   /** @return the installed solver, or <code>null</code> */
   static IGraphFlowSolver get() {
-    return INSTANCE[0];
+    return IGraphFlowSolverHolder.instance;
   }
 
   /** @return <code>true</code> if a solver is installed */
   static boolean isAvailable() {
-    return INSTANCE[0] != null;
+    return IGraphFlowSolverHolder.instance != null;
   }
 
   /** The outcome of a solve. */
@@ -63,4 +60,11 @@ public interface IGraphFlowSolver {
    */
   FlowResult minCostFlow(int numNodes, int[] tails, int[] heads, long[] capacities,
       long[] unitCosts, long[] supplies);
+}
+
+/** The installed solver, or <code>null</code>. */
+final class IGraphFlowSolverHolder {
+  static IGraphFlowSolver instance;
+
+  private IGraphFlowSolverHolder() {}
 }
