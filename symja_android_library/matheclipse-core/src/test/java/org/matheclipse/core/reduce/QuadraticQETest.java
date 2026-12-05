@@ -101,10 +101,12 @@ public class QuadraticQETest extends ExprEvaluatorTestCase {
   }
 
   @Test
-  public void testDeclined() {
-    // degree 3 in the variable which is eliminated
+  public void testCubicByDecomposition() {
+    // degree 3 in the variable which is eliminated: not by virtual substitution, but by a
+    // cylindrical algebraic decomposition
     check("Resolve(Exists(x, x^3+a*x+1==0 && x>b), Reals)", //
-        "Resolve(Exists(x,a*x+x^3==-1&&x>b),Reals)");
+        "(a<-3/2^(2/3)&&b<Root(-1-a*#1-#1^3&,3,0))||(a==-3/2^(2/3)&&b<1/2^(1/3))||(a>-3/2^(\n"
+            + "2/3)&&b<Root(-1-a*#1-#1^3&,1,0))");
   }
 
   /**

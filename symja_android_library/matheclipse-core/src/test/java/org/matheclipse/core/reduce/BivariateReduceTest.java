@@ -30,8 +30,9 @@ public class BivariateReduceTest extends ExprEvaluatorTestCase {
         "(x<=-1&&y<x)||(x>-1&&x<0&&y<1/x)||(x>1&&y>1/x&&y<x)");
     check("Reduce(x^2+y<1 && y>0, {x,y}, Reals)", //
         "x>-1&&x<1&&y>0&&y<1-x^2");
+    // the absolute values are split first, and all cases decomposed at once
     check("Reduce(Abs(x)+Abs(y)<1, {x,y}, Reals)", //
-        "(x>-1&&x<=0&&y>-1-x&&y<1+x)||(x>0&&x<1&&y>-1+x&&y<1-x)");
+        "(-1<x<=0&&-1-x<y<1+x)||(0<x<1&&-1+x<y<1-x)");
     check("Reduce(x^2*y<1 && x*y>-1, {x,y}, Reals)", //
         "(x<=-1&&y<1/x^2)||(x>-1&&x<0&&y<-1/x)||x==0||(x>0&&y>-1/x&&y<1/x^2)");
     check("Reduce((x^2-2)*y>1, {x,y}, Reals)", //
@@ -72,10 +73,11 @@ public class BivariateReduceTest extends ExprEvaluatorTestCase {
   }
 
   @Test
-  public void testDeclined() {
-    // a parameter
+  public void testParameterAsFirstVariable() {
+    // a parameter: the first variable of a cylindrical decomposition
     check("Reduce(x/y>a, {x,y}, Reals)", //
-        "Reduce(x/y>a,{x,y},Reals)");
+        "(a<0&&((x<=0&&(y<0||y>x/a))||(x>0&&(y<x/a||y>0))))||(a==0&&((x<0&&y<0)||(x>0&&y>\n"
+            + "0)))||(a>0&&((x<0&&x/a<y<0)||(x>0&&0<y<x/a)))");
   }
 
   private static final String[] RELATIONS = {"<", "<=", "==", "!=", ">", ">="};

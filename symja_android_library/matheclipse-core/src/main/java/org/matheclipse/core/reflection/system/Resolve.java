@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -19,6 +20,8 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.reduce.CylindricalAlgebraicDecomposition;
 import org.matheclipse.core.reduce.QuadraticQE;
 import org.matheclipse.core.reduce.Formula;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
@@ -141,10 +144,20 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
    * @return the quantifier free expression or {@link F#NIL} if a quantifier couldn't be eliminated
    */
   public static IExpr resolve(IExpr expr, ISymbol domain, EvalEngine engine) {
+    return resolve(expr, domain, true, engine);
+  }
+
+  /**
+   * @param decomposition <code>false</code> if a cylindrical algebraic decomposition of the
+   *        statement has been tried before, so that it isn't repeated for its quantifiers
+   */
+  @AllowNIL
+  private static IExpr resolve(IExpr expr, ISymbol domain, boolean decomposition,
+      EvalEngine engine) {
     if (!hasQuantifier(expr)) {
       return expr;
     }
-    if (domain == S.Reals || (domain == null && containsInequality(expr))) {
+    if (domain == S.Reals || (domain == null && isRealByOrdering(expr))) {
       IExpr linear = resolveLinear(expr, engine);
       if (linear.isPresent()) {
         return linear;
@@ -158,26 +171,27 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
       }
     }
     if (expr.isAST(S.Exists) || expr.isAST(S.ForAll)) {
-      return resolveQuantifier((IAST) expr, domain, engine);
+      return resolveQuantifier((IAST) expr, domain, decomposition, engine);
     }
     if (expr.isNot()) {
-      IExpr negated = resolve(expr.first(), domain, engine);
+      IExpr negated = resolve(expr.first(), domain, decomposition, engine);
       return negated.isPresent() ? engine.evaluate(F.Not(negated)) : F.NIL;
     }
     if (expr.isAST(S.Implies, 3)) {
       // a => b is !a || b
-      return resolve(F.Or(F.Not(expr.first()), expr.second()), domain, engine);
+      return resolve(F.Or(F.Not(expr.first()), expr.second()), domain, decomposition, engine);
     }
     if (expr.isAST(S.Equivalent, 3)) {
       IExpr a = expr.first();
       IExpr b = expr.second();
-      return resolve(F.Or(F.And(a, b), F.And(F.Not(a), F.Not(b))), domain, engine);
+      return resolve(F.Or(F.And(a, b), F.And(F.Not(a), F.Not(b))), domain, decomposition,
+          engine);
     }
     if (expr.isAnd() || expr.isOr()) {
       IAST logic = (IAST) expr;
       IASTMutable result = logic.copy();
       for (int i = 1; i < logic.size(); i++) {
-        IExpr arg = resolve(logic.get(i), domain, engine);
+        IExpr arg = resolve(logic.get(i), domain, decomposition, engine);
         if (arg.isNIL()) {
           return F.NIL;
         }
@@ -199,6 +213,12 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
    * @return the quantifier free expression or {@link F#NIL} if the quantifier couldn't be decided
    */
   public static IExpr resolveQuantifier(IAST quant, ISymbol domain, EvalEngine engine) {
+    return resolveQuantifier(quant, domain, true, engine);
+  }
+
+  @AllowNIL
+  private static IExpr resolveQuantifier(IAST quant, ISymbol domain, boolean decomposition,
+      EvalEngine engine) {
     final boolean forAll = quant.isAST(S.ForAll);
     if (!quant.isAST2() && !quant.isAST3()) {
       return F.NIL;
@@ -225,7 +245,8 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
 
     // eliminate nested quantifiers first
     if (hasQuantifier(condition)) {
-      condition = resolve(condition, domain, engine);
+      // the decomposition of the caller covered the leading quantifiers only
+      condition = resolve(condition, domain, true, engine);
       if (condition.isNIL()) {
         return F.NIL;
       }
@@ -237,8 +258,15 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
 
     ISymbol quantifierDomain = domain;
     if (quantifierDomain == null) {
-      // WMA convention: variables in inequalities are real, algebraic variables are complex
-      quantifierDomain = containsInequality(condition) ? S.Reals : S.Complexes;
+      // the variables of an inequality are real, the others complex
+      if (!containsInequality(condition)) {
+        quantifierDomain = S.Complexes;
+      } else if (isRealByOrdering(F.binaryAST2(quant.head(), boundVars, condition))) {
+        quantifierDomain = S.Reals;
+      } else {
+        // a real and a complex variable: the strategies below reason over one domain
+        return F.NIL;
+      }
     }
 
     if (forAll) {
@@ -253,7 +281,91 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
         return existence;
       }
     }
+    if (quantifierDomain == S.Reals) {
+      IExpr quantified =
+          forAll ? F.ForAll(boundVars, condition) : F.Exists(boundVars, condition);
+      // degree 2 at most: virtual substitution, whose condition is the shorter one
+      IExpr quadratic = QuadraticQE.eliminate(quantified, engine);
+      if (quadratic.isPresent()) {
+        return quadratic;
+      }
+      if (decomposition) {
+        // a polynomial condition: quantifier elimination by a cylindrical algebraic decomposition
+        IExpr cad =
+            eliminateByDecomposition(quantified, freeVariables(condition, boundVars), engine);
+        if (cad.isPresent()) {
+          return cad;
+        }
+      }
+    }
     return decideBySolutionSet(forAll, boundVars, condition, quantifierDomain, engine);
+  }
+
+  /** The number of free and bound variables of a cylindrical decomposition of a quantifier. */
+  private static final int MAX_DECOMPOSITION_VARIABLES = 5;
+
+  /**
+   * Eliminate the leading quantifiers of a polynomial formula over the reals by a cylindrical
+   * algebraic decomposition.
+   *
+   * @param quantified a formula <code>Exists(...)</code> or <code>ForAll(...)</code>
+   * @param free the free variables, the first one with constant bounds
+   * @return the condition on the free variables or {@link F#NIL}
+   */
+  @AllowNIL
+  private static IExpr eliminateByDecomposition(IExpr quantified, IAST free,
+      EvalEngine engine) {
+    if (free.isNIL() || new VariablesSet(quantified).size() > MAX_DECOMPOSITION_VARIABLES) {
+      return F.NIL;
+    }
+    return CylindricalAlgebraicDecomposition.eliminate(quantified, free, engine);
+  }
+
+  /**
+   * The free variables of a condition, without the bound ones, in canonical order; {@link F#NIL}
+   * if a free variable is not a symbol.
+   */
+  @AllowNIL
+  private static IAST freeVariables(IExpr condition, IAST boundVars) {
+    IASTAppendable result = F.ListAlloc();
+    for (IExpr variable : new VariablesSet(condition).getVarList()) {
+      if (boundVars.contains(variable)) {
+        continue;
+      }
+      if (!variable.isVariable()) {
+        return F.NIL;
+      }
+      result.append(variable);
+    }
+    return result;
+  }
+
+  /**
+   * Eliminate the quantifiers of a statement, with every strategy of {@link S#Resolve}: the
+   * logical recursion of {@link #resolve(IExpr, ISymbol, EvalEngine)} with a cylindrical algebraic
+   * decomposition of each quantifier over the reals, and virtual substitution.
+   *
+   * @param expr the quantified statement
+   * @param domain {@link S#Reals}, {@link S#Complexes} or <code>null</code>
+   * @param decomposition <code>false</code> if the caller has tried a decomposition of the
+   *        statement already
+   * @param engine the evaluation engine
+   * @return the condition on the free variables or {@link F#NIL}
+   */
+  @AllowNIL
+  public static IExpr eliminate(IExpr expr, ISymbol domain, boolean decomposition,
+      EvalEngine engine) {
+    IExpr result;
+    try {
+      result = resolve(expr, domain, decomposition, engine);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+    if (result.isNIL() && (domain == S.Reals || (domain == null && isRealByOrdering(expr)))) {
+      result = QuadraticQE.eliminate(expr, engine);
+    }
+    return result;
   }
 
   /**
@@ -288,7 +400,9 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
     // Exists: the solution set has to name a value which the variables actually attain, and it
     // must not depend on the free parameters of the condition - a parametric solution set like
     // `x == -b/2 + Sqrt(b^2-4*c)/2` only names a real value for some of the parameter values
-    if (!reduced.isFree(S.Reduce) || !isAttainedSolution(reduced)) {
+    if (!reduced.isFree(S.Reduce) || !Reduce.isSolvedFor(reduced, boundVars)
+        || !isAttainedSolution(reduced)) {
+      // an unsolved relation like E^x+x==3 && x>5 names no value
       return F.NIL;
     }
     return isParameterFree(reduced, boundVars) ? S.True : F.NIL;
@@ -1255,8 +1369,127 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * Whether a statement without a domain is one over the reals: it has an inequality, and every
+   * variable is real. A variable is real if an inequality orders it, or if it is free and an
+   * equation of the existential matrix is linear in it with a real coefficient and real values
+   * otherwise: <code>a</code> in <code>Exists(x, x&gt;0 &amp;&amp; x+a==1)</code>. A variable bound
+   * once by such an Exists is real by the same test: its witness is the value of the equation,
+   * <code>y</code> in <code>Exists(y, y==x+1 &amp;&amp; x&gt;0)</code>. A variable which only occurs
+   * in other equations, or a variable of another quantifier, may be complex.
+   */
+  static boolean isRealByOrdering(IExpr expr) {
+    if (!containsInequality(expr)) {
+      return false;
+    }
+    Set<IExpr> real = new HashSet<IExpr>();
+    List<IExpr> others = new ArrayList<IExpr>();
+    for (IExpr variable : new VariablesSet(expr).getVarList()) {
+      if (Reduce.containsOrderRelation(expr, variable)) {
+        real.add(variable);
+      } else {
+        others.add(variable);
+      }
+    }
+    if (others.isEmpty()) {
+      return true;
+    }
+    Set<IExpr> bound = new HashSet<IExpr>();
+    Reduce.collectBoundVariables(expr, bound);
+    List<IExpr> equations = new ArrayList<IExpr>();
+    List<IExpr> existential = new ArrayList<IExpr>();
+    collectExistentialEquations(expr, equations, existential);
+    for (IExpr variable : others) {
+      if (bound.contains(variable) && (countBindings(expr, variable) != 1
+          || existential.indexOf(variable) < 0)) {
+        // a complex witness or a complex range of another quantifier
+        return false;
+      }
+    }
+    boolean changed = true;
+    while (changed && !others.isEmpty()) {
+      changed = false;
+      for (int i = others.size() - 1; i >= 0; i--) {
+        IExpr variable = others.get(i);
+        for (IExpr equation : equations) {
+          if (isDeterminedReal(equation, variable, real)) {
+            real.add(variable);
+            others.remove(i);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return others.isEmpty();
+  }
+
+  /**
+   * The equations which hold wherever the statement holds: conjuncts of its Exists matrices, and
+   * the variables of these Exists.
+   */
+  private static void collectExistentialEquations(IExpr expr, List<IExpr> equations,
+      List<IExpr> existential) {
+    if (expr.isAST(S.Exists) && (expr.isAST2() || expr.isAST3())) {
+      for (IExpr variable : expr.first().makeList()) {
+        existential.add(variable);
+      }
+      for (int i = 2; i < expr.size(); i++) {
+        collectExistentialEquations(((IAST) expr).get(i), equations, existential);
+      }
+    } else if (expr.isAnd()) {
+      for (IExpr arg : (IAST) expr) {
+        collectExistentialEquations(arg, equations, existential);
+      }
+    } else if (expr.isEqual()) {
+      equations.add(expr);
+    }
+  }
+
+  /** The number of quantifiers which bind the variable. */
+  private static int countBindings(IExpr expr, IExpr variable) {
+    if (!expr.isAST()) {
+      return 0;
+    }
+    int count = 0;
+    if ((expr.isAST(S.Exists) || expr.isAST(S.ForAll)) && expr.argSize() >= 2
+        && expr.first().makeList().contains(variable)) {
+      count++;
+    }
+    for (IExpr arg : (IAST) expr) {
+      count += countBindings(arg, variable);
+    }
+    return count;
+  }
+
+  /**
+   * Whether the equation is <code>c*variable + r == 0</code> with a real number <code>c != 0</code>
+   * and <code>r</code> a polynomial of real variables with real coefficients, which is real for
+   * every value of them (unlike <code>Sqrt(x)</code> or <code>Log(x)</code>).
+   */
+  private static boolean isDeterminedReal(IExpr equation, IExpr variable, Set<IExpr> real) {
+    EvalEngine engine = EvalEngine.get();
+    IExpr f = engine.evaluate(F.Expand(F.Subtract(equation.first(), equation.second())));
+    if (!f.isPolynomial(F.list(variable))) {
+      return false;
+    }
+    IExpr c = engine.evaluate(F.Coefficient(f, variable, F.C1));
+    IExpr rest = engine.evaluate(F.Subtract(f, F.Times(c, variable)));
+    if (!c.isReal() || c.isZero() || !rest.isFree(variable)
+        || !rest.isFree(x -> x.isComplex() || x.isComplexNumeric(), true)) {
+      return false;
+    }
+    IAST restVariables = new VariablesSet(rest).getVarList();
+    for (IExpr symbol : restVariables) {
+      if (!real.contains(symbol)) {
+        return false;
+      }
+    }
+    return rest.isPolynomial(restVariables);
+  }
+
   /** Test whether the expression contains a {@link S#ForAll} or {@link S#Exists} quantifier. */
-  private static boolean hasQuantifier(IExpr expr) {
+  public static boolean hasQuantifier(IExpr expr) {
     if (expr.isAST(S.Exists) || expr.isAST(S.ForAll)) {
       return true;
     }

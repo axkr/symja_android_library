@@ -6,6 +6,7 @@ import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.VariablesSet;
@@ -106,7 +107,8 @@ public final class CylindricalAlgebraicDecomposition {
 
     Polynomial(IExpr expr) {
       this.expr = expr;
-      IExpr rules = engine.evaluate(F.CoefficientRules(expr, variables));
+      // a coefficient which isn't rational is declined below, without a message
+      IExpr rules = engine.evalQuiet(F.CoefficientRules(expr, variables));
       if (!rules.isList()) {
         throw new Declined();
       }
@@ -355,14 +357,136 @@ public final class CylindricalAlgebraicDecomposition {
   private int cellCount;
   private boolean openFormula;
 
+  /**
+   * The number of free variables: the first ones. The others are bound by the quantifiers in
+   * {@link #exists}.
+   */
+  private final int free;
+
+  /**
+   * For a bound variable at level <code>k</code>, <code>exists[k]</code> tells if it is bound by
+   * <code>Exists</code> (or else by <code>ForAll</code>).
+   */
+  private final boolean[] exists;
+
   private CylindricalAlgebraicDecomposition(IAST variables, EvalEngine engine) {
+    this(variables, variables.argSize(), new boolean[variables.argSize()], engine);
+  }
+
+  private CylindricalAlgebraicDecomposition(IAST variables, int free, boolean[] exists,
+      EvalEngine engine) {
     this.variables = variables;
     this.engine = engine;
     this.n = variables.argSize();
+    this.free = free;
+    this.exists = exists;
     this.levels = new ArrayList<List<Polynomial>>(n);
     for (int i = 0; i < n; i++) {
       levels.add(new ArrayList<Polynomial>());
     }
+  }
+
+  /**
+   * Eliminate the leading quantifiers of a formula of polynomial equations and inequalities over
+   * the reals. The bound variables follow the free ones, the outermost quantifier first, so the
+   * projection removes the innermost variable first. After the lifting the truth of the formula
+   * over a cell of the free variables is that of its fibres: one true fibre for
+   * <code>Exists</code>, all of them for <code>ForAll</code>.
+   *
+   * @param formula a formula <code>Exists(vars, ...)</code> or <code>ForAll(vars, ...)</code>,
+   *        possibly nested, with a quantifier free matrix
+   * @param freeVariables the variables which are not bound, the first one with constant bounds; an
+   *        empty list for a closed statement
+   * @return the condition on the free variables in cylindrical form, <code>True</code> or
+   *         <code>False</code>, or {@link F#NIL} if the formula is not of that kind, or the
+   *         decomposition was declined
+   */
+  @AllowNIL
+  public static IExpr eliminate(IExpr formula, IAST freeVariables, EvalEngine engine) {
+    IASTAppendable variables = F.ListAlloc(freeVariables.argSize() + 2);
+    variables.appendArgs(freeVariables);
+    List<Boolean> kinds = new ArrayList<Boolean>();
+    IExpr matrix = formula;
+    while ((matrix.isAST(S.Exists) || matrix.isAST(S.ForAll))
+        && (matrix.isAST2() || matrix.isAST3())) {
+      boolean existential = matrix.isAST(S.Exists);
+      IAST bound = matrix.first().makeList();
+      for (IExpr variable : bound) {
+        if (!variable.isVariable() || variables.contains(variable)) {
+          return F.NIL;
+        }
+        variables.append(variable);
+        kinds.add(existential);
+      }
+      IAST quantified = (IAST) matrix;
+      if (quantified.isAST3()) {
+        // Exists(x, cond, expr) is Exists(x, cond && expr); ForAll(x, cond, expr) is
+        // ForAll(x, cond => expr)
+        matrix = existential ? F.And(quantified.arg2(), quantified.arg3())
+            : F.Implies(quantified.arg2(), quantified.arg3());
+      } else {
+        matrix = quantified.arg2();
+      }
+    }
+    if (kinds.isEmpty()) {
+      return F.NIL;
+    }
+    matrix = withoutEquivalences(matrix);
+    if (matrix.isNIL()) {
+      return F.NIL;
+    }
+    int free = freeVariables.argSize();
+    boolean[] exists = new boolean[variables.argSize()];
+    for (int i = 0; i < kinds.size(); i++) {
+      exists[free + i] = kinds.get(i);
+    }
+    final IExpr quantifierFree = matrix;
+    try {
+      return IntegrateTimeBudget.runWithin(
+          () -> new CylindricalAlgebraicDecomposition(variables, free, exists, engine)
+              .decompose(quantifierFree),
+          MachineProfile.millis(MAX_MILLIS));
+    } catch (Declined declined) {
+      return F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  /**
+   * Rewrite <code>Equivalent(a,b)</code> and <code>Xor(a,b)</code> by <code>And</code>,
+   * <code>Or</code> and <code>Not</code>; {@link F#NIL} for a quantifier or another junction of
+   * more than two arguments.
+   */
+  @AllowNIL
+  private static IExpr withoutEquivalences(IExpr formula) {
+    if (formula.isAST(S.Exists) || formula.isAST(S.ForAll)) {
+      return F.NIL;
+    }
+    if (!formula.isAST() || !(formula.isAnd() || formula.isOr() || formula.isNot()
+        || formula.isAST(S.Implies) || formula.isAST(S.Equivalent) || formula.isAST(S.Xor))) {
+      return formula;
+    }
+    IAST ast = (IAST) formula;
+    IASTAppendable args = F.ast(ast.head(), ast.argSize());
+    for (IExpr arg : ast) {
+      IExpr rewritten = withoutEquivalences(arg);
+      if (rewritten.isNIL()) {
+        return F.NIL;
+      }
+      args.append(rewritten);
+    }
+    if (ast.isAST(S.Equivalent) || ast.isAST(S.Xor)) {
+      if (args.argSize() != 2) {
+        return F.NIL;
+      }
+      IExpr a = args.arg1();
+      IExpr b = args.arg2();
+      return ast.isAST(S.Equivalent) ? F.Or(F.And(a, b), F.And(F.Not(a), F.Not(b)))
+          : F.Or(F.And(a, F.Not(b)), F.And(F.Not(a), b));
+    }
+    return args;
   }
 
   /**
@@ -400,9 +524,51 @@ public final class CylindricalAlgebraicDecomposition {
     Coordinate[] point = new Coordinate[n];
     int truth = root.truth(point, -1);
     if (truth >= 0) {
+      // a constant formula: the real fibres of the bound variables aren't empty
       return truth == 1 ? S.True : S.False;
     }
-    return engine.evaluate(formula(lift(0, point, root), 0, point, new boolean[n]));
+    List<Cell> cells = lift(0, point, root);
+    if (free < n) {
+      if (free == 0) {
+        return quantify(cells, 0) ? S.True : S.False;
+      }
+      collapse(cells, 0);
+    }
+    return engine.evaluate(formula(cells, 0, point, new boolean[n]));
+  }
+
+  /**
+   * The truth of the quantified formula over a cell of the free variables: whose fibres, from
+   * level <code>k</code> on, are the given cells.
+   */
+  private boolean quantify(List<Cell> cells, int k) {
+    engine.checkTimeLimit();
+    boolean existential = exists[k];
+    for (Cell cell : cells) {
+      boolean truth = cell.children == null ? cell.truth == 1 : quantify(cell.children, k + 1);
+      if (truth == existential) {
+        return existential;
+      }
+    }
+    return !existential;
+  }
+
+  /**
+   * Replace the fibres of the bound variables over the cells of the last free variable by the
+   * truth of the quantified formula there.
+   */
+  private void collapse(List<Cell> cells, int k) {
+    for (Cell cell : cells) {
+      if (cell.children == null) {
+        continue;
+      }
+      if (k == free - 1) {
+        cell.truth = quantify(cell.children, free) ? 1 : 0;
+        cell.children = null;
+      } else {
+        collapse(cell.children, k + 1);
+      }
+    }
   }
 
   /** Whether the solutions are an open set: only strict relations, joined without a negation. */
@@ -894,7 +1060,15 @@ public final class CylindricalAlgebraicDecomposition {
     if (c.argSize() == 3) {
       return quadraticRoot(c, root, k, point);
     }
+    IExpr radical = radicalRoot(c, root, k, point);
+    if (radical.isPresent()) {
+      return radical;
+    }
     if (!rationalSections) {
+      IExpr multiple = multipleRoot(root, k, point, rules);
+      if (multiple.isPresent()) {
+        return multiple;
+      }
       throw new Declined();
     }
     return engine.evaluate(F.Root(F.Function(
@@ -930,6 +1104,134 @@ public final class CylindricalAlgebraicDecomposition {
       }
     }
     return result;
+  }
+
+  /**
+   * The root of a binomial <code>a*y^m+b</code> or of a biquadratic <code>a*y^4+b*y^2+c</code> by
+   * radicals: <code>Surd(-b/a, m)</code> for an odd <code>m</code>, otherwise the real radical with
+   * the value of the root at the sample point.
+   *
+   * @param c the coefficients of the polynomial in the variable of the root, of degree 3 at least
+   * @return {@link F#NIL} if the polynomial has another shape, or the radical isn't told apart
+   */
+  @AllowNIL
+  private IExpr radicalRoot(IAST c, FibreRoot root, int k, Coordinate[] point) {
+    int degree = c.argSize() - 1;
+    boolean binomial = true;
+    for (int i = 2; i < degree + 1; i++) {
+      binomial &= c.get(i).isZero();
+    }
+    List<IExpr> candidates = new ArrayList<IExpr>(4);
+    if (binomial) {
+      IExpr radicand = engine.evaluate(F.Divide(F.Negate(c.arg1()), c.get(degree + 1)));
+      if ((degree & 1) == 1) {
+        // the only real root
+        return engine.evaluate(F.Surd(radicand, F.ZZ(degree)));
+      }
+      IExpr radical = engine.evaluate(F.Power(radicand, F.QQ(1, degree)));
+      candidates.add(radical);
+      candidates.add(engine.evaluate(F.Negate(radical)));
+    } else if (degree == 4 && c.arg2().isZero() && c.arg4().isZero()) {
+      // a quadratic in y^2
+      IExpr a = c.get(5);
+      IExpr center = engine.evaluate(F.Divide(F.Negate(c.arg3()), F.Times(F.C2, a)));
+      IExpr discriminant = engine.evaluate(F.Together(F.Divide(
+          F.Subtract(F.Sqr(c.arg3()), F.Times(F.C4, c.arg1(), a)), F.Times(F.C4, F.Sqr(a)))));
+      for (IExpr t : new IExpr[] {F.Plus(center, F.Sqrt(discriminant)),
+          F.Subtract(center, F.Sqrt(discriminant))}) {
+        IExpr radical = engine.evaluate(F.Sqrt(t));
+        candidates.add(radical);
+        candidates.add(engine.evaluate(F.Negate(radical)));
+      }
+    } else {
+      return F.NIL;
+    }
+    double value = root.coordinate.value.doubleValue();
+    IExpr best = F.NIL;
+    double bestDistance = Double.POSITIVE_INFINITY;
+    double secondDistance = Double.POSITIVE_INFINITY;
+    for (IExpr candidate : candidates) {
+      double distance = distance(candidate, value, k, point);
+      if (distance < bestDistance) {
+        secondDistance = bestDistance;
+        bestDistance = distance;
+        best = candidate;
+      } else if (distance < secondDistance) {
+        secondDistance = distance;
+      }
+    }
+    double scale = 1.0 + Math.abs(value);
+    if (bestDistance > 1.0e-8 * scale || secondDistance < 1.0e-4 * scale) {
+      // a radical which doesn't match the root, or two of them which can't be told apart
+      return F.NIL;
+    }
+    return best;
+  }
+
+  /** The degree of a polynomial whose multiple root is written by its remainder sequence. */
+  private static final int MAX_MULTIPLE_ROOT_DEGREE = 6;
+
+  /**
+   * A multiple root over a section with an algebraic coordinate, where two roots of the polynomial
+   * meet: the common root of the polynomial and its derivative is the root of the last linear
+   * remainder of their remainder sequence, in the variables before it. <code>x^3+a*x+1</code> at
+   * <code>a==-3/2^(2/3)</code> has the root <code>x==1/2^(1/3)</code>.
+   *
+   * @return {@link F#NIL} if there is no linear remainder, or its root is not the root
+   */
+  @AllowNIL
+  private IExpr multipleRoot(FibreRoot root, int k, Coordinate[] point, IAST rules) {
+    IExpr variable = variables.get(k + 1);
+    IExpr f = root.polynomial.expr;
+    long degree = engine.evaluate(F.Exponent(f, variable)).toLongDefault();
+    if (degree < 2 || degree > MAX_MULTIPLE_ROOT_DEGREE) {
+      return F.NIL;
+    }
+    IExpr g = engine.evaluate(F.D(f, variable));
+    while (true) {
+      engine.checkTimeLimit();
+      long gDegree = engine.evaluate(F.Exponent(g, variable)).toLongDefault();
+      if (gDegree < 1) {
+        return F.NIL;
+      }
+      if (gDegree == 1) {
+        break;
+      }
+      IExpr remainder =
+          engine.evaluate(F.Together(F.PolynomialRemainder(f, g, variable)));
+      remainder = engine.evaluate(F.Expand(F.Numerator(remainder)));
+      if (remainder.isZero()) {
+        return F.NIL;
+      }
+      f = g;
+      g = remainder;
+    }
+    IExpr c1 = engine.evaluate(F.Coefficient(g, variable, F.C1));
+    IExpr c0 = engine.evaluate(F.Coefficient(g, variable, F.C0));
+    IExpr candidate = F.Divide(F.Negate(c0), c1);
+    if (rules.argSize() > 0) {
+      candidate = candidate.replaceAll(rules).orElse(candidate);
+    }
+    candidate = engine.evaluate(F.Together(candidate));
+    double value = root.coordinate.value.doubleValue();
+    double distance = distance(candidate, value, k, point);
+    if (!(distance <= 1.0e-10 * (1.0 + Math.abs(value))) && degree == 3) {
+      // the simple root of a cubic with the double root r: the roots add up to -c2/c3
+      IExpr cubic = root.polynomial.expr;
+      if (rules.argSize() > 0) {
+        cubic = cubic.replaceAll(rules).orElse(cubic);
+      }
+      IExpr c2 = engine.evaluate(F.Coefficient(cubic, variable, F.C2));
+      IExpr c3 = engine.evaluate(F.Coefficient(cubic, variable, F.C3));
+      candidate = engine.evaluate(
+          F.Together(F.Subtract(F.Divide(F.Negate(c2), c3), F.Times(F.C2, candidate))));
+      distance = distance(candidate, value, k, point);
+    }
+    if (!(distance <= 1.0e-10 * (1.0 + Math.abs(value)))) {
+      return F.NIL;
+    }
+    IExpr simplified = engine.evalQuiet(F.RootReduce(candidate));
+    return simplified.isPresent() && simplified.isFree(S.Root) ? simplified : candidate;
   }
 
   /** <code>(-b+-Sqrt(b^2-4*a*c))/(2*a)</code> with the sign of the root at the sample point. */
@@ -1012,7 +1314,9 @@ public final class CylindricalAlgebraicDecomposition {
     }
     for (int i = 1; i < m; i += 2) {
       Cell cell = cells.get(i);
-      if (cell.sample.closedForm.isNIL()) {
+      if (cell.sample.closedForm.isNIL()
+          && !(inner[i - 1].isFalse() && inner[i].isFalse() && inner[i + 1].isFalse())) {
+        // a section between cells without solutions bounds nothing
         cell.sample.closedForm = bound(cell.root, k, point, section);
       }
     }
@@ -1202,7 +1506,7 @@ public final class CylindricalAlgebraicDecomposition {
         }
         continue;
       }
-      if (k != n - 1 || numericTruth(body, next) != cell.truth) {
+      if (k != free - 1 || numericTruth(body, next) != cell.truth) {
         return false;
       }
     }

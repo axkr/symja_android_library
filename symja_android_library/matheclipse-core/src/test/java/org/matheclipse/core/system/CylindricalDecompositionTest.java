@@ -79,8 +79,13 @@ public class CylindricalDecompositionTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testRootBounds() {
+    // the real root of a binomial is a Surd
     check("CylindricalDecomposition(u^3 + v^3 < 8, {u, v})", //
-        "v<Root(-8+u^3+#1^3&,1,0)");
+        "v<Surd(8-u^3,3)");
+    // two more real roots below the double root at u==-5/(2*2^(3/5))
+    check("CylindricalDecomposition(v^5 + u*v + 1 < 0, {u, v})", //
+        "(u<-5/(2*2^(3/5))&&(v<Root(1+u*#1+#1^5&,1,0)||Root(1+u*#1+#1^5&,2,0)<v<Root(1+u*#1+#1^\n"
+            + "5&,3,0)))||(u>=-5/(2*2^(3/5))&&v<Root(1+u*#1+#1^5&,1,0))");
   }
 
   @Test
