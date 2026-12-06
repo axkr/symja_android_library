@@ -44,6 +44,51 @@ public class ImageArithmeticFunctions {
     }
   }
 
+  /** Clip every image sample, including alpha, using intensity bounds (default 0 to 1). */
+  private static IExpr clip(IAST ast) {
+    if (!(ast.arg1() instanceof ImageExpr)) {
+      return F.NIL;
+    }
+    double low = 0.0;
+    double high = 1.0;
+    if (ast.argSize() >= 2) {
+      if (!ast.arg2().isList2()) {
+        return F.NIL;
+      }
+      low = ast.arg2().first().evalfNaN();
+      high = ast.arg2().second().evalfNaN();
+    }
+    double below = low;
+    double above = high;
+    if (ast.argSize() == 3) {
+      if (!ast.arg3().isList2()) {
+        return F.NIL;
+      }
+      below = ast.arg3().first().evalfNaN();
+      above = ast.arg3().second().evalfNaN();
+    }
+    if (Double.isNaN(low) || Double.isNaN(high) || low > high
+        || Double.isNaN(below) || Double.isNaN(above)) {
+      return F.NIL;
+    }
+    ImageExpr image = (ImageExpr) ast.arg1();
+    Raster raster = image.raster();
+    if (raster == null) {
+      return F.NIL;
+    }
+    Raster result = raster.blank();
+    for (int y = 0; y < raster.height; y++) {
+      for (int x = 0; x < raster.width; x++) {
+        for (int c = 0; c < raster.channels; c++) {
+          double sample = raster.get(x, y, c);
+          result.set(x, y, c, sample < low ? below : sample > high ? above : sample);
+        }
+      }
+    }
+    ImageExpr clipped = ImageExpr.fromRaster(result, image.getOptions(), image.sampleType());
+    return clipped == null ? F.NIL : clipped;
+  }
+
   /** The shared shape of the five binary functions. */
   private abstract static class BinaryImageFunction extends AbstractEvaluator {
 
@@ -210,11 +255,14 @@ public class ImageArithmeticFunctions {
    * or a product unless one of the images is <code>"Real64"</code>, and <code>"Real64"</code> for a
    * power.
    *
-   * @param ast <code>Plus(...)</code>, <code>Times(...)</code> or <code>Power(image, x)</code>
+   * @param ast <code>Plus(...)</code>, <code>Times(...)</code> or <code>Power(image, x)</code> or <code>Clip(image, ...)</code>
    * @return {@link F#NIL} if an operand is neither an image nor a real number, or if two images
    *         differ in size
    */
   public static IExpr arithmetic(IAST ast) {
+    if (ast.head() == S.Clip) {
+      return clip(ast);
+    }
     DoubleBinaryOperator operator;
     if (ast.isPlus()) {
       operator = (a, b) -> a + b;
