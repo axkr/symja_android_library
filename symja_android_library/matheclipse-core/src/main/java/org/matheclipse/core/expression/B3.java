@@ -433,6 +433,12 @@ public abstract class B3 extends AbstractAST implements Externalizable, RandomAc
     public IExpr evaluate(EvalEngine engine) {
       if (arg3.isNumberLike() && arg2.isNumberLike() && arg1.isNumberLike()) {
         if (arg3.isNumber() && arg2.isNumber() && arg1.isNumber()) {
+          // machine numbers with a separate binary exponent: a partial product doesn't underflow
+          IExpr machineProduct =
+              org.matheclipse.core.builtin.Arithmetic.Times.machineRealProduct(this);
+          if (machineProduct.isPresent()) {
+            return machineProduct;
+          }
           IExpr timesExpr = ((INumber) arg1).timesExpr((INumber) arg2);
           if (timesExpr.isNumber()) {
             return ((INumber) timesExpr).timesExpr((INumber) arg3);

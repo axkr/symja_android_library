@@ -663,8 +663,9 @@ public class SpecialFunctionsNumericTest extends ExprEvaluatorTestCase {
     // an intermediate result which leaves the range is no Indeterminate or Infinity
     check("Coth(1000.0)", //
         "1.0");
+    // with the precision of Exp(LogGamma(1001.0)): 12.18 digits
     check("Factorial(1000.0)", //
-        "4.023872600770938*10^2567");
+        "4.02387260077*10^2567");
     check("BesselI(0,1000.0)", //
         "2.485686096075864*10^432");
     check("ExpIntegralEi(1000.0)", //

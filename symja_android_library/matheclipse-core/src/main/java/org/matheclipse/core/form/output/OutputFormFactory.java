@@ -327,7 +327,7 @@ public class OutputFormFactory {
       final String zero = fInputForm ? d.fullFormString() : convertDoubleToFormattedString(0.0);
       // A summand needs the "+" that the code below writes for a non-negative number. The output
       // form prints a zero as 0.0 whatever its sign, so the sign of the printed string decides,
-      // not d.isNegative(): -1.0E-200*y prints as +0.0*y. The input form keeps the sign in
+      // not d.isNegative(): -0.0*y prints as +0.0*y. The input form keeps the sign in
       // fullFormString(), and a leading "-" separates the summand by itself.
       if (caller == PLUS_CALL && !zero.startsWith("-")) {
         append(buf, fInputForm ? " + " : "+");

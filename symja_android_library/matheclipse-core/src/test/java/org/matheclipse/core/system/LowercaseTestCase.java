@@ -40183,20 +40183,100 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
    */
   @Test
   public void testMachineOverflowWMA() {
-    // Exp and Sinh lose Log10(1000) digits by their condition number 1000
+    // Exp and Sinh lose Log10(1000) digits by their condition number 1000, Gamma, Factorial and
+    // Binomial Log10 of the logarithm of their value
     check("{Exp(1000.), Gamma(300.), Factorial(200.), Sinh(1000.), Binomial(2000., 1000.)}", //
-        "{1.970071114017*10^434,1.020191707388135*10^612,7.886578673647905*10^374,9.850355570085*10^433,2.048151626989490*10^600}");
+        "{1.970071114017*10^434,1.020191707388*10^612,7.886578673648*10^374,9.850355570085*10^433,2.048151626989*10^600}");
     // binary powering: 52 bits for 10.^400, 50 for 2.^5000, 45 for 10.^1000000000
     check("{10.^400, 2.^5000, 10.^1000000000}", //
         "{1.000000000000000*10^400,1.41246703213943*10^1505,1.000000000000*10^1000000000}");
+    // N(Exp(1000)) is Exp(1000.0) with its precision
     check("{N(Gamma(300)), N(10^400), 1.*10^400, N(Exp(1000))}", //
-        "{1.020191707388135*10^612,1.000000000000000*10^400,1.000000000000000*10^400,1.970071114017047*10^434}");
+        "{1.020191707388135*10^612,1.000000000000000*10^400,1.000000000000000*10^400,1.970071114017*10^434}");
     check("{Hypergeometric1F1(1, 2, 800.), Exp(800.) + 1., MachineNumberQ(Exp(800.))}", //
         "{3.407968215140708*10^344,2.726374572112567*10^347,False}");
     check("{10.^-400, Exp(-1000.), 1.5*10^-400, Erfc(40.), N(Exp(-1000)), BesselK(0, 1000.)}", //
         "{0.0,0.0,0.0,0.0,0.0,0.0}");
     check("Exp(10.^20)", //
         "Overflow()");
+  }
+
+  /**
+   * A machine Gamma or Factorial beyond the double range has the precision of Exp(LogGamma(x)):
+   * the precision of the machine number minus Log10(LogGamma(x)).
+   */
+  @Test
+  public void testMachineOverflowGammaPrecision() {
+    check("{Precision(Gamma(250.)), Precision(Factorial(190.)), Precision(Gamma(171.7)), "
+        + "Precision(Gamma(170.))}", //
+        "{12.90208,13.04585,13.10323,16}");
+    check("{Gamma(250.), Factorial(190.), Gamma(2500.5)}", //
+        "{1.293142504364*10^490,9.680322675255*10^351,3.25761396357*10^7409}");
+    // the value itself is the machine precision value
+    check("{N(Gamma(250)), Precision(N(Gamma(250)))}", //
+        "{1.293142504363643*10^490,16}");
+    // an inexact 1 of the precision of the two values
+    check("{Head(Factorial(190.)/Gamma(191.)), Precision(Factorial(190.)/Gamma(191.))}", //
+        "{Real,12.74482}");
+    // a negative argument below the range is still 0.0
+    check("Factorial(-180.5)", //
+        "0.0");
+    // one digit of the value is left, then none
+    check("{Precision(Gamma(3.0*^13)), Gamma(1.0*^15), Factorial(5.5*^14)}", //
+        "{0.999881,Overflow(),Overflow()}");
+    // the pole at 0: a subnormal argument
+    check("{Gamma(1.0*^-309), Gamma(-1.0*^-309)}", //
+        "{1.000000000000*10^309,-1.00000000000*10^309}");
+  }
+
+  /** Machine products with a separate binary exponent, and their underflow. */
+  @Test
+  public void testMachineProductPartialUnderflow() {
+    // a partial product below the range doesn't make the product 0.0
+    check("{3.*^-210*2.*^-190*5.*^260, 2.*^210*4.*^190*5.*^-260}", //
+        "{3.*10^-139,4.*10^141}");
+    check("2.*^-170*3.*^-160*4.*^-20", //
+        "0.0");
+    // Beta beyond the double range has the precision of Exp of its logarithm
+    check("{Precision(Beta(0.25, 3.0*^-318)), Beta(2.5, 3.5)}", //
+        "{13.0906,0.0368155}");
+    // beyond the range of arbitrary precision numbers too
+    check("Binomial(2.0*^300, 3.0*^20)", //
+        "Overflow()");
+    // a DiracDelta of the equations stays a HeavisideTheta of the solution
+    check("DSolve(y'(t) == DiracDelta(t - 2) + UnitStep(t - 3), y(t), t)", //
+        "{{y(t)->C(1)-3*HeavisideTheta(-3+t)+t*HeavisideTheta(-3+t)+HeavisideTheta(-2+t)}}");
+  }
+
+  /** A solution of equations with a UnitStep forcing is written with UnitStep. */
+  @Test
+  public void testDSolveUnitStepForcing() {
+    check("DSolve(y'(t) == -3*y(t) + 4*UnitStep(t - 2), y(t), t)", //
+        "{{y(t)->C(1)/E^(3*t)+4/3*UnitStep(-2+t)-4/3*E^(6-3*t)*UnitStep(-2+t)}}");
+    check("DSolve({y'(t) == -3*y(t) + 4*UnitStep(t - 2), y(0) == 2}, y(t), t)", //
+        "{{y(t)->(6-4*E^6*UnitStep(-2+t)+4*E^(3*t)*UnitStep(-2+t))/(3*E^(3*t))}}");
+    // HeavisideTheta in the equations stays
+    check("DSolve(y'(t) == y(t) + 2*HeavisideTheta(t - 1), y(t), t)", //
+        "{{y(t)->E^t*C(1)-2*HeavisideTheta(-1+t)+(2*HeavisideTheta(-1+t))/E^(1-t)}}");
+    check("DSolve(y'(t) == 2*UnitStep(t - 1) + HeavisideTheta(t - 3), y(t), t)", //
+        "{{y(t)->C(1)-3*HeavisideTheta(-3+t)+t*HeavisideTheta(-3+t)-2*HeavisideTheta(-1+t)+\n"
+            + "2*t*HeavisideTheta(-1+t)}}");
+  }
+
+  /**
+   * Binomial of machine numbers beyond the double range has the precision of Exp of its logarithm;
+   * Pochhammer keeps the machine precision; N of an overflowing machine computation keeps its
+   * precision.
+   */
+  @Test
+  public void testMachineOverflowBinomialPochhammer() {
+    check("{Precision(Binomial(2600., 1300.)), Precision(Binomial(2600.5, 1150.25)), "
+        + "Binomial(30., 12.)}", //
+        "{12.69979,12.70392,8.64932*10^7}");
+    check("{Precision(Pochhammer(3., 260.)), Pochhammer(300., 2.)}", //
+        "{16,90300.0}");
+    check("{Precision(N(Exp(830))), Precision(N(Gamma(260)))}", //
+        "{13.03551,16}");
   }
 
   /** PolynomialGCD over the number field of a Root object (2026-09-27). */
@@ -45403,9 +45483,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("Abs(ArcTan(1.0*10^-200 + I) - N(Pi/4 + I*Log(2*10^200)/2)) < 10^-12", //
         "True");
-    // a large argument off the real axis is close to I*Pi/2*Sign(Im(z))
+    // a large argument off the real axis is close to 1/z+I*Pi/2*Sign(Im(z)): the real part is
+    // Re(1/z) = 3/13*10^-200
     check("{ArcTanh(3.0*10^200 + I*2.0*10^200), ArcTanh(-3.0*10^200 - I*2.0*10^200)}", //
-        "{I*1.5708,I*(-1.5708)}");
+        "{2.30769*10^-201+I*1.5708,-2.30769*10^-201+I*(-1.5708)}");
     check("ClearAll(z)", //
         "");
   }

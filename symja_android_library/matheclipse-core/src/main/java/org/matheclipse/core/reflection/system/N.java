@@ -532,9 +532,16 @@ public final class N extends AbstractCoreFunctionEvaluator {
       }
       IExpr result = evalNumeric(expr, engine);
       if (result instanceof ApfloatNum) {
+        final ApfloatNum number = (ApfloatNum) result;
+        if (number.isSignificanceTracked()
+            && number.precision10() < ParserConfig.MACHINE_PRECISION_DOUBLE) {
+          // a machine computation beyond the double range which lost digits, like
+          // N(Exp(812)) = Exp(812.0) with 13.05 digits
+          return number;
+        }
         // out of the double range an arbitrary precision number of machine precision: also
         // below it, N((10^800+1)^(-1/2)) is no 0.0
-        return ApfloatNum.machineOrPromoted(((ApfloatNum) result).apfloatValue());
+        return ApfloatNum.machineOrPromoted(number.apfloatValue());
       }
       if (result instanceof ApcomplexNum) {
         org.hipparchus.complex.Complex c = result.evalfc();

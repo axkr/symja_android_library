@@ -107,8 +107,9 @@ public class IntervalTest extends ExprEvaluatorTestCase {
     check("Cos(Interval({0, Pi}))", //
         "Interval({-1,1})");
 
+    // a machine number is widened by one unit in the last place on each side
     check("Interval(0.)", //
-        "Interval({0.0,0.0})");
+        "Interval({-4.9*10^-324,4.9*10^-324})");
     check("Interval(0.1)-0.1", //
         "Interval({-1.38778*10^-17,1.38778*10^-17})");
     check("Interval(100.)-100.0", //

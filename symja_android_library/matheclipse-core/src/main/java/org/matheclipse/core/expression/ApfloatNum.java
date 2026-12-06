@@ -202,6 +202,41 @@ public class ApfloatNum implements INum {
   }
 
   /**
+   * A result of machine numbers which may lie outside the double range and whose relative error is
+   * the absolute error of its logarithm, like <code>Exp(x)</code> of a machine number
+   * <code>x</code>: the machine number of <code>value</code>, or an arbitrary precision number with
+   * the precision of a machine number less <code>Log10(Abs(Log(value)))</code> digits.
+   * <code>Gamma(250.0)</code> has the precision <code>12.9</code>.
+   *
+   * @return <code>Overflow()</code> if not one bit of the value is left
+   */
+  public static IExpr machineOrPromotedByLog(final Apfloat value) {
+    final INum result = machineOrPromoted(value);
+    if (!(result instanceof ApfloatNum)) {
+      return result;
+    }
+    return promotedByLog(value, ApfloatMath.log(ApfloatMath.abs(value)).doubleValue());
+  }
+
+  /**
+   * The arbitrary precision number of a machine precision <code>value</code> beyond the double
+   * range, whose logarithm <code>logValue</code> carries the error of a machine number: the
+   * relative error of the value is the absolute error of the logarithm.
+   *
+   * @param value a number beyond the double range
+   * @param logValue <code>Log(Abs(value))</code>
+   * @return <code>Overflow()</code> if not one bit of the value is left
+   */
+  public static IExpr promotedByLog(final Apfloat value, final double logValue) {
+    final double bits = MACHINE_BITS - Math.log(Math.abs(logValue)) / Math.log(2.0);
+    if (!(bits > 0.0)) {
+      return F.Overflow();
+    }
+    return valueOf(value.precision(ParserConfig.MACHINE_PRECISION),
+        Math.min(bitsToDigits(bits), ParserConfig.MACHINE_PRECISION_DOUBLE));
+  }
+
+  /**
    * The quotient of two integers as an arbitrary precision number of machine precision: the
    * machine precision value of a rational number beyond the double range.
    */

@@ -419,9 +419,9 @@ public class OutputFormTest extends ExprEvaluatorTestCase {
         "Hold(x+0.0*y)");
     check("Hold(0.0*x+0.0*y+0.0*z)", //
         "Hold(0.0*x+0.0*y+0.0*z)");
-    // a coefficient below Config.ZERO_IN_OUTPUT_FORMAT prints as 0.0 as well
+    // a small coefficient prints with its value
     check("Hold(x+1.0*^-200*y)", //
-        "Hold(x+0.0*y)");
+        "Hold(x+1.*10^-200*y)");
     check("InputForm(Hold(x+0.0*y))", //
         "Hold(x + 0.0`*y)");
     // the printed form reads back as the same expression
@@ -434,13 +434,14 @@ public class OutputFormTest extends ExprEvaluatorTestCase {
     OutputFormFactory outputFormFactory = OutputFormFactory.get(true, false);
     ISymbol x = F.Dummy("x");
     ISymbol y = F.Dummy("y");
-    // 0.0 has no sign, so a tiny negative coefficient needs the + too
-    assertEquals(outputFormFactory.toString(F.Plus(x, F.Times(F.num(-1.0E-200), y))), "x+0.0*y");
-    // a bare negative summand that prints as 0.0, in an unsorted Plus as the parser builds it
+    // a tiny negative coefficient prints with its value and its sign
+    assertEquals(outputFormFactory.toString(F.Plus(x, F.Times(F.num(-1.0E-200), y))),
+        "x-1.0E-200*y");
+    // a bare negative summand, in an unsorted Plus as the parser builds it
     IASTAppendable plus = F.PlusAlloc();
     plus.append(x);
     plus.append(F.num(-1.0E-200));
-    assertEquals(outputFormFactory.toString(plus), "x+0.0");
+    assertEquals(outputFormFactory.toString(plus), "x-1.0E-200");
 
     // the input form keeps the - of a tiny negative coefficient, which separates the summand
     OutputFormFactory inputFormFactory = OutputFormFactory.get(true, false);

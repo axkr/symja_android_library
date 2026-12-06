@@ -483,6 +483,34 @@ public final class NumberTheory {
       }
     }
 
+    /**
+     * <code>Binomial(n, k)</code> of two machine numbers whose value is beyond the double range: an
+     * arbitrary precision number with the precision of <code>Exp</code> of its logarithm, as for
+     * <code>Gamma(x)</code>. <code>Binomial(2400.0, 1200.0)</code> has the precision
+     * <code>12.73</code>.
+     *
+     * @return {@link F#NIL} if the value is inside the double range or can't be computed
+     */
+    private static @AllowNIL IExpr promotedBinomial(double n, double k) {
+      if (!Double.isFinite(n) || !Double.isFinite(k)) {
+        return F.NIL;
+      }
+      try {
+        FixedPrecisionApfloatHelper h = EvalEngine.getApfloatDouble();
+        Apfloat value = h.binomial(new Apfloat(new java.math.BigDecimal(n)),
+            new Apfloat(new java.math.BigDecimal(k)));
+        IExpr result = ApfloatNum.machineOrPromotedByLog(value);
+        return result instanceof Num ? F.NIL : result;
+      } catch (org.apfloat.OverflowException oex) {
+        // beyond the range of arbitrary precision numbers too
+        return F.Overflow();
+      } catch (RuntimeException rex) {
+        // an apfloat OverflowException or a pole
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+    }
+
     @Override
     public @AllowNIL IExpr e2ApfloatArg(ApfloatNum a1, ApfloatNum a2) {
       FixedPrecisionApfloatHelper h = EvalEngine.getApfloat();
@@ -561,7 +589,14 @@ public final class NumberTheory {
       if (F.isPresent(ni)) {
         int ki = k.toIntDefault();
         if (F.isPresent(ki)) {
-          return AbstractIntegerSym.binomial(F.ZZ(ni), F.ZZ(ki));
+          IInteger binomial = AbstractIntegerSym.binomial(F.ZZ(ni), F.ZZ(ki));
+          if ((n instanceof Num || k instanceof Num) && binomial.bitLength() > 1000) {
+            // a value of machine numbers beyond the double range has the precision of Exp of its
+            // logarithm
+            return ApfloatNum.machineOrPromotedByLog(new Apfloat(binomial.toBigNumerator(),
+                org.matheclipse.parser.client.ParserConfig.MACHINE_PRECISION + 4));
+          }
+          return binomial;
         }
       }
       if (k.isOne()) {
@@ -609,6 +644,10 @@ public final class NumberTheory {
           if (!Double.isNaN(machine)) {
             return F.num(machine);
           }
+          IExpr promoted = promotedBinomial(((Num) n).doubleValue(), ki.doubleValue());
+          if (promoted.isPresent()) {
+            return promoted;
+          }
         }
         if (F.isPresent(kInt) && kInt > 1 //
             && (n.isNumber() || kInt < 6)) {
@@ -631,6 +670,10 @@ public final class NumberTheory {
         double machine = DMath.binomial(((Num) n).doubleValue(), ((Num) k).doubleValue());
         if (!Double.isNaN(machine)) {
           return F.num(machine);
+        }
+        IExpr promoted = promotedBinomial(((Num) n).doubleValue(), ((Num) k).doubleValue());
+        if (promoted.isPresent()) {
+          return promoted;
         }
       }
       if (n.isNumber() && k.isNumber()) {

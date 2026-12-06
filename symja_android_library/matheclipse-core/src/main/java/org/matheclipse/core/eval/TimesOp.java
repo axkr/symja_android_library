@@ -146,7 +146,8 @@ public final class TimesOp {
       }
       if (numberValue.isNumber() && expr.isNumber()) {
         evaled = true;
-        IExpr temp = ((INumber) numberValue).timesExpr((INumber) expr);
+        IExpr temp = MachineUnderflow.checkProduct(numberValue, expr,
+            ((INumber) numberValue).timesExpr((INumber) expr));
         if (temp.isNumber()) {
           evaled = true;
           numberValue = temp;

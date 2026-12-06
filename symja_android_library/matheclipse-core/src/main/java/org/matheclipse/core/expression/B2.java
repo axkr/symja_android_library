@@ -926,7 +926,8 @@ public abstract class B2 extends AbstractAST implements Externalizable, RandomAc
     public IExpr evaluate(EvalEngine engine) {
       if (arg1.isNumberLike() && arg2.isNumberLike()) {
         if (arg1.isNumber() && arg2.isNumber()) {
-          return ((INumber) arg1).timesExpr((INumber) arg2);
+          return org.matheclipse.core.eval.MachineUnderflow.checkProduct(arg1, arg2,
+              ((INumber) arg1).timesExpr((INumber) arg2));
         }
         IExpr temp = arg1.times(arg2, true);
         if (temp.isPresent()) {
