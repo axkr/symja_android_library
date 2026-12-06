@@ -113,8 +113,9 @@ public class ImageStructureFunctions {
             masked[y * width + x] = true;
             continue;
           }
+          // Pixel functions are evaluated quietly; an inner Check can still handle a message.
           IExpr applied =
-              engine.evaluate(F.unaryAST1(function, samplesOf(values, colorChannels)));
+              engine.evalQuiet(F.unaryAST1(function, samplesOf(values, colorChannels)));
           if (outColorChannels < 0) {
             outColorChannels = applied.isList() ? applied.argSize() : 1;
             if (outColorChannels != 1 && outColorChannels != 3 && outColorChannels != 4) {
@@ -159,7 +160,7 @@ public class ImageStructureFunctions {
           if (mask == null || mask[y][x]) {
             for (int c = 0; c < colorChannels; c++) {
               double value =
-                  engine.evaluate(F.unaryAST1(function, F.num(values[c]))).evalfNaN();
+                  engine.evalQuiet(F.unaryAST1(function, F.num(values[c]))).evalfNaN();
               if (Double.isNaN(value)) {
                 return F.NIL;
               }

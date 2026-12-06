@@ -118,8 +118,10 @@ public final class MachineUnderflow {
     if (++fPrinted > MESSAGE_LIMIT) {
       return false;
     }
+    Errors.notifyMessage(S.General, "munfl", fEngine);
     Errors.logMessage("General", text, fEngine);
-    if (fPrinted == MESSAGE_LIMIT) {
+    if (fPrinted == MESSAGE_LIMIT && !fEngine.isMessageDisabled("General", "stop")) {
+      Errors.notifyMessage(S.General, "stop", fEngine);
       Errors.logMessage("General",
           "Further output of General::munfl will be suppressed during this calculation.", fEngine);
     }
