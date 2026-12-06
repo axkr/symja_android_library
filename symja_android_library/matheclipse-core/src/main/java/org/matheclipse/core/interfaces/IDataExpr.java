@@ -16,11 +16,11 @@ public interface IDataExpr<T> extends IExpr {
   }
 
   /**
-   * Evaluate a sum, product or power in which this object occurs, for an object that knows how to
-   * combine with the other operands - an image adds, multiplies and raises its samples one by one.
+   * Evaluate a sum, product, power or clipping operation in which this object occurs, for an object
+   * that knows how to combine with the other operands - an image computes its samples one by one.
    *
    * @param ast a <code>Plus(...)</code> or <code>Times(...)</code> with this object among its
-   *        arguments, or a <code>Power(this, exponent)</code>
+   *        arguments, a <code>Power(this, exponent)</code>, or <code>Clip(this, ...)</code>
    * @param engine the evaluation engine
    * @return {@link F#NIL} if this object does not combine with the operands
    */

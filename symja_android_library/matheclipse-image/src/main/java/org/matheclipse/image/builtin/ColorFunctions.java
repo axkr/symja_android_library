@@ -149,7 +149,7 @@ public class ColorFunctions {
     private static IExpr colorizeImage(ImageExpr imageExpr, IExpr colorFunction, boolean scaling,
         EvalEngine engine) {
       if (colorFunction.isAutomatic()) {
-        return F.NIL;
+        colorFunction = engine.evaluate(F.unaryAST1(S.ColorData, F.stringx("DarkRainbow")));
       }
       Raster raster = ColorConvert.samplesIn(imageExpr, ColorConvert.GRAYSCALE);
       if (raster == null) {
