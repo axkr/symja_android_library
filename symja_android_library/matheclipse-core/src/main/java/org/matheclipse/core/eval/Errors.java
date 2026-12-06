@@ -1145,10 +1145,6 @@ public class Errors {
       engine.setMessageShortcut(messageShortcut);
       return F.NIL;
     }
-    if (engine.getMessageListener() != null && !isSilenced(engine)) {
-      // a kernel driven over a link sends its messages on rather than printing them
-      engine.getMessageListener().message(symbol, messageShortcut);
-    }
     IExpr temp = symbol.evalMessage(messageShortcut);
     String message = null;
     if (temp.isPresent()) {
@@ -1162,6 +1158,7 @@ public class Errors {
     if (message == null) {
       message = "Undefined message shortcut: " + messageShortcut;
       noteMessage(symbol, messageShortcut, engine);
+      notifyMessage(symbol, messageShortcut, engine);
       logMessage(symbol.toString(), message, engine);
     } else {
       try {
@@ -1192,6 +1189,7 @@ public class Errors {
             return F.NIL;
           }
         } else {
+          notifyMessage(symbol, messageShortcut, engine);
           logMessage(symbol.toString(), writer.toString(), engine);
         }
 
@@ -1213,6 +1211,14 @@ public class Errors {
       symbol = engine.getStack().peek().topHead();
     }
     return printMessage(symbol, messageShortcut, listOfParameters, engine);
+  }
+
+  /** Notify a kernel link only after the message passes its printing/suppression checks. */
+  static void notifyMessage(ISymbol symbol, String tag, EvalEngine engine) {
+    if (engine.getMessageListener() != null && !isSilenced(engine)
+        && !engine.isMessageDisabled(symbol.toString(), tag)) {
+      engine.getMessageListener().message(symbol, tag);
+    }
   }
 
   public static void logMessage(ISymbol symbol, String str, EvalEngine engine) {

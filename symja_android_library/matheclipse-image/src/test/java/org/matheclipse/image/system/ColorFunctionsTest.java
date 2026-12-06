@@ -6,6 +6,16 @@ import org.junit.jupiter.api.Test;
 public class ColorFunctionsTest extends AbstractTestCase {
 
   @Test
+  public void colorizeImageUsesDarkRainbowByDefault() {
+    check("ImageData(Colorize(Image({{0.0,0.25,0.5,0.75,1.0}},\"Real64\")),\"Byte\")",
+        "{{{60,87,147},{71,115,83},{160,172,67},{216,159,80},{186,61,59}}}");
+    check("ImageData(Colorize(Image({{0.0}})),\"Byte\")", "{{{60,87,147}}}");
+    check("SameQ(Colorize(Image({{0.2,0.7}})),"
+        + "Colorize(Image({{0.2,0.7}}),ColorFunction->\"DarkRainbow\"))", "True");
+    check("Head(Colorize(Clip(Image({{-0.2,0.4,1.3}}),{0.0,1.0})))", "Image");
+  }
+
+  @Test
   public void colorNegateOnADirective() {
     check("ColorNegate(RGBColor(1.0,0.0,0.25))", "RGBColor(0.0,1.0,0.75)");
   }

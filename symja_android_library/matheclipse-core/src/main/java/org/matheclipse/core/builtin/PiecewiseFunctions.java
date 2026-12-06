@@ -21,6 +21,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IDataExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
@@ -267,6 +268,12 @@ public class PiecewiseFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1() instanceof IDataExpr<?>) {
+        IExpr result = ((IDataExpr<?>) ast.arg1()).arithmetic(ast, engine);
+        if (result.isPresent()) {
+          return result;
+        }
+      }
       IExpr min = F.CN1;
       IExpr max = F.C1;
       IExpr vMin = F.CN1;
