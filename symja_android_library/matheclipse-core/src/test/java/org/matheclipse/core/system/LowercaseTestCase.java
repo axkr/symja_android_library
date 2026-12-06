@@ -25460,6 +25460,77 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{y+y^4,x+y^2}");
     check("GroebnerBasis({x^2 + y, y^2 + x}, {x, y}, Modulus -> -3)", //
         "{y+y^4,x+y^2}");
+
+    // zero-dimensional ideals: the lexicographic basis comes from the graded one, converted at p
+    check("GroebnerBasis({x^2 + y^2 + z^2 - 4, x*y*z - 1, x + y - z}, {x, y, z}, Modulus -> 32003)", //
+        "{32002+32001*z+z^3,32001+y^2+32002*y*z+z^2,x+y+32002*z}");
+    check("GroebnerBasis({(x - 1)^2, (y - 2)^2, x*y - 2}, {x, y}, Modulus -> 5)", //
+        "{4+y+y^2,3+x+3*y}");
+    check("GroebnerBasis({x/3 + y^2 - 2, y*x - 5/2}, {x, y}, Modulus -> 11)", //
+        "{10+9*y+y^3,5+x+3*y^2}");
+    check("GroebnerBasis({x^2 + y, y^2 + x}, {y, x}, Modulus -> 7)", //
+        "{x+x^4,x^2+y}");
+    // a prime above 2^31 and an ideal of positive dimension take the algorithm of Buchberger
+    check("GroebnerBasis({x^2 + 1, y^2 + 1}, {x, y}, Modulus -> 2147483659)", //
+        "{1+y^2,1+x^2}");
+    check("GroebnerBasis({x*y - 1, y*z - x}, {x, y, z}, Modulus -> 7)", //
+        "{6+y^2*z,x+6*y*z}");
+
+    // graded orders (F4 for a prime below 2^31)
+    check("GroebnerBasis({x^3 - 2*x*y, x^2*y - 2*y^2 + x}, {x, y}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 31991)", //
+        "{15995*x+y^2,x*y,x^2}");
+    check("GroebnerBasis({a*b - c, b*c - a, c*a - b}, {a, b, c}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 2)", //
+        "{a+b*c,b+a*c,b^2+c^2,a*b+c,a^2+c^2,c+c^3}");
+    check("GroebnerBasis({x^2 + y^2 + z^2, x*y + z, 0, x^2 + y^2 + z^2}, {x, y, z}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 13)", //
+        "{x*y+z,x^2+y^2+z^2,y^3+12*x*z+y*z^2}");
+    check("GroebnerBasis({x + 1, x + 2}, {x, y}, MonomialOrder -> DegreeReverseLexicographic, "
+        + "Modulus -> 5)", //
+        "{1}");
+    check("GroebnerBasis({x*y^2 - z, y*z^2 - x, z*x^2 - y}, {x, y, z}, "
+        + "MonomialOrder -> DegreeLexicographic, Modulus -> 101)", //
+        "{100*x+y*z^2,100*y^3+x*z^2,x*y^2+100*z,100*y+x^2*z,x^2*y+100*z^3,x^3+100*y^2*z,\n"
+            + "100*y^2+z^4,100*x^2+y^4}");
+    // a curve: an ideal of dimension 1
+    check("GroebnerBasis({x^2*y - z^3, x*z - y^2}, {x, y, z}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 97)", //
+        "{y^2+96*x*z,x^2*y+96*z^3,x^3*z+96*y*z^3}");
+    check("GroebnerBasis({u^4 + v^3 - 1, u*v^2 - 3, w^2 - u - v}, {u, v, w}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 2147483629)", //
+        "{2147483628*u+2147483628*v+w^2,2147483626+u*v^2,2147483628+u^4+v^3,3*u^3+\n"
+            + "2147483628*v^2+v^5}");
+    check("GroebnerBasis({x*y, x*z, y*z}, {x, y, z}, MonomialOrder -> DegreeReverseLexicographic, "
+        + "Modulus -> 7)", //
+        "{y*z,x*z,x*y}");
+    // huge degrees: the sum of the exponents overflows an int, and F4 would need a row for every
+    // monomial between; the algorithm of Buchberger answers
+    check("GroebnerBasis({x^1000000000*y^1000000000*z^1000000000 - 1, x - 2}, {x, y, z}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 7)", //
+        "{5+x,3+y^1000000000*z^1000000000}");
+    check("GroebnerBasis({x^600000000*y^600000000 - 1, x - 2}, {x, y}, "
+        + "MonomialOrder -> DegreeLexicographic, Modulus -> 7)", //
+        "{5+x,6+y^600000000}");
+    // five quadrics in five variables without a common point at infinity have 2^5 solutions: the
+    // lexicographic basis is univariate of degree 32 in the last variable
+    check("Exponent(First(GroebnerBasis({a^2 + b*c - 3*d + 1, b^2 + c*e - a - 2, c^2 + a*d - e + 5, "
+        + "d^2 + b*e - c + 7, e^2 + a*b - d - 4}, {a, b, c, d, e}, Modulus -> 32003)), e)", //
+        "32");
+  }
+
+  @Test
+  public void testGroebnerBasisModulusLexicographicLarge() {
+    // 27 standard monomials; the lexicographic Buchberger run took seconds, the conversion doesn't
+    check(
+        "GroebnerBasis({x^3 + y*z - 2, y^3 - x*z + 1, z^3 + x*y - 3}, {x, y, z}, Modulus -> 101)", //
+        "{53+25*z^2+62*z^3+39*z^4+84*z^5+18*z^6+18*z^7+53*z^8+57*z^9+95*z^10+48*z^11+48*z^\n"
+            + "12+35*z^13+48*z^14+16*z^15+11*z^16+49*z^17+49*z^18+6*z^19+17*z^20+21*z^21+4*z^23+\n"
+            + "74*z^24+z^27,88+y+46*z+44*z^2+68*z^3+32*z^4+79*z^5+90*z^6+16*z^7+91*z^8+79*z^9+\n"
+            + "77*z^10+31*z^11+z^12+82*z^13+99*z^14+8*z^15+62*z^16+40*z^17+12*z^18+24*z^19+88*z^\n"
+            + "20+2*z^21+73*z^22+60*z^23+51*z^25+9*z^26,57+x+70*z+38*z^2+71*z^3+98*z^4+20*z^5+\n"
+            + "19*z^6+57*z^7+23*z^8+57*z^9+48*z^10+71*z^11+51*z^12+96*z^13+13*z^14+80*z^15+31*z^\n"
+            + "16+42*z^17+49*z^18+26*z^19+98*z^20+100*z^21+17*z^22+76*z^23+25*z^25+72*z^26}");
   }
 
   @Test
@@ -43376,6 +43447,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testToString() {
+    // a long integer in a string stays one number: no backslash breaks its digits
+    check("StringLength(ToString(InputForm(3^180)))", //
+        "86");
+    check("ToExpression(ToString(InputForm({a -> 3^180, b -> -7^95/11}))) === {a -> 3^180, b -> -7^95/11}", //
+        "True");
+    check("ToExpression(ToString(InputForm(5^130 + 2))) - 5^130", //
+        "2");
+    check("StringFreeQ(ToString(InputForm(-13^90)), \"\\\\\")", //
+        "True");
     // a Format definition is applied, outermost first
     check("tsf /: Format(tsf(n_)) := shown(n+1)", //
         "");

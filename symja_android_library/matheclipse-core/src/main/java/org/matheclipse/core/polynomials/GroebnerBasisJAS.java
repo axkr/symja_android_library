@@ -42,7 +42,9 @@ import edu.jas.ufd.Quotient;
  *
  * <p>
  * Each of them converts the expressions into JAS polynomials, runs a JAS Buchberger algorithm and
- * converts the basis back; none of them evaluates arguments or reads options.
+ * converts the basis back; none of them evaluates arguments or reads options. Over
+ * <code>GF(p)</code> with a prime below <code>2^31</code> the basis comes from {@link F4Modular}
+ * instead, and a zero-dimensional ideal gets its lexicographic basis from {@link FGLMConversion}.
  */
 public class GroebnerBasisJAS {
 
@@ -70,7 +72,62 @@ public class GroebnerBasisJAS {
         return lexicographicBasis;
       }
     }
+    IAST rationalBasis = rationalBasis(listOfPolynomials, listOfVariables, termOrder);
+    if (rationalBasis.isPresent()) {
+      return rationalBasis;
+    }
     return exprPolynomialBasis(listOfPolynomials, listOfVariables, termOrder);
+  }
+
+  /**
+   * The basis of polynomials with rational coefficients, computed without fractions: each element
+   * is an integer polynomial without content and with a positive leading coefficient.
+   *
+   * @return {@link F#NIL} if a coefficient isn't rational, like <code>Sqrt(2)</code>
+   */
+  @AllowNIL
+  private static IAST rationalBasis(IAST listOfPolynomials, IAST listOfVariables,
+      TermOrder termOrder) {
+    if (variableNames(listOfVariables) == null) {
+      return F.NIL;
+    }
+    EvalEngine engine = EvalEngine.get();
+    try {
+      JASConvert<BigRational> jas =
+          new JASConvert<BigRational>(listOfVariables, BigRational.ZERO, termOrder);
+      List<GenPolynomial<BigRational>> polyList =
+          new ArrayList<GenPolynomial<BigRational>>(listOfPolynomials.argSize());
+      for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
+        GenPolynomial<BigRational> poly =
+            jas.expr2JAS(F.evalExpandAll(listOfPolynomials.get(i), engine), false);
+        if (poly == null) {
+          return F.NIL;
+        }
+        if (!poly.isZERO()) {
+          polyList.add(poly);
+        }
+      }
+      if (polyList.isEmpty()) {
+        return F.NIL;
+      }
+      List<GenPolynomial<BigRational>> basis = OrderedPolynomialList
+          .sort(TimeLimitedPseudoReduction.rationalGroebnerBase().GB(polyList));
+      JASConvert<edu.jas.arith.BigInteger> integers = new JASConvert<edu.jas.arith.BigInteger>(
+          listOfVariables, edu.jas.arith.BigInteger.ONE, termOrder);
+      IASTAppendable resultList = F.ListAlloc(basis.size());
+      for (GenPolynomial<BigRational> poly : basis) {
+        if (poly.isZERO()) {
+          return F.NIL;
+        }
+        // the basis is monic: the least common multiple of the denominators leaves no content
+        GenPolynomial<edu.jas.arith.BigInteger> integer = edu.jas.poly.PolyUtil
+            .integerFromRationalCoefficients(integers.getPolynomialRingFactory(), poly.monic());
+        resultList.append(integers.integerPoly2Expr(integer));
+      }
+      return resultList;
+    } catch (JASConversionException | ClassCastException | ArithmeticException ex) {
+      return F.NIL;
+    }
   }
 
   /**
@@ -314,6 +371,15 @@ public class GroebnerBasisJAS {
           JASQuotient.modular(listOfVariables, parameters, termOrder, modulus), termOrder,
           modulus.abs());
     }
+    if (listOfVariables.argSize() > 1
+        && termOrder.getEvord() == TermOrderByName.Lexicographic.getEvord()) {
+      // a zero-dimensional ideal gets its lexicographic basis from the graded one, as over Q
+      IAST lexicographicBasis =
+          FGLMConversion.lexicographicBasisModular(listOfPolynomials, listOfVariables, modulus);
+      if (lexicographicBasis.isPresent()) {
+        return lexicographicBasis;
+      }
+    }
     return modularBasis(listOfPolynomials, listOfVariables,
         JASModular.of(modulus, listOfVariables, termOrder));
   }
@@ -428,10 +494,19 @@ public class GroebnerBasisJAS {
 
     List<GenPolynomial<C>> list;
     try {
-      GroebnerBasePartial<C> gbp =
-          new GroebnerBasePartial<C>(TimeLimitedReduction.<C>groebnerBase(), null);
-      OptimizedPolynomialList<C> opl = gbp.partialGB(polyList, pvars);
-      list = OrderedPolynomialList.sort(opl.list);
+      // F4 for a prime below 2^31, the algorithm of Buchberger otherwise
+      List<GenPolynomial<C>> f4 = F4Modular.groebnerBasis(polyList,
+          jas.getPolynomialRingFactory(), FGLMConversion.jasIndices(jas::expr2JAS,
+              listOfVariables, listOfVariables.argSize()),
+          EvalEngine.get());
+      if (f4 != null) {
+        list = OrderedPolynomialList.sort(f4);
+      } else {
+        GroebnerBasePartial<C> gbp =
+            new GroebnerBasePartial<C>(TimeLimitedReduction.<C>groebnerBase(), null);
+        OptimizedPolynomialList<C> opl = gbp.partialGB(polyList, pvars);
+        list = OrderedPolynomialList.sort(opl.list);
+      }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;

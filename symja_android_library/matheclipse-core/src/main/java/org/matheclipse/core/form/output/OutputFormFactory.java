@@ -1127,10 +1127,11 @@ public class OutputFormFactory {
 
   /**
    * Append the digits of a number, split into lines of 79 digits ending in a backslash if they do
-   * not fit into the current line.
+   * not fit into the current line. Without line breaks the digits stay together: a backslash
+   * which no line break follows would make the number unreadable.
    */
   private void appendWrappedDigits(final Appendable buf, final String str) throws IOException {
-    if ((str.length() + getColumnCounter() > Config.MAX_OUTPUT_LINE)) {
+    if (!fIgnoreNewLine && (str.length() + getColumnCounter() > Config.MAX_OUTPUT_LINE)) {
       if (getColumnCounter() > 40) {
         newLine(buf);
       }

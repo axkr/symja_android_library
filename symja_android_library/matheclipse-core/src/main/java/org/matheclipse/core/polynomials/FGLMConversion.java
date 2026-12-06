@@ -8,7 +8,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.JASConvert;
+import org.matheclipse.core.convert.JASModular;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -16,13 +19,17 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import edu.jas.arith.BigRational;
-import edu.jas.gb.ReductionSeq;
+import edu.jas.arith.Modular;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
 import edu.jas.poly.GenPolynomialRing;
 import edu.jas.poly.Monomial;
+import edu.jas.poly.PolyUtil;
 import edu.jas.poly.TermOrderByName;
+import edu.jas.structure.GcdRingElem;
+import edu.jas.structure.RingElem;
 
 /**
  * The lexicographic Groebner basis of a zero-dimensional ideal with rational coefficients, from its
@@ -154,16 +161,17 @@ public final class FGLMConversion {
         return F.NIL;
       }
       List<GenPolynomial<BigRational>> graded =
-          TimeLimitedReduction.<BigRational>groebnerBase().GB(polynomials);
+          TimeLimitedPseudoReduction.rationalGroebnerBase().GB(polynomials);
       if (graded.isEmpty() || graded.get(0).isONE()) {
         return F.NIL;
       }
       int n = listOfVariables.argSize();
-      int[] jasIndex = jasIndices(jas, listOfVariables, n);
+      int[] jasIndex = jasIndices(variable -> jas.expr2JAS(variable, false), listOfVariables, n);
       if (jasIndex == null) {
         return F.NIL;
       }
-      Quotient quotient = quotient(graded, jas.getPolynomialRingFactory(), n, jasIndex);
+      Quotient quotient =
+          quotient(graded, jas.getPolynomialRingFactory(), n, jasIndex, coefficient -> coefficient);
       if (quotient == null) {
         return F.NIL;
       }
@@ -176,11 +184,103 @@ public final class FGLMConversion {
     }
   }
 
-  /** The position in an exponent vector of the library for every variable. */
-  private static int[] jasIndices(JASConvert<BigRational> jas, IAST variables, int n) {
+  /**
+   * The lexicographic basis over <code>GF(p)</code> of a zero-dimensional ideal. The graded basis
+   * is computed over <code>GF(p)</code> and converted at the prime <code>p</code> itself, which
+   * gives the basis exactly: nothing is lifted, so nothing has to be certified.
+   *
+   * @param listOfPolynomials polynomials with rational coefficients whose denominators are units
+   *        modulo <code>p</code>
+   * @param listOfVariables the variables, the first one the largest
+   * @param modulus the prime <code>p</code>
+   * @return the reduced monic basis, smallest leading monomial first, or {@link F#NIL} if
+   *         <code>p</code> is no prime below <code>2^31</code>, the ideal isn't zero-dimensional or
+   *         its quotient ring has too many dimensions
+   */
+  @AllowNIL
+  public static IAST lexicographicBasisModular(IAST listOfPolynomials, IAST listOfVariables,
+      IInteger modulus) {
+    IInteger prime = modulus.abs();
+    if (prime.bitLength() > 31 || !prime.isProbablePrime()) {
+      // the conversion multiplies two residues in a long
+      return F.NIL;
+    }
+    final EvalEngine engine = EvalEngine.get();
+    try {
+      return lexicographicBasisModular(listOfPolynomials, listOfVariables,
+          JASModular.of(prime, listOfVariables, TermOrderByName.DegreeReverseLexicographic),
+          prime.toLong(), engine);
+    } catch (JASConversionException | ClassCastException | ArithmeticException ex) {
+      return F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+  }
+
+  @AllowNIL
+  private static <C extends GcdRingElem<C> & Modular> IAST lexicographicBasisModular(
+      IAST listOfPolynomials, IAST listOfVariables, JASModular<C> jas, long p,
+      EvalEngine engine) {
+    List<GenPolynomial<C>> polynomials = new ArrayList<GenPolynomial<C>>(listOfPolynomials.argSize());
+    for (int i = 1; i < listOfPolynomials.size(); i++) {
+      GenPolynomial<C> polynomial = jas.expr2JAS(F.evalExpandAll(listOfPolynomials.get(i), engine));
+      if (!polynomial.isZERO()) {
+        polynomials.add(polynomial);
+      }
+    }
+    int n = listOfVariables.argSize();
+    if (polynomials.size() < n) {
+      // every generator lowers the dimension by at most 1: with fewer generators than variables
+      // the ideal is the whole ring or not zero-dimensional, and the graded basis would be lost
+      return F.NIL;
+    }
+    int[] jasIndex = jasIndices(jas::expr2JAS, listOfVariables, n);
+    if (jasIndex == null) {
+      return F.NIL;
+    }
+    List<GenPolynomial<C>> graded =
+        F4Modular.groebnerBasis(polynomials, jas.getPolynomialRingFactory(), jasIndex, engine);
+    if (graded == null) {
+      graded = TimeLimitedReduction.<C>groebnerBase().GB(polynomials);
+    }
+    if (graded.isEmpty() || graded.get(0).isONE()) {
+      return F.NIL;
+    }
+    // the residues 0 ... p-1 as rational numbers with denominator 1
+    Quotient quotient = quotient(graded, jas.getPolynomialRingFactory(), n, jasIndex,
+        coefficient -> new BigRational(coefficient.getInteger()));
+    if (quotient == null) {
+      return F.NIL;
+    }
+    ModularBasis basis = modularBasis(quotient, p, engine);
+    if (basis == null) {
+      return F.NIL;
+    }
+    IASTAppendable result = F.ListAlloc(basis.leading.size());
+    for (int i = 0; i < basis.leading.size(); i++) {
+      long[] tail = basis.tails.get(i);
+      IASTAppendable sum = F.PlusAlloc(basis.standard.size() + 1);
+      sum.append(term(BigInteger.ONE, basis.leading.get(i), listOfVariables));
+      for (int j = 0; j < basis.standard.size(); j++) {
+        if (tail[j] != 0L) {
+          sum.append(term(BigInteger.valueOf(tail[j]), basis.standard.get(j), listOfVariables));
+        }
+      }
+      result.append(sum);
+    }
+    return (IAST) engine.evaluate(result);
+  }
+
+  /**
+   * The position in an exponent vector of the library for every variable, or <code>null</code> if
+   * a variable isn't one of the ring.
+   */
+  static int[] jasIndices(Function<IExpr, GenPolynomial<?>> toPolynomial, IAST variables,
+      int n) {
     int[] index = new int[n];
     for (int i = 0; i < n; i++) {
-      GenPolynomial<BigRational> variable = jas.expr2JAS(variables.get(i + 1), false);
+      GenPolynomial<?> variable = toPolynomial.apply(variables.get(i + 1));
       if (variable == null) {
         return null;
       }
@@ -219,11 +319,11 @@ public final class FGLMConversion {
    *
    * @return <code>null</code> if there are infinitely many, or too many
    */
-  private static Quotient quotient(List<GenPolynomial<BigRational>> graded,
-      GenPolynomialRing<BigRational> ring, int n, int[] jasIndex) {
+  private static <C extends RingElem<C>> Quotient quotient(List<GenPolynomial<C>> graded,
+      GenPolynomialRing<C> ring, int n, int[] jasIndex, Function<C, BigRational> toRational) {
     List<Monomial2> leading = new ArrayList<Monomial2>(graded.size());
     boolean[] purePower = new boolean[n];
-    for (GenPolynomial<BigRational> element : graded) {
+    for (GenPolynomial<C> element : graded) {
       Monomial2 lead = monomial(element.leadingExpVector(), jasIndex);
       leading.add(lead);
       int nonZero = 0;
@@ -263,13 +363,13 @@ public final class FGLMConversion {
     Quotient quotient = new Quotient();
     quotient.variables = n;
     quotient.dimension = standard.size();
-    for (GenPolynomial<BigRational> element : graded) {
+    for (GenPolynomial<C> element : graded) {
       int length = element.length() - 1;
       int[] indices = new int[length];
       BigRational[] coefficients = new BigRational[length];
       int position = 0;
       ExpVector lead = element.leadingExpVector();
-      for (Monomial<BigRational> term : element) {
+      for (Monomial<C> term : element) {
         if (term.exponent().equals(lead)) {
           continue;
         }
@@ -279,7 +379,7 @@ public final class FGLMConversion {
           return null;
         }
         indices[position] = index;
-        coefficients[position++] = term.coefficient();
+        coefficients[position++] = toRational.apply(term.coefficient());
       }
       quotient.tailIndices.add(indices);
       quotient.tailCoefficients.add(coefficients);
@@ -625,7 +725,15 @@ public final class FGLMConversion {
       JASConvert<BigRational> jas, ModularBasis basis, BigRational[][] rationals, int[] jasIndex,
       IAST variables, EvalEngine engine) {
     GenPolynomialRing<BigRational> ring = jas.getPolynomialRingFactory();
-    ReductionSeq<BigRational> reduction = new ReductionSeq<BigRational>();
+    // Fraction free: the remainder of the pseudo division by the graded basis with integer
+    // coefficients is 0 exactly when the element is in the ideal. Rational coefficients with
+    // hundreds of digits would take a greatest common divisor after every operation.
+    GenPolynomialRing<edu.jas.arith.BigInteger> integerRing =
+        new GenPolynomialRing<edu.jas.arith.BigInteger>(edu.jas.arith.BigInteger.ONE, ring);
+    List<GenPolynomial<edu.jas.arith.BigInteger>> integerGraded =
+        PolyUtil.integerFromRationalCoefficients(integerRing, graded);
+    TimeLimitedPseudoReduction<edu.jas.arith.BigInteger> reduction =
+        TimeLimitedPseudoReduction.integerReduction();
     IASTAppendable result = F.ListAlloc(rationals.length);
     for (int i = 0; i < rationals.length; i++) {
       engine.checkTimeLimit();
@@ -636,7 +744,8 @@ public final class FGLMConversion {
           element = element.sum(rationals[i][j], expVector(basis.standard.get(j), jasIndex));
         }
       }
-      if (!reduction.normalform(graded, element).isZERO()) {
+      if (!reduction.reducesToZero(integerGraded,
+          PolyUtil.integerFromRationalCoefficients(integerRing, element))) {
         return F.NIL;
       }
       result.append(asExpression(basis.leading.get(i), basis.standard, rationals[i], variables));
