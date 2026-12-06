@@ -8836,6 +8836,16 @@ public class S {
       S.initFinalSymbol("DiscreteRatio", ID.DiscreteRatio);
 
   /**
+   * DiscreteRiccatiSolve(x) - TODO describe `DiscreteRiccatiSolve`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DiscreteRiccatiSolve.md">DiscreteRiccatiSolve
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DiscreteRiccatiSolve =
+      S.initFinalSymbol("DiscreteRiccatiSolve", ID.DiscreteRiccatiSolve);
+
+  /**
    * DiscreteShift(f(var), {var, shift}) - `DiscreteShift` computes the shift `f(var+shift)`.
    * 
    * @see <a href=
