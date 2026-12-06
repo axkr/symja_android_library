@@ -215,8 +215,9 @@ final public class ImageExpr extends DataExpr<byte[]> {
   }
 
   /**
-   * <code>image1 + image2 + x</code>, <code>x * image</code>, <code>image ^ x</code>: sample by
-   * sample arithmetic of images of one size and real numbers - see
+   * <code>image1 + image2 + x</code>, <code>x * image</code>, <code>image ^ x</code> and
+   * <code>Clip(image, ...)</code>: sample by sample arithmetic of images of one size and real
+   * numbers - see
    * {@link org.matheclipse.image.builtin.ImageArithmeticFunctions#arithmetic(IAST)}.
    */
   @Override

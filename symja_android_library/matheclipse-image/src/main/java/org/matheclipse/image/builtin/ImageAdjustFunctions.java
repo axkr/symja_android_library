@@ -132,10 +132,12 @@ public class ImageAdjustFunctions {
           }
           pixel = values;
         }
-        IExpr test = engine.evaluate(F.unaryAST1(f, pixel));
+        // quietly, see PixelCalls
+        final IAST call = F.unaryAST1(f, pixel);
+        IExpr test = PixelCalls.evaluate(call, engine);
         if (!test.isTrue() && !test.isFalse()) {
           // no decision, as for a symbol without a definition: the call stays as it is
-          return F.NIL;
+          return PixelCalls.failed(call, engine);
         }
         white[y][x] = test.isTrue();
       }

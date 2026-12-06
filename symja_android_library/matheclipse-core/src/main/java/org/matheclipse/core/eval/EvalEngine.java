@@ -814,7 +814,12 @@ public class EvalEngine implements Serializable {
 
   private transient int fStackOverflowRecursionLimit;
 
-  /** Told about every message this engine reports, when somebody is listening. */
+  /**
+   * Told about every message this engine prints, when somebody is listening. A message which is
+   * not printed is not told: one inside <code>Quiet</code> or switched <code>Off</code>, the same
+   * message again in one evaluation, and <code>General::munfl</code> after its
+   * <code>General::stop</code>.
+   */
   public interface MessageListener {
     /**
      * @param symbol the symbol the message belongs to, such as <code>Part</code>
@@ -826,7 +831,7 @@ public class EvalEngine implements Serializable {
   private transient MessageListener fMessageListener = null;
 
   /**
-   * Hear about every message this engine reports.
+   * Hear about every message this engine prints, see {@link MessageListener}.
    *
    * <p>
    * A kernel driven over a link sends them on as <code>MessagePacket</code>s, because the front end

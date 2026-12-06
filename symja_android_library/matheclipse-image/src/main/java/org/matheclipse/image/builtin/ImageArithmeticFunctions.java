@@ -1,6 +1,7 @@
 package org.matheclipse.image.builtin;
 
 import java.util.function.DoubleBinaryOperator;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
@@ -45,7 +46,7 @@ public class ImageArithmeticFunctions {
   }
 
   /** Clip every image sample, including alpha, using intensity bounds (default 0 to 1). */
-  private static IExpr clip(IAST ast) {
+  private static @AllowNIL IExpr clip(IAST ast) {
     if (!(ast.arg1() instanceof ImageExpr)) {
       return F.NIL;
     }
@@ -76,6 +77,16 @@ public class ImageArithmeticFunctions {
     if (raster == null) {
       return F.NIL;
     }
+    final String type = image.sampleType();
+    if (Raster.isIntegerType(type)) {
+      // the image keeps its type: bounds and values are taken down to its levels first, so that
+      // Clip(Image({{0,1}},"Bit"), {0.2,0.7}) clips to the level 0 and is {{0,0}}
+      final double max = Raster.maxOf(type);
+      low = levelBelow(low, max);
+      high = levelBelow(high, max);
+      below = levelBelow(below, max);
+      above = levelBelow(above, max);
+    }
     Raster result = raster.blank();
     for (int y = 0; y < raster.height; y++) {
       for (int x = 0; x < raster.width; x++) {
@@ -85,8 +96,18 @@ public class ImageArithmeticFunctions {
         }
       }
     }
-    ImageExpr clipped = ImageExpr.fromRaster(result, image.getOptions(), image.sampleType());
+    ImageExpr clipped = ImageExpr.fromRaster(result, image.getOptions(), type);
     return clipped == null ? F.NIL : clipped;
+  }
+
+  /**
+   * The largest level <code>k/max</code> of an image of integers which is not above
+   * <code>value</code>, within <code>0 ... 1</code>. The tolerance keeps a value like
+   * <code>0.6 = 153/255</code>, whose product with 255 rounds below 153, on its level.
+   */
+  private static double levelBelow(double value, double max) {
+    final double level = Math.floor(value * max + 1.0e-9);
+    return Math.max(0.0, Math.min(max, level)) / max;
   }
 
   /** The shared shape of the five binary functions. */
@@ -259,7 +280,7 @@ public class ImageArithmeticFunctions {
    * @return {@link F#NIL} if an operand is neither an image nor a real number, or if two images
    *         differ in size
    */
-  public static IExpr arithmetic(IAST ast) {
+  public static @AllowNIL IExpr arithmetic(IAST ast) {
     if (ast.head() == S.Clip) {
       return clip(ast);
     }

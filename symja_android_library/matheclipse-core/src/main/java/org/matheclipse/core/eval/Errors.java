@@ -1214,7 +1214,7 @@ public class Errors {
   }
 
   /** Notify a kernel link only after the message passes its printing/suppression checks. */
-  static void notifyMessage(ISymbol symbol, String tag, EvalEngine engine) {
+  public static void notifyMessage(ISymbol symbol, String tag, EvalEngine engine) {
     if (engine.getMessageListener() != null && !isSilenced(engine)
         && !engine.isMessageDisabled(symbol.toString(), tag)) {
       engine.getMessageListener().message(symbol, tag);

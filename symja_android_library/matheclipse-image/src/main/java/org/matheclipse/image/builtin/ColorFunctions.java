@@ -63,8 +63,10 @@ public class ColorFunctions {
    * given. A name <code>f</code> stands for the gradient <code>ColorData(f)</code>.
    *
    * <p>
-   * <code>Colorize(image, ColorFunction -&gt; f)</code> - the RGB byte image in which a pixel takes
-   * its colour from a lookup table of up to 1024 entries, see {@link #colorizeImage}.
+   * <code>Colorize(image)</code> or <code>Colorize(image, ColorFunction -&gt; f)</code> - the RGB
+   * byte image in which a pixel takes its colour from a lookup table of up to 1024 entries, see
+   * {@link #colorizeImage}. Without a function the gradient is
+   * <code>ColorData("DarkRainbow")</code>.
    */
   private static class Colorize extends AbstractEvaluator {
 
@@ -145,6 +147,7 @@ public class ColorFunctions {
      * table runs up to the largest entry in use, <code>m</code>, and is filled in full, after the
      * function has been tried on <code>0, 1/2, 1</code> twice: entry <code>i</code> is
      * <code>f(i/m)</code>, with <code>ColorFunctionScaling -&gt; False</code> <code>f(i/1023)</code>.
+     * <code>Automatic</code> stands for <code>ColorData("DarkRainbow")</code>.
      */
     private static IExpr colorizeImage(ImageExpr imageExpr, IExpr colorFunction, boolean scaling,
         EvalEngine engine) {

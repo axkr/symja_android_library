@@ -1576,14 +1576,26 @@ public class ImageGeometryFunctions {
     final boolean singlePrecision = Pixels.REAL32.equals(source.sampleType());
     Raster result = new Raster(width, height, channels);
     double[] values = new double[channels];
+    // the first call of the function which gave no position, and whether any call gave one
+    IAST failure = null;
+    boolean positioned = false;
     for (int y = 0; y < height; y++) {
       double dataY = out[3] - (y + 0.5) * (out[3] - out[2]) / height;
       for (int x = 0; x < width; x++) {
         double dataX = out[0] + (x + 0.5) * (out[1] - out[0]) / width;
-        double[] position = backward != null //
-            ? Geometry.apply(backward, dataX, dataY)
-            : position(function, dataX, dataY, engine);
-        if (position == null || !Double.isFinite(position[0]) || !Double.isFinite(position[1])) {
+        double[] position;
+        if (backward != null) {
+          position = Geometry.apply(backward, dataX, dataY);
+        } else {
+          final IAST call = F.unaryAST1(function, F.List(F.num(dataX), F.num(dataY)));
+          position = position(call, engine);
+          if (isPosition(position)) {
+            positioned = true;
+          } else if (failure == null) {
+            failure = call;
+          }
+        }
+        if (!isPosition(position)) {
           for (int c = 0; c < channels; c++) {
             result.set(x, y, c, outside[c]);
           }
@@ -1630,8 +1642,18 @@ public class ImageGeometryFunctions {
         }
       }
     }
+    if (!positioned && failure != null) {
+      // a point the function can't map is padding, but a function which maps no point at all is
+      // more likely wrong: its messages tell why
+      PixelCalls.failed(failure, engine);
+    }
     ImageExpr image = ImageExpr.fromRaster(result, source.getOptions(), source.sampleType());
     return image == null ? F.NIL : image;
+  }
+
+  /** Whether <code>position</code> is a point of the plane. */
+  private static boolean isPosition(double[] position) {
+    return position != null && Double.isFinite(position[0]) && Double.isFinite(position[1]);
   }
 
   /** The string values of <code>Padding</code> which continue the image. */
@@ -1663,12 +1685,13 @@ public class ImageGeometryFunctions {
   }
 
   /**
-   * <code>function({x, y})</code> as a pair of reals.
+   * <code>call</code>, <code>function({x, y})</code>, as a pair of reals. The call is evaluated
+   * quietly, see {@link PixelCalls}.
    *
    * @return <code>null</code> if the function does not give two reals
    */
-  private static double[] position(IExpr function, double x, double y, EvalEngine engine) {
-    IExpr mapped = engine.evaluate(F.unaryAST1(function, F.List(F.num(x), F.num(y))));
+  private static double[] position(IAST call, EvalEngine engine) {
+    IExpr mapped = PixelCalls.evaluate(call, engine);
     if (!mapped.isList2()) {
       return null;
     }

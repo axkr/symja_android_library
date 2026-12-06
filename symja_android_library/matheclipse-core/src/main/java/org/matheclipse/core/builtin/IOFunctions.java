@@ -344,6 +344,8 @@ public class IOFunctions {
             // a generated message, which an enclosing Check sees
             Errors.noteMessage(symbol, messageShortcut, engine);
             if (!Errors.isSilenced(engine)) {
+              // a kernel driven over a link sends the message on, as for a built-in message
+              Errors.notifyMessage(symbol, messageShortcut, engine);
               engine.getErrorPrintStream().append(temp.toString() + "\n");
             }
             return temp;

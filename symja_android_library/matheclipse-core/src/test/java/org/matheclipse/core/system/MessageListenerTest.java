@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.eval.EvalEngine;
@@ -52,10 +53,25 @@ public class MessageListenerTest extends ExprEvaluatorTestCase {
       evaluator.eval("On(General::munfl)");
     }
     try {
-      assertEquals(List.of("General::munfl", "General::munfl", "General::munfl"),
+      // without General::stop nothing stops the messages
+      assertEquals(Collections.nCopies(6, "General::munfl"),
           notifications("Off(General::stop);Total(Table(Exp(-1000.-i),{i,1,6}))", "0.0"));
     } finally {
       evaluator.eval("On(General::stop)");
+    }
+  }
+
+  @Test
+  public void messageFunctionNotifies() {
+    assertEquals(List.of("g::nope"),
+        notifications("g::nope=\"not here: `1`\"; Message(g::nope, 7); 1", "1"));
+    // a tag without a text is still a message
+    assertEquals(List.of("g::notext"), notifications("Message(g::notext); 2", "2"));
+    assertEquals(List.of(), notifications("Quiet(Message(g::nope, 8)); 3", "3"));
+    try {
+      assertEquals(List.of(), notifications("Off(g::nope); Message(g::nope, 9); 4", "4"));
+    } finally {
+      evaluator.eval("On(g::nope)");
     }
   }
 

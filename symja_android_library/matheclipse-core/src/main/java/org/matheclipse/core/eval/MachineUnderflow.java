@@ -110,17 +110,19 @@ public final class MachineUnderflow {
   /**
    * Print the text of a <code>General::munfl</code> message: the first three of a calculation,
    * followed by <code>General::stop</code>. A later one was generated, so that <code>Check</code>
-   * sees it, but isn't printed.
+   * sees it, but isn't printed. <code>Off(General::stop)</code> prints all of them.
    *
    * @return <code>false</code> if the message wasn't printed
    */
   boolean print(String text) {
-    if (++fPrinted > MESSAGE_LIMIT) {
+    // Off(General::stop) switches the limit off: every message is printed
+    final boolean limited = !fEngine.isMessageDisabled("General", "stop");
+    if (++fPrinted > MESSAGE_LIMIT && limited) {
       return false;
     }
     Errors.notifyMessage(S.General, "munfl", fEngine);
     Errors.logMessage("General", text, fEngine);
-    if (fPrinted == MESSAGE_LIMIT && !fEngine.isMessageDisabled("General", "stop")) {
+    if (fPrinted == MESSAGE_LIMIT && limited) {
       Errors.notifyMessage(S.General, "stop", fEngine);
       Errors.logMessage("General",
           "Further output of General::munfl will be suppressed during this calculation.", fEngine);
