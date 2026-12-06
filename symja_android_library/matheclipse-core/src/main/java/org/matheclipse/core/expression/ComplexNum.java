@@ -536,7 +536,13 @@ public class ComplexNum implements IComplexNum {
 
   @Override
   public IInexactNumber atan() {
-    return valueOf(fComplex.atan());
+    if (fComplex.getReal() == 0.0) {
+      // the branch cuts on the imaginary axis
+      return valueOf(fComplex.atan());
+    }
+    // ArcTan(z) == -I*ArcTanh(I*z), which keeps its digits for a small z
+    Complex atanh = CMath.atanh(new Complex(-fComplex.getImaginary(), fComplex.getReal()));
+    return valueOf(new Complex(atanh.getImaginary(), -atanh.getReal()));
   }
 
   /**

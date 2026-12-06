@@ -2739,4 +2739,22 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "Indeterminate");
   }
 
+  /** A relation in the expansion variable is no term of the series. */
+  @Test
+  public void testRelationPlusSeries() {
+    check("(Cos(x) + y == 1) + O(x)^3", //
+        "O(x)^3+(1+y-x^2/2+O(x)^4==1)");
+    check("Normal((Cos(q(s)) + q''(s) == 1) + O(q(s))^3)", //
+        "-q(s)^2/2+q''(s)==0");
+    check("(Exp(x) - y < 1) + O(x)^2", //
+        "(E^x-y<1)+O(x)^2");
+    // a multiple of a relation is no term either
+    check("3*(Sin(x) + y == 0) + O(x)^2", //
+        "3*(y+Sin(x)==0)+O(x)^2");
+    // a relation free of the variable is a coefficient
+    check("(c == d) + O(x)^3", //
+        "(c==d)+O(x)^3");
+    check("((c == d) + O(x)^3) // FullForm", //
+        "SeriesData(x,0,List(Equal(c, d)),0,3,1)");
+  }
 }

@@ -826,6 +826,26 @@ public class StatisticsContinousDistribution {
     }
 
     @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST1()) {
+        IExpr v = dist.arg1();
+        // the upper tail from its own continued fraction, not as 1 - CDF
+        IExpr value = machineValue(v, k, engine,
+            (vDouble, kDouble) -> kDouble <= 0.0 ? 1.0
+                : Gamma.regularizedGammaQ(0.5 * vDouble, 0.5 * kDouble));
+        if (value.isPresent()) {
+          return value;
+        }
+        // Piecewise({{GammaRegularized(v/2, #/2), # > 0}}, 1) &
+        return callFunction(F.Function(F.Piecewise(
+            F.list(F.list(F.GammaRegularized(F.Times(F.C1D2, v), F.Times(F.C1D2, F.Slot1)),
+                F.Greater(F.Slot1, F.C0))),
+            F.C1)), k);
+      }
+      return F.NIL;
+    }
+
+    @Override
     public @AllowNIL IExpr centralMoment(IAST dist, IExpr m, EvalEngine engine) {
       // 2^m*HypergeometricU(-m,1-m-n/2,(-1)*1/2*n)
       if (dist.isAST1()) {
@@ -1197,6 +1217,25 @@ public class StatisticsContinousDistribution {
                 F.list(F.GammaRegularized(n, F.C0, F.Times(F.Slot1, m)), F.Greater(F.Slot1, F.C0))),
                 F.C0)); // $$;
         return callFunction(function, k);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST2()) {
+        IExpr n = dist.arg1();
+        IExpr m = dist.arg2();
+        // the upper tail from its own continued fraction, not as 1 - CDF
+        IExpr value = machineValue(n, m, k, engine, (nDouble, mDouble,
+            kDouble) -> kDouble <= 0.0 ? 1.0 : Gamma.regularizedGammaQ(nDouble, kDouble * mDouble));
+        if (value.isPresent()) {
+          return value;
+        }
+        // Piecewise({{GammaRegularized(n, #*m), # > 0}}, 1) &
+        return callFunction(F.Function(F.Piecewise(
+            F.list(F.list(F.GammaRegularized(n, F.Times(F.Slot1, m)), F.Greater(F.Slot1, F.C0))),
+            F.C1)), k);
       }
       return F.NIL;
     }
@@ -2412,6 +2451,41 @@ public class StatisticsContinousDistribution {
         return callFunction(function, k);
       }
 
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST2()) {
+        IExpr a = dist.arg1();
+        IExpr b = dist.arg2();
+        // the upper tail from its own continued fraction, not as 1 - CDF
+        IExpr value = machineValue(a, b, k, engine, (aDouble, bDouble,
+            kDouble) -> kDouble <= 0.0 ? 1.0 : Gamma.regularizedGammaQ(aDouble, kDouble / bDouble));
+        if (value.isPresent()) {
+          return value;
+        }
+        // Piecewise({{GammaRegularized(a, #/b), # > 0}}, 1) &
+        return callFunction(F.Function(F.Piecewise(
+            F.list(F.list(F.GammaRegularized(a, F.Times(F.Power(b, F.CN1), F.Slot1)),
+                F.Greater(F.Slot1, F.C0))),
+            F.C1)), k);
+      } else if (dist.isAST(S.GammaDistribution, 5)) {
+        IExpr a = dist.arg1();
+        IExpr b = dist.arg2();
+        IExpr g = dist.arg3();
+        IExpr d = dist.arg4();
+        double[] v = supportArguments(dist, k, engine);
+        if (v != null) {
+          double z = Math.exp(v[2] * Math.log((v[4] - v[3]) / v[1]));
+          return F.num(z == Double.POSITIVE_INFINITY ? 0.0 : Gamma.regularizedGammaQ(v[0], z));
+        }
+        // Piecewise({{GammaRegularized(a, ((# - d)/b)^g), # > d}}, 1) &
+        return callFunction(F.Function(F.Piecewise(F.list(F.list(
+            F.GammaRegularized(a,
+                F.Power(F.Times(F.Power(b, F.CN1), F.Plus(F.Negate(d), F.Slot1)), g)),
+            F.Greater(F.Slot1, d))), F.C1)), k);
+      }
       return F.NIL;
     }
 
@@ -4762,10 +4836,15 @@ public class StatisticsContinousDistribution {
       } else if (dist.isAST2()) {
         IExpr n = dist.arg1();
         IExpr m = dist.arg2();
+        // InverseErfc(2*k) keeps the digits of a small probability, which 2*k-1 would lose. A
+        // probability outside of [0, 1] is left to the conditional expression below.
         IExpr value = machineValue(n, m, k, engine, //
-            (nDouble, mDouble, kDouble) -> //
-            new org.hipparchus.distribution.continuous.NormalDistribution(nDouble, mDouble) //
-                .inverseCumulativeProbability(kDouble));
+            (nDouble, mDouble, kDouble) -> {
+              if (!(kDouble >= 0.0 && kDouble <= 1.0)) {
+                throw new IllegalArgumentException("probability outside of [0, 1]");
+              }
+              return nDouble - Math.sqrt(2.0) * mDouble * DMath.inverseErfc(2.0 * kDouble);
+            });
         if (value.isPresent()) {
         // CPD-ON
           return value;
@@ -6331,6 +6410,32 @@ public class StatisticsContinousDistribution {
       }
       return F.NIL;
     }
+
+    // CPD-OFF generated distribution formulas with matching boilerplate
+    @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      // E^(-((x - loc)/scale)^n) for x > loc, which 1 - CDF loses in the upper tail
+      if (dist.isAST2()) {
+        IExpr n = dist.arg1();
+        IExpr m = dist.arg2();
+        // Piecewise({{E^(-(#/m)^n), # > 0}}, 1) &
+        return callFunction(F.Function(F.Piecewise(
+            F.list(F.list(F.Exp(F.Negate(F.Power(F.Times(F.Power(m, F.CN1), F.Slot1), n))),
+                F.Greater(F.Slot1, F.C0))),
+            F.C1)), k);
+      } else if (dist.isAST3()) {
+        IExpr n = dist.arg1();
+        IExpr scale = dist.arg2();
+        IExpr loc = dist.arg3();
+        // Piecewise({{E^(-((# - loc)/scale)^n), # > loc}}, 1) &
+        return callFunction(F.Function(F.Piecewise(F.list(F.list(
+            F.Exp(F.Negate(
+                F.Power(F.Times(F.Power(scale, F.CN1), F.Subtract(F.Slot1, loc)), n))),
+            F.Greater(F.Slot1, loc))), F.C1)), k);
+      }
+      return F.NIL;
+    }
+    // CPD-ON
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {

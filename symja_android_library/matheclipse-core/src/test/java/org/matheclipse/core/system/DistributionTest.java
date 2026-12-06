@@ -2514,4 +2514,54 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("DistributionParameterQ(DiscreteUniformDistribution({1/3, 7/3}))", //
         "False");
   }
+
+  /** Survival functions of the upper tail, not 1 - CDF which cancels there. */
+  @Test
+  public void testSurvivalFunctionUpperTail() {
+    check("SurvivalFunction(GammaDistribution(a, b), x)", //
+        "Piecewise({{GammaRegularized(a,x/b),x>0}},1)");
+    check("SurvivalFunction(ChiSquareDistribution(n), x)", //
+        "Piecewise({{GammaRegularized(n/2,x/2),x>0}},1)");
+    check("SurvivalFunction(WeibullDistribution(a, b, m), x)", //
+        "Piecewise({{E^(-((-m+x)/b)^a),x>m}},1)");
+    check("SurvivalFunction(ErlangDistribution(k, l), x)", //
+        "Piecewise({{GammaRegularized(k,l*x),x>0}},1)");
+    check("SurvivalFunction(PoissonDistribution(m), x)", //
+        "Piecewise({{GammaRegularized(1+Floor(x),0,m),x>=0}},1)");
+    check("SurvivalFunction(BinomialDistribution(n, p), x)", //
+        "Piecewise({{BetaRegularized(p,1+Floor(x),n-Floor(x)),0<=x&&x<n},{1,x<0}},0)");
+    check("SurvivalFunction(GammaDistribution(a, b, g, d), x)", //
+        "Piecewise({{GammaRegularized(a,((-d+x)/b)^g),x>d}},1)");
+    check("{SurvivalFunction(GammaDistribution(4, 3), 7), SurvivalFunction(BinomialDistribution(6, 1/4), 2), "
+        + "SurvivalFunction(WeibullDistribution(3, 2, 1), 4)}", //
+        "{662/(81*E^(7/3)),347/2048,1/E^(27/8)}");
+    // deep upper tails keep their digits
+    check("Abs(SurvivalFunction(GammaDistribution(2.5, 1.5), 80.0)/N(GammaRegularized(5/2, 160/3), 30) - 1) < 10^-13", //
+        "True");
+    check("Abs(SurvivalFunction(ChiSquareDistribution(7), 170.0)/N(GammaRegularized(7/2, 85), 30) - 1) < 10^-13", //
+        "True");
+    check("Abs(SurvivalFunction(WeibullDistribution(3.0, 2.0), 9.0)/N(E^(-729/8), 30) - 1) < 10^-13", //
+        "True");
+    check("Abs(SurvivalFunction(PoissonDistribution(3.0), 30)/N(GammaRegularized(31, 0, 3), 30) - 1) < 10^-13", //
+        "True");
+    check("Abs(SurvivalFunction(BinomialDistribution(150, 0.2), 75)/N(BetaRegularized(1/5, 76, 75), 30) - 1) < 10^-12", //
+        "True");
+    // lower tails from the lower incomplete gamma series
+    check("Abs(CDF(ErlangDistribution(25, 2.0), 1.0)/N(GammaRegularized(25, 0, 2), 30) - 1) < 10^-13", //
+        "True");
+  }
+
+  /** The normal quantile of a small machine probability keeps its digits. */
+  @Test
+  public void testNormalQuantileSmallProbability() {
+    check("Abs(Quantile(NormalDistribution(), 3.0*10^-17)/N(-Sqrt(2)*InverseErfc(6/10^17), 30) - 1) < 10^-14", //
+        "True");
+    check("Abs(Quantile(NormalDistribution(1, 2), 1.0*10^-14)/N(1 - 2*Sqrt(2)*InverseErfc(2/10^14), 30) - 1) < 10^-14", //
+        "True");
+    check("Quantile(NormalDistribution(), 2.0*10^-25) > -11", //
+        "True");
+    // a probability outside of [0, 1]
+    check("{Quantile(NormalDistribution(3, 4), 1.25), Quantile(NormalDistribution(3, 4), -0.5)}", //
+        "{Undefined,Undefined}");
+  }
 }

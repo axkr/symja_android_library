@@ -1954,4 +1954,16 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
             + "2.4168+I*1.92172,2.84649+I*2.22177,3.34061+I*2.59043,3.91346+I*3.04277,4.58248+I*3.59748," //
             + "5.36892+I*4.27784,6.29879+I*5.11278,7.40401+I*6.13828}");
   }
+
+  @Test
+  public void testGammaRegularizedTails() {
+    // the lower tail P(a, z) from its own series
+    check("Abs(GammaRegularized(22.0, 0, 2.5)/N(GammaRegularized(22, 0, 5/2), 30) - 1) < 10^-13", //
+        "True");
+    check("Abs(GammaRegularized(22, 0, 2.5)/N(GammaRegularized(22, 0, 5/2), 30) - 1) < 10^-13", //
+        "True");
+    // the upper tail to Infinity
+    check("{GammaRegularized(3, 2, Infinity), GammaRegularized(a, z, Infinity)}", //
+        "{5/E^2,GammaRegularized(a,z)}");
+  }
 }

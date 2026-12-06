@@ -549,6 +549,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           if (nextRoots.isEmpty()) {
             return F.NIL;
           }
+          if (!numericFlag && nextRoots.has(IExpr::isInexactNumber, false)
+              && hasRationalCoefficients(equationLHS, x)) {
+            // an exact layer whose roots are only numbers: the layer's variable is a dummy, which
+            // takes no Root objects, and the numbers lose roots and digits after the outer layers
+            // (an ill-conditioned polynomial). The undecomposed polynomial with rational
+            // coefficients gets Root objects.
+            return F.NIL;
+          }
           // Push found roots down to act as targets for the next inner layer
           roots = nextRoots;
         }
@@ -563,6 +571,21 @@ public class Solve extends AbstractFunctionOptionEvaluator {
 
       } finally {
         engine.decOptimizeExpressionDepth();
+      }
+    }
+
+    /** Test if <code>polynomial</code> is a polynomial in <code>x</code> with rational coefficients. */
+    private static boolean hasRationalCoefficients(IExpr polynomial, IExpr x) {
+      if (!polynomial.isPolynomial(F.list(x))) {
+        return false;
+      }
+      try {
+        IAST coefficients = new org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing(
+            F.list(x)).create(polynomial).coefficientList();
+        return coefficients.forAll(IExpr::isRational);
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return false;
       }
     }
 

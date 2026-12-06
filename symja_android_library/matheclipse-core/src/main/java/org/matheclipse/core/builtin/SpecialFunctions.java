@@ -1432,6 +1432,20 @@ public class SpecialFunctions {
         // as in the two argument case: a pole of Gamma(a) at either end of the interval
         return F.C0;
       }
+      if (z2.isInfinity()) {
+        // the upper tail from z1
+        return F.GammaRegularized(a, z1);
+      }
+      if (z1.isZero() && a.isReal() && (!a.isInexactNumber() || a.isMachineNumber())) {
+        if (z2.isMachineNumber() && z2.isReal()) {
+          // the lower tail P(a,z2) from its own series, not as the difference 1-Q(a,z2)
+          double aDouble = a.evalf();
+          double z = z2.evalf();
+          if (aDouble > 0.0 && z >= 0.0) {
+            return F.num(org.hipparchus.special.Gamma.regularizedGammaP(aDouble, z));
+          }
+        }
+      }
       if (engine.isNumericMode()) {
         if (a.isNumber() && z1.isNumber() && z2.isNumber()) {
           // Gamma(a,z1)/Gamma(a)-Gamma(a,z2)/Gamma(a)

@@ -543,4 +543,23 @@ public class PartTest extends ExprEvaluatorTestCase {
         "{x,x_Symbol,x}");
   }
 
+  /**
+   * All takes every part of an atom, which has none: the head without arguments, also as an
+   * element of a mapped All.
+   */
+  @Test
+  public void testPartAllOfAtom() {
+    check("z[[All, 3]]", //
+        "Symbol()");
+    check("11[[All, 2]]", //
+        "Integer()");
+    check("{2.5, 6, 7}[[All, All]]", //
+        "{Real(),Integer(),Integer()}");
+    check("{u, {9}}[[All, All]]", //
+        "{Symbol(),{9}}");
+    check("{u, v}[[All, 0]]", //
+        "{Symbol,Symbol}");
+    check("z[[2 ;; 4]]", //
+        "z[[2;;4]]");
+  }
 }

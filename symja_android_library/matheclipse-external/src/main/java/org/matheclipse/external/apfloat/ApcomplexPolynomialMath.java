@@ -5,6 +5,7 @@ import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.FixedPrecisionApfloatHelper;
 
 /**
  * Roots of polynomials with {@link Apcomplex} coefficients.
@@ -45,27 +46,31 @@ public class ApcomplexPolynomialMath
         {
             workingPrecision = Math.max(workingPrecision, coefficient.precision() == Apfloat.INFINITE ? precision : coefficient.precision());
         }
-        Apcomplex seed = approximation.precision(workingPrecision),
+        // Fixed precision arithmetic: the significance arithmetic of Apfloat would reduce the
+        // precision of the polynomial's value by every digit which cancels next to the root, and
+        // a value without correct digits sends the iteration to a wrong point.
+        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
+        Apcomplex seed = h.valueOf(approximation),
                   x = seed;
         Apfloat tolerance = ApfloatMath.scale(new Apfloat(1, workingPrecision, approximation.radix()), -(precision + 1));
         for (int iteration = 0; iteration < MAX_ITERATIONS; iteration++)
         {
             // Horner's scheme for the polynomial and its derivative
-            Apcomplex p = coefficients[degree],
+            Apcomplex p = h.valueOf(coefficients[degree]),
                       dp = Apcomplex.ZERO;
             for (int i = degree - 1; i >= 0; i--)
             {
-                dp = dp.multiply(x).add(p);
-                p = p.multiply(x).add(coefficients[i]);
+                dp = h.add(h.multiply(dp, x), p);
+                p = h.add(h.multiply(p, x), coefficients[i]);
             }
             if (dp.real().signum() == 0 && dp.imag().signum() == 0)
             {
                 throw new ArithmeticException("Derivative of the polynomial is zero");
             }
-            Apcomplex delta = p.divide(dp);
-            x = x.subtract(delta);
-            Apfloat absDelta = ApcomplexMath.abs(delta),
-                    absX = ApcomplexMath.abs(x);
+            Apcomplex delta = h.divide(p, dp);
+            x = h.subtract(x, delta);
+            Apfloat absDelta = h.abs(delta),
+                    absX = h.abs(x);
             if (absDelta.signum() == 0 || (absX.signum() != 0 && absDelta.compareTo(absX.multiply(tolerance)) < 0))
             {
                 if (ApcomplexMath.abs(x.subtract(seed)).doubleValue() > separation / 2.0)

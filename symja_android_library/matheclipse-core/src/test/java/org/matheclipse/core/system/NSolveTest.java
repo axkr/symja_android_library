@@ -191,4 +191,46 @@ public class NSolveTest extends ExprEvaluatorTestCase {
         + "{Length(sol),Max(Abs(Sort(Chop({x,y}/.sol/.{a->1,b->-1}))-Sort({x,y}/.NSolve({(x-1)^2+(y+1)^2==9,0.6*x-0.8*y==0.5},{x,y}))))<10^-12}", //
         "{2,True}");
   }
+
+  /**
+   * An ill-conditioned polynomial with rational coefficients: its machine roots are refined with
+   * the exact coefficients, so that a perturbation below machine precision isn't lost.
+   */
+  @Test
+  public void testIllConditionedExactPolynomial() {
+    check("x /. NSolve(Expand(Product(x - k, {k, 1, 18})) == 0, x)", //
+        "{1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0,16.0,17.0,18.0}");
+    // the Newton step of every root with the exact coefficients is below machine precision
+    check("p = Expand(Product(x - k, {k, 1, 18})) - 2;" //
+        + "Max(Abs(N((p/D(p, x)) /. x -> SetPrecision(#, 50), 50)& /@ (x /. NSolve(p == 0, x))))"
+        + " < 10^-13", //
+        "True");
+    check("p = Expand(Product(x - k/2, {k, 1, 17})) + 1/1000;" //
+        + "Max(Abs(N((p/D(p, x)) /. x -> SetPrecision(#, 50), 50)& /@ (x /. NSolve(p == 0, x))))"
+        + " < 10^-13", //
+        "True");
+    // the roots move by about 1/p'(k) from the integers
+    check("d = Abs(Sort(x /. NSolve(Expand(Product(x - k, {k, 1, 18})) - 2 == 0, x))[[12]] - 12);"
+        + "10^-11 < d < 10^-10", //
+        "True");
+    check("ClearAll(p, d)", //
+        "");
+  }
+
+  /**
+   * Roots of an ill-conditioned polynomial to a working precision, and machine roots which the
+   * machine root finder lost.
+   */
+  @Test
+  public void testIllConditionedWorkingPrecision() {
+    check("p = Expand(Product(x - k, {k, 1, 16})) - 5; a = x /. NSolve(p == 0, x, WorkingPrecision -> 35);"
+        + "{Length(a), Union(Precision /@ a), Max(Abs(N((p/D(p, x)) /. x -> SetPrecision(#, 70), 70)& /@ a)) < 10^-33}", //
+        "{16,{35},True}");
+    // complex roots: the machine path lost some of them
+    check("p = Expand(Product(x - k, {k, 1, 21})) + 10^13 + 1/3; a = x /. NSolve(p == 0, x);"
+        + "{Length(a), Max(Abs(N((p/D(p, x)) /. x -> SetPrecision(#, 70), 70)& /@ a)) < 10^-12}", //
+        "{21,True}");
+    check("ClearAll(p, a)", //
+        "");
+  }
 }

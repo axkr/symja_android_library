@@ -4809,6 +4809,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     private static IExpr equationFunction(IExpr lhs, IExpr rhs, ISymbol timeVar) {
       if (lhs.isAST(S.Mod, 3) && lhs.first().equals(timeVar) && lhs.second().isPositive()
           && rhs.isReal()) {
+        if (rhs.isNegative() || S.Greater.ofQ(rhs, lhs.second())) {
+          // Mod(t, p) takes only the values 0 <= Mod(t, p) < p: the event never happens. At c == p
+          // the sawtooth jumps from p back to 0, which is an event at the multiples of p.
+          return F.C1;
+        }
         return F.Sin(F.Times(S.Pi, F.Subtract(timeVar, rhs), F.Power(lhs.second(), F.CN1)));
       }
       return F.Subtract(lhs, rhs);

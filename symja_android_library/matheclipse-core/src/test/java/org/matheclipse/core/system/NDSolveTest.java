@@ -631,4 +631,17 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
     check("ClearAll(v)", //
         "");
   }
+
+  /**
+   * Mod(t, p) == c fires once per period; c == p fires where Mod(t, p) jumps back to 0, and c
+   * outside of [0, p] never.
+   */
+  @Test
+  public void testWhenEventModResidue() {
+    check("cnt(ev_) := n(5.3) /. First(NDSolve({n'(t) == 0, n(0) == 0, WhenEvent(ev, n(t) -> n(t) + 1)}, n, {t, 0, 5.3}));"
+        + "{cnt(Mod(t, 2) == 0.75), cnt(Mod(t, 3/2) == 1), cnt(Mod(t, 2) == 2), cnt(Mod(t, 2) == 5/2), cnt(Mod(t, 2) == -1/2)}", //
+        "{3.0,3.0,2.0,0.0,0.0}");
+    check("ClearAll(cnt)", //
+        "");
+  }
 }

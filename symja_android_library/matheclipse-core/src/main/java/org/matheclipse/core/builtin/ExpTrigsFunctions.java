@@ -63,6 +63,7 @@ import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.expression.AbstractIntegerSym;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.core.expression.CMath;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.IntervalDataSym;
@@ -1606,6 +1607,12 @@ public class ExpTrigsFunctions {
       Complex c = z.complexValue();
       double re = c.getReal();
       double im = c.getImaginary();
+      if (re != 0.0) {
+        // off the cuts ArcTan(z) == -I*ArcTanh(I*z), which keeps its digits for a small z and
+        // next to the branch points +-I
+        Complex atanh = CMath.atanh(new Complex(-im, re));
+        return F.complexNum(new Complex(atanh.getImaginary(), -atanh.getReal()));
+      }
       // 1-I*z = (1+im) - I*re and 1+I*z = (1-im) + I*re, with a zero that has no sign
       Complex difference = new Complex(1.0 + im, re == 0.0 ? 0.0 : -re).log()
           .subtract(new Complex(1.0 - im, re == 0.0 ? 0.0 : re).log());
@@ -1715,9 +1722,7 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ComplexArg(final Complex z) {
-      // 1/2 * Ln( (1+z) / (1-z) )
-      Complex temp = Complex.ONE.add(z).divide(Complex.ONE.subtract(z)).log();
-      return F.complexNum(new Complex(temp.getReal() / 2, temp.getImaginary() / 2));
+      return F.complexNum(CMath.atanh(z));
     }
 
     @Override

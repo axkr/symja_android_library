@@ -4229,4 +4229,22 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve({x + y == 3, x - y == 1, x*y == 5}, {x, y})", //
         "{}");
   }
+
+  /**
+   * A symmetric polynomial decomposes into an inner layer which has only numeric roots: the
+   * polynomial itself is then solved by Root objects, which keep all roots and their digits.
+   */
+  @Test
+  public void testSolveDecomposableWithoutRadicals() {
+    check("s = Solve(Expand(Product(x - k, {k, 1, 12})) + 3 == 0, x); {Length(s), Union(Head /@ (x /. s))}", //
+        "{12,{Root}}");
+    check("p = Expand(Product(x - k, {k, 1, 12})) + 3;"
+        + "Max(Abs(N((p/D(p, x)) /. x -> SetPrecision(#, 50), 50)& /@ N(x /. Solve(p == 0, x)))) < 10^-13", //
+        "True");
+    // a decomposition into layers with radical roots is kept
+    check("Solve(x^6 - 5*x^3 + 2 == 0, x) // Length", //
+        "6");
+    check("ClearAll(s, p)", //
+        "");
+  }
 }

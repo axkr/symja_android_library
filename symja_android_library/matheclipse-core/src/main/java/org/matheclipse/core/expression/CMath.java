@@ -46,9 +46,42 @@ public class CMath {
     return z.multiply(z).add(1.0).sqrt().add(z).log();
   }
 
+  /**
+   * The inverse hyperbolic tangent of a machine complex number.
+   *
+   * <p>
+   * Off the real axis it is <code>1/4*Log1p(4*x/((1-x)^2+y^2)) + I/2*ArcTan((1-x)*(1+x)-y^2, 2*y)</code>
+   * for <code>z == x+I*y</code>: the real part keeps its digits for a small <code>z</code> and next
+   * to the branch points <code>+-1</code>, where <code>Log((1+z)/(1-z))</code> cancels. On the
+   * branch cuts <code>1/2*Log((1+z)/(1-z))</code> is used, which keeps their side, and a very large
+   * argument goes through its reciprocal.
+   */
   public static Complex atanh(Complex z) {
-    // ArcTanh[z] = 1/2 * Log[(1 + z) / (1 - z)]
-    return z.add(1.0).divide(Complex.ONE.subtract(z)).log().multiply(0.5);
+    final double x = z.getReal();
+    final double y = z.getImaginary();
+    if (y == 0.0 && !(Math.abs(x) < 1.0) || Double.isNaN(x) || Double.isNaN(y)) {
+      // ArcTanh[z] = 1/2 * Log[(1 + z) / (1 - z)]
+      return z.add(1.0).divide(Complex.ONE.subtract(z)).log().multiply(0.5);
+    }
+    if (!(Math.abs(x) < 1.0e150 && Math.abs(y) < 1.0e150)) {
+      // ArcTanh(z) == ArcTanh(1/z) + I*Pi/2*Sign(y) off the real axis, without overflow
+      Complex reciprocal = atanh(z.reciprocal());
+      return new Complex(reciprocal.getReal(),
+          reciprocal.getImaginary() + Math.copySign(0.5 * Math.PI, y));
+    }
+    if (x < 0.0) {
+      // ArcTanh is odd; for x >= 0 the argument of Log1p isn't close to -1
+      return atanh(z.negate()).negate();
+    }
+    final double oneMinusX = 1.0 - x;
+    final double distance = oneMinusX * oneMinusX + y * y;
+    // next to the branch point 1 the squared distance underflows: the logarithms of the two
+    // distances to +-1 don't
+    final double re = distance < 1.0e-280
+        ? 0.5 * (Math.log(Math.hypot(1.0 + x, y)) - Math.log(Math.hypot(oneMinusX, y)))
+        : 0.25 * Math.log1p(4.0 * x / distance);
+    final double im = 0.5 * Math.atan2(2.0 * y, oneMinusX * (1.0 + x) - y * y);
+    return new Complex(re, im);
   }
 
   public static Complex csc(Complex z) {

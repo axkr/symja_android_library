@@ -1,5 +1,6 @@
 package org.matheclipse.core.expression;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import java.io.Externalizable;
 import java.io.IOException;
 import java.io.ObjectInput;
@@ -3095,6 +3096,11 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
       return series;
     }
+    if (b.has(e -> e.isComparatorFunction() || e.isBooleanFunction() || e.isAST(S.Inequality),
+        true)) {
+      // a relation in the expansion variable, also a multiple of it, is no term of the series
+      return null;
+    }
     if (b.has(e -> e instanceof ASTSeriesData, true) || !isAnalyticTerm(b)
         || hasExponentialOfPolynomialAtInfinity(b)) {
       // E^SeriesData(...) at an essential singularity stays a summand of its own
@@ -3108,6 +3114,39 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return null;
     }
     return plusPS(bSeries);
+  }
+
+  /**
+   * The equation <code>lhs == rhs</code> beside this series in a sum, with each side which depends
+   * on the expansion variable expanded into a series one order beyond this series, so that its
+   * <code>Normal()</code> keeps the terms of the order of this series.
+   *
+   * @param equation the equation summand
+   * @return the equation with expanded sides, or {@link F#NIL} if it isn't an equation in the
+   *         expansion variable at a finite point or no side can be expanded
+   */
+  public @AllowNIL IExpr equationWithSeriesSides(IExpr equation, EvalEngine engine) {
+    if (!equation.isAST(S.Equal, 3) || equation.isFree(expansionVariable)
+        || expansionPoint.isDirectedInfinity() || puiseuxDenominator != 1
+        || equation.has(e -> e instanceof ASTSeriesData, true)) {
+      return F.NIL;
+    }
+    IExpr[] sides = new IExpr[2];
+    boolean expanded = false;
+    for (int i = 0; i < 2; i++) {
+      IExpr side = equation.getAt(i + 1);
+      sides[i] = side;
+      if (!side.isFree(expansionVariable) && isAnalyticTerm(side)) {
+        // seriesDataRecursive(..., n, ...) truncates at the power n+1
+        ASTSeriesData series = seriesDataRecursive(side, expansionVariable, expansionPoint,
+            truncateOrder, engine);
+        if (series != null) {
+          sides[i] = series;
+          expanded = true;
+        }
+      }
+    }
+    return expanded ? F.Equal(sides[0], sides[1]) : F.NIL;
   }
 
   /**

@@ -891,6 +891,23 @@ public class StatisticsDiscreteDistributions {
       return F.NIL;
     }
 
+    // CPD-OFF generated distribution formulas with matching boilerplate
+    @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST2()) {
+        IExpr n = dist.arg1();
+        IExpr m = dist.arg2();
+        // the upper tail as a regularized incomplete beta function, not as 1 - CDF:
+        // Piecewise({{BetaRegularized(m, 1 + Floor(#), n - Floor(#)), 0 <= # < n}, {1, # < 0}}, 0) &
+        return callFunction(F.Function(F.Piecewise(F.list(
+            F.list(F.BetaRegularized(m, F.Plus(F.C1, F.Floor(F.Slot1)), F.Subtract(n, F.Floor(F.Slot1))),
+                F.And(F.LessEqual(F.C0, F.Slot1), F.Less(F.Slot1, n))),
+            F.list(F.C1, F.Less(F.Slot1, F.C0))), F.C0)), k);
+      }
+      return F.NIL;
+    }
+    // CPD-ON
+
     @Override
     public @AllowNIL IExpr centralMoment(IAST dist, IExpr m, EvalEngine engine) {
       // CPD-OFF generated distribution formulas with matching boilerplate
@@ -2025,6 +2042,23 @@ public class StatisticsDiscreteDistributions {
                 F.Piecewise(F.list(F.list(F.GammaRegularized(F.Plus(F.C1, F.Floor(F.Slot1)), p),
                     F.GreaterEqual(F.Slot1, F.C0))), F.C0)); // $$;
         return callFunction(function, k);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr survivalFunction(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST1()) {
+        IExpr p = dist.arg1();
+        if (isNonPositiveParameter(p, dist)) {
+          return F.NIL;
+        }
+        // the upper tail as a lower incomplete gamma function, not as 1 - CDF:
+        // Piecewise({{GammaRegularized(1 + Floor(#), 0, p), # >= 0}}, 1) &
+        return callFunction(F.Function(F.Piecewise(
+            F.list(F.list(F.GammaRegularized(F.Plus(F.C1, F.Floor(F.Slot1)), F.C0, p),
+                F.GreaterEqual(F.Slot1, F.C0))),
+            F.C1)), k);
       }
       return F.NIL;
     }

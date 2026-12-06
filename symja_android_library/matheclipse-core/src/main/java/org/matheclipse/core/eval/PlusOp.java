@@ -237,11 +237,23 @@ public final class PlusOp {
     seriesFolded = true;
     boolean folded = false;
     Iterator<Entry<IExpr, IExpr>> iterator = plusMap.entrySet().iterator();
+    // equations whose sides were expanded beside the series
+    java.util.List<IExpr> equations = new java.util.ArrayList<IExpr>();
     try {
       while (iterator.hasNext()) {
         Entry<IExpr, IExpr> entry = iterator.next();
         final IExpr key = entry.getKey();
         final IExpr value = entry.getValue();
+        if (value.isOne() && key.isAST(S.Equal, 3)) {
+          IExpr equation = ((ASTSeriesData) numberValue).equationWithSeriesSides(key,
+              EvalEngine.get());
+          if (equation.isPresent()) {
+            equations.add(equation);
+            iterator.remove();
+            folded = true;
+            continue;
+          }
+        }
         IExpr term = value.isOne() ? key : F.eval(F.Times(value, key));
         ASTSeriesData merged = ((ASTSeriesData) numberValue).plusExpr(term);
         if (merged != null) {
@@ -256,6 +268,9 @@ public final class PlusOp {
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       // leave the remaining terms in plusMap; numberValue already holds what was absorbed
+    }
+    for (IExpr equation : equations) {
+      addMerge(equation, F.C1);
     }
     return folded;
   }

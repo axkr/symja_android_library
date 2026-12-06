@@ -24,6 +24,7 @@ import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.Validate;
@@ -3465,6 +3466,12 @@ public class StatisticsFunctions {
       if (x.isList()) {
         return ((IAST) x).mapThread(ast, 2);
       }
+      if (dist.isAST(S.ReliabilityDistribution)) {
+        IExpr hazard = survivalPieceHazard(dist, x, engine);
+        if (hazard.isPresent()) {
+          return hazard;
+        }
+      }
       IExpr pdf = engine.evaluate(F.PDF(dist, x));
       if (pdf.isAST(S.PDF)) {
         return F.NIL;
@@ -3481,6 +3488,37 @@ public class StatisticsFunctions {
         }
       }
       return F.Divide(pdf, survival);
+    }
+
+    /** The time limit of the simplification of a hazard function in milliseconds. */
+    private static final long HAZARD_SIMPLIFY_MILLIS = 2000;
+
+    /**
+     * The hazard <code>-S'(t)/S(t)</code> on the piece of a survival function
+     * <code>Piecewise({{1, before}}, S(t))</code>, and 0 before it. The density of such a system is 0
+     * at its breakpoint, but the hazard there is the value of the piece which holds at it.
+     *
+     * @return {@link F#NIL} if the survival function hasn't this form
+     */
+    private static @AllowNIL IExpr survivalPieceHazard(IAST dist, IExpr x, EvalEngine engine) {
+      ISymbol t = F.Dummy("t");
+      IExpr survival = engine.evaluate(F.SurvivalFunction(dist, t));
+      if (!survival.isAST(S.Piecewise, 3) || !survival.first().isList1()
+          || !survival.first().first().isList2() || !survival.first().first().first().isOne()) {
+        return F.NIL;
+      }
+      IExpr before = survival.first().first().second();
+      IExpr s = survival.second();
+      IExpr quotient = engine.evaluate(F.Times(F.CN1, F.D(s, t), F.Power(s, F.CN1)));
+      // the survival function of a large system has many terms: Simplify only for a while
+      IExpr hazard = TimeLimits.callOrNil(engine, () -> engine.evaluate(F.Simplify(quotient)),
+          HAZARD_SIMPLIFY_MILLIS).orElse(quotient);
+      // -S'/S is continuous at the breakpoint, where its value is the one of the piece
+      IExpr from = before.isAST(S.LessEqual, 3) && before.first().equals(t)
+          ? F.GreaterEqual(t, before.second())
+          : engine.evaluate(F.Not(before));
+      IExpr function = F.Piecewise(F.list(F.list(hazard, from)), F.C0);
+      return engine.evaluate(F.subst(function, t, x));
     }
 
     /**

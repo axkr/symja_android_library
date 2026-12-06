@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -621,10 +622,37 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
    *
    * @return {@link F#NIL} when the specification asks for anything else
    */
-  private static IExpr atomPart(IExpr atom, IAST ast, int pos, EvalEngine engine) {
+  /**
+   * The part <code>partAST</code> of the atom <code>atom</code>: its head for the position 0, its
+   * head without arguments for <code>All</code>, and else a message.
+   *
+   * @return {@link F#NIL} after a message
+   */
+  private static @AllowNIL IExpr partOfAtom(IExpr atom, IAST partAST, EvalEngine engine) {
+    IExpr headOfAtom = atomPart(atom, partAST, 2, engine);
+    if (headOfAtom.isPresent()) {
+      return headOfAtom;
+    }
+    final IExpr spec = engine.evaluate(partAST.arg2());
+    if (spec.isAST(S.Span) && spec.argSize() >= 1) {
+      // Cannot take positions `1` through `2` in `3`.
+      return Errors.printMessage(S.Part, "take",
+          F.list(spec.first(), spec.argSize() >= 2 ? spec.second() : S.All, atom), engine);
+    }
+    // Part specification `1` is longer than depth of object.
+    return Errors.printMessage(S.Part, "partd", F.list(partAST), engine);
+  }
+
+  private static @AllowNIL IExpr atomPart(IExpr atom, IAST ast, int pos, EvalEngine engine) {
     IExpr result = atom;
     for (int i = pos; i < ast.size(); i++) {
-      if (engine.evaluate(ast.get(i)).toIntDefault() != 0) {
+      final IExpr spec = engine.evaluate(ast.get(i));
+      if (spec == S.All) {
+        // All takes every part of an atom, which has none: the head without arguments, and the
+        // remaining specifications have nothing to be mapped over
+        return engine.evaluate(F.headAST0(result.head()));
+      }
+      if (spec.toIntDefault() != 0) {
         return F.NIL;
       }
       result = result.head();
@@ -914,6 +942,14 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
           return takeMessage(arg2, start, last, arg1, head, engine);
         }
         IAST target = partTarget(arg1.get(i));
+        if (target.isNIL() && !arg1.isAssociation()) {
+          // an atom element: All or 0 of it
+          IExpr headOfAtom = atomPart(arg1.get(i), ast, p1, engine);
+          if (headOfAtom.isPresent()) {
+            result.append(headOfAtom);
+            continue;
+          }
+        }
         if (target.isPresent()) {
           if (arg1.isAssociation()) {
             IAST rule = (IAST) arg1.getRule(i);
@@ -1051,13 +1087,8 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
         if (arg1.isSparseArray()) {
           return sparseEvaluate(evaledAST, (ISparseArray) arg1, engine).orElse(evaledAST);
         }
-        if (ast.size() == 3 && ast.arg2().isZero()) {
-          return arg1.head();
-        }
-        // Part specification `1` is longer than depth of object.
-        Errors.printMessage(S.Part, "partd", F.list(evaledAST), engine);
-        // return the evaluated result:
-        return evaledAST;
+        // return the evaluated result after a message:
+        return partOfAtom(arg1, evaledAST, engine).orElse(evaledAST);
       }
     } else {
       arg1 = ast.arg1();
@@ -1088,12 +1119,8 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
               return Errors.printMessage(S.Part, "partw", F.list(ast.arg2(), arg1), engine);
             }
           }
-          if (ast.arg2().isZero()) {
-            return arg1.head();
-          }
         }
-        // Part specification `1` is longer than depth of object.
-        return Errors.printMessage(S.Part, "partd", F.list(ast), engine);
+        return partOfAtom(arg1, ast, engine);
       }
     }
 

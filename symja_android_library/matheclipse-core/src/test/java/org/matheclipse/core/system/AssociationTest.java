@@ -1052,13 +1052,14 @@ public class AssociationTest extends ExprEvaluatorTestCase {
         "<|a->x,b->y,c->z|>");
     check("assoc = <|a -> x, b -> y, c -> z|>", //
         "<|a->x,b->y,c->z|>");
+    // All of the atom x: the head without arguments
     check("Part[assoc,1,All]", //
-        "<|a->x,b->y,c->z|>[[1,All]]");
+        "Symbol()");
 
     check("l = {a,b,c}", //
         "{a,b,c}");
     check("Part[l,1,All]", //
-        "{a,b,c}[[1,All]]");
+        "Symbol()");
   }
 
   @Test

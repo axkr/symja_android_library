@@ -45383,4 +45383,30 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("SetAttributes(fu, Flat); fu(n, k) := nk; fu(m, n) := mn; fu(m, n, k)", //
         "fu(mn,k)");
   }
+
+  /** ArcTanh and ArcTan of small complex arguments and next to the branch points. */
+  @Test
+  public void testArcTanhSmallComplexArgument() {
+    check("z = 3.0*10^-11 + I*2.0*10^-11; Abs(ArcTanh(z)/N(ArcTanh(SetPrecision(z, 40)), 40) - 1) < 10^-15", //
+        "True");
+    check("Abs(ArcTanh(3.0*10^-11)/(3.0*10^-11) - 1) < 10^-15", //
+        "True");
+    check("z = 2.0*10^-11 - I*5.0*10^-12; Abs(ArcTan(z)/N(ArcTan(SetPrecision(z, 40)), 40) - 1) < 10^-15", //
+        "True");
+    check("z = -0.9999997 - I*3.0*10^-7; Abs(ArcTanh(z)/N(ArcTanh(SetPrecision(z, 40)), 40) - 1) < 10^-15", //
+        "True");
+    check("z = 1.0000004 + I*2.0*10^-7; Abs(ArcCoth(z)/N(ArcCoth(SetPrecision(z, 40)), 40) - 1) < 10^-14", //
+        "True");
+    // next to the branch point 1 the squared distance to it underflows
+    // ArcTanh(1 + I*e) is about Log(2/e)/2 + I*Pi/4
+    check("Abs(ArcTanh(1.0 + I*1.0*10^-200) - N(Log(2*10^200)/2 + I*Pi/4)) < 10^-12", //
+        "True");
+    check("Abs(ArcTan(1.0*10^-200 + I) - N(Pi/4 + I*Log(2*10^200)/2)) < 10^-12", //
+        "True");
+    // a large argument off the real axis is close to I*Pi/2*Sign(Im(z))
+    check("{ArcTanh(3.0*10^200 + I*2.0*10^200), ArcTanh(-3.0*10^200 - I*2.0*10^200)}", //
+        "{I*1.5708,I*(-1.5708)}");
+    check("ClearAll(z)", //
+        "");
+  }
 }

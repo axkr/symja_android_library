@@ -134,4 +134,20 @@ public class SystemDistributionsTest extends ExprEvaluatorTestCase {
     check("Abs(Mean(RandomVariate(HypoexponentialDistribution({1, 4}), 4000)) - 5/4) < 0.1", //
         "True");
   }
+
+  /** The hazard of a reliability system is the one of its survival piece, also at 0. */
+  @Test
+  public void testReliabilityHazardFunction() {
+    check("r = ReliabilityDistribution(u && v, {{u, ExponentialDistribution(2)}, {v, ExponentialDistribution(5)}});"
+        + "{HazardFunction(r, 0), HazardFunction(r, 1/3), HazardFunction(r, t), HazardFunction(r, -1)}", //
+        "{7,7,Piecewise({{7,t>=0}},0),0}");
+    check("r = ReliabilityDistribution(u || v, {{u, ExponentialDistribution(2)}, {v, ExponentialDistribution(5)}});"
+        + "HazardFunction(r, 0)", //
+        "0");
+    check("r = ReliabilityDistribution(u && v, {{u, WeibullDistribution(3, 2)}, {v, ExponentialDistribution(1/2)}});"
+        + "{HazardFunction(r, 0), HazardFunction(r, t)}", //
+        "{1/2,Piecewise({{1/8*(4+3*t^2),t>=0}},0)}");
+    check("ClearAll(r)", //
+        "");
+  }
 }
