@@ -70,6 +70,13 @@ public class Errors {
   }
 
   /**
+   * The template of <code>DiscreteRiccatiSolve::nosol</code>; the <code>General::nosol</code> of
+   * {@link #MESSAGES} has another text.
+   */
+  public static final String DISCRETE_RICCATI_NOSOL =
+      "The matrix equation has no stabilizing solution.";
+
+  /**
    * Contains pairwise an error or warning messages shortcut and the corresponding message template
    * printed for that shortcut.
    */
@@ -510,8 +517,12 @@ public class Errors {
       "mseqs",
       "Sequence specification or a list of sequence specifications expected at position `1` in `2`.", //
       "nalph", "The alphabet `1` is not known or not available.", //
+      "nargmp", "The argument `1` should be a matrix pair in the form {m, a}.", //
+      "nargmp1",
+      "The argument `1` should be a matrix pair in the form {m, a} or a matrix triple in the form {m, a, b}.", //
       "nas", "The argument `1` is not a string.", //
       "natt", "The `1` is not attained at any point satisfying the constraints.", //
+      "ncsol", "Cannot compute a stabilizing solution to the matrix equation.", //
       "near1", "`1` is neither a list of real points nor a valid list of rules.", //
       "needsjdk",
       "For compiling functions, Symja needs to be executed on a Java Development Kit with javax.tools.JavaCompiler installed.", //
@@ -524,6 +535,7 @@ public class Errors {
       "nddc",
       "The system `1` contains a nonreal constant `2`. With the domain `3` specified, all constants should be real.", //
       "ndimv", "There is no `1`-dimensional `2` for the `3`-dimensional vector `4`.", //
+      "ndims", "The arguments `1` and `2` have incorrect dimensions.", //
       "ndnum", "Encountered non-numerical value for a derivative at `1` == `2`.", //
       "ndsz",
       "At `1` == `2`, step size is effectively zero; singularity or stiff system suspected.", //
