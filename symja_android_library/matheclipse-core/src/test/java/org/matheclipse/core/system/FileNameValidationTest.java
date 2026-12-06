@@ -117,8 +117,9 @@ public class FileNameValidationTest extends ExprEvaluatorTestCase {
         "");
     check("DirectoryName(\"u//v/w.m\", OperatingSystem -> \"MacOSX\")", //
         "u/v/");
+    // without the option the host's separator spells the result
     check("DirectoryName(File(\"u/v/w.m\"), 2)", //
-        "u/");
+        "u" + java.io.File.separator);
     // no other option
     check("DirectoryName(\"u/v/w.m\", Method -> 1)", //
         "DirectoryName(u/v/w.m,Method->1)");
