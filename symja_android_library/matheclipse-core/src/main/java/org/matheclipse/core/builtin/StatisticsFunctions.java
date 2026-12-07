@@ -67,6 +67,7 @@ import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.reflection.system.BinLists;
 import org.matheclipse.core.reflection.system.NSum;
+import org.matheclipse.core.reflection.system.TemporalData;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
 import org.matheclipse.external.fastutil.ints.IntList;
 
@@ -109,6 +110,8 @@ public class StatisticsFunctions {
       S.Covariance.setEvaluator(new Covariance());
       S.DistributionParameterAssumptions.setEvaluator(new DistributionParameterAssumptions());
       S.DistributionParameterQ.setEvaluator(new DistributionParameterQ());
+      S.DistributionDomain
+          .setEvaluator(new org.matheclipse.core.reflection.system.DistributionDomain());
       S.EstimatedDistribution.setEvaluator(new EstimatedDistribution());
       S.FindDistributionParameters.setEvaluator(new FindDistributionParameters());
       S.DistributionFitTest
@@ -131,6 +134,8 @@ public class StatisticsFunctions {
           .setEvaluator(new org.matheclipse.core.reflection.system.RandomFunction());
       S.TemporalData.setEvaluator(new org.matheclipse.core.reflection.system.TemporalData());
       S.TimeSeries.setEvaluator(new org.matheclipse.core.reflection.system.TimeSeries());
+      S.EventSeries.setEvaluator(new org.matheclipse.core.reflection.system.EventSeries());
+      org.matheclipse.core.reflection.system.TemporalOperations.initialize();
       S.WienerProcess.setEvaluator(
           new org.matheclipse.core.builtin.StochasticProcesses.WienerProcess());
       S.OrnsteinUhlenbeckProcess.setEvaluator(
@@ -3265,6 +3270,11 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr argument, EvalEngine engine) {
+      // the mean of temporal data is the mean of the values of all its paths
+      IAST temporalValues = TemporalData.allValues(argument, engine);
+      if (temporalValues.isPresent()) {
+        return F.Mean(temporalValues);
+      }
       // the mean of a dataset is the mean of its rows - see IASTDataset#normalizeDataset
       final IExpr arg1 = IASTDataset.normalizeDataset(argument);
       try {
@@ -3297,7 +3307,7 @@ public class StatisticsFunctions {
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (dimensions.size() >= 2) {
-          return F.ArrayReduce(S.Variance, arg1, F.C1);
+          return F.ArrayReduce(S.Mean, arg1, F.C1);
         }
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
@@ -3380,6 +3390,8 @@ public class StatisticsFunctions {
       }
       IExpr condition = engine.evaluate(assumptions);
       if (condition.isFalse()) {
+        // prints the message of the distribution about the invalid parameter, if it has one
+        distribution.checkParameters(dist);
         return S.False;
       }
       return S.True;

@@ -759,26 +759,223 @@ public class ClusteringFunctions {
       return total / points.size();
     }
 
+    /** The criteria <code>CriterionFunction</code> chooses the number of clusters by. */
+    private static final String[] CRITERIA = {"Silhouette", "CalinskiHarabasz", "DaviesBouldin",
+        "Dunn", "StandardDeviation", "RSquared"};
+
+    private static final int SILHOUETTE = 0, CALINSKI_HARABASZ = 1, DAVIES_BOULDIN = 2, DUNN = 3,
+        STANDARD_DEVIATION = 4, R_SQUARED = 5;
+
+    /** The centroid of each cluster. */
+    private static double[][] centroids(double[][] values, List<int[]> clusters) {
+      int dimension = values[0].length;
+      double[][] result = new double[clusters.size()][dimension];
+      for (int c = 0; c < clusters.size(); c++) {
+        for (int i : clusters.get(c)) {
+          for (int d = 0; d < dimension; d++) {
+            result[c][d] += values[i][d];
+          }
+        }
+        for (int d = 0; d < dimension; d++) {
+          result[c][d] /= clusters.get(c).length;
+        }
+      }
+      return result;
+    }
+
+    private static double squaredDistance(double[] u, double[] v) {
+      double sum = 0.0;
+      for (int d = 0; d < u.length; d++) {
+        sum += (u[d] - v[d]) * (u[d] - v[d]);
+      }
+      return sum;
+    }
+
     /**
-     * The largest mean silhouette width of the partitions into <code>2 .. maxK</code> clusters, and
-     * the partition which has it.
+     * How well a partition separates the points, larger is better:
      *
-     * @param threshold only a partition with a larger width is returned
-     * @return the width and the partition, or <code>null</code> if no partition exceeds the
+     * <ul>
+     * <li>the mean silhouette width
+     * <li>the Calinski-Harabasz index, the variance between the cluster centroids over the
+     * variance within the clusters, each divided by its degrees of freedom
+     * <li>the negative Davies-Bouldin index, the mean over the clusters of the largest ratio of the
+     * spreads of two clusters to the distance of their centroids
+     * <li>the Dunn index, the least distance between points of different clusters over the
+     * largest distance within a cluster
+     * </ul>
+     */
+    private static double score(int criterion, List<IndexedPoint> points, List<int[]> clusters,
+        DistanceMeasure measure, EvalEngine engine) {
+      if (criterion == SILHOUETTE) {
+        return silhouette(points, clusters, measure, engine);
+      }
+      double[][] values = new double[points.size()][];
+      for (IndexedPoint p : points) {
+        values[p.index] = p.values();
+      }
+      int k = clusters.size();
+      int n = values.length;
+      if (criterion == CALINSKI_HARABASZ) {
+        double[][] centroids = centroids(values, clusters);
+        double[] mean = centroids(values, java.util.Collections.singletonList(
+            java.util.stream.IntStream.range(0, n).toArray()))[0];
+        double between = 0.0;
+        double within = 0.0;
+        for (int c = 0; c < k; c++) {
+          between += clusters.get(c).length * squaredDistance(centroids[c], mean);
+          for (int i : clusters.get(c)) {
+            within += squaredDistance(values[i], centroids[c]);
+          }
+        }
+        if (within == 0.0) {
+          return Double.POSITIVE_INFINITY;
+        }
+        return (between / (k - 1)) / (within / (n - k));
+      }
+      if (criterion == DAVIES_BOULDIN) {
+        double[][] centroids = centroids(values, clusters);
+        double[] spread = new double[k];
+        for (int c = 0; c < k; c++) {
+          for (int i : clusters.get(c)) {
+            spread[c] += measure.compute(values[i], centroids[c]);
+          }
+          spread[c] /= clusters.get(c).length;
+        }
+        double sum = 0.0;
+        for (int c = 0; c < k; c++) {
+          double worst = 0.0;
+          for (int d = 0; d < k; d++) {
+            if (d != c) {
+              double distance = measure.compute(centroids[c], centroids[d]);
+              worst = Math.max(worst, distance > 0.0 ? (spread[c] + spread[d]) / distance
+                  : Double.POSITIVE_INFINITY);
+            }
+          }
+          sum += worst;
+        }
+        return -sum / k;
+      }
+      // Dunn
+      int[] clusterOf = new int[n];
+      for (int c = 0; c < k; c++) {
+        for (int i : clusters.get(c)) {
+          clusterOf[i] = c;
+        }
+      }
+      double separation = Double.POSITIVE_INFINITY;
+      double diameter = 0.0;
+      for (int i = 0; i < n; i++) {
+        engine.checkTimeLimit();
+        for (int j = i + 1; j < n; j++) {
+          double distance = measure.compute(values[i], values[j]);
+          if (clusterOf[i] == clusterOf[j]) {
+            diameter = Math.max(diameter, distance);
+          } else {
+            separation = Math.min(separation, distance);
+          }
+        }
+      }
+      return diameter > 0.0 ? separation / diameter : Double.POSITIVE_INFINITY;
+    }
+
+    /**
+     * The best score of the partitions into <code>2 .. maxK</code> clusters, and the partition
+     * which has it.
+     *
+     * @param criterion one of {@link #SILHOUETTE}, {@link #CALINSKI_HARABASZ},
+     *        {@link #DAVIES_BOULDIN} and {@link #DUNN}
+     * @param threshold only a partition with a larger score is returned
+     * @return the score and the partition, or <code>null</code> if no partition exceeds the
      *         threshold
      */
     private static Map.Entry<Double, List<int[]>> widestPartition(List<IndexedPoint> points,
-        int maxK, boolean exactLine, DistanceMeasure measure, double threshold,
+        int maxK, boolean exactLine, DistanceMeasure measure, double threshold, int criterion,
         EvalEngine engine) {
       LinePartitions line = exactLine && maxK > 1 ? new LinePartitions(points, maxK, engine) : null;
       Map.Entry<Double, List<int[]>> best = null;
       double bestWidth = threshold;
       for (int c = 2; c <= maxK; c++) {
         List<int[]> clusters = partition(points, c, line, measure);
-        double width = silhouette(points, clusters, measure, engine);
+        if ((criterion == CALINSKI_HARABASZ || criterion == DAVIES_BOULDIN)
+            && clusters.stream().anyMatch(cluster -> cluster.length < 2)) {
+          // a single point has no spread, so both indices would always prefer to split it off
+          continue;
+        }
+        double width = score(criterion, points, clusters, measure, engine);
         if (width > bestWidth) {
           bestWidth = width;
           best = new AbstractMap.SimpleImmutableEntry<Double, List<int[]>>(width, clusters);
+        }
+      }
+      return best;
+    }
+
+    /**
+     * The sum of the squared distances of the points to the centroids of their clusters.
+     */
+    private static double withinSquares(List<IndexedPoint> points, List<int[]> clusters) {
+      double[][] values = new double[points.size()][];
+      for (IndexedPoint p : points) {
+        values[p.index] = p.values();
+      }
+      double[][] centroids = centroids(values, clusters);
+      double sum = 0.0;
+      for (int c = 0; c < clusters.size(); c++) {
+        for (int i : clusters.get(c)) {
+          sum += squaredDistance(values[i], centroids[c]);
+        }
+      }
+      return sum;
+    }
+
+    /**
+     * The partition at the elbow of a criterion which improves with every further cluster: the
+     * pooled standard deviation within the clusters, <code>Sqrt(W(k) / (n-k))</code>, or the
+     * fraction <code>1 - W(k)/W(1)</code> of the variance the clusters explain, where
+     * <code>W(k)</code> is the sum of squares within <code>k</code> clusters. Both are compared on a
+     * logarithmic scale, which doesn't depend on the scale of the points: the elbow is the number of
+     * clusters <code>k</code> whose factor of improvement over <code>k-1</code> clusters is largest
+     * compared with the factor <code>k+1</code> clusters bring.
+     *
+     * @param criterion {@link #STANDARD_DEVIATION} or {@link #R_SQUARED}
+     * @return the score and the partition, or <code>null</code> for fewer than 3 possible numbers
+     *         of clusters
+     */
+    private static Map.Entry<Double, List<int[]>> elbowPartition(List<IndexedPoint> points,
+        int maxK, boolean exactLine, DistanceMeasure measure, int criterion, EvalEngine engine) {
+      final int n = points.size();
+      // one more cluster than maxK, to see the improvement after maxK
+      final int lastK = Math.min(maxK + 1, n - 1);
+      if (lastK < 3) {
+        return null;
+      }
+      LinePartitions line = exactLine ? new LinePartitions(points, lastK, engine) : null;
+      List<List<int[]>> partitions = new ArrayList<List<int[]>>(lastK + 1);
+      double[] within = new double[lastK + 1];
+      for (int k = 1; k <= lastK; k++) {
+        engine.checkTimeLimit();
+        List<int[]> clusters = partition(points, k, line, measure);
+        partitions.add(clusters);
+        within[k] = withinSquares(points, clusters);
+      }
+      if (within[1] == 0.0) {
+        return null;
+      }
+      // the logarithm of the criterion; clusters of coincident points have no spread at all
+      double floor = 1.0e-12 * within[1];
+      double[] value = new double[lastK + 1];
+      for (int k = 1; k <= lastK; k++) {
+        value[k] = criterion == STANDARD_DEVIATION
+            ? 0.5 * Math.log((within[k] + floor) / (n - k))
+            : Math.log(within[k] + floor);
+      }
+      Map.Entry<Double, List<int[]>> best = null;
+      for (int k = 2; k < lastK && k <= maxK; k++) {
+        // a partition worse than the one with a cluster less brings no improvement
+        double score = (value[k - 1] - value[k]) - Math.max(0.0, value[k] - value[k + 1]);
+        if (best == null || score > best.getKey()) {
+          best = new AbstractMap.SimpleImmutableEntry<Double, List<int[]>>(score,
+              partitions.get(k - 1));
         }
       }
       return best;
@@ -855,6 +1052,7 @@ public class ClusteringFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       String method = "";
+      int criterion = SILHOUETTE;
       DistanceMeasure measure = new EuclideanDistance();
       try {
         if (ast.arg1().isList() && ast.arg1().size() > 1) {
@@ -868,8 +1066,18 @@ public class ClusteringFunctions {
             if (option.isPresent()) {
               method = option.toString();
             }
+            option = options.getOption(S.CriterionFunction);
+            if (option.isPresent() && option != S.Automatic) {
+              criterion = option.isString()
+                  ? Arrays.asList(CRITERIA).indexOf(option.toString())
+                  : -1;
+              if (criterion < 0) {
+                // Argument `1` is not a valid criterion.
+                return Errors.printMessage(ast.topHead(), "nocrit", F.list(option), engine);
+              }
+            }
             option = options.getOption(S.DistanceFunction);
-            if (option.isPresent()) {
+            if (option.isPresent() && option != S.Automatic) {
               measure = null;
               if (option.isBuiltInSymbol()) {
                 IEvaluator distanceEvaluator = ((IBuiltInSymbol) option).getEvaluator();
@@ -960,13 +1168,25 @@ public class ClusteringFunctions {
           // the number of clusters with the largest mean silhouette width, if that is clearly
           // larger than the width of evenly spread points
           final int maxK = Math.min(MAX_AUTOMATIC_CLUSTERS, Math.min(distinct, points.size() - 1));
-          Map.Entry<Double, List<int[]>> best =
-              widestPartition(points, maxK, exactLine, measure, MIN_SILHOUETTE, engine);
+          Map.Entry<Double, List<int[]>> best = widestPartition(points, maxK, exactLine, measure,
+              MIN_SILHOUETTE, SILHOUETTE, engine);
           if (best != null) {
-            Map.Entry<Double, List<int[]>> reference =
-                widestPartition(evenlySpread(points), maxK, exactLine, measure, 0.0, engine);
+            Map.Entry<Double, List<int[]>> reference = widestPartition(evenlySpread(points), maxK,
+                exactLine, measure, 0.0, SILHOUETTE, engine);
             if (reference != null && best.getKey() <= reference.getKey() + MIN_SILHOUETTE_GAIN) {
               best = null;
+            }
+          }
+          if (best != null && criterion != SILHOUETTE) {
+            // the silhouette widths decide whether the points have a cluster structure at all, the
+            // criterion how many clusters it has
+            Map.Entry<Double, List<int[]>> chosen = criterion == STANDARD_DEVIATION
+                || criterion == R_SQUARED
+                    ? elbowPartition(points, maxK, exactLine, measure, criterion, engine)
+                    : widestPartition(points, maxK, exactLine, measure, Double.NEGATIVE_INFINITY,
+                        criterion, engine);
+            if (chosen != null) {
+              best = chosen;
             }
           }
           return clustersToList(best == null ? partition(points, 1, null, measure) : best.getValue(),
@@ -981,6 +1201,12 @@ public class ClusteringFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_5;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.CriterionFunction, S.Automatic),
+          F.Rule(S.DistanceFunction, S.Automatic), F.Rule(S.Method, S.Automatic)));
     }
   }
 

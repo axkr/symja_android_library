@@ -47,6 +47,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractArg1;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.eval.interfaces.IObjectArithmetic;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
@@ -2151,6 +2152,17 @@ public final class BooleanFunctions {
       if (ast.size() > 2) {
         IExpr.COMPARE_TERNARY b = IExpr.COMPARE_TERNARY.UNDECIDABLE;
         if (ast.isAST2()) {
+          IObjectArithmetic arithmetic = IObjectArithmetic.of(ast.arg1());
+          if (arithmetic == null) {
+            arithmetic = IObjectArithmetic.of(ast.arg2());
+          }
+          if (arithmetic != null) {
+            // objects of an optional module, such as music objects, compare in their own way
+            IExpr result = arithmetic.equal(ast.arg1(), ast.arg2(), engine);
+            if (result.isPresent()) {
+              return result;
+            }
+          }
           return equalNIL(ast.arg1(), ast.arg2(), engine);
         }
         // a chain is True only if every pair is equal; an undecided pair keeps all arguments
@@ -4002,17 +4014,35 @@ public final class BooleanFunctions {
     }
 
     protected boolean flattenListRecursive(IAST ast, IASTAppendable result, EvalEngine engine) {
+      // the non-number arguments collected so far, to drop repeated ones in linear time
+      java.util.Set<IExpr> seen = new java.util.HashSet<IExpr>();
+      for (int i = 1; i < result.size(); i++) {
+        if (!result.get(i).isNumber()) {
+          seen.add(result.get(i));
+        }
+      }
+      return flattenListRecursive(ast, result, seen, engine);
+    }
+
+    private boolean flattenListRecursive(IAST ast, IASTAppendable result, java.util.Set<IExpr> seen,
+        EvalEngine engine) {
       boolean evaled = false;
       for (int i = 1; i < ast.size(); i++) {
         final IExpr arg = ast.get(i);
         if (arg.isSparseArray()) {
           // the stored values, and the background where an element isn't stored
+          int before = result.size();
           appendSparseArrayValues((ISparseArray) arg, result);
+          for (int j = before; j < result.size(); j++) {
+            if (!result.get(j).isNumber()) {
+              seen.add(result.get(j));
+            }
+          }
           evaled = true;
           continue;
         }
         if (arg.isNumericArray()) {
-          flattenListRecursive((IAST) arg.normal(false), result, engine);
+          flattenListRecursive((IAST) arg.normal(false), result, seen, engine);
           evaled = true;
           continue;
         }
@@ -4020,12 +4050,23 @@ public final class BooleanFunctions {
         if (dim >= 0) {
           IExpr normal = arg.normal(false);
           if (normal.isList()) {
-            flattenListRecursive((IAST) normal, result, engine);
+            flattenListRecursive((IAST) normal, result, seen, engine);
             evaled = true;
             continue;
           }
         } else if (arg.isListOrAssociation()) {
-          flattenListRecursive((IAST) arg, result, engine);
+          flattenListRecursive((IAST) arg, result, seen, engine);
+          evaled = true;
+          continue;
+        }
+        if (arg.isAST(result.head()) && arg.argSize() > 0) {
+          // Max(Max(a,b),c) is Max(a,b,c): the evaluation under the dummy head doesn't flatten it
+          flattenListRecursive((IAST) arg, result, seen, engine);
+          evaled = true;
+          continue;
+        }
+        if (!arg.isNumber() && !seen.add(arg)) {
+          // Max(a,a) is Max(a); numbers are compared anyway
           evaled = true;
           continue;
         }
@@ -4077,7 +4118,8 @@ public final class BooleanFunctions {
       IASTAppendable f = list.remove(x -> x.isInfinity());
       if (f.isPresent()) {
         if (f.isAST0()) {
-          return F.CNInfinity;
+          // all the arguments are Infinity
+          return F.CInfinity;
         }
         list = f;
         evaled = true;

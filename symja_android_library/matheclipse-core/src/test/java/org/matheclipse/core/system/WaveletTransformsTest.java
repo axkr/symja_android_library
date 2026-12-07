@@ -143,6 +143,22 @@ public class WaveletTransformsTest extends ExprEvaluatorTestCase {
         "{{6.75,5.125,2.125,2.625,3.625,4.75}}");
     check("LiftingWaveletTransform(N(Range(24)))[\"Refinement\"]", //
         "3");
+    // data shorter than the filters
+    check("Head(StationaryWaveletPacketTransform({2.,5,1},DaubechiesWavelet(3)))", //
+        "StationaryWaveletPacketTransform");
+    // the cascade algorithm of this scaling function doesn't converge
+    check("Head(WaveletPhi(BiorthogonalSplineWavelet(4,2),0.25))", //
+        "WaveletPhi");
+    // a diverging cascade has no value outside of its support either
+    check("{Head(WaveletPhi(BiorthogonalSplineWavelet(4,2),20.0)), "
+        + "WaveletPhi(BiorthogonalSplineWavelet(4,6),20.0)}", //
+        "{WaveletPhi,0.0}");
+    // the largest sample of a diverging cascade grows fast in the last step
+    check("{Head(WaveletPhi(BiorthogonalSplineWavelet(4,4),0.25)), "
+        + "Head(WaveletPsi(BiorthogonalSplineWavelet(3,1),0.75)), "
+        + "Head(WaveletPhi(BiorthogonalSplineWavelet(4,6),0.25)), "
+        + "Head(WaveletPhi(BiorthogonalSplineWavelet(4,4),0.25,\"Dual\"))}", //
+        "{WaveletPhi,WaveletPsi,Real,Real}");
     check("Simplify(InverseWaveletTransform(LiftingWaveletTransform({{a,b},{c,d}},HaarWavelet(),1,WorkingPrecision->Infinity)))", //
         "{{a,b},{c,d}}");
   }

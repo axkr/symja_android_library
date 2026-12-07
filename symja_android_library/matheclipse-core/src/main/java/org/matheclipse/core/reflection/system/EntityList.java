@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.data.Entities;
+import org.matheclipse.core.data.EntityStoreData;
+import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -28,6 +30,10 @@ public class EntityList extends AbstractFunctionEvaluator {
   public IExpr evaluate(IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     if (arg1.isString()) {
+      IAssociation storeData = EntityStoreData.typeData(arg1.toString(), engine);
+      if (storeData != null) {
+        return EntityStoreData.entityList(arg1.toString(), storeData);
+      }
       return Entities.entityList(arg1.toString(), engine);
     }
 
@@ -36,6 +42,12 @@ public class EntityList extends AbstractFunctionEvaluator {
       IAST entityClass = (IAST) arg1;
       IExpr type = entityClass.arg1();
       IExpr className = entityClass.arg2();
+      if (type.isString()) {
+        IAssociation storeData = EntityStoreData.typeData(type.toString(), engine);
+        if (storeData != null) {
+          return EntityStoreData.classMembers(type.toString(), storeData, className);
+        }
+      }
 
       if (type.isString() && type.toString().equals("Element")) {
         return getElementEntityList(className.toString().toLowerCase(), engine);

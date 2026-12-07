@@ -70,6 +70,12 @@ public class MoleculeFunctionsTest extends AbstractTestCase {
         "{O,H,H}");
     check("BondList(Molecule(\"O\"))", //
         "{Bond({1,2},Single),Bond({1,3},Single)}");
+    check("m = Molecule(\"C=CO\"); {BondQ(m, Bond({2, 1})), BondQ(m, Bond({1, 2}, \"Double\")), "
+        + "BondQ(m, Bond({2, 3}, \"Double\")), BondQ(m, Bond({1, 3})), BondQ(m, {1, 2}), BondQ(x, Bond({1, 2}))}", //
+        "{True,True,False,False,True,False}");
+    check("m = Molecule(\"N#N\"); {BondQ(m, {2, 1}), BondQ(m, Bond({1, 2}, \"Triple\")), "
+        + "BondQ(m, {1, 3}), BondQ(m, {1})}", //
+        "{True,True,False,False}");
   }
 
   @Test

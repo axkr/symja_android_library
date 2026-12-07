@@ -1593,6 +1593,11 @@ public final class LinearAlgebra {
         }
       }
       IExpr arg1 = ast.arg1();
+      IAST tabular = TabularFunctions.dimensions(arg1);
+      if (tabular.isPresent()) {
+        // rows and columns of a table
+        return maximumLevel >= 2 ? tabular : maximumLevel == 1 ? F.list(tabular.arg1()) : F.CEmptyList;
+      }
       // isASTOrAssociation, not isAST: ASTAssociation deliberately reports isAST() == false, so
       // an association fell straight through to the empty list and Dimensions(<|a -> {1, 2}|>)
       // answered {} instead of {1}.

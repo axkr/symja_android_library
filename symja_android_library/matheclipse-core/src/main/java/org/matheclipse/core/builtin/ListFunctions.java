@@ -5469,6 +5469,13 @@ public final class ListFunctions {
       }
       // a QuantityArray is as long as the array it stands for, not as its two arguments
       arg1 = QuantityFunctions.normalizeQuantityArray(arg1);
+      if (arg1.isAST(S.Tabular, 2)) {
+        // a table is as long as its columns
+        IAST dimensions = TabularFunctions.dimensions(arg1);
+        if (dimensions.isPresent()) {
+          return dimensions.arg1();
+        }
+      }
       if (arg1.isAST(S.TemporalData, 5)) {
         // a time series is as long as its list of time stamps
         int pathLength =

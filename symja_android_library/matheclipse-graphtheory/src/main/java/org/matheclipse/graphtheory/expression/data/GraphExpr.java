@@ -17,6 +17,9 @@ import org.jgrapht.graph.DefaultDirectedWeightedGraph;
 import org.jgrapht.graph.DefaultUndirectedGraph;
 import org.jgrapht.graph.DefaultUndirectedWeightedGraph;
 import org.jgrapht.graph.DirectedPseudograph;
+import org.jgrapht.graph.DirectedWeightedPseudograph;
+import org.jgrapht.graph.Pseudograph;
+import org.jgrapht.graph.WeightedPseudograph;
 import org.jgrapht.graph.SimpleGraph;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalAttributes;
@@ -31,6 +34,7 @@ import org.matheclipse.core.interfaces.EdgeListType;
 import org.matheclipse.core.interfaces.IGraphExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.parser.trie.Trie;
@@ -94,6 +98,12 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       }
     }
 
+    EdgeListType edgeListType = edges.isListOfEdges();
+    if (!isWeighted && edgeListType != null
+        && (edges.exists(x -> isTaggedEdge(x)) || hasParallelEdges(edges))) {
+      return (Graph<IExpr, T>) buildGraph(edgeListType, vertices, edges);
+    }
+
     boolean isDirected = false;
     if (edges.argSize() > 0 && edges.arg1().isAST(S.DirectedEdge)) {
       isDirected = true;
@@ -101,15 +111,8 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
 
     final Graph<IExpr, T> graph;
     if (isWeighted) {
-      if (isDirected) {
-        graph =
-            (Graph<IExpr, T>) new org.jgrapht.graph.DefaultDirectedWeightedGraph<IExpr, ExprWeightedEdge>(
-                ExprWeightedEdge.class);
-      } else {
-        graph =
-            (Graph<IExpr, T>) new org.jgrapht.graph.DefaultUndirectedWeightedGraph<IExpr, ExprWeightedEdge>(
-                ExprWeightedEdge.class);
-      }
+      graph = (Graph<IExpr, T>) newWeightedGraph(isDirected,
+          edges.exists(x -> isTaggedEdge(x)) || hasParallelEdges(edges));
     } else {
       if (isDirected) {
         graph = (Graph<IExpr, T>) new org.jgrapht.graph.DefaultDirectedGraph<IExpr, ExprEdge>(
@@ -128,10 +131,8 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       Graph<IExpr, ExprWeightedEdge> weightedGraph = (Graph<IExpr, ExprWeightedEdge>) graph;
       for (int i = 1; i <= edges.argSize(); i++) {
         IAST edgeAST = (IAST) edges.get(i);
-        IExpr source = edgeAST.arg1();
-        IExpr target = edgeAST.arg2();
         IExpr weight = weights.get(i);
-        setWeight(weightedGraph, weightedGraph.addEdge(source, target), F.eval(weight));
+        setWeight(weightedGraph, addWeightedEdge(weightedGraph, edgeAST, i), F.eval(weight));
       }
     } else {
       Graph<IExpr, ExprEdge> unweightedGraph = (Graph<IExpr, ExprEdge>) graph;
@@ -278,12 +279,9 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
     Graph<IExpr, ExprWeightedEdge> g;
     EdgeListType t = arg1.isListOfEdges();
     if (t != null) {
-
-      if (t == EdgeListType.DIRECTED) {
-        g = new DefaultDirectedWeightedGraph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class);
-      } else {
-        g = new DefaultUndirectedWeightedGraph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class);
-      }
+      // tagged and parallel edges need a pseudograph
+      g = newWeightedGraph(t == EdgeListType.DIRECTED,
+          arg1.exists(e -> isTaggedEdge(unwrapEdge(e))) || hasParallelEdges(arg1));
 
       if (vertices.isPresent()) {
         for (int i = 1; i < vertices.size(); i++) {
@@ -292,10 +290,10 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       }
       IAST list = arg1;
       for (int i = 1; i < list.size(); i++) {
-        IAST edge = list.getAST(i);
+        IAST edge = (IAST) unwrapEdge(list.get(i));
         g.addVertex(edge.arg1());
         g.addVertex(edge.arg2());
-        setWeight(g, g.addEdge(edge.arg1(), edge.arg2()), edgeWeight.get(i));
+        setWeight(g, addWeightedEdge(g, edge, i), edgeWeight.get(i));
       }
 
       return newInstance(g);
@@ -321,6 +319,51 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       }
       edge.setExactWeight(weight);
     }
+  }
+
+  /**
+   * A new weighted graph.
+   *
+   * @param directed whether the graph is directed
+   * @param multi whether it has to keep tagged or parallel edges; then it is a pseudograph
+   */
+  private static Graph<IExpr, ExprWeightedEdge> newWeightedGraph(boolean directed,
+      boolean multi) {
+    if (multi) {
+      return directed
+          ? new DirectedWeightedPseudograph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class)
+          : new WeightedPseudograph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class);
+    }
+    return directed
+        ? new DefaultDirectedWeightedGraph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class)
+        : new DefaultUndirectedWeightedGraph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class);
+  }
+
+  /**
+   * Add the <code>k</code>-th edge of the edge list to a weighted graph. In a pseudograph the edge
+   * gets the number <code>k</code>, which tells parallel edges apart, and its tag.
+   *
+   * @return the new edge, or <code>null</code> if it wasn't added
+   */
+  private static ExprWeightedEdge addWeightedEdge(Graph<IExpr, ExprWeightedEdge> graph, IAST edge,
+      int k) {
+    if (graph.getType().isAllowingMultipleEdges()) {
+      ExprWeightedEdge result =
+          new ExprWeightedEdge(k, isTaggedEdge(edge) ? edge.arg3() : null);
+      return graph.addEdge(edge.arg1(), edge.arg2(), result) ? result : null;
+    }
+    return graph.addEdge(edge.arg1(), edge.arg2());
+  }
+
+  /** The tag of an edge of a JGraphT graph, or <code>null</code> if it has none. */
+  public static IExpr edgeTag(Object edge) {
+    if (edge instanceof ExprEdge) {
+      return ((ExprEdge) edge).tag();
+    }
+    if (edge instanceof ExprWeightedEdge) {
+      return ((ExprWeightedEdge) edge).tag();
+    }
+    return null;
   }
 
   /**
@@ -368,19 +411,23 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       IASTAppendable weights, int size) {
     if (edge instanceof ExprWeightedEdge) {
       ExprWeightedEdge weightedEdge = (ExprWeightedEdge) edge;
-      if (type.isDirected()) {
-        edges.append(F.DirectedEdge(weightedEdge.lhs(), weightedEdge.rhs()));
+      IBuiltInSymbol head = type.isDirected() ? S.DirectedEdge : S.UndirectedEdge;
+      if (weightedEdge.tag() != null) {
+        edges.append(
+            F.ternaryAST3(head, weightedEdge.lhs(), weightedEdge.rhs(), weightedEdge.tag()));
       } else {
-        edges.append(F.UndirectedEdge(weightedEdge.lhs(), weightedEdge.rhs()));
+        edges.append(F.binaryAST2(head, weightedEdge.lhs(), weightedEdge.rhs()));
       }
       weights.append(weightedEdge.weightExpr());
     } else if (edge instanceof ExprEdge) {
       ExprEdge exprEdge = (ExprEdge) edge;
       // in a mixed graph the orientation is stored per edge, not per graph
-      if (type.isDirected() && !exprEdge.isUndirected()) {
-        edges.append(F.DirectedEdge(exprEdge.lhs(), exprEdge.rhs()));
+      IBuiltInSymbol head =
+          type.isDirected() && !exprEdge.isUndirected() ? S.DirectedEdge : S.UndirectedEdge;
+      if (exprEdge.tag() != null) {
+        edges.append(F.ternaryAST3(head, exprEdge.lhs(), exprEdge.rhs(), exprEdge.tag()));
       } else {
-        edges.append(F.UndirectedEdge(exprEdge.lhs(), exprEdge.rhs()));
+        edges.append(F.binaryAST2(head, exprEdge.lhs(), exprEdge.rhs()));
       }
     }
   }
@@ -393,7 +440,8 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
    * @param sparseArrayFormat TODO
    */
   public static IAST fullForm(AbstractBaseGraph<IExpr, ?> graph, boolean sparseArrayFormat) {
-    if (sparseArrayFormat) {
+    // an adjacency matrix can't keep the tags of the edges or tell parallel edges apart
+    if (sparseArrayFormat && !hasTaggedEdges(graph) && !hasParallelEdges(graph)) {
 
       IASTAppendable vertexes = vertexToIExpr(graph);
       SparseArrayExpr sparseArray;
@@ -442,29 +490,23 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
 
     final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
     GraphType type = graph.getType();
+    java.util.Map<Long, Integer> multiplicity = new java.util.HashMap<Long, Integer>();
     for (Object edge : graph.edgeSet()) {
-      if (edge instanceof ExprWeightedEdge) {
-        ExprWeightedEdge weightedEdge = (ExprWeightedEdge) edge;
-        IExpr lhs = weightedEdge.lhs();
-        IExpr rhs = weightedEdge.rhs();
-        int from = map.get(lhs);
-        int to = map.get(rhs);
-        trie.put(new int[] {from, to}, F.C1);
-        if (!type.isDirected()) {
-          trie.put(new int[] {to, from}, F.C1);
-        }
-      } else {
-        ExprEdge exprEdge = (ExprEdge) edge;
-        IExpr lhs = exprEdge.lhs();
-        IExpr rhs = exprEdge.rhs();
-        int from = map.get(lhs);
-        int to = map.get(rhs);
-        trie.put(new int[] {from, to}, F.C1);
-        // an undirected edge of a mixed graph counts in both directions
-        if (!type.isDirected() || exprEdge.isUndirected()) {
-          trie.put(new int[] {to, from}, F.C1);
-        }
+      IExprEdge exprEdge = (IExprEdge) edge;
+      int from = map.get(exprEdge.lhs());
+      int to = map.get(exprEdge.rhs());
+      // parallel edges of a multigraph add up
+      multiplicity.merge(((long) from << 32) | to, 1, Integer::sum);
+      // an undirected edge of a mixed graph counts in both directions
+      boolean undirected = !type.isDirected()
+          || (exprEdge instanceof ExprEdge && ((ExprEdge) exprEdge).isUndirected());
+      if (undirected && from != to) {
+        multiplicity.merge(((long) to << 32) | from, 1, Integer::sum);
       }
+    }
+    for (java.util.Map.Entry<Long, Integer> entry : multiplicity.entrySet()) {
+      long key = entry.getKey();
+      trie.put(new int[] {(int) (key >>> 32), (int) key}, F.ZZ(entry.getValue()));
     }
     return new SparseArrayExpr(trie, new int[] {size, size}, F.C0, false);
   }
@@ -483,18 +525,28 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
     }
     HashMap<IExpr, IExpr> hashMap = new HashMap<IExpr, IExpr>();
     if (t.isWeighted()) {
-      // keep the edge weights
-      Graph<IExpr, ExprWeightedEdge> weightedGraph = t.isDirected()
-          ? new DefaultDirectedWeightedGraph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class)
-          : new DefaultUndirectedWeightedGraph<IExpr, ExprWeightedEdge>(ExprWeightedEdge.class);
+      // keep the edge weights, the tags and the parallel edges
+      final boolean multi = t.isAllowingMultipleEdges();
+      Graph<IExpr, ExprWeightedEdge> weightedGraph = newWeightedGraph(t.isDirected(), multi);
       for (IExpr v : graph.vertexSet()) {
         IInteger indexExpr = F.ZZ(newIndex++);
         hashMap.put(v, indexExpr);
         weightedGraph.addVertex(indexExpr);
       }
       Graph<IExpr, ExprWeightedEdge> source = (Graph<IExpr, ExprWeightedEdge>) graph;
+      int id = 1;
       for (ExprWeightedEdge e : source.edgeSet()) {
-        ExprWeightedEdge edge = weightedGraph.addEdge(hashMap.get(e.lhs()), hashMap.get(e.rhs()));
+        IExpr lhs = hashMap.get(e.lhs());
+        IExpr rhs = hashMap.get(e.rhs());
+        ExprWeightedEdge edge;
+        if (multi) {
+          edge = new ExprWeightedEdge(id++, e.tag());
+          if (!weightedGraph.addEdge(lhs, rhs, edge)) {
+            edge = null;
+          }
+        } else {
+          edge = weightedGraph.addEdge(lhs, rhs);
+        }
         if (edge != null) {
           weightedGraph.setEdgeWeight(edge, source.getEdgeWeight(e));
           ExprWeightedEdge.copyExactWeight(e, edge);
@@ -503,9 +555,13 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       return weightedGraph;
     }
     final boolean mixed = isMixedGraph(graph);
+    // tags and parallel edges need a pseudograph
+    final boolean tagged = hasTaggedEdges(graph) || t.isAllowingMultipleEdges();
     Graph<IExpr, ExprEdge> resultGraph;
-    if (mixed) {
+    if (mixed || (tagged && t.isDirected())) {
       resultGraph = new DirectedPseudograph<IExpr, ExprEdge>(ExprEdge.class);
+    } else if (tagged) {
+      resultGraph = new Pseudograph<IExpr, ExprEdge>(ExprEdge.class);
     } else if (t.isDirected()) {
       resultGraph = new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
     } else {
@@ -522,10 +578,11 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
     for (IExprEdge e : edgeSet) {
       IExpr lhs = hashMap.get(e.lhs());
       IExpr rhs = hashMap.get(e.rhs());
-      if (mixed) {
-        // keep the undirected edges of a mixed graph
-        resultGraph.addEdge(lhs, rhs,
-            new ExprEdge(e instanceof ExprEdge && ((ExprEdge) e).isUndirected(), id++));
+      if (mixed || tagged) {
+        // keep the undirected edges of a mixed graph and the tags
+        ExprEdge edge = e instanceof ExprEdge ? (ExprEdge) e : null;
+        resultGraph.addEdge(lhs, rhs, new ExprEdge(edge != null && edge.isUndirected(), id++,
+            edge != null ? edge.tag() : null));
       } else {
         resultGraph.addEdge(lhs, rhs);
       }
@@ -756,6 +813,58 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
     return F.NIL;
   }
 
+  /** Whether <code>edge</code> is <code>DirectedEdge(u, v, tag)</code> or <code>UndirectedEdge(u, v, tag)</code>. */
+  public static boolean isTaggedEdge(IExpr edge) {
+    return edge.argSize() == 3 && (edge.isAST(S.DirectedEdge) || edge.isAST(S.UndirectedEdge));
+  }
+
+  /**
+   * Whether two entries of the edge list <code>edges</code> join the same end points, without a
+   * tag; an undirected edge joins them either way round.
+   */
+  public static boolean hasParallelEdges(IAST edges) {
+    java.util.Set<IExpr> seen = new java.util.HashSet<IExpr>();
+    for (int i = 1; i < edges.size(); i++) {
+      IExpr edge = unwrapEdge(edges.get(i));
+      if (!edge.isAST() || edge.argSize() != 2) {
+        continue;
+      }
+      boolean directed = edge.isRuleAST() || edge.isAST(S.DirectedEdge);
+      IExpr u = edge.first();
+      IExpr v = edge.second();
+      IExpr key = directed || u.compareTo(v) <= 0 ? F.list(F.booleSymbol(directed), u, v)
+          : F.list(F.booleSymbol(directed), v, u);
+      if (!seen.add(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether two edges of <code>graph</code> join the same end points. */
+  public static boolean hasParallelEdges(Graph<IExpr, ?> graph) {
+    return graph.getType().isAllowingMultipleEdges() && hasEdgeCopies(graph);
+  }
+
+  private static <E> boolean hasEdgeCopies(Graph<IExpr, E> graph) {
+    for (E edge : graph.edgeSet()) {
+      if (graph.getAllEdges(graph.getEdgeSource(edge), graph.getEdgeTarget(edge)).size() > 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether an edge of <code>graph</code> carries a tag. */
+  public static boolean hasTaggedEdges(Graph<IExpr, ?> graph) {
+    for (Object edge : graph.edgeSet()) {
+      if (edgeTag(edge) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Test if the graph mixes <code>DirectedEdge</code> and <code>UndirectedEdge</code> entries. Such
    * a graph is stored as a directed pseudograph whose undirected edges carry the
@@ -787,9 +896,15 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
   private static Graph<IExpr, ExprEdge> buildGraph(EdgeListType t, final IAST vertices,
       final IAST edges) {
     final boolean mixed = t == EdgeListType.MIXED;
+    // the edges of an edge-tagged graph may run in parallel, told apart by their tags; parallel
+    // edges without tags stay too, told apart by their position
+    final boolean multi =
+        edges.exists(e -> isTaggedEdge(unwrapEdge(e))) || hasParallelEdges(edges);
     Graph<IExpr, ExprEdge> resultGraph;
-    if (mixed) {
+    if (mixed || (multi && t == EdgeListType.DIRECTED)) {
       resultGraph = new DirectedPseudograph<IExpr, ExprEdge>(ExprEdge.class);
+    } else if (multi) {
+      resultGraph = new Pseudograph<IExpr, ExprEdge>(ExprEdge.class);
     } else if (t == EdgeListType.DIRECTED) {
       resultGraph = new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
     } else {
@@ -805,10 +920,11 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
       IAST edge = (IAST) unwrapEdge(edges.get(i));
       resultGraph.addVertex(edge.arg1());
       resultGraph.addVertex(edge.arg2());
-      if (mixed) {
+      if (mixed || multi) {
         IExpr head = edge.head();
-        boolean undirected = head == S.UndirectedEdge || head == S.TwoWayRule;
-        resultGraph.addEdge(edge.arg1(), edge.arg2(), new ExprEdge(undirected, i));
+        boolean undirected = mixed && (head == S.UndirectedEdge || head == S.TwoWayRule);
+        resultGraph.addEdge(edge.arg1(), edge.arg2(),
+            new ExprEdge(undirected, i, isTaggedEdge(edge) ? edge.arg3() : null));
       } else {
         resultGraph.addEdge(edge.arg1(), edge.arg2());
       }
@@ -886,28 +1002,9 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
   // return new IASTAppendable[] {edges, weights};
   // }
 
+  /** The adjacency matrix of a weighted graph; parallel edges add up. */
   public static IExpr weightedGraphToAdjacencyMatrix(Graph<IExpr, ExprWeightedEdge> g) {
-    Set<IExpr> vertexSet = g.vertexSet();
-    int size = vertexSet.size();
-    IdentityHashMap<IExpr, Integer> map = new IdentityHashMap<IExpr, Integer>();
-    int indx = 1;
-    for (IExpr expr : vertexSet) {
-      map.put(expr, indx++);
-    }
-
-    final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
-
-    for (ExprWeightedEdge edge : g.edgeSet()) {
-      IExpr lhs = edge.lhs();
-      IExpr rhs = edge.rhs();
-      int from = map.get(lhs);
-      int to = map.get(rhs);
-      trie.put(new int[] {from, to}, F.C1);
-      if (g.containsEdge(rhs, lhs)) {
-        trie.put(new int[] {to, from}, F.C1);
-      }
-    }
-    return new SparseArrayExpr(trie, new int[] {size, size}, F.C0, false);
+    return graphToAdjacencyMatrix(g);
   }
 
   public static IExpr weightedGraphToWeightedAdjacencyMatrix(Graph<IExpr, ExprWeightedEdge> g) {
@@ -920,16 +1017,21 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
     }
 
     final Trie<int[], IExpr> trie = Config.TRIE_INT2EXPR_BUILDER.build();
-
+    boolean directed = g.getType().isDirected();
+    // the weights of parallel edges add up; a directed edge gives only its own entry
+    java.util.Map<Long, IExpr> sums = new java.util.LinkedHashMap<Long, IExpr>();
     for (ExprWeightedEdge edge : g.edgeSet()) {
-      IExpr lhs = edge.lhs();
-      IExpr rhs = edge.rhs();
-      int from = map.get(lhs);
-      int to = map.get(rhs);
-      trie.put(new int[] {from, to}, edge.weightExpr());
-      if (g.containsEdge(rhs, lhs)) {
-        trie.put(new int[] {to, from}, edge.weightExpr());
+      int from = map.get(edge.lhs());
+      int to = map.get(edge.rhs());
+      IExpr weight = edge.weightExpr();
+      sums.merge(((long) from << 32) | to, weight, (a, b) -> S.Plus.of(a, b));
+      if (!directed && from != to) {
+        sums.merge(((long) to << 32) | from, weight, (a, b) -> S.Plus.of(a, b));
       }
+    }
+    for (java.util.Map.Entry<Long, IExpr> entry : sums.entrySet()) {
+      long key = entry.getKey();
+      trie.put(new int[] {(int) (key >>> 32), (int) key}, entry.getValue());
     }
     return new SparseArrayExpr(trie, new int[] {size, size}, F.C0, false);
   }
@@ -1080,14 +1182,13 @@ public class GraphExpr<T> extends DataExpr<Graph<IExpr, T>>
   }
 
   /**
-   * Test if the graph is instance of <code>DefaultDirectedWeightedGraph</code> or <code>
-   * DefaultUndirectedWeightedGraph</code>
+   * Test if the graph has edge weights; a weighted multigraph or edge-tagged graph is a weighted
+   * pseudograph.
    *
    * @return <code>true</code> if the graph is a weighted graph
    */
   public boolean isWeightedGraph() {
-    return fData instanceof DefaultDirectedWeightedGraph
-        || fData instanceof DefaultUndirectedWeightedGraph;
+    return fData != null && fData.getType().isWeighted();
   }
 
   @Override

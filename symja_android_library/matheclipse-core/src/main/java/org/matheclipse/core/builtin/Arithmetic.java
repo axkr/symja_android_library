@@ -80,6 +80,7 @@ import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.eval.interfaces.INumeric;
+import org.matheclipse.core.eval.interfaces.IObjectArithmetic;
 import org.matheclipse.core.eval.interfaces.IRewrite;
 import org.matheclipse.core.eval.interfaces.ISetEvaluator;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
@@ -3614,7 +3615,16 @@ public final class Arithmetic {
         }
         if (ast.exists(x -> x instanceof IDataExpr || x.isQuantity() || AroundFunctions.isAround(x)
             || AroundFunctions.isVectorAround(x) || AlgebraicNumberField.isObject(x)
-            || x.isAST(S.QuantityArray, 3))) {
+            || x.isAST(S.QuantityArray, 3) || IObjectArithmetic.isSummand(x))) {
+          final IAST sum = ast;
+          IExpr object = sum.findFirst(x -> {
+            // objects of an optional module, such as music objects, with their own sums
+            IObjectArithmetic arithmetic = IObjectArithmetic.ofSummand(x);
+            return arithmetic == null ? F.NIL : arithmetic.plus(sum, engine);
+          });
+          if (object.isPresent()) {
+            return object;
+          }
           if (ast.exists(x -> x.isAST(S.QuantityArray, 3))) {
             // arrays of quantities add element-wise
             IExpr quantityArrayResult = QuantityFunctions.quantityArrayArithmetic(ast, engine);

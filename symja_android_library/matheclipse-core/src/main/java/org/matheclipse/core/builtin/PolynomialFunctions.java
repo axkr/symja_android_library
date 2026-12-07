@@ -2465,6 +2465,7 @@ public class PolynomialFunctions {
      * @return <code>null</code> if this doesn't apply, else the basis, or {@link F#NIL} if there
      *         is none
      */
+    @AllowNIL
     private IExpr linearSubstitution(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST polys, IAST vars, boolean lex, java.util.Comparator<IInteger[]> monomialOrder) {
       IASTAppendable expanded = F.ListAlloc(polys.argSize());

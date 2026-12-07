@@ -38,9 +38,6 @@ public class GeodesyFunctions {
       S.FindGeoLocation.setEvaluator(new FindGeoLocation());
       S.DMSList.setEvaluator(new DMSList());
       S.FromDMS.setEvaluator(new FromDMS());
-      // S.GeoDistance is implemented in the matheclipse-astro module, which measures it along a
-      // rhumb line with Orekit's LoxodromeArc. The geodesic solver in
-      // org.matheclipse.core.numerics.geodesy stays here and is what FindShortestTour uses.
     }
   }
 
@@ -135,6 +132,11 @@ public class GeodesyFunctions {
           }
         } else if (arg1.isAST(S.Entity, 3)) {
           return entityPosition((IAST) arg1, engine);
+        } else if (arg1.isAST(S.GeoGridPosition, 3)) {
+          double[] latLon = GeodesicFunctions.gridPositionInverse((IAST) arg1);
+          if (latLon != null) {
+            return GeoPositionExpr.newInstance(latLon[0], latLon[1]);
+          }
         }
       }
       return F.NIL;

@@ -105,6 +105,9 @@ public class DateTimeFunctions {
       S.MinDate.setEvaluator(new MinDate());
       S.NextDate.setEvaluator(new NextDate());
       S.PreviousDate.setEvaluator(new PreviousDate());
+      S.RandomDate.setEvaluator(new RandomDate());
+      S.RandomTime.setEvaluator(new RandomTime());
+      S.Tomorrow.setEvaluator(new Tomorrow());
       S.TimeObject.setEvaluator(new TimeObject());
       S.TimeZoneOffset.setEvaluator(new TimeZoneOffset());
       S.UnixTime.setEvaluator(new UnixTime());
@@ -1367,6 +1370,224 @@ public class DateTimeFunctions {
       }
     }
     return Double.NaN;
+  }
+
+  /** <code>Tomorrow</code> - the next day as a day granularity date object. */
+  private static final class Tomorrow extends AbstractSymbolEvaluator {
+
+    @Override
+    public IExpr evaluate(final ISymbol symbol, EvalEngine engine) {
+      return DateObjectExpr.newInstance(
+          LocalDateTime.now().truncatedTo(ChronoUnit.DAYS).plusDays(1), DateGranularity.DAY);
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      // don't set CONSTANT attribute !
+    }
+  }
+
+  /**
+   * The common part of <code>RandomDate</code> and <code>RandomTime</code>: the arguments
+   * <code>(spec, n, DateGranularity -&gt; g)</code>, and a uniformly distributed instant of a
+   * period, truncated to the granularity.
+   */
+  private abstract static class AbstractRandomDate extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      int last = ast.argSize();
+      DateGranularity granularity = null;
+      while (last >= 1 && ast.get(last).isRuleAST()) {
+        IExpr option = ast.get(last);
+        if (option.first() != S.DateGranularity) {
+          return F.NIL;
+        }
+        granularity = toGranularity(option.second());
+        if (granularity == null) {
+          return F.NIL;
+        }
+        last--;
+      }
+      if (last > 2) {
+        return F.NIL;
+      }
+      IExpr spec = last >= 1 ? ast.arg1() : null;
+      IExpr count = last >= 2 ? ast.arg2() : null;
+      if (last == 1 && spec.isInteger() && spec.isPositive()) {
+        // RandomDate(n) - n dates of the default period
+        count = spec;
+        spec = null;
+      }
+      LocalDateTime[] period = period(spec, engine);
+      if (period == null) {
+        return F.NIL;
+      }
+      if (count == null) {
+        return random(period, granularity, engine);
+      }
+      int[] dimensions;
+      if (count.isInteger()) {
+        dimensions = new int[] {count.toIntDefault()};
+      } else if (count.isList()) {
+        dimensions = new int[count.argSize()];
+        for (int i = 0; i < dimensions.length; i++) {
+          dimensions[i] = count.getAt(i + 1).toIntDefault();
+        }
+      } else {
+        return F.NIL;
+      }
+      for (int dimension : dimensions) {
+        if (dimension < 0) {
+          return F.NIL;
+        }
+      }
+      return randomArray(dimensions, 0, period, granularity, engine);
+    }
+
+    private IExpr randomArray(int[] dimensions, int level, LocalDateTime[] period,
+        DateGranularity granularity, EvalEngine engine) {
+      IASTAppendable list = F.ListAlloc(dimensions[level]);
+      for (int i = 0; i < dimensions[level]; i++) {
+        engine.checkTimeLimit();
+        list.append(level + 1 < dimensions.length
+            ? randomArray(dimensions, level + 1, period, granularity, engine)
+            : random(period, granularity, engine));
+      }
+      return list;
+    }
+
+    /**
+     * The period to choose an instant from: <code>{start, end}</code>, the end excluded.
+     *
+     * @param spec <code>null</code> for the default period
+     * @return <code>null</code> if <code>spec</code> is not a valid period
+     */
+    abstract LocalDateTime[] period(IExpr spec, EvalEngine engine);
+
+    /** The result for an instant and a granularity, which may be <code>null</code>. */
+    abstract IExpr toResult(LocalDateTime instant, DateGranularity granularity);
+
+    private IExpr random(LocalDateTime[] period, DateGranularity granularity, EvalEngine engine) {
+      long seconds = period[1].toEpochSecond(ZoneOffset.UTC)
+          - period[0].toEpochSecond(ZoneOffset.UTC);
+      long nanoDifference = period[1].getNano() - period[0].getNano();
+      double random = engine.getRandom().nextDouble();
+      LocalDateTime instant;
+      if (seconds < Long.MAX_VALUE / 1_000_000_000L - 1) {
+        // up to about 292 years the period has a number of nanoseconds that fits a long
+        long nanos = seconds * 1_000_000_000L + nanoDifference;
+        instant = period[0].plusNanos((long) (random * nanos));
+      } else {
+        // a longer period is drawn in seconds; a double keeps them to well below a second
+        double offset = random * (seconds + nanoDifference / 1.0e9);
+        long wholeSeconds = (long) Math.floor(offset);
+        long fraction = (long) ((offset - wholeSeconds) * 1.0e9);
+        instant = period[0].plusSeconds(wholeSeconds).plusNanos(fraction);
+      }
+      if (granularity != null) {
+        instant = granularity.truncate(instant);
+      }
+      return toResult(instant, granularity);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_INFINITY;
+    }
+  }
+
+  /**
+   * <code>RandomDate()</code> - a random date of the current year; <code>RandomDate(date)</code> -
+   * one of the period the <code>DateObject</code> denotes; <code>RandomDate({date1, date2})</code> -
+   * one from the start of <code>date1</code> to the end of <code>date2</code>.
+   * <code>RandomDate(spec, n)</code> gives a list of <code>n</code> dates.
+   */
+  private static final class RandomDate extends AbstractRandomDate {
+
+    @Override
+    LocalDateTime[] period(IExpr spec, EvalEngine engine) {
+      if (spec == null) {
+        LocalDateTime start = DateGranularity.YEAR.truncate(LocalDateTime.now());
+        return new LocalDateTime[] {start, DateGranularity.YEAR.next(start)};
+      }
+      if (spec.isList() && spec.argSize() == 2 && spec.first() instanceof DateObjectExpr
+          && spec.second() instanceof DateObjectExpr) {
+        LocalDateTime start = ((DateObjectExpr) spec.first()).start();
+        LocalDateTime end = ((DateObjectExpr) spec.second()).end();
+        // an end before the start is the same interval written the other way round
+        return end.isBefore(start) ? new LocalDateTime[] {end, start}
+            : new LocalDateTime[] {start, end};
+      }
+      if (spec instanceof DateObjectExpr) {
+        DateObjectExpr date = (DateObjectExpr) spec;
+        return new LocalDateTime[] {date.start(), date.end()};
+      }
+      // First argument `1` is not a valid specification of a time interval.
+      Errors.printMessage(S.RandomDate, "nvintv", F.list(spec), engine);
+      return null;
+    }
+
+    @Override
+    IExpr toResult(LocalDateTime instant, DateGranularity granularity) {
+      return DateObjectExpr.newInstance(instant,
+          granularity == null ? DateGranularity.INSTANT : granularity);
+    }
+  }
+
+  /**
+   * <code>RandomTime()</code> - a random time of the day; <code>RandomTime(time)</code> - one of
+   * the period the time denotes; <code>RandomTime({time1, time2})</code> - one from the start of
+   * <code>time1</code> to the end of <code>time2</code>. <code>RandomTime(spec, n)</code> gives a
+   * list of <code>n</code> times.
+   */
+  private static final class RandomTime extends AbstractRandomDate {
+
+    private static final LocalDate DAY = LocalDate.of(2000, 1, 1);
+
+    @Override
+    LocalDateTime[] period(IExpr spec, EvalEngine engine) {
+      if (spec == null) {
+        return new LocalDateTime[] {DAY.atStartOfDay(), DAY.plusDays(1).atStartOfDay()};
+      }
+      if (spec.isList() && spec.argSize() == 2 && !spec.first().isNumber()) {
+        TimeObjectExpr from = timeObject(spec.first(), engine);
+        TimeObjectExpr to = timeObject(spec.second(), engine);
+        if (from == null || to == null) {
+          return null;
+        }
+        LocalDateTime start = LocalDateTime.of(DAY, from.toData());
+        LocalDateTime end = to.getGranularity().next(LocalDateTime.of(DAY, to.toData()));
+        // an end before the start is the same interval written the other way round
+        return end.isBefore(start) ? new LocalDateTime[] {end, start}
+            : new LocalDateTime[] {start, end};
+      }
+      TimeObjectExpr time = timeObject(spec, engine);
+      if (time == null) {
+        return null;
+      }
+      LocalDateTime start = LocalDateTime.of(DAY, time.toData());
+      return new LocalDateTime[] {start, time.getGranularity().next(start)};
+    }
+
+    private static TimeObjectExpr timeObject(IExpr spec, EvalEngine engine) {
+      if (spec instanceof TimeObjectExpr) {
+        return (TimeObjectExpr) spec;
+      }
+      if (spec.isList() || spec.isString()) {
+        IExpr time = engine.evaluate(F.unaryAST1(S.TimeObject, spec));
+        if (time instanceof TimeObjectExpr) {
+          return (TimeObjectExpr) time;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    IExpr toResult(LocalDateTime instant, DateGranularity granularity) {
+      return TimeObjectExpr.newInstance(instant.toLocalTime(),
+          granularity == null ? DateGranularity.INSTANT : granularity);
+    }
   }
 
   /** <code>Yesterday</code> - the previous day as a day granularity date object. */

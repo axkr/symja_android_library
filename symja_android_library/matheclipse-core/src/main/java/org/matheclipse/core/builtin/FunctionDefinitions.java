@@ -75,7 +75,6 @@ public final class FunctionDefinitions {
       S.BinLists.setEvaluator(new org.matheclipse.core.reflection.system.BinLists());
       S.BoundingRegion.setEvaluator(new org.matheclipse.core.reflection.system.BoundingRegion());
       S.BoxMatrix.setEvaluator(new org.matheclipse.core.reflection.system.BoxMatrix());
-      S.AudioLength.setEvaluator(new org.matheclipse.core.reflection.system.AudioLength());
       S.CellularAutomaton
           .setEvaluator(new org.matheclipse.core.reflection.system.CellularAutomaton());
       S.TuringMachine.setEvaluator(new org.matheclipse.core.reflection.system.TuringMachine());
@@ -212,6 +211,7 @@ public final class FunctionDefinitions {
       S.Eliminate.setEvaluator(new org.matheclipse.core.reflection.system.Eliminate());
       S.EntityList.setEvaluator(new org.matheclipse.core.reflection.system.EntityList());
       S.EntityValue.setEvaluator(new org.matheclipse.core.reflection.system.EntityValue());
+      S.Interpreter.setEvaluator(new org.matheclipse.core.reflection.system.Interpreter());
       S.ExponentialGeneratingFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.ExponentialGeneratingFunction());
       S.ExportString.setEvaluator(new org.matheclipse.core.reflection.system.ExportString());
@@ -272,6 +272,14 @@ public final class FunctionDefinitions {
           .setEvaluator(new org.matheclipse.core.reflection.system.IntegerPartitions());
       S.InterpolatingFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.InterpolatingFunction());
+      S.InterpolatingFunctionCoordinates.setEvaluator(
+          new org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty(
+              "Coordinates"));
+      S.InterpolatingFunctionGrid.setEvaluator(
+          new org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty("Grid"));
+      S.InterpolatingFunctionValuesOnGrid.setEvaluator(
+          new org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty(
+              "ValuesOnGrid"));
       S.InterpolatingPolynomial
           .setEvaluator(new org.matheclipse.core.reflection.system.InterpolatingPolynomial());
       S.Interpolation.setEvaluator(new org.matheclipse.core.reflection.system.Interpolation());
@@ -694,6 +702,7 @@ public final class FunctionDefinitions {
     IOFunctions.initialize();
     Programming.initialize();
     ConfirmFunctions.initialize();
+    AssessmentFunctions.initialize();
     ListOperatorFunctions.initialize();
     EvaluationControlFunctions.initialize();
     ArrayFilterFunctions.initialize();
@@ -718,6 +727,7 @@ public final class FunctionDefinitions {
     PacletFunctions.initialize();
     ArchiveFunctions.initialize();
     SocketFunctions.initialize();
+    HTTPFunctions.initialize();
     DataStructureFunctions.initialize();
     CompileFunctions.initialize();
     LinkFunctions.initialize();
@@ -781,9 +791,11 @@ public final class FunctionDefinitions {
     MinMaxFunctions.initialize();
     AssociationFunctions.initialize();
     GeodesyFunctions.initialize();
+    GeodesicFunctions.initialize();
     ManipulateFunction.initialize();
     FilterFunctions.initialize();
     EntityFunctions.initialize();
+    TabularFunctions.initialize();
     ClusteringFunctions.initialize();
     SourceCodeFunctions.initialize();
     SparseArrayFunctions.initialize();

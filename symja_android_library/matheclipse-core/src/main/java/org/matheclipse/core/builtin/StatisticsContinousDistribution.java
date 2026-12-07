@@ -4784,14 +4784,12 @@ public class StatisticsContinousDistribution {
         return dist;
       }
       if (dist.isAST2()) {
+        // a parameter which isn't a real number gives the default Double.MIN_VALUE > 0
         double v = dist.arg2().toDoubleDefault();
         if (v <= 0.0) {
-          if (v > Double.MIN_VALUE) {
-            // Parameter `1` at position `2` in `3` is expected to be positive.
-            return Errors.printMessage(S.NormalDistribution, "posprm",
-                F.list(dist.arg2(), F.C2, dist), EvalEngine.get());
-          }
-          return F.NIL;
+          // Parameter `1` at position `2` in `3` is expected to be positive.
+          return Errors.printMessage(S.NormalDistribution, "posprm",
+              F.list(dist.arg2(), F.C2, dist), EvalEngine.get());
         }
         return dist;
       }

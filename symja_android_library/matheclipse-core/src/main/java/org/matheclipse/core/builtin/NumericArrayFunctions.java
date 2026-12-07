@@ -29,6 +29,46 @@ public class NumericArrayFunctions {
       S.NumericArray.setEvaluator(new NumericArray());
       S.NumericArrayQ.setEvaluator(new NumericArrayQ());
       S.NumericArrayType.setEvaluator(new NumericArrayType());
+      S.TotalLayer.setEvaluator(new TotalLayer());
+    }
+  }
+
+  /**
+   * <code>TotalLayer()[{a1, a2, ...}]</code> - the layer which adds numeric arrays of the same
+   * dimensions: the machine-precision sum <code>a1 + a2 + ...</code>. Inputs with different
+   * dimensions print <code>TotalLayer::incseqlen</code> and give <code>$Failed</code>.
+   */
+  private static class TotalLayer extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.head().isAST(S.TotalLayer, 1) || !ast.isAST1() || !ast.arg1().isList()
+          || ast.arg1().argSize() == 0) {
+        return F.NIL;
+      }
+      IAST inputs = (IAST) ast.arg1();
+      for (int i = 1; i < inputs.size(); i++) {
+        if (!engine.evalTrue(F.ternaryAST3(S.ArrayQ, inputs.get(i), F.$b(), S.NumericQ))) {
+          return F.NIL;
+        }
+      }
+      IExpr firstDimensions = engine.evaluate(F.Dimensions(inputs.arg1()));
+      for (int i = 2; i < inputs.size(); i++) {
+        if (!engine.evaluate(F.Dimensions(inputs.get(i))).equals(firstDimensions)) {
+          // Length of sequence provided to port "`1`" is inconsistent with length of sequence
+          // provided to port "`2`".
+          Errors.printMessage(S.TotalLayer, "incseqlen",
+              F.list(F.stringx("Input" + i), F.stringx("Input1")), engine);
+          return S.$Failed;
+        }
+      }
+      return engine.evaluate(F.N(F.Total(inputs)));
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      // the application to the input arrays is checked in evaluate()
+      return ast.head().isAST() ? null : ARGS_0_INFINITY;
     }
   }
 

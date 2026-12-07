@@ -846,7 +846,12 @@ public class WaveletFunctions {
           || !(side.equals("Primal") || side.equals("Dual"))) {
         return F.NIL;
       }
-      return F.num(sampled(bank, side, x.evalf()));
+      double value = sampled(bank, side, x.evalf());
+      if (Double.isNaN(value)) {
+        // Refinement equation failed to converge.
+        return Errors.printMessage(ast.topHead(), "wconv", F.CEmptyList, EvalEngine.get());
+      }
+      return F.num(value);
     }
 
     /** The function of the low pass and the high pass filter of one side at <code>x</code>. */
@@ -1054,21 +1059,30 @@ public class WaveletFunctions {
   private static final int CASCADE_LEVELS = 8;
 
   /**
+   * The cascade algorithm doesn't converge if the largest sample grows by more than this factor in
+   * the last refinement step. The samples of a converging cascade grow by at most 11 percent, the
+   * ones of a diverging cascade by 40 percent or more.
+   */
+  private static final double CASCADE_GROWTH = 1.25;
+
+  /**
    * The value at <code>x</code> of the function on <code>[a, b]</code> of the cascade algorithm:
    * the coefficients <code>2*first</code> are refined seven times with <code>2*h</code>. The
    * samples, with <code>zeros</code> zeros at each end, are spread evenly over the interval and
-   * interpolated linearly.
+   * interpolated linearly. Outside of the interval the value is <code>0</code>, if the cascade
+   * converges.
+   *
+   * @return <code>NaN</code> if the cascade diverges, for every <code>x</code>
    */
   private static double cascadeValue(WaveletFilterBank.Filter first, WaveletFilterBank.Filter h,
       double a, double b, int zeros, double x) {
-    if (!(x >= a && x <= b)) {
-      return 0.0;
-    }
     double[] c = new double[first.length()];
     for (int i = 0; i < c.length; i++) {
       c[i] = 2.0 * first.value[i];
     }
+    double previous = 0.0;
     for (int level = 1; level < CASCADE_LEVELS; level++) {
+      previous = maxAbs(c);
       double[] next = new double[2 * (c.length - 1) + h.length()];
       for (int n = 0; n < c.length; n++) {
         for (int i = 0; i < h.length(); i++) {
@@ -1076,6 +1090,12 @@ public class WaveletFunctions {
         }
       }
       c = next;
+    }
+    if (!(maxAbs(c) <= CASCADE_GROWTH * previous)) {
+      return Double.NaN;
+    }
+    if (!(x >= a && x <= b)) {
+      return 0.0;
     }
     int count = c.length + 2 * zeros;
     double position = (x - a) * (count - 1) / (b - a);
@@ -1085,6 +1105,14 @@ public class WaveletFunctions {
     double left = i >= 0 && i < c.length ? c[i] : 0.0;
     double right = i + 1 >= 0 && i + 1 < c.length ? c[i + 1] : 0.0;
     return (1.0 - fraction) * left + fraction * right;
+  }
+
+  private static double maxAbs(double[] samples) {
+    double result = 0.0;
+    for (double sample : samples) {
+      result = Math.max(result, Math.abs(sample));
+    }
+    return result;
   }
 
   private WaveletFunctions() {}

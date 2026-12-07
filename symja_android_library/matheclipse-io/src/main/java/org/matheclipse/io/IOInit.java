@@ -74,10 +74,11 @@ public class IOInit {
     // prime factorization of BigInteger numbers by matheclipse-core
     Config.PRIME_FACTORS = new Primality();
 
-    // initialize the optional modules matheclipse-image, matheclipse-nlp,
+    // initialize the optional modules matheclipse-image, matheclipse-audio, matheclipse-nlp,
     // matheclipse-astro, matheclipse-bio, matheclipse-chem, matheclipse-graphtheory,
     // matheclipse-compile, matheclipse-internal and matheclipse-dataset:
     initOptional("matheclipse-image", () -> org.matheclipse.image.ImageInit.init());
+    initOptional("matheclipse-audio", () -> org.matheclipse.audio.AudioInit.init());
     initOptional("matheclipse-nlp", () -> org.matheclipse.nlp.NLPInit.init());
     initOptional("matheclipse-astro", () -> org.matheclipse.astro.AstroInit.init());
     initOptional("matheclipse-bio", () -> org.matheclipse.bio.BioInit.init());

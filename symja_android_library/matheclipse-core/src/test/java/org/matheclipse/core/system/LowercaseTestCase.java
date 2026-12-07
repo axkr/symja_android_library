@@ -10285,6 +10285,116 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // "{{1.0,2.0,3.0,1.0},{12.0,13.0},{25.0},{10.0}}");
   }
 
+  @Test
+  public void testFrontEndSymbols() {
+    // the notebook, cloud and neural net heads are protected and stay unevaluated
+    check("Select({AnyOrder, AssessmentFunction, AssessmentResultObject, BoxData, ButtonBox, "
+        + "Cell, CellBaseline, CellGroupData, Cells, CloudExport, ColorProfileData, "
+        + "ControlActive, ControllerManipulate, Deploy, DynamicModuleBox, EvaluationNotebook, "
+        + "ExpressionCell, FinishDynamic, FlipView, ForwardBackward, GeometricScene, MenuView, "
+        + "MouseAppearance, NetEncoder, Notebook, NotebookClose, NotebookDirectory, NotebookGet, "
+        + "OpenerView, PassEventsUp, PopupView, QuestionObject, ResourceFunction, SelectedNotebook, "
+        + "SelectionMove, SlideView, SourceConvention, StyleData, TaggingRules, TextData, "
+        + "TotalLayer, TrackingFunction, UndoTrackedVariables}, "
+        + "!MemberQ(Attributes(#), Protected) &)", //
+        "{}");
+    check("{Cell(\"x\", \"Text\"), Notebook({}), EvaluationNotebook(), Deploy(1 + 1), "
+        + "CloudExport(1, \"PNG\"), TotalLayer()}", //
+        "{Cell(x,Text),Notebook({}),EvaluationNotebook(),Deploy(2),CloudExport(1,PNG),"
+            + "TotalLayer()}");
+    // outside a front end no control is being changed; FinishDynamic has nothing to wait for
+    check("{ControlActive(\"moving\", \"still\"), FinishDynamic()}", //
+        "{still,FinishDynamic()}");
+    check("Select({ControlActive, ControllerManipulate, DynamicModuleBox, GeometricScene}, "
+        + "MemberQ(Attributes(#), HoldAll | HoldRest) &)", //
+        "{ControlActive,ControllerManipulate,DynamicModuleBox,GeometricScene}");
+    check("ControlActive(Print(1); 2, 3)", //
+        "3");
+    // ControllerManipulate is a Manipulate driven by a controller
+    check("ControllerManipulate(1 + 1, {u, 0, 1}) // InputForm", //
+        "Manipulate(1 + 1,{u,0,1},AppearanceElements->None,ControllerMethod->Automatic,"
+            + "ControlType->None,Paneled->False,SynchronousUpdating->True)");
+    check("ControllerManipulate(u, {u, 0, 1}, Paneled -> True) // InputForm", //
+        "Manipulate(u,{u,0,1},Paneled->True,AppearanceElements->None,"
+            + "ControllerMethod->Automatic,ControlType->None,SynchronousUpdating->True)");
+  }
+
+  @Test
+  public void testTotalLayer() {
+    check("TotalLayer()[{{1, 2}, {3, 4}, {5, 6}}]", //
+        "{9.0,12.0}");
+    check("TotalLayer()[{{{1, 0}, {0, 1}}, {{2, 3}, {4, 5}}}]", //
+        "{{3.0,3.0},{4.0,6.0}}");
+    check("TotalLayer()[{2, 5, 7}]", //
+        "14.0");
+    // TotalLayer::incseqlen
+    check("TotalLayer()[{{1, 2}, {3, 4}, {5}}]", //
+        "$Failed");
+    check("TotalLayer()[{a, b}]", //
+        "TotalLayer()[{a,b}]");
+  }
+
+  @Test
+  public void testAssessmentFunction() {
+    check("f = AssessmentFunction(23); {Head(f(23)), f(23)[\"Score\"], f(24)[\"Score\"], "
+        + "f(23.0)[\"AnswerCorrect\"], f(46/2)[\"Score\"], f(23.000001)[\"Score\"]}", //
+        "{AssessmentResultObject,1,0,True,1,0}");
+    // AssessmentFunction::invans
+    check("AssessmentFunction(23)[y][\"Score\"]", //
+        "0");
+    check("f = AssessmentFunction(Sqrt(3)); {f(3^(1/2))[\"Score\"], f(N(Sqrt(3)))[\"Score\"]}", //
+        "{1,1}");
+    check("r = AssessmentFunction(23)[24]; "
+        + "Map(r, {\"Score\", \"MaxScore\", \"MinScore\", \"AnswerCorrect\", \"GivenAnswer\", "
+        + "\"Explanation\", \"AssessmentSettings\", MetaInformation, \"AnswerComparisonMethod\"})", //
+        "{0,1,0,False,24,None,{ListAssessment->WholeList},<||>,Number}");
+    check("r = AssessmentFunction(23)[23]; {r[\"Properties\"], Head(r[\"Timestamp\"])}", //
+        "{{Score,MaxScore,MinScore,AnswerCorrect,GivenAnswer,Explanation,Timestamp,"
+            + "AssessmentSettings,MetaInformation,AnswerComparisonMethod},DateObject}");
+    check("g = AssessmentFunction({\"p\" -> 5, \"q\" -> 2, \"s\" -> False}); "
+        + "Map({g(#)[\"Score\"], g(#)[\"AnswerCorrect\"], g(#)[\"MaxScore\"]} &, "
+        + "{\"p\", \"q\", \"s\", \"t\"})", //
+        "{{5,True,5},{2,True,5},{0,False,5},{0,False,5}}");
+    check("g = AssessmentFunction({\"red\" -> True, \"blue\" -> True}); "
+        + "{g(\"blue\")[\"Score\"], g(\"green\")[\"Score\"], "
+        + "g(\"blue\")[\"AnswerComparisonMethod\"]}", //
+        "{1,0,Expression}");
+    check("AssessmentFunction(23)[23][\"Foo\"]", //
+        "Missing(NotAvailable)");
+  }
+
+  @Test
+  public void testFindClustersCriterionFunction() {
+    // every criterion finds the three groups in the plane
+    check("d = {{0, 0}, {0.2, 0.1}, {0.1, 0.3}, {0.3, 0.3}, {4, 4}, {4.2, 4.1}, {3.9, 4.3}, "
+        + "{4.1, 3.8}, {8, 0}, {8.1, 0.2}, {7.8, 0.1}, {8.2, -0.1}}; "
+        + "Table(Length(FindClusters(d, CriterionFunction -> c)), "
+        + "{c, {Automatic, \"Silhouette\", \"CalinskiHarabasz\", \"DaviesBouldin\", \"Dunn\", "
+        + "\"StandardDeviation\", \"RSquared\"}})", //
+        "{3,3,3,3,3,3,3}");
+    // a single point split off has no spread; the Calinski-Harabasz and Davies-Bouldin indices
+    // don't count such a partition
+    check("d = {1, 1.2, 1.4, 5, 5.3, 5.5, 9, 9.1, 9.4, 20, 20.5}; "
+        + "Table(Length(FindClusters(d, CriterionFunction -> c)), "
+        + "{c, {\"CalinskiHarabasz\", \"DaviesBouldin\", \"StandardDeviation\", \"RSquared\"}})", //
+        "{4,4,4,4}");
+    check("FindClusters({1, 1.2, 1.4, 5, 5.3, 5.5, 9, 9.1, 9.4, 20, 20.5}, "
+        + "CriterionFunction -> \"Dunn\")", //
+        "{{1,1.2,1.4},{5,5.3,5.5},{9,9.1,9.4},{20,20.5}}");
+    // the silhouette widths still decide that evenly spread points are one cluster
+    check("FindClusters({1, 2, 3, 4, 5, 6, 7, 8}, CriterionFunction -> \"CalinskiHarabasz\")", //
+        "{{1,2,3,4,5,6,7,8}}");
+    // a given number of clusters doesn't need a criterion
+    check("FindClusters({1, 2, 10, 11}, 2, CriterionFunction -> \"DaviesBouldin\")", //
+        "{{1,2},{10,11}}");
+    check("FindClusters({1, 2, 10, 11}, CriterionFunction -> \"Foo\")", //
+        "FindClusters({1,2,10,11},CriterionFunction->Foo)");
+    check("FindClusters({1, 2, 10, 11}, CriterionFunction -> {\"Dunn\", \"Silhouette\"})", //
+        "FindClusters({1,2,10,11},CriterionFunction->{Dunn,Silhouette})");
+    check("Options(FindClusters)", //
+        "{CriterionFunction->Automatic,DistanceFunction->Automatic,Method->Automatic}");
+  }
+
 
 
   @Test
@@ -24916,16 +25026,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "MarcumQ(m,a,b0)");
     check("MarcumQ(m, a, Infinity, b1)", //
         "-MarcumQ(m,a,b1)");
-    // outside the real domain m > 0, b >= 0
+    // an integer order m <= 0 by the reflection 1 - MarcumQ(1-m, b, a)
     check("MarcumQ(-1, 2.0, 3.0)", //
-        "MarcumQ(-1.0,2.0,3.0)");
+        "0.0517967");
+    // outside the real domain m > 0, b >= 0
+    check("MarcumQ(-1/2, 2.0, 3.0)", //
+        "MarcumQ(-0.5,2.0,3.0)");
     check("MarcumQ(1, 2.0, -3.0)", //
         "MarcumQ(1.0,2.0,-3.0)");
     check("MarcumQ(1, 2)", //
         "MarcumQ(1,2)");
-    // the order a == 0 does not move m into the domain
+    // a == 0 doesn't turn m <= 0 into GammaRegularized; the reflection gives 1 - MarcumQ(2, 3.0, 0)
     check("MarcumQ(-1, 0, 3.0)", //
-        "MarcumQ(-1.0,0.0,3.0)");
+        "0.0");
+    check("MarcumQ(-1/2, 0, 3.0)", //
+        "MarcumQ(-0.5,0.0,3.0)");
     check("MarcumQ(0, 0, b)", //
         "MarcumQ(0,0,b)");
     check("MarcumQ(-1, 0, b0, b1)", //
@@ -25225,9 +25340,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "4.56079359657056");
   }
 
-  // GeoDistance is implemented in the matheclipse-astro module and is therefore not registered
-  // in a matheclipse-core only build. Its tests live in
-  // org.matheclipse.astro.GeoDistanceTest.
+  // GeoDistance is tested in GeodesicFunctionsTest.
 
   @Test
   public void testGeodesyData() {
@@ -29672,6 +29785,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("Min(y^2, 7)", //
         "Min(7,y^2)");
+    // nested calls are flattened, repeated arguments dropped
+    check("Max(Max(0, u), 0, Max(u, w))", //
+        "Max(0,u,w)");
+    check("{Max(a, b, a, {c, b}, Max(c, d)), Min(x, {y, {x, z}}, y)}", //
+        "{Max(a,b,c,d),Min(x,y,z)}");
+    check("Max(-Infinity, -Infinity)", //
+        "-Infinity");
 
     check("Refine(Max(Infinity,x), x>0)", //
         "Infinity");
@@ -29891,6 +30011,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMin() {
+    // Infinity is the neutral element of Min
+    check("{Min(Infinity, Infinity), Min(Infinity), Min(Infinity, Infinity, 2)}", //
+        "{Infinity,Infinity,2}");
+    check("Min(Min(u, 1), Min(1, w), u)", //
+        "Min(1,u,w)");
     check("Min(5, x, -3, y, 40)", //
         "Min(-3,x,y)");
     check("Refine(Min(-Infinity,x), x>0)", //

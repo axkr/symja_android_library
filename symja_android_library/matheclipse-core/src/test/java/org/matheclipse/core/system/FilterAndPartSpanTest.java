@@ -21,6 +21,12 @@ public class FilterAndPartSpanTest extends ExprEvaluatorTestCase {
         "{{5,5},True}");
     check("Abs(Total(GaussianMatrix({3, 1.5}), 2) - 1) < 10^-12", //
         "True");
+    // sigma^2 == 900: Exp(-900) underflows and BesselI(k, 900.0) overflows, but the weights keep
+    // the ratios BesselI(k, 900)/BesselI(0, 900)
+    check("m = GaussianMatrix({20, 30}); {Abs(Total(m, 2) - 1) < 10^-12, "
+        + "Abs(m[[21, 22]]/m[[21, 21]] - N(BesselI(1, 900)/BesselI(0, 900), 30)) < 10^-12, "
+        + "Abs(m[[21, 41]]/m[[21, 21]] - N(BesselI(20, 900)/BesselI(0, 900), 30)) < 10^-12}", //
+        "{True,True,True}");
   }
 
   @Test

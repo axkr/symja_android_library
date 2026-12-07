@@ -62,6 +62,22 @@ public class Errors {
 
   private Errors() {}
 
+  /**
+   * The template of a message shortcut in the {@link #MESSAGES} array, for a built-in symbol which
+   * prints that text under another tag of its own.
+   *
+   * @param messageShortcut the shortcut in the {@link #MESSAGES} array
+   * @return the template, or <code>null</code> if there is none
+   */
+  public static String template(String messageShortcut) {
+    for (int i = 0; i < MESSAGES.length; i += 2) {
+      if (MESSAGES[i].equals(messageShortcut)) {
+        return MESSAGES[i + 1];
+      }
+    }
+    return null;
+  }
+
   public static void initGeneralMessages() {
     for (int i = 0; i < Errors.MESSAGES.length; i += 2) {
       S.General.putMessage(IPatternMatcher.SET, Errors.MESSAGES[i],
@@ -111,6 +127,14 @@ public class Errors {
       "arg2frac",
       "The second argument `1` is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.", //
       "asm", "The sum of angles `1` and `2` should be less than `3`.", //
+      "audio", "Expecting an audio object instead of `1`.", //
+      "audioin",
+      "The specified argument `1` should be an array of rank 1 or 2 with machine-sized numbers, or a Sound or Audio object.", //
+      "audiofmt",
+      "\"`1`\" is not an available format. Possible formats include \"List\", \"Association\" and \"RuleList\".", //
+      "audiomprop", "`1` is not a known audio measurement property.", //
+      "audiotest", "`1` is not a valid test.", //
+      "audiotrime", "Trim specification `1` corresponds to empty audio.", //
       "astrobody", "`1` is not a supported celestial body in `2`.", //
       "astrocenter", "Value of option `1` -> `2` is not a position, a body name or Automatic.", //
       "astrocsys", "`1` is not a supported celestial system in `2`.", //
@@ -168,6 +192,7 @@ public class Errors {
       "chemsmarts", "`1` is not a valid SMARTS pattern.", //
       "elemdent", "`1` does not name a chemical element or a class of elements.", //
       "elemdprop", "`1` is not a known ElementData property.", //
+      "elmntav", "\"`1`\" is not an available property.", //
       "elmntavl", "\"`1`\" is not an available element. Possible elements include `2`.", //
       "elmntavs", "\"`1`\" is not an available property. Did you mean \"`2`\" instead?", //
       "elemdrepl", "The ElementData property `1` was replaced by `2`.", //
@@ -266,6 +291,7 @@ public class Errors {
       "dstlms",
       "The requested number of elements `1` is greater than the number of distinct elements `2`. Only `2` elements will be returned.", //
       "dup", "Duplicate local variable `1` found in local variable specification `2`.", //
+      "durinv", "Expecting an audio or sound object instead of `1`.", //
       "dvar",
       "Multiple derivative specifier `1` does not have the form {variable, n} where n is a symbolic expression or a non-negative integer.", //
       "dvnoarg", "The function `1` appears with no arguments.", //
@@ -284,12 +310,22 @@ public class Errors {
       "fdup", "Duplicate parameter `1` found in `2`.", //
       "fdguess", "Form of start specification `1` supports only one start value for a variable.",
       "fdss", "Search specification `1` should be a list with 1 to 3 elements.", //
+      "femdmval", "Input value `1` lies outside the range of data in the interpolating function.", //
       "fftl", "Argument `1` is not a non-empty list or rectangular array of numeric quantities.", //
       "filetype",
       "`1` is not a known file dialog type. Use \"Open\", \"OpenList\", \"Save\" or \"Directory\".", //
       "fnand", "The function `1` is not analytic or defined at `2`.", //
       "fnumx", "The value `1` did not evaluate to a sufficiently precise finite number.", //
       "fname", "`1` is not a valid file name.", //
+      "nvenv", "`1` is not a valid environment variable specification.", //
+      "noent", "`1` is not an entity.", //
+      "noin", "Permutation `1` does not belong to the group.", //
+      "dirne", "Directory `1` is not empty.", //
+      "eexist", "`1` already exists.", //
+      "stmrng",
+      "Cannot set the position of stream `1` to `2`: the stream has fewer characters.", //
+      "nvintv", "First argument `1` is not a valid specification of a time interval.", //
+      "nfprserr", "The XML text cannot be parsed: `1`", //
       "fmterr", "Cannot import data as `1` format.", //
       "fsandbox", "Cannot open `1`: the path is outside this session's directory.", //
       "cdir", "Cannot set current directory to `1`.", //
@@ -307,6 +343,8 @@ public class Errors {
       "fpct", "Too many parameters in `1` to be filled from `2`.", //
       "fnsym", "First argument in `1` is not a symbol or a string naming a symbol.", //
       "geoell", "`1` is not a known reference ellipsoid.", //
+      "geonear1",
+      "`1` is not a valid entity type pattern, a valid list of locations or a valid list of rules.", //
       "geoprop", "`1` is not a known property of the reference ellipsoid `2`.", //
       "gpts1", "Data value `1` must be a list of at least 3 points in 3D.", //
       "gmeth2",
@@ -329,6 +367,7 @@ public class Errors {
       "The value of the option Method -> `1` should be Cholesky, Multifrontal, Krylov, CofactorExpansion, OneStepRowReduction, DivisionFreeRowReduction, Direct, IterativeRefinement, Banded or Automatic.", //
       "bdnmt",
       "The method \"Banded\" accepts only matrices with elements that are machine-real or machine-complex numbers.", //
+      "invloc", "`1` is not a valid location specification.", //
       "invprp",
       "The argument `1` is not a valid property. Specify \"Properties\" to obtain a list of valid properties.", //
       "hshtype", "`1` is not a known type of hash.", //
@@ -364,6 +403,7 @@ public class Errors {
       "incpt", "incompatible elements in `1` cannot be joined.", //
       "indet", "Indeterminate expression `1` encountered.", //
       "indep", "`1` does not exist for `2`.", //
+      "indp", "There are duplicated abscissa points in `1`.", //
       "infeas",
       "There are no values of `1` for which the constraints `2` are satisfied and the objective function `3` is real valued.", //
       "infy", "Infinite expression `1` encountered.", //
@@ -378,6 +418,8 @@ public class Errors {
       "intnn", "Non-negative integer expected.", //
       "intnm", "Non-negative machine-sized integer expected at position `2` in `1`.", //
       "ipdup", "The abscissas are not distinct.", //
+      "invans", "The provided answer is not supported by the comparison method of the assessment function.", //
+      "incseqlen", "Length of sequence provided to port \"`1`\" is inconsistent with length of sequence provided to port \"`2`\".", //
       "ipnfm", "Positive machine-sized integer or Infinity expected at position `1` in `2`.", //
       "intm", "Machine-sized integer expected at position `2` in `1`.", //
       "intp", "Positive integer expected at position `2` in `1`.", //
@@ -398,6 +440,8 @@ public class Errors {
       "inumr",
       "The integrand `1` has evaluated to non-numerical values for all sampling points in the region with boundaries `2`.", //
       "inv", "The argument `2`  in  `1`  is not a valid parameter.", //
+      "nplanar", "`1` is not a planar graph.", //
+      "invvtx", "The argument `2` in `1` is not a valid vertex.", //
       "invcpts",
       "`1` should be a rectangular array of machine-sized real numbers of any depth, whose dimensions are greater than 1.", //
       "inv02", "The argument `2`  in  `1`  is not valid. 0 or 2 arguments expected.", //
@@ -423,7 +467,10 @@ public class Errors {
       "The refinement specification `1` must be Automatic, Full or a nonzero positive machine integer.", //
       "sfun",
       "An invalid function argument `1` was specified. The function argument must be of the form func[coeff,wind] and should return an array of the same dimension as the input array.", //
+      "wconv", "Refinement equation failed to converge.", //
       "wlist", "Argument `1` should be a rectangular array of numbers of rank 1 or 2.", //
+      "wlength2",
+      "The partition size `1` should be smaller than or equal to the length of the input data.", //
       "invak", "The argument `1` is not a valid Association.", //
       "invcolor", "`1` is an invalid color specification.", //
       "invdt", "The argument is not a rule or a list of rules.", //
@@ -431,6 +478,15 @@ public class Errors {
       "invidx2", "Index `1` should be a machine sized integer between `2` and `3`.", //
       "invl", "The argument `1` is not a list.", //
       "invrl", "The argument `1` is not a valid Association or a list of rules.", //
+      "invss", "`1` is not a valid StateSpaceModel object.", //
+      "invhttp", "`1`", //
+      "invreq", "`1` is not a valid URL or HTTPRequest object.", //
+      "invmeth", "The request method `1` cannot be sent.", //
+      "iurl", "Could not connect to `1`.", //
+      "checkcp",
+      "Contract parameter specification `1` does not match that of the contract `2`.", //
+      "checknumeric", "Parameters `1` cannot have non-numeric values.", //
+      "checkretparam", "Check return parameters: `1`.", //
       "iopnf", "Value of option `1` should be a non-negative integer or Infinity.", //
       "ioppfa",
       "The value of the option MaxIterations -> `1` should be a positive integer, Infinity or Automatic.", //
@@ -536,6 +592,8 @@ public class Errors {
       "The system `1` contains a nonreal constant `2`. With the domain `3` specified, all constants should be real.", //
       "ndimv", "There is no `1`-dimensional `2` for the `3`-dimensional vector `4`.", //
       "ndims", "The arguments `1` and `2` have incorrect dimensions.", //
+      "ndnco",
+      "The number of constraints (`1`) (initial conditions) is not equal to the total differential order of the system plus the number of discrete variables (`2`).", //
       "ndnum", "Encountered non-numerical value for a derivative at `1` == `2`.", //
       "ndsz",
       "At `1` == `2`, step size is effectively zero; singularity or stiff system suspected.", //
@@ -561,8 +619,17 @@ public class Errors {
       "nnum", "The function value `1` is not a number at `2` = `3`.", //
       "nnumeq",
       "`1` is expected to be a polynomial equation in the variable `2` with numeric coefficients.", //
+      "nocrit", "Argument `1` is not a valid criterion.", //
       "nocatch", "Uncaught `1` returned to top level.", //
       "confirmnotag", "`1` has no tag or surrounding Enclose.", //
+      "untagged",
+      "The construction of the untagged exception from general expression `1` is not supported. Please provide some exception tag.", //
+      "rsrvd",
+      "Warning: the user-provided exception data with keys `1` will be ignored / overridden by the system.", //
+      "invpars",
+      "Symbol, string, or a (mixed) list of symbols and strings expected as the second (optional) argument, instead got `1`.", //
+      "invargs",
+      "Invalid arguments types. The first argument must be one of: All, a valid exception tag (string or symbol), or a list of valid tags, and the second optional argument must be a string, if present. The passed arguments were `1`.", //
       "asrtf", "Assertion `1` failed.", //
       "nolabel", "Label `1` not found.", //
       "tree", "Tree expected at position `1` in `2`.", //
@@ -672,7 +739,10 @@ public class Errors {
       "opttf", "Value of option `1` -> `2` should be True or False.", //
       "opttfa", "Value of option `1` -> `2` should be True, False or Automatic.", //
       "moptx", "Method option `1` in `2` is not one of `3`.", //
+      "measdur", "The total duration of beats `1` exceeds the allowed number of beats per measure `2`.", //
+      "music", "Expecting a valid music object instead of `1`.", //
       "optx", "Unknown option `1` in `2`.", //
+      "passc", "`1` is not a valid property association.", //
       "orekitdata", "The external Orekit data files are not available: `1`", //
       "overdet", "The system is overdetermined .", //
       "ovfl", "Overflow occurred in computation.", //
@@ -690,6 +760,8 @@ public class Errors {
       "Value of option `1` -> `2` is not Automatic, \"CoarsestGrained\", \"FinestGrained\", \"EvaluationsPerKernel\" -> e or \"ItemsPerEvaluation\" -> m.", //
       "partd", "Part specification `1` is longer than depth of object.", //
       "partw", "Part `1` of `2` does not exist.", //
+      "pcmiss", "The column part specification `1` includes columns that are not in the column keys.", //
+      "rlist", "Data `1` cannot be converted to a Tabular object since it is not a list of rows that are all associations or lists of the same length.", //
       "patop", "Pattern `1` contains inappropriate optional object.", //
       "patvar", "First element in `1` is not a valid pattern name.", //
       "pcontr", "Contraction level `1` must be positive. ", //
@@ -710,6 +782,8 @@ public class Errors {
       "Corners for `1` in `2` must have distinct machine-precision real and imaginary parts.", //
       "pllim", "Range specification `1` is not of the form {x, xmin, xmax}.", //
       "plln", "Limiting value `1` in `2` is not a machine-size real number.", //
+      "playr",
+      "The value of PlayRange -> `1` is not a list of two machine-sized real numbers.", //
       "pkspec1", "The expression `1` cannot be used as a part specification.", //
       "pmod",
       "The base and modulus arguments in `1` must be Gaussian integers and the power must be an integer or rational.", //
@@ -862,8 +936,21 @@ public class Errors {
       "toggle", "ToggleFeature `1` is disabled.", //
       "tolnn", "Tolerance specification `1` must be a non-negative number.", //
       "tri", "`1` is not triangular.", //
+      "trng", "The argument `1` is not a valid pair of strictly increasing time points.", //
+      "tswndt", "The window `1` contains no values of the series.", //
+      "bdtmn",
+      "The left point of the window specification `1` is expected to be a valid date or a numeric expression.", //
+      "bdtmx",
+      "The right point of the window specification `1` is expected to be a valid date or a numeric expression.", //
+      "invldd",
+      "The input data `1` should be a vector or a matrix of real numbers or a valid TemporalData object.", //
       "ubnd", "The problem is unbounded.", //
       "udist", "The specification `1` is not a random distribution recognized by the system.", //
+      "udeg",
+      "Interpolation on unstructured grids is currently only supported for InterpolationOrder->1 or InterpolationOrder->All. Order will be reduced to 1.",
+      "umprec",
+      "Interpolation on unstructured grids is currently only supported for machine numbers. The data will be coerced to machine precision.",
+      "umesh", "Unable to find a mesh from the points `1` for interpolation.", //
       "underdet", "The system is underdetermined.", //
       "unfl", "Underflow occurred in computation.", //
       "unifr", "The bounds of `1` are expected to be real numbers.", //

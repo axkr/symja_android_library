@@ -1051,6 +1051,19 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
     IASTMutable evaledAST = F.NIL;
     IExpr arg1 = engine.evaluateNIL(ast.arg1());
     IExpr target = arg1.orElse(ast.arg1());
+    if (org.matheclipse.core.builtin.TabularFunctions.columns(target) != null) {
+      // rows first, then columns by position or key; a part which does not exist stays
+      // unevaluated
+      IASTAppendable specs = F.ListAlloc(ast.argSize() - 1);
+      for (int i = 2; i < ast.size(); i++) {
+        specs.append(engine.evaluate(ast.get(i)));
+      }
+      IExpr tabularPart = org.matheclipse.core.builtin.TabularFunctions.part(target, specs, engine);
+      if (tabularPart.isPresent()) {
+        return tabularPart;
+      }
+      return arg1.isPresent() ? ast.setAtCopy(1, arg1) : F.NIL;
+    }
     if (target.isAST(S.QuantityArray, 3)) {
       // indexed as the array of quantities it stands for; part 0 stays its head
       IExpr quantityPart = org.matheclipse.core.builtin.QuantityFunctions

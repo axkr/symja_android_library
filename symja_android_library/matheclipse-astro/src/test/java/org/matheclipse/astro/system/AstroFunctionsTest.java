@@ -508,10 +508,10 @@ public class AstroFunctionsTest extends AbstractTestCase {
     // on the June solstice it reaches the midnight sun limit, 66.56 degrees less the 0.83 of
     // solar semidiameter and refraction
     check("Part(First(DayNightTerminator(DateObject({2026,6,21,12,0,0}))), -1)", //
-        "GeoPosition({65.77651082721516,179.999999,0.0})");
+        "GeoPosition({65.77651082721516,179.99999900000003,0.0})");
     // and on the central meridian it is the subsolar latitude less the cap radius
     check("Part(First(DayNightTerminator(DateObject({2026,6,21,12,0,0}))), 181)", //
-        "GeoPosition({-67.34654615420422,2.842170943040401E-14,0.0})");
+        "GeoPosition({-67.34654615420422,2.5444437451708134E-14,0.0})");
   }
 
   @Test
@@ -1062,6 +1062,71 @@ public class AstroFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testGeoGridPosition() {
+    // equirectangular and Mercator coordinates are in degrees
+    check("GeoGridPosition(GeoPosition({30,60}),\"Equirectangular\")", //
+        "GeoGridPosition({60.0,30.0},Equirectangular)");
+    check("GeoGridPosition(GeoPosition({30,60}),\"Mercator\")", //
+        "GeoGridPosition({60.0,31.47292},Mercator)");
+    // the other projections are those of the unit sphere
+    check("GeoGridPosition(GeoPosition({30,60}),\"Mollweide\")", //
+        "GeoGridPosition({0.862454,0.571304},Mollweide)");
+    check("GeoGridPosition(GeoPosition({30,60}),\"Orthographic\")", //
+        "GeoGridPosition({0.75,0.5},Orthographic)");
+    // the transverse Mercator projection of a UTM zone in meters on the WGS84 ellipsoid
+    check("GeoGridPosition(GeoPosition({48.1,11.6}),\"UTMZone32\")", //
+        "GeoGridPosition({693566.1,5.33068*10^6},UTMZone32)");
+    check("GeoGridPosition(GeoPosition({30,60}),\"UTMZone32\")", //
+        "GeoGridPosition({5.70967*10^6,4.7179*10^6},UTMZone32)");
+    // GeoPosition is the inverse
+    check("GeoPosition(GeoGridPosition({1.0472,0.549306},\"Mercator\"))", //
+        "GeoPosition({0.5492975853407575,1.0472,0.0})");
+    check("GeoDistance(GeoPosition(GeoGridPosition({693566.0882897965,5330684.896675282},"
+        + "\"UTMZone32\")), GeoPosition({48.1,11.6})) < Quantity(1,\"Millimeters\")", //
+        "True");
+    check("GeoGridPosition(GeoGridPosition({1.0472,0.549306},\"Mercator\"),\"Equirectangular\")", //
+        "GeoGridPosition({1.0472,0.549298},Equirectangular)");
+    // the grid coordinates themselves stay
+    check("GeoGridPosition({1.5,2.5},\"Mercator\")", //
+        "GeoGridPosition({1.5,2.5},Mercator)");
+  }
+
+  @Test
+  public void testGeoPrimitives() {
+    // the geographic primitives become plain primitives over projected points
+    check("FreeQ(GeoGraphics({GeoPath({{48,11},{52.5,13.4}}),GeoPolygon({{0,0},{0,10},{10,10}}),"
+        + "GeoDisk({0,0},Quantity(500,\"Kilometers\")),GeoCircle({20,20},300000),GeoMarker({10,10}),"
+        + "GeoStyling(Red)}), GeoPath|GeoPolygon|GeoDisk|GeoCircle|GeoMarker|GeoStyling|GeoPosition)", //
+        "True");
+    check("{GeoPath({{48,11},{52.5,13.4}}), GeoDisk({0,0},100)}", //
+        "{GeoPath({{48,11},{52.5,13.4}}),GeoDisk({0,0},100)}");
+    check("{Head(GeoHistogram({{48,11},{48.5,11.5},{52.5,13.4},{50.1,8.7}})), "
+        + "Head(GeoRegionValuePlot({GeoDisk({0,0},400000)->1,GeoDisk({10,10},400000)->5}))}", //
+        "{Graphics,Legended}");
+  }
+
+  @Test
+  public void testGeoGraphicsAutomaticRange() {
+    // the map shows the primitives: their bounds widened by a tenth, in the Mercator projection
+    check("Options(GeoGraphics({GeoDisk({0,0},Quantity(500,\"Kilometers\"))}), "
+        + "{GeoRange,GeoCenter,GeoProjection})", //
+        "{GeoRange->{{-4.97393,4.97393},{-4.94073,4.94073}},GeoCenter->GeoPosition({0.0,0.0,0.0}),"
+            + "GeoProjection->Mercator}");
+    check("Options(GeoGraphics({GeoPath({{48,11},{52.5,13.4}}),GeoMarker({50,10})}), "
+        + "{GeoRange,GeoCenter})", //
+        "{GeoRange->{{47.775,52.725},{9.83,13.57}},GeoCenter->GeoPosition({50.25,11.7,0.0})}");
+    // a range given as {{latmin, latmax}, {lonmin, lonmax}}
+    check("Options(GeoGraphics({GeoMarker({50,10})},GeoRange->{{40,60},{0,20}}), "
+        + "{GeoRange,GeoCenter})", //
+        "{GeoRange->{{40.0,60.0},{0.0,20.0}},GeoCenter->GeoPosition({50.0,10.0,0.0})}");
+    // without primitives, or with ones that span the world, the whole world
+    check("Options(GeoGraphics(), {GeoRange,GeoProjection})", //
+        "{GeoRange->All,GeoProjection->Equirectangular}");
+    check("Options(GeoGraphics(DayNightTerminator(DateObject({2026,6,21,12,0,0}))), GeoRange)", //
+        "{GeoRange->All}");
+  }
+
+  @Test
   public void testGeoGraphicsRenders() {
     check("Head(GeoGraphics())", //
         "Graphics");
@@ -1126,12 +1191,14 @@ public class AstroFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testGeoDistance() {
-    // Oslo to Berlin along a rhumb line
+    // Oslo to Berlin along the geodesic, the same as GeoLength in core
     check("GeoDistance({59.914,10.752},{52.523,13.412})", //
-        "Quantity(839236.2,\"Meters\")");
-    // a quarter of the equator, 40075/4 kilometers
-    check("GeoDistance({0,0},{0,90})", //
-        "Quantity(1.00188*10^7,\"Meters\")");
+        "Quantity(521.4299,\"Miles\")");
+    check("GeoDistance({59.914,10.752},{52.523,13.412}) == GeoLength(GeoPath({{59.914,10.752},{52.523,13.412}}))", //
+        "True");
+    // a quarter of the equator
+    check("UnitConvert(GeoDistance({0,0},{0,90}),\"Kilometers\")", //
+        "Quantity(10018.75,\"Kilometers\")");
   }
 
   /**

@@ -110,7 +110,11 @@ public class FileFunctions {
         S.DefineOutputStreamMethod.setEvaluator(new DefineOutputStreamMethod());
         S.OpenWrite.setEvaluator(new OpenWrite());
         S.OutputStream.setEvaluator(new OutputStream());
-        S.Put.setEvaluator(new Put());
+        S.Put.setEvaluator(new Put(false));
+        S.PutAppend.setEvaluator(new Put(true));
+        S.SetStreamPosition.setEvaluator(new SetStreamPosition());
+        S.Skip.setEvaluator(new Skip());
+        S.Streams.setEvaluator(new Streams());
         S.Read.setEvaluator(new Read());
         S.ReadLine.setEvaluator(new ReadLine());
         S.ReadList.setEvaluator(new ReadList());
@@ -329,11 +333,13 @@ public class FileFunctions {
         }
         if (arg1 instanceof OutputStreamExpr) {
           OutputStreamExpr out = (OutputStreamExpr) arg1;
+          closed(out, engine);
           out.close();
           return F.stringx(out.getStreamName());
         }
         if (arg1 instanceof InputStreamExpr) {
           InputStreamExpr in = (InputStreamExpr) arg1;
+          closed(in, engine);
           in.close();
           return F.stringx(in.getStreamName());
         }
@@ -974,7 +980,8 @@ public class FileFunctions {
           IExpr arg1 = ast.arg1();
           if (arg1.isString()) {
             File file = FileSandbox.resolveRead(S.InputStream, arg1.toString(), engine);
-            return file == null ? F.NIL : InputStreamExpr.newInstance(file, "String");
+            return file == null ? F.NIL
+                : opened(InputStreamExpr.newInstance(file, "String"), engine);
           }
         } catch (FileNotFoundException | RuntimeException ex) {
           Errors.printMessage(S.InputStream, ex);
@@ -998,7 +1005,7 @@ public class FileFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      return openOutputStream(ast, true, engine);
+      return opened(openOutputStream(ast, true, engine), engine);
     }
 
     @Override
@@ -1109,7 +1116,7 @@ public class FileFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      return openOutputStream(ast, false, engine);
+      return opened(openOutputStream(ast, false, engine), engine);
     }
 
     /**
@@ -1358,17 +1365,26 @@ public class FileFunctions {
     }
   }
 
-  /** Put[{&lt;file name&gt;}} */
+  /**
+   * <code>Put(expr1, expr2, ..., "file")</code> - write the expressions to a file, replacing its
+   * contents; <code>PutAppend</code> adds them at the end of the file.
+   */
   private static final class Put extends AbstractFunctionEvaluator {
+    private final boolean append;
+
+    Put(boolean append) {
+      this.append = append;
+    }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (Config.isFileSystemEnabled(engine)) {
+        final ISymbol symbol = append ? S.PutAppend : S.Put;
 
         final int argSize = ast.argSize();
         if (!(ast.last() instanceof IStringX)) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(S.Put, "string", F.List(F.ZZ(argSize), ast), engine);
+          return Errors.printMessage(symbol, "string", F.List(F.ZZ(argSize), ast), engine);
         }
         IStringX fileName = (IStringX) ast.last();
 
@@ -1376,23 +1392,21 @@ public class FileFunctions {
         for (int i = 1; i < argSize; i++) {
           IExpr temp = engine.evaluate(ast.get(i));
           if (!OutputFormFactory.get().convert(buf, temp)) {
-            Errors.printMessage(S.Put, "error",
+            Errors.printMessage(symbol, "error",
                 F.List("File " + fileName + " ERROR-IN_OUTPUTFORM."));
             return F.NIL;
           }
+          // one line for each expression
           buf.append('\n');
-          if (i < argSize - 1) {
-            buf.append('\n');
-          }
         }
-        File outFile = FileSandbox.resolveWrite(S.Put, fileName.toString(), engine);
+        File outFile = FileSandbox.resolveWrite(symbol, fileName.toString(), engine);
         if (outFile == null) {
           return F.NIL;
         }
-        try (FileWriter writer = new FileWriter(outFile)) {
+        try (FileWriter writer = new FileWriter(outFile, append)) {
           writer.write(buf.toString());
         } catch (IOException ex) {
-          Errors.printMessage(S.Put, ex);
+          Errors.printMessage(symbol, ex);
           return F.NIL;
         }
         return S.Null;
@@ -2022,6 +2036,166 @@ public class FileFunctions {
     }
   }
 
+  /**
+   * <code>SetStreamPosition(stream, n)</code> - continue reading a text stream after its first
+   * <code>n</code> characters; <code>n = Infinity</code> moves to the end. Returns the new
+   * position.
+   */
+  private static final class SetStreamPosition extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1() instanceof InputStreamExpr && isReadable(ast.arg1(), engine)) {
+        InputStreamExpr stream = (InputStreamExpr) ast.arg1();
+        try {
+          long length = stream.textLength();
+          if (length < 0) {
+            return F.NIL;
+          }
+          long position;
+          if (ast.arg2().isInfinity()) {
+            position = length;
+          } else {
+            position = ast.arg2().toLongDefault();
+            if (position == Long.MIN_VALUE) {
+              // Non-negative machine-sized integer expected at position `2` in `1`
+              return Errors.printMessage(S.SetStreamPosition, "intnm", F.List(ast, F.C2), engine);
+            }
+            if (position < 0) {
+              // a negative position counts from the end
+              position += length;
+            }
+            if (position < 0 || position > length) {
+              // the position stays where it was
+              Errors.printMessage(S.SetStreamPosition, "stmrng", F.List(stream, ast.arg2()),
+                  engine);
+              return F.ZZ(stream.getStreamPosition());
+            }
+          }
+          long newPosition = stream.setStreamPosition(position);
+          return newPosition < 0 ? F.NIL : F.ZZ(newPosition);
+        } catch (IOException ex) {
+          return Errors.printMessage(S.SetStreamPosition, ex, engine);
+        }
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
+    }
+  }
+
+  /**
+   * <code>Skip(stream, type)</code> - read one object of the type from the stream and drop it;
+   * <code>Skip(stream, type, n)</code> - drop <code>n</code> objects. Returns <code>Null</code>, or
+   * <code>EndOfFile</code> if the stream ended first.
+   */
+  private static final class Skip extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!(ast.arg1() instanceof InputStreamExpr) || !isReadable(ast.arg1(), engine)) {
+        return F.NIL;
+      }
+      int n = 1;
+      if (ast.isAST3()) {
+        n = ast.arg3().toIntDefault();
+        if (n < 0) {
+          // Non-negative machine-sized integer expected at position `2` in `1`
+          return Errors.printMessage(S.Skip, "intnm", F.List(ast, F.C3), engine);
+        }
+      }
+      for (int i = 0; i < n; i++) {
+        engine.checkTimeLimit();
+        IExpr read = engine.evaluate(F.binaryAST2(S.Read, ast.arg1(), ast.arg2()));
+        if (read == S.EndOfFile) {
+          return S.EndOfFile;
+        }
+        if (read.isAST(S.Read) || read == S.$Failed) {
+          return S.$Failed;
+        }
+      }
+      return S.Null;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_3;
+    }
+  }
+
+  /** The key of the list of open streams in the engine's remember map. */
+  private static final Object OPEN_STREAMS_KEY = new Object();
+
+  private static IAST openStreams(EvalEngine engine) {
+    IExpr streams = engine.getRemember(OPEN_STREAMS_KEY);
+    return streams == null ? F.CEmptyList : (IAST) streams;
+  }
+
+  /** Record a stream which was opened in this session, so that <code>Streams()</code> lists it. */
+  private static IExpr opened(IExpr stream, EvalEngine engine) {
+    if ((stream instanceof InputStreamExpr || stream instanceof OutputStreamExpr)
+        && stream != OutputStreamExpr.standardOutput()) {
+      IASTAppendable streams = openStreams(engine).copyAppendable();
+      streams.append(stream);
+      engine.putRememberMap(OPEN_STREAMS_KEY, streams);
+    }
+    return stream;
+  }
+
+  /** Forget a stream which is closed. */
+  private static void closed(IExpr stream, EvalEngine engine) {
+    IAST streams = openStreams(engine);
+    IASTAppendable kept = F.ListAlloc(streams.argSize());
+    for (IExpr each : streams) {
+      if (each != stream) {
+        kept.append(each);
+      }
+    }
+    engine.putRememberMap(OPEN_STREAMS_KEY, kept);
+  }
+
+  /**
+   * <code>Streams()</code> - the standard output stream and every stream opened in this session
+   * which is not closed yet; <code>Streams("name")</code> - those with the name.
+   */
+  private static final class Streams extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IASTAppendable result = F.ListAlloc();
+      result.append(OutputStreamExpr.standardOutput());
+      result.append(standardStream(F.stringx("stderr"), engine));
+      result.appendArgs(openStreams(engine));
+      if (ast.isAST0()) {
+        return result;
+      }
+      if (!ast.arg1().isString()) {
+        // String expected at position `1` in `2`.
+        return Errors.printMessage(S.Streams, "string", F.List(F.C1, ast), engine);
+      }
+      String name = ast.arg1().toString();
+      return result.select(stream -> name.equals(streamName(stream)));
+    }
+
+    private static String streamName(IExpr stream) {
+      if (stream instanceof InputStreamExpr) {
+        return ((InputStreamExpr) stream).getStreamName();
+      }
+      if (stream instanceof OutputStreamExpr) {
+        return ((OutputStreamExpr) stream).getStreamName();
+      }
+      return null;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_1;
+    }
+  }
+
   private static final class ReadList extends AbstractFunctionEvaluator {
 
     @Override
@@ -2562,7 +2736,7 @@ public class FileFunctions {
       if (ast.isAST1()) {
         IExpr arg1 = ast.arg1();
         if (arg1.isString()) {
-          return InputStreamExpr.ofString(arg1.toString());
+          return opened(InputStreamExpr.ofString(arg1.toString()), engine);
         }
       }
       return F.NIL;
@@ -3379,6 +3553,7 @@ public class FileFunctions {
         case TXT:
         case BASE64:
         case GRAPH6:
+        case XML:
           return true;
         default:
           return false;

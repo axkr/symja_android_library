@@ -1111,8 +1111,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   @Override
   public void setUp(final ISymbol newSymbol) {
     setOptions(newSymbol, //
-        new IBuiltInSymbol[] {S.Method, S.AccuracyGoal, S.PrecisionGoal}, //
-        new IExpr[] {S.Automatic, S.Automatic, S.Automatic});
+        new IBuiltInSymbol[] {S.Method, S.AccuracyGoal, S.PrecisionGoal, S.DiscreteVariables}, //
+        new IExpr[] {S.Automatic, S.Automatic, S.Automatic, F.CEmptyList});
   }
 
   /**
@@ -1200,6 +1200,79 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     result.append(expr);
   }
 
+  /** The position of the option <code>DiscreteVariables -&gt; ...</code> in the call, or 0. */
+  private static int discreteVariablesOption(IAST ast) {
+    for (int i = 4; i < ast.size(); i++) {
+      if (ast.get(i).isRuleAST() && ast.get(i).first() == S.DiscreteVariables) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * <code>DiscreteVariables -&gt; {d1, d2, ...}</code>: each <code>d</code> (or <code>d(t)</code>)
+   * keeps its value between the actions of the <code>WhenEvent</code> entries, so it is integrated
+   * as one more function with <code>d'(t) == 0</code>. A discrete variable which isn't asked for is
+   * solved for and left out of the result, like any other function of the equations.
+   *
+   * @param ast the whole call
+   * @param position the position of the option in <code>ast</code>
+   * @return the call with the equations <code>d'(t) == 0</code> and without the option, or
+   *         {@link F#NIL} if a discrete variable is neither a symbol nor a call <code>d(t)</code>
+   *         or has no initial value
+   */
+  private static @AllowNIL IAST withDiscreteVariables(IAST ast, int position,
+      EvalEngine engine) {
+    IExpr timeVar = ast.arg3().first();
+    IAST variables = ast.get(position).second().makeList();
+    IASTAppendable equations;
+    if (ast.arg1().isList()) {
+      equations = ((IAST) ast.arg1()).copyAppendable();
+    } else {
+      equations = F.ListAlloc();
+      equations.append(ast.arg1());
+    }
+    int initialValues = 0;
+    for (IExpr equation : equations) {
+      if (equation.isEqual() && isInitialValue(equation.first())) {
+        initialValues++;
+      }
+    }
+    int missing = 0;
+    for (IExpr variable : variables) {
+      IExpr d = variable;
+      if (variable.isAST() && variable.argSize() == 1 && variable.first().equals(timeVar)) {
+        d = variable.head();
+      }
+      if (!d.isSymbol() || d.isBuiltInSymbol()) {
+        // `1` is not a valid variable.
+        return Errors.printMessage(ast.topHead(), "ivar", F.list(d), engine);
+      }
+      final IExpr function = d;
+      if (!equations.exists(e -> e.isEqual() && e.first().isAST(function, 2)
+          && e.first().first().isNumericFunction(true))) {
+        missing++;
+      }
+      IExpr derivative =
+          F.unaryAST1(F.unaryAST1(F.unaryAST1(S.Derivative, F.C1), d), timeVar);
+      equations.append(F.Equal(derivative, F.C0));
+    }
+    if (missing > 0) {
+      // The number of constraints (`1`) (initial conditions) is not equal to the total
+      // differential order of the system plus the number of discrete variables (`2`).
+      return Errors.printMessage(ast.topHead(), "ndnco",
+          F.list(F.ZZ(initialValues), F.ZZ(initialValues + missing)), engine);
+    }
+    return ast.removeAtCopy(position).setAtCopy(1, equations);
+  }
+
+  /** Whether <code>lhs</code> is <code>f(t0)</code> or a derivative <code>f'(t0)</code>. */
+  private static boolean isInitialValue(IExpr lhs) {
+    return lhs.isAST() && lhs.argSize() == 1 && lhs.first().isNumericFunction(true)
+        && (lhs.head().isSymbol() && !lhs.head().isBuiltInSymbol() || lhs.isDerivative() != null);
+  }
+
   /**
    * The functions which are differentiated in the equations but not asked for, if all the functions
    * asked for are among the differentiated ones; an empty list otherwise.
@@ -1252,6 +1325,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   static IExpr solve(IAST ast, final IExpr[] options, EvalEngine engine, boolean ruleForm) {
     if (!ast.arg3().isList()) {
       return F.NIL;
+    }
+    int discreteOption = discreteVariablesOption(ast);
+    if (discreteOption > 0) {
+      IAST withDiscrete = withDiscreteVariables(ast, discreteOption, engine);
+      return withDiscrete.isPresent() ? solve(withDiscrete, options, engine, ruleForm) : F.NIL;
     }
     IExpr withIndexArguments = solveIndexArguments(ast, options, engine, ruleForm);
     if (withIndexArguments != null) {
@@ -2903,6 +2981,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         (tMin < system.t0) ? propagate(head, system, tMin, method, engine) : null;
     final double backwardStop = method.eventStopTime;
     method.eventStopTime = Double.NaN;
+    method.lastEventTime = Double.NaN;
+    method.lastResetTime = Double.NaN;
+    method.lastResetState = null;
     DenseOutputModel forward =
         (tMax > system.t0) ? propagate(head, system, tMax, method, engine) : null;
     if (forward == null && backward == null && (tMin != system.t0 || tMax != system.t0)) {
@@ -2916,6 +2997,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     double domainMax = (forward != null)
         ? stoppedEnd(reachedEnd(forward, tMax), method.eventStopTime)
         : system.t0;
+    // an action at the end of the range: no step follows it, so the model doesn't hold its state
+    double[] finalState = null;
+    if (forward != null && !Double.isFinite(method.eventStopTime)) {
+      double near = 1.0e-9 * Math.max(1.0, Math.abs(domainMax));
+      if (Math.abs(method.lastEventTime - domainMax) <= near) {
+        // the integrator acted at the end already
+        finalState = Math.abs(method.lastResetTime - domainMax) <= near //
+            ? method.lastResetState
+            : null;
+      } else {
+        finalState = actionsAtEnd(system, forward, domainMax, method, engine);
+      }
+    }
 
     final int numberOfFunctions = system.functions.length;
     IASTAppendable solutions = F.ListAlloc(numberOfFunctions);
@@ -2930,7 +3024,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           ? InterpolatingFunctionExpr.newInstance(system.initialState, system.t0, system.offset[j],
               system.layout)
           : InterpolatingFunctionExpr.newInstance(forward, backward, system.t0, system.offset[j],
-              blockEnd, domainMin, domainMax, system.layout);
+              blockEnd, domainMin, domainMax, system.layout, finalState);
       // y(x) as the second argument asks for the solution in the same applied form
       IExpr solution = system.appliedForm[j] //
           ? F.unaryAST1(interpolation, system.timeVar)
@@ -2948,6 +3042,37 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       return F.list(solutions);
     }
     return numberOfFunctions == 1 ? solutions.arg1() : solutions;
+  }
+
+  /**
+   * Run the actions of the <code>WhenEvent</code> equations which hold at the end of the range. The
+   * integrator acts on a zero inside a step, but not on one at the last point it steps to, where
+   * no sign change follows.
+   *
+   * @return the state after the actions, or <code>null</code> if none of them changed it
+   */
+  private static double[] actionsAtEnd(FirstOrderSystem system, DenseOutputModel forward,
+      double end, MethodSettings method, EvalEngine engine) {
+    if (method.whenEvents.isEmpty()) {
+      return null;
+    }
+    ODEStateAndDerivative state = forward.getInterpolatedState(end);
+    double[] result = null;
+    for (ODEEventDetector detector : method.eventDetectors(system, true, engine)) {
+      if (detector instanceof WhenEventDetector) {
+        WhenEventDetector whenEvent = (WhenEventDetector) detector;
+        if (whenEvent.fBecomesTrue
+            || !(Math.abs(whenEvent.g(state)) <= WhenEventDetector.SAME_EVENT)) {
+          continue;
+        }
+        if (whenEvent.act(state, true) == Action.RESET_STATE) {
+          result = method.lastResetState;
+          state = new ODEStateAndDerivative(end, result.clone(),
+              state.getPrimaryDerivative());
+        }
+      }
+    }
+    return result;
   }
 
   /**
@@ -4095,6 +4220,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
      */
     double eventStopTime = Double.NaN;
 
+    /** The time of the last action of a <code>WhenEvent</code>. */
+    double lastEventTime = Double.NaN;
+
+    /** The time of the last action of a <code>WhenEvent</code> which changed the state. */
+    double lastResetTime = Double.NaN;
+
+    /** The state after that action, or <code>null</code>. */
+    double[] lastResetState = null;
+
     /** <code>true</code> if <code>MaxSteps</code> was given. */
     boolean maxStepsGiven = false;
 
@@ -4914,6 +5048,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return Action.CONTINUE;
       }
       fLastEvent = t;
+      fSettings.lastEventTime = t;
       double[] newState = state.getPrimaryState().clone();
       boolean[] stop = new boolean[1];
       boolean reset = run(fAction, rules, state.getPrimaryState(), newState, stop);
@@ -4923,6 +5058,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       if (reset) {
         fResetState = newState;
+        fSettings.lastResetTime = t;
+        fSettings.lastResetState = newState.clone();
         return Action.RESET_STATE;
       }
       return Action.CONTINUE;

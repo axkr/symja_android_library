@@ -2776,11 +2776,39 @@ public class GraphFunctions {
     @Override
     public IExpr evalCatched(final IAST ast, EvalEngine engine) {
 
+      if (ast.isAST2() && GraphExpr.isTaggedEdge(ast.arg2())) {
+        // an edge with its tag, an undirected one either way round
+        GraphExpr<?> gex = getGraphExpr(ast.arg1());
+        if (gex != null) {
+          IExpr wanted = ast.arg2();
+          for (IExpr edge : GraphExpr.edgesToIExpr(gex.toData())[0]) {
+            if (edge.equals(wanted) || (edge.isAST(S.UndirectedEdge, 4)
+                && wanted.isAST(S.UndirectedEdge) && edge.first().equals(wanted.second())
+                && edge.second().equals(wanted.first()) && edge.getAt(3).equals(wanted.getAt(3)))) {
+              return S.True;
+            }
+          }
+        }
+        return S.False;
+      }
       if (ast.isAST2() && ast.arg2().isEdge()) {
         IAST edge = (IAST) ast.arg2();
         GraphExpr<?> gex = getGraphExpr(ast.arg1());
         if (gex != null) {
           Graph<IExpr, ?> g = gex.toData();
+          if (GraphExpr.hasTaggedEdges(g)) {
+            // an edge without a tag is no tagged edge
+            boolean directed = edge.isRuleAST() || edge.isAST(S.DirectedEdge);
+            for (IExpr e : GraphExpr.edgesToIExpr(g)[0]) {
+              if (e.argSize() == 2 && e.isAST(S.DirectedEdge) == directed
+                  && ((e.first().equals(edge.first()) && e.second().equals(edge.second()))
+                      || (!directed && e.first().equals(edge.second())
+                          && e.second().equals(edge.first())))) {
+                return S.True;
+              }
+            }
+            return S.False;
+          }
           return F.booleSymbol(g.containsEdge(edge.first(), edge.second()));
         }
       }

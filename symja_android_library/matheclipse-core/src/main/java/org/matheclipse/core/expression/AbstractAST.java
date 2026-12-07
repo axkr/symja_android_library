@@ -4432,6 +4432,15 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
       boolean hasUndirected = false;
       for (int i = 1; i < size(); i++) {
         IExpr temp = EdgeUtil.unwrapEdge(get(i));
+        if (temp.argSize() == 3 && (temp.isAST(S.DirectedEdge) || temp.isAST(S.UndirectedEdge))) {
+          // an edge with a tag, as in DirectedEdge(u, v, tag)
+          if (temp.isAST(S.DirectedEdge)) {
+            hasDirected = true;
+          } else {
+            hasUndirected = true;
+          }
+          continue;
+        }
         if (temp.argSize() == 2 && temp.isBuiltInFunction()) {
           IBuiltInSymbol symbol = (IBuiltInSymbol) temp.head();
           if (symbol == S.DirectedEdge || symbol == S.Rule) {

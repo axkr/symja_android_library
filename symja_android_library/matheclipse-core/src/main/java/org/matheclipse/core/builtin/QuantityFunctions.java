@@ -56,6 +56,29 @@ public class QuantityFunctions {
       S.NondimensionalizationTransform.setEvaluator(new NondimensionalizationTransform());
       S.QuantityDistribution.setEvaluator(new QuantityDistribution());
       S.QuantityForm.setEvaluator(new QuantityForm());
+      S.DatedUnit.setEvaluator(new DatedUnit());
+    }
+  }
+
+  /**
+   * <code>DatedUnit(unit, date)</code>: a unit, like a currency, whose value is that of a date. It
+   * is inert; <code>DatedUnit(unit)</code> without a date is the unit itself.
+   */
+  private static final class DatedUnit extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return ast.isAST1() ? ast.arg1() : F.NIL;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
     }
   }
 

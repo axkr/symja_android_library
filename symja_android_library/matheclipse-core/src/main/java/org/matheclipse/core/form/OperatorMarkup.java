@@ -79,7 +79,6 @@ public final class OperatorMarkup {
     put("GreaterFullEqual", "\\geqq");
     put("GreaterGreater", "\\gg");
     put("GreaterLess", "\\gtrless");
-    put("GreaterSlantEqual", "\\geq");
     put("GreaterTilde", "\\gtrsim");
     put("HumpDownHump", "\\Bumpeq");
     put("HumpEqual", "\\bumpeq");
@@ -107,7 +106,6 @@ public final class OperatorMarkup {
     put("LessFullEqual", "\\leqq");
     put("LessGreater", "\\lessgtr");
     put("LessLess", "\\ll");
-    put("LessSlantEqual", "\\leq");
     put("LessTilde", "\\lesssim");
     put("LongLeftArrow", "\\longleftarrow");
     put("LongLeftRightArrow", "\\longleftrightarrow");

@@ -6063,6 +6063,28 @@ public final class StringFunctions {
   /** Map language name to alphabet character strings */
   private static final Map<String, String[]> ALPHABET_CSV_MAP = new HashMap<String, String[]>();
 
+  /**
+   * A test whether a whole string matches the string pattern <code>pattern</code>, with
+   * <code>*</code> and <code>@</code> in a literal string as wildcards, like
+   * <code>StringMatchQ</code>; for functions in other modules that match many strings against one
+   * pattern.
+   *
+   * @param stringFunction the call which messages about an invalid pattern name
+   * @return <code>null</code> if <code>pattern</code> is no string pattern
+   */
+  public static java.util.function.Predicate<String> stringMatcher(IExpr pattern,
+      boolean ignoreCase, IAST stringFunction, EvalEngine engine) {
+    StringPatternMatcher matcher =
+        StringPatternMatcher.compile(pattern, true, ignoreCase, stringFunction, engine);
+    if (matcher == null) {
+      return null;
+    }
+    return str -> {
+      matcher.reset(str);
+      return matcher.matches();
+    };
+  }
+
   public static void initialize() {
     Initializer.init();
   }

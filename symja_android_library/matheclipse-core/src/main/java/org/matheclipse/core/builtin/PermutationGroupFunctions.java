@@ -13,6 +13,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.sympy.combinatorics.NamedGroups;
 import org.matheclipse.core.sympy.combinatorics.PermGroups;
 import org.matheclipse.core.sympy.combinatorics.Permutations;
@@ -53,6 +54,7 @@ public class PermutationGroupFunctions {
       S.GroupStabilizer.setEvaluator(new GroupFunction(GroupFunction.STABILIZER));
       S.GroupSupport.setEvaluator(new GroupFunction(GroupFunction.SUPPORT));
       S.GroupElementQ.setEvaluator(new GroupFunction(GroupFunction.ELEMENTQ));
+      S.GroupElementPosition.setEvaluator(new GroupFunction(GroupFunction.POSITION));
       S.GroupMultiplicationTable.setEvaluator(new GroupFunction(GroupFunction.TABLE));
       S.CycleIndexPolynomial.setEvaluator(new CycleIndexPolynomial());
     }
@@ -297,6 +299,12 @@ public class PermutationGroupFunctions {
         }
         return NamedGroups.abelianGroup(cyclicOrders);
       }
+      if (group.isAST0()) {
+        int[][][] cycles = mathieuGenerators(group.head());
+        if (cycles != null) {
+          return new PermGroups(fromCycles(cycles), maxPoint(cycles));
+        }
+      }
       if (group.isAST1()) {
         int n = group.arg1().toIntDefault();
         if (n < 1 || n > MAX_DEGREE) {
@@ -326,6 +334,87 @@ public class PermutationGroupFunctions {
       //
     }
     return null;
+  }
+
+  // The generators of the Mathieu groups are the standard generators a, b of the ATLAS of Finite
+  // Group Representations, as cycles of 1-based points.
+
+  /** Generators of the Mathieu group M11 on 11 points. */
+  private static final int[][][] M11 = {//
+      {{2, 10}, {4, 11}, {5, 7}, {8, 9}}, //
+      {{1, 4, 3, 8}, {2, 5, 6, 9}}};
+
+  /** Generators of the Mathieu group M12 on 12 points. */
+  private static final int[][][] M12 = {//
+      {{1, 4}, {3, 10}, {5, 11}, {6, 12}}, //
+      {{1, 8, 9}, {2, 3, 4}, {5, 12, 11}, {6, 10, 7}}};
+
+  /** Generators of the Mathieu group M22 on 22 points. */
+  private static final int[][][] M22 = {//
+      {{1, 13}, {2, 8}, {3, 16}, {4, 12}, {6, 22}, {7, 17}, {9, 10}, {11, 14}}, //
+      {{1, 22, 3, 21}, {2, 18, 4, 13}, {5, 12}, {6, 11, 7, 15}, {8, 14, 20, 10}, {17, 19}}};
+
+  /** Generators of the Mathieu group M23 on 23 points. */
+  private static final int[][][] M23 = {//
+      {{1, 2}, {3, 4}, {7, 8}, {9, 10}, {13, 14}, {15, 16}, {19, 20}, {21, 22}}, //
+      {{1, 16, 11, 3}, {2, 9, 21, 12}, {4, 5, 8, 23}, {6, 22, 14, 18}, {13, 20}, {15, 17}}};
+
+  /** Generators of the Mathieu group M24 on 24 points. */
+  private static final int[][][] M24 = {//
+      {{1, 4}, {2, 7}, {3, 17}, {5, 13}, {6, 9}, {8, 15}, {10, 19}, {11, 18}, {12, 21}, {14, 16},
+          {20, 24}, {22, 23}}, //
+      {{1, 4, 6}, {2, 21, 14}, {3, 9, 15}, {5, 18, 10}, {13, 17, 16}, {19, 24, 23}}};
+
+  /**
+   * The generators of <code>MathieuGroupM11()</code>, ..., <code>MathieuGroupM24()</code>.
+   *
+   * @return <code>null</code> if <code>head</code> is not one of these
+   */
+  private static int[][][] mathieuGenerators(IExpr head) {
+    if (head == S.MathieuGroupM11) {
+      return M11;
+    }
+    if (head == S.MathieuGroupM12) {
+      return M12;
+    }
+    if (head == S.MathieuGroupM22) {
+      return M22;
+    }
+    if (head == S.MathieuGroupM23) {
+      return M23;
+    }
+    if (head == S.MathieuGroupM24) {
+      return M24;
+    }
+    return null;
+  }
+
+  private static int maxPoint(int[][][] generators) {
+    int max = 0;
+    for (int[][] generator : generators) {
+      for (int[] cycle : generator) {
+        for (int point : cycle) {
+          max = Math.max(max, point);
+        }
+      }
+    }
+    return max;
+  }
+
+  /** The 0-based array forms of permutations given as cycles of 1-based points. */
+  private static List<int[]> fromCycles(int[][][] generators) {
+    final int degree = maxPoint(generators);
+    List<int[]> list = new ArrayList<int[]>(generators.length);
+    for (int[][] generator : generators) {
+      int[] permutation = Permutations.identity(degree);
+      for (int[] cycle : generator) {
+        for (int i = 0; i < cycle.length; i++) {
+          permutation[cycle[i] - 1] = cycle[(i + 1) % cycle.length] - 1;
+        }
+      }
+      list.add(permutation);
+    }
+    return list;
   }
 
   private static IExpr toGroupExpr(List<int[]> generators, EvalEngine engine) {
@@ -440,6 +529,7 @@ public class PermutationGroupFunctions {
     static final int ELEMENTQ = 5;
     static final int TABLE = 6;
     static final int SUPPORT = 7;
+    static final int POSITION = 8;
 
     private final int kind;
 
@@ -514,6 +604,8 @@ public class PermutationGroupFunctions {
             }
             return result;
           }
+          case POSITION:
+            return position(ast, group, engine);
           case ORBITS:
             return orbits(ast, group);
           case STABILIZER:
@@ -552,6 +644,69 @@ public class PermutationGroupFunctions {
         return Errors.printMessage(ast.topHead(), rex);
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>GroupElementPosition(group, g)</code> - the position of <code>g</code> in
+     * <code>GroupElements(group)</code>, computed from a stabilizer chain without listing the
+     * elements.
+     */
+    private static @AllowNIL IExpr position(final IAST ast, PermGroups group,
+        EvalEngine engine) {
+      if (!ast.isAST2()) {
+        return F.NIL;
+      }
+      IExpr arg2 = ast.arg2();
+      if (arg2.isList()) {
+        IASTAppendable result = F.ListAlloc(arg2.argSize());
+        for (IExpr element : (IAST) arg2) {
+          IExpr position = position(element, group, engine);
+          if (position.isNIL()) {
+            return F.NIL;
+          }
+          result.append(position);
+        }
+        return result;
+      }
+      return position(arg2, group, engine);
+    }
+
+    private static @AllowNIL IExpr position(IExpr element, PermGroups group, EvalEngine engine) {
+      int[] permutation = toPermutation(element, engine);
+      if (permutation == null) {
+        return F.NIL;
+      }
+      if (!group.contains(permutation)) {
+        // Permutation `1` does not belong to the group.
+        return Errors.printMessage(S.GroupElementPosition, "noin", F.list(element), engine);
+      }
+      final int degree = group.degree();
+      int[] g = Permutations.identity(degree);
+      System.arraycopy(permutation, 0, g, 0, Math.min(permutation.length, degree));
+      // the elements are sorted by their images of 0, 1, 2, ...; those which agree with g on the
+      // points before i are g*s for s in the pointwise stabilizer G_i of these points, and their
+      // image of i is g[o] for o in the orbit of i under G_i
+      IInteger rank = F.C1;
+      PermGroups stabilizer = group;
+      for (int i = 0; i < degree; i++) {
+        engine.checkTimeLimit();
+        IInteger order = stabilizer.order();
+        if (order.isOne()) {
+          break;
+        }
+        PermGroups next = stabilizer.stabilizer(i);
+        int smaller = 0;
+        for (int point : stabilizer.orbit(i)) {
+          if (g[point] < g[i]) {
+            smaller++;
+          }
+        }
+        if (smaller > 0) {
+          rank = rank.add(next.order().multiply(F.ZZ(smaller)));
+        }
+        stabilizer = next;
+      }
+      return rank;
     }
 
     private static IAST toOrbit(int[] orbit) {
@@ -645,6 +800,7 @@ public class PermutationGroupFunctions {
       switch (kind) {
         case STABILIZER:
         case ELEMENTQ:
+        case POSITION:
           return ARGS_2_2;
         case ORBITS:
         case ELEMENTS:

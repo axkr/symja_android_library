@@ -44,6 +44,10 @@ public class ControlSystems {
   private static class Initializer {
     private static void init() {
       S.TransferFunctionModel.setEvaluator(new TransferFunctionModel());
+      S.StateSpaceModel.setEvaluator(new StateSpaceModel());
+      S.SystemsModelDelay.setEvaluator(new SystemsModelDelay());
+      S.ControllabilityMatrix.setEvaluator(new StructureMatrix(true));
+      S.ObservabilityMatrix.setEvaluator(new StructureMatrix(false));
       S.TransferFunctionPoles.setEvaluator(new TransferFunctionRoots(true));
       S.TransferFunctionZeros.setEvaluator(new TransferFunctionRoots(false));
       S.OutputResponse.setEvaluator(new OutputResponse());
@@ -64,6 +68,8 @@ public class ControlSystems {
     final IExpr[][] den;
     /** The delay <code>tau</code> of an element <code>E^(-tau*s)*num/den</code>. */
     final IExpr[][] delay;
+    /** Whether the delay of an element is written as <code>SystemsModelDelay(tau)</code>. */
+    final boolean[][] delayMarked;
     final IExpr var;
     /** The model expression; its arguments from the third on are the options. */
     final IAST template;
@@ -72,6 +78,7 @@ public class ControlSystems {
       num = new IExpr[rows][cols];
       den = new IExpr[rows][cols];
       delay = new IExpr[rows][cols];
+      delayMarked = new boolean[rows][cols];
       this.var = var;
       this.template = template;
     }
@@ -99,6 +106,7 @@ public class ControlSystems {
           IExpr[] split = splitDelay(nums.getAST(i + 1).get(j + 1), model.var, engine);
           model.num[i][j] = split[1];
           model.delay[i][j] = engine.evaluate(F.Negate(split[0]));
+          model.delayMarked[i][j] = split[2].isTrue();
           model.den[i][j] = dens.isList() ? ((IAST) dens).getAST(i + 1).get(j + 1) : dens;
         }
       }
@@ -127,6 +135,26 @@ public class ControlSystems {
       return S.None;
     }
 
+    /**
+     * The transfer-function matrix at <code>x</code>; the delay of an element is the factor
+     * <code>SystemsModelDelay(tau)</code>.
+     */
+    IExpr valueAt(IExpr x, EvalEngine engine) {
+      IASTAppendable rows = F.ListAlloc(rows());
+      for (int i = 0; i < rows(); i++) {
+        IASTAppendable row = F.ListAlloc(cols());
+        for (int j = 0; j < cols(); j++) {
+          IExpr value = F.Divide(F.subst(num[i][j], var, x), F.subst(den[i][j], var, x));
+          if (!delay[i][j].isZero()) {
+            value = F.Times(value, F.unaryAST1(S.SystemsModelDelay, delay[i][j]));
+          }
+          row.append(engine.evaluate(value));
+        }
+        rows.append(row);
+      }
+      return rows;
+    }
+
     /** The normal form, with the variable and options of <code>template</code>. */
     IExpr toExpr(EvalEngine engine) {
       IASTAppendable nums = F.ListAlloc(rows());
@@ -136,7 +164,9 @@ public class ControlSystems {
         IASTAppendable numRow = F.ListAlloc(cols());
         IASTAppendable denRow = F.ListAlloc(cols());
         for (int j = 0; j < cols(); j++) {
-          numRow.append(engine.evaluate(F.Times(num[i][j], F.Exp(F.Times(F.CN1, delay[i][j], var)))));
+          IExpr delayFactor = delayMarked[i][j] ? F.unaryAST1(S.SystemsModelDelay, delay[i][j])
+              : F.Exp(F.Times(F.CN1, delay[i][j], var));
+          numRow.append(engine.evaluate(F.Times(num[i][j], delayFactor)));
           denRow.append(den[i][j]);
           shared &= den[i][j].equals(den[0][0]);
         }
@@ -183,14 +213,22 @@ public class ControlSystems {
   }
 
   /**
-   * Split the factors <code>E^(c*s)</code> off <code>expr</code>.
+   * Split the factors <code>E^(c*s)</code> and <code>SystemsModelDelay(-c)</code> off
+   * <code>expr</code>.
    *
-   * @return <code>{c, rest}</code>, the sum of the exponent coefficients and the other factors
+   * @return <code>{c, rest, marked}</code>, the sum of the exponent coefficients, the other factors
+   *         and <code>True</code> if a <code>SystemsModelDelay</code> was among them
    */
   private static IExpr[] splitDelay(IExpr expr, IExpr s, EvalEngine engine) {
     IExpr c = F.C0;
+    boolean marked = false;
     IASTAppendable rest = F.TimesAlloc(4);
     for (IExpr factor : expr.isTimes() ? (IAST) expr : F.list(expr)) {
+      if (factor.isAST(S.SystemsModelDelay, 2)) {
+        c = engine.evaluate(F.Subtract(c, factor.first()));
+        marked = true;
+        continue;
+      }
       IExpr coefficient = factor.isPower() && factor.base().equals(S.E)
           ? engine.evaluate(F.D(factor.exponent(), s))
           : F.C0;
@@ -201,7 +239,7 @@ public class ControlSystems {
         rest.append(factor);
       }
     }
-    return new IExpr[] {c, rest.oneIdentity1()};
+    return new IExpr[] {c, rest.oneIdentity1(), F.booleSymbol(marked)};
   }
 
   /**
@@ -230,7 +268,7 @@ public class ControlSystems {
       tau = engine.evaluate(F.Rationalize(tau));
       n = engine.evalN(n);
     }
-    return new IExpr[] {n, d, tau};
+    return new IExpr[] {n, d, tau, num[2]};
   }
 
   /** A model from an expression or a matrix of expressions in <code>s</code>. */
@@ -246,6 +284,7 @@ public class ControlSystems {
         model.num[i][j] = parts[0];
         model.den[i][j] = parts[1];
         model.delay[i][j] = parts[2];
+        model.delayMarked[i][j] = parts[3].isTrue();
       }
     }
     return model;
@@ -253,12 +292,25 @@ public class ControlSystems {
 
   /**
    * <code>TransferFunctionModel(expr, s)</code>, <code>TransferFunctionModel({{...}}, s)</code> and
-   * the normal form itself, with options such as <code>SamplingPeriod-&gt;T</code>.
+   * the normal form itself, with options such as <code>SamplingPeriod-&gt;T</code>;
+   * <code>TransferFunctionModel(ssm)</code> and <code>TransferFunctionModel(ssm, s)</code> - the
+   * transfer function of a state-space model; <code>model(x)</code> - the transfer-function matrix
+   * at <code>x</code>, a delay written as <code>SystemsModelDelay(tau)</code>.
    */
   private static final class TransferFunctionModel extends AbstractFunctionEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      if (!ast.arg2().isVariable() || isNormalForm(ast.arg1())) {
+      if (ast.head().isAST(S.TransferFunctionModel)) {
+        Model model = Model.of(ast.head(), engine);
+        return model == null || !ast.isAST1() ? F.NIL : model.valueAt(ast.arg1(), engine);
+      }
+      StateSpace ss = StateSpace.of(ast.arg1());
+      if (ss != null) {
+        IExpr var = ast.argSize() >= 2 && !ast.arg2().isRuleAST() ? ast.arg2()
+            : isDiscrete((IAST) ast.arg1()) ? S.z : S.s;
+        return var.isVariable() ? transferFunction((IAST) ast.arg1(), ss, var, engine) : F.NIL;
+      }
+      if (ast.argSize() < 2 || !ast.arg2().isVariable() || isNormalForm(ast.arg1())) {
         return F.NIL;
       }
       Model model = modelOf(ast.arg1(), ast.arg2(), ast, engine);
@@ -272,7 +324,422 @@ public class ControlSystems {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
+      return ast.head().isAST() ? null : ARGS_1_INFINITY;
+    }
+  }
+
+  // ------------------------------------------------------------ state-space models
+
+  /**
+   * A state-space model <code>e.x' = a.x + b.u</code>, <code>y = c.x + d.u</code> with
+   * <code>n</code> states, <code>m</code> inputs and <code>p</code> outputs. The normal form
+   * <code>StateSpaceModel({a, b, c, d, e}, options...)</code> may leave out <code>e</code> (the
+   * identity), <code>d</code> (zero) and <code>c</code> (the identity); a model without states is
+   * <code>StateSpaceModel({{}, {}, {}, d})</code>.
+   */
+  private static final class StateSpace {
+    final IAST a;
+    final IAST b;
+    final IAST c;
+    final IAST d;
+    /** The descriptor matrix, <code>null</code> for the identity. */
+    final IAST e;
+    final int n;
+
+    private StateSpace(IAST a, IAST b, IAST c, IAST d, IAST e, int n) {
+      this.a = a;
+      this.b = b;
+      this.c = c;
+      this.d = d;
+      this.e = e;
+      this.n = n;
+    }
+
+    /** The model, or <code>null</code> if <code>expr</code> is no state-space model. */
+    static StateSpace of(IExpr expr) {
+      if (!expr.isAST(S.StateSpaceModel) || expr.argSize() < 1 || !expr.first().isList()) {
+        return null;
+      }
+      IAST list = (IAST) expr.first();
+      int count = list.argSize();
+      if (count < 2 || count > 5) {
+        return null;
+      }
+      if (count == 4 && list.arg1().isEmptyList() && list.arg2().isEmptyList()
+          && list.arg3().isEmptyList()) {
+        return list.arg4().isMatrix(false) == null ? null
+            : new StateSpace(F.CEmptyList, F.CEmptyList, F.CEmptyList, (IAST) list.arg4(), null,
+                0);
+      }
+      int[] da = list.arg1().isMatrix(false);
+      int[] db = list.arg2().isMatrix(false);
+      if (da == null || db == null || da[0] != da[1] || db[0] != da[0]) {
+        return null;
+      }
+      int n = da[0];
+      int m = db[1];
+      IExpr c = count >= 3 ? list.arg3() : identity(n);
+      int[] dc = c.isMatrix(false);
+      if (dc == null || dc[1] != n) {
+        return null;
+      }
+      int p = dc[0];
+      IExpr d = count >= 4 ? list.arg4() : matrix(zeros(p, m), m);
+      int[] dd = d.isMatrix(false);
+      if (dd == null || dd[0] != p || dd[1] != m) {
+        return null;
+      }
+      IAST e = null;
+      if (count == 5) {
+        int[] de = list.get(5).isMatrix(false);
+        if (de == null || de[0] != n || de[1] != n) {
+          return null;
+        }
+        e = (IAST) list.get(5);
+      }
+      return new StateSpace((IAST) list.arg1(), (IAST) list.arg2(), (IAST) c, (IAST) d, e, n);
+    }
+
+    /** <code>x*e - a</code>. */
+    IExpr pencil(IExpr x) {
+      return F.Subtract(F.Times(x, e == null ? identity(n) : e), a);
+    }
+  }
+
+  /** Whether a model has a <code>SamplingPeriod</code> other than <code>None</code>. */
+  private static boolean isDiscrete(IAST model) {
+    for (int i = 2; i < model.size(); i++) {
+      IExpr option = model.get(i);
+      if (option.isRuleAST() && option.first().equals(S.SamplingPeriod)
+          && !option.second().equals(S.None)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** A <code>rows x cols</code> matrix of zeros. */
+  private static IExpr[][] zeros(int rows, int cols) {
+    IExpr[][] result = new IExpr[rows][cols];
+    for (IExpr[] row : result) {
+      java.util.Arrays.fill(row, F.C0);
+    }
+    return result;
+  }
+
+  private static IAST matrix(IExpr[][] entries, int cols) {
+    IASTAppendable result = F.ListAlloc(entries.length);
+    for (IExpr[] row : entries) {
+      IASTAppendable list = F.ListAlloc(cols);
+      for (IExpr x : row) {
+        list.append(x);
+      }
+      result.append(list);
+    }
+    return result;
+  }
+
+  /** The <code>n x n</code> identity matrix. */
+  private static IAST identity(int n) {
+    IExpr[][] entries = zeros(n, n);
+    for (int i = 0; i < n; i++) {
+      entries[i][i] = F.C1;
+    }
+    return matrix(entries, n);
+  }
+
+  /** <code>c . Inverse(x*e - a) . b + d</code>, each element brought together. */
+  private static @AllowNIL IExpr transferMatrix(StateSpace ss, IExpr x, EvalEngine engine) {
+    if (ss.n == 0) {
+      return ss.d;
+    }
+    IExpr resolvent = engine.evaluate(F.Inverse(ss.pencil(x)));
+    if (!resolvent.isList()) {
+      return F.NIL;
+    }
+    IExpr g = engine.evaluate(F.Plus(F.Dot(ss.c, resolvent, ss.b), ss.d));
+    if (g.isMatrix(false) == null) {
+      return F.NIL;
+    }
+    return ((IAST) g).map(row -> ((IAST) row).map(e -> engine.evaluate(F.Together(e))));
+  }
+
+  /**
+   * The transfer-function model of a state-space model, with its options: the numerators
+   * <code>c . Adjugate(s*e - a) . b + d*Det(s*e - a)</code> over the characteristic polynomial
+   * <code>Det(s*e - a)</code>, no common factor cancelled.
+   */
+  private static @AllowNIL IExpr transferFunction(IAST ssm, StateSpace ss, IExpr var,
+      EvalEngine engine) {
+    IExpr g = transferMatrix(ss, var, engine);
+    if (g.isNIL()) {
+      return F.NIL;
+    }
+    IExpr det = ss.n == 0 ? F.C1 : engine.evaluate(F.Expand(F.Det(ss.pencil(var))));
+    IASTAppendable template = F.ast(S.TransferFunctionModel);
+    template.append(F.CEmptyList);
+    template.append(var);
+    template.appendArgs(2, ssm.size(), i -> ssm.get(i));
+    IAST nums = ((IAST) g).map(row -> ((IAST) row)
+        .map(e -> engine.evaluate(F.Expand(F.Cancel(F.Together(F.Times(e, det)))))));
+    if (nums.forAll(row -> ((IAST) row).forAll(e -> e.isPolynomial(var)))) {
+      return template.setAtCopy(1, F.list(nums, det));
+    }
+    Model model = modelOf(g, var, template, engine);
+    return model == null ? F.NIL : model.toExpr(engine);
+  }
+
+  /** The ascending coefficients of a polynomial in <code>s</code>, or <code>null</code>. */
+  private static IAST coefficientList(IExpr p, IExpr s, EvalEngine engine) {
+    IExpr list = engine.evaluate(F.CoefficientList(p, s));
+    return list.isList() ? (IAST) list : null;
+  }
+
+  private static IExpr coefficient(IAST coefficients, int k) {
+    return k < coefficients.argSize() ? coefficients.get(k + 1) : F.C0;
+  }
+
+  /**
+   * The realization of a transfer-function model. For every input <code>j</code> the column is
+   * written over the monic least common denominator <code>a_j</code> of its elements as
+   * <code>q_ij + r_ij/a_j</code>; the strictly proper parts <code>r_ij/a_j</code> share a
+   * controllable companion block. A column whose polynomial parts <code>q_ij</code> have degree
+   * <code>k &gt;= 1</code> gets a nilpotent descriptor block of <code>k+1</code> states for them
+   * and the descriptor matrix <code>e</code> is added; otherwise the constants <code>q_ij</code>
+   * are the direct term. A delay <code>tau</code> of an element is the factor
+   * <code>SystemsModelDelay(tau)</code> of its output row.
+   */
+  private static @AllowNIL IExpr realization(Model model, EvalEngine engine) {
+    int p = model.rows();
+    int m = model.cols();
+    IExpr s = model.var;
+    IExpr[][] alphas = new IExpr[m][];
+    IExpr[][][] betas = new IExpr[m][p][];
+    IAST[][] polynomials = new IAST[m][p];
+    int[] polynomialSize = new int[m];
+    IExpr[][] delays = new IExpr[p][m];
+    int n = 0;
+    int descriptorStates = 0;
+    for (int j = 0; j < m; j++) {
+      IExpr lcm = model.den[0][j];
+      for (int i = 1; i < p; i++) {
+        if (!model.den[i][j].equals(lcm)) {
+          lcm = engine.evaluate(F.binaryAST2(S.PolynomialLCM, lcm, model.den[i][j]));
+        }
+      }
+      IAST list = coefficientList(lcm, s, engine);
+      if (list == null || list.argSize() == 0 || list.last().isZero()) {
+        return F.NIL;
+      }
+      int k = list.argSize() - 1;
+      IExpr lead = list.last();
+      IExpr monic = engine.evaluate(F.Expand(F.Divide(lcm, lead)));
+      alphas[j] = new IExpr[k];
+      for (int r = 0; r < k; r++) {
+        alphas[j][r] = engine.evaluate(F.Divide(list.get(r + 1), lead));
+      }
+      int degree = 0;
+      for (int i = 0; i < p; i++) {
+        IExpr factor = model.den[i][j].equals(lcm) ? F.C1
+            : F.PolynomialQuotient(lcm, model.den[i][j], s);
+        IExpr numerator =
+            engine.evaluate(F.Expand(F.Divide(F.Times(model.num[i][j], factor), lead)));
+        IExpr quotient = engine.evaluate(F.PolynomialQuotient(numerator, monic, s));
+        IExpr remainder = engine.evaluate(F.PolynomialRemainder(numerator, monic, s));
+        IAST q = coefficientList(quotient, s, engine);
+        IAST r = coefficientList(remainder, s, engine);
+        if (q == null || r == null) {
+          return F.NIL;
+        }
+        polynomials[j][i] = q;
+        degree = Math.max(degree, q.argSize() - 1);
+        betas[j][i] = new IExpr[k];
+        for (int l = 0; l < k; l++) {
+          betas[j][i][l] = coefficient(r, l);
+        }
+        IExpr tau = model.delay[i][j];
+        delays[i][j] = tau.isZero() ? F.C1
+            : engine.evaluate(F.unaryAST1(S.SystemsModelDelay, tau));
+      }
+      polynomialSize[j] = degree >= 1 ? degree + 1 : 0;
+      n += k;
+      descriptorStates += polynomialSize[j];
+      engine.checkTimeLimit();
+    }
+    int total = n + descriptorStates;
+    IExpr[][] d = zeros(p, m);
+    for (int i = 0; i < p; i++) {
+      for (int j = 0; j < m; j++) {
+        if (polynomialSize[j] == 0) {
+          d[i][j] = engine.evaluate(F.Times(coefficient(polynomials[j][i], 0), delays[i][j]));
+        }
+      }
+    }
+    IASTAppendable result = F.ast(S.StateSpaceModel);
+    if (total == 0) {
+      result.append(F.List(F.CEmptyList, F.CEmptyList, F.CEmptyList, matrix(d, m)));
+    } else {
+      IExpr[][] a = zeros(total, total);
+      IExpr[][] b = zeros(total, m);
+      IExpr[][] c = zeros(p, total);
+      IExpr[][] e = descriptorStates > 0 ? zeros(total, total) : null;
+      int offset = 0;
+      for (int j = 0; j < m; j++) {
+        // the companion block of the strictly proper part
+        int k = alphas[j].length;
+        for (int r = 0; r < k; r++) {
+          if (r < k - 1) {
+            a[offset + r][offset + r + 1] = F.C1;
+          }
+          a[offset + k - 1][offset + r] = engine.evaluate(F.Negate(alphas[j][r]));
+          for (int i = 0; i < p; i++) {
+            c[i][offset + r] = engine.evaluate(F.Times(betas[j][i][r], delays[i][j]));
+          }
+          if (e != null) {
+            e[offset + r][offset + r] = F.C1;
+          }
+        }
+        if (k > 0) {
+          b[offset + k - 1][j] = F.C1;
+        }
+        offset += k;
+      }
+      for (int j = 0; j < m; j++) {
+        // the nilpotent block of the polynomial part: x_(r+1)' = x_r, 0 = x_size + u
+        int size = polynomialSize[j];
+        for (int r = 0; r < size; r++) {
+          a[offset + r][offset + r] = F.C1;
+          if (r < size - 1) {
+            e[offset + r][offset + r + 1] = F.C1;
+          }
+          for (int i = 0; i < p; i++) {
+            IExpr q = coefficient(polynomials[j][i], size - 1 - r);
+            c[i][offset + r] = engine.evaluate(F.Times(F.CN1, q, delays[i][j]));
+          }
+        }
+        if (size > 0) {
+          b[offset + size - 1][j] = F.C1;
+        }
+        offset += size;
+      }
+      IASTAppendable matrices = F.ListAlloc(5);
+      matrices.append(matrix(a, total));
+      matrices.append(matrix(b, m));
+      matrices.append(matrix(c, total));
+      matrices.append(matrix(d, m));
+      if (e != null) {
+        matrices.append(matrix(e, total));
+      }
+      result.append(matrices);
+    }
+    result.appendArgs(3, model.template.size(), i -> model.template.get(i));
+    return result;
+  }
+
+  /**
+   * <code>StateSpaceModel({a, b, c, d})</code> - the model <code>x' = a.x + b.u</code>,
+   * <code>y = c.x + d.u</code>; <code>StateSpaceModel({a, b, c, d, e})</code> - the descriptor
+   * model <code>e.x' = a.x + b.u</code>; <code>StateSpaceModel(tfm)</code> - the realization of a
+   * transfer-function model. A model applied to an argument is <code>Missing()</code>.
+   */
+  private static final class StateSpaceModel extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      if (ast.head().isAST(S.StateSpaceModel)) {
+        return StateSpace.of(ast.head()) == null ? F.NIL : F.ast(S.Missing);
+      }
+      IExpr arg1 = ast.arg1();
+      if (arg1.isAST(S.TransferFunctionModel)) {
+        Model model = Model.of(arg1, engine);
+        return model == null ? F.NIL : realization(model, engine);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ast.head().isAST() ? null : ARGS_1_INFINITY;
+    }
+  }
+
+  /** <code>SystemsModelDelay(tau)</code> - a delay; <code>SystemsModelDelay(0)</code> is 1. */
+  private static final class SystemsModelDelay extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      return ast.arg1().isZero() ? F.C1 : F.NIL;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_1;
+    }
+  }
+
+  /**
+   * <code>ControllabilityMatrix(ssm)</code> - the columns <code>b, a.b, ..., a^(n-1).b</code>;
+   * <code>ObservabilityMatrix(ssm)</code> - the rows <code>c, c.a, ..., c.a^(n-1)</code>.
+   */
+  private static final class StructureMatrix extends AbstractFunctionEvaluator {
+    private final boolean controllability;
+
+    StructureMatrix(boolean controllability) {
+      this.controllability = controllability;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      StateSpace ss = StateSpace.of(ast.arg1());
+      if (ss == null) {
+        // `1` is not a valid StateSpaceModel object.
+        return Errors.printMessage(ast.topHead(), "invss", F.list(ast.arg1()), engine);
+      }
+      if (ss.e != null || ss.n == 0) {
+        return F.NIL;
+      }
+      IAST a = ss.a;
+      int n = ss.n;
+      IExpr block = controllability ? ss.b : ss.c;
+      IAST[] blocks = new IAST[n];
+      for (int k = 0; k < n; k++) {
+        if (k > 0) {
+          block = engine.evaluate(controllability ? F.Dot(a, block) : F.Dot(block, a));
+        }
+        if (block.isMatrix(false) == null) {
+          return F.NIL;
+        }
+        blocks[k] = (IAST) block;
+      }
+      if (!controllability) {
+        IASTAppendable rows = F.ListAlloc(n * blocks[0].argSize());
+        for (IAST rowBlock : blocks) {
+          rows.appendArgs(rowBlock);
+        }
+        return rows;
+      }
+      IASTAppendable rows = F.ListAlloc(n);
+      for (int i = 1; i <= n; i++) {
+        IASTAppendable row = F.ListAlloc(n * blocks[0].first().argSize());
+        for (IAST columnBlock : blocks) {
+          row.appendArgs(columnBlock.getAST(i));
+        }
+        rows.append(row);
+      }
+      return rows;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.FULL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_1;
     }
   }
 

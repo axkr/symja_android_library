@@ -1072,8 +1072,9 @@ public final class WaveletTransforms {
       }
       int filterLength = Math.max(bank.analysis.length(), bank.synthesis.length());
       int shortest = Arrays.stream(dims).min().getAsInt();
-      // the packet and lifting transforms also take shorter data
-      if (shortest < filterLength && (kind == Kind.DWT || kind == Kind.SWT)) {
+      // the discrete packet and the lifting transforms also take shorter data
+      if (shortest < filterLength
+          && (kind == Kind.DWT || kind == Kind.SWT || kind == Kind.SWPT)) {
         return Errors.printMessage(kind.symbol, "datl", F.list(wave), engine);
       }
       int maximum = defaultDepth(shortest);

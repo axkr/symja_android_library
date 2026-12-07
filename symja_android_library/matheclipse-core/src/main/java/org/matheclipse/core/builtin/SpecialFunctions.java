@@ -1027,7 +1027,8 @@ public class SpecialFunctions {
 
     @Override
     public boolean evalIsReal(IAST ast) {
-      return ast.arg1().isPositiveResult() && ast.arg2().isRealResult()
+      return (ast.arg1().isPositiveResult() || ast.arg1().isInteger())
+          && ast.arg2().isRealResult()
           && ast.arg3().isNonNegativeResult()
           && (ast.argSize() == 3 || ast.arg4().isNonNegativeResult());
     }
@@ -1096,8 +1097,11 @@ public class SpecialFunctions {
       INum a = (INum) ast.arg2();
       INum b = (INum) ast.arg3();
       INum b1 = ast.argSize() == 4 ? (INum) ast.arg4() : null;
-      if (!m.isPositive() || b.isNegative() || (b1 != null && b1.isNegative())) {
+      if (b.isNegative() || (b1 != null && b1.isNegative())) {
         return F.NIL;
+      }
+      if (!m.isPositive()) {
+        return nonPositiveIntegerOrder(m, a, b, b1, engine);
       }
       boolean isApfloat = false;
       long precision = Apfloat.INFINITE;
@@ -1126,6 +1130,31 @@ public class SpecialFunctions {
         Errors.rethrowsInterruptException(ex);
         return F.NIL;
       }
+    }
+
+    /**
+     * An integer order <code>m &lt;= 0</code> by the reflection
+     * <code>MarcumQ(m, a, b) = 1 - MarcumQ(1-m, b, a)</code>, whose order is positive; the
+     * difference form becomes <code>MarcumQ(1-m, b1, a) - MarcumQ(1-m, b, a)</code>. Other orders
+     * <code>m &lt;= 0</code> give {@link F#NIL}.
+     */
+    private @AllowNIL IExpr nonPositiveIntegerOrder(INum m, INum a, INum b, INum b1,
+        EvalEngine engine) {
+      if (!m.isNumIntValue()) {
+        return F.NIL;
+      }
+      // 1-m as a number of the same kind as m; the exact 1 - 0.0 would be the integer 1
+      IExpr order = m instanceof ApfloatNum
+          ? F.num(new Apfloat(1).subtract(m.apfloatValue()))
+          : F.num(1.0 - m.getRealPart());
+      // MarcumQ is even in a; the new limit |a| must be non-negative
+      IExpr limit = a.isNegative() ? a.negate() : a;
+      IExpr q = numericFunction(F.MarcumQ(order, b, limit), engine);
+      if (b1 == null) {
+        return q.isPresent() ? F.C1.subtract(q) : F.NIL;
+      }
+      IExpr q1 = numericFunction(F.MarcumQ(order, b1, limit), engine);
+      return q.isPresent() && q1.isPresent() ? q1.subtract(q) : F.NIL;
     }
 
     /** <code>MarcumQ(m, a, b)</code> rounds to the machine number zero. */

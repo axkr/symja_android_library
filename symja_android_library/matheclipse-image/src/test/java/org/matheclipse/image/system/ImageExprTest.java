@@ -48,8 +48,8 @@ public class ImageExprTest extends AbstractTestCase {
    */
   @Test
   public void functionsWithoutAnEvaluatorStayUnevaluated() {
-    check("EdgeDetect(Image({{0.0,1.0}}),1)", //
-        "EdgeDetect(Image(Dimensions: 2,1 Transparency: 1),1)");
+    check("TextRecognize(Image({{0.0,1.0}}))", //
+        "TextRecognize(Image(Dimensions: 2,1 Transparency: 1))");
   }
 
   @Test

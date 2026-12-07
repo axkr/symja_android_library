@@ -342,8 +342,19 @@ public class ListVectorPlot extends AbstractFunctionEvaluator {
    * @param max set to the upper right corner
    * @return the field, or {@code null} if the points have no triangulation
    */
-  static java.util.function.Function<double[], double[]> interpolatedField(
+  public static java.util.function.Function<double[], double[]> interpolatedField(
       List<double[]> points, List<double[]> vectors, double[] min, double[] max) {
+    return interpolatedField(points, vectors, min, max, null);
+  }
+
+  /**
+   * As {@link #interpolatedField(List, List, double[], double[])}; a point outside all the
+   * triangles, where the field is continued from the nearest one, is reported to
+   * <code>outside</code> if it isn't <code>null</code>.
+   */
+  public static java.util.function.Function<double[], double[]> interpolatedField(
+      List<double[]> points, List<double[]> vectors, double[] min, double[] max,
+      java.util.function.Consumer<double[]> outside) {
     int n = points.size();
     double[] x = new double[n];
     double[] y = new double[n];
@@ -384,6 +395,9 @@ public class ListVectorPlot extends AbstractFunctionEvaluator {
             corners = t;
           }
         }
+      }
+      if (outside != null) {
+        outside.accept(p);
       }
       return corners == null ? null : interpolated(weights, corners, vectors);
     };
