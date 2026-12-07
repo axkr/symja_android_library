@@ -1003,6 +1003,10 @@ public class AlgebraUtil {
       boolean large = p1.degree() >= CANCEL_FACTOR_DEGREE || p2.degree() >= CANCEL_FACTOR_DEGREE;
       GenPolynomial<BigInteger> gcd = UnivariateModularGCD.gcd(q1, q2, EvalEngine.get());
       if (gcd == null) {
+        if (p1.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT
+            || p2.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+          return null;
+        }
         gcd = GCDFactory.getImplementation(BigInteger.ONE).gcd(q1, q2);
       }
       if (gcd.isConstant()) {
@@ -1014,10 +1018,17 @@ public class AlgebraUtil {
       // the primitive gcd divides the primitive q_i over the integers, but JAS divides exactly over
       // the rationals only: a leading coefficient 2 of the gcd is no unit of the integers
       GenPolynomial<BigRational> g = PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, gcd);
-      GenPolynomial<BigRational> r1 =
-          PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q1).divide(g);
-      GenPolynomial<BigRational> r2 =
-          PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q2).divide(g);
+      GenPolynomial<BigRational> r1 = PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q1);
+      GenPolynomial<BigRational> r2 = PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q2);
+      if (p1.ring.nvar == 1 && (p1.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT
+          || p2.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT)) {
+        // a division which takes a step for every degree would not end
+        r1 = UnivariateModularGCD.sparseQuotient(r1, g, EvalEngine.get());
+        r2 = UnivariateModularGCD.sparseQuotient(r2, g, EvalEngine.get());
+      } else {
+        r1 = r1.divide(g);
+        r2 = r2.divide(g);
+      }
       if (gcd.isConstant() && gcd1.signum() < 0 && gcd2.signum() < 0) {
         // only numbers cancel: both signs as written, (2-4*x)/(2-2*x) is (1-2*x)/(1-x)
         r1 = r1.negate();
@@ -1585,6 +1596,11 @@ public class AlgebraUtil {
           }
         }
 
+        if (p1.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT
+            || p2.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+          // the remainder sequence takes a step for every degree, without a check of the time limit
+          return Optional.empty();
+        }
         GreatestCommonDivisor<IExpr> engine;
         engine = GCDFactory.getImplementation(ExprRingFactory.CONST);
         GenPolynomial<IExpr> gcd = engine.gcd(p1, p2);
@@ -2139,6 +2155,11 @@ public class AlgebraUtil {
           if (temp.isPresent()) {
             return temp;
           }
+        }
+        if (poly.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+          // the factorization takes a step for every degree, like the cyclotomic factors of
+          // x^2147483647-1, without a check of the time limit
+          return F.NIL;
         }
 
         FactorAbstract<edu.jas.arith.BigInteger> factorAbstract =

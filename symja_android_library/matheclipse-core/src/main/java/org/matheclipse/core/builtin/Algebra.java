@@ -4572,18 +4572,14 @@ public class Algebra {
         ArrayList<GenPolynomial<BigRational>> polyList = new ArrayList<>();
         IASTAppendable exprList = F.TimesAlloc(4);
         JASConvert<BigRational> jas =
-            new JASConvert<BigRational>(eVar.getVarList(), BigRational.ZERO);
+            new JASConvert<BigRational>(eVar.getVarList(), BigRational.ZERO).longExponents();
         for (int i = 1; i <= argSize; i++) {
-          IExpr expr = F.evalExpandAll(ast.get(i), engine);
-          try {
-            GenPolynomial<BigRational> temp = jas.expr2JAS(expr, false);
-            if (temp != null) {
-            // CPD-ON
-              polyList.add(temp);
-            } else {
-              exprList.append(ast.get(i));
-            }
-          } catch (ClassCastException | JASConversionException e) {
+          GenPolynomial<BigRational> temp =
+              rationalPolynomial(jas, F.evalExpandAll(ast.get(i), engine));
+          // CPD-ON
+          if (temp != null) {
+            polyList.add(temp);
+          } else {
             exprList.append(ast.get(i));
           }
         }
@@ -4598,7 +4594,14 @@ public class Algebra {
             for (int i = 1; i < polyList.size(); i++) {
               GenPolynomial<BigRational> temp = polyList.get(i);
               GenPolynomial<BigRational> gcd = univariateGCD(jas, poly, temp, engine);
-              poly = gcd != null ? gcd : factory.gcd(poly, temp);
+              if (gcd == null) {
+                if (!poly.isZERO() && !temp.isZERO()) {
+                  checkDenseDegree(poly);
+                  checkDenseDegree(temp);
+                }
+                gcd = factory.gcd(poly, temp);
+              }
+              poly = gcd;
             }
             polyExpr = jas.rationalPoly2Expr(poly, false);
             if (exprList.argSize() == 0) {
@@ -4608,6 +4611,9 @@ public class Algebra {
           exprList.append(polyExpr);
         }
         if (exprList.argSize() > 1) {
+          for (GenPolynomial<BigRational> poly : polyList) {
+            checkDenseDegree(poly);
+          }
           return polynomialGCDExpr(exprList, eVar, engine);
         }
       } catch (ClassCastException | JASConversionException e) {
@@ -4979,7 +4985,13 @@ public class Algebra {
           return gcdWithOption(ast, argSize, eVar.getVarList(), options[MODULUS_OPTION], engine);
         }
 
-        IExpr result = polynomialGCD(ast, argSize, eVar, engine);
+        IExpr result;
+        try {
+          result = polynomialGCD(ast, argSize, eVar, engine);
+        } catch (ArithmeticException ae) {
+          // a degree too large for the GCD algorithms, or an exponent beyond long
+          return generatorGCD;
+        }
         if (result.isNIL()) {
           IAST list = ast.setAtCopy(0, S.List, argSize + 1);
           Optional<IExpr[]> commonFactors = AlgebraUtil.findCommonFactors(list, false);
@@ -5175,7 +5187,7 @@ public class Algebra {
    */
   private static class PolynomialLCM extends AbstractFunctionOptionEvaluator {
 
-    private static IExpr polynomialLCM(IAST ast, int argSize, VariablesSet eVar,
+    private static @AllowNIL IExpr polynomialLCM(IAST ast, int argSize, VariablesSet eVar,
         EvalEngine engine) {
       try {
         boolean evaled = false;
@@ -5184,28 +5196,24 @@ public class Algebra {
         ArrayList<GenPolynomial<edu.jas.arith.BigInteger>> polyList = new ArrayList<>();
         IASTAppendable exprList = F.TimesAlloc(4);
         JASConvert<BigRational> jas =
-            new JASConvert<BigRational>(eVar.getVarList(), BigRational.ZERO);
+            new JASConvert<BigRational>(eVar.getVarList(), BigRational.ZERO).longExponents();
         for (int i = 1; i <= argSize; i++) {
-          IExpr expr = F.evalExpandAll(ast.get(i), engine);
-          try {
-            GenPolynomial<BigRational> temp = jas.expr2JAS(expr, false);
-            if (temp != null) {
-            // CPD-ON
-              Object[] objects = jas.factorTerms(temp);
-              GenPolynomial<edu.jas.arith.BigInteger> intPoly =
-                  (GenPolynomial<edu.jas.arith.BigInteger>) objects[2];
-              java.math.BigInteger intGCD = (java.math.BigInteger) objects[0];
-              java.math.BigInteger intLCM = (java.math.BigInteger) objects[1];
-              if (!intGCD.equals(java.math.BigInteger.ONE)
-                  || !intLCM.equals(java.math.BigInteger.ONE)) {
-                lcm = lcm.lcm(F.QQ(intGCD, intLCM));
-                evaled = true;
-              }
-              polyList.add(intPoly);
-            } else {
-              exprList.append(ast.get(i));
+          GenPolynomial<BigRational> temp =
+              rationalPolynomial(jas, F.evalExpandAll(ast.get(i), engine));
+          // CPD-ON
+          if (temp != null) {
+            Object[] objects = jas.factorTerms(temp);
+            GenPolynomial<edu.jas.arith.BigInteger> intPoly =
+                (GenPolynomial<edu.jas.arith.BigInteger>) objects[2];
+            java.math.BigInteger intGCD = (java.math.BigInteger) objects[0];
+            java.math.BigInteger intLCM = (java.math.BigInteger) objects[1];
+            if (!intGCD.equals(java.math.BigInteger.ONE)
+                || !intLCM.equals(java.math.BigInteger.ONE)) {
+              lcm = lcm.lcm(F.QQ(intGCD, intLCM));
+              evaled = true;
             }
-          } catch (ClassCastException | JASConversionException e) {
+            polyList.add(intPoly);
+          } else {
             exprList.append(ast.get(i));
           }
         }
@@ -5223,6 +5231,8 @@ public class Algebra {
               GenPolynomial<edu.jas.arith.BigInteger> temp = polyList.get(i);
               gcd = UnivariateModularGCD.gcd(poly, temp, engine);
               if (gcd == null) {
+                checkDenseDegree(poly);
+                checkDenseDegree(temp);
                 gcd = factory.gcd(poly, temp);
                 poly = factory.lcm(poly, temp);
               } else {
@@ -5252,6 +5262,9 @@ public class Algebra {
           exprList.append(polyExpr);
         }
         if (exprList.argSize() > 1) {
+          for (GenPolynomial<edu.jas.arith.BigInteger> poly : polyList) {
+            checkDenseDegree(poly);
+          }
           IExpr result = polynomialLCMExpr(exprList, exprList.argSize(), eVar, engine);
           if (result.isPresent()) {
             return result;
@@ -5264,6 +5277,9 @@ public class Algebra {
         if (result.isPresent()) {
           return result;
         }
+      } catch (ArithmeticException ae) {
+        // a degree too large for the GCD algorithms, or an exponent beyond long
+        return F.NIL;
       }
       return ast.setAtCopy(0, S.Times, argSize + 1);
     }
@@ -7566,6 +7582,53 @@ public class Algebra {
   }
 
   private final static int MODULUS_OPTION = 0;
+
+  /**
+   * The GCD algorithms other than {@link UnivariateModularGCD} take a step for every degree.
+   *
+   * @throws ArithmeticException if the polynomial has a degree above
+   *         {@link UnivariateModularGCD#DENSE_DEGREE_LIMIT} in a variable
+   */
+  private static void checkDenseDegree(GenPolynomial<?> polynomial) {
+    if (polynomial.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+      throw new ArithmeticException("degree too large");
+    }
+  }
+
+  /**
+   * The polynomial with rational coefficients of an expanded argument of <code>PolynomialGCD</code>
+   * or <code>PolynomialLCM</code>.
+   *
+   * @return <code>null</code> if it is no such polynomial
+   * @throws ArithmeticException if it has an integer exponent beyond <code>long</code>
+   */
+  private static GenPolynomial<BigRational> rationalPolynomial(JASConvert<BigRational> jas,
+      IExpr expr) {
+    try {
+      GenPolynomial<BigRational> polynomial = jas.expr2JAS(expr, false);
+      if (polynomial != null) {
+        return polynomial;
+      }
+    } catch (ClassCastException | JASConversionException e) {
+      // no polynomial with rational coefficients
+    }
+    checkExponentsAreLong(expr);
+    return null;
+  }
+
+  /**
+   * An integer exponent which isn't a <code>long</code>, like in <code>x^(10^30)</code>, gives no
+   * polynomial which the GCD algorithms can work with; the GCD isn't <code>1</code> because of
+   * that.
+   *
+   * @throws ArithmeticException if the expression contains such a power
+   */
+  private static void checkExponentsAreLong(IExpr expr) {
+    if (expr.has(x -> x.isPower() && x.exponent().isInteger()
+        && x.exponent().toLongDefault() == Config.INVALID_LONG, false)) {
+      throw new ArithmeticException("exponent too large");
+    }
+  }
 
   private static boolean checkPolyStruct(final IAST ast, EvalEngine engine) {
     for (int i = 1; i < ast.size(); i++) {

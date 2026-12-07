@@ -25540,13 +25540,26 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         + "Modulus -> 7)", //
         "{y*z,x*z,x*y}");
     // huge degrees: the sum of the exponents overflows an int, and F4 would need a row for every
-    // monomial between; the algorithm of Buchberger answers
+    // monomial between; x - 2 leads with x in every order, 2 is substituted for x and its powers
+    // are taken modulo 7, instead of reducing one degree of x at a time
     check("GroebnerBasis({x^1000000000*y^1000000000*z^1000000000 - 1, x - 2}, {x, y, z}, "
         + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 7)", //
         "{5+x,3+y^1000000000*z^1000000000}");
     check("GroebnerBasis({x^600000000*y^600000000 - 1, x - 2}, {x, y}, "
         + "MonomialOrder -> DegreeLexicographic, Modulus -> 7)", //
         "{5+x,6+y^600000000}");
+    // u == 1/3 is 5 modulo 7, and 5^700001 is 3 modulo 7: 3*v^3+v-1 is monic v^3+5*v+2
+    check("GroebnerBasis({u^700001*v^3 + v - 1, 3*u - 1}, {u, v}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 7)", //
+        "{2+u,2+5*v+v^3}");
+    check("GroebnerBasis({x^70000 - y, x - 1}, {x, y}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 5)", //
+        "{4+y,4+x}");
+    check("GroebnerBasis({x^70000 - y, x - 1}, {x, y}, MonomialOrder -> DegreeLexicographic)", //
+        "{-1+y,-1+x}");
+    // an exponent above 2^16 in the lexicographic order: x == y is substituted
+    check("GroebnerBasis({x^70000*y - 1, x - y}, {x, y}, Modulus -> 5)", //
+        "{4+y^70001,x+4*y}");
     // exponents beyond the int range are long exponents like the others
     check("GroebnerBasis({x^3000000001 - y, y^2 - 2}, {x, y}, Modulus -> 11)", //
         "{9+y^2,x^3000000001+10*y}");

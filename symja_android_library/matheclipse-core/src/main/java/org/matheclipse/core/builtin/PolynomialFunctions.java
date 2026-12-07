@@ -2184,9 +2184,10 @@ public class PolynomialFunctions {
             return parametric;
           }
         }
-        if (termOrder.getEvord() == TermOrderByName.Lexicographic.getEvord()
-            && elimVars.isNIL()) {
-          IExpr linear = linearSubstitution(ast, argSize, options, engine, polys, vars);
+        java.util.Comparator<IInteger[]> monomialOrder = monomialOrder(termOrder.getEvord());
+        if (monomialOrder != null && elimVars.isNIL()) {
+          IExpr linear = linearSubstitution(ast, argSize, options, engine, polys, vars,
+              termOrder.getEvord() == TermOrderByName.Lexicographic.getEvord(), monomialOrder);
           if (linear != null) {
             return linear;
           }
@@ -2409,23 +2410,63 @@ public class PolynomialFunctions {
     }
 
     /**
-     * In the lexicographic order a generator <code>c*x+h</code> with a unit <code>c</code> and a
-     * polynomial <code>h</code> in the variables ranked below <code>x</code> lets <code>x</code> be
-     * replaced by <code>-h/c</code> in the other generators. Their basis <code>B</code>, together
-     * with <code>c*x+h</code>, is the basis when no term of <code>h</code> is divisible by a
-     * leading monomial of <code>B</code>: the leading monomial <code>x</code> is coprime to those
-     * of <code>B</code>. This is done when an exponent doesn't fit an <code>int</code>, where
-     * reducing by <code>c*x+h</code> one degree at a time takes too long, as in
-     * <code>{x^(2^62)*y^(2^62)-1, x-y}</code>. A value <code>-h/c</code> which is no monomial with
-     * the coefficient 1 or -1, like <code>2*y</code> or <code>y+1</code>, is substituted only into
-     * a degree of at most 256; with a degree of <code>x</code> beyond the <code>int</code> range
-     * the call stays unevaluated.
+     * The orders a {@link #linearSubstitution} is done in, as comparators of exponent vectors.
      *
+     * @return <code>null</code> for another order
+     */
+    private static java.util.Comparator<IInteger[]> monomialOrder(int evord) {
+      if (evord == TermOrderByName.Lexicographic.getEvord()) {
+        return GroebnerBasis::compareLex;
+      }
+      if (evord == TermOrderByName.DegreeLexicographic.getEvord()) {
+        return (a, b) -> {
+          int c = totalDegree(a).compareTo(totalDegree(b));
+          return c != 0 ? c : compareLex(a, b);
+        };
+      }
+      if (evord == TermOrderByName.DegreeReverseLexicographic.getEvord()) {
+        return (a, b) -> {
+          int c = totalDegree(a).compareTo(totalDegree(b));
+          for (int i = a.length - 1; c == 0 && i >= 0; i--) {
+            // the smaller exponent of the last variable is the larger monomial
+            c = b[i].compareTo(a[i]);
+          }
+          return c;
+        };
+      }
+      return null;
+    }
+
+    private static IInteger totalDegree(IInteger[] exponents) {
+      IInteger sum = F.C0;
+      for (IInteger exponent : exponents) {
+        sum = sum.add(exponent);
+      }
+      return sum;
+    }
+
+    /**
+     * A generator <code>c*x+h</code> with a unit <code>c</code> and a polynomial <code>h</code> in
+     * the variables ranked below <code>x</code> in the lexicographic order, or a number
+     * <code>h</code> in the graded orders, lets <code>x</code> be replaced by <code>-h/c</code> in
+     * the other generators. Their basis <code>B</code>, together with <code>c*x+h</code>, is the
+     * basis when no term of <code>h</code> is divisible by a leading monomial of <code>B</code>:
+     * the leading monomial <code>x</code> is coprime to those of <code>B</code>. This is done when
+     * an exponent is above <code>2^16</code>, where reducing by <code>c*x+h</code> one degree at a
+     * time takes too long, as in <code>{x^(2^62)*y^(2^62)-1, x-y}</code>. A value
+     * <code>-h/c</code> which is no monomial with the coefficient 1 or -1, like <code>2*y</code> or
+     * <code>y+1</code>, is substituted only into a degree of at most 256; with a degree of
+     * <code>x</code> beyond the <code>int</code> range the call stays unevaluated. With a modulus a
+     * number <code>-h/c</code> is substituted into every degree, its powers taken modulo the
+     * modulus.
+     *
+     * @param lex whether the order is the lexicographic one
+     * @param monomialOrder the order of the exponent vectors
      * @return <code>null</code> if this doesn't apply, else the basis, or {@link F#NIL} if there
      *         is none
      */
     private IExpr linearSubstitution(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
-        IAST polys, IAST vars) {
+        IAST polys, IAST vars, boolean lex, java.util.Comparator<IInteger[]> monomialOrder) {
       IASTAppendable expanded = F.ListAlloc(polys.argSize());
       boolean large = false;
       for (IExpr poly : polys) {
@@ -2433,13 +2474,18 @@ public class PolynomialFunctions {
         if (!p.isPolynomial(vars)) {
           return null;
         }
-        large |= hasIntOverflowExponent(p);
+        large |= hasLargeExponent(p);
         expanded.append(p);
       }
       if (!large) {
         return null;
       }
       boolean modular = !options[1].isZero();
+      final IInteger modulus = modular && options[1].isInteger() ? ((IInteger) options[1]).abs()
+          : null;
+      if (modular && modulus == null) {
+        return null;
+      }
       for (int i = 1; i <= vars.argSize(); i++) {
         final IExpr x = vars.get(i);
         final int rank = i;
@@ -2462,7 +2508,8 @@ public class PolynomialFunctions {
           }
           IExpr h = rest.oneIdentity0();
           boolean lower = true;
-          for (int k = 1; k <= i; k++) {
+          // in a graded order x leads c*x+h for a number h only
+          for (int k = 1; k <= (lex ? i : vars.argSize()); k++) {
             lower &= h.isFree(vars.get(k), true);
           }
           final int index = j;
@@ -2470,7 +2517,12 @@ public class PolynomialFunctions {
             continue;
           }
           IExpr value = engine.evaluate(F.Times(F.Negate(h), c.inverse()));
-          if (!isUnitMonomial(value)
+          // with a modulus the powers of a number are taken modulo it
+          final boolean powerMod = modulus != null && value.isRational();
+          if (powerMod && ((IRational) value).denominator().mod(modulus).isZero()) {
+            continue;
+          }
+          if (!isUnitMonomial(value) && !powerMod
               && !expanded.forAll((p, k) -> k == index || degreeAtMost(p, vars, rank, 256))) {
             // the power of a sum, or of a coefficient like 2, would grow with the degree of x
             if (!expanded.forAll(
@@ -2484,7 +2536,18 @@ public class PolynomialFunctions {
           for (int k = 1; k <= expanded.argSize(); k++) {
             if (k != j) {
               IExpr p = expanded.get(k);
-              IExpr q = F.evalExpandAll(p.replaceAll(F.Rule(x, value)).orElse(p));
+              IExpr q = F.evalExpandAll(p.replaceAll(e -> {
+                if (e.equals(x)) {
+                  return value;
+                }
+                if (powerMod && e.isPower() && e.base().equals(x) && e.exponent().isInteger()
+                    && e.exponent().isPositive()) {
+                  IRational r = (IRational) value;
+                  return F.Times(F.PowerMod(r.numerator(), e.exponent(), modulus),
+                      F.PowerMod(r.denominator(), e.exponent().negate(), modulus));
+                }
+                return F.NIL;
+              }).orElse(p));
               if (!q.isZero()) {
                 others.append(q);
               }
@@ -2504,7 +2567,7 @@ public class PolynomialFunctions {
           }
           java.util.List<IInteger[]> leads = new java.util.ArrayList<IInteger[]>();
           for (IExpr b : (IAST) basis) {
-            IInteger[] lead = leadExponents(b, vars);
+            IInteger[] lead = leadExponents(b, vars, monomialOrder);
             if (lead == null) {
               return null;
             }
@@ -2532,13 +2595,13 @@ public class PolynomialFunctions {
           }
           java.util.Map<IExpr, IInteger[]> leadOf = new java.util.HashMap<IExpr, IInteger[]>();
           for (IExpr element : elements) {
-            IInteger[] lead = leadExponents(element, vars);
+            IInteger[] lead = leadExponents(element, vars, monomialOrder);
             if (lead == null) {
               return null;
             }
             leadOf.put(element, lead);
           }
-          elements.sort((a, b) -> compareLex(leadOf.get(a), leadOf.get(b)));
+          elements.sort((a, b) -> monomialOrder.compare(leadOf.get(a), leadOf.get(b)));
           return F.List(elements.toArray(new IExpr[0]));
         }
       }
@@ -2575,12 +2638,13 @@ public class PolynomialFunctions {
       return true;
     }
 
-    private static boolean hasIntOverflowExponent(IExpr expr) {
+    /** Whether an integer exponent is above <code>2^16</code>. */
+    private static boolean hasLargeExponent(IExpr expr) {
       if (expr.isPower() && expr.exponent().isInteger()
-          && ((IInteger) expr.exponent()).bitLength() > 31) {
+          && ((IInteger) expr.exponent()).bitLength() > 16) {
         return true;
       }
-      return expr.isAST() && ((IAST) expr).exists(arg -> hasIntOverflowExponent(arg));
+      return expr.isAST() && ((IAST) expr).exists(arg -> hasLargeExponent(arg));
     }
 
     /**
@@ -2608,15 +2672,16 @@ public class PolynomialFunctions {
       return exponents;
     }
 
-    /** The exponents of the lexicographically leading monomial, or <code>null</code>. */
-    private static IInteger[] leadExponents(IExpr poly, IAST vars) {
+    /** The exponents of the leading monomial in the order, or <code>null</code>. */
+    private static IInteger[] leadExponents(IExpr poly, IAST vars,
+        java.util.Comparator<IInteger[]> monomialOrder) {
       IInteger[] lead = null;
       for (IExpr term : poly.isPlus() ? (IAST) poly : F.list(poly)) {
         IInteger[] exponents = monomialExponents(term, vars);
         if (exponents == null) {
           return null;
         }
-        if (lead == null || compareLex(exponents, lead) > 0) {
+        if (lead == null || monomialOrder.compare(exponents, lead) > 0) {
           lead = exponents;
         }
       }
