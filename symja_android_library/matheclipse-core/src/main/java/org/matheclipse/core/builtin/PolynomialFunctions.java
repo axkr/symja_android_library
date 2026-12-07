@@ -2177,6 +2177,28 @@ public class PolynomialFunctions {
           }
         }
 
+        if (options[2] != S.RationalFunctions) {
+          IExpr parametric = parametersAsVariables(ast, argSize, options, engine, polys, vars,
+              elimVars.isPresent() ? elimVars : F.CEmptyList);
+          if (parametric != null) {
+            return parametric;
+          }
+        }
+        if (termOrder.getEvord() == TermOrderByName.Lexicographic.getEvord()
+            && elimVars.isNIL()) {
+          IExpr linear = linearSubstitution(ast, argSize, options, engine, polys, vars);
+          if (linear != null) {
+            return linear;
+          }
+        }
+        if (termOrder.getEvord() == TermOrderByName.Lexicographic.getEvord()) {
+          IExpr substituted = powerSubstitution(ast, argSize, options, engine, polys, vars,
+              elimVars.isPresent() ? elimVars : F.CEmptyList);
+          if (substituted != null) {
+            return substituted;
+          }
+        }
+
         // a function of the variables, like Sin(y), is a coefficient of the polynomial, as a
         // parameter is: it is computed with as a symbol of its own
         IASTAppendable allVariables = F.ListAlloc(vars.argSize() + 2);
@@ -2242,6 +2264,474 @@ public class PolynomialFunctions {
         return GroebnerBasisJAS.basis(polys, vars, termOrder);
       }
       return F.NIL;
+    }
+
+    /**
+     * With a coefficient domain other than <code>RationalFunctions</code> the symbols which are
+     * not variables are variables too, ranked below the given ones, so that the basis holds the
+     * relations among them: <code>GroebnerBasis({a^3-y, y-1}, {y})</code> is
+     * <code>{-1+a^3,-1+y}</code>. A part free of the variables which is no polynomial in such
+     * symbols, like <code>Sqrt(a)</code> or <code>Sin(a)</code>, is a variable of its own, ranked
+     * between them; a power <code>b^(p/q)</code> brings its relation <code>s^q==b^p</code> along.
+     *
+     * @return <code>null</code> if there are no such symbols or parts, else the basis, or
+     *         {@link F#NIL} if there is none
+     */
+    private IExpr parametersAsVariables(IAST ast, int argSize, IExpr[] options,
+        EvalEngine engine, IAST polys, IAST vars, IAST elimVars) {
+      IASTAppendable allVariables = F.ListAlloc(vars.argSize() + elimVars.argSize());
+      allVariables.appendArgs(vars);
+      allVariables.appendArgs(elimVars);
+      java.util.Map<IExpr, ISymbol> kernels = new java.util.LinkedHashMap<IExpr, ISymbol>();
+      IASTAppendable generators = F.ListAlloc(polys.argSize());
+      IASTAppendable relations = F.ListAlloc();
+      for (IExpr poly : polys) {
+        generators.append(
+            parameterKernels(F.evalExpandAll(poly), allVariables, kernels, relations, engine));
+      }
+      generators.appendArgs(relations);
+      java.util.Set<IExpr> dummies = new java.util.HashSet<IExpr>(kernels.values());
+      IAST symbols = new VariablesSet(generators).getVarList();
+      IASTAppendable parameters = F.ListAlloc(symbols.argSize());
+      for (IExpr symbol : symbols) {
+        if (allVariables.indexOf(symbol) <= 0 && !dummies.contains(symbol)) {
+          parameters.append(symbol);
+        }
+      }
+      if (kernels.isEmpty() && parameters.argSize() == 0) {
+        return null;
+      }
+      IASTAppendable newVariables =
+          F.ListAlloc(vars.argSize() + kernels.size() + parameters.argSize());
+      newVariables.appendArgs(vars);
+      appendRankedParameters(newVariables, kernels, parameters);
+      IASTMutable call = ast.copy();
+      call.set(1, generators);
+      call.set(2, newVariables);
+      IExpr basis = evaluate(call, argSize, options, engine, call);
+      if (basis.isNIL() || kernels.isEmpty()) {
+        return basis;
+      }
+      java.util.Map<IExpr, IExpr> back = new java.util.HashMap<IExpr, IExpr>();
+      kernels.forEach((kernel, symbol) -> back.put(symbol, kernel));
+      IExpr result = engine.evaluate(F.subst(basis, back));
+      if (result.isList()) {
+        // a relation like s^2-b of s=Sqrt(b) is 0 once s is replaced by its value
+        return ((IAST) result).select(x -> !x.isZero());
+      }
+      return result;
+    }
+
+    /**
+     * Append the parameters and the symbols of the parts free of the variables in their ranking:
+     * the parameters in their order, each one below the parts which contain it, so that
+     * <code>Sqrt(a)</code> comes just above <code>a</code>. A part which contains several parameters
+     * belongs to the first of them.
+     */
+    private static void appendRankedParameters(IASTAppendable newVariables,
+        java.util.Map<IExpr, ISymbol> kernels, IAST parameters) {
+      java.util.TreeMap<IExpr, java.util.List<ISymbol>> groups =
+          new java.util.TreeMap<IExpr, java.util.List<ISymbol>>();
+      java.util.List<ISymbol> ungrouped = new java.util.ArrayList<ISymbol>();
+      kernels.forEach((kernel, symbol) -> {
+        IAST symbols = new VariablesSet(kernel).getVarList();
+        if (symbols.argSize() == 0) {
+          ungrouped.add(symbol);
+        } else {
+          groups.computeIfAbsent(symbols.arg1(), k -> new java.util.ArrayList<ISymbol>())
+              .add(symbol);
+        }
+      });
+      for (IExpr parameter : parameters) {
+        groups.computeIfAbsent(parameter, k -> new java.util.ArrayList<ISymbol>());
+      }
+      ungrouped.forEach(newVariables::append);
+      java.util.Set<IExpr> parameterSet = new java.util.HashSet<IExpr>();
+      parameters.forEach(parameterSet::add);
+      groups.forEach((base, members) -> {
+        members.forEach(newVariables::append);
+        if (parameterSet.contains(base)) {
+          newVariables.append(base);
+        }
+      });
+    }
+
+    /**
+     * The expression with every part free of the variables which is no polynomial in symbols,
+     * <code>Sqrt(a)</code>, <code>1/a</code> or <code>Sin(a)</code>, replaced by a symbol of its
+     * own; for a rational power <code>b^(p/q)</code> its relation to <code>b</code> is added to
+     * <code>relations</code>. Parts with a variable stay as they are.
+     */
+    private static IExpr parameterKernels(IExpr expr, IAST variables,
+        java.util.Map<IExpr, ISymbol> kernels, IASTAppendable relations, EvalEngine engine) {
+      if (expr.isNumber() || expr.isSymbol()) {
+        return expr;
+      }
+      if (expr.isPlus() || expr.isTimes()) {
+        IASTAppendable result = ((IAST) expr).copyHead();
+        for (IExpr arg : (IAST) expr) {
+          result.append(parameterKernels(arg, variables, kernels, relations, engine));
+        }
+        return result;
+      }
+      boolean free = variables.forAll(v -> expr.isFree(v, true));
+      if (!free || expr.isNumericFunction(true)) {
+        // a function of a variable is left to the kernels of the variables, a number stays
+        if (expr.isPower() && expr.exponent().isInteger() && !expr.exponent().isNegative()) {
+          return F.Power(parameterKernels(expr.base(), variables, kernels, relations, engine),
+              expr.exponent());
+        }
+        return expr;
+      }
+      if (expr.isPower()) {
+        IExpr exponent = expr.exponent();
+        if (exponent.isInteger() && !exponent.isNegative()) {
+          return F.Power(parameterKernels(expr.base(), variables, kernels, relations, engine),
+              exponent);
+        }
+        if (exponent.isRational()) {
+          ISymbol kernel = kernels.get(expr);
+          if (kernel == null) {
+            kernel = F.Dummy();
+            kernels.put(expr, kernel);
+            // s = b^(p/q) satisfies s^q == b^p, or s^q*b^(-p) == 1 for a negative p
+            IExpr base = parameterKernels(expr.base(), variables, kernels, relations, engine);
+            IInteger p = ((IRational) exponent).numerator();
+            IInteger q = ((IRational) exponent).denominator();
+            relations.append(p.isNegative()
+                ? F.Subtract(F.Times(F.Power(kernel, q), F.Power(base, p.negate())), F.C1)
+                : F.Subtract(F.Power(kernel, q), F.Power(base, p)));
+          }
+          return kernel;
+        }
+      }
+      return kernels.computeIfAbsent(expr, kernel -> F.Dummy());
+    }
+
+    /**
+     * In the lexicographic order a generator <code>c*x+h</code> with a unit <code>c</code> and a
+     * polynomial <code>h</code> in the variables ranked below <code>x</code> lets <code>x</code> be
+     * replaced by <code>-h/c</code> in the other generators. Their basis <code>B</code>, together
+     * with <code>c*x+h</code>, is the basis when no term of <code>h</code> is divisible by a
+     * leading monomial of <code>B</code>: the leading monomial <code>x</code> is coprime to those
+     * of <code>B</code>. This is done when an exponent doesn't fit an <code>int</code>, where
+     * reducing by <code>c*x+h</code> one degree at a time takes too long, as in
+     * <code>{x^(2^62)*y^(2^62)-1, x-y}</code>. A value <code>-h/c</code> which is no monomial with
+     * the coefficient 1 or -1, like <code>2*y</code> or <code>y+1</code>, is substituted only into
+     * a degree of at most 256; with a degree of <code>x</code> beyond the <code>int</code> range
+     * the call stays unevaluated.
+     *
+     * @return <code>null</code> if this doesn't apply, else the basis, or {@link F#NIL} if there
+     *         is none
+     */
+    private IExpr linearSubstitution(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+        IAST polys, IAST vars) {
+      IASTAppendable expanded = F.ListAlloc(polys.argSize());
+      boolean large = false;
+      for (IExpr poly : polys) {
+        IExpr p = F.evalExpandAll(poly);
+        if (!p.isPolynomial(vars)) {
+          return null;
+        }
+        large |= hasIntOverflowExponent(p);
+        expanded.append(p);
+      }
+      if (!large) {
+        return null;
+      }
+      boolean modular = !options[1].isZero();
+      for (int i = 1; i <= vars.argSize(); i++) {
+        final IExpr x = vars.get(i);
+        final int rank = i;
+        for (int j = 1; j <= expanded.argSize(); j++) {
+          IExpr g = expanded.get(j);
+          IRational c = F.C0;
+          IASTAppendable rest = F.PlusAlloc(4);
+          for (IExpr term : g.isPlus() ? (IAST) g : F.list(g)) {
+            if (term.equals(x)) {
+              c = c.add(F.C1);
+            } else if (term.isTimes() && term.argSize() == 2 && term.first().isRational()
+                && term.second().equals(x)) {
+              c = c.add((IRational) term.first());
+            } else {
+              rest.append(term);
+            }
+          }
+          if (c.isZero() || (modular && !c.isOne() && !c.isMinusOne())) {
+            continue;
+          }
+          IExpr h = rest.oneIdentity0();
+          boolean lower = true;
+          for (int k = 1; k <= i; k++) {
+            lower &= h.isFree(vars.get(k), true);
+          }
+          final int index = j;
+          if (!lower || !expanded.exists((p, k) -> k != index && !p.isFree(x, true))) {
+            continue;
+          }
+          IExpr value = engine.evaluate(F.Times(F.Negate(h), c.inverse()));
+          if (!isUnitMonomial(value)
+              && !expanded.forAll((p, k) -> k == index || degreeAtMost(p, vars, rank, 256))) {
+            // the power of a sum, or of a coefficient like 2, would grow with the degree of x
+            if (!expanded.forAll(
+                (p, k) -> k == index || degreeAtMost(p, vars, rank, Integer.MAX_VALUE))) {
+              // a reduction by c*x+h would take one step for each degree of x as well
+              return F.NIL;
+            }
+            continue;
+          }
+          IASTAppendable others = F.ListAlloc(expanded.argSize());
+          for (int k = 1; k <= expanded.argSize(); k++) {
+            if (k != j) {
+              IExpr p = expanded.get(k);
+              IExpr q = F.evalExpandAll(p.replaceAll(F.Rule(x, value)).orElse(p));
+              if (!q.isZero()) {
+                others.append(q);
+              }
+            }
+          }
+          IExpr basis = F.CEmptyList;
+          if (others.argSize() > 0) {
+            IASTMutable call = ast.copy();
+            call.set(1, others);
+            basis = evaluate(call, argSize, options, engine, call);
+          }
+          if (!basis.isList()) {
+            return basis.isNIL() ? F.NIL : null;
+          }
+          if (basis.argSize() == 1 && basis.first().isOne()) {
+            return basis;
+          }
+          java.util.List<IInteger[]> leads = new java.util.ArrayList<IInteger[]>();
+          for (IExpr b : (IAST) basis) {
+            IInteger[] lead = leadExponents(b, vars);
+            if (lead == null) {
+              return null;
+            }
+            leads.add(lead);
+          }
+          for (IExpr term : h.isPlus() ? (IAST) h : F.list(h)) {
+            IInteger[] exponents = monomialExponents(term, vars);
+            if (exponents == null || leads.stream().anyMatch(l -> divides(l, exponents))) {
+              // h isn't reduced: left to the computation of the whole basis
+              return null;
+            }
+          }
+          IASTMutable call = ast.copy();
+          call.set(1, F.list(g));
+          IExpr generator = evaluate(call, argSize, options, engine, call);
+          if (!generator.isList()) {
+            return F.NIL;
+          }
+          java.util.List<IExpr> elements = new java.util.ArrayList<IExpr>();
+          for (IExpr element : (IAST) basis) {
+            elements.add(element);
+          }
+          for (IExpr element : (IAST) generator) {
+            elements.add(element);
+          }
+          java.util.Map<IExpr, IInteger[]> leadOf = new java.util.HashMap<IExpr, IInteger[]>();
+          for (IExpr element : elements) {
+            IInteger[] lead = leadExponents(element, vars);
+            if (lead == null) {
+              return null;
+            }
+            leadOf.put(element, lead);
+          }
+          elements.sort((a, b) -> compareLex(leadOf.get(a), leadOf.get(b)));
+          return F.List(elements.toArray(new IExpr[0]));
+        }
+      }
+      return null;
+    }
+
+    /** Whether <code>value</code> is <code>0</code>, or a monomial with the coefficient 1 or -1. */
+    private static boolean isUnitMonomial(IExpr value) {
+      if (value.isPlus()) {
+        return false;
+      }
+      if (value.isNumber()) {
+        return value.isZero() || value.isOne() || value.isMinusOne();
+      }
+      for (IExpr factor : value.isTimes() ? (IAST) value : F.list(value)) {
+        if (factor.isNumber() ? !factor.isOne() && !factor.isMinusOne()
+            : factor.isPlus() || (factor.isPower() && factor.base().isPlus())) {
+          // a coefficient like 2 or 1+a, whose power would be computed
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** Whether the degree of the polynomial in the variable <code>vars[i]</code> is at most n. */
+    private static boolean degreeAtMost(IExpr poly, IAST vars, int i, int n) {
+      IInteger bound = F.ZZ(n);
+      for (IExpr term : poly.isPlus() ? (IAST) poly : F.list(poly)) {
+        IInteger[] exponents = monomialExponents(term, vars);
+        if (exponents == null || exponents[i - 1].isGT(bound)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private static boolean hasIntOverflowExponent(IExpr expr) {
+      if (expr.isPower() && expr.exponent().isInteger()
+          && ((IInteger) expr.exponent()).bitLength() > 31) {
+        return true;
+      }
+      return expr.isAST() && ((IAST) expr).exists(arg -> hasIntOverflowExponent(arg));
+    }
+
+    /**
+     * The exponents of the variables in the monomial <code>term</code>, whose other factors are
+     * coefficients free of them, or <code>null</code> if it is no such monomial.
+     */
+    private static IInteger[] monomialExponents(IExpr term, IAST vars) {
+      IInteger[] exponents = new IInteger[vars.argSize()];
+      java.util.Arrays.fill(exponents, F.C0);
+      for (IExpr factor : term.isTimes() ? (IAST) term : F.list(term)) {
+        IExpr base = factor;
+        IInteger n = F.C1;
+        if (factor.isPower() && factor.exponent().isInteger()
+            && factor.exponent().isPositive()) {
+          base = factor.base();
+          n = (IInteger) factor.exponent();
+        }
+        int i = vars.indexOf(base);
+        if (i > 0) {
+          exponents[i - 1] = exponents[i - 1].add(n);
+        } else if (!vars.forAll(v -> factor.isFree(v, true))) {
+          return null;
+        }
+      }
+      return exponents;
+    }
+
+    /** The exponents of the lexicographically leading monomial, or <code>null</code>. */
+    private static IInteger[] leadExponents(IExpr poly, IAST vars) {
+      IInteger[] lead = null;
+      for (IExpr term : poly.isPlus() ? (IAST) poly : F.list(poly)) {
+        IInteger[] exponents = monomialExponents(term, vars);
+        if (exponents == null) {
+          return null;
+        }
+        if (lead == null || compareLex(exponents, lead) > 0) {
+          lead = exponents;
+        }
+      }
+      return lead;
+    }
+
+    private static int compareLex(IInteger[] a, IInteger[] b) {
+      for (int i = 0; i < a.length; i++) {
+        int c = a[i].compareTo(b[i]);
+        if (c != 0) {
+          return c;
+        }
+      }
+      return 0;
+    }
+
+    private static boolean divides(IInteger[] divisor, IInteger[] exponents) {
+      for (int i = 0; i < divisor.length; i++) {
+        if (divisor[i].isGT(exponents[i])) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * In the lexicographic order a symbol whose exponents have the greatest common divisor
+     * <code>g&gt;1</code> may be replaced by a symbol <code>t</code> standing for its power
+     * <code>g</code>: the monomials keep their order. This is done when an exponent doesn't fit a
+     * <code>long</code>, as in <code>{a^(10^30)-y, a^(2*10^30)-1}</code>.
+     *
+     * @return <code>null</code> if no exponent is that large or no symbol can be replaced, else the
+     *         basis, or {@link F#NIL} if there is none
+     */
+    private IExpr powerSubstitution(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+        IAST polys, IAST vars, IAST elimVars) {
+      java.util.Map<IExpr, IInteger> divisors = new java.util.HashMap<IExpr, IInteger>();
+      java.util.Set<IExpr> large = new java.util.HashSet<IExpr>();
+      IASTAppendable expanded = F.ListAlloc(polys.argSize());
+      for (IExpr poly : polys) {
+        IExpr p = F.evalExpandAll(poly);
+        expanded.append(p);
+        exponentDivisors(p, divisors, large);
+      }
+      if (large.isEmpty()) {
+        return null;
+      }
+      java.util.Map<IExpr, IExpr> toPowers = new java.util.HashMap<IExpr, IExpr>();
+      java.util.Map<IExpr, IExpr> back = new java.util.HashMap<IExpr, IExpr>();
+      for (IExpr symbol : large) {
+        IInteger g = divisors.get(symbol);
+        if (g == null || g.isOne() || (vars.indexOf(symbol) <= 0 && elimVars.indexOf(symbol) <= 0)) {
+          continue;
+        }
+        ISymbol t = F.Dummy();
+        toPowers.put(symbol, t);
+        back.put(t, F.Power(symbol, g));
+      }
+      if (toPowers.isEmpty()) {
+        return null;
+      }
+      IASTAppendable generators = F.ListAlloc(expanded.argSize());
+      for (IExpr p : expanded) {
+        generators.append(replacePowers(p, toPowers, divisors));
+      }
+      IASTMutable call = ast.copy();
+      call.set(1, generators);
+      call.set(2, vars.map(v -> toPowers.getOrDefault(v, v), 1));
+      if (argSize >= 3 && elimVars.argSize() > 0) {
+        call.set(3, elimVars.map(v -> toPowers.getOrDefault(v, v), 1));
+      }
+      IExpr basis = evaluate(call, argSize, options, engine, call);
+      if (basis.isNIL()) {
+        return basis;
+      }
+      return engine.evaluate(F.subst(basis, back));
+    }
+
+    /**
+     * Collect, for every symbol of the expanded polynomial, the greatest common divisor of its
+     * exponents, and the symbols with an exponent beyond the <code>long</code> range.
+     */
+    private static void exponentDivisors(IExpr expr, java.util.Map<IExpr, IInteger> divisors,
+        java.util.Set<IExpr> large) {
+      if (expr.isSymbol()) {
+        divisors.put(expr, F.C1);
+      } else if (expr.isPower() && expr.base().isSymbol() && expr.exponent().isInteger()
+          && expr.exponent().isPositive()) {
+        IInteger n = (IInteger) expr.exponent();
+        divisors.merge(expr.base(), n, (a, b) -> a.gcd(b));
+        if (n.toLongDefault() == Config.INVALID_LONG) {
+          large.add(expr.base());
+        }
+      } else if (expr.isAST()) {
+        for (IExpr arg : (IAST) expr) {
+          exponentDivisors(arg, divisors, large);
+        }
+      }
+    }
+
+    private static IExpr replacePowers(IExpr expr, java.util.Map<IExpr, IExpr> toPowers,
+        java.util.Map<IExpr, IInteger> divisors) {
+      if (expr.isSymbol()) {
+        // the divisor of a symbol which occurs to the first power is 1: it isn't replaced
+        return expr;
+      }
+      if (expr.isPower() && expr.base().isSymbol() && toPowers.containsKey(expr.base())
+          && expr.exponent().isInteger()) {
+        IInteger g = divisors.get(expr.base());
+        return F.Power(toPowers.get(expr.base()), ((IInteger) expr.exponent()).div(g));
+      }
+      if (expr.isAST()) {
+        return ((IAST) expr).map(arg -> replacePowers(arg, toPowers, divisors), 1);
+      }
+      return expr;
     }
 
     /**
@@ -2350,7 +2840,7 @@ public class PolynomialFunctions {
       IBuiltInSymbol[] optionKeys =
           new IBuiltInSymbol[] {S.MonomialOrder, S.Modulus, S.CoefficientDomain, S.Method};
       IExpr[] optionValues =
-          new IExpr[] {S.Lexicographic, F.C0, S.RationalFunctions, S.Automatic};
+          new IExpr[] {S.Lexicographic, F.C0, S.Automatic, S.Automatic};
       setOptions(newSymbol, optionKeys, optionValues);
     }
   }

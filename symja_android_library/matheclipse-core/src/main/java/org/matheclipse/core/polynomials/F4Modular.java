@@ -84,6 +84,11 @@ public final class F4Modular {
 
   private final int variables;
   private final long p;
+  /**
+   * How many pivot rows a dense row takes without a reduction of its entries, or 0 if every
+   * addition is reduced at once; see {@link #reduceDense}.
+   */
+  private final long delayLimit;
   private final Order order;
   private final EvalEngine engine;
 
@@ -152,6 +157,7 @@ public final class F4Modular {
   private F4Modular(int variables, long p, Order order, EvalEngine engine) {
     this.variables = variables;
     this.p = p;
+    this.delayLimit = delayLimit(p);
     this.order = order;
     this.engine = engine;
     this.comparator = comparator(order);
@@ -709,14 +715,40 @@ public final class F4Modular {
   }
 
   /**
+   * The number of products below <code>(p-1)^2</code> which an entry below <code>p^2</code> takes
+   * before it could pass the largest <code>long</code>, or 0 if that number is too small to pay
+   * for the occasional reduction of the whole row: then every addition is reduced at once.
+   */
+  private static long delayLimit(long p) {
+    if (p >= DELAYED_PRIME_BOUND) {
+      return 0L;
+    }
+    return (Long.MAX_VALUE - p * p) / ((p - 1) * (p - 1));
+  }
+
+  /**
+   * Below this prime a dense row adds the products of its pivot rows without any reduction: the
+   * bound leaves room for at least 2^11 products, at <code>p = 65521</code> for about 2^31.
+   */
+  private static final long DELAYED_PRIME_BOUND = 1L << 26;
+
+  /**
    * Reduce the dense row from column <code>start</code> on by the pivot rows.
    *
    * <p>
-   * The entries are kept below <code>p^2</code> instead of below <code>p</code>: one product of
-   * two residues is below <code>p^2 &lt; 2^62</code>, so the sum of an entry and a product fits a
-   * <code>long</code>, and a comparison replaces the remainder of every operation. A column is
-   * reduced modulo <code>p</code> when the loop reaches it, which is after the last addition to
-   * it, since a pivot row only adds to the columns after its own.
+   * A column is reduced modulo <code>p</code> when the loop reaches it, which is after the last
+   * addition to it, since a pivot row only adds to the columns after its own. Between, the entries
+   * grow:
+   * <ul>
+   * <li>for a prime below {@link #DELAYED_PRIME_BOUND} the product of a pivot row is added as it
+   * is; after {@link #delayLimit} pivot rows, when an entry could pass the largest
+   * <code>long</code>, the entries right of the current column are reduced modulo <code>p</code>
+   * and the count starts again;
+   * <li>for a larger prime the entries stay below <code>p^2</code>: one product of two residues is
+   * below <code>p^2 &lt; 2^62</code>, so the sum of an entry and a product fits a
+   * <code>long</code>, and a comparison replaces the remainder of every operation.
+   * </ul>
+   * Both give the same row.
    *
    * @return the leading column of the rest, or -1 if it vanishes; the row stays in
    *         <code>dense</code>, not yet monic, every column from <code>start</code> on reduced
@@ -725,6 +757,8 @@ public final class F4Modular {
   private int reduceDense(long[] dense, int start, int columns, int[][] pivotColumns,
       long[][] pivotCoefficients) {
     final long p2 = p * p;
+    final long limit = delayLimit;
+    long applied = 0L;
     int lead = -1;
     for (int c = start; c < columns; c++) {
       long a = dense[c];
@@ -748,6 +782,21 @@ public final class F4Modular {
       long[] coefficients = pivotCoefficients[c];
       long factor = p - a;
       dense[c] = 0L;
+      if (limit > 0L) {
+        if (applied == limit) {
+          for (int k = c + 1; k < columns; k++) {
+            if (dense[k] >= p) {
+              dense[k] %= p;
+            }
+          }
+          applied = 0L;
+        }
+        applied++;
+        for (int i = 1; i < cols.length; i++) {
+          dense[cols[i]] += factor * coefficients[i];
+        }
+        continue;
+      }
       for (int i = 1; i < cols.length; i++) {
         int col = cols[i];
         long value = dense[col] + factor * coefficients[i];

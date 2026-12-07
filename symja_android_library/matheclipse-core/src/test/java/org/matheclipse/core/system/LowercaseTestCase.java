@@ -25350,20 +25350,53 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}, CoefficientDomain -> "
             + "Polynomials(a)) == GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y})", //
         "True");
-    // a symbolic coefficient: the basis is computed over the rational function field in `a`
+    // a symbol which is not a variable is a variable ranked below the given ones
     check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y})", //
+        "{-4-12*y-19*y^2-15*y^3+a*y^4,18+4*a*x+27*y+45*y^2+2*a*y^2-3*a*y^3,2*x+3*x*y+y^2}");
+    check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}) === "
+        + "GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y, a})", //
+        "True");
+    check("GroebnerBasis({b^3 - y, y - 1}, {y})", //
+        "{-1+b^3,-1+y}");
+    check("GroebnerBasis({c^2 - y, c^4 - 1}, {y})", //
+        "{-1+c^4,-c^2+y}");
+    check("GroebnerBasis({b^2 - y, y - 1}, {y}, Modulus -> 5)", //
+        "{4+b^2,4+y}");
+    // a part which is no polynomial in it is a variable of its own, a radical with its relation
+    check("GroebnerBasis({Sqrt(b) - y, y - 2}, {y})", //
+        "{-4+b,-2+Sqrt(b),-2+y}");
+    check("GroebnerBasis({E^(2*b) - y, y - 3}, {y})", //
+        "{-3+E^(2*b),-3+y}");
+    // each such part ranks just above its parameter; a relation which is 0 once the part is put
+    // back, like s*d-1 of s=1/d, is no element
+    check("GroebnerBasis({x^3 - c, x - 2/d}, {x})", //
+        "{c-8/d^3,-2/d+x}");
+    check("GroebnerBasis({Sqrt(c) - Sqrt(d) - y, y - 2}, {y})", //
+        "{-4+c-4*Sqrt(d)-d,-2+Sqrt(c)-Sqrt(d),-2+y}");
+    // an exponent beyond the long range: the symbol stands for the power of the gcd
+    check("GroebnerBasis({b^(10^25) - y, b^(3*10^25) - 8}, {y})", //
+        "{-8+b^30000000000000000000000000,-b^10000000000000000000000000+y}");
+    // with the rational functions of the parameters as coefficients the basis is generic
+    check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}, "
+        + "CoefficientDomain -> RationalFunctions)", //
         "{-4-12*y-19*y^2-15*y^3+a*y^4,18+4*a*x+27*y+45*y^2+2*a*y^2-3*a*y^3}");
     // and specializing the parameter reproduces the numeric basis
     check(
-        "Sort(GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}) /. a->7) === "
+        "Sort(GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}, "
+            + "CoefficientDomain -> RationalFunctions) /. a->7) === "
             + "Sort(GroebnerBasis({7*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}))", //
         "True");
     // several parameters, no denominators in the result
-    check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y})", //
+    check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y}, CoefficientDomain -> RationalFunctions)", //
         "{-a^2*y+b^2*y^2,a*x+b*y}");
-    // a function of a variable is a coefficient: Sin(x) is a nonzero constant, which generates
-    // the whole ring
+    check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y})", //
+        "{-a^2*y+b^2*y^2,a*x+b*y,a*y+b*x*y,x^2-y}");
+    // a function of a variable is an indeterminate of its own
     check("GroebnerBasis({Sin(x),x*y-2*y, 2*y^2-x^2}, {y,x})", //
+        "{Sin(x),-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2}");
+    // as a coefficient it is a nonzero constant, which generates the whole ring
+    check("GroebnerBasis({Sin(x),x*y-2*y, 2*y^2-x^2}, {y,x}, "
+        + "CoefficientDomain -> RationalFunctions)", //
         "{1}");
     check("GroebnerBasis({x*y-2*y, 2*y^2-x^2}, {y, x})", //
         "{-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2}");
@@ -25403,6 +25436,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("GroebnerBasis({x, x + 1}, {x})", //
         "{1}");
     check("GroebnerBasis({Sin(x)}, {x})", //
+        "{Sin(x)}");
+    check("GroebnerBasis({Sin(x)}, {x}, CoefficientDomain -> RationalFunctions)", //
         "{1}");
     // a variable under a root is no polynomial
     check("GroebnerBasis({Sqrt(x)-y, x*y-1}, {x,y})", //
@@ -25512,6 +25547,30 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("GroebnerBasis({x^600000000*y^600000000 - 1, x - 2}, {x, y}, "
         + "MonomialOrder -> DegreeLexicographic, Modulus -> 7)", //
         "{5+x,6+y^600000000}");
+    // exponents beyond the int range are long exponents like the others
+    check("GroebnerBasis({x^3000000001 - y, y^2 - 2}, {x, y}, Modulus -> 11)", //
+        "{9+y^2,x^3000000001+10*y}");
+    check("GroebnerBasis({x^5000000000 - 2*y, y^3 - 1}, {x, y})", //
+        "{-1+y^3,x^5000000000-2*y}");
+    // a linear generator is substituted first, not reduced by one degree at a time
+    check("GroebnerBasis({x^(2^40)*y^(2^40) - 1, x + y}, {x, y}, Modulus -> 3)", //
+        "{2+y^2199023255552,x+y}");
+    check("GroebnerBasis({z^(2^33) - x, x - 2*y, y^2 - 3}, {x, y, z})", //
+        "{-12+z^17179869184,2*y-z^8589934592,x-z^8589934592}");
+    check("GroebnerBasis({x^(2^33)*w - 1, x - w}, {w, x})", //
+        "{-1+x^8589934593,w-x}");
+    // three binomials: the degree of the lexicographic basis in z is the determinant of the
+    // exponent matrix, here 5809872006
+    check("GroebnerBasis({2 + 5*x^511*y^1703*z^3021, 1 - 2*x^2991*y^1102*z^307, "
+        + "3 - x^2003*y^1509*z^2999}, {x, y, z}, MonomialOrder -> Lexicographic, "
+        + "Modulus -> 32003)", //
+        "{3735+z^5809872006,y+25511*z^1204441322,x+17079*z^90411389}");
+    // with a determinant of about 5.9*10^21 the exponents of the basis pass the largest long: the
+    // call stays unevaluated instead of returning wrapped negative exponents
+    check("Head(GroebnerBasis({2 + 5*x^5111017*y^17003011*z^30211013, "
+        + "1 - 2*x^29917003*y^11002007*z^3001019, 3 - x^20011001*y^15009013*z^29999017}, "
+        + "{x, y, z}, MonomialOrder -> Lexicographic, Modulus -> 32003))", //
+        "GroebnerBasis");
     // five quadrics in five variables without a common point at infinity have 2^5 solutions: the
     // lexicographic basis is univariate of degree 32 in the last variable
     check("Exponent(First(GroebnerBasis({a^2 + b*c - 3*d + 1, b^2 + c*e - a - 2, c^2 + a*d - e + 5, "
