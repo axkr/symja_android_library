@@ -2983,6 +2983,13 @@ public interface IExpr
     return false;
   }
 
+  /**
+   * Test if this expression is a <code>Block</code>, <code>Module</code>, <code>With</code> or
+   * <code>CompoundExpression</code> whose value ends in a condition <code>value /; test</code>,
+   * through nested scopes and statement sequences: <code>(s; value /; test)</code>,
+   * <code>Module({..}, s; value /; test)</code>. As the right-hand side of a delayed rule such an
+   * expression applies only where the test gives <code>True</code>.
+   */
   default boolean isBlockModuleOrWithCondition() {
     return false;
   }

@@ -34573,6 +34573,101 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testPolynomialReduceDefaultVariables() {
+    // without a variable list, or with an empty one, the variables are those of the arguments
+    check("PolynomialReduce(z^3 + 2, {z})", //
+        "{{z^2},2}");
+    check("PolynomialReduce(z^3 + 2, {z}, {})", //
+        "{{z^2},2}");
+    check("PolynomialReduce(z^2*w, {z*w - 1}, {})", //
+        "{{z},z}");
+    // a single divisor
+    check("PolynomialReduce(z^3, z - 2)", //
+        "{{4+2*z+z^2},8}");
+    check("PolynomialReduce(z^2 + 0.5, {z + 1}, {})", //
+        "{{-1+z},1.5}");
+    check("PolynomialReduce(7, {3})", //
+        "{{7/3},0}");
+    check("PolynomialReduce(z^3 + 2, {z}, {{}})", //
+        "{{z^2},2}");
+    // kernels which are no symbols are variables too
+    check("PolynomialReduce(Cos(v)^3 + 4, {Cos(v) + 1})", //
+        "{{1-Cos(v)+Cos(v)^2},3}");
+    check("PolynomialReduce(E^(3*v) + 5, {E^v - 2})", //
+        "{{4+2*E^v+E^(2*v)},13}");
+  }
+
+  @Test
+  public void testRuleTailConditionInCompoundExpression() {
+    // the condition at the end of a sequence of statements decides whether the rule applies
+    check("g(4) /. g(n_) :> (Null; n^2 /; n < 3)", //
+        "g(4)");
+    check("g(2) /. g(n_) :> (Null; n^2 /; n < 3)", //
+        "4");
+    check("{g(1), g(5)} /. {g(n_) :> (Null; -n /; n > 3), g(n_) :> 10*n}", //
+        "{10,-5}");
+    check("g(5) /. g(n_) :> (Null; (Null; n /; n > 1))", //
+        "5");
+    check("ReplaceList(g(1, 4, 6), g(___, n_, ___) :> (Null; n /; n > 2))", //
+        "{4,6}");
+    check("Cases({1, 2, 3, 4, 5}, n_ :> (Null; 3*n /; n > 3))", //
+        "{12,15}");
+    // a definition with such a condition and one without it are two definitions
+    check("k(n_) := (side = n; n^3 /; n < 0); k(n_) := 0; {k(-2), k(3), side}", //
+        "{-8,0,3}");
+    check("m(n_) := Module({t = n + 1}, Null; t /; t > 2); {m(1), m(5)}", //
+        "{m(1),6}");
+    // statements which compute what the condition reads keep two definitions apart
+    check("f1(x_) := Module({t}, t = x; 1 /; t > 4); f1(x_) := Module({t}, t = -x; 2 /; t > 4);" //
+        + "{f1(5), f1(-5), f1(0)}", //
+        "{1,2,f1(0)}");
+    check("f2(x_) := (t2 = x; 1 /; t2 > 4); f2(x_) := (t2 = -x; 2 /; t2 > 4); {f2(6), f2(-6)}", //
+        "{1,2}");
+    // a condition which reads only the arguments: the later definition replaces the earlier one
+    check("r1(x_) := (Null; 1 /; x > 0); r1(x_) := (Null; 2 /; x > 0);" //
+        + "{r1(1), Length(DownValues(r1))}", //
+        "{2,1}");
+    // an immediate value is not conditional
+    check("xv = Unevaluated(Null; 5 /; False); xv", //
+        "5/;False");
+  }
+
+  @Test
+  public void testEmptyOptionListAfterTheLastArgument() {
+    check("Count({q, q, r}, q, Infinity, {})", //
+        "2");
+    check("FirstCase({q, r}, r, None, {1}, {})", //
+        "r");
+    // also when every option is set
+    check("Count({q, q}, q, Infinity, {}, Heads -> False)", //
+        "2");
+  }
+
+  @Test
+  public void testPossibleZeroQRootSumBoundParameters() {
+    // the parameter of a named pure function is bound, only z is sampled
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function({u}, u*Log(z - u))) " //
+        + "- RootSum(#^3 - 3*# + 1 &, #*Log(z - #) &))", //
+        "True");
+    check("PossibleZeroQ(D(RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z - u)/(3*u^2 - 3))), z) " //
+        + "- 1/(z^3 - 3*z + 1))", //
+        "True");
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z - u))) " //
+        + "- RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z + u))))", //
+        "False");
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z - u))) " //
+        + "- RootSum(#^3 - 3*# + 1 &, Function({w}, Log(z - w))) + Sqrt(z)/10^9)", //
+        "False");
+    // the slots of a function with attributes are bound too
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function(Null, #1*Log(z - #1), Listable)) " //
+        + "- RootSum(#^3 - 3*# + 1 &, #*Log(z - #) &))", //
+        "True");
+    // equal for real z > 7^(1/3) only: the logarithms differ by 2*Pi*I off the real line
+    check("PossibleZeroQ(RootSum(#^3 - 7 &, Log(z - #) &) - Log(z^3 - 7))", //
+        "False");
+  }
+
+  @Test
   public void testPolynomialReduce004() {
     // ---
     check("poly = a^2*x-x*y+y^2-3;", //

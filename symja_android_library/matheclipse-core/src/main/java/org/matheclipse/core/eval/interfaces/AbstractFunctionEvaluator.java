@@ -65,7 +65,9 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
     int counter = 0;
     boolean evaled = true;
     IAST listOfRules;
-    while (argSize > minNumberOfArgs && evaled && counter < optionSymbol.length) {
+    // an empty list past the last positional argument is read even when every option is set
+    while (argSize > minNumberOfArgs && evaled && (counter < optionSymbol.length
+        || (argSize > maxNumberOfArgs && ast.get(argSize).isEmptyList()))) {
       IExpr arg = ast.get(argSize);
 
       // check that arg has the correct options format:
@@ -120,6 +122,9 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
           // the list is one argument, however many options it sets
           argSize--;
         }
+      } else if (arg.isEmptyList() && argSize > maxNumberOfArgs) {
+        // past the last positional argument an empty list can only be an empty list of options
+        argSize--;
       } else {
         evaled = false;
         break;

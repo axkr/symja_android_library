@@ -1687,8 +1687,11 @@ public final class RulesData implements Serializable {
 
   /**
    * A conditional right-hand side without the value it returns: the value of the
-   * <code>Condition</code> is replaced by <code>Null</code>, the scopes of <code>Module</code>,
-   * <code>With</code> and <code>Block</code> around it and the statements before it are kept.
+   * <code>Condition</code> is replaced by <code>Null</code>. The scopes of <code>Module</code>,
+   * <code>With</code> and <code>Block</code> around it are kept. The statements before it are
+   * kept too, unless the guard reads nothing but the pattern values (slots) and built-in symbols:
+   * then the statements cannot change the test, and two definitions which differ only in them are
+   * the same rule.
    *
    * @param rhs a right-hand side for which {@link IExpr#isCondition()} or
    *        {@link IExpr#isBlockModuleOrWithCondition()} is <code>true</code>
@@ -1700,14 +1703,20 @@ public final class RulesData implements Serializable {
     if (!rhs.isBlockModuleOrWithCondition()) {
       return rhs;
     }
-    IAST scope = (IAST) rhs;
-    IExpr body = scope.last();
-    if (body.isAST(S.CompoundExpression) && body.size() > 1) {
-      body = ((IAST) body).setAtCopy(body.argSize(), conditionGuard(body.last()));
-    } else {
-      body = conditionGuard(body);
+    IAST ast = (IAST) rhs;
+    IExpr guard = conditionGuard(ast.last());
+    if (ast.isAST(S.CompoundExpression) && readsOnlyPatternValues(guard)) {
+      return guard;
     }
-    return scope.setAtCopy(scope.argSize(), body);
+    return ast.setAtCopy(ast.argSize(), guard);
+  }
+
+  /**
+   * Does the guard read nothing but slots and built-in symbols, so that no statement before it can
+   * change its value?
+   */
+  private static boolean readsOnlyPatternValues(IExpr guard) {
+    return guard.isFree(x -> x.isSymbol() && !x.isBuiltInSymbol(), true);
   }
 
   public void putDefaultValues(int pos, IExpr expr) {

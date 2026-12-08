@@ -238,6 +238,9 @@ public class VariablesSet {
         }
         return found;
       }
+      if (list.isFunction() && list.argSize() >= 1 && list.argSize() <= 3) {
+        return visitFunction(list);
+      }
       IExpr head = list.head();
       if (head.isVariable()
           && (list.isUniform(UniformFlags.INTEGER) || list.forAll(x -> x.isInteger()))) {
@@ -264,6 +267,32 @@ public class VariablesSet {
         return true;
       }
       return false;
+    }
+
+    /**
+     * The variables of a pure function are those of its body without its parameters: the named
+     * parameters of <code>Function({v,...}, body)</code> and the slots of
+     * <code>Function(body)</code> and <code>Function(Null, body, attributes)</code> are bound
+     * inside the body.
+     */
+    private boolean visitFunction(IAST function) {
+      final IExpr body = function.argSize() == 1 ? function.arg1() : function.arg2();
+      final IExpr parameters =
+          function.argSize() == 1 || function.arg1() == S.Null ? F.NIL : function.arg1();
+      final Set<IExpr> bodyVariables = new HashSet<IExpr>();
+      body.accept(new VariablesVisitor(fHeadOffset, bodyVariables));
+      boolean found = false;
+      for (IExpr variable : bodyVariables) {
+        final boolean bound = parameters.isPresent()
+            ? !variable.isFree(x -> x.equals(parameters) || parameters.isList()
+                && ((IAST) parameters).exists(p -> p.equals(x)), true)
+            : !variable.isFree(x -> x.isSlot() || x.isSlotSequence(), true);
+        if (!bound) {
+          fCollection.add(variable);
+          found = true;
+        }
+      }
+      return found;
     }
 
   }

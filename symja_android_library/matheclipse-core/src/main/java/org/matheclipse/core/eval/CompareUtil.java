@@ -1448,14 +1448,30 @@ public class CompareUtil {
     return merged ? engine.evaluate(others.oneIdentity0()) : expr;
   }
 
-  /** The number of sample points of {@link #isZeroWithInertIntegralsAtSamples}. */
+  /** The number of real sample points of {@link #isZeroWithInertIntegralsAtSamples}. */
   private static final int INERT_SAMPLES = 3;
+
+  /** The number of non-real sample points for an expression with <code>RootSum</code>s. */
+  private static final int ROOTSUM_COMPLEX_SAMPLES = 2;
+
+  /** The time limit of the sampling of an expression with <code>RootSum</code>s. */
+  private static final long ROOTSUM_SAMPLE_MILLIS = 2_000L;
+
+  /** A sample of an expression with integrals computed by quadrature is zero below this. */
+  private static final double INTEGRAL_ZERO_TOLERANCE = 1.0e-7;
+
+  /**
+   * A sample of an expression with <code>RootSum</code>s, sums over machine roots, is zero below
+   * this.
+   */
+  private static final double ROOTSUM_ZERO_TOLERANCE = 1.0e-12;
 
   /**
    * Whether <code>expr</code> with inert integrals is zero at a few sample points, with each
-   * integral computed numerically: <code>1</code> if it is zero at all of them relative to the size
-   * of its terms, <code>-1</code> if it clearly isn't at any of them, and <code>0</code> if a value
-   * is not a number - as with an unknown function in an integrand - or the values don't decide.
+   * integral computed numerically: <code>1</code> if it is zero at all of them relative to the
+   * size of its terms, <code>-1</code> if it clearly isn't at any of them, and <code>0</code> if a
+   * value is not a number - as with an unknown function in an integrand - or the values don't
+   * decide.
    *
    * <p>
    * The symbols get values above 1, where logarithms and the powers of the variables are real, and
@@ -1463,16 +1479,51 @@ public class CompareUtil {
    * singularity near the interval can be off at one point.
    */
   private static int isZeroWithInertIntegralsAtSamples(IExpr expr, EvalEngine engine) {
+    return isZeroWithInertIntegralsAtSamples(expr, INTEGRAL_ZERO_TOLERANCE, false, engine);
+  }
+
+  /**
+   * Whether <code>expr</code> with <code>RootSum</code>s is zero at a few sample points, under a
+   * time limit. The values are sums over machine roots, as exact as machine numbers are: the
+   * symbols also get non-real values, where the branch cuts of a summand show, and one point which
+   * clearly isn't zero says no.
+   *
+   * @return <code>1</code>, <code>-1</code> or <code>0</code> as
+   *         {@link #isZeroWithInertIntegralsAtSamples(IExpr, EvalEngine)}
+   */
+  private static int isZeroWithRootSumsAtSamples(IExpr expr, EvalEngine engine) {
+    return TimeLimits.call(engine,
+        () -> isZeroWithInertIntegralsAtSamples(expr, ROOTSUM_ZERO_TOLERANCE, true, engine),
+        ROOTSUM_SAMPLE_MILLIS, () -> 0);
+  }
+
+  /**
+   * Like {@link #isZeroWithInertIntegralsAtSamples(IExpr, EvalEngine)}, with a value at most
+   * <code>zeroTolerance</code> times the size of the terms counted as zero.
+   *
+   * @param accurate whether the values are as accurate as machine numbers: then non-real points
+   *        are sampled too, and one point which clearly isn't zero is enough to say no
+   */
+  private static int isZeroWithInertIntegralsAtSamples(IExpr expr, double zeroTolerance,
+      boolean accurate, EvalEngine engine) {
     IExpr pinned = pinUnknownFunctions(expr, engine);
     // the variables before the integrals get variables of their own, which are bound
     VariablesSet varSet = new VariablesSet(pinned);
     IAST vars = varSet.getVarList();
     int zeros = 0;
     int nonzeros = 0;
-    for (int point = 0; point < INERT_SAMPLES; point++) {
+    final int samples = accurate ? INERT_SAMPLES + ROOTSUM_COMPLEX_SAMPLES : INERT_SAMPLES;
+    for (int point = 0; point < samples; point++) {
       IASTAppendable rules = F.ListAlloc(vars.argSize());
       for (int i = 1; i <= vars.argSize(); i++) {
-        rules.append(F.Rule(vars.get(i), F.QQ(31 + 7 * i + 13 * point, 23 + 5 * i)));
+        IRational re = F.QQ(31 + 7 * i + 13 * point, 23 + 5 * i);
+        if (point < INERT_SAMPLES) {
+          rules.append(F.Rule(vars.get(i), re));
+        } else {
+          // left of the origin, above and below the real axis
+          IRational im = F.QQ(point == INERT_SAMPLES ? 17 + 3 * i : -(19 + 2 * i), 11 + i);
+          rules.append(F.Rule(vars.get(i), F.complex(re.negate(), im)));
+        }
       }
       double value;
       double scale = 1.0;
@@ -1515,14 +1566,14 @@ public class CompareUtil {
       }
       if (value > 1.0e-3 * scale) {
         nonzeros++;
-      } else if (value <= 1.0e-7 * scale) {
+      } else if (value <= zeroTolerance * scale) {
         zeros++;
       }
     }
-    if (zeros == INERT_SAMPLES) {
+    if (zeros == samples) {
       return 1;
     }
-    return nonzeros == INERT_SAMPLES ? -1 : 0;
+    return nonzeros == samples || (accurate && nonzeros > 0) ? -1 : 0;
   }
 
   /**
@@ -1679,6 +1730,14 @@ public class CompareUtil {
         return isPossibleZeroQ((IAST) rest, fastTest, tolerance, engine);
       }
       return rest.isPossibleZero(fastTest, tolerance);
+    }
+    if (function.has(x -> x.isAST(S.RootSum, 3), true)) {
+      // a RootSum is no numeric function for the tests below, but it has numeric values: the sum
+      // of its summand over the roots, the parameters of the summand bound
+      int sampled = isZeroWithRootSumsAtSamples(function, engine);
+      if (sampled != 0) {
+        return sampled > 0;
+      }
     }
     try {
       VariablesSet varSet = new VariablesSet(function);

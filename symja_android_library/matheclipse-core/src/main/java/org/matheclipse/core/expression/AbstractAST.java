@@ -3746,15 +3746,14 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
   /** {@inheritDoc} */
   @Override
   public final boolean isBlockModuleOrWithCondition() {
-    if (size() >= 3 //
+    if ((size() >= 3 //
         && ((head() == S.Block) //
             || (head() == S.With) //
-            || (head() == S.Module && size() == 3))) {
+            || (head() == S.Module && size() == 3))) //
+        || (head() == S.CompoundExpression && size() > 1)) {
+      // the value of a scope or of a sequence of statements is its last part
       IExpr last = last();
-      if (last.head() == S.CompoundExpression && last.size() > 1) {
-        return last.last().isBlockModuleOrWithCondition();
-      }
-      return (last.isCondition() || last().isBlockModuleOrWithCondition());
+      return last.isCondition() || last.isBlockModuleOrWithCondition();
     }
     return false;
   }
