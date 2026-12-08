@@ -325,11 +325,12 @@ public class BigIntegerSym extends AbstractIntegerSym {
   /** Returns the greatest common divisor of this large integer and the one specified. */
   @Override
   public IInteger gcd(final IInteger that) {
+    // the greatest common divisor is never negative, also with a zero argument
     if (that.isZero()) {
-      return this;
+      return this.abs();
     }
     if (this.isZero()) {
-      return that;
+      return that.abs();
     }
     return valueOf(fBigIntValue.gcd(that.toBigNumerator()));
   }

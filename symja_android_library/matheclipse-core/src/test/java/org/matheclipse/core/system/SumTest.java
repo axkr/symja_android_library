@@ -1122,4 +1122,18 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Sum(Pochhammer(a,k)/k!,{k,0,n})", //
         "((1+n)*Pochhammer(a,1+n))/(a*(1+n)!)");
   }
+
+  /** A binomial with an index-dependent argument is summed term by term for numeric bounds. */
+  @Test
+  public void testSumBinomialTermByTerm() {
+    // Binomial(-1,0) is 1, although Binomial(k-1,k) is 0 for a symbolic k
+    check("Sum(Binomial(k-1,k), {k,0,0})", //
+        "1");
+    check("Sum(Binomial(j-3,j)*2^j, {j,0,4})", //
+        "1");
+    check("Table(Sum(Binomial(2*n+k-1,k)*Binomial(2*n+k,n-k), {k,0,n}), {n,0,4})", //
+        "{1,4,36,370,4012}");
+    check("Sum(Multinomial(k-1,1-k), {k,0,2})", //
+        "1");
+  }
 }

@@ -5224,18 +5224,17 @@ public class EvalEngine implements Serializable {
       }
     }
     if (resultList.isPresent()) {
-      if (resultList.size() > 2) {
-        if (ISymbol.hasFlatAttribute(attributes)) {
-          // associative
-          IASTAppendable result;
-          if ((result = EvalAttributes.flattenDeep(resultList)).isPresent()) {
-            return evalSetOrderless(result, attributes, noEvaluation, level);
-          }
+      if (resultList.size() > 2 && ISymbol.hasFlatAttribute(attributes)) {
+        // associative
+        IASTAppendable result;
+        if ((result = EvalAttributes.flattenDeep(resultList)).isPresent()) {
+          return evalSetOrderless(result, attributes, noEvaluation, level);
         }
-        IExpr expr = evalSetOrderless(resultList, attributes, noEvaluation, level);
-        if (expr.isPresent()) {
-          return expr;
-        }
+      }
+      // also a call with one argument: in c(a(i+1)) = v the argument a(4) evaluates further
+      IExpr expr = evalSetOrderless(resultList, attributes, noEvaluation, level);
+      if (expr.isPresent()) {
+        return expr;
       }
       return resultList;
     }

@@ -606,6 +606,19 @@ public class PolynomialFunctions {
           return ast.isAST3() && ast.arg3().isZero() ? F.Plus(free.oneIdentity0(), rest) : rest;
         }
       }
+      if (ast.isAST3() && arg2.isVariable() && ast.arg3().isInteger()
+          && !ast.arg3().isNegative() && hasPowerOfSum(ast.arg1(), arg2)) {
+        // the coefficient of x^n in (1+x+x^2)^30 needs the power only up to the degree n in x
+        long n = ast.arg3().toLongDefault();
+        if (n != Long.MIN_VALUE) {
+          IExpr truncated =
+              SeriesFunctions.SeriesCoefficient.polynomialCoefficient(ast.arg1(), arg2, n, engine);
+          if (truncated.isPresent()) {
+            engine.putCache(ast, truncated);
+            return truncated;
+          }
+        }
+      }
       // list of variable expressions extracted from the second argument
       IASTAppendable listOfVariables = null;
       // array of corresponding exponents for the list of variables
@@ -689,6 +702,16 @@ public class PolynomialFunctions {
         // LOGGER.debug("Coefficient.evaluate() failed", ae);
         return F.C0;
       }
+    }
+
+    /**
+     * Test if <code>expr</code> has a power of a sum in <code>x</code> with an integer exponent
+     * greater than <code>1</code>, whose expansion has many terms beyond a low degree in
+     * <code>x</code>.
+     */
+    private static boolean hasPowerOfSum(IExpr expr, IExpr x) {
+      return expr.has(y -> y.isPower() && y.base().isPlus() && y.exponent().isInteger()
+          && ((IInteger) y.exponent()).isGT(F.C1) && !y.base().isFree(x), true);
     }
 
     /** A symbol or a function call like <code>f(x)</code>, which a power of can stand for. */

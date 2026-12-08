@@ -267,11 +267,12 @@ public class IntegerSym extends AbstractIntegerSym {
    */
   @Override
   public IInteger gcd(final IInteger that) {
+    // the greatest common divisor is never negative, also with a zero argument
     if (that.isZero()) {
-      return this;
+      return this.abs();
     }
     if (this.isZero()) {
-      return that;
+      return that.abs();
     }
     if (that instanceof IntegerSym) {
       int p = fIntValue;

@@ -1085,11 +1085,12 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
   /** {@inheritDoc} */
   @Override
   public IRational gcd(IRational that) {
+    // the greatest common divisor is never negative, also with a zero argument
     if (that.isZero()) {
-      return this;
+      return this.abs();
     }
     if (this.isZero()) {
-      return that;
+      return that.abs();
     }
     if (that.isInteger()) {
       return gcd((IInteger) that);

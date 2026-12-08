@@ -563,6 +563,26 @@ public final class NumberTheory {
       return AbstractIntegerSym.binomial(n, k);
     }
 
+    /**
+     * <code>true</code> if <code>n</code> is a numeric expression like <code>-Pi</code> or
+     * <code>I</code> whose value is no integer.
+     */
+    private static boolean isNumericNonInteger(IExpr n, EvalEngine engine) {
+      if (n.isNumber() || !n.isNumericFunction(true)) {
+        return false;
+      }
+      IExpr value = engine.evalQuiet(F.N(n));
+      if (!value.isInexactNumber()) {
+        return false;
+      }
+      double re = ((INumber) value).reDoubleValue();
+      double im = ((INumber) value).imDoubleValue();
+      if (!Double.isFinite(re) || !Double.isFinite(im)) {
+        return false;
+      }
+      return Math.abs(im) > 1.0e-10 || Math.abs(re - Math.rint(re)) > 1.0e-10;
+    }
+
     @Override
     public @AllowNIL IExpr e2ObjArg(IAST ast, IExpr n, IExpr k) {
       if (n.isInteger() && k.isInteger()) {
@@ -685,8 +705,10 @@ public final class NumberTheory {
         return n;
       }
       difference = F.eval(F.Subtract(k, n));
-      if (difference.isIntegerResult() && difference.isPositiveResult()) {
-        // k-n is a positive integer number
+      if (difference.isIntegerResult() && difference.isPositiveResult()
+          && (n.isNonNegativeResult() || isNumericNonInteger(n, EvalEngine.get()))) {
+        // k-n is a positive integer number; not for an n which can be a negative integer:
+        // Binomial(k-1,k) is 1 for k=0
         return F.C0;
       }
 

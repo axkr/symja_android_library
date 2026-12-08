@@ -1002,6 +1002,18 @@ public class BooleanTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testInequality() {
+    // an Equal in the chain: 2 == p < q == r compares 2 < q and 2 < r
+    check("Table(2 == p < q == r, {p, 1, 3}, {q, 2, 4}, {r, {3, 4}})", //
+        "{{{False,False},{False,False},{False,False}},{{False,False},{True,False},{False,True}},{{False,False},{False,False},{False,False}}}");
+    check("Inequality(1, LessEqual, 1, Equal, 1, Less, 2, Equal, 2)", //
+        "True");
+    check("Inequality(1, Equal, 1, Less, 1)", //
+        "False");
+    // Equal first, then both directions
+    check("Inequality(2, Equal, 2, LessEqual, 5, Greater, 3)", //
+        "True");
+    check("Inequality(2, Equal, 2, Less, 5, Greater, 6)", //
+        "False");
     // check("Inequality(-1,Less,0,Lest,1)", //
     // "Inequality(0,Lest,1)");
     check("b != c != d", //

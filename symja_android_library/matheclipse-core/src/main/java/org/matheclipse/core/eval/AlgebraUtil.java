@@ -4301,11 +4301,16 @@ public class AlgebraUtil {
   public static @AllowNIL IExpr polynomialTaylorSeries(IExpr[] parts, IExpr x, IExpr x0, int n,
       int expDenominator) {
     try {
-      IExpr exprNumerator = F.evalExpandAll(parts[0]);
-      IExpr exprDenominator = F.evalExpandAll(parts[1]);
-
-      final UnivPowerSeries<BigRational> ps =
-          AlgebraUtil.quotientPS(exprNumerator, exprDenominator, x);
+      // the JAS conversion multiplies the factors of a product itself; Expand of a product like
+      // (1-x)*(1-x^2)*...*(1-x^40) is much slower
+      UnivPowerSeries<BigRational> quotient = null;
+      try {
+        quotient = AlgebraUtil.quotientPS(parts[0], parts[1], x);
+      } catch (JASConversionException | ArithmeticException e) {
+        // the unexpanded form isn't convertible: try the expanded one
+      }
+      final UnivPowerSeries<BigRational> ps = quotient != null ? quotient
+          : AlgebraUtil.quotientPS(F.evalExpandAll(parts[0]), F.evalExpandAll(parts[1]), x);
       if (ps != null && !ps.isZERO()) {
         ASTSeriesData seriesData = new ASTSeriesData(x, x0, 0, n + expDenominator, expDenominator);
         // reversed order seems to be a bit faster

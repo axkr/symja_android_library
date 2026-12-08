@@ -3034,6 +3034,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSetNestedLeftHandSide() {
+    // the argument g(j+2) of the left-hand side evaluates to g(5) and further to 1
+    check("Clear(g,h,j); g(5)=1; j=3; h(g(j+2))=7; {h(1), DownValues(h)}", //
+        "{7,{HoldPattern(h(1)):>7}}");
+    check("Clear(g,h,j); h(_)=0; h(2)=4; g(5)=2; j=3; h(g(j+2))++; h(g(j+2))+=10; h(2)", //
+        "15");
+    check("Clear(g,h,j); g(5)=2; j=3; {h(g(j+2)), h(g(j+2))} = {8, 9}; h(2)", //
+        "9");
+  }
+
+  @Test
   public void testCheck() {
     // running out of space aborts: CheckAbort gives the fail expression
     check("{CheckAbort(Tuples({0, 1}, 40), toobig), 5}", //
@@ -3432,6 +3443,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testCoefficient() {
+    // a power of a sum is expanded only up to the requested order
+    check("Coefficient((2+x+x^3)^40, x, 9)", //
+        "1935681974362439680");
+    check("Coefficient((a+x)^200, x, 3)", //
+        "1313400*a^197");
+    check("Coefficient((1+2*x)^3*(x-y)^60, x, 2)", //
+        "1770*y^58-360*y^59+12*y^60");
     // the coefficient of a power of the variable
     check("Coefficient(y*x^3 + 4*x^6 - x^9, x^3)", //
         "y");
@@ -25238,6 +25256,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testGCD() {
+    // the greatest common divisor with zero is never negative
+    check("{GCD(-7,0), GCD(0,-7/3), GCD(0,0,-12), GCD(-3-5*I,0), GCD(0,2-3*I), GCD(-6,0,9)}", //
+        "{7,7/3,12,3+I*5,3+I*2,3}");
+    check("Reduce(GCD(x,y)==1&&x^2+y^2==2, {x,y}, Integers)", //
+        "(x==-1&&y==-1)||(x==-1&&y==1)||(x==1&&y==-1)||(x==1&&y==1)");
     check("GCD(Rational(10^50, 3), Rational(10^60, 7))", //
         "100000000000000000000000000000000000000000000000000/21");
     // Long.MIN_VALUE = -9223372036854775808
@@ -36922,6 +36945,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testQuiet() {
+    // a Check inside a Quiet which names the message still sees it
+    check("Quiet(Check({5,6}[[-4]], fail), Part::partw)", //
+        "fail");
+    check("Quiet(Check(1/0, fail), {Power::infy})", //
+        "fail");
+    check("Quiet(Check(1/0, fail), General::infy)", //
+        "fail");
+    // a message suppressed by name isn't listed
+    check("Block({$MessageList = {}}, Quiet(1/0, Power::infy); $MessageList)", //
+        "{}");
+    // a Check outside it doesn't
+    check("Check(Quiet({5,6}[[-4]], Part::partw), fail)", //
+        "{5,6}[[-4]]");
     // message: Quiet: Quiet called with 3 arguments; 1 argument is expected.
     check("Quiet(a,b,c)", //
         "Quiet(a,b,c)");

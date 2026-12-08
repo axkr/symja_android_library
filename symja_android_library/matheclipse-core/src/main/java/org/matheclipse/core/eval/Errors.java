@@ -875,9 +875,11 @@ public class Errors {
       "scl2",
       "The scale function `1` evaluated to a list or zero for one or more of the columns.", //
       "sclr", "The scalar expression `1` does not have a `2`.", //
+      "scmp", "The constant term of series `1` does not match the expansion point of `2`.", //
       "sdatc", "Coefficient specification `1` in `2` is not a list.", //
       "sdatd",
       "Power denominator specification `1` in `2` is not a positive machine-sized integer.", //
+      "sdatv", "First argument `1` is not a valid variable.", //
       "sdmint",
       "The number of subdivisions given in position `1` of `2` should be a positive machine-sized integer.", //
       "seedm", "The method `1` is not one of \"Congruential\", \"Legacy\" or \"MersenneTwister\".", //
@@ -1246,7 +1248,7 @@ public class Errors {
       message = "Undefined message shortcut: " + messageShortcut;
       noteMessage(symbol, messageShortcut, engine);
       notifyMessage(symbol, messageShortcut, engine);
-      logMessage(symbol.toString(), message, engine);
+      logMessage(symbol, messageShortcut, message, engine);
     } else {
       try {
         final IAST cacheKey = F.List(symbol, F.stringx(messageShortcut), listOfParameters);
@@ -1266,7 +1268,7 @@ public class Errors {
 
         templateApply(message, writer, context);
         noteMessage(symbol, messageShortcut, engine);
-        if (isSilenced(engine)) {
+        if (isSilenced(engine, symbol, messageShortcut)) {
           // not printed - so not remembered as printed either, or the same message generated
           // later outside quiet mode would never be shown
           return F.NIL;
@@ -1302,7 +1304,7 @@ public class Errors {
 
   /** Notify a kernel link only after the message passes its printing/suppression checks. */
   public static void notifyMessage(ISymbol symbol, String tag, EvalEngine engine) {
-    if (engine.getMessageListener() != null && !isSilenced(engine)
+    if (engine.getMessageListener() != null && !isSilenced(engine, symbol, tag)
         && !engine.isMessageDisabled(symbol.toString(), tag)) {
       engine.getMessageListener().message(symbol, tag);
     }
@@ -1310,6 +1312,16 @@ public class Errors {
 
   public static void logMessage(ISymbol symbol, String str, EvalEngine engine) {
     logMessage(symbol.toString(), str, engine);
+  }
+
+  /**
+   * Print the text <code>str</code> of the message <code>symbol::tag</code>, unless it is
+   * silenced, also by a <code>Quiet(expr, symbol::tag)</code>.
+   */
+  public static void logMessage(ISymbol symbol, String tag, String str, EvalEngine engine) {
+    if (!isSilenced(engine, symbol, tag)) {
+      engine.getErrorPrintStream().append(symbol.toString() + ": " + str + "\n");
+    }
   }
 
   /**
@@ -1327,12 +1339,27 @@ public class Errors {
     /** The <code>symbol::tag</code> names this Check listens to, or <code>null</code> for all. */
     private final Set<String> messageNames;
 
+    /**
+     * Not a Check but a <code>Quiet(expr, {s::tag, ...})</code>: the <code>symbol::tag</code> names
+     * it suppresses. A Check inside it sees these messages, a Check outside it doesn't.
+     */
+    private final Set<String> quietNames;
+
     /** Set by the thread which evaluates, also a worker thread of <code>TimeConstrained</code>. */
     private volatile boolean fired = false;
 
-    private CheckScope(boolean silent, Set<String> messageNames) {
+    private CheckScope(boolean silent, Set<String> messageNames, Set<String> quietNames) {
       this.silent = silent;
       this.messageNames = messageNames;
+      this.quietNames = quietNames;
+    }
+
+    /**
+     * Whether this <code>Quiet</code> suppresses the message <code>messageName</code>;
+     * <code>General::tag</code> suppresses the message <code>tag</code> of every symbol.
+     */
+    private boolean suppresses(String messageName, String tag) {
+      return quietNames.contains(messageName) || quietNames.contains("General::" + tag);
     }
 
     /** Whether a message this Check listens to was generated. */
@@ -1357,7 +1384,20 @@ public class Errors {
    *        <code>null</code> for all messages
    */
   public static CheckScope enterCheck(boolean silent, Set<String> messageNames) {
-    CheckScope scope = new CheckScope(silent, messageNames);
+    CheckScope scope = new CheckScope(silent, messageNames, null);
+    CHECK_SCOPES.get().push(scope);
+    return scope;
+  }
+
+  /**
+   * Open the scope of a <code>Quiet(expr, {s::tag, ...})</code>, which suppresses only the named
+   * messages. It must be closed with {@link #exitCheck(CheckScope)} in a <code>finally</code>
+   * block.
+   *
+   * @param quietNames the <code>symbol::tag</code> names which are not printed
+   */
+  public static CheckScope enterQuiet(Set<String> quietNames) {
+    CheckScope scope = new CheckScope(false, null, quietNames);
     CHECK_SCOPES.get().push(scope);
     return scope;
   }
@@ -1413,6 +1453,31 @@ public class Errors {
     if (engine.isQuietMode()) {
       return;
     }
+    boolean quieted = false;
+    ArrayDeque<CheckScope> scopes = CHECK_SCOPES.get();
+    if (!scopes.isEmpty()) {
+      String messageName = symbol.toString() + "::" + tag;
+      for (CheckScope scope : scopes) {
+        if (scope.quietNames != null) {
+          if (scope.suppresses(messageName, tag)) {
+            // the Checks outside this Quiet don't see the message
+            quieted = true;
+            break;
+          }
+          continue;
+        }
+        if (scope.messageNames == null || scope.messageNames.contains(messageName)) {
+          scope.fired = true;
+        }
+        if (scope.silent) {
+          break;
+        }
+      }
+    }
+    if (quieted) {
+      // a message suppressed by Quiet(expr, symbol::tag) isn't listed, like one in Quiet(expr)
+      return;
+    }
     final IAST messageEntry = F.HoldForm(F.binaryAST2(S.MessageName, symbol, F.stringx(tag)));
     // MessageList(n) lists the messages of the line n
     engine.addLineMessage(messageEntry);
@@ -1424,19 +1489,35 @@ public class Errors {
       EvalEngine.incEpoch();
       engine.setDollarValue(S.$MessageList, ((IAST) messageList).appendClone(messageEntry));
     }
-    ArrayDeque<CheckScope> scopes = CHECK_SCOPES.get();
-    if (scopes.isEmpty()) {
-      return;
-    }
-    String messageName = symbol.toString() + "::" + tag;
-    for (CheckScope scope : scopes) {
-      if (scope.messageNames == null || scope.messageNames.contains(messageName)) {
-        scope.fired = true;
+  }
+
+  /**
+   * Whether an enclosing <code>Quiet(expr, {..., symbol::tag, ...})</code> suppresses the message
+   * <code>symbol::tag</code>. Unlike {@link #isSilenced(EvalEngine, ISymbol, String)} this ignores
+   * an unnamed <code>Quiet(expr)</code>.
+   */
+  public static boolean isQuietedByName(ISymbol symbol, String tag) {
+    String messageName = null;
+    for (CheckScope scope : CHECK_SCOPES.get()) {
+      if (scope.quietNames != null) {
+        if (messageName == null) {
+          messageName = symbol.toString() + "::" + tag;
+        }
+        if (scope.suppresses(messageName, tag)) {
+          return true;
+        }
       }
-      if (scope.silent) {
-        break;
-      }
     }
+    return false;
+  }
+
+  /**
+   * Whether the message <code>symbol::tag</code> must not be printed: in quiet mode, inside a
+   * <code>Check</code> which was entered inside <code>Quiet</code>, or inside a
+   * <code>Quiet(expr, {..., symbol::tag, ...})</code>.
+   */
+  public static boolean isSilenced(EvalEngine engine, ISymbol symbol, String tag) {
+    return isSilenced(engine) || isQuietedByName(symbol, tag);
   }
 
   /**

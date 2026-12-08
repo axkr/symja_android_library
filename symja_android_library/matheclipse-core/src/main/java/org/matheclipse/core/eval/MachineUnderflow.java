@@ -151,16 +151,18 @@ public final class MachineUnderflow {
    * @return <code>false</code> if the message wasn't printed
    */
   boolean print(String text) {
-    // Off(General::stop) switches the limit off: every message is printed
-    final boolean limited = !fEngine.isMessageDisabled("General", "stop");
+    // Off(General::stop) and Quiet(expr, General::stop) switch the limit off: every message is
+    // printed
+    final boolean limited = !fEngine.isMessageDisabled("General", "stop")
+        && !Errors.isQuietedByName(S.General, "stop");
     if (++fPrinted > MESSAGE_LIMIT && limited) {
       return false;
     }
     Errors.notifyMessage(S.General, "munfl", fEngine);
-    Errors.logMessage("General", text, fEngine);
+    Errors.logMessage(S.General, "munfl", text, fEngine);
     if (fPrinted == MESSAGE_LIMIT && limited) {
       Errors.notifyMessage(S.General, "stop", fEngine);
-      Errors.logMessage("General",
+      Errors.logMessage(S.General, "stop",
           "Further output of General::munfl will be suppressed during this calculation.", fEngine);
     }
     return true;

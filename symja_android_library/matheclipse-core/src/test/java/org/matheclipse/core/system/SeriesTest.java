@@ -558,6 +558,46 @@ public class SeriesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSeriesCoefficientTruncatedProduct() {
+    // the denominator has 2^40 terms, only the ones up to the order are computed
+    check("SeriesCoefficient(Product(1/(1-x^j), {j, 1, 40}), {x, 0, 40})", //
+        "37338");
+    check("SeriesCoefficient(x^3*(1+x)^2/Product(1-x^(2*j), {j, 1, 35}), {x, 0, 13})", //
+        "12");
+    check("SeriesCoefficient(1/(x^2*Product(1-2*x^j, {j, 1, 30})), {x, 0, 4})", //
+        "166");
+    // no single quotient: the series of the sums, products and powers are truncated
+    check("SeriesCoefficient(Product(1+x^(3*j)/(1-x^j), {j, 1, 10}), {x, 0, 25})", //
+        "41");
+    check("SeriesCoefficient(x/(1-x)+1/(2-x)^2, {x, 0, 5})", //
+        "67/64");
+    check("SeriesCoefficient((1+x^2/(1+x))^3, {x, 0, 6})", //
+        "13");
+    check("SeriesCoefficient((1+1/x)*(1+x), {x, 0, 1})", //
+        "1");
+  }
+
+  @Test
+  public void testSeriesSubstitution() {
+    // a series in which the variable is replaced by a series: the composition
+    check("(1-x+3*x^2+O(x)^3) /. x -> (y+2*y^2+O(y)^5)", //
+        "1-y+y^2+O(y)^3");
+    check("(x+2*x^2+O(x)^4) /. x -> (y^2-y^3+O(y)^5)", //
+        "y^2-y^3+2*y^4+O(y)^5");
+    check("(1/x+x+O(x)^2) /. x -> (2*y+y^2+O(y)^4)", //
+        "1/(2*y)-1/4+17/8*y+O(y)^2");
+    check("s=InverseSeries(x-2*x^2+O(x)^6); s /. x -> (s /. x -> x)", //
+        "x+4*x^2+24*x^3+168*x^4+1280*x^5+O(x)^6");
+    check("SeriesData(y+y^3+O(y)^5, 0, {2, 0, 1}, 1, 4, 1)", //
+        "2*y+3*y^3+O(y)^4");
+    // the constant term 1 isn't the expansion point 0
+    check("(1+x+O(x)^3) /. x -> (1+y+O(y)^3) // InputForm", //
+        "SeriesData(1+y+O(y)^3,0,{1,1},0,3,1)");
+    check("(1+2*x+O(x)^3) /. x -> 3*y // InputForm", //
+        "SeriesData(3*y,0,{1,2},0,3,1)");
+  }
+
+  @Test
   public void testSeriesCoefficient() {
     check("SeriesCoefficient(SeriesData(x, c, Table(i^2, {i, 10}), 7, 17, 3), 14/3)", //
         "64");
@@ -2756,5 +2796,134 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "(c==d)+O(x)^3");
     check("((c == d) + O(x)^3) // FullForm", //
         "SeriesData(x,0,List(Equal(c, d)),0,3,1)");
+  }
+
+  /**
+   * A sum over k whose terms have a growing order in x: only the terms below the expansion order
+   * are expanded.
+   */
+  @Test
+  public void testSeriesOfIndexedSum() {
+    check("Series(Sum(x^(k^2)/(1-x)^k, {k,0,Infinity}), {x,0,8})", //
+        "1+x+x^2+x^3+2*x^4+3*x^5+4*x^6+5*x^7+6*x^8+O(x)^9");
+    check("Series(Sum(x^(2*k)/(1+x^k), {k,1,Infinity}), {x,0,9})", //
+        "x^2-x^3+2*x^4-x^5+x^6-x^7+3*x^8-2*x^9+O(x)^10");
+    // the q-Pochhammer symbol and the product are units
+    check("Series(Sum(x^(k*(k+1)/2)/QPochhammer(x,x,k), {k,0,Infinity}), {x,0,8})", //
+        "1+x+x^2+2*x^3+2*x^4+3*x^5+4*x^6+5*x^7+6*x^8+O(x)^9");
+    check("Series(Sum(x^(k*(k-1))/Product(1-x^j, {j,1,k}), {k,1,Infinity}), {x,0,8})", //
+        "1+x+2*x^2+2*x^3+3*x^4+3*x^5+5*x^6+5*x^7+7*x^8+O(x)^9");
+    check("SeriesCoefficient(Sum(x^(k^2)/(1-x)^k, {k,0,Infinity}), {x,0,20})", //
+        "131");
+    // a q-Pochhammer symbol with a negative count has a pole: the terms before k=0 are added one
+    // by one, the same as for the finite sum
+    check("Series(Sum(x^(k+7)/QPochhammer(3*x,x,k), {k,-3,Infinity}), {x,0,2})", //
+        "-18*x+6*x^2+O(x)^3");
+    check("Series(Sum(x^(k+7)/QPochhammer(3*x,x,k), {k,-3,12}), {x,0,2})", //
+        "-18*x+6*x^2+O(x)^3");
+    check("Series(Sum(x^(k+2)/QPochhammer(2*x,x,k-3), {k,0,Infinity}), {x,0,3})", //
+        "-4/x+2+2*x+x^2-x^3+O(x)^4");
+    check("Series(Sum(x^(k+2)/QPochhammer(2*x,x,k-3), {k,0,14}), {x,0,3})", //
+        "-4/x+2+2*x+x^2-x^3+O(x)^4");
+    // unknown coefficients
+    check("Series(Sum(g(k)*x^(3*k)/(1+x)^k, {k,1,Infinity}), {x,0,7})", //
+        "g(1)*x^3-g(1)*x^4+g(1)*x^5+(-g(1)+g(2))*x^6+(g(1)-2*g(2))*x^7+O(x)^8");
+    // the order of x^(k*m) isn't bounded for a symbolic m
+    check("Series(Sum(x^(k*m)/(1-x^k), {k,1,Infinity}), {x,0,4})", //
+        "Series(Sum(x^(k*m)/(1-x^k),{k,1,Infinity}),{x,0,4})");
+    check("Series(Sum(x^(2*k)/(1+x^k), {k,1,5}), {x,0,12})", //
+        "x^2-x^3+2*x^4-x^5+x^6-x^7+3*x^8-2*x^9+x^10-x^11+2*x^12+O(x)^13");
+  }
+
+  /**
+   * A power like x^m with an exponent which is no rational number has no power series at a zero
+   * or pole of its base: a power of x-x0 is kept like a constant, in front of the series of the
+   * other factors.
+   */
+  @Test
+  public void testSeriesIrregularPower() {
+    check("Series(x^c*Cos(x), {x,0,4})", //
+        "(1-x^2/2+x^4/24+O(x)^5)*x^c");
+    check("Series(x^b, {x,0,5})", //
+        "x^b");
+    // the rational part of the exponent goes into the series
+    check("Series(x^(b-1/3)/(1+x), {x,0,2})", //
+        "(1/x^(1/3)-x^(2/3)+x^(5/3)+O(x)^(8/3))*x^b");
+    check("Series(x^E*Sinh(x), {x,0,3})", //
+        "(x+x^3/6+O(x)^4)*x^E");
+    check("Series(x^E, {x,0,3})", //
+        "x^E");
+    check("Series((x-2)^b*Exp(x), {x,2,1})", //
+        "(E^2+E^2*(-2+x)+O(-2+x)^2)*(-2+x)^b");
+    check("Series(x^b, {x,Infinity,3})", //
+        "x^b");
+    check("x^b*(1+x+O(x)^3)", //
+        "(1+x+O(x)^3)*x^b");
+    // a function of x^b alone stays as it is, in a sum the other terms are expanded
+    check("Series(1/(1+x^b), {x,0,3})", //
+        "1/(1+x^b)");
+    check("Series(x^b/(2-x^b), {x,0,3})", //
+        "x^b/(2-x^b)");
+    check("Series(Sum(x^(j*b), {j,1,Infinity}), {x,0,3})", //
+        "x^b/(1-x^b)");
+    check("Series(x^b+x^2, {x,0,3})", //
+        "x^2+O(x)^4+x^b");
+    // f^b = c^b*x^(p*b)*(f/(c*x^p))^b with the leading term c*x^p of f, also for a pole
+    check("Series(Tan(x)^b, {x,0,3})", //
+        "(1+1/3*b*x^2+O(x)^4)*x^b");
+    check("Series(Csc(x)^b, {x,0,2})", //
+        "(1+1/6*b*x^2+O(x)^3)/x^b");
+    check("Series((3*x)^b*Cos(x), {x,0,2})", //
+        "(3^b-1/2*3^b*x^2+O(x)^3)*x^b");
+    check("Series((x+x^3)^b, {x,Infinity,4})", //
+        "(1+b/x^2+((-1+b)*b)/(2*x^4)+O(1/x)^5)*x^(3*b)");
+    check("Series(Sinh(x)^E, {x,0,3})", //
+        "(1+1/6*E*x^2+O(x)^4)*x^E");
+    // a negative leading coefficient: the power of the product can't be split
+    check("Series((-Tan(x))^b, {x,0,3})", //
+        "Series((-Tan(x))^b,{x,0,3})");
+    check("Series(x^b*Cos(x*y), {x,0,2}, {y,0,2})", //
+        "(1+(-y^2/2+O(y)^3)*x^2+O(x)^3)*x^b");
+    // a base which doesn't vanish at the point
+    check("Series((1+x)^b, {x,0,2})", //
+        "1+b*x+1/2*(-1+b)*b*x^2+O(x)^3");
+    check("Series((x*Cot(x))^b, {x,0,4})", //
+        "1-1/3*b*x^2+1/90*b*(-7+5*b)*x^4+O(x)^5");
+    check("Series(Cos(x)^b, {x,0,4})", //
+        "1-1/2*b*x^2+1/24*(2*(-1+b)*b+b^2)*x^4+O(x)^5");
+    // a removable singularity: the leading term c*x^p of the base decides
+    check("Series(((1-Cos(x))/x)^b, {x,0,3})", //
+        "(2^(-b)+(-b*x^2)/(3*2^(2+b))+O(x)^4)*x^b");
+    check("Series((Sinh(x)/x-1)^b, {x,0,2})", //
+        "(6^(-b)+(b*x^2)/(5*2^(2+b)*3^b)+O(x)^3)*x^(2*b)");
+    check("Series((Sin(2*x)/x)^b, {x,0,2})", //
+        "2^b-2/3*2^b*b*x^2+O(x)^3");
+    // no power series
+    check("SeriesCoefficient(x^b, {x,0,4})", //
+        "SeriesCoefficient(x^b,{x,0,4})");
+    check("SeriesCoefficient(x^b, {x,0,n})", //
+        "SeriesCoefficient(x^b,{x,0,n})");
+    check("SeriesCoefficient(x^E, {x,0,2})", //
+        "SeriesCoefficient(x^E,{x,0,2})");
+    check("SeriesCoefficient(1/(1+x^b), {x,0,3})", //
+        "SeriesCoefficient(1/(1+x^b),{x,0,3})");
+  }
+
+  /** A sum over all integers or from -Infinity is the sum of the reflected summand. */
+  @Test
+  public void testSeriesOfSumFromNegativeInfinity() {
+    check("Series(Sum((-1)^j*x^(j^2), {j,-Infinity,Infinity}), {x,0,9})", //
+        "1-2*x+2*x^4-2*x^9+O(x)^10");
+    check("Series(Sum(x^(j^2+2*j), {j,-Infinity,2}), {x,0,8})", //
+        "1/x+2+2*x^3+2*x^8+O(x)^9");
+  }
+
+  /** A high power of x in a product doesn't raise the order of the other factors. */
+  @Test
+  public void testSeriesShiftedProduct() {
+    check("Series(x^300/Product(1-x^j, {j,1,25}), {x,0,10})", //
+        "O(x)^300");
+    check("Series(x^30/((1-x)*(1-x^2)*(1-x^3)), {x,0,33})", //
+        "x^30+x^31+2*x^32+3*x^33+O(x)^34");
   }
 }

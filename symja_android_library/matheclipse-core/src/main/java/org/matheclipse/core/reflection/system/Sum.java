@@ -812,6 +812,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return range;
   }
 
+  /** The longest range of a sum of binomials which is written out term by term. */
+  private static final long BINOMIAL_ENUMERATION_LIMIT = 10_000L;
+
   /**
    * A sum over a range of numbers whose summand has an indexed variable in it, an undefined
    * <code>v(i)</code>: there is no closed form to look for, the terms are written out as they are.
@@ -819,6 +822,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * expanded first, it was the polynomial <code>14-2*v(1)+v(1)^2-...</code>, which has rounding
    * errors where the squares have none - <code>FindMinimum</code> reported
    * <code>-1.77636*10^-15</code> as the minimum of the sum of squares.
+   *
+   * <p>
+   * A short range of a summand with a binomial which depends on the iterator variable is written
+   * out too: a closed form found for a symbolic binomial may hold only for generic values of the
+   * iterator, <code>Binomial(-1, 0)</code> is <code>1</code> though <code>Binomial(k-1, k)</code>
+   * is <code>0</code> for every positive <code>k</code>.
    *
    * @return {@link F#NIL} if the sum is not of this form
    */
@@ -842,6 +851,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
       final IExpr variable = ast.get(i).first();
       indexed = !summand.isFree(x -> x.isUserSymbolFunction()
           && ((ISymbol) x.head()).getRulesData() == null && !x.isFree(variable), false);
+    }
+    if (!indexed && termCount(ast, engine) <= BINOMIAL_ENUMERATION_LIMIT) {
+      for (int i = 2; i < ast.size() && !indexed; i++) {
+        final IExpr variable = ast.get(i).first();
+        indexed = !summand.isFree(
+            x -> (x.isAST(S.Binomial) || x.isAST(S.Multinomial)) && !x.isFree(variable), false);
+      }
     }
     if (!indexed) {
       return F.NIL;

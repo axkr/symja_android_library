@@ -3285,6 +3285,24 @@ public final class BooleanFunctions {
     private static final int EQUAL = 2;
     private static final int GREATER_OR_GREATEREQUAL = 1;
 
+    /**
+     * The relation between <code>a</code> and <code>c</code> which <code>a rel1 b rel2 c</code>
+     * implies, for two relations of the same direction or <code>Equal</code>: a strict relation
+     * wins over a non-strict one, and <code>Equal</code> keeps the other relation.
+     */
+    private static IExpr impliedRelation(IExpr rel1, IExpr rel2) {
+      if (rel1 == S.Equal) {
+        return rel2;
+      }
+      if (rel2 == S.Equal) {
+        return rel1;
+      }
+      if (rel2 == S.Less || rel2 == S.Greater) {
+        return rel2;
+      }
+      return rel1;
+    }
+
     private static int getCompSign(IExpr e) {
       if (e.isSymbol()) {
         if (e == S.Less || e == S.LessEqual) {
@@ -3361,10 +3379,16 @@ public final class BooleanFunctions {
         return split;
       }
       int firstSign = getCompSign(ast.arg2());
+      // the direction of the first relation which isn't Equal: 1 == 1 < 3 > 2 splits at >
+      int direction = firstSign == EQUAL ? 0 : firstSign;
 
       for (int i = 4; i < ast.size(); i += 2) {
         final int thisSign = getCompSign(ast.get(i));
-        if (thisSign == -firstSign || thisSign == UNEQUAL || firstSign == UNEQUAL) {
+        if (direction == 0 && thisSign != EQUAL) {
+          direction = thisSign;
+        }
+        if ((thisSign != EQUAL && thisSign == -direction) || thisSign == UNEQUAL
+            || firstSign == UNEQUAL) {
           IASTAppendable firstIneq = F.ast(S.Inequality);
           IASTAppendable secondIneq = F.ast(S.Inequality);
           for (int j = 1; j < ast.size(); j++) {
@@ -3386,8 +3410,14 @@ public final class BooleanFunctions {
         final IExpr lhs = ast.get(2 * i + 1);
         final IExpr op = ast.get(2 * i + 2);
         final IExpr rhs = ast.get(2 * i + 3);
+        // lhs compared with a later element by the relation the chain between them implies:
+        // 1 == a < b gives 1 < b, not 1 == b
+        IExpr implied = op;
         for (int rhsI = 2 * i + 3; rhsI < ast.size(); rhsI += 2) {
-          final IExpr arg = engine.evaluate(F.binaryAST2(op, lhs, ast.get(rhsI)));
+          if (rhsI > 2 * i + 3) {
+            implied = impliedRelation(implied, ast.get(rhsI - 1));
+          }
+          final IExpr arg = engine.evaluate(F.binaryAST2(implied, lhs, ast.get(rhsI)));
           if (arg.isFalse()) {
             return S.False;
           }

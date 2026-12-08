@@ -2897,21 +2897,16 @@ public final class Programming {
           // `1` is not a list of message names.
           return engine.checkBuiltinArgsSize(ast, this);
         }
-        java.util.List<IAST> switchedOff = new ArrayList<>();
+        // the named messages are not printed, but unlike Off(s::tag) a Check inside sees them
+        java.util.Set<String> quietNames = new java.util.HashSet<>();
+        for (IAST name : names) {
+          quietNames.add(name.first().toString() + "::" + name.second().toString());
+        }
+        final Errors.CheckScope scope = Errors.enterQuiet(quietNames);
         try {
-          for (IAST name : names) {
-            String symbol = name.first().toString();
-            String tag = name.second().toString();
-            if (!engine.isMessageDisabled(symbol, tag)) {
-              engine.setMessageDisabled(symbol, tag, true);
-              switchedOff.add(name);
-            }
-          }
           return engine.evaluate(ast.arg1());
         } finally {
-          for (IAST name : switchedOff) {
-            engine.setMessageDisabled(name.first().toString(), name.second().toString(), false);
-          }
+          Errors.exitCheck(scope);
         }
       }
       return engine.checkBuiltinArgsSize(ast, this);
