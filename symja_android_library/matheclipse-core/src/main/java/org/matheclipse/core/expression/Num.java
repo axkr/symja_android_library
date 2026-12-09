@@ -552,6 +552,10 @@ public class Num implements INum {
           // result would be complex exception
         }
       }
+      Complex series = ComplexNum.besselMachineSeries(S.BesselJ, new Complex(value), (INumber) arg2);
+      if (series != null) {
+        return F.complexNum(series);
+      }
       try {
         Apcomplex besselJ = DMath.besselComplex(S.BesselJ, this, (INumber) arg2);
         return ComplexNum.machine(besselJ);

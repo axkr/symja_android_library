@@ -307,4 +307,31 @@ public class NumberFormTest extends ExprEvaluatorTestCase {
     check("ToString(AccountingForm(31.4, {7, 3}, NumberPadding -> {\"0\", \"0\"}, SignPadding -> True))", //
         "00031.4000");
   }
+
+  @Test
+  public void testArbitraryPrecisionTrailingZeros() {
+    // an arbitrary precision number shows all the digits asked for, a machine number doesn't
+    check("ToString(ScientificForm(N(4*10^9, 25), 3))", //
+        "         9\n4.00 × 10");
+    check("ToString(ScientificForm(4.*10^9, 3))", //
+        "       9\n4. × 10");
+    check("ToString(NumberForm(N(-9/4, 25), 6))", //
+        "-2.25000");
+    check("ToString(NumberForm(-2.25, 6))", //
+        "-2.25");
+    check("ToString(EngineeringForm(N(6*10^7, 25), 4))", //
+        "          6\n60.00 × 10");
+    // rounding up to the next power of ten
+    check("ToString(ScientificForm(N(9999/1000, 25), 2))", //
+        "        1\n1.0 × 10");
+  }
+
+  @Test
+  public void testPaddingStopsAtValuePrecision() {
+    // more digits asked for than the number has: no zeros behind its last digit
+    check("ToString(NumberForm(N(2/7, 20), 30))", //
+        "0.28571428571428571429");
+    check("ToString(NumberForm(N(3/8, 22), 30))", //
+        "0.3750000000000000000000");
+  }
 }

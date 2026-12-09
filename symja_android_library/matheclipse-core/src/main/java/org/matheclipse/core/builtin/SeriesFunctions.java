@@ -1494,11 +1494,149 @@ public class SeriesFunctions {
       return F.subst(expr, t, g);
     }
 
+    /** The largest root <code>x^(1/d)</code> for which {@link #seriesOfRootPowers} substitutes. */
+    private static final int MAX_ROOT_DENOMINATOR = 6;
+
+    /**
+     * <code>Series(f, {x, 0, n})</code> for an <code>f</code> which depends on <code>x</code> only
+     * through powers <code>x^(p/d)</code>, like <code>Cos(Sqrt(x))</code>: with
+     * <code>x == t^d</code>, <code>f</code> is a function <code>g(t)</code> without roots, whose
+     * series to the order <code>d*n+d-1</code> gives the coefficients of the powers of
+     * <code>x^(1/d)</code>. If every coefficient of a power which isn't an integer power of
+     * <code>x</code> vanishes, the result is the series in <code>x</code> to the order
+     * <code>n</code> (<code>Cos(Sqrt(x))</code> is analytic in <code>x</code>), otherwise the
+     * Puiseux series beyond <code>x^n</code>. Only for a root of <code>x</code> in the argument of
+     * a function: sums, products and powers of roots are left to the general rules.
+     *
+     * @return {@link F#NIL} if <code>f</code> has another form or <code>g</code> has no Taylor
+     *         series
+     */
+    private static @AllowNIL IExpr seriesOfRootPowers(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() != 2 || !ast.arg2().isList3()) {
+        return F.NIL;
+      }
+      final IAST iterator = (IAST) ast.arg2();
+      final IExpr x = iterator.arg1();
+      final int n = iterator.arg3().toIntDefault();
+      if (!x.isSymbol() || !iterator.arg2().isZero() || n < 0 || n > 1000) {
+        return F.NIL;
+      }
+      final IExpr f = ast.arg1();
+      int[] d = {1};
+      boolean[] valid = {true};
+      // the denominators of the exponents of x, and no x outside a power or as a base of a
+      // symbolic power
+      f.has(e -> {
+        if (e.isPower() && e.base().equals(x)) {
+          if (e.exponent().isRational()) {
+            int den = ((org.matheclipse.core.interfaces.IRational) e.exponent()).denominator()
+                .toIntDefault();
+            if (den > 0 && den <= MAX_ROOT_DENOMINATOR) {
+              d[0] = d[0] / gcd(d[0], den) * den;
+            } else {
+              valid[0] = false;
+            }
+          } else {
+            valid[0] = false;
+          }
+        }
+        // visit every subexpression
+        return false;
+      }, true);
+      if (!valid[0] || d[0] == 1 || d[0] > MAX_ROOT_DENOMINATOR) {
+        return F.NIL;
+      }
+      // sums, products and powers of roots of x are expanded by the general rules; a root in the
+      // argument of a function, like Cos(Sqrt(x)), is substituted here
+      if (!f.has(e -> e.isAST() && !e.isPlus() && !e.isTimes() && !e.isPower()
+          && e.has(r -> r.isPower() && r.base().equals(x) && !r.exponent().isInteger(), true),
+          true)) {
+        return F.NIL;
+      }
+      final int den = d[0];
+      final ISymbol t = F.Dummy("t");
+      IExpr g = f.replaceAll(e -> {
+        if (e.isPower() && e.base().equals(x)) {
+          return F.Power(t, ((org.matheclipse.core.interfaces.IRational) e.exponent())
+              .multiply(F.ZZ(den)));
+        }
+        if (e.equals(x)) {
+          return F.Power(t, F.ZZ(den));
+        }
+        return F.NIL;
+      }).orElse(f);
+      if (!g.isFree(x) || g.has(e -> e.isAST(S.Log) || e.isAST(S.Abs), true)) {
+        return F.NIL;
+      }
+      final int order = den * n + den - 1;
+      IExpr tSeries = engine.evaluate(F.Series(g, F.list(t, F.C0, F.ZZ(order))));
+      if (!(tSeries instanceof ASTSeriesData)) {
+        return F.NIL;
+      }
+      ASTSeriesData series = (ASTSeriesData) tSeries;
+      if (series.puiseuxDenominator() != 1 || !series.expansionVariable().equals(t)
+          || !series.expansionPoint().isZero()) {
+        return F.NIL;
+      }
+      int truncate = series.truncateOrder();
+      int nMin = series.minExponent();
+      for (int j = nMin; j < truncate; j++) {
+        if (!series.coefficient(j).isFree(t)) {
+          return F.NIL;
+        }
+      }
+      boolean integral = true;
+      for (int j = nMin; j < truncate; j++) {
+        if (j % den != 0 && !series.coefficient(j).isZero()) {
+          integral = false;
+          break;
+        }
+      }
+      if (!integral) {
+        // a Puiseux series in x^(1/den): a leading exponent between 0 and 1 puts the O term on
+        // the first exponent beyond n which differs from it by an integer, Sqrt(x)+... truncates
+        // at x^(n+1/2); otherwise it sits on the first multiple of 1/den beyond n
+        int puiseuxTruncate = nMin > 0 && nMin < den
+            ? nMin + den * (Math.floorDiv(den * n - nMin, den) + 1)
+            : den * n + 1;
+        puiseuxTruncate = Math.min(truncate, puiseuxTruncate);
+        int last = puiseuxTruncate;
+        while (last > nMin + 1 && series.coefficient(last - 1).isZero()) {
+          last--;
+        }
+        IASTAppendable coefficients = F.ListAlloc(Math.max(1, last - nMin));
+        for (int j = nMin; j < last; j++) {
+          coefficients.append(series.coefficient(j));
+        }
+        return new ASTSeriesData(x, F.C0, coefficients, Math.min(nMin, puiseuxTruncate),
+            puiseuxTruncate, den);
+      }
+      // every power t^j with j < truncate which isn't a power of x is 0
+      int xTruncate = Math.floorDiv(truncate - 1, den) + 1;
+      int xMin = Math.floorDiv(nMin + den - 1, den);
+      if (xMin > xTruncate) {
+        xMin = xTruncate;
+      }
+      IASTAppendable coefficients = F.ListAlloc(Math.max(1, xTruncate - xMin));
+      for (int k = xMin; k < xTruncate; k++) {
+        coefficients.append(series.coefficient(k * den));
+      }
+      return new ASTSeriesData(x, F.C0, coefficients, xMin, xTruncate, 1);
+    }
+
+    private static int gcd(int a, int b) {
+      return b == 0 ? a : gcd(b, a % b);
+    }
+
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr inSubexpression = seriesInSubexpression(ast, engine);
       if (inSubexpression.isPresent()) {
         return inSubexpression;
+      }
+      IExpr rootPowers = seriesOfRootPowers(ast, engine);
+      if (rootPowers.isPresent()) {
+        return rootPowers;
       }
       // Series(f, {x, x0, n}, Assumptions -> assum); without the option the value of $Assumptions
       // is used, as in Refine, Simplify and Limit

@@ -24,8 +24,8 @@ Sum(x_^(2*i_)/(2*i_)!, {i_Symbol,0,Infinity}) := Cosh(x)
   /;  FreeQ(x,i),
 Sum((-1)^i_*x_^(2*i_)/(2*i_)!, {i_Symbol,0,Infinity}) := Cos(x)
   /;  FreeQ(x,i),    
-Sum((-1)^i_*x_^(2*i_+1)/(2*i_+1), {i_Symbol,0,Infinity}) := ArcTanh(x)
-  /;  FreeQ(x,i) && (!NumericQ(x) || (x>(-1) && x<1)),  
+Sum((-1)^i_*x_^(2*i_+1)/(2*i_+1), {i_Symbol,0,Infinity}) := ArcTan(x)
+  /;  FreeQ(x,i) && (!NumericQ(x) || (x>=(-1) && x<=1)),
 Sum(x_^i_/(i_!), {i_Symbol,1,Infinity}) := -1+E^x
   /;  FreeQ(x,i), 
 Sum(a_./(i_!), {i_Symbol,1,Infinity}) := a*(-1+E)

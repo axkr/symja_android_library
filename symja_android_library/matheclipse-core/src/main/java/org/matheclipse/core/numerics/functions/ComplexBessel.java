@@ -20,11 +20,8 @@ import org.hipparchus.complex.Complex;
  *   K_v = (Pi/2) (I_-v - I_v) / sin(v Pi)
  * </pre>
  * 
- * which divides by <code>sin(v Pi)</code> and therefore <b>fails at an integer order</b>. Those are
- * not approximated here: an integer order is reported unsupported and left to the caller's
- * arbitrary-precision fall-back, because the honest alternative is the limit form with its
- * logarithmic series, which is a separate piece of work. <code>J</code> and <code>I</code> are
- * unaffected and cover every order.
+ * which divides by <code>sin(v Pi)</code> and therefore fails at an integer order. An integer order
+ * takes the logarithmic series instead. <code>J</code> and <code>I</code> cover every order.
  *
  * <p>
  * The series terms grow like <code>exp(|z|)</code> before they decay, so for a large argument the
@@ -101,16 +98,181 @@ public final class ComplexBessel {
 
   /** <code>J_v(z)</code>, or null where the value is not trusted. */
   public static Complex besselJ(Complex v, Complex z) {
+    Integer n = integerOrder(v);
+    if (n != null && n < 0) {
+      // J_-n = (-1)^n J_n
+      Complex positive = besselJ(new Complex(-n), z);
+      return positive == null || (n & 1) == 0 ? positive : positive.negate();
+    }
     return isSupported(v, z) ? ascendingSeries(v, z, true) : null;
   }
 
   /** <code>I_v(z)</code>, or null where the value is not trusted. */
   public static Complex besselI(Complex v, Complex z) {
+    Integer n = integerOrder(v);
+    if (n != null && n < 0) {
+      // I_-n = I_n
+      return besselI(new Complex(-n), z);
+    }
     return isSupported(v, z) ? ascendingSeries(v, z, false) : null;
   }
 
-  /** <code>Y_v(z)</code>, or null - including at an integer order, which is not covered. */
+  /** The largest integer order of {@link #integerOrderSecondKind}. */
+  private static final int MAX_INTEGER_ORDER = 60;
+
+  /**
+   * How much the terms of {@link #integerOrderSecondKind} may cancel: their norms summed may be at
+   * most this multiple of the result, an error near <code>1e-14</code>.
+   */
+  private static final double INTEGER_ORDER_MAX_CANCELLATION = 50.0;
+
+  /** Euler's constant. */
+  private static final double EULER_GAMMA = 0.57721566490153286061;
+
+  /**
+   * <code>Y_n(z)</code> or <code>K_n(z)</code> for an integer <code>n</code> by the logarithmic
+   * series (DLMF 10.8.1, 10.31.1), with <code>psi(k+1) = -EulerGamma + HarmonicNumber(k)</code>:
+   *
+   * <pre>
+   *   K_n(z) = 1/2 (z/2)^-n Sum((n-k-1)!/k! (-z^2/4)^k, {k,0,n-1}) + (-1)^(n+1) log(z/2) I_n(z)
+   *          + (-1)^n 1/2 (z/2)^n Sum((psi(k+1)+psi(n+k+1)) (z^2/4)^k/(k! (n+k)!), {k,0,Infinity})
+   *   Y_n(z) = -1/Pi (z/2)^-n Sum((n-k-1)!/k! (z^2/4)^k, {k,0,n-1}) + 2/Pi log(z/2) J_n(z)
+   *          - 1/Pi (z/2)^n Sum((psi(k+1)+psi(n+k+1)) (-z^2/4)^k/(k! (n+k)!), {k,0,Infinity})
+   * </pre>
+   *
+   * on the principal branch of the logarithm. The norms of all terms are summed, and a value
+   * whose terms cancel by more than {@link #INTEGER_ORDER_MAX_CANCELLATION} is withdrawn.
+   *
+   * @return the value or <code>null</code> if it isn't trusted
+   */
+  private static Complex integerOrderSecondKind(final int order, final Complex z,
+      final boolean modified) {
+    if (!isSupported(new Complex(order), z)) {
+      return null;
+    }
+    final int n = Math.abs(order);
+    if (n > MAX_INTEGER_ORDER) {
+      return null;
+    }
+    final Complex half = z.divide(2.0);
+    final Complex quarter = half.multiply(half);
+    final Complex logHalf = half.log();
+    // the finite sum of the negative powers
+    Complex finite = Complex.ZERO;
+    double finiteNorm = 0.0;
+    if (n > 0) {
+      final Complex step = modified ? quarter.negate() : quarter;
+      // (n-1)!/0!
+      double coefficient = 1.0;
+      for (int i = 2; i < n; i++) {
+        coefficient *= i;
+      }
+      Complex power = Complex.ONE;
+      for (int k = 0; k < n; k++) {
+        Complex term = power.multiply(coefficient);
+        finite = finite.add(term);
+        finiteNorm += term.norm();
+        // (n-k-2)!/(k+1)! from (n-k-1)!/k!
+        coefficient = n - k - 1 > 0 ? coefficient / ((n - k - 1) * (double) (k + 1)) : 0.0;
+        power = power.multiply(step);
+      }
+      final Complex leading = integerPower(half, -n);
+      if (!Double.isFinite(leading.getReal()) || !Double.isFinite(leading.getImaginary())) {
+        return null;
+      }
+      finite = finite.multiply(leading);
+      finiteNorm *= leading.norm();
+    }
+    // the series of J_n or I_n and the series with the digamma weights
+    final Complex step = modified ? quarter : quarter.negate();
+    double nFactorial = 1.0;
+    for (int i = 2; i <= n; i++) {
+      nFactorial *= i;
+    }
+    Complex term = new Complex(1.0 / nFactorial);
+    double harmonicK = 0.0;
+    double harmonicNK = 0.0;
+    for (int i = 1; i <= n; i++) {
+      harmonicNK += 1.0 / i;
+    }
+    Complex bessel = Complex.ZERO;
+    double besselNorm = 0.0;
+    Complex digamma = Complex.ZERO;
+    double digammaNorm = 0.0;
+    int k;
+    for (k = 0; k <= MAX_TERMS; k++) {
+      bessel = bessel.add(term);
+      besselNorm += term.norm();
+      Complex weighted = term.multiply(harmonicK + harmonicNK - 2.0 * EULER_GAMMA);
+      digamma = digamma.add(weighted);
+      digammaNorm += weighted.norm();
+      if (k > 0 && term.norm() < EPS * Math.max(bessel.norm(), 1.0e-300)
+          && weighted.norm() < EPS * Math.max(digamma.norm(), 1.0e-300)) {
+        break;
+      }
+      term = term.multiply(step).divide((k + 1.0) * (n + k + 1.0));
+      harmonicK += 1.0 / (k + 1);
+      harmonicNK += 1.0 / (n + k + 1);
+    }
+    if (k > MAX_TERMS) {
+      return null;
+    }
+    final Complex positive = integerPower(half, n);
+    final double logNorm = logHalf.norm();
+    final Complex result;
+    final double norm;
+    if (modified) {
+      final double sign = (n & 1) == 0 ? 1.0 : -1.0;
+      result = finite.multiply(0.5)
+          .add(logHalf.multiply(positive).multiply(bessel).multiply(-sign))
+          .add(positive.multiply(digamma).multiply(0.5 * sign));
+      norm = 0.5 * finiteNorm + positive.norm() * (logNorm * besselNorm + 0.5 * digammaNorm);
+    } else {
+      result = finite.multiply(-1.0 / Math.PI)
+          .add(logHalf.multiply(positive).multiply(bessel).multiply(2.0 / Math.PI))
+          .subtract(positive.multiply(digamma).multiply(1.0 / Math.PI));
+      norm = (finiteNorm + positive.norm() * (2.0 * logNorm * besselNorm + digammaNorm))
+          / Math.PI;
+    }
+    if (!Double.isFinite(result.getReal()) || !Double.isFinite(result.getImaginary())
+        || norm > INTEGER_ORDER_MAX_CANCELLATION * result.norm()) {
+      return null;
+    }
+    // K_-n = K_n, Y_-n = (-1)^n Y_n
+    return !modified && order < 0 && (n & 1) == 1 ? result.negate() : result;
+  }
+
+  /** <code>z^n</code> by repeated squaring. */
+  private static Complex integerPower(Complex z, int n) {
+    Complex result = Complex.ONE;
+    Complex base = n < 0 ? z.reciprocal() : z;
+    for (int m = Math.abs(n); m > 0; m >>= 1) {
+      if ((m & 1) == 1) {
+        result = result.multiply(base);
+      }
+      base = base.multiply(base);
+    }
+    return result;
+  }
+
+  /** The integer value of a real order, or <code>null</code>. */
+  private static Integer integerOrder(Complex v) {
+    if (v == null || v.getImaginary() != 0.0 || !Double.isFinite(v.getReal())) {
+      return null;
+    }
+    double order = v.getReal();
+    if (order != Math.rint(order) || Math.abs(order) > MAX_INTEGER_ORDER) {
+      return null;
+    }
+    return (int) order;
+  }
+
+  /** <code>Y_v(z)</code>, or null where the value is not trusted. */
   public static Complex besselY(Complex v, Complex z) {
+    Integer n = integerOrder(v);
+    if (n != null) {
+      return integerOrderSecondKind(n, z, false);
+    }
     if (!isSupportedSecondKind(v, z)) {
       return null;
     }
@@ -121,11 +283,16 @@ public final class ComplexBessel {
     }
     final Complex vPi = v.multiply(Math.PI);
     final Complex numerator = jPositive.multiply(vPi.cos()).subtract(jNegative);
-    return reflectionChecked(numerator.divide(vPi.sin()), jPositive, jNegative);
+    return reflectionChecked(numerator.divide(vPi.sin()), jPositive, jNegative,
+        v.getImaginary() == 0.0);
   }
 
-  /** <code>K_v(z)</code>, or null - including at an integer order, which is not covered. */
+  /** <code>K_v(z)</code>, or null where the value is not trusted. */
   public static Complex besselK(Complex v, Complex z) {
+    Integer n = integerOrder(v);
+    if (n != null) {
+      return integerOrderSecondKind(n, z, true);
+    }
     if (!isSupportedSecondKind(v, z)) {
       return null;
     }
@@ -136,7 +303,8 @@ public final class ComplexBessel {
     }
     final Complex vPi = v.multiply(Math.PI);
     final Complex numerator = iNegative.subtract(iPositive).multiply(Math.PI / 2.0);
-    return reflectionChecked(numerator.divide(vPi.sin()), iPositive, iNegative);
+    return reflectionChecked(numerator.divide(vPi.sin()), iPositive, iNegative,
+        v.getImaginary() == 0.0);
   }
 
   /**
@@ -152,7 +320,11 @@ public final class ComplexBessel {
   private static Complex ascendingSeries(final Complex v, final Complex z,
       final boolean alternate) {
     final Complex half = z.divide(2.0);
-    final Complex leading = half.log().multiply(v).exp();
+    // an integer order by multiplications: exp(v*log(z/2)) has a rounding error in the imaginary
+    // part of a real value, J_3(-2.0) would get 4.7*10^-17*I
+    final Complex leading = v.getImaginary() == 0.0 && v.getReal() == Math.rint(v.getReal())
+        && Math.abs(v.getReal()) <= MAX_ORDER ? integerPower(half, (int) v.getReal())
+            : half.log().multiply(v).exp();
     if (!Double.isFinite(leading.getReal()) || !Double.isFinite(leading.getImaginary())) {
       return null;
     }
@@ -194,12 +366,17 @@ public final class ComplexBessel {
    * scale the guard inside the series uses.
    */
   private static Complex reflectionChecked(final Complex result, final Complex first,
-      final Complex second) {
+      final Complex second, boolean realOrder) {
     if (!Double.isFinite(result.getReal()) || !Double.isFinite(result.getImaginary())) {
       return null;
     }
     final double largest = Math.max(first.norm(), second.norm());
-    return largest > REFLECTION_MAX_CANCELLATION * Math.max(result.norm(), 1.0e-300) ? null
-        : result;
+    // a real order has the accurate Apfloat fall-back of the machine functions: 2*10^-15 instead of
+    // 3.5*10^-14 for K(0.7, 2.0-3.0*I)
+    final double bound = realOrder ? REAL_ORDER_MAX_CANCELLATION : REFLECTION_MAX_CANCELLATION;
+    return largest > bound * Math.max(result.norm(), 1.0e-300) ? null : result;
   }
+
+  /** {@link #REFLECTION_MAX_CANCELLATION} for a real order. */
+  private static final double REAL_ORDER_MAX_CANCELLATION = 4.0;
 }
