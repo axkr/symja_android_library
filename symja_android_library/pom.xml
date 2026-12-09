@@ -55,6 +55,7 @@
 		<module>matheclipse-core</module>
 		<module>matheclipse-gpl</module>
 		<module>matheclipse-image</module>
+		<module>matheclipse-audio</module>
 		<module>matheclipse-nlp</module>
 		<module>matheclipse-astro</module>
 		<module>matheclipse-bio</module>
