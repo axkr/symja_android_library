@@ -809,6 +809,7 @@ public class Functors {
    * @return
    */
   public static Function<IExpr, IExpr> equalRule(IAST rule) {
+    rule = unwrapLiteralVerbatim(rule);
     if (rule.first().isAST(S.HoldPattern, 2)) {
       return new SingleRuleFunctor(rule.setAtCopy(1, rule.first().first()));
     }
@@ -1060,8 +1061,22 @@ public class Functors {
     }
   };
 
+  /**
+   * A rule <code>Verbatim(e) -&gt; v</code> whose <code>e</code> contains no pattern replaces
+   * <code>e</code> itself, exactly like <code>e -&gt; v</code>. Without the unwrapping it was filed
+   * among the rules without patterns under the key <code>Verbatim(e)</code> and never applied.
+   */
+  private static IAST unwrapLiteralVerbatim(IAST rule) {
+    final IExpr lhs = rule.arg1();
+    if (lhs.isAST(S.Verbatim, 2) && lhs.first().isFree(PATTERNQ_PREDICATE, true)) {
+      return rule.setAtCopy(1, lhs.first());
+    }
+    return rule;
+  }
+
   private static void addRuleToCollection(Map<IExpr, IExpr> equalRules,
       List<PatternMatcherAndEvaluator> matchers, IAST rule) {
+    rule = unwrapLiteralVerbatim(rule);
     IExpr lhs = rule.arg1();
     final IExpr rhs = rule.arg2();
 
@@ -1110,6 +1125,7 @@ public class Functors {
 
   private static void createPatternMatcherList(Map<IExpr, IExpr> equalRules,
       List<PatternMatcherList> matchers, IAST rule) {
+    rule = unwrapLiteralVerbatim(rule);
     if (rule.arg1().isFree(PATTERNQ_PREDICATE, true)) {
       IExpr temp = equalRules.get(rule.arg1());
       if (temp == null) {

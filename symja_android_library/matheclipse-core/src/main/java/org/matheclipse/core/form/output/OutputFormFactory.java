@@ -53,6 +53,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.fastutil.ints.IntList;
 import org.matheclipse.parser.client.Characters;
@@ -2767,6 +2768,47 @@ public class OutputFormFactory {
   }
 
   // CPD-OFF operator dispatch of form factories without a common base
+  /**
+   * <code>MessageName(f, "usage")</code> prints as <code>f::usage</code>: the parser reads the tags
+   * after <code>::</code> as strings, so a tag with the syntax of a name is printed without quotes.
+   *
+   * @return <code>false</code> if a tag isn't such a string
+   */
+  private boolean convertMessageName(final Appendable buf, final IAST list,
+      final InfixOperator oper, final int precedence) throws IOException {
+    for (int i = 2; i < list.size(); i++) {
+      if (!(list.get(i) instanceof IStringX) || !isMessageTagName(list.get(i).toString())) {
+        return false;
+      }
+    }
+    if (oper.getPrecedence() < precedence) {
+      append(buf, "(");
+    }
+    convert(buf, list.arg1(), oper.getPrecedence(), false);
+    for (int i = 2; i < list.size(); i++) {
+      append(buf, "::");
+      append(buf, list.get(i).toString());
+    }
+    if (oper.getPrecedence() < precedence) {
+      append(buf, ")");
+    }
+    return true;
+  }
+
+  /** A letter or <code>$</code> followed by letters, digits or <code>$</code>. */
+  private static boolean isMessageTagName(String tag) {
+    if (tag.isEmpty()) {
+      return false;
+    }
+    for (int i = 0; i < tag.length(); i++) {
+      final char ch = tag.charAt(i);
+      if (!(Character.isLetter(ch) || ch == '$' || (i > 0 && Character.isDigit(ch)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private boolean convertOperator(final Operator operator, final IAST list, final Appendable buf,
       final int precedence, ISymbol head) throws IOException {
     if ((operator instanceof PrefixOperator) && (list.isAST1())) {
@@ -2787,6 +2829,9 @@ public class OutputFormFactory {
         return true;
       } else if (list.isPower()) {
         convertPowerOperator(buf, list, infixOperator, precedence);
+        return true;
+      } else if (head == S.MessageName && convertMessageName(buf, list, infixOperator,
+          precedence)) {
         return true;
       } else if (list.isAST(S.Apply)) {
         if (list.size() == 3) {

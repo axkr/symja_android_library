@@ -682,7 +682,7 @@ public class ExprEvaluator {
   public String toJavaForm(final String inputExpression) throws SymjaMathException {
     IExpr parsedExpression;
     if (inputExpression != null) {
-      ExprParser parser = new ExprParser(fEngine);
+      ExprParser parser = new ExprParser(fEngine).setRunContextStatements(false);
       parsedExpression = parser.parse(inputExpression);
       return parsedExpression.internalFormString(false, 0).toString();
     }
@@ -698,7 +698,7 @@ public class ExprEvaluator {
   public String toScalaForm(final String inputExpression) throws SymjaMathException {
     IExpr parsedExpression;
     if (inputExpression != null) {
-      ExprParser parser = new ExprParser(fEngine);
+      ExprParser parser = new ExprParser(fEngine).setRunContextStatements(false);
       parsedExpression = parser.parse(inputExpression);
       return parsedExpression.internalScalaString(false, 0).toString();
     }

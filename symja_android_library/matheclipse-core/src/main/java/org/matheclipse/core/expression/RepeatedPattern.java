@@ -111,6 +111,23 @@ public class RepeatedPattern extends AbstractPatternSequence {
     p.fMatcher = fMatcher;
     p.fMin = fMin;
     p.fMax = fMax;
+    p.fLongest = fLongest;
+    return p;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * <code>Longest(p..)</code> takes as many repetitions as the rest of the pattern leaves.
+   */
+  @Override
+  public IPatternSequence withLongest(boolean longest) {
+    if (fLongest == longest) {
+      return this;
+    }
+    RepeatedPattern p = named(fSymbol);
+    p.fLongest = longest;
     return p;
   }
 
@@ -181,14 +198,15 @@ public class RepeatedPattern extends AbstractPatternSequence {
       RepeatedPattern pattern = (RepeatedPattern) obj;
       if (fSymbol == null) {
         if (pattern.fSymbol == null) {
-          if (fDefault == pattern.fDefault && fZeroArgsAllowed == pattern.fZeroArgsAllowed) {
+          if (fDefault == pattern.fDefault && fZeroArgsAllowed == pattern.fZeroArgsAllowed
+              && fLongest == pattern.fLongest) {
             return fRepeatedExpr.equals(pattern.fRepeatedExpr);
           }
         }
         return false;
       }
       if (fSymbol.equals(pattern.fSymbol) && fDefault == pattern.fDefault
-          && fZeroArgsAllowed == pattern.fZeroArgsAllowed) {
+          && fZeroArgsAllowed == pattern.fZeroArgsAllowed && fLongest == pattern.fLongest) {
         return fRepeatedExpr.equals(pattern.fRepeatedExpr);
       }
     }

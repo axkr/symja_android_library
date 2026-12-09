@@ -61,7 +61,14 @@ public class Iterator {
     /** Remember the value from outside; called before the limits are evaluated. */
     void save() {
       firstValue = null;
-      valueBefore = variable.assignedValue();
+      final EvalEngine engine = EvalEngine.get();
+      // the iteration's bookkeeping is no read or change by a condition, even inside one
+      final int conditionDepth = engine.suspendConditionScope();
+      try {
+        valueBefore = variable.assignedValue();
+      } finally {
+        engine.resumeConditionScope(conditionDepth);
+      }
     }
 
     /**
@@ -72,7 +79,7 @@ public class Iterator {
       beginLocalScope();
       if (first != null) {
         firstValue = first;
-        variable.assignValue(first, false);
+        assignValue(first);
       }
     }
 
@@ -86,18 +93,31 @@ public class Iterator {
         }
       }
       beginLocalScope();
-      variable.assignValue(value, false);
+      assignValue(value);
+    }
+
+    private void assignValue(IExpr value) {
+      final EvalEngine engine = EvalEngine.get();
+      final int conditionDepth = engine.suspendConditionScope();
+      try {
+        variable.assignValue(value, false);
+      } finally {
+        engine.resumeConditionScope(conditionDepth);
+      }
     }
 
     /** Put the value from outside back, if the iteration started. */
     void restore() {
       if (outerMarks >= 0) {
+        final EvalEngine engine = EvalEngine.get();
+        final int conditionDepth = engine.suspendConditionScope();
         try {
           variable.clearValue(valueBefore);
         } finally {
           // also after a value function which failed on the restored value
           variable.endLocalScope(outerMarks);
           outerMarks = -1;
+          engine.resumeConditionScope(conditionDepth);
         }
       }
     }

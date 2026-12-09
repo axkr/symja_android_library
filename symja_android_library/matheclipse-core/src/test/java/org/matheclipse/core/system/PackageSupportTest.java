@@ -660,6 +660,23 @@ public class PackageSupportTest extends ExprEvaluatorTestCase {
   }
 
   /**
+   * <code>ToExpression</code> reads the tag after <code>::</code> as a string: a package which
+   * defines its messages that way must not get a symbol per tag.
+   */
+  @Test
+  public void testMessageTagReadByToExpressionIsNoSymbol() {
+    // the tag after :: is a string, also when ToExpression reads it inside a package
+    check("BeginPackage(\"PkgTagTest`\"); ToExpression(\"pkgtagf::pkgtagmsg = \\\"text\\\"\"); "
+        + "EndPackage(); {Names(\"PkgTagTest`*\"), Names(\"*`pkgtagmsg\")}", //
+        "{{pkgtagf},{}}");
+    check("ToExpression(\"Hold[pkgtagf::pkgtagmsg::en]\") // FullForm", //
+        "Hold(MessageName(pkgtagf, \"pkgtagmsg\", \"en\"))");
+    // a name which goes on as a pattern stays a symbol
+    check("ToExpression(\"Hold[pkgtaga::pkgtagb_]\") // FullForm", //
+        "Hold(MessageName(pkgtaga, Pattern(pkgtagb, Blank())))");
+  }
+
+  /**
    * The name in OptionValue(name) is held: an option stored as psftalias -> value is found after
    * psftalias got a value, and a given psftalias -> value (which evaluates to psftlong -> value)
    * still comes before the default.

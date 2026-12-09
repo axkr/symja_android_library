@@ -221,6 +221,59 @@ public class PatternsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testBlockAndIteratorInsideCondition() {
+    // a Block and an iterator which run inside a condition
+    check("blkpos(x_) := Block({w = x}, w > 0); blkt(y_) := y /; blkpos(y); {blkt(2), blkt(-1)}", //
+        "{2,blkt(-1)}");
+    check("tblt(x_) := x /; Total(Table(k, {k, x})) > 3; {tblt(1), tblt(3), tblt(1)}", //
+        "{tblt(1),3,tblt(1)}");
+    // a condition which reads a variable that a Block changes later
+    check("glbv = 1; glbt(x_) := x /; glbv == 2; {glbt(5), Block({glbv = 2}, glbt(5)), glbt(5)}", //
+        "{glbt(5),5,glbt(5)}");
+    // a condition which reads the local value of a Block
+    check("lclv = 0; lclt(x_) := x /; lclv > 0; " //
+        + "{Block({lclv = 1}, lclt(7)), lclt(7), Block({lclv = 1}, lclt(7))}", //
+        "{7,lclt(7),7}");
+    // a stored value, then a Block evaluated inside a condition
+    check("strd = lclt(8); prnt(x_, n_) := Block({lvl = n}, lvl >= 0); " //
+        + "cndp(y_) := y /; prnt(y, 1); {cndp(3), strd}", //
+        "{3,lclt(8)}");
+    check("lclv = 1; strd", //
+        "8");
+  }
+
+  @Test
+  public void testFreeQMemberQManyAlternatives() {
+    // symbols and strings among many alternatives, with other patterns after them
+    check("alts = Alternatives(p1, p2, p3, p4, \"s\", q(_Integer), 2.5); " //
+        + "{FreeQ(f(g(a), h(b)), alts), FreeQ(f(g(a), p3), alts), FreeQ(f(\"s\"), alts), " //
+        + "FreeQ(f(q(7)), alts), FreeQ(f(q(x)), alts), FreeQ(f(2.5), alts), FreeQ(p4(x), alts)}", //
+        "{True,False,False,False,True,False,False}");
+    check("{FreeQ(p4(x), alts, Heads -> False), FreeQ(f(p2), alts, {2}), FreeQ(f(g(p2)), alts, {2})}", //
+        "{True,True,False}");
+    check("{MemberQ({a, \"s\", c}, alts), MemberQ({a, q(2)}, alts), MemberQ({a, q(b)}, alts), " //
+        + "MemberQ({{p1}}, alts)}", //
+        "{True,True,False,False}");
+    // only symbols
+    check("FreeQ({x, y + z}, Alternatives(u1, u2, u3, u4, z))", //
+        "False");
+  }
+
+  @Test
+  public void testOptionsDelayedFromOtherSymbol() {
+    // the delayed right-hand side is evaluated when the options are read
+    check("Options(optsrc) = {Method -> fast, Tolerance -> 3}; " //
+        + "Options(optdst) := Options(optsrc); Options(optdst)", //
+        "{Method->fast,Tolerance->3}");
+    check("Length(Options(optdst))", //
+        "2");
+    check("Options(optsrc) = {Tolerance -> 5}; Options(optdst)", //
+        "{Tolerance->5}");
+    check("optdstf(x_, OptionsPattern(optdst)) := {x, OptionValue(Tolerance)}; optdstf(1)", //
+        "{1,5}");
+  }
+
+  @Test
   public void testOptionsOfAnExpressionByHead() {
     // a function with options of its own: the rules and lists of rules at the end
     check("Options(Graphics({Disk()}, {Axes -> True, ImageSize :> 100}))", //
@@ -1648,5 +1701,106 @@ public class PatternsTest extends ExprEvaluatorTestCase {
     check("q9(u_) := With({c = 2}, u /; u > c); q9(v_) := With({c = 2}, -v /; v < c); "
         + "Length(DownValues(q9))", //
         "2");
+  }
+
+  /**
+   * A rule whose left-hand side has an alternative which did not match, or an Except, decides the
+   * condition of its right-hand side too.
+   */
+  @Test
+  public void testRHSConditionWithAlternativesOrExcept() {
+    check("Replace(pz(a), x : (_pz | _qz) :> (x /; False))", //
+        "pz(a)");
+    check("Replace(pz(a), (u_pz | v_qz) :> (zz /; True))", //
+        "zz");
+    check("Replace(pz(a), (u_pz | v_qz) :> (zz /; False))", //
+        "pz(a)");
+    check("Replace(pz(a), x : Except(_qz) :> (x /; False))", //
+        "pz(a)");
+    check("{pz(a), qz(b), 3} /. x : (_pz | _qz) :> With({r = {x}}, r /; True)", //
+        "{{pz(a)},{qz(b)},3}");
+    check("{pz(1), pz(2)} /. x : (_pz | _qz) :> With({r = x[[1]]}, r /; r > 1)", //
+        "{pz(1),2}");
+  }
+
+  /** A pattern test sees an argument g(1) of a OneIdentity symbol g as it is, not as 1. */
+  @Test
+  public void testPatternTestOneIdentityArgument() {
+    check("SetAttributes(oig, {Flat, OneIdentity})", //
+        "");
+    check("h(oig(1)) /. h(x_?NumberQ) :> {x}", //
+        "h(oig(1))");
+    check("MatchQ(oig(1), _?NumberQ)", //
+        "False");
+    check("MatchQ(oig(1), _?(Head(#) === oig &))", //
+        "True");
+    // a flat part bound to x is still its bare argument
+    check("oig(a, b) /. oig(a, x_?(Head(#) === Symbol &)) :> {x}", //
+        "{b}");
+    // a definition oigs(b_?NumberQ) := oigs(oig(b)) ends at oigs(oig(1))
+    check("oigs(b_?NumberQ) := oigs(oig(b))", //
+        "");
+    check("oigs(1)", //
+        "oigs(oig(1))");
+  }
+
+  /** A pattern built again from the same expression matches as it did the first time. */
+  @Test
+  public void testPatternRebuiltFromSameExpression() {
+    check("Table(MatchQ(-Infinity, Infinity | -Infinity | _Integer), {3})", //
+        "{True,True,True}");
+    check("ginf(n_ /; MatchQ(n, Infinity | -Infinity | _Integer)) := {n}", //
+        "");
+    check("{ginf(-Infinity), ginf(-Infinity), ginf(4), ginf(-Infinity)}", //
+        "{{-Infinity},{-Infinity},{4},{-Infinity}}");
+    check("Table(MatchQ(5, 2 + 3 | _String), {2})", //
+        "{True,True}");
+  }
+
+  /** Longest(p..) matches like p.., with as many repetitions as the rest leaves. */
+  @Test
+  public void testLongestRepeated() {
+    check("MatchQ({lr(1), lr(2)}, {Longest(lr(_Integer) ..)})", //
+        "True");
+    check("MatchQ({lr(1)}, {Longest(c : lr(_Integer | _Real) ..)})", //
+        "True");
+    check("{lr(1), lr(2), lr(3), q} /. {Longest(c : lr(_) ..), r___} :> {{c}, {r}}", //
+        "{{lr(1),lr(2),lr(3)},{q}}");
+    check("{lr(1), lr(2), lr(3)} /. {Shortest(c : lr(_) ..), r___} :> {{c}, {r}}", //
+        "{{lr(1)},{lr(2),lr(3)}}");
+    check("lrt(b___, z, Longest(c : lr(_) ..), f___) := -lrt(b, c, z, f)", //
+        "");
+    check("lrt(z, lr(1), lr(2), w)", //
+        "-lrt(lr(1),lr(2),z,w)");
+  }
+
+  /** A form whose patterns are only data of a matching function is evaluated before it matches. */
+  @Test
+  public void testFormWithConsumedPattern() {
+    check("Switch({}, {7}, seven, {} && !FreeQ({pq(0, 0)}, pq(0, _)), empty, _, other)", //
+        "empty");
+    check("MatchQ({}, {} && !FreeQ({pq(0, 0)}, pq(0, _)))", //
+        "True");
+    check("Switch(5, Count({pq(1), pq(2)}, pq(_)) + 3, five, _, other)", //
+        "five");
+    // an active pattern beside it keeps the form a pattern
+    check("MatchQ({2, False}, {x_Integer, FreeQ({pq(0)}, pq(_))})", //
+        "True");
+    check("Switch(f(1, 2), f(x_, y_) /; x < y, xbelowy, _, other)", //
+        "xbelowy");
+  }
+
+  /** A rule Verbatim(e) -> v with a pattern-free e replaces e like e -> v. */
+  @Test
+  public void testVerbatimLiteralRule() {
+    check("f(k*mv(p + q)) /. Verbatim(mv(p + q)) -> 1", //
+        "f(k)");
+    check("{mv(r), mv(s)} /. Dispatch({Verbatim(mv(r)) -> 1, Verbatim(mv(s)) -> 2})", //
+        "{1,2}");
+    // a Verbatim pattern matches only itself
+    check("{x_, k} /. Verbatim(x_) -> 1", //
+        "{1,k}");
+    check("(k*mv(r)) /. Verbatim(x_) -> 1", //
+        "k*mv(r)");
   }
 }

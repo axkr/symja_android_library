@@ -627,8 +627,17 @@ public class Symbol implements ISymbol, Serializable {
     return outerMarks;
   }
 
+  /**
+   * The marks of the reads inside the scope are dropped: putting back the outer value and rules
+   * has invalidated the fixed points which depend on the local ones already (see
+   * {@link #valueChanged()} and {@link #rulesChanged()}), and no condition has read the outer value
+   * unless <code>outerMarks</code> says so. Kept, every later scope of the variable, such as the
+   * next call of a function whose <code>Block</code> binds it, would invalidate all fixed points
+   * again when it begins.
+   */
   @Override
   public void endLocalScope(int outerMarks) {
+    fEvalFlags &= ~(VALUE_READ_IN_CONDITION | RULES_READ_IN_CONDITION);
     if ((outerMarks & 1) != 0) {
       fEvalFlags |= VALUE_READ_IN_CONDITION;
     }

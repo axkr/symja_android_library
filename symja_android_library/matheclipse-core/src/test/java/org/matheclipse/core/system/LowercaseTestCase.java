@@ -13682,6 +13682,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{}");
     check("Options(Plot, PlotPoints)", //
         "{PlotPoints->Automatic}");
+    // a list of rules, as a function collects its options, is its own options
+    check("Options({p -> 1, {q :> 2}})", //
+        "{p->1,q:>2}");
+    check("Options({p -> 1, q -> 2}, q)", //
+        "{q->2}");
+    check("Flatten(FilterRules(Options({p -> 1, r -> 3}), {r -> 0}))", //
+        "{r->3}");
+    check("Options({})", //
+        "{}");
+    // not all elements are rules: the list is an expression like any other, without trailing rules
+    check("Options({p -> 1, 7})", //
+        "{}");
+    check("Options({u, v -> 2}, v)", //
+        "{v->2}");
   }
 
   @Test
@@ -30010,8 +30024,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // print "ValueQ - test whether a symbol can be considered to have a value"
     check("?ValueQ", //
         "");
+    // the tag of a::b is the string "b", no symbol b
     check("FullForm(a::b)", //
-        "MessageName(a, b)");
+        "MessageName(a, \"b\")");
     check("FullForm(a::\"b\")", //
         "MessageName(a, \"b\")");
 

@@ -5473,6 +5473,8 @@ public final class StringFunctions {
               }
             }
             ExprParser parser = new ExprParser(engine);
+            // with a head the input is not evaluated, so none of its statements runs while it is read
+            parser.setRunContextStatements(!head.isPresent());
             // the parser raises the engine's precision to the one of the input, which is right for
             // a new input and wrong in the middle of an evaluation: an N[x, 30] read here would make
             // every later evaluation numeric with 30 digits

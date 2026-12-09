@@ -187,7 +187,7 @@ public class EvalUtilities extends MathMLUtilities {
   public String toJavaForm(final String inputExpression) {
     if (inputExpression != null) {
       EvalEngine.setReset(fEvalEngine);
-      ExprParser parser = new ExprParser(fEvalEngine);
+      ExprParser parser = new ExprParser(fEvalEngine).setRunContextStatements(false);
       IExpr parsedExpression = parser.parse(inputExpression);
       return parsedExpression.internalFormString(false, 0).toString();
     }

@@ -717,13 +717,19 @@ public class AlgebraUtil {
     }
 
     private IExpr expandTimesBinary(final IExpr arg1, IExpr arg2, EvalEngine engine) {
+      if ((arg1.isPlus() && !arg2.isPlus() && isPatternFree(arg1))
+          || (arg2.isPlus() && !arg1.isPlus() && isPatternFree(arg2))) {
+        // a sum free of the pattern stays a factor: Expand(a*(c+d), a) is a*(c+d)
+        return binaryFlatTimes(arg1, arg2);
+      }
       if (arg1.isPlus()) {
         if (!arg2.isPlus()) {
           return expandExprTimesPlus(arg2, (IAST) arg1, engine);
         }
         // assure Plus(...)
         final IAST ast1 = arg2.isPlus() ? (IAST) arg2 : F.Plus(arg2);
-        return expandPlusTimesPlus((IAST) arg1, ast1);
+        // two sums free of the pattern stay an unexpanded product
+        return expandPlusTimesPlus((IAST) arg1, ast1).orElseGet(() -> binaryFlatTimes(arg1, arg2));
       }
       if (arg2.isPlus()) {
         if (factorTerms && arg1.isExactNumber()) {

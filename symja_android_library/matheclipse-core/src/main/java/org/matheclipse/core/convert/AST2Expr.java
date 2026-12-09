@@ -1243,16 +1243,9 @@ public class AST2Expr {
             }
           }
           break;
-        case ID.Get:
-          if (ast.isAST1() && ast.arg1().isString()) {
-            return S.Get.of(ast.arg1());
-          }
-          break;
-        case ID.Import:
-          if (ast.isAST1() && ast.arg1().isString()) {
-            return S.Import.of(ast.arg1());
-          }
-          break;
+        // Get["file"] and Import["file"] are converted as they are written. Running them here would
+        // load the file while the input is read - also inside Hold, Unevaluated, a delayed
+        // definition or a packet that LinkWrite sends to another kernel
         case ID.Times:
           if (ast.isAST2() && ast.arg1().isMinusOne() && ast.arg2().isNumber()) {
             // a - 4 is read as a + (-4), also where it is never evaluated, as in the pattern of
