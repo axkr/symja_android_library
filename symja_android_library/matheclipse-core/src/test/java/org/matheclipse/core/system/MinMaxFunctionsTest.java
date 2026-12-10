@@ -796,4 +796,39 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
     check("Maximize({u+w, 0 <= u < 2 && 0 <= w <= 3}, {u, w})", //
         "{5,{u->2,w->3}}");
   }
+
+  @Test
+  public void testExtremumWithoutFeasiblePoint() {
+    // message Minimize: There are no values of {x} for which the constraints x<=-3&&x>=1 are
+    // satisfied and the objective function x is real valued.
+    check("Minimize({x, x <= -3 && x >= 1}, {x})", //
+        "{Infinity,{x->Indeterminate}}");
+    check("Maximize({x, x <= -3 && x >= 1}, {x})", //
+        "{-Infinity,{x->Indeterminate}}");
+    // no real point, so no integer point
+    check("Maximize({x, 0 <= x <= 2 && (x >= 2 || x <= -5) && (x >= 6 || x <= 1)}, {x}, "
+        + "Integers)", //
+        "{-Infinity,{x->Indeterminate}}");
+    // the box of the linear conjuncts holds no point with Mod(u,5)==0
+    check("Minimize({u + v, u + v >= 3, 1 <= u <= 4, 0 <= v <= 2, Mod(u, 5) == 0}, {u, v}, "
+        + "Integers)", //
+        "{Infinity,{u->Indeterminate,v->Indeterminate}}");
+  }
+
+  @Test
+  public void testIntegerExtremumModAndDisjunctions() {
+    // the box comes from the linear conjuncts, Mod and Or are tested at its points
+    check("Minimize({u + v, u + v >= 3, 0 <= u <= 7, 0 <= v <= 2, Mod(u, 5) == 0}, {u, v}, "
+        + "Integers)", //
+        "{5,{u->5,v->0}}");
+    check("Minimize({5*a + t, 0 <= a <= 1, 0 <= t <= 6, a == 1 || t == 2}, {a, t}, Integers)", //
+        "{2,{a->0,t->2}}");
+    // a linear objective over wide intervals: the ends of the intervals
+    check("Maximize({-3*x, -4 <= x <= 2 || 9 <= x <= 10^15}, {x}, Integers)", //
+        "{12,{x->-4}}");
+    check("Minimize({-3*x, -4 <= x <= 2 || 9 <= x <= 10^15}, {x}, Integers)", //
+        "{-3000000000000000,{x->1000000000000000}}");
+    check("Minimize({(x - 7)^2, -4 <= x <= 2 || 6 <= x <= 10^15}, {x}, Integers)", //
+        "{0,{x->7}}");
+  }
 }

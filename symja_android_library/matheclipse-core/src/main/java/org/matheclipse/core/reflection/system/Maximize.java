@@ -379,9 +379,10 @@ public class Maximize extends AbstractFunctionEvaluator {
 
   /**
    * The extremum over the integer points of a bounded region: every variable is bounded by its
-   * real minimum and maximum on the region, and the integer points of that box are tested one by
-   * one. Of several points with the best value the first in the order of the coordinates is
-   * returned.
+   * real minimum and maximum on the region of the polynomial conjuncts of the constraint, and the
+   * integer points of that box are tested one by one. Of several points with the best value the
+   * first in the order of the coordinates is returned. If the box holds no point of the region,
+   * the problem is infeasible.
    *
    * @return {@link F#NIL} if a bound is not found or the box is too large
    */
@@ -390,7 +391,11 @@ public class Maximize extends AbstractFunctionEvaluator {
     try {
       final int n = varList.argSize();
       final long deadline = deadline();
-      IExpr boundConstraint = constraint;
+      // the bounds of a larger region are bounds of the region too
+      IExpr boundConstraint = polynomialRelaxation(constraint, varList);
+      if (boundConstraint.isTrue()) {
+        return F.NIL;
+      }
       boolean levelAdded = false;
       IInteger[] from = new IInteger[n];
       IInteger[] to = new IInteger[n];
@@ -411,7 +416,7 @@ public class Maximize extends AbstractFunctionEvaluator {
             return F.NIL;
           }
           List<IExpr> conjuncts = new ArrayList<>();
-          flattenConstraints(constraint, conjuncts);
+          flattenConstraints(boundConstraint, conjuncts);
           IASTAppendable bounded = F.ast(S.And, conjuncts.size() + 1);
           bounded.appendAll(conjuncts);
           bounded.append(isMax ? F.GreaterEqual(objective, level) : F.LessEqual(objective, level));
@@ -431,8 +436,10 @@ public class Maximize extends AbstractFunctionEvaluator {
         from[i] = (IInteger) lo;
         to[i] = (IInteger) hi;
         if (from[i].isGT(to[i])) {
-          // no integer point
-          return F.NIL;
+          // no integer point; with an objective level the region has the point of the level
+          return levelAdded ? F.NIL
+              : infeasible(isMax ? S.Maximize : S.Minimize, objective, constraint, varList, isMax,
+                  engine);
         }
         long width = to[i].subtract(from[i]).toLongDefault(Long.MAX_VALUE);
         if (width >= INTEGER_ENUMERATION_LIMIT) {
@@ -479,7 +486,12 @@ public class Maximize extends AbstractFunctionEvaluator {
         }
         point[i] = point[i].inc();
       }
-      return bestRules.isNIL() ? F.NIL : F.list(bestValue, bestRules);
+      if (bestRules.isNIL()) {
+        return levelAdded ? F.NIL
+            : infeasible(isMax ? S.Maximize : S.Minimize, objective, constraint, varList, isMax,
+                engine);
+      }
+      return F.list(bestValue, bestRules);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
@@ -529,6 +541,46 @@ public class Maximize extends AbstractFunctionEvaluator {
   }
 
   /** The real minimum or maximum of one variable on the region, or {@link F#NIL}. */
+  /**
+   * The result of a problem without a feasible point, after the message: the minimum over no
+   * points is <code>Infinity</code>, the maximum <code>-Infinity</code>.
+   */
+  private static IExpr infeasible(ISymbol head, IExpr objective, IExpr constraint, IAST varList,
+      boolean isMax, EvalEngine engine) {
+    Errors.printMessage(head, "infeas", F.List(varList, constraint, objective), engine);
+    return F.list(isMax ? F.CNInfinity : F.CInfinity,
+        varList.mapThread(v -> F.Rule(v, S.Indeterminate)));
+  }
+
+  /**
+   * The conjunction of those conjuncts of <code>constraint</code> which are relations between
+   * polynomials in the variables, <code>True</code> if there is none. Its region contains the
+   * region of <code>constraint</code>.
+   */
+  private static IExpr polynomialRelaxation(IExpr constraint, IAST varList) {
+    List<IExpr> conjuncts = new ArrayList<>();
+    flattenConstraints(constraint, conjuncts);
+    IASTAppendable result = F.ast(S.And, conjuncts.size());
+    for (IExpr c : conjuncts) {
+      if (isPolynomialRelation(c, varList)) {
+        result.append(c);
+      }
+    }
+    if (result.argSize() == conjuncts.size()) {
+      return constraint;
+    }
+    return result.argSize() == 0 ? S.True : result.oneIdentity1();
+  }
+
+  /** Whether <code>c</code> is a relation with polynomial sides in the variables. */
+  private static boolean isPolynomialRelation(IExpr c, IAST varList) {
+    if (c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
+        || c.isAST(S.GreaterEqual) || c.isAST(S.Equal) || c.isAST(S.Unequal)) {
+      return ((IAST) c).forAll(side -> side.isPolynomial(varList));
+    }
+    return c.isFalse();
+  }
+
   private static IExpr realBound(IExpr v, IExpr constraint, IAST varList, boolean isMax,
       long deadline, EvalEngine engine) {
     IExpr result = lagrangeExtremum(isMax ? S.Maximize : S.Minimize, v, constraint, varList,
@@ -1493,8 +1545,7 @@ public class Maximize extends AbstractFunctionEvaluator {
       if (region != null && region.isIntervalData()) {
         IAST intervalData = (IAST) region;
         if (intervalData.argSize() == 0) {
-          // empty feasible region -> the extremum is not attained at any point
-          return Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
+          return infeasible(head, objective, constraint, F.list(x), isMax, engine);
         }
         if (isPoleAwareQuotient(objective, x, engine)) {
           // a rational objective (or one with only polynomial poles) is decided with its poles
@@ -1971,7 +2022,8 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
       IAST intervalData = (IAST) region;
       if (intervalData.argSize() == 0) {
-        return Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
+        // no real point, so no integer point
+        return infeasible(head, objective, constraint, F.list(x), isMax, engine);
       }
 
       // an objective-improving unbounded end gives +/-Infinity (integer limit == real limit here)
@@ -1997,6 +2049,10 @@ public class Maximize extends AbstractFunctionEvaluator {
           }
         }
       }
+      final int degree = objective.isPolynomial(F.list(x))
+          ? engine.evaluate(F.Exponent(objective, x)).toIntDefault()
+          : -1;
+      final boolean lowDegree = degree >= 0 && degree <= 2;
       // enumerate the integer points of every interval entry
       for (int i = 1; i < intervalData.size(); i++) {
         IAST sub = intervalEntry(intervalData, i);
@@ -2014,6 +2070,15 @@ public class Maximize extends AbstractFunctionEvaluator {
           IInteger hi = integerUpperBound(max, maxClosed, engine);
           if (lo == null || hi == null) {
             return F.NIL;
+          }
+          if (lowDegree && hi.subtract(lo).isGT(F.ZZ(INTEGER_ENUMERATION_LIMIT))) {
+            // a linear or quadratic objective takes its extremum over the integers of an
+            // interval at an end or at a neighbor of its stationary point
+            if (!lo.isGT(hi)) {
+              candidates.add(lo);
+              candidates.add(hi);
+            }
+            continue;
           }
           long loL;
           long hiL;

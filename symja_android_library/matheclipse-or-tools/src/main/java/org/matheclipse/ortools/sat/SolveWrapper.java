@@ -181,6 +181,7 @@ public class SolveWrapper {
       }
       if (hasObjective) {
         response.setObjectiveValue(e.objectiveValue());
+        response.setInnerObjectiveValue(e.innerObjectiveValue());
         response.setInnerObjectiveLowerBound(
             status == CpSolverStatus.OPTIMAL ? e.innerObjectiveValue() : 0);
       }

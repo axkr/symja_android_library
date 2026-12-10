@@ -338,7 +338,7 @@ public class CpSatEngineTest {
     SatParameters p = SatParameters.getDefaultInstance();
     // defaults changed in 10.0
     assertTrue(p.getUseNewIntegerConflictResolution());
-    assertEquals(0.05, p.getShavingDeterministicTimeInProbingSearch(), 0);
+    assertEquals(0.15, p.getShavingDeterministicTimeInProbingSearch(), 0);
     assertEquals(1e-5, p.getMipCheckPrecision(), 0);
     // some of the fields added in 10.0
     assertTrue(p.getLearnOnAssumptionsUnsat());
@@ -348,7 +348,16 @@ public class CpSatEngineTest {
     assertEquals(10, p.getShavingSearchRestartLimit());
     assertEquals(1000, p.getObjectiveShavingSearchThreshold());
     assertTrue(p.getFeasibilityJumpIgnoreRedundantConstraints());
-    assertTrue(p.getMipUseTightBounds());
+    assertEquals(5.0, p.getProbingDeterministicTimeLimit(), 0);
+    assertTrue(p.getDetectTableWithCost());
+    assertEquals(1e25, p.getMipMaxValidMagnitude(), 0);
+    // fields added after 10.0 RC1
+    assertEquals(10, p.getLbTreeSearchNumInitialRestarts());
+    assertEquals(2, p.getLbTreeSearchNumDives());
+    assertTrue(p.getLbTreeSearchUseResolution());
+    assertEquals(0.5, p.getViolationLsCompoundMoveProbability(), 0);
+    assertTrue(p.getAddFlowPathCuts());
+    assertFalse(p.hasAddFlowPathCuts());
     assertEquals(1e-9, p.getMipTightPrecision(), 0);
     assertFalse(p.getMipProperRelaxation());
     assertFalse(p.hasMipProperRelaxation());
@@ -357,7 +366,7 @@ public class CpSatEngineTest {
     CpSolver solver = new CpSolver();
     solver.getParameters().setCpModelPureSatPresolve(true).setMipVerifySolution(true)
         .setInprocessingDetectAndSweepCircuit(true).setLnsIgnoreRedundantConstraints(false)
-        .setSharedTreeWorkerPropagateIntermediateNodes(true).setMipScaleToMaxBound(true)
+        .setSharedTreeWorkerPropagateIntermediateNodes(true).setAddFlowPathCuts(false)
         .setMipPresolveRestrictBounds(false).setDetectEncodedComplexDomain(false)
         .setInprocessingUseTransitiveReduction(false).setShavingSearchUseRandomSearch(true);
     assertEquals(CpSolverStatus.OPTIMAL, solver.solve(model));

@@ -1014,9 +1014,9 @@ public class SatParameters implements ProtoMessage {
   boolean hasFilterSatPostsolveClauses_;
   int presolveBveClauseWeight_ = 3;
   boolean hasPresolveBveClauseWeight_;
-  double probingDeterministicTimeLimit_ = 1.0;
+  double probingDeterministicTimeLimit_ = 5.0;
   boolean hasProbingDeterministicTimeLimit_;
-  double presolveProbingDeterministicTimeLimit_ = 30.0;
+  double presolveProbingDeterministicTimeLimit_ = 60.0;
   boolean hasPresolveProbingDeterministicTimeLimit_;
   boolean presolveBlockedClause_ = true;
   boolean hasPresolveBlockedClause_;
@@ -1040,7 +1040,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasLoadAtMostOnesInSatPresolve_;
   boolean removeFixedVariablesEarly_ = true;
   boolean hasRemoveFixedVariablesEarly_;
-  boolean detectTableWithCost_ = false;
+  boolean detectTableWithCost_ = true;
   boolean hasDetectTableWithCost_;
   int tableCompressionLevel_ = 2;
   boolean hasTableCompressionLevel_;
@@ -1086,9 +1086,9 @@ public class SatParameters implements ProtoMessage {
   boolean hasUseSatInprocessing_;
   double inprocessingDtimeRatio_ = 0.2;
   boolean hasInprocessingDtimeRatio_;
-  double inprocessingProbingDtime_ = 1.0;
+  double inprocessingProbingDtime_ = 3.0;
   boolean hasInprocessingProbingDtime_;
-  double inprocessingMinimizationDtime_ = 1.0;
+  double inprocessingMinimizationDtime_ = 3.0;
   boolean hasInprocessingMinimizationDtime_;
   boolean inprocessingMinimizationUseConflictAnalysis_ = true;
   boolean hasInprocessingMinimizationUseConflictAnalysis_;
@@ -1129,7 +1129,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasShareGlueClauses_;
   boolean minimizeSharedClauses_ = true;
   boolean hasMinimizeSharedClauses_;
-  double shareGlueClausesDtime_ = 1.0;
+  double shareGlueClausesDtime_ = 3.0;
   boolean hasShareGlueClausesDtime_;
   boolean checkLratProof_ = false;
   boolean hasCheckLratProof_;
@@ -1237,9 +1237,9 @@ public class SatParameters implements ProtoMessage {
   boolean hasUseExtendedProbing_;
   int probingNumCombinationsLimit_ = 20000;
   boolean hasProbingNumCombinationsLimit_;
-  double shavingDeterministicTimeInProbingSearch_ = 0.05;
+  double shavingDeterministicTimeInProbingSearch_ = 0.15;
   boolean hasShavingDeterministicTimeInProbingSearch_;
-  double shavingSearchDeterministicTime_ = 0.1;
+  double shavingSearchDeterministicTime_ = 0.3;
   boolean hasShavingSearchDeterministicTime_;
   boolean shavingSearchUseRandomSearch_ = false;
   boolean hasShavingSearchUseRandomSearch_;
@@ -1263,6 +1263,12 @@ public class SatParameters implements ProtoMessage {
   boolean hasOptimizeWithLbTreeSearch_;
   boolean saveLpBasisInLbTreeSearch_ = false;
   boolean hasSaveLpBasisInLbTreeSearch_;
+  int lbTreeSearchNumInitialRestarts_ = 10;
+  boolean hasLbTreeSearchNumInitialRestarts_;
+  int lbTreeSearchNumDives_ = 2;
+  boolean hasLbTreeSearchNumDives_;
+  boolean lbTreeSearchUseResolution_ = true;
+  boolean hasLbTreeSearchUseResolution_;
   int binarySearchNumConflicts_ = -1;
   boolean hasBinarySearchNumConflicts_;
   boolean optimizeWithMaxHs_ = false;
@@ -1277,7 +1283,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasFeasibilityJumpLinearizationLevel_;
   int feasibilityJumpRestartFactor_ = 1;
   boolean hasFeasibilityJumpRestartFactor_;
-  double feasibilityJumpBatchDtime_ = 0.1;
+  double feasibilityJumpBatchDtime_ = 0.3;
   boolean hasFeasibilityJumpBatchDtime_;
   double feasibilityJumpVarRandomizationProbability_ = 0.05;
   boolean hasFeasibilityJumpVarRandomizationProbability_;
@@ -1295,6 +1301,8 @@ public class SatParameters implements ProtoMessage {
   boolean hasNumViolationLs_;
   int violationLsPerturbationPeriod_ = 100;
   boolean hasViolationLsPerturbationPeriod_;
+  double violationLsCompoundMoveProbability_ = 0.5;
+  boolean hasViolationLsCompoundMoveProbability_;
   int sharedTreeNumWorkers_ = -1;
   boolean hasSharedTreeNumWorkers_;
   boolean useSharedTreeSearch_ = false;
@@ -1315,7 +1323,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasSharedTreeSplitStrategy_;
   int sharedTreeBalanceTolerance_ = 1;
   boolean hasSharedTreeBalanceTolerance_;
-  double sharedTreeSplitMinDtime_ = 0.1;
+  double sharedTreeSplitMinDtime_ = 0.3;
   boolean hasSharedTreeSplitMinDtime_;
   boolean enumerateAllSolutions_ = false;
   boolean hasEnumerateAllSolutions_;
@@ -1337,7 +1345,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasStopAfterRootPropagation_;
   double lnsInitialDifficulty_ = 0.5;
   boolean hasLnsInitialDifficulty_;
-  double lnsInitialDeterministicLimit_ = 0.1;
+  double lnsInitialDeterministicLimit_ = 0.5;
   boolean hasLnsInitialDeterministicLimit_;
   boolean useLns_ = true;
   boolean hasUseLns_;
@@ -1393,7 +1401,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasUseSymmetryInLp_;
   boolean keepSymmetryInPresolve_ = false;
   boolean hasKeepSymmetryInPresolve_;
-  double symmetryDetectionDeterministicTimeLimit_ = 1.0;
+  double symmetryDetectionDeterministicTimeLimit_ = 3.0;
   boolean hasSymmetryDetectionDeterministicTimeLimit_;
   boolean newLinearPropagation_ = true;
   boolean hasNewLinearPropagation_;
@@ -1419,6 +1427,8 @@ public class SatParameters implements ProtoMessage {
   boolean hasAddMirCuts_;
   boolean addZeroHalfCuts_ = true;
   boolean hasAddZeroHalfCuts_;
+  boolean addFlowPathCuts_ = true;
+  boolean hasAddFlowPathCuts_;
   boolean addCliqueCuts_ = true;
   boolean hasAddCliqueCuts_;
   boolean addRltCuts_ = true;
@@ -1471,19 +1481,17 @@ public class SatParameters implements ProtoMessage {
   boolean hasMipScaleLargeDomain_;
   boolean mipAutomaticallyScaleVariables_ = true;
   boolean hasMipAutomaticallyScaleVariables_;
-  boolean mipScaleToMaxBound_ = false;
-  boolean hasMipScaleToMaxBound_;
   boolean mipScaleForPrecision_ = false;
   boolean hasMipScaleForPrecision_;
   boolean useBooleanEquivalencesInLp_ = true;
   boolean hasUseBooleanEquivalencesInLp_;
   boolean useTightUpperImpliedBoundsInCuts_ = true;
   boolean hasUseTightUpperImpliedBoundsInCuts_;
-  double sharedTreeWorkerMinDtimeBeforeSync_ = 2.0;
+  double sharedTreeWorkerMinDtimeBeforeSync_ = 6.0;
   boolean hasSharedTreeWorkerMinDtimeBeforeSync_;
-  double lnsInitialPresolveDeterministicLimit_ = 0.5;
+  double lnsInitialPresolveDeterministicLimit_ = 1.5;
   boolean hasLnsInitialPresolveDeterministicLimit_;
-  double lnsMaxPresolveDeterministicLimit_ = 10.0;
+  double lnsMaxPresolveDeterministicLimit_ = 30.0;
   boolean hasLnsMaxPresolveDeterministicLimit_;
   boolean mipPresolveRestrictBounds_ = true;
   boolean hasMipPresolveRestrictBounds_;
@@ -1497,7 +1505,7 @@ public class SatParameters implements ProtoMessage {
   boolean hasMipCheckPrecision_;
   boolean mipComputeTrueObjectiveBound_ = true;
   boolean hasMipComputeTrueObjectiveBound_;
-  double mipMaxValidMagnitude_ = 1e20;
+  double mipMaxValidMagnitude_ = 1e25;
   boolean hasMipMaxValidMagnitude_;
   boolean mipTreatHighMagnitudeBoundsAsInfinity_ = false;
   boolean hasMipTreatHighMagnitudeBoundsAsInfinity_;
@@ -1505,8 +1513,6 @@ public class SatParameters implements ProtoMessage {
   boolean hasMipDropTolerance_;
   int mipPresolveLevel_ = 2;
   boolean hasMipPresolveLevel_;
-  boolean mipUseTightBounds_ = true;
-  boolean hasMipUseTightBounds_;
   double mipTightPrecision_ = 1e-9;
   boolean hasMipTightPrecision_;
   boolean mipVerifySolution_ = false;
@@ -2564,9 +2570,10 @@ public class SatParameters implements ProtoMessage {
    * Experimental.
    *
    * This is an old experiment, it might cause crashes in multi-thread and you
-   * should double check the solver result. It can still be used if you only
-   * care about feasible solutions (these are checked) and it gives good result
-   * on your problem. We might revive it at some point.
+   * should double check the solver result. Enforcement literals and several
+   * CP-SAT constraints are not supported and will abort. It can still be used
+   * if you only care about feasible solutions (these are checked) and it gives
+   * good result on your problem. We might revive it at some point.
    *
    * Whether to use pseudo-Boolean resolution to analyze a conflict. Note that
    * this option only make sense if your problem is modelized using
@@ -2585,6 +2592,8 @@ public class SatParameters implements ProtoMessage {
 
   /**
    * <pre>
+   * Experimental (only used when use_pb_resolution is true).
+   *
    * A different algorithm during PB resolution. It minimizes the number of
    * calls to ReduceCoefficients() which can be time consuming. However, the
    * search space will be different and if the coefficients are large, this may
@@ -2874,12 +2883,13 @@ public class SatParameters implements ProtoMessage {
 
   /**
    * <pre>
-   * If true, we detect variable that are unique to a table constraint and only
+   * If true, we detect variables that are unique to a table constraint and only
    * there to encode a cost on each tuple. This is usually the case when a WCSP
    * (weighted constraint program) is encoded into CP-SAT format.
    *
-   * This can lead to a dramatic speed-up for such problems but is still
-   * experimental at this point.
+   * Currently restricted in presolve to unary/binary tables with moderate
+   * variable domains (&lt;= 1000) to avoid blowing up Boolean objective size or
+   * hurting core-based search on higher-arity tables.
    * </pre>
    */
   public boolean getDetectTableWithCost() {
@@ -4821,6 +4831,48 @@ public class SatParameters implements ProtoMessage {
     return saveLpBasisInLbTreeSearch_;
   }
 
+  /** Returns true if {@code lb_tree_search_num_initial_restarts} is set. */
+  public boolean hasLbTreeSearchNumInitialRestarts() {
+    return hasLbTreeSearchNumInitialRestarts_;
+  }
+
+  /**
+   * <pre>
+   * Other lb_tree_search options.
+   * </pre>
+   */
+  public int getLbTreeSearchNumInitialRestarts() {
+    return lbTreeSearchNumInitialRestarts_;
+  }
+
+  /** Returns true if {@code lb_tree_search_num_dives} is set. */
+  public boolean hasLbTreeSearchNumDives() {
+    return hasLbTreeSearchNumDives_;
+  }
+
+  /**
+   * <pre>
+
+   * </pre>
+   */
+  public int getLbTreeSearchNumDives() {
+    return lbTreeSearchNumDives_;
+  }
+
+  /** Returns true if {@code lb_tree_search_use_resolution} is set. */
+  public boolean hasLbTreeSearchUseResolution() {
+    return hasLbTreeSearchUseResolution_;
+  }
+
+  /**
+   * <pre>
+
+   * </pre>
+   */
+  public boolean getLbTreeSearchUseResolution() {
+    return lbTreeSearchUseResolution_;
+  }
+
   /** Returns true if {@code binary_search_num_conflicts} is set. */
   public boolean hasBinarySearchNumConflicts() {
     return hasBinarySearchNumConflicts_;
@@ -4864,9 +4916,11 @@ public class SatParameters implements ProtoMessage {
 
   /**
    * <pre>
-   * Parameters for an heuristic similar to the one described in the paper:
-   * "Feasibility Jump: an LP-free Lagrangian MIP heuristic", Bjørnar
-   * Luteberget, Giorgio Sartor, 2023, Mathematical Programming Computation.
+   * Enables the find-first-solution (pre-incumbent) phase of the violation
+   * local search subsolvers (a heuristic similar to "Feasibility Jump: an
+   * LP-free Lagrangian MIP heuristic", Bjørnar Luteberget, Giorgio Sartor,
+   * 2023, Mathematical Programming Computation). Note: post-incumbent solution
+   * improvement is controlled separately by `num_violation_ls`.
    * </pre>
    */
   public boolean getUseFeasibilityJump() {
@@ -5045,9 +5099,11 @@ public class SatParameters implements ProtoMessage {
 
   /**
    * <pre>
-   * This will create incomplete subsolvers (that are not LNS subsolvers)
-   * that use the feasibility jump code to find improving solution, treating
-   * the objective improvement as a hard constraint.
+   * Controls the improve-solutions (post-incumbent) phase of the violation
+   * local search subsolvers, which reuse the feasibility jump engine by
+   * treating objective improvement as a hard constraint. Setting this to 0
+   * disables post-incumbent local search; a positive value also sets the
+   * number of violation local search workers.
    * </pre>
    */
   public int getNumViolationLs() {
@@ -5066,6 +5122,20 @@ public class SatParameters implements ProtoMessage {
    */
   public int getViolationLsPerturbationPeriod() {
     return violationLsPerturbationPeriod_;
+  }
+
+  /** Returns true if {@code violation_ls_compound_move_probability} is set. */
+  public boolean hasViolationLsCompoundMoveProbability() {
+    return hasViolationLsCompoundMoveProbability_;
+  }
+
+  /**
+   * <pre>
+   * Probability of using compound move search each restart.
+   * </pre>
+   */
+  public double getViolationLsCompoundMoveProbability() {
+    return violationLsCompoundMoveProbability_;
   }
 
   /** Returns true if {@code shared_tree_num_workers} is set. */
@@ -6058,6 +6128,21 @@ public class SatParameters implements ProtoMessage {
     return addZeroHalfCuts_;
   }
 
+  /** Returns true if {@code add_flow_path_cuts} is set. */
+  public boolean hasAddFlowPathCuts() {
+    return hasAddFlowPathCuts_;
+  }
+
+  /**
+   * <pre>
+   * Whether we generate Flow-Path cuts (via directed path aggregation on
+   * non-binary flow/state variables) at root node.
+   * </pre>
+   */
+  public boolean getAddFlowPathCuts() {
+    return addFlowPathCuts_;
+  }
+
   /** Returns true if {@code add_clique_cuts} is set. */
   public boolean hasAddCliqueCuts() {
     return hasAddCliqueCuts_;
@@ -6469,23 +6554,6 @@ public class SatParameters implements ProtoMessage {
     return mipAutomaticallyScaleVariables_;
   }
 
-  /** Returns true if {@code mip_scale_to_max_bound} is set. */
-  public boolean hasMipScaleToMaxBound() {
-    return hasMipScaleToMaxBound_;
-  }
-
-  /**
-   * <pre>
-   * If true, both mip_var_scaling and mip_scale_large_domain are ignored.
-   * Instead, we scale any floating point variable by a power of two so that
-   * its domain is the largest that fit in [-mip_max_bound, mip_max_bound].
-   * Note that any domain already larger than this is ignored.
-   * </pre>
-   */
-  public boolean getMipScaleToMaxBound() {
-    return mipScaleToMaxBound_;
-  }
-
   /** Returns true if {@code mip_scale_for_precision} is set. */
   public boolean hasMipScaleForPrecision() {
     return hasMipScaleForPrecision_;
@@ -6773,31 +6841,19 @@ public class SatParameters implements ProtoMessage {
     return mipPresolveLevel_;
   }
 
-  /** Returns true if {@code mip_use_tight_bounds} is set. */
-  public boolean hasMipUseTightBounds() {
-    return hasMipUseTightBounds_;
-  }
-
-  /**
-   * <pre>
-   * Experimental. If true, we do not change how the scaling is done, but:
-   * - We compute tighter error bounds on the result.
-   * - We try to relax the constraint bound just enough so that a feasible
-   *   solution of the original problem with mip_tight_precision is not lost.
-   * - But we still do not relax more than mip_wanted_precision and hope for the
-   *   best.
-   * </pre>
-   */
-  public boolean getMipUseTightBounds() {
-    return mipUseTightBounds_;
-  }
-
   /** Returns true if {@code mip_tight_precision} is set. */
   public boolean hasMipTightPrecision() {
     return hasMipTightPrecision_;
   }
 
-  /** Returns {@code mip_tight_precision}. */
+  /**
+   * <pre>
+   * When solving a MIP, we try to preserve epsilon-feasible solutions of the
+   * original problem, with epsilon being this parameter. Note that unless
+   * mip_proper_relaxation is true, we still do not relax constraint bounds for
+   * scaling errors by more than mip_wanted_precision and hope for the best.
+   * </pre>
+   */
   public double getMipTightPrecision() {
     return mipTightPrecision_;
   }
@@ -7235,6 +7291,12 @@ public class SatParameters implements ProtoMessage {
     hasOptimizeWithLbTreeSearch_ = src.hasOptimizeWithLbTreeSearch_;
     saveLpBasisInLbTreeSearch_ = src.saveLpBasisInLbTreeSearch_;
     hasSaveLpBasisInLbTreeSearch_ = src.hasSaveLpBasisInLbTreeSearch_;
+    lbTreeSearchNumInitialRestarts_ = src.lbTreeSearchNumInitialRestarts_;
+    hasLbTreeSearchNumInitialRestarts_ = src.hasLbTreeSearchNumInitialRestarts_;
+    lbTreeSearchNumDives_ = src.lbTreeSearchNumDives_;
+    hasLbTreeSearchNumDives_ = src.hasLbTreeSearchNumDives_;
+    lbTreeSearchUseResolution_ = src.lbTreeSearchUseResolution_;
+    hasLbTreeSearchUseResolution_ = src.hasLbTreeSearchUseResolution_;
     binarySearchNumConflicts_ = src.binarySearchNumConflicts_;
     hasBinarySearchNumConflicts_ = src.hasBinarySearchNumConflicts_;
     optimizeWithMaxHs_ = src.optimizeWithMaxHs_;
@@ -7267,6 +7329,8 @@ public class SatParameters implements ProtoMessage {
     hasNumViolationLs_ = src.hasNumViolationLs_;
     violationLsPerturbationPeriod_ = src.violationLsPerturbationPeriod_;
     hasViolationLsPerturbationPeriod_ = src.hasViolationLsPerturbationPeriod_;
+    violationLsCompoundMoveProbability_ = src.violationLsCompoundMoveProbability_;
+    hasViolationLsCompoundMoveProbability_ = src.hasViolationLsCompoundMoveProbability_;
     sharedTreeNumWorkers_ = src.sharedTreeNumWorkers_;
     hasSharedTreeNumWorkers_ = src.hasSharedTreeNumWorkers_;
     useSharedTreeSearch_ = src.useSharedTreeSearch_;
@@ -7391,6 +7455,8 @@ public class SatParameters implements ProtoMessage {
     hasAddMirCuts_ = src.hasAddMirCuts_;
     addZeroHalfCuts_ = src.addZeroHalfCuts_;
     hasAddZeroHalfCuts_ = src.hasAddZeroHalfCuts_;
+    addFlowPathCuts_ = src.addFlowPathCuts_;
+    hasAddFlowPathCuts_ = src.hasAddFlowPathCuts_;
     addCliqueCuts_ = src.addCliqueCuts_;
     hasAddCliqueCuts_ = src.hasAddCliqueCuts_;
     addRltCuts_ = src.addRltCuts_;
@@ -7443,8 +7509,6 @@ public class SatParameters implements ProtoMessage {
     hasMipScaleLargeDomain_ = src.hasMipScaleLargeDomain_;
     mipAutomaticallyScaleVariables_ = src.mipAutomaticallyScaleVariables_;
     hasMipAutomaticallyScaleVariables_ = src.hasMipAutomaticallyScaleVariables_;
-    mipScaleToMaxBound_ = src.mipScaleToMaxBound_;
-    hasMipScaleToMaxBound_ = src.hasMipScaleToMaxBound_;
     mipScaleForPrecision_ = src.mipScaleForPrecision_;
     hasMipScaleForPrecision_ = src.hasMipScaleForPrecision_;
     useBooleanEquivalencesInLp_ = src.useBooleanEquivalencesInLp_;
@@ -7477,8 +7541,6 @@ public class SatParameters implements ProtoMessage {
     hasMipDropTolerance_ = src.hasMipDropTolerance_;
     mipPresolveLevel_ = src.mipPresolveLevel_;
     hasMipPresolveLevel_ = src.hasMipPresolveLevel_;
-    mipUseTightBounds_ = src.mipUseTightBounds_;
-    hasMipUseTightBounds_ = src.hasMipUseTightBounds_;
     mipTightPrecision_ = src.mipTightPrecision_;
     hasMipTightPrecision_ = src.hasMipTightPrecision_;
     mipVerifySolution_ = src.mipVerifySolution_;
@@ -7920,6 +7982,9 @@ public class SatParameters implements ProtoMessage {
     if (hasAddZeroHalfCuts_) {
       printer.printScalar("add_zero_half_cuts", addZeroHalfCuts_);
     }
+    if (hasAddFlowPathCuts_) {
+      printer.printScalar("add_flow_path_cuts", addFlowPathCuts_);
+    }
     if (hasExpandAlldiffConstraints_) {
       printer.printScalar("expand_alldiff_constraints", expandAlldiffConstraints_);
     }
@@ -8136,6 +8201,9 @@ public class SatParameters implements ProtoMessage {
     if (hasViolationLsPerturbationPeriod_) {
       printer.printScalar("violation_ls_perturbation_period", violationLsPerturbationPeriod_);
     }
+    if (hasViolationLsCompoundMoveProbability_) {
+      printer.printScalar("violation_ls_compound_move_probability", violationLsCompoundMoveProbability_);
+    }
     if (hasFeasibilityJumpEnableRestarts_) {
       printer.printScalar("feasibility_jump_enable_restarts", feasibilityJumpEnableRestarts_);
     }
@@ -8231,6 +8299,15 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasSaveLpBasisInLbTreeSearch_) {
       printer.printScalar("save_lp_basis_in_lb_tree_search", saveLpBasisInLbTreeSearch_);
+    }
+    if (hasLbTreeSearchNumInitialRestarts_) {
+      printer.printScalar("lb_tree_search_num_initial_restarts", lbTreeSearchNumInitialRestarts_);
+    }
+    if (hasLbTreeSearchNumDives_) {
+      printer.printScalar("lb_tree_search_num_dives", lbTreeSearchNumDives_);
+    }
+    if (hasLbTreeSearchUseResolution_) {
+      printer.printScalar("lb_tree_search_use_resolution", lbTreeSearchUseResolution_);
     }
     if (hasShareGlueClauses_) {
       printer.printScalar("share_glue_clauses", shareGlueClauses_);
@@ -8432,9 +8509,6 @@ public class SatParameters implements ProtoMessage {
     if (hasDetectEncodedComplexDomain_) {
       printer.printScalar("detect_encoded_complex_domain", detectEncodedComplexDomain_);
     }
-    if (hasMipScaleToMaxBound_) {
-      printer.printScalar("mip_scale_to_max_bound", mipScaleToMaxBound_);
-    }
     if (hasMipPresolveRestrictBounds_) {
       printer.printScalar("mip_presolve_restrict_bounds", mipPresolveRestrictBounds_);
     }
@@ -8467,9 +8541,6 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasCpModelDirectSolve_) {
       printer.printScalar("cp_model_direct_solve", cpModelDirectSolve_);
-    }
-    if (hasMipUseTightBounds_) {
-      printer.printScalar("mip_use_tight_bounds", mipUseTightBounds_);
     }
     if (hasMipTightPrecision_) {
       printer.printScalar("mip_tight_precision", mipTightPrecision_);
@@ -8913,6 +8984,12 @@ public class SatParameters implements ProtoMessage {
         && hasOptimizeWithLbTreeSearch_ == other.hasOptimizeWithLbTreeSearch_
         && saveLpBasisInLbTreeSearch_ == other.saveLpBasisInLbTreeSearch_
         && hasSaveLpBasisInLbTreeSearch_ == other.hasSaveLpBasisInLbTreeSearch_
+        && lbTreeSearchNumInitialRestarts_ == other.lbTreeSearchNumInitialRestarts_
+        && hasLbTreeSearchNumInitialRestarts_ == other.hasLbTreeSearchNumInitialRestarts_
+        && lbTreeSearchNumDives_ == other.lbTreeSearchNumDives_
+        && hasLbTreeSearchNumDives_ == other.hasLbTreeSearchNumDives_
+        && lbTreeSearchUseResolution_ == other.lbTreeSearchUseResolution_
+        && hasLbTreeSearchUseResolution_ == other.hasLbTreeSearchUseResolution_
         && binarySearchNumConflicts_ == other.binarySearchNumConflicts_
         && hasBinarySearchNumConflicts_ == other.hasBinarySearchNumConflicts_
         && optimizeWithMaxHs_ == other.optimizeWithMaxHs_
@@ -8945,6 +9022,8 @@ public class SatParameters implements ProtoMessage {
         && hasNumViolationLs_ == other.hasNumViolationLs_
         && violationLsPerturbationPeriod_ == other.violationLsPerturbationPeriod_
         && hasViolationLsPerturbationPeriod_ == other.hasViolationLsPerturbationPeriod_
+        && Double.compare(violationLsCompoundMoveProbability_, other.violationLsCompoundMoveProbability_) == 0
+        && hasViolationLsCompoundMoveProbability_ == other.hasViolationLsCompoundMoveProbability_
         && sharedTreeNumWorkers_ == other.sharedTreeNumWorkers_
         && hasSharedTreeNumWorkers_ == other.hasSharedTreeNumWorkers_
         && useSharedTreeSearch_ == other.useSharedTreeSearch_
@@ -9069,6 +9148,8 @@ public class SatParameters implements ProtoMessage {
         && hasAddMirCuts_ == other.hasAddMirCuts_
         && addZeroHalfCuts_ == other.addZeroHalfCuts_
         && hasAddZeroHalfCuts_ == other.hasAddZeroHalfCuts_
+        && addFlowPathCuts_ == other.addFlowPathCuts_
+        && hasAddFlowPathCuts_ == other.hasAddFlowPathCuts_
         && addCliqueCuts_ == other.addCliqueCuts_
         && hasAddCliqueCuts_ == other.hasAddCliqueCuts_
         && addRltCuts_ == other.addRltCuts_
@@ -9121,8 +9202,6 @@ public class SatParameters implements ProtoMessage {
         && hasMipScaleLargeDomain_ == other.hasMipScaleLargeDomain_
         && mipAutomaticallyScaleVariables_ == other.mipAutomaticallyScaleVariables_
         && hasMipAutomaticallyScaleVariables_ == other.hasMipAutomaticallyScaleVariables_
-        && mipScaleToMaxBound_ == other.mipScaleToMaxBound_
-        && hasMipScaleToMaxBound_ == other.hasMipScaleToMaxBound_
         && useBooleanEquivalencesInLp_ == other.useBooleanEquivalencesInLp_
         && hasUseBooleanEquivalencesInLp_ == other.hasUseBooleanEquivalencesInLp_
         && useTightUpperImpliedBoundsInCuts_ == other.useTightUpperImpliedBoundsInCuts_
@@ -9155,8 +9234,6 @@ public class SatParameters implements ProtoMessage {
         && hasMipDropTolerance_ == other.hasMipDropTolerance_
         && mipPresolveLevel_ == other.mipPresolveLevel_
         && hasMipPresolveLevel_ == other.hasMipPresolveLevel_
-        && mipUseTightBounds_ == other.mipUseTightBounds_
-        && hasMipUseTightBounds_ == other.hasMipUseTightBounds_
         && Double.compare(mipTightPrecision_, other.mipTightPrecision_) == 0
         && hasMipTightPrecision_ == other.hasMipTightPrecision_
         && mipVerifySolution_ == other.mipVerifySolution_
@@ -9367,6 +9444,9 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(optimizeWithCore_);
     h = 31 * h + Boolean.hashCode(optimizeWithLbTreeSearch_);
     h = 31 * h + Boolean.hashCode(saveLpBasisInLbTreeSearch_);
+    h = 31 * h + Integer.hashCode(lbTreeSearchNumInitialRestarts_);
+    h = 31 * h + Integer.hashCode(lbTreeSearchNumDives_);
+    h = 31 * h + Boolean.hashCode(lbTreeSearchUseResolution_);
     h = 31 * h + Integer.hashCode(binarySearchNumConflicts_);
     h = 31 * h + Boolean.hashCode(optimizeWithMaxHs_);
     h = 31 * h + Boolean.hashCode(useFeasibilityJump_);
@@ -9383,6 +9463,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(lnsIgnoreRedundantConstraints_);
     h = 31 * h + Integer.hashCode(numViolationLs_);
     h = 31 * h + Integer.hashCode(violationLsPerturbationPeriod_);
+    h = 31 * h + Double.hashCode(violationLsCompoundMoveProbability_);
     h = 31 * h + Integer.hashCode(sharedTreeNumWorkers_);
     h = 31 * h + Boolean.hashCode(useSharedTreeSearch_);
     h = 31 * h + Integer.hashCode(sharedTreeWorkerMinRestartsPerSubtree_);
@@ -9445,6 +9526,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(addCgCuts_);
     h = 31 * h + Boolean.hashCode(addMirCuts_);
     h = 31 * h + Boolean.hashCode(addZeroHalfCuts_);
+    h = 31 * h + Boolean.hashCode(addFlowPathCuts_);
     h = 31 * h + Boolean.hashCode(addCliqueCuts_);
     h = 31 * h + Boolean.hashCode(addRltCuts_);
     h = 31 * h + Integer.hashCode(maxAllDiffCutSize_);
@@ -9471,7 +9553,6 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Double.hashCode(mipVarScaling_);
     h = 31 * h + Boolean.hashCode(mipScaleLargeDomain_);
     h = 31 * h + Boolean.hashCode(mipAutomaticallyScaleVariables_);
-    h = 31 * h + Boolean.hashCode(mipScaleToMaxBound_);
     h = 31 * h + Boolean.hashCode(mipScaleForPrecision_);
     h = 31 * h + Boolean.hashCode(useBooleanEquivalencesInLp_);
     h = 31 * h + Boolean.hashCode(useTightUpperImpliedBoundsInCuts_);
@@ -9488,7 +9569,6 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(mipTreatHighMagnitudeBoundsAsInfinity_);
     h = 31 * h + Double.hashCode(mipDropTolerance_);
     h = 31 * h + Integer.hashCode(mipPresolveLevel_);
-    h = 31 * h + Boolean.hashCode(mipUseTightBounds_);
     h = 31 * h + Double.hashCode(mipTightPrecision_);
     h = 31 * h + Boolean.hashCode(mipVerifySolution_);
     h = 31 * h + Boolean.hashCode(mipProperRelaxation_);
@@ -9898,6 +9978,9 @@ public class SatParameters implements ProtoMessage {
     if (hasAddZeroHalfCuts_) {
       w.bool(169, addZeroHalfCuts_);
     }
+    if (hasAddFlowPathCuts_) {
+      w.bool(380, addFlowPathCuts_);
+    }
     if (hasExpandAlldiffConstraints_) {
       w.bool(170, expandAlldiffConstraints_);
     }
@@ -10115,6 +10198,9 @@ public class SatParameters implements ProtoMessage {
     if (hasViolationLsPerturbationPeriod_) {
       w.int32(249, violationLsPerturbationPeriod_);
     }
+    if (hasViolationLsCompoundMoveProbability_) {
+      w.dbl(259, violationLsCompoundMoveProbability_);
+    }
     if (hasFeasibilityJumpEnableRestarts_) {
       w.bool(250, feasibilityJumpEnableRestarts_);
     }
@@ -10210,6 +10296,15 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasSaveLpBasisInLbTreeSearch_) {
       w.bool(284, saveLpBasisInLbTreeSearch_);
+    }
+    if (hasLbTreeSearchNumInitialRestarts_) {
+      w.int32(381, lbTreeSearchNumInitialRestarts_);
+    }
+    if (hasLbTreeSearchNumDives_) {
+      w.int32(382, lbTreeSearchNumDives_);
+    }
+    if (hasLbTreeSearchUseResolution_) {
+      w.bool(383, lbTreeSearchUseResolution_);
     }
     if (hasShareGlueClauses_) {
       w.bool(285, shareGlueClauses_);
@@ -10411,9 +10506,6 @@ public class SatParameters implements ProtoMessage {
     if (hasDetectEncodedComplexDomain_) {
       w.bool(357, detectEncodedComplexDomain_);
     }
-    if (hasMipScaleToMaxBound_) {
-      w.bool(358, mipScaleToMaxBound_);
-    }
     if (hasMipPresolveRestrictBounds_) {
       w.bool(359, mipPresolveRestrictBounds_);
     }
@@ -10446,9 +10538,6 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasCpModelDirectSolve_) {
       w.bool(369, cpModelDirectSolve_);
-    }
-    if (hasMipUseTightBounds_) {
-      w.bool(370, mipUseTightBounds_);
     }
     if (hasMipTightPrecision_) {
       w.dbl(371, mipTightPrecision_);
@@ -11161,6 +11250,15 @@ public class SatParameters implements ProtoMessage {
       if (other.hasSaveLpBasisInLbTreeSearch_) {
         setSaveLpBasisInLbTreeSearch(other.saveLpBasisInLbTreeSearch_);
       }
+      if (other.hasLbTreeSearchNumInitialRestarts_) {
+        setLbTreeSearchNumInitialRestarts(other.lbTreeSearchNumInitialRestarts_);
+      }
+      if (other.hasLbTreeSearchNumDives_) {
+        setLbTreeSearchNumDives(other.lbTreeSearchNumDives_);
+      }
+      if (other.hasLbTreeSearchUseResolution_) {
+        setLbTreeSearchUseResolution(other.lbTreeSearchUseResolution_);
+      }
       if (other.hasBinarySearchNumConflicts_) {
         setBinarySearchNumConflicts(other.binarySearchNumConflicts_);
       }
@@ -11208,6 +11306,9 @@ public class SatParameters implements ProtoMessage {
       }
       if (other.hasViolationLsPerturbationPeriod_) {
         setViolationLsPerturbationPeriod(other.violationLsPerturbationPeriod_);
+      }
+      if (other.hasViolationLsCompoundMoveProbability_) {
+        setViolationLsCompoundMoveProbability(other.violationLsCompoundMoveProbability_);
       }
       if (other.hasSharedTreeNumWorkers_) {
         setSharedTreeNumWorkers(other.sharedTreeNumWorkers_);
@@ -11395,6 +11496,9 @@ public class SatParameters implements ProtoMessage {
       if (other.hasAddZeroHalfCuts_) {
         setAddZeroHalfCuts(other.addZeroHalfCuts_);
       }
+      if (other.hasAddFlowPathCuts_) {
+        setAddFlowPathCuts(other.addFlowPathCuts_);
+      }
       if (other.hasAddCliqueCuts_) {
         setAddCliqueCuts(other.addCliqueCuts_);
       }
@@ -11473,9 +11577,6 @@ public class SatParameters implements ProtoMessage {
       if (other.hasMipAutomaticallyScaleVariables_) {
         setMipAutomaticallyScaleVariables(other.mipAutomaticallyScaleVariables_);
       }
-      if (other.hasMipScaleToMaxBound_) {
-        setMipScaleToMaxBound(other.mipScaleToMaxBound_);
-      }
       if (other.hasMipScaleForPrecision_) {
         setMipScaleForPrecision(other.mipScaleForPrecision_);
       }
@@ -11523,9 +11624,6 @@ public class SatParameters implements ProtoMessage {
       }
       if (other.hasMipPresolveLevel_) {
         setMipPresolveLevel(other.mipPresolveLevel_);
-      }
-      if (other.hasMipUseTightBounds_) {
-        setMipUseTightBounds(other.mipUseTightBounds_);
       }
       if (other.hasMipTightPrecision_) {
         setMipTightPrecision(other.mipTightPrecision_);
@@ -12002,6 +12100,9 @@ public class SatParameters implements ProtoMessage {
           case 1352:
             setAddZeroHalfCuts(r.varint() != 0);
             break;
+          case 3040:
+            setAddFlowPathCuts(r.varint() != 0);
+            break;
           case 1360:
             setExpandAlldiffConstraints(r.varint() != 0);
             break;
@@ -12214,6 +12315,9 @@ public class SatParameters implements ProtoMessage {
           case 1992:
             setViolationLsPerturbationPeriod((int) r.varint());
             break;
+          case 2073:
+            setViolationLsCompoundMoveProbability(r.dbl());
+            break;
           case 2000:
             setFeasibilityJumpEnableRestarts(r.varint() != 0);
             break;
@@ -12309,6 +12413,15 @@ public class SatParameters implements ProtoMessage {
             break;
           case 2272:
             setSaveLpBasisInLbTreeSearch(r.varint() != 0);
+            break;
+          case 3048:
+            setLbTreeSearchNumInitialRestarts((int) r.varint());
+            break;
+          case 3056:
+            setLbTreeSearchNumDives((int) r.varint());
+            break;
+          case 3064:
+            setLbTreeSearchUseResolution(r.varint() != 0);
             break;
           case 2280:
             setShareGlueClauses(r.varint() != 0);
@@ -12508,9 +12621,6 @@ public class SatParameters implements ProtoMessage {
           case 2856:
             setDetectEncodedComplexDomain(r.varint() != 0);
             break;
-          case 2864:
-            setMipScaleToMaxBound(r.varint() != 0);
-            break;
           case 2872:
             setMipPresolveRestrictBounds(r.varint() != 0);
             break;
@@ -12543,9 +12653,6 @@ public class SatParameters implements ProtoMessage {
             break;
           case 2952:
             setCpModelDirectSolve(r.varint() != 0);
-            break;
-          case 2960:
-            setMipUseTightBounds(r.varint() != 0);
             break;
           case 2969:
             setMipTightPrecision(r.dbl());
@@ -14212,6 +14319,30 @@ public class SatParameters implements ProtoMessage {
             setSaveLpBasisInLbTreeSearch(t.bool());
             break;
           }
+          case "lb_tree_search_num_initial_restarts": {
+            if (strict && hasLbTreeSearchNumInitialRestarts_) {
+              throw ProtoWire.duplicate(t, "lb_tree_search_num_initial_restarts");
+            }
+            t.consume(":");
+            setLbTreeSearchNumInitialRestarts((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
+            break;
+          }
+          case "lb_tree_search_num_dives": {
+            if (strict && hasLbTreeSearchNumDives_) {
+              throw ProtoWire.duplicate(t, "lb_tree_search_num_dives");
+            }
+            t.consume(":");
+            setLbTreeSearchNumDives((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
+            break;
+          }
+          case "lb_tree_search_use_resolution": {
+            if (strict && hasLbTreeSearchUseResolution_) {
+              throw ProtoWire.duplicate(t, "lb_tree_search_use_resolution");
+            }
+            t.consume(":");
+            setLbTreeSearchUseResolution(t.bool());
+            break;
+          }
           case "binary_search_num_conflicts": {
             if (strict && hasBinarySearchNumConflicts_) {
               throw ProtoWire.duplicate(t, "binary_search_num_conflicts");
@@ -14338,6 +14469,14 @@ public class SatParameters implements ProtoMessage {
             }
             t.consume(":");
             setViolationLsPerturbationPeriod((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
+            break;
+          }
+          case "violation_ls_compound_move_probability": {
+            if (strict && hasViolationLsCompoundMoveProbability_) {
+              throw ProtoWire.duplicate(t, "violation_ls_compound_move_probability");
+            }
+            t.consume(":");
+            setViolationLsCompoundMoveProbability(t.floating());
             break;
           }
           case "shared_tree_num_workers": {
@@ -14836,6 +14975,14 @@ public class SatParameters implements ProtoMessage {
             setAddZeroHalfCuts(t.bool());
             break;
           }
+          case "add_flow_path_cuts": {
+            if (strict && hasAddFlowPathCuts_) {
+              throw ProtoWire.duplicate(t, "add_flow_path_cuts");
+            }
+            t.consume(":");
+            setAddFlowPathCuts(t.bool());
+            break;
+          }
           case "add_clique_cuts": {
             if (strict && hasAddCliqueCuts_) {
               throw ProtoWire.duplicate(t, "add_clique_cuts");
@@ -15044,14 +15191,6 @@ public class SatParameters implements ProtoMessage {
             setMipAutomaticallyScaleVariables(t.bool());
             break;
           }
-          case "mip_scale_to_max_bound": {
-            if (strict && hasMipScaleToMaxBound_) {
-              throw ProtoWire.duplicate(t, "mip_scale_to_max_bound");
-            }
-            t.consume(":");
-            setMipScaleToMaxBound(t.bool());
-            break;
-          }
           case "mip_scale_for_precision": {
             if (strict && hasMipScaleForPrecision_) {
               throw ProtoWire.duplicate(t, "mip_scale_for_precision");
@@ -15178,14 +15317,6 @@ public class SatParameters implements ProtoMessage {
             }
             t.consume(":");
             setMipPresolveLevel((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
-            break;
-          }
-          case "mip_use_tight_bounds": {
-            if (strict && hasMipUseTightBounds_) {
-              throw ProtoWire.duplicate(t, "mip_use_tight_bounds");
-            }
-            t.consume(":");
-            setMipUseTightBounds(t.bool());
             break;
           }
           case "mip_tight_precision": {
@@ -16331,7 +16462,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code probing_deterministic_time_limit} to its default value. */
     public Builder clearProbingDeterministicTimeLimit() {
-      probingDeterministicTimeLimit_ = 1.0;
+      probingDeterministicTimeLimit_ = 5.0;
       hasProbingDeterministicTimeLimit_ = false;
       return this;
     }
@@ -16345,7 +16476,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code presolve_probing_deterministic_time_limit} to its default value. */
     public Builder clearPresolveProbingDeterministicTimeLimit() {
-      presolveProbingDeterministicTimeLimit_ = 30.0;
+      presolveProbingDeterministicTimeLimit_ = 60.0;
       hasPresolveProbingDeterministicTimeLimit_ = false;
       return this;
     }
@@ -16513,7 +16644,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code detect_table_with_cost} to its default value. */
     public Builder clearDetectTableWithCost() {
-      detectTableWithCost_ = false;
+      detectTableWithCost_ = true;
       hasDetectTableWithCost_ = false;
       return this;
     }
@@ -16835,7 +16966,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code inprocessing_probing_dtime} to its default value. */
     public Builder clearInprocessingProbingDtime() {
-      inprocessingProbingDtime_ = 1.0;
+      inprocessingProbingDtime_ = 3.0;
       hasInprocessingProbingDtime_ = false;
       return this;
     }
@@ -16849,7 +16980,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code inprocessing_minimization_dtime} to its default value. */
     public Builder clearInprocessingMinimizationDtime() {
-      inprocessingMinimizationDtime_ = 1.0;
+      inprocessingMinimizationDtime_ = 3.0;
       hasInprocessingMinimizationDtime_ = false;
       return this;
     }
@@ -17337,7 +17468,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code share_glue_clauses_dtime} to its default value. */
     public Builder clearShareGlueClausesDtime() {
-      shareGlueClausesDtime_ = 1.0;
+      shareGlueClausesDtime_ = 3.0;
       hasShareGlueClausesDtime_ = false;
       return this;
     }
@@ -18123,7 +18254,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code shaving_deterministic_time_in_probing_search} to its default value. */
     public Builder clearShavingDeterministicTimeInProbingSearch() {
-      shavingDeterministicTimeInProbingSearch_ = 0.05;
+      shavingDeterministicTimeInProbingSearch_ = 0.15;
       hasShavingDeterministicTimeInProbingSearch_ = false;
       return this;
     }
@@ -18137,7 +18268,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code shaving_search_deterministic_time} to its default value. */
     public Builder clearShavingSearchDeterministicTime() {
-      shavingSearchDeterministicTime_ = 0.1;
+      shavingSearchDeterministicTime_ = 0.3;
       hasShavingSearchDeterministicTime_ = false;
       return this;
     }
@@ -18296,6 +18427,48 @@ public class SatParameters implements ProtoMessage {
       return this;
     }
 
+    /** Sets {@code lb_tree_search_num_initial_restarts}. */
+    public Builder setLbTreeSearchNumInitialRestarts(int value) {
+      lbTreeSearchNumInitialRestarts_ = value;
+      hasLbTreeSearchNumInitialRestarts_ = true;
+      return this;
+    }
+
+    /** Resets {@code lb_tree_search_num_initial_restarts} to its default value. */
+    public Builder clearLbTreeSearchNumInitialRestarts() {
+      lbTreeSearchNumInitialRestarts_ = 10;
+      hasLbTreeSearchNumInitialRestarts_ = false;
+      return this;
+    }
+
+    /** Sets {@code lb_tree_search_num_dives}. */
+    public Builder setLbTreeSearchNumDives(int value) {
+      lbTreeSearchNumDives_ = value;
+      hasLbTreeSearchNumDives_ = true;
+      return this;
+    }
+
+    /** Resets {@code lb_tree_search_num_dives} to its default value. */
+    public Builder clearLbTreeSearchNumDives() {
+      lbTreeSearchNumDives_ = 2;
+      hasLbTreeSearchNumDives_ = false;
+      return this;
+    }
+
+    /** Sets {@code lb_tree_search_use_resolution}. */
+    public Builder setLbTreeSearchUseResolution(boolean value) {
+      lbTreeSearchUseResolution_ = value;
+      hasLbTreeSearchUseResolution_ = true;
+      return this;
+    }
+
+    /** Resets {@code lb_tree_search_use_resolution} to its default value. */
+    public Builder clearLbTreeSearchUseResolution() {
+      lbTreeSearchUseResolution_ = true;
+      hasLbTreeSearchUseResolution_ = false;
+      return this;
+    }
+
     /** Sets {@code binary_search_num_conflicts}. */
     public Builder setBinarySearchNumConflicts(int value) {
       binarySearchNumConflicts_ = value;
@@ -18403,7 +18576,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code feasibility_jump_batch_dtime} to its default value. */
     public Builder clearFeasibilityJumpBatchDtime() {
-      feasibilityJumpBatchDtime_ = 0.1;
+      feasibilityJumpBatchDtime_ = 0.3;
       hasFeasibilityJumpBatchDtime_ = false;
       return this;
     }
@@ -18517,6 +18690,20 @@ public class SatParameters implements ProtoMessage {
     public Builder clearViolationLsPerturbationPeriod() {
       violationLsPerturbationPeriod_ = 100;
       hasViolationLsPerturbationPeriod_ = false;
+      return this;
+    }
+
+    /** Sets {@code violation_ls_compound_move_probability}. */
+    public Builder setViolationLsCompoundMoveProbability(double value) {
+      violationLsCompoundMoveProbability_ = value;
+      hasViolationLsCompoundMoveProbability_ = true;
+      return this;
+    }
+
+    /** Resets {@code violation_ls_compound_move_probability} to its default value. */
+    public Builder clearViolationLsCompoundMoveProbability() {
+      violationLsCompoundMoveProbability_ = 0.5;
+      hasViolationLsCompoundMoveProbability_ = false;
       return this;
     }
 
@@ -18679,7 +18866,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code shared_tree_split_min_dtime} to its default value. */
     public Builder clearSharedTreeSplitMinDtime() {
-      sharedTreeSplitMinDtime_ = 0.1;
+      sharedTreeSplitMinDtime_ = 0.3;
       hasSharedTreeSplitMinDtime_ = false;
       return this;
     }
@@ -18833,7 +19020,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code lns_initial_deterministic_limit} to its default value. */
     public Builder clearLnsInitialDeterministicLimit() {
-      lnsInitialDeterministicLimit_ = 0.1;
+      lnsInitialDeterministicLimit_ = 0.5;
       hasLnsInitialDeterministicLimit_ = false;
       return this;
     }
@@ -19235,7 +19422,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code symmetry_detection_deterministic_time_limit} to its default value. */
     public Builder clearSymmetryDetectionDeterministicTimeLimit() {
-      symmetryDetectionDeterministicTimeLimit_ = 1.0;
+      symmetryDetectionDeterministicTimeLimit_ = 3.0;
       hasSymmetryDetectionDeterministicTimeLimit_ = false;
       return this;
     }
@@ -19405,6 +19592,20 @@ public class SatParameters implements ProtoMessage {
     public Builder clearAddZeroHalfCuts() {
       addZeroHalfCuts_ = true;
       hasAddZeroHalfCuts_ = false;
+      return this;
+    }
+
+    /** Sets {@code add_flow_path_cuts}. */
+    public Builder setAddFlowPathCuts(boolean value) {
+      addFlowPathCuts_ = value;
+      hasAddFlowPathCuts_ = true;
+      return this;
+    }
+
+    /** Resets {@code add_flow_path_cuts} to its default value. */
+    public Builder clearAddFlowPathCuts() {
+      addFlowPathCuts_ = true;
+      hasAddFlowPathCuts_ = false;
       return this;
     }
 
@@ -19772,20 +19973,6 @@ public class SatParameters implements ProtoMessage {
       return this;
     }
 
-    /** Sets {@code mip_scale_to_max_bound}. */
-    public Builder setMipScaleToMaxBound(boolean value) {
-      mipScaleToMaxBound_ = value;
-      hasMipScaleToMaxBound_ = true;
-      return this;
-    }
-
-    /** Resets {@code mip_scale_to_max_bound} to its default value. */
-    public Builder clearMipScaleToMaxBound() {
-      mipScaleToMaxBound_ = false;
-      hasMipScaleToMaxBound_ = false;
-      return this;
-    }
-
     /** Sets {@code mip_scale_for_precision}. */
     public Builder setMipScaleForPrecision(boolean value) {
       mipScaleForPrecision_ = value;
@@ -19837,7 +20024,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code shared_tree_worker_min_dtime_before_sync} to its default value. */
     public Builder clearSharedTreeWorkerMinDtimeBeforeSync() {
-      sharedTreeWorkerMinDtimeBeforeSync_ = 2.0;
+      sharedTreeWorkerMinDtimeBeforeSync_ = 6.0;
       hasSharedTreeWorkerMinDtimeBeforeSync_ = false;
       return this;
     }
@@ -19851,7 +20038,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code lns_initial_presolve_deterministic_limit} to its default value. */
     public Builder clearLnsInitialPresolveDeterministicLimit() {
-      lnsInitialPresolveDeterministicLimit_ = 0.5;
+      lnsInitialPresolveDeterministicLimit_ = 1.5;
       hasLnsInitialPresolveDeterministicLimit_ = false;
       return this;
     }
@@ -19865,7 +20052,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code lns_max_presolve_deterministic_limit} to its default value. */
     public Builder clearLnsMaxPresolveDeterministicLimit() {
-      lnsMaxPresolveDeterministicLimit_ = 10.0;
+      lnsMaxPresolveDeterministicLimit_ = 30.0;
       hasLnsMaxPresolveDeterministicLimit_ = false;
       return this;
     }
@@ -19963,7 +20150,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code mip_max_valid_magnitude} to its default value. */
     public Builder clearMipMaxValidMagnitude() {
-      mipMaxValidMagnitude_ = 1e20;
+      mipMaxValidMagnitude_ = 1e25;
       hasMipMaxValidMagnitude_ = false;
       return this;
     }
@@ -20007,20 +20194,6 @@ public class SatParameters implements ProtoMessage {
     public Builder clearMipPresolveLevel() {
       mipPresolveLevel_ = 2;
       hasMipPresolveLevel_ = false;
-      return this;
-    }
-
-    /** Sets {@code mip_use_tight_bounds}. */
-    public Builder setMipUseTightBounds(boolean value) {
-      mipUseTightBounds_ = value;
-      hasMipUseTightBounds_ = true;
-      return this;
-    }
-
-    /** Resets {@code mip_use_tight_bounds} to its default value. */
-    public Builder clearMipUseTightBounds() {
-      mipUseTightBounds_ = true;
-      hasMipUseTightBounds_ = false;
       return this;
     }
 

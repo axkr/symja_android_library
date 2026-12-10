@@ -438,8 +438,13 @@ public class LinearProgramming extends AbstractFunctionEvaluator {
   static IExpr solveWithORTools(ISymbol head, double[] objective,
       Collection<LinearConstraint> constraints, boolean nonNegative, boolean[] integer,
       EvalEngine engine) {
-    return resultList(head, solveORTools(objective, constraints, nonNegative, integer), integer,
-        engine);
+    ILinearOptimizer.Result result = solveORTools(objective, constraints, nonNegative, integer);
+    if (result.status == ILinearOptimizer.Status.UNBOUNDED) {
+      // This problem is unbounded.
+      Errors.printMessage(head, "lpsub", F.CEmptyList, engine);
+      return F.constantArray(S.Indeterminate, objective.length);
+    }
+    return resultList(head, result, integer, engine);
   }
 
   /** Minimize <code>objective . x</code> subject to <code>constraints</code> with OR-Tools. */
