@@ -9604,12 +9604,22 @@ public class S {
 
   /**
    * Duration(x) - TODO describe `Duration`.
-   * 
+   *
    * @see <a href=
    *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Duration.md">Duration
    *      documentation</a>
    */
   public final static IBuiltInSymbol Duration = S.initFinalSymbol("Duration", ID.Duration);
+
+  /**
+   * DwarfPlanetData("name", "property") - physical and orbital properties of a dwarf planet.
+   *
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DwarfPlanetData.md">DwarfPlanetData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DwarfPlanetData =
+      S.initFinalSymbol("DwarfPlanetData", ID.DwarfPlanetData);
 
   public final static IBuiltInSymbol Dynamic = S.initFinalSymbol("Dynamic", ID.Dynamic);
 
@@ -24980,6 +24990,16 @@ public class S {
    */
   public final static IBuiltInSymbol PlanarGraphQ =
       S.initFinalSymbol("PlanarGraphQ", ID.PlanarGraphQ);
+
+  /**
+   * PlanetaryMoonData("name", "property") - physical and orbital properties of a planetary moon.
+   *
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PlanetaryMoonData.md">PlanetaryMoonData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PlanetaryMoonData =
+      S.initFinalSymbol("PlanetaryMoonData", ID.PlanetaryMoonData);
 
   /**
    * PlanetData(x) - TODO describe `PlanetData`.

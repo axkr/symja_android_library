@@ -99,16 +99,6 @@
 
 	<repositories>
 		<repository>
-			<id>orekit</id>
-			<url>https://packages.orekit.org/repository/maven-snapshots/</url>
-			<releases>
-				<enabled>false</enabled>
-			</releases>
-			<snapshots>
-				<enabled>true</enabled>
-			</snapshots>
-		</repository>
-		<repository>
 			<id>maven-central-snapshots</id>
 			<url>https://central.sonatype.com/repository/maven-snapshots/</url>
 			<layout>default</layout>
@@ -345,7 +335,7 @@
 			<dependency>
 				<groupId>org.orekit</groupId>
 				<artifactId>orekit</artifactId>
-				<version>14.0-SNAPSHOT</version>
+				<version>14.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.jsoup</groupId>
