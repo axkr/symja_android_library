@@ -2956,7 +2956,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (maxRootsOption.isInfinity()) {
           maxRoots = Integer.MAX_VALUE;
         } else if (maxRootsOption.isAutomatic()) {
-          maxRoots = 1000;
+          maxRoots = Integer.MAX_VALUE;
         } else {
           // The value `1` of the `2` options is not a positive integer, Infinity or Automatic
           return Errors.printMessage(ast.topHead(), "maxrts", F.List(maxRootsOption, S.MaxRoots));
@@ -3010,8 +3010,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               // request to enumerate ten of them. S#Primes is always enumerated - the parametric
               // family is over the integers and its members aren't generally prime.
               boolean allowParametricSolution = domain == S.Integers //
-                  && (maxRootsOption.isAutomatic() || maxRootsOption.isInfinity()
-                      || maxRootsOption.equals(F.C1000));
+                  && (maxRootsOption.isAutomatic() || maxRootsOption.isInfinity());
               IExpr integersResult = solveIntegers(ast, equationVariables, variables, maxRoots,
                   domain, allowParametricSolution, options.method(), engine);
               if (integersResult.isNIL() && domain == S.Integers) {
@@ -6111,8 +6110,12 @@ public class Solve extends AbstractFunctionOptionEvaluator {
 
         if (OptimizationMethod.useORTools(ast.topHead(), method,
             IIntegerConstraintSolver.isAvailable(), engine)) {
+          // the CP-SAT search isn't proved to be complete: all the solutions aren't enumerated
           IAST resultList = IIntegerConstraintSolver.get().solve(equationsAndInequations,
-              equationVariables, userDefinedVariables, maximumNumberOfResults, domain,
+              equationVariables, userDefinedVariables,
+              maximumNumberOfResults == Integer.MAX_VALUE ? ChocoConvert.UNPROVED_RESULT_LIMIT
+                  : maximumNumberOfResults,
+              domain,
               ChocoConvert.CHOCO_MIN_VALUE, ChocoConvert.CHOCO_MAX_VALUE, engine);
           if (resultList.isPresent()) {
             if (resultList.isEmpty()) {
@@ -6859,7 +6862,26 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
     }
     EvalAttributes.sort(solutions);
+    // MaxRoots limits the number of all the solutions, not the one of each branch
+    int maxRoots = maxRootsOf(withOptions);
+    if (maxRoots > 0 && solutions.argSize() > maxRoots) {
+      return solutions.subList(1, maxRoots + 1);
+    }
     return solutions;
+  }
+
+  /**
+   * The positive integer value of the {@link S#MaxRoots} option of the call, or <code>-1</code>.
+   */
+  private static int maxRootsOf(IAST withOptions) {
+    for (int i = withOptions.argSize(); i > 1; i--) {
+      IExpr option = withOptions.get(i);
+      if (option.isRuleAST() && option.first() == S.MaxRoots) {
+        int value = option.second().toIntDefault();
+        return value > 0 ? value : -1;
+      }
+    }
+    return -1;
   }
 
   /** Whether the system of equations has a disjunction of conditions. */
@@ -6953,14 +6975,25 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       Errors.printIfunMessage(S.Solve);
     }
     IAST equations = equationsOf(system);
-    return ((IAST) result).select(solution -> {
+    // a root of the rewritten polynomial is listed once: its multiplicity there isn't one of the
+    // original equations
+    IASTAppendable distinct = F.ListAlloc(result.argSize());
+    for (IExpr solution : (IAST) result) {
+      if (distinct.contains(solution)) {
+        continue;
+      }
+      boolean holds = true;
       for (IExpr equation : equations) {
         if (engine.evalQuiet(equation.replaceAll((IAST) solution).orElse(equation)).isFalse()) {
-          return false;
+          holds = false;
+          break;
         }
       }
-      return true;
-    });
+      if (holds) {
+        distinct.append(solution);
+      }
+    }
+    return distinct;
   }
 
   /** The number of choices of the extremal arguments which {@link #solveCases} tries. */

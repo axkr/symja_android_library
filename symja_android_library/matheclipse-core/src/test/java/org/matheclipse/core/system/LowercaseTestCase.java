@@ -38230,9 +38230,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Rationalize(6.75 + I*0.25)", //
         "27/4+I*1/4");
 
-    // literals of no more digits than a machine number are machine numbers
+    // literals of no more digits than a machine number are machine numbers; parts too small for
+    // a fraction keep the number as it is
     check("Rationalize(0.000000000008854187817 + I*0.00000125663706)", //
-        "8854187817/1000000000000000000000+I*62831853/50000000000000");
+        "8.85419*10^-12+I*1.25664*10^-6");
   }
 
   @Test

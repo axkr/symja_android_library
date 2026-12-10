@@ -630,6 +630,42 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{}");
     check("Solve(-3<=t<=3 && t<Abs(t-1)^2-1, t, Integers)", //
         "{{t->-3},{t->-2},{t->-1}}");
+    // the double root of the rewritten t^2+t^4 is one root of the original equation
+    check("Solve(Abs(t)^2+t^4==0, t)", //
+        "{{t->0}}");
+  }
+
+  /**
+   * The constraints bound the variables beyond the default search box: the bounds are proved by
+   * propagation and searched as a whole.
+   */
+  @Test
+  public void testSolveIntegersProvedBounds() {
+    check("Solve(a*b==90000 && a>20000 && b>0, {a,b}, Integers)", //
+        "{{a->22500,b->4},{a->30000,b->3},{a->45000,b->2},{a->90000,b->1}}");
+    check("Solve(a*b==-90000 && a<-20000 && b>0, {a,b}, Integers)", //
+        "{{a->-90000,b->1},{a->-45000,b->2},{a->-30000,b->3},{a->-22500,b->4}}");
+    check("Solve(a*b==90000 && a>20000 && b>0 && a-b==89999, {a,b}, Integers)", //
+        "{{a->90000,b->1}}");
+    check("Solve(a*b==90001 && a>20000 && 1<b<4, {a,b}, Integers)", //
+        "{}");
+  }
+
+  /**
+   * By default every solution of a bounded integer system is returned; MaxRoots limits the number
+   * of all the solutions, also of a disjunction.
+   */
+  @Test
+  public void testSolveIntegersMaxRoots() {
+    check("Options(Solve, MaxRoots)", //
+        "{MaxRoots->Infinity}");
+    check("Length(Solve(-20<=a<=20 && -20<=b<=20, {a,b}, Integers))", //
+        "1681");
+    check("Length(Solve(-20<=a<=20 && -20<=b<=20 && (a>0||b>0), {a,b}, Integers))", //
+        "1240");
+    check(
+        "Length(Solve(-20<=a<=20 && -20<=b<=20 && (a>0||b>0), {a,b}, Integers, MaxRoots->1000))", //
+        "1000");
   }
 
   @Test

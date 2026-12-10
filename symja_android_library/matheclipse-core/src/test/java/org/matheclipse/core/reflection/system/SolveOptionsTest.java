@@ -81,7 +81,7 @@ public class SolveOptionsTest extends ExprEvaluatorTestCase {
         SolveOptions.of(SolveOptions.FIND_INSTANCE_KEYS, new IExpr[] {S.False});
     assertSame(S.False, options.generateConditions());
     assertSame(S.Automatic, options.method());
-    assertEquals(F.C1000, options.maxRoots());
+    assertEquals(F.CInfinity, options.maxRoots());
     assertEquals(F.C0, options.modulus());
     assertSame(S.Automatic, options.workingPrecision());
   }
@@ -225,7 +225,7 @@ public class SolveOptionsTest extends ExprEvaluatorTestCase {
     assertSame(S.False, options.quartics());
     assertEquals(F.ZZ(30), options.workingPrecision());
     // Reduce declares neither MaxRoots nor GenerateConditions
-    assertEquals(F.C1000, options.maxRoots());
+    assertEquals(F.CInfinity, options.maxRoots());
     assertSame(S.True, options.generateConditions());
   }
 
