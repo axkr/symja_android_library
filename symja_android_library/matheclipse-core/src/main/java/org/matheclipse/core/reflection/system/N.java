@@ -710,6 +710,16 @@ public final class N extends AbstractCoreFunctionEvaluator {
     final int attributes =
         ast.head().isSymbol() ? ((ISymbol) ast.head()).getAttributes() : ISymbol.NOATTRIBUTE;
     IASTMutable inner = null;
+    if (ast.head().isAST()) {
+      // the head of a curried call: g(1/2)[1/3] is g(0.5)[0.333...]; the head keeps its own
+      // attributes, the order of Derivative(3)[f] stays exact
+      final IExpr head = ast.head();
+      final IExpr numeric = evalNumeric(head, engine);
+      if (numeric != head && numeric.isPresent()) {
+        inner = ast.copy();
+        inner.set(0, numeric);
+      }
+    }
     for (int i = 1; i < ast.size(); i++) {
       final IExpr arg = ast.get(i);
       if (arg.isAST() && !isHeld(attributes, i)) {

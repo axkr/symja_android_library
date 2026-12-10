@@ -1710,8 +1710,76 @@ public class FileFunctions {
       }
     }
 
+    /**
+     * The format symbol a string names, <code>"Word"</code> is <code>Word</code>, or the argument
+     * itself.
+     */
+    static IExpr formatSymbol(IExpr arg) {
+      if (arg.isString()) {
+        switch (arg.toString()) {
+          case "Byte":
+            return S.Byte;
+          case "Character":
+            return S.Character;
+          case "Expression":
+            return S.Expression;
+          case "Number":
+            return S.Number;
+          case "Real":
+            return S.Real;
+          case "Record":
+            return S.Record;
+          case "String":
+            return S.String;
+          case "Word":
+            return S.Word;
+          default:
+        }
+      } else if (arg.isAST(S.Hold, 2)) {
+        IExpr held = formatSymbol(arg.first());
+        return held != arg.first() ? F.Hold(held) : arg;
+      }
+      return arg;
+    }
+
+    /**
+     * Test if <code>format</code> is a valid format of <code>Read</code> or <code>ReadList</code>:
+     * a format symbol or its name, held or not, or a list of them.
+     *
+     * @return <code>null</code> if it is valid, else the first invalid part
+     */
+    static IExpr invalidFormat(IExpr format) {
+      if (format.isList()) {
+        for (IExpr element : (IAST) format) {
+          IExpr invalid = invalidFormat(element);
+          if (invalid != null) {
+            return invalid;
+          }
+        }
+        return null;
+      }
+      IExpr symbol = formatSymbol(format);
+      if (symbol.isAST(S.Hold, 2)) {
+        symbol = symbol.first();
+      }
+      switch (symbol.isBuiltInSymbol() ? ((IBuiltInSymbol) symbol).ordinal() : -1) {
+        case ID.Byte:
+        case ID.Character:
+        case ID.Expression:
+        case ID.Number:
+        case ID.Real:
+        case ID.Record:
+        case ID.String:
+        case ID.Word:
+          return null;
+        default:
+          return format;
+      }
+    }
+
     static IExpr readTypeOrHold(IExpr arg, Reader reader, ReadOptions options, EvalEngine engine)
         throws IOException {
+      arg = formatSymbol(arg);
       if (arg.isAST(S.Hold, 2)) {
         IExpr holdArg = arg.first();
         if (!holdArg.isBuiltInSymbol()) {
@@ -2200,8 +2268,33 @@ public class FileFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1() instanceof InputStreamExpr && isReadable(ast.arg1(), engine)) {
-        return readListFromStream((InputStreamExpr) ast.arg1(), ast, engine);
+      final IExpr source = ast.arg1();
+      if (!source.isString() && !(source instanceof InputStreamExpr)
+          && !(source instanceof FileExpr) && SocketFunctions.entryOf(source) == null) {
+        // `1` is not string, InputStream[], or OutputStream[].
+        return Errors.printMessage(S.ReadList, "stream", F.list(source), engine);
+      }
+      if (ast.argSize() >= 2 && !ast.arg2().isRuleAST()
+          && (source.isString() || source instanceof InputStreamExpr)) {
+        // a File or a socket also reads a list of binary types like "Integer8"
+        final IExpr invalid = Read.invalidFormat(ast.arg2());
+        if (invalid != null) {
+          // `1` is not a valid format specification.
+          return Errors.printMessage(S.ReadList, "readf", F.list(invalid), engine);
+        }
+      }
+      if (source.isString() && Config.isFileSystemEnabled(engine)) {
+        // the name is resolved like any other one the user gives: against the session directory
+        // of a sandbox, which refuses one outside of it
+        final File file = FileSandbox.resolveRead(S.ReadList, source.toString(), engine);
+        if (file == null || !file.exists()) {
+          // Cannot open `1`.
+          Errors.printMessage(S.ReadList, "noopen", F.list(source), engine);
+          return S.$Failed;
+        }
+      }
+      if (source instanceof InputStreamExpr && isReadable(source, engine)) {
+        return readListFromStream((InputStreamExpr) source, ast, engine);
       }
       if (Config.isFileSystemEnabled(engine)) {
         try {
@@ -2221,7 +2314,8 @@ public class FileFunctions {
                 return Errors.printMessage(S.ReadList, "intnm", F.List(F.C3, ast), engine);
               }
             }
-            IExpr type = ast.isAST2() ? ast.arg2() : S.Expression;
+            // "String" is String
+            IExpr type = ast.isAST2() ? Read.formatSymbol(ast.arg2()) : S.Expression;
             if (type == S.Expression || type == S.String) {
               IASTAppendable result = F.ListAlloc();
               int counter = 0;

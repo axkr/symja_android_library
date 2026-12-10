@@ -4899,6 +4899,11 @@ public class Algebra {
         // a coefficient without a rational form is an expected outcome, not the user's message
         IExpr rationalized = engine.evalQuiet(F.Rationalize(ast.get(i)));
         if (!rationalized.isFree(x -> x.isInexactNumber(), false)) {
+          // a coefficient like 1.2345678 is no small fraction: the simplest one within its
+          // precision
+          rationalized = engine.evalQuiet(F.Rationalize(ast.get(i), F.C0));
+        }
+        if (!rationalized.isFree(x -> x.isInexactNumber(), false)) {
           return F.CD1;
         }
         exact.set(i, rationalized);

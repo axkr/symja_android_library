@@ -12,6 +12,7 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.hipparchus.linear.FieldMatrix;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.basic.ToggleFeature;
 import org.matheclipse.core.builtin.Algebra;
@@ -5064,13 +5065,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    *
    * @return {@link F#NIL} if a machine number isn't such a fraction
    */
-  private static IExpr rationalizeFaithfully(IAST terms, EvalEngine engine) {
+  private static @AllowNIL IExpr rationalizeFaithfully(IAST terms, EvalEngine engine) {
     boolean faithful = terms.forAllLeaves(x -> !x.isInexactNumber() || !x.isMachineNumber()
         || faithfulFraction((INumber) x, engine).isPresent(), 1);
     if (!faithful) {
       return F.NIL;
     }
-    return engine.evalQuiet(F.Rationalize(terms));
+    IExpr fractions = terms.replaceAll(x -> x.isInexactNumber() && x.isMachineNumber()
+        ? faithfulFraction((INumber) x, engine)
+        : F.NIL);
+    return engine.evalQuiet(F.Rationalize(fractions.orElse(terms)));
   }
 
   /**
@@ -5104,8 +5108,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    *
    * @return {@link F#NIL} if there is none
    */
-  private static IExpr faithfulFraction(INumber number, EvalEngine engine) {
-    IExpr fraction = engine.evalQuiet(F.Rationalize(number));
+  private static @AllowNIL IExpr faithfulFraction(INumber number, EvalEngine engine) {
+    // the last convergent within the machine precision, whether or not the number is near enough
+    // to it for Rationalize(number) to answer it
+    IExpr fraction;
+    try {
+      fraction = AbstractFractionSym.rationalize(number, Config.DOUBLE_EPSILON, true, true)
+          .orElse(number);
+    } catch (java.util.NoSuchElementException nsee) {
+      return F.NIL;
+    }
     return fraction.isNumber() && !fraction.isInexactNumber()
         && isNearestDouble(((INumber) fraction).reDoubleValue(), number.reDoubleValue())
         && isNearestDouble(((INumber) fraction).imDoubleValue(), number.imDoubleValue())
@@ -6904,6 +6916,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * <code>Solve(Abs(x-1)^2 + Abs(y-1)^2 == 4 &amp;&amp; ..., {x, y})</code>. The solutions are
    * checked with the original equations, so that <code>Abs(x)^2 == -4</code> has none.
    *
+   * <p>
+   * Over the reals, the integers, the rationals and the primes the rewritten system is equivalent
+   * to the original one, so its empty solution set proves that the original system has no solution
+   * either: <code>Solve(x &gt; Abs(x)^2, x, Integers)</code> is <code>{}</code>.
+   *
    * @return the solutions, <code>ast</code> itself if the rewritten system stays unsolved, or
    *         {@link F#NIL} if there is no such power
    */
@@ -6924,10 +6941,15 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IExpr result = engine.evaluate(ast.setAtCopy(1, rewritten));
+    final boolean realDomain = ast.argSize() >= 3 && (ast.arg3() == S.Reals
+        || ast.arg3() == S.Integers || ast.arg3() == S.Rationals || ast.arg3() == S.Primes);
+    if (realDomain && result.isEmptyList()) {
+      return result;
+    }
     if (!result.isListOfLists()) {
       return ast;
     }
-    if (!(ast.argSize() >= 3 && ast.arg3() == S.Reals)) {
+    if (!realDomain) {
       Errors.printIfunMessage(S.Solve);
     }
     IAST equations = equationsOf(system);

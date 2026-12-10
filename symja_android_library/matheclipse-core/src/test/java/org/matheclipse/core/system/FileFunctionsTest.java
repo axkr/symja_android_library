@@ -318,4 +318,41 @@ public class FileFunctionsTest extends ExprEvaluatorTestCase {
   }
 
 
+  @Test
+  public void testReadListFileSourcesAndSandbox(@org.junit.jupiter.api.io.TempDir Path root)
+      throws IOException {
+    boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;
+    Config.FILESYSTEM_ENABLED = true;
+    Path session = root.resolve("session");
+    Files.createDirectories(session);
+    Path bytes = session.resolve("rl-bytes.bin");
+    Files.write(bytes, new byte[] {9, (byte) 201});
+    Path lines = session.resolve("rl-lines.txt");
+    Files.writeString(lines, "first row\nsecond row\n");
+    Path outside = root.resolve("rl-outside.txt");
+    Files.writeString(outside, "hidden\n");
+    String bytesName = bytes.toString().replace("\\", "\\\\");
+    String linesName = lines.toString().replace("\\", "\\\\");
+    String outsideName = outside.toString().replace("\\", "\\\\");
+    try {
+      // a File reads binary types and the names of the text formats
+      check("ReadList(File(\"" + bytesName + "\"), {\"Integer8\", \"UnsignedInteger8\"})", //
+          "{9,201}");
+      check("ReadList(File(\"" + linesName + "\"), \"String\")", //
+          "{first row,second row}");
+
+      evaluator.getEvalEngine().setFileSandboxRoot(session);
+      // a relative name is resolved in the session directory
+      check("ReadList(\"rl-lines.txt\")===$Failed", //
+          "False");
+      // an existing file outside of the session directory is refused like a missing one
+      check("ReadList(\"" + outsideName + "\")", //
+          "$Failed");
+      check("ReadList(\"rl-missing.txt\")", //
+          "$Failed");
+    } finally {
+      evaluator.getEvalEngine().setFileSandboxRoot(null);
+      Config.FILESYSTEM_ENABLED = fileSystemEnabled;
+    }
+  }
 }

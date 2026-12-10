@@ -2805,9 +2805,11 @@ public class StructureFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.arg1().isSymbol()) {
-        return F.stringx(ast.arg1().toString());
+        // the name without its context: a`b`c is "c"
+        return F.stringx(((ISymbol) ast.arg1()).getSymbolName());
       }
-      return F.NIL;
+      // Argument `1` at position `2` is expected to be a symbol.
+      return Errors.printMessage(S.SymbolName, "sym", F.list(ast.arg1(), F.C1), engine);
     }
 
     @Override

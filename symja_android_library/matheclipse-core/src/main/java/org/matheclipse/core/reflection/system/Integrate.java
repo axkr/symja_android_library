@@ -790,10 +790,18 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {
-          if (xList.arg2().equals(xList.arg3()) && !xList.arg2().isDirectedInfinity()
+          if (xList.arg2().equals(xList.arg3())
+              && (!xList.arg2().isDirectedInfinity() || !arg1.isFree(xList.arg1(), true)
+                  || arg1.isZero())
               && !arg1.isDirectedInfinity() && !arg1.isIndeterminate()) {
-            // an interval of no width, whatever the integrand is
+            // an interval of no width, whatever the integrand is; over {x, Infinity, Infinity} only
+            // an integrand in x, a constant one is c*(Infinity-Infinity)
             return F.C0;
+          }
+          if (xList.arg2().equals(xList.arg3()) && xList.arg2().isDirectedInfinity()) {
+            // a constant over {x, Infinity, Infinity} - the message names the whole constant
+            // Integral of `1` does not converge on `2`.
+            return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
           }
           // Integrate(Derivative(n)[f][x], {x,a,b}) for an unknown function f stays unevaluated,
           // the fundamental theorem of calculus value f(b)-f(a) needs f' to be integrable on [a,b],
@@ -1033,6 +1041,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (arg1.equals(x)) {
         // Integrate[x_,x_Symbol] -> x^2 / 2
         return Times(F.C1D2, Power(arg1, F.C2));
+      }
+      IExpr partial = integratePartialDerivative(arg1, x);
+      if (partial.isPresent()) {
+        return partial;
+      }
+      IExpr product = integrateDerivativeOfProduct(arg1, x, engine);
+      if (product.isPresent()) {
+        return product;
       }
       if (arg1.isAST()) {
         final IAST fx = (IAST) arg1;
@@ -4649,6 +4665,94 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       // https://github.com/RuleBasedIntegration/Rubi/issues/12
       return F.Integrate(F.TrigToExp(arg1).eval(engine), x)//
           .eval(engine);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The antiderivative of a partial derivative <code>Derivative(n1,...,nm)[f][a1,...,am]</code> in
+   * <code>x</code>, where exactly one argument <code>aj</code> is <code>x</code> with an order
+   * <code>nj &gt; 0</code> and the other arguments and <code>f</code> are free of <code>x</code>:
+   * the same derivative with the order <code>nj - 1</code>.
+   *
+   * @return {@link F#NIL} if <code>expr</code> is no such derivative
+   */
+  private static @AllowNIL IExpr integratePartialDerivative(IExpr expr, IExpr x) {
+    final IAST[] derivative = expr.isDerivative();
+    if (derivative == null || derivative[2] == null) {
+      return F.NIL;
+    }
+    final IAST orders = derivative[0];
+    final IAST function = derivative[1];
+    final IAST call = derivative[2];
+    if (!function.isAST1() || !function.first().isFree(x, true)
+        || orders.argSize() != call.argSize()) {
+      return F.NIL;
+    }
+    int position = -1;
+    for (int i = 1; i < call.size(); i++) {
+      final IExpr arg = call.get(i);
+      if (arg.equals(x)) {
+        if (position > 0) {
+          return F.NIL;
+        }
+        position = i;
+      } else if (!arg.isFree(x, true)) {
+        return F.NIL;
+      }
+    }
+    if (position < 0 || !orders.get(position).isInteger()
+        || !((IInteger) orders.get(position)).isPositive()) {
+      return F.NIL;
+    }
+    final IASTMutable lowered = orders.copy();
+    lowered.set(position, orders.get(position).dec());
+    return call.apply(F.unaryAST1(lowered, function.first()));
+  }
+
+  /**
+   * The antiderivative of a sum which is the derivative of a product with an undefined function,
+   * <code>g'(x)*k(x) + g(x)*k'(x)</code> is the derivative of <code>g(x)*k(x)</code>. A candidate
+   * replaces one derivative factor of a term by its antiderivative; a candidate, or the sum of all
+   * of them, whose derivative is the integrand is the result.
+   *
+   * @return {@link F#NIL} if no candidate fits
+   */
+  private static @AllowNIL IExpr integrateDerivativeOfProduct(IExpr integrand, IExpr x,
+      EvalEngine engine) {
+    if (!integrand.isPlus() || integrand.argSize() > 8) {
+      return F.NIL;
+    }
+    final java.util.Set<IExpr> candidates = new java.util.LinkedHashSet<IExpr>();
+    for (IExpr term : (IAST) integrand) {
+      final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+      for (int i = 1; i < factors.size(); i++) {
+        final IExpr factor = factors.get(i);
+        final IAST[] derivative = factor.isDerivative();
+        if (derivative == null || derivative[2] == null || !derivative[1].isAST1()
+            || !derivative[1].first().isSymbol() || derivative[1].first().isBuiltInSymbol()) {
+          continue;
+        }
+        final IExpr antiderivative = integratePartialDerivative(factor, x);
+        if (antiderivative.isPresent()) {
+          candidates.add(engine.evaluate(factors.setAtCopy(i, antiderivative).oneIdentity1()));
+        }
+      }
+    }
+    if (candidates.isEmpty() || candidates.size() > 8) {
+      return F.NIL;
+    }
+    final java.util.List<IExpr> tries = new java.util.ArrayList<IExpr>(candidates);
+    if (candidates.size() > 1) {
+      tries.add(F.Plus(candidates.toArray(new IExpr[0])));
+    }
+    for (IExpr candidate : tries) {
+      engine.checkTimeLimit();
+      final IExpr difference =
+          engine.evaluate(F.Expand(F.Subtract(F.D(candidate, x), integrand)));
+      if (difference.isZero()) {
+        return engine.evaluate(candidate);
+      }
     }
     return F.NIL;
   }

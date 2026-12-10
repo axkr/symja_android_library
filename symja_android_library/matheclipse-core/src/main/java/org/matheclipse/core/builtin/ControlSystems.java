@@ -265,7 +265,8 @@ public class ControlSystems {
     IExpr tau = engine.evaluate(F.Subtract(den[0], num[0]));
     if (tau.isInexactNumber()) {
       // an inexact delay is written exactly; the rest of the element becomes inexact
-      tau = engine.evaluate(F.Rationalize(tau));
+      IExpr exact = engine.evaluate(F.Rationalize(tau));
+      tau = exact.isInexactNumber() ? engine.evaluate(F.Rationalize(tau, F.C0)) : exact;
       n = engine.evalN(n);
     }
     return new IExpr[] {n, d, tau, num[2]};

@@ -616,6 +616,22 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->1,y->4},{x->2,y->3},{x->3,y->2},{x->4,y->1}}");
   }
 
+  /**
+   * An even power of <code>Abs(u)</code> is the power of <code>u</code> over the reals and their
+   * subsets, so an empty solution set of the rewritten system is the answer.
+   */
+  @Test
+  public void testSolveSquaredAbsRealSubdomains() {
+    check("Solve(-3<=t<=3 && t>Abs(t)^2, t, Integers)", //
+        "{}");
+    check("Solve(-6<=t<=6 && -6<=s<=6 && Abs(t-s)^2+Abs(s)^2<1 && t!=s, {t,s}, Integers)", //
+        "{}");
+    check("Solve(Abs(t)^4 + 3 == 2*t, t, Reals)", //
+        "{}");
+    check("Solve(-3<=t<=3 && t<Abs(t-1)^2-1, t, Integers)", //
+        "{{t->-3},{t->-2},{t->-1}}");
+  }
+
   @Test
   public void testSolveAbs() {
     // Abs(...) is never negative -> no solution. Previously the backward substitution handed the

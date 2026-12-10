@@ -38172,9 +38172,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testRationalizeIssue1417() {
     // issue 1417
     check("Rationalize(0.00000000000000000000000000000091093835611) // InputForm", //
-        "91093835611/100000000000000000000000000000000000000000");
+        "9.1093835611`*^-31");
     check("Rationalize(0.00000000000000000000000000000091093835611`100) // InputForm", //
-        "9.1093835611`100*^-31");
+        "91093835611/100000000000000000000000000000000000000000");
   }
 
   /**
@@ -38185,15 +38185,14 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     ExprEvaluator exprEvaluator = new ExprEvaluator();
     IExpr result = exprEvaluator
         .eval("((Rationalize(0.000000000008854187817))*(Rationalize(0.00000125663706)))");
-    assertEquals(result.toString(), "556325027352134901/50000000000000000000000000000000000");
+    assertEquals(result.toString(), "1.11265*10^-17");
 
     result = exprEvaluator.eval(F.Sqrt(result));
-    assertEquals(result.toString(), "3/100000000000000000*Sqrt(61813891928014989/5)");
+    assertEquals(result.toString(), "3.33564*10^-9");
 
     result = exprEvaluator.eval(F.Divide(IntegerSym.valueOf(1), (result)));
-    // the literals are machine numbers, which Rationalize() makes exact
-    assertEquals(result.toString(), "100000000000000000/3*Sqrt(5/61813891928014989)"); // speed of
-                                                                                       // light
+    // the literals are machine numbers too small for an exact decimal fraction: they stay numbers
+    assertEquals(result.toString(), "2.99792*10^8"); // speed of light
   }
 
   /**
@@ -38204,7 +38203,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     ExprEvaluator exprEvaluator = new ExprEvaluator();
     IExpr result = exprEvaluator
         .eval("1/Sqrt((Rationalize(0.000000000008854187817))*(Rationalize(0.00000125663706)))");
-    assertEquals(result.toString(), "100000000000000000/3*Sqrt(5/61813891928014989)");
+    assertEquals(result.toString(), "2.99792*10^8");
   }
 
   /**
@@ -38221,8 +38220,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1/4+I*1/100000");
     check("Rationalize(0.00001 + I*0.00002)", //
         "1/100000+I*1/50000");
+    // a part which is no small fraction keeps the number as it is, like the real number does
     check("Rationalize(0.00000125663706 + I*0.00000125663706)", //
-        "62831853/50000000000000+I*62831853/50000000000000");
+        "1.25664*10^-6+I*1.25664*10^-6");
 
     // parts which the convergence method handles are unaffected
     check("Rationalize(0.25 + I*0.33333)", //
@@ -38293,7 +38293,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // "245850922/78256779");
 
     check("Rationalize(0.000000000008854187817)", //
-        "8854187817/1000000000000000000000");
+        "8.85419*10^-12");
     check("Rationalize(0.202898)", //
         "101449/500000");
 
@@ -38339,9 +38339,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testRationalizeArcTan() {
-    // the literals are machine numbers, which Rationalize() makes 3/10^20 and 4/10^20
+    // the literals are machine numbers too small for a fraction 3/10^20: Rationalize() leaves them
     check("ArcTan(Rationalize(0.00000000000000000003),Rationalize(0.00000000000000000004))", //
-        "ArcTan(4/3)");
+        "0.927295");
   }
 
   @Test
@@ -42471,6 +42471,155 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // TODO allow contexts
     // check("SymbolName(a`b`x)", "x");
 
+  }
+
+  @Test
+  public void testCurriedHeadNumeric() {
+    check("N(k(1/4)[1/5])", //
+        "k(0.25)[0.2]");
+    check("N(m(1/8)[1/2],12)", //
+        "m(0.125)[0.5]");
+    check("SetPrecision(k(1/3)[1/7], 8)", //
+        "k(0.33333333)[0.14285714]");
+    check("SetAccuracy(k(3)[x],4) // InputForm", //
+        "k(3`4.47712)[x]");
+    check("N(Derivative(2)[g][1/2])", //
+        "g''(0.5)");
+    check("N(f(1/2)[g(1/4)[1/8]])", //
+        "f(0.5)[g(0.25)[0.125]]");
+  }
+
+  @Test
+  public void testIntegratePartialDerivative() {
+    check("Integrate(Derivative(2,1)[k][t,w],t)", //
+        "Derivative(1,1)[k][t,w]");
+    check("Integrate(Derivative(1,0)[k][t,w],t)", //
+        "k(t,w)");
+    check("Integrate(Derivative(0,2)[k][t,w],w)", //
+        "Derivative(0,1)[k][t,w]");
+    check("Integrate(Derivative(0,1)[k][t,w],t)", //
+        "Integrate(Derivative(0,1)[k][t,w],t)");
+    check("Integrate(Derivative(1,1)[k][t,t],t)", //
+        "Integrate(Derivative(1,1)[k][t,t],t)");
+    check("Integrate(t,{t,Infinity,Infinity})", //
+        "0");
+    check("Integrate(g(t),{t,-Infinity,-Infinity})", //
+        "0");
+    check("Integrate(1,{t,Infinity,Infinity})", //
+        "Integrate(1,{t,Infinity,Infinity})");
+    check("Integrate(0,{t,-Infinity,-Infinity})", //
+        "0");
+    check("Integrate(c,{t,Infinity,Infinity})", //
+        "Integrate(c,{t,Infinity,Infinity})");
+    check("Integrate(Derivative(1,0,2)[k][t,c,w],t)", //
+        "Derivative(0,0,2)[k][t,c,w]");
+    check("Integrate(g'(t)*k(t)+g(t)*k'(t),t)", //
+        "g(t)*k(t)");
+    check("Integrate(g'(t)*k''(t)+g''(t)*k'(t),t)", //
+        "g'(t)*k'(t)");
+    check("Integrate(c*g'(t)*k(t)+c*g(t)*k'(t),t)", //
+        "c*g(t)*k(t)");
+    check("Integrate(g'(t)*k(t)-g(t)*k'(t),t)", //
+        "Integrate(k(t)*g'(t),t)-Integrate(g(t)*k'(t),t)");
+  }
+
+  @Test
+  public void testPolynomialGCDInexactCoefficients() {
+    // a coefficient which is no small fraction is replaced by the simplest one within its
+    // precision
+    check("PolynomialGCD(2.3456789*x^2-2.3456789,x-1)", //
+        "-1.0+x");
+    check("PolynomialGCD(0.7654321*x^2+0.7654321*x,0.2345671*x)", //
+        "x");
+  }
+
+  @Test
+  public void testLinearRecurrenceInitialValues() {
+    check("LinearRecurrence({1,2},{1,3,5},6)", //
+        "{1,3,5,11,21,43}");
+    check("LinearRecurrence({3,1},{1,2,2},{2,4})", //
+        "{2,2,8}");
+    check("LinearRecurrence({{{2,1},{1,0}}},{{1,1}},4)", //
+        "{{1,1},{3,1},{7,3},{17,7}}");
+    check("LinearRecurrence({{{1,1},{1,0}}},{{{1,0},{0,1}}},3)", //
+        "{\n{{1,0},\n {0,1}},\n{{1,1},\n {1,0}},{{2,1},{1,1}}}");
+    check("LinearRecurrence({2,t},{{1,0},{0,1}},4)", //
+        "{{1,0},{0,1},{t,2},{2*t,4+t}}");
+    check("Check(LinearRecurrence({{1,2},{3,4}},{1},{2,3}),fail)", //
+        "fail");
+    check("Check(LinearRecurrence({{{1,1},{1,0}}},{{1,0,0}},4),fail)", //
+        "fail");
+    // terms before the initial values: a matrix entry acts by its inverse
+    check("LinearRecurrence({{{2,1},{1,0}}},{{1,1}},{-1,1})", //
+        "{{-1,3},{1,-1},{1,1}}");
+    check("LinearRecurrence({2,t},{{1,0},{0,1}},{0,2})", //
+        "{{-2/t,1/t},{1,0},{0,1}}");
+    check("Check(LinearRecurrence({1,2,3},{1,1},{-1,1}),fail)", //
+        "fail");
+  }
+
+  @Test
+  public void testRationalizeArbitraryPrecision() {
+    check("Rationalize(N(13/9+10^-12,30))", //
+        "1.44444444444544444444444444444");
+    check("Rationalize(N(103/71,25))", //
+        "103/71");
+    check("Rationalize(N(22/7+10^-10,30))", //
+        "220000000007/70000000000");
+    check("Precision(Rationalize(N(Pi,40)))", //
+        "40");
+    check("Rationalize(N(Sqrt(2),30))", //
+        "1.41421356237309504880168872421");
+    check("Rationalize(N(Pi))", //
+        "3.14159");
+    check("Rationalize(-1.75`20)", //
+        "-7/4");
+    check("Rationalize(1.4142135623730951)", //
+        "1.4142135623730951");
+    check("Rationalize({0.25,1.4142135623730951,t})", //
+        "{1/4,1.41421,t}");
+    check("Rationalize(N(13/9+10^-12,30)*t+0.5)", //
+        "1/2+1.44444444444544444444444444444*t");
+    // a number far below 10^-p has no fraction; the other numbers are converted all the same
+    check("Head(Rationalize(N(Exp(-10^6),20)))", //
+        "Real");
+    check("Rationalize({N(Exp(-10^6),20),0.75})[[2]]", //
+        "3/4");
+    // a complex number is a fraction if both of its parts are
+    check("Rationalize(0.75+0.25*I)", //
+        "3/4+I*1/4");
+    check("Rationalize(N(Pi)+0.25*I)", //
+        "3.14159+I*0.25");
+    check("Rationalize(N(17/6+10^-11+I/8,30))", //
+        "850000000003/300000000000+I*1/8");
+  }
+
+  @Test
+  public void testReadListStringFormats() {
+    check("ReadList(StringToStream(\"3 4 xy\"), \"Word\")", //
+        "{3,4,xy}");
+    check("ReadList(StringToStream(\"u v\"), Hold(\"Word\"))", //
+        "{Hold(u),Hold(v)}");
+    check("ReadList(StringToStream(\"3 4 xy\"), {\"Word\", Hold(\"Expression\")})", //
+        "{{3,Hold(4*xy)}}");
+    check("Read(StringToStream(\"u v\"), \"Word\")", //
+        "u");
+    check("Check(ReadList({4,5}),fail)", //
+        "fail");
+    check("Check(ReadList(StringToStream(\"u v\"), w),fail)", //
+        "fail");
+  }
+
+  @Test
+  public void testSymbolNameNonSymbol() {
+    check("SymbolName(a`b`c)", //
+        "c");
+    check("SymbolName(E)", //
+        "E");
+    check("Check(SymbolName(g(t)),fail)", //
+        "fail");
+    check("Check(SymbolName(7),fail)", //
+        "fail");
   }
 
   @Test
