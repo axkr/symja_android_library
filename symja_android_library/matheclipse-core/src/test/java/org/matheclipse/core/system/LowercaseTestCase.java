@@ -34885,10 +34885,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{1,2,f1(0)}");
     check("f2(x_) := (t2 = x; 1 /; t2 > 4); f2(x_) := (t2 = -x; 2 /; t2 > 4); {f2(6), f2(-6)}", //
         "{1,2}");
-    // a condition which reads only the arguments: the later definition replaces the earlier one
+    // the same statements and the same condition: the later definition replaces the earlier one
     check("r1(x_) := (Null; 1 /; x > 0); r1(x_) := (Null; 2 /; x > 0);" //
         + "{r1(1), Length(DownValues(r1))}", //
         "{2,1}");
+    // other statements, or none, make a second definition
+    check("r2(x_) := (u2 = 1; 1 /; x > 0); r2(x_) := (u2 = 2; 2 /; x > 0);" //
+        + "{r2(1), Length(DownValues(r2))}", //
+        "{1,2}");
+    check("r3(x_) := (Null; 1 /; x > 0); r3(x_) := 2 /; x > 0;" //
+        + "{r3(1), Length(DownValues(r3))}", //
+        "{1,2}");
     // an immediate value is not conditional
     check("xv = Unevaluated(Null; 5 /; False); xv", //
         "5/;False");
@@ -34903,6 +34910,45 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // also when every option is set
     check("Count({q, q}, q, Infinity, {}, Heads -> False)", //
         "2");
+    // in the place of a level specification, a count or a head, an empty list or a list of
+    // rules is a list of options
+    check("Cases({r, s, r}, r, {})", //
+        "{r,r}");
+    check("Count({r, s, r}, r, {})", //
+        "2");
+    check("MemberQ({s}, s, {})", //
+        "True");
+    check("FreeQ(g(s), g, {Heads -> False})", //
+        "True");
+    check("FreeQ(g(s), g, {0, 1}, {Heads -> False})", //
+        "True");
+    check("FreeQ(g(s), g, {})", //
+        "False");
+    check("DeleteCases({r, s}, s, {})", //
+        "{r}");
+    check("DeleteCases({r, s}, s, {1}, {})", //
+        "{r}");
+    check("Level({r, s}, {1}, {})", //
+        "{r,s}");
+    check("Position(g(s), g, {0, 1}, {Heads -> False})", //
+        "{}");
+    check("Position(g(s), g, {0, 1}, 1, {Heads -> False})", //
+        "{}");
+    check("Map(g, {r, s}, {})", //
+        "{g(r),g(s)}");
+    // a list of options in a variable, and empty lists inside a list of options
+    check("opts = {}; hopts = {Heads -> False};" //
+        + "{Cases({r, s}, s, opts), DeleteCases({r, s}, s, opts), FreeQ(g(s), g, hopts)}", //
+        "{{s},{r},True}");
+    check("DeleteCases({r, s}, s, {Heads -> True, {}})", //
+        "{r}");
+    check("FreeQ(g(s), g, {Heads -> False, {}})", //
+        "True");
+    // an empty list of options keeps a sparse array sparse
+    check("Map(g, SparseArray({2 -> 5}, 3), {}) // Normal", //
+        "{g(0),g(5),g(0)}");
+    check("Head(Map(g, SparseArray({2 -> 5}, 3), {}))", //
+        "SparseArray");
   }
 
   @Test
@@ -34927,6 +34973,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // equal for real z > 7^(1/3) only: the logarithms differ by 2*Pi*I off the real line
     check("PossibleZeroQ(RootSum(#^3 - 7 &, Log(z - #) &) - Log(z^3 - 7))", //
         "False");
+    // a difference below the machine precision
+    check("PossibleZeroQ(RootSum(#^3 - 4*# + 2 &, Function({v}, Log(z - v))) " //
+        + "- RootSum(#^3 - 4*# + 2 &, Log(z - #) &) + z/10^19)", //
+        "False");
+    check("PossibleZeroQ(RootSum(#^3 - 4*# + 2 &, Function({v}, Log(z - v))) " //
+        + "- RootSum(#^3 - 4*# + 2 &, Log(z - #) &))", //
+        "True");
+    // a machine number has no more digits to confirm the zero with
+    check("PossibleZeroQ(Sqrt(3.0)*RootSum(#^3 - 4*# + 2 &, Function({v}, Log(z - v))) " //
+        + "- Sqrt(3)*RootSum(#^3 - 4*# + 2 &, Log(z - #) &))", //
+        "True");
   }
 
   @Test

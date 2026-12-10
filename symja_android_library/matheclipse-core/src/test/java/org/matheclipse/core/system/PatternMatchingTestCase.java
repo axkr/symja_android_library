@@ -780,12 +780,15 @@ public class PatternMatchingTestCase {
         "a");
     check("g[0]", //
         "a");
+    // statements which differ make a second rule; the first one still returns a
     check("g[x_] := Block[{}, Print[a]; x /; x != 0]", //
         "");
     check("g[1]", //
-        "1");
+        "a");
     check("g[0]", //
-        "g[0]");
+        "a");
+    check("Length[DownValues[g]]", //
+        "2");
     check("f[x_,y_]:=Block[{w = False}, {x,y} /; TrueQ[w]]", //
         "");
     check("f[a,b]", //
@@ -806,12 +809,15 @@ public class PatternMatchingTestCase {
         "a");
     check("g[0]", //
         "a");
+    // statements which differ make a second rule; the first one still returns a
     check("g[x_] := Module[{}, Print[a]; x /; x != 0]", //
         "");
     check("g[1]", //
-        "1");
+        "a");
     check("g[0]", //
-        "g[0]");
+        "a");
+    check("Length[DownValues[g]]", //
+        "2");
 
     check("f[x_,y_]:=Module[{w = False}, {x,y} /; TrueQ[w]]", //
         "");
@@ -833,12 +839,15 @@ public class PatternMatchingTestCase {
         "a");
     check("g[0]", //
         "a");
+    // statements which differ make a second rule; the first one still returns a
     check("g[x_] := With[{}, Print[a]; x /; x != 0]", //
         "");
     check("g[1]", //
-        "1");
+        "a");
     check("g[0]", //
-        "g[0]");
+        "a");
+    check("Length[DownValues[g]]", //
+        "2");
     check("f[x_,y_]:=With[{w = False}, {x,y} /; TrueQ[w]]", //
         "");
     check("f[a,b]", //

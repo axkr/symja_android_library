@@ -42,7 +42,8 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
    * @return
    */
   private static int determineArgumentOptions(IExpr[] options, IAST ast, int argSize,
-      int[] expectedArgSize, IBuiltInSymbol[] optionSymbol, EvalEngine engine) {
+      int[] expectedArgSize, IBuiltInSymbol[] optionSymbol, int emptyOptionListPosition,
+      EvalEngine engine) {
     int minNumberOfArgs = 1;
     // the number of arguments past which nothing can be positional any more. A function which
     // takes any number of arguments keeps Integer.MAX_VALUE here, which is what stops the scan
@@ -67,7 +68,8 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
     IAST listOfRules;
     // an empty list past the last positional argument is read even when every option is set
     while (argSize > minNumberOfArgs && evaled && (counter < optionSymbol.length
-        || (argSize > maxNumberOfArgs && ast.get(argSize).isEmptyList()))) {
+        || (isEmptyOptionList(ast.get(argSize), argSize, maxNumberOfArgs,
+            emptyOptionListPosition)))) {
       IExpr arg = ast.get(argSize);
 
       // check that arg has the correct options format:
@@ -122,8 +124,9 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
           // the list is one argument, however many options it sets
           argSize--;
         }
-      } else if (arg.isEmptyList() && argSize > maxNumberOfArgs) {
-        // past the last positional argument an empty list can only be an empty list of options
+      } else if (isEmptyOptionList(arg, argSize, maxNumberOfArgs, emptyOptionListPosition)) {
+        // past the last positional argument, or where no argument is an empty list, an empty list
+        // can only be an empty list of options
         argSize--;
       } else {
         evaled = false;
@@ -172,6 +175,47 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
     }
   }
 
+  private static boolean isEmptyOptionList(IExpr arg, int position, int maxNumberOfArgs,
+      int emptyOptionListPosition) {
+    return arg.isEmptyList()
+        && (position > maxNumberOfArgs || position >= emptyOptionListPosition);
+  }
+
+  /**
+   * <code>ast</code> with an empty list or a list of options as its last argument, at position
+   * <code>from</code> or later, replaced by the options it holds: in the place of an optional
+   * argument like a level specification such a list is a list of options.
+   * <code>FreeQ(expr, form, {Heads -&gt; False})</code> is <code>FreeQ(expr, form,
+   * Heads -&gt; False)</code>. A symbol as the last argument is evaluated, as a function which holds
+   * its arguments would not see the list of options it stands for.
+   *
+   * @param ast the function call
+   * @param from the first position of an optional argument
+   * @param engine the evaluation engine
+   * @return <code>ast</code> itself if its last argument is no such list
+   */
+  public static IAST spliceOptionList(IAST ast, int from, EvalEngine engine) {
+    final int last = ast.argSize();
+    if (last < from) {
+      return ast;
+    }
+    IExpr lastArg = ast.get(last);
+    if (lastArg.isSymbol()) {
+      lastArg = engine.evaluate(lastArg);
+    }
+    if (!lastArg.isList()) {
+      return ast;
+    }
+    // the rules of nested lists, without the empty lists among them
+    IASTAppendable rules = F.ListAlloc(lastArg.argSize());
+    if (!appendOptionRules((IAST) lastArg, rules)) {
+      return ast;
+    }
+    IASTAppendable result = ast.removeAtClone(last);
+    result.appendArgs(rules);
+    return result;
+  }
+
   /**
    * The rules of a list of options, which may hold lists of options itself:
    * <code>{a -&gt; 1, {b -&gt; 2, {c -&gt; 3}}}</code>.
@@ -210,8 +254,21 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
    */
   public static int determineOptions(IExpr[] options, IAST ast, int argSize, int[] expectedArgSize,
       IBuiltInSymbol[] optionSymbol, EvalEngine engine) {
-    argSize =
-        determineArgumentOptions(options, ast, argSize, expectedArgSize, optionSymbol, engine);
+    return determineOptions(options, ast, argSize, expectedArgSize, optionSymbol,
+        Integer.MAX_VALUE, engine);
+  }
+
+  /**
+   * Determine the options from the last arguments of <code>ast</code> or from the default options.
+   *
+   * @param emptyOptionListPosition the first position at which an empty list as the last argument
+   *        is an empty list of options, see {@link IFunctionEvaluator#emptyOptionListPosition()}
+   * @see #determineOptions(IExpr[], IAST, int, int[], IBuiltInSymbol[], EvalEngine)
+   */
+  public static int determineOptions(IExpr[] options, IAST ast, int argSize, int[] expectedArgSize,
+      IBuiltInSymbol[] optionSymbol, int emptyOptionListPosition, EvalEngine engine) {
+    argSize = determineArgumentOptions(options, ast, argSize, expectedArgSize, optionSymbol,
+        emptyOptionListPosition, engine);
 
     determineDefaultOptions(options, ast, optionSymbol, engine);
     return argSize;

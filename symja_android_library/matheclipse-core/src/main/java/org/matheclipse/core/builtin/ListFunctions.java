@@ -1807,6 +1807,18 @@ public final class ListFunctions {
    */
   private static final class Cases extends AbstractCoreFunctionOptionEvaluator {
 
+    @Override
+    public int emptyOptionListPosition() {
+      // no level specification is an empty list
+      return 3;
+    }
+
+    @Override
+    public IExpr evaluate(IAST ast, EvalEngine engine) {
+      // Cases holds its arguments: a list of options in a variable is only seen evaluated
+      return super.evaluate(AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine), engine);
+    }
+
     private static class CasesPatternMatcherFunctor implements Function<IExpr, IExpr> {
       protected final IPatternMatcher matcher;
       protected IASTAppendable resultCollection;
@@ -2733,6 +2745,12 @@ public final class ListFunctions {
    * </pre>
    */
   private static final class Count extends AbstractFunctionOptionEvaluator {
+
+    @Override
+    public int emptyOptionListPosition() {
+      // no level specification is an empty list
+      return 3;
+    }
     private static class CountFunctor implements Function<IExpr, IExpr> {
       protected final IPatternMatcher matcher;
       protected int counter;
@@ -2784,7 +2802,7 @@ public final class ListFunctions {
         final IExpr arg1 = ast.arg1();
         final VisitorLevelSpecification level;
         CountFunctor mf = new CountFunctor(engine.evalPatternMatcher(ast.arg2()));
-        if (ast.size() >= 4) {
+        if (argSize >= 3) {
           final IExpr arg3 = engine.evaluate(ast.arg3());
           level = new VisitorLevelSpecification(mf, arg3, includeHeads, engine);
         } else {
@@ -3022,6 +3040,8 @@ public final class ListFunctions {
       if (arg1.isASTOrAssociation()) {
         final IPatternMatcher matcher = engine.evalPatternMatcher(ast.arg2());
         boolean includeHeads = false;
+        // a list of options in the place of the level specification or of the count
+        ast = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
         if (ast.argSize() > 2 && ast.last().isRuleAST() && ast.last().first() == S.Heads) {
           includeHeads = engine.evaluate(ast.last().second()).isTrue();
           ast = ast.removeAtClone(ast.argSize());
@@ -5653,6 +5673,12 @@ public final class ListFunctions {
   private static final class Level extends AbstractFunctionOptionEvaluator {
 
     @Override
+    public int emptyOptionListPosition() {
+      // in the place of the head an empty list is an empty list of options
+      return 3;
+    }
+
+    @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
 
@@ -6623,6 +6649,8 @@ public final class ListFunctions {
       if (positionArg1 != ast.arg1()) {
         ast = ast.setAtCopy(1, positionArg1);
       }
+      // a list of options in the place of the level specification, of the count or after them
+      ast = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
 
       // Position(expr, pattern[, levelspec[, n]], options): the options come last, and the level
       // specification and the count keep their places whether options follow them or not

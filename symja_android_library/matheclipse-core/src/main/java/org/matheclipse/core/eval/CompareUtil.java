@@ -1467,6 +1467,12 @@ public class CompareUtil {
    */
   private static final double ROOTSUM_ZERO_TOLERANCE = 1.0e-12;
 
+  /** The digits of the value which confirms that a sample with <code>RootSum</code>s is zero. */
+  private static final int ROOTSUM_CONFIRM_PRECISION = 30;
+
+  /** A sample with <code>RootSum</code>s is zero below this with 30 digits. */
+  private static final double ROOTSUM_CONFIRM_TOLERANCE = 1.0e-25;
+
   /**
    * Whether <code>expr</code> with inert integrals is zero at a few sample points, with each
    * integral computed numerically: <code>1</code> if it is zero at all of them relative to the
@@ -1513,6 +1519,8 @@ public class CompareUtil {
     IAST vars = varSet.getVarList();
     int zeros = 0;
     int nonzeros = 0;
+    IExpr firstPoint = F.NIL;
+    double firstScale = 1.0;
     final int samples = accurate ? INERT_SAMPLES + ROOTSUM_COMPLEX_SAMPLES : INERT_SAMPLES;
     for (int point = 0; point < samples; point++) {
       IASTAppendable rules = F.ListAlloc(vars.argSize());
@@ -1558,6 +1566,10 @@ public class CompareUtil {
             scale += magnitude(engine.evalQuiet(F.N(term)));
           }
         }
+        if (point == 0) {
+          firstPoint = numeric;
+          firstScale = scale;
+        }
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         return 0;
@@ -1572,9 +1584,37 @@ public class CompareUtil {
       }
     }
     if (zeros == samples) {
+      if (accurate && !isZeroWithMoreDigits(firstPoint, firstScale, engine)) {
+        // a difference below the machine precision, like z/10^20
+        return -1;
+      }
       return 1;
     }
     return nonzeros == samples || (accurate && nonzeros > 0) ? -1 : 0;
+  }
+
+  /**
+   * Whether the exact value <code>atPoint</code>, which is zero relative to <code>scale</code> in
+   * machine numbers, is zero with {@link #ROOTSUM_CONFIRM_PRECISION} digits too. A value which has
+   * no number with that many digits counts as zero: the machine numbers decided. So does a value
+   * with an inexact number, like <code>Sqrt(2.0)</code> or the value of an integral: it has no more
+   * digits than a machine number.
+   */
+  private static boolean isZeroWithMoreDigits(IExpr atPoint, double scale, EvalEngine engine) {
+    if (atPoint.isNIL() || atPoint.has(x -> x.isInexactNumber(), true)) {
+      return true;
+    }
+    try {
+      IExpr digits = engine.evalQuiet(F.N(atPoint, F.ZZ(ROOTSUM_CONFIRM_PRECISION)));
+      if (!digits.isNumber() || digits.isMachineNumber()) {
+        return true;
+      }
+      double value = magnitude(digits);
+      return Double.isNaN(value) || value <= ROOTSUM_CONFIRM_TOLERANCE * scale;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return true;
+    }
   }
 
   /**
