@@ -128,7 +128,8 @@ public class AlgebraUtil {
 
   public static class Expander {
     /**
-     * The fewest products of terms for which {@link SparsePolynomialProduct} multiplies two sums.
+     * The fewest products of terms for which {@link SparsePolynomialProduct} multiplies two sums,
+     * and the fewest terms of the multinomial theorem for which it expands a power of a sum.
      */
     private static final int HEAP_PRODUCT_MIN_TERMS = 16;
 
@@ -579,6 +580,13 @@ public class AlgebraUtil {
         throw new ASTElementLimitExceeded(n + k);
       }
       long numberOfTerms = LongMath.binomial(n + k - 1, k - 1);
+      if (Config.EXPAND_HEAP_PRODUCT && numberOfTerms >= HEAP_PRODUCT_MIN_TERMS) {
+        // a sum of monomials in symbols: expanded on packed exponent vectors
+        IExpr power = SparsePolynomialProduct.power(plusAST, n, EvalEngine.get());
+        if (power.isPresent()) {
+          return addExpanded(power);
+        }
+      }
       if (numberOfTerms >= Integer.MAX_VALUE || numberOfTerms > Config.MAX_AST_SIZE) {
         throw new ASTElementLimitExceeded(numberOfTerms);
       }

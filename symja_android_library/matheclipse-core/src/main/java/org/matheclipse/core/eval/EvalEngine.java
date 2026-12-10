@@ -4350,6 +4350,18 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Stamp an expression which a builtin constructed in evaluated form, so that the evaluator
+   * doesn't evaluate it once more. The caller guarantees that evaluating <code>ast</code> in the
+   * current mode returns it unchanged: its arguments are evaluated and in canonical order, and no
+   * rule applies to it or to a part of it.
+   *
+   * @param ast an expression in evaluated form
+   */
+  public void stampConstructedFixedPoint(final IAST ast) {
+    stampFixedPoint(ast);
+  }
+
+  /**
    * The loop evaluated <code>ast</code> and got no result: remember that, so the next evaluation of
    * this expression in the same numeric mode can be skipped until the system epoch moves.
    * <p>
