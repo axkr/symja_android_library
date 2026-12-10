@@ -3025,9 +3025,11 @@ public class Algebra {
         result.append(F.Plus(engine.evaluate(F.Divide(coefficients.arg1(), leading)), x));
         return engine.evaluate(result);
       }
-      // the exact rational roots of the coefficients as binary fractions, then the others
-      IExpr exact = engine.evaluate(F.Rationalize(polynomial, F.C0));
-      IExpr factorList = engine.evalQuiet(F.FactorList(exact));
+      // the exact rational roots of the coefficients as binary fractions, then the others. The
+      // exact steps run outside of the numeric mode of N(expr, precision), which would turn the
+      // exact factors into inexact ones again.
+      IExpr exact = engine.evaluateNonNumeric(F.Rationalize(polynomial, F.C0));
+      IExpr factorList = engine.evaluateNonNumeric(F.Quiet(F.FactorList(exact)));
       if (!factorList.isList()) {
         return F.NIL;
       }
@@ -3039,7 +3041,7 @@ public class Algebra {
           continue;
         }
         IAST factorRoots;
-        IExpr fCoefficients = engine.evaluate(F.CoefficientList(f, x));
+        IExpr fCoefficients = engine.evaluateNonNumeric(F.CoefficientList(f, x));
         if (fCoefficients.isList() && fCoefficients.argSize() == 2) {
           factorRoots = F.list(engine.evaluate(F.N(
               F.Negate(F.Divide(fCoefficients.first(), fCoefficients.second())))));

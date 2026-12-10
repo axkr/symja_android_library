@@ -1292,7 +1292,8 @@ public class CompareUtil {
         return false;
       }
       double size = ((INumber) machine).complexNumValue().dabs();
-      if (!Double.isFinite(size) || size == 0.0) {
+      if (!Double.isFinite(size) || size == 0.0 || isRoundingRemainder(machine, function, engine)) {
+        // a value of the size of the rounding error of the machine numbers in the expression
         return false;
       }
       // N(expr, 30) leaves its significant figures for the output of its own value
@@ -1678,6 +1679,45 @@ public class CompareUtil {
     return (outside.isPresent() ? outside : expr).isFree(variable);
   }
 
+  /**
+   * Whether <code>remainder</code>, the machine number which is left of <code>function</code> after
+   * the rewrites, is the rounding error of the machine numbers of <code>function</code>: the largest
+   * of them and the sum of it and the remainder are equal with the tolerance of <code>Equal</code>.
+   * <code>Sin(x)^2+Cos(x)^2-1.000000000000001</code> leaves <code>-1.1*10^-15</code>.
+   */
+  private static boolean isRoundingRemainder(IExpr remainder, IAST function, EvalEngine engine) {
+    if (!remainder.isInexactNumber() || remainder instanceof ApfloatNum
+        || remainder instanceof org.matheclipse.core.expression.ApcomplexNum) {
+      return false;
+    }
+    double scale = 0.0;
+    final java.util.List<IExpr> numbers = new java.util.ArrayList<>();
+    function.has(x -> {
+      if (x.isInexactNumber()) {
+        numbers.add(x);
+      }
+      return false;
+    }, true);
+    IExpr largest = F.NIL;
+    for (IExpr number : numbers) {
+      if (number instanceof ApfloatNum
+          || number instanceof org.matheclipse.core.expression.ApcomplexNum) {
+        // the digits of an arbitrary precision number decide
+        return false;
+      }
+      double size = ((INumber) number).abs().evalf();
+      if (size > scale) {
+        scale = size;
+        largest = number;
+      }
+    }
+    if (largest.isNIL()) {
+      return false;
+    }
+    final IExpr magnitude = F.num(scale);
+    return engine.evalQuiet(F.Equal(F.Plus(magnitude, remainder), magnitude)).isTrue();
+  }
+
   public static boolean isPossibleZeroQ(IAST function, boolean fastTest, double tolerance,
       EvalEngine engine) {
     if (function.has(x -> x.isInactiveFunction(S.Integrate), true)) {
@@ -1793,7 +1833,7 @@ public class CompareUtil {
         }
 
         if (!expr.isAST()) {
-          return expr.isZero();
+          return expr.isZero() || isRoundingRemainder(expr, function, engine);
         }
         function = (IAST) expr;
       }

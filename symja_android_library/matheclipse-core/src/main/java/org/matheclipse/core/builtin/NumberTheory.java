@@ -311,7 +311,9 @@ public final class NumberTheory {
         if (n.isZero()) {
           return F.C1;
         }
-        if ((engine.isArbitraryMode() || engine.isDoubleMode()) && n.isPositive()) {
+        // only in numeric mode: the exact evaluation of N(expr, precision) has the precision too,
+        // and the Bernoulli polynomials and power sums it builds keep their exact coefficients
+        if (engine.isNumericMode() && n.isPositive()) {
           long ln = n.toLongDefault();
           if (ln >= 0) {
             FixedPrecisionApfloatHelper h;
@@ -350,7 +352,7 @@ public final class NumberTheory {
         if (n.isZero()) {
           return F.C1;
         }
-        if ((engine.isArbitraryMode() || engine.isDoubleMode()) && n.isPositive() && x.isNumber()) {
+        if ((engine.isNumericMode() || x.isInexactNumber()) && n.isPositive() && x.isNumber()) {
           INumber z = (INumber) x;
           long ln = n.toLongDefault();
           if (ln >= 0) {

@@ -633,20 +633,25 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * The sum of the powers <code>i^p</code> of the integers up to a symbol is a polynomial in that
    * symbol, given with its factors: <code>Sum(i^2, {i, 1, n})</code> is
    * <code>1/6*n*(1+n)*(1+2*n)</code>.
+   * <p>
+   * The polynomial is factored with its exact coefficients, also in the numeric mode of
+   * <code>N(expr, precision)</code>: a factorization of the inexact polynomial has approximate
+   * roots.
    *
    * @param summand the summand
    * @param iterator <code>{i, from, to}</code>
    * @return {@link F#NIL} if the sum has not this form
    */
-  private static IExpr factoredPowerSum(IExpr summand, IAST iterator) {
+  private static @AllowNIL IExpr factoredPowerSum(IExpr summand, IAST iterator,
+      EvalEngine engine) {
     if (iterator.isAST3() && summand.isPower() && summand.base().equals(iterator.arg1())
         && iterator.arg1().isSymbol() && summand.exponent().isInteger()
         && summand.exponent().isPositive()
         && summand.exponent().toIntDefault() <= MAX_FACTORED_POWER
         && (iterator.arg2().isZero() || iterator.arg2().isOne())
         && iterator.arg3().isVariable()) {
-      return F.Factor(sumPowerFormula((ISymbol) iterator.arg1(), (IInteger) summand.exponent(),
-          iterator.arg2(), iterator.arg3()));
+      return engine.evaluateNonNumeric(F.Factor(sumPowerFormula((ISymbol) iterator.arg1(),
+          (IInteger) summand.exponent(), iterator.arg2(), iterator.arg3())));
     }
     return F.NIL;
   }
@@ -1218,7 +1223,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
             return hasUnevaluatedSum(outerResult, preevaledSum.arg1()) ? F.NIL : outerResult;
           }
         } else if (!isSmallSymbolicRange(sumForm.arg1(), lastList, engine)) {
-          IExpr powerSum = factoredPowerSum(sumForm.arg1(), lastList);
+          IExpr powerSum = factoredPowerSum(sumForm.arg1(), lastList, engine);
           if (powerSum.isPresent()) {
             return powerSum;
           }
@@ -1324,6 +1329,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
               } else {
                 temp = definiteSum(arg1, iterator, (IAST) lastArg, engine);
                 if (temp.isNIL()) {
+                  temp = summationByParts(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                      iterator.getUpperLimit(), false, engine);
+                }
+                if (temp.isNIL()) {
                   temp = binomialMomentSum(arg1, iterator.getVariable(),
                       iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
                 }
@@ -1400,6 +1409,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
             // Polynomial -> Geometric -> Gosper algorithm cascade for the indefinite sum
             temp = summationByMethod(arg1, (ISymbol) lastArg, F.NIL, F.NIL, null, engine);
           }
+          if (temp.isNIL()) {
+            // the antidifference Sum(f(j), {j, 1, k-1})
+            temp = summationByParts(arg1, (ISymbol) lastArg, F.C1, ((ISymbol) lastArg).dec(), true,
+                engine);
+          }
           if (temp.isPresent()) {
             if (preevaledSum.isAST2()) {
               return temp;
@@ -1456,6 +1470,178 @@ public class Sum extends ListFunctions.Table implements SumRules {
    *
    * @return {@link F#NIL} if the sum isn't of this kind
    */
+  /**
+   * <code>Sum(p(k)*f(k), {k, a, n})</code> for a polynomial <code>p</code> and a function
+   * <code>f</code> whose difference <code>f(k+1)-f(k)</code> is a rational function, by summation by
+   * parts:
+   *
+   * <pre>
+   * Sum(p(k)*f(k), {k, a, n}) = P(n)*f(n+1) - Sum(P(k)*(f(k+1)-f(k)), {k, a, n})
+   * </pre>
+   *
+   * with <code>P(x) = Sum(p(j), {j, a, x})</code>. The functions are <code>PolyGamma(m, k+c)</code>,
+   * with the difference <code>(-1)^m*m!/(k+c)^(m+1)</code>, and <code>HarmonicNumber(k+c, r)</code>,
+   * with the difference <code>1/(k+c+1)^r</code>, for an integer <code>c</code>. The sum on the
+   * right is a sum of a rational function.
+   *
+   * <p>
+   * The closed form is calculated with exact coefficients, also in the numeric mode of
+   * <code>N(expr, precision)</code>.
+   *
+   * @param indefinite whether <code>to</code> is <code>k-1</code> of the antidifference: the
+   *        harmonic numbers of the result are written with the argument <code>k</code> then
+   * @return {@link F#NIL} if the summand isn't of this kind or a sum doesn't close
+   */
+  private static @AllowNIL IExpr summationByParts(IExpr term, ISymbol k, IExpr from, IExpr to,
+      boolean indefinite, EvalEngine engine) {
+    if (!from.isInteger() || !term.isAST() || to.isDirectedInfinity()) {
+      return F.NIL;
+    }
+    final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+    int position = -1;
+    IExpr difference = F.NIL;
+    for (int i = 1; i < factors.size(); i++) {
+      IExpr factor = factors.get(i);
+      IExpr d = byPartsDifference(factor, k, (IInteger) from, engine);
+      if (d.isPresent()) {
+        if (position > 0) {
+          // more than one factor of this kind
+          return F.NIL;
+        }
+        position = i;
+        difference = d;
+      }
+    }
+    if (position < 0) {
+      return F.NIL;
+    }
+    final IExpr f = factors.get(position);
+    final IExpr p = factors.isAST1() ? F.C1 : factors.removeAtCopy(position).oneIdentity1();
+    if (!p.isPolynomial(F.list(k))) {
+      return F.NIL;
+    }
+    final ISymbol x = F.Dummy("x");
+    final IExpr partialSum = engine.evaluateNonNumeric(F.Sum(p, F.list(k, from, x)));
+    if (!partialSum.isFreeAST(S.Sum) || !partialSum.isPolynomial(F.list(x))) {
+      return F.NIL;
+    }
+    final IExpr rationalTerm =
+        engine.evaluateNonNumeric(F.Apart(F.Times(F.subst(partialSum, x, k), difference), k));
+    final IExpr rest = engine.evaluateNonNumeric(F.Sum(rationalTerm, F.list(k, from, x)));
+    if (!rest.isFreeAST(S.Sum)) {
+      return F.NIL;
+    }
+    final IExpr coefficient = engine.evaluateNonNumeric(F.Factor(F.subst(partialSum, x, to)));
+    // the argument of the harmonic numbers in the result: n, or k for the antidifference
+    final IExpr upper = engine.evaluateNonNumeric(indefinite ? F.Plus(to, F.C1) : to);
+    final IExpr fNext = engine.evaluateNonNumeric(F.subst(f, k, F.Plus(to, F.C1)));
+    final IExpr fAt;
+    if (f.isAST(S.HarmonicNumber)) {
+      // HarmonicNumber(n+c+1, r) == HarmonicNumber(n+c, r) + 1/(n+c+1)^r: the result is written
+      // with HarmonicNumber(n+c, r) like the summand
+      fAt = engine.evaluateNonNumeric(F.subst(f, k, upper));
+    } else {
+      fAt = fNext;
+    }
+    final IExpr fArgument = f.isAST(S.HarmonicNumber) ? fAt.first() : upper;
+    IExpr arithmetic = F.Plus(F.Negate(F.subst(rest, x, to)),
+        F.Times(coefficient, F.Subtract(fNext, fAt)));
+    arithmetic = harmonicNumbersAt(arithmetic, F.list(fArgument, upper), engine);
+    // a multiple c*(HarmonicNumber(n) + 1/(n+1)) gives its rational part to the fraction below
+    arithmetic = engine.evaluateNonNumeric(F.Expand(arithmetic));
+    // the rational part of the rest as one factored fraction
+    final IAST terms = arithmetic.isPlus() ? (IAST) arithmetic : F.Plus(arithmetic);
+    final IASTAppendable rational = F.PlusAlloc(terms.size());
+    final IASTAppendable others = F.PlusAlloc(terms.size());
+    for (IExpr summand : terms) {
+      if (summand.isFree(h -> h.isAST() && !h.isPlus() && !h.isTimes() && !h.isPower(), true)) {
+        rational.append(summand);
+      } else {
+        others.append(summand);
+      }
+    }
+    others.append(engine.evaluateNonNumeric(F.Factor(F.Together(rational.oneIdentity0()))));
+    return engine.evaluateNonNumeric(F.Plus(F.Times(coefficient, fAt), others.oneIdentity0()));
+  }
+
+  /** The largest shift <code>d</code> which {@link #harmonicNumbersAt} writes out as a sum. */
+  private static final int MAX_HARMONIC_SHIFT = 8;
+
+  /**
+   * Write each <code>HarmonicNumber(u, r)</code> of <code>expr</code> whose argument differs from
+   * one of the <code>arguments</code> <code>t</code> by an integer <code>d</code> as
+   * <code>HarmonicNumber(t, r)</code> and the <code>d</code> terms between them:
+   * <code>HarmonicNumber(t+2) == HarmonicNumber(t)+1/(t+1)+1/(t+2)</code>.
+   */
+  private static IExpr harmonicNumbersAt(IExpr expr, IAST arguments, EvalEngine engine) {
+    final IExpr result = expr.replaceAll(h -> {
+      if (!h.isAST(S.HarmonicNumber) || h.argSize() > 2) {
+        return F.NIL;
+      }
+      final IExpr r = h.argSize() == 2 ? h.second() : F.C1;
+      if (arguments.contains(h.first())) {
+        return F.NIL;
+      }
+      for (IExpr t : arguments) {
+        final int d = engine.evaluateNonNumeric(F.Subtract(h.first(), t)).toIntDefault();
+        if (d == Integer.MIN_VALUE || Math.abs(d) > MAX_HARMONIC_SHIFT) {
+          continue;
+        }
+        final IASTAppendable sum = F.PlusAlloc(Math.abs(d) + 1);
+        sum.append(F.HarmonicNumber(t, r));
+        if (d > 0) {
+          for (int i = 1; i <= d; i++) {
+            sum.append(F.Power(F.Plus(t, F.ZZ(i)), F.Negate(r)));
+          }
+        } else {
+          for (int i = 0; i < -d; i++) {
+            sum.append(F.Negate(F.Power(F.Plus(t, F.ZZ(-i)), F.Negate(r))));
+          }
+        }
+        return sum;
+      }
+      return F.NIL;
+    });
+    return result.orElse(expr);
+  }
+
+  /**
+   * The difference <code>f(k+1)-f(k)</code> of a factor <code>f(k)</code> of
+   * {@link #summationByParts(IExpr, ISymbol, IExpr, IExpr, boolean, EvalEngine)}, if <code>f</code>
+   * has no pole in the range which starts at <code>from</code>.
+   */
+  private static @AllowNIL IExpr byPartsDifference(IExpr f, ISymbol k, IInteger from,
+      EvalEngine engine) {
+    final IExpr argument;
+    if (f.isAST(S.PolyGamma, 3)) {
+      argument = f.second();
+    } else if (f.isAST(S.HarmonicNumber, 2) || f.isAST(S.HarmonicNumber, 3)) {
+      argument = f.first();
+    } else {
+      return F.NIL;
+    }
+    // the argument k+c with an integer c
+    final IExpr shift = engine.evaluateNonNumeric(F.Subtract(argument, k));
+    if (!shift.isInteger() || !argument.has(k)) {
+      return F.NIL;
+    }
+    final IInteger start = from.add((IInteger) shift);
+    if (f.isAST(S.PolyGamma, 3) && f.first().isInteger() && !((IInteger) f.first()).isNegative()
+        && start.isPositive()) {
+      // (-1)^m*m!/(k+c)^(m+1)
+      IInteger m = (IInteger) f.first();
+      return F.Times(F.Power(F.CN1, m), F.Factorial(m), F.Power(argument, F.Negate(m.inc())));
+    }
+    if (f.isAST(S.HarmonicNumber, 2) && !start.isNegative()) {
+      return F.Power(F.Plus(argument, F.C1), F.CN1);
+    }
+    if (f.isAST(S.HarmonicNumber, 3) && f.second().isInteger()
+        && ((IInteger) f.second()).isPositive() && !start.isNegative()) {
+      return F.Power(F.Plus(argument, F.C1), F.Negate(f.second()));
+    }
+    return F.NIL;
+  }
+
   private static IExpr binomialMomentSum(IExpr term, ISymbol k, IExpr from, IExpr to,
       EvalEngine engine) {
     if (!(from.isZero() || from.isOne()) || to.isNumber() || !to.isFree(k, true)) {

@@ -19786,6 +19786,62 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Graphics");
   }
 
+  /**
+   * The exact evaluation of <code>N(expr, precision)</code> keeps the Bernoulli numbers of a power
+   * sum exact, so that the polynomial is factored exactly.
+   */
+  @Test
+  public void testNPowerSumExactCoefficients() {
+    check("N(Sum(j^6, {j,1,q}) /. q->9, 25)", //
+        "978405");
+    check("N(Sum(j^5, {j,1,q}), 22)", //
+        "0.08333333333333333333333*q^2*(1+q)^2*(-1+2*q+2*q^2)");
+    check("N(Sum(j^3*PolyGamma(0,j), {j,1,q}) /. q->6, 22)", //
+        "664.8978917784240084725");
+    check("BernoulliB(7, 2/5)", //
+        "1183/78125");
+  }
+
+  /** A remainder of the size of the rounding error of the machine numbers is zero. */
+  @Test
+  public void testPossibleZeroQRoundingRemainder() {
+    check("PossibleZeroQ((x+3)^2-x^2-6*x-9.000000000000002)", //
+        "True");
+    check("PossibleZeroQ((x+3)^2-x^2-6*x-9.00001)", //
+        "False");
+    // the argument is the number -1.1*10^-15 already
+    check("PossibleZeroQ(Sin(y)^2+Cos(y)^2-1.000000000000001)", //
+        "False");
+  }
+
+  /** A constant coefficient much smaller than the others doesn't hide the large roots. */
+  @Test
+  public void testNSolveTinyConstantTerm() {
+    check("NSolve(2*x^4+7*x^3+2*x^2-3*x+1.0*10^-50==0, x)", //
+        "{{x->-3.0},{x->-1.0},{x->3.33333*10^-51},{x->0.5}}");
+    check("Factor(2*x^4+7*x^3+2*x^2-3*x+1.0*10^-50)", //
+        "2*(-0.5+x)*(-3.33333*10^-51+x)*(1.0+x)*(3.0+x)");
+  }
+
+  /**
+   * A list of datasets which also holds an atom like <code>Null</code> is plotted: the atom is no
+   * dataset.
+   */
+  @Test
+  public void testListPlotsDatasetsWithAtom() {
+    for (String head : new String[] {"ListPlot", "ListLinePlot", "ListLogPlot", "ListLogLogPlot",
+        "ListLogLinearPlot"}) {
+      for (String atom : new String[] {"Null", "c", "7", "\"t\""}) {
+        check("Head(" + head + "({{{2,3},{4,7}}," + atom + ",{{1,5},{3,6}}}))", //
+            "Graphics");
+      }
+    }
+    check("Head(ListLinePlot({{2,3},Null,{4,7}}))", //
+        "Graphics");
+    check("Head(ListPlot({2,Null,5}))", //
+        "Graphics");
+  }
+
   @Test
   public void testSolveModulusPrimePowers() {
     // roots modulo the prime lifted to the prime power and combined by the CRT
