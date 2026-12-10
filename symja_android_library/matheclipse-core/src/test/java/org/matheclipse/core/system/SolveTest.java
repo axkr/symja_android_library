@@ -4247,4 +4247,24 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("ClearAll(s, p)", //
         "");
   }
+
+  @Test
+  public void testSolveIntegersFilterConditions() {
+    // the solutions of the other conditions are tested with the GCD condition
+    check("Solve(1 < u < v < 3*u && 40 == u*v + v^2 && GCD(u, v) == 1, {u, v}, Integers)", //
+        "{{u->3,v->5}}");
+    check("Solve(x^2 + y^2 == 50 && GCD(x, y) == 1 && x > 0 && y > 0, {x, y}, Integers)", //
+        "{{x->1,y->7},{x->7,y->1}}");
+    // infinitely many solutions of the other conditions
+    check("Solve(x + y == 9 && GCD(x, y) == 1, {x, y}, Integers)", //
+        "Solve(x+y==9&&GCD(x,y)==1,{x,y},Integers)");
+    // more than 1000 solutions of the other conditions are all filtered
+    check("Length(Solve(0 < x < 60 && 0 < y < 60 && GCD(x, y) == 7, {x, y}, Integers))", //
+        "43");
+    // more than 10000 aren't enumerated
+    check("Solve(0 < x < 400 && 0 < y < 400 && GCD(x, y) == 97, {x, y}, Integers)", //
+        "Solve(0<x<400&&0<y<400&&GCD(x,y)==97,{x,y},Integers)");
+    check("Solve(x^2 + y^2 == 50 && GCD(x, y) == 1, {x, y}, Integers, MaxRoots -> 2)", //
+        "{{x->-7,y->-1},{x->-7,y->1}}");
+  }
 }

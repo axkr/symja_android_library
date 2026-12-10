@@ -2926,4 +2926,100 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(x^30/((1-x)*(1-x^2)*(1-x^3)), {x,0,33})", //
         "x^30+x^31+2*x^32+3*x^33+O(x)^34");
   }
+
+  @Test
+  public void testSeriesBesselOfComposedArgument() {
+    // the power series of BesselJ and BesselI composed with the series of the argument
+    check("Normal(Series(BesselJ(0, Sqrt(z)), {z, 0, 3}))", //
+        "1-z/4+z^2/64-z^3/2304");
+    check("Series(BesselI(2, z), {z, 0, 6})", //
+        "z^2/8+z^4/96+z^6/3072+O(z)^7");
+    check("Series(BesselJ(-3, z), {z, 0, 7})", //
+        "-z^3/48+z^5/768-z^7/30720+O(z)^8");
+    check("Series(BesselJ(1, Sin(z)), {z, 0, 5})", //
+        "z/2-7/48*z^3+73/1920*z^5+O(z)^6");
+    check("Series(1/(5 - BesselI(0, 2*Sqrt(z))), {z, 0, 3})", //
+        "1/4+z/16+z^2/32+31/2304*z^3+O(z)^4");
+  }
+
+  @Test
+  public void testSeriesRationalParameterCoefficients() {
+    // the coefficients are put over a common denominator
+    check("Series((1 - y)/(1 - y + (y - 1)*z + (y - 1)^2*z^2/3), {z, 0, 3})", //
+        "1+z+1/3*(2+y)*z^2+1/3*(1+2*y)*z^3+O(z)^4");
+  }
+
+  @Test
+  public void testSeriesHighDegreeProduct() {
+    // the factors are multiplied truncated at the order
+    check("Series(Product(((1 - x^(2*k))/(1 - x^(2*k - 1)))^k, {k, 1, 40}), {x, 0, 12})", //
+        "1+x+2*x^3+x^5+3*x^6+3*x^8+6*x^10+x^11+3*x^12+O(x)^13");
+  }
+
+  @Test
+  public void testSeriesJumpAtPoint() {
+    // the value at the point differs from the values next to it: no Taylor series
+    check("Series(Floor(-x^2), {x, 0, 2})", //
+        "-Ceiling(x^2+O(x)^3)");
+    check("Series(Zeta(2, 3*x), {x, 0, 1})", //
+        "Zeta(2,3*x+O(x)^2)");
+    check("Series(Floor(x), {x, 1/2, 2})", //
+        "O(-1/2+x)^3");
+    check("Series(Zeta(2, 1 + x), {x, 0, 1})", //
+        "Pi^2/6-2*Zeta(3)*x+O(x)^2");
+  }
+
+  @Test
+  public void testPowerOfSeries() {
+    check("(1 + z + O(z)^4)^(1/3)", //
+        "1+z/3-z^2/9+5/81*z^3+O(z)^4");
+    check("(1 + z + O(z)^4)^m", //
+        "1+m*z+1/2*(-1+m)*m*z^2+1/6*(-2+m)*(-1+m)*m*z^3+O(z)^4");
+    // Exp(exponent*Log(base))
+    check("(1 + z + O(z)^4)^(z + O(z)^4)", //
+        "1+z^2-z^3/2+5/6*z^4+O(z)^5");
+    check("(3 + z + O(z)^3)^(z + O(z)^3)", //
+        "1+Log(3)*z+(1/3+Log(3)^2/2)*z^2+O(z)^3");
+    check("(1 + z + O(z)^4)^(1/z + O(z)^2)", //
+        "E-1/2*E*z+11/24*E*z^2+O(z)^3");
+    // an infinite exponent has no series
+    check("(1 + z + O(z)^3)^Infinity", //
+        "(1+z+O(z)^3)^Infinity");
+    // a base vanishing at the point: powers of Log(z) in the coefficients
+    check("(z + z^2 + O(z)^4)^(z + O(z)^4)", //
+        "1+Log(z)*z+(1+Log(z)^2/2)*z^2+(-1/2+Log(z)+Log(z)^3/6)*z^3+O(z)^4");
+    // z^m with a constant exponent is no series in integer powers
+    check("(z + O(z)^4)^m", //
+        "(z+O(z)^4)^m");
+    check("(1 + 2*z + O(z)^4)^1.5", //
+        "1+3.0*z+1.5*z^2-0.5*z^3+O(z)^4");
+  }
+
+  @Test
+  public void testSeriesQuotientByPuiseuxPower() {
+    // the numerator is expanded far enough for the requested order
+    check("Series(Sin(Sqrt(z))/Sqrt(z), {z, 0, 2})", //
+        "1-z/6+z^2/120+O(z)^3");
+    check("Series(Sinh(Sqrt(z))/Sqrt(z), {z, 0, 3})", //
+        "1+z/6+z^2/120+z^3/5040+O(z)^4");
+  }
+
+  @Test
+  public void testSeriesEqualSidesOfEvenRoot() {
+    // the two sides of z == 0 agree, even where their coefficients are written differently
+    check("Series((3 - y)/(-y + Cosh(2*Sqrt(z))), {z, 0, 3})", //
+        "(-3+y)/(-1+y)+(-2*(3-y)*z)/(1-y)^2+2/3*((-5-y)*(3-y)*z^2)/(-1+y)^3+4/45*((3-y)*(-\n"
+            + "61-28*y-y^2)*z^3)/(1-y)^4+O(z)^4");
+  }
+
+  @Test
+  public void testSeriesMonomialArgument() {
+    // the series of f(y) with y -> c*z^k, logarithms included
+    check("Series(BesselK(1, 3*z), {z, 0, 3})", //
+        "1/(3*z)+3/4*(-1+2*EulerGamma-2*Log(2)+2*Log(3*z))*z+27/32*(-5/2+2*EulerGamma-2*Log(\n"
+            + "2)+2*Log(3*z))*z^3+O(z)^4");
+    check("Series(BesselK(0, z^3), {z, 0, 6})", //
+        "1/2*(-2*EulerGamma+2*Log(2)-2*Log(z^3))+1/8*(2-2*EulerGamma+2*Log(2)-2*Log(z^3))*z^\n"
+            + "6+O(z)^7");
+  }
 }

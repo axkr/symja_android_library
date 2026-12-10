@@ -9716,6 +9716,12 @@ public final class LinearAlgebra {
     return F.list(values, vectors);
   }
 
+  /**
+   * The characteristic polynomial <code>Det(matrix - variable*IdentityMatrix(n))</code>, whose
+   * leading term is <code>(-variable)^n</code>.
+   *
+   * @return {@link F#NIL} if the matrix can't be converted
+   */
   public static @AllowNIL IExpr characteristicPolynomial(int n, IAST matrix, IExpr variable) {
     // see: https://en.wikipedia.org/wiki/Faddeev%E2%80%93LeVerrier_algorithm
     GenMatrix<IExpr> genMatrix = JASConvert.list2GenMatrix(matrix, true);
@@ -9725,6 +9731,10 @@ public final class LinearAlgebra {
       JASIExpr jas = new JASIExpr(variable, true);
       GenPolynomial<IExpr> charPolynomial =
           jas.getPolynomialRingFactory().charPolynomial(genMatrix);
+      if ((n & 1) == 1) {
+        // the recursion gives the monic Det(variable*IdentityMatrix(n) - matrix)
+        charPolynomial = charPolynomial.negate();
+      }
       if (charPolynomial.isZERO()) {
         // a characteristic polynomial has the leading term (-x)^n; zero is what the
         // Faddeev-LeVerrier recursion gives for the zero matrix, so the determinant is taken

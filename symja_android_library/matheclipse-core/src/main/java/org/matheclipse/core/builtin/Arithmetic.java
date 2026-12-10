@@ -4142,7 +4142,13 @@ public final class Arithmetic {
             if (F.isPresent(exp)) {
               return ((ASTSeriesData) base).powerSeries(exp);
             }
-            return F.NIL;
+            if (exponent.isRational()) {
+              IExpr power = ((ASTSeriesData) base).powerSeries((IRational) exponent, engine);
+              return power instanceof ASTSeriesData ? power : F.NIL;
+            }
+            // Exp(exponent*Log(base)) for an inexact or symbolic exponent, an exponent depending
+            // on the variable or a series exponent
+            return ((ASTSeriesData) base).powerOfSeries(exponent, engine);
           }
         }
 

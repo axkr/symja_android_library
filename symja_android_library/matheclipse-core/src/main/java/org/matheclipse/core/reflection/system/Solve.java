@@ -2956,6 +2956,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               if (integersResult.isNIL() && domain == S.Integers) {
                 integersResult = integerRealSolutions(ast.arg1(), variables, engine);
               }
+              if (integersResult.isNIL() && ast.arg1().isAnd() && variables.isPresent()) {
+                integersResult = filteredSolutions((IAST) ast.arg1(), variables, domain, maxRoots,
+                    options.method(), engine);
+              }
               if (domain == S.Primes) {
                 return checkDomain(integersResult, domain, maxRoots);
               }
@@ -5663,6 +5667,85 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     IExpr substituted = engine.evaluate(F.subst(term, F.Rule(variable, rationalized)));
     return engine.evaluate(F.PossibleZeroQ(substituted)).isTrue();
+  }
+
+  /**
+   * The maximum number of solutions of the other conditions which {@link #filteredSolutions} filters.
+   */
+  private static final int FILTERED_SOLUTIONS_LIMIT = 10000;
+
+  /**
+   * Solve a conjunction whose conditions with a function of the variables, which isn't a sum,
+   * product or power, can't be solved: the other conditions are solved, and those of their finitely
+   * many solutions are kept which fulfill the set aside conditions, like <code>GCD(r, s) == 1</code>.
+   *
+   * <p>
+   * The other conditions are solved with at most {@link #FILTERED_SOLUTIONS_LIMIT} solutions; if
+   * they have more, the filtered list would be incomplete and the call is left unevaluated.
+   *
+   * @param maxRoots the maximum number of returned solutions
+   * @param method the value of the <code>Method</code> option
+   * @return {@link F#NIL} if there are no such conditions, the other conditions have no finite list
+   *         of at most {@link #FILTERED_SOLUTIONS_LIMIT} solutions, or a set aside condition is
+   *         undecided for a solution
+   */
+  private static @AllowNIL IExpr filteredSolutions(IAST and, IAST variables, ISymbol domain,
+      int maxRoots, IExpr method, EvalEngine engine) {
+    IASTAppendable rest = F.ast(S.And, and.argSize());
+    IASTAppendable filters = F.ast(S.And, and.argSize());
+    for (IExpr condition : and) {
+      if (isFilterCondition(condition, variables)) {
+        filters.append(condition);
+      } else {
+        rest.append(condition);
+      }
+    }
+    if (filters.argSize() == 0 || rest.argSize() == 0) {
+      return F.NIL;
+    }
+    IASTAppendable restSolve = F.ast(S.Solve, 5);
+    restSolve.append(rest.oneIdentity1());
+    restSolve.append(variables);
+    restSolve.append(domain);
+    restSolve.append(F.Rule(S.MaxRoots, F.ZZ(FILTERED_SOLUTIONS_LIMIT + 1)));
+    if (!method.isAutomatic()) {
+      restSolve.append(F.Rule(S.Method, method));
+    }
+    IExpr solutions = engine.evaluate(restSolve);
+    if (!solutions.isList() || solutions.argSize() > FILTERED_SOLUTIONS_LIMIT
+        || !((IAST) solutions).forAll(e -> e.isListOfRules())) {
+      return F.NIL;
+    }
+    IASTAppendable result = F.ListAlloc(Math.min(solutions.argSize(), maxRoots));
+    for (IExpr solution : (IAST) solutions) {
+      engine.checkTimeLimit();
+      IExpr value = engine.evalQuiet(F.ReplaceAll(filters, solution));
+      if (value.isTrue()) {
+        result.append(solution);
+      } else if (!value.isFalse()) {
+        return F.NIL;
+      }
+    }
+    return result.argSize() > maxRoots ? result.subList(1, maxRoots + 1) : result;
+  }
+
+  /**
+   * <code>true</code> if <code>condition</code> contains a function of the <code>variables</code>
+   * which is no sum, product, power, relation or logical connective.
+   */
+  private static boolean isFilterCondition(IExpr condition, IAST variables) {
+    return !condition.isFree(e -> {
+      if (!e.isAST() || e.isPlus() || e.isTimes() || e.isPower() || e.isList()) {
+        return false;
+      }
+      IExpr head = e.head();
+      if (head == S.Equal || head == S.Unequal || head == S.Less || head == S.LessEqual
+          || head == S.Greater || head == S.GreaterEqual || head == S.Inequality
+          || head == S.And || head == S.Or || head == S.Not || head == S.Element) {
+        return false;
+      }
+      return !e.isFree(v -> variables.contains(v), false);
+    }, false);
   }
 
   /**
