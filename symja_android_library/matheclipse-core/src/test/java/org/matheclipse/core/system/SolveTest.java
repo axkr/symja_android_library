@@ -3067,7 +3067,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{m->ConditionalExpression((I*1/180*Pi*C(1))/Log(7501/7500)+Log(650000/534803)/(\n"
             + "360*Log(7501/7500)),C(1)∈Integers)}}");
 
-    // message: Exponent ist out of bounds for function Factor.
+    // message: Exponent is out of bounds for function Factor.
     check("Solve(2^(1250000/x) == 500, x)", //
         "{{x->ConditionalExpression(1/((I*1/625000*Pi*C(1))/Log(2)+Log(500)/(1250000*Log(\n"
             + "2))),C(1)∈Integers)}}");
@@ -3118,7 +3118,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSolveBigExponent() {
-    // message: Exponent ist out of bounds for function Factor.
+    // message: Exponent is out of bounds for function Factor.
     check("Solve(40==5000000/E^(x/(2*1/10^6)),x)", //
         "{{x->ConditionalExpression(I*1/250000*Pi*C(1)+Log(125000)/500000,C(1)∈Integers)}}");
   }

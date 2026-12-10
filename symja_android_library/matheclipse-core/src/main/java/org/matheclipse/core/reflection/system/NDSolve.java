@@ -1177,6 +1177,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   private static void separateEquations(IExpr expr, IASTAppendable result,
       java.util.List<IAST> whenEvents, boolean[] changed) {
     if (expr.isList() || expr.isAnd()) {
+      if (expr.isAnd()) {
+        // {y'(x) == y(x) && y(0) == 1} lists the equations of the conjunction
+        changed[0] = true;
+      }
       for (IExpr arg : (IAST) expr) {
         separateEquations(arg, result, whenEvents, changed);
       }

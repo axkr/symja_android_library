@@ -8590,25 +8590,32 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1().isASTOrAssociation()) {
+      if (ast.arg1().isAssociation()) {
+        // Nonatomic expression expected at position `1` in `2`.
+        return Errors.printMessage(S.Split, "normal", F.List(F.C1, ast), engine);
+      }
+      if (ast.arg1().isAST()) {
         IExpr predicateHead = S.Equal;
         if (ast.isAST2()) {
           predicateHead = ast.arg2();
         }
         BiPredicate<IExpr, IExpr> pred = Predicates.isBinaryTrue(predicateHead);
         IAST list = (IAST) ast.arg1();
+        // the runs and the result keep the head of a general expression: Split(f(1,1,2)) gives
+        // f(f(1,1),f(2))
+        final IExpr head = list.head();
 
-        IASTAppendable result = F.ListAlloc(8);
+        IASTAppendable result = F.ast(head, 8);
         if (list.size() > 1) {
           IExpr current = list.arg1();
-          IASTAppendable subResultList = F.ListAlloc(8);
+          IASTAppendable subResultList = F.ast(head, 8);
           result.append(subResultList);
           subResultList.append(current);
           for (int i = 2; i < list.size(); i++) {
             IExpr listElement = list.get(i);
             if (pred.test(current, listElement)) {
             } else {
-              subResultList = F.ListAlloc(8);
+              subResultList = F.ast(head, 8);
               result.append(subResultList);
             }
             subResultList.append(listElement);

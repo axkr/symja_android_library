@@ -770,6 +770,23 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         IExpr symbolic = engine.evaluate(inSymbol);
         return symbolic.isFreeAST(S.Integrate) ? F.subst(symbolic, dummy, indexed) : F.NIL;
       }
+      if (indexed.isSymbol()
+          && arg1.has(s -> s.isAST(S.Sinc, 2) && !s.first().isFree(indexed), true)) {
+        // Sinc(u) is Sin(u)/u: its removable singularity at u == 0 doesn't change an integral
+        IExpr sinOverU = arg1.replaceAll(s -> s.isAST(S.Sinc, 2) && !s.first().isFree(indexed)
+            ? F.Times(F.Sin(s.first()), F.Power(s.first(), F.CN1))
+            : F.NIL);
+        if (sinOverU.isPresent()) {
+          // the call keeps the options like PrincipalValue
+          IASTMutable call = originalAST.copy();
+          call.set(1, sinOverU);
+          call.set(2, arg2);
+          IExpr value = engine.evaluate(call);
+          if (value.isFreeAST(S.Integrate)) {
+            return value;
+          }
+        }
+      }
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {

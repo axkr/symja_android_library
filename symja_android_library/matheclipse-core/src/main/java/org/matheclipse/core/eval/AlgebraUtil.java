@@ -2241,7 +2241,7 @@ public class AlgebraUtil {
       JASConvert<? extends RingElem<?>> jas, ISymbol head, ComplexRing<BigRational> cfac,
       IExpr original) {
     if (polynomial.degree() > Config.MAX_POLYNOMIAL_DEGREE) {
-      // Exponent ist out of bounds for function `1`.
+      // Exponent is out of bounds for function `1`.
       return Errors.printMessage(S.Factor, "lrgexp", F.List(S.Factor));
     }
     if (polynomial.isZERO()) {
@@ -2529,7 +2529,7 @@ public class AlgebraUtil {
   public static IAST factorRational(GenPolynomial<BigRational> polyRat, JASConvert<BigRational> jas,
       ISymbol head) {
     if (polyRat.degree() > Config.MAX_POLYNOMIAL_DEGREE) {
-      // Exponent ist out of bounds for function `1`.
+      // Exponent is out of bounds for function `1`.
       return Errors.printMessage(S.Factor, "lrgexp", F.List(S.Factor));
     }
     Object[] objects = jas.factorTerms(polyRat);

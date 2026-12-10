@@ -7670,6 +7670,10 @@ public final class NumberTheory {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int d = ast.arg1().toMachineInt();
+      if (d == 0 && ast.arg2().isInteger()) {
+        // 0 is the only sum of no squares
+        return ast.arg2().isZero() ? F.C1 : F.C0;
+      }
       if (d <= 0) {
         // The value `1` in position `2` must be a non-negative machine sized integer
         return Errors.printMessage(S.SquaresR, "pint", F.List(ast.arg1(), F.C1), engine);

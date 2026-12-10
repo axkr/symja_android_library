@@ -7,6 +7,7 @@ import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.Apint;
 import org.apfloat.InfiniteExpansionException;
 import org.apfloat.LossOfPrecisionException;
+import org.apfloat.OverflowException;
 
 /**
  * The Mittag-Leffler function for {@link Apcomplex} arguments.<p>
@@ -31,6 +32,15 @@ public class ApcomplexMittagLefflerMath
 
     // The largest number of terms of the series
     private static final long MAX_TERMS = 200000;
+
+    // The largest number of terms which is about |z|^(1/alpha)/alpha before the series is declined
+    private static final double MAX_PEAK_TERMS = 20000.0;
+
+    // The largest denominator q of a rational first parameter p/q whose Gamma values are found by recurrence
+    private static final int MAX_DENOMINATOR = 64;
+
+    // The largest numerator p of such a parameter: each recurrence step multiplies p factors
+    private static final long MAX_NUMERATOR = 64;
 
     /**
      * Generalized Mittag-Leffler function.<p>
@@ -71,7 +81,38 @@ public class ApcomplexMittagLefflerMath
         int radix = z.radix();
         // The largest term is about exp(|z|^(1/alpha)); its digits above the sum are lost in the cancellation
         double peak = Math.pow(ApcomplexMath.abs(z).doubleValue(), 1.0 / alpha);
-        double lostDigits = peak / Math.log(radix);
+        // With a positive real z and real α, β > 0 every term is positive: nothing cancels
+        boolean positiveTerms = z.imag().signum() == 0 && z.real().signum() > 0
+                                && α.imag().signum() == 0 && β.imag().signum() == 0 && β.real().signum() > 0;
+        if (positiveTerms && Double.isInfinite(peak))
+        {
+            // exp(z^(1/α)) for z > 1 and a tiny α is beyond every exponent
+            throw new OverflowException("Overflow");
+        }
+        if (positiveTerms && asymptoticGap(alpha, β.real().doubleValue(), ApcomplexMath.abs(z).doubleValue(), peak) > (precision + 20.0) * Math.log(radix))
+        {
+            // the exponential exceeds the rest by more digits than the precision has
+            if (!(peak / Math.log(radix) < 9.0e18))
+            {
+                // exp(z^(1/α)) has more digits before the point than the exponent of an apfloat holds
+                throw new OverflowException("Overflow");
+            }
+            long workingPrecision = ApfloatHelperShim.extendPrecision(precision, ApfloatHelperShim.EXTRA_PRECISION + 20);
+            Apcomplex a = ApfloatHelperShim.ensurePrecision(α, workingPrecision),
+                      b = ApfloatHelperShim.ensurePrecision(β, workingPrecision),
+                      x = ApfloatHelperShim.ensurePrecision(z, workingPrecision);
+            Apcomplex one = new Apfloat(1, workingPrecision, radix);
+            Apcomplex result = ApcomplexMath.pow(x, one.subtract(b).divide(a))
+                               .multiply(ApcomplexMath.exp(ApcomplexMath.pow(x, one.divide(a))))
+                               .divide(a);
+            return ApfloatHelperShim.limitPrecision(result, precision);
+        }
+        if (peak / alpha > MAX_PEAK_TERMS)
+        {
+            throw new ArithmeticException("The series of the Mittag-Leffler function needs too many terms");
+        }
+        double lostDigits = positiveTerms ? 0.0 : peak / Math.log(radix);
+        long[] fraction = rationalParameter(α, precision);
         if (lostDigits > MAX_EXTRA_PRECISION)
         {
             throw new ArithmeticException("The series of the Mittag-Leffler function cancels beyond the largest working precision");
@@ -84,7 +125,7 @@ public class ApcomplexMittagLefflerMath
             Apcomplex result = series(ApfloatHelperShim.ensurePrecision(α, workingPrecision),
                                       ApfloatHelperShim.ensurePrecision(β, workingPrecision),
                                       ApfloatHelperShim.ensurePrecision(z, workingPrecision),
-                                      workingPrecision, peak);
+                                      workingPrecision, peak, fraction);
             if (previous != null && GuardDigitsHelper.agree(previous, result, precision))
             {
                 return ApfloatHelperShim.limitPrecision(result, precision);
@@ -96,9 +137,17 @@ public class ApcomplexMittagLefflerMath
     }
 
     // The sum of z^k / Gamma(alpha k + beta) at the working precision
-    private static Apcomplex series(Apcomplex α, Apcomplex β, Apcomplex z, long workingPrecision, double peak)
+    private static Apcomplex series(Apcomplex α, Apcomplex β, Apcomplex z, long workingPrecision, double peak, long[] fraction)
     {
         int radix = z.radix();
+        // For α = p/q the Gamma value of the term k follows from the term k-q:
+        // Γ(α k + β) = Γ(α (k-q) + β) (α (k-q) + β) (α (k-q) + β + 1) ... (α (k-q) + β + p - 1)
+        Apcomplex[] gammas = null;
+        if (fraction != null)
+        {
+            α = new Apfloat(fraction[0], workingPrecision, radix).divide(new Apfloat(fraction[1], workingPrecision, radix));
+            gammas = new Apcomplex[(int) fraction[1]];
+        }
         Apcomplex sum = ApfloatHelperShim.ZEROS[radix],
                   power = ApfloatHelperShim.ONES[radix];
         long maxScale = Long.MIN_VALUE;
@@ -107,10 +156,38 @@ public class ApcomplexMittagLefflerMath
         {
             ApfloatHelperShim.checkInterrupted();
             Apcomplex argument = α.multiply(new Apint(k, radix)).add(β);
-            if (!isNonPositiveInteger(argument))
+            if (isNonPositiveInteger(argument))
+            {
+                if (gammas != null)
+                {
+                    // the recurrence starts again after a pole
+                    gammas[(int) (k % gammas.length)] = null;
+                }
+            }
+            else
             {
                 // 1/Gamma is zero at the poles of Gamma
-                Apcomplex term = power.divide(ApcomplexMath.gamma(argument));
+                Apcomplex gamma;
+                int residue = gammas == null ? 0 : (int) (k % gammas.length);
+                if (gammas != null && gammas[residue] != null)
+                {
+                    gamma = gammas[residue];
+                    Apcomplex factor = argument.subtract(new Apint(fraction[0], radix));
+                    for (long j = 0; j < fraction[0]; j++)
+                    {
+                        gamma = gamma.multiply(factor);
+                        factor = factor.add(ApfloatHelperShim.ONES[radix]);
+                    }
+                }
+                else
+                {
+                    gamma = ApcomplexMath.gamma(argument);
+                }
+                if (gammas != null)
+                {
+                    gammas[residue] = gamma;
+                }
+                Apcomplex term = power.divide(gamma);
                 if (term.real().signum() != 0 || term.imag().signum() != 0)
                 {
                     maxScale = Math.max(maxScale, term.scale());
@@ -135,6 +212,67 @@ public class ApcomplexMittagLefflerMath
             power = power.multiply(z);
         }
         throw new ArithmeticException("The series of the Mittag-Leffler function doesn't converge within the largest number of terms");
+    }
+
+    // The natural logarithm of the ratio of the exponential z^((1-β)/α) exp(z^(1/α)) / α of z > 0 to the rest of
+    // E(α, β, z), or a negative number if the rest isn't small. For every α the rest contains the algebraic terms
+    // -Σ z^(-k)/Γ(β-α k); while β < z^(1/α) they decrease from the first one, and |1/Γ(β-α)| <= Γ(α+2)/π.
+    // For α >= 2 the other exponentials, the largest one about exp(z^(1/α) cos(2π/α)), are part of the rest too.
+    private static double asymptoticGap(double alpha, double beta, double absZ, double peak)
+    {
+        if (!(beta < peak))
+        {
+            return -1.0;
+        }
+        double logZ = Math.log(absZ),
+               logExponential = peak + (1.0 - beta) / alpha * logZ - Math.log(alpha),
+               logRest = -logZ + Math.max(0.2, logGamma(alpha + 2.0) - Math.log(Math.PI)),
+               gap = logExponential - logRest;
+        if (alpha >= 2.0)
+        {
+            gap = Math.min(gap, peak * (1.0 - Math.cos(2.0 * Math.PI / alpha)));
+        }
+        return Double.isNaN(gap) ? -1.0 : gap;
+    }
+
+    // The natural logarithm of Γ(x) for x > 0, to a few digits: the bound above needs no more
+    private static double logGamma(double x)
+    {
+        double shift = 0.0;
+        while (x < 8.0)
+        {
+            shift -= Math.log(x);
+            x += 1.0;
+        }
+        // Stirling's series
+        return shift + (x - 0.5) * Math.log(x) - x + 0.5 * Math.log(2.0 * Math.PI) + 1.0 / (12.0 * x) - 1.0 / (360.0 * x * x * x);
+    }
+
+    // {p, q} if the real α is p/q within the last digit of its precision for a small q, otherwise null
+    private static long[] rationalParameter(Apcomplex α, long precision)
+    {
+        if (α.imag().signum() != 0)
+        {
+            return null;
+        }
+        int radix = α.radix();
+        // within one unit of the last digit: a machine 0.2 is 1/5, but 0.2000000000000001 is not
+        double tolerance = Math.pow(radix, -Math.max(1.0, precision - 1.0));
+        for (int q = 1; q <= MAX_DENOMINATOR; q++)
+        {
+            Apfloat multiple = α.real().multiply(new Apint(q, radix));
+            Apfloat rounded = multiple.floor();
+            if (multiple.subtract(rounded).compareTo(rounded.add(ApfloatHelperShim.ONES[radix].real()).subtract(multiple)) > 0)
+            {
+                rounded = multiple.ceil();
+            }
+            if (rounded.signum() > 0 && rounded.compareTo(new Apint(MAX_NUMERATOR, radix)) <= 0
+                && Math.abs(multiple.subtract(rounded).doubleValue()) <= tolerance * multiple.doubleValue())
+            {
+                return new long[] { rounded.longValue(), q };
+            }
+        }
+        return null;
     }
 
     private static boolean isNonPositiveInteger(Apcomplex z)

@@ -707,6 +707,10 @@ public class SpecialFunctions {
               F.Power(F.Times(F.Power(F.C4, F.ZZ(k + 1L)), F.Factorial(F.ZZ(2L * k))), F.CN1));
         }
       }
+      if (isOneWithinPrecision(z, 3.0)) {
+        // 1 - 3^(-z) + 5^(-z) - ... is 1 within the precision of z
+        return engine.evaluate(F.Plus(F.C1, z.subtract(z)));
+      }
       if (engine.isNumericMode()) {
         return functionExpand(ast, engine);
       }
@@ -723,6 +727,20 @@ public class SpecialFunctions {
       newSymbol.setAttributes(Attribute.LISTABLE, Attribute.NUMERICFUNCTION);
       super.setUp(newSymbol);
     }
+  }
+
+  /**
+   * Is <code>z</code> an inexact real number so large that <code>base^(-z)</code> is below the last
+   * digit of <code>1</code> in the precision of <code>z</code>?
+   */
+  private static boolean isOneWithinPrecision(IExpr z, double base) {
+    if (!z.isReal() || !z.isInexactNumber()) {
+      return false;
+    }
+    final double value = z.evalf();
+    final double digits =
+        z.isDoubleNumber() ? 17.0 : ((org.matheclipse.core.interfaces.INum) z).precision() + 2.0;
+    return value * Math.log10(base) > digits;
   }
 
   private static final class DirichletEta extends AbstractFunctionEvaluator
@@ -777,7 +795,6 @@ public class SpecialFunctions {
 
   private static final class DirichletLambda extends AbstractFunctionEvaluator {
 
-
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr s = ast.arg1();
@@ -786,6 +803,14 @@ public class SpecialFunctions {
       }
       if (s.isOne()) {
         return F.CComplexInfinity;
+      }
+      if (s.isInteger() && s.isPositive() && !F.isPresent(s.toIntDefault())) {
+        // 2^s of a huge s: (1 - Underflow())*Zeta(s)
+        return F.Times(F.Subtract(F.C1, F.Power(F.C2, F.Negate(s))), F.Zeta(s));
+      }
+      if (isOneWithinPrecision(s, 2.0)) {
+        // (1-2^(-s))*Zeta(s) is 1 within the precision of s
+        return engine.evaluate(F.Plus(F.C1, s.subtract(s)));
       }
       // ((-1+2^s)*Zeta(s))/2^s
       IExpr v1 = F.Power(F.C2, s);

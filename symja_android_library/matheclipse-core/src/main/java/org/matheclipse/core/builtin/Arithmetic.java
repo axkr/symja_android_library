@@ -5316,6 +5316,10 @@ public final class Arithmetic {
 
     private static @AllowNIL IExpr integerInteger(final IInteger base, final IInteger exponent)
         throws ArithmeticException {
+      if (base.isOne()) {
+        // also for an exponent beyond the range of a long
+        return F.C1;
+      }
       if (base.isMinusOne()) {
         return (exponent.isEven()) ? F.C1 : F.CN1;
       }

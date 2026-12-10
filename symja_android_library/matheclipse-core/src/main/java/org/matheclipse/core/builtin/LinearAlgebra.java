@@ -1493,7 +1493,14 @@ public final class LinearAlgebra {
         } else {
           vector = F.NIL;
         }
-      } else if (arg1.isAST()) {
+      } else if (arg1.isList() && ((IAST) arg1).argSize() > 0
+          && ((IAST) arg1).forAll(x -> x.isList())) {
+        // A structured diagonal matrix could not be constructed from `1`.
+        return Errors.printMessage(S.DiagonalMatrix, "nosmat", F.List(arg1), engine);
+      } else if (arg1.isList() && ((IAST) arg1).exists(x -> x.isList())) {
+        // Argument `1` at position `2` is not a non-empty vector.
+        return Errors.printMessage(S.DiagonalMatrix, "vector", F.List(arg1, F.C1), engine);
+      } else if (arg1.isList()) {
         vector = (IAST) arg1;
       } else {
         vector = F.NIL;

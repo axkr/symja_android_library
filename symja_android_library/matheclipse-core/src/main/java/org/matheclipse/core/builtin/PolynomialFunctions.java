@@ -44,6 +44,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IComplexNum;
@@ -1185,7 +1186,7 @@ public class PolynomialFunctions {
    */
   private static class CoefficientList extends AbstractFunctionEvaluator {
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       if (ast.arg1().isList()) {
         return arg1.mapThread(ast, 1);
@@ -1207,6 +1208,12 @@ public class PolynomialFunctions {
         expr = F.evalExpandAll(expr, engine);
         // expr = engine.evaluate(expr.normal(false));
       }
+      if (hasDegreeBeyondListSize(expr, list)) {
+        // a coefficient list of degree 10^30 has no room in memory
+        // Exponent is out of bounds for function `1`.
+        return Errors.printMessage(S.CoefficientList, "lrgexp", F.List(S.CoefficientList),
+            engine);
+      }
       if (list.argSize() == 1) {
         // a+b*x^2+c*x^4 is a+b*y+c*y^2 in y == x^2, as for Coefficient()
         IExpr powers =
@@ -1225,24 +1232,54 @@ public class PolynomialFunctions {
     }
 
     /**
+     * Whether a term of the expanded <code>expr</code> has a factor <code>v^n</code> of one of the
+     * <code>variables</code> with a positive integer exponent <code>n</code> whose coefficient list
+     * would be longer than {@link Config#MAX_AST_SIZE} or than the memory can hold. A negative
+     * power and a power inside the argument of another function, like <code>Sin(x^n)</code>, are
+     * coefficients and don't lengthen the list.
+     */
+    private static boolean hasDegreeBeyondListSize(IExpr expr, IAST variables) {
+      // each element of the list takes a reference and the coefficient arrays built on the way
+      final long memoryLimit = Runtime.getRuntime().maxMemory() / 64L;
+      final long limit = Math.min(Config.MAX_AST_SIZE, Math.min(Integer.MAX_VALUE - 8L, memoryLimit));
+      return hasTermFactor(expr, factor -> {
+        if (factor.isPower() && factor.exponent().isInteger()
+            && variables.indexOf(factor.base()) > 0) {
+          final IInteger exponent = (IInteger) factor.exponent();
+          if (exponent.isPositive()) {
+            final int n = exponent.toIntDefault();
+            return F.isNotPresent(n) || n >= limit;
+          }
+        }
+        return false;
+      });
+    }
+
+    /**
+     * Whether a factor of a term of <code>expr</code>, a sum of products, satisfies
+     * <code>predicate</code>. The arguments of other functions are not searched.
+     */
+    private static boolean hasTermFactor(IExpr expr, java.util.function.Predicate<IExpr> predicate) {
+      final IAST terms = expr.isPlus() ? (IAST) expr : F.list(expr);
+      for (IExpr term : terms) {
+        final IAST factors = term.isTimes() ? (IAST) term : F.list(term);
+        if (factors.exists(predicate)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
      * Whether a term of <code>expr</code> has a factor <code>b^(-n)</code> with a negative integer
      * exponent and a base <code>b</code> of the variables, like <code>1/(1+x)</code>. A
      * denominator inside the argument of another function, like <code>Sin(1/x)</code>, belongs to
      * that function, which is a coefficient as a whole.
      */
     private static boolean hasVariableDenominator(IExpr expr, IAST variables) {
-      final IAST terms = expr.isPlus() ? (IAST) expr : F.list(expr);
-      for (IExpr term : terms) {
-        final IAST factors = term.isTimes() ? (IAST) term : F.list(term);
-        for (IExpr factor : factors) {
-          if (factor.isPower() && factor.exponent().isInteger()
-              && factor.exponent().isNegativeResult()
-              && !factor.base().isFree(v -> variables.indexOf(v) > 0, true)) {
-            return true;
-          }
-        }
-      }
-      return false;
+      return hasTermFactor(expr, factor -> factor.isPower() && factor.exponent().isInteger()
+          && factor.exponent().isNegativeResult()
+          && !factor.base().isFree(v -> variables.indexOf(v) > 0, true));
     }
 
     @Override
@@ -4096,6 +4133,18 @@ public class PolynomialFunctions {
       return degree == Math.rint(degree) && degree % 2.0 == 0.0;
     }
 
+    /** Is <code>n</code> an odd multiple of <code>1/2</code>, exact or inexact? */
+    private static boolean isHalfInteger(IExpr n) {
+      if (n.isFraction()) {
+        return ((IFraction) n).denominator().equals(F.C2);
+      }
+      if (n.isReal() && n.isInexactNumber()) {
+        double twice = 2.0 * n.evalf();
+        return twice == Math.rint(twice) && Math.abs(twice % 2.0) == 1.0;
+      }
+      return false;
+    }
+
     private static @AllowNIL IExpr legendreQ(IExpr n, final IExpr m, IExpr z, int type, EvalEngine engine) {
       int ni = n.toIntDefault();
       if (F.isPresent(ni)) {
@@ -4205,8 +4254,10 @@ public class PolynomialFunctions {
           return F.CComplexInfinity;
         }
         if (z.isMinusOne()) {
-          if (n.isRationalValue(F.CN1D2)) {
-            return F.CPiHalf;
+          if (isHalfInteger(n)) {
+            // Q(n,-z) = -Cos(n*Pi)*Q(n,z) - Pi/2*Sin(n*Pi)*P(n,z): the logarithmic singularity of
+            // Q(n,z) at z == 1 drops out for Cos(n*Pi) == 0
+            return F.Times(F.CNPiHalf, F.Sin(F.Times(n, S.Pi)));
           }
           // LegendreQ(x_, -1) = ComplexInfinity,
           return F.CComplexInfinity;

@@ -541,7 +541,7 @@ public class Errors {
       "Warning: Method -> InteriorPoint specified for non-machine-precision problem. A machine-precision result will be given. If a non-machine-precision result is needed, set the option to Method -> Simplex.", //
       "lpsnf", "No solution can be found that satisfies the constraints.", //
       "lpsub", "This problem is unbounded.", //
-      "lrgexp", "Exponent ist out of bounds for function `1`.", //
+      "lrgexp", "Exponent is out of bounds for function `1`.", //
       "lrwl", "The items for choice `1` should be a nonempty list or a rule weights -> choices.", //
       "lslc", "Coefficient matrix and target vector or matrix do not have the same dimensions.", //
       "lstpat", "List or pattern matching a list expected at position `1` in `2`.", //
@@ -686,6 +686,7 @@ public class Errors {
       "norep", "Assignment on `2` for `1` not found.", //
       "norest", "Cannot take Rest of expression `1` with length zero.", //
       "normal", "Nonatomic expression expected at position `1` in `2`.", //
+      "nosmat", "A structured diagonal matrix could not be constructed from `1`.", //
       "nosol", "Linear equation encountered that has no solution.", //
       "nostr", "`1` is not a string.", //
       "utmat",

@@ -1742,6 +1742,21 @@ public class MinMaxFunctions {
               engine);
         }
       }
+      if (ast.arg2().isList()
+          && ((IAST) ast.arg2()).exists(v -> v.isList() && v.argSize() == 3 && v.first().isSymbol())) {
+        // NMinimize(f, {{x, a, b}, y}): a <= x <= b is only the region where the search starts,
+        // not a constraint; the global search covers it
+        IAST specs = (IAST) ast.arg2();
+        IASTAppendable variables = F.ListAlloc(specs.argSize());
+        for (IExpr spec : specs) {
+          if (spec.isList() && spec.argSize() == 3 && spec.first().isSymbol()) {
+            variables.append(spec.first());
+          } else {
+            variables.append(spec);
+          }
+        }
+        return numericEval(ast.setAtCopy(2, variables), engine);
+      }
       IExpr method = OptimizationMethod.methodOption(ast, 3);
       if (OptimizationMethod.useORTools(ast.topHead(), method, ILinearOptimizer.isAvailable(),
           engine)) {

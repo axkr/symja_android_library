@@ -457,8 +457,37 @@ public class ExprAnalyzer implements Comparable<ExprAnalyzer> {
       IAST timesArg2 = (IAST) lhs.second();
       IExpr numericPart = lhs.first();
       return rewriteInverseFunction(numericPart, timesArg2, rhs);
+    } else if (parameterTimesAbsPosition(lhs) > 0) {
+      // a*Abs(u) == rhs with a parameter a: Abs(u) == rhs/a
+      int absPosition = parameterTimesAbsPosition(lhs);
+      return rewriteInverseFunction(lhs.get(3 - absPosition), (IAST) lhs.get(absPosition), rhs);
     }
     return F.NIL;
+  }
+
+  private static boolean isAbsOrRealAbs(IExpr expr) {
+    return expr.isAbs() || expr.isAST(S.RealAbs, 2);
+  }
+
+  /**
+   * The position of <code>Abs(u)</code> if <code>times</code> is a product <code>a*Abs(u)</code> of
+   * a factor <code>a</code> which is free of the variables and the absolute value of an expression
+   * of the variables, otherwise <code>0</code>. The factor <code>a</code> may be an absolute value
+   * too, as in <code>Abs(a)*Abs(t)</code>.
+   */
+  private int parameterTimesAbsPosition(IAST times) {
+    if (!times.isTimes() || times.size() != 3) {
+      return 0;
+    }
+    for (int i = 1; i <= 2; i++) {
+      IExpr factor = times.get(i);
+      IExpr other = times.get(3 - i);
+      if (isAbsOrRealAbs(factor) && !factor.isFree(Predicates.in(fListOfVariables), true)
+          && other.isFree(Predicates.in(fListOfVariables), true)) {
+        return i;
+      }
+    }
+    return 0;
   }
 
   /**
@@ -473,6 +502,16 @@ public class ExprAnalyzer implements Comparable<ExprAnalyzer> {
    */
   private IExpr rewriteInverseFunction(IExpr numericPart, IAST functionToInvert, IExpr rhs) {
     IExpr arg1 = functionToInvert.arg1();
+    if (functionToInvert.isAbs() || functionToInvert.isAST(S.RealAbs, 2)) {
+      // numericPart*Abs(u) == rhs has the two branches u == rhs/numericPart and
+      // u == -rhs/numericPart
+      IExpr value = fEngine.evaluate(F.Divide(rhs, numericPart));
+      if (value.isNegativeResult()) {
+        // Abs(u) is never negative: a non-zero constant marks the equation as unsolvable
+        return F.C1;
+      }
+      return rewriteInverseFunction(functionToInvert, value);
+    }
     if (fGenerateConditions) {
       if (functionToInvert.isFunctionID(ID.ArcCos, ID.ArcCot, ID.ArcSin, ID.ArcTan, ID.Cos, ID.Cosh,
           ID.Cot, ID.Coth, ID.Csc, ID.Csch, ID.Log, ID.Sec, ID.Sech, ID.Sin, ID.Sinh, ID.Tan,
@@ -569,6 +608,12 @@ public class ExprAnalyzer implements Comparable<ExprAnalyzer> {
                 return temp;
               }
             }
+          }
+        } else if (parameterTimesAbsPosition(function) > 0) {
+          // a*Abs(u) + c == 0 with a parameter a
+          IExpr temp = rewriteInverseFunction(plusAST, i);
+          if (temp.isPresent()) {
+            return temp;
           }
         } else if (function.isAST(S.GammaRegularized, 3)) {
           IAST temp = plusAST.removeAtCopy(i);

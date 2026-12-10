@@ -1478,9 +1478,26 @@ public class Iterator {
         checkIteratorForm((IAST) spec, i);
         iterList.add(new LazyIterator((IAST) spec, i, unbounded, engine));
       } else {
-        // a bare count is evaluated before the iteration starts, as in Mathematica:
+        // a bare count is evaluated before the iteration starts:
         // Table(x, {i, 2}, i) reports nliter
         IExpr count = engine.evaluate(spec);
+        if (unbounded && count.isInfinity()) {
+          // Do(expr, Infinity) runs until Return or Break leaves the loop
+          iterList.add(new LazyIterator(F.list(count), i, unbounded, engine));
+          continue;
+        }
+        if (!count.isReal() && count.isNumericFunction() && count.isRealResult()) {
+          // a numeric constant like Pi or Sqrt(2) counts like its value: Table(x, Pi) has 3
+          // elements. The exact Floor decides a count close to an integer, Table(x, 3-Pi/10^16) has
+          // 2 elements; a machine value only if Floor stays unevaluated
+          IExpr value = engine.evalQuiet(F.Floor(count));
+          if (!value.isInteger()) {
+            value = engine.evalN(count);
+          }
+          if (value.isReal()) {
+            count = value;
+          }
+        }
         if (!count.isReal()) {
           // Non-list iterator `1` at position `2` does not evaluate to a real numeric value.
           throw new ArgumentTypeException(
