@@ -15,6 +15,8 @@ import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.ArgumentTypeStopException;
 import org.matheclipse.core.eval.exception.Validate;
@@ -4424,6 +4426,16 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       // methods assume real-valued functions and decided it from its value at one point
       return F.NIL;
     }
+    if (ast.argSize() >= 2) {
+      // the values of the variables of these domains are real
+      final boolean reals = ast.argSize() >= 3 && (ast.arg3() == S.Reals
+          || ast.arg3() == S.Integers || ast.arg3() == S.Rationals || ast.arg3() == S.Primes);
+      final IAST variables = ast.arg2().makeList();
+      IExpr finite = ast.arg1().replaceAll(x -> infiniteComparison(x, variables, reals, engine));
+      if (finite.isPresent()) {
+        ast = ast.setAtCopy(1, engine.evaluate(finite));
+      }
+    }
     if (!withOptions && ast.argSize() == 3 && ast.arg3() == S.Reals
         && (ast.arg2().isSymbol() || (ast.arg2().isList1() && ast.arg2().first().isSymbol()))) {
       // a polynomial in x^g: reduced for y = x^g, whose degree is g times smaller. Options such
@@ -4502,6 +4514,129 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       result = engine.evaluate(F.N(result, F.ZZ(precision)));
     }
     return result;
+  }
+
+  /**
+   * A comparison with <code>Infinity</code> or <code>-Infinity</code> on one side. A real value is
+   * finite: <code>f &gt; Infinity</code>, <code>f &lt;= -Infinity</code> and
+   * <code>f == Infinity</code> never hold, <code>f &lt; Infinity</code> and
+   * <code>f &gt; -Infinity</code> hold wherever <code>f</code> is real - over the reals in the
+   * domain of <code>f</code>, else for a real <code>x</code> if <code>f</code> is linear in its
+   * only variable <code>x</code> with real coefficients, and where <code>Im(f) == 0</code> for
+   * another polynomial <code>f</code>. A chain with an infinite element is split into its
+   * comparisons.
+   *
+   * @return {@link F#NIL} if <code>expr</code> isn't such a comparison or its condition isn't known
+   */
+  private static @AllowNIL IExpr infiniteComparison(IExpr expr, IAST variables, boolean reals,
+      EvalEngine engine) {
+    if (expr.isAST(S.Inequality) && expr.argSize() >= 5 && expr.argSize() % 2 == 1
+        && ((IAST) expr).exists(x -> x.isInfinity() || x.isNegativeInfinity())) {
+      final IAST chain = (IAST) expr;
+      IASTAppendable and = F.ast(S.And, chain.argSize() / 2);
+      for (int i = 1; i + 2 <= chain.argSize(); i += 2) {
+        final IAST relation = F.binaryAST2(chain.get(i + 1), chain.get(i), chain.get(i + 2));
+        and.append(infiniteComparison(relation, variables, reals, engine).orElse(relation));
+      }
+      return and;
+    }
+    if (expr.argSize() >= 3 && swappedComparison(expr.head()).isPresent()
+        && ((IAST) expr).exists(x -> x.isInfinity() || x.isNegativeInfinity())) {
+      // -Infinity < x < 3
+      final IAST chain = (IAST) expr;
+      IASTAppendable and = F.ast(S.And, chain.argSize());
+      for (int i = 1; i < chain.argSize(); i++) {
+        final IAST relation = F.binaryAST2(chain.head(), chain.get(i), chain.get(i + 1));
+        and.append(infiniteComparison(relation, variables, reals, engine).orElse(relation));
+      }
+      return and;
+    }
+    if (!expr.isAST2() || expr.isFree(x -> x.isInfinity() || x.isNegativeInfinity(), false)) {
+      return F.NIL;
+    }
+    IExpr head = expr.head();
+    IExpr lhs = expr.first();
+    IExpr rhs = expr.second();
+    if (lhs.isInfinity() || lhs.isNegativeInfinity()) {
+      final IExpr swapped = swappedComparison(head);
+      if (swapped.isNIL()) {
+        return F.NIL;
+      }
+      head = swapped;
+      IExpr temp = lhs;
+      lhs = rhs;
+      rhs = temp;
+    }
+    if (!(rhs.isInfinity() || rhs.isNegativeInfinity()) || lhs.isInfinity()
+        || lhs.isNegativeInfinity() || lhs.isFree(x -> variables.exists(v -> v.equals(x)), true)) {
+      return F.NIL;
+    }
+    final boolean positive = rhs.isInfinity();
+    // a real value and the value of a polynomial are finite; Log(0) is -Infinity
+    final boolean finite = reals || lhs.isPolynomial(new VariablesSet(lhs).getVarList());
+    if (head == S.Equal) {
+      return finite ? S.False : F.NIL;
+    }
+    final boolean upper = head == S.Less || head == S.LessEqual;
+    final boolean lower = head == S.Greater || head == S.GreaterEqual;
+    if (!upper && !lower) {
+      return F.NIL;
+    }
+    if (upper != positive) {
+      // f > Infinity, f < -Infinity; f >= Infinity holds where f is Infinity
+      return finite || head == S.Less || head == S.Greater ? S.False : F.NIL;
+    }
+    if (reals) {
+      if (lhs.isPolynomial(variables) && lhs.isFree(x -> x.isNumber() && !x.isReal(), true)
+          && new VariablesSet(lhs).getVarList().forAll(v -> variables.exists(v::equals))) {
+        return S.True;
+      }
+      IExpr domain = engine.evalQuiet(F.FunctionDomain(lhs, variables));
+      return domain.isAST(S.FunctionDomain) ? F.NIL : domain;
+    }
+    IAST lhsVariables = new VariablesSet(lhs).getVarList();
+    if (lhsVariables.isAST1() && variables.exists(v -> v.equals(lhsVariables.arg1()))
+        && lhs.isPolynomial(lhsVariables)) {
+      final IExpr x = lhsVariables.arg1();
+      IExpr coefficients = engine.evalQuiet(F.CoefficientList(lhs, x));
+      if (coefficients.isList() && coefficients.argSize() == 2
+          && ((IAST) coefficients).forAll(c -> c.isRealResult())) {
+        return F.Element(x, S.Reals);
+      }
+    }
+    if (lhs.isPolynomial(lhsVariables) && lhsVariables.forAll(v -> variables.exists(v::equals))) {
+      // a polynomial is finite: the comparison only requires a real value. The real and imaginary
+      // parts of a polynomial of a high degree may not be solvable in time
+      final IExpr imaginaryPart = F.Equal(F.Im(lhs), F.C0);
+      final IExpr real = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.Reduce(imaginaryPart, variables)),
+          MachineProfile.millis(REAL_VALUE_MILLIS));
+      return real.isPresent() && real.isFree(S.Reduce, true) ? real : F.NIL;
+    }
+    return F.NIL;
+  }
+
+  /** The time for the condition of a real value of a polynomial, in milliseconds. */
+  private static final long REAL_VALUE_MILLIS = 1000L;
+
+  /** The comparison of the swapped sides: <code>a &lt; b</code> is <code>b &gt; a</code>. */
+  private static @AllowNIL IExpr swappedComparison(IExpr head) {
+    if (head == S.Less) {
+      return S.Greater;
+    }
+    if (head == S.LessEqual) {
+      return S.GreaterEqual;
+    }
+    if (head == S.Greater) {
+      return S.Less;
+    }
+    if (head == S.GreaterEqual) {
+      return S.LessEqual;
+    }
+    if (head == S.Equal) {
+      return S.Equal;
+    }
+    return F.NIL;
   }
 
   /**
@@ -5240,6 +5375,13 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         domain = discreteDomain;
       }
       arg1 = strippedArg1;
+      if (arg1.isTrue() && domain == S.Complexes
+          && elementDomains.values().stream().allMatch(d -> d == S.Reals)) {
+        // over the complex numbers `x ∈ Reals` alone is the condition itself
+        IASTAppendable conditions = F.ast(S.And, elementDomains.size());
+        elementDomains.forEach((variable, d) -> conditions.append(F.Element(variable, d)));
+        return conditions.oneIdentity1();
+      }
     }
 
     // rewrite list valued relations like `{x,y}=={1,2}` into their logical form `x==1&&y==2`, so

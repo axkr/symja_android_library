@@ -1317,6 +1317,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       }
       IExpr equation = termsEqualZeroList.arg1();
+      IExpr byFactors =
+          solveUnderdeterminedFactors(equation, inequationsList, numericFlag, variables, engine);
+      if (byFactors.isPresent()) {
+        return byFactors;
+      }
       // a variable which occurs only as a linear term with a numeric coefficient comes first -
       // b in a*x + b == 0 - the last such one when there are several
       IExpr solveVariable = F.NIL;
@@ -1357,6 +1362,54 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
       return solveRecursive(termsEqualZeroList, inequationsList, numericFlag, F.list(solveVariable),
           engine);
+    }
+
+    /** The largest polynomial whose factors are solved one by one. */
+    private static final int MAX_FACTOR_SPLIT_LEAVES = 300;
+
+    /** The time for factoring an underdetermined equation, in milliseconds. */
+    private static final long FACTOR_SPLIT_MILLIS = 1000L;
+
+    /**
+     * Solve an underdetermined equation which is a product of several factors in the variables
+     * factor by factor: every factor gives its own family of solutions, and the union is the
+     * solution of the product - <code>(x-2)*(y^2-x)==0</code> holds for <code>x==2</code> and for
+     * <code>x==y^2</code>.
+     *
+     * @return {@link F#NIL} if the equation has less than two distinct factors in the variables, or
+     *         a factor can't be solved
+     */
+    private @AllowNIL IExpr solveUnderdeterminedFactors(IExpr equation, IAST inequationsList,
+        boolean numericFlag, IAST variables, EvalEngine engine) {
+      if (equation.leafCount() > MAX_FACTOR_SPLIT_LEAVES || !equation.isPolynomial(variables)) {
+        return F.NIL;
+      }
+      IExpr factorList = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.FactorList(equation)), FACTOR_SPLIT_MILLIS);
+      if (!factorList.isListOfLists()) {
+        return F.NIL;
+      }
+      IASTAppendable factors = F.ListAlloc(((IAST) factorList).argSize());
+      for (IExpr pair : (IAST) factorList) {
+        IExpr factor = pair.first();
+        if (!factor.isFree(x -> variables.exists(v -> v.equals(x)), true)
+            && !factors.exists(f -> f.equals(factor))) {
+          factors.append(factor);
+        }
+      }
+      if (factors.argSize() < 2) {
+        return F.NIL;
+      }
+      IASTAppendable solutions = F.ListAlloc(factors.argSize());
+      for (IExpr factor : factors) {
+        IExpr result = solveUnderdetermined(F.list(factor).copy(), inequationsList, numericFlag,
+            variables, engine);
+        if (!result.isList()) {
+          return F.NIL;
+        }
+        solutions.appendArgs((IAST) result);
+      }
+      return engine.evaluate(F.Union(solutions));
     }
 
     /** All sets of <code>k</code> of the positions <code>0..n-1</code>, in increasing order. */
@@ -2617,6 +2670,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         EvalEngine engine) {
       IASTMutable originalTermsEqualZero = termsEqualZero.copy();
       try {
+        if (termsEqualZero.isAST1() && variables.argSize() >= 2 && inequationsList.isEmpty()) {
+          IExpr byFactors = solveUnderdeterminedFactors(termsEqualZero.arg1(), inequationsList,
+              numericFlag, variables, engine);
+          if (byFactors.isListOfLists()) {
+            return (IASTMutable) byFactors;
+          }
+        }
         IASTMutable branches = solveProductBranches(termsEqualZero, inequationsList, numericFlag,
             variables, multipleValues, engine);
         if (branches.isPresent()) {

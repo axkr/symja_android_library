@@ -846,15 +846,76 @@ public class ApfloatNum implements INum {
   }
 
   /** The sum with a real number; the digits which cancel are reported to {@link PrecisionLoss}. */
-  private Apfloat sum(Apfloat that) {
-    final Apfloat value = extendedValue();
-    return PrecisionLoss.sum(value, that, h().add(value, that));
+  private Apfloat sum(Apfloat that, boolean widen) {
+    final Apfloat value = sumOperand(this);
+    return PrecisionLoss.sum(value, that, sumHelper(value, that, widen).add(value, that));
   }
 
   /** The difference to a real number; the digits which cancel are reported. */
-  private Apfloat difference(Apfloat that) {
-    final Apfloat value = extendedValue();
-    return PrecisionLoss.sum(value, that, h().subtract(value, that));
+  private Apfloat difference(Apfloat that, boolean widen) {
+    final Apfloat value = sumOperand(this);
+    return PrecisionLoss.sum(value, that, sumHelper(value, that, widen).subtract(value, that));
+  }
+
+  /**
+   * The helper for the sum of <code>value</code> and <code>that</code>: with enough digits to
+   * reach from the leading digit of the larger term down to the last stored digit of the terms, so
+   * that <code>N(1/2,30) + 2^200</code> keeps the digits of <code>1/2</code> and the difference to
+   * <code>2^200</code> is <code>0.5</code> again. Only a sum whose precision is tracked gets more
+   * digits: its result is rounded to the digits which are known.
+   */
+  private FixedPrecisionApfloatHelper sumHelper(final Apfloat value, final Apfloat that,
+      final boolean widen) {
+    if (!widen || value.signum() == 0 || that.signum() == 0
+        || EvalEngine.get().isSignificanceSuspended()) {
+      return h();
+    }
+    long lastDigit = Long.MAX_VALUE;
+    // the digits of an exact term cost no more than the term itself
+    long limit = Config.MAX_PRECISION_APFLOAT;
+    for (Apfloat term : new Apfloat[] {value, that}) {
+      if (term.precision() == Apfloat.INFINITE) {
+        limit += term.size();
+      } else {
+        lastDigit = Math.min(lastDigit, term.scale() - term.precision());
+      }
+    }
+    if (lastDigit == Long.MAX_VALUE) {
+      return h();
+    }
+    final long digits = Math.max(value.scale(), that.scale()) + 1 - lastDigit;
+    final FixedPrecisionApfloatHelper helper = h();
+    if (digits <= helper.precision() || digits > limit) {
+      return helper;
+    }
+    return new FixedPrecisionApfloatHelper(digits);
+  }
+
+  /**
+   * Test if a sum with <code>operand</code> is calculated with the digits of both terms, see
+   * {@link #sumHelper(Apfloat, Apfloat, boolean)}: not for a machine number, and only if one of the
+   * terms has a tracked precision.
+   */
+  private boolean widensSum(final boolean machine, final Object operand) {
+    return !machine && (isSignificanceTracked() || (operand instanceof ApfloatNum
+        && ((ApfloatNum) operand).isSignificanceTracked()));
+  }
+
+  /**
+   * The value of a term of a sum: an exact integer, which a numeric evaluation stores with the
+   * precision of the engine, with all its digits.
+   */
+  private static Apfloat sumOperand(final IReal operand) {
+    if (operand instanceof ApfloatNum) {
+      final ApfloatNum number = (ApfloatNum) operand;
+      final Apfloat value = number.extendedValue();
+      if (number.fSignificance == EXACT && value.precision() != Apfloat.INFINITE
+          && value.isInteger()) {
+        return value.precision(Apfloat.INFINITE);
+      }
+      return value;
+    }
+    return operand.apfloatValue();
   }
 
   /** The difference to a complex number; the digits which cancel are reported. */
@@ -864,13 +925,14 @@ public class ApfloatNum implements INum {
 
   @Override
   public IExpr add(double value) {
-    return sumResult(sum(apfloatOf(value)), errorAccuracy(), Double.POSITIVE_INFINITY, true);
+    return sumResult(sum(apfloatOf(value), false), errorAccuracy(), Double.POSITIVE_INFINITY, true);
   }
 
   @Override
   public INum add(final INum value) {
-    return sumResult(sum(extendedValue(value)), errorAccuracy(), errorAccuracy(value),
-        fSignificance == MACHINE || isMachine(value));
+    final boolean machine = fSignificance == MACHINE || isMachine(value);
+    return sumResult(sum(sumOperand(value), widensSum(machine, value)), errorAccuracy(),
+        errorAccuracy(value), machine);
   }
 
   @Override
@@ -1771,7 +1833,28 @@ public class ApfloatNum implements INum {
   /** {@inheritDoc} */
   @Override
   public IReal fractionalPart() {
-    return F.num(fApfloat.frac());
+    final Apfloat fraction = fApfloat.frac();
+    switch (fSignificance) {
+      case MACHINE:
+        // a large machine number outside of the double range has no fractional digits, a small one
+        // is its own fraction
+        return fraction.signum() == 0 || ApfloatSignificance.log10Abs(fraction) > -300.0
+            ? F.num(fraction.doubleValue())
+            : machine(fraction);
+      case TRACKED:
+      case ZERO_ACCURACY:
+        // the integer part is exact: the fraction has the accuracy of this number
+        return sumResult(fraction, errorAccuracy(), Double.POSITIVE_INFINITY, false);
+      case UNTRACKED:
+        if (fraction.signum() == 0 && fApfloat.signum() != 0
+            && fApfloat.precision() != Apfloat.INFINITE) {
+          // all known digits belong to the integer part
+          return zero(fApfloat.precision() - ApfloatSignificance.log10Abs(fApfloat));
+        }
+        return F.num(fraction);
+      default:
+        return F.num(fraction);
+    }
   }
 
   @Override
@@ -2701,7 +2784,7 @@ public class ApfloatNum implements INum {
     }
     if (that instanceof IReal) {
       // an exact number adds no error
-      return sumResult(sum(extendedValue((IReal) that)), errorAccuracy(),
+      return sumResult(sum(extendedValue((IReal) that), isSignificanceTracked()), errorAccuracy(),
           Double.POSITIVE_INFINITY, fSignificance == MACHINE);
     }
     if (that instanceof ComplexSym) {
@@ -3058,7 +3141,7 @@ public class ApfloatNum implements INum {
 
   @Override
   public ApfloatNum subtract(double value) {
-    return sumResult(difference(apfloatOf(value)), errorAccuracy(), Double.POSITIVE_INFINITY,
+    return sumResult(difference(apfloatOf(value), false), errorAccuracy(), Double.POSITIVE_INFINITY,
         true);
   }
 
@@ -3084,14 +3167,16 @@ public class ApfloatNum implements INum {
 
   @Override
   public INum subtract(final INum value) {
-    return sumResult(difference(extendedValue(value)), errorAccuracy(), errorAccuracy(value),
-        fSignificance == MACHINE || isMachine(value));
+    final boolean machine = fSignificance == MACHINE || isMachine(value);
+    return sumResult(difference(sumOperand(value), widensSum(machine, value)), errorAccuracy(),
+        errorAccuracy(value), machine);
   }
 
   @Override
   public IReal subtractFrom(IReal that) {
-    return sumResult(difference(extendedValue(that)), errorAccuracy(), errorAccuracy(that),
-        fSignificance == MACHINE || isMachine(that));
+    final boolean machine = fSignificance == MACHINE || isMachine(that);
+    return sumResult(difference(sumOperand(that), widensSum(machine, that)), errorAccuracy(),
+        errorAccuracy(that), machine);
   }
 
   /**

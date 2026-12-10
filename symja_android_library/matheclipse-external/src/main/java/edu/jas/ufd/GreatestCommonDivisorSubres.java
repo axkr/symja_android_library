@@ -331,8 +331,8 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
             q = P;
             r = S;
         }
-        r = r.abs();
-        q = q.abs();
+        // no abs() as in baseResultant: res(-P,S) is (-1)^deg(S)*res(P,S), the sign of the leading
+        // coefficients belongs to the result. The contents are positive, the sign stays in r and q
         GenPolynomial<C> a = recursiveContent(r);
         GenPolynomial<C> b = recursiveContent(q);
         r = PolyUtil.<C> recursiveDivide(r, a);
@@ -363,7 +363,10 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
             x = PolyUtil.<C> recursiveDensePseudoRemainder(q, r);
             //System.out.println("x  = " + x);
             q = r;
-            if (x.degree(0) > 0) {
+            // as in baseResultant: the last element of the subresultant PRS, where x is a constant
+            // in the main variable, has to be divided by g*h^delta too. Skipping it left the factor
+            // in r, and the final pseudo division by a power of h was no exact division any more.
+            if (x.degree(0) >= 0) {
                 z = g.multiply(h.power(delta)); //power(P.ring.coFac, h, delta));
                 r = PolyUtil.<C> recursiveDivide(x, z);
                 g = q.leadingBaseCoefficient();
@@ -419,8 +422,8 @@ public class GreatestCommonDivisorSubres<C extends GcdRingElem<C>> extends Great
             q = P;
             r = S;
         }
-        r = r.abs();
-        q = q.abs();
+        // no abs() as in baseResultant: res(-P,S) is (-1)^deg(S)*res(P,S), the sign of the leading
+        // coefficients belongs to the result. The contents are positive, the sign stays in r and q
         GenPolynomial<C> a = recursiveContent(r);
         GenPolynomial<C> b = recursiveContent(q);
         r = PolyUtil.<C> recursiveDivide(r, a);

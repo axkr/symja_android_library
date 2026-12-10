@@ -17,9 +17,11 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -610,10 +612,8 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   public static IExpr multivariateExtremum(ISymbol head, IExpr function, IAST varList,
       boolean isMax, EvalEngine engine) {
-    for (int i = 1; i < varList.size(); i++) {
-      if (!varList.get(i).isSymbol()) {
-        return F.NIL;
-      }
+    if (!varList.forAll(v -> v.isSymbol())) {
+      return withSymbolVariables(head, function, varList, isMax, engine);
     }
     final boolean report = head == S.Minimize || head == S.Maximize;
     function = withoutAbsOfEvenPowers(function, varList, engine);
@@ -665,6 +665,44 @@ public class Maximize extends AbstractFunctionEvaluator {
       return unconstrainedExtremum(head, function, varList, isMax, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The extremum in indexed variables such as <code>y(1)</code>: each one is replaced by a new
+   * symbol for the calculation, and the symbol by the variable in the result.
+   *
+   * @return {@link F#NIL} if a variable is neither a symbol nor such a call, or no extremum is
+   *         found
+   */
+  private static @AllowNIL IExpr withSymbolVariables(ISymbol head, IExpr function, IAST varList,
+      boolean isMax, EvalEngine engine) {
+    IASTAppendable symbols = F.ListAlloc(varList.argSize());
+    IASTAppendable toSymbols = F.ListAlloc(varList.argSize());
+    IASTAppendable fromSymbols = F.ListAlloc(varList.argSize());
+    for (IExpr variable : varList) {
+      if (variable.isSymbol()) {
+        symbols.append(variable);
+        continue;
+      }
+      if (!variable.isAST() || variable.isList() || variable.isNumericFunction(true)
+          || !variable.isFree(v -> v.isPattern(), true)) {
+        return F.NIL;
+      }
+      ISymbol symbol = F.Dummy("v" + symbols.argSize());
+      symbols.append(symbol);
+      toSymbols.append(F.Rule(variable, symbol));
+      fromSymbols.append(F.Rule(symbol, variable));
+    }
+    IExpr renamed = function.replaceAll(toSymbols).orElse(function);
+    if (!renamed.isFree(x -> toSymbols.exists(rule -> rule.first().equals(x)), true)) {
+      // a variable which the rules didn't reach
+      return F.NIL;
+    }
+    IExpr result = multivariateExtremum(head, renamed, symbols, isMax, engine);
+    if (result.isNIL() || !result.isList()) {
+      return result;
+    }
+    return result.replaceAll(fromSymbols).orElse(result);
   }
 
   /**
@@ -1111,6 +1149,12 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
     }
     IExpr difference = isMax ? F.Subtract(bound, objective) : F.Subtract(objective, bound);
+    IExpr plain = engine.evalQuiet(difference);
+    if (isRationalIn(plain, varList) && isVisiblyNonNegative(plain)) {
+      // a sum of squares as it is written: (x^2-1)^2+(x+y)^2 - 0, whose expanded numerator
+      // doesn't show it any more
+      return true;
+    }
     IExpr together = engine.evalQuiet(F.Together(difference));
     IExpr numerator = engine.evalQuiet(F.Factor(F.Numerator(together)));
     IExpr denominator = engine.evalQuiet(F.Denominator(together));
@@ -1234,6 +1278,10 @@ public class Maximize extends AbstractFunctionEvaluator {
             return separable;
           }
         }
+        IExpr squares = sumOfSquaresZero(function, varList, vars, isMax, engine);
+        if (squares.isPresent()) {
+          return squares;
+        }
         if (isUnboundedOnRay(function, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
             new ArrayList<>(), vars, isMax, engine)) {
           return unboundedResult(head, varList, isMax, engine);
@@ -1331,6 +1379,67 @@ public class Maximize extends AbstractFunctionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /** The time for the real zeros of the squares of a sum of squares, in milliseconds. */
+  private static final long SUM_OF_SQUARES_MILLIS = 2000L;
+
+  /**
+   * The minimum <code>0</code> of a sum of even powers of polynomials, the maximum <code>0</code>
+   * of its negative: it is attained where all the bases vanish, which is a smaller system than
+   * the one of the gradient - <code>(x-1)^2+(x*y-1)^2+(y-1)^2</code> is <code>0</code> at
+   * <code>x==1, y==1</code>. Of several such points the lexically smallest is taken.
+   *
+   * @return {@link F#NIL} if the function isn't such a sum or its bases have no common real zero
+   */
+  private static @AllowNIL IExpr sumOfSquaresZero(IExpr function, IAST varList, IExpr[] vars,
+      boolean isMax, EvalEngine engine) {
+    final IExpr sum = isMax ? engine.evaluate(F.Negate(function)) : function;
+    if (!sum.isPlus()) {
+      return F.NIL;
+    }
+    IASTAppendable equations = F.ast(S.And, sum.argSize());
+    for (IExpr term : (IAST) sum) {
+      IExpr power = term;
+      if (term.isTimes() && term.argSize() == 2 && term.first().isRational()
+          && term.first().isPositive()) {
+        power = term.second();
+      }
+      if (!power.isPower() || !power.exponent().isInteger()
+          || !((IInteger) power.exponent()).isEven() || !power.exponent().isPositive()
+          || !isRationalIn(power.base(), varList)) {
+        return F.NIL;
+      }
+      equations.append(F.Equal(power.base(), F.C0));
+    }
+    IExpr solutions = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Solve(equations, varList, S.Reals)), SUM_OF_SQUARES_MILLIS);
+    if (!solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    IAST best = F.NIL;
+    for (IExpr solution : (IAST) solutions) {
+      IAST point = orderedVarRules((IAST) solution, vars);
+      if (point.isNIL()) {
+        continue;
+      }
+      boolean real = true;
+      for (int i = 1; real && i < point.size(); i++) {
+        IExpr value = ((IAST) point.get(i)).second();
+        real = isFreeOfAll(value, vars) && value.isRealResult();
+      }
+      if (real && (best.isNIL() || isLexSmaller(point, best))) {
+        best = point;
+      }
+    }
+    if (best.isNIL()) {
+      return F.NIL;
+    }
+    IASTAppendable rules = F.ListAlloc(best.argSize());
+    for (IExpr rule : best) {
+      rules.append(F.Rule(rule.first(), simplifyCriticalValue(rule.second(), engine)));
+    }
+    return F.list(F.C0, rules);
   }
 
   /**

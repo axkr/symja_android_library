@@ -19814,6 +19814,174 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "False");
   }
 
+  /** The sum with a long exact integer keeps the digits of the arbitrary precision term. */
+  @Test
+  public void testApfloatPlusLongInteger() {
+    check("N(1/3,25)+3^300-3^300", //
+        "0.3333333333333333333333333");
+    check("N(1/4,20)-7^900+7^900", //
+        "0.25");
+    check("Precision(N(1/3,25)+3^300)", //
+        "168.6134976706184");
+    // the fractional part keeps the accuracy of the number
+    check("FractionalPart(N(10^50,40))", //
+        "0.0*10^10");
+    check("Accuracy(FractionalPart(6.125`30))", //
+        "29.21289");
+    check("FractionalPart(N(5/8,30)+3^100)", //
+        "0.625");
+    // a machine number gets no more digits
+    check("1.0*10^400+2^2000-2^2000", //
+        "1.000000000000000*10^400");
+    check("x0=N(5*10^-300,20)+2;x0-2", //
+        "5.0000000000000000000*10^-300");
+  }
+
+  /** A real value is finite: comparisons with Infinity hold where the function is real. */
+  @Test
+  public void testReduceInfiniteBounds() {
+    check("Reduce(-Infinity<y<7,y,Reals)", //
+        "y<7");
+    check("Reduce(Sqrt(y-2)>-Infinity,y,Reals)", //
+        "y>=2");
+    check("Reduce(1/(y-5)<Infinity,y,Reals)", //
+        "y<5||y>5");
+    check("Reduce(y^3>=Infinity,y,Reals)", //
+        "False");
+    check("Reduce(Infinity>y^2-y,y,Reals)", //
+        "True");
+    check("Reduce(-Infinity<3*y-1,y)", //
+        "y∈Reals");
+    check("Reduce(Element(y,Reals),y)", //
+        "y∈Reals");
+    check("Reduce(y^2+3<Infinity,y)", //
+        "(Re(y)!=0&&Im(y)==0)||Re(y)==0");
+    check("Reduce(y+2*I>-Infinity,y)", //
+        "Im(y)==-2");
+    check("Reduce(-Infinity<y&&y^2==-4,y)", //
+        "False");
+    check("Reduce(y+Sqrt(c)<Infinity,y,Reals)", //
+        "Sqrt(c)+y<Infinity");
+  }
+
+  /** Each factor of an underdetermined product gives its own family of solutions. */
+  @Test
+  public void testSolveUnderdeterminedFactors() {
+    check("Solve((y-3)*(x^2-y)==0,{x,y})", //
+        "{{y->3},{y->x^2}}");
+    check("Solve((c*z+2)*d==0,{c,d,z})", //
+        "{{d->0},{z->-2/c}}");
+    check("Solve((u+2)*(u^2+v^2-4)==0,{u,v})", //
+        "{{u->-2},{v->-Sqrt(4-u^2)},{v->Sqrt(4-u^2)}}");
+  }
+
+  /** Extrema in indexed variables, and at the common zero of a sum of squares. */
+  @Test
+  public void testMinimizeIndexedAndSumOfSquares() {
+    check("Minimize((u-2)^2+(w(2)+1)^2,{u,w(2)})", //
+        "{0,{u->2,w(2)->-1}}");
+    check("Maximize(-(u-2)^2-(w(2)+1)^2,{u,w(2)})", //
+        "{0,{u->2,w(2)->-1}}");
+    check("Minimize((a-2)^2+(a*b-4)^2+(b-2)^2,{a,b})", //
+        "{0,{a->2,b->2}}");
+    check("Minimize((x^2-3)^2+(y+x)^2,{x,y})", //
+        "{0,{x->-Sqrt(3),y->Sqrt(3)}}");
+    check("Maximize(-(p-1)^2-(p*q-3)^2-(q*r-3)^2-(r-1)^2,{p,q,r})", //
+        "{0,{p->1,q->3,r->1}}");
+  }
+
+  /** The union of the elements of a call keeps its head. */
+  @Test
+  public void testAndDropsLeadingTrue() {
+    check("And(True,p,q)", //
+        "p&&q");
+    check("And(True,True,p,q,r)", //
+        "p&&q&&r");
+    check("Reduce(True&&k>1&&k<4,k,Integers)", //
+        "k==2||k==3");
+  }
+
+  @Test
+  public void testReduceInfiniteBoundsIntegers() {
+    check("Reduce(k^2+5<Infinity,k,Integers)", //
+        "k∈Integers");
+    check("Reduce(k^3>-Infinity&&k>-2&&k<2,k,Integers)", //
+        "k==-1||k==0||k==1");
+  }
+
+  @Tag(TestTags.SLOW)
+  @Test
+  public void testReduceInfiniteBoundHighDegree() {
+    // the condition of a real value runs under a time limit: it is found or the comparison stays
+    check("FreeQ(Reduce(k^7+k^3-2<Infinity,k),Reduce)", //
+        "True");
+  }
+
+  @Test
+  public void testReduceInfiniteEqualityOfUnboundedFunctions() {
+    // Log(0) is -Infinity and ArcTanh(1) is Infinity
+    check("Reduce(Log(x)==-Infinity,x)", //
+        "x==0");
+    check("Reduce(ArcTanh(x)==Infinity,x)", //
+        "ArcTanh(x)==Infinity");
+    check("Reduce(ArcTanh(x)>Infinity,x)", //
+        "False");
+    check("Reduce(x^3+x==Infinity,x)", //
+        "False");
+    check("Reduce(x^3+x<=-Infinity,x)", //
+        "False");
+    check("Reduce(Log(x)<=-Infinity,x,Reals)", //
+        "False");
+  }
+
+  @Test
+  public void testReduceEvenFibrePolynomial() {
+    // over the algebraic section z==2^(2/3) the polynomial in y^2 has a double root
+    check("Reduce(y^6-3*y^2*z+z^3==0,{z,y},Reals)", //
+        "(z<0&&(y==Root(#1^6-3*#1^2*z+z^3&,1,0)||y==Root(#1^6-3*#1^2*z+z^3&,2,0)))||(z==0&&y==\n0)||(0<z<2^(2/3)&&(y==Root(#1^6-3*#1^2*z+z^3&,1,0)||y==Root(#1^6-3*#1^2*z+z^3&,2,\n0)||y==Root(#1^6-3*#1^2*z+z^3&,3,0)||y==Root(#1^6-3*#1^2*z+z^3&,4,0)))||(z==2^(2/\n3)&&(y==-2^(1/6)||y==2^(1/6)))");
+    // the projection has the critical points of the fibre polynomial in Im(x)
+    check("Reduce(Im(x^6+x)==0,x)", //
+        "(Re(x)<-1/6^(1/5)&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(\n2)))||Im(x)==-Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==\n0||Im(x)==Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(-1/6^(1/5)<=Re(x)<0&&(Im(x)==-Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(0<=Re(x)<=3^(1/5)/2&&Im(x)==0)||(Re(x)>\n3^(1/5)/2&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==-Sqrt(\n5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^\n5)/Re(x))/(3*Sqrt(2)))))");
+  }
+
+  @Tag(TestTags.SLOW)
+  @Test
+  public void testReduceImaginaryPartDegreeSeven() {
+    // the fibre polynomial in Im(x) has the even degree 6 in Im(x)
+    check("Reduce(Im(x^7+x^3-2)==0,x)", //
+        "(Re(x)<-1/Sqrt(2)&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+\n35*Re(x)^4)&,1,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+\n35*Re(x)^4)&,2,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+\n35*Re(x)^4)&,3,0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,4,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,5,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,6,0)))||((Im(x)==-Sqrt(19/2)||Im(x)==-1/Sqrt(2)||Im(x)==0||Im(x)==1/Sqrt(\n2)||Im(x)==Sqrt(19/2))&&Re(x)==-1/Sqrt(2))||(-1/Sqrt(2)<Re(x)<-1/(2*7^(1/4))&&(Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,0)||Im(x)==0||Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,2,0)))||((Im(x)==-7^(\n1/4)/2||Im(x)==0||Im(x)==7^(1/4)/2)&&Re(x)==-1/(2*7^(1/4)))||(-1/(2*7^(1/4))<Re(x)<\n0&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,\n0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^\n4)&,2,0)))||x==0||(0<Re(x)<1/(2*7^(1/4))&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^\n2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^\n4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,2,0)))||((Im(x)==-7^(1/4)/2||Im(x)==0||Im(x)==\n7^(1/4)/2)&&Re(x)==1/(2*7^(1/4)))||(1/(2*7^(1/4))<Re(x)<1/Sqrt(2)&&(Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,0)||Im(x)==0||Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,2,0)))||((Im(x)==-Sqrt(\n19/2)||Im(x)==-1/Sqrt(2)||Im(x)==0||Im(x)==1/Sqrt(2)||Im(x)==Sqrt(19/2))&&Re(x)==1/Sqrt(\n2))||(Re(x)>1/Sqrt(2)&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^\n2*(1+35*Re(x)^4)&,1,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^\n2*(1+35*Re(x)^4)&,2,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^\n2*(1+35*Re(x)^4)&,3,0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,4,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,5,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,6,0)))");
+  }
+
+  @Test
+  public void testTrigExpandSingleAngleMonomial() {
+    // a product of powers of one plain angle keeps its form
+    check("TrigExpand(Cos(u)^2*Sin(u)^3)", //
+        "Cos(u)^2*Sin(u)^3");
+    check("TrigExpand(k*Cosh(u)^3*Sinh(u))", //
+        "k*Cosh(u)^3*Sinh(u)");
+    check("TrigExpand(2^u*Sin(u)^2*Cos(u))", //
+        "2^u*Cos(u)*Sin(u)^2");
+    check("TrigExpand(Sin(u)^2*Cos(u)+k)", //
+        "k+Cos(u)*Sin(u)^2");
+    // the angle variable outside, mixed angles or mixed families are linearized
+    check("TrigExpand(u*Sin(u)*Cos(u))", //
+        "u*Cos(u)*Sin(u)");
+    check("TrigExpand(Cos(u)^2*Cos(v))", //
+        "Cos(v)/2+1/2*Cos(u)^2*Cos(v)-1/2*Cos(v)*Sin(u)^2");
+    check("TrigExpand(Sin(u)^2*Cos(u)+u)", //
+        "u+Cos(u)/4-Cos(u)^3/4+3/4*Cos(u)*Sin(u)^2");
+  }
+
+  @Test
+  public void testUnionKeepsHead() {
+    check("Union(g(5,2,5,1))", //
+        "g(1,2,5)");
+    check("Union(Quantity(2.5,\"m\"))", //
+        "{2.5,Meters}");
+    check("Union(g(5,2,5,1),SameTest->(Abs(#1-#2)<2&))", //
+        "g(1,5)");
+  }
+
   /** A constant coefficient much smaller than the others doesn't hide the large roots. */
   @Test
   public void testNSolveTinyConstantTerm() {

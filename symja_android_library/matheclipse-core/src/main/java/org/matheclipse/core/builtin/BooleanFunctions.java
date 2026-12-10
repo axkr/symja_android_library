@@ -958,6 +958,10 @@ public final class BooleanFunctions {
       if (start < 0) {
         return S.True;
       }
+      if (start > 1) {
+        // the leading arguments True are dropped
+        evaled = true;
+      }
 
       IASTAppendable result = flattenedAST.subList(start);
       // the first argument which is not True was evaluated above

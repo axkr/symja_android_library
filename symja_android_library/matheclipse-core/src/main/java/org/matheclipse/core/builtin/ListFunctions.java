@@ -4742,12 +4742,19 @@ public final class ListFunctions {
       SameTestComparator sameTest) {
     if (arg1.isASTOrAssociation()) {
       IAST sorted = EvalAttributes.copySort((IAST) arg1);
+      // the elements of f(3,1,2) keep their head f; built-in data like Quantity or SeriesData
+      // give a list
+      final IExpr head =
+          arg1.isAST() && !arg1.isAssociation() && !arg1.head().isBuiltInSymbol() ? arg1.head()
+              : S.List;
       if (sameTestOption != S.Automatic) {
-        return firstOfEachClass(S.List, sorted, sameTest);
+        return firstOfEachClass(head, sorted, sameTest);
       }
       Set<IExpr> set = sorted.asSortedSet(sameTest);
       if (set != null) {
-        return F.ListAlloc(set);
+        IASTAppendable result = F.ast(head, set.size());
+        set.forEach(result::append);
+        return result;
       }
     }
     return F.NIL;
