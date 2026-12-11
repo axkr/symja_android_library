@@ -584,11 +584,12 @@ public class GraphFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testFindEulerianCycle() {
-    // a list of cycles holding the one that was found, as FindPostmanTour reports its tours
+    // a list of cycles holding the one that was found, as FindPostmanTour reports its tours; the
+    // cycle starts at the first vertex
     check("FindEulerianCycle(Graph({1 -> 2, 2 -> 3, 3 -> 4, 4 -> 1}))", //
-        "{{4->1,1->2,2->3,3->4}}");
+        "{{1->2,2->3,3->4,4->1}}");
     check("FindEulerianCycle({1 -> 2, 2 -> 3, 3 -> 1, 1 -> 3, 3 -> 4, 4 -> 1 })", //
-        "{{4->1,1->3,3->1,1->2,2->3,3->4}}");
+        "{{1->2,2->3,3->1,1->3,3->4,4->1}}");
     // vertex 7 can be entered but never left, so there is no cycle at all
     check("FindEulerianCycle({1 -> 2, 2 -> 3, 3 -> 1, 1 -> 3, 3 -> 4, 4 -> 1, 4 -> 7})", //
         "{}");
@@ -605,7 +606,71 @@ public class GraphFunctionsTest extends AbstractTestCase {
     check("Length(FindPostmanTour(CompleteGraph(4))[[1]])", "8");
 
     check("FindEulerianCycle(CycleGraph(4), 1)===FindEulerianCycle(CycleGraph(4))", "True");
-    check("Head(FindEulerianCycle(CycleGraph(4), 0))", "FindEulerianCycle");
+    check("Check(FindEulerianCycle(CycleGraph(4), 0), failed, FindEulerianCycle::inv)", //
+        "failed");
+    check("Check(FindEulerianCycle(CycleGraph(4), -3), failed, FindEulerianCycle::inv)", //
+        "failed");
+    check("Check(FindEulerianCycle(CycleGraph(4), 2.0), failed, FindEulerianCycle::inv)", //
+        "failed");
+    // a count beyond the machine integers asks for all cycles
+    check("FindEulerianCycle(CycleGraph(4), 10^20)", //
+        "{{1<->2,2<->3,3<->4,4<->1}}");
+  }
+
+  @Test
+  public void testFindEulerianCycleSeveral() {
+    // the edges of an undirected graph are undirected in the cycle, walked from the first vertex
+    // against the order of its neighbours
+    check("FindEulerianCycle(CycleGraph(4))", //
+        "{{1<->4,4<->3,3<->2,2<->1}}");
+    check("FindEulerianCycle(Graph({7,5,6},{5<->6,6<->7,7<->5}))", //
+        "{{7<->6,6<->5,5<->7}}");
+    // a cycle and its reverse are one cycle of an undirected graph
+    check("FindEulerianCycle(CycleGraph(3), All)", //
+        "{{1<->2,2<->3,3<->1}}");
+    check("FindEulerianCycle(CycleGraph(4), Infinity)", //
+        "{{1<->2,2<->3,3<->4,4<->1}}");
+    // three loops through vertex 6: all cycles begin with the loop through 7
+    check("FindEulerianCycle(Graph({6->7,7->6,6->8,8->6,6->9,9->6}))", //
+        "{{6->7,7->6,6->8,8->6,6->9,9->6}}");
+    check("FindEulerianCycle(Graph({6->7,7->6,6->8,8->6,6->9,9->6}), All)", //
+        "{{6->7,7->6,6->9,9->6,6->8,8->6},{6->7,7->6,6->8,8->6,6->9,9->6}}");
+    check("FindEulerianCycle(Graph({6->7,7->6,6->8,8->6,6->9,9->6}), 5)", //
+        "{{6->7,7->6,6->9,9->6,6->8,8->6},{6->7,7->6,6->8,8->6,6->9,9->6}}");
+    // half of the 264 directed Eulerian circuits of K5 walk the edge 1<->2 from 1
+    check("Length(FindEulerianCycle(CompleteGraph(5), All))", //
+        "132");
+    check("First(FindEulerianCycle(CompleteGraph(5), All))", //
+        "{1<->2,2<->5,5<->4,4<->3,3<->5,5<->1,1<->4,4<->2,2<->3,3<->1}");
+    check("Length(FindEulerianCycle(CompleteGraph(5), 10))", //
+        "10");
+    check("Union(Map(Length, FindEulerianCycle(CompleteGraph(5), 10)))", //
+        "{10}");
+    // parallel edges and loops are distinct edges
+    check("Length(FindEulerianCycle(Graph({3->4,4->3,3->4,4->3}), All))", //
+        "2");
+    check("FindEulerianCycle(Graph({2<->2,2<->3,3<->2}), All)", //
+        "{{2<->2,2<->3,3<->2},{2<->2,2<->3,3<->2}}");
+    // a mixed graph keeps the heads of its edges; its cycles begin with the first directed edge
+    // and walk the undirected triangle in either direction
+    check("FindEulerianCycle(Graph({5<->6,6<->7,7<->5,5->8,8->5}))", //
+        "{{5->8,8->5,5<->6,6<->7,7<->5}}");
+    check("FindEulerianCycle(Graph({5<->6,6<->7,7<->5,5->8,8->5}), All)", //
+        "{{5->8,8->5,5<->7,7<->6,6<->5},{5->8,8->5,5<->6,6<->7,7<->5}}");
+    // the undirected edge must be walked against the order it is written in
+    check("FindEulerianCycle(Graph({4,5,6},{5<->4,4->6,6->5}))", //
+        "{{4->6,6->5,5<->4}}");
+    check("FindEulerianCycle(Graph({4,5,6},{5<->4,4->6,6->5}), All)", //
+        "{{4->6,6->5,5<->4}}");
+    check("FindEulerianCycle(Graph({4,5,6},{4->5,5->4,6<->5,5->6}))", //
+        "{{4->5,5->6,6<->5,5->4}}");
+    check("FindEulerianCycle(Graph({7->8,7<->8}))", //
+        "{{7->8,8<->7}}");
+    // the undirected edge can't make up the two directed edges leaving 7
+    check("FindEulerianCycle(Graph({7->8,7->9,8<->9}))", //
+        "{}");
+    check("FindEulerianCycle(PathGraph({1,2,3}), All)", //
+        "{}");
   }
 
   @Test

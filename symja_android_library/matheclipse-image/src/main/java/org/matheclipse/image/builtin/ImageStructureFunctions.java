@@ -190,7 +190,9 @@ public class ImageStructureFunctions {
    *
    * <p>
    * The block is extended past the edge of the image by repeating the edge sample, which is what
-   * <code>Padding -&gt; "Fixed"</code> means.
+   * <code>Padding -&gt; "Fixed"</code> means. Each channel, the alpha channel too, is filtered on
+   * its own, the function gets a matrix of numbers; with <code>Interleaving -&gt; True</code> it
+   * gets a matrix of whole pixels and returns the list of channel values of the new pixel.
    */
   private static class ImageFilter extends AbstractEvaluator {
 
@@ -208,31 +210,88 @@ public class ImageStructureFunctions {
       if (radii == null) {
         return F.NIL;
       }
+      boolean interleaving = false;
+      for (int i = 4; i < ast.size(); i++) {
+        IExpr option = ast.get(i);
+        if (!option.isRuleAST()) {
+          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
+          // or a list of rules.
+          return Errors.printMessage(S.ImageFilter, "nonopt", F.list(option, F.ZZ(i - 1), ast),
+              engine);
+        }
+        if (option.first() == S.Padding) {
+          // an option which isn't supported
+          return F.NIL;
+        }
+        if (option.first() != S.Interleaving) {
+          // Unknown option `1` in `2`.
+          return Errors.printMessage(S.ImageFilter, "optx", F.list(option, ast), engine);
+        }
+        if (option.second().isTrue()) {
+          interleaving = true;
+        } else if (!option.second().isFalse()) {
+          // Value of option `1` -> `2` should be True or False.
+          return Errors.printMessage(S.ImageFilter, "opttf",
+              F.list(S.Interleaving, option.second()), engine);
+        }
+      }
       IExpr function = ast.arg1();
+      // the alpha channel is filtered like the colors
       int channels = image.channels;
-      int colorChannels = colorChannels(source, image);
       int width = image.width;
       int height = image.height;
 
       double[][] result = new double[width * height][];
       for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
-          IExpr block = neighbourhood(image, x, y, radii[0], radii[1], channels, colorChannels);
-          final IAST call = F.unaryAST1(function, block);
-          IExpr applied = PixelCalls.evaluate(call, engine);
-          double[] replaced = valuesOf(applied, pixel(image, x, y), colorChannels);
-          if (replaced == null) {
-            return PixelCalls.failed(call, engine);
+          engine.checkTimeLimit();
+          double[] original = pixel(image, x, y);
+          if (interleaving || channels == 1) {
+            IExpr block = neighbourhood(image, x, y, radii[0], radii[1], channels, channels);
+            final IAST call = F.unaryAST1(function, block);
+            IExpr applied = PixelCalls.evaluate(call, engine);
+            double[] replaced = valuesOf(applied, original, channels);
+            if (replaced == null) {
+              return PixelCalls.failed(call, engine);
+            }
+            result[y * width + x] = replaced;
+          } else {
+            // each channel on its own
+            double[] replaced = original.clone();
+            for (int c = 0; c < channels; c++) {
+              final IAST call = F.unaryAST1(function,
+                  channelNeighbourhood(image, x, y, radii[0], radii[1], c));
+              double value = PixelCalls.evaluate(call, engine).evalfNaN();
+              if (Double.isNaN(value)) {
+                return PixelCalls.failed(call, engine);
+              }
+              replaced[c] = value;
+            }
+            result[y * width + x] = replaced;
           }
-          result[y * width + x] = replaced;
         }
       }
       return imageOf(result, width, height, channels, source);
     }
 
+    /** The block of the samples of channel <code>c</code> around one pixel. */
+    private static IExpr channelNeighbourhood(Raster image, int x, int y, int radiusX,
+        int radiusY, int c) {
+      IASTAppendable rows = F.ListAlloc(2 * radiusY + 1);
+      for (int dy = -radiusY; dy <= radiusY; dy++) {
+        IASTAppendable row = F.ListAlloc(2 * radiusX + 1);
+        int sampleY = clamp(y + dy, image.height);
+        for (int dx = -radiusX; dx <= radiusX; dx++) {
+          row.append(F.num(image.get(clamp(x + dx, image.width), sampleY, c)));
+        }
+        rows.append(row);
+      }
+      return rows;
+    }
+
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_3_3;
+      return ARGS_3_INFINITY;
     }
 
     @Override

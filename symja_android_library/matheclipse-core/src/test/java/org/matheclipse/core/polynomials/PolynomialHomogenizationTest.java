@@ -1,5 +1,6 @@
 package org.matheclipse.core.polynomials;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
@@ -213,6 +214,45 @@ public class PolynomialHomogenizationTest extends ExprEvaluatorTestCase {
         "{-1+jas$1^3000,{jas$1->x}}");
     checkHomogenization("Homogenization(x^(100/3)-1)", //
         "{-1+jas$1^100,{jas$1->x^(1/3)}}");
+  }
+
+  @Test
+  public void testExpandedTrigTermsEstimate() {
+    EvalEngine engine = EvalEngine.get();
+    // 2^(3-1) products of the functions of the three summands
+    assertEquals(4L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Cos(u+v+w)")));
+    // multiple angles count their factor
+    assertEquals(18L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Sin(3*u-3*w)")));
+    assertEquals(19L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Sin(3*u-3*w)+v")));
+    assertEquals(5832L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Sin(3*u-3*w)^3")));
+    assertEquals(Long.MAX_VALUE,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Sin(7*u+5*w)^40")));
+    // a constant in the angle doesn't multiply the terms
+    assertEquals(2L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Sin(x+3000)")));
+    // a large power of a single kernel is one term and costs no loop over the exponent
+    assertEquals(2L, PolynomialHomogenization
+        .expandedTrigTerms(engine.evaluate("Sin(u)*x^2000000000+Cos(u)")));
+    // the expansions inside other functions count
+    assertEquals(5833L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Sqrt(Sin(3*u-3*w)^3+1)")));
+    assertEquals(5832L,
+        PolynomialHomogenization.expandedTrigTerms(engine.evaluate("Exp(Sin(3*u-3*w)^3)")));
+  }
+
+  @Test
+  public void testOversizedTrigExpansion() {
+    // Sin(3*u-3*w)^3 expands to thousands of terms: the function stays a kernel
+    checkHomogenization("Homogenization(Sin(3*u-3*w)^3+Cos(u))", //
+        "{jas$1+jas$2^3,{jas$1->Cos(u),jas$2->Sin(3*u-3*w)}}");
+    // the small one is expanded
+    checkHomogenization("Homogenization(Sin(u-w)^2+Cos(u))", //
+        "{jas$1+jas$2^2-2*jas$1*jas$2*jas$3*jas$4+jas$4^2-2*jas$2^2*jas$4^2,"
+            + "{jas$1->Cos(u),jas$2->Sin(u),jas$3->Cos(w),jas$4->Sin(w)}}");
   }
 
   @Test
