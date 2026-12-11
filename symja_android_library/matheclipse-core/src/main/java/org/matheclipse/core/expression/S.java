@@ -24224,6 +24224,16 @@ public class S {
       S.initFinalSymbol("Parallelogram", ID.Parallelogram);
 
   /**
+   * ParallelProduct(x) - TODO describe `ParallelProduct`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ParallelProduct.md">ParallelProduct
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ParallelProduct =
+      S.initFinalSymbol("ParallelProduct", ID.ParallelProduct);
+
+  /**
    * ParallelSelect(x) - TODO describe `ParallelSelect`.
    * 
    * @see <a href=
@@ -24242,6 +24252,15 @@ public class S {
    */
   public final static IBuiltInSymbol ParallelSubmit =
       S.initFinalSymbol("ParallelSubmit", ID.ParallelSubmit);
+
+  /**
+   * ParallelSum(x) - TODO describe `ParallelSum`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ParallelSum.md">ParallelSum
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ParallelSum = S.initFinalSymbol("ParallelSum", ID.ParallelSum);
 
   /**
    * ParallelTable(x) - TODO describe `ParallelTable`.
