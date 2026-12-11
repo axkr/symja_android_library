@@ -787,6 +787,23 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           }
         }
       }
+      if (arg2.isList() && arg2.argSize() > 3 && arg2.first().isVariable()) {
+        // {x, a, b, ..., c}: the integral along the path through the points is the sum of the
+        // integrals over its segments; it stays unevaluated if one of them does
+        IAST xList = (IAST) arg2;
+        IASTAppendable sum = F.PlusAlloc(xList.argSize() - 2);
+        for (int i = 2; i < xList.argSize(); i++) {
+          IASTMutable segment = originalAST.copy();
+          segment.set(1, arg1);
+          segment.set(2, F.list(xList.arg1(), xList.get(i), xList.get(i + 1)));
+          IExpr value = engine.evaluate(segment);
+          if (!value.isFreeAST(S.Integrate)) {
+            return F.NIL;
+          }
+          sum.append(value);
+        }
+        return engine.evaluate(sum);
+      }
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {

@@ -33,6 +33,7 @@ import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import com.google.common.math.DoubleMath;
 
 /**
@@ -1805,6 +1806,32 @@ public class DateTimeFunctions {
     }
   }
 
+  /**
+   * The Julian date at which a variant of the Julian date counts zero, or <code>NaN</code> if
+   * <code>variant</code> names none. <code>"Julian"</code> itself is no variant.
+   */
+  private static double julianVariantEpoch(IExpr variant) {
+    if (!variant.isString()) {
+      return Double.NaN;
+    }
+    switch (variant.toString()) {
+      case "Modified":
+        return 2400000.5;
+      case "Reduced":
+        return 2400000.0;
+      case "Truncated":
+        return 2440000.5;
+      case "Dublin":
+        return 2415020.0;
+      case "CNES":
+        return 2433282.5;
+      case "CCSDS":
+        return 2436204.5;
+      default:
+        return Double.NaN;
+    }
+  }
+
   private static final class JulianDate extends AbstractFunctionEvaluator {
 
     @Override
@@ -1812,11 +1839,38 @@ public class DateTimeFunctions {
       if (ast.isAST0()) {
         return F.num(julianDate(LocalDateTime.now()));
       }
-      DateSpec spec = dateSpec(ast.arg1());
-      if (spec == null) {
-        return F.NIL;
+      double epoch = 0.0;
+      IExpr date = ast.arg1();
+      if (ast.isAST2()) {
+        // JulianDate("variant", date): the Julian date counted from the variant's epoch
+        epoch = julianVariantEpoch(ast.arg1());
+        if (Double.isNaN(epoch)) {
+          if (ast.arg1().equals(F.stringx("Julian"))) {
+            // the Julian date itself is no variant
+            return F.NIL;
+          }
+          // Argument `1` is not a recognized Julian date variant.
+          return Errors.printMessage(S.JulianDate, "jdtp", F.List(ast.arg1()), engine);
+        }
+        date = ast.arg2();
+      } else if (date.isString()) {
+        epoch = julianVariantEpoch(date);
+        if (!Double.isNaN(epoch)) {
+          // a bare variant is the current instant in that variant
+          return F.num(julianDate(LocalDateTime.now()) - epoch);
+        }
+        if (dateSpec(date) == null) {
+          // Argument `1` is not a recognized Julian date variant.
+          return Errors.printMessage(S.JulianDate, "jdtp", F.List(date), engine);
+        }
+        epoch = 0.0;
       }
-      return F.num(julianDate(spec.instant));
+      DateSpec spec = dateSpec(date);
+      if (spec == null) {
+        // Argument `1` cannot be interpreted as a date or time input.
+        return Errors.printMessage(S.JulianDate, "arg", F.List(date), engine);
+      }
+      return F.num(julianDate(spec.instant) - epoch);
     }
 
     @Override
@@ -1826,33 +1880,32 @@ public class DateTimeFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_1;
+      return ARGS_0_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      // JulianDate::arg only; the arg messages of other functions have other texts
+      newSymbol.putMessage(IPatternMatcher.SET, "arg",
+          F.stringx("Argument `1` cannot be interpreted as a date or time input."));
+      super.setUp(newSymbol);
     }
   }
 
   private static final class FromJulianDate extends AbstractFunctionEvaluator {
-
-    /** The Julian date of day 0 of a kind of Julian date, or <code>NaN</code> if it is unknown. */
-    private static double epochOfKind(String kind) {
-      switch (kind) {
-        case "Julian":
-          return 0.0;
-        case "Modified":
-          return 2400000.5;
-        case "Reduced":
-          return 2400000.0;
-        default:
-          return Double.NaN;
-      }
-    }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       double epoch = 0.0;
       int optionStart = 2;
-      if (arg1.isString() && ast.argSize() >= 2) {
-        epoch = epochOfKind(arg1.toString());
+      if (ast.argSize() >= 2 && !ast.arg2().isRuleAST() && !ast.arg2().isListOfRules(false)) {
+        // FromJulianDate("variant", jd)
+        epoch = julianVariantEpoch(arg1);
+        if (Double.isNaN(epoch)) {
+          // Argument `1` is not a recognized Julian date variant.
+          return Errors.printMessage(S.FromJulianDate, "jdtp", F.List(arg1), engine);
+        }
         arg1 = ast.arg2();
         optionStart = 3;
       }

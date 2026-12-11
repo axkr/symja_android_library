@@ -20,6 +20,17 @@ public class QuantityTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testCompatibleUnitQ() {
+    // no units, plain numbers and nested lists
+    check("CompatibleUnitQ()", //
+        "True");
+    check("CompatibleUnitQ(2, 7, 1/3)", //
+        "True");
+    check("CompatibleUnitQ(2, Pi, Sqrt(3))", //
+        "True");
+    check("CompatibleUnitQ({{Quantity(2, \"Meters\")}, Quantity(5, \"Inches\")})", //
+        "True");
+    check("CompatibleUnitQ(Quantity(2, \"Meters\"), 3)", //
+        "False");
     check("CompatibleUnitQ(Quantity(3, \"Feet\"), Quantity(8, \"Meters\"))", //
         "True");
     check("CompatibleUnitQ(\"Feet\", \"Pounds\")", //

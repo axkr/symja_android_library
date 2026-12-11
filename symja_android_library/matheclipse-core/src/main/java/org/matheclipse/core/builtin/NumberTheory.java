@@ -7400,8 +7400,9 @@ public final class NumberTheory {
       try {
         if (ast.isAST2()) {
           IReal epsilonExpr = ast.arg2().evalReal();
-          if (epsilonExpr == null) {
-            return F.NIL;
+          if (epsilonExpr == null || epsilonExpr.isNegative()) {
+            // Tolerance specification `1` must be a non-negative number.
+            return Errors.printMessage(S.Rationalize, "tolnn", F.list(ast.arg2()), engine);
           }
           useConvergenceMethod = false;
           epsilon = epsilonExpr.doubleValue();

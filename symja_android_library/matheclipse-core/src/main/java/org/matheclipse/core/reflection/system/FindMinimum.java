@@ -68,6 +68,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.optim.LocalConstrainedMinimizer;
@@ -544,13 +545,17 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     final double upper;
     /** The second start value of <code>{x, x0, x1}</code>, otherwise {@link Double#NaN}. */
     final double secondStart;
+    /** True if the specification gives a start value, false for <code>x</code> or <code>{x}</code>. */
+    final boolean explicitStart;
 
-    VariableSpec(IExpr variable, double start, double lower, double upper, double secondStart) {
+    VariableSpec(IExpr variable, double start, double lower, double upper, double secondStart,
+        boolean explicitStart) {
       this.variable = variable;
       this.start = start;
       this.lower = lower;
       this.upper = upper;
       this.secondStart = secondStart;
+      this.explicitStart = explicitStart;
     }
   }
 
@@ -585,7 +590,11 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     // FindMinimum(f, {{x,x0},{y,y0}}).
     int lastSpecPosition = 1;
     for (int i = 2; i < ast.size(); i++) {
-      if (!ast.get(i).isList()) {
+      IExpr spec = ast.get(i);
+      // a bare variable is a specification too, FindMinimum(f, x, {y, y0}), also a trailing one
+      // which the problem doesn't contain; only a known method name ends the specifications
+      if (!spec.isList() && !(spec.isVariable() && !spec.isBuiltInSymbol()
+          && canonicalMethod(spec.toString()) == null)) {
         break;
       }
       lastSpecPosition = i;
@@ -645,10 +654,14 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       // FindMinimum(rosen, {{x,-1.2},{y,1}}) - is only replaced by its value here, with the
       // variables localized. Substituting the start values into the symbol itself found no
       // variable.
-      return findExtremum(head, engine.evaluate(function), relationList, specs, goalType,
+      final IExpr evaluatedFunction = engine.evaluate(function);
+      IExpr result = findExtremum(head, evaluatedFunction, relationList, specs, goalType,
           maxIterations, !options[0].isAutomatic(), method, automaticMethod,
           options.length > 2 ? options[2] : S.None,
           options.length > 4 ? options[4] : S.None, engine);
+      // the problem is held: a symbol like g = (x-3)^2 or a Sum stands for the expression in the
+      // variables
+      return keepFreeVariablesAtStart(result, evaluatedFunction, relationList, specs, engine);
     } finally {
       for (int i = 0; i < n; i++) {
         if (blockedSymbols[i] != null) {
@@ -656,6 +669,55 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         }
       }
     }
+  }
+
+  /**
+   * A variable which neither the objective nor a constraint contains has no influence on the
+   * extremum, so the result gives it its start value instead of the point where the search happened
+   * to leave it.
+   *
+   * @param result <code>{value, {x -> x1, ...}}</code> or anything else, which is returned as is
+   * @param function the evaluated objective
+   * @param relationList the held objective and constraints
+   */
+  private static @AllowNIL IExpr keepFreeVariablesAtStart(IExpr result, IExpr function,
+      IAST relationList, List<VariableSpec> specs, EvalEngine engine) {
+    if (!result.isList2() || !result.second().isListOfRules()
+        || specs.stream().allMatch(spec -> !relationList.isFree(spec.variable, true))) {
+      return result;
+    }
+    // the objective is evaluated already; the constraints are cheap to evaluate
+    IExpr problem = relationList.argSize() > 1
+        ? F.list(function, engine.evaluate(relationList.rest()))
+        : function;
+    IAST rules = (IAST) result.second();
+    IASTMutable kept = F.NIL;
+    for (int i = 1; i < rules.size() && i <= specs.size(); i++) {
+      VariableSpec spec = specs.get(i - 1);
+      IExpr variable = rules.get(i).first();
+      if (variable.equals(spec.variable) && problem.isFree(variable, true)
+          && Double.isFinite(spec.start)) {
+        // without a start value the variable stays at the documented default start 1
+        double start = spec.explicitStart ? spec.start : 1.0;
+        if (start < spec.lower || start > spec.upper) {
+          // the search moves a start value outside of {x, x0, xmin, xmax} into the range
+          continue;
+        }
+        if (kept.isNIL()) {
+          kept = rules.copy();
+        }
+        IExpr value = rules.get(i).second();
+        if (value.isMachineNumber()) {
+          value = F.num(start);
+        } else if (value.isReal() && value.isInexactNumber()) {
+          // the start value at the precision of the result
+          value = F.num(new org.apfloat.Apfloat(new java.math.BigDecimal(start),
+              ((INum) value).precision()));
+        }
+        kept.set(i, F.Rule(variable, value));
+      }
+    }
+    return kept.isPresent() ? F.list(result.first(), kept) : result;
   }
 
   private static IExpr findExtremum(ISymbol head, IExpr function, IAST relationList,
@@ -1665,9 +1727,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         entries = F.List(arg2);
       } else {
         IAST list = (IAST) arg2;
-        if (list.argSize() >= 2 && list.argSize() <= 4 && !list.exists(x -> x.isList())
+        if (list.argSize() >= 2 && list.argSize() <= 5 && !list.exists(x -> x.isList())
             && engine.evaluate(list.arg2()).isNumericFunction(true)) {
-          // {x, x0}, {x, x0, x1}, {x, x0, xmin, xmax}
+          // {x, x0}, {x, x0, x1}, {x, x0, xmin, xmax}, {x, x0, x1, xmin, xmax}
           entries = F.List(list);
         } else {
           // {{x, x0}, {y, y0}, ...} or the variables {x, y, ...}
@@ -1684,7 +1746,7 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     for (int i = 1; i < entries.size(); i++) {
       IExpr entry = entries.get(i);
       IExpr variable = entry.isList() && entry.argSize() >= 1 ? entry.first() : entry;
-      if (entry.isList() && (entry.argSize() < 1 || entry.argSize() > 4)) {
+      if (entry.isList() && (entry.argSize() < 1 || entry.argSize() > 5)) {
         // Search specification `1` should be a list with 1 to 3 elements.
         Errors.printMessage(head, "fdss", F.List(entry), engine);
         return null;
@@ -1710,13 +1772,31 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
           lower = engine.evaluate(spec.arg3()).evalfNaN();
           upper = engine.evaluate(spec.arg4()).evalfNaN();
         }
-        if (Double.isNaN(start) || Double.isNaN(lower) || Double.isNaN(upper) || lower > upper) {
+        if (spec.argSize() == 5) {
+          // {x, x0, x1, xmin, xmax}: two start values and the search range; the bounded search
+          // starts at x0 alone, x1 is only checked
+          secondStart = engine.evaluate(spec.arg3()).evalfNaN();
+          lower = engine.evaluate(spec.arg4()).evalfNaN();
+          upper = engine.evaluate(spec.arg5()).evalfNaN();
+        }
+        for (int j = 2; j <= spec.argSize(); j++) {
+          IExpr value = engine.evaluate(spec.get(j));
+          if (!value.isNumericFunction(true) && !value.isInfinity()
+              && !value.isNegativeInfinity()) {
+            // Value `1` in search specification `2` is not a number or array of numbers.
+            Errors.printMessage(head, "srect", F.List(spec.get(j), entry), engine);
+            return null;
+          }
+        }
+        if (Double.isNaN(start) || Double.isNaN(lower) || Double.isNaN(upper) || lower > upper
+            || ((spec.argSize() == 3 || spec.argSize() == 5) && Double.isNaN(secondStart))) {
           // Search specification `1` should be a list with 1 to 3 elements.
           Errors.printMessage(head, "fdss", F.List(entry), engine);
           return null;
         }
       }
-      specs.add(new VariableSpec(variable, start, lower, upper, secondStart));
+      specs.add(new VariableSpec(variable, start, lower, upper, secondStart,
+          entry.isList() && entry.argSize() >= 2));
     }
     return specs;
   }

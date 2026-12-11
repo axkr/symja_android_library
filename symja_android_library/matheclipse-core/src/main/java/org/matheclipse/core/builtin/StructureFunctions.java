@@ -2877,7 +2877,8 @@ public class StructureFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!(ast.arg1().isAST())) {
-        return F.NIL;
+        // an atom has no arguments to thread over
+        return ast.arg1();
       }
       IExpr head = S.List;
       if (ast.argSize() >= 2) {

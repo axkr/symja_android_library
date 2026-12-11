@@ -2311,6 +2311,27 @@ public class OutputFormFactory {
         int functionID = head.ordinal();
         if (functionID > ID.UNKNOWN) {
           switch (functionID) {
+            case ID.TagSet:
+            case ID.TagSetDelayed:
+              // f /: lhs = rhs - the tag and the left side are one operator, the assignment another
+              if (list.isAST3()) {
+                final boolean parens = precedence > Precedence.TAGSET;
+                if (parens) {
+                  append(buf, "(");
+                }
+                convert(buf, list.arg1(), Precedence.TAGSET + 1, false);
+                append(buf, "/:");
+                convert(buf, list.arg2(), Precedence.TAGSET + 1, false);
+                append(buf, list.isAST(S.TagSet) ? "=" : ":=");
+                convert(buf, list.arg3(), Precedence.TAGSET, false);
+                if (parens) {
+                  append(buf, ")");
+                }
+                return;
+              }
+              // TagSet(a, b, c, d) has no operator form
+              convertAST(buf, list);
+              return;
             case ID.TwoWayRule:
             case ID.UndirectedEdge:
               if (list.isAST2()) {

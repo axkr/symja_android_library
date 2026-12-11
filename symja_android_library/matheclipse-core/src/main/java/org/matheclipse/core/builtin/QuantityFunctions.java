@@ -1,8 +1,10 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.util.Collections;
 import java.util.Map;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -956,20 +958,25 @@ public class QuantityFunctions {
   private static final class CompatibleUnitQ extends AbstractFunctionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IAST args = ast;
-      if (ast.isAST1() && ast.arg1().isList()) {
-        args = (IAST) ast.arg1();
-      }
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // nested lists of quantities are compared as one flat sequence
+      IAST args = EvalAttributes.flattenDeep(S.List, ast).orElse(ast);
       Object commonDimensions = null;
       for (int i = 1; i < args.size(); i++) {
-        IExpr unit = unitOf(args.get(i));
-        if (unit.isNIL()) {
-          return S.False;
-        }
-        Object dims = Units.dimensions(unit);
-        if (dims == null) {
-          return S.False;
+        IExpr arg = args.get(i);
+        Object dims;
+        if (arg.isNumericFunction(true)) {
+          // a number or a numeric constant like Pi is dimensionless
+          dims = Collections.emptyMap();
+        } else {
+          IExpr unit = unitOf(arg);
+          if (unit.isNIL()) {
+            return S.False;
+          }
+          dims = Units.dimensions(unit);
+          if (dims == null) {
+            return S.False;
+          }
         }
         if (commonDimensions == null) {
           commonDimensions = dims;
@@ -977,7 +984,8 @@ public class QuantityFunctions {
           return S.False;
         }
       }
-      return commonDimensions == null ? F.NIL : S.True;
+      // no units at all are trivially compatible
+      return S.True;
     }
 
     @Override
@@ -987,7 +995,7 @@ public class QuantityFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
   }
 

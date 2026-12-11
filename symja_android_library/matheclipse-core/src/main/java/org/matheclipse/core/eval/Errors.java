@@ -349,6 +349,7 @@ public class Errors {
       "gpts1", "Data value `1` must be a list of at least 3 points in 3D.", //
       "gmeth2",
       "The value of the option Method -> `1` should be Automatic, \"Buchberger\" or \"GroebnerWalk\".", //
+      "jdtp", "Argument `1` is not a recognized Julian date variant.", //
       "juliantype", "`1` is not a known Julian date type.", //
       "hdiv", "`1` does not exist. Arguments  are not consistent.", //
       "hdmpow2", "The order `1` in `2` is restricted to a power of 2.", //
@@ -913,6 +914,7 @@ public class Errors {
       "sing1", "The matrix `1` is singular; a factorization will not be saved.", //
       "span", "`1` is not a valid Span specification.", //
       "ssdn", "Attempt to evaluate a series at the number `1`. Returning Indeterminate.", //
+      "srect", "Value `1` in search specification `2` is not a number or array of numbers.", //
       "ssle", "Symbol, string or HoldPattern(symbol) expected at position `2` in `1`.", //
       "step", "The step size `1` is expected to be positive", //
       "stream", "`1` is not string, InputStream[], or OutputStream[].", //

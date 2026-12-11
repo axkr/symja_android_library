@@ -1973,7 +1973,8 @@ public class PolynomialFunctions {
           }
         }
         if (expr.isZero()) {
-          collector.add(F.CNInfinity);
+          // zero has no terms: the head gets no exponents, Max() is -Infinity
+          return sym == S.Max ? F.CNInfinity : F.headAST0(sym);
         } else if (expr.isAST()) {
           IAST arg1 = (IAST) expr;
           final IPatternMatcher matcher = engine.evalPatternMatcher(form);

@@ -536,6 +536,10 @@ public class D extends AbstractFunctionOptionEvaluator {
       if (x.isList()) {
         // D[fx_, {...}]
         IAST xList = (IAST) x;
+        if (xList.isEmpty()) {
+          // no differentiation at all
+          return fx;
+        }
         if (xList.isAST1() && xList.arg1().isListOfLists()) {
           IAST subList = (IAST) xList.arg1();
           IASTAppendable result = F.ListAlloc(subList.size());
@@ -668,6 +672,10 @@ public class D extends AbstractFunctionOptionEvaluator {
           }
           // Multiple derivative specifier `1` does not have the form {variable, n} where n is a
           // symbolic expression or a non-negative integer.
+          return Errors.printMessage(ast.topHead(), "dvar", F.list(xList), engine);
+        }
+        if (xList.argSize() > 2) {
+          // a specifier like {x, 1, 2} has too many elements
           return Errors.printMessage(ast.topHead(), "dvar", F.list(xList), engine);
         }
         return F.NIL;

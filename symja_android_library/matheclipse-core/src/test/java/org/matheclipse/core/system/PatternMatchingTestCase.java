@@ -723,7 +723,7 @@ public class PatternMatchingTestCase {
   public void testTagSet() {
     // TagSet: Argument 42 at position 1 is expected to be a symbol.
     check("42 /: g[h[x]] = 3", //
-        "42/:g[h[x]]/:3");
+        "42/:g[h[x]]=3");
     // TagSet: Cannot assign to raw object 42.
     check("zzz /: 42 = 40+2", //
         "42");
@@ -747,7 +747,7 @@ public class PatternMatchingTestCase {
   public void testTagSetDelayed() {
     // TagSetDelayed: Argument 42 at position 1 is expected to be a symbol.
     check("42 /: f[a,g,z_]/;True := {z}", //
-        "TagSetDelayed[42,f[a,g,z_]/;True,{z}]");
+        "42/:f[a,g,z_]/;True:={z}");
 
     check("g /: f[a,g,z_]/;True := {z}", //
         "");

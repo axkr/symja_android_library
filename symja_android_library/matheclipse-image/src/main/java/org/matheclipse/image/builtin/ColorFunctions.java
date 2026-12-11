@@ -1041,10 +1041,14 @@ public class ColorFunctions {
         if (Double.isNaN(tolerance)) {
           return F.NIL;
         }
-        // the third argument is a fraction of the colour space, CIE76 counts in about 100 units
-        tolerance *= 100.0;
       }
+      // the tolerance is a ColorDistance: CIE76 in L*a*b* relative to D50, black and white are
+      // 1.0 apart
       final double limit = tolerance;
+      final double[][] fromLab = new double[from.length][];
+      for (int i = 0; i < from.length; i++) {
+        fromLab[i] = Colors.lab100(from[i]);
+      }
 
       int channels = Boof.channels(image);
       int colorChannels = channels == 4 ? 3 : channels;
@@ -1053,7 +1057,7 @@ public class ColorFunctions {
             float[] values = Pixels.pixel(image, x, y, channels);
             float[] rgb = unit(values, channels);
             for (int i = 0; i < from.length; i++) {
-              if (Colors.distance(rgb, from[i]) <= limit) {
+              if (Colors.labDistance(Colors.lab100(rgb), fromLab[i], "CIE76") <= limit) {
                 float[] result = values.clone();
                 for (int c = 0; c < colorChannels; c++) {
                   result[c] = to[i][Math.min(c, 2)] * 255.0f;
@@ -1085,26 +1089,65 @@ public class ColorFunctions {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      float[] second = Colors.toRgba(ast.arg2());
-      if (second == null) {
+      String method = "CIE76";
+      if (ast.argSize() == 3) {
+        // DistanceFunction -> "CIE76" | "CIE94" | "CIE2000"
+        IExpr option = ast.arg3();
+        if (!option.isRuleAST() || option.first() != S.DistanceFunction
+            || !(option.second().isString() || option.second() == S.Automatic)) {
+          return F.NIL;
+        }
+        if (option.second().isString()) {
+          method = option.second().toString();
+          if (Double.isNaN(Colors.labDistance(new double[3], new double[3], method))) {
+            return F.NIL;
+          }
+        }
+      }
+      if (isColorList(ast.arg1())) {
+        // a list of colours gives the list of distances
+        return ((IAST) ast.arg1()).mapThread(x -> ast.setAtCopy(1, x));
+      }
+      if (isColorList(ast.arg2())) {
+        return ((IAST) ast.arg2()).mapThread(x -> ast.setAtCopy(2, x));
+      }
+      if (ast.arg1().isNumber() || ast.arg2().isNumber()) {
+        // a bare number is not a colour directive
         return F.NIL;
       }
+      final double[] secondLab = Colors.lab100(ast.arg2());
+      if (secondLab == null) {
+        return F.NIL;
+      }
+      final String distanceFunction = method;
       BufferedImage image = ImagePropertyFunctions.bufferedImage(ast.arg1());
       if (image != null) {
         int channels = Boof.channels(image);
         return new ImageExpr(Pixels.fromPixels(image.getWidth(), image.getHeight(), 1, (x, y) -> {
           float[] rgb = unit(Pixels.pixel(image, x, y, channels), channels);
-          // CIE76 runs to about 100, and the result has to fit in a greyscale image
-          return new float[] {(float) (255.0 * Colors.distance(rgb, second) / 100.0)};
+          // the distance of each pixel, measured like that of two colours, as a greyscale image
+          double distance = Colors.labDistance(Colors.lab100(rgb), secondLab, distanceFunction);
+          return new float[] {(float) (255.0 * Math.min(distance, 1.0))};
         }), null);
       }
-      float[] first = Colors.toRgba(ast.arg1());
-      return first == null ? F.NIL : F.num(Colors.distance(first, second));
+      // the distance of two colour directives in L*a*b*, relative to D50, where black and white
+      // are 1.0 apart
+      double[] lab1 = Colors.lab100(ast.arg1());
+      if (lab1 == null) {
+        return F.NIL;
+      }
+      return F.num(Colors.labDistance(lab1, secondLab, method));
+    }
+
+    /** True for a nonempty list whose elements are all colour directives such as RGBColor. */
+    private static boolean isColorList(IExpr expr) {
+      return expr.isList() && expr.argSize() > 0
+          && ((IAST) expr).forAll(x -> x.isAST() && !x.isList() && Colors.toRgba(x) != null);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     @Override

@@ -448,6 +448,11 @@ public class SolveUtils {
       return MACHINE_PRECISION_REQUESTED;
     }
     int precision = precisionExpr.toIntDefault();
+    if (precision == Integer.MIN_VALUE && precisionExpr.isReal() && precisionExpr.isPositive()) {
+      // a fractional number of digits like 2.5 is rounded up to whole digits
+      double digits = precisionExpr.evalf();
+      precision = digits < Integer.MAX_VALUE ? (int) Math.ceil(digits) : Integer.MIN_VALUE;
+    }
     if (precision < 1) {
       // Requested precision `1` is smaller than `2`.
       Errors.printMessage(ast.topHead(), "precsm", F.List(precisionExpr, F.C1), engine);
