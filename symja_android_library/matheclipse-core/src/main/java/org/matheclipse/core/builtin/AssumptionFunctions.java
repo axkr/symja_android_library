@@ -174,6 +174,16 @@ public class AssumptionFunctions {
   }
 
   /**
+   * Whether the symbolic expression has a fractional power of a base which isn't known to be
+   * nonnegative: <code>Sqrt(1-c)</code> for a real <code>c</code> is real only for
+   * <code>c&lt;=1</code>, although the structural test {@link IExpr#isRealResult()} accepts it.
+   */
+  public static boolean hasRootOfUnknownSign(IExpr expr) {
+    return !expr.isNumericFunction(true) && expr.has(
+        e -> e.isPower() && !e.exponent().isInteger() && !e.base().isNonNegativeResult(), true);
+  }
+
+  /**
    *
    *
    * <pre>
@@ -324,6 +334,10 @@ public class AssumptionFunctions {
             truthValue = AbstractAssumptions.assumeReal(expr);
             if (truthValue != null) {
               return truthValue;
+            }
+            if (hasRootOfUnknownSign(expr)) {
+              // Sqrt(1-c) for real c isn't real for c>1
+              return F.NIL;
             }
             // structural test for a compound expression, e.g. x+Gamma(x) is real if x is real
             return expr.isRealResult() ? S.True : F.NIL;

@@ -2833,7 +2833,7 @@ public final class Arithmetic {
       if (expr.isQuantity()) {
         return QuantityOps.mapMagnitude((IAST) expr, S.Im, EvalEngine.get());
       }
-      if (expr.isRealResult()) {
+      if (expr.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(expr)) {
         return F.C0;
       }
       if (expr.isRealVector()) {
@@ -2851,7 +2851,8 @@ public final class Arithmetic {
       }
       if (expr.isTimes()) {
         IAST timesAST = (IAST) expr;
-        int position = timesAST.indexOf(x -> x.isRealResult());
+        int position = timesAST.indexOf(
+            x -> x.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(x));
         if (position > 0) {
           return F.Times(timesAST.get(position), F.Im(timesAST.splice(position)));
         }
@@ -2874,7 +2875,7 @@ public final class Arithmetic {
       }
       if (expr.isPower()) {
         IExpr base = expr.base();
-        if (base.isRealResult()) {
+        if (base.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(base)) {
           // test for x^(a+I*b)
           IExpr exponent = expr.exponent();
           if (exponent.isNumber()) {
@@ -6942,7 +6943,8 @@ public final class Arithmetic {
       if (expr.isQuantity()) {
         return QuantityOps.mapMagnitude((IAST) expr, S.Re, EvalEngine.get());
       }
-      if (expr.isRealResult() || expr.isRealVector() || expr.isRealMatrix()) {
+      if ((expr.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(expr))
+          || expr.isRealVector() || expr.isRealMatrix()) {
         return expr;
       }
 
@@ -6952,7 +6954,8 @@ public final class Arithmetic {
       }
       if (expr.isTimes()) {
         IAST timesAST = (IAST) expr;
-        int position = timesAST.indexOf(x -> x.isRealResult());
+        int position = timesAST.indexOf(
+            x -> x.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(x));
         if (position > 0) {
           return F.Times(timesAST.get(position), F.Re(timesAST.splice(position)));
         }
@@ -6975,7 +6978,7 @@ public final class Arithmetic {
       }
       if (expr.isPower()) {
         IExpr base = expr.base();
-        if (base.isRealResult()) {
+        if (base.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(base)) {
           // test for x^(a+I*b)
           IExpr exponent = expr.exponent();
           // if (exponent.isNumber()) {

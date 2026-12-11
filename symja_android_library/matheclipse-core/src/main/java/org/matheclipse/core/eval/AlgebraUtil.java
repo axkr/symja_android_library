@@ -568,11 +568,13 @@ public class AlgebraUtil {
         return F.NIL;
       }
 
+      final boolean radicalOfSum = hasRadicalOfSum(plusAST);
       if (plusAST.isPlus2() && n == 2) {
         IExpr a = plusAST.arg1();
         IExpr b = plusAST.arg2();
         // Use binomial theorem (a+b)^2 = a^2 + 2 * a * b + b^2
-        return F.Plus(a.times(a), F.C2.times(a).times(b), b.times(b));
+        IAST square = F.Plus(a.times(a), F.C2.times(a).times(b), b.times(b));
+        return radicalOfSum ? expandCollapsedRadicals(square) : square;
       }
 
       int k = plusAST.argSize();
@@ -592,7 +594,53 @@ public class AlgebraUtil {
       }
       final IASTAppendable expandedResult =
           ExpandMultinomialTheorem.expand(plusAST, n, (int) numberOfTerms);
+      if (radicalOfSum) {
+        return expandCollapsedRadicals(flattenOneIdentity(expandedResult, F.C0));
+      }
       return addExpanded(flattenOneIdentity(expandedResult, F.C0));
+    }
+
+    /**
+     * A radical of a sum, like <code>Sqrt(1-4*a)</code>, whose powers in the terms of an expanded
+     * power evaluate to the sum or a power of it again.
+     */
+    private static boolean hasRadicalOfSum(IExpr expr) {
+      return expr.has(e -> e.isPower() && e.exponent().isFraction() && e.base().isPlus(), true);
+    }
+
+    /**
+     * The terms of an expanded power with a radical of a sum once more expanded:
+     * <code>6*Sqrt(1-4*a)^2</code> evaluates to <code>6*(1-4*a)</code>, a product with a sum. The
+     * monomials are kept as they are.
+     */
+    private IExpr expandCollapsedRadicals(IExpr expanded) {
+      final EvalEngine engine = EvalEngine.get();
+      if (!expanded.isPlus()) {
+        IExpr evaluated = engine.evaluate(expanded);
+        if (evaluated.isAST()) {
+          return expandAST((IAST) evaluated).orElseGet(() -> addExpanded(evaluated));
+        }
+        return evaluated;
+      }
+      IAST plus = (IAST) expanded;
+      IASTAppendable result = F.PlusAlloc(plus.argSize());
+      for (IExpr term : plus) {
+        if (term.isFree(S.Plus, true)) {
+          // a monomial: no power of a sum to collapse
+          result.append(term);
+          continue;
+        }
+        IExpr evaluated = engine.evaluate(term);
+        if (evaluated.isTimes() || evaluated.isPower()) {
+          evaluated = expandAST((IAST) evaluated).orElse(evaluated);
+        }
+        if (evaluated.isPlus()) {
+          result.appendArgs((IAST) evaluated);
+        } else {
+          result.append(evaluated);
+        }
+      }
+      return addExpanded(result.oneIdentity0());
     }
 
     /**

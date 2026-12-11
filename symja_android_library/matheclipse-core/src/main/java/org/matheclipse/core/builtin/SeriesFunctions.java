@@ -603,6 +603,12 @@ public class SeriesFunctions {
      * <code>(-72-16*I*Sqrt(3))/288</code>.
      */
     private static IExpr tidyResidue(IExpr residue, EvalEngine engine) {
+      if (!residue.isNumber() && !residue.isNumericFunction(true)) {
+        // a residue at a point like (1+Sqrt(1+4*c))/2 is a rational function of c and the root
+        IExpr reduced = ASTSeriesData.reduceQuadraticRadical(residue, engine);
+        return reduced.isPresent() && reduced.leafCount() <= residue.leafCount() ? reduced
+            : residue;
+      }
       if (residue.isNumber() || !residue.isNumericFunction(true)
           || !residue.isFree(IExpr::isInexactNumber, false)
           // only an algebraic number has a form to tidy: a radical or a root of unity
@@ -1649,7 +1655,8 @@ public class SeriesFunctions {
       }
       IExpr assumptionExpr = OptionArgs.determineAssumptions(assumptionOption);
       if (!assumptionExpr.isPresent() || !assumptionExpr.isAST()) {
-        return withoutAbsDerivatives(seriesToOrder(seriesAST, engine), seriesAST);
+        return reduceRadicalPointCoefficients(
+            withoutAbsDerivatives(seriesToOrder(seriesAST, engine), seriesAST), engine);
       }
       IAssumptions oldAssumptions = engine.getAssumptions();
       try {
@@ -1672,10 +1679,45 @@ public class SeriesFunctions {
           return new ASTSeriesData(data.expansionVariable(), data.expansionPoint(), refined,
               data.minExponent(), data.truncateOrder(), data.puiseuxDenominator());
         }
-        return series;
+        return reduceRadicalPointCoefficients(series, engine);
       } finally {
         engine.setAssumptions(oldAssumptions);
       }
+    }
+
+    /**
+     * At an expansion point like <code>(-1+Sqrt(1+4*c))/2</code> the coefficients are rational
+     * functions of the parameters and the root: bring each one to the form
+     * <code>(a+b*Sqrt(d))/e</code> when that is not larger.
+     */
+    private static IExpr reduceRadicalPointCoefficients(IExpr series, EvalEngine engine) {
+      if (!(series instanceof ASTSeriesData)) {
+        return series;
+      }
+      ASTSeriesData data = (ASTSeriesData) series;
+      IExpr x0 = data.expansionPoint();
+      if (x0.isNumericFunction(true) || !x0.has(
+          e -> e.isPower() && e.base().isPlus() && e.exponent().isFraction(), true)) {
+        return series;
+      }
+      IAST coefficients = data.arg3();
+      IASTAppendable reduced = F.ListAlloc(coefficients.argSize());
+      boolean changed = false;
+      for (int j = 1; j <= coefficients.argSize(); j++) {
+        IExpr coefficient = coefficients.get(j);
+        IExpr r = ASTSeriesData.reduceQuadraticRadical(coefficient, engine);
+        if (r.isPresent() && r.leafCount() <= coefficient.leafCount()) {
+          reduced.append(r);
+          changed |= !r.equals(coefficient);
+        } else {
+          reduced.append(coefficient);
+        }
+      }
+      if (!changed) {
+        return series;
+      }
+      return new ASTSeriesData(data.expansionVariable(), x0, reduced, data.minExponent(),
+          data.truncateOrder(), data.puiseuxDenominator());
     }
 
     @Override
@@ -3572,6 +3614,13 @@ public class SeriesFunctions {
               int kIdx = nInt * productSeries.puiseuxDenominator();
               IExpr coeff = productSeries.coefficient(kIdx);
               if (coeff != null) {
+                if (!x0.isNumericFunction(true)) {
+                  // at a point like (-1+Sqrt(1+4*c))/2 reduce by the root before expanding
+                  IExpr reduced = ASTSeriesData.reduceQuadraticRadical(coeff, engine);
+                  if (reduced.isPresent()) {
+                    return reduced;
+                  }
+                }
                 return engine.evaluate(F.Together(F.ExpandAll(coeff)));
               }
             }
@@ -3744,7 +3793,10 @@ public class SeriesFunctions {
 
         if (num.isPolynomial(x) && den.isPolynomial(x)) {
           IExpr denAtZero = engine.evaluate(F.subst(den, x, F.C0));
-          if (!denAtZero.isZero() && !ASTSeriesData.isExactNumericZero(denAtZero, engine)) {
+          if (!denAtZero.isZero() && !ASTSeriesData.isExactNumericZero(denAtZero, engine)
+              // a pole at a point like 1+Sqrt(1+c): the constant term is zero without evaluating
+              // to 0
+              && !ASTSeriesData.isExactRadicalZero(denAtZero, engine)) {
             // Normalize so that the constant term of the denominator is 1
             IExpr normFactor = engine.evaluate(F.Divide(F.C1, denAtZero));
             IExpr normNum = engine.evaluate(F.Expand(F.Times(num, normFactor)));
@@ -4092,7 +4144,16 @@ public class SeriesFunctions {
         if (index >= series.truncateOrder()) {
           return F.NIL;
         }
-        return engine.evaluate(F.Together(series.coefficient(index)));
+        IExpr coefficient = series.coefficient(index);
+        if (!x0.isNumericFunction(true)) {
+          // reduce by the root before Together, which multiplies out nested denominators like
+          // 1/(1+2/(-1+Sqrt(1+4*c))+...)^3 into a polynomial of high degree
+          IExpr reduced = ASTSeriesData.reduceQuadraticRadical(coefficient, engine);
+          if (reduced.isPresent()) {
+            return reduced;
+          }
+        }
+        return engine.evaluate(F.Together(coefficient));
       } finally {
         SINGULAR_GUARD.get().remove(key);
       }
@@ -4102,8 +4163,17 @@ public class SeriesFunctions {
         EvalEngine engine) {
       final int nInt = n.toIntDefault();
       if (n.isInteger() && F.isPresent(nInt)
-          && !engine.evalQuiet(F.subst(function, x, x0)).isSpecialsFree()) {
-        return laurentCoefficient(function, x, x0, nInt, engine);
+          && isSingularValue(engine.evalQuiet(F.subst(function, x, x0)), engine)) {
+        IExpr coefficient = laurentCoefficient(function, x, x0, nInt, engine);
+        if (coefficient.isPresent() && !x0.isNumericFunction(true)) {
+          // a coefficient at a point like (1+Sqrt(1+4*c))/2 is a rational function of c and the
+          // root
+          IExpr reduced = ASTSeriesData.reduceQuadraticRadical(coefficient, engine);
+          if (reduced.isPresent() && reduced.leafCount() <= coefficient.leafCount()) {
+            return reduced;
+          }
+        }
+        return coefficient;
       }
       if (nInt < 0) {
         return F.NIL;
@@ -4150,6 +4220,16 @@ public class SeriesFunctions {
 
       IExpr rawCoefficient = engine.evaluate(F.Times(F.Power(F.Factorial(n), F.CN1), substituted));
       return engine.evaluate(F.Together(F.ExpandAll(rawCoefficient)));
+    }
+
+    /**
+     * Whether the value of a function at the expansion point is no finite value: an infinity or
+     * <code>Indeterminate</code>, or a negative power of a sum which is zero but doesn't evaluate
+     * to <code>0</code>, like the denominator of <code>1/(x^2-x+a)</code> at the root
+     * <code>(1+Sqrt(1-4*a))/2</code>.
+     */
+    private static boolean isSingularValue(IExpr value, EvalEngine engine) {
+      return !value.isSpecialsFree() || ASTSeriesData.hasVanishingDenominator(value, engine);
     }
 
     /** <code>true</code> for <code>Derivative(n1, ...)[h][args]</code> of a built-in function h. */

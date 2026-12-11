@@ -2540,6 +2540,11 @@ public final class BooleanFunctions {
     return false;
   }
 
+  /** A number literal with a nonzero imaginary part. */
+  private static boolean isNonRealNumber(IExpr arg) {
+    return arg.isNumber() && !arg.isReal() && !((INumber) arg).im().isZero();
+  }
+
   private static class Greater extends AbstractCoreFunctionEvaluator
       implements ITernaryComparator, IComparatorFunction, IEvaluatedArguments {
 
@@ -2612,6 +2617,12 @@ public final class BooleanFunctions {
     protected static @AllowNIL IExpr compareDifference(IExpr arg1, IExpr arg2, boolean strict) {
       if (arg1.isNumericFunction(true) && arg2.isNumericFunction(true)) {
         // a relation between two numbers is already decided by compareTernary()
+        return F.NIL;
+      }
+      if ((arg1.isDirectedInfinity() && !arg2.isRealResult())
+          || (arg2.isDirectedInfinity() && !arg1.isRealResult())) {
+        // Infinity-r is Infinity for every finite r, also for one which isn't real: only a real r
+        // is below Infinity
         return F.NIL;
       }
       IExpr difference = F.eval(F.Subtract(arg1, arg2));
@@ -2877,7 +2888,12 @@ public final class BooleanFunctions {
         if (result.isPresent()) {
           return result;
         }
-        if (engine.getAssumptions() != null) {
+        // a non-real number has no order, also under assumptions: -I<Infinity isn't True because
+        // the difference Infinity+I is Infinity. Assumptions say nothing about two numeric
+        // constants, whose comparison was tried above: asking them again evaluates this comparison
+        // once more
+        if (engine.getAssumptions() != null && !isNonRealNumber(arg1) && !isNonRealNumber(arg2)
+            && !(arg1.isNumericFunction(true) && arg2.isNumericFunction(true))) {
           IExpr temp2 = checkAssumptions(arg1, arg2);
           if (temp2.isPresent()) {
             return temp2;

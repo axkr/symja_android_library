@@ -11,10 +11,12 @@ import java.util.Map;
 import java.util.Optional;
 import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.util.OpenIntToIExprHashMap;
@@ -788,7 +790,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       if (c == null || c.isZero()) {
         continue;
       }
-      if (!isExactNumericZero(c, engine)) {
+      if (!isExactNumericZero(c, engine) && !isExactRadicalZero(c, engine)) {
         break;
       }
       if (result == series) {
@@ -799,6 +801,118 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       zeroed[0]++;
     }
     return result;
+  }
+
+  /**
+   * Whether <code>value</code> has a negative power of a sum which is zero although it doesn't
+   * evaluate to <code>0</code>: the value of <code>1/(x^2-x+a)</code> at the root
+   * <code>(1+Sqrt(1-4*a))/2</code> is no finite number.
+   */
+  public static boolean hasVanishingDenominator(IExpr value, EvalEngine engine) {
+    return value.has(e -> e.isPower() && e.exponent().isNegativeResult() && e.base().isPlus()
+        && (isExactRadicalZero(e.base(), engine) || isExactNumericZero(e.base(), engine)), true);
+  }
+
+  /**
+   * An expression rational in its parameters and in one square root <code>Sqrt(d)</code> of a
+   * sum <code>d</code>, brought to the form <code>(a+b*Sqrt(d))/c</code> with <code>a,b,c</code>
+   * free of the root: powers of the root are reduced by <code>Sqrt(d)^2==d</code> and the
+   * denominator is multiplied by its conjugate. <code>1/(1+Sqrt(1+4*c))+1/(1-Sqrt(1+4*c))</code>
+   * is <code>-1/(2*c)</code>.
+   *
+   * @return {@link F#NIL} if the expression has no such root or several, isn't rational in it or
+   *         the reduction takes too long
+   */
+  public static @AllowNIL IExpr reduceQuadraticRadical(IExpr expr, EvalEngine engine) {
+    final IExpr[] radicand = {F.NIL};
+    final boolean[] several = {false};
+    expr.has(e -> {
+      if (e.isPower() && e.base().isPlus() && e.exponent().isFraction()
+          && ((IFraction) e.exponent()).denominator().equals(F.C2)) {
+        if (radicand[0].isNIL()) {
+          radicand[0] = e.base();
+        } else if (!radicand[0].equals(e.base())) {
+          several[0] = true;
+        }
+      }
+      return false;
+    }, true);
+    if (radicand[0].isNIL() || several[0] || !radicand[0].isFree(IExpr::isInexactNumber, false)) {
+      return F.NIL;
+    }
+    final IExpr d = radicand[0];
+    final ISymbol t = F.Dummy("t");
+    final IExpr replaced = expr.replaceAll(e -> {
+      if (e.isPower() && e.base().equals(d) && e.exponent().isFraction()
+          && ((IFraction) e.exponent()).denominator().equals(F.C2)) {
+        return F.Power(t, ((IFraction) e.exponent()).numerator());
+      }
+      return F.NIL;
+    }).orElse(expr);
+    if (!replaced.isFree(e -> e.isPower() && !e.exponent().isInteger() && !e.isFree(t), true)) {
+      return F.NIL;
+    }
+    return TimeLimits.callOrNil(engine, () -> {
+      IExpr together = engine.evalQuiet(F.Together(replaced));
+      IExpr numerator = engine.evalQuiet(F.Numerator(together));
+      IExpr denominator = engine.evalQuiet(F.Denominator(together));
+      if (!engine.evalTrue(F.PolynomialQ(numerator, t))
+          || !engine.evalTrue(F.PolynomialQ(denominator, t))) {
+        return F.NIL;
+      }
+      IExpr modulus = F.Subtract(F.Sqr(t), d);
+      IExpr num = engine.evalQuiet(F.PolynomialRemainder(F.Expand(numerator), modulus, t));
+      IExpr den = engine.evalQuiet(F.PolynomialRemainder(F.Expand(denominator), modulus, t));
+      IExpr denA = engine.evalQuiet(F.Coefficient(den, t, F.C0));
+      IExpr denB = engine.evalQuiet(F.Coefficient(den, t, F.C1));
+      if (!denB.isZero()) {
+        // multiply with the conjugate (denA-denB*t)
+        num = engine.evalQuiet(F.PolynomialRemainder(
+            F.Expand(F.Times(num, F.Subtract(denA, F.Times(denB, t)))), modulus, t));
+        denA = engine.evalQuiet(F.Expand(F.Subtract(F.Sqr(denA), F.Times(F.Sqr(denB), d))));
+      }
+      if (denA.isZero() || !denA.isFree(t)) {
+        return F.NIL;
+      }
+      IExpr reduced = engine.evalQuiet(F.Together(F.Divide(num, denA)));
+      IExpr result = engine.evalQuiet(F.subst(reduced, t, F.Sqrt(d)));
+      // Sqrt(1+4*c)/(1+4*c)^2 combines to 1/(1+4*c)^(3/2)
+      IExpr best = result;
+      IExpr factored = engine.evalQuiet(F.Factor(result));
+      if (factored.leafCount() < best.leafCount()) {
+        best = factored;
+      }
+      if (!result.isZero()) {
+        // -Sqrt(9-4*c)/(-9+4*c) is 1/Sqrt(9-4*c)
+        IExpr inverted =
+            engine.evalQuiet(F.Power(F.Together(F.Power(result, F.CN1)), F.CN1));
+        if (inverted.isFree(t) && inverted.leafCount() < best.leafCount()) {
+          best = inverted;
+        }
+      }
+      return best;
+    }, MachineProfile.millis(2000));
+  }
+
+  /**
+   * An exact expression in parameters with a radical of a parameter, like
+   * <code>((1+Sqrt(1-4*a))/2)^2-(1+Sqrt(1-4*a))/2+a</code>, which expands to <code>0</code>. The
+   * value of a polynomial at one of its roots written with radicals is such an expression.
+   */
+  public static boolean isExactRadicalZero(IExpr c, EvalEngine engine) {
+    if (c.isTimes()) {
+      return ((IAST) c).exists(factor -> isExactRadicalZero(factor, engine));
+    }
+    if (c.isPower() && c.exponent().isPositiveResult()) {
+      return isExactRadicalZero(c.base(), engine);
+    }
+    if (c.isNumber() || !c.isPlus() || c.isNumericFunction(true)
+        || !c.isFree(IExpr::isInexactNumber, false) || !c.has(e -> e.isPower()
+            && e.exponent().isFraction() && !e.base().isNumericFunction(true), true)) {
+      return false;
+    }
+    IExpr expanded = engine.evalQuiet(F.Together(F.ExpandAll(c)));
+    return expanded.isZero();
   }
 
   /**

@@ -1448,7 +1448,8 @@ public class LimitTest extends ExprEvaluatorTestCase {
   /**
    * An odd function that saturates at infinity, applied to a divergent argument whose direction is
    * a free parameter: the answer is the saturation value under the condition that the parameter is
-   * positive, the same shape the engine already produced for <code>b^x</code>.
+   * positive, the same shape the engine already produced for <code>b^x</code>. ArcTan and Tanh
+   * saturate along every direction of the right half plane, so their condition is on the real part.
    */
   @Test
   public void testSaturatingFunctionsWithSymbolicDirection() {
@@ -1457,11 +1458,11 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit(SinIntegral(c*t), t->Infinity)", //
         "ConditionalExpression(Pi/2,c>0)");
     check("Limit(ArcTan(c*t), t->Infinity)", //
-        "ConditionalExpression(Pi/2,c>0)");
+        "ConditionalExpression(Pi/2,Re(c)>0)");
     check("Limit(Erf(c*t), t->Infinity)", //
         "ConditionalExpression(1,c>0)");
     check("Limit(Tanh(c*t), t->Infinity)", //
-        "ConditionalExpression(1,c>0)");
+        "ConditionalExpression(1,Re(c)>0)");
     // a known sign still gives a plain answer
     check("Limit(SinIntegral(3*t), t->Infinity)", //
         "Pi/2");

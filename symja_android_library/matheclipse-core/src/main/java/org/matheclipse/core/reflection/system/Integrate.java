@@ -44,6 +44,7 @@ import org.matheclipse.core.integrate.ChebyshevIntegration;
 import org.matheclipse.core.integrate.DerivativeDivides;
 import org.matheclipse.core.integrate.DiffUnderIntegral;
 import org.matheclipse.core.integrate.ExponentialPolyLogIntegration;
+import org.matheclipse.core.integrate.GlasserIntegration;
 import org.matheclipse.core.integrate.HolonomicIntegration;
 import org.matheclipse.core.integrate.IntegralTable;
 import org.matheclipse.core.integrate.IntegrateTimeBudget;
@@ -893,6 +894,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             }
             if (pieces.isPresent()) {
               return pieces;
+            }
+            // Integrate(F(x-1/x), {x,-Infinity,Infinity}) is Integrate(F(y), {y,-Infinity,Infinity})
+            IExpr glasser = GlasserIntegration.integrate(arg1, xList.arg1(), xList.arg2(),
+                xList.arg3(), engine);
+            if (glasser.isPresent()) {
+              return glasser;
             }
           }
           // Integrate(f(x), {x,a,b}) by differentiating under the integral sign. Before the
@@ -3751,6 +3758,19 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         if (solved.isList() && !solved.isFree(S.C, true)) {
           solved = membersOfFamilies((IAST) solved, x, lower, upper, engine);
         }
+        if (solved.isList() && engine.getAssumptions() != null && isNumericOrInfinite(lower)
+            && isNumericOrInfinite(upper) && isPolynomialEquation(eq, x) && !eq.isFree(v -> v.isVariable() && !v.equals(x), true)
+            && hasUndecidedPoint(rootsOf(eq, x, (IAST) solved, engine), x, lower, upper,
+                engine)) {
+          // a root like Sqrt(1-a), which is real for some values of the parameters
+          IExpr condition = noRootBetween(eq, x, lower, upper, engine);
+          if (condition.isNIL() || condition.isFalse()) {
+            return F.NIL;
+          }
+          if (!condition.isTrue() && !poleConditions.contains(condition)) {
+            poleConditions.append(condition);
+          }
+        }
         if (solved.isList()) {
           singularities.appendArgs((IAST) solved);
         }
@@ -3768,7 +3788,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               }
             }
 
-            if (singularPoint.isPresent()) {
+            if (singularPoint.isPresent() && !isNonRealConstant(singularPoint)
+                && isProvedReal(singularPoint, engine)) {
               // Check if lower < singularPoint < upper
               if (engine
                   .evalTrue(F.And(F.Less(lower, singularPoint), F.Less(singularPoint, upper)))) {
@@ -3873,6 +3894,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           return withPoleConditions(realForm(quotient, integrand, engine), poleConditions,
               engine);
         }
+        if (quotient.leafCount() < 200) {
+          // a common factor of the parameters: (b-a)*Pi/(a*b*(b-a)*(a+b)) is undefined at a==b
+          IExpr cancelled = engine.evalQuiet(F.Cancel(quotient));
+          if (cancelled.isPresent() && cancelled.isFree(S.Cancel)
+              && cancelled.leafCount() < quotient.leafCount()) {
+            quotient = cancelled;
+          }
+        }
         return withPoleConditions(quotient, poleConditions, engine);
       }
     }
@@ -3892,6 +3921,100 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return withPoleConditions(realForm(difference, integrand, engine), poleConditions, engine);
   }
 
+  /**
+   * Whether the point is real for all values of its parameters: <code>-Sqrt(1-a)</code> isn't for
+   * <code>a&gt;0</code>, but the comparisons <code>-Infinity&lt;-Sqrt(1-a)&lt;Infinity</code> are
+   * decided as <code>True</code>.
+   */
+  private static boolean isProvedReal(IExpr point, EvalEngine engine) {
+    if (point.isNumericFunction(true)) {
+      return point.isRealResult();
+    }
+    return engine.evalQuiet(F.Refine(F.Element(point, S.Reals))).isTrue();
+  }
+
+  /** The roots of the equation: those found between the bounds, or else all of them. */
+  private static IAST rootsOf(IExpr eq, IExpr x, IAST solved, EvalEngine engine) {
+    if (!solved.isEmpty()) {
+      return solved;
+    }
+    IExpr all = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Solve(eq, x)),
+        MachineProfile.millis(REDUCE_CONDITION_MILLIS));
+    return all.isList() ? (IAST) all : solved;
+  }
+
+  /**
+   * Whether a root of a pole equation depends on parameters such that neither its position inside
+   * or outside of the interval nor that it isn't real is proved: <code>Sqrt(1-a)</code> for
+   * <code>a&gt;0</code>.
+   */
+  private static boolean hasUndecidedPoint(IAST solved, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    for (IExpr solution : solved) {
+      IExpr point = valueOf(solution, x);
+      if (point.isNIL() || point.isNumericFunction(true) || isNonRealConstant(point)) {
+        continue;
+      }
+      if (engine.evalQuiet(F.Refine(F.Element(point, S.Reals))).isFalse()) {
+        continue;
+      }
+      if (isProvedReal(point, engine) && (engine.evalTrue(F.And(F.Less(lower, point),
+          F.Less(point, upper)))
+          || engine.evalTrue(F.Or(F.LessEqual(point, lower), F.GreaterEqual(point, upper))))) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The condition on the parameters under which the polynomial equation <code>eq</code> in
+   * <code>x</code> has no real root between the bounds, refined by the assumptions.
+   *
+   * @return {@link F#NIL} if it isn't found in time
+   */
+  private static @AllowNIL IExpr noRootBetween(IExpr eq, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    IAST parameters = parametersOf(eq, x);
+    if (parameters.isNIL() || parameters.isEmpty()) {
+      return F.NIL;
+    }
+    // a pole at a finite bound makes the integral diverge too
+    IExpr inside = F.And(eq, F.LessEqual(lower, x), F.LessEqual(x, upper));
+    if (lower.isNegativeInfinity() && upper.isInfinity()) {
+      inside = eq;
+    } else if (lower.isNegativeInfinity()) {
+      inside = F.And(eq, F.LessEqual(x, upper));
+    } else if (upper.isInfinity()) {
+      inside = F.And(eq, F.LessEqual(lower, x));
+    }
+    IExpr reduced = TimeLimits.evaluateOrNil(
+        F.Quiet(F.Reduce(F.Not(F.Exists(x, inside)), parameters, S.Reals)),
+        MachineProfile.millis(2000));
+    if (!reduced.isPresent() || !reduced.isFree(S.Reduce, true)) {
+      return F.NIL;
+    }
+    return engine.evalQuiet(F.Refine(reduced));
+  }
+
+  /**
+   * A numeric constant with a nonzero imaginary part, like <code>-I</code> or
+   * <code>(-1)^(1/4)</code>: no point of a real interval.
+   */
+  private static boolean isNonRealConstant(IExpr point) {
+    if (!point.isNumericFunction(true) || point.isRealResult()) {
+      return false;
+    }
+    try {
+      Complex c = point.evalfc();
+      return Math.abs(c.getImaginary()) > 1.0e-12 * (1.0 + c.norm());
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return false;
+    }
+  }
+
   /** Test if a limit of integration is a number or an infinity, free of parameters. */
   private static boolean isNumericOrInfinite(IExpr limit) {
     return limit.isNumericFunction() || limit.isInfinity() || limit.isNegativeInfinity();
@@ -3909,6 +4032,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       EvalEngine engine) {
     if (poleConditions.isEmpty() || value.isNIL()) {
       return value;
+    }
+    if (value.isAST(S.ConditionalExpression, 3)) {
+      // the conditions of the value and of the poles are reduced together
+      IASTAppendable all = poleConditions.copyAppendable();
+      all.append(value.second());
+      return withPoleConditions(value.first(), all, engine);
     }
     IExpr condition = engine.evaluate(F.And(poleConditions.toArray(1)));
     IAST variables = new VariablesSet(condition).getVarList();
@@ -3941,6 +4070,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (condition.isFalse()) {
       // a pole lies between the limits for every value of the parameters
       return F.NIL;
+    }
+    // the value only matters where the condition holds: Sqrt(-1/(2-c)) is 1/Sqrt(-2+c) for c>2
+    final IExpr cond = condition;
+    IExpr refined = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Simplify(value, cond)), REDUCE_CONDITION_MILLIS);
+    if (refined.isPresent() && refined.isFree(S.Simplify)
+        && refined.leafCount() <= value.leafCount()) {
+      return F.ConditionalExpression(refined, condition);
     }
     return F.ConditionalExpression(value, condition);
   }
@@ -4413,37 +4550,42 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * Two sets of sample values for the parameters, which lie in the intervals the assumptions give
    * them: <code>7/3+k</code> and <code>3/7+k</code> above a lower bound for the <code>k</code>-th
    * one (or below an upper bound), and two inner points of a bounded interval. A sign alone is the
-   * interval above or below <code>0</code>. No parameters give one empty set.
+   * interval above or below <code>0</code>. A parameter without assumptions gets a positive value
+   * in the first set and a negative one in the second: a value for all parameters must hold on both
+   * sides of <code>0</code>. No parameters give one empty set.
    *
-   * @return <code>null</code> if a parameter has no such interval, or it is an integer
+   * @return <code>null</code> if a parameter has assumptions but no such interval, or it is an
+   *         integer
    */
   private static IAST[] sampleRules(IAST parameters, EvalEngine engine) {
     if (parameters.isEmpty()) {
       return new IAST[] {F.CEmptyList};
     }
     IAssumptions assumptions = engine.getAssumptions();
-    if (assumptions == null) {
-      return null;
-    }
     IASTAppendable first = F.ListAlloc(parameters.argSize());
     IASTAppendable second = F.ListAlloc(parameters.argSize());
     for (int k = 1; k <= parameters.argSize(); k++) {
       IExpr p = parameters.get(k);
-      if (assumptions.isInteger(p)) {
+      if (assumptions != null && assumptions.isInteger(p)) {
         return null;
       }
       IExpr lower;
       IExpr upper;
-      IAST data = assumptions.intervalData(p);
+      IAST data = assumptions == null ? F.NIL : assumptions.intervalData(p);
       if (data.isPresent() && data.argSize() == 1 && data.arg1().isAST(S.List, 5)) {
         lower = data.arg1().first();
         upper = ((IAST) data.arg1()).arg4();
-      } else if (assumptions.isPositive(p)) {
+      } else if (assumptions != null && assumptions.isPositive(p)) {
         lower = F.C0;
         upper = F.CInfinity;
-      } else if (assumptions.isNegative(p)) {
+      } else if (assumptions != null && assumptions.isNegative(p)) {
         lower = F.CNInfinity;
         upper = F.C0;
+      } else if (assumptions == null || (!assumptions.hasRelations()
+          && !assumptions.isNonNegative(p) && !assumptions.isNonPositive(p))) {
+        first.append(F.Rule(p, F.QQ(7 + 3 * (k - 1), 3)));
+        second.append(F.Rule(p, F.QQ(-3 - 7 * (k - 1), 7)));
+        continue;
       } else {
         return null;
       }
