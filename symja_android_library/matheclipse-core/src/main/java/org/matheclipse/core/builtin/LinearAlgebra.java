@@ -6447,9 +6447,13 @@ public final class LinearAlgebra {
                 dims[1];
         int minorSize = minimumSize;
         if (ast.argSize() >= 2) {
-          int intValue = ast.arg2().toMachineInt();
-          if (intValue < 0) {
+          int intValue = ast.arg2().toIntDefault();
+          if (intValue == Integer.MIN_VALUE) {
             return F.NIL;
+          }
+          if (intValue < 0) {
+            // there are no minors of a negative order
+            return F.CEmptyList;
           }
           minorSize = intValue;
           if (minorSize <= 0) {

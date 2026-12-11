@@ -486,8 +486,9 @@ public class D extends AbstractFunctionOptionEvaluator {
         return ast.foldLeft((x, y) -> engine.evaluateNIL(F.D(x, y)), fx, 2);
       }
       IExpr x = ast.arg2();
-      if (fx.isAST(S.Equal)) {
-        return fx.mapThread(F.D(F.Slot1, x), 1);
+      if (fx.isAST(S.Equal) || fx.isRuleAST()) {
+        // differentiate both sides of an equation or a rule; RuleDelayed holds its right side
+        return ((IAST) fx).mapThreadEvaled(engine, F.ast(fx.head(), 2), ast, 1);
       }
 
       if (!(isDerivativeVariable(x) || x.isList())) {

@@ -2931,6 +2931,10 @@ public final class NumberTheory {
      */
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        // the gcd of no numbers is 0, a combination of no numbers
+        return F.list(F.C0, F.CEmptyList);
+      }
       if (ast.isAST1()) {
         return ast.arg1().isInteger() ? signedExtendedGCD(ast, engine) : F.NIL;
       }
@@ -3049,7 +3053,7 @@ public final class NumberTheory {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
 
     /**

@@ -1059,7 +1059,13 @@ public final class Programming {
         try {
           // setUp() may have given the variable its first value when it fails, so tearDown() has
           // to run then as well; it leaves an iteration alone which never started
-          if (iter.setUp()) {
+          final boolean started = iter.setUp();
+          final IExpr lowerLimit = iter.getLowerLimit();
+          if (lowerLimit != null && lowerLimit.isDirectedInfinity()) {
+            // a loop can't start at an infinite value
+            throw NoEvalException.CONST;
+          }
+          if (started) {
             // $IterationLimit bounds one evaluation chain, not the number of loop passes
             long iterationCounter = 0;
             fIndex++;

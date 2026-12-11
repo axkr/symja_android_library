@@ -4888,6 +4888,10 @@ public final class BooleanFunctions {
           }
         }
       } else {
+        IAST pureFunction = pureBooleanFunction(arg1);
+        if (pureFunction.isPresent()) {
+          return logicNGSatisfiabilityCount(pureFunction.arg1(), (IAST) pureFunction.arg2());
+        }
         VariablesSet vSet = new VariablesSet(arg1);
         userDefinedVariables = vSet.getVarList();
       }
@@ -4908,6 +4912,57 @@ public final class BooleanFunctions {
       List<Assignment> assignments = miniSat.enumerateAllModels(vars);
       return F.ZZ(assignments.size());
     }
+  }
+
+  /**
+   * The body of the pure function <code>f</code>, with a new variable for each of its parameters
+   * or slots, and the list of these variables.
+   *
+   * @return <code>{body, {v1, v2, ...}}</code> or {@link F#NIL} if <code>f</code> is no pure
+   *         function
+   */
+  private static IAST pureBooleanFunction(IExpr f) {
+    if (!f.isAST(S.Function) || f.argSize() < 1 || f.argSize() > 2) {
+      return F.NIL;
+    }
+    IAST function = (IAST) f;
+    if (function.argSize() == 1) {
+      IExpr body = function.arg1();
+      int n = 0;
+      while (n < Config.MAX_BOOLEAN_COUNTING_FUNCTION_VARIABLES && !body.isFree(F.Slot(n + 1))) {
+        n++;
+      }
+      if (!body.isFree(F.Slot(n + 1)) || !body.isFree(x -> x.isAST(S.SlotSequence), true)) {
+        return F.NIL;
+      }
+      final int slots = n;
+      IASTAppendable variables = F.ListAlloc(slots);
+      for (int i = 1; i <= slots; i++) {
+        variables.append(F.Dummy("slot" + i));
+      }
+      IExpr formula = body.replaceAll(x -> {
+        if (x.isSlot()) {
+          int k = x.first().toIntDefault();
+          if (k >= 1 && k <= slots) {
+            return variables.get(k);
+          }
+        }
+        return F.NIL;
+      }).orElse(body);
+      return F.list(formula, variables);
+    }
+    IAST parameters = function.arg1().makeList();
+    if (!parameters.forAll(x -> x.isSymbol())) {
+      return F.NIL;
+    }
+    IASTAppendable variables = F.ListAlloc(parameters.argSize());
+    IASTAppendable rules = F.ListAlloc(parameters.argSize());
+    for (int i = 1; i < parameters.size(); i++) {
+      ISymbol variable = F.Dummy(((ISymbol) parameters.get(i)).getSymbolName());
+      variables.append(variable);
+      rules.append(F.Rule(parameters.get(i), variable));
+    }
+    return F.list(F.subst(function.arg2(), rules), variables);
   }
 
   private static final class SatisfiabilityInstances extends AbstractFunctionEvaluator {
@@ -4944,7 +4999,17 @@ public final class BooleanFunctions {
         }
       }
       if (userDefinedVariables.isNIL()) {
-        userDefinedVariables = variablesInFormula;
+        IAST pureFunction = pureBooleanFunction(arg1);
+        if (pureFunction.isPresent()) {
+          arg1 = pureFunction.arg1();
+          userDefinedVariables = (IAST) pureFunction.arg2();
+        } else if (arg1.isAST() && arg1.head().isSymbol()
+            && ((ISymbol) arg1.head()).hasNumericFunctionAttribute()) {
+          // `1` is not a boolean-valued pure function.
+          return Errors.printMessage(S.SatisfiabilityInstances, "bfun", F.List(arg1), engine);
+        } else {
+          userDefinedVariables = variablesInFormula;
+        }
       }
       // a formula with variables outside of the variable list stays unevaluated
       arg1 = booleanEquationsToFormula(arg1, userDefinedVariables);
@@ -5028,7 +5093,8 @@ public final class BooleanFunctions {
           }
 
         } else {
-          return logicNGSatisfiableQ(arg1);
+          IAST pureFunction = pureBooleanFunction(arg1);
+          return logicNGSatisfiableQ(pureFunction.isPresent() ? pureFunction.arg1() : arg1);
         }
         return bruteForce(arg1, userDefinedVariables, 1, false) ? S.True : S.False;
       } catch (MathException me) {
@@ -5078,7 +5144,8 @@ public final class BooleanFunctions {
             return logicNGTautologyQ(arg1);
           }
         } else {
-          return logicNGTautologyQ(arg1);
+          IAST pureFunction = pureBooleanFunction(arg1);
+          return logicNGTautologyQ(pureFunction.isPresent() ? pureFunction.arg1() : arg1);
         }
 
         return bruteForce(arg1, userDefinedVariables, 1, true) ? S.True : S.False;

@@ -1113,16 +1113,17 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
-   * A sum or product over several iterators, one of which is <code>{n}</code> with a count
-   * <code>n</code> which is no real number: <code>Sum(y, {m}, {2})</code> stays unevaluated, while a
-   * numeric constant like <code>{Pi}</code> is a count. Alone, <code>{m}</code> with a symbol
-   * <code>m</code> is the indefinite sum over <code>m</code>.
+   * A sum or product over several iterators, one of whose outer iterators is <code>{n}</code> with a
+   * count <code>n</code> which is no real number: <code>Sum(y, {m}, {2})</code> stays unevaluated,
+   * while a numeric constant like <code>{Pi}</code> is a count. Alone, or as the innermost iterator
+   * like in <code>Sum(x, {x, 1, 3}, {m})</code>, <code>{m}</code> with a symbol <code>m</code> is
+   * the indefinite sum over <code>m</code>.
    */
   static boolean hasSymbolicCount(IAST ast) {
     if (ast.argSize() < 3 || !ast.get(2).isList() || !ast.get(3).isList()) {
       return false;
     }
-    for (int i = 2; i < ast.size(); i++) {
+    for (int i = 2; i < ast.size() - 1; i++) {
       IExpr iterator = ast.get(i);
       // a symbol assumed real is no count either
       if (iterator.isList1() && !iterator.first().isList()

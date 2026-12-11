@@ -3267,6 +3267,11 @@ public class GraphFunctionsTest extends AbstractTestCase {
         "{0.171429,0.185714,0.285714,0.171429,0.185714}");
     check("PageRankCentrality(Graph({1->2,2->3}))", //
         "{0.184417,0.341171,0.474412}");
+    // a self-loop passes no rank on
+    check("PageRankCentrality(Graph({1->2,2->3,3->1,2->2}))", //
+        "{0.333333,0.333333,0.333333}");
+    check("PageRankCentrality(Graph({2<->2,1<->2,2<->3}))", //
+        "{0.486486,0.256757,0.256757}");
     check("KatzCentrality(g1,1/10)", //
         "{1.26421,1.26421,1.37787,1.25029,1.12503}");
     check("KatzCentrality(d1,1/5,2)", //

@@ -605,6 +605,8 @@ public class Errors {
           + "complete integral.", //
       "neql", "Lists `1` and `2` have different lengths.", //
       "nliter", "Non-list iterator `1` at position `2` does not evaluate to a real numeric value.", //
+      "nlst", "The argument `1` is not an integer or a list of integers.", //
+      "nninfseq", "Position `1` of `2` must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.", //
       "nlnmt2",
       "The first argument is not a number or a vector, or the second argument is not a norm function that always returns a non-negative real number for any numeric argument.", // ",
       "nil", "unexpected NIL expression encountered.", //
@@ -710,7 +712,7 @@ public class Errors {
       "noval", "Symbol `1` in part assignment does not have an immediate value.", //
       "npa", "The angle `1` should be a positive number less than `2`.", //
       "npoly", "`1` is not a polynomial in `2`.", //
-      "nps", "The triangle side `1`should be a positive number.", //
+      "nps", "The triangle side `1` should be a positive number.", //
       "nquan",
       "The Quantile specification `1` should be a number or a list of numbers between `2` and `3`.",
       "nrnum", "The Function value `1` is not a real number at `2`=`3`.", //
@@ -847,6 +849,7 @@ public class Errors {
       "readn", "Invalid real number found when reading from `1`.", //
       "realx", "The value `1` is not a real number.", //
       "reclim2", "Recursion depth of `1` exceeded during evaluation of `2`.", //
+      "rlpec", "`1` is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.", //
       "rect", "Nonrectangular tensor encountered", //
       "rectn", "Rectangular array of real numbers is expected at position `1` in `2`.", //
       "rectt", "Rectangular array expected at position `1` in `2`.", //

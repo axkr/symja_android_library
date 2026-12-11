@@ -2496,6 +2496,12 @@ public class DateTimeFunctions {
       if (from == null || to == null) {
         return F.NIL;
       }
+      if (from.instant.isAfter(to.instant)) {
+        // the days between two dates are counted in either order
+        DateSpec temp = from;
+        from = to;
+        to = temp;
+      }
       LocalDate start = from.instant.toLocalDate();
       LocalDate end = to.instant.toLocalDate();
       if (ast.argSize() >= 3) {
@@ -2512,7 +2518,11 @@ public class DateTimeFunctions {
         }
         return F.ZZ(count);
       }
-      return F.ZZ(ChronoUnit.DAYS.between(start, end));
+      // the length of the time between the two dates rounded to whole days, a half day to the
+      // even number of days
+      Duration duration = Duration.between(from.instant, to.instant);
+      double days = (duration.getSeconds() + duration.getNano() * 1.0e-9) / 86400.0;
+      return F.ZZ((long) Math.rint(days));
     }
 
     @Override

@@ -16,6 +16,10 @@ public class Volume extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    IExpr measures = RegionPrimitives.measuresOfRegionList(ast, engine);
+    if (measures.isPresent()) {
+      return measures;
+    }
     if (ast.argSize() > 1 && ast.last().isRuleAST()) {
       // the options AccuracyGoal, Assumptions, PrecisionGoal, WorkingPrecision, ...
       IExpr measure = RegionPrimitives.measureWithOptions(ast, engine);

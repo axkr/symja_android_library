@@ -3335,13 +3335,18 @@ public final class ListFunctions {
   private static final class DuplicateFreeQ extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       // the default test is SameQ: 1 and 1. are no duplicates
       IExpr test = S.SameQ;
       if (ast.isAST2()) {
         test = ast.arg2();
       }
-      if (ast.arg1().isList()) {
+      if (ast.arg1().isAtom()) {
+        // Nonatomic expression expected at position `1` in `2`.
+        return Errors.printMessage(S.DuplicateFreeQ, "normal", F.List(F.C1, ast), engine);
+      }
+      if (ast.arg1().isAST()) {
+        // the arguments of any head are tested
         IAST list = (IAST) ast.arg1();
 
         BiPredicate<IExpr, IExpr> biPredicate = Predicates.duplicateTest(test);
@@ -10043,6 +10048,15 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() >= 2 && ast.last().isRuleAST() && ast.last().first() == S.Method) {
+        // the summation method doesn't change the exact or machine sums
+        return engine.evaluate(ast.most());
+      }
+      if (ast.argSize() == 3) {
+        // only a Method option may follow the level specification
+        // `1` called with `2` arguments; `3` or `4` arguments are expected.
+        return Errors.printMessage(S.Total, "argt", F.List(S.Total, F.C3, F.C1, F.C2), engine);
+      }
 
       VisitorLevelSpecification level = null;
       Function<IExpr, IExpr> tf = x -> x.isASTOrAssociation() ? ((IAST) x).setAtCopy(0, S.Plus) : x;
@@ -10216,7 +10230,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_3;
     }
   }
 

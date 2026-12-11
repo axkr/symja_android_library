@@ -66,6 +66,8 @@ public final class EvaluationControlFunctions {
       S.TraceDepth.setEvaluator(new Inert());
       S.PrintTemporary.setEvaluator(new PrintTemporary());
       S.ParallelDo.setEvaluator(new Sequential(S.Do, Attribute.HOLDALL));
+      S.ParallelSum.setEvaluator(new Sequential(S.Sum, Attribute.HOLDALL));
+      S.ParallelProduct.setEvaluator(new Sequential(S.Product, Attribute.HOLDALL));
       S.ParallelArray.setEvaluator(new Sequential(S.Array));
       S.ParallelCases.setEvaluator(new Sequential(S.Cases));
       S.CompressedData.setEvaluator(new CompressedData());

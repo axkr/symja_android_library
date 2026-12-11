@@ -982,7 +982,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                 && !b.first().isFree(variable)
                     ? F.Piecewise(F.list(F.list(F.C1, b.first())), F.C0)
                     : F.NIL);
-            if (piecewise.isPresent() && piecewise.isFree(S.Boole)) {
+            // a Boole factor free of the variable stays a constant factor
+            if (piecewise.isPresent()
+                && piecewise.isFree(b -> b.isAST(S.Boole) && !b.isFree(variable), true)) {
               IExpr value = engine.evaluate(holdallAST.setAtCopy(1, piecewise));
               if (value.isFree(S.Integrate)) {
                 return value;
@@ -992,7 +994,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
           IExpr temp = engine.evaluate(copy);
-          boolean antiderivative = temp.isFreeAST(h -> h == S.Integrate || h == S.Boole) //
+          // a Boole factor free of the variable is a constant factor of the antiderivative
+          boolean antiderivative = temp.isFreeAST(h -> h == S.Integrate) //
+              && temp.isFree(e -> e.isAST(S.Boole) && !e.isFree(variable), true) //
               && temp.isSpecialsFree();
           if (antiderivative && hasPiecewiseCondition(temp, xList.arg1())) {
             // the antiderivative of each piece jumps where the condition changes: its values at

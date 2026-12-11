@@ -827,6 +827,20 @@ public final class PatternMatching {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST2()) {
+        // the only option is Sort -> True or False; the rules are listed in the order in which
+        // they are tried
+        IExpr sort = ast.arg2().isRuleAST() && ast.arg2().first() == S.Sort
+            ? engine.evaluate(ast.arg2().second())
+            : F.NIL;
+        if (!sort.isTrue() && !sort.isFalse()) {
+          if (sort.isPresent()) {
+            // Value of option `1` -> `2` should be True or False.
+            return Errors.printMessage(S.DownValues, "opttf", F.List(S.Sort, sort), engine);
+          }
+          return F.NIL;
+        }
+      }
       IExpr arg1 = Validate.checkSymbolType(ast, 1, engine);
       if (arg1.isPresent()) {
         ISymbol symbol = (ISymbol) arg1;
@@ -841,7 +855,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_1;
+      return ARGS_1_2;
     }
 
     @Override

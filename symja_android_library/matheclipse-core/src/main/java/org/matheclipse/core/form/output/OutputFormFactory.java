@@ -2351,9 +2351,17 @@ public class OutputFormFactory {
               break;
             case ID.DirectedEdge:
               if (list.isAST2()) {
-                convert(buf, list.arg1(), Integer.MIN_VALUE, false);
+                if (Precedence.RULE < precedence) {
+                  append(buf, "(");
+                }
+                // printed like a rule, the operator groups to the right: (a->b)->c and
+                // (a:>b)->c keep their parentheses
+                convert(buf, list.arg1(), Precedence.RULE + 1, false);
                 buf.append("->");
-                convert(buf, list.arg2(), Integer.MIN_VALUE, false);
+                convert(buf, list.arg2(), Precedence.RULE, false);
+                if (Precedence.RULE < precedence) {
+                  append(buf, ")");
+                }
                 return;
               }
               break;

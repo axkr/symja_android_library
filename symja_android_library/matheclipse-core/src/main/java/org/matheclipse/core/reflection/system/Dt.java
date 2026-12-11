@@ -162,6 +162,11 @@ public class Dt extends AbstractFunctionOptionEvaluator {
       // thread over lists and equations
       return ((IAST) f).mapThread(buildDt(F.Slot1, x, constants), 1);
     }
+    if (f.isRuleAST()) {
+      // RuleDelayed holds its right side
+      return ((IAST) f).mapThreadEvaled(engine, F.ast(f.head(), 2),
+          buildDt(F.Slot1, x, constants), 1);
+    }
     if (isConstant(f, constants)) {
       return F.C0;
     }

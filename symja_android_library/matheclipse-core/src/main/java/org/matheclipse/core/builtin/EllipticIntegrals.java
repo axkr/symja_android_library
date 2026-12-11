@@ -3516,6 +3516,10 @@ public class EllipticIntegrals {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr u = ast.arg1();
+      if (u.isList()) {
+        // thread over a list of arguments
+        return ((IAST) u).mapThread(ast, 1);
+      }
       if (u.isZero()) {
         return F.CComplexInfinity;
       }
@@ -3703,6 +3707,10 @@ public class EllipticIntegrals {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr u = ast.arg1();
+      if (u.isList()) {
+        // thread over a list of arguments
+        return ((IAST) u).mapThread(ast, 1);
+      }
       if (!ast.arg2().isList2()) {
         return F.NIL;
       }

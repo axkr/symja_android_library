@@ -774,6 +774,9 @@ public final class Arithmetic {
         // a magnitude below the range of numbers is below every tolerance
         return F.C0;
       }
+      if (tolerance == Double.POSITIVE_INFINITY) {
+        return x.isInexactNumber() ? F.C0 : F.NIL;
+      }
       if (tolerance == 0.0) {
         // only the approximate zeros become exact ones
         if (!x.isInexactNumber()) {
@@ -805,6 +808,9 @@ public final class Arithmetic {
         }
         if (tolerance instanceof IReal && (tolerance.isPositive() || tolerance.isZero())) {
           delta = tolerance.isZero() ? 0.0 : tolerance.evalfNaN();
+        } else if (tolerance.isInfinity()) {
+          // every approximate number is below an infinite tolerance
+          delta = Double.POSITIVE_INFINITY;
         } else {
           // Tolerance specification `1` must be a non-negative number.
           return Errors.printMessage(S.Chop, "tolnn", F.List(ast.arg2()), engine);
@@ -5200,8 +5206,30 @@ public final class Arithmetic {
             return temp;
           }
         }
+        if (isSymbolicPowerOperand(base)) {
+          // the magnitude of the base is unknown: x^Infinity
+          return indeterminatePower(base, directedInfinity, engine);
+        }
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>true</code> if <code>expr</code> is no numeric value and contains no interval or series,
+     * so that neither a sign nor a magnitude can be known.
+     */
+    private static boolean isSymbolicPowerOperand(IExpr expr) {
+      return !expr.isNumericFunction(true) && expr.isFree(
+          x -> x.isInterval() || x.isIntervalData() || x.isDirectedInfinity() || x.isIndeterminate()
+              || x instanceof ASTSeriesData,
+          true);
+    }
+
+    /** Print <code>Infinity::indet</code> for <code>base^exponent</code>. */
+    private static IExpr indeterminatePower(IExpr base, IExpr exponent, EvalEngine engine) {
+      // Indeterminate expression `1` encountered.
+      Errors.printMessage(S.Infinity, "indet", F.List(F.Power(base, exponent)), engine);
+      return S.Indeterminate;
     }
 
     /**

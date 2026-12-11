@@ -1741,6 +1741,11 @@ public final class StringFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isInteger()
+          && !(ast.arg1().isList() && ast.arg1().isFree(x -> !x.isList() && !x.isInteger(), false))) {
+        // The argument `1` is not an integer or a list of integers.
+        return Errors.printMessage(S.FromLetterNumber, "nlst", F.List(ast.arg1()), engine);
+      }
       if (ast.arg1().isList()) {
         return ((IAST) ast.arg1()).mapThread(ast, 1);
       }
