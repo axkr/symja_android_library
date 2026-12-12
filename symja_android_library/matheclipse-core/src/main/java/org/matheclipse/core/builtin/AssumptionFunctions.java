@@ -115,6 +115,10 @@ public class AssumptionFunctions {
         }
         dimension = dimension.first();
       }
+      if (dimension.isNumber() && !(dimension.isInteger() && dimension.isPositive())) {
+        // Invalid dimension specification `1`.
+        return Errors.printMessage(S.Vectors, "nodim", F.list(dimension), engine);
+      }
       if (ast.isAST1()) {
         return F.Vectors(dimension, S.Complexes);
       }
@@ -682,6 +686,7 @@ public class AssumptionFunctions {
       }
       final IAssumptions assumptions;
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
+      checkWellFormed(S.Refine, assumptionExpr, false, engine);
       if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
         assumptions =
             org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr, engine);
@@ -691,7 +696,8 @@ public class AssumptionFunctions {
       // Don't wrap the expression in Simplify(): Refine() only applies the assumption driven
       // rewrites of a normal evaluation, it isn't supposed to reshape the users expression.
       // Simplify() itself calls refineAssumptions(), so wrapping would evaluate twice.
-      return refineAssumptions(ast.arg1(), assumptions, engine);
+      IExpr expr = replaceAssumedFacts(ast.arg1(), assumptionExpr).orElse(ast.arg1());
+      return refineAssumptions(expr, assumptions, engine);
     }
 
     @Override
@@ -705,6 +711,122 @@ public class AssumptionFunctions {
       setOptions(newSymbol, F.list(F.Rule(S.Assumptions, S.$Assumptions)));
     }
 
+  }
+
+  /**
+   * Print the message <code>bass</code> for each number or string among the assumptions, which
+   * assume nothing.
+   */
+  public static void checkWellFormed(ISymbol head, IExpr assumption, EvalEngine engine) {
+    checkWellFormed(head, assumption, true, engine);
+  }
+
+  /**
+   * Print the message <code>bass</code> for each number, and if <code>strings</code> is
+   * <code>true</code> for each string, among the assumptions.
+   */
+  public static void checkWellFormed(ISymbol head, IExpr assumption, boolean strings,
+      EvalEngine engine) {
+    if (assumption.isList() || assumption.isAnd()) {
+      for (IExpr arg : (IAST) assumption) {
+        checkWellFormed(head, arg, strings, engine);
+      }
+    } else if (assumption.isNumber() || (strings && assumption.isString())) {
+      // `1` is not a well-formed assumption.
+      Errors.printMessage(head, "bass", F.list(assumption), engine);
+    }
+  }
+
+  /**
+   * Replace each assumed fact - a user symbol or an expression with a user head, such as
+   * <code>x</code> or <code>f(x)</code> - in <code>expr</code> by <code>True</code>. Relations,
+   * domain conditions and logical combinations other than <code>And</code> are left to the
+   * assumption system.
+   *
+   * @return {@link F#NIL} if <code>expr</code> contains no assumed fact
+   */
+  @AllowNIL
+  public static IExpr replaceAssumedFacts(IExpr expr, IExpr assumption) {
+    if (assumption.isNIL()) {
+      return F.NIL;
+    }
+    java.util.Set<IExpr> facts = new java.util.HashSet<>();
+    // a symbol with a value assumes its value, not itself
+    collectFacts(EvalEngine.get().evaluate(assumption), facts);
+    if (facts.isEmpty()) {
+      return F.NIL;
+    }
+    return replaceFacts(expr, facts);
+  }
+
+  /** The functions whose later arguments name variables, as in <code>{x, 1, n}</code>. */
+  private static final java.util.Set<IExpr> ITERATOR_HEADS = java.util.Set.of(S.Sum, S.Product,
+      S.Table, S.Do, S.Integrate, S.NIntegrate, S.NSum, S.NProduct, S.D, S.Limit, S.Series,
+      S.Array, S.Plot, S.Plot3D);
+
+  /** The scoping functions whose first argument lists their local variables. */
+  private static final java.util.Set<IExpr> SCOPING_HEADS =
+      java.util.Set.of(S.Module, S.Block, S.With, S.Function, S.Compile);
+
+  private static @AllowNIL IExpr replaceFacts(IExpr expr, java.util.Set<IExpr> facts) {
+    if (facts.contains(expr)) {
+      return S.True;
+    }
+    if (!expr.isAST() || bindsFact((IAST) expr, facts)) {
+      // a bound variable is no fact, even when it has the name of one
+      return F.NIL;
+    }
+    IAST ast = (IAST) expr;
+    IASTMutable result = F.NIL;
+    for (int i = 1; i < ast.size(); i++) {
+      IExpr temp = replaceFacts(ast.get(i), facts);
+      if (temp.isPresent()) {
+        if (result.isNIL()) {
+          result = ast.copy();
+        }
+        result.set(i, temp);
+      }
+    }
+    return result;
+  }
+
+  /** Is one of the facts a variable which <code>ast</code> binds? */
+  private static boolean bindsFact(IAST ast, java.util.Set<IExpr> facts) {
+    IExpr head = ast.head();
+    if (ITERATOR_HEADS.contains(head)) {
+      for (int i = 2; i < ast.size(); i++) {
+        if (facts.contains(variableOf(ast.get(i)))) {
+          return true;
+        }
+      }
+    } else if (SCOPING_HEADS.contains(head) && ast.argSize() >= 1) {
+      IExpr locals = ast.arg1();
+      if (locals.isList()) {
+        return ((IAST) locals).exists(x -> facts.contains(variableOf(x)));
+      }
+      return facts.contains(locals);
+    }
+    return false;
+  }
+
+  /** The variable of an iterator <code>{x, ...}</code>, a rule <code>x -> a</code> or a local. */
+  private static IExpr variableOf(IExpr spec) {
+    if ((spec.isList() || spec.isRuleAST() || spec.isAST(S.Set, 3)) && spec.argSize() > 0) {
+      return spec.first();
+    }
+    return spec;
+  }
+
+  private static void collectFacts(IExpr assumption, java.util.Set<IExpr> facts) {
+    if (assumption.isList() || assumption.isAnd()) {
+      for (IExpr arg : (IAST) assumption) {
+        collectFacts(arg, facts);
+      }
+    } else if (assumption.isSymbol() ? !((ISymbol) assumption).isBuiltInSymbol()
+        : assumption.isAST() && assumption.head().isSymbol()
+            && !((ISymbol) assumption.head()).isBuiltInSymbol()) {
+      facts.add(assumption);
+    }
   }
 
   public static IExpr refineAssumptions(final IExpr expr, IAssumptions assumptions,

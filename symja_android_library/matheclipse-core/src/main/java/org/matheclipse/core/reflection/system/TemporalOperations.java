@@ -541,7 +541,7 @@ public final class TemporalOperations {
   /**
    * <code>RegularlySampledQ(data)</code> - <code>True</code> if the times of every path of a
    * temporal data object, or of a list of pairs <code>{t, x}</code>, are equally spaced, and for
-   * a vector of real values.
+   * a vector of values.
    */
   static final class RegularlySampledQ extends Operation {
     @Override
@@ -553,10 +553,18 @@ public final class TemporalOperations {
         paths = data.times;
       } else if (arg1.isList() && arg1.argSize() > 0 && ((IAST) arg1).forAll(x -> x.isList2())) {
         paths = new IAST[] {((IAST) arg1).map(x -> x.first(), 1)};
-      } else if (arg1.isList() && arg1.argSize() > 0 && (((IAST) arg1).forAll(x -> x.isReal())
+      } else if (arg1.isList() && arg1.argSize() > 0
+          && ((IAST) arg1).forAll(x -> x.head() == S.DateObject)) {
+        // a vector of dates is a list of times
+        paths = new IAST[] {(IAST) arg1};
+      } else if (arg1.isList() && arg1.argSize() > 0
+          && (((IAST) arg1).forAll(x -> !x.isList() && x.head() != S.DateObject
+              && x.head() != S.TemporalData && x.head() != S.TimeSeries
+              && x.head() != S.EventSeries)
           || ((IAST) arg1).forAll(x -> x.isList() && x.argSize() > 0
               && ((IAST) x).forAll(y -> y.isReal())))) {
-        // the values of a vector, or of each row of a matrix, stand at the times 0, 1, 2, ...
+        // the values of a vector, also symbolic ones, or of each row of a real matrix stand at the
+        // times 0, 1, 2, ...
         return S.True;
       } else {
         // The input data `1` should be a vector or a matrix of real numbers or a valid

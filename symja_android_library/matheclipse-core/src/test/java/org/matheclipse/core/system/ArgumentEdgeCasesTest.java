@@ -227,4 +227,282 @@ public class ArgumentEdgeCasesTest extends ExprEvaluatorTestCase {
     check("WeierstrassP({u,v}, {2,3})", //
         "{WeierstrassP(u,{2,3}),WeierstrassP(v,{2,3})}");
   }
+
+  @Test
+  public void testRealAndImaginaryPartsOfSumsWithNumbers() {
+    check("Re(y+5-3*I)", //
+        "5+Re(y)");
+    check("Im(y+5-3*I)", //
+        "-3+Im(y)");
+    check("Re(z+1.5)", //
+        "1.5+Re(z)");
+    check("Im(z+7)", //
+        "Im(z)");
+  }
+
+  @Test
+  public void testParityOfJacobiHaversineAndBessel() {
+    check("JacobiSN(-2+y,k)", //
+        "-JacobiSN(2-y,k)");
+    check("JacobiCN(-y,k)", //
+        "JacobiCN(y,k)");
+    check("JacobiNS(-y,k)", //
+        "-JacobiNS(y,k)");
+    check("JacobiND(-y,k)", //
+        "JacobiND(y,k)");
+    check("Haversine(-3+y)", //
+        "Haversine(3-y)");
+    check("BesselJ(3,-4+y)", //
+        "-BesselJ(3,4-y)");
+    check("BesselI(2,-1-y)", //
+        "BesselI(2,1+y)");
+  }
+
+  @Test
+  public void testFactorialPowerOfNegativeOrder() {
+    check("FactorialPower(y,-1)", //
+        "1/(1+y)");
+    check("FactorialPower(y,0.0)", //
+        "1.0");
+    check("FactorialPower(y,-2)", //
+        "FactorialPower(y,-2)");
+    check("FactorialPower(5,-3)", //
+        "1/336");
+  }
+
+  @Test
+  public void testDistributeOnlyOverMatchingHead() {
+    check("Distribute(g(a+b,c),Plus,f,h,k)", //
+        "g(a+b,c)");
+    check("Distribute(f(a+b,c),Plus,f,h,k)", //
+        "h(k(a,c),k(b,c))");
+  }
+
+  @Test
+  public void testOptionsOfAtomsAndListableMersenne() {
+    check("Options(7)", //
+        "{}");
+    check("Options(\"s\", a)", //
+        "{}");
+    check("MersennePrimeExponent({3,4,y})", //
+        "{5,7,MersennePrimeExponent(y)}");
+  }
+
+  @Test
+  public void testIntervalAndLinearRecurrenceArguments() {
+    check("Interval(y)", //
+        "Interval(y)");
+    check("Check(Interval({1,2,3}), failed)", //
+        "failed");
+    check("Check(LinearRecurrence({1,1},{{1,2},{3}},4), failed)", //
+        "failed");
+  }
+
+  @Test
+  public void testIndefiniteProductOfLinearFactor() {
+    check("Product(y+3,y)", //
+        "Gamma(3+y)/6");
+    check("Product(3*y+1,y)", //
+        "Gamma(1/3+y)/(3^(1-y)*Gamma(4/3))");
+    check("Product(y+5/2,y)", //
+        "8/15*Gamma(5/2+y)/Sqrt(Pi)");
+    check("Product(c*y+d,y)", //
+        "Pochhammer(1+d/c,-1+y)/c^(1-y)");
+    check("Product(3-y,y)", //
+        "Pochhammer(-2,-1+y)/(-1)^(1-y)");
+    check("Product((y+2)*(y+3),y)", //
+        "1/12*Gamma(2+y)*Gamma(3+y)");
+    check("Product(y^2+4,y)", //
+        "(Gamma(-I*2+y)*Gamma(I*2+y))/(Gamma(1-I*2)*Gamma(1+I*2))");
+    check("Product(5*y,y)", //
+        "Gamma(y)/5^(1-y)");
+  }
+
+  @Test
+  public void testSymbolNameInequalityAndVectorsChecks() {
+    check("Check(Symbol(\"x y\"), failed)", //
+        "failed");
+    check("Check(Symbol(\"2b\"), failed)", //
+        "failed");
+    check("Symbol(\"`abc\")", //
+        "abc");
+    check("Check(Symbol(7), failed)", //
+        "failed");
+    check("Check(Inequality(a,Less), failed)", //
+        "failed");
+    check("Check(Inequality(1,Less,2,Greater), failed)", //
+        "failed");
+    check("Check(Vectors(3/4), failed)", //
+        "failed");
+  }
+
+  @Test
+  public void testWaveletAndDistributionDefaults() {
+    check("DaubechiesWavelet()", //
+        "DaubechiesWavelet(2)");
+    check("MeyerWavelet(5)", //
+        "MeyerWavelet(5,10)");
+    check("CDFWavelet() // InputForm", //
+        "CDFWavelet(\"9/7\")");
+    check("Check(HaarWavelet(1), failed)", //
+        "failed");
+    check("ExponentialPowerDistribution(k)", //
+        "ExponentialPowerDistribution(k,0,1)");
+  }
+
+  @Test
+  public void testDatePlusLongUnitsAndDayKinds() {
+    // 2021-05-07 is a Friday, 2021-05-05 a Wednesday
+    check("DatePlus({2021,5,7},{1,\"BusinessDay\"})", //
+        "{2021,5,10}");
+    check("DatePlus({2021,5,7},{2,\"Decade\"})", //
+        "{2041,5,7}");
+    check("DatePlus({2021,5,5},{-1,\"Weekend\"})", //
+        "{2021,5,2}");
+    check("DatePlus({2021,5,5},{1,\"Tuesday\"})", //
+        "{2021,5,11}");
+    check("Check(DatePlus({2021,5,5},{1,\"Fortnight\"}), failed)", //
+        "failed");
+  }
+
+  @Test
+  public void testUnevaluatedExpectationAndInvalidParameters() {
+    check("Expectation(g(y), Distributed(y, ExponentialDistribution(2)))", //
+        "Expectation(g(y),Distributed(y,ExponentialDistribution(2)))");
+    check("Expectation(y^2, Distributed(y, ExponentialDistribution(2)))", //
+        "1/2");
+    check("Head(Mean(WishartMatrixDistribution(1/3, {{2,0},{0,2}})))", //
+        "Mean");
+    check("Mean(WishartMatrixDistribution(5/2, {{2,0},{0,2}}))", //
+        "{{5,0},{0,5}}");
+  }
+
+  @Test
+  public void testHistogramBinSpecifications() {
+    check("Check(HistogramList({1,2,3},0), failed)", //
+        "failed");
+    check("Quiet(HistogramList({3,4}, g(z))) === HistogramList({3,4})", //
+        "True");
+    check("Check(HistogramList({3,4}, g(z)), failed)", //
+        "failed");
+  }
+
+  @Test
+  public void testMessagesOfNonIntegerSizes() {
+    check("Check(LeviCivitaTensor(3/2), failed)", //
+        "failed");
+    check("Check(Partition({a,b,c,d},3/2), failed)", //
+        "failed");
+    check("Check(Tuples({a,b},2/3), failed)", //
+        "failed");
+    check("Check(ConstantArray(a,5/2), failed)", //
+        "failed");
+    check("Check(CharacteristicPolynomial({1,2,3},y), failed)", //
+        "failed");
+    check("Check(Simplify(y, 3), failed)", //
+        "failed");
+    check("Check(Refine(y, 4), failed)", //
+        "failed");
+    check("Check(Refine(y, \"s\"), failed)", //
+        "y");
+    check("Check(FindMinimum(x^2+y^2, {x,2}, {y,1,3}), failed)", //
+        "failed");
+    check("Check(ExponentialPowerDistribution(k, m), failed)", //
+        "failed");
+    check("Check(MersennePrimeExponent(-3), failed)", //
+        "failed");
+    check("Check(DatePlus({2022,3,4},{2.5,\"Weekday\"}), failed)", //
+        "failed");
+    check("Check(Mean(VarianceGammaDistribution(2,1/3,3,0)), failed)", //
+        "failed");
+  }
+
+  @Test
+  public void testAssumedFactsAreTrue() {
+    check("Simplify(g(z), z)", //
+        "g(True)");
+    check("Simplify(z && w, z)", //
+        "w");
+    check("Refine({z, !z}, z)", //
+        "{True,False}");
+    check("Simplify(z, !z)", //
+        "z");
+    check("Simplify(h(u), h(u))", //
+        "True");
+  }
+
+  @Test
+  public void testUnmatchedGotoEndsEvaluation() {
+    check("Goto(t); 7", //
+        "Hold(Goto(t))");
+    check("u=1; Goto(t); u=2", //
+        "Hold(Goto(t))");
+    check("u", //
+        "1");
+  }
+
+  @Test
+  public void testProbeAdoptionsRound78() {
+    check("RegularlySampledQ({p, q, r})", //
+        "True");
+    check("RegularlySampledQ({2, q})", //
+        "True");
+    check("FactorialPower(y,-1,1)", //
+        "1/(1+y)");
+    check("Attributes(MersennePrimeExponent)", //
+        "{Listable,Protected,ReadProtected}");
+    check("Interval({3,4},z)", //
+        "Interval({3,4},z)");
+    check("Check(Interval({3,4},z), failed)", //
+        "Interval({3,4},z)");
+    check("DatePlus({2022,3,4},{2.5,\"Decade\"})", //
+        "{2047,3,4}");
+    check("Check(DatePlus({2022,3,4},{2,\"Weekdays\"}), failed)", //
+        "failed");
+    check("HistogramList({2, 6, 7, 3}, \"Sturges\")", //
+        "{{2,4,6,8},{2,0,2}}");
+    check("HistogramList({2, 6, 7, 3}, \"Knuth\") === HistogramList({2, 6, 7, 3})", //
+        "True");
+    check("HistogramList({2, 3, 4}, {{}}) === HistogramList({2, 3, 4})", //
+        "True");
+    check("Inequality(1,Less,2,Greater) // InputForm", //
+        "Inequality(1,Less,2,Greater)");
+  }
+
+  @Test
+  public void testReviewFixesRound78() {
+    // logarithmic, raw and function bin specifications still draw a histogram
+    check("Check(Head(Histogram({2, 4, 5, 40, 90}, {\"Log\", 4})), failed)", //
+        "Graphics");
+    check("Check(Head(Histogram({2, 4, 5, 9}, {\"Raw\", 2})), failed)", //
+        "Graphics");
+    check("Check(Head(Histogram({2, 4, 5, 9}, Function({v}, {0, 4, 8}))), failed)", //
+        "Graphics");
+    // a symbol with a value assumes its value; bound variables are no facts
+    check("Block({w = 7}, Refine(w - 2, w))", //
+        "5");
+    check("Simplify(Sum(q(m), {m, 1, r}), m)", //
+        "Sum(q(m),{m,1,r})");
+    // start values with bounds and plain start values give one starting point each
+    check("Check(Length(FindMinimum(u^2 + v^2, {u, 2}, {v, 1, -3, 3})), failed)", //
+        "2");
+    check("Check(MersennePrimeExponent(10^25), failed)", //
+        "MersennePrimeExponent(10000000000000000000000000)");
+    check("Check(Interval({1, 2, 3}, z), failed)", //
+        "failed");
+    // fractional longer units count in exact years
+    check("DatePlus({2022,3,4}, {0.3, \"Decade\"})", //
+        "{2025,3,4}");
+    check("DatePlus({2022,3,4}, {0.06, \"Century\"})", //
+        "{2028,3,4}");
+    check("TimeConstrained(DatePlus({2022,3,4}, {900000, \"Friday\"}), 0.01)", //
+        "$Aborted");
+    // a vector of dates is a list of times
+    check(
+        "RegularlySampledQ({DateObject({2022,1,1}), DateObject({2022,1,4}), DateObject({2022,1,9})})", //
+        "False");
+    check(
+        "RegularlySampledQ({DateObject({2022,1,1}), DateObject({2022,1,4}), DateObject({2022,1,7})})", //
+        "True");
+  }
 }

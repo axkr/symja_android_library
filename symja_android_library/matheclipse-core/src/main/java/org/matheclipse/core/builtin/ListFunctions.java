@@ -2652,6 +2652,11 @@ public final class ListFunctions {
           int indx1, indx2;
           final List<ArrayIterator> iterList = new ArrayList<ArrayIterator>();
           final IExpr constantExpr = ast.arg1();
+          if (ast.isAST2() && ast.arg2().isNumber() && !ast.arg2().isInteger()) {
+            // Single or list of non-negative machine-sized integers expected at position `1` of
+            // `2`.
+            return Errors.printMessage(S.ConstantArray, "ilsmn", F.list(F.C2, ast), engine);
+          }
           if ((ast.isAST2()) && (ast.arg2().isInteger())) {
             indx1 = Validate.checkIntType(ast, 2);
             return constantExpr.constantArray(S.List, 0, indx1);

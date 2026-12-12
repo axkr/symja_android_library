@@ -2790,7 +2790,9 @@ public final class Arithmetic {
         EvalEngine engine) {
       boolean[] evaled = new boolean[] {false};
       plusAST.forEach(x -> {
-        IExpr temp = engine.evaluateNIL(F.Im(x));
+        // a number gives its part already when the part is built
+        IExpr part = F.Im(x);
+        IExpr temp = part.isIm() ? engine.evaluateNIL(part) : part;
         if (temp.isPresent()) {
           evaled[0] = true;
           if (temp.isIm()) {
@@ -7027,7 +7029,9 @@ public final class Arithmetic {
         EvalEngine engine) {
       boolean[] evaled = new boolean[] {false};
       plusAST.forEach(x -> {
-        IExpr temp = engine.evaluateNIL(F.Re(x));
+        // a number gives its part already when the part is built
+        IExpr part = F.Re(x);
+        IExpr temp = part.isRe() ? engine.evaluateNIL(part) : part;
         if (temp.isPresent()) {
           evaled[0] = true;
           if (temp.isRe()) {

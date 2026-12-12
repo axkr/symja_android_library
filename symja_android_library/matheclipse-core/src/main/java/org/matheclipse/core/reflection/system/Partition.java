@@ -1,12 +1,14 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.PerLevelIntSpec;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -41,6 +43,10 @@ public class Partition extends AbstractFunctionEvaluator {
     // one partition size for each level; validate n > 0
     PerLevelIntSpec nSpec = PerLevelIntSpec.create(nExpr);
     if (nSpec == null || !nSpec.allMatch(n -> n >= 1)) {
+      if (nExpr.isNumber() && !nExpr.isInteger()) {
+        // Single or list of positive machine-sized integers expected at position `1` of `2`.
+        return Errors.printMessage(S.Partition, "ilsmp", F.list(F.C2, ast), engine);
+      }
       return F.NIL;
     }
 

@@ -3361,7 +3361,15 @@ public final class NumberTheory {
           }
         }
       }
+      if (ast.isAST3() && ast.arg3().isOne()) {
+        // a step of 1 is the falling factorial
+        return F.FactorialPower(v, n);
+      }
       int ni = n.toIntDefault();
+      if (ni == 0 && n.isInexactNumber() && ast.isAST2()) {
+        // an empty product of an inexact order
+        return F.CD1;
+      }
       if (ni >= 0) {
         if (Config.MAX_AST_SIZE < ni) {
           ASTElementLimitExceeded.throwIt(ni);
@@ -3373,18 +3381,19 @@ public final class NumberTheory {
       } else {
         // also the integer which a numeric evaluation has turned into an inexact number
         if (n.isInteger() || (n.isReal() && ((IReal) n).isNumIntValue())) {
-          if (ast.isAST2() && v.isNumber() && F.isPresent(ni)) {
-            // FactorialPower(x, -k) == 1/((x+1)*(x+2)*...*(x+k))
+          if (ast.isAST2() && F.isPresent(ni) && (v.isNumber() || ni == -1)) {
+            // FactorialPower(x, -k) == 1/((x+1)*(x+2)*...*(x+k)); a symbolic x only for k == 1
             int k = -ni;
             int iterationLimit = engine.getIterationLimit();
             if (iterationLimit >= 0 && iterationLimit <= k) {
               IterationLimitExceeded.throwIt(k, ast);
             }
             final IExpr base = v;
-            if (base.isRational()) {
+            if (base.isRational() && n.isInteger()) {
               return F.productRational(i -> ((IRational) base).add(F.ZZ(i)), 1, k, 1).inverse();
             }
-            return F.Power(F.product(i -> F.Plus(base, i), 1, k), F.CN1);
+            // an inexact order gives an inexact power
+            return F.Power(F.product(i -> F.Plus(base, i), 1, k), n.isInteger() ? F.CN1 : F.CND1);
           }
           return F.NIL;
         }
@@ -4868,6 +4877,13 @@ public final class NumberTheory {
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
       IExpr arg3 = ast.arg3();
+      for (int i = 1; i <= 2; i++) {
+        IExpr arg = ast.get(i);
+        if (!arg.isList() || isRagged((IAST) arg)) {
+          // Rectangular array expected at position `1` in `2`.
+          return Errors.printMessage(S.LinearRecurrence, "rectt", F.List(F.ZZ(i), ast), engine);
+        }
+      }
       if (arg1.isList() && arg2.isList()) {
         IAST list1 = (IAST) arg1;
         IAST list2 = (IAST) arg2;
@@ -4921,6 +4937,15 @@ public final class NumberTheory {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_3_3;
+    }
+
+    /** Whether some elements of the list are lists and not all elements are lists of one length. */
+    private static boolean isRagged(IAST list) {
+      if (!list.exists(x -> x.isList())) {
+        return false;
+      }
+      final int length = list.arg1().isList() ? list.arg1().argSize() : -1;
+      return !list.forAll(x -> x.isList() && x.argSize() == length);
     }
 
     /**
@@ -5463,9 +5488,18 @@ public final class NumberTheory {
           return F.ZZ(NumberTheory.MPE_52[n - 1]);
         }
       }
+      if (arg1.isInteger() && !arg1.isPositive()) {
+        // Parameter `1` at position `2` in `3` is expected to be a positive integer.
+        return Errors.printMessage(S.MersennePrimeExponent, "pintprm",
+            F.list(arg1, F.C1, F.unaryAST1(S.MersennePrimeExponent, arg1)), engine);
+      }
       return F.NIL;
     }
 
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.LISTABLE, Attribute.READPROTECTED);
+    }
 
     @Override
     public int status() {

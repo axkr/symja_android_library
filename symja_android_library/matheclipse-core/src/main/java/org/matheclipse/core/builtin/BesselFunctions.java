@@ -646,15 +646,16 @@ public class BesselFunctions {
 
     /**
      * <code>-z</code> for an exact number <code>z</code> with a negative sign, such as
-     * <code>-2</code> or <code>-1+I</code>, or a product with a negative leading factor, such as
-     * <code>-x</code>; otherwise <code>F.NIL</code>.
+     * <code>-2</code> or <code>-1+I</code>, a product with a negative leading factor, such as
+     * <code>-x</code>, or a sum with a negative leading term, such as <code>-1+x^2</code>;
+     * otherwise <code>F.NIL</code>.
      */
     private static @AllowNIL IExpr negatedArgument(IExpr z) {
       if (z.isNumber()) {
         return z.isInexactNumber() ? F.NIL
             : AbstractFunctionEvaluator.getNormalizedNegativeExpression(z, false);
       }
-      if (z.isTimes()) {
+      if (z.isTimes() || z.isPlus()) {
         return AbstractFunctionEvaluator.getNormalizedNegativeExpression(z, true);
       }
       return F.NIL;

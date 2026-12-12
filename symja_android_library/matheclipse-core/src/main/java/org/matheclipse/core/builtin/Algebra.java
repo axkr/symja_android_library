@@ -1594,7 +1594,8 @@ public class Algebra {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       IExpr head = ast.getArg(2, S.Plus);
-      if (ast.isAST3()) {
+      if (ast.argSize() >= 3) {
+        // only an expression with the head f is distributed
         if (!arg1.head().equals(ast.arg3())) {
           return arg1;
         }

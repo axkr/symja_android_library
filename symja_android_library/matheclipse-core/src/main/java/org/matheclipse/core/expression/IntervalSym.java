@@ -884,6 +884,10 @@ public class IntervalSym {
       return F.list(F.num(Math.nextDown(value)), //
           F.num(Math.nextUp(value)));
     }
+    if (!arg.isNumericFunction(true) && !arg.isInfinity() && !arg.isNegativeInfinity()) {
+      // a symbolic point like Interval(x) stays as it is
+      return F.NIL;
+    }
     return F.list(arg, arg);
   }
 

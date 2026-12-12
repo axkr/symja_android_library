@@ -9865,6 +9865,15 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST1()) {
+        // the location 0 and the scale 1
+        return F.ternaryAST3(S.ExponentialPowerDistribution, ast.arg1(), F.C0, F.C1);
+      }
+      if (ast.isAST2()) {
+        // `1` called with `2` arguments; `3` arguments are expected.
+        return Errors.printMessage(S.ExponentialPowerDistribution, "argrx",
+            F.list(S.ExponentialPowerDistribution, F.C2, F.C3), engine);
+      }
       return F.NIL;
     }
 

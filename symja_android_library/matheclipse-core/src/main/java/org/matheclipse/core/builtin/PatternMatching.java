@@ -1858,7 +1858,8 @@ public final class PatternMatching {
         IAST expr = (IAST) arg1;
         options = takesOptions(expr.head()) ? trailingOptionRun(expr) : lastArgumentOptions(expr);
       } else {
-        return F.NIL;
+        // a number or a string has no options
+        options = F.CEmptyList;
       }
       if (ast.isAST2()) {
         // Options(expr, name) or Options(expr, {name1, name2, ...})

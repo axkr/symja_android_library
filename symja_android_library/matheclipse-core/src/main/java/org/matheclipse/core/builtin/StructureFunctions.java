@@ -2765,9 +2765,44 @@ public class StructureFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.arg1().isString()) {
-        return F.symbol(ast.arg1().toString(), engine);
+        String name = ast.arg1().toString();
+        // a name with a leading context mark is in the current context
+        String withoutMark = name.startsWith("`") ? name.substring(1) : name;
+        if (!isSymbolName(withoutMark)) {
+          // The string `1` cannot be used for a symbol name. A symbol name must start with a
+          // letter followed by letters and numbers.
+          return Errors.printMessage(S.Symbol, "symname", F.list(ast.arg1()), engine);
+        }
+        return F.symbol(withoutMark, engine);
       }
-      return F.NIL;
+      // String expected at position `1` in `2`.
+      return Errors.printMessage(S.Symbol, "string", F.list(F.C1, ast), engine);
+    }
+
+    /**
+     * Whether each part of a name between the context marks starts with a letter or
+     * <code>$</code>, followed by letters, digits and <code>$</code>.
+     */
+    private static boolean isSymbolName(String name) {
+      if (name.isEmpty()) {
+        return false;
+      }
+      for (String part : name.split("`", -1)) {
+        if (part.isEmpty()) {
+          return false;
+        }
+        final char first = part.charAt(0);
+        if (!Character.isLetter(first) && first != '$') {
+          return false;
+        }
+        for (int i = 1; i < part.length(); i++) {
+          final char ch = part.charAt(i);
+          if (!Character.isLetterOrDigit(ch) && ch != '$') {
+            return false;
+          }
+        }
+      }
+      return true;
     }
 
     @Override

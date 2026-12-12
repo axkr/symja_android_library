@@ -781,6 +781,11 @@ public final class LinearAlgebra {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int[] dimensions = ast.arg1().isMatrix();
+      if (ast.arg1().isList() && (dimensions == null || dimensions[0] != dimensions[1])) {
+        // Argument `1` at position `2` is not a non-empty square matrix.
+        return Errors.printMessage(S.CharacteristicPolynomial, "matsq", F.list(ast.arg1(), F.C1),
+            engine);
+      }
       if (dimensions != null && dimensions[0] == dimensions[1]) {
         // a matrix with nXn square dimensions
         int n = dimensions[0];

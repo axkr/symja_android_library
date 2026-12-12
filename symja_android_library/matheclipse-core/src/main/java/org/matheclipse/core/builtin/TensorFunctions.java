@@ -1034,6 +1034,10 @@ public class TensorFunctions {
       int n = arg1.toMachineInt();
       if (n <= 0) {
         if (!arg1.isInteger()) {
+          if (arg1.isNumber()) {
+            // Positive integer expected at position `2` in `1`.
+            return Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.C1), engine);
+          }
           return F.NIL;
         }
         // Positive machine-sized integer expected at position `2` in `1`.

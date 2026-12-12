@@ -865,6 +865,32 @@ public class StatisticsFunctions {
         return ast.arg1().argSize() == 0 ? F.NIL : F.list(F.CEmptyList, F.CEmptyList);
       }
       IExpr bspec = ast.argSize() >= 2 ? ast.arg2() : S.Automatic;
+      int binKind = org.matheclipse.core.builtin.graphics.Histogram
+          .checkBinSpecification(S.HistogramList, bspec, engine);
+      if (binKind == org.matheclipse.core.builtin.graphics.Histogram.BINS_UNEVALUATED) {
+        return F.NIL;
+      }
+      if (binKind == org.matheclipse.core.builtin.graphics.Histogram.BINS_AUTOMATIC) {
+        bspec = S.Automatic;
+      } else if (bspec.isString("Sturges")) {
+        // the widest round width which gives Sturges' number of bins
+        double[] values = data.toDoubleVector();
+        if (values == null) {
+          return F.NIL;
+        }
+        double min = Arrays.stream(values).min().getAsDouble();
+        double max = Arrays.stream(values).max().getAsDouble();
+        if (max > min && Double.isFinite(max - min)) {
+          double width = org.matheclipse.core.builtin.graphics.Histogram.sturgesWidth(values,
+              min, max, ast.arg1().argSize());
+          bspec = F.list(width == Math.rint(width) ? F.ZZ((long) width) : F.num(width));
+        } else {
+          bspec = S.Automatic;
+        }
+      } else if (bspec.isString()) {
+        // the other bin width rules choose the automatic bins
+        bspec = S.Automatic;
+      }
       String hspec = "Count";
       if (ast.argSize() >= 3) {
         if (!ast.arg3().isString()) {
@@ -2089,7 +2115,11 @@ public class StatisticsFunctions {
           } else if (distribution.isContinuousDistribution()) {
             IExpr result = expectationContinuous(xExpr, x, distribution, engine);
             if (result.isPresent()) {
-              return result;
+              // an integral which stays unevaluated leaves the expectation unevaluated
+              result = engine.evaluate(result);
+              if (result.isFree(S.Integrate, true) || !xExpr.isFree(S.Integrate, true)) {
+                return result;
+              }
             }
           } else if (distribution.isDiscreteDistribution()) {
             IExpr result = expectationDiscrete(xExpr, x, distribution, engine);

@@ -3043,6 +3043,13 @@ public class ExpTrigsFunctions {
           return F.C1D2.times(F.C1.subtract(cos));
         }
       }
+      if (!z.isInexactNumber()) {
+        // an even function
+        IExpr negZ = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+        if (negZ.isPresent()) {
+          return ast.setAtCopy(1, negZ);
+        }
+      }
       return F.NIL;
     }
 

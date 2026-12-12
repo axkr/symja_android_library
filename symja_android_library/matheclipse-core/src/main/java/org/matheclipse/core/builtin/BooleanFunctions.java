@@ -3379,8 +3379,11 @@ public final class BooleanFunctions {
         return S.True;
       }
 
-      if (ast.size() < 4) {
-        return F.NIL;
+      if (ast.size() < 4 || ast.size() % 2 != 0) {
+        // `1` called with `2` arguments; the number of arguments is expected to be an odd number
+        // >= 3.
+        return Errors.printMessage(S.Inequality, "ineq",
+            F.list(S.Inequality, F.ZZ(ast.argSize())), engine);
       }
       if (ast.size() == 4) {
         for (IBuiltInSymbol sym : COMPARATOR_SYMBOLS) {

@@ -200,7 +200,8 @@ public final class EvaluationControlFunctions {
       }
       // Label `1` not found.
       Errors.printMessage(S.Goto, "nolabel", F.list(tag), engine);
-      return F.Hold(F.unaryAST1(S.Goto, tag));
+      // the evaluation ends with Hold(Goto(tag))
+      throw new GotoException(tag);
     }
 
     @Override

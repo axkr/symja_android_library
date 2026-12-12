@@ -270,6 +270,21 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     if (ast == null) {
       return F.NIL;
     }
+    int startKind = -1;
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr start = ast.get(i);
+      if (start.isList() && start.argSize() >= 2 && start.first().isSymbol()) {
+        // {x, x0} and {x, x0, xmin, xmax} give one starting value, {x, x0, x1} two
+        int kind = start.argSize() == 4 ? 2 : start.argSize();
+        if (startKind < 0) {
+          startKind = kind;
+        } else if (kind != startKind) {
+          // The form of start specification `1` in `2` is inconsistent with other start
+          // specifications.
+          return Errors.printMessage(ast.topHead(), "fdin", F.list(start, ast), engine);
+        }
+      }
+    }
     try {
       IExpr result = findExtremum(ast, goalType(), engine, options);
       int precision =

@@ -1091,7 +1091,7 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
     check("GammaRegularized(3,7)", //
         "65/(2*E^7)");
     checkNumeric("GammaRegularized({0,Sequence(),1,2},-Sqrt(2),Interval(a))", //
-        "{0,Interval({E^Sqrt(2)-1/E^a,E^Sqrt(2)-1/E^a}),GammaRegularized(2,-Sqrt(2),Interval({a,a}))}");
+        "{0,E^Sqrt(2)-1/E^Interval(a),GammaRegularized(2,-Sqrt(2),Interval(a))}");
     check("N(GammaRegularized(5, 3,{2,3,5,7}), 50)", //
         "{-0.1320837381325167769712644085376292315093399992816," //
             + "0," //

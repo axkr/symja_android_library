@@ -4,10 +4,12 @@ import java.util.function.Function;
 import org.hipparchus.special.Beta;
 import org.hipparchus.special.Gamma;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -26,6 +28,7 @@ import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.core.parser.ExprParser;
 import org.matheclipse.core.parser.ExprParserFactory;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * Distributions whose properties have closed forms, each given by formula templates.
@@ -75,12 +78,43 @@ public final class ClosedFormDistributions {
       return F.NIL;
     }
 
+    /** The built-in symbol of a lower case name, or {@link F#NIL}. */
+    @AllowNIL
+    private static IExpr systemSymbol(IExpr e) {
+      if (e.isSymbol() && !e.isBuiltInSymbol()) {
+        String name = AST2Expr.PREDEFINED_SYMBOLS_MAP.get(((ISymbol) e).getSymbolName());
+        if (name != null) {
+          ISymbol symbol = Context.SYSTEM.get(name);
+          if (symbol != null) {
+            return symbol;
+          }
+        }
+      }
+      return F.NIL;
+    }
+
     private synchronized void parse() {
       if (body == null) {
         // {x, k, j, template}: the symbols are read in the same parse as the template
-        ExprParser parser = new ExprParser(EvalEngine.get(),
-            ExprParserFactory.RELAXED_STYLE_FACTORY, true, false, true);
-        IAST parsed = (IAST) parser.parse("{x,k,j," + source + "}");
+        EvalEngine engine = EvalEngine.get();
+        ExprParser parser =
+            new ExprParser(engine, ExprParserFactory.RELAXED_STYLE_FACTORY, true, false, true);
+        // the names which aren't built-in, such as the lower case names without lower case
+        // symbols, are created in a context of their own instead of the user's context
+        org.matheclipse.core.expression.ContextPath userPath = engine.getContextPath();
+        IAST parsed;
+        try {
+          engine.setContextPath(new org.matheclipse.core.expression.ContextPath(
+              new Context("ClosedFormTemplate`"), userPath));
+          parsed = (IAST) parser.parse("{x,k,j," + source + "}");
+        } finally {
+          engine.setContextPath(userPath);
+        }
+        if (!ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS) {
+          // the relaxed parser reads the names in lower case; without lower case symbols the
+          // system context knows them only under their own spelling
+          parsed = (IAST) parsed.replaceAll(Template::systemSymbol).orElse(parsed);
+        }
         // symbols of their own for the variable x and the indices k, j of sums and products, so
         // that a parameter with one of these names stays a parameter
         ISymbol dummy = F.Dummy("x");
@@ -183,6 +217,20 @@ public final class ClosedFormDistributions {
     }
   }
 
+  /**
+   * Whether the assumptions on the parameters of <code>dist</code> are <code>False</code>; then
+   * the message <code>bprm</code> is printed.
+   */
+  private static boolean invalidParameters(IAST dist, IExpr assumptions) {
+    if (assumptionsFail(assumptions)) {
+      // The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to
+      // obtain the parameter assumptions.
+      Errors.printMessage(dist.topHead(), "bprm", F.list(dist), EvalEngine.get());
+      return true;
+    }
+    return false;
+  }
+
   /** Whether the assumptions on the parameters of a distribution are <code>False</code>. */
   private static boolean assumptionsFail(IExpr assumptions) {
     return assumptions.isPresent() && EvalEngine.get().evaluate(assumptions).isFalse();
@@ -275,7 +323,7 @@ public final class ClosedFormDistributions {
     /** Parameters whose assumptions are <code>False</code> leave the properties unevaluated. */
     @Override
     public @AllowNIL IAST checkParameters(IAST dist) {
-      return assumptionsFail(parameterAssumptions(dist)) ? F.NIL : dist;
+      return invalidParameters(dist, parameterAssumptions(dist)) ? F.NIL : dist;
     }
 
     @Override
@@ -297,7 +345,9 @@ public final class ClosedFormDistributions {
     @AllowNIL
     IExpr moment(Template template, IAST dist) {
       IExpr[] p = parameters(dist);
-      return p != null && formulas.momentsApply.test(p) ? value(template, dist) : F.NIL;
+      return p != null && formulas.momentsApply.test(p) && checkParameters(dist).isPresent()
+          ? value(template, dist)
+          : F.NIL;
     }
 
     /**
@@ -1806,17 +1856,17 @@ public final class ClosedFormDistributions {
     /** Parameters whose assumptions are <code>False</code> leave the properties unevaluated. */
     @Override
     public @AllowNIL IAST checkParameters(IAST dist) {
-      return assumptionsFail(parameterAssumptions(dist)) ? F.NIL : dist;
+      return invalidParameters(dist, parameterAssumptions(dist)) ? F.NIL : dist;
     }
 
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      return value(formulas.mean, dist);
+      return checkParameters(dist).isPresent() ? value(formulas.mean, dist) : F.NIL;
     }
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
-      return value(formulas.variance, dist);
+      return checkParameters(dist).isPresent() ? value(formulas.variance, dist) : F.NIL;
     }
 
     @Override

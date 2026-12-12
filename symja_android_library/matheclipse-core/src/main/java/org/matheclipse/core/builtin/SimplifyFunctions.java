@@ -416,6 +416,12 @@ public class SimplifyFunctions {
         complexityFunctionHead = options.getOptionAutomatic(S.ComplexityFunction);
       }
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
+      AssumptionFunctions.checkWellFormed(ast.topHead(), assumptionExpr, engine);
+      IExpr withFacts = AssumptionFunctions.replaceAssumedFacts(arg1, assumptionExpr);
+      if (withFacts.isPresent()) {
+        // an assumed fact like x or f(x) is True
+        return engine.evaluate(ast.setAtCopy(1, engine.evaluate(withFacts)));
+      }
 
       IAssumptions oldAssumptions = engine.getAssumptions();
       try {

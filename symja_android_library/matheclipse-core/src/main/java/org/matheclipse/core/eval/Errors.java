@@ -159,6 +159,7 @@ public class Errors {
       "astrotimetype", "`1` is not a supported sidereal time type in `2`.", //
       "astrotimezone", "`1` in `2` is not a time zone offset or an IANA time zone name.", //
       "attnf", "`1` is not a known attribute.", //
+      "bass", "`1` is not a well-formed assumption.", //
       "base", "Requested base `1` in `2` should be between 2 and `3`.", //
       "badmtd", "`1` is not a known value of the option Method.", //
       "reg", "The region `1` cannot be integrated over in the variables `2`.", //
@@ -216,6 +217,8 @@ public class Errors {
       "facim", "Factoring noninteger polynomials with respect to a modulus is not implemented.", //
       "mext", "Conflicting option setting. If Modulus is not 0, then Extension should be None.", //
       "boxfmt", "`1` is not a box formatting type.", //
+      "bprm",
+      "The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.", //
       "bdomv", "Warning: `1` is not a valid domain specification.", //
       "bvnc", "The boundary value problem could not be solved by shooting from `1`.", //
       "bvls",
@@ -341,6 +344,8 @@ public class Errors {
       "Level `1` specified in `2` exceeds the levels, `3`, which can be flattened together in `4`.", //
       "fttype", "The transform type `1` should be 1, 2, 3 or 4.", //
       "fpct", "Too many parameters in `1` to be filled from `2`.", //
+      "fdin",
+      "The form of start specification `1` in `2` is inconsistent with other start specifications.", //
       "fnsym", "First argument in `1` is not a symbol or a string naming a symbol.", //
       "geoell", "`1` is not a known reference ellipsoid.", //
       "geonear1",
@@ -351,6 +356,8 @@ public class Errors {
       "The value of the option Method -> `1` should be Automatic, \"Buchberger\" or \"GroebnerWalk\".", //
       "jdtp", "Argument `1` is not a recognized Julian date variant.", //
       "juliantype", "`1` is not a known Julian date type.", //
+      "hbins",
+      "The bin specification `1` cannot be used to determine either how many or which bins to use.", //
       "hdiv", "`1` does not exist. Arguments  are not consistent.", //
       "hdmpow2", "The order `1` in `2` is restricted to a power of 2.", //
       "heads", "Heads `1` and `2` are expected to be the same.", //
@@ -400,6 +407,7 @@ public class Errors {
       "imgtype", "`1` is not a valid image type; Bit, Byte, Bit16, Real32 or Real64 expected.", //
       "inclen",
       "The start and end positions and the spacing between riffled elements given in `1` cannot be satisfied for the input list of length `2`.", //
+      "inc", "`1` is not a recognized calendar increment specification for DatePlus.", //
       "incomp", "Expressions `1` and `2` have incompatible shapes.", //
       "incompCF", "Warning: `1` terminated before `2` terms.", //
       "incpt", "incompatible elements in `1` cannot be joined.", //
@@ -408,6 +416,8 @@ public class Errors {
       "indp", "There are duplicated abscissa points in `1`.", //
       "infeas",
       "There are no values of `1` for which the constraints `2` are satisfied and the objective function `3` is real valued.", //
+      "ineq",
+      "`1` called with `2` arguments; the number of arguments is expected to be an odd number >= 3.", //
       "infy", "Infinite expression `1` encountered.", //
       "inhr", "Requested order is too high; order has been reduced to `1`.", //
       "innf", "Non-negative integer or Infinity expected at position `1` in `2`.", //
@@ -604,6 +614,7 @@ public class Errors {
       "Solution requested to a nonlinear partial differential equation. Trying to build a "
           + "complete integral.", //
       "neql", "Lists `1` and `2` have different lengths.", //
+      "nint", "Argument `1` should be an integer value for `2`.", //
       "nliter", "Non-list iterator `1` at position `2` does not evaluate to a real numeric value.", //
       "nlst", "The argument `1` is not an integer or a list of integers.", //
       "nninfseq", "Position `1` of `2` must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.", //
@@ -924,6 +935,8 @@ public class Errors {
       "steps", "Evaluation steps are switched off in this build (ToggleFeature#SHOW_STEPS).", //
       "string", "String expected at position `1` in `2`.", //
       "strse", "String or list of strings expected at position `1` in `2`.", //
+      "symname",
+      "The string `1` cannot be used for a symbol name. A symbol name must start with a letter followed by letters and numbers.", //
       "sym", "Argument `1` at position `2` is expected to be a symbol.", //
       "symm0", "Symmetry specification `1` is only compatible with the zero tensor.", //
       "tag", "Rule for `1` can only be attached to `2`.", //

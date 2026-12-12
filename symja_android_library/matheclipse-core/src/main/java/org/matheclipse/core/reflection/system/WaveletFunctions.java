@@ -9,6 +9,7 @@ import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -47,6 +48,39 @@ import org.matheclipse.core.interfaces.ISymbol;
  * support; other exact or symbolic arguments leave the call unevaluated.
  */
 public class WaveletFunctions {
+
+  /**
+   * A wavelet family like <code>DaubechiesWavelet(n)</code>: the parameters left out take their
+   * default values, <code>DaubechiesWavelet()</code> is <code>DaubechiesWavelet(2)</code>.
+   */
+  public static final class WaveletFamily extends AbstractEvaluator {
+    private final IExpr[] defaults;
+    private final int[] argSize;
+
+    public WaveletFamily(IExpr... defaults) {
+      this.defaults = defaults;
+      this.argSize = new int[] {0, defaults.length};
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      final int n = ast.argSize();
+      if (n >= defaults.length) {
+        return F.NIL;
+      }
+      IASTAppendable result = ast.copyAppendable(defaults.length - n);
+      for (int i = n; i < defaults.length; i++) {
+        result.append(defaults[i]);
+      }
+      return result;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return argSize;
+    }
+  }
+
 
   /** The largest order of a wavelet family, beyond which the root finding loses its accuracy. */
   private static final int MAX_ORDER = 20;

@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.reflection.system.rules.AutomaticRules;
 import org.matheclipse.core.reflection.system.steps.QuarticSolve;
@@ -151,6 +152,36 @@ public final class FunctionDefinitions {
       S.Casoratian.setEvaluator(new org.matheclipse.core.reflection.system.Casoratian());
       S.GreenFunction.setEvaluator(new org.matheclipse.core.reflection.system.GreenFunction());
       S.Wronskian.setEvaluator(new org.matheclipse.core.reflection.system.Wronskian());
+      S.HaarWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily());
+      S.MorletWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily());
+      S.CoifletWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C2));
+      S.DaubechiesWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C2));
+      S.DGaussianWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C2));
+      S.SymletWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4));
+      S.PaulWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4));
+      S.MexicanHatWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C1));
+      S.GaborWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.ZZ(6)));
+      S.ShannonWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C10));
+      S.BattleLemarieWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C3, F.C10));
+      S.MeyerWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C3, F.C10));
+      S.BiorthogonalSplineWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4, F.C2));
+      S.ReverseBiorthogonalSplineWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4, F.C2));
+      S.CDFWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.stringx("9/7")));
       S.WaveletPhi
           .setEvaluator(new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletPhi());
       S.WaveletPsi

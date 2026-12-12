@@ -974,6 +974,94 @@ public class DateTimeFunctions {
   }
 
   /**
+   * The calendar unit of <code>DatePlus</code>: the units of {@link #toCalendarUnit(String)}, the
+   * longer units <code>"Decade"</code>, <code>"Century"</code> and <code>"Millennium"</code> and
+   * the day kinds <code>"BusinessDay"</code>, <code>"Weekday"</code>, <code>"Weekend"</code> and
+   * <code>"Monday"</code> to <code>"Sunday"</code>. The day kinds are singular only.
+   *
+   * @return <code>null</code> if <code>name</code> is no such unit
+   */
+  static String toIncrementUnit(String name) {
+    String unit = toCalendarUnit(name);
+    if (unit != null) {
+      return unit;
+    }
+    switch (name) {
+      case "Decades":
+        return "Decade";
+      case "Centuries":
+        return "Century";
+      case "Millennia":
+        return "Millennium";
+      default:
+        break;
+    }
+    switch (name) {
+      case "Decade":
+      case "Century":
+      case "Millennium":
+      case "BusinessDay":
+      case "Weekday":
+      case "Weekend":
+      case "Monday":
+      case "Tuesday":
+      case "Wednesday":
+      case "Thursday":
+      case "Friday":
+      case "Saturday":
+      case "Sunday":
+        return name;
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Step <code>count</code> times to the next (for a negative count the previous) day of the kind
+   * <code>unit</code>: a business day (Monday to Friday), a weekend day or a named day of the week.
+   *
+   * @return <code>null</code> if <code>unit</code> is no day kind or <code>count</code> is not
+   *         integral
+   */
+  private static LocalDateTime plusDayKind(LocalDateTime date, String unit, double count) {
+    java.util.function.Predicate<java.time.DayOfWeek> wanted;
+    switch (unit) {
+      case "BusinessDay":
+      case "Weekday":
+        wanted = d -> d != java.time.DayOfWeek.SATURDAY && d != java.time.DayOfWeek.SUNDAY;
+        break;
+      case "Weekend":
+        wanted = d -> d == java.time.DayOfWeek.SATURDAY || d == java.time.DayOfWeek.SUNDAY;
+        break;
+      default:
+        java.time.DayOfWeek named;
+        try {
+          named = java.time.DayOfWeek.valueOf(unit.toUpperCase(java.util.Locale.US));
+        } catch (IllegalArgumentException iae) {
+          return null;
+        }
+        wanted = d -> d == named;
+        break;
+    }
+    if (count != Math.rint(count) || Math.abs(count) > 1_000_000) {
+      return null;
+    }
+    long steps = (long) Math.abs(count);
+    int direction = count < 0 ? -1 : 1;
+    LocalDateTime result = date;
+    EvalEngine engine = EvalEngine.get();
+    for (long i = 0; i < steps; i++) {
+      if ((i & 0xFFF) == 0) {
+        engine.checkTimeLimit();
+      }
+      do {
+        result = result.plusDays(direction);
+      } while (!wanted.test(result.getDayOfWeek()));
+    }
+    return result;
+  }
+
+  /**
    * Add <code>count</code> calendar units to a date. Month and year arithmetic clips to the end of
    * the target month, i.e. the &quot;RollBackward&quot; method.
    */
@@ -995,9 +1083,28 @@ public class DateTimeFunctions {
         return plusSecondsOrNull(date, count * 60.0);
       case "Second":
         return plusSecondsOrNull(date, count);
+      // the longer units count in years, so 1.5 decades are 15 years and 0.3 decades exactly 3
+      case "Decade":
+        return plusMonths(date, 12, years(count, 10));
+      case "Century":
+        return plusMonths(date, 12, years(count, 100));
+      case "Millennium":
+        return plusMonths(date, 12, years(count, 1000));
       default:
-        return null;
+        return plusDayKind(date, unit, count);
     }
+  }
+
+  /**
+   * The number of years in <code>count</code> units of <code>yearsPerUnit</code> years, multiplied
+   * in decimal so that a count such as <code>0.3</code> gives exactly <code>3</code> decades' years.
+   */
+  private static double years(double count, int yearsPerUnit) {
+    if (!Double.isFinite(count)) {
+      return count;
+    }
+    return java.math.BigDecimal.valueOf(count).multiply(java.math.BigDecimal.valueOf(yearsPerUnit))
+        .doubleValue();
   }
 
   /**
@@ -1047,7 +1154,7 @@ public class DateTimeFunctions {
       if (!quantity.arg2().isString()) {
         return null;
       }
-      String unit = toCalendarUnit(quantity.arg2().toString());
+      String unit = toIncrementUnit(quantity.arg2().toString());
       if (unit == null) {
         return null;
       }
@@ -1059,7 +1166,7 @@ public class DateTimeFunctions {
       return result;
     }
     if (expr.isString()) {
-      String unit = toCalendarUnit(expr.toString());
+      String unit = toIncrementUnit(expr.toString());
       if (unit == null) {
         return null;
       }
@@ -1069,7 +1176,7 @@ public class DateTimeFunctions {
     if (expr.isList()) {
       IAST list = (IAST) expr;
       if (list.argSize() == 2 && list.arg2().isString()) {
-        String unit = toCalendarUnit(list.arg2().toString());
+        String unit = toIncrementUnit(list.arg2().toString());
         double count = list.arg1().toDoubleDefault(Double.NaN);
         if (unit == null || Double.isNaN(count)) {
           return null;
@@ -1161,7 +1268,7 @@ public class DateTimeFunctions {
       IExpr arg = ast.get(i);
       if (arg.isQuantity() && ((IAST) arg).arg2().isString()) {
         IAST quantity = (IAST) arg;
-        String unit = toCalendarUnit(quantity.arg2().toString());
+        String unit = toIncrementUnit(quantity.arg2().toString());
         double count = quantity.arg1().toDoubleDefault(Double.NaN);
         if (unit != null && !Double.isNaN(count)) {
           increments.add(new Object[] {unit, Double.valueOf(count)});
@@ -2964,10 +3071,25 @@ public class DateTimeFunctions {
       }
       List<Object[]> increments = toIncrements(ast.arg2());
       if (increments == null) {
-        return F.NIL;
+        IExpr increment = ast.arg2();
+        IExpr unknown = increment.isList2() && increment.second().isString()
+            && toIncrementUnit(increment.second().toString()) == null ? increment.second()
+                : increment;
+        // `1` is not a recognized calendar increment specification for DatePlus.
+        return Errors.printMessage(S.DatePlus, "inc", F.list(unknown), engine);
       }
       LocalDateTime result = applyIncrements(spec.instant, increments);
       if (result == null) {
+        for (Object[] increment : increments) {
+          String unit = String.valueOf(increment[0]);
+          double count = ((Number) increment[1]).doubleValue();
+          if (count != Math.rint(count) && toCalendarUnit(unit) == null
+              && !unit.equals("Decade") && !unit.equals("Century") && !unit.equals("Millennium")) {
+            // Argument `1` should be an integer value for `2`.
+            return Errors.printMessage(S.DatePlus, "nint", F.list(F.num(count), F.$str(unit)),
+                engine);
+          }
+        }
         return F.NIL;
       }
       if (arg1 instanceof DateObjectExpr) {

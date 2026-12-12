@@ -2745,6 +2745,10 @@ public class OutputFormFactory {
 
   private boolean convertInequality(final Appendable buf, final IAST inequality,
       final int precedence) throws IOException {
+    if (inequality.size() < 4 || inequality.size() % 2 != 0) {
+      // only an odd number of at least 3 arguments is an operator chain
+      return false;
+    }
     StringBuilder tempBuffer = new StringBuilder();
     if (Precedence.EQUAL < precedence) {
       append(tempBuffer, "(");
