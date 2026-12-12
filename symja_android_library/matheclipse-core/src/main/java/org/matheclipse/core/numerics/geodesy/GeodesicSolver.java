@@ -131,26 +131,31 @@ public final class GeodesicSolver {
    * @return a two element array <code>{latitude, longitude}</code>
    */
   public static double[] canonicalize(double latitude, double longitude) {
-    double lat = (latitude + 180) % 360;
-    if (lat < 0) {
-      lat += 360;
-    }
-    lat -= 180;
-
+    // coordinates already in range stay untouched, so that they keep their last bits
+    double lat = latitude;
     double lon = longitude;
-    if (lat > 90) {
-      lat = 180 - lat;
-      lon += 180;
-    } else if (lat < -90) {
-      lat = -180 - lat;
-      lon += 180;
+    if (lat < -90 || lat > 90) {
+      lat = (latitude + 180) % 360;
+      if (lat < 0) {
+        lat += 360;
+      }
+      lat -= 180;
+      if (lat > 90) {
+        lat = 180 - lat;
+        lon += 180;
+      } else if (lat < -90) {
+        lat = -180 - lat;
+        lon += 180;
+      }
     }
 
-    lon = ((lon + 180) % 360);
-    if (lon <= 0) {
-      lon += 360;
+    if (lon <= -180 || lon > 180) {
+      lon = ((lon + 180) % 360);
+      if (lon <= 0) {
+        lon += 360;
+      }
+      lon -= 180;
     }
-    lon -= 180;
 
     return new double[] {lat, lon};
   }
@@ -346,9 +351,9 @@ public final class GeodesicSolver {
     double bSquared = b * b;
     double f = ellipsoid.flattening();
     double phi1 = toRadians(startLatitude);
-    double alpha1 = toRadians(startBearing);
-    double cosAlpha1 = Math.cos(alpha1);
-    double sinAlpha1 = Math.sin(alpha1);
+    double[] sinCosAlpha1 = sinCosDegrees(startBearing);
+    double sinAlpha1 = sinCosAlpha1[0];
+    double cosAlpha1 = sinCosAlpha1[1];
     double s = distance;
     double tanU1 = (1.0 - f) * Math.tan(phi1);
     double cosU1 = 1.0 / Math.sqrt(1.0 + tanU1 * tanU1);
@@ -432,6 +437,28 @@ public final class GeodesicSolver {
 
     double[] destination = canonicalize(toDegrees(phi2), startLongitude + toDegrees(l));
     return new GeodesicPoint(destination[0], destination[1], toDegrees(alpha2));
+  }
+
+  /**
+   * The sine and the cosine of an angle in degrees, exact at the multiples of 90 degrees, so that
+   * a bearing due east keeps a path on the equator; never <code>-0.0</code>.
+   */
+  private static double[] sinCosDegrees(double degrees) {
+    double r = Math.IEEEremainder(degrees, 360.0);
+    int quadrant = (int) Math.round(r / 90.0);
+    double x = toRadians(r - 90.0 * quadrant);
+    double sin = Math.sin(x);
+    double cos = Math.cos(x);
+    switch (quadrant & 3) {
+      case 0:
+        return new double[] {sin + 0.0, cos + 0.0};
+      case 1:
+        return new double[] {cos + 0.0, -sin + 0.0};
+      case 2:
+        return new double[] {-sin + 0.0, -cos + 0.0};
+      default:
+        return new double[] {-cos + 0.0, sin + 0.0};
+    }
   }
 
   /**

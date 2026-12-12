@@ -114,6 +114,8 @@ public class ImportString extends AbstractEvaluator {
               ast2Expr);
         case RAWJSON:
           return JSONConvert.importJSON(str1, true);
+        case XML:
+          return org.matheclipse.core.convert.XMLConvert.importXML(str1);
         case STRING:
           // the characters as they are
           return F.stringx(str1);

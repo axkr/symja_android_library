@@ -87,6 +87,7 @@ import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISeqBase;
@@ -311,7 +312,9 @@ public final class NumberTheory {
         if (n.isZero()) {
           return F.C1;
         }
-        if ((engine.isArbitraryMode() || engine.isDoubleMode()) && n.isPositive()) {
+        // only in numeric mode: the exact evaluation of N(expr, precision) has the precision too,
+        // and the Bernoulli polynomials and power sums it builds keep their exact coefficients
+        if (engine.isNumericMode() && n.isPositive()) {
           long ln = n.toLongDefault();
           if (ln >= 0) {
             FixedPrecisionApfloatHelper h;
@@ -350,7 +353,7 @@ public final class NumberTheory {
         if (n.isZero()) {
           return F.C1;
         }
-        if ((engine.isArbitraryMode() || engine.isDoubleMode()) && n.isPositive() && x.isNumber()) {
+        if ((engine.isNumericMode() || x.isInexactNumber()) && n.isPositive() && x.isNumber()) {
           INumber z = (INumber) x;
           long ln = n.toLongDefault();
           if (ln >= 0) {
@@ -483,6 +486,34 @@ public final class NumberTheory {
       }
     }
 
+    /**
+     * <code>Binomial(n, k)</code> of two machine numbers whose value is beyond the double range: an
+     * arbitrary precision number with the precision of <code>Exp</code> of its logarithm, as for
+     * <code>Gamma(x)</code>. <code>Binomial(2400.0, 1200.0)</code> has the precision
+     * <code>12.73</code>.
+     *
+     * @return {@link F#NIL} if the value is inside the double range or can't be computed
+     */
+    private static @AllowNIL IExpr promotedBinomial(double n, double k) {
+      if (!Double.isFinite(n) || !Double.isFinite(k)) {
+        return F.NIL;
+      }
+      try {
+        FixedPrecisionApfloatHelper h = EvalEngine.getApfloatDouble();
+        Apfloat value = h.binomial(new Apfloat(new java.math.BigDecimal(n)),
+            new Apfloat(new java.math.BigDecimal(k)));
+        IExpr result = ApfloatNum.machineOrPromotedByLog(value);
+        return result instanceof Num ? F.NIL : result;
+      } catch (org.apfloat.OverflowException oex) {
+        // beyond the range of arbitrary precision numbers too
+        return F.Overflow();
+      } catch (RuntimeException rex) {
+        // an apfloat OverflowException or a pole
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+    }
+
     @Override
     public @AllowNIL IExpr e2ApfloatArg(ApfloatNum a1, ApfloatNum a2) {
       FixedPrecisionApfloatHelper h = EvalEngine.getApfloat();
@@ -535,6 +566,26 @@ public final class NumberTheory {
       return AbstractIntegerSym.binomial(n, k);
     }
 
+    /**
+     * <code>true</code> if <code>n</code> is a numeric expression like <code>-Pi</code> or
+     * <code>I</code> whose value is no integer.
+     */
+    private static boolean isNumericNonInteger(IExpr n, EvalEngine engine) {
+      if (n.isNumber() || !n.isNumericFunction(true)) {
+        return false;
+      }
+      IExpr value = engine.evalQuiet(F.N(n));
+      if (!value.isInexactNumber()) {
+        return false;
+      }
+      double re = ((INumber) value).reDoubleValue();
+      double im = ((INumber) value).imDoubleValue();
+      if (!Double.isFinite(re) || !Double.isFinite(im)) {
+        return false;
+      }
+      return Math.abs(im) > 1.0e-10 || Math.abs(re - Math.rint(re)) > 1.0e-10;
+    }
+
     @Override
     public @AllowNIL IExpr e2ObjArg(IAST ast, IExpr n, IExpr k) {
       if (n.isInteger() && k.isInteger()) {
@@ -561,7 +612,14 @@ public final class NumberTheory {
       if (F.isPresent(ni)) {
         int ki = k.toIntDefault();
         if (F.isPresent(ki)) {
-          return AbstractIntegerSym.binomial(F.ZZ(ni), F.ZZ(ki));
+          IInteger binomial = AbstractIntegerSym.binomial(F.ZZ(ni), F.ZZ(ki));
+          if ((n instanceof Num || k instanceof Num) && binomial.bitLength() > 1000) {
+            // a value of machine numbers beyond the double range has the precision of Exp of its
+            // logarithm
+            return ApfloatNum.machineOrPromotedByLog(new Apfloat(binomial.toBigNumerator(),
+                org.matheclipse.parser.client.ParserConfig.MACHINE_PRECISION + 4));
+          }
+          return binomial;
         }
       }
       if (k.isOne()) {
@@ -609,6 +667,10 @@ public final class NumberTheory {
           if (!Double.isNaN(machine)) {
             return F.num(machine);
           }
+          IExpr promoted = promotedBinomial(((Num) n).doubleValue(), ki.doubleValue());
+          if (promoted.isPresent()) {
+            return promoted;
+          }
         }
         if (F.isPresent(kInt) && kInt > 1 //
             && (n.isNumber() || kInt < 6)) {
@@ -632,6 +694,10 @@ public final class NumberTheory {
         if (!Double.isNaN(machine)) {
           return F.num(machine);
         }
+        IExpr promoted = promotedBinomial(((Num) n).doubleValue(), ((Num) k).doubleValue());
+        if (promoted.isPresent()) {
+          return promoted;
+        }
       }
       if (n.isNumber() && k.isNumber()) {
         return INumber.binomialNumeric((INumber) n, (INumber) k);
@@ -642,8 +708,10 @@ public final class NumberTheory {
         return n;
       }
       difference = F.eval(F.Subtract(k, n));
-      if (difference.isIntegerResult() && difference.isPositiveResult()) {
-        // k-n is a positive integer number
+      if (difference.isIntegerResult() && difference.isPositiveResult()
+          && (n.isNonNegativeResult() || isNumericNonInteger(n, EvalEngine.get()))) {
+        // k-n is a positive integer number; not for an n which can be a negative integer:
+        // Binomial(k-1,k) is 1 for k=0
         return F.C0;
       }
 
@@ -1948,7 +2016,15 @@ public final class NumberTheory {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       final int size = ast.size();
-      if (size < 3) {
+      if (size < 2) {
+        return S.False;
+      }
+      if (size == 2) {
+        // a single number is coprime if its GCD is 1: a unit like 1, -1 or I
+        IExpr arg1 = ast.arg1();
+        if (arg1.isNumber()) {
+          return F.booleSymbol(S.GCD.of(engine, arg1).isOne());
+        }
         return S.False;
       }
       IExpr expr;
@@ -2863,6 +2939,10 @@ public final class NumberTheory {
      */
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        // the gcd of no numbers is 0, a combination of no numbers
+        return F.list(F.C0, F.CEmptyList);
+      }
       if (ast.isAST1()) {
         return ast.arg1().isInteger() ? signedExtendedGCD(ast, engine) : F.NIL;
       }
@@ -2981,7 +3061,7 @@ public final class NumberTheory {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
 
     /**
@@ -3281,7 +3361,15 @@ public final class NumberTheory {
           }
         }
       }
+      if (ast.isAST3() && ast.arg3().isOne()) {
+        // a step of 1 is the falling factorial
+        return F.FactorialPower(v, n);
+      }
       int ni = n.toIntDefault();
+      if (ni == 0 && n.isInexactNumber() && ast.isAST2()) {
+        // an empty product of an inexact order
+        return F.CD1;
+      }
       if (ni >= 0) {
         if (Config.MAX_AST_SIZE < ni) {
           ASTElementLimitExceeded.throwIt(ni);
@@ -3293,18 +3381,19 @@ public final class NumberTheory {
       } else {
         // also the integer which a numeric evaluation has turned into an inexact number
         if (n.isInteger() || (n.isReal() && ((IReal) n).isNumIntValue())) {
-          if (ast.isAST2() && v.isNumber() && F.isPresent(ni)) {
-            // FactorialPower(x, -k) == 1/((x+1)*(x+2)*...*(x+k))
+          if (ast.isAST2() && F.isPresent(ni) && (v.isNumber() || ni == -1)) {
+            // FactorialPower(x, -k) == 1/((x+1)*(x+2)*...*(x+k)); a symbolic x only for k == 1
             int k = -ni;
             int iterationLimit = engine.getIterationLimit();
             if (iterationLimit >= 0 && iterationLimit <= k) {
               IterationLimitExceeded.throwIt(k, ast);
             }
             final IExpr base = v;
-            if (base.isRational()) {
+            if (base.isRational() && n.isInteger()) {
               return F.productRational(i -> ((IRational) base).add(F.ZZ(i)), 1, k, 1).inverse();
             }
-            return F.Power(F.product(i -> F.Plus(base, i), 1, k), F.CN1);
+            // an inexact order gives an inexact power
+            return F.Power(F.product(i -> F.Plus(base, i), 1, k), n.isInteger() ? F.CN1 : F.CND1);
           }
           return F.NIL;
         }
@@ -4788,6 +4877,13 @@ public final class NumberTheory {
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
       IExpr arg3 = ast.arg3();
+      for (int i = 1; i <= 2; i++) {
+        IExpr arg = ast.get(i);
+        if (!arg.isList() || isRagged((IAST) arg)) {
+          // Rectangular array expected at position `1` in `2`.
+          return Errors.printMessage(S.LinearRecurrence, "rectt", F.List(F.ZZ(i), ast), engine);
+        }
+      }
       if (arg1.isList() && arg2.isList()) {
         IAST list1 = (IAST) arg1;
         IAST list2 = (IAST) arg2;
@@ -4843,6 +4939,15 @@ public final class NumberTheory {
       return ARGS_3_3;
     }
 
+    /** Whether some elements of the list are lists and not all elements are lists of one length. */
+    private static boolean isRagged(IAST list) {
+      if (!list.exists(x -> x.isList())) {
+        return false;
+      }
+      final int length = list.arg1().isList() ? list.arg1().argSize() : -1;
+      return !list.forAll(x -> x.isList() && x.argSize() == length);
+    }
+
     /**
      * The terms <code>nmin..nmax</code> with <code>nmin &lt; 1</code>: those before the initial
      * values solve the recurrence for its oldest term,
@@ -4855,26 +4960,43 @@ public final class NumberTheory {
         EvalEngine engine) {
       final int k = list1.argSize();
       long size = (long) nmax - nmin + 1L;
-      if (k == 0 || list2.argSize() < k || list1.last().isZero()) {
+      if (k == 0 || list1.last().isZero()) {
         return F.NIL;
+      }
+      if (list2.argSize() < k || !compatibleDimensions(list1, list2, engine)) {
+        // The arguments `1` and `2` in `3` have incompatible dimensions.
+        return Errors.printMessage(S.LinearRecurrence, "invd", F.List(list1, list2, ast), engine);
+      }
+      // a matrix entry acts by Dot: the oldest term is the inverse of the last one applied to the
+      // rest
+      IExpr last = list1.last();
+      if (last.isList()) {
+        last = engine.evalQuiet(F.Inverse(last));
+        if (last.isMatrix(false) == null) {
+          return F.NIL;
+        }
       }
       if (Config.MAX_AST_SIZE < size || Config.MAX_AST_SIZE < 1L - (long) nmin) {
         ASTElementLimitExceeded.throwIt(Math.max(size, 1L - (long) nmin));
       }
-      // window[i] is a(1 - steps + i) of the terms in front of a(1)
+      // window[i] is a(1 + i), the first k initial values: the terms in front of a(1) follow from
+      // them
       IExpr[] before = new IExpr[1 - nmin];
       IExpr[] window = new IExpr[k];
       for (int i = 0; i < k; i++) {
-        window[i] = list2.get(list2.argSize() - k + 1 + i);
+        window[i] = list2.get(1 + i);
       }
       for (int i = before.length - 1; i >= 0; i--) {
         engine.checkTimeLimit();
         IASTAppendable rest = F.PlusAlloc(k);
         rest.append(window[k - 1]);
         for (int j = 1; j < k; j++) {
-          rest.append(F.Times(F.CN1, list1.get(j), window[k - 1 - j]));
+          final IExpr coefficient = list1.get(j);
+          rest.append(F.Times(F.CN1, coefficient.isList() ? F.Dot(coefficient, window[k - 1 - j])
+              : F.Times(coefficient, window[k - 1 - j])));
         }
-        IExpr older = engine.evaluate(F.Expand(F.Divide(rest, list1.last())));
+        IExpr older = engine.evaluate(F.Expand(
+            last.isList() ? F.Dot(last, rest) : F.Divide(rest, last)));
         System.arraycopy(window, 0, window, 1, k - 1);
         window[0] = older;
         before[i] = older;
@@ -4893,79 +5015,109 @@ public final class NumberTheory {
       return result;
     }
 
-    private IAST linearRecurrence(IAST list1, IAST list2, int n, IAST ast, EvalEngine engine) {
+    private @AllowNIL IAST linearRecurrence(IAST list1, IAST list2, int n, IAST ast,
+        EvalEngine engine) {
       if (n < 0) {
         return F.NIL;
       }
       int size1 = list1.size();
       int size2 = list2.size();
-      if (size2 >= size1) {
-        int counter = 0;
-        if (Config.MAX_AST_SIZE < n) {
-          ASTElementLimitExceeded.throwIt(n);
-        }
-        int loopCounter = n;
-        if (size1 > 0) {
-          loopCounter = n * size1;
-        }
+      if (size2 < size1 || !compatibleDimensions(list1, list2, engine)) {
+        // The arguments `1` and `2` in `3` have incompatible dimensions.
+        Errors.printMessage(S.LinearRecurrence, "invd", F.List(list1, list2, ast), engine);
+        return F.NIL;
+      }
+      int counter = 0;
+      if (Config.MAX_AST_SIZE < n) {
+        ASTElementLimitExceeded.throwIt(n);
+      }
+      int loopCounter = n;
+      if (size1 > 0) {
+        loopCounter = n * size1;
+      }
 
-        int iterationLimit = engine.getIterationLimit();
-        if (iterationLimit >= 0 && iterationLimit <= loopCounter) {
-          IterationLimitExceeded.throwIt(loopCounter, ast);
+      int iterationLimit = engine.getIterationLimit();
+      if (iterationLimit >= 0 && iterationLimit <= loopCounter) {
+        IterationLimitExceeded.throwIt(loopCounter, ast);
+      }
+      IASTAppendable result = F.ListAlloc(n);
+      // every initial value is a term; the recurrence continues from the last k of them
+      boolean isNumber = true;
+      for (int i = 1; i < list2.size(); i++) {
+        IExpr x = list2.get(i);
+        if (!x.isNumber()) {
+          isNumber = false;
         }
-        IASTAppendable result = F.ListAlloc(n);
-        int start = size2 - size1 + 1;
-        boolean isNumber = true;
-        for (int i = start; i < list2.size(); i++) {
-          IExpr x = list2.get(i);
-          if (!x.isNumber()) {
+        result.append(x);
+        if (++counter == n) {
+          return result;
+        }
+      }
+      if (isNumber) {
+        for (int i = 1; i < list1.size(); i++) {
+          if (!list1.get(i).isNumber()) {
             isNumber = false;
           }
-          result.append(x);
-          if (++counter == n) {
-            return result;
-          }
         }
-        if (isNumber) {
-          for (int i = 1; i < list1.size(); i++) {
-            if (!list1.get(i).isNumber()) {
-              isNumber = false;
-            }
-          }
-        }
-
-        if (isNumber) {
-          while (counter < n) {
-            int size = result.size();
-            INumber num = F.C0;
-            int k = size - 1;
-            for (int i = 1; i < size1; i++) {
-              num = (INumber) num.plus(list1.get(i).times(result.get(k--)));
-            }
-            result.append(num);
-            counter++;
-          }
-        } else {
-          long numberOfLeaves = n;
-          while (counter < n) {
-            int size = result.size();
-            IASTAppendable plusAST = F.PlusAlloc(size1);
-            int k = size - 1;
-            for (int i = 1; i < size1; i++) {
-              plusAST.append(F.Times(list1.get(i), result.get(k--)));
-            }
-            IExpr temp = engine.evaluate(F.Expand(plusAST));
-            numberOfLeaves += temp.leafCount();
-            if (numberOfLeaves >= Config.MAX_AST_SIZE) {
-              ASTElementLimitExceeded.throwIt(numberOfLeaves);
-            }
-            result.append(temp);
-            counter++;
-          }
-        }
-        return result;
       }
-      return F.NIL;
+
+      if (isNumber) {
+        while (counter < n) {
+          int size = result.size();
+          INumber num = F.C0;
+          int k = size - 1;
+          for (int i = 1; i < size1; i++) {
+            num = (INumber) num.plus(list1.get(i).times(result.get(k--)));
+          }
+          result.append(num);
+          counter++;
+        }
+      } else {
+        long numberOfLeaves = n;
+        while (counter < n) {
+          int size = result.size();
+          IASTAppendable plusAST = F.PlusAlloc(size1);
+          int k = size - 1;
+          for (int i = 1; i < size1; i++) {
+            // a matrix kernel entry acts on the term by Dot
+            IExpr coefficient = list1.get(i);
+            plusAST.append(coefficient.isList() ? F.Dot(coefficient, result.get(k--))
+                : F.Times(coefficient, result.get(k--)));
+          }
+          IExpr temp = engine.evaluate(F.Expand(plusAST));
+          numberOfLeaves += temp.leafCount();
+          if (numberOfLeaves >= Config.MAX_AST_SIZE) {
+            ASTElementLimitExceeded.throwIt(numberOfLeaves);
+          }
+          result.append(temp);
+          counter++;
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Test if every matrix entry of the kernel can act on the initial values by
+     * <code>Dot</code>: its row length is the length of the initial values, and a scalar entry
+     * scales any term.
+     */
+    private static boolean compatibleDimensions(IAST kernel, IAST initial, EvalEngine engine) {
+      for (IExpr entry : kernel) {
+        if (!entry.isList()) {
+          continue;
+        }
+        for (IExpr term : initial) {
+          IExpr product = engine.evalQuiet(F.Dot(entry, term));
+          if (product.isAST(S.Dot) || !product.isList()) {
+            return false;
+          }
+          if (term.isList() && !engine.evaluate(F.Dimensions(product))
+              .equals(engine.evaluate(F.Dimensions(term)))) {
+            return false;
+          }
+        }
+      }
+      return true;
     }
 
     @Override
@@ -5336,9 +5488,18 @@ public final class NumberTheory {
           return F.ZZ(NumberTheory.MPE_52[n - 1]);
         }
       }
+      if (arg1.isInteger() && !arg1.isPositive()) {
+        // Parameter `1` at position `2` in `3` is expected to be a positive integer.
+        return Errors.printMessage(S.MersennePrimeExponent, "pintprm",
+            F.list(arg1, F.C1, F.unaryAST1(S.MersennePrimeExponent, arg1)), engine);
+      }
       return F.NIL;
     }
 
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.LISTABLE, Attribute.READPROTECTED);
+    }
 
     @Override
     public int status() {
@@ -7184,6 +7345,96 @@ public final class NumberTheory {
       }
     }
 
+    /** The relative uncertainty of a machine number: a unit of its 53rd binary digit. */
+    private static final org.hipparchus.fraction.BigFraction MACHINE_UNCERTAINTY =
+        new org.hipparchus.fraction.BigFraction(java.math.BigInteger.ONE,
+            java.math.BigInteger.ONE.shiftLeft(53));
+
+    /**
+     * The fraction which an inexact number <code>x</code> stands for: <code>h/k</code> is taken
+     * if <code>x</code> lies within <code>10^-4/k^2</code> of it, where the distance is at least
+     * the uncertainty <code>|x|*10^-p</code> of a number of precision <code>p</code>. Of an
+     * arbitrary precision number <code>h/k</code> is the first convergent within a unit of its
+     * last digit, compared in exact arithmetic, so that no digit is lost to a machine number.
+     * <code>N(22/7+10^-10,30)</code> is <code>220000000007/70000000000</code>,
+     * <code>N(13/9+10^-12,30)</code> and <code>N(Pi)</code> stay as they are. A complex number
+     * is a fraction if both of its parts are.
+     *
+     * @return <code>x</code> itself if there is no such fraction, {@link F#NIL} if
+     *         <code>x</code> is no inexact number
+     */
+    private static @AllowNIL IExpr nearFraction(IExpr x) {
+      if (x instanceof IComplexNum) {
+        final IComplexNum z = (IComplexNum) x;
+        final IExpr re = nearFraction(z.re());
+        final IExpr im = nearFraction(z.im());
+        return re.isRational() && im.isRational() ? F.Complex(re, im) : x;
+      }
+      if (x instanceof ApfloatNum || x instanceof INum) {
+        try {
+          return nearRealFraction((INum) x);
+        } catch (BigIntegerLimitExceeded | java.util.NoSuchElementException ex) {
+          // no fraction within reach
+          return x;
+        }
+      }
+      return F.NIL;
+    }
+
+    /** {@link #nearFraction(IExpr)} of a real number. */
+    private static IExpr nearRealFraction(INum x) {
+      if (x instanceof ApfloatNum) {
+        Apfloat value = ((ApfloatNum) x).apfloatValue();
+        if (value.signum() == 0 || (value.isInteger() && value.scale() > 15)) {
+          return AbstractFractionSym.rationalize(x, Config.DOUBLE_EPSILON, true, true).orElse(x);
+        }
+        if (value.scale() < 4L - value.precision()) {
+          // |x| < 10^(4-p): every fraction h/k != 0 near x has k >= 1/|x|, which misses
+          // |x|*10^-p*k^2 < 10^-4
+          return x;
+        }
+        org.hipparchus.fraction.BigFraction exact = exactFraction(value);
+        long digits = Math.min(value.precision(), 100_000L);
+        org.hipparchus.fraction.BigFraction relativeUnit = new org.hipparchus.fraction.BigFraction(
+            java.math.BigInteger.ONE, java.math.BigInteger.TEN.pow((int) digits));
+        long exponent = value.scale() - digits;
+        org.hipparchus.fraction.BigFraction unit = exponent >= 0
+            ? new org.hipparchus.fraction.BigFraction(java.math.BigInteger.TEN.pow((int) exponent))
+            : new org.hipparchus.fraction.BigFraction(java.math.BigInteger.ONE,
+                java.math.BigInteger.TEN.pow((int) -exponent));
+        IExpr fraction = convergentWithin(exact, unit.divide(exact.abs()));
+        return isNearFraction(exact, fraction, relativeUnit) ? fraction : x;
+      }
+      IExpr fraction =
+          AbstractFractionSym.rationalize(x, Config.DOUBLE_EPSILON, true, true).orElse(x);
+      if (fraction.isFraction()) {
+        return isNearFraction(new org.hipparchus.fraction.BigFraction(x.doubleValue()), fraction,
+            MACHINE_UNCERTAINTY) ? fraction : x;
+      }
+      return fraction;
+    }
+
+    /**
+     * Test if <code>max(|x - h/k|, |x|*relativeUncertainty) * k^2 &lt; 10^-4</code> for the
+     * rational number <code>fraction == h/k</code>.
+     */
+    private static boolean isNearFraction(org.hipparchus.fraction.BigFraction x, IExpr fraction,
+        org.hipparchus.fraction.BigFraction relativeUncertainty) {
+      if (!fraction.isRational()) {
+        return false;
+      }
+      IRational q = (IRational) fraction;
+      java.math.BigInteger k = q.toBigDenominator();
+      org.hipparchus.fraction.BigFraction distance =
+          x.subtract(new org.hipparchus.fraction.BigFraction(q.toBigNumerator(), k)).abs();
+      org.hipparchus.fraction.BigFraction uncertainty = x.abs().multiply(relativeUncertainty);
+      if (distance.compareTo(uncertainty) < 0) {
+        distance = uncertainty;
+      }
+      return distance.multiply(k.multiply(k).multiply(java.math.BigInteger.valueOf(10_000L)))
+          .compareTo(org.hipparchus.fraction.BigFraction.ONE) < 0;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = engine.evaluate(ast.arg1());
@@ -7195,8 +7446,9 @@ public final class NumberTheory {
       try {
         if (ast.isAST2()) {
           IReal epsilonExpr = ast.arg2().evalReal();
-          if (epsilonExpr == null) {
-            return F.NIL;
+          if (epsilonExpr == null || epsilonExpr.isNegative()) {
+            // Tolerance specification `1` must be a non-negative number.
+            return Errors.printMessage(S.Rationalize, "tolnn", F.list(ast.arg2()), engine);
           }
           useConvergenceMethod = false;
           epsilon = epsilonExpr.doubleValue();
@@ -7237,6 +7489,12 @@ public final class NumberTheory {
               return engine.evaluate(converted);
             }
           }
+        }
+        if (useConvergenceMethod) {
+          // each number on its own: one which is no fraction stays as it is
+          IExpr converted = arg1.isAST() ? arg1.replaceAll(Rationalize::nearFraction)
+              : nearFraction(arg1);
+          return converted.isPresent() ? engine.evaluate(converted) : arg1;
         }
         // try to convert into a fractional number
         return AbstractFractionSym.rationalize(arg1, epsilon, useConvergenceMethod, true)
@@ -7298,6 +7556,10 @@ public final class NumberTheory {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      if (ast.arg1().isList()) {
+        // a list is neither a number nor a polynomial: SquareFreeQ({6, 0}) stays unevaluated
+        return F.NIL;
+      }
       IExpr modulus = options[0];
       IExpr gaussianIntegers = options[1];
       final VariablesSet eVar;
@@ -7605,6 +7867,10 @@ public final class NumberTheory {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int d = ast.arg1().toMachineInt();
+      if (d == 0 && ast.arg2().isInteger()) {
+        // 0 is the only sum of no squares
+        return ast.arg2().isZero() ? F.C1 : F.C0;
+      }
       if (d <= 0) {
         // The value `1` in position `2` must be a non-negative machine sized integer
         return Errors.printMessage(S.SquaresR, "pint", F.List(ast.arg1(), F.C1), engine);
@@ -8654,8 +8920,8 @@ public final class NumberTheory {
         return result;
       }
     } catch (ArithmeticException aex) {
-      //
-      aex.printStackTrace();
+      // the vendored solvers refuse a modulus which is too large to test residue by residue, and
+      // convert some intermediate values through a machine integer
     }
 
     return F.NIL;

@@ -37,6 +37,7 @@ public class CpSolverResponse implements ProtoMessage {
   java.util.ArrayList<Integer> sufficientAssumptionsForInfeasibility_;
   CpObjectiveProto integerObjective_;
   long innerObjectiveLowerBound_ = 0L;
+  long innerObjectiveValue_ = 0L;
   long numIntegers_ = 0L;
   long numBooleans_ = 0L;
   long numFixedBooleans_ = 0L;
@@ -266,6 +267,18 @@ public class CpSolverResponse implements ProtoMessage {
 
   /**
    * <pre>
+   * The objective value of the returned solution in the integer domain. This is
+   * either the value of the expression in the returned integer_objective or of
+   * the integer expression of the original objective if the problem already has
+   * an integer objective. Only filled in if there is a solution.
+   * </pre>
+   */
+  public long getInnerObjectiveValue() {
+    return innerObjectiveValue_;
+  }
+
+  /**
+   * <pre>
    * Some statistics about the solve.
    *
    * Important: in multithread, this corresponds to the statistics of the first
@@ -375,6 +388,7 @@ public class CpSolverResponse implements ProtoMessage {
     sufficientAssumptionsForInfeasibility_ = src.sufficientAssumptionsForInfeasibility_ == null || src.sufficientAssumptionsForInfeasibility_.isEmpty() ? null : new java.util.ArrayList<>(src.sufficientAssumptionsForInfeasibility_);
     integerObjective_ = src.integerObjective_ == null ? null : src.integerObjective_.immutableCopy();
     innerObjectiveLowerBound_ = src.innerObjectiveLowerBound_;
+    innerObjectiveValue_ = src.innerObjectiveValue_;
     numIntegers_ = src.numIntegers_;
     numBooleans_ = src.numBooleans_;
     numFixedBooleans_ = src.numFixedBooleans_;
@@ -501,6 +515,9 @@ public class CpSolverResponse implements ProtoMessage {
     if (innerObjectiveLowerBound_ != 0) {
       printer.printScalar("inner_objective_lower_bound", innerObjectiveLowerBound_);
     }
+    if (innerObjectiveValue_ != 0) {
+      printer.printScalar("inner_objective_value", innerObjectiveValue_);
+    }
     if (numIntegers_ != 0) {
       printer.printScalar("num_integers", numIntegers_);
     }
@@ -533,6 +550,7 @@ public class CpSolverResponse implements ProtoMessage {
         && getSufficientAssumptionsForInfeasibilityList().equals(other.getSufficientAssumptionsForInfeasibilityList())
         && java.util.Objects.equals(integerObjective_, other.integerObjective_)
         && innerObjectiveLowerBound_ == other.innerObjectiveLowerBound_
+        && innerObjectiveValue_ == other.innerObjectiveValue_
         && numIntegers_ == other.numIntegers_
         && numBooleans_ == other.numBooleans_
         && numFixedBooleans_ == other.numFixedBooleans_
@@ -562,6 +580,7 @@ public class CpSolverResponse implements ProtoMessage {
     h = 31 * h + getSufficientAssumptionsForInfeasibilityList().hashCode();
     h = 31 * h + java.util.Objects.hashCode(integerObjective_);
     h = 31 * h + Long.hashCode(innerObjectiveLowerBound_);
+    h = 31 * h + Long.hashCode(innerObjectiveValue_);
     h = 31 * h + Long.hashCode(numIntegers_);
     h = 31 * h + Long.hashCode(numBooleans_);
     h = 31 * h + Long.hashCode(numFixedBooleans_);
@@ -657,6 +676,9 @@ public class CpSolverResponse implements ProtoMessage {
     }
     if (innerObjectiveLowerBound_ != 0) {
       w.int64(29, innerObjectiveLowerBound_);
+    }
+    if (innerObjectiveValue_ != 0) {
+      w.int64(32, innerObjectiveValue_);
     }
     if (numIntegers_ != 0) {
       w.int64(30, numIntegers_);
@@ -776,6 +798,9 @@ public class CpSolverResponse implements ProtoMessage {
       }
       if (other.innerObjectiveLowerBound_ != 0) {
         setInnerObjectiveLowerBound(other.innerObjectiveLowerBound_);
+      }
+      if (other.innerObjectiveValue_ != 0) {
+        setInnerObjectiveValue(other.innerObjectiveValue_);
       }
       if (other.numIntegers_ != 0) {
         setNumIntegers(other.numIntegers_);
@@ -966,6 +991,9 @@ public class CpSolverResponse implements ProtoMessage {
           case 232:
             setInnerObjectiveLowerBound(r.varint());
             break;
+          case 256:
+            setInnerObjectiveValue(r.varint());
+            break;
           case 240:
             setNumIntegers(r.varint());
             break;
@@ -1072,6 +1100,14 @@ public class CpSolverResponse implements ProtoMessage {
             }
             t.consume(":");
             setInnerObjectiveLowerBound(t.integer(Long.MIN_VALUE, Long.MAX_VALUE));
+            break;
+          }
+          case "inner_objective_value": {
+            if (strict && innerObjectiveValue_ != 0) {
+              throw ProtoWire.duplicate(t, "inner_objective_value");
+            }
+            t.consume(":");
+            setInnerObjectiveValue(t.integer(Long.MIN_VALUE, Long.MAX_VALUE));
             break;
           }
           case "num_integers": {
@@ -1594,6 +1630,18 @@ public class CpSolverResponse implements ProtoMessage {
     /** Resets {@code inner_objective_lower_bound} to its default value. */
     public Builder clearInnerObjectiveLowerBound() {
       innerObjectiveLowerBound_ = 0L;
+      return this;
+    }
+
+    /** Sets {@code inner_objective_value}. */
+    public Builder setInnerObjectiveValue(long value) {
+      innerObjectiveValue_ = value;
+      return this;
+    }
+
+    /** Resets {@code inner_objective_value} to its default value. */
+    public Builder clearInnerObjectiveValue() {
+      innerObjectiveValue_ = 0L;
       return this;
     }
 

@@ -1069,6 +1069,10 @@ public final class CylindricalAlgebraicDecomposition {
       if (multiple.isPresent()) {
         return multiple;
       }
+      IExpr even = evenRoot(root, k, point, section);
+      if (even.isPresent()) {
+        return even;
+      }
       throw new Declined();
     }
     return engine.evaluate(F.Root(F.Function(
@@ -1188,9 +1192,10 @@ public final class CylindricalAlgebraicDecomposition {
       return F.NIL;
     }
     IExpr g = engine.evaluate(F.D(f, variable));
+    long gDegree;
     while (true) {
       engine.checkTimeLimit();
-      long gDegree = engine.evaluate(F.Exponent(g, variable)).toLongDefault();
+      gDegree = engine.evaluate(F.Exponent(g, variable)).toLongDefault();
       if (gDegree < 1) {
         return F.NIL;
       }
@@ -1201,30 +1206,39 @@ public final class CylindricalAlgebraicDecomposition {
           engine.evaluate(F.Together(F.PolynomialRemainder(f, g, variable)));
       remainder = engine.evaluate(F.Expand(F.Numerator(remainder)));
       if (remainder.isZero()) {
-        return F.NIL;
+        // g is the greatest common divisor: if it is a power (x-r)^m of one root, like that of a
+        // triple root, r is minus the mean of its roots. The distance below checks the candidate
+        break;
       }
       f = g;
       g = remainder;
     }
-    IExpr c1 = engine.evaluate(F.Coefficient(g, variable, F.C1));
-    IExpr c0 = engine.evaluate(F.Coefficient(g, variable, F.C0));
-    IExpr candidate = F.Divide(F.Negate(c0), c1);
+    IExpr cm = engine.evaluate(F.Coefficient(g, variable, F.ZZ(gDegree)));
+    IExpr cm1 = engine.evaluate(F.Coefficient(g, variable, F.ZZ(gDegree - 1)));
+    IExpr candidate = F.Divide(F.Negate(cm1), F.Times(F.ZZ(gDegree), cm));
     if (rules.argSize() > 0) {
       candidate = candidate.replaceAll(rules).orElse(candidate);
     }
     candidate = engine.evaluate(F.Together(candidate));
     double value = root.coordinate.value.doubleValue();
     double distance = distance(candidate, value, k, point);
-    if (!(distance <= 1.0e-10 * (1.0 + Math.abs(value))) && degree == 3) {
-      // the simple root of a cubic with the double root r: the roots add up to -c2/c3
-      IExpr cubic = root.polynomial.expr;
-      if (rules.argSize() > 0) {
-        cubic = cubic.replaceAll(rules).orElse(cubic);
-      }
-      IExpr c2 = engine.evaluate(F.Coefficient(cubic, variable, F.C2));
-      IExpr c3 = engine.evaluate(F.Coefficient(cubic, variable, F.C3));
-      candidate = engine.evaluate(
-          F.Together(F.Subtract(F.Divide(F.Negate(c2), c3), F.Times(F.C2, candidate))));
+    IExpr restricted = root.polynomial.expr;
+    if (rules.argSize() > 0) {
+      restricted = restricted.replaceAll(rules).orElse(restricted);
+    }
+    // the roots add up to -c(d-1)/c(d)
+    IExpr sum = engine.evaluate(F.Together(F.Divide(
+        F.Negate(engine.evaluate(F.Coefficient(restricted, variable, F.ZZ(degree - 1)))),
+        engine.evaluate(F.Coefficient(restricted, variable, F.ZZ(degree))))));
+    if (!(distance <= 1.0e-10 * (1.0 + Math.abs(value))) && degree == 3
+        && candidate.isNumericFunction()) {
+      // the simple root of a cubic with the double root r
+      candidate = engine.evaluate(F.Together(F.Subtract(sum, F.Times(F.C2, candidate))));
+      distance = distance(candidate, value, k, point);
+    }
+    if (!(distance <= 1.0e-10 * (1.0 + Math.abs(value)))) {
+      // a root of multiplicity d: the remainder sequence vanishes over the section
+      candidate = engine.evaluate(F.Together(F.Divide(sum, F.ZZ(degree))));
       distance = distance(candidate, value, k, point);
     }
     if (!(distance <= 1.0e-10 * (1.0 + Math.abs(value)))) {
@@ -1232,6 +1246,42 @@ public final class CylindricalAlgebraicDecomposition {
     }
     IExpr simplified = engine.evalQuiet(F.RootReduce(candidate));
     return simplified.isPresent() && simplified.isFree(S.Root) ? simplified : candidate;
+  }
+
+  /**
+   * The root of a polynomial in which the variable occurs only with even exponents, over a section
+   * with an algebraic coordinate: the root of the polynomial in the square <code>t</code> of the
+   * variable, which has half the degree, and its square root with the sign of the root.
+   * <code>y^6-3*y^2*a+...</code> has the roots <code>+-Sqrt(t)</code> of the roots <code>t</code>
+   * of the cubic <code>t^3-3*t*a+...</code>.
+   *
+   * @return {@link F#NIL} if the polynomial has an odd exponent of the variable
+   */
+  @AllowNIL
+  private IExpr evenRoot(FibreRoot root, int k, Coordinate[] point, boolean[] section) {
+    IExpr variable = variables.get(k + 1);
+    IExpr coefficients = engine.evaluate(F.CoefficientList(root.polynomial.expr, variable));
+    if (!coefficients.isList() || coefficients.argSize() < 5) {
+      return F.NIL;
+    }
+    IAST c = (IAST) coefficients;
+    IASTAppendable halved = F.PlusAlloc(c.argSize() / 2 + 1);
+    for (int i = 1; i <= c.argSize(); i++) {
+      if (i % 2 == 0) {
+        // the coefficient of an odd power
+        if (!c.get(i).isZero()) {
+          return F.NIL;
+        }
+      } else {
+        halved.append(F.Times(c.get(i), F.Power(variable, F.ZZ((i - 1) / 2))));
+      }
+    }
+    IExpr inSquare = engine.evaluate(F.Expand(halved));
+    BigDecimal value = root.coordinate.value;
+    FibreRoot square = new FibreRoot(
+        new Coordinate(value.multiply(value, PRECISION), inSquare), new Polynomial(inSquare));
+    IExpr sqrt = F.Sqrt(bound(square, k, point, section));
+    return engine.evaluate(value.signum() < 0 ? F.Negate(sqrt) : sqrt);
   }
 
   /** <code>(-b+-Sqrt(b^2-4*a*c))/(2*a)</code> with the sign of the root at the sample point. */

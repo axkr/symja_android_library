@@ -57,6 +57,28 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
   }
 
   /**
+   * The points <code>{{x1, y1, ...}, {x2, y2, ...}, ...}</code> in ascending order of their
+   * abscissas the function interpolates, or {@link F#NIL} if they aren't kept.
+   */
+  IAST points = F.NIL;
+
+  /**
+   * Keeps the points <code>{{x1, y1, ...}, ...}</code> the function interpolates, for the
+   * properties <code>"Coordinates"</code>, <code>"Grid"</code> and <code>"ValuesOnGrid"</code>.
+   *
+   * @return this function
+   */
+  public InterpolatingFunctionExpr<T> withPoints(IAST points) {
+    this.points = points;
+    return this;
+  }
+
+  /** Whether the function already keeps the points it interpolates. */
+  public boolean hasPoints() {
+    return points.isPresent();
+  }
+
+  /**
    * Whether <code>f(x)</code> with a symbolic argument stays unevaluated instead of writing out
    * the polynomial pieces.
    */
@@ -108,6 +130,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       function.order = order;
       function.exactDomain = exactDomain;
       function.numericArgumentsOnly = numericArgumentsOnly;
+      function.points = points;
       return function;
     }
 
@@ -318,6 +341,12 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     private StateLayout layout = null;
 
     /**
+     * The state after a <code>WhenEvent</code> action at <code>max</code>, the end of the forward
+     * model, or <code>null</code>. No step follows such an action, so the model doesn't hold it.
+     */
+    private double[] finalState = null;
+
+    /**
      * @param forward the model covering <code>[t0, max]</code>, or <code>null</code>
      * @param backward the model covering <code>[min, t0]</code>, or <code>null</code>
      * @param t0 the point the initial conditions were given at
@@ -364,6 +393,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
           derivativeOfState, min, max);
       function.initialState = initialState;
       function.layout = layout;
+      function.finalState = derivativeOfState ? null : finalState;
       return function;
     }
 
@@ -383,6 +413,17 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       if (model == null) {
         // nothing was integrated: the domain is t0 alone
         return stateDerivative ? F.NIL : read(initialState);
+      }
+      if (finalState != null && !stateDerivative && model == models[0] && t >= max) {
+        return read(finalState);
+      }
+      // at the time of a WhenEvent action two steps meet, the state before the action and the
+      // state after it; the solution takes the value after it, which the step beyond t holds
+      double end = model.getFinalTime();
+      if (end > model.getInitialTime()) {
+        t = t < end ? Math.nextUp(t) : t;
+      } else {
+        t = t > end ? Math.nextDown(t) : t;
       }
       return read(stateDerivative ? model.getInterpolatedState(t).getPrimaryDerivative()
           : model.getInterpolatedState(t).getPrimaryState());
@@ -455,6 +496,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
           blockEnd, stateDerivative, min, max);
       function.initialState = initialState;
       function.layout = layout;
+      function.finalState = finalState;
       return function;
     }
 
@@ -500,6 +542,19 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     private double[] xs = null;
     private double[] ys = null;
 
+    /**
+     * The exact grid <code>{{x1, x2, ...}, {y1, y2, ...}}</code> and the exact values on it, or
+     * <code>F.NIL</code> if the function was built from inexact data.
+     */
+    private IAST exactCoordinates = F.NIL;
+    private IAST exactValues = F.NIL;
+
+    /**
+     * <code>true</code> for scattered points, whose function continues beyond their bounding box,
+     * <code>false</code> for a grid, whose function is constant there along the edge.
+     */
+    private boolean extrapolates = false;
+
     public GridFunctionExpr(final org.hipparchus.analysis.BivariateFunction function,
         double xMin, double xMax, double yMin, double yMax) {
       super(function, xMin, xMax);
@@ -507,8 +562,14 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       this.yMax = yMax;
     }
 
-    /** The value at <code>(x, y)</code>, a point outside the grid taken from its edge. */
+    /**
+     * The value at <code>(x, y)</code>; a point outside a grid is taken from its edge, the function
+     * of scattered points extrapolates.
+     */
     public IExpr valueAt(double x, double y) {
+      if (extrapolates) {
+        return F.num(toData().value(x, y));
+      }
       double cx = Math.max(min, Math.min(max, x));
       double cy = Math.max(yMin, Math.min(yMax, y));
       return F.num(toData().value(cx, cy));
@@ -519,6 +580,10 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       GridFunctionExpr function = new GridFunctionExpr(toData(), min, max, yMin, yMax);
       function.xs = xs;
       function.ys = ys;
+      function.exactCoordinates = exactCoordinates;
+      function.exactValues = exactValues;
+      function.extrapolates = extrapolates;
+      function.points = points;
       return function;
     }
 
@@ -536,6 +601,77 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     public String toHTML() {
       return toString();
     }
+  }
+
+  /**
+   * The grid of a function: <code>"Coordinates"</code> gives the list of the grid points along
+   * each axis, <code>"Grid"</code> the array of the points <code>{x1, x2, ...}</code> and
+   * <code>"ValuesOnGrid"</code> the array of the function's values there.
+   *
+   * @return {@link F#NIL} if the function doesn't know its grid
+   */
+  private static IExpr gridProperty(InterpolatingFunctionExpr<?> function, String property,
+      EvalEngine engine) {
+    if (function instanceof GridFunctionExpr) {
+      GridFunctionExpr grid = (GridFunctionExpr) function;
+      if (grid.exactCoordinates.isPresent()) {
+        IAST xs = (IAST) grid.exactCoordinates.arg1();
+        IAST ys = (IAST) grid.exactCoordinates.arg2();
+        switch (property) {
+          case "Coordinates":
+            return grid.exactCoordinates;
+          case "Grid":
+            return xs.map(x -> ys.map(y -> F.list(x, y)));
+          default:
+            return grid.exactValues;
+        }
+      }
+      if (grid.xs == null || grid.ys == null) {
+        if (grid.points.isPresent() && !property.equals("Coordinates")) {
+          // scattered points {x, y, f}: no axes, but the list of the points and their values
+          return grid.points.map(point -> property.equals("Grid")
+              ? F.list(point.first(), point.second())
+              : point.last());
+        }
+        return F.NIL;
+      }
+      if (property.equals("Coordinates")) {
+        return F.list(F.List(grid.xs), F.List(grid.ys));
+      }
+      IASTAppendable array = F.ListAlloc(grid.xs.length);
+      for (double x : grid.xs) {
+        IASTAppendable row = F.ListAlloc(grid.ys.length);
+        for (double y : grid.ys) {
+          row.append(property.equals("Grid") ? F.list(F.num(x), F.num(y)) : grid.valueAt(x, y));
+        }
+        array.append(row);
+      }
+      return array;
+    }
+    if (function instanceof ODEFunctionExpr) {
+      IExpr grid = ((ODEFunctionExpr) function).grid();
+      if (!grid.isList() || property.equals("Grid")) {
+        return grid;
+      }
+      IAST times = ((IAST) grid).map(point -> point.first());
+      if (property.equals("Coordinates")) {
+        return F.list(times);
+      }
+      return times.map(t -> engine.evaluate(F.unaryAST1(function, t)));
+    }
+    if (function.points.isPresent()) {
+      switch (property) {
+        case "Coordinates":
+          return F.list(function.points.map(point -> point.first()));
+        case "Grid":
+          return function.points.map(point -> F.list(point.first()));
+        default:
+          // a point {x, y1, y2, ...} has the vector value {y1, y2, ...}
+          return function.points
+              .map(point -> point.argSize() == 2 ? point.second() : ((IAST) point).rest());
+      }
+    }
+    return F.NIL;
   }
 
   /**
@@ -561,6 +697,39 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
         new GridFunctionExpr(function, xs[0], xs[xs.length - 1], ys[0], ys[ys.length - 1]);
     result.xs = xs;
     result.ys = ys;
+    return result;
+  }
+
+  /**
+   * A function of two variables from its values at scattered points.
+   *
+   * @param function the interpolation between the points
+   * @param min the lower left corner <code>{xMin, yMin}</code> of the points' bounding box
+   * @param max the upper right corner
+   * @param points the machine-number points <code>{{x1, y1, f1}, ...}</code>, for the properties
+   *        <code>"Grid"</code> and <code>"ValuesOnGrid"</code>
+   */
+  public static InterpolatingFunctionExpr newScattered(
+      org.hipparchus.analysis.BivariateFunction function, double[] min, double[] max,
+      IAST points) {
+    GridFunctionExpr result = new GridFunctionExpr(function, min[0], max[0], min[1], max[1]);
+    result.extrapolates = true;
+    result.points = points;
+    return result;
+  }
+
+  /**
+   * Like {@link #newGrid(double[], double[], double[][], int)}, and keeps the exact grid for the
+   * properties <code>"Coordinates"</code>, <code>"Grid"</code> and <code>"ValuesOnGrid"</code>.
+   *
+   * @param coordinates the exact axes <code>{{x1, x2, ...}, {y1, y2, ...}}</code>
+   * @param exactValues the exact matrix of the values on the grid
+   */
+  public static InterpolatingFunctionExpr newGrid(double[] xs, double[] ys, double[][] values,
+      int order, IAST coordinates, IAST exactValues) {
+    GridFunctionExpr result = (GridFunctionExpr) newGrid(xs, ys, values, order);
+    result.exactCoordinates = coordinates;
+    result.exactValues = exactValues;
     return result;
   }
 
@@ -714,9 +883,24 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
   public static InterpolatingFunctionExpr newInstance(final DenseOutputModel forward,
       final DenseOutputModel backward, double t0, int component, int blockEnd, double min,
       double max, StateLayout layout) {
+    return newInstance(forward, backward, t0, component, blockEnd, min, max, layout, null);
+  }
+
+  /**
+   * Create a new instance for component <code>component</code> of the solution of an ODE, as
+   * {@link #newInstance(DenseOutputModel, DenseOutputModel, double, int, int, double, double,
+   * StateLayout)} does.
+   *
+   * @param finalState the state after a <code>WhenEvent</code> action at <code>max</code>, which
+   *        the forward model doesn't hold, or <code>null</code>
+   */
+  public static InterpolatingFunctionExpr newInstance(final DenseOutputModel forward,
+      final DenseOutputModel backward, double t0, int component, int blockEnd, double min,
+      double max, StateLayout layout, double[] finalState) {
     ODEFunctionExpr function =
         new ODEFunctionExpr(forward, backward, t0, component, blockEnd, false, min, max);
     function.layout = layout;
+    function.finalState = forward != null ? finalState : null;
     return function;
   }
 
@@ -866,15 +1050,9 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
           }
           return F.list(F.list(F.num(function.min), F.num(function.max)));
         }
-        if (property.equals("Coordinates") && function instanceof GridFunctionExpr) {
-          // the grid points along each axis
-          GridFunctionExpr grid = (GridFunctionExpr) function;
-          if (grid.xs != null && grid.ys != null) {
-            return F.list(F.List(grid.xs), F.List(grid.ys));
-          }
-        }
-        if (property.equals("Grid") && function instanceof ODEFunctionExpr) {
-          return ((ODEFunctionExpr) function).grid();
+        if (property.equals("Coordinates") || property.equals("Grid")
+            || property.equals("ValuesOnGrid")) {
+          return gridProperty(function, property, engine);
         }
         if (property.equals("InterpolationOrder") && function instanceof ASTFunctionExpr) {
           return F.list(F.ZZ(function.order));

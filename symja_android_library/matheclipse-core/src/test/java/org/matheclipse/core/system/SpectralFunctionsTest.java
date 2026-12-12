@@ -38,6 +38,11 @@ public class SpectralFunctionsTest extends ExprEvaluatorTestCase {
         "s=ShortTimeFourier(N(Range(8)));{s[\"PartitionSize\"],s[\"PartitionOffset\"],"
             + "Length(s[\"Data\"]),s[\"SampleRate\"],s[\"DataType\"]}", //
         "{4,1,8,1,List}");
+    // twice the largest power of two up to the square root, at every third, rounded
+    check(
+        "s=ShortTimeFourier(N(Range(16)));{s[\"PartitionSize\"],s[\"PartitionOffset\"],"
+            + "Length(s[\"Data\"])}", //
+        "{8,3,6}");
     // the plain sums with the exponent -1, a partition repeats the last element of the data
     check(
         "s=ShortTimeFourier({3.,1,4,1,5},4,4);"
@@ -81,6 +86,18 @@ public class SpectralFunctionsTest extends ExprEvaluatorTestCase {
         "Graphics");
     check("Table(Head(f(Table(Sin(n/3.),{n,64}),16,8,Automatic)),{f,{Spectrogram,Cepstrogram}})", //
         "{Graphics,Graphics}");
+    // a column for each partition; the ones of Cepstrogram end inside the data
+    check("Table(Dimensions(Cases(f(N(Range(16))),Raster(m_,___):>m,Infinity)),"
+        + "{f,{Spectrogram,Cepstrogram}})", //
+        "{{1,5,6},{1,4,3}}");
+    // with a given length; a partition longer than the data is no partition
+    check("Table(Dimensions(Cases(f(N(Range(20)),9),Raster(m_,___):>m,Infinity)),"
+        + "{f,{Spectrogram,Cepstrogram}})", //
+        "{{1,5,7},{1,4,4}}");
+    check("{Cepstrogram(N(Range(5)),8), Spectrogram(N(Range(5)),6), "
+        + "Head(ShortTimeFourier(N(Range(5)),6))}", //
+        "{Cepstrogram({1.0,2.0,3.0,4.0,5.0},8),Spectrogram({1.0,2.0,3.0,4.0,5.0},6),"
+            + "ShortTimeFourier}");
     check("Head(Spectrogram({a,b,c}))", //
         "Spectrogram");
   }

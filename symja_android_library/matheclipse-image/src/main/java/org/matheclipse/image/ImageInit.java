@@ -34,6 +34,9 @@ public class ImageInit {
     ImageGeometryFunctions.initialize();
     ImageFilterFunctions.initialize();
     ImageFeatureFunctions.initialize();
+    org.matheclipse.image.builtin.PixelFunctions.initialize();
+    org.matheclipse.image.builtin.ImageEnhanceFunctions.initialize();
+    org.matheclipse.image.builtin.MorphologyFunctions.initialize();
 
     // The plots are not installed from here. This module used to replace ArrayPlot and
     // ListDensityPlot with versions that drew a JFreeChart bitmap, which meant a plot looked

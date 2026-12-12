@@ -47,6 +47,7 @@ public class ProcessFunctions {
         S.ProcessInformation.setEvaluator(new ProcessInformation());
         S.KillProcess.setEvaluator(new KillProcess());
         S.Run.setEvaluator(new Run());
+        S.RunThrough.setEvaluator(new RunThrough());
       }
     }
   }
@@ -74,6 +75,19 @@ public class ProcessFunctions {
       return command.isEmpty() ? null : command;
     }
     return null;
+  }
+
+  /**
+   * The words of a command line given as a string.
+   *
+   * @return <code>null</code> if <code>expr</code> is no string or has no words
+   */
+  private static List<String> shellCommand(IExpr expr) {
+    if (!expr.isString()) {
+      return null;
+    }
+    List<String> command = LinkFunctions.splitCommand(expr.toString());
+    return command.isEmpty() ? null : command;
   }
 
   /**
@@ -226,16 +240,11 @@ public class ProcessFunctions {
       String input = ast.size() > 3 && ast.arg3().isString() ? ast.arg3().toString() : null;
       try {
         Process process = new ProcessBuilder(command).start();
-        if (input != null) {
-          try (OutputStream stdin = process.getOutputStream()) {
-            stdin.write(input.getBytes(StandardCharsets.UTF_8));
-          }
-        } else {
-          process.getOutputStream().close();
-        }
-        String out = read(process.getInputStream());
-        String err = read(process.getErrorStream());
-        int code = process.waitFor();
+        String[] result = communicate(process,
+            input == null ? null : input.getBytes(StandardCharsets.UTF_8), engine);
+        String out = result[0];
+        String err = result[1];
+        int code = Integer.parseInt(result[2]);
         switch (what) {
           case "ExitCode":
             return F.ZZ(code);
@@ -390,11 +399,8 @@ public class ProcessFunctions {
       if (!Config.isOSAccessEnabled(engine)) {
         return sandbox(ast, engine);
       }
-      if (!ast.arg1().isString()) {
-        return F.NIL;
-      }
-      List<String> command = LinkFunctions.splitCommand(ast.arg1().toString());
-      if (command.isEmpty()) {
+      List<String> command = shellCommand(ast.arg1());
+      if (command == null) {
         return F.NIL;
       }
       try {
@@ -411,6 +417,153 @@ public class ProcessFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_1;
+    }
+  }
+
+  /**
+   * <code>RunThrough("command", expr)</code>: run the command with the input form of
+   * <code>expr</code> as its standard input, and read its standard output as an expression. An
+   * empty output is <code>Null</code>. Without OS access it prints <code>RunThrough::sandbox</code>
+   * and gives <code>$Failed</code>.
+   */
+  private static class RunThrough extends AbstractEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!Config.isOSAccessEnabled(engine)) {
+        sandbox(ast, engine);
+        return S.$Failed;
+      }
+      List<String> command = shellCommand(ast.arg1());
+      if (command == null) {
+        return F.NIL;
+      }
+      IExpr input = engine.evaluate(F.binaryAST2(S.ToString, ast.arg2(), S.InputForm));
+      try {
+        Process process = new ProcessBuilder(command).start();
+        String out = communicate(process,
+            (input.toString() + "\n").getBytes(StandardCharsets.UTF_8), engine)[0].trim();
+        if (out.isEmpty()) {
+          return S.Null;
+        }
+        return engine.evaluate(F.unaryAST1(S.ToExpression, F.stringx(out)));
+      } catch (IOException ioe) {
+        return S.$Failed;
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        return S.$Aborted;
+      }
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
+    }
+  }
+
+  /** The most bytes kept of one output stream of a process. */
+  private static final int MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+  /**
+   * How long the output of a finished process is still read, for a child process which holds the
+   * pipes open.
+   */
+  private static final long OUTPUT_GRACE_MILLIS = 2000;
+
+  /** Reads a stream to its end on its own thread, so that the process never waits for room. */
+  private static final class StreamReader extends Thread {
+    private final InputStream stream;
+    private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    private volatile IOException error;
+    /** set when the stream has more than {@link #MAX_OUTPUT_BYTES}; the rest is not kept */
+    private volatile boolean overflow;
+
+    StreamReader(InputStream stream, String name) {
+      super(name);
+      this.stream = stream;
+      setDaemon(true);
+    }
+
+    @Override
+    public void run() {
+      byte[] buffer = new byte[4096];
+      try (InputStream in = stream) {
+        int read;
+        while ((read = in.read(buffer)) >= 0) {
+          synchronized (bytes) {
+            if (bytes.size() + read > MAX_OUTPUT_BYTES) {
+              overflow = true;
+            } else {
+              bytes.write(buffer, 0, read);
+            }
+          }
+        }
+      } catch (IOException ioe) {
+        error = ioe;
+      }
+    }
+
+    String text() throws IOException {
+      if (error != null) {
+        throw error;
+      }
+      if (overflow) {
+        throw new IOException("The output exceeds " + MAX_OUTPUT_BYTES + " bytes.");
+      }
+      synchronized (bytes) {
+        return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+      }
+    }
+  }
+
+  /**
+   * Feed <code>input</code> to the standard input of the process and read its standard output and
+   * error output at the same time, so that a full pipe never stops it. The wait checks the
+   * engine's time limit, and output beyond {@link #MAX_OUTPUT_BYTES} ends it with an
+   * <code>IOException</code>; a process that is still running when the wait ends is destroyed.
+   * Once the process has finished, its output is read for at most
+   * {@link #OUTPUT_GRACE_MILLIS}, since a child it left running may hold the pipes open.
+   *
+   * @param input the bytes for the standard input, or <code>null</code> for none
+   * @return the standard output, the error output and the exit code
+   */
+  private static String[] communicate(Process process, byte[] input, EvalEngine engine)
+      throws IOException, InterruptedException {
+    boolean finished = false;
+    try {
+      Thread writer = new Thread(() -> {
+        try (OutputStream stdin = process.getOutputStream()) {
+          if (input != null) {
+            stdin.write(input);
+          }
+        } catch (IOException ioe) {
+          // the process stopped reading its input
+        }
+      }, "symja-process-stdin");
+      writer.setDaemon(true);
+      writer.start();
+      StreamReader out = new StreamReader(process.getInputStream(), "symja-process-stdout");
+      StreamReader err = new StreamReader(process.getErrorStream(), "symja-process-stderr");
+      out.start();
+      err.start();
+      while (!process.waitFor(50, TimeUnit.MILLISECONDS)) {
+        if (out.overflow || err.overflow) {
+          throw new IOException("The output exceeds " + MAX_OUTPUT_BYTES + " bytes.");
+        }
+        engine.checkTimeLimit();
+      }
+      // a child the process left running may hold the pipes open; its later output is not read
+      long end = System.currentTimeMillis() + OUTPUT_GRACE_MILLIS;
+      while ((out.isAlive() || err.isAlive()) && System.currentTimeMillis() < end) {
+        out.join(50);
+        err.join(50);
+        engine.checkTimeLimit();
+      }
+      finished = true;
+      return new String[] {out.text(), err.text(), Integer.toString(process.exitValue())};
+    } finally {
+      if (!finished) {
+        process.destroyForcibly();
+      }
     }
   }
 

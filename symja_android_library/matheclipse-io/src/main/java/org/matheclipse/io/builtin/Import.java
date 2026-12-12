@@ -193,6 +193,10 @@ public class Import extends AbstractEvaluator {
           return Convert.fromCSV(reader);
         case RAWJSON:
           return jsonImport(jsonSource(fileName, file, dataFile, engine), true);
+        case XML:
+          return org.matheclipse.core.convert.XMLConvert.importXML(
+              new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                  java.nio.charset.StandardCharsets.UTF_8));
         case STRING:
           return ofString(file, engine);
         case TXT:

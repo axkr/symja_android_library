@@ -5,7 +5,6 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.svg.ColorUtil;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
-import boofcv.alg.color.ColorLab;
 
 /**
  * Colours as the image functions need them: four floats <code>{r, g, b, a}</code> in
@@ -282,20 +281,124 @@ public final class Colors {
   }
 
   /**
-   * The CIE 1976 colour difference: the Euclidean distance in CIE L*a*b*, which is what
-   * <code>ColorDistance</code> measures by default.
+   * The CIE L*a*b* coordinates, relative to D50, of a colour directive, with the lightness in
+   * <code>0 ... 100</code>.
+   *
+   * @return <code>{L, a, b}</code> or <code>null</code> if <code>expr</code> is not a colour
    */
-  public static double distance(float[] rgb1, float[] rgb2) {
-    double[] lab1 = new double[3];
-    double[] lab2 = new double[3];
-    ColorLab.rgbToLab(to255(rgb1[0]), to255(rgb1[1]), to255(rgb1[2]), lab1);
-    ColorLab.rgbToLab(to255(rgb2[0]), to255(rgb2[1]), to255(rgb2[2]), lab2);
-    double sum = 0.0;
-    for (int i = 0; i < 3; i++) {
-      double difference = lab1[i] - lab2[i];
-      sum += difference * difference;
+  public static double[] lab100(IExpr expr) {
+    double[] xyza = toXyzaDouble(expr);
+    if (xyza == null) {
+      return null;
     }
-    return Math.sqrt(sum);
+    double[] lab = ColorUtil.xyzToLab(xyza[0], xyza[1], xyza[2]);
+    return new double[] {100.0 * lab[0], 100.0 * lab[1], 100.0 * lab[2]};
+  }
+
+  /**
+   * The CIE L*a*b* coordinates, relative to D50, of the sRGB channels <code>0 ... 1</code>, with
+   * the lightness in <code>0 ... 100</code>.
+   */
+  public static double[] lab100(float[] rgb) {
+    double[] xyz = ColorUtil.rgbToXyz(rgb[0], rgb[1], rgb[2]);
+    double[] lab = ColorUtil.xyzToLab(xyz[0], xyz[1], xyz[2]);
+    return new double[] {100.0 * lab[0], 100.0 * lab[1], 100.0 * lab[2]};
+  }
+
+  /**
+   * The colour difference of two L*a*b* colours (lightness <code>0 ... 100</code>), divided by
+   * 100, so that black and white are <code>1.0</code> apart in CIE76.
+   *
+   * @param method <code>"CIE76"</code> (the Euclidean distance), <code>"CIE94"</code> or
+   *        <code>"CIE2000"</code>
+   * @return the distance or <code>NaN</code> for an unknown method
+   */
+  public static double labDistance(double[] lab1, double[] lab2, String method) {
+    switch (method) {
+      case "CIE76":
+        return Math.sqrt(square(lab1[0] - lab2[0]) + square(lab1[1] - lab2[1])
+            + square(lab1[2] - lab2[2])) / 100.0;
+      case "CIE94":
+        return cie94(lab1, lab2) / 100.0;
+      case "CIE2000":
+        return ciede2000(lab1, lab2) / 100.0;
+      default:
+        return Double.NaN;
+    }
+  }
+
+  private static double square(double x) {
+    return x * x;
+  }
+
+  /** CIE94 with the graphic arts weights <code>kL = 1, K1 = 0.045, K2 = 0.015</code>. */
+  private static double cie94(double[] lab1, double[] lab2) {
+    double c1 = Math.hypot(lab1[1], lab1[2]);
+    double c2 = Math.hypot(lab2[1], lab2[2]);
+    double dL = lab1[0] - lab2[0];
+    double dC = c1 - c2;
+    double dH2 = square(lab1[1] - lab2[1]) + square(lab1[2] - lab2[2]) - dC * dC;
+    double sC = 1.0 + 0.045 * c1;
+    double sH = 1.0 + 0.015 * c1;
+    return Math.sqrt(dL * dL + square(dC / sC) + Math.max(dH2, 0.0) / (sH * sH));
+  }
+
+  /** CIEDE2000 with <code>kL = kC = kH = 1</code>. */
+  private static double ciede2000(double[] lab1, double[] lab2) {
+    double l1 = lab1[0], a1 = lab1[1], b1 = lab1[2];
+    double l2 = lab2[0], a2 = lab2[1], b2 = lab2[2];
+    double cBar = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2.0;
+    double cBar7 = Math.pow(cBar, 7.0);
+    double g = 0.5 * (1.0 - Math.sqrt(cBar7 / (cBar7 + Math.pow(25.0, 7.0))));
+    double a1p = (1.0 + g) * a1;
+    double a2p = (1.0 + g) * a2;
+    double c1p = Math.hypot(a1p, b1);
+    double c2p = Math.hypot(a2p, b2);
+    double h1p = hueDegrees(b1, a1p);
+    double h2p = hueDegrees(b2, a2p);
+    double dLp = l2 - l1;
+    double dCp = c2p - c1p;
+    double dhp = 0.0;
+    if (c1p * c2p != 0.0) {
+      dhp = h2p - h1p;
+      if (dhp > 180.0) {
+        dhp -= 360.0;
+      } else if (dhp < -180.0) {
+        dhp += 360.0;
+      }
+    }
+    double dHp = 2.0 * Math.sqrt(c1p * c2p) * Math.sin(Math.toRadians(dhp / 2.0));
+    double lBarp = (l1 + l2) / 2.0;
+    double cBarp = (c1p + c2p) / 2.0;
+    double hBarp = h1p + h2p;
+    if (c1p * c2p != 0.0) {
+      if (Math.abs(h1p - h2p) <= 180.0) {
+        hBarp /= 2.0;
+      } else {
+        hBarp = hBarp < 360.0 ? (hBarp + 360.0) / 2.0 : (hBarp - 360.0) / 2.0;
+      }
+    }
+    double t = 1.0 - 0.17 * Math.cos(Math.toRadians(hBarp - 30.0))
+        + 0.24 * Math.cos(Math.toRadians(2.0 * hBarp))
+        + 0.32 * Math.cos(Math.toRadians(3.0 * hBarp + 6.0))
+        - 0.20 * Math.cos(Math.toRadians(4.0 * hBarp - 63.0));
+    double dTheta = 30.0 * Math.exp(-square((hBarp - 275.0) / 25.0));
+    double cBarp7 = Math.pow(cBarp, 7.0);
+    double rC = 2.0 * Math.sqrt(cBarp7 / (cBarp7 + Math.pow(25.0, 7.0)));
+    double sL = 1.0 + 0.015 * square(lBarp - 50.0) / Math.sqrt(20.0 + square(lBarp - 50.0));
+    double sC = 1.0 + 0.045 * cBarp;
+    double sH = 1.0 + 0.015 * cBarp * t;
+    double rT = -Math.sin(Math.toRadians(2.0 * dTheta)) * rC;
+    return Math.sqrt(square(dLp / sL) + square(dCp / sC) + square(dHp / sH)
+        + rT * (dCp / sC) * (dHp / sH));
+  }
+
+  private static double hueDegrees(double b, double a) {
+    if (a == 0.0 && b == 0.0) {
+      return 0.0;
+    }
+    double h = Math.toDegrees(Math.atan2(b, a));
+    return h < 0.0 ? h + 360.0 : h;
   }
 
   // ------------------------------------------------------------------- internals

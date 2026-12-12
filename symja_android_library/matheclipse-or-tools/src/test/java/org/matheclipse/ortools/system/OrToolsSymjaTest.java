@@ -105,18 +105,24 @@ public class OrToolsSymjaTest extends AbstractTestCase {
       check("LinearOptimization(x + y, {x + 2*y >= 3, x >= 0, y >= 0}, {x, y}, "
           + "Method->\"ORTools\")", //
           "{x->0.0,y->1.5}");
-      check("LinearOptimization(-2*x+y,{x+2*y<=6,3*x+2*y<=12},{x,y},Method->\"ORTools\")", //
+      check("LinearOptimization(-2*x+y,{x+2*y<=6,3*x+2*y<=12,x>=0,y>=0},{x,y},Method->\"ORTools\")", //
           "{x->4.0,y->0.0}");
       // There are no points which satisfy the constraints.
       check("LinearOptimization(x + y, {x + 2*y >= 3, x < 0, y < 0}, {x, y}, "
           + "Method->\"ORTools\")", //
           "{x->Indeterminate,y->Indeterminate}");
-      assertEquals(3, calls.get());
+      // chained bounds; the variables are free
+      check("LinearOptimization(2*x - 3*y, {-5 <= y <= 2, 1 <= x <= 4}, {x, y}, "
+          + "\"PrimalMinimumValue\", Method->\"ORTools\")", //
+          "-4.0");
+      check("LinearOptimization(x + y, {x >= -3, y >= -2}, {x, y}, Method->\"ORTools\")", //
+          "{x->-3.0,y->-2.0}");
+      assertEquals(5, calls.get());
       // the constraint x!=1 isn't linear: no answer which ignores it
       check("LinearOptimization(x + y, {x + 2*y >= 3, x != 1, x >= 0, y >= 0}, {x, y}, "
           + "Method->\"ORTools\")", //
           "LinearOptimization(x+y,{x+2*y>=3,x!=1,x>=0,y>=0},{x,y},Method->ORTools)");
-      assertEquals(3, calls.get());
+      assertEquals(5, calls.get());
     } finally {
       OrToolsInit.init();
     }
@@ -126,18 +132,19 @@ public class OrToolsSymjaTest extends AbstractTestCase {
   public void testLinearOptimizationIntegerDomains() {
     AtomicInteger calls = countLinear();
     try {
-      // minimize -5x-4y with 6x+4y<=26, x+2y<=6, x,y>=0: the same answers as the default method
-      String f = "-5*x-4*y, {6*x+4*y<=26, x+2*y<=6}, ";
+      // minimize -5x-4y with 6x+4y<=26, x+2y<=6, x,y>=0: the same points as the default method,
+      // which gives exact numbers for the rational problem
+      String f = "-5*x-4*y, {6*x+4*y<=26, x+2*y<=6, x>=0, y>=0}, ";
       String[][] cases = { //
-          {"{x, y}", "{x->3.5,y->1.25}"}, //
-          {"{Element(x,Integers), y}", "{x->4,y->0.5}"}, //
-          {"{x, y}, {Integers, Reals}", "{x->4,y->0.5}"}, //
-          {"{x, y}, Integers", "{x->4,y->0}"}, //
-          {"Element({x, y}, Integers)", "{x->4,y->0}"}, //
-          {"{Element(x,Integers), Element(y,Integers)}", "{x->4,y->0}"}};
+          {"{x, y}", "{x->3.5,y->1.25}", "{x->7/2,y->5/4}"}, //
+          {"{Element(x,Integers), y}", "{x->4,y->0.5}", "{x->4,y->1/2}"}, //
+          {"{x, y}, {Integers, Reals}", "{x->4,y->0.5}", "{x->4,y->1/2}"}, //
+          {"{x, y}, Integers", "{x->4,y->0}", "{x->4,y->0}"}, //
+          {"Element({x, y}, Integers)", "{x->4,y->0}", "{x->4,y->0}"}, //
+          {"{Element(x,Integers), Element(y,Integers)}", "{x->4,y->0}", "{x->4,y->0}"}};
       for (String[] c : cases) {
         check("LinearOptimization(" + f + c[0] + ", Method->\"ORTools\")", c[1]);
-        check("LinearOptimization(" + f + c[0] + ")", c[1]);
+        check("LinearOptimization(" + f + c[0] + ")", c[2]);
       }
       assertEquals(cases.length, calls.get());
       check("LinearOptimization(x+y, {2*x==1}, {x, y}, Integers, Method->\"ORTools\")", //
@@ -374,9 +381,25 @@ public class OrToolsSymjaTest extends AbstractTestCase {
       // the default method is used after a message
       check("LinearOptimization(x + y, {x + 2*y >= 3, x >= 0, y >= 0}, {x, y}, "
           + "Method->\"ORTools\")", //
-          "{x->0.0,y->1.5}");
+          "{x->0,y->3/2}");
     } finally {
       OrToolsInit.init();
     }
+  }
+
+  @Test
+  public void testUnboundedResults() {
+    // message LinearProgramming: This problem is unbounded.
+    check("LinearProgramming({-2, -3}, {{-2, 1}}, {{-3, -1}}, Method->\"ORTools\")", //
+        "{Indeterminate,Indeterminate}");
+    check("LinearProgramming({-2, -3}, {{-2, 1}}, {{-3, -1}})", //
+        "{Indeterminate,Indeterminate}");
+    // message LinearOptimization: The problem is unbounded.
+    check("LinearOptimization(-2*x - 3*y, {y - 2*x <= 3, x >= 0, y >= 0}, {x, y}, "
+        + "Method->\"ORTools\")", //
+        "{x->Indeterminate,y->Indeterminate}");
+    check("LinearOptimization(-2*x - 3*y, {y - 2*x <= 3, x >= 0, y >= 0}, {x, y}, "
+        + "\"PrimalMinimumValue\", Method->\"ORTools\")", //
+        "-Infinity");
   }
 }

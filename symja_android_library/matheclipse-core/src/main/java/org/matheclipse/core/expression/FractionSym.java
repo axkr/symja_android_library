@@ -373,11 +373,12 @@ public class FractionSym extends AbstractFractionSym {
    */
   @Override
   public IFraction gcd(IFraction other) {
+    // the greatest common divisor is never negative, also with a zero argument
     if (isZero()) {
-      return other;
+      return other.abs();
     }
     if (other.isZero()) {
-      return this;
+      return this.abs();
     }
     if (other instanceof BigFractionSym) {
       return ((BigFractionSym) other).gcd(this);

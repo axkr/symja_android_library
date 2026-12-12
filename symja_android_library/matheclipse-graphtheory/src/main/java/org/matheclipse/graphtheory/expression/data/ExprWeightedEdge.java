@@ -18,7 +18,8 @@ import org.matheclipse.core.interfaces.IExpr;
  *
  * <p>
  * The {@link #equals(Object)} implementation compares both endpoints and the edge weight using a
- * fuzzy double equality test (see {@link Config#DOUBLE_TOLERANCE}).
+ * fuzzy double equality test (see {@link Config#DOUBLE_TOLERANCE}), and the {@link #id()} and
+ * {@link #tag()} which tell the parallel edges of a weighted multigraph apart.
  * </p>
  */
 public class ExprWeightedEdge extends DefaultWeightedEdge implements IExprEdge {
@@ -33,8 +34,34 @@ public class ExprWeightedEdge extends DefaultWeightedEdge implements IExprEdge {
 
   private double exactWeightDouble = Double.NaN;
 
+  /** Distinguishes parallel edges of a weighted multigraph. {@code 0} for a simple graph. */
+  private final int id;
+
+  /** The tag of an edge of an edge-tagged graph, or {@code null} for an edge without a tag. */
+  private final IExpr tag;
+
   public ExprWeightedEdge() {
+    this(0, null);
+  }
+
+  /**
+   * @param id distinguishes parallel edges of a weighted multigraph
+   * @param tag the tag of the edge, or {@code null} for an edge without a tag
+   */
+  public ExprWeightedEdge(int id, IExpr tag) {
     super();
+    this.id = id;
+    this.tag = tag;
+  }
+
+  /** The tag of this edge, or {@code null} if it has none. */
+  public IExpr tag() {
+    return tag;
+  }
+
+  /** The number which distinguishes parallel edges of a weighted multigraph. */
+  public int id() {
+    return id;
   }
 
   /**
@@ -57,15 +84,16 @@ public class ExprWeightedEdge extends DefaultWeightedEdge implements IExprEdge {
     }
     if (obj instanceof ExprWeightedEdge) {
       ExprWeightedEdge edge = (ExprWeightedEdge) obj;
-      return lhs().equals(edge.lhs()) && rhs().equals(edge.rhs())
-          && F.isFuzzyEquals(weight(), edge.weight(), Config.DOUBLE_TOLERANCE);
+      return id == edge.id && lhs().equals(edge.lhs()) && rhs().equals(edge.rhs())
+          && F.isFuzzyEquals(weight(), edge.weight(), Config.DOUBLE_TOLERANCE)
+          && (tag == null ? edge.tag == null : tag.equals(edge.tag));
     }
     return false;
   }
 
   @Override
   public int hashCode() {
-    return lhs().hashCode() ^ rhs().hashCode();
+    return lhs().hashCode() ^ rhs().hashCode() ^ (id * 31);
   }
 
   @Override

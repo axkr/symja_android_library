@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -32,8 +33,8 @@ public class SpectrogramArray extends AbstractFunctionEvaluator {
   public IExpr evaluate(final IAST ast, final EvalEngine engine) {
     // SpectrogramArray[list, n, d, wfun, m]
     // Arg 1: list
-    // Arg 2: n (partition length), default: Min(Length(list), 256)
-    // Arg 3: d (offset), default: 1 (Sliding window of 1 for array generation)
+    // Arg 2: n (partition length), default: twice the largest power of two up to Sqrt(Length(list))
+    // Arg 3: d (offset), default: Round(n/3)
     // Arg 4: wfun (window function), default: DirichletWindow (effectively 1)
     // Arg 5: m (padding length), default: n
 
@@ -46,15 +47,17 @@ public class SpectrogramArray extends AbstractFunctionEvaluator {
 
     int listLength = list.argSize();
     int n = intArg(ast, 2);
-    if (n <= 0) {
-      // Default n: commonly 256 or list length if smaller
-      n = Math.min(listLength, 256);
-    }
     int d = intArg(ast, 3);
+    if (n <= 0) {
+      // the default partitions of ShortTimeFourier and Spectrogram
+      n = SpectralFunctions.defaultPartitionLength(listLength);
+    } else if (n > listLength) {
+      // The partition size `1` should be smaller than or equal to the length of the input data.
+      return Errors.printMessage(S.SpectrogramArray, "wlength2", F.list(F.ZZ(n)), engine);
+    }
     if (d <= 0) {
-      // Default d: 1 (Standard SpectrogramArray behavior matches Partition[..., 1])
-      // Note: This differs from visual Spectrogram which often defaults to n/2.
-      d = 1;
+      // the partitions start at every third of their length
+      d = (int) Math.max(1, Math.round(n / 3.0));
     }
     IExpr wfun = ast.argSize() >= 4 ? ast.arg4() : F.DirichletWindow;
     int m = intArg(ast, 5);

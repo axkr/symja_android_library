@@ -83,6 +83,10 @@ public class VectorAnalysisFunctions {
       Metric metric = Metric.CARTESIAN;
       if (ast.arg2().isList()) {
         final IAST variables = (IAST) ast.arg2();
+        if (variables.exists(x -> x.isNumber())) {
+          // a number is no coordinate variable: Curl({x,y,z},{1,2,3}) stays unevaluated
+          return F.NIL;
+        }
         final IExpr normal = ast.arg1().normal(false);
         if (normal.isList()) {
           final IAST list = (IAST) normal;

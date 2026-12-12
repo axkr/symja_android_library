@@ -334,7 +334,7 @@ final public class GraphGraphics {
       }
     }
 
-    if (!hasCoords && graphLayout.matches(".*\\b(Bipartite|Multipartite|Radial|Spiral)\\w*.*")) {
+    if (!hasCoords && graphLayout.matches(".*\\b(Bipartite|Multipartite|Radial|Spiral|Planar)\\w*.*")) {
       // the layouts only GraphEmbedding knows
       IAST points = GraphLayouts.coordinates(g, getOption(S.GraphLayout));
       if (points.isPresent()) {
@@ -442,8 +442,21 @@ final public class GraphGraphics {
     }
   }
 
+  /** The end points of an edge in canonical order, the same for both directions. */
+  private static IAST endPointPair(IExpr source, IExpr target) {
+    return source.compareTo(target) <= 0 ? F.list(source, target) : F.list(target, source);
+  }
+
   /** The points of the bent edge from <code>p1</code> to <code>p2</code>. */
   private static IAST curvedEdgePoints(double[] p1, double[] p2) {
+    return curvedEdgePoints(p1, p2, 0.2);
+  }
+
+  /**
+   * The points of the edge from <code>p1</code> to <code>p2</code> bent by <code>curv</code> times
+   * its length to the left; <code>0</code> gives a straight edge.
+   */
+  private static IAST curvedEdgePoints(double[] p1, double[] p2, double curv) {
     double x1 = p1[0];
     double y1 = p1[1];
     double x2 = p2[0];
@@ -453,7 +466,6 @@ final public class GraphGraphics {
     double my = (y1 + y2) / 2.0;
     double dx = x2 - x1;
     double dy = y2 - y1;
-    double curv = 0.2;
     double cx = mx - dy * curv;
     double cy = my + dx * curv;
 
@@ -473,10 +485,27 @@ final public class GraphGraphics {
     EvalEngine engine = EvalEngine.get();
     final IBuiltInSymbol edgeHead =
         directed && !undirectedRenderedEdges ? S.DirectedEdge : S.UndirectedEdge;
+    // parallel edges of a multigraph, by their pair of end points: {count, number drawn so far}
+    Map<IAST, int[]> parallel = new HashMap<IAST, int[]>();
+    for (E e : g.edgeSet()) {
+      IAST pair = endPointPair(g.getEdgeSource(e), g.getEdgeTarget(e));
+      parallel.computeIfAbsent(pair, k -> new int[2])[0]++;
+    }
     for (E e : g.edgeSet()) {
       engine.checkTimeLimit();
       IExpr source = g.getEdgeSource(e);
       IExpr target = g.getEdgeTarget(e);
+      // the bend of the k-th of m parallel edges; the edges fan out around the straight line
+      int[] counter = source.equals(target) ? null : parallel.get(endPointPair(source, target));
+      double bend = 0.0;
+      if (counter != null && counter[0] > 1 && (g.getAllEdges(source, target).size() > 1
+          || g.getAllEdges(target, source).size() > 1)) {
+        bend = 0.25 * (counter[1]++ - (counter[0] - 1) / 2.0);
+        if (source.compareTo(target) > 0) {
+          // the bend is to the left of the edge in the direction of its end points' order
+          bend = -bend;
+        }
+      }
 
       double[] p1 = vertexCoords.get(source);
       double[] p2 = vertexCoords.get(target);
@@ -496,6 +525,8 @@ final public class GraphGraphics {
           IAST points;
           if (source.equals(target)) {
             points = selfLoopPoints(p1, distance);
+          } else if (bend != 0.0) {
+            points = curvedEdgePoints(p1, p2, bend);
           } else if (directed && g.containsEdge(target, source)) {
             points = curvedEdgePoints(p1, p2);
           } else {
@@ -505,6 +536,9 @@ final public class GraphGraphics {
               F.binaryAST2(edgeHead, source, target))));
         } else if (source.equals(target)) {
           IAST points = selfLoopPoints(p1, distance);
+          sink.append(directed ? F.Arrow(points) : F.Line(points));
+        } else if (bend != 0.0) {
+          IAST points = curvedEdgePoints(p1, p2, bend);
           sink.append(directed ? F.Arrow(points) : F.Line(points));
         } else if (directed && g.containsEdge(target, source)) {
           sink.append(F.Arrow(curvedEdgePoints(p1, p2)));

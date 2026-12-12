@@ -120,8 +120,8 @@ public class NDSolveValue extends AbstractFunctionOptionEvaluator {
   @Override
   public void setUp(final ISymbol newSymbol) {
     setOptions(newSymbol, //
-        new IBuiltInSymbol[] {S.Method, S.AccuracyGoal, S.PrecisionGoal}, //
-        new IExpr[] {S.Automatic, S.Automatic, S.Automatic});
+        new IBuiltInSymbol[] {S.Method, S.AccuracyGoal, S.PrecisionGoal, S.DiscreteVariables}, //
+        new IExpr[] {S.Automatic, S.Automatic, S.Automatic, F.CEmptyList});
   }
 
   @Override

@@ -1,5 +1,7 @@
 package org.matheclipse.astro.builtin;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.hipparchus.util.FastMath;
 import org.matheclipse.astro.convert.AstroConvert;
 import org.matheclipse.astro.geo.WorldOutline;
@@ -55,6 +57,18 @@ public class GeoGraphicsFunctions {
     /** Angular radius of the view, in degrees. */
     double range;
 
+    /**
+     * The shown area <code>{latmin, latmax, lonmin, lonmax}</code> in degrees, or
+     * <code>null</code> for everything within {@link #range} of the centre.
+     */
+    double[] box;
+
+    /**
+     * The projected rectangle <code>{minX, maxX, minY, maxY}</code> of {@link #box} which drawn
+     * lines and polygons are cut to, or <code>null</code>.
+     */
+    double[] clip;
+
     /** Project a geographic position, or <code>null</code> if it is not visible. */
     double[] map(double longitude, double latitude) {
       return projection.project(FastMath.toRadians(longitude), FastMath.toRadians(latitude));
@@ -78,22 +92,39 @@ public class GeoGraphicsFunctions {
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
       Chart chart = new Chart();
-
-      double[] center = resolveCenter(options[1], engine);
-      if (center == null) {
-        return Errors.printMessage(S.GeoGraphics, "astrocenter", F.List(S.GeoCenter, options[1]), engine);
+      IExpr shown = argSize >= 1 ? GeoPrimitiveFunctions.expand(ast.arg1()) : null;
+      chart.box = resolveBox(options[4]);
+      if (chart.box == null && options[1] == S.Automatic && options[4] == S.Automatic
+          && shown != null) {
+        chart.box = automaticBox(shown);
       }
-      chart.centerLongitude = center[0];
-      chart.centerLatitude = center[1];
 
-      Double range = resolveRange(options[4], engine);
-      if (range == null) {
-        return Errors.printMessage(S.GeoGraphics, "astrorange", F.List(S.GeoRange, options[4]), engine);
+      String defaultProjection;
+      if (chart.box != null) {
+        chart.centerLatitude = (chart.box[0] + chart.box[1]) / 2.0;
+        chart.centerLongitude = (chart.box[2] + chart.box[3]) / 2.0;
+        // the area is cut out of the projected map, see #clip
+        chart.range = 180.0;
+        defaultProjection = "Mercator";
+      } else {
+        double[] center = resolveCenter(options[1], engine);
+        if (center == null) {
+          return Errors.printMessage(S.GeoGraphics, "astrocenter", F.List(S.GeoCenter, options[1]),
+              engine);
+        }
+        chart.centerLongitude = center[0];
+        chart.centerLatitude = center[1];
+
+        Double range = resolveRange(options[4], engine);
+        if (range == null) {
+          return Errors.printMessage(S.GeoGraphics, "astrorange", F.List(S.GeoRange, options[4]),
+              engine);
+        }
+        chart.range = range.doubleValue();
+        defaultProjection = chart.range >= 180.0 - 1.0e-9 ? "Equirectangular" : "Orthographic";
       }
-      chart.range = range.doubleValue();
 
-      String projectionName = AstroConvert.optionString(options[3],
-          chart.range >= 180.0 - 1.0e-9 ? "Equirectangular" : "Orthographic");
+      String projectionName = AstroConvert.optionString(options[3], defaultProjection);
       chart.projection = MapProjection.of(projectionName,
           FastMath.toRadians(chart.centerLongitude), FastMath.toRadians(chart.centerLatitude));
       if (chart.projection == null) {
@@ -101,14 +132,16 @@ public class GeoGraphicsFunctions {
             F.List(F.stringx(projectionName), ast), engine);
       }
 
+      if (chart.box != null) {
+        chart.clip = boxBounds(chart);
+      }
       IASTAppendable primitives = F.ListAlloc(8);
       appendLand(primitives, chart, options[0]);
       appendGridLines(primitives, chart, options[2]);
-      if (argSize >= 1) {
-        IExpr projected = projectPrimitives(ast.arg1(), chart);
-        primitives.append(projected);
+      if (shown != null) {
+        primitives.append(projectPrimitives(shown, chart));
       }
-      return buildGraphics(primitives, chart);
+      return buildGraphics(primitives, chart, options[4]);
     }
 
     // ------------------------------------------------------------ options
@@ -130,6 +163,70 @@ public class GeoGraphicsFunctions {
         }
       }
       return null;
+    }
+
+    /**
+     * The area of <code>GeoRange -&gt; {{latmin, latmax}, {lonmin, lonmax}}</code>, or
+     * <code>null</code> for any other range.
+     */
+    private static double[] resolveBox(IExpr range) {
+      if (range == null || !range.isList2() || !range.first().isList2()
+          || !range.second().isList2()) {
+        return null;
+      }
+      double[] latitudes = range.first().toDoubleVector();
+      double[] longitudes = range.second().toDoubleVector();
+      if (latitudes == null || longitudes == null || !(latitudes[0] < latitudes[1])
+          || !(longitudes[0] < longitudes[1]) || latitudes[0] < -90.0 || latitudes[1] > 90.0) {
+        return null;
+      }
+      return new double[] {latitudes[0], latitudes[1], longitudes[0], longitudes[1]};
+    }
+
+    /**
+     * The area that shows the positions of the primitives: their bounds widened by a tenth about
+     * their middle, at least a degree across. <code>null</code> if there are no positions or the
+     * area is so large that the whole world is shown.
+     */
+    private static double[] automaticBox(IExpr shown) {
+      double[] bounds = {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+          Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+      collectBounds(shown, bounds);
+      if (bounds[0] > bounds[1]) {
+        return null;
+      }
+      double latitude = (bounds[0] + bounds[1]) / 2.0;
+      double longitude = (bounds[2] + bounds[3]) / 2.0;
+      double latitudeHalf = FastMath.max(0.5, 1.1 * (bounds[1] - bounds[0]) / 2.0);
+      double longitudeHalf = FastMath.max(0.5, 1.1 * (bounds[3] - bounds[2]) / 2.0);
+      if (bounds[1] - bounds[0] < 1.0e-9 && bounds[3] - bounds[2] < 1.0e-9) {
+        latitudeHalf = 0.5;
+        longitudeHalf = 0.5;
+      } else if (bounds[1] - bounds[0] < 1.0e-9) {
+        latitudeHalf = longitudeHalf / 2.0;
+      } else if (bounds[3] - bounds[2] < 1.0e-9) {
+        longitudeHalf = latitudeHalf / 2.0;
+      }
+      if (FastMath.abs(latitude) + latitudeHalf > 80.0 || longitudeHalf > 120.0) {
+        return null;
+      }
+      return new double[] {latitude - latitudeHalf, latitude + latitudeHalf,
+          longitude - longitudeHalf, longitude + longitudeHalf};
+    }
+
+    /** Widen <code>{latmin, latmax, lonmin, lonmax}</code> to every position in a tree. */
+    private static void collectBounds(IExpr expr, double[] bounds) {
+      if (expr instanceof GeoPositionExpr) {
+        GeoPositionExpr geo = (GeoPositionExpr) expr;
+        bounds[0] = FastMath.min(bounds[0], geo.latitude());
+        bounds[1] = FastMath.max(bounds[1], geo.latitude());
+        bounds[2] = FastMath.min(bounds[2], geo.longitude());
+        bounds[3] = FastMath.max(bounds[3], geo.longitude());
+      } else if (expr.isAST()) {
+        for (IExpr arg : (IAST) expr) {
+          collectBounds(arg, bounds);
+        }
+      }
     }
 
     private Double resolveRange(IExpr range, EvalEngine engine) {
@@ -159,7 +256,7 @@ public class GeoGraphicsFunctions {
       IASTAppendable group = F.ListAlloc(4);
       group.append(fill);
       for (double[][] ring : WorldOutline.get().land()) {
-        appendRingRuns(group, S.Polygon, projectRing(ring, chart), 3);
+        appendRingRuns(group, S.Polygon, projectRing(ring, chart), 3, chart);
       }
       primitives.append(group);
     }
@@ -177,14 +274,14 @@ public class GeoGraphicsFunctions {
         for (double lat = -90.0; lat <= 90.0; lat += 2.0) {
           appendVisible(line, chart, lon, lat);
         }
-        appendLineRuns(group, line);
+        appendRingRuns(group, S.Line, line, 2, chart);
       }
       for (double lat = -60.0; lat <= 60.0 + 1.0e-9; lat += 30.0) {
         IASTAppendable line = F.ListAlloc(181);
         for (double lon = -180.0; lon <= 180.0; lon += 2.0) {
           appendVisible(line, chart, lon, lat);
         }
-        appendLineRuns(group, line);
+        appendRingRuns(group, S.Line, line, 2, chart);
       }
       primitives.append(group);
     }
@@ -222,19 +319,66 @@ public class GeoGraphicsFunctions {
 
     // ------------------------------------------------------------ output
 
-    private IExpr buildGraphics(IAST primitives, Chart chart) {
-      double[] bounds = projectionBounds(chart);
-      double padX = (bounds[1] - bounds[0]) * 0.02;
-      double padY = (bounds[3] - bounds[2]) * 0.02;
-      IASTAppendable graphics = F.ast(S.Graphics, 5);
+    private IExpr buildGraphics(IAST primitives, Chart chart, IExpr rangeOption) {
+      double[] bounds;
+      IExpr range;
+      if (chart.box != null) {
+        bounds = chart.clip;
+        range = F.List(F.List(F.num(chart.box[0]), F.num(chart.box[1])),
+            F.List(F.num(chart.box[2]), F.num(chart.box[3])));
+      } else {
+        bounds = projectionBounds(chart);
+        double padX = (bounds[1] - bounds[0]) * 0.02;
+        double padY = (bounds[3] - bounds[2]) * 0.02;
+        bounds = new double[] {bounds[0] - padX, bounds[1] + padX, bounds[2] - padY,
+            bounds[3] + padY};
+        range = rangeOption == S.Automatic || rangeOption == null ? S.All : rangeOption;
+      }
+      IASTAppendable graphics = F.ast(S.Graphics, 8);
       graphics.append(primitives);
       graphics.append(F.Rule(S.PlotRange, F.List(//
-          F.List(F.num(bounds[0] - padX), F.num(bounds[1] + padX)), //
-          F.List(F.num(bounds[2] - padY), F.num(bounds[3] + padY)))));
+          F.List(F.num(bounds[0]), F.num(bounds[1])), //
+          F.List(F.num(bounds[2]), F.num(bounds[3])))));
       graphics.append(F.Rule(S.AspectRatio,
           F.num((bounds[3] - bounds[2]) / (bounds[1] - bounds[0]))));
       graphics.append(F.Rule(S.Axes, S.False));
+      // the map's own options, for Options and a later GeoGraphics of the same area
+      graphics.append(F.Rule(S.GeoCenter,
+          GeoPositionExpr.newInstance(chart.centerLatitude, chart.centerLongitude)));
+      graphics.append(F.Rule(S.GeoProjection, F.stringx(chart.projection.name())));
+      graphics.append(F.Rule(S.GeoRange, range));
       return graphics;
+    }
+
+    /** The extent of the projected area of the chart. */
+    private static double[] boxBounds(Chart chart) {
+      double[] box = chart.box;
+      double minX = Double.POSITIVE_INFINITY;
+      double maxX = Double.NEGATIVE_INFINITY;
+      double minY = Double.POSITIVE_INFINITY;
+      double maxY = Double.NEGATIVE_INFINITY;
+      int samples = 32;
+      for (int i = 0; i <= samples; i++) {
+        double latitude = box[0] + (box[1] - box[0]) * i / samples;
+        for (int j = 0; j <= samples; j++) {
+          if (i != 0 && i != samples && j != 0 && j != samples) {
+            continue;
+          }
+          double longitude = box[2] + (box[3] - box[2]) * j / samples;
+          double[] xy = chart.map(longitude, latitude);
+          if (xy == null) {
+            continue;
+          }
+          minX = FastMath.min(minX, xy[0]);
+          maxX = FastMath.max(maxX, xy[0]);
+          minY = FastMath.min(minY, xy[1]);
+          maxY = FastMath.max(maxY, xy[1]);
+        }
+      }
+      if (minX >= maxX || minY >= maxY) {
+        return new double[] {-1.0, 1.0, -1.0, 1.0};
+      }
+      return new double[] {minX, maxX, minY, maxY};
     }
 
     /** Sample the visible sphere for the extent the projection covers. */
@@ -331,21 +475,7 @@ public class GeoGraphicsFunctions {
         appendVisible(points, chart, geo.longitude(), geo.latitude());
       }
       IASTAppendable pieces = F.ListAlloc(4);
-      IASTAppendable run = F.ListAlloc(points.argSize());
-      for (int i = 1; i < points.size(); i++) {
-        IExpr point = points.get(i);
-        if (point.isList() && ((IAST) point).argSize() == 2) {
-          run.append(point);
-        } else {
-          if (run.argSize() >= 2) {
-            pieces.append(F.unaryAST1(head, run));
-          }
-          run = F.ListAlloc(points.argSize());
-        }
-      }
-      if (run.argSize() >= 2) {
-        pieces.append(F.unaryAST1(head, run));
-      }
+      appendRingRuns(pieces, head, points, head == S.Polygon ? 3 : 2, chart);
       return pieces;
     }
 
@@ -360,33 +490,165 @@ public class GeoGraphicsFunctions {
       points.append(xy == null ? F.List() : F.List(F.num(xy[0]), F.num(xy[1])));
     }
 
-    /** Split a point list on its gap markers and append each run as a {@code Line}. */
-    private void appendLineRuns(IASTAppendable group, IAST points) {
-      appendRingRuns(group, S.Line, points, 2);
-    }
-
     /**
-     * Split a point list on its gap markers and append each run under {@code head}.
+     * Split a point list on its gap markers and append each run under {@code head}, cut to the
+     * rectangle of the chart if it has one.
      *
      * @param minimumPoints 2 for a line, 3 for a polygon which needs an area to fill
      */
-    private void appendRingRuns(IASTAppendable group, IExpr head, IAST points,
-        int minimumPoints) {
-      IASTAppendable run = F.ListAlloc(points.argSize());
+    private static void appendRingRuns(IASTAppendable group, IExpr head, IAST points,
+        int minimumPoints, Chart chart) {
+      List<double[]> run = new ArrayList<double[]>();
       for (int i = 1; i < points.size(); i++) {
         IExpr point = points.get(i);
-        if (point.isList() && ((IAST) point).argSize() == 2) {
-          run.append(point);
-        } else {
-          if (run.argSize() >= minimumPoints) {
-            group.append(F.unaryAST1(head, run));
-          }
-          run = F.ListAlloc(points.argSize());
+        double[] xy = point.isList() && ((IAST) point).argSize() == 2 ? point.toDoubleVector() : null;
+        // a step over half the map is the seam of the projection, not an edge
+        if (xy == null || (chart.clip != null && !run.isEmpty()
+            && FastMath.abs(xy[0] - run.get(run.size() - 1)[0]) > FastMath.PI)) {
+          appendRun(group, head, run, minimumPoints, chart);
+          run = new ArrayList<double[]>();
+        }
+        if (xy != null) {
+          run.add(xy);
         }
       }
-      if (run.argSize() >= minimumPoints) {
-        group.append(F.unaryAST1(head, run));
+      appendRun(group, head, run, minimumPoints, chart);
+    }
+
+    private static void appendRun(IASTAppendable group, IExpr head, List<double[]> run,
+        int minimumPoints, Chart chart) {
+      if (run.size() < minimumPoints) {
+        return;
       }
+      if (chart.clip == null) {
+        group.append(F.unaryAST1(head, points(run)));
+      } else if (head == S.Polygon) {
+        List<double[]> clipped = clipPolygon(run, chart.clip);
+        if (clipped.size() >= 3) {
+          group.append(F.unaryAST1(head, points(clipped)));
+        }
+      } else {
+        for (List<double[]> piece : clipLine(run, chart.clip)) {
+          group.append(F.unaryAST1(head, points(piece)));
+        }
+      }
+    }
+
+    private static IAST points(List<double[]> run) {
+      IASTAppendable list = F.ListAlloc(run.size());
+      for (double[] xy : run) {
+        list.append(F.List(F.num(xy[0]), F.num(xy[1])));
+      }
+      return list;
+    }
+
+    /** Whether a point is on the inner side of an edge of the rectangle. */
+    private static boolean inside(double[] p, int edge, double[] r) {
+      switch (edge) {
+        case 0:
+          return p[0] >= r[0];
+        case 1:
+          return p[0] <= r[1];
+        case 2:
+          return p[1] >= r[2];
+        default:
+          return p[1] <= r[3];
+      }
+    }
+
+    /** Where the segment from <code>p</code> to <code>q</code> crosses an edge line. */
+    private static double[] crossing(double[] p, double[] q, int edge, double[] r) {
+      if (edge < 2) {
+        double x = r[edge];
+        double t = (x - p[0]) / (q[0] - p[0]);
+        return new double[] {x, p[1] + t * (q[1] - p[1])};
+      }
+      double y = r[edge];
+      double t = (y - p[1]) / (q[1] - p[1]);
+      return new double[] {p[0] + t * (q[0] - p[0]), y};
+    }
+
+    /**
+     * The part of a polygon inside the rectangle <code>{minX, maxX, minY, maxY}</code>, cut edge by
+     * edge (Sutherland and Hodgman).
+     */
+    private static List<double[]> clipPolygon(List<double[]> polygon, double[] r) {
+      List<double[]> out = polygon;
+      for (int edge = 0; edge < 4 && !out.isEmpty(); edge++) {
+        List<double[]> in = out;
+        out = new ArrayList<double[]>(in.size() + 4);
+        double[] previous = in.get(in.size() - 1);
+        for (double[] current : in) {
+          boolean currentInside = inside(current, edge, r);
+          boolean previousInside = inside(previous, edge, r);
+          if (currentInside) {
+            if (!previousInside) {
+              out.add(crossing(previous, current, edge, r));
+            }
+            out.add(current);
+          } else if (previousInside) {
+            out.add(crossing(previous, current, edge, r));
+          }
+          previous = current;
+        }
+      }
+      return out;
+    }
+
+    /**
+     * The pieces of a line inside the rectangle <code>{minX, maxX, minY, maxY}</code>, each segment
+     * cut by its parameter range (Liang and Barsky).
+     */
+    private static List<List<double[]>> clipLine(List<double[]> line, double[] r) {
+      List<List<double[]>> pieces = new ArrayList<List<double[]>>();
+      List<double[]> run = new ArrayList<double[]>();
+      for (int i = 1; i < line.size(); i++) {
+        double[] p = line.get(i - 1);
+        double[] q = line.get(i);
+        double dx = q[0] - p[0];
+        double dy = q[1] - p[1];
+        double t0 = 0.0;
+        double t1 = 1.0;
+        double[] num = {p[0] - r[0], r[1] - p[0], p[1] - r[2], r[3] - p[1]};
+        double[] den = {-dx, dx, -dy, dy};
+        boolean visible = true;
+        for (int k = 0; k < 4 && visible; k++) {
+          if (den[k] == 0.0) {
+            visible = num[k] >= 0.0;
+          } else {
+            double t = num[k] / den[k];
+            if (den[k] < 0.0) {
+              t0 = FastMath.max(t0, t);
+            } else {
+              t1 = FastMath.min(t1, t);
+            }
+            visible = t0 <= t1;
+          }
+        }
+        if (!visible) {
+          if (run.size() >= 2) {
+            pieces.add(run);
+          }
+          run = new ArrayList<double[]>();
+          continue;
+        }
+        if (t0 > 0.0 || run.isEmpty()) {
+          if (run.size() >= 2) {
+            pieces.add(run);
+          }
+          run = new ArrayList<double[]>();
+          run.add(new double[] {p[0] + t0 * dx, p[1] + t0 * dy});
+        }
+        run.add(new double[] {p[0] + t1 * dx, p[1] + t1 * dy});
+        if (t1 < 1.0) {
+          pieces.add(run);
+          run = new ArrayList<double[]>();
+        }
+      }
+      if (run.size() >= 2) {
+        pieces.add(run);
+      }
+      return pieces;
     }
 
     @Override

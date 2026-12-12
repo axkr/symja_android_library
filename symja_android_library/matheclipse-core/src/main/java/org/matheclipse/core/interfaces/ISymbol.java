@@ -325,7 +325,13 @@ public interface ISymbol extends IExpr {
     if (ConditionalOwnValues.isConditionalOwnValues(rightHandSide)) {
       return ConditionalOwnValues.evaluate((IAST) rightHandSide, engine);
     }
-    if ((setDelayed && rightHandSide.isCondition()) || rightHandSide.isBlockModuleOrWithCondition()) {
+    // like a bare condition, a sequence of statements ending in one is conditional only in a
+    // delayed definition; an immediate value is the evaluated sequence
+    final boolean conditional = rightHandSide.isAST(S.CompoundExpression)
+        ? setDelayed && rightHandSide.isBlockModuleOrWithCondition()
+        : (setDelayed && rightHandSide.isCondition())
+            || rightHandSide.isBlockModuleOrWithCondition();
+    if (conditional) {
       boolean evalRHSMode = engine.isEvalRHSMode();
       try {
         engine.setEvalRHSMode(true);

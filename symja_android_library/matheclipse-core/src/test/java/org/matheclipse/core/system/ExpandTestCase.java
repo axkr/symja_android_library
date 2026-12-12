@@ -45,6 +45,16 @@ public class ExpandTestCase extends ExprEvaluatorTestCase {
         "(a+b)^2+2*(a+b)^2*x+(a+b)^2*x^2");
     check("Expand((1 + x)^2 + (2 + x)^2, 1 + x)", //
         "1+2*x+x^2+(2+x)^2");
+    // two sums free of the pattern stay a product, the remaining factors are still multiplied
+    check("Expand((p + q)*(r + s)*(x + y), x)", //
+        "(p+q)*(r+s)*x+(p+q)*(r+s)*y");
+    check("Expand((p + q)*(r + s)*x, x)", //
+        "(p+q)*(r+s)*x");
+    // a sum free of the pattern is not distributed over a term which contains it
+    check("Expand((u + v)*(w + z)*(y + 1), u)", //
+        "u*(1+y)*(w+z)+v*(1+y)*(w+z)");
+    check("Expand(u*(w + z), u)", //
+        "u*(w+z)");
 
     check("Expand((x + 3)^(5/2)+(x + 1)^(3/2))", //
         "Sqrt(1+x)+x*Sqrt(1+x)+9*Sqrt(3+x)+6*x*Sqrt(3+x)+x^2*Sqrt(3+x)");

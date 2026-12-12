@@ -681,7 +681,8 @@ public class Pods {
                 if (evaledNumExpr.isInexactNumber()) {
                   inExpr = F.Rationalize(evaledNumExpr);
                   podOut = engine.evaluate(inExpr);
-                  if (podOut.equals(F.C0)) {
+                  if (podOut.equals(F.C0) || podOut.isInexactNumber()) {
+                    // no small fraction: the simplest one within the precision
                     inExpr = F.Rationalize(evaledNumExpr, F.C0);
                     podOut = engine.evaluate(inExpr);
                   }

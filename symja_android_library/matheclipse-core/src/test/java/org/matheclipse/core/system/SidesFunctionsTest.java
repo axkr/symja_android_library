@@ -50,9 +50,9 @@ public class SidesFunctionsTest extends ExprEvaluatorTestCase {
     check("DivideSides(a<=b<=c<=d,v)", //
         "Piecewise({{a/v<=b/v<=c/v<=d/v,v>0},{d/v<=c/v<=b/v<=a/v,v<0}},a<=b<=c<=d)");
     check("DivideSides(x/11==122)", //
-        "x==1342");
+        "x/1342==1");
     check("DivideSides(x/11==121,11)", //
-        "x==1331");
+        "x/121==11");
 
     check("DivideSides(x/11>=a>=b,3)", //
         "x/33>=a/3>=b/3");
@@ -95,9 +95,9 @@ public class SidesFunctionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testSubtractSides001() {
     check("SubtractSides(x - 5 == 5)", //
-        "x==10");
+        "-10+x==0");
     check("SubtractSides(x - 5 == 5, 5)", //
-        "x==10");
+        "-10+x==0");
     check("SubtractSides(x - b > 7, b)", //
         "-2*b+x>7-b");
     check("SubtractSides(1 == 0, c)", //

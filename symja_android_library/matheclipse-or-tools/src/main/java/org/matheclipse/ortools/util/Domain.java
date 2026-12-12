@@ -576,13 +576,19 @@ public class Domain implements Comparable<Domain> {
    * each interval [a, b] is mapped to [a * coeff, b * coeff].
    */
   public Domain continuousMultiplicationBy(long coeff) {
-    long absCoeff = abs(coeff);
+    // Multiply by the signed coefficient directly, so that a negative product saturates to
+    // Long.MIN_VALUE (negating a product saturated at Long.MAX_VALUE would stop at -Long.MAX_VALUE).
     List<long[]> list = new ArrayList<>(bounds.length / 2);
-    for (int i = 0; i < bounds.length; i += 2) {
-      list.add(new long[] {capProd(bounds[i], absCoeff), capProd(bounds[i + 1], absCoeff)});
+    if (coeff < 0) {
+      for (int i = bounds.length - 2; i >= 0; i -= 2) {
+        list.add(new long[] {capProd(bounds[i + 1], coeff), capProd(bounds[i], coeff)});
+      }
+    } else {
+      for (int i = 0; i < bounds.length; i += 2) {
+        list.add(new long[] {capProd(bounds[i], coeff), capProd(bounds[i + 1], coeff)});
+      }
     }
-    Domain result = fromIntervalList(list, false);
-    return coeff < 0 ? result.negation() : result;
+    return fromIntervalList(list, false);
   }
 
   /**

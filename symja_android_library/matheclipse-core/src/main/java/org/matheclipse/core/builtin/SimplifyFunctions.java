@@ -16,6 +16,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -292,11 +293,20 @@ public class SimplifyFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr result = simplifyEvaluate(ast, engine);
-      if (result.isPresent()) {
-        return atWorkingPrecision(ast.arg1(), result, engine);
+      // the sides of -3+2*x+x^2==0 are simplified as 2*x+x^2==3
+      IExpr tidyInput = ast.argSize() >= 1 ? SolveUtils.tidyRelations(ast.arg1()) : F.NIL;
+      IAST input = tidyInput.isPresent() && tidyInput != ast.arg1()
+          ? ast.setAtCopy(1, tidyInput)
+          : ast;
+      IExpr result = simplifyEvaluate(input, engine);
+      if (result.isNIL() && input != ast) {
+        result = input.arg1();
       }
-      return result;
+      if (result.isPresent()) {
+        result = atWorkingPrecision(ast.arg1(), result, engine);
+      }
+      // 2*x==4 as x==2
+      return SolveUtils.tidyResult(result, ast.arg1());
     }
 
     /**
@@ -416,6 +426,12 @@ public class SimplifyFunctions {
         complexityFunctionHead = options.getOptionAutomatic(S.ComplexityFunction);
       }
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
+      AssumptionFunctions.checkWellFormed(ast.topHead(), assumptionExpr, engine);
+      IExpr withFacts = AssumptionFunctions.replaceAssumedFacts(arg1, assumptionExpr);
+      if (withFacts.isPresent()) {
+        // an assumed fact like x or f(x) is True
+        return engine.evaluate(ast.setAtCopy(1, engine.evaluate(withFacts)));
+      }
 
       IAssumptions oldAssumptions = engine.getAssumptions();
       try {

@@ -181,6 +181,34 @@
       "aliases": []
     },
     {
+      "name": "Semitones",
+      "coefficient": "1",
+      "factors": {},
+      "prefixable": false,
+      "aliases": ["semitone"]
+    },
+    {
+      "name": "Cents",
+      "coefficient": "1/100",
+      "factors": {},
+      "prefixable": false,
+      "aliases": ["cent"]
+    },
+    {
+      "name": "Octaves",
+      "coefficient": "12",
+      "factors": {},
+      "prefixable": false,
+      "aliases": ["octave"]
+    },
+    {
+      "name": "Samples",
+      "coefficient": "1",
+      "factors": {},
+      "prefixable": false,
+      "aliases": ["sample"]
+    },
+    {
       "name": "Months",
       "coefficient": "2629746",
       "factors": { "Seconds": 1 },

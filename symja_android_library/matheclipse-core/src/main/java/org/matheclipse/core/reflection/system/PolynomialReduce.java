@@ -1,7 +1,10 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.JASConvert;
 import org.matheclipse.core.convert.JASIExpr;
@@ -19,6 +22,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
@@ -54,6 +58,10 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
     IExpr polynomialExpr = ast.arg1();
     IExpr divisorsListExpr = ast.arg2().makeList();
     IAST variablesListExpr = (argSize == 3) ? ast.arg3().makeList() : F.CEmptyList;
+    if (variablesListExpr.forAll(IExpr::isEmptyList)) {
+      // a list of empty variable lists is no variable list either
+      variablesListExpr = F.CEmptyList;
+    }
     for (int i = 1; i < variablesListExpr.size(); i++) {
       IExpr variable = variablesListExpr.get(i);
       if (!variable.isVariable()) {
@@ -63,6 +71,19 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
     }
 
     IAST divisorsAST = (IAST) divisorsListExpr;
+    if (variablesListExpr.argSize() == 0) {
+      // no or an empty variable list: the variables of the polynomial and the divisors, so that
+      // the quotients are polynomials and not quotients of polynomials
+      IAST all = F.list(polynomialExpr, divisorsAST);
+      IAST kernels = VariablesSet.getAlgebraicVariables(all);
+      Map<IAST, IInteger> exponentials = new LinkedHashMap<IAST, IInteger>();
+      collectExponentials(all, exponentials);
+      if (!exponentials.isEmpty() || kernels.exists(k -> !k.isVariable())) {
+        return reduceInKernels(polynomialExpr, divisorsAST, kernels, exponentials, options,
+            engine, originalAST);
+      }
+      variablesListExpr = kernels;
+    }
 
     try {
       TermOrder termOrder = TermOrderByName.LEX;
@@ -116,6 +137,110 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
       return Errors.printMessage(S.PolynomialReduce, rex);
     }
     return F.NIL;
+  }
+
+  /**
+   * Reduce in the default variables, of which some are kernels like <code>Sin(u)</code> or
+   * <code>E^u</code>: each such kernel is a new symbol during the reduction.
+   *
+   * @param kernels the algebraic variables, symbols and kernels like <code>Sin(u)</code>
+   * @param exponentials the powers <code>b^(c*r)</code> with a rational <code>c</code> by
+   *        <code>{b, r}</code>, with the least common denominator of their <code>c</code>
+   */
+  @AllowNIL
+  private IExpr reduceInKernels(IExpr polynomialExpr, IAST divisorsAST, IAST kernels,
+      Map<IAST, IInteger> exponentials, IExpr[] options, EvalEngine engine, IAST originalAST) {
+    Map<IExpr, ISymbol> toSymbols = new HashMap<IExpr, ISymbol>();
+    Map<IAST, ISymbol> exponentialSymbols = new HashMap<IAST, ISymbol>();
+    IASTAppendable toKernels = F.ListAlloc(kernels.argSize() + exponentials.size());
+    IASTAppendable variables = F.ListAlloc(kernels.argSize() + exponentials.size());
+    int counter = 1;
+    for (int i = 1; i < kernels.size(); i++) {
+      IExpr kernel = kernels.get(i);
+      if (kernel.isVariable()) {
+        variables.append(kernel);
+      } else {
+        ISymbol symbol = F.Dummy("kernel" + counter++);
+        toSymbols.put(kernel, symbol);
+        toKernels.append(F.Rule(symbol, kernel));
+        variables.append(symbol);
+      }
+    }
+    for (Map.Entry<IAST, IInteger> entry : exponentials.entrySet()) {
+      // b^(c*r) is k^(c*d) with k = b^(r/d), d the least common denominator of the c
+      IAST baseAndRest = entry.getKey();
+      ISymbol symbol = F.Dummy("kernel" + counter++);
+      exponentialSymbols.put(baseAndRest, symbol);
+      toKernels.append(F.Rule(symbol, F.Power(baseAndRest.arg1(),
+          F.Times(F.fraction(F.C1, entry.getValue()), baseAndRest.arg2()))));
+      variables.append(symbol);
+    }
+    java.util.function.Function<IExpr, IExpr> substitute = x -> {
+      ISymbol symbol = toSymbols.get(x);
+      if (symbol != null) {
+        return symbol;
+      }
+      IAST baseAndRest = exponentialKey(x);
+      if (baseAndRest.isPresent()) {
+        symbol = exponentialSymbols.get(baseAndRest);
+        if (symbol != null) {
+          IExpr exponent = x.exponent();
+          IRational c = exponent.isTimes() && exponent.first().isRational()
+              ? (IRational) exponent.first()
+              : F.C1;
+          return F.Power(symbol, c.multiply(exponentials.get(baseAndRest)));
+        }
+      }
+      return F.NIL;
+    };
+    IExpr polynomial = engine.evaluate(polynomialExpr.replaceAll(substitute).orElse(polynomialExpr));
+    IExpr divisors = engine.evaluate(divisorsAST.replaceAll(substitute).orElse(divisorsAST));
+    if (!divisors.isList() || !polynomial.isPolynomial(variables)
+        || !((IAST) divisors).forAll(d -> d.isPolynomial(variables))) {
+      return F.NIL;
+    }
+    IExpr reduced = evaluate(F.ternaryAST3(S.PolynomialReduce, polynomial, divisors, variables), 3,
+        options, engine, originalAST);
+    return reduced.isPresent() ? engine.evaluate(F.ReplaceAll(reduced, toKernels)) : F.NIL;
+  }
+
+  /**
+   * Collect the powers <code>b^(c*r)</code> with a symbolic exponent and a rational
+   * <code>c</code>, by <code>{b, r}</code>, with the least common denominator of their
+   * <code>c</code>.
+   */
+  private static void collectExponentials(IExpr expr, Map<IAST, IInteger> exponentials) {
+    IAST key = exponentialKey(expr);
+    if (key.isPresent()) {
+      IExpr exponent = expr.exponent();
+      IInteger denominator = exponent.isTimes() && exponent.first().isRational()
+          ? ((IRational) exponent.first()).denominator()
+          : F.C1;
+      IInteger known = exponentials.get(key);
+      exponentials.put(key, known == null ? denominator : known.lcm(denominator));
+      return;
+    }
+    if (expr.isAST()) {
+      for (IExpr arg : (IAST) expr) {
+        collectExponentials(arg, exponentials);
+      }
+    }
+  }
+
+  /**
+   * <code>{b, r}</code> for a power <code>b^(c*r)</code> with a symbolic exponent and a rational
+   * <code>c</code>, else <code>F.NIL</code>.
+   */
+  private static IAST exponentialKey(IExpr expr) {
+    if (!expr.isPower() || expr.exponent().isNumber() || !expr.base().isFree(x -> x.isVariable(),
+        true)) {
+      return F.NIL;
+    }
+    IExpr exponent = expr.exponent();
+    IExpr rest = exponent.isTimes() && exponent.first().isRational()
+        ? ((IAST) exponent).rest().oneIdentity1()
+        : exponent;
+    return F.list(expr.base(), rest);
   }
 
   private static IExpr polynomialReduceExpr(IExpr polynomialExpr, IAST divisorsAST,

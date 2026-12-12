@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.reflection.system.rules.AutomaticRules;
 import org.matheclipse.core.reflection.system.steps.QuarticSolve;
@@ -75,7 +76,6 @@ public final class FunctionDefinitions {
       S.BinLists.setEvaluator(new org.matheclipse.core.reflection.system.BinLists());
       S.BoundingRegion.setEvaluator(new org.matheclipse.core.reflection.system.BoundingRegion());
       S.BoxMatrix.setEvaluator(new org.matheclipse.core.reflection.system.BoxMatrix());
-      S.AudioLength.setEvaluator(new org.matheclipse.core.reflection.system.AudioLength());
       S.CellularAutomaton
           .setEvaluator(new org.matheclipse.core.reflection.system.CellularAutomaton());
       S.TuringMachine.setEvaluator(new org.matheclipse.core.reflection.system.TuringMachine());
@@ -152,6 +152,36 @@ public final class FunctionDefinitions {
       S.Casoratian.setEvaluator(new org.matheclipse.core.reflection.system.Casoratian());
       S.GreenFunction.setEvaluator(new org.matheclipse.core.reflection.system.GreenFunction());
       S.Wronskian.setEvaluator(new org.matheclipse.core.reflection.system.Wronskian());
+      S.HaarWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily());
+      S.MorletWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily());
+      S.CoifletWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C2));
+      S.DaubechiesWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C2));
+      S.DGaussianWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C2));
+      S.SymletWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4));
+      S.PaulWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4));
+      S.MexicanHatWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C1));
+      S.GaborWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.ZZ(6)));
+      S.ShannonWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C10));
+      S.BattleLemarieWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C3, F.C10));
+      S.MeyerWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C3, F.C10));
+      S.BiorthogonalSplineWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4, F.C2));
+      S.ReverseBiorthogonalSplineWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.C4, F.C2));
+      S.CDFWavelet.setEvaluator(
+          new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletFamily(F.stringx("9/7")));
       S.WaveletPhi
           .setEvaluator(new org.matheclipse.core.reflection.system.WaveletFunctions.WaveletPhi());
       S.WaveletPsi
@@ -212,6 +242,7 @@ public final class FunctionDefinitions {
       S.Eliminate.setEvaluator(new org.matheclipse.core.reflection.system.Eliminate());
       S.EntityList.setEvaluator(new org.matheclipse.core.reflection.system.EntityList());
       S.EntityValue.setEvaluator(new org.matheclipse.core.reflection.system.EntityValue());
+      S.Interpreter.setEvaluator(new org.matheclipse.core.reflection.system.Interpreter());
       S.ExponentialGeneratingFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.ExponentialGeneratingFunction());
       S.ExportString.setEvaluator(new org.matheclipse.core.reflection.system.ExportString());
@@ -272,6 +303,14 @@ public final class FunctionDefinitions {
           .setEvaluator(new org.matheclipse.core.reflection.system.IntegerPartitions());
       S.InterpolatingFunction
           .setEvaluator(new org.matheclipse.core.reflection.system.InterpolatingFunction());
+      S.InterpolatingFunctionCoordinates.setEvaluator(
+          new org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty(
+              "Coordinates"));
+      S.InterpolatingFunctionGrid.setEvaluator(
+          new org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty("Grid"));
+      S.InterpolatingFunctionValuesOnGrid.setEvaluator(
+          new org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty(
+              "ValuesOnGrid"));
       S.InterpolatingPolynomial
           .setEvaluator(new org.matheclipse.core.reflection.system.InterpolatingPolynomial());
       S.Interpolation.setEvaluator(new org.matheclipse.core.reflection.system.Interpolation());
@@ -694,6 +733,7 @@ public final class FunctionDefinitions {
     IOFunctions.initialize();
     Programming.initialize();
     ConfirmFunctions.initialize();
+    AssessmentFunctions.initialize();
     ListOperatorFunctions.initialize();
     EvaluationControlFunctions.initialize();
     ArrayFilterFunctions.initialize();
@@ -718,6 +758,7 @@ public final class FunctionDefinitions {
     PacletFunctions.initialize();
     ArchiveFunctions.initialize();
     SocketFunctions.initialize();
+    HTTPFunctions.initialize();
     DataStructureFunctions.initialize();
     CompileFunctions.initialize();
     LinkFunctions.initialize();
@@ -781,9 +822,11 @@ public final class FunctionDefinitions {
     MinMaxFunctions.initialize();
     AssociationFunctions.initialize();
     GeodesyFunctions.initialize();
+    GeodesicFunctions.initialize();
     ManipulateFunction.initialize();
     FilterFunctions.initialize();
     EntityFunctions.initialize();
+    TabularFunctions.initialize();
     ClusteringFunctions.initialize();
     SourceCodeFunctions.initialize();
     SparseArrayFunctions.initialize();

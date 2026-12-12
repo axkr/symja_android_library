@@ -1989,11 +1989,15 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
     } finally {
       engine.setInverseFunctions(oldInverseFunctions);
     }
-    if (result.isNIL() || precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
+    if (result.isNIL()) {
+      return result;
+    }
+    result = SolveUtils.tidyRelations(result);
+    if (precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
       return result;
     }
     // the elimination itself is exact; the requested precision is applied to its result
-    return engine.evaluate(F.N(result, F.ZZ(precision)));
+    return SolveUtils.tidyRelations(engine.evaluate(F.N(result, F.ZZ(precision))));
   }
 
   /** Whether <code>key</code> is one of the options {@link S#Eliminate} supports. */

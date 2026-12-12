@@ -23,6 +23,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.FileExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -53,6 +54,10 @@ public class FileSystemFunctions {
         S.DirectoryQ.setEvaluator(new DirectoryQ());
         S.DynamicLibraryExtension.setEvaluator(new DynamicLibraryExtension());
         S.Environment.setEvaluator(new Environment());
+        S.FindFile.setEvaluator(new FindFile());
+        S.GetEnvironment.setEvaluator(new GetEnvironment());
+        S.RenameDirectory.setEvaluator(new RenameDirectory());
+        S.SetEnvironment.setEvaluator(new SetEnvironment());
         S.LibraryFunctionLoad.setEvaluator(new LibraryFunctionLoad());
         S.ExpandFileName.setEvaluator(new ExpandFileName());
         S.FileBaseName.setEvaluator(new FileBaseName());
@@ -278,6 +283,10 @@ public class FileSystemFunctions {
           Files.delete(directory);
         }
         return S.Null;
+      } catch (java.nio.file.DirectoryNotEmptyException ex) {
+        // Directory `1` is not empty.
+        Errors.printMessage(S.DeleteDirectory, "dirne", F.list(ast.arg1()), engine);
+        return S.$Failed;
       } catch (IOException | RuntimeException ex) {
         Errors.printMessage(S.DeleteDirectory, ex, engine);
         return S.$Failed;
@@ -534,13 +543,233 @@ public class FileSystemFunctions {
         // a sandboxed kernel must not read the server's environment - it holds its secrets
         return F.NIL;
       }
-      String value = System.getenv(ast.arg1().toString());
+      String value = environmentValue(ast.arg1().toString(), engine);
       return value == null ? S.$Failed : F.stringx(value);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_1;
+    }
+  }
+
+  /** The key of the variables set by <code>SetEnvironment</code> in the engine's remember map. */
+  private static final Object ENVIRONMENT_KEY = new Object();
+
+  /**
+   * The variables <code>SetEnvironment</code> changed in this session, as an association from name
+   * to value or <code>None</code> for a removed variable. A Java process cannot change its own
+   * environment, so the changes are kept here and every lookup reads them first.
+   */
+  private static IAssociation environmentOverlay(EvalEngine engine) {
+    IExpr overlay = engine.getRemember(ENVIRONMENT_KEY);
+    return overlay == null ? F.assoc() : (IAssociation) overlay;
+  }
+
+  /** The value of an environment variable, or <code>null</code> if it is not set. */
+  private static String environmentValue(String name, EvalEngine engine) {
+    IExpr value = environmentOverlay(engine).getValue(F.stringx(name), () -> F.NIL);
+    if (value.isPresent()) {
+      return value.isString() ? value.toString() : null;
+    }
+    return System.getenv(name);
+  }
+
+  /**
+   * <code>FindFile(name)</code> - the absolute name of the file <code>name</code>: a context name
+   * <code>"ctx`"</code> is looked up as <code>Needs</code> does, any other name in the current
+   * directory and then in <code>$Path</code>. A file which is not found gives <code>$Failed</code>.
+   */
+  private static class FindFile extends AbstractEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!Config.isFileSystemEnabled(engine)) {
+        return F.NIL;
+      }
+      String name = fileName(ast.arg1(), engine);
+      if (name == null) {
+        // String expected at position `1` in `2`.
+        return Errors.printMessage(S.FindFile, "string", F.list(F.C1, ast), engine);
+      }
+      Path found;
+      if (name.endsWith("`")) {
+        found = org.matheclipse.core.io.paclet.PackageResolver.resolve(name,
+            java.util.Collections.emptyList(), engine);
+      } else {
+        found = findFile(name, engine);
+      }
+      if (found == null) {
+        return S.$Failed;
+      }
+      Path absolute = found.toAbsolutePath().normalize();
+      return F.stringx(FileSandbox.displayName(absolute, absolute.toString(), engine));
+    }
+
+    private static Path findFile(String name, EvalEngine engine) {
+      Path namePath = FileSandbox.namePath(name);
+      if (namePath == null) {
+        return null;
+      }
+      Path root = engine.getFileSandboxRoot();
+      List<Path> directories = new ArrayList<Path>();
+      if (namePath.isAbsolute()) {
+        directories.add(null);
+      } else {
+        directories.add(engine.getCurrentDirectory());
+        directories.addAll(FileSandbox.searchPath(engine));
+      }
+      for (Path directory : directories) {
+        Path candidate;
+        if (directory == null) {
+          candidate = namePath.normalize();
+        } else {
+          Path base = directory.isAbsolute() ? directory
+              : FileSandbox.workingDirectory(engine).resolve(directory);
+          candidate = base.resolve(namePath).normalize();
+        }
+        if (root != null && !candidate.startsWith(root)) {
+          // a confined session finds nothing outside its directory
+          continue;
+        }
+        if (Files.isRegularFile(candidate)) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_1;
+    }
+  }
+
+  /**
+   * <code>GetEnvironment()</code> - every environment variable as a rule <code>"name" -&gt;
+   * "value"</code>; <code>GetEnvironment("name")</code> - one variable, <code>"name" -&gt;
+   * None</code> if it is not set; <code>GetEnvironment({"name1", ...})</code> - several.
+   */
+  private static class GetEnvironment extends AbstractEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!FileSandbox.isHostVisible(engine)) {
+        // a sandboxed kernel must not read the server's environment - it holds its secrets
+        return F.NIL;
+      }
+      if (ast.isAST0()) {
+        java.util.TreeMap<String, String> variables =
+            new java.util.TreeMap<String, String>(System.getenv());
+        IAssociation overlay = environmentOverlay(engine);
+        for (int i = 1; i < overlay.size(); i++) {
+          IAST rule = overlay.getRule(i);
+          if (rule.second().isString()) {
+            variables.put(rule.first().toString(), rule.second().toString());
+          } else {
+            variables.remove(rule.first().toString());
+          }
+        }
+        IASTAppendable result = F.ListAlloc(variables.size());
+        for (Map.Entry<String, String> entry : variables.entrySet()) {
+          result.append(F.Rule(F.stringx(entry.getKey()), F.stringx(entry.getValue())));
+        }
+        return result;
+      }
+      IExpr arg1 = ast.arg1();
+      if (arg1.isString()) {
+        return variable(arg1, engine);
+      }
+      if (arg1.isList() && ((IAST) arg1).forAll(x -> x.isString())) {
+        return F.mapList((IAST) arg1, name -> variable(name, engine));
+      }
+      // String or list of strings expected at position `1` in `2`.
+      return Errors.printMessage(S.GetEnvironment, "strse", F.list(F.C1, ast), engine);
+    }
+
+    private static IExpr variable(IExpr name, EvalEngine engine) {
+      String value = environmentValue(name.toString(), engine);
+      return F.Rule(name, value == null ? S.None : F.stringx(value));
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_1;
+    }
+  }
+
+  /**
+   * <code>SetEnvironment("name" -&gt; "value")</code> - set an environment variable for this
+   * session; the value <code>None</code> removes it. A list of rules sets several.
+   */
+  private static class SetEnvironment extends AbstractEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!FileSandbox.isHostVisible(engine)) {
+        return F.NIL;
+      }
+      IExpr arg1 = ast.arg1();
+      IAST rules = arg1.isList() ? (IAST) arg1 : F.List(arg1);
+      for (IExpr rule : rules) {
+        if (!rule.isRuleAST() || !rule.first().isString()
+            || !(rule.second().isString() || rule.second() == S.None)) {
+          // `1` is not a valid environment variable specification.
+          return Errors.printMessage(S.SetEnvironment, "nvenv", F.list(rule), engine);
+        }
+      }
+      IAssociation overlay = environmentOverlay(engine).copy();
+      for (IExpr rule : rules) {
+        overlay.appendRule(F.Rule(rule.first(), rule.second()));
+      }
+      engine.putRememberMap(ENVIRONMENT_KEY, overlay);
+      return S.Null;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_1;
+    }
+  }
+
+  /**
+   * <code>RenameDirectory(dir1, dir2)</code> - move the directory <code>dir1</code> with its
+   * contents to <code>dir2</code>, which must not exist yet. Returns the new name.
+   */
+  private static class RenameDirectory extends AbstractEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!Config.isFileSystemEnabled(engine)) {
+        return F.NIL;
+      }
+      Path from = path(S.RenameDirectory, ast.arg1(), engine);
+      Path to = writePath(S.RenameDirectory, ast.arg2(), engine);
+      if (from == null || to == null) {
+        return F.NIL;
+      }
+      if (!Files.isDirectory(from)) {
+        // Directory or file `1` not found.
+        Path absolute = from.toAbsolutePath().normalize();
+        Errors.printMessage(S.RenameDirectory, "fdnfnd",
+            F.list(F.stringx(FileSandbox.displayName(absolute, absolute.toString(), engine))),
+            engine);
+        return S.$Failed;
+      }
+      if (Files.exists(to)) {
+        // `1` already exists.
+        Errors.printMessage(S.RenameDirectory, "eexist", F.list(ast.arg2()), engine);
+        return S.$Failed;
+      }
+      try {
+        Files.move(from, to);
+        Path absolute = to.toAbsolutePath().normalize();
+        return F.stringx(FileSandbox.displayName(absolute, absolute.toString(), engine));
+      } catch (IOException | RuntimeException ex) {
+        Errors.printMessage(S.RenameDirectory, ex, engine);
+        return S.$Failed;
+      }
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
     }
   }
 

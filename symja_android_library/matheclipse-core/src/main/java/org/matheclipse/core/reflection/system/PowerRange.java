@@ -1,13 +1,18 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /**
  * Implements the PowerRange function.
@@ -36,64 +41,102 @@ public class PowerRange extends AbstractFunctionEvaluator {
     } else {
       return F.NIL;
     }
-    if (start.isNumber() && limit.isNumber() && ratio.isNumber()) {
-      return evaluateNumeric(start, limit, ratio, engine);
+    if (start.isNumericFunction(true) && limit.isNumericFunction(true)
+        && ratio.isNumericFunction(true)) {
+      return evaluateNumeric(start, limit, ratio, ast, engine);
     }
     return evaluateSymbolic(start, limit, ratio, ast, engine);
   }
 
-  private static IExpr evaluateNumeric(IExpr start, IExpr limit, IExpr ratio, EvalEngine engine) {
-    // Use absolute values for the stopping condition |current| <= |limit|
-    IExpr absLimit = limit.abs();
+  /** The absolute value of a numeric expression as a <code>double</code>. */
+  private static double magnitude(IExpr x, EvalEngine engine) {
+    if (x.isNumber()) {
+      return x.abs().evalf();
+    }
+    return engine.evalDouble(F.Abs(x));
+  }
 
-
-    // Ratio 1 (Avoid infinite loop)
-    // Returns {start} if start <= limit, else {}
-    if (ratio.isOne()) {
-      if (start.abs().lessEqual(absLimit).isTrue()) {
-        return F.List(start);
-      }
-      return F.CEmptyList;
+  /**
+   * The terms <code>start*ratio^k</code> for <code>k=0,1,2,...</code>. With <code>|ratio|&gt;1</code>
+   * the terms grow and are listed while their absolute value is at most <code>|limit|</code>;
+   * with <code>|ratio|&lt;1</code> they shrink and are listed while their absolute value is at
+   * least <code>|limit|</code>.
+   */
+  private static @AllowNIL IExpr evaluateNumeric(IExpr start, IExpr limit, IExpr ratio, IAST ast,
+      EvalEngine engine) {
+    final double absLimit = magnitude(limit, engine);
+    final double absRatio = magnitude(ratio, engine);
+    if (Double.isNaN(absLimit) || Double.isNaN(absRatio)) {
+      return F.NIL;
     }
 
-    // Ratio 0 (Sequence: start, 0, 0...)
-    if (ratio.isZero()) {
-      IASTAppendable result = F.ListAlloc();
-      if (start.abs().lessEqual(absLimit).isTrue()) {
-        result.append(start);
-        // If 0 is within the limit (which it is if limit >= 0)
-        if (F.C0.lessEqual(absLimit).isTrue()) {
-          result.append(F.C0);
-        }
-      }
-      return result;
+    // an exact ratio is compared with 1 exactly: 1+1/10^17 grows although its double is 1.0
+    final IExpr exactAbsRatio =
+        ratio.isNumber() && ratio.isExactNumber() ? engine.evaluate(F.Abs(ratio)) : F.NIL;
+    final boolean unitRatio = exactAbsRatio.isPresent() ? exactAbsRatio.isOne() : absRatio == 1.0;
+    if (unitRatio || ratio.isZero()) {
+      // the terms repeat or stay 0 and never pass the limit
+      // Factor cannot be `1`.
+      return Errors.printMessage(S.PowerRange, "factor", F.List(ratio), engine);
+    }
+    if (ratio.isInexactNumber() && !start.isInexactNumber()) {
+      // an inexact ratio makes every term inexact, the first one too
+      start = engine.evaluate(F.Times(start, ratio.divide(ratio)));
     }
 
+    final boolean growing = exactAbsRatio.isPresent()
+        ? engine.evaluate(F.Greater(exactAbsRatio, F.C1)).isTrue()
+        : absRatio > 1.0;
+    if (!growing && absLimit == 0.0) {
+      // the terms never reach 0
+      // Range specification in `1` does not have appropriate bounds.
+      return Errors.printMessage(S.PowerRange, "range", F.List(ast), engine);
+    }
+    if (start.isZero()) {
+      // every term is 0
+      // Range specification in `1` does not have appropriate bounds.
+      return Errors.printMessage(S.PowerRange, "range", F.List(ast), engine);
+    }
     IASTAppendable result = F.ListAlloc();
     IExpr current = start;
-
-    // Safety guard against infinite loops or massive memory usage
-    int maxIterations = engine.getIterationLimit();
+    final boolean numbers = start.isNumber() && ratio.isNumber();
+    final int maxIterations = engine.getIterationLimit();
     int count = 0;
-
-    // Condition: |current| <= |limit|
-    while (current.abs().lessEqual(absLimit).isTrue()) {
-      result.append(current);
-
-      // Calculate next value: current * ratio
-      current = current.multiply(ratio);
-
-      count++;
-      if (count >= maxIterations) {
+    double previousMagnitude = Double.NaN;
+    while (true) {
+      int cmp;
+      if (current.isRational() && limit.isRational()) {
+        // exact terms near the limit compare exactly
+        cmp = ((IRational) current).abs().compareTo(((IRational) limit).abs());
+      } else {
+        double absCurrent = magnitude(current, engine);
+        if (Double.isNaN(absCurrent)) {
+          return F.NIL;
+        }
+        if (!Double.isFinite(absCurrent)) {
+          // the machine terms overflow before they pass the limit
+          // Overflow occurred in computation.
+          return Errors.printMessage(S.PowerRange, "ovfl", F.CEmptyList, engine);
+        }
+        if (absCurrent == previousMagnitude) {
+          // the machine magnitudes stop changing, so they can't decide when the terms pass the
+          // limit
+          return F.NIL;
+        }
+        previousMagnitude = absCurrent;
+        cmp = Double.compare(absCurrent, absLimit);
+      }
+      if (growing ? cmp > 0 : cmp < 0) {
         break;
       }
-
-      // Additional safety for shrinking series (0 < |ratio| < 1):
-      // These series technically never exceed the limit if they started inside it,
-      // potentially leading to an infinite loop if we don't have a lower bound.
-      // For standard usage (integers > 1), the loop terminates naturally.
+      result.append(current);
+      current = numbers ? current.times(ratio) : engine.evaluate(F.Times(current, ratio));
+      count++;
+      if (maxIterations > 0 && count >= maxIterations) {
+        IterationLimitExceeded.throwIt(count, ast);
+      }
+      engine.checkTimeLimit();
     }
-
     return result;
   }
 
@@ -157,4 +200,10 @@ public class PowerRange extends AbstractFunctionEvaluator {
   public int[] expectedArgSize(IAST ast) {
     return ARGS_1_3;
   }
+  @Override
+  public void setUp(final ISymbol newSymbol) {
+    newSymbol.putMessage(IPatternMatcher.SET, "factor", F.stringx("Factor cannot be `1`."));
+    super.setUp(newSymbol);
+  }
+
 }

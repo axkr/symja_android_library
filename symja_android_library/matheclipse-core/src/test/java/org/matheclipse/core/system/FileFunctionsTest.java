@@ -90,6 +90,90 @@ public class FileFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testGetIsNotRunWhileReading() throws IOException {
+    Config.FILESYSTEM_ENABLED = true;
+    // reading Get("file") must not load the file: only evaluating it does
+    Path counter = Files.createTempFile("get-counter", ".m");
+    Path holder = Files.createTempFile("get-holder", ".m");
+    try {
+      String counterName = counter.toString().replace("\\", "\\\\");
+      Files.writeString(counter, "gnLoads = gnLoads + 1;\n");
+      check("gnLoads = 0; gnHeld = Hold(Get(\"" + counterName + "\")); gnLoads", //
+          "0");
+      check("gnDelayed := Get(\"" + counterName + "\"); gnLoads", //
+          "0");
+      check("If(False, Get(\"" + counterName + "\")); gnLoads", //
+          "0");
+      // a package file is read by the package reader, which must not run it either
+      Files.writeString(holder, "gnHeld2 = Hold[Get[\"" + counterName + "\"]];\n");
+      check("Get(\"" + holder.toString().replace("\\", "\\\\") + "\"); gnLoads", //
+          "0");
+      check("ReleaseHold(gnHeld); gnDelayed; ReleaseHold(gnHeld2); gnLoads", //
+          "3");
+      // a load after another statement runs in its turn, not while the input is read
+      check("gnLoads = 10; Get(\"" + counterName + "\"); gnLoads", //
+          "11");
+      // ToExpression with a head reads the input without evaluating it
+      check("ToExpression(\"Get(\\\"" + counterName.replace("\\", "\\\\")
+          + "\\\"); 1\", InputForm, Hold); gnLoads", //
+          "11");
+    } finally {
+      Files.deleteIfExists(counter);
+      Files.deleteIfExists(holder);
+    }
+  }
+
+  @Test
+  public void testGetBeforeLaterStatements() throws IOException {
+    Config.FILESYSTEM_ENABLED = true;
+    // a statement which loads a package is evaluated, with the statements before it, before the
+    // statements after it are read, so they find the symbols of the package
+    Path first = writePackage("gbpkgone`", "gbinc[x_] := x + 1;");
+    Path second = writePackage("gbpkgtwo`", "gbtwice[x_] := 2*x;");
+    Path third = writePackage("gbpkgthree`", "gbhalf[x_] := x/2;");
+    Path fourth = writePackage("gbpkgfour`", "gbsq[x_] := x^2;");
+    try {
+      check("Get(\"" + escaped(first) + "\"); Get(\"" + escaped(first)
+          + "\"); {gbinc(41), Context(gbinc)}", //
+          "{42,gbpkgone`}");
+      // the statement before the load runs first
+      check("gbx = 21; Get(\"" + escaped(second) + "\"); {gbtwice(gbx), Context(gbtwice)}", //
+          "{42,gbpkgtwo`}");
+      // the load is an argument of the statement
+      check("Quiet(Get(\"" + escaped(third) + "\")); {gbhalf(84), Context(gbhalf)}", //
+          "{42,gbpkgthree`}");
+      // the statement is evaluated early, but its If doesn't load the package
+      check("If(False, Get(\"" + escaped(fourth) + "\")); {gbsq(3), Context(gbsq)}", //
+          "{gbsq(3),Global`}");
+    } finally {
+      Files.deleteIfExists(first);
+      Files.deleteIfExists(second);
+      Files.deleteIfExists(third);
+      Files.deleteIfExists(fourth);
+    }
+  }
+
+  /**
+   * A package file which defines <code>definition</code> in the private context of
+   * <code>context</code>.
+   */
+  private static Path writePackage(String context, String definition) throws IOException {
+    Path pkg = Files.createTempFile("get-package", ".m");
+    String name = definition.substring(0, definition.indexOf('['));
+    Files.writeString(pkg, "BeginPackage[\"" + context + "\"];\n" //
+        + name + "::usage = \"a function of the package\";\n" //
+        + "Begin[\"`Private`\"];\n" //
+        + definition + "\n" //
+        + "End[];\n" //
+        + "EndPackage[];\n");
+    return pkg;
+  }
+
+  private static String escaped(Path file) {
+    return file.toString().replace("\\", "\\\\");
+  }
+
+  @Test
   public void testSaveIn() {
     Config.FILESYSTEM_ENABLED = true;
     check("g(x_) := x^3", //
@@ -234,4 +318,41 @@ public class FileFunctionsTest extends ExprEvaluatorTestCase {
   }
 
 
+  @Test
+  public void testReadListFileSourcesAndSandbox(@org.junit.jupiter.api.io.TempDir Path root)
+      throws IOException {
+    boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;
+    Config.FILESYSTEM_ENABLED = true;
+    Path session = root.resolve("session");
+    Files.createDirectories(session);
+    Path bytes = session.resolve("rl-bytes.bin");
+    Files.write(bytes, new byte[] {9, (byte) 201});
+    Path lines = session.resolve("rl-lines.txt");
+    Files.writeString(lines, "first row\nsecond row\n");
+    Path outside = root.resolve("rl-outside.txt");
+    Files.writeString(outside, "hidden\n");
+    String bytesName = bytes.toString().replace("\\", "\\\\");
+    String linesName = lines.toString().replace("\\", "\\\\");
+    String outsideName = outside.toString().replace("\\", "\\\\");
+    try {
+      // a File reads binary types and the names of the text formats
+      check("ReadList(File(\"" + bytesName + "\"), {\"Integer8\", \"UnsignedInteger8\"})", //
+          "{9,201}");
+      check("ReadList(File(\"" + linesName + "\"), \"String\")", //
+          "{first row,second row}");
+
+      evaluator.getEvalEngine().setFileSandboxRoot(session);
+      // a relative name is resolved in the session directory
+      check("ReadList(\"rl-lines.txt\")===$Failed", //
+          "False");
+      // an existing file outside of the session directory is refused like a missing one
+      check("ReadList(\"" + outsideName + "\")", //
+          "$Failed");
+      check("ReadList(\"rl-missing.txt\")", //
+          "$Failed");
+    } finally {
+      evaluator.getEvalEngine().setFileSandboxRoot(null);
+      Config.FILESYSTEM_ENABLED = fileSystemEnabled;
+    }
+  }
 }

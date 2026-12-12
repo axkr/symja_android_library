@@ -6,6 +6,8 @@ import org.matheclipse.core.eval.PiecewiseUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.util.Assumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
+import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -42,6 +44,13 @@ public final class PiecewiseExpand extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
+    // the conditions as solved relations, x==2 instead of 2*x==4
+    return SolveUtils.tidyResult(expand(ast, argSize, options, engine), ast.arg1());
+  }
+
+  @AllowNIL
+  private IExpr expand(final IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     if (arg1.isAST()) {
       IBuiltInSymbol domain = S.Complexes;

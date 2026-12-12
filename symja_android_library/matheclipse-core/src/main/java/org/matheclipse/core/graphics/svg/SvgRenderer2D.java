@@ -576,8 +576,10 @@ public final class SvgRenderer2D {
     }
     if (prim.dirX != 1 || prim.dirY != 0) {
       double angle = -Math.toDegrees(Math.atan2(prim.dirY, prim.dirX));
+      // turned around the anchor itself, so the baseline shift dy stays across the label's
+      // direction and the requested point of the turned box lands on the anchor
       text.attr("transform",
-          String.format(Locale.US, "rotate(%.3f %s %s)", angle, fmt(x), fmt(y + dy)));
+          String.format(Locale.US, "rotate(%.3f %s %s)", angle, fmt(x), fmt(y)));
     }
     if (keepsBlanks(prim.text)) {
       text.attr("xml:space", "preserve");

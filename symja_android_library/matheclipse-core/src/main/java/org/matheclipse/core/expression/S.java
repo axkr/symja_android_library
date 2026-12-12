@@ -9604,12 +9604,22 @@ public class S {
 
   /**
    * Duration(x) - TODO describe `Duration`.
-   * 
+   *
    * @see <a href=
    *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Duration.md">Duration
    *      documentation</a>
    */
   public final static IBuiltInSymbol Duration = S.initFinalSymbol("Duration", ID.Duration);
+
+  /**
+   * DwarfPlanetData("name", "property") - physical and orbital properties of a dwarf planet.
+   *
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DwarfPlanetData.md">DwarfPlanetData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DwarfPlanetData =
+      S.initFinalSymbol("DwarfPlanetData", ID.DwarfPlanetData);
 
   public final static IBuiltInSymbol Dynamic = S.initFinalSymbol("Dynamic", ID.Dynamic);
 
@@ -24214,6 +24224,16 @@ public class S {
       S.initFinalSymbol("Parallelogram", ID.Parallelogram);
 
   /**
+   * ParallelProduct(x) - TODO describe `ParallelProduct`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ParallelProduct.md">ParallelProduct
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ParallelProduct =
+      S.initFinalSymbol("ParallelProduct", ID.ParallelProduct);
+
+  /**
    * ParallelSelect(x) - TODO describe `ParallelSelect`.
    * 
    * @see <a href=
@@ -24232,6 +24252,15 @@ public class S {
    */
   public final static IBuiltInSymbol ParallelSubmit =
       S.initFinalSymbol("ParallelSubmit", ID.ParallelSubmit);
+
+  /**
+   * ParallelSum(x) - TODO describe `ParallelSum`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ParallelSum.md">ParallelSum
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ParallelSum = S.initFinalSymbol("ParallelSum", ID.ParallelSum);
 
   /**
    * ParallelTable(x) - TODO describe `ParallelTable`.
@@ -24980,6 +25009,16 @@ public class S {
    */
   public final static IBuiltInSymbol PlanarGraphQ =
       S.initFinalSymbol("PlanarGraphQ", ID.PlanarGraphQ);
+
+  /**
+   * PlanetaryMoonData("name", "property") - physical and orbital properties of a planetary moon.
+   *
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PlanetaryMoonData.md">PlanetaryMoonData
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PlanetaryMoonData =
+      S.initFinalSymbol("PlanetaryMoonData", ID.PlanetaryMoonData);
 
   /**
    * PlanetData(x) - TODO describe `PlanetData`.

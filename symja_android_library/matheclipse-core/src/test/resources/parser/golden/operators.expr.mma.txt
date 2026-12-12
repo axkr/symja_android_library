@@ -644,22 +644,22 @@ a:b^2	Pattern(a, Power(b, 2))
 a:	!syntax@3: Error in factor at character: ' ' (Token:0 \\u0020)
 a:+b	Pattern(a, Plus(b))
 (a+b):	!syntax@7: Error in factor at character: ' ' (Token:0 \\u0020)
-a::b	MessageName(a, b)
-a :: b	MessageName(a, b)
+a::b	MessageName(a, "b")
+a :: b	MessageName(a, "b")
 2::3	MessageName(2, 3)
-a::b::c	MessageName(a, b, c)
-a+b::c	Plus(a, MessageName(b, c))
-a::b+c	Plus(MessageName(a, b), c)
-a*b::c	Times(a, MessageName(b, c))
-a::b*c	Times(MessageName(a, b), c)
-a.b::c	Dot(a, MessageName(b, c))
-a::b.c	Dot(MessageName(a, b), c)
-a==b::c	Equal(a, MessageName(b, c))
-a::b==c	Equal(MessageName(a, b), c)
-(a::b)::c	MessageName(MessageName(a, b), c)
-a::(b::c)	MessageName(a, MessageName(b, c))
+a::b::c	MessageName(a, "b", "c")
+a+b::c	Plus(a, MessageName(b, "c"))
+a::b+c	Plus(MessageName(a, "b"), c)
+a*b::c	Times(a, MessageName(b, "c"))
+a::b*c	Times(MessageName(a, "b"), c)
+a.b::c	Dot(a, MessageName(b, "c"))
+a::b.c	Dot(MessageName(a, "b"), c)
+a==b::c	Equal(a, MessageName(b, "c"))
+a::b==c	Equal(MessageName(a, "b"), c)
+(a::b)::c	MessageName(MessageName(a, "b"), "c")
+a::(b::c)	MessageName(a, MessageName(b, "c"))
 a::-b	MessageName(a, Times(-1, b))
-a::b^2	Power(MessageName(a, b), 2)
+a::b^2	Power(MessageName(a, "b"), 2)
 ::a	!syntax@2: Operator: :: is no prefix operator.
 ::a+b	!syntax@2: Operator: :: is no prefix operator.
 ::(a+b)	!syntax@2: Operator: :: is no prefix operator.
@@ -4269,7 +4269,7 @@ a⊕+b	CirclePlus(a, Plus(b))
 a⊖b	CircleMinus(a, b)
 a ⊖ b	CircleMinus(a, b)
 2⊖3	CircleMinus(2, 3)
-a⊖b⊖c	CircleMinus(a, b, c)
+a⊖b⊖c	CircleMinus(CircleMinus(a, b), c)
 a+b⊖c	Plus(a, CircleMinus(b, c))
 a⊖b+c	Plus(CircleMinus(a, b), c)
 a*b⊖c	CircleMinus(Times(a, b), c)
@@ -5872,49 +5872,49 @@ a⨯b^2	Cross(a, Power(b, 2))
 a⨯	!syntax@3: Error in factor at character: ' ' (Token:0 \\u0020)
 a⨯+b	Cross(a, Plus(b))
 (a+b)⨯	!syntax@7: Error in factor at character: ' ' (Token:0 \\u0020)
-a⩽b	LessSlantEqual(a, b)
-a ⩽ b	LessSlantEqual(a, b)
-2⩽3	LessSlantEqual(2, 3)
-a⩽b⩽c	LessSlantEqual(a, b, c)
-a+b⩽c	LessSlantEqual(Plus(a, b), c)
-a⩽b+c	LessSlantEqual(a, Plus(b, c))
-a*b⩽c	LessSlantEqual(Times(a, b), c)
-a⩽b*c	LessSlantEqual(a, Times(b, c))
-a.b⩽c	LessSlantEqual(Dot(a, b), c)
-a⩽b.c	LessSlantEqual(a, Dot(b, c))
-a==b⩽c	LessSlantEqual(Equal(a, b), c)
-a⩽b==c	Equal(LessSlantEqual(a, b), c)
-(a⩽b)⩽c	LessSlantEqual(LessSlantEqual(a, b), c)
-a⩽(b⩽c)	LessSlantEqual(a, LessSlantEqual(b, c))
-a⩽-b	LessSlantEqual(a, Times(-1, b))
-a⩽b^2	LessSlantEqual(a, Power(b, 2))
+a⩽b	LessEqual(a, b)
+a ⩽ b	LessEqual(a, b)
+2⩽3	LessEqual(2, 3)
+a⩽b⩽c	LessEqual(a, b, c)
+a+b⩽c	LessEqual(Plus(a, b), c)
+a⩽b+c	LessEqual(a, Plus(b, c))
+a*b⩽c	LessEqual(Times(a, b), c)
+a⩽b*c	LessEqual(a, Times(b, c))
+a.b⩽c	LessEqual(Dot(a, b), c)
+a⩽b.c	LessEqual(a, Dot(b, c))
+a==b⩽c	Inequality(a, Equal, b, LessEqual, c)
+a⩽b==c	Inequality(a, LessEqual, b, Equal, c)
+(a⩽b)⩽c	LessEqual(LessEqual(a, b), c)
+a⩽(b⩽c)	LessEqual(a, LessEqual(b, c))
+a⩽-b	LessEqual(a, Times(-1, b))
+a⩽b^2	LessEqual(a, Power(b, 2))
 ⩽a	!syntax@1: Operator: ⩽ is no prefix operator.
 ⩽a+b	!syntax@1: Operator: ⩽ is no prefix operator.
 ⩽(a+b)	!syntax@1: Operator: ⩽ is no prefix operator.
 a⩽	!syntax@3: Error in factor at character: ' ' (Token:0 \\u0020)
-a⩽+b	LessSlantEqual(a, Plus(b))
+a⩽+b	LessEqual(a, Plus(b))
 (a+b)⩽	!syntax@7: Error in factor at character: ' ' (Token:0 \\u0020)
-a⩾b	GreaterSlantEqual(a, b)
-a ⩾ b	GreaterSlantEqual(a, b)
-2⩾3	GreaterSlantEqual(2, 3)
-a⩾b⩾c	GreaterSlantEqual(a, b, c)
-a+b⩾c	GreaterSlantEqual(Plus(a, b), c)
-a⩾b+c	GreaterSlantEqual(a, Plus(b, c))
-a*b⩾c	GreaterSlantEqual(Times(a, b), c)
-a⩾b*c	GreaterSlantEqual(a, Times(b, c))
-a.b⩾c	GreaterSlantEqual(Dot(a, b), c)
-a⩾b.c	GreaterSlantEqual(a, Dot(b, c))
-a==b⩾c	GreaterSlantEqual(Equal(a, b), c)
-a⩾b==c	Equal(GreaterSlantEqual(a, b), c)
-(a⩾b)⩾c	GreaterSlantEqual(GreaterSlantEqual(a, b), c)
-a⩾(b⩾c)	GreaterSlantEqual(a, GreaterSlantEqual(b, c))
-a⩾-b	GreaterSlantEqual(a, Times(-1, b))
-a⩾b^2	GreaterSlantEqual(a, Power(b, 2))
+a⩾b	GreaterEqual(a, b)
+a ⩾ b	GreaterEqual(a, b)
+2⩾3	GreaterEqual(2, 3)
+a⩾b⩾c	GreaterEqual(a, b, c)
+a+b⩾c	GreaterEqual(Plus(a, b), c)
+a⩾b+c	GreaterEqual(a, Plus(b, c))
+a*b⩾c	GreaterEqual(Times(a, b), c)
+a⩾b*c	GreaterEqual(a, Times(b, c))
+a.b⩾c	GreaterEqual(Dot(a, b), c)
+a⩾b.c	GreaterEqual(a, Dot(b, c))
+a==b⩾c	Inequality(a, Equal, b, GreaterEqual, c)
+a⩾b==c	Inequality(a, GreaterEqual, b, Equal, c)
+(a⩾b)⩾c	GreaterEqual(GreaterEqual(a, b), c)
+a⩾(b⩾c)	GreaterEqual(a, GreaterEqual(b, c))
+a⩾-b	GreaterEqual(a, Times(-1, b))
+a⩾b^2	GreaterEqual(a, Power(b, 2))
 ⩾a	!syntax@1: Operator: ⩾ is no prefix operator.
 ⩾a+b	!syntax@1: Operator: ⩾ is no prefix operator.
 ⩾(a+b)	!syntax@1: Operator: ⩾ is no prefix operator.
 a⩾	!syntax@3: Error in factor at character: ' ' (Token:0 \\u0020)
-a⩾+b	GreaterSlantEqual(a, Plus(b))
+a⩾+b	GreaterEqual(a, Plus(b))
 (a+b)⩾	!syntax@7: Error in factor at character: ' ' (Token:0 \\u0020)
 a⪡b	NestedLessLess(a, b)
 a ⪡ b	NestedLessLess(a, b)
@@ -7157,7 +7157,7 @@ a;b~c	!syntax@6: Operator ~ requires even number of arguments
 a;b++c	CompoundExpression(a, Times(Increment(b), c))
 a;b?c	CompoundExpression(a, PatternTest(b, c))
 a;b<<c	!syntax@5: End-of-file not reached.
-a;b::c	CompoundExpression(a, MessageName(b, c))
+a;b::c	CompoundExpression(a, MessageName(b, "c"))
 a>>b;c	CompoundExpression(Put(a, "b"), c)
 a>>b/:c	Put(a, "b/:c")
 a>>b∴c	Put(a, Therefore(b, c))
@@ -7309,7 +7309,7 @@ a/:b~c	!syntax@7: Operator ~ requires even number of arguments
 a/:b++c	TagSet(a, Times(Increment(b), c))
 a/:b?c	TagSet(a, PatternTest(b, c))
 a/:b<<c	!syntax@6: End-of-file not reached.
-a/:b::c	TagSet(a, MessageName(b, c))
+a/:b::c	TagSet(a, MessageName(b, "c"))
 a∴b;c	CompoundExpression(Therefore(a, b), c)
 a∴b>>c	Put(Therefore(a, b), "c")
 a∴b/:c	TagSet(Therefore(a, b), c)
@@ -7385,7 +7385,7 @@ a∴b~c	!syntax@6: Operator ~ requires even number of arguments
 a∴b++c	Therefore(a, Times(Increment(b), c))
 a∴b?c	Therefore(a, PatternTest(b, c))
 a∴b<<c	!syntax@5: End-of-file not reached.
-a∴b::c	Therefore(a, MessageName(b, c))
+a∴b::c	Therefore(a, MessageName(b, "c"))
 ab;c	CompoundExpression(VerticalSeparator(a, b), c)
 ab>>c	Put(VerticalSeparator(a, b), "c")
 ab/:c	TagSet(VerticalSeparator(a, b), c)
@@ -7461,7 +7461,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	VerticalSeparator(a, Times(Increment(b), c))
 ab?c	VerticalSeparator(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	VerticalSeparator(a, MessageName(b, c))
+ab::c	VerticalSeparator(a, MessageName(b, "c"))
 a//b;c	CompoundExpression(b(a), c)
 a//b>>c	Put(b(a), "c")
 a//b/:c	TagSet(b(a), c)
@@ -7537,7 +7537,7 @@ a//b~c	!syntax@7: Operator ~ requires even number of arguments
 a//b++c	Times(Increment(b), c)[a]
 a//b?c	PatternTest(b, c)[a]
 a//b<<c	!syntax@6: End-of-file not reached.
-a//b::c	MessageName(b, c)[a]
+a//b::c	MessageName(b, "c")[a]
 a∶b;c	CompoundExpression(Colon(a, b), c)
 a∶b>>c	Put(Colon(a, b), "c")
 a∶b/:c	TagSet(Colon(a, b), c)
@@ -7613,7 +7613,7 @@ a∶b~c	!syntax@6: Operator ~ requires even number of arguments
 a∶b++c	Colon(a, Times(Increment(b), c))
 a∶b?c	Colon(a, PatternTest(b, c))
 a∶b<<c	!syntax@5: End-of-file not reached.
-a∶b::c	Colon(a, MessageName(b, c))
+a∶b::c	Colon(a, MessageName(b, "c"))
 a&b;c	CompoundExpression(Times(Function(a), b), c)
 a&b>>c	Put(Times(Function(a), b), "c")
 a&b/:c	TagSet(Times(Function(a), b), c)
@@ -7689,7 +7689,7 @@ a&b~c	!syntax@6: Operator ~ requires even number of arguments
 a&b++c	Times(Function(a), Increment(b), c)
 a&b?c	Times(Function(a), PatternTest(b, c))
 a&b<<c	!syntax@5: End-of-file not reached.
-a&b::c	Times(Function(a), MessageName(b, c))
+a&b::c	Times(Function(a), MessageName(b, "c"))
 a*=b;c	CompoundExpression(TimesBy(a, b), c)
 a*=b>>c	Put(TimesBy(a, b), "c")
 a*=b/:c	TagSet(TimesBy(a, b), c)
@@ -7765,7 +7765,7 @@ a*=b~c	!syntax@7: Operator ~ requires even number of arguments
 a*=b++c	TimesBy(a, Times(Increment(b), c))
 a*=b?c	TimesBy(a, PatternTest(b, c))
 a*=b<<c	!syntax@6: End-of-file not reached.
-a*=b::c	TimesBy(a, MessageName(b, c))
+a*=b::c	TimesBy(a, MessageName(b, "c"))
 a/.b;c	CompoundExpression(ReplaceAll(a, b), c)
 a/.b>>c	Put(ReplaceAll(a, b), "c")
 a/.b/:c	TagSet(ReplaceAll(a, b), c)
@@ -7841,7 +7841,7 @@ a/.b~c	!syntax@7: Operator ~ requires even number of arguments
 a/.b++c	ReplaceAll(a, Times(Increment(b), c))
 a/.b?c	ReplaceAll(a, PatternTest(b, c))
 a/.b<<c	!syntax@6: End-of-file not reached.
-a/.b::c	ReplaceAll(a, MessageName(b, c))
+a/.b::c	ReplaceAll(a, MessageName(b, "c"))
 a->b;c	CompoundExpression(Rule(a, b), c)
 a->b>>c	Put(Rule(a, b), "c")
 a->b/:c	TagSet(Rule(a, b), c)
@@ -7917,7 +7917,7 @@ a->b~c	!syntax@7: Operator ~ requires even number of arguments
 a->b++c	Rule(a, Times(Increment(b), c))
 a->b?c	Rule(a, PatternTest(b, c))
 a->b<<c	!syntax@6: End-of-file not reached.
-a->b::c	Rule(a, MessageName(b, c))
+a->b::c	Rule(a, MessageName(b, "c"))
 a<->b;c	CompoundExpression(TwoWayRule(a, b), c)
 a<->b>>c	Put(TwoWayRule(a, b), "c")
 a<->b/:c	TagSet(TwoWayRule(a, b), c)
@@ -7993,7 +7993,7 @@ a<->b~c	!syntax@8: Operator ~ requires even number of arguments
 a<->b++c	TwoWayRule(a, Times(Increment(b), c))
 a<->b?c	TwoWayRule(a, PatternTest(b, c))
 a<->b<<c	!syntax@7: End-of-file not reached.
-a<->b::c	TwoWayRule(a, MessageName(b, c))
+a<->b::c	TwoWayRule(a, MessageName(b, "c"))
 a/;b;c	CompoundExpression(Condition(a, b), c)
 a/;b>>c	Put(Condition(a, b), "c")
 a/;b/:c	TagSet(Condition(a, b), c)
@@ -8069,7 +8069,7 @@ a/;b~c	!syntax@7: Operator ~ requires even number of arguments
 a/;b++c	Condition(a, Times(Increment(b), c))
 a/;b?c	Condition(a, PatternTest(b, c))
 a/;b<<c	!syntax@6: End-of-file not reached.
-a/;b::c	Condition(a, MessageName(b, c))
+a/;b::c	Condition(a, MessageName(b, "c"))
 a~~b;c	CompoundExpression(StringExpression(a, b), c)
 a~~b>>c	Put(StringExpression(a, b), "c")
 a~~b/:c	TagSet(StringExpression(a, b), c)
@@ -8145,7 +8145,7 @@ a~~b~c	!syntax@7: Operator ~ requires even number of arguments
 a~~b++c	StringExpression(a, Times(Increment(b), c))
 a~~b?c	StringExpression(a, PatternTest(b, c))
 a~~b<<c	!syntax@6: End-of-file not reached.
-a~~b::c	StringExpression(a, MessageName(b, c))
+a~~b::c	StringExpression(a, MessageName(b, "c"))
 a:b;c	CompoundExpression(Pattern(a, b), c)
 a:b>>c	Put(Pattern(a, b), "c")
 a:b/:c	TagSet(Pattern(a, b), c)
@@ -8221,7 +8221,7 @@ a:b~c	!syntax@6: Operator ~ requires even number of arguments
 a:b++c	Pattern(a, Times(Increment(b), c))
 a:b?c	Pattern(a, PatternTest(b, c))
 a:b<<c	!syntax@5: End-of-file not reached.
-a:b::c	Pattern(a, MessageName(b, c))
+a:b::c	Pattern(a, MessageName(b, "c"))
 a|b;c	CompoundExpression(Alternatives(a, b), c)
 a|b>>c	Put(Alternatives(a, b), "c")
 a|b/:c	TagSet(Alternatives(a, b), c)
@@ -8297,7 +8297,7 @@ a|b~c	!syntax@6: Operator ~ requires even number of arguments
 a|b++c	Alternatives(a, Times(Increment(b), c))
 a|b?c	Alternatives(a, PatternTest(b, c))
 a|b<<c	!syntax@5: End-of-file not reached.
-a|b::c	Alternatives(a, MessageName(b, c))
+a|b::c	Alternatives(a, MessageName(b, "c"))
 a..b;c	CompoundExpression(Times(Repeated(a), b), c)
 a..b>>c	Put(Times(Repeated(a), b), "c")
 a..b/:c	TagSet(Times(Repeated(a), b), c)
@@ -8373,7 +8373,7 @@ a..b~c	!syntax@7: Operator ~ requires even number of arguments
 a..b++c	Times(Repeated(a), Increment(b), c)
 a..b?c	Times(Repeated(a), PatternTest(b, c))
 a..b<<c	!syntax@6: End-of-file not reached.
-a..b::c	Times(Repeated(a), MessageName(b, c))
+a..b::c	Times(Repeated(a), MessageName(b, "c"))
 a∍b;c	CompoundExpression(SuchThat(a, b), c)
 a∍b>>c	Put(SuchThat(a, b), "c")
 a∍b/:c	TagSet(SuchThat(a, b), c)
@@ -8449,7 +8449,7 @@ a∍b~c	!syntax@6: Operator ~ requires even number of arguments
 a∍b++c	SuchThat(a, Times(Increment(b), c))
 a∍b?c	SuchThat(a, PatternTest(b, c))
 a∍b<<c	!syntax@5: End-of-file not reached.
-a∍b::c	SuchThat(a, MessageName(b, c))
+a∍b::c	SuchThat(a, MessageName(b, "c"))
 a⊢b;c	CompoundExpression(RightTee(a, b), c)
 a⊢b>>c	Put(RightTee(a, b), "c")
 a⊢b/:c	TagSet(RightTee(a, b), c)
@@ -8470,7 +8470,7 @@ a⊢b..c	Times(Repeated(RightTee(a, b)), c)
 a⊢b∍c	SuchThat(RightTee(a, b), c)
 a⊢b⥰c	RightTee(a, RoundImplies(b, c))
 a⊢bc	RightTee(a, Conditioned(b, c))
-a⊢b⊥c	RightTee(a, UpTee(b, c))
+a⊢b⊥c	UpTee(RightTee(a, b), c)
 a⊢bc	RightTee(a, Implies(b, c))
 a⊢b⧦c	RightTee(a, Equivalent(b, c))
 a⊢b||c	RightTee(a, Or(b, c))
@@ -8525,7 +8525,7 @@ a⊢b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊢b++c	RightTee(a, Times(Increment(b), c))
 a⊢b?c	RightTee(a, PatternTest(b, c))
 a⊢b<<c	!syntax@5: End-of-file not reached.
-a⊢b::c	RightTee(a, MessageName(b, c))
+a⊢b::c	RightTee(a, MessageName(b, "c"))
 a⥰b;c	CompoundExpression(RoundImplies(a, b), c)
 a⥰b>>c	Put(RoundImplies(a, b), "c")
 a⥰b/:c	TagSet(RoundImplies(a, b), c)
@@ -8546,7 +8546,7 @@ a⥰b..c	Times(Repeated(RoundImplies(a, b)), c)
 a⥰b∍c	SuchThat(RoundImplies(a, b), c)
 a⥰b⊢c	RightTee(RoundImplies(a, b), c)
 a⥰bc	RoundImplies(a, Conditioned(b, c))
-a⥰b⊥c	RoundImplies(a, UpTee(b, c))
+a⥰b⊥c	UpTee(RoundImplies(a, b), c)
 a⥰bc	RoundImplies(a, Implies(b, c))
 a⥰b⧦c	RoundImplies(a, Equivalent(b, c))
 a⥰b||c	RoundImplies(a, Or(b, c))
@@ -8601,7 +8601,7 @@ a⥰b~c	!syntax@6: Operator ~ requires even number of arguments
 a⥰b++c	RoundImplies(a, Times(Increment(b), c))
 a⥰b?c	RoundImplies(a, PatternTest(b, c))
 a⥰b<<c	!syntax@5: End-of-file not reached.
-a⥰b::c	RoundImplies(a, MessageName(b, c))
+a⥰b::c	RoundImplies(a, MessageName(b, "c"))
 ab;c	CompoundExpression(Conditioned(a, b), c)
 ab>>c	Put(Conditioned(a, b), "c")
 ab/:c	TagSet(Conditioned(a, b), c)
@@ -8622,7 +8622,7 @@ ab..c	Times(Repeated(Conditioned(a, b)), c)
 ab∍c	SuchThat(Conditioned(a, b), c)
 ab⊢c	RightTee(Conditioned(a, b), c)
 ab⥰c	RoundImplies(Conditioned(a, b), c)
-ab⊥c	Conditioned(a, UpTee(b, c))
+ab⊥c	UpTee(Conditioned(a, b), c)
 abc	Conditioned(a, Implies(b, c))
 ab⧦c	Conditioned(a, Equivalent(b, c))
 ab||c	Conditioned(a, Or(b, c))
@@ -8677,7 +8677,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	Conditioned(a, Times(Increment(b), c))
 ab?c	Conditioned(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	Conditioned(a, MessageName(b, c))
+ab::c	Conditioned(a, MessageName(b, "c"))
 a⊥b;c	CompoundExpression(UpTee(a, b), c)
 a⊥b>>c	Put(UpTee(a, b), "c")
 a⊥b/:c	TagSet(UpTee(a, b), c)
@@ -8696,9 +8696,9 @@ a⊥b:c	UpTee(a, Pattern(b, c))
 a⊥b|c	Alternatives(UpTee(a, b), c)
 a⊥b..c	Times(Repeated(UpTee(a, b)), c)
 a⊥b∍c	SuchThat(UpTee(a, b), c)
-a⊥b⊢c	RightTee(UpTee(a, b), c)
-a⊥b⥰c	RoundImplies(UpTee(a, b), c)
-a⊥bc	Conditioned(UpTee(a, b), c)
+a⊥b⊢c	UpTee(a, RightTee(b, c))
+a⊥b⥰c	UpTee(a, RoundImplies(b, c))
+a⊥bc	UpTee(a, Conditioned(b, c))
 a⊥bc	UpTee(a, Implies(b, c))
 a⊥b⧦c	UpTee(a, Equivalent(b, c))
 a⊥b||c	UpTee(a, Or(b, c))
@@ -8753,7 +8753,7 @@ a⊥b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊥b++c	UpTee(a, Times(Increment(b), c))
 a⊥b?c	UpTee(a, PatternTest(b, c))
 a⊥b<<c	!syntax@5: End-of-file not reached.
-a⊥b::c	UpTee(a, MessageName(b, c))
+a⊥b::c	UpTee(a, MessageName(b, "c"))
 ab;c	CompoundExpression(Implies(a, b), c)
 ab>>c	Put(Implies(a, b), "c")
 ab/:c	TagSet(Implies(a, b), c)
@@ -8829,7 +8829,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	Implies(a, Times(Increment(b), c))
 ab?c	Implies(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	Implies(a, MessageName(b, c))
+ab::c	Implies(a, MessageName(b, "c"))
 a⧦b;c	CompoundExpression(Equivalent(a, b), c)
 a⧦b>>c	Put(Equivalent(a, b), "c")
 a⧦b/:c	TagSet(Equivalent(a, b), c)
@@ -8905,7 +8905,7 @@ a⧦b~c	!syntax@6: Operator ~ requires even number of arguments
 a⧦b++c	Equivalent(a, Times(Increment(b), c))
 a⧦b?c	Equivalent(a, PatternTest(b, c))
 a⧦b<<c	!syntax@5: End-of-file not reached.
-a⧦b::c	Equivalent(a, MessageName(b, c))
+a⧦b::c	Equivalent(a, MessageName(b, "c"))
 a||b;c	CompoundExpression(Or(a, b), c)
 a||b>>c	Put(Or(a, b), "c")
 a||b/:c	TagSet(Or(a, b), c)
@@ -8981,7 +8981,7 @@ a||b~c	!syntax@7: Operator ~ requires even number of arguments
 a||b++c	Or(a, Times(Increment(b), c))
 a||b?c	Or(a, PatternTest(b, c))
 a||b<<c	!syntax@6: End-of-file not reached.
-a||b::c	Or(a, MessageName(b, c))
+a||b::c	Or(a, MessageName(b, "c"))
 a⊻b;c	CompoundExpression(Xor(a, b), c)
 a⊻b>>c	Put(Xor(a, b), "c")
 a⊻b/:c	TagSet(Xor(a, b), c)
@@ -9057,7 +9057,7 @@ a⊻b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊻b++c	Xor(a, Times(Increment(b), c))
 a⊻b?c	Xor(a, PatternTest(b, c))
 a⊻b<<c	!syntax@5: End-of-file not reached.
-a⊻b::c	Xor(a, MessageName(b, c))
+a⊻b::c	Xor(a, MessageName(b, "c"))
 a&&b;c	CompoundExpression(And(a, b), c)
 a&&b>>c	Put(And(a, b), "c")
 a&&b/:c	TagSet(And(a, b), c)
@@ -9133,7 +9133,7 @@ a&&b~c	!syntax@7: Operator ~ requires even number of arguments
 a&&b++c	And(a, Times(Increment(b), c))
 a&&b?c	And(a, PatternTest(b, c))
 a&&b<<c	!syntax@6: End-of-file not reached.
-a&&b::c	And(a, MessageName(b, c))
+a&&b::c	And(a, MessageName(b, "c"))
 a!b;c	CompoundExpression(Times(Factorial(a), b), c)
 a!b>>c	Put(Times(Factorial(a), b), "c")
 a!b/:c	TagSet(Times(Factorial(a), b), c)
@@ -9209,7 +9209,7 @@ a!b~c	!syntax@6: Operator ~ requires even number of arguments
 a!b++c	Times(Factorial(a), Increment(b), c)
 a!b?c	Times(Factorial(a), PatternTest(b, c))
 a!b<<c	!syntax@5: End-of-file not reached.
-a!b::c	Times(Factorial(a), MessageName(b, c))
+a!b::c	Times(Factorial(a), MessageName(b, "c"))
 a∀b;c	!syntax@2: End-of-file not reached.
 a∀b>>c	!syntax@2: End-of-file not reached.
 a∀b/:c	!syntax@2: End-of-file not reached.
@@ -9361,7 +9361,7 @@ a∈b~c	!syntax@6: Operator ~ requires even number of arguments
 a∈b++c	Element(a, Times(Increment(b), c))
 a∈b?c	Element(a, PatternTest(b, c))
 a∈b<<c	!syntax@5: End-of-file not reached.
-a∈b::c	Element(a, MessageName(b, c))
+a∈b::c	Element(a, MessageName(b, "c"))
 a←b;c	CompoundExpression(LeftArrow(a, b), c)
 a←b>>c	Put(LeftArrow(a, b), "c")
 a←b/:c	TagSet(LeftArrow(a, b), c)
@@ -9437,7 +9437,7 @@ a←b~c	!syntax@6: Operator ~ requires even number of arguments
 a←b++c	LeftArrow(a, Times(Increment(b), c))
 a←b?c	LeftArrow(a, PatternTest(b, c))
 a←b<<c	!syntax@5: End-of-file not reached.
-a←b::c	LeftArrow(a, MessageName(b, c))
+a←b::c	LeftArrow(a, MessageName(b, "c"))
 a∥b;c	CompoundExpression(DoubleVerticalBar(a, b), c)
 a∥b>>c	Put(DoubleVerticalBar(a, b), "c")
 a∥b/:c	TagSet(DoubleVerticalBar(a, b), c)
@@ -9513,7 +9513,7 @@ a∥b~c	!syntax@6: Operator ~ requires even number of arguments
 a∥b++c	DoubleVerticalBar(a, Times(Increment(b), c))
 a∥b?c	DoubleVerticalBar(a, PatternTest(b, c))
 a∥b<<c	!syntax@5: End-of-file not reached.
-a∥b::c	DoubleVerticalBar(a, MessageName(b, c))
+a∥b::c	DoubleVerticalBar(a, MessageName(b, "c"))
 a!=b;c	CompoundExpression(Unequal(a, b), c)
 a!=b>>c	Put(Unequal(a, b), "c")
 a!=b/:c	TagSet(Unequal(a, b), c)
@@ -9589,7 +9589,7 @@ a!=b~c	!syntax@7: Operator ~ requires even number of arguments
 a!=b++c	Unequal(a, Times(Increment(b), c))
 a!=b?c	Unequal(a, PatternTest(b, c))
 a!=b<<c	!syntax@6: End-of-file not reached.
-a!=b::c	Unequal(a, MessageName(b, c))
+a!=b::c	Unequal(a, MessageName(b, "c"))
 ab;c	CompoundExpression(UndirectedEdge(a, b), c)
 ab>>c	Put(UndirectedEdge(a, b), "c")
 ab/:c	TagSet(UndirectedEdge(a, b), c)
@@ -9665,7 +9665,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	UndirectedEdge(a, Times(Increment(b), c))
 ab?c	UndirectedEdge(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	UndirectedEdge(a, MessageName(b, c))
+ab::c	UndirectedEdge(a, MessageName(b, "c"))
 a⊎b;c	CompoundExpression(UnionPlus(a, b), c)
 a⊎b>>c	Put(UnionPlus(a, b), "c")
 a⊎b/:c	TagSet(UnionPlus(a, b), c)
@@ -9741,7 +9741,7 @@ a⊎b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊎b++c	UnionPlus(a, Times(Increment(b), c))
 a⊎b?c	UnionPlus(a, PatternTest(b, c))
 a⊎b<<c	!syntax@5: End-of-file not reached.
-a⊎b::c	UnionPlus(a, MessageName(b, c))
+a⊎b::c	UnionPlus(a, MessageName(b, "c"))
 a;;b;c	CompoundExpression(Span(a, b), c)
 a;;b>>c	Put(Span(a, b), "c")
 a;;b/:c	TagSet(Span(a, b), c)
@@ -9817,7 +9817,7 @@ a;;b~c	!syntax@7: Operator ~ requires even number of arguments
 a;;b++c	Span(a, Times(Increment(b), c))
 a;;b?c	Span(a, PatternTest(b, c))
 a;;b<<c	!syntax@6: End-of-file not reached.
-a;;b::c	Span(a, MessageName(b, c))
+a;;b::c	Span(a, MessageName(b, "c"))
 ab;c	!syntax@2: End-of-file not reached.
 ab>>c	!syntax@2: End-of-file not reached.
 ab/:c	!syntax@2: End-of-file not reached.
@@ -10045,7 +10045,7 @@ a⊕b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊕b++c	CirclePlus(a, Times(Increment(b), c))
 a⊕b?c	CirclePlus(a, PatternTest(b, c))
 a⊕b<<c	!syntax@5: End-of-file not reached.
-a⊕b::c	CirclePlus(a, MessageName(b, c))
+a⊕b::c	CirclePlus(a, MessageName(b, "c"))
 a⌣b;c	CompoundExpression(Cup(a, b), c)
 a⌣b>>c	Put(Cup(a, b), "c")
 a⌣b/:c	TagSet(Cup(a, b), c)
@@ -10121,7 +10121,7 @@ a⌣b~c	!syntax@6: Operator ~ requires even number of arguments
 a⌣b++c	Cup(a, Times(Increment(b), c))
 a⌣b?c	Cup(a, PatternTest(b, c))
 a⌣b<<c	!syntax@5: End-of-file not reached.
-a⌣b::c	Cup(a, MessageName(b, c))
+a⌣b::c	Cup(a, MessageName(b, "c"))
 a⌢b;c	CompoundExpression(Cap(a, b), c)
 a⌢b>>c	Put(Cap(a, b), "c")
 a⌢b/:c	TagSet(Cap(a, b), c)
@@ -10197,7 +10197,7 @@ a⌢b~c	!syntax@6: Operator ~ requires even number of arguments
 a⌢b++c	Cap(a, Times(Increment(b), c))
 a⌢b?c	Cap(a, PatternTest(b, c))
 a⌢b<<c	!syntax@5: End-of-file not reached.
-a⌢b::c	Cap(a, MessageName(b, c))
+a⌢b::c	Cap(a, MessageName(b, "c"))
 a∐b;c	CompoundExpression(Coproduct(a, b), c)
 a∐b>>c	Put(Coproduct(a, b), "c")
 a∐b/:c	TagSet(Coproduct(a, b), c)
@@ -10273,7 +10273,7 @@ a∐b~c	!syntax@6: Operator ~ requires even number of arguments
 a∐b++c	Coproduct(a, Times(Increment(b), c))
 a∐b?c	Coproduct(a, PatternTest(b, c))
 a∐b<<c	!syntax@5: End-of-file not reached.
-a∐b::c	Coproduct(a, MessageName(b, c))
+a∐b::c	Coproduct(a, MessageName(b, "c"))
 a≀b;c	CompoundExpression(VerticalTilde(a, b), c)
 a≀b>>c	Put(VerticalTilde(a, b), "c")
 a≀b/:c	TagSet(VerticalTilde(a, b), c)
@@ -10349,7 +10349,7 @@ a≀b~c	!syntax@6: Operator ~ requires even number of arguments
 a≀b++c	VerticalTilde(a, Times(Increment(b), c))
 a≀b?c	VerticalTilde(a, PatternTest(b, c))
 a≀b<<c	!syntax@5: End-of-file not reached.
-a≀b::c	VerticalTilde(a, MessageName(b, c))
+a≀b::c	VerticalTilde(a, MessageName(b, "c"))
 a∏b;c	!syntax@2: End-of-file not reached.
 a∏b>>c	!syntax@2: End-of-file not reached.
 a∏b/:c	!syntax@2: End-of-file not reached.
@@ -10501,7 +10501,7 @@ a⋆b~c	!syntax@6: Operator ~ requires even number of arguments
 a⋆b++c	Star(a, Times(Increment(b), c))
 a⋆b?c	Star(a, PatternTest(b, c))
 a⋆b<<c	!syntax@5: End-of-file not reached.
-a⋆b::c	Star(a, MessageName(b, c))
+a⋆b::c	Star(a, MessageName(b, "c"))
 a·b;c	CompoundExpression(CenterDot(a, b), c)
 a·b>>c	Put(CenterDot(a, b), "c")
 a·b/:c	TagSet(CenterDot(a, b), c)
@@ -10577,7 +10577,7 @@ a·b~c	!syntax@6: Operator ~ requires even number of arguments
 a·b++c	Times(CenterDot(a, Increment(b)), c)
 a·b?c	CenterDot(a, PatternTest(b, c))
 a·b<<c	!syntax@5: End-of-file not reached.
-a·b::c	CenterDot(a, MessageName(b, c))
+a·b::c	CenterDot(a, MessageName(b, "c"))
 a⊗b;c	CompoundExpression(CircleTimes(a, b), c)
 a⊗b>>c	Put(CircleTimes(a, b), "c")
 a⊗b/:c	TagSet(CircleTimes(a, b), c)
@@ -10653,7 +10653,7 @@ a⊗b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊗b++c	Times(CircleTimes(a, Increment(b)), c)
 a⊗b?c	CircleTimes(a, PatternTest(b, c))
 a⊗b<<c	!syntax@5: End-of-file not reached.
-a⊗b::c	CircleTimes(a, MessageName(b, c))
+a⊗b::c	CircleTimes(a, MessageName(b, "c"))
 a⋁b;c	CompoundExpression(Vee(a, b), c)
 a⋁b>>c	Put(Vee(a, b), "c")
 a⋁b/:c	TagSet(Vee(a, b), c)
@@ -10729,7 +10729,7 @@ a⋁b~c	!syntax@6: Operator ~ requires even number of arguments
 a⋁b++c	Times(Vee(a, Increment(b)), c)
 a⋁b?c	Vee(a, PatternTest(b, c))
 a⋁b<<c	!syntax@5: End-of-file not reached.
-a⋁b::c	Vee(a, MessageName(b, c))
+a⋁b::c	Vee(a, MessageName(b, "c"))
 a⋀b;c	CompoundExpression(Wedge(a, b), c)
 a⋀b>>c	Put(Wedge(a, b), "c")
 a⋀b/:c	TagSet(Wedge(a, b), c)
@@ -10805,7 +10805,7 @@ a⋀b~c	!syntax@6: Operator ~ requires even number of arguments
 a⋀b++c	Times(Wedge(a, Increment(b)), c)
 a⋀b?c	Wedge(a, PatternTest(b, c))
 a⋀b<<c	!syntax@5: End-of-file not reached.
-a⋀b::c	Wedge(a, MessageName(b, c))
+a⋀b::c	Wedge(a, MessageName(b, "c"))
 a⋄b;c	CompoundExpression(Diamond(a, b), c)
 a⋄b>>c	Put(Diamond(a, b), "c")
 a⋄b/:c	TagSet(Diamond(a, b), c)
@@ -10881,7 +10881,7 @@ a⋄b~c	!syntax@6: Operator ~ requires even number of arguments
 a⋄b++c	Times(Diamond(a, Increment(b)), c)
 a⋄b?c	Diamond(a, PatternTest(b, c))
 a⋄b<<c	!syntax@5: End-of-file not reached.
-a⋄b::c	Diamond(a, MessageName(b, c))
+a⋄b::c	Diamond(a, MessageName(b, "c"))
 a∖b;c	CompoundExpression(Backslash(a, b), c)
 a∖b>>c	Put(Backslash(a, b), "c")
 a∖b/:c	TagSet(Backslash(a, b), c)
@@ -10957,7 +10957,7 @@ a∖b~c	!syntax@6: Operator ~ requires even number of arguments
 a∖b++c	Times(Backslash(a, Increment(b)), c)
 a∖b?c	Backslash(a, PatternTest(b, c))
 a∖b<<c	!syntax@5: End-of-file not reached.
-a∖b::c	Backslash(a, MessageName(b, c))
+a∖b::c	Backslash(a, MessageName(b, "c"))
 a/b;c	CompoundExpression(Times(a, Power(b, -1)), c)
 a/b>>c	Put(Times(a, Power(b, -1)), "c")
 a/b/:c	TagSet(Times(a, Power(b, -1)), c)
@@ -11033,7 +11033,7 @@ a/b~c	!syntax@6: Operator ~ requires even number of arguments
 a/b++c	Times(Times(a, Power(Increment(b), -1)), c)
 a/b?c	Times(a, Power(PatternTest(b, c), -1))
 a/b<<c	!syntax@5: End-of-file not reached.
-a/b::c	Times(a, Power(MessageName(b, c), -1))
+a/b::c	Times(a, Power(MessageName(b, "c"), -1))
 a−b;c	!syntax@2: End-of-file not reached.
 a−b>>c	!syntax@2: End-of-file not reached.
 a−b/:c	!syntax@2: End-of-file not reached.
@@ -11185,7 +11185,7 @@ a-b~c	!syntax@6: Operator ~ requires even number of arguments
 a-b++c	Plus(a, Times(-1, Increment(b), c))
 a-b?c	Plus(a, Times(-1, PatternTest(b, c)))
 a-b<<c	!syntax@5: End-of-file not reached.
-a-b::c	Plus(a, Times(-1, MessageName(b, c)))
+a-b::c	Plus(a, Times(-1, MessageName(b, "c")))
 ab;c	CompoundExpression(PermutationProduct(a, b), c)
 ab>>c	Put(PermutationProduct(a, b), "c")
 ab/:c	TagSet(PermutationProduct(a, b), c)
@@ -11261,7 +11261,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	Times(PermutationProduct(a, Increment(b)), c)
 ab?c	PermutationProduct(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	PermutationProduct(a, MessageName(b, c))
+ab::c	PermutationProduct(a, MessageName(b, "c"))
 ab;c	CompoundExpression(TensorProduct(a, b), c)
 ab>>c	Put(TensorProduct(a, b), "c")
 ab/:c	TagSet(TensorProduct(a, b), c)
@@ -11337,7 +11337,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	Times(TensorProduct(a, Increment(b)), c)
 ab?c	TensorProduct(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	TensorProduct(a, MessageName(b, c))
+ab::c	TensorProduct(a, MessageName(b, "c"))
 ab;c	CompoundExpression(TensorWedge(a, b), c)
 ab>>c	Put(TensorWedge(a, b), "c")
 ab/:c	TagSet(TensorWedge(a, b), c)
@@ -11413,7 +11413,7 @@ ab~c	!syntax@6: Operator ~ requires even number of arguments
 ab++c	Times(TensorWedge(a, Increment(b)), c)
 ab?c	TensorWedge(a, PatternTest(b, c))
 ab<<c	!syntax@5: End-of-file not reached.
-ab::c	TensorWedge(a, MessageName(b, c))
+ab::c	TensorWedge(a, MessageName(b, "c"))
 a⨯b;c	CompoundExpression(Cross(a, b), c)
 a⨯b>>c	Put(Cross(a, b), "c")
 a⨯b/:c	TagSet(Cross(a, b), c)
@@ -11489,7 +11489,7 @@ a⨯b~c	!syntax@6: Operator ~ requires even number of arguments
 a⨯b++c	Times(Cross(a, Increment(b)), c)
 a⨯b?c	Cross(a, PatternTest(b, c))
 a⨯b<<c	!syntax@5: End-of-file not reached.
-a⨯b::c	Cross(a, MessageName(b, c))
+a⨯b::c	Cross(a, MessageName(b, "c"))
 a**b;c	CompoundExpression(NonCommutativeMultiply(a, b), c)
 a**b>>c	Put(NonCommutativeMultiply(a, b), "c")
 a**b/:c	TagSet(NonCommutativeMultiply(a, b), c)
@@ -11565,7 +11565,7 @@ a**b~c	!syntax@7: Operator ~ requires even number of arguments
 a**b++c	Times(NonCommutativeMultiply(a, Increment(b)), c)
 a**b?c	NonCommutativeMultiply(a, PatternTest(b, c))
 a**b<<c	!syntax@6: End-of-file not reached.
-a**b::c	NonCommutativeMultiply(a, MessageName(b, c))
+a**b::c	NonCommutativeMultiply(a, MessageName(b, "c"))
 a⊙b;c	CompoundExpression(CircleDot(a, b), c)
 a⊙b>>c	Put(CircleDot(a, b), "c")
 a⊙b/:c	TagSet(CircleDot(a, b), c)
@@ -11641,7 +11641,7 @@ a⊙b~c	!syntax@6: Operator ~ requires even number of arguments
 a⊙b++c	Times(CircleDot(a, Increment(b)), c)
 a⊙b?c	CircleDot(a, PatternTest(b, c))
 a⊙b<<c	!syntax@5: End-of-file not reached.
-a⊙b::c	CircleDot(a, MessageName(b, c))
+a⊙b::c	CircleDot(a, MessageName(b, "c"))
 a∘b;c	CompoundExpression(SmallCircle(a, b), c)
 a∘b>>c	Put(SmallCircle(a, b), "c")
 a∘b/:c	TagSet(SmallCircle(a, b), c)
@@ -11717,7 +11717,7 @@ a∘b~c	!syntax@6: Operator ~ requires even number of arguments
 a∘b++c	Times(SmallCircle(a, Increment(b)), c)
 a∘b?c	SmallCircle(a, PatternTest(b, c))
 a∘b<<c	!syntax@5: End-of-file not reached.
-a∘b::c	SmallCircle(a, MessageName(b, c))
+a∘b::c	SmallCircle(a, MessageName(b, "c"))
 ab;c	!syntax@2: End-of-file not reached.
 ab>>c	!syntax@2: End-of-file not reached.
 ab/:c	!syntax@2: End-of-file not reached.
@@ -12097,7 +12097,7 @@ a↑b~c	!syntax@6: Operator ~ requires even number of arguments
 a↑b++c	Times(UpArrow(a, Increment(b)), c)
 a↑b?c	UpArrow(a, PatternTest(b, c))
 a↑b<<c	!syntax@5: End-of-file not reached.
-a↑b::c	UpArrow(a, MessageName(b, c))
+a↑b::c	UpArrow(a, MessageName(b, "c"))
 a^b;c	CompoundExpression(Power(a, b), c)
 a^b>>c	Put(Power(a, b), "c")
 a^b/:c	TagSet(Power(a, b), c)
@@ -12173,7 +12173,7 @@ a^b~c	!syntax@6: Operator ~ requires even number of arguments
 a^b++c	Times(Power(a, Increment(b)), c)
 a^b?c	Power(a, PatternTest(b, c))
 a^b<<c	!syntax@5: End-of-file not reached.
-a^b::c	Power(a, MessageName(b, c))
+a^b::c	Power(a, MessageName(b, "c"))
 a<>b;c	CompoundExpression(StringJoin(a, b), c)
 a<>b>>c	Put(StringJoin(a, b), "c")
 a<>b/:c	TagSet(StringJoin(a, b), c)
@@ -12249,7 +12249,7 @@ a<>b~c	!syntax@7: Operator ~ requires even number of arguments
 a<>b++c	Times(StringJoin(a, Increment(b)), c)
 a<>b?c	StringJoin(a, PatternTest(b, c))
 a<>b<<c	!syntax@6: End-of-file not reached.
-a<>b::c	StringJoin(a, MessageName(b, c))
+a<>b::c	StringJoin(a, MessageName(b, "c"))
 a//@b;c	CompoundExpression(MapAll(a, b), c)
 a//@b>>c	Put(MapAll(a, b), "c")
 a//@b/:c	TagSet(MapAll(a, b), c)
@@ -12325,7 +12325,7 @@ a//@b~c	!syntax@8: Operator ~ requires even number of arguments
 a//@b++c	Times(MapAll(a, Increment(b)), c)
 a//@b?c	MapAll(a, PatternTest(b, c))
 a//@b<<c	!syntax@7: End-of-file not reached.
-a//@b::c	MapAll(a, MessageName(b, c))
+a//@b::c	MapAll(a, MessageName(b, "c"))
 a@b;c	CompoundExpression(a(b), c)
 a@b>>c	Put(a(b), "c")
 a@b/:c	TagSet(a(b), c)
@@ -12401,7 +12401,7 @@ a@b~c	!syntax@6: Operator ~ requires even number of arguments
 a@b++c	Times(a(Increment(b)), c)
 a@b?c	a(PatternTest(b, c))
 a@b<<c	!syntax@5: End-of-file not reached.
-a@b::c	a(MessageName(b, c))
+a@b::c	a(MessageName(b, "c"))
 a/*b;c	CompoundExpression(RightComposition(a, b), c)
 a/*b>>c	Put(RightComposition(a, b), "c")
 a/*b/:c	TagSet(RightComposition(a, b), c)
@@ -12477,7 +12477,7 @@ a/*b~c	!syntax@7: Operator ~ requires even number of arguments
 a/*b++c	Times(RightComposition(a, Increment(b)), c)
 a/*b?c	RightComposition(a, PatternTest(b, c))
 a/*b<<c	!syntax@6: End-of-file not reached.
-a/*b::c	RightComposition(a, MessageName(b, c))
+a/*b::c	RightComposition(a, MessageName(b, "c"))
 a@*b;c	CompoundExpression(Composition(a, b), c)
 a@*b>>c	Put(Composition(a, b), "c")
 a@*b/:c	TagSet(Composition(a, b), c)
@@ -12553,7 +12553,7 @@ a@*b~c	!syntax@7: Operator ~ requires even number of arguments
 a@*b++c	Times(Composition(a, Increment(b)), c)
 a@*b?c	Composition(a, PatternTest(b, c))
 a@*b<<c	!syntax@6: End-of-file not reached.
-a@*b::c	Composition(a, MessageName(b, c))
+a@*b::c	Composition(a, MessageName(b, "c"))
 a~b;c	!syntax@4: Operator ~ requires even number of arguments
 a~b>>c	!syntax@5: Operator ~ requires even number of arguments
 a~b/:c	!syntax@5: Operator ~ requires even number of arguments
@@ -12705,7 +12705,7 @@ a++b@*c	Times(Increment(a), Composition(b, c))
 a++b~c	!syntax@7: Operator ~ requires even number of arguments
 a++b?c	Times(Increment(a), PatternTest(b, c))
 a++b<<c	!syntax@6: End-of-file not reached.
-a++b::c	Times(Increment(a), MessageName(b, c))
+a++b::c	Times(Increment(a), MessageName(b, "c"))
 a?b;c	CompoundExpression(PatternTest(a, b), c)
 a?b>>c	Put(PatternTest(a, b), "c")
 a?b/:c	TagSet(PatternTest(a, b), c)
@@ -12781,7 +12781,7 @@ a?b@*c	Composition(PatternTest(a, b), c)
 a?b~c	!syntax@6: Operator ~ requires even number of arguments
 a?b++c	Times(Increment(PatternTest(a, b)), c)
 a?b<<c	!syntax@5: End-of-file not reached.
-a?b::c	PatternTest(a, MessageName(b, c))
+a?b::c	PatternTest(a, MessageName(b, "c"))
 a<<b;c	!syntax@3: End-of-file not reached.
 a<<b>>c	!syntax@3: End-of-file not reached.
 a<<b/:c	!syntax@3: End-of-file not reached.
@@ -12858,79 +12858,79 @@ a<<b~c	!syntax@3: End-of-file not reached.
 a<<b++c	!syntax@3: End-of-file not reached.
 a<<b?c	!syntax@3: End-of-file not reached.
 a<<b::c	!syntax@3: End-of-file not reached.
-a::b;c	CompoundExpression(MessageName(a, b), c)
-a::b>>c	Put(MessageName(a, b), "c")
-a::b/:c	TagSet(MessageName(a, b), c)
-a::b∴c	Therefore(MessageName(a, b), c)
-a::bc	VerticalSeparator(MessageName(a, b), c)
-a::b//c	c(MessageName(a, b))
-a::b∶c	Colon(MessageName(a, b), c)
-a::b&c	Times(Function(MessageName(a, b)), c)
-a::b*=c	TimesBy(MessageName(a, b), c)
-a::b/.c	ReplaceAll(MessageName(a, b), c)
-a::b->c	Rule(MessageName(a, b), c)
-a::b<->c	TwoWayRule(MessageName(a, b), c)
-a::b/;c	Condition(MessageName(a, b), c)
-a::b~~c	StringExpression(MessageName(a, b), c)
+a::b;c	CompoundExpression(MessageName(a, "b"), c)
+a::b>>c	Put(MessageName(a, "b"), "c")
+a::b/:c	TagSet(MessageName(a, "b"), c)
+a::b∴c	Therefore(MessageName(a, "b"), c)
+a::bc	VerticalSeparator(MessageName(a, "b"), c)
+a::b//c	c(MessageName(a, "b"))
+a::b∶c	Colon(MessageName(a, "b"), c)
+a::b&c	Times(Function(MessageName(a, "b")), c)
+a::b*=c	TimesBy(MessageName(a, "b"), c)
+a::b/.c	ReplaceAll(MessageName(a, "b"), c)
+a::b->c	Rule(MessageName(a, "b"), c)
+a::b<->c	TwoWayRule(MessageName(a, "b"), c)
+a::b/;c	Condition(MessageName(a, "b"), c)
+a::b~~c	StringExpression(MessageName(a, "b"), c)
 a::b:c	MessageName(a, Pattern(b, c))
-a::b|c	Alternatives(MessageName(a, b), c)
-a::b..c	Times(Repeated(MessageName(a, b)), c)
-a::b∍c	SuchThat(MessageName(a, b), c)
-a::b⊢c	RightTee(MessageName(a, b), c)
-a::b⥰c	RoundImplies(MessageName(a, b), c)
-a::bc	Conditioned(MessageName(a, b), c)
-a::b⊥c	UpTee(MessageName(a, b), c)
-a::bc	Implies(MessageName(a, b), c)
-a::b⧦c	Equivalent(MessageName(a, b), c)
-a::b||c	Or(MessageName(a, b), c)
-a::b⊻c	Xor(MessageName(a, b), c)
-a::b&&c	And(MessageName(a, b), c)
-a::b!c	Times(Factorial(MessageName(a, b)), c)
+a::b|c	Alternatives(MessageName(a, "b"), c)
+a::b..c	Times(Repeated(MessageName(a, "b")), c)
+a::b∍c	SuchThat(MessageName(a, "b"), c)
+a::b⊢c	RightTee(MessageName(a, "b"), c)
+a::b⥰c	RoundImplies(MessageName(a, "b"), c)
+a::bc	Conditioned(MessageName(a, "b"), c)
+a::b⊥c	UpTee(MessageName(a, "b"), c)
+a::bc	Implies(MessageName(a, "b"), c)
+a::b⧦c	Equivalent(MessageName(a, "b"), c)
+a::b||c	Or(MessageName(a, "b"), c)
+a::b⊻c	Xor(MessageName(a, "b"), c)
+a::b&&c	And(MessageName(a, "b"), c)
+a::b!c	Times(Factorial(MessageName(a, "b")), c)
 a::b∀c	!syntax@5: End-of-file not reached.
-a::b∈c	Element(MessageName(a, b), c)
-a::b←c	LeftArrow(MessageName(a, b), c)
-a::b∥c	DoubleVerticalBar(MessageName(a, b), c)
-a::b!=c	Unequal(MessageName(a, b), c)
-a::bc	UndirectedEdge(MessageName(a, b), c)
-a::b⊎c	UnionPlus(MessageName(a, b), c)
-a::b;;c	Span(MessageName(a, b), c)
+a::b∈c	Element(MessageName(a, "b"), c)
+a::b←c	LeftArrow(MessageName(a, "b"), c)
+a::b∥c	DoubleVerticalBar(MessageName(a, "b"), c)
+a::b!=c	Unequal(MessageName(a, "b"), c)
+a::bc	UndirectedEdge(MessageName(a, "b"), c)
+a::b⊎c	UnionPlus(MessageName(a, "b"), c)
+a::b;;c	Span(MessageName(a, "b"), c)
 a::bc	!syntax@5: End-of-file not reached.
 a::b∑c	!syntax@5: End-of-file not reached.
-a::b⊕c	CirclePlus(MessageName(a, b), c)
-a::b⌣c	Cup(MessageName(a, b), c)
-a::b⌢c	Cap(MessageName(a, b), c)
-a::b∐c	Coproduct(MessageName(a, b), c)
-a::b≀c	VerticalTilde(MessageName(a, b), c)
+a::b⊕c	CirclePlus(MessageName(a, "b"), c)
+a::b⌣c	Cup(MessageName(a, "b"), c)
+a::b⌢c	Cap(MessageName(a, "b"), c)
+a::b∐c	Coproduct(MessageName(a, "b"), c)
+a::b≀c	VerticalTilde(MessageName(a, "b"), c)
 a::b∏c	!syntax@5: End-of-file not reached.
-a::b⋆c	Star(MessageName(a, b), c)
-a::b·c	CenterDot(MessageName(a, b), c)
-a::b⊗c	CircleTimes(MessageName(a, b), c)
-a::b⋁c	Vee(MessageName(a, b), c)
-a::b⋀c	Wedge(MessageName(a, b), c)
-a::b⋄c	Diamond(MessageName(a, b), c)
-a::b∖c	Backslash(MessageName(a, b), c)
-a::b/c	Times(Power(c, -1), MessageName(a, b))
+a::b⋆c	Star(MessageName(a, "b"), c)
+a::b·c	CenterDot(MessageName(a, "b"), c)
+a::b⊗c	CircleTimes(MessageName(a, "b"), c)
+a::b⋁c	Vee(MessageName(a, "b"), c)
+a::b⋀c	Wedge(MessageName(a, "b"), c)
+a::b⋄c	Diamond(MessageName(a, "b"), c)
+a::b∖c	Backslash(MessageName(a, "b"), c)
+a::b/c	Times(Power(c, -1), MessageName(a, "b"))
 a::b−c	!syntax@5: End-of-file not reached.
-a::b-c	Plus(MessageName(a, b), Times(-1, c))
-a::bc	PermutationProduct(MessageName(a, b), c)
-a::bc	TensorProduct(MessageName(a, b), c)
-a::bc	TensorWedge(MessageName(a, b), c)
-a::b⨯c	Cross(MessageName(a, b), c)
-a::b**c	NonCommutativeMultiply(MessageName(a, b), c)
-a::b⊙c	CircleDot(MessageName(a, b), c)
-a::b∘c	SmallCircle(MessageName(a, b), c)
+a::b-c	Plus(MessageName(a, "b"), Times(-1, c))
+a::bc	PermutationProduct(MessageName(a, "b"), c)
+a::bc	TensorProduct(MessageName(a, "b"), c)
+a::bc	TensorWedge(MessageName(a, "b"), c)
+a::b⨯c	Cross(MessageName(a, "b"), c)
+a::b**c	NonCommutativeMultiply(MessageName(a, "b"), c)
+a::b⊙c	CircleDot(MessageName(a, "b"), c)
+a::b∘c	SmallCircle(MessageName(a, "b"), c)
 a::bc	!syntax@5: End-of-file not reached.
 a::b▫c	!syntax@5: End-of-file not reached.
 a::b∂c	!syntax@5: End-of-file not reached.
 a::b√c	!syntax@5: End-of-file not reached.
-a::b↑c	UpArrow(MessageName(a, b), c)
-a::b^c	Power(MessageName(a, b), c)
-a::b<>c	StringJoin(MessageName(a, b), c)
-a::b//@c	MapAll(MessageName(a, b), c)
-a::b@c	MessageName(a, b)[c]
-a::b/*c	RightComposition(MessageName(a, b), c)
-a::b@*c	Composition(MessageName(a, b), c)
+a::b↑c	UpArrow(MessageName(a, "b"), c)
+a::b^c	Power(MessageName(a, "b"), c)
+a::b<>c	StringJoin(MessageName(a, "b"), c)
+a::b//@c	MapAll(MessageName(a, "b"), c)
+a::b@c	MessageName(a, "b")[c]
+a::b/*c	RightComposition(MessageName(a, "b"), c)
+a::b@*c	Composition(MessageName(a, "b"), c)
 a::b~c	!syntax@7: Operator ~ requires even number of arguments
-a::b++c	Times(Increment(MessageName(a, b)), c)
-a::b?c	PatternTest(MessageName(a, b), c)
+a::b++c	Times(Increment(MessageName(a, "b")), c)
+a::b?c	PatternTest(MessageName(a, "b"), c)
 a::b<<c	!syntax@6: End-of-file not reached.

@@ -385,6 +385,61 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSkellamDistribution() {
+    check("{PDF(SkellamDistribution(3, 2), 1), PDF(SkellamDistribution(3, 2), x)}", //
+        "{(Sqrt(3/2)*BesselI(1,2*Sqrt(6)))/E^5,((3/2)^(x/2)*BesselI(x,2*Sqrt(6)))/E^5}");
+    // a number which is no integer has probability 0
+    check("PDF(SkellamDistribution(3, 2), {1/2, 2.0})", //
+        "{0,0.160071}");
+    // for x >= 0 the order of MarcumQ is an integer <= 0
+    check("CDF(SkellamDistribution(3, 2), x)", //
+        "1-MarcumQ(-Floor(x),Sqrt(6),2)");
+    check("{CDF(SkellamDistribution(3, 2), -3/2), CDF(SkellamDistribution(3, 2), 5/2)}", //
+        "{1-MarcumQ(2,Sqrt(6),2),1-MarcumQ(-2,Sqrt(6),2)}");
+    check("N(CDF(SkellamDistribution(3, 2), {-1, 0, 2}))", //
+        "{0.246989,0.414711,0.757805}");
+    check("CDF(SkellamDistribution(2.5, 4.0), {-2, 0.5})", //
+        "{0.493347,0.787172}");
+    check("Probability(x <= 0, x \\[Distributed] SkellamDistribution(3, 2))", //
+        "1-MarcumQ(0,Sqrt(6),2)");
+    // the reflection MarcumQ(m, a, b) = 1 - MarcumQ(1-m, b, a) for integers m <= 0
+    check("{MarcumQ(-1, 1.5, 0.75) + MarcumQ(2, 0.75, 1.5), MarcumQ(0, -2.0, 1.0, 3.0), "
+        + "MarcumQ(0, 2.0, 1.0) - MarcumQ(0, 2.0, 3.0), MarcumQ(-1/2, 1.0, 2.0)}", //
+        "{1.0,0.617709,0.617709,MarcumQ(-0.5,1.0,2.0)}");
+    check("N(Sum(PDF(SkellamDistribution(3, 2), k), {k, -40, 2}))", //
+        "0.757805");
+    // X and -Y have the same distribution for Y ~ SkellamDistribution(mu2, mu1)
+    check("N(CDF(SkellamDistribution(3, 2), 1) + CDF(SkellamDistribution(2, 3), -2))", //
+        "1.0");
+    check("{Mean(SkellamDistribution(a, b)), Variance(SkellamDistribution(a, b)), "
+        + "Skewness(SkellamDistribution(a, b)), Kurtosis(SkellamDistribution(a, b))}", //
+        "{a-b,a+b,(a-b)/(a+b)^(3/2),3+1/(a+b)}");
+    check("{Moment(SkellamDistribution(3, 2), 6), NExpectation(x^6, x \\[Distributed] "
+        + "SkellamDistribution(3, 2)), CentralMoment(SkellamDistribution(3, 2), 4)}", //
+        "{3867,3867.0,80}");
+    check("CharacteristicFunction(SkellamDistribution(a, b), t)", //
+        "E^(b*(-1+E^(-I*t))+a*(-1+E^(I*t)))");
+    // the support is all the integers
+    check("InverseCDF(SkellamDistribution(3, 2), {0, 0.1, 1/2, 0.9, 1})", //
+        "{-Infinity,-2,1,4,Infinity}");
+    check("InverseCDF(SkellamDistribution(40, 70), 0.25)", //
+        "-37");
+    check("NProbability(x > 2, x \\[Distributed] SkellamDistribution(3, 2))", //
+        "0.242195");
+    check("Union(IntegerQ /@ RandomVariate(SkellamDistribution(3, 2), 20))", //
+        "{True}");
+    check("{Median(SkellamDistribution(3, 2)), Median(SkellamDistribution(a, b))}", //
+        "{1,Median(SkellamDistribution(a,b))}");
+    check("{DistributionParameterQ(SkellamDistribution(3, -1)), PDF(SkellamDistribution(3, -1), 1)}", //
+        "{False,PDF(SkellamDistribution(3,-1),1)}");
+    // SkellamDistribution::posprm and SkellamDistribution::argr
+    check("{Check(DistributionParameterQ(SkellamDistribution(3, 0)), failed), "
+        + "Check(PDF(SkellamDistribution(-1, 2), 1), failed), "
+        + "Check(SkellamDistribution(3), failed)}", //
+        "{failed,failed,failed}");
+  }
+
+  @Test
   public void testHyperexponentialDistribution() {
     check("{Mean(HyperexponentialDistribution({1/3, 2/3}, {1, 4})), Variance(HyperexponentialDistribution({1/3, 2/3}, {1, 4}))}", //
         "{1/2,1/2}");

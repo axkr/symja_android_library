@@ -71,6 +71,8 @@ public enum Extension {
   WEBP, //
   /** WXF format */
   WXF,
+  /** XML text, imported as symbolic XML */
+  XML,
   /**
    * Excel workbook. Read only - the vendored Tablesaw fork in <code>matheclipse-dataset</code> has
    * an <code>XlsxReader</code> but no writer.

@@ -1685,28 +1685,24 @@ public class RootsFunctions {
       // the solver's tests are absolute: the variable is scaled so that the roots are of the size
       // 1 on average, and the coefficients so that the largest is of the size 1. Both factors are
       // powers of 2, which scale without rounding.
-      int scaleExponent = rootScaleExponent(coefficients);
-      double[] scaled = scaledCoefficients(coefficients, scaleExponent);
-      if (scaled == null) {
-        // the scaling over- or underflows: solve the polynomial as it is
-        scaleExponent = 0;
-        scaled = coefficients;
+      org.hipparchus.complex.Complex[] roots =
+          scaledLaguerreRoots(coefficients, rootScaleExponent(coefficients));
+      double error = roots == null ? Double.POSITIVE_INFINITY : backwardError(coefficients, roots);
+      if (!(error <= MAX_BACKWARD_ERROR)) {
+        // a root much smaller than the others, like the one of a constant coefficient of the size
+        // 10^-69, makes the average size of the roots too small for the others: they are found
+        // with the scale of the largest roots
+        final int largest = largestRootScaleExponent(coefficients);
+        if (roots == null || largest != rootScaleExponent(coefficients)) {
+          org.hipparchus.complex.Complex[] other = scaledLaguerreRoots(coefficients, largest);
+          if (other != null && backwardError(coefficients, other) < error) {
+            roots = other;
+          }
+        }
       }
-      LaguerreSolver solver = new LaguerreSolver(Config.DEFAULT_ROOTS_CHOP_DELTA);
-      // see https://github.com/Hipparchus-Math/hipparchus/issues/177 for initial value
-      // https://stackoverflow.com/q/65960318
-      org.hipparchus.complex.Complex[] roots = solver.solveAllComplex(scaled, 10_000, 1.0);
       if (roots == null) {
         return null;
       }
-      if (scaleExponent != 0) {
-        for (int i = 0; i < roots.length; i++) {
-          roots[i] = new org.hipparchus.complex.Complex(
-              Math.scalb(roots[i].getReal(), scaleExponent),
-              Math.scalb(roots[i].getImaginary(), scaleExponent));
-        }
-      }
-      polishRoots(coefficients, roots);
       symmetricConjugates(roots);
       return roots;
     } catch (MathRuntimeException mre) {
@@ -1714,6 +1710,93 @@ public class RootsFunctions {
       // org.hipparchus.exception.MathIllegalStateException: maximal count (100,000) exceeded
     }
     return null;
+  }
+
+  /**
+   * The largest backward error of an approximate root which is still taken as a root: the value of
+   * the polynomial at it relative to the sum of the moduli of its terms there.
+   */
+  private static final double MAX_BACKWARD_ERROR = 1.0e-8;
+
+  /**
+   * The roots found by Laguerre's method for the variable scaled by <code>2^scaleExponent</code>,
+   * polished with Newton steps on the polynomial itself.
+   *
+   * @return <code>null</code> if the solver couldn't find the roots
+   */
+  private static org.hipparchus.complex.Complex[] scaledLaguerreRoots(double[] coefficients,
+      int scaleExponent) {
+    double[] scaled = scaledCoefficients(coefficients, scaleExponent);
+    if (scaled == null) {
+      // the scaling over- or underflows: solve the polynomial as it is
+      scaleExponent = 0;
+      scaled = coefficients;
+    }
+    LaguerreSolver solver = new LaguerreSolver(Config.DEFAULT_ROOTS_CHOP_DELTA);
+    // see https://github.com/Hipparchus-Math/hipparchus/issues/177 for initial value
+    // https://stackoverflow.com/q/65960318
+    org.hipparchus.complex.Complex[] roots = solver.solveAllComplex(scaled, 10_000, 1.0);
+    if (roots == null) {
+      return null;
+    }
+    if (scaleExponent != 0) {
+      for (int i = 0; i < roots.length; i++) {
+        roots[i] = new org.hipparchus.complex.Complex(
+            Math.scalb(roots[i].getReal(), scaleExponent),
+            Math.scalb(roots[i].getImaginary(), scaleExponent));
+      }
+    }
+    polishRoots(coefficients, roots);
+    return roots;
+  }
+
+  /**
+   * The largest backward error of the <code>roots</code>: the value of the polynomial at a root
+   * relative to the sum of the moduli of its terms there. A root of the polynomial has an error of
+   * the size of the machine epsilon.
+   */
+  private static double backwardError(double[] coefficients,
+      org.hipparchus.complex.Complex[] roots) {
+    double worst = 0.0;
+    for (org.hipparchus.complex.Complex z : roots) {
+      final double modulus = z.norm();
+      double sum = 0.0;
+      double power = 1.0;
+      for (int k = 0; k < coefficients.length; k++) {
+        sum += Math.abs(coefficients[k]) * power;
+        power *= modulus;
+      }
+      final double value = hornerWithDerivative(coefficients, z)[0].norm();
+      if (!Double.isFinite(value) || !Double.isFinite(sum)) {
+        return Double.POSITIVE_INFINITY;
+      }
+      if (sum > 0.0) {
+        worst = Math.max(worst, value / sum);
+      }
+    }
+    return worst;
+  }
+
+  /**
+   * The exponent of the power of 2 next to Fujiwara's bound <code>max |a_k/a_n|^(1/(n-k))</code>,
+   * which is of the size of the largest root.
+   */
+  private static int largestRootScaleExponent(double[] coefficients) {
+    int high = coefficients.length - 1;
+    while (high >= 0 && coefficients[high] == 0.0) {
+      high--;
+    }
+    double log2 = Double.NEGATIVE_INFINITY;
+    for (int k = 0; k < high; k++) {
+      if (coefficients[k] != 0.0) {
+        log2 = Math.max(log2, (Math.log(Math.abs(coefficients[k]))
+            - Math.log(Math.abs(coefficients[high]))) / Math.log(2.0) / (high - k));
+      }
+    }
+    if (!Double.isFinite(log2)) {
+      return 0;
+    }
+    return (int) Math.round(log2);
   }
 
   /**

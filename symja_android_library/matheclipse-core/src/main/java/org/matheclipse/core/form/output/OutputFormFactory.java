@@ -53,6 +53,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.fastutil.ints.IntList;
 import org.matheclipse.parser.client.Characters;
@@ -327,7 +328,7 @@ public class OutputFormFactory {
       final String zero = fInputForm ? d.fullFormString() : convertDoubleToFormattedString(0.0);
       // A summand needs the "+" that the code below writes for a non-negative number. The output
       // form prints a zero as 0.0 whatever its sign, so the sign of the printed string decides,
-      // not d.isNegative(): -1.0E-200*y prints as +0.0*y. The input form keeps the sign in
+      // not d.isNegative(): -0.0*y prints as +0.0*y. The input form keeps the sign in
       // fullFormString(), and a leading "-" separates the summand by itself.
       if (caller == PLUS_CALL && !zero.startsWith("-")) {
         append(buf, fInputForm ? " + " : "+");
@@ -2310,6 +2311,27 @@ public class OutputFormFactory {
         int functionID = head.ordinal();
         if (functionID > ID.UNKNOWN) {
           switch (functionID) {
+            case ID.TagSet:
+            case ID.TagSetDelayed:
+              // f /: lhs = rhs - the tag and the left side are one operator, the assignment another
+              if (list.isAST3()) {
+                final boolean parens = precedence > Precedence.TAGSET;
+                if (parens) {
+                  append(buf, "(");
+                }
+                convert(buf, list.arg1(), Precedence.TAGSET + 1, false);
+                append(buf, "/:");
+                convert(buf, list.arg2(), Precedence.TAGSET + 1, false);
+                append(buf, list.isAST(S.TagSet) ? "=" : ":=");
+                convert(buf, list.arg3(), Precedence.TAGSET, false);
+                if (parens) {
+                  append(buf, ")");
+                }
+                return;
+              }
+              // TagSet(a, b, c, d) has no operator form
+              convertAST(buf, list);
+              return;
             case ID.TwoWayRule:
             case ID.UndirectedEdge:
               if (list.isAST2()) {
@@ -2329,9 +2351,17 @@ public class OutputFormFactory {
               break;
             case ID.DirectedEdge:
               if (list.isAST2()) {
-                convert(buf, list.arg1(), Integer.MIN_VALUE, false);
+                if (Precedence.RULE < precedence) {
+                  append(buf, "(");
+                }
+                // printed like a rule, the operator groups to the right: (a->b)->c and
+                // (a:>b)->c keep their parentheses
+                convert(buf, list.arg1(), Precedence.RULE + 1, false);
                 buf.append("->");
-                convert(buf, list.arg2(), Integer.MIN_VALUE, false);
+                convert(buf, list.arg2(), Precedence.RULE, false);
+                if (Precedence.RULE < precedence) {
+                  append(buf, ")");
+                }
                 return;
               }
               break;
@@ -2715,6 +2745,10 @@ public class OutputFormFactory {
 
   private boolean convertInequality(final Appendable buf, final IAST inequality,
       final int precedence) throws IOException {
+    if (inequality.size() < 4 || inequality.size() % 2 != 0) {
+      // only an odd number of at least 3 arguments is an operator chain
+      return false;
+    }
     StringBuilder tempBuffer = new StringBuilder();
     if (Precedence.EQUAL < precedence) {
       append(tempBuffer, "(");
@@ -2767,6 +2801,47 @@ public class OutputFormFactory {
   }
 
   // CPD-OFF operator dispatch of form factories without a common base
+  /**
+   * <code>MessageName(f, "usage")</code> prints as <code>f::usage</code>: the parser reads the tags
+   * after <code>::</code> as strings, so a tag with the syntax of a name is printed without quotes.
+   *
+   * @return <code>false</code> if a tag isn't such a string
+   */
+  private boolean convertMessageName(final Appendable buf, final IAST list,
+      final InfixOperator oper, final int precedence) throws IOException {
+    for (int i = 2; i < list.size(); i++) {
+      if (!(list.get(i) instanceof IStringX) || !isMessageTagName(list.get(i).toString())) {
+        return false;
+      }
+    }
+    if (oper.getPrecedence() < precedence) {
+      append(buf, "(");
+    }
+    convert(buf, list.arg1(), oper.getPrecedence(), false);
+    for (int i = 2; i < list.size(); i++) {
+      append(buf, "::");
+      append(buf, list.get(i).toString());
+    }
+    if (oper.getPrecedence() < precedence) {
+      append(buf, ")");
+    }
+    return true;
+  }
+
+  /** A letter or <code>$</code> followed by letters, digits or <code>$</code>. */
+  private static boolean isMessageTagName(String tag) {
+    if (tag.isEmpty()) {
+      return false;
+    }
+    for (int i = 0; i < tag.length(); i++) {
+      final char ch = tag.charAt(i);
+      if (!(Character.isLetter(ch) || ch == '$' || (i > 0 && Character.isDigit(ch)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private boolean convertOperator(final Operator operator, final IAST list, final Appendable buf,
       final int precedence, ISymbol head) throws IOException {
     if ((operator instanceof PrefixOperator) && (list.isAST1())) {
@@ -2787,6 +2862,9 @@ public class OutputFormFactory {
         return true;
       } else if (list.isPower()) {
         convertPowerOperator(buf, list, infixOperator, precedence);
+        return true;
+      } else if (head == S.MessageName && convertMessageName(buf, list, infixOperator,
+          precedence)) {
         return true;
       } else if (list.isAST(S.Apply)) {
         if (list.size() == 3) {

@@ -644,4 +644,41 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
     check("ClearAll(cnt)", //
         "");
   }
+
+  @Test
+  public void testDiscreteVariables() {
+    // the slope a changes sign at every whole t and is constant in between
+    check("s = NDSolve({x'(t) == a(t), x(0) == 0, a(0) == 1, "
+        + "WhenEvent(Mod(t, 1) == 0, a(t) -> -a(t))}, {x, a}, {t, 0, 3}, "
+        + "DiscreteVariables -> {a}); {x(0.5), x(1.5), x(2.5), a(0.5), a(1.5)} /. s", //
+        "{{0.5,0.5,0.5,1.0,-1.0}}");
+    // a discrete variable which isn't asked for is left out of the result
+    check("s = NDSolve({x'(t) == a(t), x(0) == 0, a(0) == 1, WhenEvent(x(t) == 3/4, a(t) -> 0)}, "
+        + "x, {t, 0, 3}, DiscreteVariables -> a); {x(1/2), x(2), Length(s(1))} /. s", //
+        "{{0.5,0.75,1}}");
+    check("NDSolveValue({x'(t) == a(t), x(0) == 0, a(0) == 2, WhenEvent(t == 1, a(t) -> -1)}, "
+        + "x(3), {t, 0, 3}, DiscreteVariables -> {a(t)}) // Chop", //
+        "0");
+    // at the time of an event the discrete variable has its new value
+    check("s = NDSolve({x'(t) == a(t), x(0) == 0, a(0) == 1, WhenEvent(t == 1, a(t) -> 3)}, "
+        + "{x, a}, {t, 0, 2}, DiscreteVariables -> {a}); {a(0.5), a(1), a(1.5), x(2)} /. s", //
+        "{{1.0,3.0,3.0,4.0}}");
+    // an event at the end of the range acts there too
+    check("s = NDSolve({x'(t) == a(t), x(0) == 0, a(0) == 1, "
+        + "WhenEvent(Mod(t, 1) == 0, a(t) -> -a(t))}, {x, a}, {t, 0, 3}, "
+        + "DiscreteVariables -> {a}); {x(3), a(3), a(2), a(1)} /. s", //
+        "{{1.0,-1.0,1.0,-1.0}}");
+    check("s = NDSolve({x'(t) == a(t), x(0) == 0, a(0) == 1, WhenEvent(t == 2, a(t) -> 5)}, "
+        + "{x, a}, {t, 0, 2}, DiscreteVariables -> {a}); {x(2), a(2), a(1.9)} /. s", //
+        "{{2.0,5.0,1.0}}");
+    // a built-in symbol is no discrete variable
+    check("NDSolve({x'(t) == x(t), x(0) == 1}, x, {t, 0, 1}, DiscreteVariables -> {Sin})", //
+        "NDSolve({x'(t)==x(t),x(0)==1},x,{t,0,1},DiscreteVariables->{Sin})");
+    // a discrete variable needs an initial value
+    check("NDSolve({x'(t) == a(t), x(0) == 0, WhenEvent(t == 1, a(t) -> -1)}, x, {t, 0, 2}, "
+        + "DiscreteVariables -> {a})", //
+        "NDSolve({x'(t)==a(t),x(0)==0,WhenEvent(t==1,a(t)->-1)},x,{t,0,2},DiscreteVariables->{a})");
+    check("MemberQ(Options(NDSolve)[[All, 1]], DiscreteVariables)", //
+        "True");
+  }
 }

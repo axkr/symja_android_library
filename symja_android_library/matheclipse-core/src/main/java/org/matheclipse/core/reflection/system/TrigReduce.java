@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import static org.matheclipse.core.expression.F.Cos;
 import static org.matheclipse.core.expression.F.Cosh;
 import static org.matheclipse.core.expression.F.Sin;
@@ -62,6 +63,14 @@ public class TrigReduce extends AbstractEvaluator {
   static class TrigReduceVisitor extends VisitorExpr {
     final EvalEngine fEngine;
 
+    /**
+     * The head which wraps the products that the rules for sums like <code>Cot(x)+Cot(y)</code>
+     * gave: they are final forms, which the later passes of the loop in
+     * {@link TrigReduce#trigReduce(IExpr, EvalEngine)} don't rewrite again. Only these products are
+     * wrapped, an equal product elsewhere in the expression is reduced as usual.
+     */
+    final ISymbol fFinal = F.Dummy("TrigReduceFinal");
+
     public TrigReduceVisitor(EvalEngine engine) {
       super();
       fEngine = engine;
@@ -72,8 +81,14 @@ public class TrigReduce extends AbstractEvaluator {
       if (ast.isPlus()) {
         IAST result = PLUS_MATCHER.evaluate(ast, fEngine);
         if (result.isPresent()) {
-          return result;
+          IExpr evaluated = fEngine.evaluate(result);
+          if (evaluated.isPlus()) {
+            return ((IAST) evaluated).map(this::finalProduct);
+          }
+          return finalProduct(evaluated);
         }
+      } else if (ast.head() == fFinal) {
+        return F.NIL;
       } else if (ast.isTimes()) {
         IExpr temp = visitTimes(ast);
         if (temp.isPresent()) {
@@ -144,6 +159,10 @@ public class TrigReduce extends AbstractEvaluator {
         }
         return F.NIL;
       }
+      IExpr reciprocal = reduceReciprocalProduct(ast);
+      if (reciprocal.isPresent()) {
+        return reciprocal;
+      }
       IExpr quotient = reduceQuotientPair(ast);
       if (quotient.isPresent()) {
         return quotient;
@@ -211,6 +230,143 @@ public class TrigReduce extends AbstractEvaluator {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * Reduce a product with reciprocal factors <code>Sec, Csc, Sech, Csch</code>: the numerator and
+     * the denominator are reduced on their own. A denominator which reduces to a multiple of one
+     * function goes back into the numerator as the reciprocal function:
+     * <code>Sec(x)*Csc(x)</code> becomes <code>2*Csc(2*x)</code>, <code>Sec(x)^2*Sin(x)</code>
+     * becomes <code>2*Sin(x)/(1+Cos(2*x))</code>.
+     *
+     * @param ast a {@link S#Times} expression
+     * @return {@link F#NIL} if the product has no reciprocal factor or doesn't change
+     */
+    private @AllowNIL IExpr reduceReciprocalProduct(IAST ast) {
+      IASTAppendable numerator = F.TimesAlloc(ast.argSize());
+      IASTAppendable denominator = F.TimesAlloc(ast.argSize());
+      boolean hasReciprocal = false;
+      for (int i = 1; i < ast.size(); i++) {
+        IExpr factor = ast.get(i);
+        IExpr base = factor;
+        IExpr exponent = F.C1;
+        if (factor.isPower()) {
+          base = factor.base();
+          exponent = factor.exponent();
+        }
+        if (base.isAST1() && exponent.isInteger() && exponent.isPositive()) {
+          IExpr arg = base.first();
+          switch (base.headID()) {
+            case ID.Sec:
+              hasReciprocal = true;
+              denominator.append(F.Power(F.Cos(arg), exponent));
+              continue;
+            case ID.Csc:
+              hasReciprocal = true;
+              denominator.append(F.Power(F.Sin(arg), exponent));
+              continue;
+            case ID.Sech:
+              hasReciprocal = true;
+              denominator.append(F.Power(F.Cosh(arg), exponent));
+              continue;
+            case ID.Csch:
+              hasReciprocal = true;
+              denominator.append(F.Power(F.Sinh(arg), exponent));
+              continue;
+            case ID.Tan:
+            case ID.Cot:
+            case ID.Tanh:
+            case ID.Coth:
+              numerator.append(F.Power(quotientPart((IAST) base, true), exponent));
+              denominator.append(F.Power(quotientPart((IAST) base, false), exponent));
+              continue;
+            default:
+              break;
+          }
+        }
+        numerator.append(factor);
+      }
+      if (!hasReciprocal) {
+        return F.NIL;
+      }
+      IExpr numeratorExpr = fEngine.evaluate(numerator.oneIdentity1());
+      IExpr denominatorExpr = fEngine.evaluate(denominator.oneIdentity1());
+      IExpr num = trigReduce(numeratorExpr, fEngine);
+      IExpr den = trigReduce(denominatorExpr, fEngine);
+      if (num.equals(numeratorExpr) && den.equals(denominatorExpr)) {
+        // neither side reduces: Cos(y)*Sec(x) stays as it is
+        return F.NIL;
+      }
+      IExpr result = singleFunctionQuotient(num, den);
+      if (result.isNIL()) {
+        // clear the fractions of both sides; a common denominator by Together would rewrite the
+        // reduced functions again
+        IExpr[] n = clearDenominators(num);
+        IExpr[] d = clearDenominators(den);
+        result = fEngine.evaluate(F.Times(n[0], d[1], F.Power(F.Times(d[0], n[1]), F.CN1)));
+      }
+      return result.equals(ast) ? F.NIL : result;
+    }
+
+    /**
+     * <code>{e*l, l}</code> for the least common multiple <code>l</code> of the denominators of the
+     * rational coefficients of the terms of <code>e</code>.
+     */
+    private IExpr[] clearDenominators(IExpr e) {
+      IInteger lcm = F.C1;
+      IAST terms = e.isPlus() ? (IAST) e : F.list(e);
+      for (IExpr term : terms) {
+        IExpr coefficient = term.isTimes() ? term.first() : term;
+        if (coefficient.isRational()) {
+          lcm = lcm.lcm(((IRational) coefficient).denominator());
+        }
+      }
+      if (lcm.isOne()) {
+        return new IExpr[] {e, F.C1};
+      }
+      return new IExpr[] {fEngine.evaluate(F.Expand(F.Times(lcm, e))), lcm};
+    }
+
+    /**
+     * <code>num/(c*f(a))</code> as <code>num*g(a)/c</code> for one function <code>f</code> of
+     * <code>Cos, Sin, Cosh, Sinh</code> and its reciprocal <code>g</code>.
+     *
+     * @return {@link F#NIL} if the denominator isn't such a multiple
+     */
+    private @AllowNIL IExpr singleFunctionQuotient(IExpr num, IExpr den) {
+      IExpr constant = F.C1;
+      IExpr function = den;
+      if (den.isTimes() && den.first().isNumber() && den.argSize() == 2) {
+        constant = den.first();
+        function = den.second();
+      }
+      if (!function.isAST1()) {
+        return F.NIL;
+      }
+      IExpr arg = function.first();
+      IExpr reciprocal;
+      switch (function.headID()) {
+        case ID.Cos:
+          reciprocal = F.Sec(arg);
+          break;
+        case ID.Sin:
+          reciprocal = F.Csc(arg);
+          break;
+        case ID.Cosh:
+          reciprocal = F.Sech(arg);
+          break;
+        case ID.Sinh:
+          reciprocal = F.Csch(arg);
+          break;
+        default:
+          return F.NIL;
+      }
+      return fEngine.evaluate(F.Divide(F.Times(num, reciprocal), constant));
+    }
+
+    /** A product of a sum rule's result, wrapped as a final form; other terms as they are. */
+    private IExpr finalProduct(IExpr term) {
+      return term.isTimes() ? F.unaryAST1(fFinal, term) : term;
     }
 
     /** The numerator or denominator function of <code>Tan, Cot, Tanh, Coth</code>. */
@@ -382,6 +538,9 @@ public class TrigReduce extends AbstractEvaluator {
           result = temp;
         }
       }
+      final ISymbol finalHead = trigReduceVisitor.fFinal;
+      lastResult = lastResult
+          .replaceAll(x -> x.isAST(finalHead, 2) ? x.first() : F.NIL).orElse(lastResult);
       return engine.evaluate(lastResult);
     }
     return result;

@@ -781,6 +781,11 @@ public final class LinearAlgebra {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int[] dimensions = ast.arg1().isMatrix();
+      if (ast.arg1().isList() && (dimensions == null || dimensions[0] != dimensions[1])) {
+        // Argument `1` at position `2` is not a non-empty square matrix.
+        return Errors.printMessage(S.CharacteristicPolynomial, "matsq", F.list(ast.arg1(), F.C1),
+            engine);
+      }
       if (dimensions != null && dimensions[0] == dimensions[1]) {
         // a matrix with nXn square dimensions
         int n = dimensions[0];
@@ -1493,7 +1498,14 @@ public final class LinearAlgebra {
         } else {
           vector = F.NIL;
         }
-      } else if (arg1.isAST()) {
+      } else if (arg1.isList() && ((IAST) arg1).argSize() > 0
+          && ((IAST) arg1).forAll(x -> x.isList())) {
+        // A structured diagonal matrix could not be constructed from `1`.
+        return Errors.printMessage(S.DiagonalMatrix, "nosmat", F.List(arg1), engine);
+      } else if (arg1.isList() && ((IAST) arg1).exists(x -> x.isList())) {
+        // Argument `1` at position `2` is not a non-empty vector.
+        return Errors.printMessage(S.DiagonalMatrix, "vector", F.List(arg1, F.C1), engine);
+      } else if (arg1.isList()) {
         vector = (IAST) arg1;
       } else {
         vector = F.NIL;
@@ -1593,6 +1605,11 @@ public final class LinearAlgebra {
         }
       }
       IExpr arg1 = ast.arg1();
+      IAST tabular = TabularFunctions.dimensions(arg1);
+      if (tabular.isPresent()) {
+        // rows and columns of a table
+        return maximumLevel >= 2 ? tabular : maximumLevel == 1 ? F.list(tabular.arg1()) : F.CEmptyList;
+      }
       // isASTOrAssociation, not isAST: ASTAssociation deliberately reports isAST() == false, so
       // an association fell straight through to the empty list and Dimensions(<|a -> {1, 2}|>)
       // answered {} instead of {1}.
@@ -6435,9 +6452,13 @@ public final class LinearAlgebra {
                 dims[1];
         int minorSize = minimumSize;
         if (ast.argSize() >= 2) {
-          int intValue = ast.arg2().toMachineInt();
-          if (intValue < 0) {
+          int intValue = ast.arg2().toIntDefault();
+          if (intValue == Integer.MIN_VALUE) {
             return F.NIL;
+          }
+          if (intValue < 0) {
+            // there are no minors of a negative order
+            return F.CEmptyList;
           }
           minorSize = intValue;
           if (minorSize <= 0) {
@@ -9704,6 +9725,12 @@ public final class LinearAlgebra {
     return F.list(values, vectors);
   }
 
+  /**
+   * The characteristic polynomial <code>Det(matrix - variable*IdentityMatrix(n))</code>, whose
+   * leading term is <code>(-variable)^n</code>.
+   *
+   * @return {@link F#NIL} if the matrix can't be converted
+   */
   public static @AllowNIL IExpr characteristicPolynomial(int n, IAST matrix, IExpr variable) {
     // see: https://en.wikipedia.org/wiki/Faddeev%E2%80%93LeVerrier_algorithm
     GenMatrix<IExpr> genMatrix = JASConvert.list2GenMatrix(matrix, true);
@@ -9713,6 +9740,10 @@ public final class LinearAlgebra {
       JASIExpr jas = new JASIExpr(variable, true);
       GenPolynomial<IExpr> charPolynomial =
           jas.getPolynomialRingFactory().charPolynomial(genMatrix);
+      if ((n & 1) == 1) {
+        // the recursion gives the monic Det(variable*IdentityMatrix(n) - matrix)
+        charPolynomial = charPolynomial.negate();
+      }
       if (charPolynomial.isZERO()) {
         // a characteristic polynomial has the leading term (-x)^n; zero is what the
         // Faddeev-LeVerrier recursion gives for the zero matrix, so the determinant is taken

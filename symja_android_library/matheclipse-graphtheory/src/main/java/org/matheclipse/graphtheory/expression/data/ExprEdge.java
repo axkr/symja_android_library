@@ -34,6 +34,12 @@ public class ExprEdge extends DefaultEdge implements IExprEdge {
   private final int id;
 
   /**
+   * The tag of an edge of an edge-tagged graph, as in {@code DirectedEdge(u, v, tag)}; {@code null}
+   * for an edge without a tag.
+   */
+  private final IExpr tag;
+
+  /**
    * Compares this edge to another object for equality.
    *
    * <p>
@@ -54,7 +60,8 @@ public class ExprEdge extends DefaultEdge implements IExprEdge {
     if (obj instanceof ExprEdge) {
       ExprEdge edge = (ExprEdge) obj;
       return undirected == edge.undirected && id == edge.id && lhs().equals(edge.lhs())
-          && rhs().equals(edge.rhs());
+          && rhs().equals(edge.rhs())
+          && (tag == null ? edge.tag == null : tag.equals(edge.tag));
     }
     return false;
   }
@@ -74,9 +81,25 @@ public class ExprEdge extends DefaultEdge implements IExprEdge {
    * @param id distinguishes parallel edges of a multigraph
    */
   public ExprEdge(boolean undirected, int id) {
+    this(undirected, id, null);
+  }
+
+  /**
+   * @param undirected {@code true} if this edge of a mixed graph was entered as an
+   *        {@code UndirectedEdge}
+   * @param id distinguishes parallel edges of a multigraph
+   * @param tag the tag of the edge, or {@code null} for an edge without a tag
+   */
+  public ExprEdge(boolean undirected, int id, IExpr tag) {
     super();
     this.undirected = undirected;
     this.id = id;
+    this.tag = tag;
+  }
+
+  /** The tag of this edge, or {@code null} if it has none. */
+  public IExpr tag() {
+    return tag;
   }
 
   /**

@@ -442,6 +442,10 @@ public final class LPSolver {
     for (int i = oldRows; i < numRows; ++i) {
       constraintStatuses[i] = ConstraintStatus.FREE;
     }
+    // Rays of an earlier solve must not survive a resize.
+    primalRay = new double[0];
+    constraintsDualRay = new double[0];
+    variableBoundsDualRay = new double[0];
   }
 
   private void runRevisedSimplexIfNeeded(ProblemSolution solution, TimeLimit timeLimit) {

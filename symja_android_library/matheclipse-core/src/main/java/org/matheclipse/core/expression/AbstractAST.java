@@ -3746,15 +3746,14 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
   /** {@inheritDoc} */
   @Override
   public final boolean isBlockModuleOrWithCondition() {
-    if (size() >= 3 //
+    if ((size() >= 3 //
         && ((head() == S.Block) //
             || (head() == S.With) //
-            || (head() == S.Module && size() == 3))) {
+            || (head() == S.Module && size() == 3))) //
+        || (head() == S.CompoundExpression && size() > 1)) {
+      // the value of a scope or of a sequence of statements is its last part
       IExpr last = last();
-      if (last.head() == S.CompoundExpression && last.size() > 1) {
-        return last.last().isBlockModuleOrWithCondition();
-      }
-      return (last.isCondition() || last().isBlockModuleOrWithCondition());
+      return last.isCondition() || last.isBlockModuleOrWithCondition();
     }
     return false;
   }
@@ -4432,6 +4431,15 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
       boolean hasUndirected = false;
       for (int i = 1; i < size(); i++) {
         IExpr temp = EdgeUtil.unwrapEdge(get(i));
+        if (temp.argSize() == 3 && (temp.isAST(S.DirectedEdge) || temp.isAST(S.UndirectedEdge))) {
+          // an edge with a tag, as in DirectedEdge(u, v, tag)
+          if (temp.isAST(S.DirectedEdge)) {
+            hasDirected = true;
+          } else {
+            hasUndirected = true;
+          }
+          continue;
+        }
         if (temp.argSize() == 2 && temp.isBuiltInFunction()) {
           IBuiltInSymbol symbol = (IBuiltInSymbol) temp.head();
           if (symbol == S.DirectedEdge || symbol == S.Rule) {
@@ -4836,10 +4844,13 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
       }
     } else {
       if (isNumericFunctionAST()) {
-        // check if all arguments are &quot;numeric&quot;; a list argument holds parameters, as in
-        // HypergeometricPFQ({1,2},{3,4},1/2), and is numeric if all its elements are
-        boolean forAll =
-            forAll(x -> x.isList() ? x.isNumericFunction(true) : x.isNumericFunction(false), 1);
+        // check if all arguments are &quot;numeric&quot;; a list argument of a built-in function
+        // holds parameters, as in HypergeometricPFQ({1,2},{3,4},1/2), and is numeric if all its
+        // elements are. A list is no numeric argument of a user-defined numeric function.
+        final boolean parameterLists = head().isBuiltInSymbol();
+        boolean forAll = forAll(x -> x.isList() //
+            ? parameterLists && x.isNumericFunction(true)
+            : x.isNumericFunction(false), 1);
         if (forAll) {
           forAll = hasExpectedArgSize(topHead());
         }

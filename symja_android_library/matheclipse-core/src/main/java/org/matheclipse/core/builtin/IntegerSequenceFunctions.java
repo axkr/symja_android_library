@@ -577,6 +577,10 @@ public final class IntegerSequenceFunctions {
       if (arg1.isZero()) {
         return F.C1;
       }
+      if (q.isOne()) {
+        // the limit q -> 1 is the factorial
+        return F.Factorial(arg1);
+      }
       if (!q.isNumber()) {
         // a symbolic q stays unevaluated
         return F.NIL;

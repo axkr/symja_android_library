@@ -19,9 +19,12 @@ public class GammaOutOfRangeTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testMachineArgumentKeepsItsDigits() {
-    // the half of 1.0*^15+0.5 counts: Gamma grows by a factor of x^(1/2) with it
-    check("Round(Log10(Gamma(1.0*^15+0.5)/Gamma(1.0*^15)), 0.01)", //
-        "7.5");
+    // the half of 1.0*^12+0.5 counts: Gamma grows by a factor of x^(1/2) with it
+    check("Round(Log10(Gamma(1.0*^12+0.5)/Gamma(1.0*^12)), 0.01)", //
+        "6.0");
+    // no digit of Gamma(1.0*^15) is left: the error of x times Log(x) is 4 units
+    check("Gamma(1.0*^15)", //
+        "Overflow()");
     // below the machine range, as a machine underflow; the digits after the decimal point decide
     // that this is no pole
     check("Gamma(-1.0*^15-0.5)", //

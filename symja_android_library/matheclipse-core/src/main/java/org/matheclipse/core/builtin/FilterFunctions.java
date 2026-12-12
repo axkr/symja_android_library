@@ -328,6 +328,48 @@ public class FilterFunctions {
   }
 
   /**
+   * Fill <code>kernel</code> with the weights <code>BesselI(k, t)</code>, <code>-radius &lt;= k
+   * &lt;= radius</code>, scaled to the sum <code>1</code>. The values come from the recurrence
+   * <code>I(k-1) == I(k+1) + (2*k/t)*I(k)</code> run downwards from far above <code>radius</code>
+   * (Miller's method), where <code>BesselI(k, t)</code> is negligible against
+   * <code>BesselI(0, t)</code>; downwards the recurrence is stable, and only the ratios are needed.
+   */
+  private static void besselRatios(double[] kernel, int radius, double t, EvalEngine engine) {
+    // BesselI(k, t)/BesselI(0, t) is about Exp(-k^2/(2*t)): 12 standard deviations are far enough
+    final int top = radius + 20 + (int) Math.ceil(12.0 * Math.sqrt(t));
+    double above = 0.0;
+    double current = 1.0;
+    for (int k = top; k >= 1; k--) {
+      if ((k & 0x3FF) == 0) {
+        engine.checkTimeLimit();
+      }
+      if (k <= radius) {
+        kernel[radius + k] = current;
+      }
+      double below = above + (2.0 * k / t) * current;
+      above = current;
+      current = below;
+      if (current > 1.0e250) {
+        // keep the values in range; only their ratios count
+        above *= 1.0e-250;
+        current *= 1.0e-250;
+        for (int j = Math.max(k, 1); j <= radius; j++) {
+          kernel[radius + j] *= 1.0e-250;
+        }
+      }
+    }
+    kernel[radius] = current;
+    double sum = current;
+    for (int k = 1; k <= radius; k++) {
+      kernel[radius - k] = kernel[radius + k];
+      sum += 2.0 * kernel[radius + k];
+    }
+    for (int i = 0; i < kernel.length; i++) {
+      kernel[i] /= sum;
+    }
+  }
+
+  /**
    * The weights <code>w(-r), ..., w(r)</code> of the discrete Gaussian kernel of radius
    * <code>r</code> and standard deviation <code>sigma</code>:
    * <code>w(k) == Exp(-sigma^2)*BesselI(k, sigma^2)</code>, scaled to the sum <code>1</code>. This
@@ -341,6 +383,11 @@ public class FilterFunctions {
       return kernel;
     }
     final double t = sigma * sigma;
+    if (t > 600.0) {
+      // Exp(-t) underflows and BesselI(k, t) overflows: the ratios to BesselI(0, t)
+      besselRatios(kernel, radius, t, engine);
+      return kernel;
+    }
     double sum = 0.0;
     for (int k = 0; k <= radius; k++) {
       double weight = engine.evalN(F.BesselI(F.ZZ(k), F.num(t))).evalf() * Math.exp(-t);

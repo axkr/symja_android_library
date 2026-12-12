@@ -386,7 +386,7 @@ public class TrigExpand extends AbstractEvaluator {
     }
     IExpr arg1 = ast.arg1();
     IExpr prepared = arg1;
-    if (trigTerms(arg1) > 1 || anglesShareVariables(arg1)) {
+    if ((trigTerms(arg1) > 1 || anglesShareVariables(arg1)) && !isSingleAngleMonomial(arg1)) {
       prepared = reduceFirst(arg1, engine);
     }
     List<IExpr> roots = new ArrayList<IExpr>();
@@ -466,6 +466,95 @@ public class TrigExpand extends AbstractEvaluator {
       } else {
         others.add(expr);
       }
+    }
+  }
+
+  /**
+   * Test if <code>expr</code> has exactly one summand with trigonometric functions, and that summand
+   * is a product of integer powers of trigonometric functions of one angle and of factors free of
+   * trigonometric functions. The angle must be neither a sum nor an integer multiple, the functions
+   * are all circular or all hyperbolic, and no variable of the angle occurs in another summand or in
+   * the other factors outside of exponents and function arguments. Such a monomial keeps its form:
+   * <code>Sin(x)^2*Cos(x)</code> and <code>E^x*Cos(x)^2</code> stay, <code>x*Cos(x)^2</code> and
+   * <code>Sin(x)^2*Sin(y)</code> are linearized.
+   */
+  private static boolean isSingleAngleMonomial(IExpr expr) {
+    IExpr monomial = expr;
+    if (expr.isPlus()) {
+      monomial = F.NIL;
+      for (IExpr term : (IAST) expr) {
+        if (term.has(TrigExpand::isTrigFunction, true)) {
+          if (monomial.isPresent()) {
+            return false;
+          }
+          monomial = term;
+        }
+      }
+      if (monomial.isNIL()) {
+        return false;
+      }
+    }
+    IAST factors = monomial.isTimes() ? (IAST) monomial : F.list(monomial);
+    IExpr angle = F.NIL;
+    boolean hyperbolic = false;
+    Set<IExpr> others = new HashSet<IExpr>();
+    for (IExpr factor : factors) {
+      IExpr function = factor;
+      if (factor.isPower() && factor.exponent().isInteger()) {
+        function = factor.base();
+      }
+      if (isTrigFunction(function)) {
+        boolean isHyperbolic =
+            function.isFunctionID(ID.Sinh, ID.Cosh, ID.Tanh, ID.Coth, ID.Sech, ID.Csch);
+        if (angle.isNIL()) {
+          angle = function.first();
+          hyperbolic = isHyperbolic;
+          if (angle.isPlus() || (angle.isTimes() && angle.first().isInteger()
+              && ((IInteger) angle.first()).abs().isGT(F.C1))) {
+            return false;
+          }
+        } else if (!angle.equals(function.first()) || hyperbolic != isHyperbolic) {
+          return false;
+        }
+      } else if (factor.has(TrigExpand::isTrigFunction, true)) {
+        return false;
+      } else {
+        collectOuterVariables(factor, others);
+      }
+    }
+    if (angle.isNIL()) {
+      return false;
+    }
+    if (expr.isPlus()) {
+      for (IExpr term : (IAST) expr) {
+        if (term != monomial) {
+          collectVariables(term, false, others, others);
+        }
+      }
+    }
+    Set<IExpr> angleVariables = new HashSet<IExpr>();
+    collectVariables(angle, true, angleVariables, angleVariables);
+    for (IExpr variable : angleVariables) {
+      if (others.contains(variable)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Collect the variables of <code>expr</code> which are outside of exponents and of arguments of
+   * functions other than {@link ID#Plus}, {@link ID#Times} and {@link ID#List}.
+   */
+  private static void collectOuterVariables(IExpr expr, Set<IExpr> variables) {
+    if (expr.isPower()) {
+      collectOuterVariables(expr.base(), variables);
+    } else if (expr.isPlus() || expr.isTimes() || expr.isList()) {
+      for (IExpr arg : (IAST) expr) {
+        collectOuterVariables(arg, variables);
+      }
+    } else if (expr.isVariable()) {
+      variables.add(expr);
     }
   }
 

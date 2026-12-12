@@ -456,7 +456,10 @@ public final class SignificanceArithmetic {
       return Double.NaN;
     }
     final int id = ((IBuiltInSymbol) head).ordinal();
-    if (id == ID.Plus || id == ID.Times || functionOf(id, ast.argSize()) != null) {
+    if (id == ID.Plus || id == ID.Times || id == ID.FractionalPart
+        || functionOf(id, ast.argSize()) != null) {
+      // the arithmetic of these functions tracks the significance: the fractional part keeps the
+      // accuracy of the argument, not its precision
       return Double.NaN;
     }
     double precision = Double.NaN;

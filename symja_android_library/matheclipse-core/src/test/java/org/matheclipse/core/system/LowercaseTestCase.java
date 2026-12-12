@@ -3034,6 +3034,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSetNestedLeftHandSide() {
+    // the argument g(j+2) of the left-hand side evaluates to g(5) and further to 1
+    check("Clear(g,h,j); g(5)=1; j=3; h(g(j+2))=7; {h(1), DownValues(h)}", //
+        "{7,{HoldPattern(h(1)):>7}}");
+    check("Clear(g,h,j); h(_)=0; h(2)=4; g(5)=2; j=3; h(g(j+2))++; h(g(j+2))+=10; h(2)", //
+        "15");
+    check("Clear(g,h,j); g(5)=2; j=3; {h(g(j+2)), h(g(j+2))} = {8, 9}; h(2)", //
+        "9");
+  }
+
+  @Test
   public void testCheck() {
     // running out of space aborts: CheckAbort gives the fail expression
     check("{CheckAbort(Tuples({0, 1}, 40), toobig), 5}", //
@@ -3432,6 +3443,18 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testCoefficient() {
+    // x^0 is 1, which is no variable
+    check("Coefficient(5 + 4*x + x^3, x^0)", //
+        "Coefficient(5+4*x+x^3,1)");
+    check("Coefficient(5 + 4*x + x^3, x, 0)", //
+        "5");
+    // a power of a sum is expanded only up to the requested order
+    check("Coefficient((2+x+x^3)^40, x, 9)", //
+        "1935681974362439680");
+    check("Coefficient((a+x)^200, x, 3)", //
+        "1313400*a^197");
+    check("Coefficient((1+2*x)^3*(x-y)^60, x, 2)", //
+        "1770*y^58-360*y^59+12*y^60");
     // the coefficient of a power of the variable
     check("Coefficient(y*x^3 + 4*x^6 - x^9, x^3)", //
         "y");
@@ -4960,6 +4983,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("CoprimeQ(7)", //
         "False");
+    // a single integer is coprime if it is 1 or -1
+    check("{CoprimeQ(1), CoprimeQ(-1), CoprimeQ(0), CoprimeQ(x)}", //
+        "{True,True,False,False}");
+    // a Gaussian unit is coprime, a Gaussian integer with a factor isn't
+    check("{CoprimeQ(I), CoprimeQ(-I), CoprimeQ(2*I), CoprimeQ(1+I)}", //
+        "{True,True,False,False}");
     check("CoprimeQ( )", //
         "False");
     check("CoprimeQ(8,9,11)", //
@@ -10285,6 +10314,116 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // "{{1.0,2.0,3.0,1.0},{12.0,13.0},{25.0},{10.0}}");
   }
 
+  @Test
+  public void testFrontEndSymbols() {
+    // the notebook, cloud and neural net heads are protected and stay unevaluated
+    check("Select({AnyOrder, AssessmentFunction, AssessmentResultObject, BoxData, ButtonBox, "
+        + "Cell, CellBaseline, CellGroupData, Cells, CloudExport, ColorProfileData, "
+        + "ControlActive, ControllerManipulate, Deploy, DynamicModuleBox, EvaluationNotebook, "
+        + "ExpressionCell, FinishDynamic, FlipView, ForwardBackward, GeometricScene, MenuView, "
+        + "MouseAppearance, NetEncoder, Notebook, NotebookClose, NotebookDirectory, NotebookGet, "
+        + "OpenerView, PassEventsUp, PopupView, QuestionObject, ResourceFunction, SelectedNotebook, "
+        + "SelectionMove, SlideView, SourceConvention, StyleData, TaggingRules, TextData, "
+        + "TotalLayer, TrackingFunction, UndoTrackedVariables}, "
+        + "!MemberQ(Attributes(#), Protected) &)", //
+        "{}");
+    check("{Cell(\"x\", \"Text\"), Notebook({}), EvaluationNotebook(), Deploy(1 + 1), "
+        + "CloudExport(1, \"PNG\"), TotalLayer()}", //
+        "{Cell(x,Text),Notebook({}),EvaluationNotebook(),Deploy(2),CloudExport(1,PNG),"
+            + "TotalLayer()}");
+    // outside a front end no control is being changed; FinishDynamic has nothing to wait for
+    check("{ControlActive(\"moving\", \"still\"), FinishDynamic()}", //
+        "{still,FinishDynamic()}");
+    check("Select({ControlActive, ControllerManipulate, DynamicModuleBox, GeometricScene}, "
+        + "MemberQ(Attributes(#), HoldAll | HoldRest) &)", //
+        "{ControlActive,ControllerManipulate,DynamicModuleBox,GeometricScene}");
+    check("ControlActive(Print(1); 2, 3)", //
+        "3");
+    // ControllerManipulate is a Manipulate driven by a controller
+    check("ControllerManipulate(1 + 1, {u, 0, 1}) // InputForm", //
+        "Manipulate(1 + 1,{u,0,1},AppearanceElements->None,ControllerMethod->Automatic,"
+            + "ControlType->None,Paneled->False,SynchronousUpdating->True)");
+    check("ControllerManipulate(u, {u, 0, 1}, Paneled -> True) // InputForm", //
+        "Manipulate(u,{u,0,1},Paneled->True,AppearanceElements->None,"
+            + "ControllerMethod->Automatic,ControlType->None,SynchronousUpdating->True)");
+  }
+
+  @Test
+  public void testTotalLayer() {
+    check("TotalLayer()[{{1, 2}, {3, 4}, {5, 6}}]", //
+        "{9.0,12.0}");
+    check("TotalLayer()[{{{1, 0}, {0, 1}}, {{2, 3}, {4, 5}}}]", //
+        "{{3.0,3.0},{4.0,6.0}}");
+    check("TotalLayer()[{2, 5, 7}]", //
+        "14.0");
+    // TotalLayer::incseqlen
+    check("TotalLayer()[{{1, 2}, {3, 4}, {5}}]", //
+        "$Failed");
+    check("TotalLayer()[{a, b}]", //
+        "TotalLayer()[{a,b}]");
+  }
+
+  @Test
+  public void testAssessmentFunction() {
+    check("f = AssessmentFunction(23); {Head(f(23)), f(23)[\"Score\"], f(24)[\"Score\"], "
+        + "f(23.0)[\"AnswerCorrect\"], f(46/2)[\"Score\"], f(23.000001)[\"Score\"]}", //
+        "{AssessmentResultObject,1,0,True,1,0}");
+    // AssessmentFunction::invans
+    check("AssessmentFunction(23)[y][\"Score\"]", //
+        "0");
+    check("f = AssessmentFunction(Sqrt(3)); {f(3^(1/2))[\"Score\"], f(N(Sqrt(3)))[\"Score\"]}", //
+        "{1,1}");
+    check("r = AssessmentFunction(23)[24]; "
+        + "Map(r, {\"Score\", \"MaxScore\", \"MinScore\", \"AnswerCorrect\", \"GivenAnswer\", "
+        + "\"Explanation\", \"AssessmentSettings\", MetaInformation, \"AnswerComparisonMethod\"})", //
+        "{0,1,0,False,24,None,{ListAssessment->WholeList},<||>,Number}");
+    check("r = AssessmentFunction(23)[23]; {r[\"Properties\"], Head(r[\"Timestamp\"])}", //
+        "{{Score,MaxScore,MinScore,AnswerCorrect,GivenAnswer,Explanation,Timestamp,"
+            + "AssessmentSettings,MetaInformation,AnswerComparisonMethod},DateObject}");
+    check("g = AssessmentFunction({\"p\" -> 5, \"q\" -> 2, \"s\" -> False}); "
+        + "Map({g(#)[\"Score\"], g(#)[\"AnswerCorrect\"], g(#)[\"MaxScore\"]} &, "
+        + "{\"p\", \"q\", \"s\", \"t\"})", //
+        "{{5,True,5},{2,True,5},{0,False,5},{0,False,5}}");
+    check("g = AssessmentFunction({\"red\" -> True, \"blue\" -> True}); "
+        + "{g(\"blue\")[\"Score\"], g(\"green\")[\"Score\"], "
+        + "g(\"blue\")[\"AnswerComparisonMethod\"]}", //
+        "{1,0,Expression}");
+    check("AssessmentFunction(23)[23][\"Foo\"]", //
+        "Missing(NotAvailable)");
+  }
+
+  @Test
+  public void testFindClustersCriterionFunction() {
+    // every criterion finds the three groups in the plane
+    check("d = {{0, 0}, {0.2, 0.1}, {0.1, 0.3}, {0.3, 0.3}, {4, 4}, {4.2, 4.1}, {3.9, 4.3}, "
+        + "{4.1, 3.8}, {8, 0}, {8.1, 0.2}, {7.8, 0.1}, {8.2, -0.1}}; "
+        + "Table(Length(FindClusters(d, CriterionFunction -> c)), "
+        + "{c, {Automatic, \"Silhouette\", \"CalinskiHarabasz\", \"DaviesBouldin\", \"Dunn\", "
+        + "\"StandardDeviation\", \"RSquared\"}})", //
+        "{3,3,3,3,3,3,3}");
+    // a single point split off has no spread; the Calinski-Harabasz and Davies-Bouldin indices
+    // don't count such a partition
+    check("d = {1, 1.2, 1.4, 5, 5.3, 5.5, 9, 9.1, 9.4, 20, 20.5}; "
+        + "Table(Length(FindClusters(d, CriterionFunction -> c)), "
+        + "{c, {\"CalinskiHarabasz\", \"DaviesBouldin\", \"StandardDeviation\", \"RSquared\"}})", //
+        "{4,4,4,4}");
+    check("FindClusters({1, 1.2, 1.4, 5, 5.3, 5.5, 9, 9.1, 9.4, 20, 20.5}, "
+        + "CriterionFunction -> \"Dunn\")", //
+        "{{1,1.2,1.4},{5,5.3,5.5},{9,9.1,9.4},{20,20.5}}");
+    // the silhouette widths still decide that evenly spread points are one cluster
+    check("FindClusters({1, 2, 3, 4, 5, 6, 7, 8}, CriterionFunction -> \"CalinskiHarabasz\")", //
+        "{{1,2,3,4,5,6,7,8}}");
+    // a given number of clusters doesn't need a criterion
+    check("FindClusters({1, 2, 10, 11}, 2, CriterionFunction -> \"DaviesBouldin\")", //
+        "{{1,2},{10,11}}");
+    check("FindClusters({1, 2, 10, 11}, CriterionFunction -> \"Foo\")", //
+        "FindClusters({1,2,10,11},CriterionFunction->Foo)");
+    check("FindClusters({1, 2, 10, 11}, CriterionFunction -> {\"Dunn\", \"Silhouette\"})", //
+        "FindClusters({1,2,10,11},CriterionFunction->{Dunn,Silhouette})");
+    check("Options(FindClusters)", //
+        "{CriterionFunction->Automatic,DistanceFunction->Automatic,Method->Automatic}");
+  }
+
 
 
   @Test
@@ -13554,6 +13693,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{}");
     check("Options(Plot, PlotPoints)", //
         "{PlotPoints->Automatic}");
+    // a list of rules, as a function collects its options, is its own options
+    check("Options({p -> 1, {q :> 2}})", //
+        "{p->1,q:>2}");
+    check("Options({p -> 1, q -> 2}, q)", //
+        "{q->2}");
+    check("Flatten(FilterRules(Options({p -> 1, r -> 3}), {r -> 0}))", //
+        "{r->3}");
+    check("Options({})", //
+        "{}");
+    // not all elements are rules: the list is an expression like any other, without trailing rules
+    check("Options({p -> 1, 7})", //
+        "{}");
+    check("Options({u, v -> 2}, v)", //
+        "{v->2}");
   }
 
   @Test
@@ -15767,6 +15920,51 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "(a==-2&&x==-1)||(a==-1&&x==-2)||(a==1&&x==2)||(a==2&&x==1)");
     check("Reduce(x+b==2 && b>=0 && x>=0, x, Integers)", //
         "(b==0&&x==2)||(b==1&&x==1)||(b==2&&x==0)");
+  }
+
+  /**
+   * Equal and Unequal keep both sides as written; the functions which read or return relations
+   * tidy them: 2*x==4 as x==2.
+   */
+  @Test
+  public void testUnsolvedRelationsAreTidied() {
+    // assumptions
+    check("Refine(Sqrt(x^2), 3*x==6)", //
+        "2");
+    check("Refine(Abs(x), x+1==3)", //
+        "2");
+    check("Simplify(Sign(x), x+5==0)", //
+        "-1");
+    check("Assuming(-x==2, Refine(Abs(x)))", //
+        "2");
+    check("Refine(x!=2, 2*x!=4)", //
+        "True");
+    check("Integrate(x^a, {x,0,1}, Assumptions->a-1==0)", //
+        "1/(1+a)");
+    // quantifiers and logical reduction
+    check("Resolve(ForAll(x, 2*x==4, x==2))", //
+        "True");
+    check("Reduce(2*x!=4 || x==2, x, Complexes)", //
+        "True");
+    // rules
+    check("ToRules(x-2==0)", //
+        "{x->2}");
+    check("ToRules(2*x==4&&y-1==0)", //
+        "{x->2,y->1}");
+    // simplification and conditions
+    check("Simplify(2*x==4)", //
+        "x==2");
+    check("FullSimplify(x+1==3)", //
+        "x==2");
+    check("FunctionSingularities(1/(2*x-4), x)", //
+        "x==2");
+    check("PiecewiseExpand(Piecewise({{1, 2*x==4}}, 0))", //
+        "Piecewise({{1,x==2}},0)");
+    check("BooleanMinimize(2*x==4 || 2*x==4)", //
+        "x==2");
+    // the input of Equal itself stays as written
+    check("2*x==4", //
+        "2*x==4");
   }
 
   @Test
@@ -19644,6 +19842,230 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Graphics");
   }
 
+  /**
+   * The exact evaluation of <code>N(expr, precision)</code> keeps the Bernoulli numbers of a power
+   * sum exact, so that the polynomial is factored exactly.
+   */
+  @Test
+  public void testNPowerSumExactCoefficients() {
+    check("N(Sum(j^6, {j,1,q}) /. q->9, 25)", //
+        "978405");
+    check("N(Sum(j^5, {j,1,q}), 22)", //
+        "0.08333333333333333333333*q^2*(1+q)^2*(-1+2*q+2*q^2)");
+    check("N(Sum(j^3*PolyGamma(0,j), {j,1,q}) /. q->6, 22)", //
+        "664.8978917784240084725");
+    check("BernoulliB(7, 2/5)", //
+        "1183/78125");
+  }
+
+  /** A remainder of the size of the rounding error of the machine numbers is zero. */
+  @Test
+  public void testPossibleZeroQRoundingRemainder() {
+    check("PossibleZeroQ((x+3)^2-x^2-6*x-9.000000000000002)", //
+        "True");
+    check("PossibleZeroQ((x+3)^2-x^2-6*x-9.00001)", //
+        "False");
+    // the argument is the number -1.1*10^-15 already
+    check("PossibleZeroQ(Sin(y)^2+Cos(y)^2-1.000000000000001)", //
+        "False");
+  }
+
+  /** The sum with a long exact integer keeps the digits of the arbitrary precision term. */
+  @Test
+  public void testApfloatPlusLongInteger() {
+    check("N(1/3,25)+3^300-3^300", //
+        "0.3333333333333333333333333");
+    check("N(1/4,20)-7^900+7^900", //
+        "0.25");
+    check("Precision(N(1/3,25)+3^300)", //
+        "168.6134976706184");
+    // the fractional part keeps the accuracy of the number
+    check("FractionalPart(N(10^50,40))", //
+        "0.0*10^10");
+    check("Accuracy(FractionalPart(6.125`30))", //
+        "29.21289");
+    check("FractionalPart(N(5/8,30)+3^100)", //
+        "0.625");
+    // a machine number gets no more digits
+    check("1.0*10^400+2^2000-2^2000", //
+        "1.000000000000000*10^400");
+    check("x0=N(5*10^-300,20)+2;x0-2", //
+        "5.0000000000000000000*10^-300");
+  }
+
+  /** A real value is finite: comparisons with Infinity hold where the function is real. */
+  @Test
+  public void testReduceInfiniteBounds() {
+    check("Reduce(-Infinity<y<7,y,Reals)", //
+        "y<7");
+    check("Reduce(Sqrt(y-2)>-Infinity,y,Reals)", //
+        "y>=2");
+    check("Reduce(1/(y-5)<Infinity,y,Reals)", //
+        "y<5||y>5");
+    check("Reduce(y^3>=Infinity,y,Reals)", //
+        "False");
+    check("Reduce(Infinity>y^2-y,y,Reals)", //
+        "True");
+    check("Reduce(-Infinity<3*y-1,y)", //
+        "y∈Reals");
+    check("Reduce(Element(y,Reals),y)", //
+        "y∈Reals");
+    check("Reduce(y^2+3<Infinity,y)", //
+        "(Re(y)!=0&&Im(y)==0)||Re(y)==0");
+    check("Reduce(y+2*I>-Infinity,y)", //
+        "Im(y)==-2");
+    check("Reduce(-Infinity<y&&y^2==-4,y)", //
+        "False");
+    check("Reduce(y+Sqrt(c)<Infinity,y,Reals)", //
+        "Sqrt(c)+y<Infinity");
+  }
+
+  /** Each factor of an underdetermined product gives its own family of solutions. */
+  @Test
+  public void testSolveUnderdeterminedFactors() {
+    check("Solve((y-3)*(x^2-y)==0,{x,y})", //
+        "{{y->3},{y->x^2}}");
+    check("Solve((c*z+2)*d==0,{c,d,z})", //
+        "{{d->0},{z->-2/c}}");
+    check("Solve((u+2)*(u^2+v^2-4)==0,{u,v})", //
+        "{{u->-2},{v->-Sqrt(4-u^2)},{v->Sqrt(4-u^2)}}");
+  }
+
+  /** Extrema in indexed variables, and at the common zero of a sum of squares. */
+  @Test
+  public void testMinimizeIndexedAndSumOfSquares() {
+    check("Minimize((u-2)^2+(w(2)+1)^2,{u,w(2)})", //
+        "{0,{u->2,w(2)->-1}}");
+    check("Maximize(-(u-2)^2-(w(2)+1)^2,{u,w(2)})", //
+        "{0,{u->2,w(2)->-1}}");
+    check("Minimize((a-2)^2+(a*b-4)^2+(b-2)^2,{a,b})", //
+        "{0,{a->2,b->2}}");
+    check("Minimize((x^2-3)^2+(y+x)^2,{x,y})", //
+        "{0,{x->-Sqrt(3),y->Sqrt(3)}}");
+    check("Maximize(-(p-1)^2-(p*q-3)^2-(q*r-3)^2-(r-1)^2,{p,q,r})", //
+        "{0,{p->1,q->3,r->1}}");
+  }
+
+  /** The union of the elements of a call keeps its head. */
+  @Test
+  public void testAndDropsLeadingTrue() {
+    check("And(True,p,q)", //
+        "p&&q");
+    check("And(True,True,p,q,r)", //
+        "p&&q&&r");
+    check("Reduce(True&&k>1&&k<4,k,Integers)", //
+        "k==2||k==3");
+  }
+
+  @Test
+  public void testReduceInfiniteBoundsIntegers() {
+    check("Reduce(k^2+5<Infinity,k,Integers)", //
+        "k∈Integers");
+    check("Reduce(k^3>-Infinity&&k>-2&&k<2,k,Integers)", //
+        "k==-1||k==0||k==1");
+  }
+
+  @Tag(TestTags.SLOW)
+  @Test
+  public void testReduceInfiniteBoundHighDegree() {
+    // the condition of a real value runs under a time limit: it is found or the comparison stays
+    check("FreeQ(Reduce(k^7+k^3-2<Infinity,k),Reduce)", //
+        "True");
+  }
+
+  @Test
+  public void testReduceInfiniteEqualityOfUnboundedFunctions() {
+    // Log(0) is -Infinity and ArcTanh(1) is Infinity
+    check("Reduce(Log(x)==-Infinity,x)", //
+        "x==0");
+    check("Reduce(ArcTanh(x)==Infinity,x)", //
+        "ArcTanh(x)==Infinity");
+    check("Reduce(ArcTanh(x)>Infinity,x)", //
+        "False");
+    check("Reduce(x^3+x==Infinity,x)", //
+        "False");
+    check("Reduce(x^3+x<=-Infinity,x)", //
+        "False");
+    check("Reduce(Log(x)<=-Infinity,x,Reals)", //
+        "False");
+  }
+
+  @Test
+  public void testReduceEvenFibrePolynomial() {
+    // over the algebraic section z==2^(2/3) the polynomial in y^2 has a double root
+    check("Reduce(y^6-3*y^2*z+z^3==0,{z,y},Reals)", //
+        "(z<0&&(y==Root(#1^6-3*#1^2*z+z^3&,1,0)||y==Root(#1^6-3*#1^2*z+z^3&,2,0)))||(z==0&&y==\n0)||(0<z<2^(2/3)&&(y==Root(#1^6-3*#1^2*z+z^3&,1,0)||y==Root(#1^6-3*#1^2*z+z^3&,2,\n0)||y==Root(#1^6-3*#1^2*z+z^3&,3,0)||y==Root(#1^6-3*#1^2*z+z^3&,4,0)))||(z==2^(2/\n3)&&(y==-2^(1/6)||y==2^(1/6)))");
+    // the projection has the critical points of the fibre polynomial in Im(x)
+    check("Reduce(Im(x^6+x)==0,x)", //
+        "(Re(x)<-1/6^(1/5)&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(\n2)))||Im(x)==-Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==\n0||Im(x)==Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(-1/6^(1/5)<=Re(x)<0&&(Im(x)==-Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(0<=Re(x)<=3^(1/5)/2&&Im(x)==0)||(Re(x)>\n3^(1/5)/2&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==-Sqrt(\n5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^\n5)/Re(x))/(3*Sqrt(2)))))");
+  }
+
+  @Tag(TestTags.SLOW)
+  @Test
+  public void testReduceImaginaryPartDegreeSeven() {
+    // the fibre polynomial in Im(x) has the even degree 6 in Im(x)
+    check("Reduce(Im(x^7+x^3-2)==0,x)", //
+        "(Re(x)<-1/Sqrt(2)&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+\n35*Re(x)^4)&,1,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+\n35*Re(x)^4)&,2,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+\n35*Re(x)^4)&,3,0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,4,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,5,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,6,0)))||((Im(x)==-Sqrt(19/2)||Im(x)==-1/Sqrt(2)||Im(x)==0||Im(x)==1/Sqrt(\n2)||Im(x)==Sqrt(19/2))&&Re(x)==-1/Sqrt(2))||(-1/Sqrt(2)<Re(x)<-1/(2*7^(1/4))&&(Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,0)||Im(x)==0||Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,2,0)))||((Im(x)==-7^(\n1/4)/2||Im(x)==0||Im(x)==7^(1/4)/2)&&Re(x)==-1/(2*7^(1/4)))||(-1/(2*7^(1/4))<Re(x)<\n0&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,\n0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^\n4)&,2,0)))||x==0||(0<Re(x)<1/(2*7^(1/4))&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^\n2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^\n4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,2,0)))||((Im(x)==-7^(1/4)/2||Im(x)==0||Im(x)==\n7^(1/4)/2)&&Re(x)==1/(2*7^(1/4)))||(1/(2*7^(1/4))<Re(x)<1/Sqrt(2)&&(Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,1,0)||Im(x)==0||Im(x)==Root(#1^\n6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^2*(1+35*Re(x)^4)&,2,0)))||((Im(x)==-Sqrt(\n19/2)||Im(x)==-1/Sqrt(2)||Im(x)==0||Im(x)==1/Sqrt(2)||Im(x)==Sqrt(19/2))&&Re(x)==1/Sqrt(\n2))||(Re(x)>1/Sqrt(2)&&(Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^\n2*(1+35*Re(x)^4)&,1,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^\n2*(1+35*Re(x)^4)&,2,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^6+#1^\n2*(1+35*Re(x)^4)&,3,0)||Im(x)==0||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,4,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,5,0)||Im(x)==Root(#1^6-3*Re(x)^2-21*#1^4*Re(x)^2-7*Re(x)^\n6+#1^2*(1+35*Re(x)^4)&,6,0)))");
+  }
+
+  @Test
+  public void testTrigExpandSingleAngleMonomial() {
+    // a product of powers of one plain angle keeps its form
+    check("TrigExpand(Cos(u)^2*Sin(u)^3)", //
+        "Cos(u)^2*Sin(u)^3");
+    check("TrigExpand(k*Cosh(u)^3*Sinh(u))", //
+        "k*Cosh(u)^3*Sinh(u)");
+    check("TrigExpand(2^u*Sin(u)^2*Cos(u))", //
+        "2^u*Cos(u)*Sin(u)^2");
+    check("TrigExpand(Sin(u)^2*Cos(u)+k)", //
+        "k+Cos(u)*Sin(u)^2");
+    // the angle variable outside, mixed angles or mixed families are linearized
+    check("TrigExpand(u*Sin(u)*Cos(u))", //
+        "u*Cos(u)*Sin(u)");
+    check("TrigExpand(Cos(u)^2*Cos(v))", //
+        "Cos(v)/2+1/2*Cos(u)^2*Cos(v)-1/2*Cos(v)*Sin(u)^2");
+    check("TrigExpand(Sin(u)^2*Cos(u)+u)", //
+        "u+Cos(u)/4-Cos(u)^3/4+3/4*Cos(u)*Sin(u)^2");
+  }
+
+  @Test
+  public void testUnionKeepsHead() {
+    check("Union(g(5,2,5,1))", //
+        "g(1,2,5)");
+    check("Union(Quantity(2.5,\"m\"))", //
+        "{2.5,Meters}");
+    check("Union(g(5,2,5,1),SameTest->(Abs(#1-#2)<2&))", //
+        "g(1,5)");
+  }
+
+  /** A constant coefficient much smaller than the others doesn't hide the large roots. */
+  @Test
+  public void testNSolveTinyConstantTerm() {
+    check("NSolve(2*x^4+7*x^3+2*x^2-3*x+1.0*10^-50==0, x)", //
+        "{{x->-3.0},{x->-1.0},{x->3.33333*10^-51},{x->0.5}}");
+    check("Factor(2*x^4+7*x^3+2*x^2-3*x+1.0*10^-50)", //
+        "2*(-0.5+x)*(-3.33333*10^-51+x)*(1.0+x)*(3.0+x)");
+  }
+
+  /**
+   * A list of datasets which also holds an atom like <code>Null</code> is plotted: the atom is no
+   * dataset.
+   */
+  @Test
+  public void testListPlotsDatasetsWithAtom() {
+    for (String head : new String[] {"ListPlot", "ListLinePlot", "ListLogPlot", "ListLogLogPlot",
+        "ListLogLinearPlot"}) {
+      for (String atom : new String[] {"Null", "c", "7", "\"t\""}) {
+        check("Head(" + head + "({{{2,3},{4,7}}," + atom + ",{{1,5},{3,6}}}))", //
+            "Graphics");
+      }
+    }
+    check("Head(ListLinePlot({{2,3},Null,{4,7}}))", //
+        "Graphics");
+    check("Head(ListPlot({2,Null,5}))", //
+        "Graphics");
+  }
+
   @Test
   public void testSolveModulusPrimePowers() {
     // roots modulo the prime lifted to the prime power and combined by the CRT
@@ -22252,7 +22674,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Reduce(p*q==0&&q!=5&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
     // a sum of large exponents isn't factored
     check("Reduce(p^40*q - p*q^40 + p + 1 == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
-        "Reduce(p+p^40*q-p*q^40==-1&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
+        "Reduce(1+p+p^40*q-p*q^40==0&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
   }
 
   @Test
@@ -24916,16 +25338,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "MarcumQ(m,a,b0)");
     check("MarcumQ(m, a, Infinity, b1)", //
         "-MarcumQ(m,a,b1)");
-    // outside the real domain m > 0, b >= 0
+    // an integer order m <= 0 by the reflection 1 - MarcumQ(1-m, b, a)
     check("MarcumQ(-1, 2.0, 3.0)", //
-        "MarcumQ(-1.0,2.0,3.0)");
+        "0.0517967");
+    // outside the real domain m > 0, b >= 0
+    check("MarcumQ(-1/2, 2.0, 3.0)", //
+        "MarcumQ(-0.5,2.0,3.0)");
     check("MarcumQ(1, 2.0, -3.0)", //
         "MarcumQ(1.0,2.0,-3.0)");
     check("MarcumQ(1, 2)", //
         "MarcumQ(1,2)");
-    // the order a == 0 does not move m into the domain
+    // a == 0 doesn't turn m <= 0 into GammaRegularized; the reflection gives 1 - MarcumQ(2, 3.0, 0)
     check("MarcumQ(-1, 0, 3.0)", //
-        "MarcumQ(-1.0,0.0,3.0)");
+        "0.0");
+    check("MarcumQ(-1/2, 0, 3.0)", //
+        "MarcumQ(-0.5,0.0,3.0)");
     check("MarcumQ(0, 0, b)", //
         "MarcumQ(0,0,b)");
     check("MarcumQ(-1, 0, b0, b1)", //
@@ -25123,6 +25550,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testGCD() {
+    // the greatest common divisor with zero is never negative
+    check("{GCD(-7,0), GCD(0,-7/3), GCD(0,0,-12), GCD(-3-5*I,0), GCD(0,2-3*I), GCD(-6,0,9)}", //
+        "{7,7/3,12,3+I*5,3+I*2,3}");
+    check("Reduce(GCD(x,y)==1&&x^2+y^2==2, {x,y}, Integers)", //
+        "(x==-1&&y==-1)||(x==-1&&y==1)||(x==1&&y==-1)||(x==1&&y==1)");
     check("GCD(Rational(10^50, 3), Rational(10^60, 7))", //
         "100000000000000000000000000000000000000000000000000/21");
     // Long.MIN_VALUE = -9223372036854775808
@@ -25225,9 +25657,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "4.56079359657056");
   }
 
-  // GeoDistance is implemented in the matheclipse-astro module and is therefore not registered
-  // in a matheclipse-core only build. Its tests live in
-  // org.matheclipse.astro.GeoDistanceTest.
+  // GeoDistance is tested in GeodesicFunctionsTest.
 
   @Test
   public void testGeodesyData() {
@@ -25350,20 +25780,53 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}, CoefficientDomain -> "
             + "Polynomials(a)) == GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y})", //
         "True");
-    // a symbolic coefficient: the basis is computed over the rational function field in `a`
+    // a symbol which is not a variable is a variable ranked below the given ones
     check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y})", //
+        "{-4-12*y-19*y^2-15*y^3+a*y^4,18+4*a*x+27*y+45*y^2+2*a*y^2-3*a*y^3,2*x+3*x*y+y^2}");
+    check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}) === "
+        + "GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y, a})", //
+        "True");
+    check("GroebnerBasis({b^3 - y, y - 1}, {y})", //
+        "{-1+b^3,-1+y}");
+    check("GroebnerBasis({c^2 - y, c^4 - 1}, {y})", //
+        "{-1+c^4,-c^2+y}");
+    check("GroebnerBasis({b^2 - y, y - 1}, {y}, Modulus -> 5)", //
+        "{4+b^2,4+y}");
+    // a part which is no polynomial in it is a variable of its own, a radical with its relation
+    check("GroebnerBasis({Sqrt(b) - y, y - 2}, {y})", //
+        "{-4+b,-2+Sqrt(b),-2+y}");
+    check("GroebnerBasis({E^(2*b) - y, y - 3}, {y})", //
+        "{-3+E^(2*b),-3+y}");
+    // each such part ranks just above its parameter; a relation which is 0 once the part is put
+    // back, like s*d-1 of s=1/d, is no element
+    check("GroebnerBasis({x^3 - c, x - 2/d}, {x})", //
+        "{c-8/d^3,-2/d+x}");
+    check("GroebnerBasis({Sqrt(c) - Sqrt(d) - y, y - 2}, {y})", //
+        "{-4+c-4*Sqrt(d)-d,-2+Sqrt(c)-Sqrt(d),-2+y}");
+    // an exponent beyond the long range: the symbol stands for the power of the gcd
+    check("GroebnerBasis({b^(10^25) - y, b^(3*10^25) - 8}, {y})", //
+        "{-8+b^30000000000000000000000000,-b^10000000000000000000000000+y}");
+    // with the rational functions of the parameters as coefficients the basis is generic
+    check("GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}, "
+        + "CoefficientDomain -> RationalFunctions)", //
         "{-4-12*y-19*y^2-15*y^3+a*y^4,18+4*a*x+27*y+45*y^2+2*a*y^2-3*a*y^3}");
     // and specializing the parameter reproduces the numeric basis
     check(
-        "Sort(GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}) /. a->7) === "
+        "Sort(GroebnerBasis({a*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}, "
+            + "CoefficientDomain -> RationalFunctions) /. a->7) === "
             + "Sort(GroebnerBasis({7*x^2+5*x-1, 2*x+3*x*y+y^2}, {x, y}))", //
         "True");
     // several parameters, no denominators in the result
-    check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y})", //
+    check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y}, CoefficientDomain -> RationalFunctions)", //
         "{-a^2*y+b^2*y^2,a*x+b*y}");
-    // a function of a variable is a coefficient: Sin(x) is a nonzero constant, which generates
-    // the whole ring
+    check("GroebnerBasis({a*x+b*y, x^2-y}, {x, y})", //
+        "{-a^2*y+b^2*y^2,a*x+b*y,a*y+b*x*y,x^2-y}");
+    // a function of a variable is an indeterminate of its own
     check("GroebnerBasis({Sin(x),x*y-2*y, 2*y^2-x^2}, {y,x})", //
+        "{Sin(x),-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2}");
+    // as a coefficient it is a nonzero constant, which generates the whole ring
+    check("GroebnerBasis({Sin(x),x*y-2*y, 2*y^2-x^2}, {y,x}, "
+        + "CoefficientDomain -> RationalFunctions)", //
         "{1}");
     check("GroebnerBasis({x*y-2*y, 2*y^2-x^2}, {y, x})", //
         "{-2*x^2+x^3,-2*y+x*y,-x^2+2*y^2}");
@@ -25403,6 +25866,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("GroebnerBasis({x, x + 1}, {x})", //
         "{1}");
     check("GroebnerBasis({Sin(x)}, {x})", //
+        "{Sin(x)}");
+    check("GroebnerBasis({Sin(x)}, {x}, CoefficientDomain -> RationalFunctions)", //
         "{1}");
     // a variable under a root is no polynomial
     check("GroebnerBasis({Sqrt(x)-y, x*y-1}, {x,y})", //
@@ -25505,13 +25970,50 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         + "Modulus -> 7)", //
         "{y*z,x*z,x*y}");
     // huge degrees: the sum of the exponents overflows an int, and F4 would need a row for every
-    // monomial between; the algorithm of Buchberger answers
+    // monomial between; x - 2 leads with x in every order, 2 is substituted for x and its powers
+    // are taken modulo 7, instead of reducing one degree of x at a time
     check("GroebnerBasis({x^1000000000*y^1000000000*z^1000000000 - 1, x - 2}, {x, y, z}, "
         + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 7)", //
         "{5+x,3+y^1000000000*z^1000000000}");
     check("GroebnerBasis({x^600000000*y^600000000 - 1, x - 2}, {x, y}, "
         + "MonomialOrder -> DegreeLexicographic, Modulus -> 7)", //
         "{5+x,6+y^600000000}");
+    // u == 1/3 is 5 modulo 7, and 5^700001 is 3 modulo 7: 3*v^3+v-1 is monic v^3+5*v+2
+    check("GroebnerBasis({u^700001*v^3 + v - 1, 3*u - 1}, {u, v}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 7)", //
+        "{2+u,2+5*v+v^3}");
+    check("GroebnerBasis({x^70000 - y, x - 1}, {x, y}, "
+        + "MonomialOrder -> DegreeReverseLexicographic, Modulus -> 5)", //
+        "{4+y,4+x}");
+    check("GroebnerBasis({x^70000 - y, x - 1}, {x, y}, MonomialOrder -> DegreeLexicographic)", //
+        "{-1+y,-1+x}");
+    // an exponent above 2^16 in the lexicographic order: x == y is substituted
+    check("GroebnerBasis({x^70000*y - 1, x - y}, {x, y}, Modulus -> 5)", //
+        "{4+y^70001,x+4*y}");
+    // exponents beyond the int range are long exponents like the others
+    check("GroebnerBasis({x^3000000001 - y, y^2 - 2}, {x, y}, Modulus -> 11)", //
+        "{9+y^2,x^3000000001+10*y}");
+    check("GroebnerBasis({x^5000000000 - 2*y, y^3 - 1}, {x, y})", //
+        "{-1+y^3,x^5000000000-2*y}");
+    // a linear generator is substituted first, not reduced by one degree at a time
+    check("GroebnerBasis({x^(2^40)*y^(2^40) - 1, x + y}, {x, y}, Modulus -> 3)", //
+        "{2+y^2199023255552,x+y}");
+    check("GroebnerBasis({z^(2^33) - x, x - 2*y, y^2 - 3}, {x, y, z})", //
+        "{-12+z^17179869184,2*y-z^8589934592,x-z^8589934592}");
+    check("GroebnerBasis({x^(2^33)*w - 1, x - w}, {w, x})", //
+        "{-1+x^8589934593,w-x}");
+    // three binomials: the degree of the lexicographic basis in z is the determinant of the
+    // exponent matrix, here 5809872006
+    check("GroebnerBasis({2 + 5*x^511*y^1703*z^3021, 1 - 2*x^2991*y^1102*z^307, "
+        + "3 - x^2003*y^1509*z^2999}, {x, y, z}, MonomialOrder -> Lexicographic, "
+        + "Modulus -> 32003)", //
+        "{3735+z^5809872006,y+25511*z^1204441322,x+17079*z^90411389}");
+    // with a determinant of about 5.9*10^21 the exponents of the basis pass the largest long: the
+    // call stays unevaluated instead of returning wrapped negative exponents
+    check("Head(GroebnerBasis({2 + 5*x^5111017*y^17003011*z^30211013, "
+        + "1 - 2*x^29917003*y^11002007*z^3001019, 3 - x^20011001*y^15009013*z^29999017}, "
+        + "{x, y, z}, MonomialOrder -> Lexicographic, Modulus -> 32003))", //
+        "GroebnerBasis");
     // five quadrics in five variables without a common point at infinity have 2^5 solutions: the
     // lexicographic basis is univariate of degree 32 in the last variable
     check("Exponent(First(GroebnerBasis({a^2 + b*c - 3*d + 1, b^2 + c*e - a - 2, c^2 + a*d - e + 5, "
@@ -29600,6 +30102,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("Min(y^2, 7)", //
         "Min(7,y^2)");
+    // nested calls are flattened, repeated arguments dropped
+    check("Max(Max(0, u), 0, Max(u, w))", //
+        "Max(0,u,w)");
+    check("{Max(a, b, a, {c, b}, Max(c, d)), Min(x, {y, {x, z}}, y)}", //
+        "{Max(a,b,c,d),Min(x,y,z)}");
+    check("Max(-Infinity, -Infinity)", //
+        "-Infinity");
 
     check("Refine(Max(Infinity,x), x>0)", //
         "Infinity");
@@ -29795,8 +30304,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // print "ValueQ - test whether a symbol can be considered to have a value"
     check("?ValueQ", //
         "");
+    // the tag of a::b is the string "b", no symbol b
     check("FullForm(a::b)", //
-        "MessageName(a, b)");
+        "MessageName(a, \"b\")");
     check("FullForm(a::\"b\")", //
         "MessageName(a, \"b\")");
 
@@ -29819,6 +30329,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMin() {
+    // Infinity is the neutral element of Min
+    check("{Min(Infinity, Infinity), Min(Infinity), Min(Infinity, Infinity, 2)}", //
+        "{Infinity,Infinity,2}");
+    check("Min(Min(u, 1), Min(1, w), u)", //
+        "Min(1,u,w)");
     check("Min(5, x, -3, y, 40)", //
         "Min(-3,x,y)");
     check("Refine(Min(-Infinity,x), x>0)", //
@@ -34376,6 +34891,158 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testPolynomialReduceDefaultVariables() {
+    // without a variable list, or with an empty one, the variables are those of the arguments
+    check("PolynomialReduce(z^3 + 2, {z})", //
+        "{{z^2},2}");
+    check("PolynomialReduce(z^3 + 2, {z}, {})", //
+        "{{z^2},2}");
+    check("PolynomialReduce(z^2*w, {z*w - 1}, {})", //
+        "{{z},z}");
+    // a single divisor
+    check("PolynomialReduce(z^3, z - 2)", //
+        "{{4+2*z+z^2},8}");
+    check("PolynomialReduce(z^2 + 0.5, {z + 1}, {})", //
+        "{{-1+z},1.5}");
+    check("PolynomialReduce(7, {3})", //
+        "{{7/3},0}");
+    check("PolynomialReduce(z^3 + 2, {z}, {{}})", //
+        "{{z^2},2}");
+    // kernels which are no symbols are variables too
+    check("PolynomialReduce(Cos(v)^3 + 4, {Cos(v) + 1})", //
+        "{{1-Cos(v)+Cos(v)^2},3}");
+    check("PolynomialReduce(E^(3*v) + 5, {E^v - 2})", //
+        "{{4+2*E^v+E^(2*v)},13}");
+  }
+
+  @Test
+  public void testRuleTailConditionInCompoundExpression() {
+    // the condition at the end of a sequence of statements decides whether the rule applies
+    check("g(4) /. g(n_) :> (Null; n^2 /; n < 3)", //
+        "g(4)");
+    check("g(2) /. g(n_) :> (Null; n^2 /; n < 3)", //
+        "4");
+    check("{g(1), g(5)} /. {g(n_) :> (Null; -n /; n > 3), g(n_) :> 10*n}", //
+        "{10,-5}");
+    check("g(5) /. g(n_) :> (Null; (Null; n /; n > 1))", //
+        "5");
+    check("ReplaceList(g(1, 4, 6), g(___, n_, ___) :> (Null; n /; n > 2))", //
+        "{4,6}");
+    check("Cases({1, 2, 3, 4, 5}, n_ :> (Null; 3*n /; n > 3))", //
+        "{12,15}");
+    // a definition with such a condition and one without it are two definitions
+    check("k(n_) := (side = n; n^3 /; n < 0); k(n_) := 0; {k(-2), k(3), side}", //
+        "{-8,0,3}");
+    check("m(n_) := Module({t = n + 1}, Null; t /; t > 2); {m(1), m(5)}", //
+        "{m(1),6}");
+    // statements which compute what the condition reads keep two definitions apart
+    check("f1(x_) := Module({t}, t = x; 1 /; t > 4); f1(x_) := Module({t}, t = -x; 2 /; t > 4);" //
+        + "{f1(5), f1(-5), f1(0)}", //
+        "{1,2,f1(0)}");
+    check("f2(x_) := (t2 = x; 1 /; t2 > 4); f2(x_) := (t2 = -x; 2 /; t2 > 4); {f2(6), f2(-6)}", //
+        "{1,2}");
+    // the same statements and the same condition: the later definition replaces the earlier one
+    check("r1(x_) := (Null; 1 /; x > 0); r1(x_) := (Null; 2 /; x > 0);" //
+        + "{r1(1), Length(DownValues(r1))}", //
+        "{2,1}");
+    // other statements, or none, make a second definition
+    check("r2(x_) := (u2 = 1; 1 /; x > 0); r2(x_) := (u2 = 2; 2 /; x > 0);" //
+        + "{r2(1), Length(DownValues(r2))}", //
+        "{1,2}");
+    check("r3(x_) := (Null; 1 /; x > 0); r3(x_) := 2 /; x > 0;" //
+        + "{r3(1), Length(DownValues(r3))}", //
+        "{1,2}");
+    // an immediate value is not conditional
+    check("xv = Unevaluated(Null; 5 /; False); xv", //
+        "5/;False");
+  }
+
+  @Test
+  public void testEmptyOptionListAfterTheLastArgument() {
+    check("Count({q, q, r}, q, Infinity, {})", //
+        "2");
+    check("FirstCase({q, r}, r, None, {1}, {})", //
+        "r");
+    // also when every option is set
+    check("Count({q, q}, q, Infinity, {}, Heads -> False)", //
+        "2");
+    // in the place of a level specification, a count or a head, an empty list or a list of
+    // rules is a list of options
+    check("Cases({r, s, r}, r, {})", //
+        "{r,r}");
+    check("Count({r, s, r}, r, {})", //
+        "2");
+    check("MemberQ({s}, s, {})", //
+        "True");
+    check("FreeQ(g(s), g, {Heads -> False})", //
+        "True");
+    check("FreeQ(g(s), g, {0, 1}, {Heads -> False})", //
+        "True");
+    check("FreeQ(g(s), g, {})", //
+        "False");
+    check("DeleteCases({r, s}, s, {})", //
+        "{r}");
+    check("DeleteCases({r, s}, s, {1}, {})", //
+        "{r}");
+    check("Level({r, s}, {1}, {})", //
+        "{r,s}");
+    check("Position(g(s), g, {0, 1}, {Heads -> False})", //
+        "{}");
+    check("Position(g(s), g, {0, 1}, 1, {Heads -> False})", //
+        "{}");
+    check("Map(g, {r, s}, {})", //
+        "{g(r),g(s)}");
+    // a list of options in a variable, and empty lists inside a list of options
+    check("opts = {}; hopts = {Heads -> False};" //
+        + "{Cases({r, s}, s, opts), DeleteCases({r, s}, s, opts), FreeQ(g(s), g, hopts)}", //
+        "{{s},{r},True}");
+    check("DeleteCases({r, s}, s, {Heads -> True, {}})", //
+        "{r}");
+    check("FreeQ(g(s), g, {Heads -> False, {}})", //
+        "True");
+    // an empty list of options keeps a sparse array sparse
+    check("Map(g, SparseArray({2 -> 5}, 3), {}) // Normal", //
+        "{g(0),g(5),g(0)}");
+    check("Head(Map(g, SparseArray({2 -> 5}, 3), {}))", //
+        "SparseArray");
+  }
+
+  @Test
+  public void testPossibleZeroQRootSumBoundParameters() {
+    // the parameter of a named pure function is bound, only z is sampled
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function({u}, u*Log(z - u))) " //
+        + "- RootSum(#^3 - 3*# + 1 &, #*Log(z - #) &))", //
+        "True");
+    check("PossibleZeroQ(D(RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z - u)/(3*u^2 - 3))), z) " //
+        + "- 1/(z^3 - 3*z + 1))", //
+        "True");
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z - u))) " //
+        + "- RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z + u))))", //
+        "False");
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function({u}, Log(z - u))) " //
+        + "- RootSum(#^3 - 3*# + 1 &, Function({w}, Log(z - w))) + Sqrt(z)/10^9)", //
+        "False");
+    // the slots of a function with attributes are bound too
+    check("PossibleZeroQ(RootSum(#^3 - 3*# + 1 &, Function(Null, #1*Log(z - #1), Listable)) " //
+        + "- RootSum(#^3 - 3*# + 1 &, #*Log(z - #) &))", //
+        "True");
+    // equal for real z > 7^(1/3) only: the logarithms differ by 2*Pi*I off the real line
+    check("PossibleZeroQ(RootSum(#^3 - 7 &, Log(z - #) &) - Log(z^3 - 7))", //
+        "False");
+    // a difference below the machine precision
+    check("PossibleZeroQ(RootSum(#^3 - 4*# + 2 &, Function({v}, Log(z - v))) " //
+        + "- RootSum(#^3 - 4*# + 2 &, Log(z - #) &) + z/10^19)", //
+        "False");
+    check("PossibleZeroQ(RootSum(#^3 - 4*# + 2 &, Function({v}, Log(z - v))) " //
+        + "- RootSum(#^3 - 4*# + 2 &, Log(z - #) &))", //
+        "True");
+    // a machine number has no more digits to confirm the zero with
+    check("PossibleZeroQ(Sqrt(3.0)*RootSum(#^3 - 4*# + 2 &, Function({v}, Log(z - v))) " //
+        + "- Sqrt(3)*RootSum(#^3 - 4*# + 2 &, Log(z - #) &))", //
+        "True");
+  }
+
+  @Test
   public void testPolynomialReduce004() {
     // ---
     check("poly = a^2*x-x*y+y^2-3;", //
@@ -35957,6 +36624,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testPrimitiveRootList() {
+    // 1 generates the group of units modulo 2; modulo 1 there is none
+    check("{PrimitiveRootList(1), PrimitiveRootList(2), PrimitiveRootList(-2)}", //
+        "{{},{1},{1}}");
     // the primitive roots of -n are those of n
     check("PrimitiveRootList(-10)", //
         "{3,7}");
@@ -36630,6 +37300,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testQuiet() {
+    // a Check inside a Quiet which names the message still sees it
+    check("Quiet(Check({5,6}[[-4]], fail), Part::partw)", //
+        "fail");
+    check("Quiet(Check(1/0, fail), {Power::infy})", //
+        "fail");
+    check("Quiet(Check(1/0, fail), General::infy)", //
+        "fail");
+    // a message suppressed by name isn't listed
+    check("Block({$MessageList = {}}, Quiet(1/0, Power::infy); $MessageList)", //
+        "{}");
+    // a Check outside it doesn't
+    check("Check(Quiet({5,6}[[-4]], Part::partw), fail)", //
+        "{5,6}[[-4]]");
     // message: Quiet: Quiet called with 3 arguments; 1 argument is expected.
     check("Quiet(a,b,c)", //
         "Quiet(a,b,c)");
@@ -37548,9 +38231,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testRationalizeIssue1417() {
     // issue 1417
     check("Rationalize(0.00000000000000000000000000000091093835611) // InputForm", //
-        "91093835611/100000000000000000000000000000000000000000");
+        "9.1093835611`*^-31");
     check("Rationalize(0.00000000000000000000000000000091093835611`100) // InputForm", //
-        "9.1093835611`100*^-31");
+        "91093835611/100000000000000000000000000000000000000000");
   }
 
   /**
@@ -37561,15 +38244,14 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     ExprEvaluator exprEvaluator = new ExprEvaluator();
     IExpr result = exprEvaluator
         .eval("((Rationalize(0.000000000008854187817))*(Rationalize(0.00000125663706)))");
-    assertEquals(result.toString(), "556325027352134901/50000000000000000000000000000000000");
+    assertEquals(result.toString(), "1.11265*10^-17");
 
     result = exprEvaluator.eval(F.Sqrt(result));
-    assertEquals(result.toString(), "3/100000000000000000*Sqrt(61813891928014989/5)");
+    assertEquals(result.toString(), "3.33564*10^-9");
 
     result = exprEvaluator.eval(F.Divide(IntegerSym.valueOf(1), (result)));
-    // the literals are machine numbers, which Rationalize() makes exact
-    assertEquals(result.toString(), "100000000000000000/3*Sqrt(5/61813891928014989)"); // speed of
-                                                                                       // light
+    // the literals are machine numbers too small for an exact decimal fraction: they stay numbers
+    assertEquals(result.toString(), "2.99792*10^8"); // speed of light
   }
 
   /**
@@ -37580,7 +38262,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     ExprEvaluator exprEvaluator = new ExprEvaluator();
     IExpr result = exprEvaluator
         .eval("1/Sqrt((Rationalize(0.000000000008854187817))*(Rationalize(0.00000125663706)))");
-    assertEquals(result.toString(), "100000000000000000/3*Sqrt(5/61813891928014989)");
+    assertEquals(result.toString(), "2.99792*10^8");
   }
 
   /**
@@ -37597,8 +38279,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1/4+I*1/100000");
     check("Rationalize(0.00001 + I*0.00002)", //
         "1/100000+I*1/50000");
+    // a part which is no small fraction keeps the number as it is, like the real number does
     check("Rationalize(0.00000125663706 + I*0.00000125663706)", //
-        "62831853/50000000000000+I*62831853/50000000000000");
+        "1.25664*10^-6+I*1.25664*10^-6");
 
     // parts which the convergence method handles are unaffected
     check("Rationalize(0.25 + I*0.33333)", //
@@ -37606,9 +38289,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Rationalize(6.75 + I*0.25)", //
         "27/4+I*1/4");
 
-    // literals of no more digits than a machine number are machine numbers
+    // literals of no more digits than a machine number are machine numbers; parts too small for
+    // a fraction keep the number as it is
     check("Rationalize(0.000000000008854187817 + I*0.00000125663706)", //
-        "8854187817/1000000000000000000000+I*62831853/50000000000000");
+        "8.85419*10^-12+I*1.25664*10^-6");
   }
 
   @Test
@@ -37669,7 +38353,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // "245850922/78256779");
 
     check("Rationalize(0.000000000008854187817)", //
-        "8854187817/1000000000000000000000");
+        "8.85419*10^-12");
     check("Rationalize(0.202898)", //
         "101449/500000");
 
@@ -37715,9 +38399,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testRationalizeArcTan() {
-    // the literals are machine numbers, which Rationalize() makes 3/10^20 and 4/10^20
+    // the literals are machine numbers too small for a fraction 3/10^20: Rationalize() leaves them
     check("ArcTan(Rationalize(0.00000000000000000003),Rationalize(0.00000000000000000004))", //
-        "ArcTan(4/3)");
+        "0.927295");
   }
 
   @Test
@@ -40183,20 +40867,100 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
    */
   @Test
   public void testMachineOverflowWMA() {
-    // Exp and Sinh lose Log10(1000) digits by their condition number 1000
+    // Exp and Sinh lose Log10(1000) digits by their condition number 1000, Gamma, Factorial and
+    // Binomial Log10 of the logarithm of their value
     check("{Exp(1000.), Gamma(300.), Factorial(200.), Sinh(1000.), Binomial(2000., 1000.)}", //
-        "{1.970071114017*10^434,1.020191707388135*10^612,7.886578673647905*10^374,9.850355570085*10^433,2.048151626989490*10^600}");
+        "{1.970071114017*10^434,1.020191707388*10^612,7.886578673648*10^374,9.850355570085*10^433,2.048151626989*10^600}");
     // binary powering: 52 bits for 10.^400, 50 for 2.^5000, 45 for 10.^1000000000
     check("{10.^400, 2.^5000, 10.^1000000000}", //
         "{1.000000000000000*10^400,1.41246703213943*10^1505,1.000000000000*10^1000000000}");
+    // N(Exp(1000)) is Exp(1000.0) with its precision
     check("{N(Gamma(300)), N(10^400), 1.*10^400, N(Exp(1000))}", //
-        "{1.020191707388135*10^612,1.000000000000000*10^400,1.000000000000000*10^400,1.970071114017047*10^434}");
+        "{1.020191707388135*10^612,1.000000000000000*10^400,1.000000000000000*10^400,1.970071114017*10^434}");
     check("{Hypergeometric1F1(1, 2, 800.), Exp(800.) + 1., MachineNumberQ(Exp(800.))}", //
         "{3.407968215140708*10^344,2.726374572112567*10^347,False}");
     check("{10.^-400, Exp(-1000.), 1.5*10^-400, Erfc(40.), N(Exp(-1000)), BesselK(0, 1000.)}", //
         "{0.0,0.0,0.0,0.0,0.0,0.0}");
     check("Exp(10.^20)", //
         "Overflow()");
+  }
+
+  /**
+   * A machine Gamma or Factorial beyond the double range has the precision of Exp(LogGamma(x)):
+   * the precision of the machine number minus Log10(LogGamma(x)).
+   */
+  @Test
+  public void testMachineOverflowGammaPrecision() {
+    check("{Precision(Gamma(250.)), Precision(Factorial(190.)), Precision(Gamma(171.7)), "
+        + "Precision(Gamma(170.))}", //
+        "{12.90208,13.04585,13.10323,16}");
+    check("{Gamma(250.), Factorial(190.), Gamma(2500.5)}", //
+        "{1.293142504364*10^490,9.680322675255*10^351,3.25761396357*10^7409}");
+    // the value itself is the machine precision value
+    check("{N(Gamma(250)), Precision(N(Gamma(250)))}", //
+        "{1.293142504363643*10^490,16}");
+    // an inexact 1 of the precision of the two values
+    check("{Head(Factorial(190.)/Gamma(191.)), Precision(Factorial(190.)/Gamma(191.))}", //
+        "{Real,12.74482}");
+    // a negative argument below the range is still 0.0
+    check("Factorial(-180.5)", //
+        "0.0");
+    // one digit of the value is left, then none
+    check("{Precision(Gamma(3.0*^13)), Gamma(1.0*^15), Factorial(5.5*^14)}", //
+        "{0.999881,Overflow(),Overflow()}");
+    // the pole at 0: a subnormal argument
+    check("{Gamma(1.0*^-309), Gamma(-1.0*^-309)}", //
+        "{1.000000000000*10^309,-1.00000000000*10^309}");
+  }
+
+  /** Machine products with a separate binary exponent, and their underflow. */
+  @Test
+  public void testMachineProductPartialUnderflow() {
+    // a partial product below the range doesn't make the product 0.0
+    check("{3.*^-210*2.*^-190*5.*^260, 2.*^210*4.*^190*5.*^-260}", //
+        "{3.*10^-139,4.*10^141}");
+    check("2.*^-170*3.*^-160*4.*^-20", //
+        "0.0");
+    // Beta beyond the double range has the precision of Exp of its logarithm
+    check("{Precision(Beta(0.25, 3.0*^-318)), Beta(2.5, 3.5)}", //
+        "{13.0906,0.0368155}");
+    // beyond the range of arbitrary precision numbers too
+    check("Binomial(2.0*^300, 3.0*^20)", //
+        "Overflow()");
+    // a DiracDelta of the equations stays a HeavisideTheta of the solution
+    check("DSolve(y'(t) == DiracDelta(t - 2) + UnitStep(t - 3), y(t), t)", //
+        "{{y(t)->C(1)-3*HeavisideTheta(-3+t)+t*HeavisideTheta(-3+t)+HeavisideTheta(-2+t)}}");
+  }
+
+  /** A solution of equations with a UnitStep forcing is written with UnitStep. */
+  @Test
+  public void testDSolveUnitStepForcing() {
+    check("DSolve(y'(t) == -3*y(t) + 4*UnitStep(t - 2), y(t), t)", //
+        "{{y(t)->C(1)/E^(3*t)+4/3*UnitStep(-2+t)-4/3*E^(6-3*t)*UnitStep(-2+t)}}");
+    check("DSolve({y'(t) == -3*y(t) + 4*UnitStep(t - 2), y(0) == 2}, y(t), t)", //
+        "{{y(t)->(6-4*E^6*UnitStep(-2+t)+4*E^(3*t)*UnitStep(-2+t))/(3*E^(3*t))}}");
+    // HeavisideTheta in the equations stays
+    check("DSolve(y'(t) == y(t) + 2*HeavisideTheta(t - 1), y(t), t)", //
+        "{{y(t)->E^t*C(1)-2*HeavisideTheta(-1+t)+(2*HeavisideTheta(-1+t))/E^(1-t)}}");
+    check("DSolve(y'(t) == 2*UnitStep(t - 1) + HeavisideTheta(t - 3), y(t), t)", //
+        "{{y(t)->C(1)-3*HeavisideTheta(-3+t)+t*HeavisideTheta(-3+t)-2*HeavisideTheta(-1+t)+\n"
+            + "2*t*HeavisideTheta(-1+t)}}");
+  }
+
+  /**
+   * Binomial of machine numbers beyond the double range has the precision of Exp of its logarithm;
+   * Pochhammer keeps the machine precision; N of an overflowing machine computation keeps its
+   * precision.
+   */
+  @Test
+  public void testMachineOverflowBinomialPochhammer() {
+    check("{Precision(Binomial(2600., 1300.)), Precision(Binomial(2600.5, 1150.25)), "
+        + "Binomial(30., 12.)}", //
+        "{12.69979,12.70392,8.64932*10^7}");
+    check("{Precision(Pochhammer(3., 260.)), Pochhammer(300., 2.)}", //
+        "{16,90300.0}");
+    check("{Precision(N(Exp(830))), Precision(N(Gamma(260)))}", //
+        "{13.03551,16}");
   }
 
   /** PolynomialGCD over the number field of a Root object (2026-09-27). */
@@ -40953,6 +41717,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testSquareFreeQ() {
+    // a list is neither a number nor a polynomial
+    check("SquareFreeQ({10, 0})", //
+        "SquareFreeQ({10,0})");
+    check("FreeQ({{17, 2}, {31, 1}}, {p_, e_} /; !SquareFreeQ(PrimePi(p)))", //
+        "True");
     check("SquareFreeQ(Sin(x))", //
         "False");
     check("SquareFreeQ(Sqrt(2))", //
@@ -41767,6 +42536,155 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // TODO allow contexts
     // check("SymbolName(a`b`x)", "x");
 
+  }
+
+  @Test
+  public void testCurriedHeadNumeric() {
+    check("N(k(1/4)[1/5])", //
+        "k(0.25)[0.2]");
+    check("N(m(1/8)[1/2],12)", //
+        "m(0.125)[0.5]");
+    check("SetPrecision(k(1/3)[1/7], 8)", //
+        "k(0.33333333)[0.14285714]");
+    check("SetAccuracy(k(3)[x],4) // InputForm", //
+        "k(3`4.47712)[x]");
+    check("N(Derivative(2)[g][1/2])", //
+        "g''(0.5)");
+    check("N(f(1/2)[g(1/4)[1/8]])", //
+        "f(0.5)[g(0.25)[0.125]]");
+  }
+
+  @Test
+  public void testIntegratePartialDerivative() {
+    check("Integrate(Derivative(2,1)[k][t,w],t)", //
+        "Derivative(1,1)[k][t,w]");
+    check("Integrate(Derivative(1,0)[k][t,w],t)", //
+        "k(t,w)");
+    check("Integrate(Derivative(0,2)[k][t,w],w)", //
+        "Derivative(0,1)[k][t,w]");
+    check("Integrate(Derivative(0,1)[k][t,w],t)", //
+        "Integrate(Derivative(0,1)[k][t,w],t)");
+    check("Integrate(Derivative(1,1)[k][t,t],t)", //
+        "Integrate(Derivative(1,1)[k][t,t],t)");
+    check("Integrate(t,{t,Infinity,Infinity})", //
+        "0");
+    check("Integrate(g(t),{t,-Infinity,-Infinity})", //
+        "0");
+    check("Integrate(1,{t,Infinity,Infinity})", //
+        "Integrate(1,{t,Infinity,Infinity})");
+    check("Integrate(0,{t,-Infinity,-Infinity})", //
+        "0");
+    check("Integrate(c,{t,Infinity,Infinity})", //
+        "Integrate(c,{t,Infinity,Infinity})");
+    check("Integrate(Derivative(1,0,2)[k][t,c,w],t)", //
+        "Derivative(0,0,2)[k][t,c,w]");
+    check("Integrate(g'(t)*k(t)+g(t)*k'(t),t)", //
+        "g(t)*k(t)");
+    check("Integrate(g'(t)*k''(t)+g''(t)*k'(t),t)", //
+        "g'(t)*k'(t)");
+    check("Integrate(c*g'(t)*k(t)+c*g(t)*k'(t),t)", //
+        "c*g(t)*k(t)");
+    check("Integrate(g'(t)*k(t)-g(t)*k'(t),t)", //
+        "Integrate(k(t)*g'(t),t)-Integrate(g(t)*k'(t),t)");
+  }
+
+  @Test
+  public void testPolynomialGCDInexactCoefficients() {
+    // a coefficient which is no small fraction is replaced by the simplest one within its
+    // precision
+    check("PolynomialGCD(2.3456789*x^2-2.3456789,x-1)", //
+        "-1.0+x");
+    check("PolynomialGCD(0.7654321*x^2+0.7654321*x,0.2345671*x)", //
+        "x");
+  }
+
+  @Test
+  public void testLinearRecurrenceInitialValues() {
+    check("LinearRecurrence({1,2},{1,3,5},6)", //
+        "{1,3,5,11,21,43}");
+    check("LinearRecurrence({3,1},{1,2,2},{2,4})", //
+        "{2,2,8}");
+    check("LinearRecurrence({{{2,1},{1,0}}},{{1,1}},4)", //
+        "{{1,1},{3,1},{7,3},{17,7}}");
+    check("LinearRecurrence({{{1,1},{1,0}}},{{{1,0},{0,1}}},3)", //
+        "{\n{{1,0},\n {0,1}},\n{{1,1},\n {1,0}},{{2,1},{1,1}}}");
+    check("LinearRecurrence({2,t},{{1,0},{0,1}},4)", //
+        "{{1,0},{0,1},{t,2},{2*t,4+t}}");
+    check("Check(LinearRecurrence({{1,2},{3,4}},{1},{2,3}),fail)", //
+        "fail");
+    check("Check(LinearRecurrence({{{1,1},{1,0}}},{{1,0,0}},4),fail)", //
+        "fail");
+    // terms before the initial values: a matrix entry acts by its inverse
+    check("LinearRecurrence({{{2,1},{1,0}}},{{1,1}},{-1,1})", //
+        "{{-1,3},{1,-1},{1,1}}");
+    check("LinearRecurrence({2,t},{{1,0},{0,1}},{0,2})", //
+        "{{-2/t,1/t},{1,0},{0,1}}");
+    check("Check(LinearRecurrence({1,2,3},{1,1},{-1,1}),fail)", //
+        "fail");
+  }
+
+  @Test
+  public void testRationalizeArbitraryPrecision() {
+    check("Rationalize(N(13/9+10^-12,30))", //
+        "1.44444444444544444444444444444");
+    check("Rationalize(N(103/71,25))", //
+        "103/71");
+    check("Rationalize(N(22/7+10^-10,30))", //
+        "220000000007/70000000000");
+    check("Precision(Rationalize(N(Pi,40)))", //
+        "40");
+    check("Rationalize(N(Sqrt(2),30))", //
+        "1.41421356237309504880168872421");
+    check("Rationalize(N(Pi))", //
+        "3.14159");
+    check("Rationalize(-1.75`20)", //
+        "-7/4");
+    check("Rationalize(1.4142135623730951)", //
+        "1.4142135623730951");
+    check("Rationalize({0.25,1.4142135623730951,t})", //
+        "{1/4,1.41421,t}");
+    check("Rationalize(N(13/9+10^-12,30)*t+0.5)", //
+        "1/2+1.44444444444544444444444444444*t");
+    // a number far below 10^-p has no fraction; the other numbers are converted all the same
+    check("Head(Rationalize(N(Exp(-10^6),20)))", //
+        "Real");
+    check("Rationalize({N(Exp(-10^6),20),0.75})[[2]]", //
+        "3/4");
+    // a complex number is a fraction if both of its parts are
+    check("Rationalize(0.75+0.25*I)", //
+        "3/4+I*1/4");
+    check("Rationalize(N(Pi)+0.25*I)", //
+        "3.14159+I*0.25");
+    check("Rationalize(N(17/6+10^-11+I/8,30))", //
+        "850000000003/300000000000+I*1/8");
+  }
+
+  @Test
+  public void testReadListStringFormats() {
+    check("ReadList(StringToStream(\"3 4 xy\"), \"Word\")", //
+        "{3,4,xy}");
+    check("ReadList(StringToStream(\"u v\"), Hold(\"Word\"))", //
+        "{Hold(u),Hold(v)}");
+    check("ReadList(StringToStream(\"3 4 xy\"), {\"Word\", Hold(\"Expression\")})", //
+        "{{3,Hold(4*xy)}}");
+    check("Read(StringToStream(\"u v\"), \"Word\")", //
+        "u");
+    check("Check(ReadList({4,5}),fail)", //
+        "fail");
+    check("Check(ReadList(StringToStream(\"u v\"), w),fail)", //
+        "fail");
+  }
+
+  @Test
+  public void testSymbolNameNonSymbol() {
+    check("SymbolName(a`b`c)", //
+        "c");
+    check("SymbolName(E)", //
+        "E");
+    check("Check(SymbolName(g(t)),fail)", //
+        "fail");
+    check("Check(SymbolName(7),fail)", //
+        "fail");
   }
 
   @Test
@@ -44023,7 +44941,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("TrigReduce(I*Cos(x)^4+I*2*Cos(x)^2*Sin(x)^2+I*Sin(x)^4)", //
         "I");
     check("TrigReduce(4*Sin(x)^4 == 1 && 2*Cos(x)^2 >= 1)", //
-        "-4*Cos(2*x)+Cos(4*x)==-1&&Cos(2*x)>=0");
+        "1/2*(3-4*Cos(2*x)+Cos(4*x))==1&&Cos(2*x)>=0");
     check("TrigReduce(Cos(a*x)*Sin(a*x)^2)", //
         "Cos(a*x)/4-Cos(3*a*x)/4");
     check("TrigReduce(-a*Cos(x)^2+a*Sin(x)^2 )", //
@@ -45403,9 +46321,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("Abs(ArcTan(1.0*10^-200 + I) - N(Pi/4 + I*Log(2*10^200)/2)) < 10^-12", //
         "True");
-    // a large argument off the real axis is close to I*Pi/2*Sign(Im(z))
+    // a large argument off the real axis is close to 1/z+I*Pi/2*Sign(Im(z)): the real part is
+    // Re(1/z) = 3/13*10^-200
     check("{ArcTanh(3.0*10^200 + I*2.0*10^200), ArcTanh(-3.0*10^200 - I*2.0*10^200)}", //
-        "{I*1.5708,I*(-1.5708)}");
+        "{2.30769*10^-201+I*1.5708,-2.30769*10^-201+I*(-1.5708)}");
     check("ClearAll(z)", //
         "");
   }

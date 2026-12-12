@@ -1,6 +1,7 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -25,6 +26,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 
@@ -617,10 +619,6 @@ public class SequenceFunctions {
         if (arg1.isAST()) {
           IAST list = (IAST) arg1;
           int size = list.argSize();
-          int min = 0;
-          int max = size;
-          int step = 1;
-
           int limit = Integer.MAX_VALUE;
           if (ast.isAST3() && ast.arg3() != S.All) {
             limit = ast.arg3().toIntDefault();
@@ -630,55 +628,49 @@ public class SequenceFunctions {
             }
           }
 
+          // the lengths from, from+step, ... through; they may be larger than the list
+          BigInteger bigSize = BigInteger.valueOf(size);
+          BigInteger from = BigInteger.ZERO;
+          BigInteger through = bigSize;
+          BigInteger step = BigInteger.ONE;
           if (ast.argSize() >= 2) {
             IExpr arg2 = ast.arg2();
-            if (arg2.isList()) {
+            if (arg2.isList() && arg2.argSize() >= 1 && arg2.argSize() <= 3) {
               IAST list2 = (IAST) arg2;
-              if (list2.argSize() == 1) {
-                int val = list2.arg1().toMachineInt();
-                if (val < 0)
-                  return F.NIL;
-                min = val;
-                max = val;
-              } else if (list2.argSize() == 2) {
-                int val1 = list2.arg1().toMachineInt();
-                int val2 = list2.arg2().toMachineInt();
-                if (val1 < 0 || val2 < 0)
-                  return F.NIL;
-                min = val1;
-                max = val2;
-              } else if (list2.argSize() == 3) {
-                int val1 = list2.arg1().toMachineInt();
-                int val2 = list2.arg2().toMachineInt();
-                int val3 = list2.arg3().toMachineInt();
-                if (val1 < 0 || val2 < 0 || val3 < 1)
-                  return F.NIL;
-                min = val1;
-                max = val2;
-                step = val3;
-              } else {
-                return F.NIL;
+              // the shortest length is finite
+              from = list2.arg1().isInfinity() ? null : subsequenceLength(list2.arg1(), bigSize);
+              through = list2.argSize() >= 2 ? subsequenceLength(list2.arg2(), bigSize) : from;
+              if (list2.argSize() == 3) {
+                step = list2.arg3().isInteger() ? ((IInteger) list2.arg3()).toBigNumerator()
+                    : null;
               }
-            } else if (arg2.isInteger()) {
-              int val = arg2.toIntDefault();
-              if (val < 0)
-                return F.NIL;
-              min = 0;
-              max = val;
-            } else if (arg2 == S.All) {
-              min = 0;
-              max = size;
-            } else {
-              return F.NIL;
+              if (from == null || through == null || step == null || step.signum() == 0) {
+                return invalidLengths(ast, engine);
+              }
+            } else if (arg2.isInteger() || arg2.isInfinity()) {
+              through = subsequenceLength(arg2, bigSize);
+              if (through == null) {
+                return invalidLengths(ast, engine);
+              }
+            } else if (arg2 != S.All) {
+              return invalidLengths(ast, engine);
             }
           }
 
-          if (max > size) {
-            max = size;
+          BigInteger absStep = step.abs();
+          if (step.signum() < 0 && from.compareTo(bigSize) > 0) {
+            // skip the lengths beyond the list in whole steps
+            BigInteger skip =
+                from.subtract(bigSize).add(absStep).subtract(BigInteger.ONE).divide(absStep);
+            from = from.subtract(skip.multiply(absStep));
           }
-
           IASTAppendable result = F.ListAlloc();
-          for (int len = min; len <= max && result.argSize() < limit; len += step) {
+          for (BigInteger length = from; result.argSize() < limit; length = length.add(step)) {
+            if (step.signum() > 0 ? length.compareTo(through) > 0 || length.compareTo(bigSize) > 0
+                : length.compareTo(through) < 0 || length.signum() < 0) {
+              break;
+            }
+            int len = length.intValue();
             if (len == 0) {
               // exactly one empty subsequence (retaining the input's head)
               result.append(list.subList(1, 1));
@@ -693,6 +685,28 @@ public class SequenceFunctions {
         }
       }
       return F.NIL;
+    }
+
+    private static IExpr invalidLengths(IAST ast, EvalEngine engine) {
+      // Position `1` of `2` must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax,
+      // dn}, ...
+      return Errors.printMessage(S.Subsequences, "nninfseq", F.List(F.C2, ast), engine);
+    }
+
+    /**
+     * A length of a subsequence: a non-negative integer, <code>Infinity</code> is the length of the
+     * list.
+     *
+     * @return <code>null</code> if <code>expr</code> is no length
+     */
+    private static BigInteger subsequenceLength(IExpr expr, BigInteger size) {
+      if (expr.isInfinity()) {
+        return size;
+      }
+      if (expr.isInteger() && !expr.isNegative()) {
+        return ((IInteger) expr).toBigNumerator();
+      }
+      return null;
     }
 
     @Override

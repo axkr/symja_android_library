@@ -483,4 +483,22 @@ public class DomainTest {
       assertFalse(comp.toDomain().contains(36));
     }
   }
+
+  @Test
+  public void testContinuousMultiplicationByNegativeSaturates() {
+    // a negative product saturates at Long.MIN_VALUE, not at -Long.MAX_VALUE
+    long big = Long.MAX_VALUE / 3;
+    Domain d = Domain.fromFlatIntervals(new long[] {-2, 1, 5, big});
+    assertArrayEquals(new long[] {Long.MIN_VALUE, -35, -7, 14},
+        d.continuousMultiplicationBy(-7).flattenedIntervals());
+    assertArrayEquals(new long[] {-14, 7, 35, Long.MAX_VALUE},
+        d.continuousMultiplicationBy(7).flattenedIntervals());
+    // Long.MIN_VALUE as coefficient: no overflow of the absolute value
+    Domain small = new Domain(2, 3);
+    assertArrayEquals(new long[] {Long.MIN_VALUE, Long.MIN_VALUE},
+        small.continuousMultiplicationBy(Long.MIN_VALUE).flattenedIntervals());
+    Domain neg = new Domain(-3, -1);
+    assertArrayEquals(new long[] {Long.MAX_VALUE, Long.MAX_VALUE},
+        neg.continuousMultiplicationBy(Long.MIN_VALUE).flattenedIntervals());
+  }
 }

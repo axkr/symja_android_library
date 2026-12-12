@@ -454,6 +454,20 @@ public class PatternMatchingTestCase {
    * the new one hasn't; the older rule stays first when the new one is the more general one.
    */
   @Test
+  public void testRepeatedPatternNameRuleOrder() {
+    // a rule with a repeated pattern name is tried before the rule with distinct names
+    check("rp1[a_, b_] := dist; rp1[a_, a_] := same; {rp1[3, 3], rp1[3, 4]}", //
+        "{same,dist}");
+    check("rp2[a_, a_] := same; rp2[a_, b_] := dist; {rp2[3, 3], rp2[3, 4]}", //
+        "{same,dist}");
+    check("rp3[a_, b_, c_] := 1; rp3[a_, b_, a_] := 2; rp3[a_, a_, a_] := 3;"
+        + " {rp3[5, 5, 5], rp3[5, 6, 5], rp3[5, 6, 7], rp3[5, 5, 6]}", //
+        "{3,2,1,1}");
+    check("DownValues[rp1]", //
+        "{HoldPattern[rp1[a_,a_]]:>same,HoldPattern[rp1[a_,b_]]:>dist}");
+  }
+
+  @Test
   public void testOptionalVariantRuleOrder() {
     check("ov1[u_^k_.] := optv; ov1[u_^k_] := plainv; {ov1[c^5], ov1[c], DownValues[ov1]}", //
         "{plainv,optv,{HoldPattern[ov1[u_^k_]]:>plainv,HoldPattern[ov1[u_^k_.]]:>optv}}");
@@ -723,7 +737,7 @@ public class PatternMatchingTestCase {
   public void testTagSet() {
     // TagSet: Argument 42 at position 1 is expected to be a symbol.
     check("42 /: g[h[x]] = 3", //
-        "42/:g[h[x]]/:3");
+        "42/:g[h[x]]=3");
     // TagSet: Cannot assign to raw object 42.
     check("zzz /: 42 = 40+2", //
         "42");
@@ -747,7 +761,7 @@ public class PatternMatchingTestCase {
   public void testTagSetDelayed() {
     // TagSetDelayed: Argument 42 at position 1 is expected to be a symbol.
     check("42 /: f[a,g,z_]/;True := {z}", //
-        "TagSetDelayed[42,f[a,g,z_]/;True,{z}]");
+        "42/:f[a,g,z_]/;True:={z}");
 
     check("g /: f[a,g,z_]/;True := {z}", //
         "");
@@ -780,12 +794,15 @@ public class PatternMatchingTestCase {
         "a");
     check("g[0]", //
         "a");
+    // statements which differ make a second rule; the first one still returns a
     check("g[x_] := Block[{}, Print[a]; x /; x != 0]", //
         "");
     check("g[1]", //
-        "1");
+        "a");
     check("g[0]", //
-        "g[0]");
+        "a");
+    check("Length[DownValues[g]]", //
+        "2");
     check("f[x_,y_]:=Block[{w = False}, {x,y} /; TrueQ[w]]", //
         "");
     check("f[a,b]", //
@@ -806,12 +823,15 @@ public class PatternMatchingTestCase {
         "a");
     check("g[0]", //
         "a");
+    // statements which differ make a second rule; the first one still returns a
     check("g[x_] := Module[{}, Print[a]; x /; x != 0]", //
         "");
     check("g[1]", //
-        "1");
+        "a");
     check("g[0]", //
-        "g[0]");
+        "a");
+    check("Length[DownValues[g]]", //
+        "2");
 
     check("f[x_,y_]:=Module[{w = False}, {x,y} /; TrueQ[w]]", //
         "");
@@ -833,12 +853,15 @@ public class PatternMatchingTestCase {
         "a");
     check("g[0]", //
         "a");
+    // statements which differ make a second rule; the first one still returns a
     check("g[x_] := With[{}, Print[a]; x /; x != 0]", //
         "");
     check("g[1]", //
-        "1");
+        "a");
     check("g[0]", //
-        "g[0]");
+        "a");
+    check("Length[DownValues[g]]", //
+        "2");
     check("f[x_,y_]:=With[{w = False}, {x,y} /; TrueQ[w]]", //
         "");
     check("f[a,b]", //

@@ -15,21 +15,133 @@ import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.ExprAnalyzer;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reduce.ModularSystemSolver;
 import org.matheclipse.parser.client.ParserConfig;
 import edu.jas.arith.Modular;
 import edu.jas.poly.GenPolynomial;
 import edu.jas.structure.GcdRingElem;
 
 public class SolveUtils {
+
+  /**
+   * Append the numerator and the denominator of every term to the two lists.
+   *
+   * @return <code>false</code> if a numerator or a denominator isn't a polynomial with rational
+   *         coefficients in the variables
+   */
+  private static boolean splitModulusFractions(IAST terms, IASTAppendable numerators,
+      IASTAppendable denominators, IAST varList, EvalEngine engine) {
+    for (int i = 1; i < terms.size(); i++) {
+      IExpr together = S.Together.of(engine, terms.get(i));
+      IExpr numerator = S.Numerator.of(engine, together);
+      IExpr denominator = S.Denominator.of(engine, together);
+      if (!isModulusPolynomial(numerator, varList, engine)
+          || !isModulusPolynomial(denominator, varList, engine)) {
+        return false;
+      }
+      numerators.append(numerator);
+      denominators.append(denominator);
+    }
+    return true;
+  }
+
+  /**
+   * The equations and inequations of a result with a number on one side in a tidy form: a number
+   * in a sum moves to the other side and a numeric factor divides it, so <code>-2+a==0</code>
+   * becomes <code>a==2</code> and <code>-b==0</code> becomes <code>b==0</code>. {@link S#Equal}
+   * itself keeps both sides as written, because dividing isn't valid in every ring: with
+   * <code>Modulus-&gt;7</code> the equation <code>7*x==0</code> holds for every <code>x</code>.
+   *
+   * @param result a result over a field of characteristic 0
+   */
+  /**
+   * The result of a function which simplifies or solves, with its relations in the tidy form of
+   * {@link #tidyRelations(IExpr)}; for an unchanged input (result {@link F#NIL}) the tidy input, or
+   * {@link F#NIL} if the input is tidy already.
+   */
+  @AllowNIL
+  public static IExpr tidyResult(IExpr result, IExpr input) {
+    if (result.isPresent()) {
+      return tidyRelations(result);
+    }
+    IExpr tidy = tidyRelations(input);
+    return tidy == input ? F.NIL : tidy;
+  }
+
+  public static IExpr tidyRelations(IExpr result) {
+    return tidyRelations(result, true);
+  }
+
+  /**
+   * @param negateSums whether a sum of negative terms <code>== 0</code> is negated, which only
+   *        changes the form of a result
+   */
+  public static IExpr tidyRelations(IExpr result, boolean negateSums) {
+    if (result.isAST(S.Reduce) || result.isAST(S.Eliminate)) {
+      // an unevaluated call keeps the input as it was given
+      return result;
+    }
+    return result.replaceAll(x -> {
+      if (x.isAST(S.Equal, 3) || x.isAST(S.Unequal, 3)) {
+        IExpr tidy = tidyRelation((IAST) x, negateSums);
+        return tidy == x ? F.NIL : tidy;
+      }
+      return F.NIL;
+    }).orElse(result);
+  }
+
+  /**
+   * The relation <code>lhs == rhs</code> or <code>lhs != rhs</code> with a number on one side in
+   * the tidy form of {@link #tidyRelations(IExpr)}; otherwise the relation itself.
+   *
+   * @param relation an {@link S#Equal} or {@link S#Unequal} with two arguments
+   */
+  public static IExpr tidyRelation(IAST relation) {
+    return tidyRelation(relation, true);
+  }
+
+  private static IExpr tidyRelation(IAST relation, boolean negateSums) {
+    IExpr lhs = relation.arg1();
+    IExpr rhs = relation.arg2();
+    if (lhs.isNumber() && !rhs.isNumber()) {
+      IExpr swap = lhs;
+      lhs = rhs;
+      rhs = swap;
+    } else if (!rhs.isNumber()) {
+      return relation;
+    }
+    INumber number = (INumber) rhs;
+    boolean changed = false;
+    while (lhs.isAST() && lhs.first().isNumber()) {
+      if (lhs.isPlus()) {
+        number = number.subtract((INumber) lhs.first());
+      } else if (lhs.isTimes() && !lhs.first().isZero()) {
+        number = number.divide((INumber) lhs.first());
+      } else {
+        break;
+      }
+      lhs = lhs.isPlus() ? ((IAST) lhs).rest().oneIdentity0() : ((IAST) lhs).rest().oneIdentity1();
+      changed = true;
+    }
+    if (negateSums && number.isZero() && lhs.isPlus()
+        && ((IAST) lhs).forAll(t -> t.isNegativeSigned())) {
+      // -b-2*d==0 as b+2*d==0
+      lhs = lhs.negate();
+      changed = true;
+    }
+    return changed ? F.binaryAST2(relation.head(), lhs, number) : relation;
+  }
 
   /**
    * The rational number which the numeric value <code>value</code> is equal to, like
@@ -448,6 +560,11 @@ public class SolveUtils {
       return MACHINE_PRECISION_REQUESTED;
     }
     int precision = precisionExpr.toIntDefault();
+    if (precision == Integer.MIN_VALUE && precisionExpr.isReal() && precisionExpr.isPositive()) {
+      // a fractional number of digits like 2.5 is rounded up to whole digits
+      double digits = precisionExpr.evalf();
+      precision = digits < Integer.MAX_VALUE ? (int) Math.ceil(digits) : Integer.MIN_VALUE;
+    }
     if (precision < 1) {
       // Requested precision `1` is smaller than `2`.
       Errors.printMessage(ast.topHead(), "precsm", F.List(precisionExpr, F.C1), engine);
@@ -514,15 +631,17 @@ public class SolveUtils {
       // either no solution possible or no equations at all
       return lists[2];
     }
-    if (lists[1].argSize() > 0) {
+    if (!lists[1].forAll(term -> term.isAST(S.Unequal, 3))) {
       // inequalities aren't defined in a residue class ring
       return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
     }
     IAST termsEqualZeroList = lists[0];
+    IAST termsNonzeroList = F.mapList(lists[1], term -> F.Subtract(term.first(), term.second()));
 
     // only the variables which really occur in the equations are enumerated; the remaining
     // user defined variables are unconstrained and therefore not part of the solution rules
     VariablesSet equationVariables = new VariablesSet(termsEqualZeroList);
+    equationVariables.addVarList(termsNonzeroList);
     IAST varList = equationVariables.getVarList();
     for (int i = 1; i < varList.size(); i++) {
       if (!userDefinedVariables.contains(varList.get(i))) {
@@ -531,22 +650,23 @@ public class SolveUtils {
       }
     }
     // A fraction is zero exactly where its numerator is zero. Together() additionally clears the
-    // denominators of rational coefficients, so that an equation like 2*x == 3 - which the
-    // evaluator already normalized to x == 3/2 - is enumerated as the integer polynomial 2*x-3.
+    // denominators of rational coefficients, so that an equation like x == 3/2 is enumerated as the
+    // integer polynomial 2*x-3.
     IASTAppendable numerators = F.ListAlloc(termsEqualZeroList.argSize());
     IASTAppendable denominators = F.ListAlloc(termsEqualZeroList.argSize());
-    for (int i = 1; i < termsEqualZeroList.size(); i++) {
-      IExpr together = S.Together.of(engine, termsEqualZeroList.get(i));
-      IExpr numerator = S.Numerator.of(engine, together);
-      IExpr denominator = S.Denominator.of(engine, together);
-      if (!isModulusPolynomial(numerator, varList, engine)
-          || !isModulusPolynomial(denominator, varList, engine)) {
-        // only polynomials with rational coefficients have a meaning in a residue class ring
-        return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
-      }
-      numerators.append(numerator);
-      denominators.append(denominator);
+    // an inequation q != 0 holds where the numerator of q isn't 0 and q is defined
+    IASTAppendable nonzeroNumerators = F.ListAlloc(termsNonzeroList.argSize());
+    IASTAppendable nonzeroDenominators = F.ListAlloc(termsNonzeroList.argSize());
+    if (!splitModulusFractions(termsEqualZeroList, numerators, denominators, varList, engine)
+        || !splitModulusFractions(termsNonzeroList, nonzeroNumerators, nonzeroDenominators, varList,
+            engine)) {
+      // only polynomials with rational coefficients have a meaning in a residue class ring
+      return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
     }
+    IASTAppendable allDenominators =
+        F.ListAlloc(denominators.argSize() + nonzeroDenominators.argSize());
+    allDenominators.appendArgs(denominators);
+    allDenominators.appendArgs(nonzeroDenominators);
 
     IASTAppendable searchVariables = F.ListAlloc(userDefinedVariables.argSize());
     for (int i = 1; i < userDefinedVariables.size(); i++) {
@@ -555,7 +675,7 @@ public class SolveUtils {
         searchVariables.append(variable);
       }
     }
-    if (searchVariables.isList1()) {
+    if (searchVariables.isList1() && nonzeroNumerators.isEmpty() && numerators.argSize() > 0) {
       IExpr result = solveModulusUnivariate(numerators, denominators, searchVariables.arg1(),
           modulusValue, engine);
       if (result.isPresent()) {
@@ -564,12 +684,25 @@ public class SolveUtils {
     }
     int modulus = modulusValue.toIntDefault();
     long searchSpace = 1L;
-    for (int i = 1; i < searchVariables.size(); i++) {
+    boolean enumerable = modulus > 0;
+    for (int i = 1; enumerable && i < searchVariables.size(); i++) {
       searchSpace *= modulus;
-      if (modulus <= 0 || searchSpace > MAX_MODULUS_SEARCH_SPACE) {
-        // The system cannot be solved with the methods available to Solve.
-        return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
+      enumerable = searchSpace <= MAX_MODULUS_SEARCH_SPACE;
+    }
+    if (!modulusValue.isOne() && searchVariables.argSize() > 0) {
+      // a Groebner basis over GF(p), lifted to the prime powers of the modulus
+      // Reduce writes free variables as parameters C(k) and keeps the inequations
+      boolean reduceForm = reportingSymbol == S.Reduce;
+      ModularSystemSolver.Solution solution = ModularSystemSolver.solve(numerators,
+          allDenominators, nonzeroNumerators, searchVariables, modulusValue, reduceForm, engine);
+      // with free variables the enumeration of a small residue system lists every residue
+      if (solution != null && (solution.isFinite() || !enumerable || reduceForm)) {
+        return solution.branches();
       }
+    }
+    if (!enumerable) {
+      // The system cannot be solved with the methods available to Solve.
+      return Errors.printMessage(reportingSymbol, "nsmet", F.list(reportingSymbol), engine);
     }
 
     int numberOfVariables = searchVariables.argSize();
@@ -580,7 +713,8 @@ public class SolveUtils {
       for (int i = 0; i < numberOfVariables; i++) {
         rules.append(F.Rule(searchVariables.get(i + 1), F.ZZ(residues[i])));
       }
-      if (isModulusSolution(numerators, denominators, rules, modulusValue, engine)) {
+      if (isModulusSolution(numerators, denominators, rules, modulusValue, engine)
+          && isModulusNonzero(nonzeroNumerators, allDenominators, rules, modulusValue, engine)) {
         result.append(rules);
       }
     } while (nextResidues(residues, modulus));
@@ -641,6 +775,29 @@ public class SolveUtils {
       }
       IExpr numerator = F.subst(numerators.get(i), rules);
       if (!engine.evaluate(F.Mod(numerator, modulus)).isZero()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Test if no numerator of an inequation and no denominator is divisible by <code>modulus</code>
+   * after substituting the variables with the values of the given <code>rules</code>.
+   */
+  private static boolean isModulusNonzero(IAST nonzeroNumerators, IAST denominators, IAST rules,
+      IInteger modulus, EvalEngine engine) {
+    if (nonzeroNumerators.isEmpty()) {
+      return true;
+    }
+    for (IExpr expr : nonzeroNumerators) {
+      if (engine.evaluate(F.Mod(F.subst(expr, rules), modulus)).isZero()) {
+        return false;
+      }
+    }
+    for (IExpr denominator : denominators) {
+      if (!denominator.isOne()
+          && engine.evaluate(F.Mod(F.subst(denominator, rules), modulus)).isZero()) {
         return false;
       }
     }
@@ -819,6 +976,35 @@ public class SolveUtils {
    */
   private static List<BigInteger> primeRoots(IExpr polynomial, IExpr variable, BigInteger p) {
     return primeRoots(JASModular.of(F.ZZ(p), F.list(variable)), polynomial);
+  }
+
+  /**
+   * The roots of a polynomial with integer coefficients in one variable modulo the prime
+   * <code>p</code>, in ascending order. Every residue is a root of a polynomial which is
+   * <code>0</code> modulo <code>p</code>.
+   *
+   * @param polynomial a polynomial with integer coefficients in <code>variable</code>
+   * @param variable the variable
+   * @param p a prime
+   * @return <code>null</code> if the polynomial has a non-integer coefficient, there are too many
+   *         roots, or the factorization failed
+   */
+  public static List<BigInteger> primeModularRoots(IExpr polynomial, IExpr variable,
+      BigInteger p) {
+    EvalEngine engine = EvalEngine.get();
+    IExpr coefficientList = S.CoefficientList.of(engine, polynomial, variable);
+    if (!coefficientList.isList() || !((IAST) coefficientList).forAll(IExpr::isInteger)) {
+      return null;
+    }
+    IAST coefficientAST = (IAST) coefficientList;
+    BigInteger[] coefficients = new BigInteger[coefficientAST.argSize()];
+    for (int i = 0; i < coefficients.length; i++) {
+      coefficients[i] = ((IInteger) coefficientAST.get(i + 1)).toBigNumerator();
+    }
+    if (isZeroModulo(coefficients, p)) {
+      return p.compareTo(BigInteger.valueOf(MAX_MODULAR_ROOTS)) > 0 ? null : allResidues(p);
+    }
+    return primeRoots(polynomial, variable, p);
   }
 
   private static <C extends GcdRingElem<C> & Modular> List<BigInteger> primeRoots(

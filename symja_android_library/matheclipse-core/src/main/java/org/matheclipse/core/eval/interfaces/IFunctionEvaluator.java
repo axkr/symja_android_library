@@ -389,6 +389,18 @@ public interface IFunctionEvaluator extends IEvaluator {
   }
 
   /**
+   * The first position at which an empty list as the last argument is an empty list of options and
+   * not an argument, as in <code>Cases(list, pattern, {})</code>, where no level specification is
+   * an empty list. Past the largest number of arguments an empty list is always one.
+   *
+   * @return {@link Integer#MAX_VALUE} if an empty list is an argument up to the largest number of
+   *         arguments
+   */
+  default int emptyOptionListPosition() {
+    return Integer.MAX_VALUE;
+  }
+
+  /**
    * Get the options in the order, in which they are predefined in the
    * {@link #setUp(org.matheclipse.core.interfaces.ISymbol)} method.
    * 

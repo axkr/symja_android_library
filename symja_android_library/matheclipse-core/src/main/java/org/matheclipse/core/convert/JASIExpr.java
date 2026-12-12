@@ -59,6 +59,20 @@ public class JASIExpr {
    */
   private boolean fNumericFunction = false;
 
+  /** Whether an exponent of a variable may lie beyond the <code>int</code> range. */
+  private boolean fLongExponents = false;
+
+  /**
+   * Accept exponents of variables up to the largest <code>long</code>; see
+   * {@link JASConvert#longExponents()}.
+   *
+   * @return this converter
+   */
+  public JASIExpr longExponents() {
+    fLongExponents = true;
+    return this;
+  }
+
   public JASIExpr(IExpr variable, boolean numericFunction) {
     this(variable, ExprRingFactory.CONST, numericFunction);
   }
@@ -176,7 +190,8 @@ public class JASIExpr {
           ExpVector leer = fPolyFactory.evzero;
           int ix = leer.indexVar(ringName(base), fPolyFactory.getVars());
           if (ix >= 0) {
-            int exponent = ast.exponent().toIntDefault();
+            long exponent = fLongExponents ? ast.exponent().toLongDefault()
+                : ast.exponent().toIntDefault();
             if (exponent < 0) {
               throw new ArithmeticException(
                   "JASConvert:expr2Poly - invalid exponent: " + ast.exponent().toString());

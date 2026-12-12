@@ -33,6 +33,7 @@ import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import com.google.common.math.DoubleMath;
 
 /**
@@ -105,6 +106,9 @@ public class DateTimeFunctions {
       S.MinDate.setEvaluator(new MinDate());
       S.NextDate.setEvaluator(new NextDate());
       S.PreviousDate.setEvaluator(new PreviousDate());
+      S.RandomDate.setEvaluator(new RandomDate());
+      S.RandomTime.setEvaluator(new RandomTime());
+      S.Tomorrow.setEvaluator(new Tomorrow());
       S.TimeObject.setEvaluator(new TimeObject());
       S.TimeZoneOffset.setEvaluator(new TimeZoneOffset());
       S.UnixTime.setEvaluator(new UnixTime());
@@ -970,6 +974,94 @@ public class DateTimeFunctions {
   }
 
   /**
+   * The calendar unit of <code>DatePlus</code>: the units of {@link #toCalendarUnit(String)}, the
+   * longer units <code>"Decade"</code>, <code>"Century"</code> and <code>"Millennium"</code> and
+   * the day kinds <code>"BusinessDay"</code>, <code>"Weekday"</code>, <code>"Weekend"</code> and
+   * <code>"Monday"</code> to <code>"Sunday"</code>. The day kinds are singular only.
+   *
+   * @return <code>null</code> if <code>name</code> is no such unit
+   */
+  static String toIncrementUnit(String name) {
+    String unit = toCalendarUnit(name);
+    if (unit != null) {
+      return unit;
+    }
+    switch (name) {
+      case "Decades":
+        return "Decade";
+      case "Centuries":
+        return "Century";
+      case "Millennia":
+        return "Millennium";
+      default:
+        break;
+    }
+    switch (name) {
+      case "Decade":
+      case "Century":
+      case "Millennium":
+      case "BusinessDay":
+      case "Weekday":
+      case "Weekend":
+      case "Monday":
+      case "Tuesday":
+      case "Wednesday":
+      case "Thursday":
+      case "Friday":
+      case "Saturday":
+      case "Sunday":
+        return name;
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Step <code>count</code> times to the next (for a negative count the previous) day of the kind
+   * <code>unit</code>: a business day (Monday to Friday), a weekend day or a named day of the week.
+   *
+   * @return <code>null</code> if <code>unit</code> is no day kind or <code>count</code> is not
+   *         integral
+   */
+  private static LocalDateTime plusDayKind(LocalDateTime date, String unit, double count) {
+    java.util.function.Predicate<java.time.DayOfWeek> wanted;
+    switch (unit) {
+      case "BusinessDay":
+      case "Weekday":
+        wanted = d -> d != java.time.DayOfWeek.SATURDAY && d != java.time.DayOfWeek.SUNDAY;
+        break;
+      case "Weekend":
+        wanted = d -> d == java.time.DayOfWeek.SATURDAY || d == java.time.DayOfWeek.SUNDAY;
+        break;
+      default:
+        java.time.DayOfWeek named;
+        try {
+          named = java.time.DayOfWeek.valueOf(unit.toUpperCase(java.util.Locale.US));
+        } catch (IllegalArgumentException iae) {
+          return null;
+        }
+        wanted = d -> d == named;
+        break;
+    }
+    if (count != Math.rint(count) || Math.abs(count) > 1_000_000) {
+      return null;
+    }
+    long steps = (long) Math.abs(count);
+    int direction = count < 0 ? -1 : 1;
+    LocalDateTime result = date;
+    EvalEngine engine = EvalEngine.get();
+    for (long i = 0; i < steps; i++) {
+      if ((i & 0xFFF) == 0) {
+        engine.checkTimeLimit();
+      }
+      do {
+        result = result.plusDays(direction);
+      } while (!wanted.test(result.getDayOfWeek()));
+    }
+    return result;
+  }
+
+  /**
    * Add <code>count</code> calendar units to a date. Month and year arithmetic clips to the end of
    * the target month, i.e. the &quot;RollBackward&quot; method.
    */
@@ -991,9 +1083,28 @@ public class DateTimeFunctions {
         return plusSecondsOrNull(date, count * 60.0);
       case "Second":
         return plusSecondsOrNull(date, count);
+      // the longer units count in years, so 1.5 decades are 15 years and 0.3 decades exactly 3
+      case "Decade":
+        return plusMonths(date, 12, years(count, 10));
+      case "Century":
+        return plusMonths(date, 12, years(count, 100));
+      case "Millennium":
+        return plusMonths(date, 12, years(count, 1000));
       default:
-        return null;
+        return plusDayKind(date, unit, count);
     }
+  }
+
+  /**
+   * The number of years in <code>count</code> units of <code>yearsPerUnit</code> years, multiplied
+   * in decimal so that a count such as <code>0.3</code> gives exactly <code>3</code> decades' years.
+   */
+  private static double years(double count, int yearsPerUnit) {
+    if (!Double.isFinite(count)) {
+      return count;
+    }
+    return java.math.BigDecimal.valueOf(count).multiply(java.math.BigDecimal.valueOf(yearsPerUnit))
+        .doubleValue();
   }
 
   /**
@@ -1043,7 +1154,7 @@ public class DateTimeFunctions {
       if (!quantity.arg2().isString()) {
         return null;
       }
-      String unit = toCalendarUnit(quantity.arg2().toString());
+      String unit = toIncrementUnit(quantity.arg2().toString());
       if (unit == null) {
         return null;
       }
@@ -1055,7 +1166,7 @@ public class DateTimeFunctions {
       return result;
     }
     if (expr.isString()) {
-      String unit = toCalendarUnit(expr.toString());
+      String unit = toIncrementUnit(expr.toString());
       if (unit == null) {
         return null;
       }
@@ -1065,7 +1176,7 @@ public class DateTimeFunctions {
     if (expr.isList()) {
       IAST list = (IAST) expr;
       if (list.argSize() == 2 && list.arg2().isString()) {
-        String unit = toCalendarUnit(list.arg2().toString());
+        String unit = toIncrementUnit(list.arg2().toString());
         double count = list.arg1().toDoubleDefault(Double.NaN);
         if (unit == null || Double.isNaN(count)) {
           return null;
@@ -1157,7 +1268,7 @@ public class DateTimeFunctions {
       IExpr arg = ast.get(i);
       if (arg.isQuantity() && ((IAST) arg).arg2().isString()) {
         IAST quantity = (IAST) arg;
-        String unit = toCalendarUnit(quantity.arg2().toString());
+        String unit = toIncrementUnit(quantity.arg2().toString());
         double count = quantity.arg1().toDoubleDefault(Double.NaN);
         if (unit != null && !Double.isNaN(count)) {
           increments.add(new Object[] {unit, Double.valueOf(count)});
@@ -1367,6 +1478,224 @@ public class DateTimeFunctions {
       }
     }
     return Double.NaN;
+  }
+
+  /** <code>Tomorrow</code> - the next day as a day granularity date object. */
+  private static final class Tomorrow extends AbstractSymbolEvaluator {
+
+    @Override
+    public IExpr evaluate(final ISymbol symbol, EvalEngine engine) {
+      return DateObjectExpr.newInstance(
+          LocalDateTime.now().truncatedTo(ChronoUnit.DAYS).plusDays(1), DateGranularity.DAY);
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      // don't set CONSTANT attribute !
+    }
+  }
+
+  /**
+   * The common part of <code>RandomDate</code> and <code>RandomTime</code>: the arguments
+   * <code>(spec, n, DateGranularity -&gt; g)</code>, and a uniformly distributed instant of a
+   * period, truncated to the granularity.
+   */
+  private abstract static class AbstractRandomDate extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      int last = ast.argSize();
+      DateGranularity granularity = null;
+      while (last >= 1 && ast.get(last).isRuleAST()) {
+        IExpr option = ast.get(last);
+        if (option.first() != S.DateGranularity) {
+          return F.NIL;
+        }
+        granularity = toGranularity(option.second());
+        if (granularity == null) {
+          return F.NIL;
+        }
+        last--;
+      }
+      if (last > 2) {
+        return F.NIL;
+      }
+      IExpr spec = last >= 1 ? ast.arg1() : null;
+      IExpr count = last >= 2 ? ast.arg2() : null;
+      if (last == 1 && spec.isInteger() && spec.isPositive()) {
+        // RandomDate(n) - n dates of the default period
+        count = spec;
+        spec = null;
+      }
+      LocalDateTime[] period = period(spec, engine);
+      if (period == null) {
+        return F.NIL;
+      }
+      if (count == null) {
+        return random(period, granularity, engine);
+      }
+      int[] dimensions;
+      if (count.isInteger()) {
+        dimensions = new int[] {count.toIntDefault()};
+      } else if (count.isList()) {
+        dimensions = new int[count.argSize()];
+        for (int i = 0; i < dimensions.length; i++) {
+          dimensions[i] = count.getAt(i + 1).toIntDefault();
+        }
+      } else {
+        return F.NIL;
+      }
+      for (int dimension : dimensions) {
+        if (dimension < 0) {
+          return F.NIL;
+        }
+      }
+      return randomArray(dimensions, 0, period, granularity, engine);
+    }
+
+    private IExpr randomArray(int[] dimensions, int level, LocalDateTime[] period,
+        DateGranularity granularity, EvalEngine engine) {
+      IASTAppendable list = F.ListAlloc(dimensions[level]);
+      for (int i = 0; i < dimensions[level]; i++) {
+        engine.checkTimeLimit();
+        list.append(level + 1 < dimensions.length
+            ? randomArray(dimensions, level + 1, period, granularity, engine)
+            : random(period, granularity, engine));
+      }
+      return list;
+    }
+
+    /**
+     * The period to choose an instant from: <code>{start, end}</code>, the end excluded.
+     *
+     * @param spec <code>null</code> for the default period
+     * @return <code>null</code> if <code>spec</code> is not a valid period
+     */
+    abstract LocalDateTime[] period(IExpr spec, EvalEngine engine);
+
+    /** The result for an instant and a granularity, which may be <code>null</code>. */
+    abstract IExpr toResult(LocalDateTime instant, DateGranularity granularity);
+
+    private IExpr random(LocalDateTime[] period, DateGranularity granularity, EvalEngine engine) {
+      long seconds = period[1].toEpochSecond(ZoneOffset.UTC)
+          - period[0].toEpochSecond(ZoneOffset.UTC);
+      long nanoDifference = period[1].getNano() - period[0].getNano();
+      double random = engine.getRandom().nextDouble();
+      LocalDateTime instant;
+      if (seconds < Long.MAX_VALUE / 1_000_000_000L - 1) {
+        // up to about 292 years the period has a number of nanoseconds that fits a long
+        long nanos = seconds * 1_000_000_000L + nanoDifference;
+        instant = period[0].plusNanos((long) (random * nanos));
+      } else {
+        // a longer period is drawn in seconds; a double keeps them to well below a second
+        double offset = random * (seconds + nanoDifference / 1.0e9);
+        long wholeSeconds = (long) Math.floor(offset);
+        long fraction = (long) ((offset - wholeSeconds) * 1.0e9);
+        instant = period[0].plusSeconds(wholeSeconds).plusNanos(fraction);
+      }
+      if (granularity != null) {
+        instant = granularity.truncate(instant);
+      }
+      return toResult(instant, granularity);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_INFINITY;
+    }
+  }
+
+  /**
+   * <code>RandomDate()</code> - a random date of the current year; <code>RandomDate(date)</code> -
+   * one of the period the <code>DateObject</code> denotes; <code>RandomDate({date1, date2})</code> -
+   * one from the start of <code>date1</code> to the end of <code>date2</code>.
+   * <code>RandomDate(spec, n)</code> gives a list of <code>n</code> dates.
+   */
+  private static final class RandomDate extends AbstractRandomDate {
+
+    @Override
+    LocalDateTime[] period(IExpr spec, EvalEngine engine) {
+      if (spec == null) {
+        LocalDateTime start = DateGranularity.YEAR.truncate(LocalDateTime.now());
+        return new LocalDateTime[] {start, DateGranularity.YEAR.next(start)};
+      }
+      if (spec.isList() && spec.argSize() == 2 && spec.first() instanceof DateObjectExpr
+          && spec.second() instanceof DateObjectExpr) {
+        LocalDateTime start = ((DateObjectExpr) spec.first()).start();
+        LocalDateTime end = ((DateObjectExpr) spec.second()).end();
+        // an end before the start is the same interval written the other way round
+        return end.isBefore(start) ? new LocalDateTime[] {end, start}
+            : new LocalDateTime[] {start, end};
+      }
+      if (spec instanceof DateObjectExpr) {
+        DateObjectExpr date = (DateObjectExpr) spec;
+        return new LocalDateTime[] {date.start(), date.end()};
+      }
+      // First argument `1` is not a valid specification of a time interval.
+      Errors.printMessage(S.RandomDate, "nvintv", F.list(spec), engine);
+      return null;
+    }
+
+    @Override
+    IExpr toResult(LocalDateTime instant, DateGranularity granularity) {
+      return DateObjectExpr.newInstance(instant,
+          granularity == null ? DateGranularity.INSTANT : granularity);
+    }
+  }
+
+  /**
+   * <code>RandomTime()</code> - a random time of the day; <code>RandomTime(time)</code> - one of
+   * the period the time denotes; <code>RandomTime({time1, time2})</code> - one from the start of
+   * <code>time1</code> to the end of <code>time2</code>. <code>RandomTime(spec, n)</code> gives a
+   * list of <code>n</code> times.
+   */
+  private static final class RandomTime extends AbstractRandomDate {
+
+    private static final LocalDate DAY = LocalDate.of(2000, 1, 1);
+
+    @Override
+    LocalDateTime[] period(IExpr spec, EvalEngine engine) {
+      if (spec == null) {
+        return new LocalDateTime[] {DAY.atStartOfDay(), DAY.plusDays(1).atStartOfDay()};
+      }
+      if (spec.isList() && spec.argSize() == 2 && !spec.first().isNumber()) {
+        TimeObjectExpr from = timeObject(spec.first(), engine);
+        TimeObjectExpr to = timeObject(spec.second(), engine);
+        if (from == null || to == null) {
+          return null;
+        }
+        LocalDateTime start = LocalDateTime.of(DAY, from.toData());
+        LocalDateTime end = to.getGranularity().next(LocalDateTime.of(DAY, to.toData()));
+        // an end before the start is the same interval written the other way round
+        return end.isBefore(start) ? new LocalDateTime[] {end, start}
+            : new LocalDateTime[] {start, end};
+      }
+      TimeObjectExpr time = timeObject(spec, engine);
+      if (time == null) {
+        return null;
+      }
+      LocalDateTime start = LocalDateTime.of(DAY, time.toData());
+      return new LocalDateTime[] {start, time.getGranularity().next(start)};
+    }
+
+    private static TimeObjectExpr timeObject(IExpr spec, EvalEngine engine) {
+      if (spec instanceof TimeObjectExpr) {
+        return (TimeObjectExpr) spec;
+      }
+      if (spec.isList() || spec.isString()) {
+        IExpr time = engine.evaluate(F.unaryAST1(S.TimeObject, spec));
+        if (time instanceof TimeObjectExpr) {
+          return (TimeObjectExpr) time;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    IExpr toResult(LocalDateTime instant, DateGranularity granularity) {
+      return TimeObjectExpr.newInstance(instant.toLocalTime(),
+          granularity == null ? DateGranularity.INSTANT : granularity);
+    }
   }
 
   /** <code>Yesterday</code> - the previous day as a day granularity date object. */
@@ -1584,6 +1913,32 @@ public class DateTimeFunctions {
     }
   }
 
+  /**
+   * The Julian date at which a variant of the Julian date counts zero, or <code>NaN</code> if
+   * <code>variant</code> names none. <code>"Julian"</code> itself is no variant.
+   */
+  private static double julianVariantEpoch(IExpr variant) {
+    if (!variant.isString()) {
+      return Double.NaN;
+    }
+    switch (variant.toString()) {
+      case "Modified":
+        return 2400000.5;
+      case "Reduced":
+        return 2400000.0;
+      case "Truncated":
+        return 2440000.5;
+      case "Dublin":
+        return 2415020.0;
+      case "CNES":
+        return 2433282.5;
+      case "CCSDS":
+        return 2436204.5;
+      default:
+        return Double.NaN;
+    }
+  }
+
   private static final class JulianDate extends AbstractFunctionEvaluator {
 
     @Override
@@ -1591,11 +1946,38 @@ public class DateTimeFunctions {
       if (ast.isAST0()) {
         return F.num(julianDate(LocalDateTime.now()));
       }
-      DateSpec spec = dateSpec(ast.arg1());
-      if (spec == null) {
-        return F.NIL;
+      double epoch = 0.0;
+      IExpr date = ast.arg1();
+      if (ast.isAST2()) {
+        // JulianDate("variant", date): the Julian date counted from the variant's epoch
+        epoch = julianVariantEpoch(ast.arg1());
+        if (Double.isNaN(epoch)) {
+          if (ast.arg1().equals(F.stringx("Julian"))) {
+            // the Julian date itself is no variant
+            return F.NIL;
+          }
+          // Argument `1` is not a recognized Julian date variant.
+          return Errors.printMessage(S.JulianDate, "jdtp", F.List(ast.arg1()), engine);
+        }
+        date = ast.arg2();
+      } else if (date.isString()) {
+        epoch = julianVariantEpoch(date);
+        if (!Double.isNaN(epoch)) {
+          // a bare variant is the current instant in that variant
+          return F.num(julianDate(LocalDateTime.now()) - epoch);
+        }
+        if (dateSpec(date) == null) {
+          // Argument `1` is not a recognized Julian date variant.
+          return Errors.printMessage(S.JulianDate, "jdtp", F.List(date), engine);
+        }
+        epoch = 0.0;
       }
-      return F.num(julianDate(spec.instant));
+      DateSpec spec = dateSpec(date);
+      if (spec == null) {
+        // Argument `1` cannot be interpreted as a date or time input.
+        return Errors.printMessage(S.JulianDate, "arg", F.List(date), engine);
+      }
+      return F.num(julianDate(spec.instant) - epoch);
     }
 
     @Override
@@ -1605,33 +1987,32 @@ public class DateTimeFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_1;
+      return ARGS_0_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      // JulianDate::arg only; the arg messages of other functions have other texts
+      newSymbol.putMessage(IPatternMatcher.SET, "arg",
+          F.stringx("Argument `1` cannot be interpreted as a date or time input."));
+      super.setUp(newSymbol);
     }
   }
 
   private static final class FromJulianDate extends AbstractFunctionEvaluator {
-
-    /** The Julian date of day 0 of a kind of Julian date, or <code>NaN</code> if it is unknown. */
-    private static double epochOfKind(String kind) {
-      switch (kind) {
-        case "Julian":
-          return 0.0;
-        case "Modified":
-          return 2400000.5;
-        case "Reduced":
-          return 2400000.0;
-        default:
-          return Double.NaN;
-      }
-    }
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       double epoch = 0.0;
       int optionStart = 2;
-      if (arg1.isString() && ast.argSize() >= 2) {
-        epoch = epochOfKind(arg1.toString());
+      if (ast.argSize() >= 2 && !ast.arg2().isRuleAST() && !ast.arg2().isListOfRules(false)) {
+        // FromJulianDate("variant", jd)
+        epoch = julianVariantEpoch(arg1);
+        if (Double.isNaN(epoch)) {
+          // Argument `1` is not a recognized Julian date variant.
+          return Errors.printMessage(S.FromJulianDate, "jdtp", F.List(arg1), engine);
+        }
         arg1 = ast.arg2();
         optionStart = 3;
       }
@@ -2222,6 +2603,12 @@ public class DateTimeFunctions {
       if (from == null || to == null) {
         return F.NIL;
       }
+      if (from.instant.isAfter(to.instant)) {
+        // the days between two dates are counted in either order
+        DateSpec temp = from;
+        from = to;
+        to = temp;
+      }
       LocalDate start = from.instant.toLocalDate();
       LocalDate end = to.instant.toLocalDate();
       if (ast.argSize() >= 3) {
@@ -2238,7 +2625,11 @@ public class DateTimeFunctions {
         }
         return F.ZZ(count);
       }
-      return F.ZZ(ChronoUnit.DAYS.between(start, end));
+      // the length of the time between the two dates rounded to whole days, a half day to the
+      // even number of days
+      Duration duration = Duration.between(from.instant, to.instant);
+      double days = (duration.getSeconds() + duration.getNano() * 1.0e-9) / 86400.0;
+      return F.ZZ((long) Math.rint(days));
     }
 
     @Override
@@ -2680,10 +3071,25 @@ public class DateTimeFunctions {
       }
       List<Object[]> increments = toIncrements(ast.arg2());
       if (increments == null) {
-        return F.NIL;
+        IExpr increment = ast.arg2();
+        IExpr unknown = increment.isList2() && increment.second().isString()
+            && toIncrementUnit(increment.second().toString()) == null ? increment.second()
+                : increment;
+        // `1` is not a recognized calendar increment specification for DatePlus.
+        return Errors.printMessage(S.DatePlus, "inc", F.list(unknown), engine);
       }
       LocalDateTime result = applyIncrements(spec.instant, increments);
       if (result == null) {
+        for (Object[] increment : increments) {
+          String unit = String.valueOf(increment[0]);
+          double count = ((Number) increment[1]).doubleValue();
+          if (count != Math.rint(count) && toCalendarUnit(unit) == null
+              && !unit.equals("Decade") && !unit.equals("Century") && !unit.equals("Millennium")) {
+            // Argument `1` should be an integer value for `2`.
+            return Errors.printMessage(S.DatePlus, "nint", F.list(F.num(count), F.$str(unit)),
+                engine);
+          }
+        }
         return F.NIL;
       }
       if (arg1 instanceof DateObjectExpr) {

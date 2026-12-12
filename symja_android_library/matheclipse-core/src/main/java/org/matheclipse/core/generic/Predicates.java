@@ -2,6 +2,8 @@ package org.matheclipse.core.generic;
 
 import java.io.Serializable;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import org.matheclipse.core.eval.EvalEngine;
@@ -19,6 +21,7 @@ import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IPattern;
 import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.patternmatching.PatternMatcher;
@@ -423,7 +426,51 @@ public class Predicates {
       newPattern.append(F.$ps(null, true));
       return wholeOrParts(form, new PatternMatcher(newPattern));
     }
+    final Predicate<IExpr> alternatives = literalAlternatives(pattern);
+    if (alternatives != null) {
+      return alternatives;
+    }
     return new PatternMatcher(pattern);
+  }
+
+  /**
+   * The smallest number of symbols and strings among the alternatives of
+   * <code>Alternatives(...)</code> for which {@link #literalAlternatives(IExpr)} looks them up in a
+   * hash set.
+   */
+  private static final int LITERAL_ALTERNATIVES_THRESHOLD = 4;
+
+  /**
+   * A test for <code>Alternatives(a1, a2, ...)</code> with many symbols and strings among the
+   * alternatives, like a list of heads in <code>FreeQ(expr, Alternatives @@ heads)</code>: a symbol
+   * or a string matches only an equal expression, so they are looked up in a hash set, and the other
+   * alternatives are tried by a pattern matcher in their order. Without it every subexpression was
+   * compared with every alternative in turn.
+   *
+   * @return <code>null</code> if <code>pattern</code> isn't such an <code>Alternatives</code>
+   */
+  private static Predicate<IExpr> literalAlternatives(IExpr pattern) {
+    if (!pattern.isAlternatives() || pattern.argSize() < LITERAL_ALTERNATIVES_THRESHOLD) {
+      return null;
+    }
+    final IAST alternatives = (IAST) pattern;
+    final Set<IExpr> literals = new HashSet<IExpr>();
+    final IASTAppendable rest = F.ast(S.Alternatives, alternatives.argSize());
+    for (IExpr alternative : alternatives) {
+      if (alternative.isSymbol() || alternative instanceof IStringX) {
+        literals.add(alternative);
+      } else {
+        rest.append(alternative);
+      }
+    }
+    if (literals.size() < LITERAL_ALTERNATIVES_THRESHOLD) {
+      return null;
+    }
+    if (rest.argSize() == 0) {
+      return literals::contains;
+    }
+    final IPatternMatcher restMatcher = new PatternMatcher(rest);
+    return x -> literals.contains(x) || restMatcher.test(x);
   }
 
   /**
@@ -451,6 +498,10 @@ public class Predicates {
     }
     if (pattern.isNumber() || pattern.isString()) {
       return x -> x.equals(pattern);
+    }
+    final Predicate<IExpr> alternatives = literalAlternatives(pattern);
+    if (alternatives != null) {
+      return alternatives;
     }
     return new PatternMatcher(pattern);
   }
