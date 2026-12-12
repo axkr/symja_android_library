@@ -3443,6 +3443,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testCoefficient() {
+    // x^0 is 1, which is no variable
+    check("Coefficient(5 + 4*x + x^3, x^0)", //
+        "Coefficient(5+4*x+x^3,1)");
+    check("Coefficient(5 + 4*x + x^3, x, 0)", //
+        "5");
     // a power of a sum is expanded only up to the requested order
     check("Coefficient((2+x+x^3)^40, x, 9)", //
         "1935681974362439680");
@@ -4978,6 +4983,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("CoprimeQ(7)", //
         "False");
+    // a single integer is coprime if it is 1 or -1
+    check("{CoprimeQ(1), CoprimeQ(-1), CoprimeQ(0), CoprimeQ(x)}", //
+        "{True,True,False,False}");
+    // a Gaussian unit is coprime, a Gaussian integer with a factor isn't
+    check("{CoprimeQ(I), CoprimeQ(-I), CoprimeQ(2*I), CoprimeQ(1+I)}", //
+        "{True,True,False,False}");
     check("CoprimeQ( )", //
         "False");
     check("CoprimeQ(8,9,11)", //
@@ -36568,6 +36579,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testPrimitiveRootList() {
+    // 1 generates the group of units modulo 2; modulo 1 there is none
+    check("{PrimitiveRootList(1), PrimitiveRootList(2), PrimitiveRootList(-2)}", //
+        "{{},{1},{1}}");
     // the primitive roots of -n are those of n
     check("PrimitiveRootList(-10)", //
         "{3,7}");
@@ -41658,6 +41672,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testSquareFreeQ() {
+    // a list is neither a number nor a polynomial
+    check("SquareFreeQ({10, 0})", //
+        "SquareFreeQ({10,0})");
+    check("FreeQ({{17, 2}, {31, 1}}, {p_, e_} /; !SquareFreeQ(PrimePi(p)))", //
+        "True");
     check("SquareFreeQ(Sin(x))", //
         "False");
     check("SquareFreeQ(Sqrt(2))", //

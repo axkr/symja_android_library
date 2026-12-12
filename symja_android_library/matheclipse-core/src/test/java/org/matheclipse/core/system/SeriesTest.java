@@ -2690,6 +2690,15 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "241/2025");
     check("SeriesCoefficient(1/(1-a*x-x^2), {x,0,4})", //
         "1+3*a^2+a^4");
+    // a nested quotient is expanded with truncated sums, products and powers
+    check("SeriesCoefficient(1/(2 + x/(1 - x^2)^4 - 3*x^3/(1 + x)^2), {x,0,5})", //
+        "67/64");
+    // partitions into parts at most 9 at an order above 20000
+    check("SeriesCoefficient(Product(1/(1 - x^j), {j, 1, 9}), {x, 0, 20500})", //
+        "2150591241047994542500804");
+    // a fast-growing coefficient at a high order
+    check("IntegerLength(SeriesCoefficient(1/(1 - x - x^2), {x, 0, 60000}))", //
+        "12540");
   }
 
   @Test
@@ -2709,6 +2718,13 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "{1,-2,-1,2,1,2,-2,0,-2,-2,1}");
     check("SeriesCoefficient(EllipticTheta(2, 0, x^4)^3, {x,0,3})", //
         "(8*(x^4)^(3/4))/x^3");
+    // a nome with a fractional order
+    check("Series(EllipticTheta(2, 0, Sqrt(t)), {t,0,4})", //
+        "2*t^(1/8)+2*t^(9/8)+2*t^(25/8)+O(t)^(33/8)");
+    check("Series(EllipticTheta(4, w, t^(2/3)), {t,0,3})", //
+        "1-2*Cos(2*w)*t^(2/3)+2*Cos(4*w)*t^(8/3)+O(t)^(10/3)");
+    check("Table(SeriesCoefficient(EllipticTheta(2, 0, Sqrt(t))/(2*t^(1/8))*(1+t), {t,0,n}), {n,0,7})", //
+        "{1,2,1,1,1,0,1,1}");
     // a nome which doesn't vanish: the Taylor coefficient
     check("SeriesCoefficient(EllipticTheta(3, 0, 1/2+x), {x,0,1})", //
         "Derivative(0,0,1)[EllipticTheta][3,0,1/2]");

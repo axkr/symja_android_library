@@ -666,17 +666,17 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return false;
   }
 
+  /** Test if the last argument of a <code>Sum</code> or <code>Product</code> is <code>Assumptions -> a</code>. */
+  static boolean hasAssumptionsOption(IAST ast) {
+    return ast.argSize() >= 3 && ast.last().isRuleAST() && ast.last().first() == S.Assumptions;
+  }
+
   /**
    * <code>Sum(f, iterators..., Assumptions -> a)</code> and <code>Product(...)</code>: the sum
    * without the option, evaluated under <code>Assuming(a, ...)</code>.
    *
    * @return {@link F#NIL} if the sum stays unevaluated
    */
-  /** Test if the last argument of a <code>Sum</code> or <code>Product</code> is <code>Assumptions -> a</code>. */
-  static boolean hasAssumptionsOption(IAST ast) {
-    return ast.argSize() >= 3 && ast.last().isRuleAST() && ast.last().first() == S.Assumptions;
-  }
-
   static IExpr withAssumptionsOption(IAST ast, EvalEngine engine) {
     IAST withoutOption = ast.removeAtCopy(ast.argSize());
     IExpr result =
@@ -720,6 +720,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       return F.NIL;
     }
     if (forcedMethod == null) {
+      IAST withEvaluatedBounds = evaluateIteratorBounds(ast, engine);
+      if (withEvaluatedBounds.isPresent()) {
+        // the summand of Sum(f(i), {i, 1, Length(list)}) is evaluated term by term only if the
+        // bounds are known to be numbers
+        return withEvaluatedBounds;
+      }
       IExpr numericSum = numericIteration(ast, Plus(), engine);
       if (numericSum.isPresent()) {
         return numericSum;
@@ -806,6 +812,55 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * Evaluate the bounds and the value lists of the iterators of <code>Sum(f, iter1, ...)</code>
+   * before the summand, like <code>Exponent(p, x)</code> in <code>{i, 1, Exponent(p, x)}</code> or
+   * <code>g(12)</code> in <code>{f, g(12)}</code>. A bound which contains the variable of an outer
+   * iterator is left as it is; the other bounds of an inner iterator are evaluated with the outer
+   * iterator variables localized, so that a global value of such a variable doesn't leak in.
+   *
+   * @return the sum with the evaluated bounds, or {@link F#NIL} if no bound changed
+   */
+  private static @AllowNIL IAST evaluateIteratorBounds(IAST ast, EvalEngine engine) {
+    IASTMutable result = F.NIL;
+    final IASTAppendable outerVariables = F.ListAlloc(ast.argSize());
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr iterator = ast.get(i);
+      if (!iterator.isList() || iterator.argSize() < 2 || iterator.argSize() > 4) {
+        return F.NIL;
+      }
+      IAST list = (IAST) iterator;
+      IASTMutable newList = F.NIL;
+      for (int j = 2; j < list.size(); j++) {
+        IExpr bound = list.get(j);
+        // an association evaluates to a copy which isn't equal to it
+        if (bound.isNumber() || bound.isListOrAssociation() || bound.isAST(S.Association)
+            || (bound.isAtom() && !bound.isSymbol())
+            || !bound.isFree(x -> outerVariables.contains(x), true)) {
+          continue;
+        }
+        IExpr value = outerVariables.isEmpty() ? engine.evaluate(bound)
+            : engine.evalBlock(() -> engine.evaluate(bound), outerVariables);
+        if (!value.equals(bound)) {
+          if (newList.isNIL()) {
+            newList = list.copy();
+          }
+          newList.set(j, value);
+        }
+      }
+      if (newList.isPresent()) {
+        if (result.isNIL()) {
+          result = ast.copy();
+        }
+        result.set(i, newList);
+      }
+      if (list.arg1().isVariable()) {
+        outerVariables.append(list.arg1());
+      }
+    }
+    return result;
+  }
+
+  /**
    * Test if all iterators of <code>Sum(f, iter1, iter2, ...)</code> run over a finite list of
    * numbers: <code>{i, imax}</code>, <code>{i, imin, imax}</code>, <code>{i, imin, imax, di}</code>
    * with real bounds, or <code>{i, {i1, i2, ...}}</code>. The bounds of an inner iterator may
@@ -824,7 +879,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
         continue;
       }
       for (int j = 2; j < list.size(); j++) {
-        // the bound is not evaluated here - it is evaluated once by the summation itself: it is
+        // the bound is not evaluated here - evaluateIteratorBounds evaluated it before: it is
         // numeric if it has no symbol without a value other than the outer iterator variables
         IExpr bound = list.get(j);
         if (bound.isReal()) {
@@ -873,11 +928,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
   /**
    * The built-in functions, apart from the predicates whose name ends with <code>Q</code>, whose
    * value for a symbol is not their value at the numbers: <code>Numerator(k/2)</code> is
-   * <code>k</code>, <code>Numerator(1/2)</code> is <code>1</code>.
+   * <code>k</code>, <code>Numerator(1/2)</code> is <code>1</code>; <code>Length(Range(k))</code>
+   * is <code>1</code>, <code>Length(Range(3))</code> is <code>3</code>.
    */
   private static final java.util.Set<ISymbol> STRUCTURAL_FUNCTIONS =
       java.util.Set.of(S.Switch, S.Numerator, S.Denominator, S.NumeratorDenominator, S.Head,
-          S.Exponent, S.Part, S.Depth, S.LeafCount, S.Variables);
+          S.Exponent, S.Part, S.Depth, S.LeafCount, S.Variables, S.Length, S.Dimensions,
+          S.Coefficient);
 
   /** Most terms of a sum or product with a user-defined function evaluated one by one. */
   private static final long MAX_TERM_BY_TERM = 100_000L;

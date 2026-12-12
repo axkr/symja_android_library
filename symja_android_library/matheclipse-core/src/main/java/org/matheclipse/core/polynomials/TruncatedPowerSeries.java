@@ -21,7 +21,7 @@ public final class TruncatedPowerSeries {
   private TruncatedPowerSeries() {}
 
   /** The largest order computed term by term by {@link #rationalDivisionCoefficient}. */
-  private static final int MAX_DIVISION_ORDER = 20_000;
+  private static final int MAX_DIVISION_ORDER = 100_000;
 
   /**
    * The largest number of terms {@link #rationalDivisionCoefficient} expands a numerator or a
@@ -53,7 +53,8 @@ public final class TruncatedPowerSeries {
     IExpr num = engine.evaluate(F.Numerator(function));
     IAST variables = F.list(x);
     if (!num.isPolynomial(variables) || !den.isPolynomial(variables)) {
-      return F.NIL;
+      // a nested quotient like 1/(1+x/(1-x)^3): sums, products and powers truncated at x^n
+      return truncatedSeriesCoefficient(function, x, n, engine);
     }
     int numOrder = lowerOrder(num, x);
     int denOrder = exactOrder(den, x, engine);
@@ -112,7 +113,14 @@ public final class TruncatedPowerSeries {
         qs[size++] = (IRational) entry.getValue();
       }
     }
-    final IRational[] c = new IRational[last + 1];
+    int maxShift = 0;
+    for (int i = 0; i < size; i++) {
+      maxShift = Math.max(maxShift, shifts[i]);
+    }
+    // only the last maxShift coefficients are needed for the next one
+    final int window = maxShift + 1;
+    final IRational[] c = new IRational[window];
+    IRational ck = F.C0;
     for (int k = 0; k <= last; k++) {
       if ((k & 0xFF) == 0) {
         engine.checkTimeLimit();
@@ -120,12 +128,13 @@ public final class TruncatedPowerSeries {
       IRational sum = (IRational) numMap.getOrDefault(k, F.C0);
       for (int i = 0; i < size; i++) {
         if (shifts[i] <= k) {
-          sum = sum.subtract(qs[i].multiply(c[k - shifts[i]]));
+          sum = subtractProduct(sum, qs[i], c[(k - shifts[i]) % window]);
         }
       }
-      c[k] = sum.divideBy(q0);
+      ck = q0.isOne() ? sum : sum.divideBy(q0);
+      c[k % window] = ck;
     }
-    return c[last];
+    return ck;
   }
 
   /**
@@ -145,18 +154,33 @@ public final class TruncatedPowerSeries {
         shifts[size++] = j;
       }
     }
-    final IRational[] c = new IRational[last + 1];
+    // only the last shifts[size-1] coefficients are needed for the next one
+    final int window = (size == 0 ? 0 : shifts[size - 1]) + 1;
+    final IRational[] c = new IRational[window];
+    IRational ck = F.C0;
     for (int k = 0; k <= last; k++) {
       if ((k & 0xFF) == 0) {
         engine.checkTimeLimit();
       }
       IRational sum = k < num.length ? num[k] : F.C0;
       for (int i = 0; i < size && shifts[i] <= k; i++) {
-        sum = sum.subtract(den[v + shifts[i]].multiply(c[k - shifts[i]]));
+        sum = subtractProduct(sum, den[v + shifts[i]], c[(k - shifts[i]) % window]);
       }
-      c[k] = sum.divideBy(q0);
+      ck = q0.isOne() ? sum : sum.divideBy(q0);
+      c[k % window] = ck;
     }
-    return c[last];
+    return ck;
+  }
+
+  /** <code>sum - q*c</code> without a multiplication by <code>1</code> or <code>-1</code>. */
+  private static IRational subtractProduct(IRational sum, IRational q, IRational c) {
+    if (q.isOne()) {
+      return sum.subtract(c);
+    }
+    if (q.isMinusOne()) {
+      return sum.add(c);
+    }
+    return sum.subtract(q.multiply(c));
   }
 
   /**

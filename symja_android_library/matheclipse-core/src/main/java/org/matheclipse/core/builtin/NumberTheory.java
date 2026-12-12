@@ -2016,7 +2016,15 @@ public final class NumberTheory {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       final int size = ast.size();
-      if (size < 3) {
+      if (size < 2) {
+        return S.False;
+      }
+      if (size == 2) {
+        // a single number is coprime if its GCD is 1: a unit like 1, -1 or I
+        IExpr arg1 = ast.arg1();
+        if (arg1.isNumber()) {
+          return F.booleSymbol(S.GCD.of(engine, arg1).isOne());
+        }
         return S.False;
       }
       IExpr expr;
@@ -7514,6 +7522,10 @@ public final class NumberTheory {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      if (ast.arg1().isList()) {
+        // a list is neither a number nor a polynomial: SquareFreeQ({6, 0}) stays unevaluated
+        return F.NIL;
+      }
       IExpr modulus = options[0];
       IExpr gaussianIntegers = options[1];
       final VariablesSet eVar;

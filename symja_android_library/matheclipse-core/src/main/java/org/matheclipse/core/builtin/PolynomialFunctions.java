@@ -563,6 +563,10 @@ public class PolynomialFunctions {
       }
 
       IExpr arg2 = ast.arg2();
+      if (arg2.isRational()) {
+        // x^0 evaluates to 1, which is no variable
+        return Errors.printMessage(S.Coefficient, "ivar", F.list(arg2), engine);
+      }
       // a symbolic kernel - a symbol, a function call like Sin(x), or a power of one like Sin(x)^2 -
       // is looked for as it is; a product or sum may hide in another term, and a number like
       // Sqrt(5) is only seen once the expression is expanded

@@ -1547,9 +1547,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return null;
     }
     ASTSeriesData qSeries = seriesDataRecursive(q, x, x0, n, direction, engine);
-    if (qSeries == null || qSeries.puiseuxDenominator() != 1) {
+    if (qSeries == null) {
       return null;
     }
+    // the order of q is leadQ/den, a term q^m is beyond the order n if leadQ*m > n*den
+    final long den = qSeries.puiseuxDenominator();
+    final long bound = n * den;
     int leadQ = actualMinExponent(qSeries);
     if (!F.isPresent(leadQ) || leadQ < 1) {
       return null;
@@ -1557,13 +1560,13 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     final IASTAppendable sum = F.PlusAlloc(8);
     if (a >= 3) {
       sum.append(F.C1);
-      for (long k = 1; leadQ * k * k <= n; k++) {
+      for (long k = 1; leadQ * k * k <= bound; k++) {
         engine.checkTimeLimit();
         IExpr sign = a == 4 && (k & 1L) == 1L ? F.CN2 : F.C2;
         sum.append(F.Times(sign, F.Power(q, F.ZZ(k * k)), F.Cos(F.Times(F.ZZ(2 * k), z))));
       }
     } else {
-      for (long k = 0; leadQ * k * (k + 1) <= n; k++) {
+      for (long k = 0; leadQ * k * (k + 1) <= bound; k++) {
         engine.checkTimeLimit();
         IExpr sign = a == 1 && (k & 1L) == 1L ? F.CN1 : F.C1;
         IExpr angle = F.Times(F.ZZ(2 * k + 1), z);

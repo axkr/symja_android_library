@@ -7179,6 +7179,11 @@ public class EvalEngine implements Serializable {
       final String varAppend = uniqueName("$");
       for (int i = 1; i < moduleVariablesList.size(); i++) {
         IExpr oldSymbol = moduleVariablesList.get(i);
+        if (oldSymbol == S.Association) {
+          // an association with a replaced head is a call Association(...), which evaluates to
+          // the association again: the pre-evaluation would never end
+          continue;
+        }
         ISymbol newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
         variablesMap.put(oldSymbol, newSymbol);
         dummyVariablesMap.put(newSymbol, oldSymbol);

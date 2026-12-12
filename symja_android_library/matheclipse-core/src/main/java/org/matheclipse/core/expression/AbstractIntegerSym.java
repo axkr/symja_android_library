@@ -1571,6 +1571,10 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
    */
   @Override
   public IInteger[] primitiveRootList() throws ArithmeticException {
+    if (equals(F.C2)) {
+      // 1 generates the multiplicative group {1} of the integers modulo 2
+      return new IInteger[] {F.C1};
+    }
     IInteger phi = eulerPhi();
     int size = phi.eulerPhi().toIntDefault();
     if (size <= 0) {
