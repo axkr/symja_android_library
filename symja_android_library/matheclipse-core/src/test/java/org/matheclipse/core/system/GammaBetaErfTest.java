@@ -160,6 +160,17 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testBinomial() {
+    // n can be a negative integer: Binomial(m-2, m) is 1 for m=0
+    check("Binomial(m-2, m)", //
+        "Binomial(-2+m,m)");
+    check("Binomial(m, m+2)", //
+        "Binomial(m,2+m)");
+    check("Table(Binomial(m-2, m), {m, -3, 3})", //
+        "{0,0,0,1,-1,0,0}");
+    check("Sum(Binomial(m-2, m)*3^m, {m, 0, 300})", //
+        "-2");
+    check("Assuming(m>=0, Refine(Binomial(m, m+2)))", //
+        "0");
     check("Binomial(1+I,7)", //
         "-1/18-I*5/252");
 
@@ -238,10 +249,14 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
         "40.0");
     check("Binomial(40.3,1.2)", //
         "76.37683");
+    // n can be a negative integer: Binomial(-1, 0) is 1
     check("Binomial(n, n+1)", //
-        "0");
+        "Binomial(n,1+n)");
     check("Binomial(n, n+2)", //
-        "0");
+        "Binomial(n,2+n)");
+    // a numeric n which is no integer
+    check("{Binomial(-Pi, 1-Pi), Binomial(I, I+2), Binomial(Sqrt(2), Sqrt(2)+3)}", //
+        "{0,0,0}");
     check("Binomial(4,2)", //
         "6");
     check("Binomial(5,3)", //
@@ -1076,7 +1091,7 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
     check("GammaRegularized(3,7)", //
         "65/(2*E^7)");
     checkNumeric("GammaRegularized({0,Sequence(),1,2},-Sqrt(2),Interval(a))", //
-        "{0,Interval({E^Sqrt(2)-1/E^a,E^Sqrt(2)-1/E^a}),GammaRegularized(2,-Sqrt(2),Interval({a,a}))}");
+        "{0,E^Sqrt(2)-1/E^Interval(a),GammaRegularized(2,-Sqrt(2),Interval(a))}");
     check("N(GammaRegularized(5, 3,{2,3,5,7}), 50)", //
         "{-0.1320837381325167769712644085376292315093399992816," //
             + "0," //

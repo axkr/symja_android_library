@@ -237,4 +237,75 @@ public class ClassifyTest extends ExprEvaluatorTestCase {
         + "Head(ClassifierMeasurements(c, {s -> u}))", //
         "ClassifierMeasurements");
   }
+
+  @Test
+  public void testClassifierMeasurementsProbabilities() {
+    // the geometric mean of the probabilities of the actual classes is E^-(mean cross entropy)
+    check("c = Classify({-4, -3, -2, 20, 21, 22} -> {u, u, u, v, v, v}); "
+        + "m = ClassifierMeasurements(c, {-5 -> u, 0 -> v, 19 -> v, 30 -> u, 25 -> v}); "
+        + "{g, h} = m({\"GeometricMeanProbability\", \"MeanCrossEntropy\"}); "
+        + "{0 < g < 1, h > 0, Abs(g - E^(-h)) < 10^-12}", //
+        "{True,True,True}");
+    // a test class the classifier doesn't know has probability 0
+    check("c = Classify({-4, -3, 20, 21} -> {u, u, v, v}); "
+        + "m = ClassifierMeasurements(c, {-5 -> u, 22 -> w}); "
+        + "m({\"GeometricMeanProbability\", \"MeanCrossEntropy\", \"ConfusionMatrix\"})", //
+        "{0.0,Infinity,{{1,0,0,0},{0,0,0,0},{0,1,0,0}}}");
+    check("c = Classify({-4, -3, 20, 21} -> {u, u, v, v}); "
+        + "m = ClassifierMeasurements(c, {-5 -> u, 22 -> v}); "
+        + "{m(\"ClassifierFunction\") === c, m(\"EvaluationTime\") > 0, "
+        + "m(\"BatchEvaluationTime\") > 0, Length(m(\"Probabilities\"))}", //
+        "{True,True,True,2}");
+    check("c = Classify({-4, -3, 20, 21} -> {u, u, v, v}); "
+        + "ClassifierMeasurements(c, {-5 -> u, 22 -> v}, \"Examples\")", //
+        "{-5->u,22->v}");
+    // an unknown property leaves the call unevaluated
+    check("c = Classify({-4, -3, 20, 21} -> {u, u, v, v}); "
+        + "m = ClassifierMeasurements(c, {-5 -> u, 22 -> v}); "
+        + "{Head(Head(m(\"ExampleNumber\"))), Head(Head(m({\"Accuracy\", \"Foo\"})))}", //
+        "{ClassifierMeasurementsObject,ClassifierMeasurementsObject}");
+    check("c = Classify({-4, -3, 20, 21} -> {u, u, v, v}); "
+        + "ClassifierMeasurements(c, {-5 -> u, 22 -> v}, \"Properties\")", //
+        "{Accuracy,AccuracyBaseline,BatchEvaluationTime,ClassifierFunction,ConfusionMatrix,"
+            + "ConfusionMatrixPlot,Error,EvaluationTime,Examples,GeometricMeanProbability,"
+            + "MeanCrossEntropy,Probabilities,Properties,Recall}");
+  }
+
+  @Test
+  public void testConfusionMatrixPlot() {
+    // cells shaded from white (none) over gold to orange (the largest count)
+    check("c = Classify({-4, -3, -2, 20, 21, 22} -> {u, u, u, v, v, v}); "
+        + "p = ClassifierMeasurements(c, {-5 -> u, 0 -> v, 19 -> v, 30 -> u, 25 -> v}, "
+        + "\"ConfusionMatrixPlot\"); "
+        + "{Head(p), Cases(p, RGBColor(r_, g_, b_) :> Round({r, g, b}, 0.01), Infinity)}", //
+        "{Graphics,{{0.89,0.67,0.23},{0.89,0.67,0.23},{0.89,0.67,0.23},{1.0,0.42,0.0}}}");
+    check("c = Classify({-4, -3, -2, 20, 21, 22} -> {u, u, u, v, v, v}); "
+        + "p = ClassifierMeasurements(c, {-5 -> u, -4.5 -> u, -1 -> u, 25 -> v}, "
+        + "\"ConfusionMatrixPlot\"); "
+        + "Cases(p, RGBColor(r_, g_, b_) :> Round({r, g, b}, 0.01), Infinity)", //
+        "{{1.0,0.42,0.0},{1.0,1.0,1.0},{1.0,1.0,1.0},{0.9,0.73,0.35}}");
+    check("c = Classify({-4, -3, -2, 20, 21, 22} -> {u, u, u, v, v, v}); "
+        + "p = ClassifierMeasurements(c, {-5 -> u, -4.5 -> u, -4 -> u, -3.5 -> u, -3 -> u, "
+        + "-2.5 -> u, -2 -> u, 20 -> v, 21 -> v, 22 -> v, 23 -> v}, \"ConfusionMatrixPlot\"); "
+        + "Cases(p, RGBColor(r_, g_, b_) :> Round({r, g, b}, 0.01), Infinity)", //
+        "{{1.0,0.42,0.0},{1.0,1.0,1.0},{1.0,1.0,1.0},{0.88,0.65,0.19}}");
+    // the place on the scale is the mean of count/largest and rank/(number of distinct counts):
+    // 1 of {1, 4, 8} is at (1/8 + 1/3)/2, 4 at (4/8 + 2/3)/2
+    check("c = Classify({1 -> a, 1.1 -> a, 2 -> b, 2.1 -> b}, Method -> \"NearestNeighbors\"); "
+        + "p = ClassifierMeasurements(c, Join(Table(1.05 -> a, 8), {1.02 -> b}, "
+        + "Table(2.05 -> b, 4)), \"ConfusionMatrixPlot\"); "
+        + "Cases(p, RGBColor(r_, g_, b_) :> Round({r, g, b}, 0.001), Infinity)", //
+        "{{1.0,0.42,0.0},{1.0,1.0,1.0},{0.927,0.843,0.598},{0.873,0.617,0.121}}");
+    // the counts in the cells, the class counts at the right and the decision counts below
+    check("c = Classify({-4, -3, -2, 20, 21, 22} -> {u, u, u, v, v, v}); "
+        + "p = ClassifierMeasurements(c, {-5 -> u, 0 -> v, 19 -> v, 30 -> u, 25 -> v}, "
+        + "\"ConfusionMatrixPlot\"); "
+        + "Cases(p, Text(Style(s_, 12), __) :> s, Infinity)", //
+        "{1,1,1,2}");
+    check("c = Classify({-4, -3, -2, 20, 21, 22} -> {u, u, u, v, v, v}); "
+        + "p = ClassifierMeasurements(c, {-5 -> u, 0 -> v, 19 -> v, 30 -> u, 25 -> v}, "
+        + "\"ConfusionMatrixPlot\"); "
+        + "Cases(p, Text(Style(s_, 15), __) :> s, Infinity)", //
+        "{u,u,2,2,v,v,3,3}");
+  }
 }

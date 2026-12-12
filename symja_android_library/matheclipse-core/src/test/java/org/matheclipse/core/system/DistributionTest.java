@@ -1571,7 +1571,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     // the moment generating function converges only for Abs(t) < 1/b, so the formal value must
     // not be used here
     check("Expectation(E^(2*x), Distributed(x, LogisticDistribution(0,1)))", //
-        "Integrate(E^x/(1+E^(-x))^2,{x,-Infinity,Infinity})");
+        "Expectation(E^(2*x),Distributed(x,LogisticDistribution(0,1)))");
   }
 
   @Test

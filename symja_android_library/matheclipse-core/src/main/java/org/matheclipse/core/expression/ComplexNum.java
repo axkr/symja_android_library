@@ -69,11 +69,40 @@ public class ComplexNum implements IComplexNum {
    * <code>head</code>.
    */
   static IExpr besselComplexNum(ISymbol head, INumber nu, INumber z) {
+    if (nu instanceof Num) {
+      // a real order: the machine series where they don't cancel, Apfloat only where they do
+      Complex value = besselMachineSeries(head, new Complex(((Num) nu).doubleValue()), z);
+      if (value != null) {
+        return F.complexNum(value);
+      }
+    }
     try {
       return machine(DMath.besselComplex(head, nu, z));
     } catch (ArithmeticException | ApfloatRuntimeException are) {
       return Errors.printMessage(head, are);
     }
+  }
+
+  /**
+   * <code>head(v, z)</code> by {@link ComplexBessel} for a machine argument <code>z</code>.
+   *
+   * @return <code>null</code> if <code>z</code> isn't a machine number or the series isn't trusted
+   */
+  static Complex besselMachineSeries(ISymbol head, Complex v, INumber z) {
+    Complex argument = machineArgument(z);
+    if (argument == null) {
+      return null;
+    }
+    if (head == S.BesselJ) {
+      return ComplexBessel.besselJ(v, argument);
+    }
+    if (head == S.BesselI) {
+      return ComplexBessel.besselI(v, argument);
+    }
+    if (head == S.BesselK) {
+      return ComplexBessel.besselK(v, argument);
+    }
+    return ComplexBessel.besselY(v, argument);
   }
 
   private final static int G = 7;
@@ -557,6 +586,12 @@ public class ComplexNum implements IComplexNum {
    *         {@link IReal}
    */
   private static Complex machineArgument(IExpr arg2) {
+    if (arg2 instanceof ComplexNum) {
+      return ((ComplexNum) arg2).fComplex;
+    }
+    if (arg2 instanceof Num) {
+      return new Complex(((Num) arg2).doubleValue(), 0.0);
+    }
     if (arg2 instanceof IComplexNum) {
       return new Complex(((IComplexNum) arg2).reDoubleValue(),
           ((IComplexNum) arg2).imDoubleValue());

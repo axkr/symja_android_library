@@ -350,9 +350,10 @@ public final class GaussianInteger {
   private static IInteger[] gcd(final IInteger[] g1, final IInteger[] g2) {
     final IInteger fReal = g1[0];
     final IInteger fImaginary = g1[1];
-    if ((fReal.isZero() && fImaginary.isZero()) || (g2[0].isZero() && g2[1].isZero())) {
+    if (fReal.isZero() && fImaginary.isZero() && g2[0].isZero() && g2[1].isZero()) {
       return new IInteger[] {F.C0, F.C0};
     }
+    // gcd(z, 0) and gcd(0, z) are the associate of z in the first quadrant
 
     IInteger[] integerAndRemainder;
 

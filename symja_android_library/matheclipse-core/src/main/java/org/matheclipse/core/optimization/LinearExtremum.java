@@ -203,7 +203,26 @@ public final class LinearExtremum {
     return -1;
   }
 
-  private static void flatten(IExpr constraints, List<IExpr> conjuncts) {
+  /**
+   * The exact affine form of <code>expr</code> in <code>vars</code>: the coefficients of the
+   * variables followed by the constant term, or <code>null</code> if <code>expr</code> isn't affine
+   * in them.
+   */
+  public static IExpr[] affineCoefficients(IExpr expr, IExpr[] vars, EvalEngine engine) {
+    Affine a = affine(expr, vars, engine);
+    if (a == null) {
+      return null;
+    }
+    IExpr[] result = Arrays.copyOf(a.coefficients, vars.length + 1);
+    result[vars.length] = a.constant;
+    return result;
+  }
+
+  /**
+   * Append the conjuncts of <code>constraints</code> to <code>conjuncts</code>: lists and
+   * <code>And</code> are flattened, <code>True</code> is dropped.
+   */
+  public static void flatten(IExpr constraints, List<IExpr> conjuncts) {
     if (constraints.isTrue()) {
       return;
     }
@@ -288,8 +307,69 @@ public final class LinearExtremum {
    * if <code>expr</code> isn't affine in them.
    */
   private static Affine affine(IExpr expr, IExpr[] vars, EvalEngine engine) {
-    final int n = vars.length;
     IExpr expanded = engine.evaluate(F.Expand(expr));
+    Affine a = affineTerms(expanded, vars, engine);
+    return a != null ? a : affineByCoefficients(expanded, vars, engine);
+  }
+
+  /**
+   * The affine form of the expanded <code>expanded</code> from one pass over its terms: each term
+   * is free of the variables or a product of one variable and factors free of them.
+   *
+   * @return <code>null</code> if a term has another form
+   */
+  private static Affine affineTerms(IExpr expanded, IExpr[] vars, EvalEngine engine) {
+    final int n = vars.length;
+    java.util.Map<IExpr, Integer> index = new java.util.HashMap<>(2 * n);
+    for (int i = 0; i < n; i++) {
+      index.put(vars[i], i);
+    }
+    java.util.function.Predicate<IExpr> isVariable = x -> index.containsKey(x);
+    IASTAppendable[] parts = new IASTAppendable[n];
+    IASTAppendable constant = F.PlusAlloc(4);
+    IAST terms = expanded.isPlus() ? (IAST) expanded : F.list(expanded);
+    for (int k = 1; k < terms.size(); k++) {
+      final IExpr term = terms.get(k);
+      int variable = -1;
+      IExpr coefficient = F.C1;
+      Integer i = index.get(term);
+      if (i != null) {
+        variable = i;
+      } else if (term.isTimes()) {
+        IASTAppendable rest = F.TimesAlloc(term.argSize());
+        for (IExpr factor : (IAST) term) {
+          Integer j = index.get(factor);
+          if (j != null && variable < 0) {
+            variable = j;
+          } else if (factor.isFree(isVariable, false)) {
+            rest.append(factor);
+          } else {
+            return null;
+          }
+        }
+        coefficient = rest.oneIdentity1();
+      } else if (!term.isFree(isVariable, false)) {
+        return null;
+      }
+      if (variable < 0) {
+        constant.append(term);
+      } else {
+        if (parts[variable] == null) {
+          parts[variable] = F.PlusAlloc(2);
+        }
+        parts[variable].append(coefficient);
+      }
+    }
+    IExpr[] coefficients = new IExpr[n];
+    for (int i = 0; i < n; i++) {
+      coefficients[i] = parts[i] == null ? F.C0 : engine.evaluate(parts[i].oneIdentity0());
+    }
+    return new Affine(coefficients, engine.evaluate(constant.oneIdentity0()));
+  }
+
+  /** The affine form of <code>expanded</code> from <code>Coefficient</code>, slower but general. */
+  private static Affine affineByCoefficients(IExpr expanded, IExpr[] vars, EvalEngine engine) {
+    final int n = vars.length;
     IExpr[] coefficients = new IExpr[n];
     IASTAppendable linearPart = F.PlusAlloc(n + 1);
     for (int i = 0; i < n; i++) {

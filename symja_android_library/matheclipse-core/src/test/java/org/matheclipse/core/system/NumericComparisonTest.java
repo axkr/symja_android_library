@@ -470,6 +470,46 @@ public class NumericComparisonTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMachineUnderflowProduct() {
+    // the product of two machine numbers which aren't zero, a 0.0 or a subnormal number
+    assertEquals("General: 5.*10^-290*7.*10^-40" + MUNFL, //
+        messagesOf("5.*^-290*7.*^-40"));
+    assertEquals("General: 3.*10^-301*6.*10^-12" + MUNFL, //
+        messagesOf("3.*^-301*6.*^-12"));
+    check("{5.*^-290*7.*^-40, 3.*^-301*6.*^-12}", //
+        "{0.0,1.8*10^-312}");
+    // a quotient multiplies with the reciprocal
+    assertEquals("General: 9.*10^-290*2.5*10^-41" + MUNFL, //
+        messagesOf("9.*^-290/4.*^40"));
+    // a product with a symbol
+    assertEquals("General: 5.*10^-292*7.*10^-41" + MUNFL, //
+        messagesOf("5.*^-292*7.*^-41*z"));
+    // a zero factor or a normal product isn't an underflow
+    assertEquals("", //
+        messagesOf("{0.0*7.*^-41, 5.*^-200*7.*^-41}"));
+    // the message names the whole product, the partial products are no underflow
+    assertEquals("General: 2.*10^-170*3.*10^-160*4.*10^-20" + MUNFL, //
+        messagesOf("2.*^-170*3.*^-160*4.*^-20"));
+    assertEquals("", //
+        messagesOf("3.*^-210*2.*^-190*5.*^260"));
+    // complex machine numbers
+    assertEquals("General: (2.*10^-170+I*3.*10^-171)*5.*10^-160" + MUNFL, //
+        messagesOf("(2.*^-170+3.*^-171*I)*5.*^-160"));
+  }
+
+  @Test
+  public void testSmallMachineNumberOutput() {
+    // a machine number is printed with its value however small, only a zero is 0.0
+    check("{3.5*^-150, -2.*^-280, 1.*^-101, 0.0}", //
+        "{3.5*10^-150,-2.*10^-280,1.*10^-101,0.0}");
+    check("{4.*^-200+u, 6.*^-170*v}", //
+        "{4.*10^-200+u,6.*10^-170*v}");
+    // the base of an underflowing power is shown in the message
+    assertEquals("General: (2.*10^-170)^2" + MUNFL, //
+        messagesOf("(2.*^-170)^2"));
+  }
+
+  @Test
   public void testGeneralStop() {
     // prints the first three General::munfl of a calculation
     assertEquals("General: Exp(-711.0)" + MUNFL //
@@ -605,7 +645,7 @@ public class NumericComparisonTest extends ExprEvaluatorTestCase {
         "{0,0,1}");
     // more steps than a machine number can count
     check("Range(0.,1.,1.*^-320)", //
-        "Range(0.0,1.0,0.0)");
+        "Range(0.0,1.0,1.*10^-320)");
   }
 
   /** An undecided comparison of two numeric values, of which one is not real, is reported. */

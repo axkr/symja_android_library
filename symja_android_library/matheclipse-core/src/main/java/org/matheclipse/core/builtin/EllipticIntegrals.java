@@ -2459,6 +2459,10 @@ public class EllipticIntegrals {
       if (arbitrary.isPresent()) {
         return arbitrary;
       }
+      IExpr flipped = jacobiParity(kind, ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
+      }
       if (z.isZero()) {
         // sn(0) == 0, cn(0) == dn(0) == 1
         return kind.charAt(1) == 'S' ? F.CComplexInfinity : F.C1;
@@ -2605,6 +2609,24 @@ public class EllipticIntegrals {
    * @param kind the two letters of the function: the numerator and the denominator among
    *        <code>S, C, D, N</code>
    */
+  /**
+   * The function at <code>-z</code>, negated for an odd function, if <code>z</code> has a negative
+   * sign such as <code>-x</code> or <code>-1+x^2</code>; otherwise {@link F#NIL}. The functions
+   * with exactly one <code>s</code> in their name are odd in <code>z</code>, the others even.
+   */
+  private static @AllowNIL IExpr jacobiParity(String kind, IAST ast, IExpr z) {
+    if (z.isInexactNumber()) {
+      return F.NIL;
+    }
+    IExpr negZ = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+    if (negZ.isPresent()) {
+      IAST flipped = ast.setAtCopy(1, negZ);
+      boolean odd = (kind.charAt(0) == 'S') != (kind.charAt(1) == 'S');
+      return odd ? F.Negate(flipped) : flipped;
+    }
+    return F.NIL;
+  }
+
   private static @AllowNIL IExpr jacobiArbitrary(String kind, IExpr z, IExpr m, EvalEngine engine) {
     if (!z.isNumber() || !m.isNumber() || z.isZero() || m.isZero() || m.isOne()) {
       return F.NIL;
@@ -2652,6 +2674,10 @@ public class EllipticIntegrals {
       IExpr arbitrary = jacobiArbitrary("CD", z, m, engine);
       if (arbitrary.isPresent()) {
         return arbitrary;
+      }
+      IExpr flipped = jacobiParity("CD", ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
       }
       return jacobiCD(z, m, engine.isDoubleMode()).eval(engine);
     }
@@ -2731,6 +2757,10 @@ public class EllipticIntegrals {
       IExpr arbitrary = jacobiArbitrary("CN", z, m, engine);
       if (arbitrary.isPresent()) {
         return arbitrary;
+      }
+      IExpr flipped = jacobiParity("CN", ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
       }
       return jacobiCN(z, m, engine.isDoubleMode()).eval(engine);
     }
@@ -2816,6 +2846,10 @@ public class EllipticIntegrals {
       if (arbitrary.isPresent()) {
         return arbitrary;
       }
+      IExpr flipped = jacobiParity("DN", ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
+      }
       return jacobiDN(z, m, engine.isDoubleMode()).eval(engine);
     }
 
@@ -2899,6 +2933,10 @@ public class EllipticIntegrals {
       IExpr arbitrary = jacobiArbitrary("SC", z, m, engine);
       if (arbitrary.isPresent()) {
         return arbitrary;
+      }
+      IExpr flipped = jacobiParity("SC", ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
       }
       return jacobiSC(z, m, engine.isDoubleMode()).eval(engine);
     }
@@ -2984,6 +3022,10 @@ public class EllipticIntegrals {
       if (arbitrary.isPresent()) {
         return arbitrary;
       }
+      IExpr flipped = jacobiParity("SD", ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
+      }
       return jacobiSD(z, m, engine.isDoubleMode()).eval(engine);
     }
 
@@ -3067,6 +3109,10 @@ public class EllipticIntegrals {
       IExpr arbitrary = jacobiArbitrary("SN", z, m, engine);
       if (arbitrary.isPresent()) {
         return arbitrary;
+      }
+      IExpr flipped = jacobiParity("SN", ast, z);
+      if (flipped.isPresent()) {
+        return flipped;
       }
       return jacobiSN(z, m, engine.isDoubleMode()).eval(engine);
     }
@@ -3516,6 +3562,10 @@ public class EllipticIntegrals {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr u = ast.arg1();
+      if (u.isList()) {
+        // thread over a list of arguments
+        return ((IAST) u).mapThread(ast, 1);
+      }
       if (u.isZero()) {
         return F.CComplexInfinity;
       }
@@ -3703,6 +3753,10 @@ public class EllipticIntegrals {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr u = ast.arg1();
+      if (u.isList()) {
+        // thread over a list of arguments
+        return ((IAST) u).mapThread(ast, 1);
+      }
       if (!ast.arg2().isList2()) {
         return F.NIL;
       }

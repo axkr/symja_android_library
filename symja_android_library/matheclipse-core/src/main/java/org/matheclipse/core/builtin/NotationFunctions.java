@@ -27,9 +27,10 @@ import org.matheclipse.core.interfaces.ISymbol;
  * </ul>
  *
  * <p>
- * <code>Bra</code>, <code>Ket</code>, <code>TextGrid</code>, <code>Hyperlink</code> and the
- * operators <code>GreaterSlantEqual</code> and <code>LessSlantEqual</code> are inert as well;
- * OutputForm prints them in function form or as infix operators.
+ * <code>Bra</code>, <code>Ket</code>, <code>TextGrid</code>, <code>Hyperlink</code>,
+ * <code>GreaterSlantEqual</code> and <code>LessSlantEqual</code> are inert as well; OutputForm
+ * prints them in function form. The characters of the last two are read as <code>&gt;=</code>
+ * and <code>&lt;=</code>.
  *
  * <p>
  * <code>$DefaultFont</code> is the font of text without a font of its own.

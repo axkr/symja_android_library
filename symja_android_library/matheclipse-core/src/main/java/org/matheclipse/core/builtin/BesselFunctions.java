@@ -646,15 +646,16 @@ public class BesselFunctions {
 
     /**
      * <code>-z</code> for an exact number <code>z</code> with a negative sign, such as
-     * <code>-2</code> or <code>-1+I</code>, or a product with a negative leading factor, such as
-     * <code>-x</code>; otherwise <code>F.NIL</code>.
+     * <code>-2</code> or <code>-1+I</code>, a product with a negative leading factor, such as
+     * <code>-x</code>, or a sum with a negative leading term, such as <code>-1+x^2</code>;
+     * otherwise <code>F.NIL</code>.
      */
     private static @AllowNIL IExpr negatedArgument(IExpr z) {
       if (z.isNumber()) {
         return z.isInexactNumber() ? F.NIL
             : AbstractFunctionEvaluator.getNormalizedNegativeExpression(z, false);
       }
-      if (z.isTimes()) {
+      if (z.isTimes() || z.isPlus()) {
         return AbstractFunctionEvaluator.getNormalizedNegativeExpression(z, true);
       }
       return F.NIL;
@@ -2079,17 +2080,22 @@ public class BesselFunctions {
         // ker(n, z) has a pole of order |n| at 0; ker(-n, z) == (-1)^n*ker(n, z)
         return S.ComplexInfinity;
       }
-      if (z.isZero() && n.isInteger()) {
+      if (z.isZero() && n.isNumber() && n.isNumIntValue()) {
+        // an inexact zero or order gives the inexact value: KelvinBer(0, 0.0) is 1.0
+        final boolean inexact = z.isInexactNumber() || n.isInexactNumber();
         if (kind == KER || kind == KEI) {
           if (kind == KEI && n.isZero()) {
-            return F.Times(F.CN1D4, S.Pi);
+            return inexact ? engine.evalN(F.Times(F.CN1D4, S.Pi)) : F.Times(F.CN1D4, S.Pi);
           }
           return F.NIL;
         }
         // ber(0,0)==1, all other ber(n,0), bei(n,0) are zero for integer n
-        return (kind == BER && n.isZero()) ? F.C1 : F.C0;
+        if (kind == BER && n.isZero()) {
+          return inexact ? F.CD1 : F.C1;
+        }
+        return inexact ? F.CD0 : F.C0;
       }
-      // WMA keeps KelvinBer(0, z) unevaluated
+      // KelvinBer(0, z) of a symbolic z stays unevaluated
       return F.NIL;
     }
 

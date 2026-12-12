@@ -20,6 +20,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.reflection.system.DSolve;
@@ -4731,9 +4732,48 @@ final class DSolveODE {
     if (root.isNumericFunction(true)) {
       return null;
     }
+    IExpr[] split = splitAtImaginaryUnit(root, engine);
+    if (split != null) {
+      return split;
+    }
     IExpr real = engine.evaluate(F.ComplexExpand(F.Re(root)));
     imaginary = engine.evaluate(F.ComplexExpand(F.Im(root)));
     if (!isExplicitPart(real) || !isExplicitPart(imaginary)) {
+      return null;
+    }
+    return new IExpr[] {real, imaginary};
+  }
+
+  /**
+   * The parts <code>{a, b}</code> of a root written as <code>a+I*b</code> with <code>a, b</code>
+   * free of <code>I</code>, every symbol and every root of a symbol read as real:
+   * <code>{0, Sqrt(w)}</code> for <code>I*Sqrt(w)</code>.
+   *
+   * @return <code>null</code> if the root isn't linear in <code>I</code> that way
+   */
+  private static IExpr[] splitAtImaginaryUnit(IExpr root, EvalEngine engine) {
+    if (root.isFree(x -> x.isComplex() || x.isComplexNumeric() || x == S.I, true)) {
+      return null;
+    }
+    ISymbol unit = F.Dummy("i");
+    IExpr linear = engine.evaluate(F.Expand(F.subst(root, x -> {
+      if (x == S.I) {
+        return unit;
+      }
+      if (x.isComplex()) {
+        return F.Plus(((IComplex) x).re(), F.Times(((IComplex) x).im(), unit));
+      }
+      return F.NIL;
+    })));
+    if (!linear.isPolynomial(F.list(unit))) {
+      return null;
+    }
+    IExpr real = engine.evaluate(F.Coefficient(linear, unit, F.C0));
+    IExpr imaginary = engine.evaluate(F.Coefficient(linear, unit, F.C1));
+    IExpr rest = engine.evaluate(
+        F.Subtract(linear, F.Plus(real, F.Times(imaginary, unit))));
+    if (!rest.isZero() || !isExplicitPart(real) || !isExplicitPart(imaginary)
+        || !real.isFree(unit) || !imaginary.isFree(unit)) {
       return null;
     }
     return new IExpr[] {real, imaginary};

@@ -257,4 +257,42 @@ public class LPSolverTest {
       assertEquals(VariableStatus.AT_UPPER_BOUND, solver.variableStatuses()[0]);
     }
   }
+
+  @Test
+  public void testRaysClearedOnInvalidProblem() {
+    // min -x - y with x - y <= 1, x, y >= 0: unbounded, the simplex gives a primal ray
+    LinearProgram lp = new LinearProgram();
+    int x = lp.createNewVariable();
+    int y = lp.createNewVariable();
+    lp.setVariableBounds(x, 0.0, LpTypes.INFINITY);
+    lp.setVariableBounds(y, 0.0, LpTypes.INFINITY);
+    lp.setObjectiveCoefficient(x, -1.0);
+    lp.setObjectiveCoefficient(y, -1.0);
+    int row = lp.createNewConstraint();
+    lp.setConstraintBounds(row, -LpTypes.INFINITY, 1.0);
+    lp.setCoefficient(row, x, 1.0);
+    lp.setCoefficient(row, y, -1.0);
+    lp.cleanUp();
+    LPSolver solver = new LPSolver();
+    // rays are only reported without preprocessing and scaling
+    solver.setParameters(new GlopParameters().setUsePreprocessing(false).setUseScaling(false));
+    assertEquals(ProblemStatus.PRIMAL_UNBOUNDED, solver.solve(lp));
+    assertTrue(solver.getPrimalRay().length > 0);
+    // a program with invalid bounds is rejected before any simplex run
+    LinearProgram invalid = new LinearProgram();
+    invalid.setVariableBounds(invalid.createNewVariable(), 3.0, 2.0);
+    invalid.cleanUp();
+    assertEquals(ProblemStatus.INVALID_PROBLEM, solver.solve(invalid));
+    assertEquals(0, solver.getPrimalRay().length);
+    assertEquals(0, solver.getConstraintsDualRay().length);
+    assertEquals(0, solver.getVariableBoundsDualRay().length);
+  }
+
+  @Test
+  public void testMarosInitialBasis() {
+    LPSolver solver = new LPSolver();
+    solver.setParameters(new GlopParameters()
+        .setInitialBasis(GlopParameters.InitialBasisHeuristic.MAROS).setUsePreprocessing(false));
+    checkFirstExample(solver, solver.solve(firstExample()));
+  }
 }

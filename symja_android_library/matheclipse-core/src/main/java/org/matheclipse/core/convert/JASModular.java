@@ -58,6 +58,20 @@ public final class JASModular<C extends GcdRingElem<C> & Modular> {
 
   private final IAST fVariables;
 
+  /** Whether an exponent of a variable may lie beyond the <code>int</code> range. */
+  private boolean fLongExponents = false;
+
+  /**
+   * Accept exponents of variables up to the largest <code>long</code>; see
+   * {@link JASConvert#longExponents()}.
+   *
+   * @return this converter
+   */
+  public JASModular<C> longExponents() {
+    fLongExponents = true;
+    return this;
+  }
+
   private JASModular(IAST varList, ModularRingFactory<C> ringFactory, TermOrder termOrder) {
     this.fRingFactory = ringFactory;
     this.fVariables = varList;
@@ -361,7 +375,7 @@ public final class JASModular<C extends GcdRingElem<C> & Modular> {
         }
         for (int i = 0; i < fVariables.argSize(); i++) {
           if (fVariables.get(i + 1).equals(base)) {
-            int n = exponent.toIntDefault();
+            long n = fLongExponents ? exponent.toLongDefault() : exponent.toIntDefault();
             if (n >= 0 && (divisor == null || n < divisor.degree())) {
               return variable(i, n);
             }

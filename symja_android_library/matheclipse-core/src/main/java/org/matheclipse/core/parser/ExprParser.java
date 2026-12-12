@@ -100,6 +100,13 @@ public class ExprParser extends Scanner {
   private boolean fHoldExpression;
 
   /**
+   * If <code>true</code> (the default) a statement of the input which may change the context is
+   * evaluated, together with the statements before it, before the statements after it are read,
+   * see {@link #changesContext(IExpr)}.
+   */
+  private boolean fRunContextStatements = true;
+
+  /**
    * If <code>true</code> the parser doesn't distinguish between lower- or uppercase symbols (i.e.
    * constants, function names,...), with the exception of symbols with only one character (i.e. the
    * variable &quot;i&quot; is different from the imaginary unit &quot;I&quot;)
@@ -190,18 +197,11 @@ public class ExprParser extends Scanner {
       // ID.Blank is lowest and ID.Sqrt is highest integer ID in followinh switch statement
       IExpr expr = F.NIL;
       switch (headID) {
-        case ID.Get:
-          if (ast.isAST1() && ast.arg1().isString()) {
-            fDeterminePrecision = true;
-            return S.Get.of(ast.arg1());
-          }
-          break;
-        case ID.Import:
-          if (ast.isAST1() && ast.arg1().isString()) {
-            fDeterminePrecision = true;
-            return S.Import.of(ast.arg1());
-          }
-          break;
+        // Get["file"] and Import["file"] are read as they are written. Running them here would
+        // load the file while the input is read - also inside Hold, Unevaluated, a delayed
+        // definition or a packet that LinkWrite sends to another kernel. A statement of the input
+        // which loads a file is evaluated before the statements after it are read, see
+        // changesContext()
         case ID.Exp:
           if (ast.isAST1() && !fHoldExpression) {
             // rewrite from input: Exp(x) => E^x; a held Exp(x) stays as it is written
@@ -1704,6 +1704,64 @@ public class ExprParser extends Scanner {
   }
 
   /**
+   * Whether a statement of the input which may change the context is evaluated, together with the
+   * statements before it, before the statements after it are read. Switch it off where the input is
+   * read without being evaluated.
+   *
+   * @param runContextStatements <code>false</code> reads the input as it is written
+   * @return this parser
+   */
+  public ExprParser setRunContextStatements(boolean runContextStatements) {
+    fRunContextStatements = runContextStatements;
+    return this;
+  }
+
+  /**
+   * The symbols of a statement which may load a package or change <code>$Context</code> or
+   * <code>$ContextPath</code>.
+   */
+  private static boolean isContextSymbol(IExpr x) {
+    return x == S.Get || x == S.Needs || x == S.Import || x == S.BeginPackage
+        || x == S.EndPackage || x == S.Begin || x == S.End || x == S.$Context
+        || x == S.$ContextPath;
+  }
+
+  /**
+   * Must the statements of the input up to <code>statement</code> be evaluated before the next one
+   * is read?
+   *
+   * <p>
+   * The symbols of a statement are found when it is read. A statement which loads a package -
+   * <code>Get["pkg.m"]</code>, also as <code>Quiet[Get["pkg.m"]]</code> or inside a
+   * <code>Block</code> - puts the package's context on <code>$ContextPath</code>, so the statements
+   * after it are read only after it has been evaluated: <code>Get["pkg.m"]; f[1]</code> calls the
+   * <code>f</code> of the package and not a new <code>Global`f</code>. The statements before it are
+   * evaluated first, in the order they are written.
+   *
+   * <p>
+   * This applies to the statements of the input's outermost <code>CompoundExpression</code> only.
+   * A load inside brackets - in <code>Hold</code>, <code>Unevaluated</code>, a delayed definition,
+   * the branch of an <code>If</code> or a packet for another kernel - is read as it is written. It
+   * applies only where files can be read: without them no package is loaded.
+   */
+  private boolean changesContext(IExpr statement) {
+    return fRunContextStatements && fRecursionDepth < 1 && Config.isFileSystemEnabled(fEngine)
+        && statement.has(ExprParser::isContextSymbol, true);
+  }
+
+  /**
+   * Evaluate a statement of the input before the statements after it are read, see
+   * {@link #changesContext(IExpr)}.
+   *
+   * @return <code>Null</code>, which takes the statement's place in the input
+   */
+  private IExpr evaluateStatement(IExpr statement) {
+    fDeterminePrecision = true;
+    fEngine.evaluate(statement);
+    return S.Null;
+  }
+
+  /**
    * Parse the given <code>expression</code> String into an IExpr.
    *
    * @param expression a formula string which should be parsed.
@@ -2248,6 +2306,8 @@ public class ExprParser extends Scanner {
 
   private final IExpr parseInfixOperator(IExpr lhs, InfixExprOperator infixOperator) {
     IExpr rhs;
+    // the first statement of a CompoundExpression which has not been evaluated while reading
+    int unevaluated = 1;
     if (infixOperator.headSymbol() == S.Pattern && !lhs.isSymbol()) {
       // p:v after anything but a symbol is the default of p
       rhs = parseLookaheadOperator(OPTIONAL_PRECEDENCE);
@@ -2259,7 +2319,13 @@ public class ExprParser extends Scanner {
       } finally {
         fPatternNameLevel = patternNameLevel;
       }
+    } else if (infixOperator.headSymbol() == S.MessageName) {
+      rhs = parseMessageNameTag(infixOperator.getPrecedence());
     } else {
+      if (infixOperator.headSymbol() == S.CompoundExpression && changesContext(lhs)) {
+        lhs = evaluateStatement(lhs);
+        unevaluated = 2;
+      }
       rhs = parseLookaheadOperator(infixOperator.getPrecedence());
       if (infixOperator.headSymbol() == S.Function && fToken == TT_OPERATOR) {
         // x |-> y = 1 has the assignment in its body
@@ -2317,8 +2383,19 @@ public class ExprParser extends Scanner {
         while (fToken == TT_NEWLINE) {
           getNextToken();
         }
-        rhs = parseLookaheadOperator(infixOperator.headSymbol() == S.Pattern ? OPTIONAL_PRECEDENCE
-            : infixOperator.getPrecedence());
+        if (infixOperator.headSymbol() == S.CompoundExpression && changesContext(ast.last())) {
+          for (int i = unevaluated; i < ast.size(); i++) {
+            ast.set(i, evaluateStatement(ast.get(i)));
+          }
+          unevaluated = ast.size();
+        }
+        if (infixOperator.headSymbol() == S.MessageName) {
+          rhs = parseMessageNameTag(infixOperator.getPrecedence());
+        } else {
+          rhs = parseLookaheadOperator(infixOperator.headSymbol() == S.Pattern
+              ? OPTIONAL_PRECEDENCE
+              : infixOperator.getPrecedence());
+        }
         ast.append(rhs);
       }
 
@@ -2397,6 +2474,44 @@ public class ExprParser extends Scanner {
    * <code>min_precedence</code>. The other half of the parser described on
    * {@link #parseExpression(IExpr, int)}, where the differences between the two are tabulated.
    */
+  /**
+   * Read the operand after <code>::</code>. A plain name there is the message tag or the language
+   * of a <code>MessageName</code> and becomes a string, as in the script parser: reading it as a
+   * symbol would create that symbol in the current context, so every <code>f::tag</code> read by
+   * <code>ToExpression</code> inside a package would add a symbol <code>tag</code> to the package.
+   * A name which goes on as a pattern (<code>a::b_</code>, <code>a::b:c</code>), carries a context
+   * or is called, is read as a symbol, as before.
+   */
+  private IExpr parseMessageNameTag(final int min_precedence) {
+    if (fToken != TT_IDENTIFIER) {
+      return parseLookaheadOperator(min_precedence);
+    }
+    scanIdentifier();
+    final String name = fIdentifier;
+    final String context = fIdentifierContext;
+    getNextToken();
+    final boolean continuesAsSymbol = (fToken >= TT_BLANK && fToken <= TT_BLANK_COLON)
+        || fToken == TT_ARGUMENTS_OPEN || (fToken == TT_OPERATOR && fOperatorString.equals(":"));
+    if ((context == null || context.isEmpty()) && !continuesAsSymbol) {
+      return F.$str(name);
+    }
+    IExpr temp = convertSymbolOnInput(name, context, false);
+    if (temp.isSymbol()) {
+      ISymbol symbol = (ISymbol) temp;
+      if (fToken >= TT_BLANK && fToken <= TT_BLANK_COLON) {
+        temp = getBlankPatterns(symbol, min_precedence);
+      } else {
+        temp = convertSymbolOnInput(symbol);
+      }
+    }
+    temp = parseArguments(temp);
+    IExpr rhs = climbOperators(temp, min_precedence, false);
+    if (fToken == TT_ARGUMENTS_OPEN) {
+      rhs = parseArguments(rhs);
+    }
+    return rhs;
+  }
+
   private IExpr parseLookaheadOperator(final int min_precedence) {
     IExpr rhs = climbOperators(parsePrimary(min_precedence), min_precedence, false);
     if (fToken == TT_ARGUMENTS_OPEN) {

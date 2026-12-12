@@ -1419,6 +1419,25 @@ public class FindSequenceFunction extends AbstractEvaluator {
     }
   }
 
+  /**
+   * True for an exact term which can be added and multiplied: a number, a symbol or a sum,
+   * product, power or function of such terms; no string, rule, relation or list.
+   */
+  private static boolean isAlgebraicTerm(IExpr term) {
+    if (term.isNumber()) {
+      return term.isExactNumber();
+    }
+    if (term.isVariable() || term.isConstantAttribute()) {
+      return true;
+    }
+    if (!term.isAST() || term.isList() || term.isRuleAST() || term.isBooleanFunction()
+        || term.isRelationalBinary() || term.isAST(S.Unequal) || term.isAST(S.Inequality)
+        || !term.head().isSymbol()) {
+      return false;
+    }
+    return ((IAST) term).forAll(FindSequenceFunction::isAlgebraicTerm);
+  }
+
   private static IExpr findFunction(final IAST ast, EvalEngine engine) {
     if (ast.arg1().isList()) {
       IAST list = (IAST) ast.arg1();
@@ -1426,8 +1445,18 @@ public class FindSequenceFunction extends AbstractEvaluator {
       if (ast.isAST2()) {
         variable = ast.arg2();
       }
-      if (list.argSize() > 2 && list.forAll(x -> x.isList2() && x.first().isInteger())) {
+      if (list.argSize() > 1 && list.forAll(x -> x.isList2() && x.first().isInteger())) {
         return findFromPairs(list, variable, engine);
+      }
+      if (list.argSize() == 2 && list.forAll(FindSequenceFunction::isAlgebraicTerm)) {
+        // two exact terms a, b continue as the arithmetic sequence a+(n-1)*(b-a)
+        IExpr a = list.arg1();
+        IExpr b = list.arg2();
+        IExpr difference = engine.evaluate(F.Subtract(b, a));
+        IAST function = F.Function(difference.isZero() ? a
+            : F.Plus(a, difference.isOne() ? F.Plus(F.CN1, F.Slot1)
+                : F.Times(difference, F.Plus(F.CN1, F.Slot1))));
+        return createFunction(function, variable, engine);
       }
       IInteger[][] sequences;
       try {
@@ -1497,11 +1526,13 @@ public class FindSequenceFunction extends AbstractEvaluator {
   private static IExpr findFromPairs(IAST pairs, IExpr variable, EvalEngine engine) {
     int size = pairs.argSize();
     IInteger first = (IInteger) pairs.arg1().first();
-    boolean consecutive = true;
+    // the indices first, first+step, first+2*step, ...
+    IInteger step = ((IInteger) pairs.arg2().first()).subtract(first);
+    boolean consecutive = !step.isZero();
     IASTAppendable values = F.ListAlloc(size);
     for (int i = 1; i <= size; i++) {
       IAST pair = (IAST) pairs.get(i);
-      if (!pair.first().equals(first.add(F.ZZ(i - 1)))) {
+      if (!pair.first().equals(first.add(step.multiply(F.ZZ(i - 1))))) {
         consecutive = false;
       }
       values.append(pair.second());
@@ -1514,13 +1545,15 @@ public class FindSequenceFunction extends AbstractEvaluator {
       if (found.isAST(S.FindSequenceFunction)) {
         return F.NIL;
       }
-      // m = n - first + 1
-      closedForm = engine.evaluate(F.subst(found, m, F.Plus(n, F.C1, first.negate())));
-      if (engine.evaluate(F.PolynomialQ(closedForm, n)).isTrue()) {
+      // m = (n - first + step) / step, for step 1 the shift m = n - first + 1
+      IExpr index = step.isOne() ? F.Plus(n, F.C1, first.negate())
+          : F.Times(F.Plus(n, step, first.negate()), F.QQ(F.C1, step));
+      closedForm = engine.evaluate(F.subst(found, m, index));
+      if (size > 2 && engine.evaluate(F.PolynomialQ(closedForm, n)).isTrue()) {
         closedForm = engine.evaluate(F.Factor(F.Expand(closedForm)));
       }
     } else {
-      // indices with gaps are not fitted
+      // indices which are not evenly spaced are not fitted
       return F.NIL;
     }
     if (variable.isSymbol()) {

@@ -583,6 +583,20 @@ public class EvalEngine implements Serializable {
       final IExpr[] oldAssignedValues, final RulesData[] oldAssignedRules, final int[] outerMarks,
       final boolean[] unprotected, final int[] oldAttributes, final boolean[] oldDelayed,
       final boolean inherited, final EvalEngine engine) {
+    // saving and replacing the values is no read of a condition, see suspendConditionScope()
+    final int conditionDepth = engine.suspendConditionScope();
+    try {
+      rememberBlockVariables(variablesList, symbolList, oldAssignedValues, oldAssignedRules,
+          outerMarks, unprotected, oldAttributes, oldDelayed, inherited, engine, conditionDepth);
+    } finally {
+      engine.resumeConditionScope(conditionDepth);
+    }
+  }
+
+  private static void rememberBlockVariables(IAST variablesList, final ISymbol[] symbolList,
+      final IExpr[] oldAssignedValues, final RulesData[] oldAssignedRules, final int[] outerMarks,
+      final boolean[] unprotected, final int[] oldAttributes, final boolean[] oldDelayed,
+      final boolean inherited, final EvalEngine engine, final int conditionDepth) {
     ISymbol variableSymbol;
     for (int i = 1; i < variablesList.size(); i++) {
       if (variablesList.get(i).isSymbol()) {
@@ -649,7 +663,8 @@ public class EvalEngine implements Serializable {
             final boolean setter =
                 isEngineLimitSymbol(variableSymbol) || isContextSymbol(variableSymbol);
             final boolean delayed = setFun.isAST(S.SetDelayed) && !setter;
-            IExpr temp = delayed ? setFun.arg2() : engine.evaluate(setFun.arg2());
+            IExpr temp = delayed ? setFun.arg2() : evaluateInitializer(setFun.arg2(), engine,
+                conditionDepth);
             if (setter) {
               // the setter also applies the value to the engine; evalBlock() restores the
               // engine's limits and context path afterwards
@@ -664,6 +679,20 @@ public class EvalEngine implements Serializable {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Evaluate the initializer of a <code>Block</code> variable in the condition scope of the
+   * <code>Block</code>: what it reads can decide a condition.
+   */
+  private static IExpr evaluateInitializer(IExpr initializer, EvalEngine engine,
+      int conditionDepth) {
+    engine.resumeConditionScope(conditionDepth);
+    try {
+      return engine.evaluate(initializer);
+    } finally {
+      engine.suspendConditionScope();
     }
   }
 
@@ -1537,6 +1566,29 @@ public class EvalEngine implements Serializable {
 
   public final void exitConditionScope() {
     fConditionDepth--;
+  }
+
+  /**
+   * Leave every scope in the sense of {@link #isConditionScope()} for a moment, so that the
+   * bookkeeping of <code>Block</code> and of an iterator - saving the outer value and rules of a
+   * variable, giving it the local ones and putting the outer ones back - doesn't count as a read
+   * or change by a condition. Pair with {@link #resumeConditionScope(int)}.
+   *
+   * @return the condition depth to resume
+   */
+  public final int suspendConditionScope() {
+    final int conditionDepth = fConditionDepth;
+    fConditionDepth = 0;
+    return conditionDepth;
+  }
+
+  /**
+   * Return to the scopes which {@link #suspendConditionScope()} left.
+   *
+   * @param conditionDepth what {@link #suspendConditionScope()} returned
+   */
+  public final void resumeConditionScope(int conditionDepth) {
+    fConditionDepth = conditionDepth;
   }
 
   /**
@@ -3167,6 +3219,8 @@ public class EvalEngine implements Serializable {
         // reset local variables to global ones; the value functions see all of them restored
         fValueFunctionDeferral++;
         RuntimeException failure;
+        // putting the outer values back is no change by a condition, see suspendConditionScope()
+        final int conditionDepth = suspendConditionScope();
         try {
           for (int i = 1; i < localVariablesList.size(); i++) {
             final ISymbol variableSymbol = symbolList[i];
@@ -3188,6 +3242,7 @@ public class EvalEngine implements Serializable {
             }
           }
         } finally {
+          resumeConditionScope(conditionDepth);
           failure = callDeferredValueFunctions();
         }
         // an exception of the block itself goes first
@@ -4295,6 +4350,18 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Stamp an expression which a builtin constructed in evaluated form, so that the evaluator
+   * doesn't evaluate it once more. The caller guarantees that evaluating <code>ast</code> in the
+   * current mode returns it unchanged: its arguments are evaluated and in canonical order, and no
+   * rule applies to it or to a part of it.
+   *
+   * @param ast an expression in evaluated form
+   */
+  public void stampConstructedFixedPoint(final IAST ast) {
+    stampFixedPoint(ast);
+  }
+
+  /**
    * The loop evaluated <code>ast</code> and got no result: remember that, so the next evaluation of
    * this expression in the same numeric mode can be skipped until the system epoch moves.
    * <p>
@@ -4753,8 +4820,11 @@ public class EvalEngine implements Serializable {
 
   /**
    * <code>true</code> if every pattern object of <code>expr</code> lies inside a
-   * <code>Hold</code>, <code>HoldForm</code> or <code>HoldComplete</code> part, so that none of
-   * them is an active pattern of <code>expr</code> as it is written.
+   * <code>Hold</code>, <code>HoldForm</code> or <code>HoldComplete</code> part or inside a call of
+   * a function which matches with it, like <code>FreeQ(list, p(0, _))</code>, so that none of them
+   * is an active pattern of <code>expr</code> as it is written. Such a form is evaluated:
+   * <code>Switch({}, {} &amp;&amp; !FreeQ({p(0, 0)}, p(0, _)), ...)</code> compares with
+   * <code>{}</code>.
    */
   private static boolean isPatternInHeldPartOnly(IExpr expr) {
     if (expr instanceof IPatternObject) {
@@ -4765,6 +4835,12 @@ public class EvalEngine implements Serializable {
       IExpr head = ast.head();
       if (head == S.Hold || head == S.HoldForm || head == S.HoldComplete) {
         return true;
+      }
+      if (head == S.FreeQ || head == S.MemberQ || head == S.MatchQ || head == S.Cases
+          || head == S.Count || head == S.Position || head == S.DeleteCases
+          || head == S.ReplaceAll || head == S.Replace || head == S.ReplaceRepeated) {
+        // the patterns are data of the matching function, its value is no pattern of expr
+        return ast.argSize() >= 2;
       }
       if (head == S.Blank || head == S.BlankSequence || head == S.BlankNullSequence
           || head == S.Pattern || head == S.Optional || head == S.Repeated
@@ -5224,28 +5300,32 @@ public class EvalEngine implements Serializable {
       }
     }
     if (resultList.isPresent()) {
-      if (resultList.size() > 2) {
-        if (ISymbol.hasFlatAttribute(attributes)) {
-          // associative
-          IASTAppendable result;
-          if ((result = EvalAttributes.flattenDeep(resultList)).isPresent()) {
-            return evalSetOrderless(result, attributes, noEvaluation, level);
-          }
+      if (resultList.size() > 2 && ISymbol.hasFlatAttribute(attributes)) {
+        // associative
+        IASTAppendable result;
+        if ((result = EvalAttributes.flattenDeep(resultList)).isPresent()) {
+          return evalSetOrderless(result, attributes, noEvaluation, level);
         }
-        IExpr expr = evalSetOrderless(resultList, attributes, noEvaluation, level);
-        if (expr.isPresent()) {
-          return expr;
-        }
+      }
+      // also a call with one argument: in c(a(i+1)) = v the argument a(4) evaluates further
+      IExpr expr = evalSetOrderless(resultList, attributes, noEvaluation, level);
+      if (expr.isPresent()) {
+        return expr;
       }
       return resultList;
     }
 
-    if (ast.hasAnyFlag(Group.FLATTENED_OR_SORTED)) {
-      // already flattened or sorted
+    if (ast.hasAnyFlag(Group.FLATTENED_OR_SORTED)
+        && (noEvaluation || !fEvalPatternMatcherMode || !ast.isFreeOfPatterns())) {
+      // already flattened or sorted. When a matcher is built from a pattern expression (see
+      // evalPattern) a part without patterns, which an earlier build of the same expression
+      // sorted, is still evaluated: Times(-1, Infinity) in MatchQ(n, Infinity | -Infinity |
+      // _Integer) has to become DirectedInfinity(-1) on every build, not only the first one. The
+      // values substituted into a definition's a_ + b_ while it matches stay unevaluated.
       return ast;
     }
 
-    if (ISymbol.hasFlatAttribute(attributes)) {
+    if (!ast.hasAnyFlag(Group.FLATTENED_OR_SORTED) && ISymbol.hasFlatAttribute(attributes)) {
       // associative
       IASTAppendable result;
       if ((result = EvalAttributes.flattenDeep(ast)).isPresent()) {
@@ -6151,7 +6231,7 @@ public class EvalEngine implements Serializable {
     if (optionSymbols != null) {
       opres.options = new IExpr[optionSymbols.length];
       int argSize = AbstractFunctionEvaluator.determineOptions(opres.options, ast, ast.argSize(),
-          expected, optionSymbols, this);
+          expected, optionSymbols, optionEvaluator.emptyOptionListPosition(), this);
       if (expected != null && argSize <= expected[1] && argSize >= expected[0]) {
         opres.argSize = argSize;
         return opres;
@@ -7099,6 +7179,11 @@ public class EvalEngine implements Serializable {
       final String varAppend = uniqueName("$");
       for (int i = 1; i < moduleVariablesList.size(); i++) {
         IExpr oldSymbol = moduleVariablesList.get(i);
+        if (oldSymbol == S.Association) {
+          // an association with a replaced head is a call Association(...), which evaluates to
+          // the association again: the pre-evaluation would never end
+          continue;
+        }
         ISymbol newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
         variablesMap.put(oldSymbol, newSymbol);
         dummyVariablesMap.put(newSymbol, oldSymbol);

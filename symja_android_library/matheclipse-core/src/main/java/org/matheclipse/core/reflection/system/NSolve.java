@@ -46,6 +46,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     return solveWithOptions(ast, argSize, options, engine);
   }
 
+  /** True for <code>MachinePrecision</code> or a positive real number of digits. */
+  private static boolean isPrecisionSpecification(IExpr expr) {
+    return expr == S.MachinePrecision || (expr.isReal() && expr.isPositive());
+  }
+
   /**
    * Solve the equations of an <code>NSolve(...)</code> / <code>NSolveValues(...)</code> call
    * numerically with the working precision of its options or of its fourth argument.
@@ -56,8 +61,24 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    * @param engine the evaluation engine
    * @return the list of solution lists or {@link F#NIL}
    */
-  static IExpr solveWithOptions(IAST ast, final int argSize, final IExpr[] options,
+  static IExpr solveWithOptions(IAST ast, int argSize, final IExpr[] options,
       final EvalEngine engine) {
+    if (argSize == 2 && isPrecisionSpecification(ast.arg2())) {
+      // NSolve(eqns, p) solves for all variables of the equations
+      IASTAppendable withVariables = ast.copyAppendable();
+      withVariables.set(2, VariablesSet.getAlgebraicVariables(ast.arg1(), false));
+      withVariables.append(3, ast.arg2());
+      ast = withVariables;
+      argSize = 3;
+    }
+    if (argSize == 3 && isPrecisionSpecification(ast.arg3())) {
+      // NSolve(eqns, vars, p) is NSolve(eqns, vars, Complexes, p)
+      IASTAppendable withDomain = ast.copyAppendable();
+      withDomain.set(3, S.Complexes);
+      withDomain.append(4, ast.arg3());
+      ast = withDomain;
+      argSize = 4;
+    }
     ast = Solve.withRegionConditions(ast, engine);
     final IAST withOptions = ast;
     if (argSize > 0 && argSize < ast.argSize()) {

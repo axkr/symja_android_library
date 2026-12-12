@@ -135,7 +135,7 @@ public final class ObjectUtilities {
       /* Now print something */
       if (propertyOption != null && propertyOption == PropertyOptions.HIDE_VALUE) {
         /* Value is to be hidden */
-        result.append(value != null ? "[hidden]" : value);
+        result.append(value != null ? "[hidden]" : "null");
       } else {
         if (value instanceof Object[]) {
           /* Returned an array - in this case Arrays.toString() does something nice */

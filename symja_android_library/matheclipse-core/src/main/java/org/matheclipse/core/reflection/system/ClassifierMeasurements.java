@@ -52,7 +52,7 @@ public class ClassifierMeasurements extends AbstractEvaluator {
         return F.NIL;
       }
       if (ast.argSize() == 3) {
-        return measurements.property(ast.arg3());
+        return measurements.property(ast.arg3(), engine);
       }
       return measurements;
     } catch (RuntimeException rex) {

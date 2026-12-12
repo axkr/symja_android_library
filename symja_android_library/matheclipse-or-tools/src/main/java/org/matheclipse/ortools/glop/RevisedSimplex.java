@@ -1987,7 +1987,7 @@ public final class RevisedSimplex {
         if (reducedCosts.areReducedCostsPrecise() && basisFactorization.isRefactorized()) {
           if (phase == Phase.FEASIBILITY) {
             final double primalInfeasibility = variableValues.computeMaximumPrimalInfeasibility();
-            if (primalInfeasibility < params.getPrimalFeasibilityTolerance()) {
+            if (primalInfeasibility <= params.getPrimalFeasibilityTolerance()) {
               problemStatus = ProblemStatus.PRIMAL_FEASIBLE;
             } else {
               problemStatus = ProblemStatus.PRIMAL_INFEASIBLE;

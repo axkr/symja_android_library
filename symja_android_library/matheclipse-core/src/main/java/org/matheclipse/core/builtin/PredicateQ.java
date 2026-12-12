@@ -744,6 +744,8 @@ public class PredicateQ {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      // a list of options in the place of the level specification or after it
+      ast = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
       if (ast.isAST2()) {
         IExpr a1 = ast.arg1();
         IExpr a2 = ast.arg2();
@@ -1105,6 +1107,12 @@ public class PredicateQ {
    * </pre>
    */
   private static final class MemberQ extends AbstractFunctionOptionEvaluator implements IPredicate {
+
+    @Override
+    public int emptyOptionListPosition() {
+      // no level specification is an empty list
+      return 3;
+    }
 
     @Override
     public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,

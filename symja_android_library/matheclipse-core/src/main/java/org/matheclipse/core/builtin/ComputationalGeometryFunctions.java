@@ -32,6 +32,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.interfaces.ITensorAccess;
 import org.matheclipse.core.numerics.quickhull.ConvexHull3D;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
@@ -89,18 +90,16 @@ public class ComputationalGeometryFunctions {
   private static class AASTriangle extends AbstractEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr c = ast.arg3();
       IAST angleSum = F.Plus(a, b);
-      if (a.isNegativeResult() || a.isZero()) {
-        // The angle `1` should be a positive number less than `2`.
-        return Errors.printMessage(S.AASTriangle, "npa", F.List(a, S.Pi), engine);
-      }
-      if (b.isNegativeResult() || b.isZero()) {
-        // The angle `1` should be a positive number less than `2`.
-        return Errors.printMessage(S.AASTriangle, "npa", F.List(b, S.Pi), engine);
+      boolean invalid = invalidAngle(S.AASTriangle, a, engine);
+      invalid |= invalidAngle(S.AASTriangle, b, engine);
+      invalid |= invalidSide(S.AASTriangle, c, engine);
+      if (invalid) {
+        return F.NIL;
       }
       if (angleSum.greaterEqualThan(S.Pi).isTrue()) {
         // The sum of angles `1` and `2` should be less than `3`.
@@ -129,10 +128,16 @@ public class ComputationalGeometryFunctions {
   private static class ASATriangle extends AbstractEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr c = ast.arg3();
+      boolean invalid = invalidAngle(S.ASATriangle, a, engine);
+      invalid |= invalidSide(S.ASATriangle, b, engine);
+      invalid |= invalidAngle(S.ASATriangle, c, engine);
+      if (invalid) {
+        return F.NIL;
+      }
       IExpr angleSum = engine.evaluate(F.Plus(a, c));
       if (angleSum.greaterEqualThan(S.Pi).isTrue()) {
         // The sum of angles `1` and `2` should be less than `3`.
@@ -161,21 +166,15 @@ public class ComputationalGeometryFunctions {
   private static class SASTriangle extends AbstractEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr c = ast.arg3();
-      if (a.isNegativeResult() || a.isZero()) {
-        // The triangle side `1`should be a positive number.
-        return Errors.printMessage(S.SASTriangle, "nps", F.List(a), engine);
-      }
-      if (c.isNegativeResult() || c.isZero()) {
-        // The triangle side `1`should be a positive number.
-        return Errors.printMessage(S.SASTriangle, "nps", F.List(c), engine);
-      }
-      if (b.greaterEqualThan(S.Pi).isTrue()) {
-        // The angle `1` should be a positive number less than `2`
-        return Errors.printMessage(S.SASTriangle, "npa", F.List(b, S.Pi), engine);
+      // invalid sides or angles leave the triangle unevaluated without a message
+      if (a.isList() || b.isList() || c.isList() || isNotPositive(a, engine)
+          || isNotPositive(b, engine) || isNotPositive(c, engine)
+          || b.greaterEqualThan(S.Pi).isTrue()) {
+        return F.NIL;
       }
       IAST plus = F.Plus(F.Sqr(a), F.Sqr(c), F.Times(F.CN2, a, c, F.Cos(b)));
       IExpr sqrtNumerator = F.Power(plus, F.C1D2);
@@ -297,21 +296,22 @@ public class ComputationalGeometryFunctions {
   private static class SSSTriangle extends AbstractEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr c = ast.arg3();
-      if (a.isNegativeResult() || a.isZero()) {
-        // The triangle side `1`should be a positive number.
-        return Errors.printMessage(S.SSSTriangle, "nps", F.List(a), engine);
+      boolean invalid = invalidSide(S.SSSTriangle, a, engine);
+      invalid |= invalidSide(S.SSSTriangle, b, engine);
+      invalid |= invalidSide(S.SSSTriangle, c, engine);
+      if (isRealNumeric(a) && isRealNumeric(b) && isRealNumeric(c)) {
+        // each side has to be shorter than the sum of the other two, the last side is checked
+        // first
+        invalid |= sideTooLong(c, a, b, engine);
+        invalid |= sideTooLong(b, c, a, engine);
+        invalid |= sideTooLong(a, b, c, engine);
       }
-      if (b.isNegativeResult() || b.isZero()) {
-        // The triangle side `1`should be a positive number.
-        return Errors.printMessage(S.SSSTriangle, "nps", F.List(b), engine);
-      }
-      if (c.isNegativeResult() || c.isZero()) {
-        // The triangle side `1`should be a positive number.
-        return Errors.printMessage(S.SSSTriangle, "nps", F.List(c), engine);
+      if (invalid) {
+        return F.NIL;
       }
       return F.Triangle(F.list(//
           F.CListC0C0, //
@@ -324,6 +324,28 @@ public class ComputationalGeometryFunctions {
       ));
     }
 
+    /**
+     * Print the <code>tri</code> message if the numeric <code>side</code> isn't shorter than the
+     * sum of <code>side1</code> and <code>side2</code>.
+     *
+     * @return <code>true</code> if the side is too long
+     */
+    private static boolean sideTooLong(IExpr side, IExpr side1, IExpr side2, EvalEngine engine) {
+      if (engine.evaluate(F.Less(side, F.Plus(side1, side2))).isTrue()) {
+        return false;
+      }
+      // The triangle side `1` should be less than the sum of sides `2` and `3`.
+      Errors.printMessage(S.SSSTriangle, "tri", F.List(side, side1, side2), engine);
+      return true;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "tri", F.stringx(
+          "The triangle side `1` should be less than the sum of sides `2` and `3`."));
+      super.setUp(newSymbol);
+    }
+
     @Override
     public int status() {
       return ImplementationStatus.PARTIAL_SUPPORT;
@@ -334,6 +356,47 @@ public class ComputationalGeometryFunctions {
       return ARGS_3_3;
     }
 
+  }
+
+  /** <code>true</code> if <code>expr</code> is a real numeric value, not a list. */
+  private static boolean isRealNumeric(IExpr expr) {
+    return !expr.isList() && expr.isNumericFunction(true) && expr.isRealResult();
+  }
+
+  /** <code>true</code> if <code>expr</code> is numeric but no positive real number. */
+  private static boolean isNotPositive(IExpr expr, EvalEngine engine) {
+    return expr.isNumericFunction(true) && !engine.evaluate(F.Positive(expr)).isTrue();
+  }
+
+  /**
+   * Print the <code>nps</code> message of <code>head</code> if <code>side</code> is a list or a
+   * numeric value which isn't a positive real number. A symbolic side is valid.
+   *
+   * @return <code>true</code> if the side is invalid
+   */
+  private static boolean invalidSide(ISymbol head, IExpr side, EvalEngine engine) {
+    if (side.isList() || isNotPositive(side, engine)) {
+      // The triangle side `1` should be a positive number.
+      Errors.printMessage(head, "nps", F.List(side), engine);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Print the <code>npa</code> message of <code>head</code> if <code>angle</code> is a list or a
+   * numeric value which isn't a positive real number. An angle of <code>Pi</code> or more is
+   * reported by the check of the angle sum. A symbolic angle is valid.
+   *
+   * @return <code>true</code> if the angle is invalid
+   */
+  private static boolean invalidAngle(ISymbol head, IExpr angle, EvalEngine engine) {
+    if (angle.isList() || isNotPositive(angle, engine)) {
+      // The angle `1` should be a positive number less than `2`.
+      Errors.printMessage(head, "npa", F.List(angle, S.Pi), engine);
+      return true;
+    }
+    return false;
   }
 
   /**

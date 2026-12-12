@@ -134,4 +134,25 @@ public final class SortedIntervalListTest {
     assertArrayEquals(new long[] {Long.MIN_VALUE, 5}, d1.flattenedIntervals());
     assertArrayEquals(new long[] {6, Long.MAX_VALUE}, d2.flattenedIntervals());
   }
+
+  @Test
+  public void testComplementOnIntervalAtInt64Limits() {
+    // an interval ending at Long.MAX_VALUE covers the rest; no saturated [MAX, MAX] gap
+    SortedDisjointIntervalList upper =
+        new SortedDisjointIntervalList(new long[] {-7, 40}, new long[] {-3, Long.MAX_VALUE});
+    SortedDisjointIntervalList c1 = upper.buildComplementOnInterval(-10, Long.MAX_VALUE);
+    assertArrayEquals(new long[] {-10, -8, -2, 39}, c1.toDomain().flattenedIntervals());
+    // an interval starting at Long.MIN_VALUE covers the start; no saturated [MIN, MIN] gap
+    SortedDisjointIntervalList lower =
+        new SortedDisjointIntervalList(new long[] {Long.MIN_VALUE}, new long[] {11});
+    SortedDisjointIntervalList c2 = lower.buildComplementOnInterval(Long.MIN_VALUE, 20);
+    assertArrayEquals(new long[] {12, 20}, c2.toDomain().flattenedIntervals());
+    // an empty range gives an empty complement
+    assertEquals(0, upper.buildComplementOnInterval(5, 4).numIntervals());
+    // the range ends inside an interval
+    SortedDisjointIntervalList mid =
+        new SortedDisjointIntervalList(new long[] {3, 9}, new long[] {5, 30});
+    assertArrayEquals(new long[] {0, 2, 6, 8},
+        mid.buildComplementOnInterval(0, 17).toDomain().flattenedIntervals());
+  }
 }

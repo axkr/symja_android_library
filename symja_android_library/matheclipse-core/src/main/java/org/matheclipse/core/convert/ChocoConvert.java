@@ -27,6 +27,7 @@ import org.chocosolver.solver.search.strategy.selectors.variables.InputOrder;
 import org.chocosolver.solver.search.strategy.strategy.IntStrategy;
 import org.chocosolver.solver.variables.IntVar;
 import org.chocosolver.solver.variables.RealVar;
+import org.chocosolver.solver.variables.events.IntEventType;
 import org.chocosolver.util.ESat;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
@@ -50,6 +51,95 @@ import org.matheclipse.external.fastutil.ints.Int2IntOpenHashMap;
  * <a href="https://github.com/chocoteam/choco-solver">Choco solver</a>
  */
 public class ChocoConvert {
+
+  /**
+   * The bounds of <code>z == x*y</code>, computed with <code>long</code> products, for factors
+   * whose product may leave the <code>int</code> range. A factor gets the bounds of the quotients
+   * of <code>z</code> by the other factor: <code>x*y == 100000</code> with <code>x &gt; 20000</code>
+   * and <code>y &gt; 0</code> narrows <code>x</code> to <code>20001..100000</code> and
+   * <code>y</code> to <code>1..4</code>.
+   */
+  private static class ProductBoundsPropagator extends Propagator<IntVar> {
+
+    public ProductBoundsPropagator(IntVar x, IntVar y, IntVar z) {
+      super(new IntVar[] {x, y, z}, PropagatorPriority.TERNARY, false);
+    }
+
+    @Override
+    public int getPropagationConditions(int vIdx) {
+      return IntEventType.boundAndInst();
+    }
+
+    @Override
+    public void propagate(int evtmask) throws ContradictionException {
+      boolean changed = true;
+      while (changed) {
+        changed = productBounds();
+        changed |= quotientBounds(vars[0], vars[1]);
+        changed |= quotientBounds(vars[1], vars[0]);
+      }
+    }
+
+    /** The bounds of <code>z</code> from the products of the bounds of the factors. */
+    private boolean productBounds() throws ContradictionException {
+      IntVar x = vars[0];
+      IntVar y = vars[1];
+      IntVar z = vars[2];
+      long p1 = (long) x.getLB() * y.getLB();
+      long p2 = (long) x.getLB() * y.getUB();
+      long p3 = (long) x.getUB() * y.getLB();
+      long p4 = (long) x.getUB() * y.getUB();
+      long min = Math.min(Math.min(p1, p2), Math.min(p3, p4));
+      long max = Math.max(Math.max(p1, p2), Math.max(p3, p4));
+      if (min > z.getUB() || max < z.getLB()) {
+        fails();
+      }
+      return z.updateLowerBound((int) Math.max(min, z.getLB()), this)
+          | z.updateUpperBound((int) Math.min(max, z.getUB()), this);
+    }
+
+    /** The bounds of the factor <code>f</code> of <code>z == f*g</code>. */
+    private boolean quotientBounds(IntVar f, IntVar g) throws ContradictionException {
+      IntVar z = vars[2];
+      long zl = z.getLB();
+      long zu = z.getUB();
+      long gl = g.getLB();
+      long gu = g.getUB();
+      long min;
+      long max;
+      if (gl > 0 || gu < 0) {
+        // z/g is monotone in both arguments on the box, so its extremes are at the corners
+        min = Math.min(Math.min(ceilDiv(zl, gl), ceilDiv(zl, gu)),
+            Math.min(ceilDiv(zu, gl), ceilDiv(zu, gu)));
+        max = Math.max(Math.max(Math.floorDiv(zl, gl), Math.floorDiv(zl, gu)),
+            Math.max(Math.floorDiv(zu, gl), Math.floorDiv(zu, gu)));
+      } else if (zl > 0 || zu < 0) {
+        // g != 0 because z != 0, so |f| <= |z|
+        max = Math.max(Math.abs(zl), Math.abs(zu));
+        min = -max;
+      } else {
+        return false;
+      }
+      if (min > f.getUB() || max < f.getLB()) {
+        fails();
+      }
+      return f.updateLowerBound((int) Math.max(min, f.getLB()), this)
+          | f.updateUpperBound((int) Math.min(max, f.getUB()), this);
+    }
+
+    private static long ceilDiv(long a, long b) {
+      return -Math.floorDiv(-a, b);
+    }
+
+    @Override
+    public ESat isEntailed() {
+      if (isCompletelyInstantiated()) {
+        return ESat
+            .eval((long) vars[0].getValue() * vars[1].getValue() == (long) vars[2].getValue());
+      }
+      return ESat.UNDEFINED;
+    }
+  }
 
   /**
    * Call the <code>unaryFunction::applyAsInt</code> and cache the results for each input value.
@@ -321,6 +411,43 @@ public class ChocoConvert {
    */
   private static final String RESTRICTED_RANGE = "symja.restrictedRange";
 
+  /**
+   * Name of the {@link Model} hook with the <code>Map&lt;ISymbol, int[]&gt;</code> of the domains
+   * of the variables, which replace the default search box.
+   */
+  private static final String VARIABLE_DOMAINS = "symja.variableDomains";
+
+  /** Name of the {@link Model} hook with the list of the variables of a restricted range. */
+  private static final String RESTRICTED_VARIABLES = "symja.restrictedVariables";
+
+  /**
+   * The largest number of solutions of a search whose bounds were proved, if the caller asked for
+   * all of them. A larger solution set is no answer: the expression stays unevaluated.
+   */
+  private static final int MAX_PROVED_RESULTS = 1 << 17;
+
+  /**
+   * Name of the {@link Model} hook which is set if a value of a function of the variables got a
+   * domain of its own, which isn't implied by the constraints.
+   */
+  private static final String FUNCTION_VALUE = "symja.functionValue";
+
+  /**
+   * The domain of the variables in the model which proves their bounds: a variable whose bounds
+   * end strictly inside <code>-PROOF_BOUND..PROOF_BOUND</code> after the propagation can't take a
+   * value outside of them. A sum of a few such variables still fits into choco's safe range.
+   */
+  private static final int PROOF_BOUND = IntVar.MAX_INT_BOUND / 64;
+
+  /** The largest domain of a variable whose bounds were proved, which is searched. */
+  private static final int MAX_PROVED_DOMAIN_SIZE = 1 << 20;
+
+  /**
+   * The number of results of a search in the default box, if the caller asked for all of them: the
+   * solution set of such a search is not proved to be complete, so it isn't enumerated as a whole.
+   */
+  public static final int UNPROVED_RESULT_LIMIT = 1000;
+
   private ChocoConvert() {}
 
   /**
@@ -334,13 +461,17 @@ public class ChocoConvert {
    * @throws ArgumentTypeException
    */
   private static Model expr2IntegerSolver(final IAST list, final IAST variables,
-      Map<ISymbol, IntVar> map, ISymbol domain) throws ArgumentTypeException {
+      Map<ISymbol, IntVar> map, ISymbol domain, Map<ISymbol, int[]> domains)
+      throws ArgumentTypeException {
     final Predicate<IExpr> isPrime =
         (domain == S.Primes) ? Predicates.isTrue(EvalEngine.get(), S.PrimeQ) : null;
     // Create a constraint network
     // lazy clause generation (SettingsBuilder#setLCG) is not an option: it rejects pow() and
     // products which leave the int range, and can't explain the propagators of this class
     Model model = new Model();
+    if (domains != null) {
+      model.addHook(VARIABLE_DOMAINS, domains);
+    }
     for (int i = 1; i < variables.size(); i++) {
       IExpr expr = variables.get(i);
       if (expr instanceof ISymbol) {
@@ -353,10 +484,8 @@ public class ChocoConvert {
           model.post(new Constraint("PrimeConstraint",
               new PredicatePropagator(intVar, x -> isPrime.test(F.ZZ(x)))));
         } else {
-          intVar = model.intVar(//
-              expr.toString(), //
-              CHOCO_MIN_VALUE, //
-              CHOCO_MAX_VALUE);
+          int[] bounds = variableDomain(model, (ISymbol) expr);
+          intVar = model.intVar(expr.toString(), bounds[0], bounds[1]);
         }
         map.put((ISymbol) expr, intVar);
       }
@@ -634,12 +763,100 @@ public class ChocoConvert {
    * absence of a solution then.
    */
   private static IntVar boundedIntVar(Model net, String prefix, double lb, double ub) {
-    if (lb < IntVar.MIN_INT_BOUND || ub > IntVar.MAX_INT_BOUND) {
-      net.addHook(RESTRICTED_RANGE, Boolean.TRUE);
-    }
     int min = (int) Math.max(lb, IntVar.MIN_INT_BOUND);
     int max = (int) Math.min(ub, IntVar.MAX_INT_BOUND);
-    return net.intVar(net.generateName(prefix), min, max);
+    IntVar result = net.intVar(net.generateName(prefix), min, max);
+    if (lb < IntVar.MIN_INT_BOUND || ub > IntVar.MAX_INT_BOUND) {
+      net.addHook(RESTRICTED_RANGE, Boolean.TRUE);
+      @SuppressWarnings("unchecked")
+      List<IntVar> restricted = (List<IntVar>) net.getHook(RESTRICTED_VARIABLES);
+      if (restricted == null) {
+        restricted = new java.util.ArrayList<IntVar>();
+        net.addHook(RESTRICTED_VARIABLES, restricted);
+      }
+      restricted.add(result);
+    }
+    return result;
+  }
+
+  /**
+   * The domain of a variable of the model: the one of the {@link #VARIABLE_DOMAINS} hook, or the
+   * default search box.
+   */
+  private static int[] variableDomain(Model net, ISymbol variable) {
+    @SuppressWarnings("unchecked")
+    Map<ISymbol, int[]> domains = (Map<ISymbol, int[]>) net.getHook(VARIABLE_DOMAINS);
+    if (domains != null) {
+      int[] bounds = domains.get(variable);
+      if (bounds != null) {
+        return bounds;
+      }
+    }
+    return new int[] {CHOCO_MIN_VALUE, CHOCO_MAX_VALUE};
+  }
+
+  /**
+   * The bounds of the variables which the constraints imply: the constraints are posted for
+   * variables in <code>-PROOF_BOUND..PROOF_BOUND</code> and propagated once. A bound which ends
+   * strictly inside this range doesn't depend on it, so no solution lies outside of the bounds.
+   * <code>x*y == 100000 &amp;&amp; x &gt; 20000 &amp;&amp; y &gt; 0</code> gives
+   * <code>20001 &lt;= x &lt;= 100000</code> and <code>1 &lt;= y &lt;= 4</code>, while the default
+   * search box would cut off every solution.
+   *
+   * @param proof a new model, which gets the hooks of the translation
+   * @return the bounds of every variable, or <code>null</code> if they aren't proved
+   */
+  private static Map<ISymbol, int[]> provedDomains(final IAST list, final IAST variables,
+      Model proof) {
+    Map<ISymbol, int[]> wide = new java.util.AbstractMap<ISymbol, int[]>() {
+      @Override
+      public int[] get(Object key) {
+        return new int[] {-PROOF_BOUND, PROOF_BOUND};
+      }
+
+      @Override
+      public Set<Entry<ISymbol, int[]>> entrySet() {
+        return java.util.Collections.emptySet();
+      }
+    };
+    TreeMap<ISymbol, IntVar> map = new TreeMap<ISymbol, IntVar>();
+    Model model;
+    try {
+      model = expr2IntegerSolver(list, variables, map, S.Integers, wide);
+      if (model == null || model.getHook(FUNCTION_VALUE) != null) {
+        return null;
+      }
+      model.getSolver().propagate();
+    } catch (ContradictionException cex) {
+      // no solution in the proof range, which proves nothing about the others
+      return null;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      // a translation which doesn't fit into the proof range
+      return null;
+    }
+    Map<ISymbol, int[]> domains = new HashMap<ISymbol, int[]>();
+    for (Entry<ISymbol, IntVar> entry : map.entrySet()) {
+      IntVar variable = entry.getValue();
+      int lb = variable.getLB();
+      int ub = variable.getUB();
+      if (lb <= -PROOF_BOUND || ub >= PROOF_BOUND || ub - lb >= MAX_PROVED_DOMAIN_SIZE) {
+        return null;
+      }
+      domains.put(entry.getKey(), new int[] {lb, ub});
+    }
+    @SuppressWarnings("unchecked")
+    List<IntVar> restricted = (List<IntVar>) model.getHook(RESTRICTED_VARIABLES);
+    if (restricted != null) {
+      for (IntVar variable : restricted) {
+        // a value whose bounds end strictly inside the restricted range doesn't depend on it
+        if (variable.getLB() <= IntVar.MIN_INT_BOUND || variable.getUB() >= IntVar.MAX_INT_BOUND) {
+          proof.addHook(RESTRICTED_RANGE, Boolean.TRUE);
+          break;
+        }
+      }
+    }
+    return domains;
   }
 
   /**
@@ -671,7 +888,9 @@ public class ChocoConvert {
       return x.mul(y);
     }
     IntVar product = boundedIntVar(net, "mul_", lb, ub);
-    net.times(x, y, product).post();
+    // choco's own propagator for such a product doesn't divide the bounds of a positive product
+    // by a factor without 0
+    net.post(new Constraint("ProductBounds", new ProductBoundsPropagator(x, y, product)));
     return product;
   }
 
@@ -698,7 +917,8 @@ public class ChocoConvert {
     if (expr instanceof ISymbol) {
       IntVar temp = map.get(expr);
       if (temp == null) {
-        temp = net.intVar(expr.toString(), CHOCO_MIN_VALUE, CHOCO_MAX_VALUE);
+        int[] bounds = variableDomain(net, (ISymbol) expr);
+        temp = net.intVar(expr.toString(), bounds[0], bounds[1]);
         map.put((ISymbol) expr, temp);
       }
       return temp;
@@ -739,7 +959,12 @@ public class ChocoConvert {
               return result;
             }
             if (value == 2) {
-              return result.sqr();
+              IntVar x = result.intVar();
+              double bound = Math.max(Math.abs((double) x.getLB()), Math.abs((double) x.getUB()));
+              if (bound * bound < IntVar.MAX_INT_BOUND) {
+                return result.sqr();
+              }
+              return power(net, x, 2);
             }
             return power(net, result.intVar(), value);
           }
@@ -794,6 +1019,7 @@ public class ChocoConvert {
             IntVar x = argExpr.intVar();
             IntVar y =
                 net.intVar(head.toString() + "_" + x.getName(), CHOCO_MIN_VALUE, CHOCO_MAX_VALUE);
+            net.addHook(FUNCTION_VALUE, Boolean.TRUE);
 
             // Post our custom lazy-caching propagator
             net.post(new org.chocosolver.solver.constraints.Constraint("CachedFunctionConstraint",
@@ -819,6 +1045,7 @@ public class ChocoConvert {
             IntVar x2 = argExpr2.intVar();
             IntVar y = net.intVar(head.toString() + "_" + x1.getName() + "_" + x2.getName(),
                 CHOCO_MIN_VALUE, CHOCO_MAX_VALUE);
+            net.addHook(FUNCTION_VALUE, Boolean.TRUE);
 
             // Post the binary lazy-caching propagator
             net.post(
@@ -851,9 +1078,32 @@ public class ChocoConvert {
       final IAST userDefinedVariables, final int maximumNumberOfResults, ISymbol domain,
       final EvalEngine engine) {
     TreeMap<ISymbol, IntVar> map = new TreeMap<ISymbol, IntVar>();
-    Model model = expr2IntegerSolver(list, equationVariables, map, domain);
+    Model model = null;
+    // whether the search covers every integer solution
+    boolean complete = false;
+    if (domain == S.Integers) {
+      Model proof = new Model();
+      Map<ISymbol, int[]> domains = provedDomains(list, equationVariables, proof);
+      if (domains != null) {
+        model = expr2IntegerSolver(list, equationVariables, map, domain, domains);
+        if (model != null && proof.getHook(RESTRICTED_RANGE) != null) {
+          // the bounds hold for the solutions whose intermediate values fit
+          model.addHook(RESTRICTED_RANGE, Boolean.TRUE);
+        }
+        complete = model != null && model.getHook(RESTRICTED_RANGE) == null
+            && model.getHook(FUNCTION_VALUE) == null;
+      }
+    }
+    if (model == null) {
+      map.clear();
+      model = expr2IntegerSolver(list, equationVariables, map, domain, null);
+    }
     if (model == null) {
       return F.NIL;
+    }
+    long limit = maximumNumberOfResults < 0 ? Short.MAX_VALUE : maximumNumberOfResults;
+    if (maximumNumberOfResults == Integer.MAX_VALUE) {
+      limit = complete ? MAX_PROVED_RESULTS : UNPROVED_RESULT_LIMIT;
     }
     // the search doesn't notice an interrupt or an abort request on its own
     final boolean[] stopped = new boolean[] {false};
@@ -864,13 +1114,16 @@ public class ChocoConvert {
       }
       return stopped[0];
     });
-    List<Solution> res = solver.findAllSolutions(new SolutionCounter(model,
-        maximumNumberOfResults < 0 ? Short.MAX_VALUE : maximumNumberOfResults));
+    List<Solution> res = solver.findAllSolutions(new SolutionCounter(model, limit));
     if (stopped[0]) {
       if (Thread.currentThread().isInterrupted()) {
         throw TimeoutException.TIMED_OUT;
       }
       // an incomplete enumeration is no answer
+      return F.NIL;
+    }
+    if (complete && maximumNumberOfResults == Integer.MAX_VALUE && res.size() >= limit) {
+      // all the solutions were asked for, but there are too many
       return F.NIL;
     }
     if (res.size() == 0) {

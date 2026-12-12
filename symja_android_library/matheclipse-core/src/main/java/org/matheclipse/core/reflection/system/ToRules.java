@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -102,6 +103,7 @@ public class ToRules extends AbstractFunctionEvaluator {
       IASTAppendable rules = F.ListAlloc(conjunction.argSize());
       for (IExpr relation : conjunction) {
         if (relation.isEqual()) {
+          relation = SolveUtils.tidyRelation((IAST) relation);
           rules.append(F.Rule(relation.first(), relation.second()));
         } else if (relation.isFalse()) {
           return F.Sequence();
@@ -116,7 +118,9 @@ public class ToRules extends AbstractFunctionEvaluator {
       return F.CEmptyList;
     }
     if (eqns.isEqual()) {
-      return F.list(F.Rule(eqns.first(), eqns.second()));
+      // x-2==0 gives the rule x->2
+      IExpr equation = SolveUtils.tidyRelation((IAST) eqns);
+      return F.list(F.Rule(equation.first(), equation.second()));
     }
     return F.NIL;
   }

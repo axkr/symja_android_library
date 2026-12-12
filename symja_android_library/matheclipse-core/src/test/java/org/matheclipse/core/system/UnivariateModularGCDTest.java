@@ -126,4 +126,43 @@ public class UnivariateModularGCDTest extends ExprEvaluatorTestCase {
         + "PolynomialGCD(Expand(c*(t^300+t+1)), Expand(c*(t^299-t+3))) === c", //
         "True");
   }
+
+  @Test
+  public void testDegreesBeyondDenseArrays() {
+    // the sparse remainder z^3000000000 mod (z^4-1) is 1
+    check("PolynomialGCD(z^3000000000 - 1, z^4 - 1)", //
+        "-1+z^4");
+    check("PolynomialGCD(z^2147483648 - 1, z^2 - 1)", //
+        "-1+z^2");
+    check("PolynomialGCD(z^2147483647 - 1, z^2 - 1)", //
+        "-1+z");
+    check("PolynomialGCD(5*z^3000000000 - 5, 3*z^6 - 3)", //
+        "-1+z^6");
+    // sparse long division: gcd(3*10^9, 2*10^9) == 10^9
+    check("PolynomialGCD(z^3000000000 - 1, z^2000000000 - 1)", //
+        "-1+z^1000000000");
+    // the exact remainder 2^1500000000*z-1 is too large, a constant GCD modulo a prime proves 1
+    check("PolynomialGCD(z^3000000001 - 1, z^2 - 2)", //
+        "1");
+    check("PolynomialLCM(z^3000000000 - 1, z + 2)", //
+        "(2+z)*(-1+z^3000000000)");
+    check("PolynomialLCM(z^3000000000 - 1, z^3 - 1)", //
+        "-1+z^3000000000");
+    check("PolynomialGCD(z^3000000000 - 1, 0)", //
+        "-1+z^3000000000");
+  }
+
+  @Test
+  public void testDegreesBeyondDenseArraysUnevaluated() {
+    // the common factor z-3 has a root outside the unit circle: the exact remainder is too large
+    check("PolynomialGCD((z - 3)*(z^3000000000 + 1), z^2 - 9)", //
+        "PolynomialGCD((-3+z)*(1+z^3000000000),-9+z^2)");
+    check("PolynomialGCD(z^(10^30) - 1, z^4 - 1)", //
+        "PolynomialGCD(-1+z^1000000000000000000000000000000,-1+z^4)");
+    check("PolynomialGCD(z^3000000000*w - w, z^4*w - w)", //
+        "PolynomialGCD(-w+w*z^3000000000,-w+w*z^4)");
+    // the quotient has 2147483646 terms
+    check("Cancel((z^2147483647 - 1)/(z^2 - 1))", //
+        "(-1+z^2147483647)/(-1+z^2)");
+  }
 }

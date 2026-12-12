@@ -552,6 +552,10 @@ public class Num implements INum {
           // result would be complex exception
         }
       }
+      Complex series = ComplexNum.besselMachineSeries(S.BesselJ, new Complex(value), (INumber) arg2);
+      if (series != null) {
+        return F.complexNum(series);
+      }
       try {
         Apcomplex besselJ = DMath.besselComplex(S.BesselJ, this, (INumber) arg2);
         return ComplexNum.machine(besselJ);
@@ -619,7 +623,13 @@ public class Num implements INum {
     if (b instanceof IReal) {
       try {
         if (b instanceof Num) {
-          return F.num(DMath.beta(value, ((Num) b).value));
+          final double beta = DMath.beta(value, ((Num) b).value);
+          if (Double.isInfinite(beta)) {
+            // beyond the double range: the precision of Exp of its logarithm, as for Gamma(x)
+            return ApfloatNum.machineOrPromotedByLog(
+                EvalEngine.getApfloatDouble().beta(apfloatValue(), ((Num) b).apfloatValue()));
+          }
+          return F.num(beta);
         } else {
           Apfloat beta =
               EvalEngine.getApfloatDouble().beta(apfloatValue(), ((IReal) b).apfloatValue());
@@ -1183,7 +1193,14 @@ public class Num implements INum {
     if (isMathematicalIntegerNegative()) {
       return F.CComplexInfinity;
     }
-    return valueOf(factorial(value));
+    final double factorial = factorial(value);
+    if (!Double.isFinite(factorial) && value > 0.0 && Double.isFinite(value)) {
+      // Infinity, or NaN for a very large x
+      // beyond the double range: Gamma(1+x) with its promoted value and precision; 1+x is exact,
+      // x+1.0 is x itself from 2^53 on
+      return gammaOutOfRange(new Apfloat(new java.math.BigDecimal(value)).add(Apfloat.ONE));
+    }
+    return valueOf(factorial);
   }
 
   @Override
@@ -1301,29 +1318,50 @@ public class Num implements INum {
     if (value == 0.0 || isMathematicalIntegerNegative()) {
       return F.CComplexInfinity;
     }
+    double doubleGamma = org.hipparchus.special.Gamma.gamma(value);
+    // zero: a negative argument whose value may still be a (subnormal) machine number
+    if (Double.isFinite(doubleGamma) && doubleGamma != 0.0) {
+      return F.num(doubleGamma);
+    }
+    if (!Double.isFinite(value)) {
+      return value > 0.0 ? F.CInfinity : S.Indeterminate;
+    }
+    // all digits of the double: rounded to 16 digits, -1.0*^15-0.5 became a negative integer
+    return gammaOutOfRange(new Apfloat(new java.math.BigDecimal(value)));
+    // return INum.super.gamma();
+  }
+
+  /**
+   * <code>Gamma(x)</code> of the exact value <code>x</code> of a machine number (or of one plus
+   * it), whose value is out of the double range. Above the range it is an arbitrary precision
+   * number whose precision is the one of <code>Exp(LogGamma(x))</code>: the absolute error of the
+   * logarithm becomes the relative error of the value, so <code>Log10(Abs(LogGamma(x)))</code>
+   * digits are lost, as for <code>Exp</code> of a large machine number. <code>Gamma(200.0)</code>
+   * has the precision <code>13.02</code>. Below the range it is the machine underflow
+   * <code>0.0</code>.
+   */
+  private static IExpr gammaOutOfRange(Apfloat x) {
+    final org.apfloat.FixedPrecisionApfloatHelper helper = EvalEngine.getApfloatDouble();
+    if (x.scale() <= 1 && x.precision() > helper.precision() + 20) {
+      // a subnormal or a number next to a pole has hundreds of exact digits; the gamma function
+      // needs the helper's digits and the ones which tell the distance to the next pole
+      x = x.precision(helper.precision() + 20);
+    }
     try {
-      double doubleGamma = org.hipparchus.special.Gamma.gamma(value);
-      // zero: a negative argument whose value may still be a (subnormal) machine number
-      if (Double.isFinite(doubleGamma) && doubleGamma != 0.0) {
-        return F.num(doubleGamma);
-      }
-      // all digits of the double: rounded to 16 digits, -1.0*^15-0.5 became a negative integer
-      final Apfloat exact = new Apfloat(new java.math.BigDecimal(value));
-      Apfloat gamma = ApfloatNum.gammaOfLarge(exact, EvalEngine.getApfloatDouble());
-      if (value < 0.0 && ApfloatMath.abs(gamma).compareTo(new Apfloat(1)) < 0) {
+      Apfloat gamma = ApfloatNum.gammaOfLarge(x, helper);
+      if (x.signum() < 0 && ApfloatMath.abs(gamma).compareTo(new Apfloat(1)) < 0) {
         // 0.0 below the machine range, as a machine underflow; a value above the range near a
         // pole is promoted
         return F.num(gamma.doubleValue());
       }
       // CPD-OFF numeric special-function dispatch per number type
-      return ApfloatNum.machineOrPromoted(gamma);
+      return ApfloatNum.machineOrPromotedByLog(gamma);
     } catch (OverflowException of) {
       // Gamma(x) = Pi/(Sin(Pi*x)*Gamma(1-x)): a negative x whose Gamma(1-x) overflows underflows
-      return value > 0.0 ? F.Overflow() : F.CD0;
+      return x.signum() > 0 ? F.Overflow() : F.CD0;
     } catch (ArithmeticException | NumericComputationException are) {
       return Errors.printMessage(S.Gamma, are, EvalEngine.get());
     }
-    // return INum.super.gamma();
   }
 
   /**
@@ -2551,7 +2589,14 @@ public class Num implements INum {
           }
         }
         if (arg2.isDoubleNumber()) {
-          return plus(arg2).gamma().divide(gamma());
+          try {
+            // one apfloat value of machine precision, beyond the double range too: a quotient of
+            // two gamma functions beyond the range would carry the precision of each
+            return ApfloatNum.machineOrPromoted(EvalEngine.getApfloatDouble()
+                .pochhammer(apfloatValue(), ((Num) arg2).apfloatValue()));
+          } catch (ArithmeticException | NumericComputationException e) {
+            return plus(arg2).gamma().divide(gamma());
+          }
         }
         if (arg2 instanceof ApfloatNum) {
           Apfloat pochhammer = EvalEngine.getApfloatDouble().pochhammer(apfloatValue(),

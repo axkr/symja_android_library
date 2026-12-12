@@ -1741,6 +1741,11 @@ public final class StringFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isInteger()
+          && !(ast.arg1().isList() && ast.arg1().isFree(x -> !x.isList() && !x.isInteger(), false))) {
+        // The argument `1` is not an integer or a list of integers.
+        return Errors.printMessage(S.FromLetterNumber, "nlst", F.List(ast.arg1()), engine);
+      }
       if (ast.arg1().isList()) {
         return ((IAST) ast.arg1()).mapThread(ast, 1);
       }
@@ -5473,6 +5478,8 @@ public final class StringFunctions {
               }
             }
             ExprParser parser = new ExprParser(engine);
+            // with a head the input is not evaluated, so none of its statements runs while it is read
+            parser.setRunContextStatements(!head.isPresent());
             // the parser raises the engine's precision to the one of the input, which is right for
             // a new input and wrong in the middle of an evaluation: an N[x, 30] read here would make
             // every later evaluation numeric with 30 digits
@@ -6062,6 +6069,28 @@ public final class StringFunctions {
 
   /** Map language name to alphabet character strings */
   private static final Map<String, String[]> ALPHABET_CSV_MAP = new HashMap<String, String[]>();
+
+  /**
+   * A test whether a whole string matches the string pattern <code>pattern</code>, with
+   * <code>*</code> and <code>@</code> in a literal string as wildcards, like
+   * <code>StringMatchQ</code>; for functions in other modules that match many strings against one
+   * pattern.
+   *
+   * @param stringFunction the call which messages about an invalid pattern name
+   * @return <code>null</code> if <code>pattern</code> is no string pattern
+   */
+  public static java.util.function.Predicate<String> stringMatcher(IExpr pattern,
+      boolean ignoreCase, IAST stringFunction, EvalEngine engine) {
+    StringPatternMatcher matcher =
+        StringPatternMatcher.compile(pattern, true, ignoreCase, stringFunction, engine);
+    if (matcher == null) {
+      return null;
+    }
+    return str -> {
+      matcher.reset(str);
+      return matcher.matches();
+    };
+  }
 
   public static void initialize() {
     Initializer.init();

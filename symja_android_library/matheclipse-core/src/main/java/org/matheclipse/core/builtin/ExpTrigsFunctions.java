@@ -803,6 +803,10 @@ public class ExpTrigsFunctions {
         return Double.NaN;
       }
       double c = 1.0 / operand;
+      if (Math.abs(operand) > 1.0) {
+        // ArcTanh(1/x) is rounded once, the difference of two logarithms twice
+        return FastMath.atanh(c);
+      }
       return (Math.log(1.0 + c) - Math.log(1.0 - c)) / 2.0;
     }
 
@@ -842,7 +846,8 @@ public class ExpTrigsFunctions {
         return S.Indeterminate;
       }
       double c = 1.0 / arg1;
-      double val = (Math.log(1.0 + c) - Math.log(1.0 - c)) / 2.0;
+      double val = Math.abs(arg1) > 1.0 ? FastMath.atanh(c)
+          : (Math.log(1.0 + c) - Math.log(1.0 - c)) / 2.0;
       if (Double.isNaN(val)) {
         return e1ComplexArg(new Complex(arg1));
       }
@@ -1095,6 +1100,11 @@ public class ExpTrigsFunctions {
      */
     @Override
     public IExpr e1ComplexArg(final Complex arg1) {
+      if (arg1.getImaginary() == 0.0 && arg1.getReal() != 0.0) {
+        // a real argument: no rounding noise in the real part of the result
+        IExpr result = arcCoshReal(1.0 / arg1.getReal());
+        return result.isReal() ? F.complexNum(((IReal) result).evalf(), 0.0) : result;
+      }
       return F.complexNum(arcCosh(Complex.ONE.divide(arg1)));
     }
 
@@ -3031,6 +3041,13 @@ public class ExpTrigsFunctions {
         if (cos.isPresent()) {
           // 1/2 * (1-Cos(x))
           return F.C1D2.times(F.C1.subtract(cos));
+        }
+      }
+      if (!z.isInexactNumber()) {
+        // an even function
+        IExpr negZ = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+        if (negZ.isPresent()) {
+          return ast.setAtCopy(1, negZ);
         }
       }
       return F.NIL;

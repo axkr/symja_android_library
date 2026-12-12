@@ -1687,8 +1687,9 @@ public final class RulesData implements Serializable {
 
   /**
    * A conditional right-hand side without the value it returns: the value of the
-   * <code>Condition</code> is replaced by <code>Null</code>, the scopes of <code>Module</code>,
-   * <code>With</code> and <code>Block</code> around it and the statements before it are kept.
+   * <code>Condition</code> is replaced by <code>Null</code>; the scopes of <code>Module</code>,
+   * <code>With</code> and <code>Block</code> around it and the statements before it are kept, so
+   * two definitions which differ only in these statements are two rules.
    *
    * @param rhs a right-hand side for which {@link IExpr#isCondition()} or
    *        {@link IExpr#isBlockModuleOrWithCondition()} is <code>true</code>
@@ -1700,14 +1701,8 @@ public final class RulesData implements Serializable {
     if (!rhs.isBlockModuleOrWithCondition()) {
       return rhs;
     }
-    IAST scope = (IAST) rhs;
-    IExpr body = scope.last();
-    if (body.isAST(S.CompoundExpression) && body.size() > 1) {
-      body = ((IAST) body).setAtCopy(body.argSize(), conditionGuard(body.last()));
-    } else {
-      body = conditionGuard(body);
-    }
-    return scope.setAtCopy(scope.argSize(), body);
+    IAST ast = (IAST) rhs;
+    return ast.setAtCopy(ast.argSize(), conditionGuard(ast.last()));
   }
 
   public void putDefaultValues(int pos, IExpr expr) {

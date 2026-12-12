@@ -17,9 +17,11 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -379,9 +381,10 @@ public class Maximize extends AbstractFunctionEvaluator {
 
   /**
    * The extremum over the integer points of a bounded region: every variable is bounded by its
-   * real minimum and maximum on the region, and the integer points of that box are tested one by
-   * one. Of several points with the best value the first in the order of the coordinates is
-   * returned.
+   * real minimum and maximum on the region of the polynomial conjuncts of the constraint, and the
+   * integer points of that box are tested one by one. Of several points with the best value the
+   * first in the order of the coordinates is returned. If the box holds no point of the region,
+   * the problem is infeasible.
    *
    * @return {@link F#NIL} if a bound is not found or the box is too large
    */
@@ -390,7 +393,11 @@ public class Maximize extends AbstractFunctionEvaluator {
     try {
       final int n = varList.argSize();
       final long deadline = deadline();
-      IExpr boundConstraint = constraint;
+      // the bounds of a larger region are bounds of the region too
+      IExpr boundConstraint = polynomialRelaxation(constraint, varList);
+      if (boundConstraint.isTrue()) {
+        return F.NIL;
+      }
       boolean levelAdded = false;
       IInteger[] from = new IInteger[n];
       IInteger[] to = new IInteger[n];
@@ -411,7 +418,7 @@ public class Maximize extends AbstractFunctionEvaluator {
             return F.NIL;
           }
           List<IExpr> conjuncts = new ArrayList<>();
-          flattenConstraints(constraint, conjuncts);
+          flattenConstraints(boundConstraint, conjuncts);
           IASTAppendable bounded = F.ast(S.And, conjuncts.size() + 1);
           bounded.appendAll(conjuncts);
           bounded.append(isMax ? F.GreaterEqual(objective, level) : F.LessEqual(objective, level));
@@ -431,8 +438,10 @@ public class Maximize extends AbstractFunctionEvaluator {
         from[i] = (IInteger) lo;
         to[i] = (IInteger) hi;
         if (from[i].isGT(to[i])) {
-          // no integer point
-          return F.NIL;
+          // no integer point; with an objective level the region has the point of the level
+          return levelAdded ? F.NIL
+              : infeasible(isMax ? S.Maximize : S.Minimize, objective, constraint, varList, isMax,
+                  engine);
         }
         long width = to[i].subtract(from[i]).toLongDefault(Long.MAX_VALUE);
         if (width >= INTEGER_ENUMERATION_LIMIT) {
@@ -479,7 +488,12 @@ public class Maximize extends AbstractFunctionEvaluator {
         }
         point[i] = point[i].inc();
       }
-      return bestRules.isNIL() ? F.NIL : F.list(bestValue, bestRules);
+      if (bestRules.isNIL()) {
+        return levelAdded ? F.NIL
+            : infeasible(isMax ? S.Maximize : S.Minimize, objective, constraint, varList, isMax,
+                engine);
+      }
+      return F.list(bestValue, bestRules);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
@@ -529,6 +543,46 @@ public class Maximize extends AbstractFunctionEvaluator {
   }
 
   /** The real minimum or maximum of one variable on the region, or {@link F#NIL}. */
+  /**
+   * The result of a problem without a feasible point, after the message: the minimum over no
+   * points is <code>Infinity</code>, the maximum <code>-Infinity</code>.
+   */
+  private static IExpr infeasible(ISymbol head, IExpr objective, IExpr constraint, IAST varList,
+      boolean isMax, EvalEngine engine) {
+    Errors.printMessage(head, "infeas", F.List(varList, constraint, objective), engine);
+    return F.list(isMax ? F.CNInfinity : F.CInfinity,
+        varList.mapThread(v -> F.Rule(v, S.Indeterminate)));
+  }
+
+  /**
+   * The conjunction of those conjuncts of <code>constraint</code> which are relations between
+   * polynomials in the variables, <code>True</code> if there is none. Its region contains the
+   * region of <code>constraint</code>.
+   */
+  private static IExpr polynomialRelaxation(IExpr constraint, IAST varList) {
+    List<IExpr> conjuncts = new ArrayList<>();
+    flattenConstraints(constraint, conjuncts);
+    IASTAppendable result = F.ast(S.And, conjuncts.size());
+    for (IExpr c : conjuncts) {
+      if (isPolynomialRelation(c, varList)) {
+        result.append(c);
+      }
+    }
+    if (result.argSize() == conjuncts.size()) {
+      return constraint;
+    }
+    return result.argSize() == 0 ? S.True : result.oneIdentity1();
+  }
+
+  /** Whether <code>c</code> is a relation with polynomial sides in the variables. */
+  private static boolean isPolynomialRelation(IExpr c, IAST varList) {
+    if (c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
+        || c.isAST(S.GreaterEqual) || c.isAST(S.Equal) || c.isAST(S.Unequal)) {
+      return ((IAST) c).forAll(side -> side.isPolynomial(varList));
+    }
+    return c.isFalse();
+  }
+
   private static IExpr realBound(IExpr v, IExpr constraint, IAST varList, boolean isMax,
       long deadline, EvalEngine engine) {
     IExpr result = lagrangeExtremum(isMax ? S.Maximize : S.Minimize, v, constraint, varList,
@@ -558,10 +612,8 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   public static IExpr multivariateExtremum(ISymbol head, IExpr function, IAST varList,
       boolean isMax, EvalEngine engine) {
-    for (int i = 1; i < varList.size(); i++) {
-      if (!varList.get(i).isSymbol()) {
-        return F.NIL;
-      }
+    if (!varList.forAll(v -> v.isSymbol())) {
+      return withSymbolVariables(head, function, varList, isMax, engine);
     }
     final boolean report = head == S.Minimize || head == S.Maximize;
     function = withoutAbsOfEvenPowers(function, varList, engine);
@@ -613,6 +665,44 @@ public class Maximize extends AbstractFunctionEvaluator {
       return unconstrainedExtremum(head, function, varList, isMax, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The extremum in indexed variables such as <code>y(1)</code>: each one is replaced by a new
+   * symbol for the calculation, and the symbol by the variable in the result.
+   *
+   * @return {@link F#NIL} if a variable is neither a symbol nor such a call, or no extremum is
+   *         found
+   */
+  private static @AllowNIL IExpr withSymbolVariables(ISymbol head, IExpr function, IAST varList,
+      boolean isMax, EvalEngine engine) {
+    IASTAppendable symbols = F.ListAlloc(varList.argSize());
+    IASTAppendable toSymbols = F.ListAlloc(varList.argSize());
+    IASTAppendable fromSymbols = F.ListAlloc(varList.argSize());
+    for (IExpr variable : varList) {
+      if (variable.isSymbol()) {
+        symbols.append(variable);
+        continue;
+      }
+      if (!variable.isAST() || variable.isList() || variable.isNumericFunction(true)
+          || !variable.isFree(v -> v.isPattern(), true)) {
+        return F.NIL;
+      }
+      ISymbol symbol = F.Dummy("v" + symbols.argSize());
+      symbols.append(symbol);
+      toSymbols.append(F.Rule(variable, symbol));
+      fromSymbols.append(F.Rule(symbol, variable));
+    }
+    IExpr renamed = function.replaceAll(toSymbols).orElse(function);
+    if (!renamed.isFree(x -> toSymbols.exists(rule -> rule.first().equals(x)), true)) {
+      // a variable which the rules didn't reach
+      return F.NIL;
+    }
+    IExpr result = multivariateExtremum(head, renamed, symbols, isMax, engine);
+    if (result.isNIL() || !result.isList()) {
+      return result;
+    }
+    return result.replaceAll(fromSymbols).orElse(result);
   }
 
   /**
@@ -1059,6 +1149,12 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
     }
     IExpr difference = isMax ? F.Subtract(bound, objective) : F.Subtract(objective, bound);
+    IExpr plain = engine.evalQuiet(difference);
+    if (isRationalIn(plain, varList) && isVisiblyNonNegative(plain)) {
+      // a sum of squares as it is written: (x^2-1)^2+(x+y)^2 - 0, whose expanded numerator
+      // doesn't show it any more
+      return true;
+    }
     IExpr together = engine.evalQuiet(F.Together(difference));
     IExpr numerator = engine.evalQuiet(F.Factor(F.Numerator(together)));
     IExpr denominator = engine.evalQuiet(F.Denominator(together));
@@ -1182,6 +1278,10 @@ public class Maximize extends AbstractFunctionEvaluator {
             return separable;
           }
         }
+        IExpr squares = sumOfSquaresZero(function, varList, vars, isMax, engine);
+        if (squares.isPresent()) {
+          return squares;
+        }
         if (isUnboundedOnRay(function, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
             new ArrayList<>(), vars, isMax, engine)) {
           return unboundedResult(head, varList, isMax, engine);
@@ -1279,6 +1379,67 @@ public class Maximize extends AbstractFunctionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /** The time for the real zeros of the squares of a sum of squares, in milliseconds. */
+  private static final long SUM_OF_SQUARES_MILLIS = 2000L;
+
+  /**
+   * The minimum <code>0</code> of a sum of even powers of polynomials, the maximum <code>0</code>
+   * of its negative: it is attained where all the bases vanish, which is a smaller system than
+   * the one of the gradient - <code>(x-1)^2+(x*y-1)^2+(y-1)^2</code> is <code>0</code> at
+   * <code>x==1, y==1</code>. Of several such points the lexically smallest is taken.
+   *
+   * @return {@link F#NIL} if the function isn't such a sum or its bases have no common real zero
+   */
+  private static @AllowNIL IExpr sumOfSquaresZero(IExpr function, IAST varList, IExpr[] vars,
+      boolean isMax, EvalEngine engine) {
+    final IExpr sum = isMax ? engine.evaluate(F.Negate(function)) : function;
+    if (!sum.isPlus()) {
+      return F.NIL;
+    }
+    IASTAppendable equations = F.ast(S.And, sum.argSize());
+    for (IExpr term : (IAST) sum) {
+      IExpr power = term;
+      if (term.isTimes() && term.argSize() == 2 && term.first().isRational()
+          && term.first().isPositive()) {
+        power = term.second();
+      }
+      if (!power.isPower() || !power.exponent().isInteger()
+          || !((IInteger) power.exponent()).isEven() || !power.exponent().isPositive()
+          || !isRationalIn(power.base(), varList)) {
+        return F.NIL;
+      }
+      equations.append(F.Equal(power.base(), F.C0));
+    }
+    IExpr solutions = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Solve(equations, varList, S.Reals)), SUM_OF_SQUARES_MILLIS);
+    if (!solutions.isListOfLists()) {
+      return F.NIL;
+    }
+    IAST best = F.NIL;
+    for (IExpr solution : (IAST) solutions) {
+      IAST point = orderedVarRules((IAST) solution, vars);
+      if (point.isNIL()) {
+        continue;
+      }
+      boolean real = true;
+      for (int i = 1; real && i < point.size(); i++) {
+        IExpr value = ((IAST) point.get(i)).second();
+        real = isFreeOfAll(value, vars) && value.isRealResult();
+      }
+      if (real && (best.isNIL() || isLexSmaller(point, best))) {
+        best = point;
+      }
+    }
+    if (best.isNIL()) {
+      return F.NIL;
+    }
+    IASTAppendable rules = F.ListAlloc(best.argSize());
+    for (IExpr rule : best) {
+      rules.append(F.Rule(rule.first(), simplifyCriticalValue(rule.second(), engine)));
+    }
+    return F.list(F.C0, rules);
   }
 
   /**
@@ -1493,8 +1654,7 @@ public class Maximize extends AbstractFunctionEvaluator {
       if (region != null && region.isIntervalData()) {
         IAST intervalData = (IAST) region;
         if (intervalData.argSize() == 0) {
-          // empty feasible region -> the extremum is not attained at any point
-          return Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
+          return infeasible(head, objective, constraint, F.list(x), isMax, engine);
         }
         if (isPoleAwareQuotient(objective, x, engine)) {
           // a rational objective (or one with only polynomial poles) is decided with its poles
@@ -1971,7 +2131,8 @@ public class Maximize extends AbstractFunctionEvaluator {
       }
       IAST intervalData = (IAST) region;
       if (intervalData.argSize() == 0) {
-        return Errors.printMessage(head, "natt", F.List(isMax ? "maximum" : "minimum"), engine);
+        // no real point, so no integer point
+        return infeasible(head, objective, constraint, F.list(x), isMax, engine);
       }
 
       // an objective-improving unbounded end gives +/-Infinity (integer limit == real limit here)
@@ -1997,6 +2158,10 @@ public class Maximize extends AbstractFunctionEvaluator {
           }
         }
       }
+      final int degree = objective.isPolynomial(F.list(x))
+          ? engine.evaluate(F.Exponent(objective, x)).toIntDefault()
+          : -1;
+      final boolean lowDegree = degree >= 0 && degree <= 2;
       // enumerate the integer points of every interval entry
       for (int i = 1; i < intervalData.size(); i++) {
         IAST sub = intervalEntry(intervalData, i);
@@ -2014,6 +2179,15 @@ public class Maximize extends AbstractFunctionEvaluator {
           IInteger hi = integerUpperBound(max, maxClosed, engine);
           if (lo == null || hi == null) {
             return F.NIL;
+          }
+          if (lowDegree && hi.subtract(lo).isGT(F.ZZ(INTEGER_ENUMERATION_LIMIT))) {
+            // a linear or quadratic objective takes its extremum over the integers of an
+            // interval at an end or at a neighbor of its stationary point
+            if (!lo.isGT(hi)) {
+              candidates.add(lo);
+              candidates.add(hi);
+            }
+            continue;
           }
           long loL;
           long hiL;

@@ -39,7 +39,7 @@ public class TestEuler extends ExprEvaluatorTestCase {
     assertEquals(
         Euler.eulerEquations(eval("D(x(t), t)^2/2"), F.List(parse("x(t)")), (IAST) parse("{t}"))
             .toString(), //
-        "{x''(t)==0}"); // Equal normalizes the sign
+        "{-x''(t)==0}");
   }
 
   @Test

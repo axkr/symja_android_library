@@ -80,6 +80,7 @@ import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.eval.interfaces.INumeric;
+import org.matheclipse.core.eval.interfaces.IObjectArithmetic;
 import org.matheclipse.core.eval.interfaces.IRewrite;
 import org.matheclipse.core.eval.interfaces.ISetEvaluator;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
@@ -773,6 +774,9 @@ public final class Arithmetic {
         // a magnitude below the range of numbers is below every tolerance
         return F.C0;
       }
+      if (tolerance == Double.POSITIVE_INFINITY) {
+        return x.isInexactNumber() ? F.C0 : F.NIL;
+      }
       if (tolerance == 0.0) {
         // only the approximate zeros become exact ones
         if (!x.isInexactNumber()) {
@@ -804,6 +808,9 @@ public final class Arithmetic {
         }
         if (tolerance instanceof IReal && (tolerance.isPositive() || tolerance.isZero())) {
           delta = tolerance.isZero() ? 0.0 : tolerance.evalfNaN();
+        } else if (tolerance.isInfinity()) {
+          // every approximate number is below an infinite tolerance
+          delta = Double.POSITIVE_INFINITY;
         } else {
           // Tolerance specification `1` must be a non-negative number.
           return Errors.printMessage(S.Chop, "tolnn", F.List(ast.arg2()), engine);
@@ -2783,7 +2790,9 @@ public final class Arithmetic {
         EvalEngine engine) {
       boolean[] evaled = new boolean[] {false};
       plusAST.forEach(x -> {
-        IExpr temp = engine.evaluateNIL(F.Im(x));
+        // a number gives its part already when the part is built
+        IExpr part = F.Im(x);
+        IExpr temp = part.isIm() ? engine.evaluateNIL(part) : part;
         if (temp.isPresent()) {
           evaled[0] = true;
           if (temp.isIm()) {
@@ -2832,7 +2841,7 @@ public final class Arithmetic {
       if (expr.isQuantity()) {
         return QuantityOps.mapMagnitude((IAST) expr, S.Im, EvalEngine.get());
       }
-      if (expr.isRealResult()) {
+      if (expr.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(expr)) {
         return F.C0;
       }
       if (expr.isRealVector()) {
@@ -2850,7 +2859,8 @@ public final class Arithmetic {
       }
       if (expr.isTimes()) {
         IAST timesAST = (IAST) expr;
-        int position = timesAST.indexOf(x -> x.isRealResult());
+        int position = timesAST.indexOf(
+            x -> x.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(x));
         if (position > 0) {
           return F.Times(timesAST.get(position), F.Im(timesAST.splice(position)));
         }
@@ -2873,7 +2883,7 @@ public final class Arithmetic {
       }
       if (expr.isPower()) {
         IExpr base = expr.base();
-        if (base.isRealResult()) {
+        if (base.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(base)) {
           // test for x^(a+I*b)
           IExpr exponent = expr.exponent();
           if (exponent.isNumber()) {
@@ -3614,7 +3624,16 @@ public final class Arithmetic {
         }
         if (ast.exists(x -> x instanceof IDataExpr || x.isQuantity() || AroundFunctions.isAround(x)
             || AroundFunctions.isVectorAround(x) || AlgebraicNumberField.isObject(x)
-            || x.isAST(S.QuantityArray, 3))) {
+            || x.isAST(S.QuantityArray, 3) || IObjectArithmetic.isSummand(x))) {
+          final IAST sum = ast;
+          IExpr object = sum.findFirst(x -> {
+            // objects of an optional module, such as music objects, with their own sums
+            IObjectArithmetic arithmetic = IObjectArithmetic.ofSummand(x);
+            return arithmetic == null ? F.NIL : arithmetic.plus(sum, engine);
+          });
+          if (object.isPresent()) {
+            return object;
+          }
           if (ast.exists(x -> x.isAST(S.QuantityArray, 3))) {
             // arrays of quantities add element-wise
             IExpr quantityArrayResult = QuantityFunctions.quantityArrayArithmetic(ast, engine);
@@ -4132,7 +4151,13 @@ public final class Arithmetic {
             if (F.isPresent(exp)) {
               return ((ASTSeriesData) base).powerSeries(exp);
             }
-            return F.NIL;
+            if (exponent.isRational()) {
+              IExpr power = ((ASTSeriesData) base).powerSeries((IRational) exponent, engine);
+              return power instanceof ASTSeriesData ? power : F.NIL;
+            }
+            // Exp(exponent*Log(base)) for an inexact or symbolic exponent, an exponent depending
+            // on the variable or a series exponent
+            return ((ASTSeriesData) base).powerOfSeries(exponent, engine);
           }
         }
 
@@ -4627,6 +4652,15 @@ public final class Arithmetic {
 
     // CPD-OFF same power rules on Apfloat and on double
     private static IExpr e2DblArg(final INum base, final INum exponent) {
+      return e2DblArg(base, exponent, exponent);
+    }
+
+    /**
+     * @param shownExponent the exponent as it was given, which a <code>General::munfl</code>
+     *        message shows: <code>2</code>, where the computation uses <code>2.0</code>
+     */
+    private static IExpr e2DblArg(final INum base, final INum exponent,
+        final IExpr shownExponent) {
       if (F.isExactZero(base)) {
         if (exponent.isNegative()) {
           Errors.printMessage(S.Power, "infy", F.list(F.Power(F.C0, exponent)), EvalEngine.get());
@@ -4655,7 +4689,7 @@ public final class Arithmetic {
       if (MachineUnderflow.isBelowNormal(pow.doubleValue()) && base.doubleValue() != 0.0
           && Double.isFinite(base.doubleValue()) && Double.isFinite(exponent.doubleValue())) {
         // the underflow is 0.0 and reported
-        EvalEngine.get().machineUnderflow().report(F.Power(base, exponent),
+        EvalEngine.get().machineUnderflow().report(F.Power(base, shownExponent),
             pow.doubleValue() == 0.0);
       }
       return pow;
@@ -4687,12 +4721,11 @@ public final class Arithmetic {
           // far beyond anything which can still be printed or rounded to an integer
           return F.NIL;
         }
-        final double precision10 = ApfloatNum.bitsToDigits(ApfloatNum.MACHINE_BITS
-            - Math.log(Math.abs(exponent * Math.log(Math.abs(base)))) / Math.log(2.0));
-        if (result.signum() != 0 && precision10 >= 1.0) {
-          return ApfloatNum.valueOf(result.precision(precision), precision10);
+        if (result.signum() == 0) {
+          return F.num(result.precision(precision));
         }
-        return F.num(result.precision(precision));
+        // the error of the machine exponent times Log(base) is the relative error of the power
+        return ApfloatNum.promotedByLog(result, exponent * Math.log(Math.abs(base)));
       } catch (RuntimeException rex) {
         // an org.apfloat.OverflowException
         Errors.rethrowsInterruptException(rex);
@@ -4728,8 +4761,17 @@ public final class Arithmetic {
       }
       // Abs(Log2(x)) is at most Abs(Math.getExponent(x)) + 1: a power whose binary exponent stays
       // far inside the double range needs no Math.pow
-      if ((Math.abs(Math.getExponent(x)) + 1.0) * Math.abs((double) n) <= 1000.0
-          || Double.isFinite(Math.pow(x, n))) {
+      if ((Math.abs(Math.getExponent(x)) + 1.0) * Math.abs((double) n) <= 1000.0) {
+        return F.NIL;
+      }
+      final double machinePower = Math.pow(x, n);
+      if (MachineUnderflow.isBelowNormal(machinePower)) {
+        // a machine underflow, reported with the exponent as it was given
+        EvalEngine.get().machineUnderflow().report(F.Power(base, exponent),
+            machinePower == 0.0);
+        return F.num(machinePower);
+      }
+      if (Double.isFinite(machinePower)) {
         return F.NIL;
       }
       final long precision = ParserConfig.MACHINE_PRECISION;
@@ -4914,7 +4956,7 @@ public final class Arithmetic {
           INum exponent = machineOrPromoted((IReal) o1);
           result = exponent instanceof ApfloatNum
               ? e2ApfloatArg(((Num) o0).apfloatNumValue(), (ApfloatNum) exponent)
-              : e2DblArg((Num) o0, exponent);
+              : e2DblArg((Num) o0, exponent, o1);
         }
       } else if (o1 instanceof Num) {
         if (o0.isReal()) {
@@ -5166,8 +5208,30 @@ public final class Arithmetic {
             return temp;
           }
         }
+        if (isSymbolicPowerOperand(base)) {
+          // the magnitude of the base is unknown: x^Infinity
+          return indeterminatePower(base, directedInfinity, engine);
+        }
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>true</code> if <code>expr</code> is no numeric value and contains no interval or series,
+     * so that neither a sign nor a magnitude can be known.
+     */
+    private static boolean isSymbolicPowerOperand(IExpr expr) {
+      return !expr.isNumericFunction(true) && expr.isFree(
+          x -> x.isInterval() || x.isIntervalData() || x.isDirectedInfinity() || x.isIndeterminate()
+              || x instanceof ASTSeriesData,
+          true);
+    }
+
+    /** Print <code>Infinity::indet</code> for <code>base^exponent</code>. */
+    private static IExpr indeterminatePower(IExpr base, IExpr exponent, EvalEngine engine) {
+      // Indeterminate expression `1` encountered.
+      Errors.printMessage(S.Infinity, "indet", F.List(F.Power(base, exponent)), engine);
+      return S.Indeterminate;
     }
 
     /**
@@ -5289,6 +5353,10 @@ public final class Arithmetic {
 
     private static @AllowNIL IExpr integerInteger(final IInteger base, final IInteger exponent)
         throws ArithmeticException {
+      if (base.isOne()) {
+        // also for an exponent beyond the range of a long
+        return F.C1;
+      }
       if (base.isMinusOne()) {
         return (exponent.isEven()) ? F.C1 : F.CN1;
       }
@@ -6905,7 +6973,8 @@ public final class Arithmetic {
       if (expr.isQuantity()) {
         return QuantityOps.mapMagnitude((IAST) expr, S.Re, EvalEngine.get());
       }
-      if (expr.isRealResult() || expr.isRealVector() || expr.isRealMatrix()) {
+      if ((expr.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(expr))
+          || expr.isRealVector() || expr.isRealMatrix()) {
         return expr;
       }
 
@@ -6915,7 +6984,8 @@ public final class Arithmetic {
       }
       if (expr.isTimes()) {
         IAST timesAST = (IAST) expr;
-        int position = timesAST.indexOf(x -> x.isRealResult());
+        int position = timesAST.indexOf(
+            x -> x.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(x));
         if (position > 0) {
           return F.Times(timesAST.get(position), F.Re(timesAST.splice(position)));
         }
@@ -6938,7 +7008,7 @@ public final class Arithmetic {
       }
       if (expr.isPower()) {
         IExpr base = expr.base();
-        if (base.isRealResult()) {
+        if (base.isRealResult() && !AssumptionFunctions.hasRootOfUnknownSign(base)) {
           // test for x^(a+I*b)
           IExpr exponent = expr.exponent();
           // if (exponent.isNumber()) {
@@ -6959,7 +7029,9 @@ public final class Arithmetic {
         EvalEngine engine) {
       boolean[] evaled = new boolean[] {false};
       plusAST.forEach(x -> {
-        IExpr temp = engine.evaluateNIL(F.Re(x));
+        // a number gives its part already when the part is built
+        IExpr part = F.Re(x);
+        IExpr temp = part.isRe() ? engine.evaluateNIL(part) : part;
         if (temp.isPresent()) {
           evaled[0] = true;
           if (temp.isRe()) {
@@ -8368,12 +8440,58 @@ public final class Arithmetic {
 
     @Override
     public IExpr e2DblArg(final INum d0, final INum d1) {
-      return d0.multiply(d1);
+      return multiplyReal(d0, d1);
+    }
+
+    private static INum multiplyReal(final INum d0, final INum d1) {
+      return MachineUnderflow.checkProduct(d0, d1, d0.multiply(d1));
+    }
+
+    /**
+     * The product of the machine numbers of <code>ast</code>, multiplied with a separate binary
+     * exponent: a partial product which underflows doesn't make the product <code>0.0</code>, as
+     * in <code>1.0*^-200*1.0*^-200*1.0*^250</code>. A product below the normal machine numbers is
+     * a machine underflow of the whole product.
+     *
+     * @return {@link F#NIL} if a factor is no finite machine number which isn't zero, or the product
+     *         is above the double range
+     */
+    public static @AllowNIL IExpr machineRealProduct(final IAST ast) {
+      if (ast.argSize() < 3) {
+        return F.NIL;
+      }
+      double mantissa = 1.0;
+      long exponent = 0L;
+      for (int i = 1; i < ast.size(); i++) {
+        if (!(ast.get(i) instanceof Num)) {
+          return F.NIL;
+        }
+        final double factor = ((Num) ast.get(i)).doubleValue();
+        if (factor == 0.0 || !Double.isFinite(factor)) {
+          return F.NIL;
+        }
+        // both lie in [1, 2) in magnitude after scaling, a subnormal factor in (0, 2)
+        final int factorExponent = Math.getExponent(factor);
+        mantissa *= Math.scalb(factor, -factorExponent);
+        exponent += factorExponent;
+        final int mantissaExponent = Math.getExponent(mantissa);
+        mantissa = Math.scalb(mantissa, -mantissaExponent);
+        exponent += mantissaExponent;
+      }
+      if (exponent > Double.MAX_EXPONENT) {
+        return F.NIL;
+      }
+      final double product =
+          Math.scalb(mantissa, (int) Math.max(exponent, Double.MIN_EXPONENT - 60L));
+      if (MachineUnderflow.isBelowNormal(product)) {
+        EvalEngine.get().machineUnderflow().report(ast, product == 0.0);
+      }
+      return F.num(product);
     }
 
     @Override
     public IExpr e2DblComArg(final IComplexNum d0, final IComplexNum d1) {
-      return d0.multiply(d1);
+      return MachineUnderflow.checkProduct(d0, d1, d0.multiply(d1));
     }
 
     @Override
@@ -8680,9 +8798,13 @@ public final class Arithmetic {
         }
       }
       if (ast.isUniform(UniformFlags.REAL)) {
+        final IExpr machineProduct = machineRealProduct(ast);
+        if (machineProduct.isPresent()) {
+          return machineProduct;
+        }
         INum numResult = (INum) ast.arg1();
         for (int i = 2; i < ast.size(); i++) {
-          numResult = numResult.multiply((INum) ast.get(i));
+          numResult = multiplyReal(numResult, (INum) ast.get(i));
         }
         return numResult;
       }
@@ -8847,9 +8969,14 @@ public final class Arithmetic {
         if (zero.isPresent()) {
           return zero;
         }
+        final IExpr machineProduct = machineRealProduct(ast);
+        if (machineProduct.isPresent()) {
+          return machineProduct;
+        }
         IInexactNumber num = (IInexactNumber) ast.arg1();
         for (int i = 2; i < ast.size(); i++) {
-          num = num.times((IInexactNumber) ast.get(i));
+          final IInexactNumber factor = (IInexactNumber) ast.get(i);
+          num = MachineUnderflow.checkProduct(num, factor, num.times(factor));
         }
         return num;
       }

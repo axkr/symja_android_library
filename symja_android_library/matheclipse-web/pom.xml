@@ -114,6 +114,12 @@
 			<version>${project.version}</version>
 		</dependency>
 		<dependency>
+			<!-- IOInit, compiled from the matheclipse-io sources, initializes the audio module -->
+			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-audio</artifactId>
+			<version>${project.version}</version>
+		</dependency>
+		<dependency>
 			<groupId>${project.groupId}</groupId>
 			<artifactId>matheclipse-jsgraphics</artifactId>
 			<version>${project.version}</version>

@@ -95,6 +95,16 @@ public final class ContinuousWavelets {
       return type == Type.MORLET || isComplex();
     }
 
+    /**
+     * Whether the coefficients of a transform of data of length <code>n</code> are complex numbers:
+     * also for a derivative of odd order at even lengths, whose weight at half the sample rate is
+     * imaginary.
+     */
+    boolean hasComplexCoefficients(int n) {
+      return hasComplexCoefficients()
+          || (type == Type.DGAUSSIAN && n % 2 == 0 && parameter.toIntDefault() % 2 == 1);
+    }
+
     /** The parameter as a machine number, or <code>NaN</code>. */
     private double value(EvalEngine engine) {
       return parameter.isNumericFunction() ? machine(engine.evalN(parameter)) : Double.NaN;
@@ -184,10 +194,6 @@ public final class ContinuousWavelets {
         int k = j == 0 ? 0 : n - j;
         double w = 2.0 * Math.PI * (2 * k <= n ? k : k - n) / n;
         double[] value = weight(p, s, w);
-        if (2 * j == n && !hasComplexCoefficients() && value[0] == 0.0) {
-          // real coefficients would lose an imaginary weight at half the sample rate
-          value = new double[] {value[1], 0.0};
-        }
         result[0][j] = value[0];
         result[1][j] = value[1];
       }
@@ -570,7 +576,7 @@ public final class ContinuousWavelets {
           }
           double[][] transform = fourier(re, im, true);
           data.rules.put(ov, coefficients(transform[0],
-              family.hasComplexCoefficients() ? transform[1] : null));
+              family.hasComplexCoefficients(n) ? transform[1] : null));
         }
       }
       return data.toExpr();

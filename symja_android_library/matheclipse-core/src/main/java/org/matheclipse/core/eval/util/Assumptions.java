@@ -346,6 +346,11 @@ public class Assumptions extends AbstractAssumptions {
    *         <code>false</code>
    */
   private static boolean addEqual(IAST equalsAST, boolean intersection, Assumptions assumptions) {
+    // x+1==3 is recorded for the key x
+    IExpr tidy = SolveUtils.tidyRelation(equalsAST);
+    if (tidy.isAST(S.Equal, 3)) {
+      equalsAST = (IAST) tidy;
+    }
     // arg1 == arg2
     if (equalsAST.arg2().isNumericFunction(false)) {
       IExpr num = equalsAST.arg2();
@@ -742,6 +747,11 @@ public class Assumptions extends AbstractAssumptions {
       Assumptions assumptions) {
     if (!intersection) {
       return true;
+    }
+    // 2*x!=4 is recorded for the key x
+    IExpr tidy = SolveUtils.tidyRelation(equalsAST);
+    if (tidy.isAST(S.Unequal, 3)) {
+      equalsAST = (IAST) tidy;
     }
     // arg1 != arg2
     IExpr key;

@@ -1,12 +1,15 @@
 package org.matheclipse.core.polynomials;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
 import org.matheclipse.core.eval.EvalEngine;
+import edu.jas.arith.BigRational;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
 import edu.jas.poly.GenPolynomialRing;
 import edu.jas.poly.Monomial;
+import edu.jas.poly.PolyUtil;
 
 /**
  * The greatest common divisor of two polynomials in one variable with integer coefficients, by the
@@ -26,6 +29,33 @@ public final class UnivariateModularGCD {
 
   /** More primes than this are not tried. */
   private static final int MAX_PRIMES = 200000;
+
+  /**
+   * Polynomials of a larger degree are not held in dense arrays: they are first reduced by sparse
+   * remainders over the rationals.
+   */
+  public static final long DENSE_DEGREE_LIMIT = 1L << 20;
+
+  /**
+   * A divisor of at most this degree reduces a sparse polynomial term by term, with the powers
+   * <code>x^(2^k)</code> modulo the divisor.
+   */
+  private static final long POWER_REDUCTION_DEGREE = 1L << 8;
+
+  /** Coprimality modulo a prime is tested for a divisor of at most this degree. */
+  private static final int MODULAR_POWER_DEGREE = 1 << 10;
+
+  /** The number of primes coprimality is tested with. */
+  private static final int COPRIMALITY_PRIMES = 3;
+
+  /** A sparse long division takes at most this many steps. */
+  private static final int MAX_DIVISION_STEPS = 1 << 12;
+
+  /** A sparse remainder or quotient has at most this many terms. */
+  private static final int MAX_SPARSE_TERMS = 1 << 16;
+
+  /** The coefficients of a sparse remainder have at most this many bits. */
+  private static final int MAX_COEFFICIENT_BITS = 1 << 16;
 
   private UnivariateModularGCD() {}
 
@@ -271,14 +301,50 @@ public final class UnivariateModularGCD {
 
   /**
    * The GCD of two polynomials in one variable without a common factor of their coefficients.
+   * Polynomials of a degree above {@link #DENSE_DEGREE_LIMIT}, like <code>x^3000000000-1</code>,
+   * are first replaced by sparse remainders, <code>gcd(a, b) == gcd(b, a mod b)</code>. If the
+   * exact remainders get too large, like <code>x^3000000000 mod (x+2)</code>, a constant GCD
+   * modulo a prime still proves that the polynomials are coprime.
    *
    * @return <code>null</code> if they are no such polynomials, or no GCD was found
+   * @throws ArithmeticException if the degrees are too large for the dense arrays and the sparse
+   *         remainders don't reduce them
    */
   public static GenPolynomial<edu.jas.arith.BigInteger> gcd(
       GenPolynomial<edu.jas.arith.BigInteger> a, GenPolynomial<edu.jas.arith.BigInteger> b,
       EvalEngine engine) {
     if (!isUnivariate(a, b)) {
       return null;
+    }
+    if (a.degree(0) > DENSE_DEGREE_LIMIT || b.degree(0) > DENSE_DEGREE_LIMIT) {
+      GenPolynomialRing<BigRational> rationalRing =
+          new GenPolynomialRing<BigRational>(BigRational.ZERO, a.ring);
+      GenPolynomial<BigRational> u = PolyUtil.fromIntegerCoefficients(rationalRing, a);
+      GenPolynomial<BigRational> v = PolyUtil.fromIntegerCoefficients(rationalRing, b);
+      try {
+        while (true) {
+          engine.checkTimeLimit();
+          if (u.degree(0) < v.degree(0)) {
+            GenPolynomial<BigRational> t = u;
+            u = v;
+            v = t;
+          }
+          if (v.isZERO()) {
+            return primitive(u, a.ring);
+          }
+          if (u.degree(0) <= DENSE_DEGREE_LIMIT) {
+            break;
+          }
+          u = remainder(u, v, engine);
+        }
+      } catch (ArithmeticException ae) {
+        if (isCoprimeModuloPrime(a, b, engine)) {
+          return a.ring.getONE();
+        }
+        throw ae;
+      }
+      a = primitive(u, a.ring);
+      b = primitive(v, a.ring);
     }
     BigInteger[] gcd = gcd(dense(a), dense(b), engine);
     return gcd == null ? null : sparse(gcd, a.ring);
@@ -288,11 +354,250 @@ public final class UnivariateModularGCD {
    * The least common multiple of two polynomials in one variable: <code>a*(b/gcd)</code>.
    *
    * @param gcd the GCD of <code>a</code> and <code>b</code>
+   * @throws ArithmeticException if the degrees are too large for the dense arrays and the sparse
+   *         quotient <code>b/gcd</code> has too many terms
    */
   public static GenPolynomial<edu.jas.arith.BigInteger> lcm(
       GenPolynomial<edu.jas.arith.BigInteger> a, GenPolynomial<edu.jas.arith.BigInteger> b,
       GenPolynomial<edu.jas.arith.BigInteger> gcd, EvalEngine engine) {
+    if (a.degree(0) > DENSE_DEGREE_LIMIT || b.degree(0) > DENSE_DEGREE_LIMIT) {
+      GenPolynomialRing<BigRational> rationalRing =
+          new GenPolynomialRing<BigRational>(BigRational.ZERO, a.ring);
+      GenPolynomial<BigRational> cofactor =
+          sparseQuotient(PolyUtil.fromIntegerCoefficients(rationalRing, b),
+              PolyUtil.fromIntegerCoefficients(rationalRing, gcd), engine);
+      return PolyUtil.integerFromRationalCoefficients(a.ring,
+          PolyUtil.fromIntegerCoefficients(rationalRing, a).multiply(cofactor));
+    }
     return sparse(product(dense(a), quotient(dense(b), dense(gcd), engine), engine), a.ring);
+  }
+
+  /**
+   * The exact quotient of two polynomials in one variable by a sparse long division, for degrees
+   * too large for dense arrays: <code>(x^3000000000-1)/(x^1000000000-1)</code> is
+   * <code>x^2000000000+x^1000000000+1</code>.
+   *
+   * @throws ArithmeticException if <code>divisor</code> doesn't divide <code>dividend</code>, or
+   *         the division takes more than {@link #MAX_DIVISION_STEPS} steps
+   */
+  public static GenPolynomial<BigRational> sparseQuotient(GenPolynomial<BigRational> dividend,
+      GenPolynomial<BigRational> divisor, EvalEngine engine) {
+    GenPolynomial<BigRational> rest = dividend;
+    GenPolynomial<BigRational> quotient = dividend.ring.getZERO();
+    BigRational inverse = divisor.leadingBaseCoefficient().inverse();
+    long divisorDegree = divisor.degree(0);
+    int steps = 0;
+    while (!rest.isZERO() && rest.degree(0) >= divisorDegree) {
+      engine.checkTimeLimit();
+      if (++steps > MAX_DIVISION_STEPS) {
+        throw new ArithmeticException("degree too large");
+      }
+      BigRational factor = rest.leadingBaseCoefficient().multiply(inverse);
+      ExpVector shift = rest.leadingExpVector().subtract(divisor.leadingExpVector());
+      quotient = quotient.sum(factor, shift);
+      rest = checkSize(rest.subtractMultiple(factor, shift, divisor));
+    }
+    if (!rest.isZERO()) {
+      throw new ArithmeticException("no divisor");
+    }
+    return quotient;
+  }
+
+  /**
+   * The remainder of <code>u</code> divided by <code>v</code>: term by term with the powers
+   * <code>x^(2^k)</code> modulo a divisor of a small degree, else by a sparse long division.
+   *
+   * @throws ArithmeticException if the division takes too many steps, or the remainder gets too
+   *         many terms or too large coefficients
+   */
+  private static GenPolynomial<BigRational> remainder(GenPolynomial<BigRational> u,
+      GenPolynomial<BigRational> v, EvalEngine engine) {
+    long divisorDegree = v.degree(0);
+    GenPolynomial<BigRational> result = u.ring.getZERO();
+    if (divisorDegree <= POWER_REDUCTION_DEGREE) {
+      // powers.get(k) is x^(2^k) modulo v
+      ArrayList<GenPolynomial<BigRational>> powers = new ArrayList<>();
+      for (Monomial<BigRational> term : u) {
+        long exponent = term.exponent().getVal(0);
+        if (exponent < divisorDegree) {
+          result = result.sum(term.coefficient(), term.exponent());
+          continue;
+        }
+        GenPolynomial<BigRational> power = u.ring.getONE();
+        for (int k = 0; exponent >> k != 0L; k++) {
+          engine.checkTimeLimit();
+          if (k == powers.size()) {
+            powers.add(k == 0 ? u.ring.univariate(0, 1L).remainder(v)
+                : checkSize(powers.get(k - 1).multiply(powers.get(k - 1)).remainder(v)));
+          }
+          if (((exponent >> k) & 1L) != 0L) {
+            power = checkSize(power.multiply(powers.get(k)).remainder(v));
+          }
+        }
+        result = checkSize(result.sum(power.multiply(term.coefficient())));
+      }
+      return result;
+    }
+    BigRational inverse = v.leadingBaseCoefficient().inverse();
+    GenPolynomial<BigRational> rest = u;
+    int steps = 0;
+    while (!rest.isZERO() && rest.degree(0) >= divisorDegree) {
+      engine.checkTimeLimit();
+      if (++steps > MAX_DIVISION_STEPS) {
+        throw new ArithmeticException("degree too large");
+      }
+      BigRational factor = rest.leadingBaseCoefficient().multiply(inverse);
+      ExpVector shift = rest.leadingExpVector().subtract(v.leadingExpVector());
+      rest = checkSize(rest.subtractMultiple(factor, shift, v));
+    }
+    return rest;
+  }
+
+  /**
+   * Whether the GCD of <code>a</code> and <code>b</code> is constant modulo one of a few primes
+   * which divide neither leading coefficient: the GCD over the integers reduces to a divisor of the
+   * same degree, so <code>a</code> and <code>b</code> are coprime. The polynomial of the larger
+   * degree is reduced term by term with the powers <code>x^(2^k)</code> modulo the other one and
+   * the prime.
+   *
+   * @return <code>false</code> if the smaller degree is above {@link #MODULAR_POWER_DEGREE}, or the
+   *         GCD isn't constant modulo the primes tried
+   */
+  private static boolean isCoprimeModuloPrime(GenPolynomial<edu.jas.arith.BigInteger> a,
+      GenPolynomial<edu.jas.arith.BigInteger> b, EvalEngine engine) {
+    GenPolynomial<edu.jas.arith.BigInteger> u = a;
+    GenPolynomial<edu.jas.arith.BigInteger> v = b;
+    if (u.degree(0) < v.degree(0)) {
+      u = b;
+      v = a;
+    }
+    int d = (int) Math.min(v.degree(0), Integer.MAX_VALUE);
+    if (d == 0) {
+      return true;
+    }
+    if (d > MODULAR_POWER_DEGREE) {
+      return false;
+    }
+    BigInteger[] divisor = dense(v);
+    long p = (1L << 31) + 1L;
+    for (int i = 0; i < COPRIMALITY_PRIMES; i++) {
+      p = previousPrime(p);
+      BigInteger prime = BigInteger.valueOf(p);
+      if (u.leadingBaseCoefficient().getVal().mod(prime).signum() == 0
+          || divisor[d].mod(prime).signum() == 0) {
+        continue;
+      }
+      long[] monic = reduce(divisor, prime);
+      long inverse = inverse(monic[d], p);
+      for (int k = 0; k <= d; k++) {
+        monic[k] = monic[k] * inverse % p;
+      }
+      // powers.get(k) is x^(2^k) modulo the monic divisor and p
+      ArrayList<long[]> powers = new ArrayList<>();
+      long[] rest = new long[d];
+      for (Monomial<edu.jas.arith.BigInteger> term : u) {
+        long exponent = term.exponent().getVal(0);
+        long coefficient = term.coefficient().getVal().mod(prime).longValue();
+        long[] power = new long[d];
+        power[0] = 1L;
+        for (int k = 0; exponent >> k != 0L; k++) {
+          if (k == powers.size()) {
+            long[] square;
+            if (k == 0) {
+              square = new long[d];
+              if (d == 1) {
+                square[0] = (p - monic[0]) % p;
+              } else {
+                square[1] = 1L;
+              }
+            } else {
+              square = multiplyModulo(powers.get(k - 1), powers.get(k - 1), monic, p, engine);
+            }
+            powers.add(square);
+          }
+          if (((exponent >> k) & 1L) != 0L) {
+            power = multiplyModulo(power, powers.get(k), monic, p, engine);
+          }
+        }
+        for (int k = 0; k < d; k++) {
+          rest[k] = (rest[k] + coefficient * power[k]) % p;
+        }
+      }
+      if (gcdModulo(monic, rest, p, engine).length == 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The product of two polynomials of a degree below that of the monic <code>divisor</code>,
+   * modulo the divisor and the prime <code>p</code>.
+   */
+  private static long[] multiplyModulo(long[] a, long[] b, long[] divisor, long p,
+      EvalEngine engine) {
+    engine.checkTimeLimit();
+    int d = divisor.length - 1;
+    long[] product = new long[2 * d - 1];
+    for (int i = 0; i < d; i++) {
+      if (a[i] == 0L) {
+        continue;
+      }
+      for (int j = 0; j < d; j++) {
+        product[i + j] = (product[i + j] + a[i] * b[j]) % p;
+      }
+    }
+    // x^d == -(divisor[0] + ... + divisor[d-1]*x^(d-1))
+    for (int k = 2 * d - 2; k >= d; k--) {
+      long c = product[k];
+      if (c == 0L) {
+        continue;
+      }
+      long factor = p - c;
+      for (int j = 0; j < d; j++) {
+        product[k - d + j] = (product[k - d + j] + factor * divisor[j]) % p;
+      }
+    }
+    return Arrays.copyOf(product, d);
+  }
+
+  /**
+   * @throws ArithmeticException if the polynomial has more than {@link #MAX_SPARSE_TERMS} terms or
+   *         a coefficient with more than {@link #MAX_COEFFICIENT_BITS} bits
+   */
+  private static GenPolynomial<BigRational> checkSize(GenPolynomial<BigRational> polynomial) {
+    if (polynomial.length() > MAX_SPARSE_TERMS) {
+      throw new ArithmeticException("too many terms");
+    }
+    for (BigRational coefficient : polynomial.getMap().values()) {
+      if (coefficient.numerator().bitLength() > MAX_COEFFICIENT_BITS
+          || coefficient.denominator().bitLength() > MAX_COEFFICIENT_BITS) {
+        throw new ArithmeticException("coefficients too large");
+      }
+    }
+    return polynomial;
+  }
+
+  /**
+   * The polynomial without the denominators and the common factor of its coefficients, its leading
+   * coefficient positive.
+   */
+  private static GenPolynomial<edu.jas.arith.BigInteger> primitive(
+      GenPolynomial<BigRational> polynomial, GenPolynomialRing<edu.jas.arith.BigInteger> ring) {
+    GenPolynomial<edu.jas.arith.BigInteger> integral =
+        PolyUtil.integerFromRationalCoefficients(ring, polynomial);
+    BigInteger content = BigInteger.ZERO;
+    for (edu.jas.arith.BigInteger coefficient : integral.getMap().values()) {
+      content = content.gcd(coefficient.getVal());
+      if (content.equals(BigInteger.ONE)) {
+        break;
+      }
+    }
+    if (integral.leadingBaseCoefficient().signum() < 0) {
+      content = content.negate();
+    }
+    return content.equals(BigInteger.ONE) ? integral
+        : integral.divide(new edu.jas.arith.BigInteger(content));
   }
 
   /** The largest odd prime below an odd number. */

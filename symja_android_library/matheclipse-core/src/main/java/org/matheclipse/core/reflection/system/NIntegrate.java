@@ -175,6 +175,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    */
   private static final double DEFAULT_TOLERANCE = Config.SPECIAL_FUNCTIONS_TOLERANCE;
 
+  /**
+   * The smallest absolute tolerance per unit length of the outer integral of a nest whose inner
+   * integrals are small: they are accurate to the size of their integrands, not of their values.
+   */
+  private static final double NEST_NOISE_TOLERANCE = 1.0e-15;
+
   /** QUADPACK rejects a relative tolerance below <code>50</code> machine epsilons. */
   private static final double MIN_RELATIVE_TOLERANCE = 50.0 * Math.ulp(1.0);
 
@@ -401,6 +407,17 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    */
   static double[] breakPoints(IExpr function, ISymbol x, double min, double max,
       EvalEngine engine) {
+    return breakPoints(function, x, min, max, null, engine);
+  }
+
+  /**
+   * The break points of <code>function</code> in <code>(min, max)</code>.
+   *
+   * @param complete if not <code>null</code>, <code>complete[0]</code> is set to
+   *        <code>false</code> if the search was cut short and points may be missing
+   */
+  private static double[] breakPoints(IExpr function, ISymbol x, double min, double max,
+      boolean[] complete, EvalEngine engine) {
     TreeSet<Double> points = new TreeSet<Double>();
     // N(Integrate(...)) arrives in numeric mode, where Together(x^2-2*x) turns into the
     // non-polynomial -2.0*x+x^2.0
@@ -415,6 +432,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     } catch (RuntimeException rex) {
       // integrate without the break points found so far
       Errors.rethrowsInterruptException(rex);
+      if (complete != null) {
+        complete[0] = false;
+      }
     } finally {
       engine.setNumericMode(numericMode);
     }
@@ -515,6 +535,10 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       if (visitor.comparison(ast.arg1())) {
         return true;
       }
+    } else if (ast.isAST(S.NIntegrate) && ast.argSize() >= 2 && ast.arg2().isList3()
+        && ast.arg2().first().isSymbol() && !ast.arg2().first().equals(x)) {
+      // an inner integral of a nest
+      return visitInnerIntegral(ast, x, visitor);
     } else if (ast.isAST(S.Piecewise) && ast.arg1().isList()) {
       for (IExpr pair : (IAST) ast.arg1()) {
         if (pair.isList2() && visitor.comparison(pair.second())) {
@@ -528,6 +552,221 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       }
     }
     return false;
+  }
+
+  /**
+   * The breaks of an inner integral <code>NIntegrate(g, {z, a, b}, ...)</code> as a function of
+   * the outer variable <code>x</code>: a jump or kink of <code>g</code> at <code>z0(x)</code> is
+   * smoothed by the inner integration, except where it enters or leaves the range, at
+   * <code>z == a</code> and <code>z == b</code>, or where a condition quadratic in <code>z</code>
+   * gets a double root (a zero of the discriminant): the inner integral of
+   * <code>Boole(x^2+y^2+z^2 &lt; 1)</code> over <code>z</code> has its kink at
+   * <code>x^2+y^2 == 1</code>.
+   *
+   * @return <code>true</code> if the visitor stopped the walk
+   */
+  private static boolean visitInnerIntegral(IAST integral, ISymbol x, BreakVisitor visitor) {
+    final IAST iterator = (IAST) integral.arg2();
+    final IExpr z = iterator.arg1();
+    final IExpr[] ends = {iterator.arg2(), iterator.arg3()};
+    // NIntegrate(g, {z, a, b}, {w, c, d}, ...) integrates NIntegrate(g, {w, c, d}, ...) over z
+    final IExpr g = integral.argSize() >= 3 && integral.arg3().isList()
+        ? integral.removeAtCopy(2)
+        : integral.arg1();
+    if (!ends[0].isFree(z) || !ends[1].isFree(z)) {
+      return false;
+    }
+    // the curves in the (x, z) plane where g breaks; where two of them cross, the inner integral
+    // breaks too
+    final List<IExpr> curves = new ArrayList<IExpr>();
+    // a deeper inner integral hands its projected breaks to this visitor, which projects them
+    // once more
+    boolean stopped = visitBreaks(g, x, new BreakVisitor() {
+      @Override
+      public boolean zerosAndPoles(IExpr arg) {
+        if (arg.isFree(z)) {
+          return visitor.zerosAndPoles(arg);
+        }
+        curves.add(arg);
+        for (IExpr end : ends) {
+          if (end.isNumericFunction(true) && visitor.zerosAndPoles(F.subst(arg, z, end))) {
+            return true;
+          }
+        }
+        return doubleRoots(arg, z, visitor);
+      }
+
+      @Override
+      public boolean integerCrossings(IExpr arg, double offset) {
+        if (arg.isFree(z)) {
+          return visitor.integerCrossings(arg, offset);
+        }
+        for (IExpr end : ends) {
+          if (end.isNumericFunction(true)
+              && visitor.integerCrossings(F.subst(arg, z, end), offset)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      @Override
+      public boolean comparison(IExpr condition) {
+        if (condition.isFree(z)) {
+          return visitor.comparison(condition);
+        }
+        for (IExpr end : ends) {
+          if (end.isNumericFunction(true) && visitor.comparison(F.subst(condition, z, end))) {
+            return true;
+          }
+        }
+        return condition.has(c -> {
+          if (c.isAST2() && (c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
+              || c.isAST(S.GreaterEqual)) && !c.isFree(z)) {
+            IExpr difference = F.Subtract(c.first(), c.second());
+            curves.add(difference);
+            return doubleRoots(difference, z, visitor);
+          }
+          return false;
+        }, true);
+      }
+    });
+    return stopped || crossings(curves, z, visitor);
+  }
+
+  /** At most so many curves are crossed pairwise in {@link #crossings}. */
+  private static final int MAX_CROSSING_CURVES = 6;
+
+  /** The largest degree in the inner variable of a curve {@link #crossings} takes. */
+  private static final int MAX_CROSSING_DEGREE = 6;
+
+  /** The time limit of one resultant in {@link #crossings}. */
+  private static final long RESULTANT_MILLIS = 1000L;
+
+  /**
+   * Hand the resultants in <code>z</code> of each pair of polynomial <code>curves</code> to the
+   * visitor: where two break curves of the integrand cross, the inner integral over
+   * <code>z</code> changes the number of its pieces.
+   *
+   * @return <code>true</code> if the visitor stopped the walk
+   */
+  private static boolean crossings(List<IExpr> curves, IExpr z, BreakVisitor visitor) {
+    if (curves.size() < 2 || curves.size() > MAX_CROSSING_CURVES) {
+      return false;
+    }
+    EvalEngine engine = EvalEngine.get();
+    IAST variables = F.list(z);
+    List<IExpr> polynomials = new ArrayList<IExpr>();
+    for (IExpr curve : curves) {
+      IExpr expanded = engine.evalQuiet(F.Expand(curve));
+      if (expanded.isPolynomial(variables) && !polynomials.contains(expanded)
+          && engine.evalQuiet(F.Exponent(expanded, z)).toIntDefault() <= MAX_CROSSING_DEGREE) {
+        polynomials.add(expanded);
+      }
+    }
+    for (int i = 0; i < polynomials.size(); i++) {
+      for (int j = i + 1; j < polynomials.size(); j++) {
+        IExpr resultant = TimeLimits.evaluateOrNil(
+            F.Resultant(polynomials.get(i), polynomials.get(j), z), RESULTANT_MILLIS);
+        if (resultant.isPresent() && resultant.isFree(z) && !resultant.isZero()
+            && !resultant.isNumber() && visitor.zerosAndPoles(resultant)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Hand the discriminant of <code>p</code>, a polynomial of degree 2 in <code>z</code>, to the
+   * visitor: where it vanishes the two roots in <code>z</code> appear or disappear.
+   *
+   * @return <code>true</code> if the visitor stopped the walk
+   */
+  private static boolean doubleRoots(IExpr p, IExpr z, BreakVisitor visitor) {
+    EvalEngine engine = EvalEngine.get();
+    IExpr expanded = engine.evalQuiet(F.Expand(p));
+    if (expanded.isPolynomial(F.list(z))
+        && engine.evalQuiet(F.Exponent(expanded, z)).equals(F.C2)) {
+      IExpr discriminant = engine.evalQuiet(F.Discriminant(expanded, z));
+      return discriminant.isFree(z) && visitor.zerosAndPoles(discriminant);
+    }
+    return false;
+  }
+
+  /**
+   * Whether <code>expr</code> depends on <code>x</code> only through <code>Boole</code> of
+   * comparisons of polynomials in <code>x</code> alone, combined by <code>Plus</code>,
+   * <code>Times</code> and <code>Power</code>: a step function, whose steps are all among the
+   * break points.
+   */
+  private static boolean isStepFunction(IExpr expr, ISymbol x) {
+    if (expr.isFree(x)) {
+      return true;
+    }
+    if (expr.isAST(S.Boole, 2)) {
+      return isPolynomialCondition(expr.first(), x);
+    }
+    if (expr.isPlus() || expr.isTimes() || expr.isPower()) {
+      return ((IAST) expr).forAll(arg -> isStepFunction(arg, x));
+    }
+    return false;
+  }
+
+  /**
+   * Whether <code>condition</code> combines comparisons of polynomials in <code>x</code> alone,
+   * of a degree whose roots {@link #addRealRoots} finds, by <code>And</code>, <code>Or</code>,
+   * <code>Not</code> and <code>Xor</code>.
+   */
+  private static boolean isPolynomialCondition(IExpr condition, ISymbol x) {
+    if (condition.isFree(x)) {
+      return true;
+    }
+    if (condition.isAnd() || condition.isOr() || condition.isNot() || condition.isAST(S.Xor)) {
+      return ((IAST) condition).forAll(arg -> isPolynomialCondition(arg, x));
+    }
+    if (condition.isAST(S.Less) || condition.isAST(S.LessEqual) || condition.isAST(S.Greater)
+        || condition.isAST(S.GreaterEqual)) {
+      IAST comparison = (IAST) condition;
+      IAST variables = F.list(x);
+      EvalEngine engine = EvalEngine.get();
+      for (int i = 1; i < comparison.size(); i++) {
+        IExpr side = comparison.get(i);
+        if (!side.isPolynomial(variables) || !side.isFree(y -> y.isVariable() && y != x, true)
+            || engine.evalQuiet(F.Exponent(side, x)).toIntDefault() > MAX_BREAK_POINT_DEGREE) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The integral of a step function over <code>[min, max]</code> with its steps among the
+   * <code>breakPoints</code>: the sum of its value inside each piece times the width of the
+   * piece. The value has to be the same at a quarter and three quarters of each piece.
+   *
+   * @return {@link Double#NaN} if a piece is not constant
+   */
+  private static double stepIntegral(UnaryNumerical sampler, double min, double max,
+      double[] breakPoints) {
+    double sum = 0.0;
+    double left = min;
+    for (int i = 0; i <= breakPoints.length; i++) {
+      double right = i < breakPoints.length ? breakPoints[i] : max;
+      if (right > left) {
+        double width = right - left;
+        double value = sampler.value(left + 0.5 * width);
+        if (!Double.isFinite(value) || value != sampler.value(left + 0.25 * width)
+            || value != sampler.value(left + 0.75 * width)) {
+          return Double.NaN;
+        }
+        sum += value * width;
+      }
+      left = Math.max(left, right);
+    }
+    return sum;
   }
 
   /** The points where the two sides of the comparisons in <code>condition</code> are equal. */
@@ -544,9 +783,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     }
     if (ast.isAST(S.Less) || ast.isAST(S.LessEqual) || ast.isAST(S.Greater)
         || ast.isAST(S.GreaterEqual)) {
-      // a < x < b
-      for (int i = 1; i < ast.size(); i++) {
-        addZerosAndPoles(F.Subtract(ast.get(i), x), x, min, max, points, engine);
+      // a < p(x) < b changes its value where neighbouring sides are equal
+      for (int i = 1; i < ast.size() - 1; i++) {
+        addZerosAndPoles(F.Subtract(ast.get(i), ast.get(i + 1)), x, min, max, points, engine);
       }
       return;
     }
@@ -1830,6 +2069,14 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         double scale = integrandScale(samples, maxDouble - minDouble);
         if (scale > 0.0 && scale < 1.0) {
           epsabs *= scale;
+          if (outerOfNest) {
+            // inner integrals which vanish, like those of an odd integrand, are rounding noise:
+            // a goal relative to the noise is never met
+            double inner = nestIntegrandScale(function, xSymbol, minDouble, maxDouble, 0, engine);
+            if (inner > 0.0) {
+              epsabs = Math.max(epsabs, NEST_NOISE_TOLERANCE * inner * (maxDouble - minDouble));
+            }
+          }
         }
       }
       UnaryNumerical sampler = createSampler(function, xSymbol, engine);
@@ -1841,6 +2088,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         sampler.setMonitor(xValue -> engine.evaluate(F.subst(monitor, xSymbol, F.num(xValue))));
       }
       double[] breakPoints;
+      final boolean[] breaksComplete = {true};
       if (minDouble == Double.NEGATIVE_INFINITY && maxDouble == Double.POSITIVE_INFINITY) {
         // QAGI folds (-Infinity, Infinity) into f(x)+f(-x), which cancels the divergent halves
         // of an odd integrand like x to 0 - integrate the halves separately
@@ -1848,11 +2096,21 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       } else if (minDouble == Double.NEGATIVE_INFINITY || maxDouble == Double.POSITIVE_INFINITY) {
         breakPoints = new double[0];
       } else {
-        breakPoints = breakPoints(function, xSymbol, minDouble, maxDouble, engine);
+        breakPoints =
+            breakPoints(function, xSymbol, minDouble, maxDouble, breaksComplete, engine);
       }
       breakPoints = withExtraPoints(breakPoints,
           peakPoints(function, xSymbol, minDouble, maxDouble, engine), minDouble, maxDouble);
       breakPoints = withExtraPoints(breakPoints, exclusions, minDouble, maxDouble);
+      if (method == null && Double.isFinite(minDouble) && Double.isFinite(maxDouble)
+          && (monitor.isNone() || monitor.isAutomatic()) && breaksComplete[0]
+          && isStepFunction(function, xSymbol)) {
+        // constant between the break points, as the innermost integral of Boole(region) is
+        double steps = stepIntegral(sampler, minDouble, maxDouble, breakPoints);
+        if (Double.isFinite(steps)) {
+          return Num.valueOf(sign * roundToGoal(steps, roundingDigits));
+        }
+      }
 
       QuadratureResult failed = null;
       RuntimeException failure = null;
@@ -2399,6 +2657,58 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       largest = Math.max(largest, abs);
     }
     return largest * length;
+  }
+
+  /** The deepest nest {@link #nestIntegrandScale} samples. */
+  private static final int MAX_NEST_SCALE_DEPTH = 3;
+
+  /**
+   * The size of the innermost integrand of a nest of <code>NIntegrate</code> calls, as the error of
+   * an inner integral which vanishes is: the largest value at sample points of every variable, an
+   * inner integral replaced by the size of its integrand times the length of its range.
+   *
+   * @return the size or <code>NaN</code> if no sample has a numeric value
+   */
+  private static double nestIntegrandScale(IExpr function, ISymbol x, double min, double max,
+      int depth, EvalEngine engine) {
+    if (!Double.isFinite(min) || !Double.isFinite(max)) {
+      return Double.NaN;
+    }
+    double largest = Double.NaN;
+    try {
+      for (double point : samplePoints(min, max)) {
+        engine.checkTimeLimit();
+        IExpr at = F.subst(function, x, F.num(point));
+        double size;
+        if (at.isAST(S.NIntegrate) && at.size() >= 3 && at.second().isList()
+            && ((IAST) at.second()).size() >= 4 && ((IAST) at.second()).arg1().isSymbol()) {
+          if (depth >= MAX_NEST_SCALE_DEPTH) {
+            return Double.NaN;
+          }
+          IAST range = (IAST) at.second();
+          double a = engine.evalQuiet(F.N(range.arg2())).toDoubleDefault(Double.NaN);
+          double b = engine.evalQuiet(F.N(range.last())).toDoubleDefault(Double.NaN);
+          if (!Double.isFinite(a) || !Double.isFinite(b)) {
+            continue;
+          }
+          size = nestIntegrandScale(at.first(), (ISymbol) range.arg1(), Math.min(a, b),
+              Math.max(a, b), depth + 1, engine) * Math.abs(b - a);
+        } else {
+          IExpr value = engine.evalQuiet(F.N(at));
+          if (!value.isNumber()) {
+            continue;
+          }
+          size = Math.hypot(((INumber) value).reDoubleValue(), ((INumber) value).imDoubleValue());
+        }
+        if (Double.isFinite(size)) {
+          largest = Double.isNaN(largest) ? size : Math.max(largest, size);
+        }
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return Double.NaN;
+    }
+    return largest;
   }
 
   /**

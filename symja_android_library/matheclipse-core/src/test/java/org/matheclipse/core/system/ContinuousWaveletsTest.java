@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** The continuous wavelets, their transform and data object, and the wavelet plots. */
@@ -19,16 +20,21 @@ public class ContinuousWaveletsTest extends ExprEvaluatorTestCase {
             + "{w,{MexicanHatWavelet(),DGaussianWavelet(5),MorletWavelet(),PaulWavelet(3),"
             + "GaborWavelet(2)}})", //
         "{0,0,0,0,0}");
-    // all wavelets have the norm 1
-    check(
-        "Table(Chop(NIntegrate(Abs(WaveletPsi(w,t))^2,{t,-12,12})-1,10^(-5)),"
-            + "{w,{MexicanHatWavelet(3/2),DGaussianWavelet(3),PaulWavelet(2),GaborWavelet(4)}})", //
-        "{0,0,0,0}");
     // the Mexican hat of width 1 is the second derivative of the Gauss function
     check("Chop(WaveletPsi(MexicanHatWavelet(1),0.7)-WaveletPsi(DGaussianWavelet(2),0.7))", //
         "0");
     check("Head(WaveletPsi(MexicanHatWavelet(-1),0.7))", //
         "WaveletPsi");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testContinuousWaveletNorms() {
+    // all wavelets have the norm 1
+    check(
+        "Table(Chop(NIntegrate(Abs(WaveletPsi(w,t))^2,{t,-12,12})-1,10^(-5)),"
+            + "{w,{MexicanHatWavelet(3/2),DGaussianWavelet(3),PaulWavelet(2),GaborWavelet(4)}})", //
+        "{0,0,0,0}");
   }
 
   @Test
@@ -94,6 +100,13 @@ public class ContinuousWaveletsTest extends ExprEvaluatorTestCase {
         "ContinuousWaveletTransform");
     check("Head(ContinuousWaveletTransform({1,2,3,4},Padding->\"Periodic\"))", //
         "ContinuousWaveletData");
+    // an odd derivative keeps the imaginary weight at half the sample rate of even lengths
+    check(
+        "v=Last(First(Normal(ContinuousWaveletTransform({2.,7,1,8},DGaussianWavelet(1),{1,1}))));"
+            + "{Count(v,_Complex),Chop(Total(Im(v)))}", //
+        "{4,0}");
+    check("FreeQ(ContinuousWaveletTransform({2.,7,1,8,3},DGaussianWavelet(1),{1,1}),Complex)", //
+        "True");
   }
 
   @Test

@@ -1234,6 +1234,12 @@ public class StructureFunctions {
    * </pre>
    */
   private static class Map extends AbstractFunctionOptionEvaluator {
+
+    @Override
+    public int emptyOptionListPosition() {
+      // no level specification is an empty list
+      return 3;
+    }
     @Override
     public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
@@ -1245,7 +1251,7 @@ public class StructureFunctions {
         // The function `1` does not currently support traversal of NumericArray objects.
         return Errors.printMessage(S.Map, "bnadis", F.list(S.Map), engine);
       }
-      if (ast.isAST2()) {
+      if (argSize == 2 && !includeHeads) {
         if (arg2.isSparseArray()) {
           return ((ISparseArray) arg2).map(x -> F.unaryAST1(arg1, x));
         }
@@ -2759,9 +2765,44 @@ public class StructureFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.arg1().isString()) {
-        return F.symbol(ast.arg1().toString(), engine);
+        String name = ast.arg1().toString();
+        // a name with a leading context mark is in the current context
+        String withoutMark = name.startsWith("`") ? name.substring(1) : name;
+        if (!isSymbolName(withoutMark)) {
+          // The string `1` cannot be used for a symbol name. A symbol name must start with a
+          // letter followed by letters and numbers.
+          return Errors.printMessage(S.Symbol, "symname", F.list(ast.arg1()), engine);
+        }
+        return F.symbol(withoutMark, engine);
       }
-      return F.NIL;
+      // String expected at position `1` in `2`.
+      return Errors.printMessage(S.Symbol, "string", F.list(F.C1, ast), engine);
+    }
+
+    /**
+     * Whether each part of a name between the context marks starts with a letter or
+     * <code>$</code>, followed by letters, digits and <code>$</code>.
+     */
+    private static boolean isSymbolName(String name) {
+      if (name.isEmpty()) {
+        return false;
+      }
+      for (String part : name.split("`", -1)) {
+        if (part.isEmpty()) {
+          return false;
+        }
+        final char first = part.charAt(0);
+        if (!Character.isLetter(first) && first != '$') {
+          return false;
+        }
+        for (int i = 1; i < part.length(); i++) {
+          final char ch = part.charAt(i);
+          if (!Character.isLetterOrDigit(ch) && ch != '$') {
+            return false;
+          }
+        }
+      }
+      return true;
     }
 
     @Override
@@ -2799,9 +2840,11 @@ public class StructureFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.arg1().isSymbol()) {
-        return F.stringx(ast.arg1().toString());
+        // the name without its context: a`b`c is "c"
+        return F.stringx(((ISymbol) ast.arg1()).getSymbolName());
       }
-      return F.NIL;
+      // Argument `1` at position `2` is expected to be a symbol.
+      return Errors.printMessage(S.SymbolName, "sym", F.list(ast.arg1(), F.C1), engine);
     }
 
     @Override
@@ -2869,7 +2912,8 @@ public class StructureFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!(ast.arg1().isAST())) {
-        return F.NIL;
+        // an atom has no arguments to thread over
+        return ast.arg1();
       }
       IExpr head = S.List;
       if (ast.argSize() >= 2) {

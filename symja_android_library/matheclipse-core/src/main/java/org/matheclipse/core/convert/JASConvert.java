@@ -388,6 +388,9 @@ public class JASConvert<C extends RingElem<C>> {
   /** The names of the {@link #fVariables} in the ring, at the index of the variable minus 1. */
   private final String[] fVariableNames;
 
+  /** Whether an exponent of a variable may lie beyond the <code>int</code> range. */
+  private boolean fLongExponents = false;
+
   public JASConvert(IAST varList, RingFactory<C> ringFactory) {
     this(varList, ringFactory, TermOrderByName.INVLEX);
   }
@@ -402,6 +405,19 @@ public class JASConvert<C extends RingElem<C>> {
         new GenPolynomialRing<C>(fRingFactory, fVariables.argSize(), fTermOrder, vars);
     this.fBigIntegerPolyFactory = new GenPolynomialRing<edu.jas.arith.BigInteger>(
         edu.jas.arith.BigInteger.ZERO, fVariables.argSize(), fTermOrder, vars);
+  }
+
+  /**
+   * Accept exponents of variables up to the largest <code>long</code>, like
+   * <code>x^3000000000</code>. Only for callers whose algorithms work on sparse exponent vectors,
+   * like the Groebner bases: dense algorithms, division and GCDs would loop over every degree or
+   * size an array by it.
+   *
+   * @return this converter
+   */
+  public JASConvert<C> longExponents() {
+    fLongExponents = true;
+    return this;
   }
 
   /**
@@ -574,7 +590,10 @@ public class JASConvert<C extends RingElem<C>> {
           return foldPlusTimes(ast, fPolyFactory, x -> expr2Poly(x, numeric2Rational));
         } else if (ast.isPower() && ast.base().isSymbol()) {
           final ISymbol base = (ISymbol) ast.base();
-          int exponent = ast.exponent().toIntDefault();
+          // the exponent vectors hold longs: with long exponents x^3000000000 is a monomial like
+          // any other
+          long exponent = fLongExponents ? ast.exponent().toLongDefault()
+              : ast.exponent().toIntDefault();
           if (exponent < 0) {
             return null;
             // throw new JASConversionException();
@@ -583,8 +602,7 @@ public class JASConvert<C extends RingElem<C>> {
           try {
             int indexOf = fVariables.indexOf(base);
             if (indexOf >= 1) {
-              GenPolynomial<C> v = fPolyFactory.univariate(fVariableNames[indexOf - 1], 1L);
-              return v.power(exponent);
+              return fPolyFactory.univariate(fVariableNames[indexOf - 1], exponent);
             }
           } catch (IllegalArgumentException iae) {
             // fall through

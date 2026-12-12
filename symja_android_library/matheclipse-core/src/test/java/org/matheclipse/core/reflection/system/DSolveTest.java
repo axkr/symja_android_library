@@ -804,8 +804,9 @@ public class DSolveTest extends ExprEvaluatorTestCase {
         + " y(0) == 0}, y(t), t)}, Chop(N({y(t) /. s[[1]] /. t -> 1/2, y(t) /. s[[1]] /. t -> 3})"
         + " - N({2*(1 - E^(-1/2)), 2*(E - 1)*E^(-3)})))", //
         "{0,0}");
+    // a UnitStep forcing gives a solution with UnitStep
     check("DSolve({y'(t) + y(t) == 2*UnitStep(t) - 2*UnitStep(t - 1), y(0) == 0}, y(t), t)", //
-        "{{y(t)->2-2/E^t-2*HeavisideTheta(-1+t)+2*E^(1-t)*HeavisideTheta(-1+t)}}");
+        "{{y(t)->2-2/E^t-2*UnitStep(-1+t)+2*E^(1-t)*UnitStep(-1+t)}}");
     check("LaplaceTransform(Piecewise({{3, 1 > t > 0}}, 0), t, s)", //
         "3/s-3/(E^s*s)");
     // a continuous forcing term is still the linear method's

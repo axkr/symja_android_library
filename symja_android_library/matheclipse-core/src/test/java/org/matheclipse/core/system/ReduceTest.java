@@ -1563,7 +1563,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce((x-y)/(x-2)==0,{x,y})", //
         "x!=2&&y==x");
     check("Reduce((x-y)/((x-2)*(y-3))==0,{x,y})", //
-        "y==x&&-5*x+x^2!=-6");
+        "y==x&&(-3+x)*(-2+x)!=0");
     check("Reduce((x-y)/(y-3)==0,{x,y})", //
         "x!=3&&y==x");
     check("Reduce((x-y)*(x-2*y)/(x-1)==0,{x,y})", //
@@ -2146,5 +2146,152 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "Resolve(Exists({x,y},x^2+y^2==1&&E^x+y==4),Reals)");
     check("Resolve(Exists(x, E^x + x + Cos(x) == 2 && x > 4), Reals)", //
         "Resolve(Exists(x,E^x+x+Cos(x)==2&&x>4),Reals)");
+  }
+
+  /** Polynomial systems modulo a number whose residue tuples are too many to enumerate. */
+  @Test
+  public void testReduceModulusSystems() {
+    // a linear equation over GF(1009): the first variable is given by the parameters of the others
+    check("Reduce(x+2*y+3*z==4, {x,y,z}, Modulus->1009)", //
+        "x==4+1006*C(1)+1007*C(2)&&y==C(2)&&z==C(1)");
+    check("Reduce(x+y==1, {x,y}, Modulus->3)", //
+        "x==1+2*C(1)&&y==C(1)");
+    check("Reduce({2*x+3*y==1, x-y==4}, {x,y}, Modulus->1000003)", //
+        "x==800005&&y==800001");
+    // x^3==1 has the only root 1, because 3 doesn't divide 10006
+    check("Reduce({x^2-y==0, x*y==1}, {x,y}, Modulus->10007)", //
+        "x==1&&y==1");
+    check("Reduce({x^2+1==0, y==x+1}, {x,y}, Modulus->65537)", //
+        "(x==256&&y==257)||(x==65281&&y==65282)");
+    // 3 is no square modulo the prime 4294967311, so there is nothing to lift to its square
+    check("Reduce({x^2==3, y==x+1}, {x,y}, Modulus->4294967311^2)", //
+        "False");
+    // a variable without an equation is a parameter in a single branch, not in several
+    check("Reduce(x+z==1, {x,y,z}, Modulus->7)", //
+        "x==1+6*C(1)&&y==C(2)&&z==C(1)");
+    check("Reduce(x==1, {x,y}, Modulus->7)", //
+        "x==1&&y==C(1)");
+    check("Reduce(x^2==1, {x,y}, Modulus->1009)", //
+        "x==1||x==1008");
+    // linear in the last variable only: y is given by x
+    check("Reduce(x^2+y==0, {x,y}, Modulus->1000003)", //
+        "x==C(1)&&y==1000002*C(1)^2");
+    // the factors of x*y over GF(100003)
+    check("Reduce({x*y==0}, {x,y}, Modulus->100003)", //
+        "(x==0&&y==C(1))||(x==C(1)&&y==0)");
+    // x^2+x*y+y^2 is irreducible modulo 101
+    check("Reduce({x^2+y^2+z^2==0, x+y+z==0}, {x,y,z}, Modulus->101)", //
+        "x==0&&y==0&&z==0");
+    // 1001 == 7*11*13: the solutions modulo the primes are combined
+    check("Reduce({x^3+y^3==1, x+y==1}, {x,y}, Modulus->1001)", //
+        "(x==0&&y==1)||(x==1&&y==0)||(x==78&&y==924)||(x==287&&y==715)||(x==364&&y==638)||(x==\n"
+            + "638&&y==364)||(x==715&&y==287)||(x==924&&y==78)");
+    // lifted from the solutions modulo 2
+    check("Reduce({x^2==y, y^2==x}, {x,y}, Modulus->2^10)", //
+        "(x==0&&y==0)||(x==1&&y==1)");
+    // inequations
+    check("Reduce({x*y==1, x!=2}, {x,y}, Modulus->5)", //
+        "(x==1&&y==1)||(x==3&&y==2)||(x==4&&y==4)");
+    // the inequations of a parametric branch are kept
+    check("Reduce({x != 0, y != 0, x+y==0}, {x,y}, Modulus->5)", //
+        "x!=0&&y!=0&&x==4*C(1)&&y==C(1)");
+    // x^5-x vanishes on GF(5)
+    check("Reduce({x^5-x != 0, x+y==0}, {x,y}, Modulus->5)", //
+        "False");
+    check("Reduce({x != 0, x+y==0, x-y==0}, {x,y}, Modulus->7)", //
+        "False");
+    check("Solve(x+2*y+3*z==4, {x,y,z}, Modulus->1009)", //
+        "{{z->674+336*x+672*y}}");
+    // the congruence t^2 == -1 modulo 5^20 is solved modulo 5 and lifted: 4*(20+1) solutions
+    check("Length(Reduce(x^2+y^2==5^20, {x,y}, Integers))", //
+        "84");
+    check("Length(Reduce(x^2+y^2==10^12, {x,y}, Integers))", //
+        "52");
+    // 3 doesn't divide the exponent of the prime 3 == 3 mod 4
+    check("Reduce(x^2+y^2==3*10^14, {x,y}, Integers)", //
+        "False");
+  }
+
+  /** Polynomials in Sin(u) and Cos(u), reduced on the unit circle s^2+c^2==1. */
+  @Test
+  public void testReduceSinCosPolynomial() {
+    // the four points of the circle repeat after Pi
+    check("Reduce(Sin(x)*Cos(x)==1/4, x, Reals)", //
+        "C(1)∈Integers&&(x==Pi/12+Pi*C(1)||x==5/12*Pi+Pi*C(1))");
+    // the points -Pi/4 and Pi/4 are the edges of one period Pi/2: only one of them is kept
+    // an equation isn't cancelled before the residue classes are known: 7 is 0 modulo 7
+    check("Reduce(7*x==0, x, Modulus->7)", //
+        "x==0||x==1||x==2||x==3||x==4||x==5||x==6");
+    check("Reduce(6*x==3, x, Modulus->9)", //
+        "x==2||x==5||x==8");
+    check("Reduce(3*x!=0, x, Modulus->3)", //
+        "False");
+    check("Reduce(3*x==6, x)", //
+        "x==2");
+    // the families of the four factors repeat after Pi/2
+    check("Reduce(Sin(x)^4+Cos(x)^4==5/8, x, Reals)", //
+        "C(1)∈Integers&&(x==-Pi/6+1/2*Pi*C(1)||x==Pi/6+1/2*Pi*C(1))");
+    check("Reduce((2*Sin(x)-1)*(2*Sin(x)+1)==0, x, Reals)", //
+        "C(1)∈Integers&&(x==-Pi/6+Pi*C(1)||x==Pi/6+Pi*C(1))");
+    check("Reduce(Sin(x)*(Cos(x)-1)==0, x, Reals)", //
+        "C(1)∈Integers&&x==Pi*C(1)");
+    // a half-angle polynomial of degree 16: its four real roots without a nested reduction
+    check("Length(Reduce(Sin(x)^8-Cos(x)^5+Sin(x)*Cos(x)==1/7, x, Reals)[[2]])", //
+        "4");
+    check("Reduce(Sin(x)^8+Cos(x)^5==3, x, Reals)", //
+        "False");
+    check("Reduce(16*Sin(x)^4*Cos(x)^4==1, x, Reals)", //
+        "C(1)∈Integers&&x==Pi/4+1/2*Pi*C(1)");
+    // the real parts repeat after Pi, the imaginary parts don't: the period stays 2*Pi
+    check("Reduce((Sin(x)-2)*(Sin(x)+3)*Cos(x)==0, x)", //
+        "C(1)∈Integers&&(x==-Pi/2+2*Pi*C(1)||x==-2*ArcTan(1/3-I*2/3*Sqrt(2))+2*Pi*C(1)||x==-\n"
+            + "2*ArcTan(1/3+I*2/3*Sqrt(2))+2*Pi*C(1)||x==Pi/2+2*Pi*C(1)||x==2*ArcTan(1/2-I*1/2*Sqrt(\n"
+            + "3))+2*Pi*C(1)||x==2*ArcTan(1/2+I*1/2*Sqrt(3))+2*Pi*C(1))");
+    check("Reduce(Sin(x)^3+Cos(x)^3==1, x, Reals)", //
+        "C(1)∈Integers&&(x==2*Pi*C(1)||x==Pi/2+2*Pi*C(1))");
+    check("Reduce(Sin(x)^2-Sin(x)*Cos(x)==0, x, Reals)", //
+        "C(1)∈Integers&&(x==Pi*C(1)||x==Pi/4+Pi*C(1))");
+    check("Reduce(Sin(2*x+1)*Cos(2*x+1)==0, x, Reals)", //
+        "C(1)∈Integers&&x==-1/2+1/4*Pi*C(1)");
+    check("Reduce(Sin(x)*Cos(x)==1, x, Reals)", //
+        "False");
+    // angles of degree 4: the half-angle tangent is a Root object
+    check("Reduce(Sin(x)+2*Cos(x)^3==1, x, Reals)", //
+        "C(1)∈Integers&&(x==2*ArcTan(Root(-1-4*#1+2*#1^2+4*#1^3+3*#1^4&,1,0))+2*Pi*C(1)||x==\n"
+            + "2*ArcTan(Root(-1-4*#1+2*#1^2+4*#1^3+3*#1^4&,2,0))+2*Pi*C(1)||x==Pi/2+2*Pi*C(1))");
+    check("Reduce(Sin(x)*Cos(x)==1, x)", //
+        "C(1)∈Integers&&(x==2*ArcTan(Root(1-2*#1+2*#1^2+2*#1^3+#1^4&,3,0))+Pi*C(1)||x==2*ArcTan(Root(\n"
+            + "1-2*#1+2*#1^2+2*#1^3+#1^4&,4,0))+Pi*C(1))");
+    // the conditions on C(1) are decided
+    check("Reduce(Sin(x)+Cos(x)==1 && Sin(x)*Cos(x)==0, x, Reals)", //
+        "C(1)∈Integers&&(x==2*Pi*C(1)||x==Pi/2+2*Pi*C(1))");
+    check("Reduce(Sin(x)==0 && Cos(x)==1, x, Reals)", //
+        "C(1)∈Integers&&x==2*Pi*C(1)");
+    // a bounded window
+    check("Reduce(Sin(x)^3+Cos(x)^3==1 && 0<x<10, x)", //
+        "x==Pi/2||x==2*Pi||x==5/2*Pi");
+    // inequalities: the signs between the zeros of one period
+    check("Reduce(Sin(x)>Cos(x)^2, x, Reals)", //
+        "C(1)∈Integers&&x>ArcSin(1/2*(-1+Sqrt(5)))+2*Pi*C(1)&&x<Pi-ArcSin(1/2*(-1+Sqrt(5)))+\n"
+            + "2*Pi*C(1)");
+    check("Reduce(Sin(x)*Cos(x)<1/4, x, Reals)", //
+        "C(1)∈Integers&&((x>-7/12*Pi+2*Pi*C(1)&&x<Pi/12+2*Pi*C(1))||(x>5/12*Pi+2*Pi*C(1)&&x<\n"
+            + "13/12*Pi+2*Pi*C(1)))");
+    check("Reduce(Sin(x)^2*Cos(x)>0, x, Reals)", //
+        "C(1)∈Integers&&((x>2*Pi*C(1)&&x<Pi/2+2*Pi*C(1))||(x>3/2*Pi+2*Pi*C(1)&&x<2*Pi+2*Pi*C(\n"
+            + "1)))");
+    // the resultant has irreducible roots of degree 6: Root objects, not approximations
+    check("Reduce(Sin(x)^3+Cos(x)==1/2, x, Reals)", //
+        "C(1)∈Integers&&(x==2*ArcTan(Root(-1+#1^2-16*#1^3+5*#1^4+3*#1^6&,1,0))+2*Pi*C(1)||x==\n"
+            + "2*ArcTan(Root(-1+#1^2-16*#1^3+5*#1^4+3*#1^6&,2,0))+2*Pi*C(1))");
+    check("Reduce(Sin(x)^3+Cos(x)>1/2, x, Reals)", //
+        "C(1)∈Integers&&x>2*ArcTan(Root(-1+#1^2-16*#1^3+5*#1^4+3*#1^6&,1,0))+2*Pi*C(1)&&x<\n"
+            + "2*ArcTan(Root(-1+#1^2-16*#1^3+5*#1^4+3*#1^6&,2,0))+2*Pi*C(1)");
+    check("Reduce(Sin(x)^5+Cos(x)==0, x, Reals)", //
+        "C(1)∈Integers&&x==2*ArcTan(Root(-1-2*#1-5*#1^2-4*#1^3+5*#1^4-2*#1^5+#1^6&,1,0))+Pi*C(\n"
+            + "1)");
+    // not a polynomial in Sin(x) and Cos(x)
+    check("Reduce(Sin(x)-Cos(x)^2+x==0, x, Reals)", //
+        "x-Cos(x)^2+Sin(x)==0");
   }
 }

@@ -24,7 +24,7 @@ public class TeXUtilities {
     fEvalEngine = evalEngine;
     // set the thread local instance
     EvalEngine.set(evalEngine);
-    fParser = new ExprParser(evalEngine, relaxedSyntax);
+    fParser = new ExprParser(evalEngine, relaxedSyntax).setRunContextStatements(false);
   }
 
   /**

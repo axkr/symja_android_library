@@ -128,7 +128,8 @@ public class AlgebraUtil {
 
   public static class Expander {
     /**
-     * The fewest products of terms for which {@link SparsePolynomialProduct} multiplies two sums.
+     * The fewest products of terms for which {@link SparsePolynomialProduct} multiplies two sums,
+     * and the fewest terms of the multinomial theorem for which it expands a power of a sum.
      */
     private static final int HEAP_PRODUCT_MIN_TERMS = 16;
 
@@ -567,11 +568,13 @@ public class AlgebraUtil {
         return F.NIL;
       }
 
+      final boolean radicalOfSum = hasRadicalOfSum(plusAST);
       if (plusAST.isPlus2() && n == 2) {
         IExpr a = plusAST.arg1();
         IExpr b = plusAST.arg2();
         // Use binomial theorem (a+b)^2 = a^2 + 2 * a * b + b^2
-        return F.Plus(a.times(a), F.C2.times(a).times(b), b.times(b));
+        IAST square = F.Plus(a.times(a), F.C2.times(a).times(b), b.times(b));
+        return radicalOfSum ? expandCollapsedRadicals(square) : square;
       }
 
       int k = plusAST.argSize();
@@ -579,12 +582,65 @@ public class AlgebraUtil {
         throw new ASTElementLimitExceeded(n + k);
       }
       long numberOfTerms = LongMath.binomial(n + k - 1, k - 1);
+      if (Config.EXPAND_HEAP_PRODUCT && numberOfTerms >= HEAP_PRODUCT_MIN_TERMS) {
+        // a sum of monomials in symbols: expanded on packed exponent vectors
+        IExpr power = SparsePolynomialProduct.power(plusAST, n, EvalEngine.get());
+        if (power.isPresent()) {
+          return addExpanded(power);
+        }
+      }
       if (numberOfTerms >= Integer.MAX_VALUE || numberOfTerms > Config.MAX_AST_SIZE) {
         throw new ASTElementLimitExceeded(numberOfTerms);
       }
       final IASTAppendable expandedResult =
           ExpandMultinomialTheorem.expand(plusAST, n, (int) numberOfTerms);
+      if (radicalOfSum) {
+        return expandCollapsedRadicals(flattenOneIdentity(expandedResult, F.C0));
+      }
       return addExpanded(flattenOneIdentity(expandedResult, F.C0));
+    }
+
+    /**
+     * A radical of a sum, like <code>Sqrt(1-4*a)</code>, whose powers in the terms of an expanded
+     * power evaluate to the sum or a power of it again.
+     */
+    private static boolean hasRadicalOfSum(IExpr expr) {
+      return expr.has(e -> e.isPower() && e.exponent().isFraction() && e.base().isPlus(), true);
+    }
+
+    /**
+     * The terms of an expanded power with a radical of a sum once more expanded:
+     * <code>6*Sqrt(1-4*a)^2</code> evaluates to <code>6*(1-4*a)</code>, a product with a sum. The
+     * monomials are kept as they are.
+     */
+    private IExpr expandCollapsedRadicals(IExpr expanded) {
+      final EvalEngine engine = EvalEngine.get();
+      if (!expanded.isPlus()) {
+        IExpr evaluated = engine.evaluate(expanded);
+        if (evaluated.isAST()) {
+          return expandAST((IAST) evaluated).orElseGet(() -> addExpanded(evaluated));
+        }
+        return evaluated;
+      }
+      IAST plus = (IAST) expanded;
+      IASTAppendable result = F.PlusAlloc(plus.argSize());
+      for (IExpr term : plus) {
+        if (term.isFree(S.Plus, true)) {
+          // a monomial: no power of a sum to collapse
+          result.append(term);
+          continue;
+        }
+        IExpr evaluated = engine.evaluate(term);
+        if (evaluated.isTimes() || evaluated.isPower()) {
+          evaluated = expandAST((IAST) evaluated).orElse(evaluated);
+        }
+        if (evaluated.isPlus()) {
+          result.appendArgs((IAST) evaluated);
+        } else {
+          result.append(evaluated);
+        }
+      }
+      return addExpanded(result.oneIdentity0());
     }
 
     /**
@@ -717,13 +773,19 @@ public class AlgebraUtil {
     }
 
     private IExpr expandTimesBinary(final IExpr arg1, IExpr arg2, EvalEngine engine) {
+      if ((arg1.isPlus() && !arg2.isPlus() && isPatternFree(arg1))
+          || (arg2.isPlus() && !arg1.isPlus() && isPatternFree(arg2))) {
+        // a sum free of the pattern stays a factor: Expand(a*(c+d), a) is a*(c+d)
+        return binaryFlatTimes(arg1, arg2);
+      }
       if (arg1.isPlus()) {
         if (!arg2.isPlus()) {
           return expandExprTimesPlus(arg2, (IAST) arg1, engine);
         }
         // assure Plus(...)
         final IAST ast1 = arg2.isPlus() ? (IAST) arg2 : F.Plus(arg2);
-        return expandPlusTimesPlus((IAST) arg1, ast1);
+        // two sums free of the pattern stay an unexpanded product
+        return expandPlusTimesPlus((IAST) arg1, ast1).orElseGet(() -> binaryFlatTimes(arg1, arg2));
       }
       if (arg2.isPlus()) {
         if (factorTerms && arg1.isExactNumber()) {
@@ -1003,6 +1065,10 @@ public class AlgebraUtil {
       boolean large = p1.degree() >= CANCEL_FACTOR_DEGREE || p2.degree() >= CANCEL_FACTOR_DEGREE;
       GenPolynomial<BigInteger> gcd = UnivariateModularGCD.gcd(q1, q2, EvalEngine.get());
       if (gcd == null) {
+        if (p1.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT
+            || p2.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+          return null;
+        }
         gcd = GCDFactory.getImplementation(BigInteger.ONE).gcd(q1, q2);
       }
       if (gcd.isConstant()) {
@@ -1014,10 +1080,17 @@ public class AlgebraUtil {
       // the primitive gcd divides the primitive q_i over the integers, but JAS divides exactly over
       // the rationals only: a leading coefficient 2 of the gcd is no unit of the integers
       GenPolynomial<BigRational> g = PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, gcd);
-      GenPolynomial<BigRational> r1 =
-          PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q1).divide(g);
-      GenPolynomial<BigRational> r2 =
-          PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q2).divide(g);
+      GenPolynomial<BigRational> r1 = PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q1);
+      GenPolynomial<BigRational> r2 = PolyUtil.<BigRational>fromIntegerCoefficients(p1.ring, q2);
+      if (p1.ring.nvar == 1 && (p1.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT
+          || p2.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT)) {
+        // a division which takes a step for every degree would not end
+        r1 = UnivariateModularGCD.sparseQuotient(r1, g, EvalEngine.get());
+        r2 = UnivariateModularGCD.sparseQuotient(r2, g, EvalEngine.get());
+      } else {
+        r1 = r1.divide(g);
+        r2 = r2.divide(g);
+      }
       if (gcd.isConstant() && gcd1.signum() < 0 && gcd2.signum() < 0) {
         // only numbers cancel: both signs as written, (2-4*x)/(2-2*x) is (1-2*x)/(1-x)
         r1 = r1.negate();
@@ -1585,6 +1658,11 @@ public class AlgebraUtil {
           }
         }
 
+        if (p1.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT
+            || p2.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+          // the remainder sequence takes a step for every degree, without a check of the time limit
+          return Optional.empty();
+        }
         GreatestCommonDivisor<IExpr> engine;
         engine = GCDFactory.getImplementation(ExprRingFactory.CONST);
         GenPolynomial<IExpr> gcd = engine.gcd(p1, p2);
@@ -2140,6 +2218,11 @@ public class AlgebraUtil {
             return temp;
           }
         }
+        if (poly.degree() > UnivariateModularGCD.DENSE_DEGREE_LIMIT) {
+          // the factorization takes a step for every degree, like the cyclotomic factors of
+          // x^2147483647-1, without a check of the time limit
+          return F.NIL;
+        }
 
         FactorAbstract<edu.jas.arith.BigInteger> factorAbstract =
             FactorFactory.getImplementation(edu.jas.arith.BigInteger.ONE);
@@ -2214,7 +2297,7 @@ public class AlgebraUtil {
       JASConvert<? extends RingElem<?>> jas, ISymbol head, ComplexRing<BigRational> cfac,
       IExpr original) {
     if (polynomial.degree() > Config.MAX_POLYNOMIAL_DEGREE) {
-      // Exponent ist out of bounds for function `1`.
+      // Exponent is out of bounds for function `1`.
       return Errors.printMessage(S.Factor, "lrgexp", F.List(S.Factor));
     }
     if (polynomial.isZERO()) {
@@ -2502,7 +2585,7 @@ public class AlgebraUtil {
   public static IAST factorRational(GenPolynomial<BigRational> polyRat, JASConvert<BigRational> jas,
       ISymbol head) {
     if (polyRat.degree() > Config.MAX_POLYNOMIAL_DEGREE) {
-      // Exponent ist out of bounds for function `1`.
+      // Exponent is out of bounds for function `1`.
       return Errors.printMessage(S.Factor, "lrgexp", F.List(S.Factor));
     }
     Object[] objects = jas.factorTerms(polyRat);
@@ -4280,11 +4363,16 @@ public class AlgebraUtil {
   public static @AllowNIL IExpr polynomialTaylorSeries(IExpr[] parts, IExpr x, IExpr x0, int n,
       int expDenominator) {
     try {
-      IExpr exprNumerator = F.evalExpandAll(parts[0]);
-      IExpr exprDenominator = F.evalExpandAll(parts[1]);
-
-      final UnivPowerSeries<BigRational> ps =
-          AlgebraUtil.quotientPS(exprNumerator, exprDenominator, x);
+      // the JAS conversion multiplies the factors of a product itself; Expand of a product like
+      // (1-x)*(1-x^2)*...*(1-x^40) is much slower
+      UnivPowerSeries<BigRational> quotient = null;
+      try {
+        quotient = AlgebraUtil.quotientPS(parts[0], parts[1], x);
+      } catch (JASConversionException | ArithmeticException e) {
+        // the unexpanded form isn't convertible: try the expanded one
+      }
+      final UnivPowerSeries<BigRational> ps = quotient != null ? quotient
+          : AlgebraUtil.quotientPS(F.evalExpandAll(parts[0]), F.evalExpandAll(parts[1]), x);
       if (ps != null && !ps.isZERO()) {
         ASTSeriesData seriesData = new ASTSeriesData(x, x0, 0, n + expDenominator, expDenominator);
         // reversed order seems to be a bit faster

@@ -2776,11 +2776,39 @@ public class GraphFunctions {
     @Override
     public IExpr evalCatched(final IAST ast, EvalEngine engine) {
 
+      if (ast.isAST2() && GraphExpr.isTaggedEdge(ast.arg2())) {
+        // an edge with its tag, an undirected one either way round
+        GraphExpr<?> gex = getGraphExpr(ast.arg1());
+        if (gex != null) {
+          IExpr wanted = ast.arg2();
+          for (IExpr edge : GraphExpr.edgesToIExpr(gex.toData())[0]) {
+            if (edge.equals(wanted) || (edge.isAST(S.UndirectedEdge, 4)
+                && wanted.isAST(S.UndirectedEdge) && edge.first().equals(wanted.second())
+                && edge.second().equals(wanted.first()) && edge.getAt(3).equals(wanted.getAt(3)))) {
+              return S.True;
+            }
+          }
+        }
+        return S.False;
+      }
       if (ast.isAST2() && ast.arg2().isEdge()) {
         IAST edge = (IAST) ast.arg2();
         GraphExpr<?> gex = getGraphExpr(ast.arg1());
         if (gex != null) {
           Graph<IExpr, ?> g = gex.toData();
+          if (GraphExpr.hasTaggedEdges(g)) {
+            // an edge without a tag is no tagged edge
+            boolean directed = edge.isRuleAST() || edge.isAST(S.DirectedEdge);
+            for (IExpr e : GraphExpr.edgesToIExpr(g)[0]) {
+              if (e.argSize() == 2 && e.isAST(S.DirectedEdge) == directed
+                  && ((e.first().equals(edge.first()) && e.second().equals(edge.second()))
+                      || (!directed && e.first().equals(edge.second())
+                          && e.second().equals(edge.first())))) {
+                return S.True;
+              }
+            }
+            return S.False;
+          }
           return F.booleSymbol(g.containsEdge(edge.first(), edge.second()));
         }
       }
@@ -3390,9 +3418,17 @@ public class GraphFunctions {
    * find an eulerian cycle in the <code>graph</code> - a cycle traversing every edge exactly once.
    * The result is a list of cycles, holding the one that was found, and <code>{}</code> when the
    * graph has none. <code>FindEulerianCycle(graph, k)</code> asks for at most <code>k</code> of
-   * them; only one is produced.
+   * them and <code>FindEulerianCycle(graph, All)</code> for all of them.
    *
    * </blockquote>
+   *
+   * <p>
+   * The cycles start at the first vertex of <code>VertexList</code> which has an edge. Several
+   * cycles all begin with the edge to its first neighbour in <code>VertexList</code> order, so a
+   * rotation of a cycle and, in an undirected graph, its reverse are not counted again. In a graph
+   * with directed and undirected edges the cycles begin with the first directed edge leaving the
+   * first vertex which has one, so each cycle is found once and its reverse, which is not a cycle
+   * of the graph, is not needed.
    *
    * <p>
    * See
@@ -3405,7 +3441,7 @@ public class GraphFunctions {
    *
    * <pre>
    * <code>&gt;&gt; FindEulerianCycle(Graph({1 -&gt; 2, 2 -&gt; 3, 3 -&gt; 4, 4 -&gt; 1}))
-   * {{4-&gt;1,1-&gt;2,2-&gt;3,3-&gt;4}}
+   * {{1-&gt;2,2-&gt;3,3-&gt;4,4-&gt;1}}
    * </code>
    * </pre>
    *
@@ -3419,11 +3455,17 @@ public class GraphFunctions {
 
     @Override
     public IExpr evalCatched(final IAST ast, EvalEngine engine) {
+      int limit = 1;
       if (ast.isAST2()) {
         IExpr arg2 = ast.arg2();
-        if (!arg2.isInfinity() && arg2 != S.All && arg2.toIntDefault() < 1) {
-          // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+        if (arg2.isInfinity() || arg2 == S.All) {
+          limit = Integer.MAX_VALUE;
+        } else if (arg2.isInteger() && arg2.isPositive()) {
+          // more cycles than a machine integer counts are all of them
+          limit = arg2.toIntDefault(Integer.MAX_VALUE);
+        } else {
+          // The argument `2` in `1` is not a valid parameter.
+          return Errors.printMessage(ast.topHead(), "inv", F.List(ast, arg2), engine);
         }
       }
 
@@ -3432,15 +3474,285 @@ public class GraphFunctions {
         return F.NIL;
       }
 
-      GraphPath<IExpr, ?> path = eulerianCycle(gex);
-      if (path == null) {
+      GraphView view = GraphView.of(gex.toData());
+      if (view.isMixed()) {
+        return mixedCircuits(ast, view, limit, engine);
+      }
+      if (eulerianCycle(gex) == null) {
         // Graph is not Eulerian
         return F.CEmptyList;
       }
-      final List<IExpr> iList = path.getVertexList();
-      // a list of cycles holding the one that was found, as FindPostmanTour reports its tours
-      return F.list(
-          F.mapRange(0, iList.size() - 1, i -> F.DirectedEdge(iList.get(i), iList.get(i + 1))));
+      if (view.m == 0) {
+        return F.list(F.CEmptyList);
+      }
+      int start = 0;
+      while (view.out[start].length == 0) {
+        start++;
+      }
+      List<int[][]> cycles;
+      if (limit == 1) {
+        int[][] cycle = hierholzer(view, start, neighbourOrder(view, false));
+        if (!view.hasDirectedEdge()) {
+          // an undirected cycle is walked the other way round
+          reverse(cycle);
+        }
+        cycles = List.<int[][]>of(cycle);
+      } else {
+        int firstEdge = neighbourOrder(view, false)[start][0];
+        cycles = eulerianCircuits(view, start, firstEdge, neighbourOrder(view, true), limit,
+            HAMILTONIAN_SEARCH_NODES, engine);
+        if (cycles == null) {
+          // Iteration limit of `1` exceeded for `2`.
+          return Errors.printMessage(ast.topHead(), "itlim",
+              F.list(F.ZZ(HAMILTONIAN_SEARCH_NODES), ast), engine);
+        }
+      }
+      return walks(view, cycles);
+    }
+
+    private static IAST walks(GraphView view, List<int[][]> cycles) {
+      IASTAppendable result = F.ListAlloc(cycles.size());
+      for (int[][] cycle : cycles) {
+        result.append(GraphUtil.walkEdges(view, cycle[0], cycle[1]));
+      }
+      return result;
+    }
+
+    /**
+     * The Eulerian circuits of a graph with directed and undirected edges. A greedy walk may take
+     * an undirected edge in the direction which leaves no way back, so the circuits are searched
+     * with backtracking. They begin with the first directed edge leaving the first vertex which has
+     * one: every circuit walks that edge forward exactly once.
+     */
+    private static IExpr mixedCircuits(IAST ast, GraphView view, int limit, EvalEngine engine) {
+      if (!mixedEulerianCandidate(view)) {
+        return F.CEmptyList;
+      }
+      int[][] ascending = neighbourOrder(view, false);
+      for (int start = 0; start < view.n; start++) {
+        for (int e : ascending[start]) {
+          if (!view.undirected[e]) {
+            List<int[][]> cycles = eulerianCircuits(view, start, e,
+                limit == 1 ? ascending : neighbourOrder(view, true), limit,
+                HAMILTONIAN_SEARCH_NODES, engine);
+            if (cycles == null) {
+              // Iteration limit of `1` exceeded for `2`.
+              return Errors.printMessage(ast.topHead(), "itlim",
+                  F.list(F.ZZ(HAMILTONIAN_SEARCH_NODES), ast), engine);
+            }
+            return walks(view, cycles);
+          }
+        }
+      }
+      return F.CEmptyList;
+    }
+
+    /**
+     * The conditions a mixed graph with an Eulerian circuit meets: the vertices with edges are
+     * connected, every vertex has an even number of edge ends, and the undirected edges at a
+     * vertex can make up the difference of its directed in- and out-degrees.
+     */
+    private static boolean mixedEulerianCandidate(GraphView view) {
+      final int n = view.n;
+      int[] ends = new int[n];
+      int[] balance = new int[n];
+      int[] undirectedEnds = new int[n];
+      int[] parent = new int[n];
+      for (int v = 0; v < n; v++) {
+        parent[v] = v;
+      }
+      for (int e = 0; e < view.m; e++) {
+        int s = view.source[e];
+        int t = view.target[e];
+        ends[s]++;
+        ends[t]++;
+        if (s != t) {
+          if (view.undirected[e]) {
+            undirectedEnds[s]++;
+            undirectedEnds[t]++;
+          } else {
+            balance[s]++;
+            balance[t]--;
+          }
+        }
+        parent[find(parent, s)] = find(parent, t);
+      }
+      int root = -1;
+      for (int v = 0; v < n; v++) {
+        if (ends[v] == 0) {
+          continue;
+        }
+        if ((ends[v] & 1) != 0 || Math.abs(balance[v]) > undirectedEnds[v]) {
+          return false;
+        }
+        int r = find(parent, v);
+        if (root < 0) {
+          root = r;
+        } else if (root != r) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private static int find(int[] parent, int v) {
+      while (parent[v] != v) {
+        parent[v] = parent[parent[v]];
+        v = parent[v];
+      }
+      return v;
+    }
+
+    /**
+     * The edges leaving every vertex, ordered by the position of the neighbour in
+     * <code>VertexList</code>, ascending or descending, and parallel edges in <code>EdgeList</code>
+     * order.
+     */
+    private static int[][] neighbourOrder(GraphView view, boolean descending) {
+      int[][] order = new int[view.n][];
+      for (int v = 0; v < view.n; v++) {
+        final int vertex = v;
+        Integer[] edges = new Integer[view.out[v].length];
+        for (int i = 0; i < edges.length; i++) {
+          edges[i] = view.out[v][i];
+        }
+        java.util.Arrays.sort(edges, (a, b) -> {
+          int na = view.other(a, vertex);
+          int nb = view.other(b, vertex);
+          if (na != nb) {
+            return descending ? Integer.compare(nb, na) : Integer.compare(na, nb);
+          }
+          return Integer.compare(a, b);
+        });
+        order[v] = new int[edges.length];
+        for (int i = 0; i < edges.length; i++) {
+          order[v][i] = edges[i];
+        }
+      }
+      return order;
+    }
+
+    /**
+     * Hierholzer's algorithm from <code>start</code>, which leaves every vertex along the first
+     * unused edge of <code>order</code>.
+     *
+     * @return the circuit as <code>{vertices, edges}</code> in the direction of the walk
+     */
+    private static int[][] hierholzer(GraphView view, int start, int[][] order) {
+      final int m = view.m;
+      final boolean[] used = new boolean[m];
+      final int[] position = new int[view.n];
+      final int[] stackVertices = new int[m + 1];
+      final int[] stackEdges = new int[m + 1];
+      // the vertices and the edges they were reached by, in the order they are taken off the stack
+      final int[] poppedVertices = new int[m + 1];
+      final int[] poppedEdges = new int[m + 1];
+      int top = 0;
+      int popped = 0;
+      stackVertices[0] = start;
+      stackEdges[0] = -1;
+      while (top >= 0) {
+        final int v = stackVertices[top];
+        final int[] edges = order[v];
+        while (position[v] < edges.length && used[edges[position[v]]]) {
+          position[v]++;
+        }
+        if (position[v] < edges.length) {
+          final int e = edges[position[v]++];
+          used[e] = true;
+          top++;
+          stackVertices[top] = view.other(e, v);
+          stackEdges[top] = e;
+        } else {
+          poppedVertices[popped] = v;
+          poppedEdges[popped] = stackEdges[top];
+          popped++;
+          top--;
+        }
+      }
+      // the popped vertices in reverse order are the walk; a popped vertex was reached by its
+      // edge from the vertex popped after it
+      int[] vertices = new int[m + 1];
+      int[] edges = new int[m];
+      for (int i = 0; i <= m; i++) {
+        vertices[i] = poppedVertices[m - i];
+      }
+      for (int i = 0; i < m; i++) {
+        edges[i] = poppedEdges[m - 1 - i];
+      }
+      return new int[][] {vertices, edges};
+    }
+
+    /** Reverse the vertices and the edges of a circuit <code>{vertices, edges}</code>. */
+    private static void reverse(int[][] cycle) {
+      for (int[] array : cycle) {
+        for (int i = 0, j = array.length - 1; i < j; i++, j--) {
+          int temp = array[i];
+          array[i] = array[j];
+          array[j] = temp;
+        }
+      }
+    }
+
+    /**
+     * At most <code>limit</code> Eulerian circuits from <code>start</code> which begin with
+     * <code>firstEdge</code>, by backtracking along the edges in the given <code>order</code>.
+     *
+     * @return the circuits as <code>{vertices, edges}</code> pairs, or <code>null</code> if the
+     *         search passed <code>maxNodes</code> steps before it found <code>limit</code> of them
+     */
+    private static List<int[][]> eulerianCircuits(GraphView view, int start, int firstEdge,
+        int[][] order, int limit, long maxNodes, EvalEngine engine) {
+      final List<int[][]> result = new ArrayList<int[][]>();
+      final int m = view.m;
+      final boolean[] used = new boolean[m];
+      final int[] walk = new int[m + 1];
+      final int[] walkEdges = new int[m];
+      walk[0] = start;
+      walkEdges[0] = firstEdge;
+      walk[1] = view.other(firstEdge, start);
+      used[firstEdge] = true;
+      // an explicit stack of the next edge position to try at each depth
+      final int[] next = new int[m + 1];
+      int depth = 1;
+      long nodes = 0;
+      while (depth >= 1 && result.size() < limit) {
+        if ((++nodes & 0x3FF) == 0) {
+          engine.checkTimeLimit();
+        }
+        if (nodes > maxNodes) {
+          return null;
+        }
+        final int v = walk[depth];
+        if (depth == m) {
+          if (v == start) {
+            result.add(new int[][] {walk.clone(), walkEdges.clone()});
+          }
+        } else {
+          final int[] edges = order[v];
+          int i = next[depth];
+          while (i < edges.length && used[edges[i]]) {
+            i++;
+          }
+          if (i < edges.length) {
+            final int e = edges[i];
+            next[depth] = i + 1;
+            used[e] = true;
+            walkEdges[depth] = e;
+            walk[depth + 1] = view.other(e, v);
+            next[depth + 1] = 0;
+            depth++;
+            continue;
+          }
+        }
+        // step back: release the edge which led here
+        next[depth] = 0;
+        depth--;
+        if (depth >= 1) {
+          used[walkEdges[depth]] = false;
+        }
+      }
+      return result;
     }
 
     @Override

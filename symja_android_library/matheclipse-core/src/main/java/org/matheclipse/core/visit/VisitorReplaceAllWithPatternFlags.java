@@ -24,7 +24,9 @@ public class VisitorReplaceAllWithPatternFlags extends VisitorReplaceAll {
   private IExpr visitPatternObject(IPatternObject element) {
     IExpr temp = fFunction.apply(element);
     if (temp.isPresent()) {
-      if (temp.isOneIdentityAST()) {
+      // as in IPatternMap#setValue() only a built-in wrapper is dropped; a value g(1) of a
+      // OneIdentity symbol g is the matched expression itself, so x_?NumberQ tests g(1), not 1
+      if (temp.isOneIdentityAST() && temp.head().isBuiltInSymbol()) {
         return temp.first();
       }
     }

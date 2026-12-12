@@ -1,6 +1,8 @@
 package org.matheclipse.core.eval;
 
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ComplexNum;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -50,6 +52,40 @@ public final class MachineUnderflow {
   /** Whether a machine result is zero or subnormal. */
   public static boolean isBelowNormal(double result) {
     return Math.abs(result) < Double.MIN_NORMAL;
+  }
+
+  /**
+   * Report the <code>product</code> of the numbers <code>x</code> and <code>y</code> to the current
+   * engine, if it is a machine underflow: two machine numbers which aren't zero have a subnormal
+   * product or <code>0.0</code>.
+   *
+   * @return <code>product</code>
+   */
+  public static <T extends IExpr> T checkProduct(final IExpr x, final IExpr y, final T product) {
+    final double p = machineMagnitude(product);
+    if (isBelowNormal(p)) {
+      final double a = machineMagnitude(x);
+      final double b = machineMagnitude(y);
+      if (a != 0.0 && b != 0.0 && Double.isFinite(a) && Double.isFinite(b)) {
+        EvalEngine.get().machineUnderflow().report(F.Times(x, y), p == 0.0);
+      }
+    }
+    return product;
+  }
+
+  /**
+   * The larger magnitude of the real and imaginary part of a machine real or complex number, or
+   * <code>NaN</code> for anything else.
+   */
+  private static double machineMagnitude(final IExpr x) {
+    if (x instanceof Num) {
+      return Math.abs(((Num) x).doubleValue());
+    }
+    if (x instanceof ComplexNum) {
+      final ComplexNum z = (ComplexNum) x;
+      return Math.max(Math.abs(z.reDoubleValue()), Math.abs(z.imDoubleValue()));
+    }
+    return Double.NaN;
   }
 
   /** Whether a message is <code>General::munfl</code>. */
@@ -115,16 +151,18 @@ public final class MachineUnderflow {
    * @return <code>false</code> if the message wasn't printed
    */
   boolean print(String text) {
-    // Off(General::stop) switches the limit off: every message is printed
-    final boolean limited = !fEngine.isMessageDisabled("General", "stop");
+    // Off(General::stop) and Quiet(expr, General::stop) switch the limit off: every message is
+    // printed
+    final boolean limited = !fEngine.isMessageDisabled("General", "stop")
+        && !Errors.isQuietedByName(S.General, "stop");
     if (++fPrinted > MESSAGE_LIMIT && limited) {
       return false;
     }
     Errors.notifyMessage(S.General, "munfl", fEngine);
-    Errors.logMessage("General", text, fEngine);
+    Errors.logMessage(S.General, "munfl", text, fEngine);
     if (fPrinted == MESSAGE_LIMIT && limited) {
       Errors.notifyMessage(S.General, "stop", fEngine);
-      Errors.logMessage("General",
+      Errors.logMessage(S.General, "stop",
           "Further output of General::munfl will be suppressed during this calculation.", fEngine);
     }
     return true;

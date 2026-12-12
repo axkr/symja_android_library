@@ -287,8 +287,11 @@ final class NIntegrateBoxes {
 
   /**
    * Whether the integrand agrees with the radial <code>g(r)</code> just inside and outside each
-   * jump of <code>g</code>, in several directions: a cut-off which is not a ball, like
-   * <code>Boole(x + y <= 1)</code>, agrees with a ball at points well inside or outside of it.
+   * jump of <code>g</code> and between the jumps, in several directions: a cut-off which is not a
+   * ball, like <code>Boole(x + y <= 1)</code>, agrees with a ball at points well inside or outside
+   * of it. A thin region, like <code>Boole(x^2 + 3*y^2 < 0.1 && x > 0.3)</code>, lies between two
+   * jumps close together, and the samples next to them see 0 on both sides; so at least one sample
+   * has to be one where <code>g</code> doesn't vanish.
    */
   private static boolean isRadialAtJumps(IExpr integrand, IAST variables, IAST[] iterators,
       IExpr g, ISymbol r, double corner, EvalEngine engine) {
@@ -302,37 +305,48 @@ final class NIntegrateBoxes {
       directions[2][i] = 0.3 + 0.7 * ((i * 37) % 11) / 10.0;
       directions[3][i] = i == n - 1 ? 1.0 : 0.4 / (i + 1);
     }
-    int checked = 0;
+    List<Double> radii = new ArrayList<Double>();
+    double previous = 0.0;
     for (double jump : jumps) {
+      for (double factor : JUMP_FACTORS) {
+        radii.add(jump * factor);
+      }
+      // inside the piece before the jump
+      radii.add(0.5 * (previous + jump));
+      previous = jump;
+    }
+    int checked = 0;
+    boolean nonzero = false;
+    for (double radius : radii) {
+      double onAxis = engine.evalQuiet(F.N(F.subst(g, r, F.num(radius)))).evalfNaN();
+      boolean nonzeroAtRadius = Double.isFinite(onAxis) && onAxis != 0.0;
       for (double[] direction : directions) {
         double norm = 0.0;
         for (double c : direction) {
           norm += c * c;
         }
         norm = Math.sqrt(norm);
-        for (double factor : JUMP_FACTORS) {
-          double radius = jump * factor;
-          double[] point = new double[n];
-          boolean inside = true;
-          for (int i = 0; i < n && inside; i++) {
-            point[i] = radius * direction[i] / norm;
-            double half = Math.max(Math.abs(iterators[i].arg2().evalfNaN()),
-                Math.abs(iterators[i].arg3().evalfNaN()));
-            inside = point[i] <= half;
+        double[] point = new double[n];
+        boolean inside = true;
+        for (int i = 0; i < n && inside; i++) {
+          point[i] = radius * direction[i] / norm;
+          double half = Math.max(Math.abs(iterators[i].arg2().evalfNaN()),
+              Math.abs(iterators[i].arg3().evalfNaN()));
+          inside = point[i] <= half;
+        }
+        if (!inside) {
+          continue;
+        }
+        for (double[] sign : signs) {
+          if (!isRadialAt(integrand, variables, g, r, point, sign, engine)) {
+            return false;
           }
-          if (!inside) {
-            continue;
-          }
-          for (double[] sign : signs) {
-            if (!isRadialAt(integrand, variables, g, r, point, sign, engine)) {
-              return false;
-            }
-            checked++;
-          }
+          checked++;
+          nonzero |= nonzeroAtRadius;
         }
       }
     }
-    return checked > 0;
+    return checked > 0 && nonzero;
   }
 
   /** Are all ranges finite. */

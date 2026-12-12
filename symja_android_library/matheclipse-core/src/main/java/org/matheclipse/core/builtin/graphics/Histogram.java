@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin.graphics;
 import java.math.BigInteger;
 import java.util.Arrays;
 import org.hipparchus.stat.descriptive.moment.StandardDeviation;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -16,6 +17,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.ISymbol;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 /**
@@ -28,12 +30,78 @@ public class Histogram extends AbstractChart {
 
   public Histogram() {}
 
+  /** A bin specification which can be used. */
+  public static final int BINS_VALID = 0;
+
+  /** A bin specification which leaves the call unevaluated. */
+  public static final int BINS_UNEVALUATED = 1;
+
+  /** A bin specification which is replaced by automatic bins. */
+  public static final int BINS_AUTOMATIC = 2;
+
+  /** The names of the rules for the number of bins and of the height specifications. */
+  private static final java.util.Set<String> BIN_NAMES = java.util.Set.of("Sturges", "Scott",
+      "FreedmanDiaconis", "Knuth", "Wand", "Log", "Count", "Probability", "PDF", "CDF",
+      "SurvivalFunction", "HazardFunction", "CumulativeCount", "SurvivalCount", "ProbabilityDensity",
+      "Intensity", "LogCount", "LogProbability", "LogCDF", "LogPDF", "Raw", "Relative");
+
+  /**
+   * Check the bin specification of a histogram: a non-positive number of bins or a list which is
+   * none of <code>{dx}</code>, <code>{{b1, b2, ...}}</code> and <code>{min, max, dx}</code> leaves
+   * the call unevaluated, any other unknown form is replaced by automatic bins. Both print the
+   * message <code>hbins</code>.
+   *
+   * @return {@link #BINS_VALID}, {@link #BINS_UNEVALUATED} or {@link #BINS_AUTOMATIC}
+   */
+  public static int checkBinSpecification(ISymbol head, IExpr bspec, EvalEngine engine) {
+    int kind;
+    if (bspec == S.Automatic || bspec.isRuleAST()
+        || (bspec.isString() && BIN_NAMES.contains(bspec.toString())) || bspec.isFunction()) {
+      return BINS_VALID;
+    }
+    if (bspec.isList2() && (bspec.first().isString("Log") || bspec.first().isString("Raw"))) {
+      // a bin specification on a logarithmic scale or on the raw values
+      return BINS_VALID;
+    }
+    if (bspec.isList1() && bspec.first().isEmptyList()) {
+      // no bin edges at all leave the choice to the automatic bins
+      return BINS_AUTOMATIC;
+    }
+    if (bspec.isInteger()) {
+      kind = bspec.isPositive() ? BINS_VALID : BINS_UNEVALUATED;
+    } else if (bspec.isList()) {
+      IAST list = (IAST) bspec;
+      boolean valid;
+      if (list.isList1()) {
+        IExpr first = list.first();
+        valid = first.isList() ? first.argSize() > 0 && ((IAST) first).forAll(IExpr::isReal)
+            : first.isReal() && first.isPositive();
+      } else if (list.isList3()) {
+        valid = list.forAll(IExpr::isReal) && list.arg3().isPositive();
+      } else {
+        valid = false;
+      }
+      kind = valid ? BINS_VALID : BINS_UNEVALUATED;
+    } else {
+      kind = BINS_AUTOMATIC;
+    }
+    if (kind != BINS_VALID) {
+      // The bin specification `1` cannot be used to determine either how many or which bins to
+      // use.
+      Errors.printMessage(head, "hbins", F.list(bspec), engine);
+    }
+    return kind;
+  }
+
   @Override
   @SuppressFBWarnings(value = "FE_FLOATING_POINT_EQUALITY",
       justification = "a scale of exactly 1.0 keeps the integer counts")
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
     if (argSize < 1) {
+      return F.NIL;
+    }
+    if (argSize >= 2 && checkBinSpecification(S.Histogram, ast.arg2(), engine) == BINS_UNEVALUATED) {
       return F.NIL;
     }
 
@@ -331,7 +399,7 @@ public class Histogram extends AbstractChart {
    * between <code>min</code> and <code>max</code>, counted on edges which are multiples of the
    * width. Integer data isn't binned finer than 1.
    */
-  private static double sturgesWidth(double[] values, double min, double max, int n) {
+  public static double sturgesWidth(double[] values, double min, double max, int n) {
     int bins = 64 - Long.numberOfLeadingZeros(n - 1L) + 1;
     boolean integerData = allMultiples(values, 1.0);
     double width = roundNumberAbove(max - min);

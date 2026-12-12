@@ -304,8 +304,9 @@ public class Config {
   public static boolean EVAL_EPOCH_VALIDATE = Boolean.getBoolean("symja.evalEpoch.validate");
 
   /**
-   * Set to <code>false</code> to multiply two sums of monomials in <code>Expand</code> term by
-   * term, instead of with the heap on packed exponent vectors.
+   * Set to <code>false</code> to multiply two sums of monomials and to raise a sum of monomials to
+   * a power in <code>Expand</code> term by term, instead of on packed exponent vectors (with the
+   * heap or the multinomial theorem). The term by term result isn't stamped as evaluated.
    *
    * @see org.matheclipse.core.eval.SparsePolynomialProduct
    */
@@ -480,9 +481,10 @@ public class Config {
 
   /**
    * The double tolerance used to determine if a value is printed as 0.0 in output formatting. For
-   * example {@link OutputFormFactory}
+   * example {@link OutputFormFactory}. The default <code>0.0</code> prints only a zero as 0.0: a
+   * small number like <code>1.0*10^-200</code> is shown with its value.
    */
-  public static double ZERO_IN_OUTPUT_FORMAT = 1.0e-100;
+  public static double ZERO_IN_OUTPUT_FORMAT = 0.0;
 
   /**
    * The default value of {@link OutputFormFactory}#fIgnoreNewLine,

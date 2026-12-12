@@ -486,8 +486,9 @@ public class D extends AbstractFunctionOptionEvaluator {
         return ast.foldLeft((x, y) -> engine.evaluateNIL(F.D(x, y)), fx, 2);
       }
       IExpr x = ast.arg2();
-      if (fx.isAST(S.Equal)) {
-        return fx.mapThread(F.D(F.Slot1, x), 1);
+      if (fx.isAST(S.Equal) || fx.isRuleAST()) {
+        // differentiate both sides of an equation or a rule; RuleDelayed holds its right side
+        return ((IAST) fx).mapThreadEvaled(engine, F.ast(fx.head(), 2), ast, 1);
       }
 
       if (!(isDerivativeVariable(x) || x.isList())) {
@@ -536,6 +537,10 @@ public class D extends AbstractFunctionOptionEvaluator {
       if (x.isList()) {
         // D[fx_, {...}]
         IAST xList = (IAST) x;
+        if (xList.isEmpty()) {
+          // no differentiation at all
+          return fx;
+        }
         if (xList.isAST1() && xList.arg1().isListOfLists()) {
           IAST subList = (IAST) xList.arg1();
           IASTAppendable result = F.ListAlloc(subList.size());
@@ -668,6 +673,10 @@ public class D extends AbstractFunctionOptionEvaluator {
           }
           // Multiple derivative specifier `1` does not have the form {variable, n} where n is a
           // symbolic expression or a non-negative integer.
+          return Errors.printMessage(ast.topHead(), "dvar", F.list(xList), engine);
+        }
+        if (xList.argSize() > 2) {
+          // a specifier like {x, 1, 2} has too many elements
           return Errors.printMessage(ast.topHead(), "dvar", F.list(xList), engine);
         }
         return F.NIL;

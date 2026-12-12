@@ -384,6 +384,20 @@ public class FourierTest extends ExprEvaluatorTestCase {
             + " {-1.12132,I*(-1.70711),-1.70711,I*1.70711},\n"//
             + " {-1.12132,1.70711,1.70711,1.70711},\n"//
             + " {-2.82843,0.0,0.0,0.0}}");
+    // without a length the partitions of ShortTimeFourier
+    check("Map(Dimensions(SpectrogramArray(N(Range(#)))) &, {16, 100, 300})", //
+        "{{6,8},{20,16},{28,32}}");
+    // with a given length the partitions also start at every third of it, rounded
+    check("{Dimensions(SpectrogramArray(N(Range(20)), 9)), "
+        + "Dimensions(SpectrogramArray(N(Range(20)), 5)), Dimensions(SpectrogramArray(N(Range(9)), 2))}", //
+        "{{7,9},{10,5},{9,2}}");
+    check("Chop(SpectrogramArray({1., 0., -1., 2., 0., 1.}, 3))", //
+        "{{0,1.5+I*(-0.866025),1.5+I*0.866025},{1.0,-0.5+I*2.59808,-0.5+I*(-2.59808)},"
+            + "{1.0,-2.0+I*(-1.73205),-2.0+I*1.73205},{3.0,1.5+I*0.866025,1.5+I*(-0.866025)},"
+            + "{2.0,-1.0,-1.0},{3.0,\n0,0}}");
+    // a partition longer than the data
+    check("SpectrogramArray({1., 2., 3.}, 4)", //
+        "SpectrogramArray({1.0,2.0,3.0},4)");
     check("SpectrogramArray(d1, 4,2) // MatrixForm ", //
         "{{0.414214,1.0,-2.41421,1.0},\n"//
             + " {-1.0,-1.0+I*(-1.41421),-1.0,-1.0+I*1.41421},\n"//

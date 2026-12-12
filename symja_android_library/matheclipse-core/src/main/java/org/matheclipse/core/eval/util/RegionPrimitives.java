@@ -1936,4 +1936,18 @@ public class RegionPrimitives {
   public static IExpr normalizedRegion(IExpr region) {
     return MeshFunctions.normalizeRegion(unwrapRegion(region));
   }
+
+  /**
+   * The measures of the regions of the list in <code>Area({r1, r2, ...})</code>,
+   * <code>Perimeter(...)</code> or <code>Volume(...)</code>, one for each region.
+   *
+   * @return {@link F#NIL} if the argument is no list of regions
+   */
+  public static IExpr measuresOfRegionList(IAST ast, EvalEngine engine) {
+    if (ast.argSize() == 1 && ast.arg1().isList()
+        && ((IAST) ast.arg1()).forAll(region -> region.isAST() && !region.isList())) {
+      return engine.evaluate(((IAST) ast.arg1()).map(region -> F.unaryAST1(ast.head(), region)));
+    }
+    return F.NIL;
+  }
 }

@@ -118,6 +118,16 @@ public class PatternMatcherAndEvaluator extends PatternMatcher implements Extern
   private transient boolean fRightHandSidePlanRefused;
 
   /**
+   * The slots which a complete match of the left-hand side binds, or {@link #ALL_SLOTS} if every
+   * slot is bound; <code>null</code> until it is first needed. See
+   * {@link #isMatchComplete(IPatternMap)}.
+   */
+  private transient int[] fRequiredSlots;
+
+  /** Marker of {@link #fRequiredSlots}: a complete match binds every slot. */
+  private static final int[] ALL_SLOTS = new int[0];
+
+  /**
    * Substitute the pattern values into the right-hand-side of this rule.
    *
    * <p>
@@ -276,14 +286,14 @@ public class PatternMatcherAndEvaluator extends PatternMatcher implements Extern
     if (!(fRightHandSide.isCondition() || fRightHandSide.isBlockModuleOrWithCondition())) {
       return true;
     }
-    if (!patternMap.isAllPatternsAssigned()) {
+    if (!isMatchComplete(patternMap)) {
       return true;
     }
 
     final boolean flatOrOrderless = fLhsPatternExpr.isFlatAST() || fLhsPatternExpr.isOrderlessAST();
     IAST bindings = null;
     if (flatOrOrderless) {
-      bindings = F.List(patternMap.copyPattern());
+      bindings = F.List(bindingValues(patternMap));
       if (engine.isFailedCondition(fRightHandSide, bindings)) {
         // a flat and orderless match reaches the same bindings on several ways, and the condition
         // decides the same for all of them
@@ -363,6 +373,112 @@ public class PatternMatcherAndEvaluator extends PatternMatcher implements Extern
       org.matheclipse.core.patternmatching.ruleindex.RuleDispatchStats.rhsConditionHeld();
     }
     return matched;
+  }
+
+  /**
+   * The values of the slots, as the key of a failed condition: a slot of an alternative which did
+   * not match has no value and gets <code>Missing("UnboundPatternSlot")</code>.
+   */
+  private static IExpr[] bindingValues(IPatternMap patternMap) {
+    IExpr[] values = patternMap.copyPattern();
+    for (int i = 0; i < values.length; i++) {
+      if (values[i] == null) {
+        values[i] = F.Missing(F.stringx("UnboundPatternSlot"));
+      }
+    }
+    return values;
+  }
+
+  /**
+   * Whether the left-hand side has been matched as far as a complete match binds it, so that the
+   * condition of the right-hand side can be decided. A pattern which stands only inside an
+   * <code>Alternatives</code> or an <code>Except</code> is not bound by every complete match: of
+   * <code>x : (_a | _b)</code> one alternative stays unbound, and the pattern of
+   * <code>Except(_b)</code> never is. Without this a rule such as
+   * <code>x : (_a | _b) :&gt; (rhs /; test)</code> never decided its test and returned the
+   * <code>Condition</code> itself.
+   */
+  private boolean isMatchComplete(IPatternMap patternMap) {
+    if (patternMap.isAllPatternsAssigned()) {
+      return true;
+    }
+    int[] required = fRequiredSlots;
+    if (required == null) {
+      required = requiredSlots(patternMap);
+      fRequiredSlots = required;
+    }
+    if (required == ALL_SLOTS) {
+      return false;
+    }
+    for (int slot : required) {
+      if (patternMap.getValue(slot) == null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private int[] requiredSlots(IPatternMap patternMap) {
+    if (fLhsPatternExpr == null) {
+      return ALL_SLOTS;
+    }
+    java.util.BitSet required = new java.util.BitSet();
+    // [0]: an Alternatives or Except was found, [1]: a named pattern has no slot
+    boolean[] state = new boolean[2];
+    collectRequiredSlots(fLhsPatternExpr, patternMap, required, state);
+    if (!state[0] || state[1]) {
+      // without Alternatives or Except a complete match binds every slot; and a pattern whose
+      // slot is not known keeps the strict test
+      return ALL_SLOTS;
+    }
+    return required.stream().toArray();
+  }
+
+  /**
+   * Collect the slots of the patterns outside of any <code>Alternatives</code> or
+   * <code>Except</code>, also inside the pattern of a <code>name : pattern</code>. A slot is found
+   * by the symbol of its pattern, an unnamed one by the pattern object.
+   */
+  private static void collectRequiredSlots(IExpr expr, IPatternMap patternMap,
+      java.util.BitSet required, boolean[] state) {
+    if (expr instanceof IPatternObject) {
+      final ISymbol symbol = ((IPatternObject) expr).getSymbol();
+      final int slot = patternMap.indexOf(symbol != null ? symbol : expr);
+      if (slot >= 0) {
+        required.set(slot);
+      } else if (symbol != null) {
+        state[1] = true;
+      }
+      if (expr instanceof org.matheclipse.core.expression.PatternNested) {
+        collectRequiredSlots(
+            ((org.matheclipse.core.expression.PatternNested) expr).getPatternExpr(), patternMap,
+            required, state);
+      }
+      return;
+    }
+    if (!expr.isAST()) {
+      return;
+    }
+    if (expr.isAlternatives() || expr.isExcept()) {
+      state[0] = true;
+      return;
+    }
+    final IAST ast = (IAST) expr;
+    if (ast.isAST(S.Pattern, 3) && ast.arg1().isSymbol()) {
+      // a pattern still written as Pattern(name, p)
+      final int slot = patternMap.indexOf(ast.arg1());
+      if (slot >= 0) {
+        required.set(slot);
+      } else {
+        state[1] = true;
+      }
+      collectRequiredSlots(ast.arg2(), patternMap, required, state);
+      return;
+    }
+    collectRequiredSlots(ast.head(), patternMap, required, state);
+    for (IExpr arg : ast) {
+      collectRequiredSlots(arg, patternMap, required, state);
+    }
   }
 
   @Override

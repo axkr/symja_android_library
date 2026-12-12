@@ -108,6 +108,28 @@ public class SumTest extends ExprEvaluatorTestCase {
    * of <code>-1</code>.
    */
   @Test
+  public void testSumEvaluatesIteratorBoundsFirst() {
+    // the summand is evaluated term by term once the bound is known to be a number
+    check("Sum(k*Coefficient(4*y^3 + y^2 + 7*y, y, k), {k, 1, Exponent(4*y^3 + y^2 + 7*y, y)})", //
+        "21");
+    check("Function(q, Sum(j*Coefficient(q, z, j), {j, 1, Exponent(q, z)}))[z^4 - 2*z]", //
+        "2");
+    // the list of values of the iterator is evaluated first
+    check("lst(n_) := Table(Range(k), {k, n}); Sum((-1)^Length(s), {s, lst(5)})", //
+        "-1");
+    check("Sum(Length(s)*a, {s, ConstantArray({1, 2}, 3)})", //
+        "6*a");
+    // a bound with an outer iterator variable stays symbolic until that variable has a value
+    check("Sum(Length(Range(j)), {i, 1, 3}, {j, 1, i})", //
+        "10");
+    // the global value of an outer iterator variable doesn't leak into an inner bound
+    check("ib1 = 10; mb1 := ib1; Sum(1, {ib1, 1, 3}, {j, 1, mb1})", //
+        "6");
+    check("ib2 = 7; hb2() := 2*ib2; Sum(j, {ib2, 1, 2}, {j, 1, hb2()})", //
+        "13");
+  }
+
+  @Test
   public void testSumIteratorMustBeListOrSymbol() {
     check("Sum(x,3)", "Sum(x,3)");
     check("Sum(1,2)", "Sum(1,2)");
@@ -1121,5 +1143,19 @@ public class SumTest extends ExprEvaluatorTestCase {
         "(-(-1)^(1+m)*(1+m)*Binomial(n,1+m))/n");
     check("Sum(Pochhammer(a,k)/k!,{k,0,n})", //
         "((1+n)*Pochhammer(a,1+n))/(a*(1+n)!)");
+  }
+
+  /** A binomial with an index-dependent argument is summed term by term for numeric bounds. */
+  @Test
+  public void testSumBinomialTermByTerm() {
+    // Binomial(-1,0) is 1, although Binomial(k-1,k) is 0 for a symbolic k
+    check("Sum(Binomial(k-1,k), {k,0,0})", //
+        "1");
+    check("Sum(Binomial(j-3,j)*2^j, {j,0,4})", //
+        "1");
+    check("Table(Sum(Binomial(2*n+k-1,k)*Binomial(2*n+k,n-k), {k,0,n}), {n,0,4})", //
+        "{1,4,36,370,4012}");
+    check("Sum(Multinomial(k-1,1-k), {k,0,2})", //
+        "1");
   }
 }

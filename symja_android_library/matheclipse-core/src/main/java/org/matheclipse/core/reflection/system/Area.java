@@ -30,6 +30,10 @@ public class Area extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
+    IExpr measures = RegionPrimitives.measuresOfRegionList(originalAST, engine);
+    if (measures.isPresent()) {
+      return measures;
+    }
     return RegionPrimitives.applyMeasureOptions(measure(ast, argSize, options, engine), options,
         engine);
   }

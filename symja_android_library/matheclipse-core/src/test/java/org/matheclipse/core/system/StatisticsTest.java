@@ -157,6 +157,9 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testMean() {
+    // the column means of a sparse array, as of its normal form
+    check("{Mean(SparseArray({{1,2},{3,5}})), Mean(SparseArray({{1,0,2},{0,0,6}}))}", //
+        "{{2,7/2},{1/2,0,4}}");
 
     // 2,2,2 tensor
     check("Mean({{{a,b},{c,d}},{{e,f},{g,h}}})", //
@@ -1196,5 +1199,65 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
     check("h = MannWhitneyTest({{2, 3, 5}, {4.5, 6, 9}}, 0, \"HypothesisTestData\", "
         + "AlternativeHypothesis -> \"Less\"); {Head(h), h(\"TestStatistic\"), h(\"PValue\")}", //
         "{HypothesisTestData,1.0,0.05}");
+  }
+
+  @Test
+  public void testDistributionDomain() {
+    // continuous: the interval from the conditions of the density
+    check("{DistributionDomain(NormalDistribution(m, s)), DistributionDomain(ExponentialDistribution(3)), "
+        + "DistributionDomain(UniformDistribution({-2, 5}))}", //
+        "{Interval({-Infinity,Infinity}),Interval({0,Infinity}),Interval({-2,5})}");
+    check("{DistributionDomain(WeibullDistribution(u, v, w)), DistributionDomain(VonMisesDistribution(w, 2)), "
+        + "DistributionDomain(BetaDistribution(1/2, 4))}", //
+        "{Interval({w,Infinity}),Interval({-Pi+w,Pi+w}),Interval({0,1})}");
+    // the parameter assumptions u < w < v order the bounds
+    check("DistributionDomain(TriangularDistribution({u, v}, w))", //
+        "Interval({u,v})");
+    // adjacent pieces of the density join to one interval
+    check("DistributionDomain(BatesDistribution(4, {u, v}))", //
+        "Interval({u,v})");
+    // discrete: the span of the integer values
+    check("{DistributionDomain(BinomialDistribution(4, 1/5)), DistributionDomain(PoissonDistribution(7)), "
+        + "DistributionDomain(BinomialDistribution(k, q))}", //
+        "{0;;4,0;;Infinity,0;;k}");
+    check("{DistributionDomain(HypergeometricDistribution(3, 5, 9)), DistributionDomain(SkellamDistribution(2, 5)), "
+        + "DistributionDomain(BernoulliDistribution(1/4)), Head(DistributionDomain(BernoulliDistribution(1/4)))}", //
+        "{0;;3,-Infinity;;Infinity,0;;1,Span}");
+    check("DistributionDomain(HypergeometricDistribution(u, v, w))", //
+        "Max(0,u+v-w);;Min(u,v)");
+    // a truncation cuts the domain to the truncation range
+    check("{DistributionDomain(TruncatedDistribution({2, Infinity}, PoissonDistribution(1))), "
+        + "DistributionDomain(TruncatedDistribution({-1/2, 7/2}, BinomialDistribution(6, 1/3))), "
+        + "DistributionDomain(TruncatedDistribution({-1, 3}, ExponentialDistribution(2)))}", //
+        "{2;;Infinity,0;;3,Interval({0,3})}");
+    // the range of the function on the domain of a continuous distribution
+    check("{DistributionDomain(TransformedDistribution(Exp(y), Distributed(y, NormalDistribution(1, 2)))), "
+        + "DistributionDomain(TransformedDistribution(3*y - 1, Distributed(y, UniformDistribution({0, 2}))))}", //
+        "{Interval({0,Infinity}),Interval({-1,5})}");
+    check("DistributionDomain(TransformedDistribution(y + 2, Distributed(y, PoissonDistribution(3))))", //
+        "DistributionDomain(TransformedDistribution(2+y,Distributed(y,PoissonDistribution(\n"
+            + "3))))");
+    check("{DistributionDomain(MixtureDistribution({1, 3}, {PoissonDistribution(2), BinomialDistribution(6, 1/2)})), "
+        + "DistributionDomain(MixtureDistribution({1, 1}, {UniformDistribution({0, 1}), UniformDistribution({3, 4})}))}", //
+        "{0;;Infinity,Interval({0,4})}");
+    // categories, empirical values and multivariate distributions
+    check("{DistributionDomain(CategoricalDistribution({r, g, b}, {2, 1, 1})), "
+        + "DistributionDomain(CategoricalDistribution({r, g, b}, {1, 2, 1})), "
+        + "DistributionDomain(EmpiricalDistribution({4, 2, 4, 9}))}", //
+        "{{r,g,b},{r,g,b},{2,4,9}}");
+    check("DistributionDomain(ProductDistribution(GammaDistribution(2, 3), GeometricDistribution(1/3)))", //
+        "{Interval({0,Infinity}),0;;Infinity}");
+    check("DistributionDomain(MultinormalDistribution({1, 2, 3}, IdentityMatrix(3)))", //
+        "{Interval({-Infinity,Infinity}),Interval({-Infinity,Infinity}),Interval({-Infinity,Infinity})}");
+    check("{DistributionDomain(MultinomialDistribution(5, {1/4, 3/4})), "
+        + "DistributionDomain(DirichletDistribution({2, 1, 1, 4}))}", //
+        "{{0;;5,0;;5},{Interval({0,1}),Interval({0,1}),Interval({0,1})}}");
+    // no distribution, invalid parameters, wrong argument counts
+    check("{DistributionDomain(z), DistributionDomain(SkellamDistribution(2, -3))}", //
+        "{DistributionDomain(z),DistributionDomain(SkellamDistribution(2,-3))}");
+    check("Check(DistributionDomain(NormalDistribution(1, -2)), failed)", //
+        "failed");
+    check("{Check(DistributionDomain(), failed), Check(DistributionDomain(PoissonDistribution(2), 3), failed)}", //
+        "{failed,failed}");
   }
 }

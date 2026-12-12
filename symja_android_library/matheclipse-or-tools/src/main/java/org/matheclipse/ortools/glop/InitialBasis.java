@@ -325,7 +325,7 @@ public final class InitialBasis {
     for (int col = 0; col < firstSlack; ++col) {
       for (int i = compactMatrix.columnStart(col); i < compactMatrix.columnStart(col + 1); ++i) {
         final int row = compactMatrix.entryRow(i);
-        if (available[row] && available[col]) {
+        if (available[firstSlack + row] && available[col]) {
           residualPattern.addEntry(row, col);
         }
       }

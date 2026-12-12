@@ -403,7 +403,7 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
     } else {
       option = new IExpr[optionSymbols.length];
       argSize = AbstractFunctionEvaluator.determineOptions(option, ast, ast.argSize(),
-          expectedArgSize(ast), optionSymbols, engine);
+          expectedArgSize(ast), optionSymbols, emptyOptionListPosition(), engine);
     }
     return evaluate(ast, argSize, option, engine, ast);
     // CPD-ON

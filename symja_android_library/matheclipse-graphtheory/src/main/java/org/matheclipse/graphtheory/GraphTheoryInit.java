@@ -143,6 +143,31 @@ public class GraphTheoryInit {
     S.VertexDelete.setEvaluator(new org.matheclipse.graphtheory.reflection.VertexDelete());
     S.VertexInDegree.setEvaluator(new org.matheclipse.graphtheory.reflection.VertexInDegree());
     S.VertexOutDegree.setEvaluator(new org.matheclipse.graphtheory.reflection.VertexOutDegree());
+    S.MultigraphQ.setEvaluator(new org.matheclipse.graphtheory.reflection.MultigraphQ());
+    S.EdgeTaggedGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.EdgeTaggedGraph());
+    S.EdgeTaggedGraphQ.setEvaluator(new org.matheclipse.graphtheory.reflection.EdgeTaggedGraphQ());
+    S.EdgeTags.setEvaluator(new org.matheclipse.graphtheory.reflection.EdgeTags());
+    S.PlanarGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.PlanarGraph());
+    S.VertexWeightedGraphQ.setEvaluator(new org.matheclipse.graphtheory.reflection.VertexWeightedGraphQ());
+    S.SimpleGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.SimpleGraph());
+    S.DeBruijnGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.DeBruijnGraph());
+    S.RelationGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.RelationGraph());
+    S.NearestNeighborGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.NearestNeighborGraph());
+    S.IncidenceGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.IncidenceGraph());
+    S.KirchhoffGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.KirchhoffGraph());
+    S.TransitiveClosureGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.TransitiveClosureGraph());
+    S.TransitiveReductionGraph.setEvaluator(new org.matheclipse.graphtheory.reflection.TransitiveReductionGraph());
+    S.GraphAssortativity.setEvaluator(new org.matheclipse.graphtheory.reflection.GraphAssortativity());
+    S.GraphReciprocity.setEvaluator(new org.matheclipse.graphtheory.reflection.GraphReciprocity());
+    S.GraphLinkEfficiency.setEvaluator(new org.matheclipse.graphtheory.reflection.GraphLinkEfficiency());
+    S.MeanNeighborDegree.setEvaluator(new org.matheclipse.graphtheory.reflection.MeanNeighborDegree());
+    S.MeanDegreeConnectivity.setEvaluator(new org.matheclipse.graphtheory.reflection.MeanDegreeConnectivity());
+    S.RadialityCentrality.setEvaluator(new org.matheclipse.graphtheory.reflection.RadialityCentrality());
+    S.FindFundamentalCycles.setEvaluator(new org.matheclipse.graphtheory.reflection.FindFundamentalCycles());
+    S.TuttePolynomial.setEvaluator(new org.matheclipse.graphtheory.reflection.TuttePolynomial());
+    S.AnnotationKeys.setEvaluator(new org.matheclipse.graphtheory.reflection.AnnotationKeys());
+    S.AnnotationDelete.setEvaluator(new org.matheclipse.graphtheory.reflection.AnnotationDelete());
+    S.PropertyList.setEvaluator(new org.matheclipse.graphtheory.reflection.AnnotationKeys());
   }
 
   private GraphTheoryInit() {}

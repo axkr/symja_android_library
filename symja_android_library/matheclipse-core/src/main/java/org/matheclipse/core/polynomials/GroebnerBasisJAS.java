@@ -94,7 +94,8 @@ public class GroebnerBasisJAS {
     EvalEngine engine = EvalEngine.get();
     try {
       JASConvert<BigRational> jas =
-          new JASConvert<BigRational>(listOfVariables, BigRational.ZERO, termOrder);
+          new JASConvert<BigRational>(listOfVariables, BigRational.ZERO, termOrder)
+              .longExponents();
       List<GenPolynomial<BigRational>> polyList =
           new ArrayList<GenPolynomial<BigRational>>(listOfPolynomials.argSize());
       for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
@@ -273,7 +274,8 @@ public class GroebnerBasisJAS {
     }
     List<IExpr> varList = listOfVariables.asArgsList();
 
-    JASIExpr jas = new JASIExpr(varList, ExprRingFactory.CONST_FIELD, termOrder, false);
+    JASIExpr jas =
+        new JASIExpr(varList, ExprRingFactory.CONST_FIELD, termOrder, false).longExponents();
     List<GenPolynomial<IExpr>> polyList =
         exprPolynomials(listOfPolynomials, listOfVariables, jas, termOrder);
     if (polyList == null || polyList.size() == 0) {
@@ -381,7 +383,7 @@ public class GroebnerBasisJAS {
       }
     }
     return modularBasis(listOfPolynomials, listOfVariables,
-        JASModular.of(modulus, listOfVariables, termOrder));
+        JASModular.of(modulus, listOfVariables, termOrder).longExponents());
   }
 
   /**
@@ -419,7 +421,7 @@ public class GroebnerBasisJAS {
       return basis.select(poly -> poly.isFree(x -> eliminatedVariables.indexOf(x) > 0, true));
     }
     return modularEliminationBasis(listOfPolynomials, listOfVariables.argSize(),
-        eliminatedVariables, JASModular.of(modulus, allVariables, termOrder));
+        eliminatedVariables, JASModular.of(modulus, allVariables, termOrder).longExponents());
   }
 
   @AllowNIL
@@ -545,7 +547,8 @@ public class GroebnerBasisJAS {
     String[] evars = java.util.Arrays.copyOfRange(names, listOfVariables.argSize(), names.length);
 
     JASIExpr jas =
-        new JASIExpr(allVariables.asArgsList(), ExprRingFactory.CONST_FIELD, termOrder, false);
+        new JASIExpr(allVariables.asArgsList(), ExprRingFactory.CONST_FIELD, termOrder, false)
+            .longExponents();
     List<GenPolynomial<IExpr>> polyList =
         exprPolynomials(listOfPolynomials, allVariables, jas, termOrder);
     if (polyList == null) {
@@ -554,7 +557,13 @@ public class GroebnerBasisJAS {
 
     GroebnerBasePartial<IExpr> gbp =
         new GroebnerBasePartial<IExpr>(TimeLimitedReduction.<IExpr>groebnerBase(), null);
-    OptimizedPolynomialList<IExpr> opl = gbp.elimPartialGB(polyList, evars, pvars);
+    OptimizedPolynomialList<IExpr> opl;
+    try {
+      opl = gbp.elimPartialGB(polyList, evars, pvars);
+    } catch (ArithmeticException aex) {
+      // an exponent of the basis beyond the largest long
+      return F.NIL;
+    }
     List<GenPolynomial<IExpr>> list = OrderedPolynomialList.sort(opl.list);
     IASTAppendable resultList = F.ListAlloc(list.size());
     for (int i = 0; i < list.size(); i++) {
@@ -572,7 +581,7 @@ public class GroebnerBasisJAS {
   public static IAST integerBasis(IAST listOfPolynomials, IAST listOfVariables,
       TermOrder termOrder) {
     JASConvert<edu.jas.arith.BigInteger> jas = new JASConvert<edu.jas.arith.BigInteger>(
-        listOfVariables, edu.jas.arith.BigInteger.ONE, termOrder);
+        listOfVariables, edu.jas.arith.BigInteger.ONE, termOrder).longExponents();
     List<GenPolynomial<edu.jas.arith.BigInteger>> polyList =
         new ArrayList<GenPolynomial<edu.jas.arith.BigInteger>>(listOfPolynomials.argSize());
     for (int i = 1; i <= listOfPolynomials.argSize(); i++) {
@@ -589,7 +598,13 @@ public class GroebnerBasisJAS {
     }
     EGroebnerBaseSeq<edu.jas.arith.BigInteger> gb =
         new EGroebnerBaseSeq<edu.jas.arith.BigInteger>();
-    List<GenPolynomial<edu.jas.arith.BigInteger>> basis = gb.GB(polyList);
+    List<GenPolynomial<edu.jas.arith.BigInteger>> basis;
+    try {
+      basis = gb.GB(polyList);
+    } catch (ArithmeticException aex) {
+      // an exponent of the basis beyond the largest long
+      return F.NIL;
+    }
     basis = OrderedPolynomialList.sort(basis);
     IASTAppendable resultList = F.ListAlloc(basis.size());
     for (int i = 0; i < basis.size(); i++) {

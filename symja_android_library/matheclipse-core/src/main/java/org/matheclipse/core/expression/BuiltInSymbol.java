@@ -741,6 +741,9 @@ public class BuiltInSymbol extends Symbol implements IBuiltInSymbol {
   @Override
   public final void setEvaluator(final IFunctionEvaluator evaluator) {
     evaluator.setUp(this);
+    if (evaluator instanceof org.matheclipse.core.eval.interfaces.IObjectArithmetic) {
+      org.matheclipse.core.eval.interfaces.IObjectArithmetic.Registry.markRegistered(this);
+    }
     fEvaluator = evaluator;
   }
 

@@ -41,6 +41,26 @@ public final class AutomaticPlotRange {
    *         no spread to tell a body from
    */
   public static double[] narrow(double[] values, double[] weights, double min, double max) {
+    return narrow(values, weights, min, max, REACH, OUTRUN);
+  }
+
+  /**
+   * The range narrowed to the body of the values, with another reach. A side is cut if its values
+   * run more than <code>reach + outrun</code> body spans past the body, and then at
+   * <code>reach</code> spans past it.
+   *
+   * @param values the finite values
+   * @param weights the weight of each value, or <code>null</code> to count each value once
+   * @param min the smallest value of the full range
+   * @param max the largest value of the full range
+   * @param reach how far a cut side reaches past the body, in body spans
+   * @param outrun how much farther than <code>reach</code> the values have to run before a side is
+   *        cut
+   * @return <code>{min, max}</code> narrowed, or <code>null</code> if there are too few values or
+   *         no spread to tell a body from
+   */
+  public static double[] narrow(double[] values, double[] weights, double min, double max,
+      double reach, double outrun) {
     int n = values.length;
     if (n < 10) {
       return null;
@@ -65,7 +85,7 @@ public final class AutomaticPlotRange {
         cumulative[i] = total;
       }
       if (!(total > 0.0) || !Double.isFinite(total)) {
-        return narrow(values, null, min, max);
+        return narrow(values, null, min, max, reach, outrun);
       }
       for (int i = 0; i < n; i++) {
         cumulative[i] /= total;
@@ -78,8 +98,8 @@ public final class AutomaticPlotRange {
     if (!(body > 1e-10 * Math.max(Math.abs(lower), Math.abs(upper)))) {
       return null;
     }
-    double newMin = min < lower - (REACH + OUTRUN) * body ? lower - REACH * body : min;
-    double newMax = max > upper + (REACH + OUTRUN) * body ? upper + REACH * body : max;
+    double newMin = min < lower - (reach + outrun) * body ? lower - reach * body : min;
+    double newMax = max > upper + (reach + outrun) * body ? upper + reach * body : max;
     return new double[] {newMin, newMax};
   }
 

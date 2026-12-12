@@ -1,18 +1,21 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
 
 import java.util.Optional;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -150,6 +153,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           // Do not insert F.NIL into the AST!
           return F.NIL;
         }
+        if (!isWellFormedLimitValue(temp)) {
+          return F.NIL;
+        }
         if (!temp.isFree(S.Limit)) {
           isLimit = true;
         } else if (temp.isIndeterminate()) {
@@ -166,6 +172,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // combining the limits of the arguments is a trial: Infinity-Infinity is not a message for
       // the user
       IExpr evaledResult = EvalEngine.get().evalQuiet(result);
+      if (!isIndeterminate && evaledResult.isIndeterminate()) {
+        // an indeterminate form like 0*Infinity or Infinity-Infinity of the parts' limits, not
+        // the value of the limit
+        return F.NIL;
+      }
+      if (!isWellFormedLimitValue(evaledResult)) {
+        // Infinity-Infinity or Infinity/E^(Infinity*a) with an unknown sign of a
+        return F.NIL;
+      }
       // Convert unresolved oscillating Intervals to Indeterminate
       return IntervalSym.toAccumBoundsIndeterminate(evaledResult);
     }
@@ -698,7 +713,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             data.limitValue(), data.direction(), engine);
 
         if (gruntzResult.isPresent() && gruntzResult.isFree(S.Limit)) {
-          return hit(Strategy.GRUNTZ_LAST, gruntzResult);
+          return hit(Strategy.GRUNTZ_LAST, togetherIfSmaller(gruntzResult, engine));
         }
         if (gruntzResult.isPresent() && temp.isNIL()) {
           return hit(Strategy.GRUNTZ_LAST, gruntzResult);
@@ -1125,9 +1140,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           && limitValue.isFree(data.variable())) {
         // example Limit(E^(3*x), x->a) ==> E^(3*a)
         IExpr temp = expression.replaceAll(data.rule()).orElse(expression);
-        IExpr evalTemp = engine.evalQuiet(temp);
-        if (evalTemp.isFree(S.DirectedInfinity) && evalTemp.isIndeterminateFree()) {
-          return evalTemp;
+        // a denominator like x^2-x+a at (1+Sqrt(1-4*a))/2 is zero although it doesn't evaluate to
+        // 0; a zero numerator would cancel it in the evaluation
+        if (!ASTSeriesData.hasVanishingDenominator(temp, engine)) {
+          IExpr evalTemp = engine.evalQuiet(temp);
+          if (ASTSeriesData.isExactRadicalZero(evalTemp, engine)) {
+            return F.C0;
+          }
+          if (evalTemp.isFree(S.DirectedInfinity) && evalTemp.isIndeterminateFree()
+              && !ASTSeriesData.hasVanishingDenominator(evalTemp, engine)) {
+            return evalTemp;
+          }
         }
       }
       final IAST ast = (IAST) expression;
@@ -1890,6 +1913,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // limits at a simple pole are +Infinity and -Infinity, so the two-sided limit does not
         // exist (Gamma(z) at 0, Zeta(z) at 1, like 1/z at 0). Leave it to the machinery below,
         // which resolves the pole and compares the two sides.
+        return F.NIL;
+      }
+      if (ASTSeriesData.hasVanishingDenominator(result, engine)) {
+        // a pole whose denominator doesn't evaluate to 0, like x^2-x+a at (1+Sqrt(1-4*a))/2
         return F.NIL;
       }
       if (result.isNumericFunction(true) || result.isInfinity() || result.isNegativeInfinity()) {
@@ -3782,8 +3809,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         if (limitExp.isPresent() && !limitExp.isNIL() && limitExp.isFree(S.Indeterminate)
             && limitExp.isFree(S.Limit)) {
 
-          // Allow Symja's native power logic to resolve forms like E^Infinity -> Infinity
-          IExpr result = engine.evaluate(F.Power(base, limitExp));
+          // Allow Symja's native power logic to resolve forms like E^Infinity -> Infinity; a
+          // symbolic base to an infinite power is Indeterminate there and is decided below
+          IExpr result = limitExp.isDirectedInfinity() && !base.isNumericFunction(true)
+              ? F.Power(base, limitExp)
+              : engine.evaluate(F.Power(base, limitExp));
           if (!result.isPower() || !result.base().equals(base)) {
             return result;
           }
@@ -3849,7 +3879,6 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           }
         } else {
           if (temp.isFree(data.variable())) {
-            // ConditionalExpression(0, exponent > 0)
             return F.Power(temp, exponent);
           }
         }
@@ -5362,6 +5391,90 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * The value of a rational function at a point like <code>1+Sqrt(1+c)</code> keeps the point's
+   * sums unexpanded: <code>1/(-2+2*(1+Sqrt(1+c)))</code> is <code>1/(2*Sqrt(1+c))</code>.
+   */
+  /**
+   * A finite rational value in the parameters over a common denominator when that is smaller: the
+   * Gruntz stage returns <code>n-n/(2*(1+n))-n^2/(2*(1+n))</code> for <code>n/2</code>.
+   */
+  private static IExpr togetherIfSmaller(IExpr value, EvalEngine engine) {
+    if (!value.isPlus() || value.leafCount() > 200 || !value.isFreeOfInfinityOrIndeterminate()
+        || !value.isFree(h -> h == S.ConditionalExpression || h == S.Piecewise
+            || h == S.Interval || h == S.IntervalData, true)) {
+      return value;
+    }
+    IExpr together = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Together(value)),
+        MachineProfile.millis(COLLECT_MILLIS));
+    return together.isPresent() && together.leafCount() < value.leafCount() ? together : value;
+  }
+
+  /**
+   * Whether an infinity occurs in <code>value</code> only as a value of a limit: the whole
+   * expression, one factor of a product like <code>Infinity*h(0)</code>, or a value of a
+   * <code>ConditionalExpression</code>, <code>Piecewise</code>, list or interval. An infinity
+   * inside a sum, a power or a function, like <code>Infinity*h-Infinity*h</code> or
+   * <code>Infinity/E^(Infinity*a)</code>, is an undecided combination of the limits of the parts.
+   */
+  static boolean isWellFormedLimitValue(IExpr value) {
+    if (value.isFree(IExpr::isDirectedInfinity, true) || value.isDirectedInfinity()
+        || value.isInterval() || value.isIntervalData()) {
+      return true;
+    }
+    if (value.isAST(S.ConditionalExpression, 3)) {
+      return isWellFormedLimitValue(value.first());
+    }
+    if (value.isList()) {
+      return ((IAST) value).forAll(Limit::isWellFormedLimitValue);
+    }
+    if (value.isAST(S.Piecewise) && value.argSize() >= 1 && value.first().isList()) {
+      for (IExpr pair : (IAST) value.first()) {
+        if (!pair.isList2() || !isWellFormedLimitValue(pair.first())) {
+          return false;
+        }
+      }
+      return value.argSize() == 1 || isWellFormedLimitValue(value.second());
+    }
+    if (value.isTimes()) {
+      int infinite = 0;
+      for (IExpr factor : (IAST) value) {
+        if (factor.isDirectedInfinity()) {
+          infinite++;
+        } else if (!factor.isFree(IExpr::isDirectedInfinity, true)) {
+          return false;
+        }
+      }
+      return infinite == 1;
+    }
+    return false;
+  }
+
+  private static IExpr collectRadicalPointValue(IExpr value, EvalEngine engine) {
+    if (value.isAST(S.ConditionalExpression, 3)) {
+      IExpr collected = collectRadicalPointValue(value.first(), engine);
+      return collected == value.first() ? value
+          : F.ConditionalExpression(collected, value.second());
+    }
+    if (value.leafCount() > 200
+        || value.isFree(e -> e.isPower() && e.base().isPlus() && e.exponent().isFraction(), true)
+        // an unevaluated limit stays as it is, a high power would expand to many terms
+        || value.has(e -> e.isAST(S.Limit) || (e.isPower() && e.exponent().isInteger()
+            && Math.abs(e.exponent().toIntDefault(Integer.MAX_VALUE)) > MAX_COLLECT_EXPONENT),
+            true)) {
+      return value;
+    }
+    IExpr together = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Together(F.ExpandAll(value))),
+        MachineProfile.millis(COLLECT_MILLIS));
+    return together.isPresent() && together.leafCount() < value.leafCount() ? together : value;
+  }
+
+  /** The highest integer power expanded by {@link #collectRadicalPointValue(IExpr, EvalEngine)}. */
+  private static final int MAX_COLLECT_EXPONENT = 4;
+
+  private static final long COLLECT_MILLIS = 1000L;
+
   private static IExpr directedInfinityLimit(IAST ast) {
     // A SYMBOLIC direction. f(c*Infinity) for an odd f that saturates at +-Infinity is +-L
     // according to the sign of c, and when c is a free parameter that sign is exactly the condition
@@ -5388,7 +5501,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
               return value;
             }
           }
-          if (c.isRealResult() && r.isRealResult()) {
+          if (c.isRealResult() && r.isRealResult()
+              && EvalEngine.get().evalQuiet(F.Element(r, S.Reals)).isTrue()) {
+            // 1/Sqrt(1-Sqrt(1-4*a)-2*a) isn't real for a>1/4
             // an odd function: saturation*Sign(c*r) for a real r != 0. At r == 0 the argument
             // isn't infinite: ArcTan((p-q)*x+1) tends to ArcTan(1) for p == q
             IExpr value = F.Times(saturation, F.Sign(F.Times(c, r)));
@@ -5400,7 +5515,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           if (c.isRealResult()) {
             // an odd function: the sign of the direction decides, under the condition r > 0
             IExpr signed = c.isNegativeResult() ? F.Negate(saturation) : saturation;
-            return F.ConditionalExpression(signed, F.Greater(r, F.C0));
+            // ArcTan(z) and Tanh(z) saturate along every ray of the open right half plane, Erf(z)
+            // and SinIntegral(z) only in narrower sectors
+            IExpr condition = ast.isAST(S.ArcTan, 2) || ast.isAST(S.Tanh, 2) //
+                ? F.Greater(F.Re(r), F.C0)
+                : F.Greater(r, F.C0);
+            return F.ConditionalExpression(signed, condition);
           }
           return F.NIL;
         }
@@ -5726,7 +5846,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // Algebra.partialFractionDecompositionRational(new PartialFractionGenerator(),
       // parts,symbol);
       if (plusResult.isPlus()) {
-        return data.mapLimit((IAST) plusResult);
+        IExpr mapped = data.mapLimit((IAST) plusResult);
+        if (mapped.isPresent()) {
+          return mapped;
+        }
+        // the limits of the partial fractions don't combine, like h(c)*Infinity-h(c)*Infinity
       }
 
       if (denominator.isOne()) {
@@ -6096,6 +6220,22 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
+    IExpr result = evaluateLimit(ast, option, engine, originalAST);
+    if (result.isPresent() && !isWellFormedLimitValue(result)) {
+      return F.NIL;
+    }
+    if (result.isPresent() && ast.arg2().isRuleAST()) {
+      IExpr point = ast.arg2().second();
+      if (!point.isNumericFunction(true) && point.has(
+          e -> e.isPower() && e.base().isPlus() && e.exponent().isFraction(), true)) {
+        return collectRadicalPointValue(result, engine);
+      }
+    }
+    return result;
+  }
+
+  private @AllowNIL IExpr evaluateLimit(final IAST ast, final IExpr[] option, final EvalEngine engine,
+      IAST originalAST) {
 
     IExpr arg1 = ast.arg1();
     IExpr arg2 = ast.arg2();
