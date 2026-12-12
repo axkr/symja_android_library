@@ -189,21 +189,26 @@ public class SolveOptionsTest extends ExprEvaluatorTestCase {
   @Test
   public void assumptionsConstrainTheParameters() {
     check("Solve(x^2 == a, x, Reals)", //
-        "{}");
+        "{{x->ConditionalExpression(-Sqrt(a),a>=0)},{x->ConditionalExpression(Sqrt(a),a>=\n"
+            + "0)}}");
     check("Solve(x^2 == a, x, Reals, Assumptions -> a > 0)", //
         "{{x->-Sqrt(a)},{x->Sqrt(a)}}");
     // the option adds to the assumptions the engine already carries
     check("Assuming(a > 0, Solve(x^2 == a, x))", //
         "{{x->-Sqrt(a)},{x->Sqrt(a)}}");
     // TODO an explicit `Reals` domain replaces the surrounding `Assuming(...)` instead of adding to
-    // it, so the assumption is lost here - the `Assumptions` option is the way to combine both
+    // it, so the assumption is lost here and the condition of the real roots is given - the
+    // `Assumptions` option is the way to combine both
     check("Assuming(a > 0, Solve(x^2 == a, x, Reals))", //
-        "{}");
+        "{{x->ConditionalExpression(-Sqrt(a),a>=0)},{x->ConditionalExpression(Sqrt(a),a>=\n"
+            + "0)}}");
     // Automatic and True are the "no extra assumption" values
     check("Solve(x^2 == a, x, Reals, Assumptions -> Automatic)", //
-        "{}");
+        "{{x->ConditionalExpression(-Sqrt(a),a>=0)},{x->ConditionalExpression(Sqrt(a),a>=\n"
+            + "0)}}");
     check("Solve(x^2 == a, x, Reals, Assumptions -> True)", //
-        "{}");
+        "{{x->ConditionalExpression(-Sqrt(a),a>=0)},{x->ConditionalExpression(Sqrt(a),a>=\n"
+            + "0)}}");
     // it combines with the other options rather than displacing them
     check("Solve(x^5 == 1, x, MaxRoots -> 2, Assumptions -> a > 0)", //
         "{{x->1},{x->-(-1)^(1/5)}}");

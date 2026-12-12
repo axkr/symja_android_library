@@ -42,6 +42,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.ExprAnalyzer;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -1140,6 +1141,13 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IExpr result = singularities(ast, engine);
+      // the singularities as solved relations, x==2 instead of -4+2*x==0
+      return result.isPresent() ? SolveUtils.tidyRelations(result) : result;
+    }
+
+    @AllowNIL
+    private IExpr singularities(IAST ast, EvalEngine engine) {
       IExpr function = ast.arg1();
       IExpr vars = ast.arg2();
       IExpr domain = S.Reals; // Default domain

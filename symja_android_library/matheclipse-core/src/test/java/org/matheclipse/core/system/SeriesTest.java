@@ -2801,7 +2801,7 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("(Cos(x) + y == 1) + O(x)^3", //
         "O(x)^3+(1+y-x^2/2+O(x)^4==1)");
     check("Normal((Cos(q(s)) + q''(s) == 1) + O(q(s))^3)", //
-        "-q(s)^2/2+q''(s)==0");
+        "1-q(s)^2/2+q''(s)==1");
     check("(Exp(x) - y < 1) + O(x)^2", //
         "(E^x-y<1)+O(x)^2");
     // a multiple of a relation is no term either

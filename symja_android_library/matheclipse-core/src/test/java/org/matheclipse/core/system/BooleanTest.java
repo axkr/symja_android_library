@@ -709,7 +709,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     // "True");
 
     check("2.+ I*Pi == 2 + 3*a", //
-        "a==I*1.0472");
+        "2.0+I*3.14159==2+3*a");
 
     check("0.25==a", //
         "0.25==a");
@@ -768,7 +768,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
 
     // https://github.com/axkr/symja_android_library/issues/142
     check("20-x*y*(x+y)==0", //
-        "x*y*(x+y)==20");
+        "20-x*y*(x+y)==0");
     check("Tan(5*ArcTan(29/278) + 7 ArcTan(3/79))==1", //
         "True");
     check("-I==1", //
@@ -1155,7 +1155,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
         "(x==-1&&x<0)||(x==1&&x<0)||(x==-(-1)^(1/3)&&x<0)||(x==(-1)^(1/3)&&x<0)||(x==-(-1)^(\n"
             + "2/3)&&x<0)||(x==(-1)^(2/3)&&x<0)");
     check("LogicalExpand(Series(f(x)^2, {x, 0, 2}) == 2 + x)", //
-        "f(0)^2==2&&f(0)*f'(0)==1/2&&f'(0)^2+f(0)*f''(0)==0");
+        "-2+f(0)^2==0&&-1+2*f(0)*f'(0)==0&&f'(0)^2+f(0)*f''(0)==0");
     check("LogicalExpand(r && s && q || r || s)", //
         "r||s");
     check("LogicalExpand(x == a && y == b || x == a || y == b)", //

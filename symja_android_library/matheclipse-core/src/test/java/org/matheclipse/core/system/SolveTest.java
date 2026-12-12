@@ -3098,6 +3098,67 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->1125899906842624*Sqrt(1635/5747513123739563366932509455047)}}");
   }
 
+  /** Over the reals a value with parameters gets the condition under which it is real. */
+  @Test
+  public void testRealsParametricSolutions() {
+    // the parameters are real; a pole at a parameter value is a generic exception
+    check("Solve(x==b^2, x, Reals)", //
+        "{{x->b^2}}");
+    check("Solve(x^2==b, x, Reals)", //
+        "{{x->ConditionalExpression(-Sqrt(b),b>=0)},{x->ConditionalExpression(Sqrt(b),b>=\n"
+            + "0)}}");
+    check("Solve(x^2+1==b, x, Reals)", //
+        "{{x->ConditionalExpression(Sqrt(-1+b),b>=1)},{x->ConditionalExpression(-Sqrt(-1+b),b>=\n"
+            + "1)}}");
+    check("Solve(x^2==-b^2-1, x, Reals)", //
+        "{}");
+    // the two real branches of an odd root are its real root
+    check("Solve(x^3==b, x, Reals)", //
+        "{{x->Surd(b,3)}}");
+    check("Solve(x^5==b+1, x, Reals)", //
+        "{{x->Surd(1+b,5)}}");
+    check("Solve(b*x==2, x, Reals)", //
+        "{{x->2/b}}");
+    check("Solve(Exp(x)==b, x, Reals)", //
+        "{{x->ConditionalExpression(Log(b),b>0)}}");
+    check("Solve(Log(x)==b, x, Reals)", //
+        "{{x->E^b}}");
+    check("Solve(x+y==b && x-y==c, {x,y}, Reals)", //
+        "{{x->1/2*(b+c),y->1/2*(b-c)}}");
+    // radical equations: the condition includes the branch of the root
+    check("Solve(Sqrt(x)==b, x, Reals)", //
+        "{{x->ConditionalExpression(b^2,b>=0)}}");
+    check("Solve(Sqrt(x+b)+Sqrt(x)==5, x, Reals)", //
+        "{{x->ConditionalExpression(1/100*(625-50*b+b^2),b>=-25&&b<=25)}}");
+    // a nested root of the parameter
+    check("Solve(Sqrt(x)+2*x==b, x, Reals)", //
+        "{{x->ConditionalExpression(1/8*(1+4*b-Sqrt(1+8*b)),b>=0)}}");
+    check("Solve(x==I*b, x, Reals)", //
+        "Solve(x==I*b,x,Reals)");
+    check("Solve(Sin(x+I)==0, x, Reals)", //
+        "Solve(I*Sinh(1-I*x)==0,x,Reals)");
+  }
+
+  @Test
+  public void testModulusKeepsNumericFactors() {
+    // 7*x==0 is no x==0 modulo 7
+    check("Solve(7*x==0, x, Modulus->7)", //
+        "{{x->0},{x->1},{x->2},{x->3},{x->4},{x->5},{x->6}}");
+    // c + Sqrt(a) + Sqrt(b) == 0 is squared with symbolic a, b
+    check("Solve(Sqrt(a+y^2)+Sqrt(b+y^2)==10,y)", //
+        "{{y->-Sqrt(-a+(100+a-b)^2/400)},{y->Sqrt(-a+(100+a-b)^2/400)}}");
+    // a constant free of the variable, symbolic or 0
+    check("Solve(Sqrt(x+a)+Sqrt(x)==b, x)", //
+        "{{x->(a^2-2*a*b^2+b^4)/(4*b^2)}}");
+    check("Solve(Sqrt(x+1)-Sqrt(x)==c, x)", //
+        "{{x->(1-2*c^2+c^4)/(4*c^2)}}");
+    // the number on one side is moved and divided out before the solvers see the equation
+    check("Solve(-Sqrt(-c)*c==1, c)", //
+        "{{c->-1}}");
+    check("Solve(-1-c*Sqrt(-c)==0, c)", //
+        "{{c->-1}}");
+  }
+
   @Test
   public void testIssue939() {
     check("Solve(8000 ==60*(x^3/32*Pi),x)", //
@@ -4245,8 +4306,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{t->ConditionalExpression(2*Pi*C(1)+I*Log(2),C(1)∈Integers)}}");
     check("Solve(E^(I*t)==3/2, t)", //
         "{{t->ConditionalExpression(2*Pi*C(1)-I*Log(3/2),C(1)∈Integers)}}");
+    // a nonreal constant with the domain Reals
     check("Solve(E^(I*t)==1/2, t, Reals)", //
-        "{}");
+        "Solve(E^(I*t)==1/2,t,Reals)");
   }
 
   @Test

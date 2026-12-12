@@ -8920,8 +8920,8 @@ public final class NumberTheory {
         return result;
       }
     } catch (ArithmeticException aex) {
-      //
-      aex.printStackTrace();
+      // the vendored solvers refuse a modulus which is too large to test residue by residue, and
+      // convert some intermediate values through a machine integer
     }
 
     return F.NIL;

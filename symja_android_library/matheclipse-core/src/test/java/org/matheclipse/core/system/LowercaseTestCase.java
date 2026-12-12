@@ -15922,6 +15922,51 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "(b==0&&x==2)||(b==1&&x==1)||(b==2&&x==0)");
   }
 
+  /**
+   * Equal and Unequal keep both sides as written; the functions which read or return relations
+   * tidy them: 2*x==4 as x==2.
+   */
+  @Test
+  public void testUnsolvedRelationsAreTidied() {
+    // assumptions
+    check("Refine(Sqrt(x^2), 3*x==6)", //
+        "2");
+    check("Refine(Abs(x), x+1==3)", //
+        "2");
+    check("Simplify(Sign(x), x+5==0)", //
+        "-1");
+    check("Assuming(-x==2, Refine(Abs(x)))", //
+        "2");
+    check("Refine(x!=2, 2*x!=4)", //
+        "True");
+    check("Integrate(x^a, {x,0,1}, Assumptions->a-1==0)", //
+        "1/(1+a)");
+    // quantifiers and logical reduction
+    check("Resolve(ForAll(x, 2*x==4, x==2))", //
+        "True");
+    check("Reduce(2*x!=4 || x==2, x, Complexes)", //
+        "True");
+    // rules
+    check("ToRules(x-2==0)", //
+        "{x->2}");
+    check("ToRules(2*x==4&&y-1==0)", //
+        "{x->2,y->1}");
+    // simplification and conditions
+    check("Simplify(2*x==4)", //
+        "x==2");
+    check("FullSimplify(x+1==3)", //
+        "x==2");
+    check("FunctionSingularities(1/(2*x-4), x)", //
+        "x==2");
+    check("PiecewiseExpand(Piecewise({{1, 2*x==4}}, 0))", //
+        "Piecewise({{1,x==2}},0)");
+    check("BooleanMinimize(2*x==4 || 2*x==4)", //
+        "x==2");
+    // the input of Equal itself stays as written
+    check("2*x==4", //
+        "2*x==4");
+  }
+
   @Test
   public void testToRules() {
     check("{ToRules(x==2&&y==5 || x==-1&&y==0)}", //
@@ -22629,7 +22674,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Reduce(p*q==0&&q!=5&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
     // a sum of large exponents isn't factored
     check("Reduce(p^40*q - p*q^40 + p + 1 == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
-        "Reduce(p+p^40*q-p*q^40==-1&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
+        "Reduce(1+p+p^40*q-p*q^40==0&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
   }
 
   @Test
@@ -44896,7 +44941,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("TrigReduce(I*Cos(x)^4+I*2*Cos(x)^2*Sin(x)^2+I*Sin(x)^4)", //
         "I");
     check("TrigReduce(4*Sin(x)^4 == 1 && 2*Cos(x)^2 >= 1)", //
-        "-4*Cos(2*x)+Cos(4*x)==-1&&Cos(2*x)>=0");
+        "1/2*(3-4*Cos(2*x)+Cos(4*x))==1&&Cos(2*x)>=0");
     check("TrigReduce(Cos(a*x)*Sin(a*x)^2)", //
         "Cos(a*x)/4-Cos(3*a*x)/4");
     check("TrigReduce(-a*Cos(x)^2+a*Sin(x)^2 )", //

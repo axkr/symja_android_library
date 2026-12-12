@@ -53,6 +53,7 @@ import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.IntervalDataSym;
@@ -1665,6 +1666,12 @@ public final class BooleanFunctions {
   private static class BooleanMinimize extends AbstractFunctionEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // the relations as solved relations, x==2 instead of 2*x==4
+      return SolveUtils.tidyResult(minimize(ast, engine), ast.arg1());
+    }
+
+    @AllowNIL
+    private IExpr minimize(final IAST ast, EvalEngine engine) {
       try {
         LogicFormula lf = new LogicFormula();
         Formula formula = lf.expr2LogicNGFormula(ast.arg1(), true);
@@ -2114,39 +2121,6 @@ public final class BooleanFunctions {
   }
 
   private static class Equal extends AbstractFunctionEvaluator implements IComparatorFunction {
-    private static IExpr createComparatorResult(IBuiltInSymbol equalOrUnequalSymbol, IAST lhsAST,
-        IExpr rhs) {
-      return F.binaryAST2(equalOrUnequalSymbol, lhsAST.rest(), rhs);
-    }
-
-    protected static @AllowNIL IExpr simplifyCompare(IBuiltInSymbol equalOrUnequalSymbol, IExpr a1,
-        IExpr a2) {
-      IExpr lhs;
-      INumber rhs;
-      if (a2.isNumber()) {
-        lhs = a1;
-        rhs = (INumber) a2;
-      } else if (a1.isNumber()) {
-        lhs = a2;
-        rhs = (INumber) a1;
-      } else {
-        return F.NIL;
-      }
-      if (lhs.isAST()) {
-        IAST lhsAST = (IAST) lhs;
-        if (lhsAST.isTimes()) {
-          if (lhsAST.arg1().isNumber()) {
-            rhs = rhs.divide((INumber) lhsAST.arg1());
-            return createComparatorResult(equalOrUnequalSymbol, lhsAST, rhs);
-          }
-        } else if (lhsAST.isPlus() && lhsAST.arg1().isNumber()) {
-          rhs = rhs.subtract((INumber) lhsAST.arg1());
-          return createComparatorResult(equalOrUnequalSymbol, lhsAST, rhs);
-        }
-      }
-      return F.NIL;
-    }
-
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.exists(x -> x == S.Undefined)) {
@@ -2193,10 +2167,8 @@ public final class BooleanFunctions {
     private static IExpr equalNIL(final IExpr a1, final IExpr a2, EvalEngine engine) {
       IExpr[] expanded = new IExpr[2];
       IExpr result = decideEqual(a1, a2, engine, expanded);
-      if (result.isPresent() || expanded[0] == null) {
-        return result;
-      }
-      return BooleanFunctions.Equal.simplifyCompare(S.Equal, a1, a2);
+      // an undecided equation keeps both sides as written: 7*x==0 isn't x==0 modulo 7
+      return result;
     }
 
     /**
@@ -5473,10 +5445,8 @@ public final class BooleanFunctions {
     if (result.isFalse()) {
       return S.True;
     }
-    if (result.isPresent() || expanded[0] == null) {
-      return F.NIL;
-    }
-    return Equal.simplifyCompare(S.Unequal, expanded[0], expanded[1]);
+    // an undecided inequation keeps both sides as written
+    return F.NIL;
   }
 
   /**
