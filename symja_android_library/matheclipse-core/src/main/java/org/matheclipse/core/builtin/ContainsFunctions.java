@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.function.BiPredicate;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -34,26 +35,46 @@ public class ContainsFunctions {
   private static class DisjointQ extends ContainsNone implements IPredicate {
     @Override
     public boolean validateArgs(IExpr arg1, IExpr arg2, EvalEngine engine) {
-      return arg1.isAST() && arg2.isAST(arg1.head());
+      return sameHeads(S.DisjointQ, arg1, arg2, engine);
     }
   }
 
   private static class IntersectingQ extends ContainsAny implements IPredicate {
     @Override
     public boolean validateArgs(IExpr arg1, IExpr arg2, EvalEngine engine) {
-      return arg1.isAST() && arg2.isAST(arg1.head());
+      return sameHeads(S.IntersectingQ, arg1, arg2, engine);
     }
   }
 
   private static class SubsetQ extends ContainsAll implements IPredicate {
     @Override
     public boolean validateArgs(IExpr arg1, IExpr arg2, EvalEngine engine) {
-      // an association stands for its values
-      if (arg1.isListOrAssociation() && arg2.isListOrAssociation()) {
-        return true;
-      }
-      return arg1.isAST() && arg2.isAST(arg1.head());
+      return sameHeads(S.SubsetQ, arg1, arg2, engine);
     }
+  }
+
+  /**
+   * Are both arguments expressions with the same head, or lists or associations? An association
+   * stands for its values. Otherwise print the message <code>heads</code> for different heads and
+   * <code>lsa</code> for a number or string argument.
+   */
+  private static boolean sameHeads(ISymbol head, IExpr arg1, IExpr arg2, EvalEngine engine) {
+    if ((arg1.isAST() && arg2.isAST(arg1.head()))
+        || (arg1.isListOrAssociation() && arg2.isListOrAssociation())) {
+      return true;
+    }
+    if (!arg1.head().equals(arg2.head())) {
+      // Heads `1` and `2` at positions `3` and `4` are expected to be the same.
+      Errors.printMessage(head, "heads", F.List(arg1.head(), arg2.head(), F.C1, F.C2), engine);
+    }
+    // two numbers or two strings have the same head, but are no lists either
+    for (IExpr arg : new IExpr[] {arg1, arg2}) {
+      if (arg.isNumber() || arg.isString()) {
+        // List or association expected instead of `1`.
+        Errors.printMessage(head, "lsa", F.list(arg), engine);
+      }
+    }
+    return false;
   }
 
   private static class ContainsAny extends AbstractFunctionOptionEvaluator {

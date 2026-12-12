@@ -1887,8 +1887,9 @@ public class MeshFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
-      if (!arg1.isListOfLists() || arg1.argSize() < 3) {
-        return F.NIL;
+      if (!arg1.isListOfLists() || arg1.isEmptyList()) {
+        // `1` should be a non-empty list of points.
+        return Errors.printMessage(S.DelaunayMesh, "pts", F.list(arg1), engine);
       }
       IAST points = (IAST) arg1;
       double[][] xy = xyCoordinates(points);
@@ -1896,9 +1897,10 @@ public class MeshFunctions {
         return F.NIL;
       }
 
-      List<int[]> triangles = triangulate(xy[0], xy[1]);
+      List<int[]> triangles = points.argSize() < 3 ? null : triangulate(xy[0], xy[1]);
       if (triangles == null || triangles.isEmpty()) {
-        return F.NIL;
+        // `1` should be a list of `2` or more affinely independent points.
+        return Errors.printMessage(S.DelaunayMesh, "affind", F.list(points, F.C3), engine);
       }
       IASTAppendable cells = F.ListAlloc(triangles.size());
       for (int[] triangle : triangles) {

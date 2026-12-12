@@ -1097,7 +1097,16 @@ public class ControlSystems {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      Model model = Model.of(ast.arg1(), engine);
+      IExpr system = ast.arg1();
+      if (!system.isAST(S.TransferFunctionModel) && !system.isAST(S.StateSpaceModel)
+          && !system.isAST("AffineStateSpaceModel") && !system.isAST("NonlinearStateSpaceModel")
+          && !system.isSymbol()) {
+        // `1` is not a valid TransferFunctionModel, StateSpaceModel, AffineStateSpaceModel or
+        // NonlinearStateSpaceModel.
+        return Errors.printMessage(ast.topHead(), toDiscrete ? "invsys4" : "invsys",
+            F.list(system), engine);
+      }
+      Model model = Model.of(system, engine);
       if (model == null || model.hasDelay()) {
         return F.NIL;
       }

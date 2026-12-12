@@ -99,13 +99,66 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    // a bound variable is local: the value of a symbol of the same name doesn't reach the formula
+    IASTAppendable fromLocal = F.ListAlloc();
+    IExpr formula = localizeBoundVariables(ast.arg1(), fromLocal);
+    IExpr result = resolveFormula(formula, ast, precision, engine);
+    return fromLocal.argSize() > 0 && result.isPresent()
+        ? result.replaceAll(fromLocal).orElse(result)
+        : result;
+  }
+
+  /**
+   * Rename the bound variables of the quantifiers in <code>expr</code> which have a value to local
+   * symbols.
+   *
+   * @param expr the formula
+   * @param fromLocal collects the rules which rename the local symbols back
+   */
+  private static IExpr localizeBoundVariables(IExpr expr, IASTAppendable fromLocal) {
+    if (!expr.isAST()) {
+      return expr;
+    }
+    IAST ast = (IAST) expr;
+    if ((ast.isAST(S.Exists) || ast.isAST(S.ForAll)) && ast.argSize() >= 2) {
+      IASTAppendable toLocal = F.ListAlloc();
+      for (IExpr variable : ast.arg1().makeList()) {
+        if (variable.isSymbol() && ((ISymbol) variable).hasAssignedSymbolValue()) {
+          ISymbol local = F.Dummy(((ISymbol) variable).getSymbolName());
+          toLocal.append(F.Rule(variable, local));
+          fromLocal.append(F.Rule(local, variable));
+        }
+      }
+      if (toLocal.argSize() > 0) {
+        IExpr renamed = ast.replaceAll(toLocal);
+        if (renamed.isAST()) {
+          ast = (IAST) renamed;
+        }
+      }
+    }
+    IASTMutable result = null;
+    for (int i = 1; i < ast.size(); i++) {
+      IExpr arg = localizeBoundVariables(ast.get(i), fromLocal);
+      if (arg != ast.get(i)) {
+        if (result == null) {
+          result = ast.copy();
+        }
+        result.set(i, arg);
+      }
+    }
+    return result != null ? result : ast;
+  }
+
+  @AllowNIL
+  private static IExpr resolveFormula(IExpr formula, IAST ast, long precision,
+      EvalEngine engine) {
     ISymbol domain = null;
     if (ast.isAST2()) {
       IExpr arg2 = ast.arg2();
       if (arg2 == S.Integers) {
         // the integers are decided by Cooper elimination; the strategies below reason over a
         // continuum and would answer `Exists(x, 2*x == 1)` with True
-        return IntegerReduceEngine.resolve(ast.arg1(), engine);
+        return IntegerReduceEngine.resolve(formula, engine);
       }
       if (arg2 != S.Reals && arg2 != S.Complexes) {
         return F.NIL;
@@ -114,14 +167,14 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
     }
     IExpr result;
     try {
-      result = resolve(ast.arg1(), domain, engine);
+      result = resolve(formula, domain, engine);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
     if (result.isNIL() && domain == S.Reals) {
       // a condition on the free variables, by virtual substitution
-      result = QuadraticQE.eliminate(ast.arg1(), engine);
+      result = QuadraticQE.eliminate(formula, engine);
     }
     if (result.isNIL()) {
       return F.NIL;
@@ -232,7 +285,6 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       }
     }
-
     IExpr condition;
     if (quant.isAST3()) {
       // ForAll(vars, cond, expr) => cond => expr ; Exists(vars, cond, expr) => cond && expr

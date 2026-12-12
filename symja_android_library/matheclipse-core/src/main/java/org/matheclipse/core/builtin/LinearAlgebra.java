@@ -6120,8 +6120,8 @@ public final class LinearAlgebra {
         return S.Dot.of(engine, qu.arg1(),
             F.Table(F.Power(variable, i), F.list(i, F.C0, F.ZZ(--n))));
       }
-
-      return F.NIL;
+      // Argument `1` at position `2` is not a non-empty square matrix.
+      return Errors.printMessage(ast.topHead(), "matsq", F.list(ast.arg1(), F.C1), engine);
     }
 
     @Override

@@ -312,15 +312,46 @@ public class SolveUtils {
    * <code>&amp;&amp;</code> operator, for example
    * <code>DSolve(y'(x)==y(x) &amp;&amp; y(0)==1, y(x), x)</code>.
    *
+   * <p>
+   * A chained equation <code>a==b==c</code> stands for the equations <code>a==b</code> and
+   * <code>b==c</code>, so an initial condition can be given as <code>y(0)==y(1)==1</code>.
+   *
    * @param expr the equations argument of a solver
    * @return the list of equations, or <code>expr</code> unchanged if it wasn't an <code>And(...)
-   *     </code> expression
+   *     </code> expression and has no chained equation
    */
   public static IExpr toEquationList(IExpr expr) {
-    if (expr.isAnd()) {
-      return ((IAST) expr).apply(S.List);
+    IExpr list = expr.isAnd() ? ((IAST) expr).apply(S.List) : expr;
+    if (list.isList() && ((IAST) list).exists(SolveUtils::isChainedEquation)) {
+      IASTAppendable result = F.ListAlloc(list.argSize() + 2);
+      for (IExpr equation : (IAST) list) {
+        appendEquations(equation, result);
+      }
+      return result;
     }
-    return expr;
+    if (isChainedEquation(list)) {
+      IASTAppendable result = F.ListAlloc(list.argSize() - 1);
+      appendEquations(list, result);
+      return result;
+    }
+    return list;
+  }
+
+  /** Is <code>expr</code> an equation <code>a==b==c...</code> with more than two sides? */
+  private static boolean isChainedEquation(IExpr expr) {
+    return expr.isAST(S.Equal) && expr.argSize() > 2;
+  }
+
+  /** Append the equations of the neighbouring sides of a chained equation, or the equation. */
+  private static void appendEquations(IExpr equation, IASTAppendable result) {
+    if (isChainedEquation(equation)) {
+      IAST chain = (IAST) equation;
+      for (int i = 1; i < chain.argSize(); i++) {
+        result.append(F.Equal(chain.get(i), chain.get(i + 1)));
+      }
+    } else {
+      result.append(equation);
+    }
   }
 
   /**

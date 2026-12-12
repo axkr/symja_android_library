@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin.graphics;
 
 import java.util.Arrays;
 import org.hipparchus.stat.descriptive.moment.StandardDeviation;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -48,6 +49,12 @@ public class DensityHistogram extends ListPlot {
     IExpr dataArg = engine.evaluate(ast.arg1());
     if (!dataArg.isList()) {
       return F.NIL;
+    }
+    if (((IAST) dataArg).exists(row -> row.isList() && !row.isList2())
+        || (!dataArg.isEmptyList() && !((IAST) dataArg).exists(IExpr::isList2))) {
+      // the data is a list of {x, y} pairs; an entry which is no list, like Missing(), is skipped
+      // `1` is not a valid dataset or a list of datasets.
+      return Errors.printMessage(S.DensityHistogram, "ldata", F.list(dataArg), engine);
     }
 
     GraphicsOptions graphicsOptions = setGraphicsOptions(options, engine);

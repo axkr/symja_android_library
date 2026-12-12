@@ -274,4 +274,14 @@ public class NIntegrateMethodsRegionsTest extends ExprEvaluatorTestCase {
         + "{Abs(v - 1000*(ArcTan(2000) + ArcTan(1000))) < 10^-25, Precision(v) >= 29}", //
         "{True,True}");
   }
+
+  @Test
+  public void testNIntegrateIfIndicator() {
+    // If of a relation is the indicator of a region
+    check("NIntegrate(If(x + y + z < 1, 6, 0), {x, 0, 1}, {y, 0, 1}, {z, 0, 1})", //
+        "1.0");
+    check("NIntegrate(If(x + y > 1/2, 2, 0), {x, 0, 1}, {y, 0, 1})", //
+        "1.75");
+  }
+
 }

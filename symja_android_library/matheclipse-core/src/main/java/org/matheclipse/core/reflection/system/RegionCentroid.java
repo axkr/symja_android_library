@@ -34,6 +34,9 @@ public class RegionCentroid extends AbstractFunctionOptionEvaluator {
 
   /** The centroid of the region, computed without looking at the options. */
   private IExpr centroid(final IAST ast, EvalEngine engine) {
+    if (RegionQ.isNoRegion(ast.arg1())) {
+      return RegionQ.checkRegion(S.RegionCentroid, ast.arg1(), engine);
+    }
     IExpr arg1 = RegionPrimitives.normalizedRegion(ast.arg1());
     if (MeshFunctions.isMeshRegion(arg1)) {
       int embeddingDimension = MeshFunctions.embeddingDimension((IAST) arg1);

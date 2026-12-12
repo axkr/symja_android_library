@@ -2262,6 +2262,13 @@ public class ComputationalGeometryFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isList()) {
+        // `1` should be a non-empty list of points.
+        return Errors.printMessage(ast.topHead(), "pts", F.list(ast.arg1()), engine);
+      }
+      if (ast.isAST2()) {
+        return F.NIL;
+      }
       if (ast.arg1().isList()) {
         IAST listOfPoints = (IAST) ast.arg1();
         if (listOfPoints.argSize() == 0) {
@@ -2403,7 +2410,9 @@ public class ComputationalGeometryFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_1;
+      // a second argument, a tolerance, is accepted without a message and leaves the call
+      // unevaluated
+      return ARGS_1_2;
     }
   }
 

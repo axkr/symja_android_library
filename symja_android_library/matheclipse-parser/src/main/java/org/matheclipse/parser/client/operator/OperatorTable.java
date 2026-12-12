@@ -373,6 +373,8 @@ public final class OperatorTable {
       row("\u2295", "CirclePlus", Affix.INFIX, 330, Grouping.FLAT),
       row("\u2296", "CircleMinus", Affix.INFIX, 330, Grouping.LEFT),
       row("\u2297", "CircleTimes", Affix.INFIX, 420, Grouping.FLAT),
+      // a lone CircleTimes(a) is the prefix \u2297a
+      row("\u2297", "CircleTimes", Affix.PREFIX, 420, Grouping.FLAT),
       row("\u2299", "CircleDot", Affix.INFIX, 520, Grouping.FLAT),
       row("\u22a2", "RightTee", Affix.INFIX, 190, Grouping.RIGHT),
       // the left-grouping tees LeftTee, DoubleLeftTee, DownTee and UpTee share one level below

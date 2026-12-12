@@ -541,6 +541,11 @@ public class PermutationGroupFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       PermGroups group = toGroup(ast.arg1(), engine);
       if (group == null) {
+        if (kind != ELEMENTQ
+            && !(ast.arg1().isAST() && ast.arg1().head().toString().contains("Group"))) {
+          // `1` is not a valid group.
+          return Errors.printMessage(ast.topHead(), "grp", F.list(ast.arg1()), engine);
+        }
         return kind == ELEMENTQ && ast.arg1().isAST(S.PermutationGroup) ? S.False : F.NIL;
       }
       try {

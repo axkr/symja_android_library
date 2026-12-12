@@ -7,6 +7,7 @@ import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -75,6 +76,10 @@ public class RootApproximant extends AbstractFunctionEvaluator {
       return arg1;
     }
     if (!arg1.isNumericFunction()) {
+      if (!arg1.isList()) {
+        // The value of the argument `1` in position `2` is not a number.
+        return Errors.printMessage(S.RootApproximant, "blnotn", F.list(arg1, F.C1), engine);
+      }
       return F.NIL;
     }
 
@@ -130,14 +135,21 @@ public class RootApproximant extends AbstractFunctionEvaluator {
         powers[i] = (INumber) power;
       }
 
-      for (int degree = 1; degree <= maxDegree; degree++) {
-        BigInteger[] coefficients = shortestRelation(powers, degree, digits, complex);
-        if (coefficients == null) {
-          continue;
-        }
-        IExpr result = candidateToAlgebraicNumber(coefficients, value, digits, engine);
-        if (result.isPresent()) {
-          return result;
+      IExpr result = findRelation(powers, maxDegree, digits, complex, value, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+      if (!complex && value.isInexactNumber() && precision <= ParserConfig.MACHINE_PRECISION) {
+        // a machine number which was entered with fewer digits, like 1.41421356, is only known to
+        // the digits of its shortest decimal representation
+        int significant = significantDigits(value.re().evalf());
+        if (significant > 0 && significant < precision) {
+          int fewerDigits = Math.max(4, significant - SCALE_GUARD);
+          int fewerDegree = Math.min(maxDegree, Math.max(2, significant / 3));
+          result = findRelation(powers, fewerDegree, fewerDigits, false, value, engine);
+          if (result.isPresent()) {
+            return result;
+          }
         }
       }
     } catch (RuntimeException rex) {
@@ -147,6 +159,37 @@ public class RootApproximant extends AbstractFunctionEvaluator {
 
     // no algebraic number found; leave the input unchanged
     return arg1;
+  }
+
+  /**
+   * Search an integer relation of the powers of <code>value</code> up to the degree
+   * <code>maxDegree</code>.
+   *
+   * @return the algebraic number or {@link F#NIL}
+   */
+  @AllowNIL
+  private static IExpr findRelation(INumber[] powers, int maxDegree, int digits, boolean complex,
+      INumber value, EvalEngine engine) {
+    for (int degree = 1; degree <= maxDegree; degree++) {
+      engine.checkTimeLimit();
+      BigInteger[] coefficients = shortestRelation(powers, degree, digits, complex);
+      if (coefficients == null) {
+        continue;
+      }
+      IExpr result = candidateToAlgebraicNumber(coefficients, value, digits, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+    }
+    return F.NIL;
+  }
+
+  /** The number of significant digits of the shortest decimal representation of <code>d</code>. */
+  private static int significantDigits(double d) {
+    if (Double.isNaN(d) || Double.isInfinite(d) || d == 0.0) {
+      return 0;
+    }
+    return new BigDecimal(Double.toString(d)).stripTrailingZeros().precision();
   }
 
   /**

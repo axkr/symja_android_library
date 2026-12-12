@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -99,6 +100,14 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
         return F.Power(s, F.CN2);
       }
       if (t.isSymbol()) {
+        IExpr convolution = laplaceTransformOfConvolution(a1, t, s, engine);
+        if (convolution.isPresent()) {
+          return convolution;
+        }
+        IExpr floor = laplaceTransformOfFloor(a1, t, s, engine);
+        if (floor.isPresent()) {
+          return floor;
+        }
         IExpr special = laplaceTransformOfSpecialFunction(a1, t, s, engine);
         if (special.isPresent()) {
           return special;
@@ -202,6 +211,80 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The transform of a convolution <code>Integrate(f(u)*g(t-u), {u, 0, t})</code>, which is the
+   * product of the transforms of <code>f</code> and <code>g</code>.
+   *
+   * @return {@link F#NIL} if <code>a1</code> is no such integral
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfConvolution(IExpr a1, IExpr t, IExpr s,
+      EvalEngine engine) {
+    if (!a1.isAST(S.Integrate, 3) || !a1.second().isList3()) {
+      return F.NIL;
+    }
+    IAST range = (IAST) a1.second();
+    IExpr u = range.arg1();
+    if (!u.isSymbol() || u.equals(t) || u.equals(s) || !range.arg2().isZero()
+        || !range.arg3().equals(t)) {
+      return F.NIL;
+    }
+    IAST factors = a1.first().isTimes() ? (IAST) a1.first() : F.Times(a1.first());
+    IASTAppendable fPart = F.TimesAlloc(factors.argSize());
+    IASTAppendable gPart = F.TimesAlloc(factors.argSize());
+    for (IExpr factor : factors) {
+      (factor.isFree(t) ? fPart : gPart).append(factor);
+    }
+    if (gPart.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr g = engine.evaluate(F.subst(gPart.oneIdentity1(), t, F.Plus(t, u)));
+    if (!g.isFree(u)) {
+      return F.NIL;
+    }
+    IExpr f = F.subst(fPart.oneIdentity1(), u, t);
+    return engine.evaluate(F.Times(F.LaplaceTransform(f, t, s), F.LaplaceTransform(g, t, s)));
+  }
+
+  /**
+   * The transform of the staircase <code>Floor(t)</code>, which is
+   * <code>1/(s*(E^s-1))</code>, and of a function with the period <code>1</code> written with
+   * <code>Floor(t)</code>, like the sawtooth <code>t-Floor(t)</code>. A periodic function
+   * <code>f</code> has the transform <code>Integrate(f(t)*E^(-s*t), {t, 0, 1})/(1-E^(-s))</code>,
+   * and on <code>0 &lt;= t &lt; 1</code> the value of <code>Floor(t)</code> is <code>0</code>.
+   *
+   * @return {@link F#NIL} if <code>a1</code> is no such function
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfFloor(IExpr a1, IExpr t, IExpr s, EvalEngine engine) {
+    final IExpr floor = F.Floor(t);
+    if (!a1.has(floor::equals, true)) {
+      return F.NIL;
+    }
+    if (a1.equals(floor)) {
+      return F.Power(F.Times(s, F.Plus(F.CN1, F.Exp(s))), F.CN1);
+    }
+    IExpr shifted = engine.evaluate(F.subst(a1, t, F.Plus(t, F.C1)));
+    IExpr difference = engine.evaluate(F.Expand(F.Subtract(shifted, a1)));
+    if (!difference.isZero()) {
+      difference = engine.evaluate(F.Simplify(difference));
+      if (!difference.isZero()) {
+        return F.NIL;
+      }
+    }
+    IExpr onePeriod = engine.evaluate(F.subst(a1, floor, F.C0));
+    if (onePeriod.has(S.Floor, true)) {
+      return F.NIL;
+    }
+    IExpr integral = engine.evaluate(F.Integrate(F.Times(onePeriod, F.Exp(F.Times(F.CN1, s, t))),
+        F.list(t, F.C0, F.C1)));
+    if (integral.has(S.Integrate, true)) {
+      return F.NIL;
+    }
+    return engine.evaluate(
+        F.Together(F.Divide(integral, F.Subtract(F.C1, F.Exp(F.Negate(s))))));
   }
 
   /**

@@ -816,6 +816,15 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
           IExpr exponent = ast.exponent();
           if (exponent.isFree(predicate, true)) {
             // f(x) ^ a
+            if (exprWithoutVariable.isZero()) {
+              // f(x)^a == 0 holds where f(x) == 0 for a positive exponent; for a symbolic exponent
+              // 0^(1/a) is no value, and f(x) == 0 is a root only for some values of a
+              if (exponent.isReal() && exponent.isPositive()) {
+                return extractVariableRecursive(base, F.C0, predicate, variable, multipleValues,
+                    engine);
+              }
+              return F.NIL;
+            }
             IExpr reversedPower = exponent.inverse();
             if (!reversedPower.isMathematicalIntegerNonNegative()
                 && !Errors.allowInverseFunctions(S.InverseFunction, engine)) {

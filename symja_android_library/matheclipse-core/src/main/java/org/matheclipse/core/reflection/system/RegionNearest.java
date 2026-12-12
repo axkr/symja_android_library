@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.builtin.MeshFunctions;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.AffineFlat;
@@ -15,9 +16,22 @@ import org.matheclipse.core.interfaces.IExpr;
 
 public class RegionNearest extends AbstractFunctionEvaluator {
 
+  /**
+   * Is <code>region</code> plainly no region? A symbol left after evaluation has no value, so it
+   * is no region either. Regions which this function can't handle yet, like an
+   * <code>ImplicitRegion</code>, aren't rejected.
+   */
+  private static boolean isNoRegion(IExpr region) {
+    return region.isSymbol() || RegionQ.isNoRegion(region);
+  }
+
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     if (ast.isAST1()) {
+      if (isNoRegion(RegionPrimitives.unwrapRegion(ast.arg1()))) {
+        // A correctly specified region expected at position `1` of `2`.
+        return Errors.printMessage(S.RegionNearest, "regp", F.list(F.C1, ast), engine);
+      }
       return engine.evaluate(F.RegionNearestFunction(ast.arg1()));
     }
     if (ast.argSize() != 2) {
@@ -60,6 +74,10 @@ public class RegionNearest extends AbstractFunctionEvaluator {
           }
         }
       }
+    }
+    if (isNoRegion(arg1)) {
+      // A correctly specified region expected at position `1` of `2`.
+      return Errors.printMessage(S.RegionNearest, "regp", F.list(F.C1, ast), engine);
     }
     return F.NIL;
   }

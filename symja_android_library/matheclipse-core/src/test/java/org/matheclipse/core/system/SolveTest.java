@@ -3321,8 +3321,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->((b*ProductLog((a*(1/(c*E^(d/b)))^n*n)/b))/(a*n))^(1/n)}}");
     check("Solve(x^a*Log(b*x)+c==0, x)", //
         "{{x->((-a*c)/ProductLog((-a*c)/(1/b)^a))^(1/a)}}");
+    // x^c vanishes for no x without a condition on c
     check("Solve(x^c*Log(x)==0, x)", //
-        "{{x->1},{x->0^(1/c)}}");
+        "{{x->1}}");
     check("Solve(x^c*Log(x)==a, x)", //
         "{{x->((a*c)/ProductLog(a*c))^(1/c)}}");
     check("Solve(x*Log(x)==a, x)", //
@@ -4381,4 +4382,40 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(x^2 + y^2 == 50 && GCD(x, y) == 1, {x, y}, Integers, MaxRoots -> 2)", //
         "{{x->-7,y->-1},{x->-7,y->1}}");
   }
+
+  @Test
+  public void testSolveIdentity() {
+    // every w solves the equation
+    check("Solve(w == (b*w + 2*w)/(b + 2), w)", //
+        "{{}}");
+  }
+
+  @Test
+  public void testSolvePowersOfTrigonometricFunctions() {
+    check("Solve(Cos(3*x)^2 == 0, x)", //
+        "{{x->ConditionalExpression(-Pi/6+2/3*Pi*C(1),C(1)∈Integers)},{x->ConditionalExpression(Pi/\n6+2/3*Pi*C(1),C(1)∈Integers)}}");
+    check("Solve(Sin(x)^4 == 0 && 0 <= x <= 4, x)", //
+        "{{x->0},{x->Pi}}");
+  }
+
+  @Test
+  public void testSolveSymbolicPowersOfFactors() {
+    // x^b and (2-x)^c vanish for no x without conditions on b and c
+    check("Solve(x^b*(2-x)^c*(5*x-1) == 0, x)", //
+        "{{x->1/5}}");
+  }
+
+  @Test
+  public void testSolveNonlinearSystemWithLinearBasis() {
+    // the first two equations give x, the third one is linear in y and z then
+    check("Solve({p == x + 2*y - z, q == x - 2*y + z, r == x^2 + y + z}, {x, y, z})", //
+        "{{x->1/2*(p+q),y->1/12*(2*p-p^2-2*q-2*p*q-q^2+4*r),z->1/6*(-p-p^2+q-2*p*q-q^2+4*r)}}");
+  }
+
+  @Test
+  public void testRSolveChainedInitialCondition() {
+    check("RSolve({f(n) == 2*f(n-1) + 3*f(n-2), f(0) == f(1) == 2}, f(n), n)", //
+        "{{f(n)->(-1)^n+3^n}}");
+  }
+
 }

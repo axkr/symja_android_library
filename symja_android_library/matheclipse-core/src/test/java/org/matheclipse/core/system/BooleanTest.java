@@ -902,7 +902,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     check("ForAll(y, y > 4-1, y < 2+3)", //
         "ForAll(y,y>3,y<5)");
     check("ForAll({y, z}, y > 4-1)", //
-        "ForAll({y,z},y>3)");
+        "ForAll({y},y>3)");
     check("ForAll({y, z}, w > 4-1)", //
         "w>3");
   }

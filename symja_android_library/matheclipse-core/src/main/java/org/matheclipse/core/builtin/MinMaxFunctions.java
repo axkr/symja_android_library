@@ -923,6 +923,16 @@ public class MinMaxFunctions {
 
       IBuiltInSymbol domain = S.Reals;
       try {
+        if (ast.isAST3()) {
+          if (ast.arg3() == S.Complexes) {
+            domain = S.Complexes;
+          } else if (ast.arg3() == S.Reals) {
+            domain = S.Reals;
+          } else {
+            // Domain specification `1` should be Reals or Complexes.
+            return Errors.printMessage(S.FunctionDomain, "bdom", F.list(ast.arg3()), engine);
+          }
+        }
         VariablesSet vset = new VariablesSet(variables);
         if (vset.isEmpty()) {
           return S.True;
@@ -930,16 +940,6 @@ public class MinMaxFunctions {
         if (function.isFree(v -> variables.contains(v), false)) {
           // constant w.r.t. the variables -> defined everywhere
           return S.True;
-        }
-
-        if (ast.isAST3()) {
-          if (ast.arg3() == S.Complexes) {
-            domain = S.Complexes;
-          } else if (ast.arg3() == S.Complexes) {
-            domain = S.Reals;
-          } else {
-            domain = null;
-          }
         }
 
         if (domain != null && function.isNumericFunction(vset)) {
@@ -1441,6 +1441,12 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      for (IExpr v : ast.arg2().makeList()) {
+        if (v.isString() || v.isNumber()) {
+          // `1` is not a valid variable.
+          return Errors.printMessage(S.NArgMin, "ivar", F.list(v), engine);
+        }
+      }
       IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
       if (minimize.isList2() && minimize.second().isListOfRules()) {
         IAST listOfRules = (IAST) minimize.second();

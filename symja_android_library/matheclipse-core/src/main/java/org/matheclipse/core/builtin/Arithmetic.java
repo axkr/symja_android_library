@@ -408,7 +408,9 @@ public final class Arithmetic {
           if (eval instanceof ISetEvaluator) {
             IExpr temp = engine.evaluateNIL(leftHandSide);
             if (temp.isNIL()) {
-              return F.NIL;
+              // `1` is not a variable with a value, so its value cannot be changed.
+              return Errors.printMessage(getFunctionSymbol(), "rvalue", F.list(leftHandSide),
+                  engine);
             }
             IExpr rhs = engine.evaluate(operatorAST(temp, ast.arg2()));
             return ((ISetEvaluator) eval).evaluateSet(leftHandSide, rhs, S.Set, engine);
@@ -447,6 +449,31 @@ public final class Arithmetic {
             return results[1];
           }
           return F.NIL;
+        }
+        if (leftHandSide.isFraction()) {
+          // a fraction is the product of its numerator and the inverse of its denominator, and the
+          // product has a protected head
+          IExpr result = engine.evaluate(operatorAST(leftHandSide, ast.arg2()));
+          // Tag `1` in `2` is Protected.
+          Errors.printMessage(S.Set, "write", F.list(S.Times, leftHandSide), engine);
+          return result;
+        }
+        if (leftHandSide.isAST() && !leftHandSide.isList() && head.isSymbol()
+            && ((ISymbol) head).isProtected()) {
+          // an expression with a protected head which evaluates to another value, or a rule, is
+          // used with its value, but it can't be assigned to; an expression which keeps its form,
+          // such as x^2 or Hold(x), has no value to change
+          // the arguments are evaluated once, as the attributes of the head allow, so that a held
+          // argument stays held and an argument like n++ isn't evaluated twice
+          IAST target = engine.evalArgs((IAST) leftHandSide, ((ISymbol) head).getAttributes(), false)
+              .orElse((IAST) leftHandSide);
+          IExpr value = engine.evaluate(target);
+          if (leftHandSide.isRuleAST() || !value.equals(target)) {
+            IExpr result = engine.evaluate(operatorAST(value, ast.arg2()));
+            // Tag `1` in `2` is Protected.
+            Errors.printMessage(S.Set, "write", F.list(head, target), engine);
+            return result;
+          }
         }
       } catch (ValidateException ve) {
         return F.NIL;

@@ -1490,4 +1490,12 @@ public class StringFunctionsTest extends ExprEvaluatorTestCase {
     // super.tearDown();
     Config.SHORTEN_STRING_LENGTH = 80;
   }
+
+  @Test
+  public void testStringJoinAdjacentStrings() {
+    // the neighbouring strings are joined, the rest stays
+    check("StringJoin(\"p\", \"q\", y, \"r\") // InputForm", //
+        "\"pq\"<>y<>\"r\"");
+  }
+
 }

@@ -1,14 +1,18 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.MeshFunctions;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.RegionPrimitives;
+import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  * <pre>
@@ -90,6 +94,39 @@ public class RegionQ extends AbstractFunctionEvaluator {
       }
     }
     return false;
+  }
+
+  /**
+   * Is <code>expr</code> plainly no region: a number, a string, an array of numbers, a missing value
+   * or an expression with an undefined head such as <code>f(x)</code>? A symbol may still stand for
+   * a region.
+   */
+  public static boolean isNoRegion(IExpr expr) {
+    if (expr.isNumber() || expr.isString()) {
+      return true;
+    }
+    if (expr.isList()) {
+      return ((IAST) expr).forAll(x -> x.isNumber() || (x.isList() && ((IAST) x).forAll(y -> y.isNumber())));
+    }
+    if (expr.isAST(S.Missing)) {
+      return true;
+    }
+    return expr.isAST() && expr.head().isSymbol() && !expr.head().isBuiltInSymbol()
+        && !MeshFunctions.isMeshRegion(expr);
+  }
+
+  /**
+   * Print the message <code>reg</code> if <code>expr</code> is plainly no region.
+   *
+   * @return {@link F#NIL}
+   */
+  @AllowNIL
+  public static IExpr checkRegion(ISymbol head, IExpr expr, EvalEngine engine) {
+    if (isNoRegion(expr)) {
+      // `1` is not a correctly specified region.
+      return Errors.printMessage(head, "reg", F.list(expr), engine);
+    }
+    return F.NIL;
   }
 
   @Override

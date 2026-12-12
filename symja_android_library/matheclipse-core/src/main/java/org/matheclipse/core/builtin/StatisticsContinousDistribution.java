@@ -3409,6 +3409,11 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST3()) {
+        // `1` called with `2` arguments; `3` or `4` arguments are expected.
+        return Errors.printMessage(S.InverseGammaDistribution, "argt",
+            F.List(S.InverseGammaDistribution, F.C3, F.C2, F.C4), engine);
+      }
       // 2 or 4 arguments
       return F.NIL;
     }

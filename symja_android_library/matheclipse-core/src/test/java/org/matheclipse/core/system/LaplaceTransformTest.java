@@ -528,4 +528,29 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
         "InverseLaplaceTransform(Log(s),s,t)");
   }
 
+  @Test
+  public void testLaplaceTransformFloorAndPeriodic() {
+    // the staircase Floor(t) and functions of the period 1 written with Floor(t)
+    check("LaplaceTransform(3*Floor(t), t, z)", //
+        "3/((-1+E^z)*z)");
+    check("LaplaceTransform((t-Floor(t))^2, t, z)", //
+        "(2-2*E^z+2*z+z^2)/((1-E^z)*z^3)");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testLaplaceTransformPeriodicSlow() {
+    check("LaplaceTransform(Cos(2*Pi*(t-Floor(t))), t, z)", //
+        "z/(4*Pi^2+z^2)");
+    // no period 1: unevaluated, without running into the recursion limit
+    check("LaplaceTransform(Floor(t)*Cos(t), t, z)", //
+        "LaplaceTransform(Cos(t)*Floor(t),t,z)");
+  }
+
+  @Test
+  public void testLaplaceTransformConvolution() {
+    check("LaplaceTransform(Integrate(Sin(u)*h(t-u), {u, 0, t}), t, z)", //
+        "LaplaceTransform(h(t),t,z)/(1+z^2)");
+  }
+
 }

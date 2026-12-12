@@ -151,7 +151,9 @@ public final class RandomFunctions {
         }
       }
       if (model.isNIL()) {
-        return F.NIL;
+        // `1` is not a valid model specification. Models can be specified through color directive
+        // patterns.
+        return Errors.printMessage(S.RandomColor, "bdmdl", F.list(ast.arg1()), engine);
       }
       final IAST colorModel = (IAST) model;
       final Random random = engine.getRandom();
@@ -867,24 +869,49 @@ public final class RandomFunctions {
 
   private static final class RandomPermutation extends AbstractFunctionEvaluator {
 
+    /**
+     * Throws {@link ASTElementLimitExceeded} if <code>count</code> is an integer greater than the
+     * number of elements an expression may have.
+     */
+    private static void checkCount(IExpr count) {
+      if (count.isInteger() && ((IInteger) count).isGT(F.ZZ(Config.MAX_AST_SIZE))) {
+        long requested = count.toLongDefault();
+        ASTElementLimitExceeded.throwIt(requested > 0 ? requested : Long.MAX_VALUE);
+      }
+    }
+
+    /** The cycles of a uniformly distributed random permutation of <code>d</code> points. */
+    private static IExpr randomPermutation(int d, EvalEngine engine) {
+      engine.checkTimeLimit();
+      if (d == 0) {
+        return F.Cycles(F.CEmptyList);
+      }
+      IAST randomVariate = F.RandomVariate(F.UniformDistribution(F.list(F.C0, F.C1)), F.ZZ(d));
+      IExpr ordering = S.Ordering.of(engine, randomVariate);
+      return S.PermutationCycles.of(engine, ordering);
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
 
-      int d = ast.arg1().toMachineInt();
+      if (!(ast.arg1().isInteger() && !ast.arg1().isNegative())
+          && !(ast.arg1().isAST() && ast.arg1().head().toString().endsWith("Group"))) {
+        // `1` is not a valid group.
+        return Errors.printMessage(S.RandomPermutation, "grp", F.list(ast.arg1()), engine);
+      }
 
-      if (d > 0) {
-        IAST randomVariate = F.RandomVariate(F.UniformDistribution(F.list(F.C0, F.C1)), F.ZZ(d));
-        final IExpr ordering = S.Ordering.of(engine, randomVariate);
+      checkCount(ast.arg1());
+      int d = ast.arg1().toIntDefault();
+      if (d >= 0) {
         if (ast.isAST1()) {
           // one permutation
-          return F.Cycles(F.list(ordering));
-        } else {
-          int n = ast.arg2().toMachineInt();
-          if (n > 0) {
-            // a list of n permutations
-            return F.mapRange(0, n, i -> F.Cycles(F.list(ordering)));
-
-          }
+          return randomPermutation(d, engine);
+        }
+        checkCount(ast.arg2());
+        int n = ast.arg2().toIntDefault();
+        if (n >= 0) {
+          // a list of n independent permutations
+          return F.mapRange(0, n, i -> randomPermutation(d, engine));
         }
       }
 

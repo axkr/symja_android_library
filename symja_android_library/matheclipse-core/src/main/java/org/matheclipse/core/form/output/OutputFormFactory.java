@@ -2138,8 +2138,17 @@ public class OutputFormFactory {
     if (oper.getPrecedence() <= precedence) {
       append(buf, "(");
     }
-    append(buf, oper.getOperatorString());
-    convert(buf, list.arg1(), oper.getPrecedence(), false);
+    final String operatorString = oper.getOperatorString();
+    append(buf, operatorString);
+    IExpr operand = list.arg1();
+    if (operand.isAST1() && operand.head().equals(list.head()) && operatorString.length() == 1
+        && operatorString.charAt(0) > 127) {
+      // a repeated prefix operator like ⊗⊗p needs no parentheses; ASCII operators such as - or !
+      // would scan as another operator when doubled
+      convertPrefixOperator(buf, (IAST) operand, oper, Integer.MIN_VALUE);
+    } else {
+      convert(buf, operand, oper.getPrecedence(), false);
+    }
     if (oper.getPrecedence() <= precedence) {
       append(buf, ")");
     }

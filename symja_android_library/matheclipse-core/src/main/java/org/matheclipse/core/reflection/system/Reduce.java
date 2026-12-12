@@ -730,12 +730,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (f.isFree(variable) || !f.isPolynomial(variable)) {
       return F.NIL;
     }
-    IExpr temp = S.CoefficientList.ofNIL(engine, f, variable);
-    if (!temp.isList() || ((IAST) temp).argSize() < 2) {
-      // a constant is no equation in the variable, so there is nothing to analyze
-      return F.NIL;
+    IExpr coefficients = cancelledCoefficientList(f, variable, engine);
+    if (!coefficients.isList()) {
+      return coefficients;
     }
-    IAST coefficientList = (IAST) temp;
+    IAST coefficientList = (IAST) coefficients;
     int degree = coefficientList.argSize() - 1;
     IExpr leading = coefficientList.get(degree + 1);
     if (leading.isNumericFunction()) {
@@ -743,6 +742,65 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return parametricCases(coefficientList, degree, variable, options, engine);
+  }
+
+  /**
+   * The coefficients of the polynomial <code>f</code> in the variable, see
+   * {@link #cancelledCoefficients(IAST, EvalEngine)}, if it has at least two.
+   *
+   * @return the list of at least two coefficients, <code>True</code> if <code>f</code> vanishes
+   *         identically, the equation of the constant coefficient if every other one cancels, or
+   *         {@link F#NIL} if <code>f</code> is a constant
+   */
+  @AllowNIL
+  private static IExpr cancelledCoefficientList(IExpr f, IExpr variable, EvalEngine engine) {
+    IExpr temp = S.CoefficientList.ofNIL(engine, f, variable);
+    if (temp.isEmptyList()) {
+      // the polynomial vanishes identically, like x - (x + a*x)/(1 + a)
+      return S.True;
+    }
+    if (!temp.isList() || ((IAST) temp).argSize() < 2) {
+      // a constant is no equation in the variable, so there is nothing to analyze
+      return F.NIL;
+    }
+    IAST coefficientList = cancelledCoefficients((IAST) temp, engine);
+    if (coefficientList.argSize() < 2) {
+      // every coefficient of the variable vanishes, like in x == (x + a*x)/(1 + a)
+      return engine.evaluate(F.Equal(coefficientList.arg1(), F.C0));
+    }
+    return coefficientList;
+  }
+
+  /**
+   * The coefficients of a polynomial in the variable, where a coefficient which is a sum of
+   * quotients of the parameters is put over a common denominator, and the highest coefficients
+   * which vanish then are removed: <code>1-1/(1+a)-a/(1+a)</code> is <code>0</code>.
+   *
+   * @param coefficientList the coefficients, lowest degree first
+   * @param engine the evaluation engine
+   * @return a list with at least the constant coefficient
+   */
+  private static IAST cancelledCoefficients(IAST coefficientList, EvalEngine engine) {
+    IASTMutable result = null;
+    for (int i = 1; i < coefficientList.size(); i++) {
+      IExpr coefficient = coefficientList.get(i);
+      if (coefficient.isPlus() && coefficient
+          .has(x -> x.isPower() && x.exponent().isNegativeSigned() && !x.base().isNumber(), true)) {
+        IExpr together = engine.evaluate(F.Together(coefficient));
+        if (!together.equals(coefficient)) {
+          if (result == null) {
+            result = coefficientList.copy();
+          }
+          result.set(i, together);
+        }
+      }
+    }
+    IAST list = result != null ? result : coefficientList;
+    int last = list.argSize();
+    while (last > 1 && list.get(last).isZero()) {
+      last--;
+    }
+    return last < list.argSize() ? list.subList(1, last + 1) : list;
   }
 
   /**
@@ -774,12 +832,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       // without parameters the sign analysis determines the real roots exactly
       return F.NIL;
     }
-    IExpr temp = S.CoefficientList.ofNIL(engine, f, variable);
-    if (!temp.isList() || ((IAST) temp).argSize() < 2) {
-      // a constant is no equation in the variable, so there is nothing to analyze
-      return F.NIL;
+    IExpr coefficients = cancelledCoefficientList(f, variable, engine);
+    if (!coefficients.isList()) {
+      return coefficients;
     }
-    IAST coefficientList = (IAST) temp;
+    IAST coefficientList = (IAST) coefficients;
     // over the reals the parameters are real too, which decides a trivially true discriminant
     IExpr assumptions = realAssumptions(variables, variable);
     IExpr cases = realParametricCases(coefficientList, coefficientList.argSize() - 1, variable,
@@ -5286,6 +5343,16 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       // {a, b} == 0 and {a, b} == {c, d} are the equations of the components
       ast = ast.setAtCopy(1, componentwise);
     }
+    if (ast.argSize() >= 2) {
+      final IAST variables = ast.arg2().makeList();
+      IExpr identities = ast.arg1().replaceAll(x -> identityOverParameters(x, variables, engine));
+      if (identities.isPresent()) {
+        // p == (p*u^2+p*v^2)/(u^2+v^2) holds for every p; a list of statements is their
+        // conjunction, which drops the identities
+        ast = ast.setAtCopy(1, engine.evaluate(
+            identities.isList() ? ((IAST) identities).apply(S.And) : identities));
+      }
+    }
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.REDUCE_KEYS, options);
     final boolean withOptions = argSize > 0 && argSize < ast.argSize();
     if (withOptions) {
@@ -5528,6 +5595,37 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return S.Equal;
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>True</code> for an equation of the variables whose sides agree as rational functions over
+   * a denominator of the parameters only: <code>p == (p*u^2+p*v^2)/(u^2+v^2)</code> holds for
+   * every <code>p</code>, as a generic statement about the parameters <code>u, v</code>. A
+   * denominator of the variables is kept: <code>x == x^2/x</code> fails at <code>x == 0</code>.
+   *
+   * @return {@link F#NIL} if <code>expr</code> isn't such an equation
+   */
+  @AllowNIL
+  private static IExpr identityOverParameters(IExpr expr, IAST variables, EvalEngine engine) {
+    if (expr.isAST(S.Equal, 3) && expr.first().isList() && expr.second().isList()) {
+      // {a, b} == {c, d}: an identity if every component is one
+      IExpr components = engine.evalQuiet(F.Thread(expr));
+      return components.isList() && ((IAST) components).forAll(
+          c -> c.isTrue() || identityOverParameters(c, variables, engine).isTrue()) ? S.True
+              : F.NIL;
+    }
+    if (!expr.isAST(S.Equal, 3) || expr.isFree(x -> variables.contains(x), true)
+        || expr.isFree(x -> x.isPower() && x.exponent().isNegative() && !x.base().isNumber(),
+            true)) {
+      return F.NIL;
+    }
+    IExpr together = engine.evalQuiet(F.Together(F.Subtract(expr.first(), expr.second())));
+    if (!together.isZero()) {
+      return F.NIL;
+    }
+    IExpr denominators = engine.evalQuiet(F.Times(F.Denominator(F.Together(expr.first())),
+        F.Denominator(F.Together(expr.second()))));
+    return denominators.isFree(x -> variables.contains(x), true) ? S.True : F.NIL;
   }
 
   /**

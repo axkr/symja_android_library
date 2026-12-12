@@ -2368,42 +2368,93 @@ public final class BooleanFunctions {
    */
   private static @AllowNIL IExpr evaluateQuantifier(final IAST ast, IBuiltInSymbol head,
       EvalEngine engine) {
-    boolean evaled = false;
-    IExpr x = engine.evaluateNIL(ast.arg1());
-    if (x.isPresent()) {
-      evaled = true;
-    } else {
-      x = ast.arg1();
-    }
+    IExpr x = ast.arg1();
     IAST vars = x.makeList();
-
-    IExpr expr = engine.evaluateNIL(ast.arg2());
+    for (IExpr v : vars) {
+      if (!isQuantifierVariable(v)) {
+        // `1` is not a valid variable.
+        return Errors.printMessage(head, "ivar", F.list(v), engine);
+      }
+    }
+    // the variables are local: a value of a symbol of the same name doesn't reach the body
+    IASTAppendable locals = F.ListAlloc(vars.argSize());
+    IASTAppendable back = F.ListAlloc(vars.argSize());
+    for (IExpr v : vars) {
+      ISymbol local = F.Dummy(v.isSymbol() ? ((ISymbol) v).getSymbolName() : "x");
+      locals.append(F.Rule(v, local));
+      back.append(F.Rule(local, v));
+    }
+    boolean evaled = false;
+    IExpr expr = evaluateLocally(ast.arg2(), locals, back, engine);
     if (expr.isPresent()) {
       evaled = true;
     } else {
       expr = ast.arg2();
     }
-
+    IExpr arg3 = F.NIL;
     if (ast.isAST3()) {
-      IExpr arg3 = engine.evaluateNIL(ast.arg3());
+      arg3 = evaluateLocally(ast.arg3(), locals, back, engine);
       if (arg3.isPresent()) {
         evaled = true;
       } else {
         arg3 = ast.arg3();
       }
-      if (evaled) {
-        return F.ternaryAST3(head, x, expr, arg3);
+    }
+    final IExpr body = expr;
+    final IExpr condition = arg3;
+    IAST used = vars.select(v -> !body.isFree(v, true) || (condition.isPresent() && !condition.isFree(v, true)));
+    if (used.argSize() == 0) {
+      if (!ast.isAST3()) {
+        return expr;
       }
+      // head(x, cond, expr) is head(x, cond && expr) for Exists and head(x, cond => expr) for
+      // ForAll
+      return engine.evaluate(head == S.Exists ? F.And(expr, arg3) : F.Implies(expr, arg3));
+    }
+    if (used.argSize() > 0 && used.argSize() < vars.argSize()) {
+      // a variable which occurs nowhere is dropped
+      x = x.isList() ? used : used.arg1();
+      evaled = true;
+    }
+    if (!evaled) {
       return F.NIL;
     }
+    return ast.isAST3() ? F.ternaryAST3(head, x, expr, arg3) : F.binaryAST2(head, x, expr);
+  }
 
-    if (expr.isFree(v -> vars.contains(v), true)) {
-      return expr;
+  /**
+   * A symbol without the constant attribute, the imaginary unit, a square root or an expression
+   * like <code>x(1)</code> or <code>f(t)</code>, but no sum, product or other power.
+   */
+  private static boolean isQuantifierVariable(IExpr v) {
+    if (v.isSymbol()) {
+      return v.isVariable();
     }
-    if (evaled) {
-      return F.binaryAST2(head, x, expr);
+    if (v.isImaginaryUnit()) {
+      // the imaginary unit is a symbol in the input
+      return true;
     }
-    return F.NIL;
+    if (v.isPlus() || v.isTimes()) {
+      return false;
+    }
+    if (v.isPower()) {
+      // a square root, but no other power, is a variable
+      return v.exponent().isRational() && v.exponent().equals(F.C1D2);
+    }
+    return v.isAST() && v.head().isSymbol();
+  }
+
+  /**
+   * Evaluate <code>expr</code> with the quantified variables replaced by local symbols.
+   *
+   * @return {@link F#NIL} if nothing changed
+   */
+  private static @AllowNIL IExpr evaluateLocally(IExpr expr, IAST locals, IAST back,
+      EvalEngine engine) {
+    IExpr local = expr.replaceAll(locals).orElse(expr);
+    IExpr result = engine.evaluate(local);
+    result = result.replaceAll(back).orElse(result);
+    return result.equals(expr) ? F.NIL : result;
   }
 
   private static final class Exists extends AbstractCoreFunctionEvaluator {

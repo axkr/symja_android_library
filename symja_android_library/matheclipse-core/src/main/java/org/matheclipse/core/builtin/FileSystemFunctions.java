@@ -78,6 +78,12 @@ public class FileSystemFunctions {
     }
   }
 
+  /** Is <code>name</code> a string or a <code>File</code> object, which can name a file? */
+  static boolean isFileName(IExpr name) {
+    return name instanceof IStringX || name instanceof FileExpr
+        || (name.isAST(S.File, 2) && name.first() instanceof IStringX);
+  }
+
   /** The path a user-supplied name denotes, or <code>null</code> when the sandbox refuses it. */
   private static Path path(ISymbol symbol, IExpr name, EvalEngine engine) {
     String fileName = fileName(name, engine);
@@ -842,6 +848,10 @@ public class FileSystemFunctions {
   private static class FileByteCount extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!isFileName(ast.arg1())) {
+        // The specified argument, `1`, should be a valid string or File object.
+        return Errors.printMessage(S.FileByteCount, "badfile", F.list(ast.arg1()), engine);
+      }
       if (!Config.isFileSystemEnabled(engine)) {
         return F.NIL;
       }
@@ -911,6 +921,10 @@ public class FileSystemFunctions {
   private static class FileDate extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!isFileName(ast.arg1())) {
+        // The specified argument, `1`, should be a valid string or File object.
+        return Errors.printMessage(S.FileDate, "badfile", F.list(ast.arg1()), engine);
+      }
       if (!Config.isFileSystemEnabled(engine)) {
         return F.NIL;
       }
@@ -937,6 +951,15 @@ public class FileSystemFunctions {
   private static class FileExistsQ extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!isFileName(ast.arg1())) {
+        if (ast.arg1().isAST(S.File, 2)) {
+          // The argument `1` in `2` is not a string.
+          Errors.printMessage(S.FileExistsQ, "sarg", F.list(ast.arg1().first(), ast.arg1()),
+              engine);
+        }
+        // only a file name or a File object names a file
+        return F.False;
+      }
       if (!Config.isFileSystemEnabled(engine)) {
         return F.NIL;
       }
@@ -1096,6 +1119,10 @@ public class FileSystemFunctions {
   private static class FileType extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!isFileName(ast.arg1())) {
+        // The specified argument, `1`, should be a valid string or File object.
+        return Errors.printMessage(S.FileType, "badfile", F.list(ast.arg1()), engine);
+      }
       if (!Config.isFileSystemEnabled(engine)) {
         return F.NIL;
       }

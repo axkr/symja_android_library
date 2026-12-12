@@ -45,6 +45,10 @@ public class CirclePoints extends AbstractFunctionEvaluator {
       return F.NIL;
     }
 
+    if (nExpr.isNumber() && !nExpr.isReal()) {
+      // Argument `1` should be a real non-negative number.
+      return Errors.printMessage(ast.topHead(), "noneg", F.list(nExpr), engine);
+    }
     if (nExpr.isReal()) {
       if (nExpr.isNegative()) {
         // Argument `1` should be a real non-negative number.

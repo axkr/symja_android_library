@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -2511,6 +2512,10 @@ public final class GeometricRegionFunctions {
           result.append(mapped);
         }
         return result;
+      }
+      if (!p.isList()) {
+        // Rectangular array expected at position `1` in `2`.
+        return Errors.printMessage(S.CoordinateTransform, "rectt", F.list(F.C2, ast), engine);
       }
       return F.NIL;
     }

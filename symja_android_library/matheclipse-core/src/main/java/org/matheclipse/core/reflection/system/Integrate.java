@@ -263,6 +263,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   /**
+   * The integrands which {@link #integrateExponentialTimesTrig} rewrites at the moment, so that an
+   * integrand written back into the same form isn't rewritten again.
+   */
+  private static final ThreadLocal<java.util.Set<IExpr>> EXPONENTIAL_TIMES_TRIG =
+      ThreadLocal.withInitial(java.util.HashSet::new);
+
+  /**
    * Integrals already known to answer a Rubi rule with nothing but a {@code RootSum}, so the next
    * rule that asks for the same one is refused immediately. Without this the deferral is ruinous:
    * the native cascade recomputes the whole RootSum for every rule that retries the sub-integral
@@ -1579,11 +1586,21 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (expanded.equals(fx) || !expanded.isFree(y -> y.isExp(), true)) {
       return F.NIL;
     }
-    IExpr result = engine.evaluate(F.Integrate(expanded, x));
-    if (result.isFree(S.Integrate, true) && isFiniteAntiderivative(result)) {
-      return result;
+    // E^(-s*x)*Floor(x)*Sin(x): the stage for hyperbolic times trigonometric functions writes the
+    // exponential back, and the integrand returns here
+    final java.util.Set<IExpr> active = EXPONENTIAL_TIMES_TRIG.get();
+    if (!active.add(fx)) {
+      return F.NIL;
     }
-    return F.NIL;
+    try {
+      IExpr result = engine.evaluate(F.Integrate(expanded, x));
+      if (result.isFree(S.Integrate, true) && isFiniteAntiderivative(result)) {
+        return result;
+      }
+      return F.NIL;
+    } finally {
+      active.remove(fx);
+    }
   }
 
   /**

@@ -2044,16 +2044,40 @@ public class AssociationFunctions {
   }
 
   /**
+   * The associations of the list <code>ast.arg1()</code> like {@link #toAssociations(IExpr)}. For
+   * an element which is neither an association, a rule nor a list of rules print the message
+   * <code>invas</code>.
+   *
+   * @return <code>null</code> if the first argument isn't a list of associations
+   */
+  public static IAssociation[] toAssociations(final IAST ast, EvalEngine engine) {
+    IAssociation[] associations = toAssociations(ast.arg1());
+    if (associations == null && ast.arg1().isList()) {
+      for (IExpr element : (IAST) ast.arg1()) {
+        if (!element.isRuleAST() && toAssociation(element) == null) {
+          // The argument `1` is not a valid Association or rule.
+          Errors.printMessage(ast.topHead(), "invas", F.list(element), engine);
+          break;
+        }
+      }
+    }
+    return associations;
+  }
+
+  /**
    * Convert every element of <code>list</code> into an {@link IAssociation} with
    * {@link #toAssociation(IExpr)}.
    *
    * @param list
-   * @return <code>null</code> if an element is neither an association nor a list of rules
+   * @return <code>null</code> if an element is neither an association, a rule nor a list of rules
    */
   public static IAssociation[] toAssociations(final IAST list) {
     IAssociation[] associations = new IAssociation[list.argSize()];
     for (int i = 1; i <= list.argSize(); i++) {
-      IAssociation assoc = toAssociation(list.get(i));
+      IExpr element = list.get(i);
+      // a single rule is an association with one key
+      IAssociation assoc =
+          element.isRuleAST() ? F.assoc(F.list(element)) : toAssociation(element);
       if (assoc == null) {
         return null;
       }

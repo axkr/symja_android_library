@@ -448,10 +448,19 @@ public final class MatrixConstructionFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      int[] dims = ast.arg1().isMatrix(false);
-      if (dims == null || dims[1] != 2) {
+      boolean valid = true;
+      for (int i = 1; i < ast.size(); i++) {
+        int[] argDims = ast.get(i).isMatrix(false);
+        if (argDims == null || argDims[1] != 2) {
+          // `1` is not a list of length 2 vectors.
+          Errors.printMessage(S.RescalingTransform, "inpf", F.list(ast.get(i)), engine);
+          valid = false;
+        }
+      }
+      if (!valid) {
         return F.NIL;
       }
+      int[] dims = ast.arg1().isMatrix(false);
       int n = dims[0];
       IAST box = (IAST) ast.arg1().normal(false);
       IAST target;

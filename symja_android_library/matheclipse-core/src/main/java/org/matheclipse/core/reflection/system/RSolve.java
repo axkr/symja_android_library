@@ -272,6 +272,51 @@ public class RSolve extends AbstractFunctionEvaluator {
   }
 
   /**
+   * The boundary conditions as equations <code>u(k) == value</code>. A condition which links
+   * values of the function, like <code>a(0) == a(1)</code> from the chained condition
+   * <code>a(0) == a(1) == 1</code>, is solved together with the others for the values it names.
+   *
+   * @param boundaryConditions the equations which are free of the recurrence variable
+   * @param head the head of the unknown function
+   * @param engine the evaluation engine
+   * @return the conditions as values, or <code>boundaryConditions</code> itself if they already
+   *         are or aren't solved uniquely
+   */
+  private static IASTAppendable valuesOfBoundaryConditions(IASTAppendable boundaryConditions,
+      IExpr head, EvalEngine engine) {
+    if (boundaryConditions.forAll(bc -> !bc.isEqual() || bc.second().isFree(head, true))) {
+      return boundaryConditions;
+    }
+    IASTAppendable values = F.ListAlloc();
+    collectValues(boundaryConditions, head, values);
+    IExpr solved = engine.evalQuiet(F.Solve(boundaryConditions, values));
+    if (!solved.isListOfLists() || solved.argSize() != 1) {
+      return boundaryConditions;
+    }
+    IASTAppendable result = F.ListAlloc(solved.first().argSize());
+    for (IExpr rule : (IAST) solved.first()) {
+      result.append(F.Equal(rule.first(), rule.second()));
+    }
+    return result;
+  }
+
+  /**
+   * Append the values <code>u(k)</code> of the function with the <code>head</code> in
+   * <code>expr</code>.
+   */
+  private static void collectValues(IExpr expr, IExpr head, IASTAppendable values) {
+    if (expr.isAST(head)) {
+      if (!values.contains(expr)) {
+        values.append(expr);
+      }
+    } else if (expr.isAST()) {
+      for (IExpr arg : (IAST) expr) {
+        collectValues(arg, head, values);
+      }
+    }
+  }
+
+  /**
    * The rules <code>lhs -&gt; rhs</code> of the equations <code>lhs == rhs</code> in
    * <code>boundaryConditions</code>.
    */
@@ -415,6 +460,8 @@ public class RSolve extends AbstractFunctionEvaluator {
         idx++;
       }
     }
+
+    boundaryConditions = valuesOfBoundaryConditions(boundaryConditions, head, engine);
 
     if (listOfEquations.argSize() == 1) {
       IExpr equation = listOfEquations.arg1();

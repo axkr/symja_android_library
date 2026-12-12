@@ -748,11 +748,12 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testIssue1565() {
-    // a feasible point beats the point of the numeric search
+    // Sech(x)^2 has no zero: the supremum is the limit at infinity
     check("Maximize({-1.0+Tanh(x), x>0}, x)", //
-        "Maximize({-1.0+Tanh(x),x>0},x)");
+        "{0.0,{x->Infinity}}");
     check("Minimize({-1.0+Tanh(x), x<0}, x)", //
-        "Minimize({-1.0+Tanh(x),x<0},x)");
+        "{-2.0,{x->-Infinity}}");
+    // a feasible point beats the point of the numeric search
     check("Maximize({100.0/(1.0+E^(-x))-100.0, x>0}, x)", //
         "Maximize({-100.0+100.0/(1.0+E^(-x)),x>0},x)");
     // bounded functions which the numeric search calls unbounded
@@ -774,8 +775,9 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
         "-100.0<y<0.0");
     check("FunctionRange(Log(10.0,10.0^x^2)-x^2, x, y)", //
         "True");
+    // Tanh(Abs(x)) doesn't attain 1
     check("FunctionRange(-1.0+Tanh(Abs(x)), x, y)", //
-        "-1.0<=y<=0.0");
+        "-1.0<=y<0.0");
     check("FunctionRange(100.0/(1.0+E^(-Abs(x)))-100.0, x, y)", //
         "-50.0<=y<=0.0");
   }

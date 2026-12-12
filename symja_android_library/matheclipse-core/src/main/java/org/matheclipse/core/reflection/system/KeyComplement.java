@@ -14,7 +14,7 @@ public class KeyComplement extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
-    IAssociation[] associations = AssociationFunctions.toAssociations(ast.arg1());
+    IAssociation[] associations = AssociationFunctions.toAssociations(ast, engine);
     if (associations == null) {
       // a list whose elements are all associations or lists of rules is expected
       return F.NIL;

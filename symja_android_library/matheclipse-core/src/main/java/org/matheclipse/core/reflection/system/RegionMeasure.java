@@ -19,6 +19,9 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.isAST1() && RegionQ.isNoRegion(ast.arg1())) {
+      return RegionQ.checkRegion(S.RegionMeasure, ast.arg1(), engine);
+    }
     if (ast.argSize() > 1 && ast.last().isRuleAST()) {
       // the options AccuracyGoal, Assumptions, PrecisionGoal, WorkingPrecision, ...
       IExpr measure = RegionPrimitives.measureWithOptions(ast, engine);

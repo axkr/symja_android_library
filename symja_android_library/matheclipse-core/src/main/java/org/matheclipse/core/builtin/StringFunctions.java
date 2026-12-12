@@ -2855,11 +2855,47 @@ public final class StringFunctions {
       StringBuilder buf = new StringBuilder();
       for (int i = 1; i < ast.size(); i++) {
         if (!appendStrings(buf, ast.get(i))) {
+          IAST merged = joinAdjacentStrings(ast);
+          if (merged.isPresent()) {
+            // the evaluation of the shorter call reports the position in it
+            return merged;
+          }
           // String expected at position `1` in `2`.
           return Errors.printMessage(ast.topHead(), "string", F.list(F.ZZ(i), ast), engine);
         }
       }
       return F.$str(buf.toString());
+    }
+
+    /**
+     * Join the neighbouring string arguments, so that <code>StringJoin("a", "b", x)</code> becomes
+     * <code>StringJoin("ab", x)</code>.
+     *
+     * @return {@link F#NIL} if no two string arguments are neighbours
+     */
+    @AllowNIL
+    private static IAST joinAdjacentStrings(IAST ast) {
+      IASTAppendable merged = F.ast(ast.head(), ast.argSize());
+      StringBuilder run = null;
+      for (int i = 1; i < ast.size(); i++) {
+        IExpr arg = ast.get(i);
+        if (arg.isString()) {
+          if (run == null) {
+            run = new StringBuilder();
+          }
+          run.append(arg.toString());
+        } else {
+          if (run != null) {
+            merged.append(F.$str(run.toString()));
+            run = null;
+          }
+          merged.append(arg);
+        }
+      }
+      if (run != null) {
+        merged.append(F.$str(run.toString()));
+      }
+      return merged.argSize() < ast.argSize() ? merged : F.NIL;
     }
 
     /** Append the strings of <code>expr</code>; <code>false</code> if something else is found. */
@@ -4069,7 +4105,7 @@ public final class StringFunctions {
         IExpr arg2 = ast.arg2();
         if (arg2.isString()) {
           sep1 = arg2.toString();
-        } else if (arg2.isList3()) {
+        } else if (arg2.isList3() && ((IAST) arg2).forAll(x -> x.isString())) {
           IAST list = (IAST) arg2;
           left = list.arg1().toString();
           sep1 = list.arg2().toString();

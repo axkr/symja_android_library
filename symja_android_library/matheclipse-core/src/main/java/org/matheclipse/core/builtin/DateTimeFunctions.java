@@ -1808,6 +1808,10 @@ public class DateTimeFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       if (!arg1.isNumber() || !arg1.isReal()) {
+        if (!arg1.isAST() || arg1.isList()) {
+          // Argument `1` cannot be interpreted as an absolute time input.
+          return Errors.printMessage(S.FromAbsoluteTime, "arg", F.list(arg1), engine);
+        }
         return F.NIL;
       }
       LocalDateTime date = plusSecondsOrNull(EPOCH_1900, arg1.evalf());
@@ -1826,6 +1830,14 @@ public class DateTimeFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      // FromAbsoluteTime::arg only; the arg messages of other functions have other texts
+      newSymbol.putMessage(IPatternMatcher.SET, "arg",
+          F.stringx("Argument `1` cannot be interpreted as an absolute time input."));
+      super.setUp(newSymbol);
     }
   }
 

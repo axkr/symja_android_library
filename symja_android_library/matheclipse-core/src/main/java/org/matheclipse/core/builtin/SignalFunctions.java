@@ -490,6 +490,13 @@ public final class SignalFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      boolean automaticNoise = ast.argSize() < 3 || ast.arg3() == S.Automatic;
+      if (!automaticNoise
+          && !(ast.arg3().isNumericFunction(true) && ast.arg3().evalfNaN() >= 0.0)) {
+        // an exact constant like Sqrt(2) is a noise level too
+        // Expecting a non-negative real number or Automatic instead of `1`.
+        return Errors.printMessage(S.WienerFilter, "nsinv", F.list(ast.arg3()), engine);
+      }
       IAST data = array(ast.arg1());
       int radius = ast.arg2().toIntDefault(-1);
       if (data == null || radius < 0) {
@@ -541,7 +548,8 @@ public final class SignalFunctions {
           total += variances[y][x];
         }
       }
-      double noise = ast.argSize() == 3 ? ast.arg3().evalfNaN() : total / ((double) height * width);
+      double noise =
+          automaticNoise ? total / ((double) height * width) : ast.arg3().evalfNaN();
       if (!(noise >= 0.0)) {
         return F.NIL;
       }

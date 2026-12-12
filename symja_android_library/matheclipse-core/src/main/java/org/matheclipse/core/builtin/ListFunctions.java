@@ -1049,6 +1049,22 @@ public final class ListFunctions {
       return definitions;
     }
 
+    if (arg1.isAST() && !arg1.isList() && arg1.head().isSymbol()
+        && ((ISymbol) arg1.head()).isProtected()) {
+      // a rule, or an expression with a protected head which evaluates to another value, is used
+      // with its value, but it can't be assigned to
+      IExpr value = engine.evaluate(arg1);
+      if (arg1.isRuleAST() || !value.equals(arg1)) {
+        IExpr result = engine.evaluate(F.binaryAST2(prepend ? S.Prepend : S.Append, value, arg2));
+        // Tag `1` in `2` is Protected.
+        Errors.printMessage(S.Set, "write", F.list(arg1.head(), arg1), engine);
+        return result;
+      }
+    }
+    if (!arg1.isSymbol()) {
+      // `1` is not a variable with a value, so its value cannot be changed.
+      return Errors.printMessage(ast.topHead(), "rvalue", F.list(arg1), engine);
+    }
     IExpr sym = Validate.checkIsVariable(ast, 1, engine);
     if (sym.isSymbol()) {
       IExpr[] results = ((ISymbol) sym).reassignSymbolValue(function, ast.topHead(), engine);
@@ -5255,6 +5271,23 @@ public final class ListFunctions {
         if (withoutEmptyLists.argSize() == 1) {
           return withoutEmptyLists.arg1();
         }
+        if (!ast.exists(IExpr::isSparseArray)) {
+          // the positions of the message count the empty lists too
+          int first = 0;
+          for (int i = 1; i < ast.size(); i++) {
+            IExpr arg = ast.get(i);
+            if (arg.isEmptyList()) {
+              continue;
+            }
+            if (first == 0) {
+              first = i;
+            } else if (!arg.head().equals(ast.get(first).head())) {
+              // Heads `1` and `2` at positions `3` and `4` are expected to be the same.
+              return Errors.printMessage(ast.topHead(), "heads",
+                  F.List(ast.get(first).head(), arg.head(), F.ZZ(first), F.ZZ(i)), engine);
+            }
+          }
+        }
         return evaluate(withoutEmptyLists, engine);
       }
 
@@ -5265,16 +5298,21 @@ public final class ListFunctions {
       boolean isAssociation = false;
       boolean isSparseArray = false;
       boolean useNormal = false;
+      int headPosition = 0;
+      int sparsePosition = 0;
       for (int i = 1; i < astSize; i++) {
         IExpr arg = ast.get(i);
         if (arg.isSparseArray()) {
           isSparseArray = true;
+          if (sparsePosition == 0) {
+            sparsePosition = i;
+          }
           if (head != null && head != S.List) {
             // a sparse array joins with lists only, not with f(...) or a failed SparseArray(...)
             // construction
-            // Heads `1` and `2` are expected to be the same.
-            return Errors.printMessage(ast.topHead(), "heads", F.list(head, S.SparseArray),
-                engine);
+            // Heads `1` and `2` at positions `3` and `4` are expected to be the same.
+            return Errors.printMessage(ast.topHead(), "heads",
+                F.List(head, S.SparseArray, F.ZZ(headPosition), F.ZZ(i)), engine);
           }
           if (head == S.List || useNormal) {
             useNormal = true;
@@ -5291,17 +5329,19 @@ public final class ListFunctions {
         temp = (IAST) arg;
         size += temp.argSize();
         if (isSparseArray && !temp.isList()) {
-          // Heads `1` and `2` are expected to be the same.
-          return Errors.printMessage(ast.topHead(), "heads", F.list(S.SparseArray, temp.head()),
-              engine);
+          // Heads `1` and `2` at positions `3` and `4` are expected to be the same.
+          return Errors.printMessage(ast.topHead(), "heads",
+              F.List(S.SparseArray, temp.head(), F.ZZ(sparsePosition), F.ZZ(i)), engine);
         }
         if (head == null) {
+          headPosition = i;
           head = temp.head();
           isAssociation = temp.isAssociation();
         } else {
           if (!head.equals(temp.head())) {
-            // Heads `1` and `2` are expected to be the same.
-            return Errors.printMessage(ast.topHead(), "heads", F.list(head, temp.head()), engine);
+            // Heads `1` and `2` at positions `3` and `4` are expected to be the same.
+            return Errors.printMessage(ast.topHead(), "heads",
+                F.List(head, temp.head(), F.ZZ(headPosition), F.ZZ(i)), engine);
           }
           if (temp.isAssociation() != isAssociation) {
             // incompatible elements in `1` cannot be joined.

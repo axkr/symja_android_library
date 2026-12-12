@@ -16,6 +16,9 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     if (ast.argSize() != 2)
       return F.NIL;
+    if (RegionQ.isNoRegion(ast.arg1())) {
+      return RegionQ.checkRegion(S.SignedRegionDistance, ast.arg1(), engine);
+    }
     IExpr arg1 = RegionPrimitives.unwrapRegion(ast.arg1());
     IExpr p = ast.arg2();
     if (arg1.isAST()) {

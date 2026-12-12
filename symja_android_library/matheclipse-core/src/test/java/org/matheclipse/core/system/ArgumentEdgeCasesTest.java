@@ -495,7 +495,8 @@ public class ArgumentEdgeCasesTest extends ExprEvaluatorTestCase {
         "{2025,3,4}");
     check("DatePlus({2022,3,4}, {0.06, \"Century\"})", //
         "{2028,3,4}");
-    check("TimeConstrained(DatePlus({2022,3,4}, {900000, \"Friday\"}), 0.01)", //
+    // repeated, so that a fast run still exceeds the time limit
+    check("TimeConstrained(Do(DatePlus({2022,3,4}, {900000, \"Friday\"}), {50}), 0.01)", //
         "$Aborted");
     // a vector of dates is a list of times
     check(
@@ -504,5 +505,268 @@ public class ArgumentEdgeCasesTest extends ExprEvaluatorTestCase {
     check(
         "RegularlySampledQ({DateObject({2022,1,1}), DateObject({2022,1,4}), DateObject({2022,1,7})})", //
         "True");
+  }
+
+  @Test
+  public void testQuantifierVariables() {
+    // a number, a constant or a sum is no variable
+    check("Check(Exists(E, y < 1), failed, Exists::ivar)", //
+        "failed");
+    check("Check(ForAll(3, y > 2), failed, ForAll::ivar)", //
+        "failed");
+    check("Check(Exists(u + v, w > 0), failed, Exists::ivar)", //
+        "failed");
+    check("Check(Exists(u(1), u(1) > 0), failed)", //
+        "Exists(u(1),u(1)>0)");
+    // unused variables are dropped, a list of variables stays a list
+    check("ForAll({u, v, w}, u > v)", //
+        "ForAll({u,v},u>v)");
+    check("Exists({u, v}, u < 1, v > 0)", //
+        "Exists({u,v},u<1,v>0)");
+    check("Exists({u, v, z}, z < 1, v > 0)", //
+        "Exists({v,z},z<1,v>0)");
+    // a variable with a value is still a bound variable
+    check("Block({u = 3}, Exists(u, u > 1))", //
+        "Exists(u,u>1)");
+    check("Block({u = 3}, Resolve(Exists(u, u^2 == 9 && u < 0), Reals))", //
+        "True");
+    // the imaginary unit, a square root and an expression with a built-in head are variables
+    check("Check(Exists(I, z), failed)", //
+        "z");
+    check("Check(ForAll(Sqrt(5), z), failed)", //
+        "z");
+    check("Exists(Sqrt(5), z > Sqrt(5))", //
+        "Exists(Sqrt(5),z>Sqrt(5))");
+    check("Check(Exists(Cos(t), z > 0), failed)", //
+        "z>0");
+    check("Check(Exists(t^2, z), failed, Exists::ivar)", //
+        "failed");
+    // without a used variable the condition and the body are combined
+    check("Exists({u, v}, z < 2, z > 1)", //
+        "z<2&&z>1");
+  }
+
+  @Test
+  public void testKeySetOperationsOnRules() {
+    // a rule stands for an association with one key
+    check("KeyUnion({p -> 1, q -> 2})", //
+        "{<|p->1,q->Missing(KeyAbsent,q)|>,<|p->Missing(KeyAbsent,p),q->2|>}");
+    check("KeyIntersection({p -> 1, p -> 2})", //
+        "{<|p->1|>,<|p->2|>}");
+    check("KeyComplement({p -> 1, {q -> 2, p -> 3}})", //
+        "<||>");
+    check("Check(KeyUnion({p -> 1, 7}), failed, KeyUnion::invas)", //
+        "failed");
+  }
+
+  @Test
+  public void testAssignmentOperatorsOnNonVariables() {
+    check("Check(AddTo(p -> q, 3), failed, Set::write)", //
+        "failed");
+    check("Quiet(AddTo(p -> q, 3))", //
+        "3+(p->q)");
+    // a fraction is a product
+    check("Check(AddTo(2/7, 3), failed, Set::write)", //
+        "failed");
+    // an integer, a real number or a string is no variable
+    check("Check(AddTo(7, 3), failed, AddTo::rvalue)", //
+        "failed");
+    check("Quiet(AddTo(2.5, 3))", //
+        "2.5+=3");
+    check("Check(AddTo(Hold(u), 1), failed, AddTo::rvalue)", //
+        "failed");
+    check("Check(AddTo(Cos(u), 1), failed, AddTo::rvalue)", //
+        "failed");
+    check("Quiet(AddTo(2/7, 3))", //
+        "23/7");
+    check("Quiet(TimesBy(p :> q, 5))", //
+        "5*(p:>q)");
+    // a list or an arithmetic expression without a value cannot be changed
+    check("Check(AddTo({3, 4}, 1), failed, AddTo::rvalue)", //
+        "failed");
+    check("Check(AddTo(u^3, 1), failed, AddTo::rvalue)", //
+        "failed");
+    check("Quiet(Block({u = 2}, AddTo(u^3, 1)))", //
+        "9");
+    check("Check(Block({u = 2}, AddTo(u^3, 1)), failed, Set::write)", //
+        "failed");
+    check("Check(AppendTo(p -> q, 4), failed, Set::write)", //
+        "failed");
+    // an expression which keeps its form, a list or a number can't be appended to
+    check("Check(AppendTo(Hold(u), 4), failed, AppendTo::rvalue)", //
+        "failed");
+    check("Check(PrependTo(u + v, w), failed, PrependTo::rvalue)", //
+        "failed");
+    check("Check(AppendTo({3, 4}, 5), failed, AppendTo::rvalue)", //
+        "failed");
+  }
+
+  @Test
+  public void testFileAndStringArgumentMessages() {
+    check("FileExistsQ(7)", //
+        "False");
+    check("Check(FileExistsQ(File(3)), failed, FileExistsQ::sarg)", //
+        "failed");
+    check("Check(FileDate(7), failed, FileDate::badfile)", //
+        "failed");
+    check("Check(FileFormat(7), failed, FileFormat::chtype)", //
+        "failed");
+    check("Check(FilePrint(3), failed, FilePrint::badfile)", //
+        "failed");
+    check("Check(StringRiffle({\"p\", \"q\"}, {\"<\", 2, \">\"}), failed, StringRiffle::string)", //
+        "failed");
+    check("StringRiffle({\"p\", \"q\"}, {\"<\", \"-\", \">\"})", //
+        "<p-q>");
+    // an invalid context name leaves Begin unevaluated
+    check("Begin(\"2b`\")", //
+        "Begin(2b`)");
+    check("Begin(\"a-b`\")", //
+        "Begin(a-b`)");
+  }
+
+  @Test
+  public void testDomainAndRegionMessages() {
+    check("FunctionDomain(Sqrt(t), t, Reals)", //
+        "t>=0");
+    check("Check(FunctionDomain(t, t, Integers), failed, FunctionDomain::bdom)", //
+        "failed");
+    // the domain is checked for a constant function too
+    check("Check(FunctionDomain(7, t, Integers), failed, FunctionDomain::bdom)", //
+        "failed");
+    check("Check(RegionNearest(u), failed, RegionNearest::regp)", //
+        "failed");
+    check("Check(RegionNearest(2.5, {0, 0}), failed, RegionNearest::regp)", //
+        "failed");
+    check("Check(RegionMeasure(g(t)), failed, RegionMeasure::reg)", //
+        "failed");
+    check("Check(RegionCentroid(7), failed, RegionCentroid::reg)", //
+        "failed");
+    check("Check(SignedRegionDistance(g(t), {0, 0}), failed, SignedRegionDistance::reg)", //
+        "failed");
+    check("Check(CirclePoints(2*I), failed, CirclePoints::noneg)", //
+        "failed");
+    check("Check(DensityHistogram({{3, 4, 5}, {6, 7, 8}}), failed, DensityHistogram::ldata)", //
+        "failed");
+    check("Check(CoordinateTransform(\"Polar\" -> \"Cartesian\", 5), failed, "
+        + "CoordinateTransform::rectt)", //
+        "failed");
+    check("Check(DelaunayMesh({}), failed, DelaunayMesh::pts)", //
+        "failed");
+    check("Check(DelaunayMesh({{0, 0}, {1, 1}}), failed, DelaunayMesh::affind)", //
+        "failed");
+    check("Check(DelaunayMesh({{0, 0}, {1, 1}, {2, 2}}), failed, DelaunayMesh::affind)", //
+        "failed");
+    check("Check(CoplanarPoints(u), failed, CoplanarPoints::pts)", //
+        "failed");
+    check("Check(CoplanarPoints({{1, 2, 3}, {4, 5, 6}}, 0.1), failed)", //
+        "CoplanarPoints({{1,2,3},{4,5,6}},0.1)");
+  }
+
+  @Test
+  public void testArgumentMessagesOfOtherFunctions() {
+    check("Check(RandomColor(u), failed, RandomColor::bdmdl)", //
+        "failed");
+    check("Check(RandomPermutation(-3), failed, RandomPermutation::grp)", //
+        "failed");
+    check("RandomPermutation(0)", //
+        "Cycles({})");
+    // independent permutations of all cycle types, not only a single cycle
+    check("Length(Union(Table(RandomPermutation(3), {120})))", //
+        "6");
+    check("Check(MatrixMinimalPolynomial(u, t), failed, MatrixMinimalPolynomial::matsq)", //
+        "failed");
+    check("Check(GroupOrder(u), failed, GroupOrder::grp)", //
+        "failed");
+    check("Check(Show(u), failed, Show::gtype)", //
+        "failed");
+    check("Check(FromAbsoluteTime(u), failed, FromAbsoluteTime::arg)", //
+        "failed");
+    check("Check(ToDiscreteTimeModel(3, 0.1), failed, ToDiscreteTimeModel::invsys4)", //
+        "failed");
+    // an association stands for its values
+    check("DisjointQ({p}, <|q -> 1|>)", //
+        "True");
+    check("IntersectingQ(<|q -> p|>, {p})", //
+        "True");
+    // a machine number is known to the digits it was entered with
+    check("RootApproximant(1.7320508)", //
+        "Sqrt(3)");
+    check("Check(LDLDecomposition({{1, 2, 3}}), failed, LDLDecomposition::matsq)", //
+        "failed");
+    check("Check(MatrixMinimalPolynomial({{1, 2, 3}}, t), failed, MatrixMinimalPolynomial::matsq)", //
+        "failed");
+    check("Check(InverseGammaDistribution(2, 3, 4), failed, InverseGammaDistribution::argt)", //
+        "failed");
+    check("Check(RescalingTransform(3, {{0, 1}}), failed, RescalingTransform::inpf)", //
+        "failed");
+    check("Check(WienerFilter({1, 2, 3, 4}, 1, -2), failed, WienerFilter::nsinv)", //
+        "failed");
+    check("Length(WienerFilter({1, 2, 3, 4}, 1, Automatic))", //
+        "4");
+    check("Check(Show({3, 4}), failed, Show::gcomb)", //
+        "failed");
+    check("Check(DisjointQ({p}, 7), failed, DisjointQ::lsa)", //
+        "failed");
+    check("Check(IntersectingQ(\"s\", {p}), failed, IntersectingQ::heads)", //
+        "failed");
+    check("SubsetQ({p}, <|q -> p|>)", //
+        "True");
+    check("Check(GroupOrbits(u, {2}), failed, GroupOrbits::grp)", //
+        "failed");
+    check("Check(GroupElements({2}), failed, GroupElements::grp)", //
+        "failed");
+    check("Check(RootApproximant(u), failed, RootApproximant::blnotn)", //
+        "failed");
+    check("Check(FromAbsoluteTime(\"2020\"), failed, FromAbsoluteTime::arg)", //
+        "failed");
+    check("Check(NArgMin(t^2, 5), failed, NArgMin::ivar)", //
+        "failed");
+    check("Check(ToContinuousTimeModel(3, s), failed, ToContinuousTimeModel::invsys)", //
+        "failed");
+  }
+
+  @Test
+  public void testCircleTimesPrefix() {
+    check("CircleTimes(p)", //
+        "⊗p");
+    check("CircleTimes(p - q)", //
+        "⊗(p-q)");
+    check("FullForm(Hold(⊗p))", //
+        "Hold(CircleTimes(p))");
+    check("CircleTimes(CircleTimes(p))", //
+        "⊗⊗p");
+  }
+
+  @Test
+  public void testMessagesKeepValidArguments() {
+    // a bare backquote is no context name
+    check("Check(BeginPackage(\"`\"), failed)", //
+        "failed");
+    // the absolute time text belongs to FromAbsoluteTime only
+    check("Check(FromAbsoluteTime({2}), failed, FromAbsoluteTime::arg)", //
+        "failed");
+    // a region which isn't one of the known primitives is still a region
+    check("Head(RegionNearest(ImplicitRegion(p^2 + q^2 <= 4, {p, q})))", //
+        "RegionNearestFunction");
+    // an exact noise level
+    check("Length(WienerFilter({2, 4, 3, 5, 1}, 1, Pi))", //
+        "5");
+    // the arguments of the target are evaluated once, a held argument stays held
+    check("k = 2; Quiet(AddTo(Cos(k++), 1)); k", //
+        "3");
+    check("w = 5; Quiet(AddTo(Block({w = 2}, w), 1)); w", //
+        "5");
+    // the positions count the empty list which joins with an association
+    check("Check(Join({}, <|p -> 1|>, g(3)), failed, Join::heads)", //
+        "failed");
+    // two strings have the same head, but are no lists
+    check("Check(SubsetQ(\"pq\", \"q\"), failed, SubsetQ::lsa)", //
+        "failed");
+    // an entry which is no list is skipped
+    check("Head(DensityHistogram({{2, 1}, {3, 5}, Missing()}))", //
+        "Graphics");
+    // too many permutations stop the evaluation at once
+    check("Quiet(RandomPermutation(3, 10^12))", //
+        "Quiet(RandomPermutation(3,10^12))");
   }
 }

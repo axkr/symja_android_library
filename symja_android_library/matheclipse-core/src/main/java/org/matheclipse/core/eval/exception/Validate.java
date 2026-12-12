@@ -544,6 +544,31 @@ public final class Validate {
   }
 
   /**
+   * Are the parts of a context name between its backquotes symbol names, such as
+   * <code>A`b1`</code> or <code>`Private`</code>, which may start with one backquote?
+   */
+  private static boolean validContextParts(String contextName) {
+    String name = contextName.startsWith("`") ? contextName.substring(1) : contextName;
+    if (name.length() < 2) {
+      // the bare backquote "`" names no context
+      return false;
+    }
+    String[] parts = name.substring(0, name.length() - 1).split("`", -1);
+    for (String part : parts) {
+      if (part.isEmpty() || !(Character.isLetter(part.charAt(0)) || part.charAt(0) == '$')) {
+        return false;
+      }
+      for (int i = 1; i < part.length(); i++) {
+        char c = part.charAt(i);
+        if (!Character.isLetterOrDigit(c) && c != '$') {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * Check if the argument at the given position is a <code>IStringX</code> string object.
    *
    * @param position the position which has to be a string.
@@ -554,7 +579,8 @@ public final class Validate {
       IStringX strX = (IStringX) ast.get(position);
       String contextName = strX.toString();
       if (contextName.length() > 0) {
-        if (contextName.charAt(contextName.length() - 1) != '`') {
+        if (contextName.charAt(contextName.length() - 1) != '`'
+            || !validContextParts(contextName)) {
           // `1` is not a valid context name.
           String str = Errors.getMessage("cxt", F.list(strX), EvalEngine.get());
           throw new ArgumentTypeException(str);

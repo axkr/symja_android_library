@@ -93,6 +93,13 @@ public class Errors {
       "The matrix equation has no stabilizing solution.";
 
   /**
+   * The template of <code>NIntegrate::reg</code>; the <code>General::reg</code> of
+   * {@link #MESSAGES} has another text.
+   */
+  public static final String NINTEGRATE_REG =
+      "The region `1` cannot be integrated over in the variables `2`.";
+
+  /**
    * Contains pairwise an error or warning messages shortcut and the corresponding message template
    * printed for that shortcut.
    */
@@ -162,7 +169,7 @@ public class Errors {
       "bass", "`1` is not a well-formed assumption.", //
       "base", "Requested base `1` in `2` should be between 2 and `3`.", //
       "badmtd", "`1` is not a known value of the option Method.", //
-      "reg", "The region `1` cannot be integrated over in the variables `2`.", //
+      "reg", "`1` is not a correctly specified region.", //
       "dupv", "Duplicate variable `1` found in `2`.", //
       "moptxn", "The option `1` of the method `2` is not one of `3`.", //
       "nsr", "`1` is not a valid specification of an integration strategy or rule.", //
@@ -191,6 +198,7 @@ public class Errors {
       "chemfmt", "`1` is not a known chemical format.", //
       "chemmod", "`1` is not a known MoleculeModify operation.", //
       "chemsmarts", "`1` is not a valid SMARTS pattern.", //
+      "chtype", "`1` is not a valid file or URL specification.", //
       "elemdent", "`1` does not name a chemical element or a class of elements.", //
       "elemdprop", "`1` is not a known ElementData property.", //
       "elmntav", "\"`1`\" is not an available property.", //
@@ -200,11 +208,13 @@ public class Errors {
       "bdpt", "Evaluation point `1` is not a valid set of polar or hyperspherical coordinates.", //
       "bdlag",
       "The lag specification `1` should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.", //
+      "bdmdl", "`1` is not a valid model specification. Models can be specified through color directive patterns.", //
       "bdrad", "`1` is not a valid neighborhood range specification.", //
       "bset",
       "The second argument `1` of Element should be one of: Primes, Integers, Rationals, Algebraics, Reals, Complexes or Booleans.", //
       "bfun", "`1` is not a boolean-valued pure function.", //
       "bldim", "The arguments `1` and `2` do not have compatible dimensions.", //
+      "blnotn", "The value of the argument `1` in position `2` is not a number.", //
       "bins", "The bin specification `1` is invalid for the given data.", //
       "bnadis", "The function `1` does not currently support traversal of NumericArray objects. "
           + "Consider using Normal to convert NumericArray objects to normal expressions.", //
@@ -214,6 +224,7 @@ public class Errors {
       "The function `1` does not give a list of the same length when applied to list `2`.", //
       "nrtpi",
       "`1` is not a logical formula consisting of polynomial equations and inequalities in `2` with rational number coefficients.", //
+      "nsinv", "Expecting a non-negative real number or Automatic instead of `1`.", //
       "facim", "Factoring noninteger polynomials with respect to a modulus is not implemented.", //
       "mext", "Conflicting option setting. If Modulus is not 0, then Extension should be None.", //
       "boxfmt", "`1` is not a box formatting type.", //
@@ -343,6 +354,7 @@ public class Errors {
       "flrl",
       "Level `1` specified in `2` exceeds the levels, `3`, which can be flattened together in `4`.", //
       "fttype", "The transform type `1` should be 1, 2, 3 or 4.", //
+      "gcomb", "Could not combine the graphics objects in `1`.", //
       "fpct", "Too many parameters in `1` to be filled from `2`.", //
       "fdin",
       "The form of start specification `1` in `2` is inconsistent with other start specifications.", //
@@ -352,6 +364,8 @@ public class Errors {
       "`1` is not a valid entity type pattern, a valid list of locations or a valid list of rules.", //
       "geoprop", "`1` is not a known property of the reference ellipsoid `2`.", //
       "gpts1", "Data value `1` must be a list of at least 3 points in 3D.", //
+      "grp", "`1` is not a valid group.", //
+      "gtype", "`1` is not a type of graphics.", //
       "gmeth2",
       "The value of the option Method -> `1` should be Automatic, \"Buchberger\" or \"GroebnerWalk\".", //
       "jdtp", "Argument `1` is not a recognized Julian date variant.", //
@@ -360,7 +374,7 @@ public class Errors {
       "The bin specification `1` cannot be used to determine either how many or which bins to use.", //
       "hdiv", "`1` does not exist. Arguments  are not consistent.", //
       "hdmpow2", "The order `1` in `2` is restricted to a power of 2.", //
-      "heads", "Heads `1` and `2` are expected to be the same.", //
+      "heads", "Heads `1` and `2` at positions `3` and `4` are expected to be the same.", //
       "heads2", "Heads `1` and `2` at positions `3` and `4` are expected to be the same.", //
       "herm", "The matrix `1` is not hermitian or real and symmetric.", //
       "fac",
@@ -375,6 +389,7 @@ public class Errors {
       "The value of the option Method -> `1` should be Cholesky, Multifrontal, Krylov, CofactorExpansion, OneStepRowReduction, DivisionFreeRowReduction, Direct, IterativeRefinement, Banded or Automatic.", //
       "bdnmt",
       "The method \"Banded\" accepts only matrices with elements that are machine-real or machine-complex numbers.", //
+      "bdom", "Domain specification `1` should be Reals or Complexes.", //
       "invloc", "`1` is not a valid location specification.", //
       "invprp",
       "The argument `1` is not a valid property. Specify \"Properties\" to obtain a list of valid properties.", //
@@ -421,6 +436,7 @@ public class Errors {
       "infy", "Infinite expression `1` encountered.", //
       "inhr", "Requested order is too high; order has been reduced to `1`.", //
       "innf", "Non-negative integer or Infinity expected at position `1` in `2`.", //
+      "inpf", "`1` is not a list of length 2 vectors.", //
       "ins", "Cannot insert at position `1` in `2`.", //
       "insuff", "Cannot take `1` elements from a list of length `2`.", //
       "int", "Integer expected at position `2` in `1`.", //
@@ -491,6 +507,8 @@ public class Errors {
       "invl", "The argument `1` is not a list.", //
       "invrl", "The argument `1` is not a valid Association or a list of rules.", //
       "invss", "`1` is not a valid StateSpaceModel object.", //
+      "invsys", "`1` is not a valid TransferFunctionModel, StateSpaceModel, AffineStateSpaceModel or NonlinearStateSpaceModel.", //
+      "invsys4", "`1` is not a valid TransferFunctionModel, StateSpaceModel, AffineStateSpaceModel or NonlinearStateSpaceModel.", //
       "invhttp", "`1`", //
       "invreq", "`1` is not a valid URL or HTTPRequest object.", //
       "invmeth", "The request method `1` cannot be sent.", //
@@ -555,6 +573,7 @@ public class Errors {
       "lpsub", "This problem is unbounded.", //
       "lrgexp", "Exponent is out of bounds for function `1`.", //
       "lrwl", "The items for choice `1` should be a nonempty list or a rule weights -> choices.", //
+      "lsa", "List or association expected instead of `1`.", //
       "lslc", "Coefficient matrix and target vector or matrix do not have the same dimensions.", //
       "lstpat", "List or pattern matching a list expected at position `1` in `2`.", //
       "ltype", "Legendre type `1` is expected to be 1, 2, 3.", //
@@ -645,6 +664,7 @@ public class Errors {
       "Symbol, string, or a (mixed) list of symbols and strings expected as the second (optional) argument, instead got `1`.", //
       "invargs",
       "Invalid arguments types. The first argument must be one of: All, a valid exception tag (string or symbol), or a list of valid tags, and the second optional argument must be a string, if present. The passed arguments were `1`.", //
+      "invas", "The argument `1` is not a valid Association or rule.", //
       "asrtf", "Assertion `1` failed.", //
       "nolabel", "Label `1` not found.", //
       "tree", "Tree expected at position `1` in `2`.", //
@@ -866,6 +886,7 @@ public class Errors {
       "rectt", "Rectangular array expected at position `1` in `2`.", //
       "reged",
       "The point `1` is at the edge of the search region `2` in coordinate `3` and the computed search direction points outside the region.", //
+      "regp", "A correctly specified region expected at position `1` of `2`.", //
       "reppoint", "`1` contains repeated integers.", //
       "reps",
       "(`1`) is neither a list of replacement rules nor a valid dispatch table and cannot be used for replacing.", //
@@ -887,6 +908,7 @@ public class Errors {
       "rubiendless",
       "Endless iteration detected in `1` (rule number `2`) for Rubi pattern-matching rules.", //
       "sandbox", "The operation `1` is not allowed in sandbox mode.", //
+      "sarg", "The argument `1` in `2` is not a string.", //
       "schurf", "`1` has received a matrix with infinite precision.", //
       "schurn", "`1` has received a matrix with non-numeric elements.", //
       "scl", "The scale function `1` evaluated to a list or zero.", //

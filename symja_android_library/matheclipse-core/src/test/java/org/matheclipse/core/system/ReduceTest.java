@@ -2294,4 +2294,15 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce(Sin(x)-Cos(x)^2+x==0, x, Reals)", //
         "x-Cos(x)^2+Sin(x)==0");
   }
+
+  @Test
+  public void testReduceIdentityOverParameters() {
+    // the sides agree as rational functions with a denominator of the parameters
+    check("Reduce(r == (r*a^2 + r)/(a^2 + 1), r)", //
+        "True");
+    check("Reduce({r, w} == {(r*b^4 + r)/(b^4 + 1), w}, {r, w})", //
+        "True");
+    check("Reduce(r == (r*b^4 + r)/(b^4 + 1) && w == (2*w + c*w)/(c + 2), {r, w})", //
+        "True");
+  }
 }

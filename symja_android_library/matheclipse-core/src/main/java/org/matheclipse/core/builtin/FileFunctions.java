@@ -624,6 +624,10 @@ public class FileFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!(ast.arg1() instanceof IStringX)) {
+        if (!FileSystemFunctions.isFileName(ast.arg1())) {
+          // `1` is not a valid file or URL specification.
+          return Errors.printMessage(S.FileFormat, "chtype", F.list(ast.arg1()), engine);
+        }
         return F.NIL;
       }
 
@@ -651,6 +655,10 @@ public class FileFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!FileSystemFunctions.isFileName(ast.arg1())) {
+        // The specified argument, `1`, should be a valid string or File object.
+        return Errors.printMessage(S.FilePrint, "badfile", F.list(ast.arg1()), engine);
+      }
       if (Config.isFileSystemEnabled(engine)) {
         IExpr arg1 = ast.arg1();
 

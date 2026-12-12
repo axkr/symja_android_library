@@ -47,6 +47,7 @@ import org.matheclipse.core.generic.UnaryNumerical;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
@@ -1792,6 +1793,44 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
    * <p>
    * See the class description for the <code>Method -&gt; Automatic</code> strategy.
    */
+  /**
+   * Rewrite <code>If(c, a, b)</code> with a relation or a logical combination of relations
+   * <code>c</code> into <code>a*Boole(c)+b*Boole(!c)</code>, the form whose region is known:
+   * <code>If(z &lt; x+y, 1, 0)</code> is <code>Boole(z &lt; x+y)</code>.
+   *
+   * @return {@link F#NIL} if <code>function</code> has no such <code>If</code>
+   */
+  @AllowNIL
+  private static IExpr ifAsBoole(IExpr function) {
+    if (!function.has(S.If, true)) {
+      return F.NIL;
+    }
+    return function.replaceAll(x -> {
+      if (x.isAST(S.If, 4) && isRelationalCondition(x.first()) && x.second().isFree(S.If, true)
+          && ((IAST) x).arg3().isFree(S.If, true)) {
+        IExpr condition = x.first();
+        IExpr then = x.second();
+        IExpr otherwise = ((IAST) x).arg3();
+        IExpr thenPart = then.isZero() ? F.C0 : F.Times(then, F.Boole(condition));
+        IExpr otherwisePart =
+            otherwise.isZero() ? F.C0 : F.Times(otherwise, F.Boole(F.Not(condition)));
+        return F.Plus(thenPart, otherwisePart);
+      }
+      return F.NIL;
+    });
+  }
+
+  /** Is <code>condition</code> a relation or a logical combination of relations? */
+  private static boolean isRelationalCondition(IExpr condition) {
+    if (condition.isComparatorFunction() || condition.isAST(S.Inequality)) {
+      return true;
+    }
+    if (condition.isAnd() || condition.isOr() || condition.isNot()) {
+      return ((IAST) condition).forAll(NIntegrate::isRelationalCondition);
+    }
+    return false;
+  }
+
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] option, final EvalEngine engine,
       IAST originalAST) {
@@ -1824,6 +1863,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     IAST withSymbols = withSymbolVariables(originalAST, argSize);
     if (withSymbols.isPresent()) {
       return engine.evaluate(withSymbols);
+    }
+    IExpr withBoole = ifAsBoole(function);
+    if (withBoole.isPresent()) {
+      // the indicator of a region is integrated over the region
+      return engine.evaluate(originalAST.setAtCopy(1, withBoole));
     }
     int maxPoints = DEFAULT_MAX_POINTS;
     if (!option[1].isAutomatic()) {
@@ -3639,5 +3683,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   public void setUp(final ISymbol newSymbol) {
     newSymbol.setAttributes(Attribute.HOLDFIRST);
     setOptions(newSymbol, defaultOptionKeys(), defaultOptionValues());
+    // the General reg message has another text
+    newSymbol.putMessage(IPatternMatcher.SET, "reg", F.stringx(Errors.NINTEGRATE_REG));
   }
 }

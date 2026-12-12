@@ -331,6 +331,14 @@ public class GraphicsFunctions {
         if (arg.isRuleAST()) {
           options.append(arg);
         } else if (!collect(arg, graphics, legends, engine)) {
+          if (arg.isList() || arg.isNumber() || arg.isString()) {
+            // Could not combine the graphics objects in `1`.
+            return Errors.printMessage(S.Show, "gcomb", F.list(ast), engine);
+          }
+          if (arg.isSymbol()) {
+            // `1` is not a type of graphics.
+            return Errors.printMessage(S.Show, "gtype", F.list(S.Symbol), engine);
+          }
           return F.NIL;
         }
       }

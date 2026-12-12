@@ -1227,6 +1227,34 @@ public class Solve extends AbstractFunctionOptionEvaluator {
      * looked for: <code>{x^2+y==2, x^2+y==2}</code> in <code>{x, y}</code> counts as two equations
      * for two variables, so it was not read as the underdetermined system it is.
      */
+    /**
+     * Drop the terms which are sums of quotients of the variables cancelling to <code>0</code>,
+     * like <code>x-(x+a*x)/(1+a)</code>: their equation holds for every value of the variables.
+     *
+     * @param termsEqualZeroList the expressions which should equal <code>0</code>
+     * @param variables the variables to solve for
+     * @param engine the evaluation engine
+     * @return the remaining terms, or <code>termsEqualZeroList</code> itself if none vanishes
+     */
+    private static IASTMutable dropVanishingQuotients(IASTMutable termsEqualZeroList,
+        IAST variables, EvalEngine engine) {
+      IASTAppendable kept = null;
+      for (int i = 1; i < termsEqualZeroList.size(); i++) {
+        IExpr term = termsEqualZeroList.get(i);
+        boolean vanishes = term.isPlus() && !term.isFree(Predicates.in(variables), true)
+            && term.has(x -> x.isPower() && x.exponent().isNegativeSigned()
+                && !x.base().isNumber(), true)
+            && engine.evalQuiet(F.Together(term)).isZero();
+        if (vanishes && kept == null) {
+          kept = F.ListAlloc(termsEqualZeroList.argSize());
+          kept.appendArgs(termsEqualZeroList, i);
+        } else if (!vanishes && kept != null) {
+          kept.append(term);
+        }
+      }
+      return kept != null ? kept : termsEqualZeroList;
+    }
+
     private static IASTMutable dropRepeatedEquations(IASTMutable termsEqualZeroList,
         EvalEngine engine) {
       int size = termsEqualZeroList.argSize();
@@ -1992,6 +2020,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         IASTMutable list = PolynomialFunctions.solveGroebnerBasis(termsEqualZeroList, variables);
         if (list.isPresent()) {
           termsEqualZeroList = list;
+        } else {
+          IASTMutable linear = linearParametricBasis(termsEqualZeroList, variables, engine);
+          if (linear.isPresent()) {
+            termsEqualZeroList = linear;
+          }
         }
       } catch (JASConversionException e) {
         // LOGGER.debug("Solve.solveEquations() failed", e);
@@ -2676,6 +2709,91 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return result;
     }
 
+    /**
+     * Replace a term <code>f^n</code>, or a factor <code>f^n</code> of a term, by <code>f</code>, if
+     * the exponent <code>n</code> is positive and <code>f</code> isn't a polynomial in the
+     * variables: <code>Sin(x)^2==0</code> has the solutions of <code>Sin(x)==0</code>, which are
+     * families of solutions an inverse of the power would lose. A polynomial base keeps its power,
+     * which gives the multiplicity of its roots.
+     *
+     * @param termsEqualZero the expressions which should equal <code>0</code>
+     * @param variables the variables to solve for
+     * @return the rewritten terms, or <code>termsEqualZero</code> itself if nothing changed
+     */
+    private static IASTMutable basesOfVanishingPowers(IASTMutable termsEqualZero,
+        IAST variables) {
+      IASTMutable result = null;
+      for (int i = 1; i < termsEqualZero.size(); i++) {
+        IExpr term = termsEqualZero.get(i);
+        IExpr rewritten = term.isTimes()
+            ? ((IAST) term).map(factor -> baseOfVanishingPower(factor, variables), 1)
+            : baseOfVanishingPower(term, variables);
+        if (rewritten.isPresent() && !rewritten.equals(term)) {
+          if (result == null) {
+            result = termsEqualZero.copy();
+          }
+          result.set(i, rewritten);
+        }
+      }
+      return result != null ? result : termsEqualZero;
+    }
+
+    /**
+     * The base <code>f</code> of a power <code>f^n</code> with a positive number <code>n</code>,
+     * where <code>f</code> depends on the variables, but isn't a polynomial in them.
+     *
+     * @return {@link F#NIL} if <code>expr</code> isn't such a power
+     */
+    @AllowNIL
+    private static IExpr baseOfVanishingPower(IExpr expr, IAST variables) {
+      if (expr.isPower() && expr.exponent().isReal() && expr.exponent().isPositive()
+          && !expr.base().isFree(Predicates.in(variables), true)
+          && !expr.base().isPolynomial(variables)) {
+        return expr.base();
+      }
+      return F.NIL;
+    }
+
+    /** The time for the Groebner basis of a polynomial system with parameters. */
+    private static final long PARAMETRIC_BASIS_MILLIS = 2_000L;
+
+    /**
+     * The Groebner basis of a nonlinear polynomial system with parameters, if all its polynomials
+     * are linear in the variables: in <code>{a==x+y+z, b==x-y-z, c==x^3+y-z}</code> the first two
+     * equations determine <code>x</code>, and the rest is linear then.
+     *
+     * @param termsEqualZero the polynomials which should equal <code>0</code>
+     * @param variables the variables to solve for
+     * @param engine the evaluation engine
+     * @return the basis, or {@link F#NIL} if the system isn't of this kind
+     */
+    @AllowNIL
+    private static IASTMutable linearParametricBasis(IAST termsEqualZero, IAST variables,
+        EvalEngine engine) {
+      if (termsEqualZero.argSize() < 2 || !hasParameters(termsEqualZero, variables)
+          || !termsEqualZero.forAll(term -> term.isPolynomial(variables))
+          || termsEqualZero.forAll(term -> isLinearIn(term, variables, engine))) {
+        return F.NIL;
+      }
+      IExpr basis = TimeLimits.evaluateOrNil(F.GroebnerBasis(termsEqualZero, variables),
+          MachineProfile.millis(PARAMETRIC_BASIS_MILLIS));
+      if (!basis.isList() || basis.argSize() == 0
+          || !((IAST) basis).forAll(p -> !p.isNumber() && isLinearIn(p, variables, engine))) {
+        return F.NIL;
+      }
+      return ((IAST) basis).copy();
+    }
+
+    /** Is <code>polynomial</code> of total degree at most 1 in the variables? */
+    private static boolean isLinearIn(IExpr polynomial, IAST variables, EvalEngine engine) {
+      for (IExpr variable : variables) {
+        if (!engine.evaluate(F.D(polynomial, variable)).isFree(Predicates.in(variables), true)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     /** <code>true</code> if the terms have a symbol which isn't one of the variables. */
     private static boolean hasParameters(IAST termsEqualZero, IAST variables) {
       IAST symbols = new VariablesSet(termsEqualZero).getVarList();
@@ -2686,6 +2804,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         IAST inequationsList, boolean numericFlag, IAST variables, boolean multipleValues,
         EvalEngine engine) {
       IASTMutable originalTermsEqualZero = termsEqualZero.copy();
+      termsEqualZero = basesOfVanishingPowers(termsEqualZero, variables);
       try {
         if (termsEqualZero.isAST1() && variables.argSize() >= 2 && inequationsList.isEmpty()) {
           IExpr byFactors = solveUnderdeterminedFactors(termsEqualZero.arg1(), inequationsList,
@@ -3072,8 +3191,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           IASTMutable[] lists = SolveUtils.filterSolveLists(termsList, F.NIL, isNumeric);
 
           // Early extraction of IntervalData
-          IASTMutable termsEqualZeroList = dropRepeatedEquations(lists[0], engine);
+          IASTMutable termsEqualZeroList =
+              dropRepeatedEquations(dropVanishingQuotients(lists[0], variables, engine), engine);
           IASTMutable inequationsList = lists[1];
+          if (termsEqualZeroList.argSize() == 0 && lists[0].argSize() > 0
+              && inequationsList.argSize() == 0 && intervalDataMap.isEmpty()) {
+            // every equation holds identically, so every value of the variables is a solution
+            return F.list(F.CEmptyList);
+          }
           if ((domain == S.Reals || domain == S.Complexes) && inequationsList.argSize() > 0) {
             // an interval of x says that x is real, which Abs(x) < 10 doesn't: such an ordering
             // stays a condition of the solutions
