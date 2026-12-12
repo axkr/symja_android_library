@@ -261,7 +261,8 @@ public class ComplexSymTest {
 
     ComplexSym c1 = ComplexSym.valueOf(BigInteger.valueOf(-3), BigInteger.valueOf(2));
     ComplexSym c2 = ComplexSym.valueOf(BigInteger.valueOf(0), BigInteger.valueOf(0));
-    ComplexSym c3 = ComplexSym.valueOf(BigInteger.valueOf(0), BigInteger.valueOf(0));
+    // gcd(z, 0) is the associate of z in the first quadrant: (-3+2*I)*(-I) = 2+3*I
+    ComplexSym c3 = ComplexSym.valueOf(BigInteger.valueOf(2), BigInteger.valueOf(3));
 
     GaussianInteger parm1 = c1.gaussianInteger().get();
     GaussianInteger parm2 = c2.gaussianInteger().get();
@@ -269,9 +270,8 @@ public class ComplexSymTest {
 
     GaussianInteger result = parm1.gcd(parm2);
 
-    IInteger expected = parm3.re();
-
-    assertEquals(expected, result.im());
+    assertEquals(parm3.re(), result.re());
+    assertEquals(parm3.im(), result.im());
   }
 
   @Test

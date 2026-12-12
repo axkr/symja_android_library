@@ -577,6 +577,10 @@ public final class RandomFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       try {
+        if (ast.argSize() >= 2 && ast.arg2().isEmptyList()) {
+          // the empty dimensions {} draw one number
+          return engine.evaluate(ast.removeAtCopy(2));
+        }
         if (ast.argSize() > 0 && ast.last().isRuleAST()
             && ast.last().first() == S.WorkingPrecision) {
           return evaluateWorkingPrecision(ast, engine);
@@ -710,6 +714,10 @@ public final class RandomFunctions {
       if (ast.isAST0()) {
         Random tlr = engine.getRandom();
         return randomBigInteger(BigInteger.ONE, false, tlr);
+      }
+      if (ast.isAST2() && ast.arg2().isEmptyList() && !ast.arg1().isEmptyList()) {
+        // the empty dimensions {} draw one number
+        return engine.evaluate(F.unaryAST1(S.RandomInteger, ast.arg1()));
       }
       if (ast.arg1().isDiscreteDistribution() && isRandomVariate(ast.arg1())) {
         // RandomInteger(dist) and RandomInteger(dist, spec) are the legacy forms of RandomVariate
@@ -1015,6 +1023,10 @@ public final class RandomFunctions {
         final EvalEngine engine, IAST originalAST) {
       if (argSize >= 0 && argSize < ast.size()) {
         ast = ast.copyUntil(argSize + 1);
+      }
+      if (ast.isAST2() && ast.arg2().isEmptyList()) {
+        // the empty dimensions {} draw one number
+        return engine.evaluate(originalAST.removeAtCopy(2));
       }
       if (ast.argSize() >= 1 && ast.argSize() <= 2 && ast.arg1().isContinuousDistribution()
           && isRandomVariate(ast.arg1())) {
@@ -1451,9 +1463,15 @@ public final class RandomFunctions {
         // Non-negative machine-sized integer expected at position `2` in `1`.
         return Errors.printMessage(ast.topHead(), "intnm", F.List(F.C1, ast), engine);
       }
+      if (ast.isAST2() && ast.arg2().isEmptyList()) {
+        // an empty list of options
+        Random random = engine.getRandom();
+        random.setSeed(seedValue);
+        return F.ZZ(seedValue);
+      }
       if (ast.isAST2()) {
         // "A Method option to SeedRandom can be given to specify the pseudorandom generator used"
-        IExpr option = ast.arg2();
+        IExpr option = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
         if (!option.isRuleAST() || option.first() != S.Method) {
           // Unknown option `1` in `2`.
           return Errors.printMessage(ast.topHead(), "optx", F.List(option, ast), engine);

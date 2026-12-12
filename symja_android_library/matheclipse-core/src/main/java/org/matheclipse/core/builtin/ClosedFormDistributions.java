@@ -4,10 +4,12 @@ import java.util.function.Function;
 import org.hipparchus.special.Beta;
 import org.hipparchus.special.Gamma;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -26,6 +28,7 @@ import org.matheclipse.core.interfaces.statistics.IPDF;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.core.parser.ExprParser;
 import org.matheclipse.core.parser.ExprParserFactory;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * Distributions whose properties have closed forms, each given by formula templates.
@@ -75,12 +78,43 @@ public final class ClosedFormDistributions {
       return F.NIL;
     }
 
+    /** The built-in symbol of a lower case name, or {@link F#NIL}. */
+    @AllowNIL
+    private static IExpr systemSymbol(IExpr e) {
+      if (e.isSymbol() && !e.isBuiltInSymbol()) {
+        String name = AST2Expr.PREDEFINED_SYMBOLS_MAP.get(((ISymbol) e).getSymbolName());
+        if (name != null) {
+          ISymbol symbol = Context.SYSTEM.get(name);
+          if (symbol != null) {
+            return symbol;
+          }
+        }
+      }
+      return F.NIL;
+    }
+
     private synchronized void parse() {
       if (body == null) {
         // {x, k, j, template}: the symbols are read in the same parse as the template
-        ExprParser parser = new ExprParser(EvalEngine.get(),
-            ExprParserFactory.RELAXED_STYLE_FACTORY, true, false, true);
-        IAST parsed = (IAST) parser.parse("{x,k,j," + source + "}");
+        EvalEngine engine = EvalEngine.get();
+        ExprParser parser =
+            new ExprParser(engine, ExprParserFactory.RELAXED_STYLE_FACTORY, true, false, true);
+        // the names which aren't built-in, such as the lower case names without lower case
+        // symbols, are created in a context of their own instead of the user's context
+        org.matheclipse.core.expression.ContextPath userPath = engine.getContextPath();
+        IAST parsed;
+        try {
+          engine.setContextPath(new org.matheclipse.core.expression.ContextPath(
+              new Context("ClosedFormTemplate`"), userPath));
+          parsed = (IAST) parser.parse("{x,k,j," + source + "}");
+        } finally {
+          engine.setContextPath(userPath);
+        }
+        if (!ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS) {
+          // the relaxed parser reads the names in lower case; without lower case symbols the
+          // system context knows them only under their own spelling
+          parsed = (IAST) parsed.replaceAll(Template::systemSymbol).orElse(parsed);
+        }
         // symbols of their own for the variable x and the indices k, j of sums and products, so
         // that a parameter with one of these names stays a parameter
         ISymbol dummy = F.Dummy("x");
@@ -183,6 +217,20 @@ public final class ClosedFormDistributions {
     }
   }
 
+  /**
+   * Whether the assumptions on the parameters of <code>dist</code> are <code>False</code>; then
+   * the message <code>bprm</code> is printed.
+   */
+  private static boolean invalidParameters(IAST dist, IExpr assumptions) {
+    if (assumptionsFail(assumptions)) {
+      // The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to
+      // obtain the parameter assumptions.
+      Errors.printMessage(dist.topHead(), "bprm", F.list(dist), EvalEngine.get());
+      return true;
+    }
+    return false;
+  }
+
   /** Whether the assumptions on the parameters of a distribution are <code>False</code>. */
   private static boolean assumptionsFail(IExpr assumptions) {
     return assumptions.isPresent() && EvalEngine.get().evaluate(assumptions).isFalse();
@@ -254,6 +302,11 @@ public final class ClosedFormDistributions {
         return Errors.printArgMessage(ast, new int[] {formulas.maxArgs, formulas.maxArgs},
             engine);
       }
+      if (formulas.minArgs > 0
+          && (ast.argSize() < formulas.minArgs || ast.argSize() > formulas.maxArgs)) {
+        return Errors.printArgMessage(ast, new int[] {formulas.minArgs, formulas.maxArgs},
+            engine);
+      }
       return F.NIL;
     }
 
@@ -270,7 +323,7 @@ public final class ClosedFormDistributions {
     /** Parameters whose assumptions are <code>False</code> leave the properties unevaluated. */
     @Override
     public @AllowNIL IAST checkParameters(IAST dist) {
-      return assumptionsFail(parameterAssumptions(dist)) ? F.NIL : dist;
+      return invalidParameters(dist, parameterAssumptions(dist)) ? F.NIL : dist;
     }
 
     @Override
@@ -292,7 +345,9 @@ public final class ClosedFormDistributions {
     @AllowNIL
     IExpr moment(Template template, IAST dist) {
       IExpr[] p = parameters(dist);
-      return p != null && formulas.momentsApply.test(p) ? value(template, dist) : F.NIL;
+      return p != null && formulas.momentsApply.test(p) && checkParameters(dist).isPresent()
+          ? value(template, dist)
+          : F.NIL;
     }
 
     /**
@@ -1133,6 +1188,224 @@ public final class ClosedFormDistributions {
         .mean("#1/(1-#2)").variance("#1*(1+#2)/(1-#2)^2");
   }
 
+  /**
+   * <code>SkellamDistribution(mu1, mu2)</code>: the difference of two independent Poisson variables
+   * with the means <code>mu1</code> and <code>mu2</code>. The CDF is
+   * <code>1 - MarcumQ(-Floor(x), Sqrt(2*mu1), Sqrt(2*mu2))</code>; for <code>x >= 0</code> the
+   * order of <code>MarcumQ</code> is an integer <code>&lt;= 0</code>, which <code>MarcumQ</code>
+   * evaluates by its reflection to a positive order.
+   */
+  static Formulas skellam() {
+    return new Formulas(2, 2).assumptions("#1>0&&#2>0")
+        .pdf("E^(-#1-#2)*(#1/#2)^(x/2)*BesselI(x,2*Sqrt(#1*#2))")
+        .cdf("1-MarcumQ(-Floor(x),Sqrt(2*#1),Sqrt(2*#2))")
+        .mean("#1-#2").variance("#1+#2").skewness("(#1-#2)/(#1+#2)^(3/2)");
+  }
+
+  /**
+   * A distribution on all the integers, given by its formulas. Its <code>InverseCDF</code> of a
+   * probability searches the integers around the mean for the smallest one whose CDF reaches it,
+   * for numeric parameters; random values are the difference of two Poisson variables.
+   */
+  private static final class Skellam extends FormulaDistribution
+      implements IIntegerDistribution, org.matheclipse.core.interfaces.statistics.IRandomVariate,
+      org.matheclipse.core.interfaces.statistics.ICentralMoment,
+      org.matheclipse.core.interfaces.statistics.IGeneratingFunction {
+    Skellam() {
+      super(skellam());
+    }
+
+    /** A real parameter which isn't positive prints <code>posprm</code>. */
+    @Override
+    public @AllowNIL IAST checkParameters(IAST dist) {
+      IExpr[] p = parameters(dist);
+      if (p != null) {
+        for (int i = 0; i < p.length; i++) {
+          if (p[i].isReal() && !p[i].isPositive()) {
+            // Parameter `1` at position `2` in `3` is expected to be positive.
+            return Errors.printMessage(S.SkellamDistribution, "posprm",
+                F.list(p[i], F.ZZ(i + 1), dist), EvalEngine.get());
+          }
+        }
+      }
+      return super.checkParameters(dist);
+    }
+
+    /** The median of numeric parameters is <code>InverseCDF(dist, 1/2)</code>. */
+    @Override
+    public @AllowNIL IExpr median(IAST dist) {
+      return inverseCDF(dist, F.C1D2, EvalEngine.get());
+    }
+
+    /**
+     * The central moments up to the fourth from the cumulants <code>mu1 + (-1)^n*mu2</code>; higher
+     * ones stay unevaluated.
+     */
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr m, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p == null) {
+        return F.NIL;
+      }
+      IExpr sum = F.Plus(p[0], p[1]);
+      switch (m.toIntDefault()) {
+        case 0:
+          return F.C1;
+        case 1:
+          return F.C0;
+        case 2:
+          return sum;
+        case 3:
+          return F.Subtract(p[0], p[1]);
+        case 4:
+          return F.Plus(sum, F.Times(F.C3, F.Sqr(sum)));
+        default:
+          return F.NIL;
+      }
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      return p == null ? F.NIL : F.Plus(F.C3, F.Power(F.Plus(p[0], p[1]), F.CN1));
+    }
+
+    /**
+     * The raw moment <code>E[X^n]</code> of a non-negative integer order up to 20, the
+     * <code>n</code>-th derivative of the moment generating function at <code>0</code>.
+     */
+    @Override
+    public @AllowNIL IExpr moment(IAST dist, IExpr n) {
+      int order = n.toIntDefault();
+      if (order <= 3) {
+        return order < 0 ? F.NIL : order == 0 ? F.C1 : super.moment(dist, n);
+      }
+      if (order > 20 || parameters(dist) == null) {
+        return F.NIL;
+      }
+      EvalEngine engine = EvalEngine.get();
+      ISymbol t = F.Dummy("t");
+      IExpr mgf = pgf(dist, F.Exp(t), engine);
+      IExpr derivative = engine.evaluate(F.D(mgf, F.list(t, F.ZZ(order))));
+      return engine.evaluate(F.Expand(F.subst(derivative, t, F.C0)));
+    }
+
+    /** <code>E[z^X] = E^(mu1*(z-1) + mu2*(1/z-1))</code>. */
+    @Override
+    public @AllowNIL IExpr pgf(IAST dist, IExpr z, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      return p == null ? F.NIL
+          : F.Exp(F.Plus(F.Times(p[0], F.Plus(F.CN1, z)),
+              F.Times(p[1], F.Plus(F.CN1, F.Power(z, F.CN1)))));
+    }
+
+    @Override
+    public int getSupportLowerBound(IExpr discreteDistribution) {
+      return Integer.MIN_VALUE;
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr q, EvalEngine engine) {
+      if (q.isList()) {
+        return ((IAST) q).map(v -> inverseCDF(dist, v, engine).orElse(F.InverseCDF(dist, v)));
+      }
+      double[] p = numericParameters(dist);
+      if (p == null || !q.isReal() || assumptionsFail(parameterAssumptions(dist))) {
+        return F.NIL;
+      }
+      double probability = ((IReal) q).doubleValue();
+      if (!(probability >= 0.0 && probability <= 1.0)) {
+        return F.NIL;
+      }
+      if (probability == 0.0) {
+        return F.CNInfinity;
+      }
+      if (probability == 1.0) {
+        return F.CInfinity;
+      }
+      java.util.function.LongToDoubleFunction cdf = k -> {
+        IExpr at = function(formulas.cdf, dist, F.ZZ(k));
+        return at.isNIL() ? Double.NaN : engine.evaluate(F.N(at)).evalfNaN();
+      };
+      // a bracket lo < k <= hi with cdf(lo) < probability <= cdf(hi), widened in steps which
+      // double from the standard deviation on
+      long mean = Math.round(p[0] - p[1]);
+      long step = Math.max(1L, (long) Math.ceil(Math.sqrt(p[0] + p[1])));
+      long lo = mean;
+      long hi = mean;
+      boolean bracketed = false;
+      double value = cdf.applyAsDouble(mean);
+      if (Double.isNaN(value)) {
+        return F.NIL;
+      }
+      if (value >= probability) {
+        lo = mean - step;
+        for (int i = 0; i < 60; i++, step *= 2, lo = hi - step) {
+          value = cdf.applyAsDouble(lo);
+          if (Double.isNaN(value)) {
+            return F.NIL;
+          }
+          if (value < probability) {
+            bracketed = true;
+            break;
+          }
+          hi = lo;
+          engine.checkTimeLimit();
+        }
+      } else {
+        hi = mean + step;
+        for (int i = 0; i < 60; i++, step *= 2, hi = lo + step) {
+          value = cdf.applyAsDouble(hi);
+          if (Double.isNaN(value)) {
+            return F.NIL;
+          }
+          if (value >= probability) {
+            bracketed = true;
+            break;
+          }
+          lo = hi;
+          engine.checkTimeLimit();
+        }
+      }
+      if (!bracketed) {
+        return F.NIL;
+      }
+      while (hi - lo > 1) {
+        long mid = lo + (hi - lo) / 2;
+        value = cdf.applyAsDouble(mid);
+        if (Double.isNaN(value)) {
+          return F.NIL;
+        }
+        if (value >= probability) {
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+        engine.checkTimeLimit();
+      }
+      return F.ZZ(hi);
+    }
+
+    @Override
+    public @AllowNIL IExpr randomVariate(java.util.Random random, IAST dist, int size) {
+      double[] p = numericParameters(dist);
+      if (p == null || !(p[0] > 0.0) || !(p[1] > 0.0)) {
+        return F.NIL;
+      }
+      org.hipparchus.random.RandomDataGenerator generator =
+          RandomFunctions.randomDataGenerator(random);
+      org.hipparchus.distribution.discrete.PoissonDistribution first =
+          new org.hipparchus.distribution.discrete.PoissonDistribution(p[0]);
+      org.hipparchus.distribution.discrete.PoissonDistribution second =
+          new org.hipparchus.distribution.discrete.PoissonDistribution(p[1]);
+      IASTAppendable samples = F.ListAlloc(size);
+      for (int s = 0; s < size; s++) {
+        samples.append(F.ZZ(generator.nextDeviate(first) - generator.nextDeviate(second)));
+      }
+      return samples;
+    }
+  }
+
   /** <code>Log(P(X == k))</code> of <code>PolyaAeppliDistribution(theta, p)</code>. */
   static double polyaAeppliLog(double[] p, long k) {
     if (k == 0) {
@@ -1583,17 +1856,17 @@ public final class ClosedFormDistributions {
     /** Parameters whose assumptions are <code>False</code> leave the properties unevaluated. */
     @Override
     public @AllowNIL IAST checkParameters(IAST dist) {
-      return assumptionsFail(parameterAssumptions(dist)) ? F.NIL : dist;
+      return invalidParameters(dist, parameterAssumptions(dist)) ? F.NIL : dist;
     }
 
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      return value(formulas.mean, dist);
+      return checkParameters(dist).isPresent() ? value(formulas.mean, dist) : F.NIL;
     }
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
-      return value(formulas.variance, dist);
+      return checkParameters(dist).isPresent() ? value(formulas.variance, dist) : F.NIL;
     }
 
     @Override
@@ -2148,6 +2421,7 @@ public final class ClosedFormDistributions {
       S.NoncentralStudentTDistribution.setEvaluator(new Continuous(noncentralStudentT()));
       S.PolyaAeppliDistribution.setEvaluator(new Discrete(polyaAeppli(), p -> 0L,
           ClosedFormDistributions::polyaAeppliLog, p -> p[1]));
+      S.SkellamDistribution.setEvaluator(new Skellam());
       S.HyperexponentialDistribution.setEvaluator(new Continuous(hyperexponential()));
       S.CoxianDistribution.setEvaluator(new Continuous(coxian()));
       S.OrderDistribution.setEvaluator(new Ordered());

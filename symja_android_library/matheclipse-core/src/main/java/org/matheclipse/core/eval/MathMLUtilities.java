@@ -94,7 +94,7 @@ public class MathMLUtilities {
     // ASTNode node;
     if (inputExpression != null) {
       try {
-        ExprParser parser = new ExprParser(fEvalEngine);
+        ExprParser parser = new ExprParser(fEvalEngine).setRunContextStatements(false);
         parsedExpression = parser.parse(inputExpression);
         // node = fEvalEngine.parseNode(inputExpression);
         // parsedExpression = AST2Expr.CONST.convert(node, fEvalEngine);
@@ -170,7 +170,7 @@ public class MathMLUtilities {
     // ASTNode node;
     if (inputExpression != null) {
       try {
-        ExprParser parser = new ExprParser(fEvalEngine);
+        ExprParser parser = new ExprParser(fEvalEngine).setRunContextStatements(false);
         parsedExpression = parser.parse(inputExpression);
         // node = fEvalEngine.parseNode(inputExpression);
         // parsedExpression = AST2Expr.CONST.convert(node, fEvalEngine);

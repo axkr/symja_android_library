@@ -34,6 +34,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
    */
   private static final long LIMIT_SECONDS = 5L;
 
+  /** The time limit of factoring a polynomial factor of an indefinite product. */
+  private static final long FACTOR_MILLIS = 2000L;
+
   private static com.google.common.base.Supplier<Matcher> MATCHER1;
 
   private static Matcher matcher1() {
@@ -161,6 +164,12 @@ public class Product extends ListFunctions.Table implements ProductRules {
           if (arg.equals(variable)) {
             // the indefinite product of n: n!/(n-1)! == n
             return F.Factorial(F.Plus(F.CN1, variable));
+          }
+          if (preevaledProduct.isAST2()) {
+            IExpr factors = indefiniteProductOfFactors(arg, variable, true, engine);
+            if (factors.isPresent()) {
+              return factors;
+            }
           }
         }
       }
@@ -1604,6 +1613,69 @@ public class Product extends ListFunctions.Table implements ProductRules {
    * @param variable the iterator variable
    * @return
    */
+  /**
+   * The indefinite product <code>P(x)</code> of <code>f(x)</code> with <code>P(x+1) ==
+   * f(x)*P(x)</code> and <code>P(1) == 1</code>, for a product of powers of linear factors in
+   * <code>x</code>. A polynomial is factored over the Gaussian rationals first.
+   *
+   * @param f the expression
+   * @param x the variable
+   * @param factor whether a polynomial which is no product of linear factors may be factored
+   * @param engine the evaluation engine
+   * @return {@link F#NIL} if <code>f</code> has another form
+   */
+  @AllowNIL
+  private static IExpr indefiniteProductOfFactors(IExpr f, IExpr x, boolean factor,
+      EvalEngine engine) {
+    IAST factors = f.isTimes() ? (IAST) f : F.Times(f);
+    IASTAppendable result = F.TimesAlloc(factors.argSize());
+    for (IExpr term : factors) {
+      IExpr base = term;
+      IExpr exponent = F.C1;
+      if (term.isPower() && term.exponent().isInteger() && term.exponent().isPositive()) {
+        base = term.base();
+        exponent = term.exponent();
+      }
+      IExpr product = base.isFree(x) ? F.Power(base, F.Plus(F.CN1, x)) : linearProduct(base, x);
+      if (product.isNIL()) {
+        if (!factor || !f.isPolynomial(x)) {
+          return F.NIL;
+        }
+        // factoring a polynomial of high degree may take long; without the factors the product
+        // stays unevaluated
+        IExpr factored = TimeLimits.evaluateOrNil(
+            F.binaryAST2(S.Factor, F.Expand(f), F.Rule(S.GaussianIntegers, S.True)),
+            FACTOR_MILLIS);
+        return factored.isNIL() || factored.equals(f) ? F.NIL
+            : indefiniteProductOfFactors(factored, x, false, engine);
+      }
+      result.append(F.Power(product, exponent));
+    }
+    return result.oneIdentity1();
+  }
+
+  /**
+   * The indefinite product <code>b^(x-1)*Pochhammer(1+a/b, x-1)</code> of <code>a+b*x</code>, as a
+   * quotient of <code>Gamma</code> functions if <code>1+a/b</code> is no pole.
+   *
+   * @return {@link F#NIL} if <code>f</code> is not linear in <code>x</code>
+   */
+  @AllowNIL
+  private static IExpr linearProduct(IExpr f, IExpr x) {
+    IExpr[] linear = f.linear(x);
+    if (linear == null || linear[1].isZero() || !linear[0].isFree(x) || !linear[1].isFree(x)) {
+      return F.NIL;
+    }
+    IExpr ratio = F.Divide(linear[0], linear[1]);
+    IExpr start = F.Plus(F.C1, ratio);
+    IExpr power = F.Power(linear[1], F.Plus(F.CN1, x));
+    IExpr startValue = EvalEngine.get().evaluate(start);
+    if (startValue.isNumber() && !(startValue.isInteger() && !startValue.isPositive())) {
+      return F.Times(power, F.Gamma(F.Plus(x, ratio)), F.Power(F.Gamma(startValue), F.CN1));
+    }
+    return F.Times(power, F.Pochhammer(start, F.Plus(F.CN1, x)));
+  }
+
   private static IExpr indefiniteProduct(final IAST ast, IExpr variable) {
     IExpr result = F.Power(ast.arg1(), F.Plus(F.CN1, variable));
     int argSize = ast.argSize();

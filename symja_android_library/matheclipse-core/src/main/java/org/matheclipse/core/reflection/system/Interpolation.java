@@ -3,6 +3,8 @@ package org.matheclipse.core.reflection.system;
 import java.util.Arrays;
 import java.util.TreeMap;
 import org.hipparchus.analysis.interpolation.FieldHermiteInterpolator;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.graphics.ListVectorPlot;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -42,6 +44,20 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
       if (ast.arg1().has(x -> x.isInexactNumber(), false)) {
         // the pieces of machine numbers are no closed form of the function
         ((InterpolatingFunctionExpr<?>) result).withNumericArgumentsOnly();
+      }
+      int[] dims = ast.arg1().isMatrix();
+      if (dims != null && dims[1] >= 2 && !((InterpolatingFunctionExpr<?>) result).hasPoints()
+          && ((IAST) ast.arg1()).forAll(point -> point.first().isReal())) {
+        // the points, for the grid properties; one machine number makes all of them machine
+        // numbers
+        IAST points = sortByAbscissa((IAST) ast.arg1());
+        if (points.has(x -> x.isInexactNumber(), false)) {
+          IExpr numeric = engine.evalN(points);
+          if (numeric.isList()) {
+            points = (IAST) numeric;
+          }
+        }
+        ((InterpolatingFunctionExpr<?>) result).withPoints(points);
       }
     }
     return result;
@@ -109,6 +125,14 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
       } else if (method.isEmpty() && data.forAll(row -> row.isList() && row.argSize() >= 3)) {
         // rows {x1, x2, ..., f} of a function of several variables
         function = localGrid(data, false, orderOption, engine);
+        if (function.isNIL() && isScatteredData(data)) {
+          // rows {x, y, f} are a function of two variables, never a vector-valued one; points
+          // given twice or all on a line leave the call unevaluated
+          function = scattered(data, orderOption, engine);
+          if (function.isNIL()) {
+            return F.NIL;
+          }
+        }
       }
       if (function.isPresent()) {
         return argSize == 2 ? engine.evaluate(F.unaryAST1(function, ast.arg2())) : function;
@@ -325,6 +349,73 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return GridInterpolatingFunctionExpr.newLocal(coordinates, gridData, orders, engine);
+  }
+
+  /** Whether all rows of <code>data</code> are three real numbers <code>{x, y, f}</code>. */
+  private static boolean isScatteredData(IAST data) {
+    return data.forAll(
+        row -> row.isList() && row.argSize() == 3 && ((IAST) row).forAll(x -> x.isReal()));
+  }
+
+  /**
+   * The piecewise linear function of two variables through the scattered points
+   * <code>{{x1, y1, f1}, {x2, y2, f2}, ...}</code>, which don't form a complete grid: linear on
+   * each triangle of the Delaunay triangulation of the points <code>{x, y}</code>, and continued
+   * linearly from the nearest triangle outside of them. Any order other than <code>1</code> or
+   * <code>All</code> prints <code>Interpolation::udeg</code>, and data other than machine numbers
+   * print <code>Interpolation::umprec</code> and are taken as machine numbers. A value outside
+   * the triangles prints <code>InterpolatingFunction::femdmval</code>.
+   *
+   * @param data rows of three real numbers, see {@link #isScatteredData(IAST)}
+   * @return <code>F.NIL</code> unless there are at least three distinct points <code>{x, y}</code>
+   *         not all on a line; a point given twice prints <code>Interpolation::indp</code>, points
+   *         without triangles <code>Interpolation::umesh</code>
+   */
+  private static @AllowNIL IExpr scattered(IAST data, IExpr orderOption, EvalEngine engine) {
+    int n = data.argSize();
+    java.util.List<double[]> points = new java.util.ArrayList<double[]>(n);
+    java.util.List<double[]> values = new java.util.ArrayList<double[]>(n);
+    java.util.Set<java.util.List<Double>> distinct = new java.util.HashSet<java.util.List<Double>>();
+    IASTAppendable machinePoints = F.ListAlloc(n);
+    for (IExpr row : data) {
+      double x = row.first().evalf();
+      double y = row.second().evalf();
+      double f = row.getAt(3).evalf();
+      if (!distinct.add(java.util.Arrays.asList(x, y))) {
+        // There are duplicated abscissa points in `1`.
+        return Errors.printMessage(S.Interpolation, "indp",
+            F.list(F.mapList(data, r -> F.list(r.first(), r.second()))), engine);
+      }
+      points.add(new double[] {x, y});
+      // the scalar value is the first component of a plane vector field
+      values.add(new double[] {f, 0.0});
+      machinePoints.append(F.list(F.num(x), F.num(y), F.num(f)));
+    }
+    double[] min = new double[2];
+    double[] max = new double[2];
+    java.util.function.Function<double[], double[]> field = n < 3 ? null
+        : ListVectorPlot.interpolatedField(points, values, min, max,
+            p -> Errors.printMessage(S.InterpolatingFunction, "femdmval",
+                F.list(F.list(F.num(p[0]), F.num(p[1]))), EvalEngine.get()));
+    if (field == null || !(max[0] > min[0]) || !(max[1] > min[1])) {
+      // Unable to find a mesh from the points `1` for interpolation.
+      return Errors.printMessage(S.Interpolation, "umesh",
+          F.list(F.mapList(machinePoints, row -> F.list(row.first(), row.second()))), engine);
+    }
+    if (!orderOption.isOne() && orderOption != S.All) {
+      // Interpolation on unstructured grids is currently only supported for InterpolationOrder->1
+      // or InterpolationOrder->All. Order will be reduced to 1.
+      Errors.printMessage(S.Interpolation, "udeg", F.CEmptyList, engine);
+    }
+    if (!data.forAll(row -> ((IAST) row).forAll(x -> x.isMachineNumber()))) {
+      // Interpolation on unstructured grids is currently only supported for machine numbers. The
+      // data will be coerced to machine precision.
+      Errors.printMessage(S.Interpolation, "umprec", F.CEmptyList, engine);
+    }
+    return InterpolatingFunctionExpr.newScattered((x, y) -> {
+      double[] value = field.apply(new double[] {x, y});
+      return value == null ? Double.NaN : value[0];
+    }, min, max, machinePoints);
   }
 
   /**

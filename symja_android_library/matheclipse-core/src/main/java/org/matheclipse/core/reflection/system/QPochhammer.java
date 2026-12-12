@@ -84,10 +84,12 @@ public class QPochhammer extends AbstractFunctionEvaluator implements IFunctionE
         return F.C1;
       }
       if (q.isZero()) {
-        return F.Subtract(F.C1, a);
+        // an inexact zero gives the inexact 1.0 - a
+        return F.Subtract(q.isInexactNumber() ? F.CD1 : F.C1, a);
       }
-      if (a.isOne() && q.isOne()) {
-        return F.C0;
+      if (a.isOne() && q.isNumber()) {
+        // the first factor 1 - a of the product is zero
+        return q.isInexactNumber() || a.isInexactNumber() ? F.CD0 : F.C0;
       }
       if (a.isInexactNumber() && q.isInexactNumber()) {
         // the infinite product inside of the unit disk
@@ -101,6 +103,12 @@ public class QPochhammer extends AbstractFunctionEvaluator implements IFunctionE
 
     if (n.isZero() || a.isZero()) {
       return F.C1;
+    }
+    if (q.isZero() && n.isReal() && n.isPositive()) {
+      // only the first factor 1 - a*q^0 differs from 1; for a non-integer n the quotient
+      // QPochhammer(a, q)/QPochhammer(a*q^n, q) is (1 - a)/1 as well. An inexact q or n gives the
+      // inexact 1.0 - a
+      return F.Subtract(q.isInexactNumber() || n.isInexactNumber() ? F.CD1 : F.C1, a);
     }
 
     if (n.isReal() && ((IReal) n).isNumIntValue() && ((IReal) n).isLE(F.ZZ(-MAX_EXPANSION))

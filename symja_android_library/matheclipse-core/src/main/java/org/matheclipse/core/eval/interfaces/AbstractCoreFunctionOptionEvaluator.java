@@ -21,7 +21,7 @@ public abstract class AbstractCoreFunctionOptionEvaluator extends AbstractCoreFu
     } else {
       option = new IExpr[optionSymbols.length];
       argSize = AbstractFunctionEvaluator.determineOptions(option, ast, ast.argSize(),
-          expectedArgSize(ast), optionSymbols, engine);
+          expectedArgSize(ast), optionSymbols, emptyOptionListPosition(), engine);
     }
 
     // CPD-ON

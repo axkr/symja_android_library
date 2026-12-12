@@ -1,6 +1,7 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -98,7 +99,14 @@ public class IntervalFunctions {
             return result;
           }
         } catch (ArgumentTypeException ate) {
-          return S.$Failed;
+          if (ast.exists(x -> !x.isList() && !x.isNumericFunction(true))
+              && ast.forAll(x -> !x.isList() || x.isList2())) {
+            // a symbolic argument may become a valid interval later; a list of the wrong length
+            // never does
+            return F.NIL;
+          }
+          // The expression `1` is not a valid interval.
+          return Errors.printMessage(S.Interval, "nvld", F.list(ast), engine);
         }
       }
       return F.NIL;

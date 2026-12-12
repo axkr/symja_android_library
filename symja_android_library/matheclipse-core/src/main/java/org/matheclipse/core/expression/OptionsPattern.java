@@ -116,6 +116,11 @@ public class OptionsPattern extends AbstractPatternSequence {
         return F.CEmptyList;
       }
       options = matcher.getRHS();
+      if (!options.isList() && !options.isRuleAST()) {
+        // a delayed definition such as Options(f) := Options(g) stores the unevaluated right-hand
+        // side; its value is the option list
+        options = EvalEngine.get().evaluate(options);
+      }
     }
     if (optionValueRules) {
       IASTAppendable result = F.ListAlloc(10);

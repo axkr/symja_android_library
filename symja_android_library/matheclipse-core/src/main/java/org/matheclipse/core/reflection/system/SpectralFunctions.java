@@ -40,8 +40,11 @@ public final class SpectralFunctions {
     IExpr fourierParameters;
     /** whether an option has a value which cannot be used */
     boolean invalid;
+    /** the function which takes the partitions, the owner of its messages */
+    final ISymbol head;
 
     Arguments(IAST ast, EvalEngine engine) {
+      head = (ISymbol) ast.head();
       for (int i = 1; i < ast.size(); i++) {
         IExpr argument = ast.get(i);
         if (i == 1 || !argument.isRuleAST()) {
@@ -169,22 +172,27 @@ public final class SpectralFunctions {
 
   /**
    * The partitions of the data: their length <code>n</code> and their offset <code>d</code>, by
-   * default <code>n</code> the power of two from the square root of the length of the data and
-   * <code>d</code> a third of <code>n</code>.
+   * default <code>n</code> twice the largest power of two up to the square root of the length of
+   * the data and <code>d</code> a third of <code>n</code>, rounded.
    *
-   * @return <code>null</code> if the specification is not valid
+   * @return <code>null</code> if the specification is not valid or the partitions are longer than
+   *         the data
    */
-  private static int[] partition(Arguments arguments, int length) {
-    int root = (int) Math.ceil(Math.sqrt(length) - 1.0e-9);
-    int n = root <= 1 ? 1 : Integer.highestOneBit(root - 1) << 1;
+  private static int[] partition(Arguments arguments, int length, EvalEngine engine) {
+    int n = defaultPartitionLength(length);
     if (arguments.positional.size() > 1 && arguments.positional.get(1) != S.Automatic) {
       n = arguments.positional.get(1).toIntDefault();
     }
-    int d = n > 0 ? Math.max(1, n / 3) : 0;
+    int d = n > 0 ? (int) Math.max(1, Math.round(n / 3.0)) : 0;
     if (arguments.positional.size() > 2 && arguments.positional.get(2) != S.Automatic) {
       d = arguments.positional.get(2).toIntDefault();
     }
     if (n < 1 || d < 1 || n > MAX_LENGTH) {
+      return null;
+    }
+    if (n > length) {
+      // The partition size `1` should be smaller than or equal to the length of the input data.
+      Errors.printMessage(arguments.head, "wlength2", F.list(F.ZZ(n)), engine);
       return null;
     }
     long frames = (length - 1L) / d + 1;
@@ -192,18 +200,30 @@ public final class SpectralFunctions {
   }
 
   /**
-   * The transforms of the weighted partitions which start at the multiples of the offset. A
-   * partition beyond the end of the data repeats its last element.
+   * The default length of the partitions of data of the length <code>length</code>: twice the
+   * largest power of two up to the square root of <code>length</code>.
+   */
+  static int defaultPartitionLength(int length) {
+    int root = (int) Math.floor(Math.sqrt(length) + 1.0e-9);
+    return length <= 1 ? 1 : Integer.highestOneBit(Math.max(1, root)) << 1;
+  }
+
+  /**
+   * The transforms of the weighted partitions which start at the multiples of the offset. If
+   * <code>overhang</code>, the partitions start at every multiple of the offset in the data and a
+   * partition beyond the end of the data repeats its last element; otherwise only the partitions
+   * which fit into the data are taken. A partition is never longer than the data.
    *
    * @return <code>null</code> if there is no numeric result
    */
   private static List<double[][]> transforms(double[][] data, int[] partition, double[] weights,
-      IExpr parameters, EvalEngine engine) {
+      IExpr parameters, boolean overhang, EvalEngine engine) {
     int n = partition[0];
     int d = partition[1];
     int length = data[0].length;
+    int end = overhang ? length : length - n + 1;
     List<double[][]> result = new ArrayList<>();
-    for (int start = 0; start < length; start += d) {
+    for (int start = 0; start < end; start += d) {
       engine.checkTimeLimit();
       double[] re = new double[n];
       double[] im = new double[n];
@@ -275,7 +295,7 @@ public final class SpectralFunctions {
     @Override
     @AllowNIL
     IExpr evaluate(Arguments arguments, double[][] data, EvalEngine engine) {
-      int[] partition = partition(arguments, data[0].length);
+      int[] partition = partition(arguments, data[0].length, engine);
       if (partition == null || !arguments.plotOptions.isEmpty()) {
         return F.NIL;
       }
@@ -289,7 +309,7 @@ public final class SpectralFunctions {
         }
       }
       IExpr parameters = arguments.transformParameters();
-      List<double[][]> frames = transforms(data, partition, weights, parameters, engine);
+      List<double[][]> frames = transforms(data, partition, weights, parameters, true, engine);
       if (frames == null) {
         return F.NIL;
       }
@@ -387,7 +407,7 @@ public final class SpectralFunctions {
     @Override
     @AllowNIL
     IExpr evaluate(Arguments arguments, double[][] data, EvalEngine engine) {
-      int[] partition = partition(arguments, data[0].length);
+      int[] partition = partition(arguments, data[0].length, engine);
       if (partition == null) {
         return F.NIL;
       }
@@ -398,7 +418,8 @@ public final class SpectralFunctions {
         return F.NIL;
       }
       List<double[][]> frames =
-          transforms(data, partition, weights, arguments.transformParameters(), engine);
+          transforms(data, partition, weights, arguments.transformParameters(), overhang(),
+              engine);
       if (frames == null) {
         return F.NIL;
       }
@@ -432,6 +453,11 @@ public final class SpectralFunctions {
 
     /** Scale the values into <code>[0, 1]</code>. */
     abstract double[][] intensities(double[][] columns);
+
+    /** <code>true</code> if the last partitions reach beyond the end of the data. */
+    boolean overhang() {
+      return true;
+    }
 
     static double maximum(double[][] columns) {
       double result = 0.0;
@@ -480,6 +506,12 @@ public final class SpectralFunctions {
    * without the quefrency zero.
    */
   public static final class Cepstrogram extends AbstractPartitionPlot {
+    /** Only the partitions which fit into the data. */
+    @Override
+    boolean overhang() {
+      return false;
+    }
+
     @Override
     double[] column(double[][] transform, EvalEngine engine) {
       int n = transform[0].length;

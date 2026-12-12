@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.data.Entities;
+import org.matheclipse.core.data.EntityStoreData;
+import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -23,6 +25,13 @@ import org.matheclipse.core.interfaces.IExpr;
  * entities it contains.
  *
  * <p>
+ * An <code>EntityInstance(entity, {qualifier -&gt; value, ...})</code> gets the values of its
+ * entity, and so does an <code>EntityInstance(entity, amount)</code> with a <code>Quantity</code>
+ * as amount where a data function answers for the type; for a type of a registered
+ * <code>EntityStore</code> an amount leaves the call unevaluated. Any other qualifier is unknown,
+ * and every property of it is <code>Missing("UnknownEntityInstanceQualifier", qualifier)</code>.
+ *
+ * <p>
  * A list of properties is always a list of properties, never one property qualified by something
  * else: a date, as <code>PlanetData(planet, {"HelioCoordinates", date})</code> takes one, has to be
  * asked of the data function itself.
@@ -43,10 +52,22 @@ public class EntityValue extends AbstractFunctionEvaluator {
   public IExpr evaluate(IAST ast, EvalEngine engine) {
     IExpr entitySpec = ast.arg1();
     if (entitySpec.isString()) {
-      // a bare type asks the data function itself, which is how the property list is reached:
-      // EntityValue("Element", "Properties")
-      IBuiltInSymbol byType = Entities.dataFunction(entitySpec);
-      return byType == null ? F.NIL : Entities.ask(byType, engine, ast.arg2());
+      final String typeName = entitySpec.toString();
+      IAssociation storeData = EntityStoreData.typeData(typeName, engine);
+      if (storeData != null) {
+        // a type of a registered EntityStore: "Entities" and "Properties" describe the type,
+        // every other property is asked of each of its entities
+        IExpr typeValue = EntityStoreData.typeValue(typeName, storeData, ast.arg2());
+        if (typeValue.isPresent()) {
+          return typeValue;
+        }
+        entitySpec = EntityStoreData.entityList(typeName, storeData);
+      } else {
+        // a bare type asks the data function itself, which is how the property list is reached:
+        // EntityValue("Element", "Properties")
+        IBuiltInSymbol byType = Entities.dataFunction(entitySpec);
+        return byType == null ? F.NIL : Entities.ask(byType, engine, ast.arg2());
+      }
     }
     if (entitySpec.isAST(S.EntityClass, 3)) {
       IExpr members = engine.evaluate(F.EntityList(entitySpec));
@@ -63,7 +84,20 @@ public class EntityValue extends AbstractFunctionEvaluator {
     }
     String type = null;
     IASTAppendable names = F.ListAlloc(entities.argSize());
-    for (IExpr each : entities) {
+    // the qualifier of an instance nothing answers for, per entity; null for an entity or an amount
+    IExpr[] unknownQualifiers = new IExpr[entities.argSize() + 1];
+    boolean amount = false;
+    for (int i = 1; i < entities.size(); i++) {
+      IExpr each = entities.get(i);
+      if (each.isAST(S.EntityInstance, 3) && each.first().isAST(S.Entity, 3)) {
+        IExpr qualifier = each.second();
+        if (qualifier.isQuantity()) {
+          amount = true;
+        } else if (!qualifier.isListOfRules(false)) {
+          unknownQualifiers[i] = qualifier;
+        }
+        each = each.first();
+      }
       String eachType = Entities.typeOf(each);
       if (!each.isAST(S.Entity, 3) || eachType == null
           || (type != null && !type.equals(eachType))) {
@@ -74,18 +108,44 @@ public class EntityValue extends AbstractFunctionEvaluator {
       type = eachType;
       names.append(((IAST) each).arg2());
     }
+    IExpr propertySpec = ast.arg2();
+    boolean severalProperties = propertySpec.isList();
+    IAST properties = severalProperties ? (IAST) propertySpec : F.List(propertySpec);
+
+    IAssociation storeData = EntityStoreData.typeData(type, engine);
+    if (storeData != null) {
+      if (amount) {
+        // a store holds no data per amount
+        return F.NIL;
+      }
+      // a type of a registered EntityStore hides a data function of the same name
+      IASTAppendable rows = F.ListAlloc(names.argSize());
+      for (int i = 1; i < names.size(); i++) {
+        IExpr name = names.get(i);
+        IASTAppendable row = F.ListAlloc(properties.argSize());
+        for (IExpr property : properties) {
+          row.append(unknownQualifiers[i] != null ? unknownQualifier(unknownQualifiers[i])
+              : EntityStoreData.value(type, storeData, name, Entities.propertyOf(property, type),
+                  engine));
+        }
+        rows.append(severalProperties ? row : row.arg1());
+      }
+      return severalEntities ? rows : rows.arg1();
+    }
+
     IBuiltInSymbol dataFunction = Entities.dataFunction(type);
     if (dataFunction == null) {
       return F.NIL;
     }
-
-    IExpr propertySpec = ast.arg2();
-    boolean severalProperties = propertySpec.isList();
-    IAST properties = severalProperties ? (IAST) propertySpec : F.List(propertySpec);
     IASTAppendable rows = F.ListAlloc(names.argSize());
-    for (IExpr name : names) {
+    for (int i = 1; i < names.size(); i++) {
+      IExpr name = names.get(i);
       IASTAppendable row = F.ListAlloc(properties.argSize());
       for (IExpr property : properties) {
+        if (unknownQualifiers[i] != null) {
+          row.append(unknownQualifier(unknownQualifiers[i]));
+          continue;
+        }
         IExpr asked = Entities.propertyOf(property, type);
         IExpr value = Entities.ask(dataFunction, engine, name, asked);
         row.append(value.isNIL() ? missing(dataFunction, engine, type, name, asked) : value);
@@ -94,6 +154,11 @@ public class EntityValue extends AbstractFunctionEvaluator {
       rows.append(severalProperties ? row : row.arg1());
     }
     return severalEntities ? rows : rows.arg1();
+  }
+
+  /** The value of a property of an instance whose qualifier nothing answers for. */
+  private static IExpr unknownQualifier(IExpr qualifier) {
+    return F.Missing(F.stringx("UnknownEntityInstanceQualifier"), qualifier);
   }
 
   /**

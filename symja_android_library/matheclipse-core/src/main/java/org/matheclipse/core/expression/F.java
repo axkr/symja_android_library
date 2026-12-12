@@ -11952,7 +11952,7 @@ public class F extends S {
    */
   public static IExpr symjify(final String str, boolean evaluate) {
     EvalEngine engine = EvalEngine.get();
-    ExprParser parser = new ExprParser(engine);
+    ExprParser parser = new ExprParser(engine).setRunContextStatements(evaluate);
     IExpr temp = parser.parse(str);
     return evaluate ? engine.evaluate(temp) : temp;
   }

@@ -2007,9 +2007,9 @@ public class TestPods {
             + "      \"error\" : \"false\",\n" //
             + "      \"numsubpods\" : 1,\n" //
             + "      \"subpods\" : [ {\n" //
-            + "        \"plaintext\" : \"Rationalize(1.41421)\",\n" //
-            + "        \"sinput\" : \"Rationalize(1.4142135623730951`)\",\n" //
-            + "        \"latex\" : \"\\\\text{Rationalize}(1.41421)\"\n" //
+            + "        \"plaintext\" : \"77227930/54608393\",\n" //
+            + "        \"sinput\" : \"Rationalize(1.4142135623730951`,0)\",\n" //
+            + "        \"latex\" : \"\\\\frac{77227930}{54608393}\"\n" //
             + "      } ]\n" //
             + "    }, {\n" //
             + "      \"title\" : \"Continued fraction\",\n" //

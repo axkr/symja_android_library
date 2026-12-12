@@ -11,6 +11,7 @@ import org.matheclipse.astro.builtin.AstroOrbitFunctions;
 import org.matheclipse.astro.builtin.AstroPositionFunctions;
 import org.matheclipse.astro.builtin.SolarSystemDataFunctions;
 import org.matheclipse.astro.builtin.GeoGraphicsFunctions;
+import org.matheclipse.astro.builtin.GeoPrimitiveFunctions;
 import org.matheclipse.astro.builtin.StarDataFunctions;
 import org.matheclipse.astro.builtin.AstroTimeFunctions;
 import org.matheclipse.astro.data.AstroDataContext;
@@ -44,6 +45,7 @@ public class AstroInit {
     AstroGraphicsFunctions.initialize();
     StarDataFunctions.initialize();
     GeoGraphicsFunctions.initialize();
+    GeoPrimitiveFunctions.initialize();
     AstroGeophysicsFunctions.initialize();
     SatelliteFunctions.initialize();
   }

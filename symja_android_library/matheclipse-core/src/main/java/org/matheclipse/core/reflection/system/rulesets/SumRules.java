@@ -41,9 +41,9 @@ matcher.caseOf(Sum(Times(Power(Factorial(Times(C2,i_)),CN1),Power(x_,Times(C2,i_
     // Sum((-1)^i_*x_^(2*i_)/(2*i_)!,{i_Symbol,0,Infinity}):=Cos(x)/;FreeQ(x,i)
 matcher.caseOf(Sum(Times(Power(-1,i_),Power(Factorial(Times(C2,i_)),CN1),Power(x_,Times(C2,i_))),list(i_Symbol,C0,oo)),
       Condition(Cos(x),FreeQ(x,i)));
-    // Sum((-1)^i_*x_^(2*i_+1)/(2*i_+1),{i_Symbol,0,Infinity}):=ArcTanh(x)/;FreeQ(x,i)&&(!NumericQ(x)||(x>-1&&x<1))
+    // Sum((-1)^i_*x_^(2*i_+1)/(2*i_+1),{i_Symbol,0,Infinity}):=ArcTan(x)/;FreeQ(x,i)&&(!NumericQ(x)||(x>=-1&&x<=1))
 matcher.caseOf(Sum(Times(Power(-1,i_),Power(Plus(Times(C2,i_),C1),CN1),Power(x_,Plus(Times(C2,i_),C1))),list(i_Symbol,C0,oo)),
-      Condition(ArcTanh(x),And(FreeQ(x,i),Or(Not(NumericQ(x)),And(Greater(x,CN1),Less(x,C1))))));
+      Condition(ArcTan(x),And(FreeQ(x,i),Or(Not(NumericQ(x)),And(GreaterEqual(x,CN1),LessEqual(x,C1))))));
     // Sum(x_^i_/i_!,{i_Symbol,1,Infinity}):=-1+E^x/;FreeQ(x,i)
 matcher.caseOf(Sum(Times(Power(Factorial(i_),CN1),Power(x_,i_)),list(i_Symbol,C1,oo)),
       Condition(Plus(CN1,Exp(x)),FreeQ(x,i)));

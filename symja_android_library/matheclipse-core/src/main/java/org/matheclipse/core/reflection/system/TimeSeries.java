@@ -1,12 +1,14 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
-import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -22,35 +24,64 @@ import org.matheclipse.core.interfaces.ISymbol;
  * <code>xi</code> at the times <code>ti</code>.
  *
  * <p>
- * The values of a time series are ordered by their times. A time series is a
- * {@link TemporalData} object of one path, whose properties like <code>"Path"</code>,
+ * <code>TimeSeries({x1, x2, ...})</code> - the time series of the values <code>xi</code> at the
+ * times <code>0, 1, ...</code>, unless all values are pairs <code>{ti, xi}</code>.
+ *
+ * <p>
+ * The values of a time series are ordered by their times, which are real numbers or dates. A time
+ * series is a {@link TemporalData} object of one path, whose properties like <code>"Path"</code>,
  * <code>"Times"</code> and <code>"Values"</code> it answers; <code>Normal</code> gives its path.
+ *
+ * <p>
+ * The option <code>ValueDimensions -> n</code> states that the values are vectors of length
+ * <code>n</code>, or scalars for <code>n == 1</code>.
  */
-public class TimeSeries extends AbstractFunctionEvaluator {
+public class TimeSeries extends AbstractFunctionOptionEvaluator {
 
   @Override
-  public IExpr evaluate(final IAST ast, EvalEngine engine) {
+  public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine, final IAST originalAST) {
+    if (argSize < 1 || argSize > 2) {
+      return F.NIL;
+    }
+    TemporalData.Data data = TemporalData.Data.of(ast.arg1(), engine);
+    if (data != null) {
+      // the path of another series of one path
+      return argSize == 1 && data.paths.length == 1
+          ? explicitTimes(data.times[0], data.paths[0], options[0], engine)
+          : F.NIL;
+    }
     IExpr arg1 = ast.arg1().normal(false);
     if (!arg1.isList()) {
       return F.NIL;
     }
     IAST values = (IAST) arg1;
-    if (ast.isAST1()) {
-      // {{t1, x1}, {t2, x2}, ...}
-      if (values.isEmpty() || !values.forAll(x -> x.isList2())) {
+    final int n = values.argSize();
+    if (argSize == 1) {
+      if (values.isEmpty()) {
         return F.NIL;
       }
-      IAST times = values.map(x -> x.first(), 1);
-      return explicitTimes(times, values.map(x -> x.second(), 1), engine);
+      if (values.forAll(x -> x.isList2())) {
+        // {{t1, x1}, {t2, x2}, ...}
+        IAST times = values.map(x -> x.first(), 1);
+        return explicitTimes(times, values.map(x -> x.second(), 1), options[0], engine);
+      }
+      // {x1, x2, ...} at the times 0, 1, ...
+      IAST regular = regularTimes(F.List(F.C0), n, engine);
+      return regular.isPresent() ? temporalData(values, regular, options[0]) : F.NIL;
     }
-    final int n = values.argSize();
     IExpr timeSpec = ast.arg2();
     if (timeSpec.isList1() && timeSpec.first().isList()) {
       IAST times = (IAST) timeSpec.first();
-      return times.argSize() == n ? explicitTimes(times, values, engine) : F.NIL;
+      return times.argSize() == n ? explicitTimes(times, values, options[0], engine) : F.NIL;
     }
     IAST regular = regularTimes(timeSpec, n, engine);
-    return regular.isPresent() ? temporalData(values, regular) : F.NIL;
+    return regular.isPresent() ? temporalData(values, regular, options[0]) : F.NIL;
+  }
+
+  /** <code>TimeSeries</code> or <code>EventSeries</code>, the type of the object. */
+  protected IBuiltInSymbol type() {
+    return S.TimeSeries;
   }
 
   /**
@@ -86,42 +117,43 @@ public class TimeSeries extends AbstractFunctionEvaluator {
   }
 
   /**
-   * The time series of the values at the given times, ordered by the times if they are real
-   * numbers.
+   * The series of the values at the given times, ordered by the times if they are real numbers or
+   * dates.
    */
-  private static IExpr explicitTimes(IAST times, IAST values, EvalEngine engine) {
+  private @AllowNIL IExpr explicitTimes(IAST times, IAST values, IExpr dimensions,
+      EvalEngine engine) {
     final int n = times.argSize();
-    double[] keys = new double[n];
-    for (int i = 0; i < n; i++) {
-      keys[i] = times.get(i + 1).isReal() ? times.get(i + 1).evalf() : Double.NaN;
-      if (Double.isNaN(keys[i])) {
-        // times which aren't real numbers keep their order
-        return temporalData(values, F.List(times));
-      }
+    double[] keys = TemporalData.timeKeys(times, engine);
+    if (keys == null) {
+      // other times keep their order
+      return temporalData(values, F.List(times), dimensions);
     }
-    Integer[] order = new Integer[n];
-    for (int i = 0; i < n; i++) {
-      order[i] = i;
-    }
-    // a stable sort: equal times keep their order
-    java.util.Arrays.sort(order, (a, b) -> Double.compare(keys[a], keys[b]));
+    int[] order = TemporalData.order(keys);
     IASTAppendable sortedTimes = F.ListAlloc(n);
     IASTAppendable sortedValues = F.ListAlloc(n);
     for (int i = 0; i < n; i++) {
       sortedTimes.append(times.get(order[i] + 1));
       sortedValues.append(values.get(order[i] + 1));
     }
-    return temporalData(sortedValues, F.List(sortedTimes));
+    return temporalData(sortedValues, F.List(sortedTimes), dimensions);
   }
 
-  /** The <code>TemporalData</code> object of a time series of one path. */
-  private static IAST temporalData(IAST values, IAST timeSpec) {
-    IAST options = F.List(F.Rule(F.symbol("ResamplingMethod"),
-        F.List(F.stringx("Interpolation"), F.Rule(S.InterpolationOrder, F.C1))));
-    IAST data = F.List(F.List(values), F.List(timeSpec), F.C1,
-        F.List(F.stringx("Continuous"), F.C1), F.List(F.stringx("Discrete"), F.C1), F.C1,
-        options);
-    return F.function(S.TemporalData, S.TimeSeries, data, S.False, F.num(15.0));
+  /**
+   * The <code>TemporalData</code> object of a series of one path.
+   *
+   * @param dimensions the value of the option <code>ValueDimensions</code>
+   * @return {@link F#NIL} if the values don't have these dimensions
+   */
+  private @AllowNIL IExpr temporalData(IAST values, IAST timeSpec, IExpr dimensions) {
+    int size = TemporalData.valueDimensions(F.List(values));
+    if (dimensions != S.Automatic) {
+      final int n = dimensions.toIntDefault();
+      if (n < 1 || !values.forAll(x -> n == 1 ? !x.isList() : x.isList() && x.argSize() == n)) {
+        return F.NIL;
+      }
+      size = n;
+    }
+    return TemporalData.series(type(), F.List(values), F.List(timeSpec), size);
   }
 
   @Override
@@ -135,5 +167,7 @@ public class TimeSeries extends AbstractFunctionEvaluator {
   }
 
   @Override
-  public void setUp(final ISymbol newSymbol) {}
+  public void setUp(final ISymbol newSymbol) {
+    setOptions(newSymbol, S.ValueDimensions, S.Automatic);
+  }
 }

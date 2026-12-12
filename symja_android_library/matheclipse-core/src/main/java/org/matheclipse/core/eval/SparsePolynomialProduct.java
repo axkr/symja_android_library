@@ -2,14 +2,21 @@ package org.matheclipse.core.eval;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.google.common.math.LongMath;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
+import org.matheclipse.core.patternmatching.RulesData;
 
 /**
  * The product of two sums of monomials with exact rational coefficients, computed with Johnson's
@@ -21,6 +28,9 @@ import org.matheclipse.core.interfaces.ISymbol;
  * multiplication preserves. The heap holds one cursor per term of the smaller factor, so the terms
  * of the product come out in descending key order and equal monomials are combined as they appear.
  * The result is sorted into the canonical order of <code>Plus</code> at the end.
+ *
+ * <p>
+ * {@link #power(IAST, int, EvalEngine)} expands a power of a sum of monomials on the same keys.
  */
 public final class SparsePolynomialProduct {
 
@@ -91,7 +101,255 @@ public final class SparsePolynomialProduct {
       f = g;
       g = t;
     }
-    return toPlus(johnson(f, g, engine));
+    return toPlus(johnson(f, g, engine), engine);
+  }
+
+  /**
+   * The expanded power <code>plus^exponent</code> of a sum of monomials.
+   *
+   * <p>
+   * If the multinomial theorem produces about as many terms as the result has, its terms are
+   * enumerated directly: each is one sum of keys and one product of coefficients. If many of its
+   * terms combine, as in a dense univariate sum, the power is multiplied out with Johnson's
+   * algorithm, one factor <code>plus</code> at a time.
+   *
+   * @param exponent <code>exponent &ge; 2</code>
+   * @return {@link F#NIL} if a term isn't a monomial in symbols without definitions, with a
+   *         nonnegative integer exponent and a rational coefficient, or the exponents of the power
+   *         don't fit into one <code>long</code>
+   */
+  public static @AllowNIL IExpr power(IAST plus, int exponent, EvalEngine engine) {
+    return new SparsePolynomialProduct().powerOf(plus, exponent, engine);
+  }
+
+  private @AllowNIL IExpr powerOf(IAST plus, int exponent, EvalEngine engine) {
+    if (exponent < 2) {
+      return F.NIL;
+    }
+    int[][] exponents = new int[plus.argSize()][];
+    IRational[] coefficients = new IRational[plus.argSize()];
+    if (!scan(plus, 0, exponents, coefficients)) {
+      return F.NIL;
+    }
+    int n = variables.size();
+    if (n == 0) {
+      return F.NIL;
+    }
+    long maxDegree = 0;
+    for (int[] d : degrees) {
+      maxDegree = Math.max(maxDegree, (long) d[0] * exponent);
+    }
+    if (maxDegree > Integer.MAX_VALUE) {
+      return F.NIL;
+    }
+    bitsPerVariable = 64 - Long.numberOfLeadingZeros(maxDegree);
+    if (bitsPerVariable * n > 63) {
+      return F.NIL;
+    }
+    fieldMask = (1L << bitsPerVariable) - 1L;
+    Terms base = pack(exponents, coefficients);
+    Terms result;
+    switch (strategy(base.keys.length, exponent, engine)) {
+      case MULTINOMIAL:
+        result = multinomial(base, exponent, engine);
+        if (result == null) {
+          return F.NIL;
+        }
+        break;
+      case REPEATED:
+        result = base;
+        for (int i = 2; i <= exponent; i++) {
+          result = johnson(base, result, engine);
+          // base^i has at most as many terms as the multinomial theorem gives for base^exponent,
+          // whose number the term by term expansion checks against the limit at once
+          if (result.keys.length > Config.MAX_AST_SIZE) {
+            throw new ASTElementLimitExceeded(result.keys.length);
+          }
+        }
+        break;
+      default:
+        // too expensive both ways: the term by term expansion reports the size of the result
+        return F.NIL;
+    }
+    if (result.keys.length > Config.MAX_AST_SIZE) {
+      throw new ASTElementLimitExceeded(result.keys.length);
+    }
+    return toPlus(result, engine);
+  }
+
+  /** Expand the power with the multinomial theorem. */
+  private static final int MULTINOMIAL = 0;
+  /** Expand the power by multiplying with the base <code>exponent-1</code> times. */
+  private static final int REPEATED = 1;
+  /** Both ways need at least <code>Integer.MAX_VALUE</code> steps. */
+  private static final int TOO_EXPENSIVE = 2;
+
+  /**
+   * Compare the number of terms of the multinomial theorem with the number of heap steps of
+   * multiplying by the base <code>exponent-1</code> times. The size of the power
+   * <code>base^i</code> is bounded by the number of its compositions and by the product of
+   * <code>i*degree+1</code> over the variables. The estimate of the heap steps grows at least like
+   * <code>k*i^2/2</code>, so the loop stops after <code>O(sqrt(Integer.MAX_VALUE/k))</code> steps.
+   *
+   * @param k the number of terms of the base
+   * @return {@link #MULTINOMIAL}, {@link #REPEATED} or {@link #TOO_EXPENSIVE} if both need at least
+   *         <code>Integer.MAX_VALUE</code> steps, where the term by term expansion gives up too
+   */
+  private int strategy(int k, int exponent, EvalEngine engine) {
+    final double compositions = binomial(exponent + k - 1, k - 1);
+    final double limit = Math.min(compositions, Integer.MAX_VALUE);
+    double repeated = 0.0;
+    // the number of compositions of i into k parts, Binomial(i+k-1, k-1)
+    double compositionsOfI = 1.0;
+    for (int i = 1; i < exponent && repeated < limit; i++) {
+      compositionsOfI = compositionsOfI * (i + k - 1) / i;
+      double dense = 1.0;
+      for (int[] d : degrees) {
+        dense *= (double) i * d[0] + 1.0;
+      }
+      repeated += k * Math.min(compositionsOfI, dense);
+      if ((i & 0x3FF) == 0) {
+        engine.checkTimeLimit();
+      }
+    }
+    if (compositions <= repeated) {
+      return MULTINOMIAL;
+    }
+    return repeated < Integer.MAX_VALUE ? REPEATED : TOO_EXPENSIVE;
+  }
+
+  /** The binomial coefficient as a <code>double</code>, which may be infinite. */
+  private static double binomial(int n, int k) {
+    k = Math.min(k, n - k);
+    double result = 1.0;
+    for (int i = 1; i <= k && result < Double.MAX_VALUE; i++) {
+      result = result * (n - k + i) / i;
+    }
+    return result;
+  }
+
+  /**
+   * The terms of <code>base^exponent</code> by the multinomial theorem, enumerated depth first:
+   * level <code>i</code> chooses the exponent <code>j[i]</code> of term <code>i</code> of the base
+   * and carries the sum of keys and the product of
+   * <code>Binomial(r[i], j[i])*c[i]^j[i]</code> to the next level, where <code>r[i]</code> is the
+   * part of the exponent the previous levels left.
+   *
+   * @return <code>null</code> if there are more terms than an AST may have
+   */
+  private static Terms multinomial(Terms base, int exponent, EvalEngine engine) {
+    final long[] keys = base.keys;
+    final int k = keys.length;
+    long count = LongMath.binomial(exponent + k - 1, k - 1);
+    if (count > Config.MAX_AST_SIZE || count >= Integer.MAX_VALUE) {
+      return null;
+    }
+    // the powers of the coefficients of the base
+    IRational[][] coefficientPowers = new IRational[k][];
+    for (int i = 0; i < k; i++) {
+      IRational c = base.coefficients[i];
+      IRational[] powers = new IRational[exponent + 1];
+      powers[0] = F.C1;
+      for (int j = 1; j <= exponent; j++) {
+        if (c.isOne()) {
+          powers[j] = F.C1;
+        } else {
+          powers[j] = powers[j - 1].multiply(c);
+          if ((j & 0xFF) == 0) {
+            engine.checkTimeLimit();
+          }
+        }
+      }
+      coefficientPowers[i] = powers;
+    }
+    long[] resultKeys = new long[(int) count];
+    IRational[] resultCoefficients = new IRational[(int) count];
+    int size = 0;
+
+    int[] j = new int[k];
+    int[] r = new int[k];
+    long[] prefixKey = new long[k];
+    IRational[] prefixCoefficient = new IRational[k];
+    IInteger[] binomial = new IInteger[k];
+    r[0] = exponent;
+    prefixCoefficient[0] = F.C1;
+    binomial[0] = F.C1;
+    int level = 0;
+    while (true) {
+      if (level == k - 1 || r[level] == 0) {
+        // the remaining exponent goes to term level, the terms after it get exponent 0
+        int rest = r[level];
+        IRational coefficient = prefixCoefficient[level];
+        IRational power = coefficientPowers[level][rest];
+        resultKeys[size] = prefixKey[level] + rest * keys[level];
+        resultCoefficients[size++] = power.isOne() ? coefficient : coefficient.multiply(power);
+        if ((size & 0xFFF) == 0) {
+          engine.checkTimeLimit();
+        }
+        // backtrack to the deepest level whose exponent can grow
+        level--;
+        while (level >= 0 && j[level] == r[level]) {
+          level--;
+        }
+        if (level < 0) {
+          break;
+        }
+        int next = ++j[level];
+        binomial[level] = binomial[level].multiply(r[level] - next + 1).div(next);
+      }
+      // descend with exponent j[level] for term level
+      int jl = j[level];
+      IRational coefficient = prefixCoefficient[level];
+      if (!binomial[level].isOne()) {
+        coefficient = coefficient.multiply(binomial[level]);
+      }
+      IRational power = coefficientPowers[level][jl];
+      if (!power.isOne()) {
+        coefficient = coefficient.multiply(power);
+      }
+      prefixCoefficient[level + 1] = coefficient;
+      prefixKey[level + 1] = prefixKey[level] + jl * keys[level];
+      r[level + 1] = r[level] - jl;
+      level++;
+      j[level] = 0;
+      binomial[level] = F.C1;
+    }
+    return combine(resultKeys, resultCoefficients, size);
+  }
+
+  /** Combine the terms with equal keys and drop the zero terms. */
+  private static Terms combine(long[] keys, IRational[] coefficients, int size) {
+    long[] unique = java.util.Arrays.copyOf(keys, size);
+    java.util.Arrays.sort(unique);
+    int uniqueSize = 0;
+    for (int i = 0; i < size; i++) {
+      if (uniqueSize == 0 || unique[uniqueSize - 1] != unique[i]) {
+        unique[uniqueSize++] = unique[i];
+      }
+    }
+    IRational[] sums;
+    if (uniqueSize == size) {
+      // all monomials are different
+      unique = keys;
+      sums = coefficients;
+    } else {
+      sums = new IRational[uniqueSize];
+      for (int i = 0; i < size; i++) {
+        int index = java.util.Arrays.binarySearch(unique, 0, uniqueSize, keys[i]);
+        sums[index] = sums[index] == null ? coefficients[i] : sums[index].add(coefficients[i]);
+      }
+    }
+    int count = 0;
+    long[] resultKeys = new long[uniqueSize];
+    IRational[] resultCoefficients = new IRational[uniqueSize];
+    for (int i = 0; i < uniqueSize; i++) {
+      if (!sums[i].isZero()) {
+        resultKeys[count] = unique[i];
+        resultCoefficients[count++] = sums[i];
+      }
+    }
+    return new Terms(java.util.Arrays.copyOf(resultKeys, count),
+        java.util.Arrays.copyOf(resultCoefficients, count));
   }
 
   /**
@@ -323,12 +581,58 @@ public final class SparsePolynomialProduct {
     return size;
   }
 
-  /** The sum of the terms, each as a sorted <code>Times</code>, in canonical order. */
-  private IExpr toPlus(Terms terms) {
+  /**
+   * Is a sum of products of powers of the variables with rational coefficients, built in canonical
+   * order, a fixed point of the evaluator? The variables have no values or rules (see
+   * {@link #variableIndex(IExpr)}). The engine must not be in numeric mode, which turns the
+   * rational coefficients into numbers, <code>Plus</code> and <code>Times</code> must have no rules,
+   * and every rule of <code>Power</code> must have a built-in symbol as base, like the built-in
+   * rules for <code>E^(I*Pi*n)</code>, so that it can't match a power of a variable.
+   */
+  private static boolean isStampable(EvalEngine engine) {
+    if (engine.isNumericMode() || hasRules(S.Plus) || hasRules(S.Times)) {
+      return false;
+    }
+    RulesData rules = S.Power.getRulesData();
+    if (rules == null) {
+      return true;
+    }
+    if (rules.hasUpRules()) {
+      return false;
+    }
+    for (IExpr lhs : rules.getEqualDownRules().keySet()) {
+      if (!hasBuiltinBase(lhs)) {
+        return false;
+      }
+    }
+    for (IPatternMatcher matcher : rules.patternDownRules()) {
+      if (!hasBuiltinBase(matcher.getLHS())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean hasRules(ISymbol symbol) {
+    RulesData rules = symbol.getRulesData();
+    return rules != null && rules.isDefinitionsPresent();
+  }
+
+  private static boolean hasBuiltinBase(IExpr lhs) {
+    return lhs.isPower() && lhs.base().isBuiltInSymbol();
+  }
+
+  /**
+   * The sum of the terms, each as a sorted <code>Times</code>, in canonical order. If no rule can
+   * change them, the sum and its parts are stamped as evaluated, so the evaluator doesn't run over
+   * every term once more.
+   */
+  private IExpr toPlus(Terms terms, EvalEngine engine) {
     int length = terms.keys.length;
     if (length == 0) {
       return F.C0;
     }
+    final boolean stamp = isStampable(engine);
     int n = variables.size();
     IASTAppendable plus = F.PlusAlloc(length);
     for (int t = 0; t < length; t++) {
@@ -350,11 +654,23 @@ public final class SparsePolynomialProduct {
       if (term.isTimes()) {
         EvalAttributes.sortWithFlags((IASTMutable) term);
       }
+      if (stamp && term.isAST()) {
+        IAST ast = (IAST) term;
+        for (int i = 1; i < ast.size(); i++) {
+          if (ast.get(i).isAST()) {
+            engine.stampConstructedFixedPoint((IAST) ast.get(i));
+          }
+        }
+        engine.stampConstructedFixedPoint(ast);
+      }
       plus.append(term);
     }
     IExpr result = plus.oneIdentity0();
     if (result.isPlus()) {
       EvalAttributes.sortWithFlags((IASTMutable) result);
+      if (stamp) {
+        engine.stampConstructedFixedPoint((IAST) result);
+      }
     }
     return result;
   }

@@ -50,18 +50,24 @@ public class SortedDisjointIntervalList {
   /** Builds the complement of the interval list on the interval [start, end]. */
   public SortedDisjointIntervalList buildComplementOnInterval(long start, long end) {
     SortedDisjointIntervalList result = new SortedDisjointIntervalList();
+    if (start > end) {
+      return result;
+    }
     long nextStart = start;
     Map.Entry<Long, Long> first = firstIntervalGreaterOrEqual(start);
     if (first != null) {
       for (Map.Entry<Long, Long> e : intervals.tailMap(first.getKey(), true).entrySet()) {
-        long nextEnd = Domain.capSub(e.getKey(), 1);
-        if (nextEnd > end) {
+        if (e.getKey() > end) {
           break;
         }
-        if (nextStart <= nextEnd) {
-          result.insertInterval(nextStart, nextEnd);
+        if (nextStart < e.getKey()) {
+          result.insertInterval(nextStart, e.getKey() - 1);
         }
-        nextStart = Domain.capAdd(e.getValue(), 1);
+        if (e.getValue() >= end) {
+          // the interval covers the rest of [start, end]; no saturated end + 1 below
+          return result;
+        }
+        nextStart = e.getValue() + 1;
       }
     }
     if (nextStart <= end) {

@@ -33,6 +33,7 @@ import org.matheclipse.core.eval.steps.StepsTree;
 import org.matheclipse.core.eval.util.WriterOutputStream;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.ClassifierMeasurementsObjectExpr;
 import org.matheclipse.core.form.output.OutputFormFactory;
 import org.matheclipse.core.graphics.WebGLGraphics3D;
 import org.matheclipse.core.interfaces.IAST;
@@ -695,6 +696,11 @@ public class AJAXQueryServlet extends HttpServlet {
             "<img alt=\"image3d\" style=\"max-width: 100%; height: auto;\" src=\"data:image/png;base64,"
                 + picture + "\"/>");
       }
+    } else if (outExpr instanceof ClassifierMeasurementsObjectExpr) {
+      // a panel of the main measurements and the confusion matrix
+      return JSONBuilder.createJSONHTML(engine,
+          ClassifierMeasurementsPanel.html((ClassifierMeasurementsObjectExpr) outExpr, engine),
+          outWriter, errorWriter);
     } else if (outExpr.isAST(S.ExportForm, 3)) {
       String link = exportFormLink(engine, (IAST) outExpr);
       if (link != null) {

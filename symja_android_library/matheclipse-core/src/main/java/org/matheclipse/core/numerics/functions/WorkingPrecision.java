@@ -8,6 +8,7 @@ import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.expression.ApfloatNum;
@@ -18,6 +19,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -125,7 +127,7 @@ public final class WorkingPrecision {
    * @param realResult whether real arguments give a real result, so that a vanishing imaginary part
    *        is rounding and not an answer
    */
-  public static IExpr evaluate(IInexactNumber a, IInexactNumber b, boolean realResult,
+  public static @AllowNIL IExpr evaluate(IInexactNumber a, IInexactNumber b, boolean realResult,
       Routine routine) {
     boolean machinePrecision = !a.isArbitraryPrecisionNumber()
         && !b.isArbitraryPrecisionNumber();
@@ -171,13 +173,29 @@ public final class WorkingPrecision {
    * @return {@link F#NIL} if an argument is not a number, all are exact outside of a numeric
    *         evaluation, or the routine declines
    */
-  public static IExpr evaluate(IAST ast, EvalEngine engine, boolean realResult,
+  public static @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine, boolean realResult,
+      Function<Apcomplex[], Apcomplex> routine) {
+    return evaluateOrOverflow(null, ast, engine, realResult, routine);
+  }
+
+  /**
+   * Like {@link #evaluate(IAST, EvalEngine, boolean, Function)}, but a result beyond the range of
+   * the exponent of an arbitrary precision number is <code>Overflow()</code> with a message of
+   * <code>head</code>, for a routine whose only overflow is the one of its result.
+   *
+   * @param head the function which is evaluated, the head of the overflow message, or
+   *        <code>null</code> if an overflow declines like any other failure of the routine
+   * @param ast the arguments of the routine
+   */
+  public static @AllowNIL IExpr evaluateOrOverflow(ISymbol head, IAST ast, EvalEngine engine,
+      boolean realResult,
       Function<Apcomplex[], Apcomplex> routine) {
     IExpr[] numbers = new IExpr[ast.argSize()];
     for (int i = 0; i < numbers.length; i++) {
       numbers[i] = ast.get(i + 1);
     }
-    return evaluate(numbers, engine, realResult, (arguments, precision) -> routine.apply(arguments));
+    return evaluate(numbers, engine, realResult,
+        (arguments, precision) -> routine.apply(arguments), head);
   }
 
   /**
@@ -190,8 +208,17 @@ public final class WorkingPrecision {
    * @return {@link F#NIL} if an argument is not a number, all are exact outside of a numeric
    *         evaluation, or the routine declines
    */
-  public static IExpr evaluate(IExpr[] numbers, EvalEngine engine, boolean realResult,
+  public static @AllowNIL IExpr evaluate(IExpr[] numbers, EvalEngine engine, boolean realResult,
       ArrayRoutine routine) {
+    return evaluate(numbers, engine, realResult, routine, null);
+  }
+
+  /**
+   * @param overflowHead the head of the message for an overflow which gives <code>Overflow()</code>,
+   *        or <code>null</code> if an overflow declines like any other failure of the routine
+   */
+  private static @AllowNIL IExpr evaluate(IExpr[] numbers, EvalEngine engine, boolean realResult,
+      ArrayRoutine routine, ISymbol overflowHead) {
     boolean arbitrary = false;
     boolean inexact = false;
     boolean real = true;
@@ -218,6 +245,14 @@ public final class WorkingPrecision {
     Apcomplex value;
     try {
       value = routine.apply(arguments, precision);
+    } catch (org.apfloat.OverflowException oe) {
+      if (overflowHead == null) {
+        // an intermediate overflow: another method may still find the value
+        return F.NIL;
+      }
+      // the result is beyond the range of the exponent of an arbitrary precision number
+      Errors.printMessage(overflowHead, "ovfl", F.CEmptyList, engine);
+      return F.Overflow();
     } catch (ArithmeticException | ArgumentTypeException | ApfloatRuntimeException ex) {
       Errors.rethrowsInterruptException(ex);
       return F.NIL;

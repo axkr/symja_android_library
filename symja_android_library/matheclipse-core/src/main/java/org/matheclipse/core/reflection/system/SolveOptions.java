@@ -37,7 +37,7 @@ public final class SolveOptions {
    * to {@link S#Automatic}, i.e. to the assumptions the engine already carries - the global
    * <code>$Assumptions</code> and the ones an enclosing <code>Assuming(...)</code> established.
    */
-  static final IExpr DEFAULT_MAX_ROOTS = F.C1000;
+  static final IExpr DEFAULT_MAX_ROOTS = F.CInfinity;
 
   static final IExpr[] SOLVE_DEFAULTS =
       new IExpr[] {S.Automatic, S.True, S.Automatic, F.C0, DEFAULT_MAX_ROOTS, S.Automatic, F.C0,
@@ -55,14 +55,14 @@ public final class SolveOptions {
       new IBuiltInSymbol[] {S.GenerateConditions, S.MaxRoots, S.WorkingPrecision};
 
   /** The option defaults of {@link S#NSolve} and {@link S#NSolveValues}. */
-  static final IExpr[] NSOLVE_DEFAULTS = new IExpr[] {S.False, F.C1000, S.Automatic};
+  static final IExpr[] NSOLVE_DEFAULTS = new IExpr[] {S.False, DEFAULT_MAX_ROOTS, S.Automatic};
 
   /** The option keys of {@link S#SolveAlways}. */
   static final IBuiltInSymbol[] SOLVE_ALWAYS_KEYS =
       new IBuiltInSymbol[] {S.GenerateConditions, S.MaxRoots};
 
   /** The option defaults of {@link S#SolveAlways}. */
-  static final IExpr[] SOLVE_ALWAYS_DEFAULTS = new IExpr[] {S.True, F.C1000};
+  static final IExpr[] SOLVE_ALWAYS_DEFAULTS = new IExpr[] {S.True, DEFAULT_MAX_ROOTS};
 
   /** The option keys of {@link S#FindInstance}. */
   static final IBuiltInSymbol[] FIND_INSTANCE_KEYS =
@@ -98,7 +98,7 @@ public final class SolveOptions {
    * limit on the number of roots beyond the general one, and no requested precision.
    */
   private static final IExpr UNDECLARED_GENERATE_CONDITIONS = S.True;
-  private static final IExpr UNDECLARED_MAX_ROOTS = F.C1000;
+  private static final IExpr UNDECLARED_MAX_ROOTS = F.CInfinity;
   private static final IExpr UNDECLARED_MODULUS = F.C0;
   private static final IExpr UNDECLARED_WORKING_PRECISION = S.Automatic;
   private static final IExpr UNDECLARED_GENERATED_PARAMETERS = S.C;

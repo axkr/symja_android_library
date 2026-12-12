@@ -616,6 +616,58 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->1,y->4},{x->2,y->3},{x->3,y->2},{x->4,y->1}}");
   }
 
+  /**
+   * An even power of <code>Abs(u)</code> is the power of <code>u</code> over the reals and their
+   * subsets, so an empty solution set of the rewritten system is the answer.
+   */
+  @Test
+  public void testSolveSquaredAbsRealSubdomains() {
+    check("Solve(-3<=t<=3 && t>Abs(t)^2, t, Integers)", //
+        "{}");
+    check("Solve(-6<=t<=6 && -6<=s<=6 && Abs(t-s)^2+Abs(s)^2<1 && t!=s, {t,s}, Integers)", //
+        "{}");
+    check("Solve(Abs(t)^4 + 3 == 2*t, t, Reals)", //
+        "{}");
+    check("Solve(-3<=t<=3 && t<Abs(t-1)^2-1, t, Integers)", //
+        "{{t->-3},{t->-2},{t->-1}}");
+    // the double root of the rewritten t^2+t^4 is one root of the original equation
+    check("Solve(Abs(t)^2+t^4==0, t)", //
+        "{{t->0}}");
+  }
+
+  /**
+   * The constraints bound the variables beyond the default search box: the bounds are proved by
+   * propagation and searched as a whole.
+   */
+  @Test
+  public void testSolveIntegersProvedBounds() {
+    check("Solve(a*b==90000 && a>20000 && b>0, {a,b}, Integers)", //
+        "{{a->22500,b->4},{a->30000,b->3},{a->45000,b->2},{a->90000,b->1}}");
+    check("Solve(a*b==-90000 && a<-20000 && b>0, {a,b}, Integers)", //
+        "{{a->-90000,b->1},{a->-45000,b->2},{a->-30000,b->3},{a->-22500,b->4}}");
+    check("Solve(a*b==90000 && a>20000 && b>0 && a-b==89999, {a,b}, Integers)", //
+        "{{a->90000,b->1}}");
+    check("Solve(a*b==90001 && a>20000 && 1<b<4, {a,b}, Integers)", //
+        "{}");
+  }
+
+  /**
+   * By default every solution of a bounded integer system is returned; MaxRoots limits the number
+   * of all the solutions, also of a disjunction.
+   */
+  @Test
+  public void testSolveIntegersMaxRoots() {
+    check("Options(Solve, MaxRoots)", //
+        "{MaxRoots->Infinity}");
+    check("Length(Solve(-20<=a<=20 && -20<=b<=20, {a,b}, Integers))", //
+        "1681");
+    check("Length(Solve(-20<=a<=20 && -20<=b<=20 && (a>0||b>0), {a,b}, Integers))", //
+        "1240");
+    check(
+        "Length(Solve(-20<=a<=20 && -20<=b<=20 && (a>0||b>0), {a,b}, Integers, MaxRoots->1000))", //
+        "1000");
+  }
+
   @Test
   public void testSolveAbs() {
     // Abs(...) is never negative -> no solution. Previously the backward substitution handed the
@@ -3046,6 +3098,67 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->1125899906842624*Sqrt(1635/5747513123739563366932509455047)}}");
   }
 
+  /** Over the reals a value with parameters gets the condition under which it is real. */
+  @Test
+  public void testRealsParametricSolutions() {
+    // the parameters are real; a pole at a parameter value is a generic exception
+    check("Solve(x==b^2, x, Reals)", //
+        "{{x->b^2}}");
+    check("Solve(x^2==b, x, Reals)", //
+        "{{x->ConditionalExpression(-Sqrt(b),b>=0)},{x->ConditionalExpression(Sqrt(b),b>=\n"
+            + "0)}}");
+    check("Solve(x^2+1==b, x, Reals)", //
+        "{{x->ConditionalExpression(Sqrt(-1+b),b>=1)},{x->ConditionalExpression(-Sqrt(-1+b),b>=\n"
+            + "1)}}");
+    check("Solve(x^2==-b^2-1, x, Reals)", //
+        "{}");
+    // the two real branches of an odd root are its real root
+    check("Solve(x^3==b, x, Reals)", //
+        "{{x->Surd(b,3)}}");
+    check("Solve(x^5==b+1, x, Reals)", //
+        "{{x->Surd(1+b,5)}}");
+    check("Solve(b*x==2, x, Reals)", //
+        "{{x->2/b}}");
+    check("Solve(Exp(x)==b, x, Reals)", //
+        "{{x->ConditionalExpression(Log(b),b>0)}}");
+    check("Solve(Log(x)==b, x, Reals)", //
+        "{{x->E^b}}");
+    check("Solve(x+y==b && x-y==c, {x,y}, Reals)", //
+        "{{x->1/2*(b+c),y->1/2*(b-c)}}");
+    // radical equations: the condition includes the branch of the root
+    check("Solve(Sqrt(x)==b, x, Reals)", //
+        "{{x->ConditionalExpression(b^2,b>=0)}}");
+    check("Solve(Sqrt(x+b)+Sqrt(x)==5, x, Reals)", //
+        "{{x->ConditionalExpression(1/100*(625-50*b+b^2),b>=-25&&b<=25)}}");
+    // a nested root of the parameter
+    check("Solve(Sqrt(x)+2*x==b, x, Reals)", //
+        "{{x->ConditionalExpression(1/8*(1+4*b-Sqrt(1+8*b)),b>=0)}}");
+    check("Solve(x==I*b, x, Reals)", //
+        "Solve(x==I*b,x,Reals)");
+    check("Solve(Sin(x+I)==0, x, Reals)", //
+        "Solve(I*Sinh(1-I*x)==0,x,Reals)");
+  }
+
+  @Test
+  public void testModulusKeepsNumericFactors() {
+    // 7*x==0 is no x==0 modulo 7
+    check("Solve(7*x==0, x, Modulus->7)", //
+        "{{x->0},{x->1},{x->2},{x->3},{x->4},{x->5},{x->6}}");
+    // c + Sqrt(a) + Sqrt(b) == 0 is squared with symbolic a, b
+    check("Solve(Sqrt(a+y^2)+Sqrt(b+y^2)==10,y)", //
+        "{{y->-Sqrt(-a+(100+a-b)^2/400)},{y->Sqrt(-a+(100+a-b)^2/400)}}");
+    // a constant free of the variable, symbolic or 0
+    check("Solve(Sqrt(x+a)+Sqrt(x)==b, x)", //
+        "{{x->(a^2-2*a*b^2+b^4)/(4*b^2)}}");
+    check("Solve(Sqrt(x+1)-Sqrt(x)==c, x)", //
+        "{{x->(1-2*c^2+c^4)/(4*c^2)}}");
+    // the number on one side is moved and divided out before the solvers see the equation
+    check("Solve(-Sqrt(-c)*c==1, c)", //
+        "{{c->-1}}");
+    check("Solve(-1-c*Sqrt(-c)==0, c)", //
+        "{{c->-1}}");
+  }
+
   @Test
   public void testIssue939() {
     check("Solve(8000 ==60*(x^3/32*Pi),x)", //
@@ -3067,7 +3180,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{m->ConditionalExpression((I*1/180*Pi*C(1))/Log(7501/7500)+Log(650000/534803)/(\n"
             + "360*Log(7501/7500)),C(1)∈Integers)}}");
 
-    // message: Exponent ist out of bounds for function Factor.
+    // message: Exponent is out of bounds for function Factor.
     check("Solve(2^(1250000/x) == 500, x)", //
         "{{x->ConditionalExpression(1/((I*1/625000*Pi*C(1))/Log(2)+Log(500)/(1250000*Log(\n"
             + "2))),C(1)∈Integers)}}");
@@ -3118,7 +3231,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSolveBigExponent() {
-    // message: Exponent ist out of bounds for function Factor.
+    // message: Exponent is out of bounds for function Factor.
     check("Solve(40==5000000/E^(x/(2*1/10^6)),x)", //
         "{{x->ConditionalExpression(I*1/250000*Pi*C(1)+Log(125000)/500000,C(1)∈Integers)}}");
   }
@@ -4193,8 +4306,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{t->ConditionalExpression(2*Pi*C(1)+I*Log(2),C(1)∈Integers)}}");
     check("Solve(E^(I*t)==3/2, t)", //
         "{{t->ConditionalExpression(2*Pi*C(1)-I*Log(3/2),C(1)∈Integers)}}");
+    // a nonreal constant with the domain Reals
     check("Solve(E^(I*t)==1/2, t, Reals)", //
-        "{}");
+        "Solve(E^(I*t)==1/2,t,Reals)");
   }
 
   @Test
@@ -4246,5 +4360,25 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "6");
     check("ClearAll(s, p)", //
         "");
+  }
+
+  @Test
+  public void testSolveIntegersFilterConditions() {
+    // the solutions of the other conditions are tested with the GCD condition
+    check("Solve(1 < u < v < 3*u && 40 == u*v + v^2 && GCD(u, v) == 1, {u, v}, Integers)", //
+        "{{u->3,v->5}}");
+    check("Solve(x^2 + y^2 == 50 && GCD(x, y) == 1 && x > 0 && y > 0, {x, y}, Integers)", //
+        "{{x->1,y->7},{x->7,y->1}}");
+    // infinitely many solutions of the other conditions
+    check("Solve(x + y == 9 && GCD(x, y) == 1, {x, y}, Integers)", //
+        "Solve(x+y==9&&GCD(x,y)==1,{x,y},Integers)");
+    // more than 1000 solutions of the other conditions are all filtered
+    check("Length(Solve(0 < x < 60 && 0 < y < 60 && GCD(x, y) == 7, {x, y}, Integers))", //
+        "43");
+    // more than 10000 aren't enumerated
+    check("Solve(0 < x < 400 && 0 < y < 400 && GCD(x, y) == 97, {x, y}, Integers)", //
+        "Solve(0<x<400&&0<y<400&&GCD(x,y)==97,{x,y},Integers)");
+    check("Solve(x^2 + y^2 == 50 && GCD(x, y) == 1, {x, y}, Integers, MaxRoots -> 2)", //
+        "{{x->-7,y->-1},{x->-7,y->1}}");
   }
 }

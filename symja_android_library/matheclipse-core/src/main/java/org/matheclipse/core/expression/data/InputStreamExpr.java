@@ -97,6 +97,9 @@ public class InputStreamExpr extends DataExpr<InputStream> implements Externaliz
       String str = new String(fData.readAllBytes(), StandardCharsets.UTF_8);
       if (dataIn != null) {
         dataIn = null;
+      } else if (startPosition == 0 && fullText == null) {
+        // nothing was read before, so this is the text from the first character
+        fullText = str;
       }
       reader = new PositionReader(new StringReader(str));
     }
@@ -186,6 +189,45 @@ public class InputStreamExpr extends DataExpr<InputStream> implements Externaliz
 
   /** The position of the first character of {@link #reader} in the stream. */
   private long startPosition;
+
+  /**
+   * The whole text of the stream from its first character, once it is known: a stream over a string
+   * knows it from the start, a stream over a file once it is read as text.
+   */
+  private String fullText;
+
+  /**
+   * The number of characters of the stream.
+   *
+   * @return <code>-1</code> if the text of the stream is not known because it was read as bytes
+   */
+  public long textLength() throws IOException {
+    if (fullText == null && reader == null && dataIn == null) {
+      getReader();
+    }
+    return fullText == null ? -1 : fullText.length();
+  }
+
+  /**
+   * Continue the text reads after the first <code>position</code> characters of the stream.
+   *
+   * @param position the new position; a position beyond the end moves to the end
+   * @return the new position, or <code>-1</code> if the text of the stream is not known because it
+   *         was read as bytes
+   */
+  public long setStreamPosition(long position) throws IOException {
+    if (fullText == null && reader == null && dataIn == null) {
+      getReader();
+    }
+    if (fullText == null) {
+      return -1;
+    }
+    int newPosition = (int) Math.min(position, fullText.length());
+    reader = new PositionReader(new StringReader(fullText.substring(newPosition)));
+    startPosition = newPosition;
+    dataIn = null;
+    return newPosition;
+  }
 
   /**
    * Put text back in front of this stream, so that the next read sees it first.
@@ -308,6 +350,7 @@ public class InputStreamExpr extends DataExpr<InputStream> implements Externaliz
             "String", new StringReader(text));
     stream.inMemory = true;
     stream.sourceText = text;
+    stream.fullText = text;
     return stream;
   }
 

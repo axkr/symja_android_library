@@ -1924,17 +1924,10 @@ public class BoxesFunctions {
           return parenthesize(merged, Precedence.TIMES, precedence);
         }
       }
-      if (form == S.TraditionalForm && hasFractionInFrontOfSum(times)) {
-        IRational rational = (IRational) times.arg1();
-        IExpr fraction = F.FractionBox(F.$str(rational.numerator().abs().toString()),
-            F.$str(rational.denominator().toString()));
-        IASTAppendable factors = F.ListAlloc(times.size());
-        factors.append(rational.isNegative() ? F.RowBox(F.list(F.$str("-"), fraction)) : fraction);
-        for (int i = 2; i < times.size(); i++) {
-          factors.append(standardFormRecursive(times.get(i),
-              factorPrecedence(times.get(i), Precedence.TIMES), form, engine));
-        }
-        return parenthesize(riffle(factors, " "), Precedence.TIMES, precedence);
+      if ((form == S.TraditionalForm && hasFractionInFrontOfSum(times))
+          || hasHeavyRationalCoefficient(times, times.arg1().isNegative())) {
+        return parenthesize(coefficientInFrontBox(times, form, engine), Precedence.TIMES,
+            precedence);
       }
       IExpr positive = withoutMinus(times);
       if (positive.isPresent() && isProductWithoutFraction(times)) {
@@ -2005,6 +1998,105 @@ public class BoxesFunctions {
         belowBoxes.append(reciprocalBox((IAST) denominator.get(i), form, engine));
       }
       return F.FractionBox(above, riffle(belowBoxes, " "));
+    }
+
+    /**
+     * Whether the rational coefficient of the product is written as a fraction in front of the
+     * other factors because they box too heavily to go over the bar:
+     * <code>-1/7 Sin(4 x)</code> and <code>-3/4 x Cosh(x)</code>, but <code>-Log(x)/2</code> and
+     * <code>x/5</code>. The factors weigh more than 2, a minus sign counts as one more.
+     *
+     * @param negative whether the coefficient is written with a minus sign, which a sum writes
+     *        between its terms for a term with a negative coefficient
+     */
+    private static boolean hasHeavyRationalCoefficient(IAST times, boolean negative) {
+      if (!times.isTimes() || times.argSize() < 2 || !times.arg1().isFraction()) {
+        return false;
+      }
+      int weight = 0;
+      for (int i = 2; i < times.size(); i++) {
+        IExpr factor = times.get(i);
+        if (factor.isNegativeNumberPower() || factor.isPlus()
+            || (factor.isPower() && factor.base().isPlus())) {
+          // a sum factor follows the rule of hasFractionInFrontOfSum()
+          return false;
+        }
+        weight += boxWeight(factor);
+      }
+      if (times.argSize() > 2) {
+        // several factors form one more row
+        weight++;
+      }
+      return weight + (negative ? 1 : 0) > 2;
+    }
+
+    /**
+     * The number of nested boxes an expression is written with, roughly: an atom weighs 0, a call
+     * of one argument 1 more than its argument, a call of several arguments 3 more than they.
+     */
+    private static int boxWeight(IExpr expr) {
+      if (expr.isFraction()) {
+        return 2;
+      }
+      if (expr.isComplex() || expr.isComplexNumeric()) {
+        return 1;
+      }
+      if (!expr.isAST()) {
+        return 0;
+      }
+      IAST ast = (IAST) expr;
+      if (ast.isPower()) {
+        int base = boxWeight(ast.base());
+        IExpr exponent = ast.exponent();
+        if (exponent.isRational()) {
+          return (exponent.isNegative() ? 2 : 1) + base;
+        }
+        return 1 + base + boxWeight(exponent);
+      }
+      int sum = 0;
+      for (int i = 1; i < ast.size(); i++) {
+        sum += boxWeight(ast.get(i));
+      }
+      if (ast.isPlus() || ast.isTimes() || ast.isList() || ast.isAST(S.Abs)) {
+        return 1 + sum;
+      }
+      if (ast.isFunctionID(ID.ArcSin, ID.ArcCos, ID.ArcTan, ID.ArcCot, ID.ArcSec, ID.ArcCsc,
+          ID.ArcSinh, ID.ArcCosh, ID.ArcTanh, ID.ArcCoth, ID.ArcSech, ID.ArcCsch)) {
+        // the inverse function has a script on its name
+        return 2 + sum;
+      }
+      return (ast.argSize() >= 2 ? 3 : 1) + sum;
+    }
+
+    /**
+     * The product with its rational coefficient as a fraction of its own in front of the other
+     * factors, a negative coefficient with its minus sign.
+     */
+    private static IExpr coefficientInFrontBox(IAST times, IExpr form, EvalEngine engine) {
+      IRational rational = (IRational) times.arg1();
+      IExpr fraction = F.FractionBox(F.$str(rational.numerator().abs().toString()),
+          F.$str(rational.denominator().toString()));
+      IASTAppendable factors = F.ListAlloc(times.size());
+      factors.append(rational.isNegative() ? F.RowBox(F.list(F.$str("-"), fraction)) : fraction);
+      for (int i = 2; i < times.size(); i++) {
+        factors.append(standardFormRecursive(times.get(i),
+            factorPrecedence(times.get(i), Precedence.TIMES), form, engine));
+      }
+      return riffle(factors, " ");
+    }
+
+    /**
+     * The boxes of a term of a sum after the minus sign the sum writes for it: a term with a
+     * negative rational coefficient keeps that coefficient in front where the minus sign makes the
+     * factors too heavy, <code>x/5 - 1/7 Sin(4 x)</code>.
+     */
+    private static IExpr positiveTermBox(IExpr term, IExpr positive, IExpr form,
+        EvalEngine engine) {
+      if (term.isTimes() && positive.isTimes() && hasHeavyRationalCoefficient((IAST) term, true)) {
+        return parenthesize(coefficientInFrontBox((IAST) positive, form, engine), Precedence.TIMES,
+            Precedence.PLUS);
+      }
+      return standardFormRecursive(positive, Precedence.PLUS, form, engine);
     }
 
     /**
@@ -2184,8 +2276,8 @@ public class BoxesFunctions {
         } else if (i > 1) {
           row.append(F.$str("+"));
         }
-        row.append(
-            standardFormRecursive(negative ? positive : term, Precedence.PLUS, form, engine));
+        row.append(negative ? positiveTermBox(term, positive, form, engine)
+            : standardFormRecursive(term, Precedence.PLUS, form, engine));
       }
       return parenthesize(F.RowBox(row), Precedence.PLUS, precedence);
     }
@@ -2214,8 +2306,8 @@ public class BoxesFunctions {
           continue;
         }
         row.append(F.$str(positive.isPresent() ? "-" : "+"));
-        row.append(standardFormRecursive(positive.isPresent() ? positive : term, Precedence.PLUS,
-            form, engine));
+        row.append(positive.isPresent() ? positiveTermBox(term, positive, form, engine)
+            : standardFormRecursive(term, Precedence.PLUS, form, engine));
       }
       return F.RowBox(row);
     }

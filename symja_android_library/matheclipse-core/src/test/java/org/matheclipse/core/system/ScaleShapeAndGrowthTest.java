@@ -159,9 +159,9 @@ public class ScaleShapeAndGrowthTest extends ExprEvaluatorTestCase {
         "-I*1/2*Pi+Log(3)/2+Log(-2-Sin(d))/2-Log(4+Sin(d))/2");
     // one condition for the poles -3 and 3; two for -5 and 2
     check("Integrate(1/(t^2-9), {t, 4, d})", //
-        "ConditionalExpression(-I*1/6*Pi+Log(7)/6+Log(3-d)/6-Log(3+d)/6,d>3)");
+        "ConditionalExpression(Log((7*(-3+d))/(3+d))/6,d>3)");
     check("Integrate(1/((t-2)*(t+5)), {t, 0, d})", //
-        "ConditionalExpression(-Log(2)/7+Log(5)/7+Log(2-d)/7-Log(5+d)/7,2>d&&-5<d)");
+        "ConditionalExpression(Log(5/2*(2-d)/(5+d))/7,2>d&&-5<d)");
     check("Binomial(Infinity, Infinity)", //
         "Binomial(Infinity,Infinity)");
     check("{E^(3*Log(2)), E^(2*ArcCsch(2))}", //

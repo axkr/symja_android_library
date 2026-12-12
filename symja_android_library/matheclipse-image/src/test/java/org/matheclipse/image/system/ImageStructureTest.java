@@ -191,6 +191,47 @@ public class ImageStructureTest extends AbstractTestCase {
         "{{0,0},{0,0}}");
   }
 
+  /**
+   * The channels of a color image are filtered one by one; <code>Interleaving -&gt; True</code>
+   * gives the function the whole pixels.
+   */
+  @Test
+  public void imageFilterInterleaving() {
+    check("ImageData(ImageFilter(Max(Flatten(#))&,Image({{{0.2,0.8,0.4},{0.6,0.0,1.0}}}),1),"
+        + "\"Byte\")", //
+        "{{{153,204,255},{153,204,255}}}");
+    check("ImageData(ImageFilter(Max(Flatten(#))&,Image({{{0.2,0.8,0.4},{0.6,0.0,1.0}}}),1,"
+        + "Interleaving->False),\"Byte\")", //
+        "{{{153,204,255},{153,204,255}}}");
+    // the last pixel of the 3x3 block, which repeats the right edge
+    check("ImageData(ImageFilter(Last(Flatten(#,1))&,Image({{{0.2,0.8,0.4},{0.6,0.0,1.0}}}),1,"
+        + "Interleaving->True),\"Byte\")", //
+        "{{{153,0,255},{153,0,255}}}");
+    // the function returns the channels of the new pixel
+    check("ImageData(ImageFilter(Reverse(#[[2,2]])&,Image({{{0.2,0.8,0.4},{0.6,0.0,1.0}}}),1,"
+        + "Interleaving->True),\"Byte\")", //
+        "{{{102,204,51},{255,0,153}}}");
+    // the alpha channel is filtered like the colors
+    check("ImageData(ImageFilter(Max(Flatten(#))&,"
+        + "Image({{{0.2,0.8,0.4,1.0},{0.6,0.0,1.0,0.2}}},ColorSpace->\"RGB\"),1),\"Byte\")", //
+        "{{{153,204,255,255},{153,204,255,255}}}");
+    check("ImageData(ImageFilter(Last(Flatten(#,1))&,"
+        + "Image({{{0.2,0.8,0.4,1.0},{0.6,0.0,1.0,0.2}}},ColorSpace->\"RGB\"),1,"
+        + "Interleaving->True),\"Byte\")", //
+        "{{{153,0,255,51},{153,0,255,51}}}");
+    // an option which isn't supported, an option value which isn't True or False
+    check("Head(ImageFilter(Max(Flatten(#))&,Image({{0.5}}),1,Padding->0))", //
+        "ImageFilter");
+    check("Check(ImageFilter(Max(Flatten(#))&,Image({{0.5}}),1,Interleaving->3),"
+        + "failed,ImageFilter::opttf)", //
+        "failed");
+    check("Check(ImageFilter(Max(Flatten(#))&,Image({{0.5}}),1,2),failed,ImageFilter::nonopt)", //
+        "failed");
+    check("Check(ImageFilter(Max(Flatten(#))&,Image({{0.5}}),1,Method->2),"
+        + "failed,ImageFilter::optx)", //
+        "failed");
+  }
+
   @Test
   public void imageFilterOfRadiusZeroIsImageApply() {
     check("ImageData(ImageFilter(1-#[[1,1]]&,Image({{0.0,1.0}}),0),\"Byte\")", //

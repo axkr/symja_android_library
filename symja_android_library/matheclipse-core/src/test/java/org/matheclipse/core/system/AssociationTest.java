@@ -1639,6 +1639,11 @@ public class AssociationTest extends ExprEvaluatorTestCase {
         "{4,9}");
     check("Sum(v, {v, <|\"a\" -> 10, \"b\" -> 20|>})", //
         "30");
+    // symbol keys, and an association as the value of a symbol
+    check("Sum(v, {v, <|p -> 4, q -> 9|>})", //
+        "13");
+    check("asc1 = <|p -> 2, q -> 7|>; {Sum(v^2, {v, asc1}), Product(v, {v, asc1})}", //
+        "{53,14}");
   }
 
   @Test

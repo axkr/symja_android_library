@@ -47,11 +47,13 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractArg1;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.eval.interfaces.IObjectArithmetic;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.IntervalDataSym;
@@ -957,6 +959,10 @@ public final class BooleanFunctions {
       if (start < 0) {
         return S.True;
       }
+      if (start > 1) {
+        // the leading arguments True are dropped
+        evaled = true;
+      }
 
       IASTAppendable result = flattenedAST.subList(start);
       // the first argument which is not True was evaluated above
@@ -1660,6 +1666,12 @@ public final class BooleanFunctions {
   private static class BooleanMinimize extends AbstractFunctionEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // the relations as solved relations, x==2 instead of 2*x==4
+      return SolveUtils.tidyResult(minimize(ast, engine), ast.arg1());
+    }
+
+    @AllowNIL
+    private IExpr minimize(final IAST ast, EvalEngine engine) {
       try {
         LogicFormula lf = new LogicFormula();
         Formula formula = lf.expr2LogicNGFormula(ast.arg1(), true);
@@ -2109,39 +2121,6 @@ public final class BooleanFunctions {
   }
 
   private static class Equal extends AbstractFunctionEvaluator implements IComparatorFunction {
-    private static IExpr createComparatorResult(IBuiltInSymbol equalOrUnequalSymbol, IAST lhsAST,
-        IExpr rhs) {
-      return F.binaryAST2(equalOrUnequalSymbol, lhsAST.rest(), rhs);
-    }
-
-    protected static @AllowNIL IExpr simplifyCompare(IBuiltInSymbol equalOrUnequalSymbol, IExpr a1,
-        IExpr a2) {
-      IExpr lhs;
-      INumber rhs;
-      if (a2.isNumber()) {
-        lhs = a1;
-        rhs = (INumber) a2;
-      } else if (a1.isNumber()) {
-        lhs = a2;
-        rhs = (INumber) a1;
-      } else {
-        return F.NIL;
-      }
-      if (lhs.isAST()) {
-        IAST lhsAST = (IAST) lhs;
-        if (lhsAST.isTimes()) {
-          if (lhsAST.arg1().isNumber()) {
-            rhs = rhs.divide((INumber) lhsAST.arg1());
-            return createComparatorResult(equalOrUnequalSymbol, lhsAST, rhs);
-          }
-        } else if (lhsAST.isPlus() && lhsAST.arg1().isNumber()) {
-          rhs = rhs.subtract((INumber) lhsAST.arg1());
-          return createComparatorResult(equalOrUnequalSymbol, lhsAST, rhs);
-        }
-      }
-      return F.NIL;
-    }
-
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.exists(x -> x == S.Undefined)) {
@@ -2151,6 +2130,17 @@ public final class BooleanFunctions {
       if (ast.size() > 2) {
         IExpr.COMPARE_TERNARY b = IExpr.COMPARE_TERNARY.UNDECIDABLE;
         if (ast.isAST2()) {
+          IObjectArithmetic arithmetic = IObjectArithmetic.of(ast.arg1());
+          if (arithmetic == null) {
+            arithmetic = IObjectArithmetic.of(ast.arg2());
+          }
+          if (arithmetic != null) {
+            // objects of an optional module, such as music objects, compare in their own way
+            IExpr result = arithmetic.equal(ast.arg1(), ast.arg2(), engine);
+            if (result.isPresent()) {
+              return result;
+            }
+          }
           return equalNIL(ast.arg1(), ast.arg2(), engine);
         }
         // a chain is True only if every pair is equal; an undecided pair keeps all arguments
@@ -2177,10 +2167,8 @@ public final class BooleanFunctions {
     private static IExpr equalNIL(final IExpr a1, final IExpr a2, EvalEngine engine) {
       IExpr[] expanded = new IExpr[2];
       IExpr result = decideEqual(a1, a2, engine, expanded);
-      if (result.isPresent() || expanded[0] == null) {
-        return result;
-      }
-      return BooleanFunctions.Equal.simplifyCompare(S.Equal, a1, a2);
+      // an undecided equation keeps both sides as written: 7*x==0 isn't x==0 modulo 7
+      return result;
     }
 
     /**
@@ -2524,6 +2512,11 @@ public final class BooleanFunctions {
     return false;
   }
 
+  /** A number literal with a nonzero imaginary part. */
+  private static boolean isNonRealNumber(IExpr arg) {
+    return arg.isNumber() && !arg.isReal() && !((INumber) arg).im().isZero();
+  }
+
   private static class Greater extends AbstractCoreFunctionEvaluator
       implements ITernaryComparator, IComparatorFunction, IEvaluatedArguments {
 
@@ -2596,6 +2589,12 @@ public final class BooleanFunctions {
     protected static @AllowNIL IExpr compareDifference(IExpr arg1, IExpr arg2, boolean strict) {
       if (arg1.isNumericFunction(true) && arg2.isNumericFunction(true)) {
         // a relation between two numbers is already decided by compareTernary()
+        return F.NIL;
+      }
+      if ((arg1.isDirectedInfinity() && !arg2.isRealResult())
+          || (arg2.isDirectedInfinity() && !arg1.isRealResult())) {
+        // Infinity-r is Infinity for every finite r, also for one which isn't real: only a real r
+        // is below Infinity
         return F.NIL;
       }
       IExpr difference = F.eval(F.Subtract(arg1, arg2));
@@ -2861,7 +2860,12 @@ public final class BooleanFunctions {
         if (result.isPresent()) {
           return result;
         }
-        if (engine.getAssumptions() != null) {
+        // a non-real number has no order, also under assumptions: -I<Infinity isn't True because
+        // the difference Infinity+I is Infinity. Assumptions say nothing about two numeric
+        // constants, whose comparison was tried above: asking them again evaluates this comparison
+        // once more
+        if (engine.getAssumptions() != null && !isNonRealNumber(arg1) && !isNonRealNumber(arg2)
+            && !(arg1.isNumericFunction(true) && arg2.isNumericFunction(true))) {
           IExpr temp2 = checkAssumptions(arg1, arg2);
           if (temp2.isPresent()) {
             return temp2;
@@ -3273,6 +3277,24 @@ public final class BooleanFunctions {
     private static final int EQUAL = 2;
     private static final int GREATER_OR_GREATEREQUAL = 1;
 
+    /**
+     * The relation between <code>a</code> and <code>c</code> which <code>a rel1 b rel2 c</code>
+     * implies, for two relations of the same direction or <code>Equal</code>: a strict relation
+     * wins over a non-strict one, and <code>Equal</code> keeps the other relation.
+     */
+    private static IExpr impliedRelation(IExpr rel1, IExpr rel2) {
+      if (rel1 == S.Equal) {
+        return rel2;
+      }
+      if (rel2 == S.Equal) {
+        return rel1;
+      }
+      if (rel2 == S.Less || rel2 == S.Greater) {
+        return rel2;
+      }
+      return rel1;
+    }
+
     private static int getCompSign(IExpr e) {
       if (e.isSymbol()) {
         if (e == S.Less || e == S.LessEqual) {
@@ -3329,8 +3351,11 @@ public final class BooleanFunctions {
         return S.True;
       }
 
-      if (ast.size() < 4) {
-        return F.NIL;
+      if (ast.size() < 4 || ast.size() % 2 != 0) {
+        // `1` called with `2` arguments; the number of arguments is expected to be an odd number
+        // >= 3.
+        return Errors.printMessage(S.Inequality, "ineq",
+            F.list(S.Inequality, F.ZZ(ast.argSize())), engine);
       }
       if (ast.size() == 4) {
         for (IBuiltInSymbol sym : COMPARATOR_SYMBOLS) {
@@ -3349,10 +3374,16 @@ public final class BooleanFunctions {
         return split;
       }
       int firstSign = getCompSign(ast.arg2());
+      // the direction of the first relation which isn't Equal: 1 == 1 < 3 > 2 splits at >
+      int direction = firstSign == EQUAL ? 0 : firstSign;
 
       for (int i = 4; i < ast.size(); i += 2) {
         final int thisSign = getCompSign(ast.get(i));
-        if (thisSign == -firstSign || thisSign == UNEQUAL || firstSign == UNEQUAL) {
+        if (direction == 0 && thisSign != EQUAL) {
+          direction = thisSign;
+        }
+        if ((thisSign != EQUAL && thisSign == -direction) || thisSign == UNEQUAL
+            || firstSign == UNEQUAL) {
           IASTAppendable firstIneq = F.ast(S.Inequality);
           IASTAppendable secondIneq = F.ast(S.Inequality);
           for (int j = 1; j < ast.size(); j++) {
@@ -3374,8 +3405,14 @@ public final class BooleanFunctions {
         final IExpr lhs = ast.get(2 * i + 1);
         final IExpr op = ast.get(2 * i + 2);
         final IExpr rhs = ast.get(2 * i + 3);
+        // lhs compared with a later element by the relation the chain between them implies:
+        // 1 == a < b gives 1 < b, not 1 == b
+        IExpr implied = op;
         for (int rhsI = 2 * i + 3; rhsI < ast.size(); rhsI += 2) {
-          final IExpr arg = engine.evaluate(F.binaryAST2(op, lhs, ast.get(rhsI)));
+          if (rhsI > 2 * i + 3) {
+            implied = impliedRelation(implied, ast.get(rhsI - 1));
+          }
+          final IExpr arg = engine.evaluate(F.binaryAST2(implied, lhs, ast.get(rhsI)));
           if (arg.isFalse()) {
             return S.False;
           }
@@ -4002,17 +4039,35 @@ public final class BooleanFunctions {
     }
 
     protected boolean flattenListRecursive(IAST ast, IASTAppendable result, EvalEngine engine) {
+      // the non-number arguments collected so far, to drop repeated ones in linear time
+      java.util.Set<IExpr> seen = new java.util.HashSet<IExpr>();
+      for (int i = 1; i < result.size(); i++) {
+        if (!result.get(i).isNumber()) {
+          seen.add(result.get(i));
+        }
+      }
+      return flattenListRecursive(ast, result, seen, engine);
+    }
+
+    private boolean flattenListRecursive(IAST ast, IASTAppendable result, java.util.Set<IExpr> seen,
+        EvalEngine engine) {
       boolean evaled = false;
       for (int i = 1; i < ast.size(); i++) {
         final IExpr arg = ast.get(i);
         if (arg.isSparseArray()) {
           // the stored values, and the background where an element isn't stored
+          int before = result.size();
           appendSparseArrayValues((ISparseArray) arg, result);
+          for (int j = before; j < result.size(); j++) {
+            if (!result.get(j).isNumber()) {
+              seen.add(result.get(j));
+            }
+          }
           evaled = true;
           continue;
         }
         if (arg.isNumericArray()) {
-          flattenListRecursive((IAST) arg.normal(false), result, engine);
+          flattenListRecursive((IAST) arg.normal(false), result, seen, engine);
           evaled = true;
           continue;
         }
@@ -4020,12 +4075,23 @@ public final class BooleanFunctions {
         if (dim >= 0) {
           IExpr normal = arg.normal(false);
           if (normal.isList()) {
-            flattenListRecursive((IAST) normal, result, engine);
+            flattenListRecursive((IAST) normal, result, seen, engine);
             evaled = true;
             continue;
           }
         } else if (arg.isListOrAssociation()) {
-          flattenListRecursive((IAST) arg, result, engine);
+          flattenListRecursive((IAST) arg, result, seen, engine);
+          evaled = true;
+          continue;
+        }
+        if (arg.isAST(result.head()) && arg.argSize() > 0) {
+          // Max(Max(a,b),c) is Max(a,b,c): the evaluation under the dummy head doesn't flatten it
+          flattenListRecursive((IAST) arg, result, seen, engine);
+          evaled = true;
+          continue;
+        }
+        if (!arg.isNumber() && !seen.add(arg)) {
+          // Max(a,a) is Max(a); numbers are compared anyway
           evaled = true;
           continue;
         }
@@ -4077,7 +4143,8 @@ public final class BooleanFunctions {
       IASTAppendable f = list.remove(x -> x.isInfinity());
       if (f.isPresent()) {
         if (f.isAST0()) {
-          return F.CNInfinity;
+          // all the arguments are Infinity
+          return F.CInfinity;
         }
         list = f;
         evaled = true;
@@ -4796,6 +4863,10 @@ public final class BooleanFunctions {
           }
         }
       } else {
+        IAST pureFunction = pureBooleanFunction(arg1);
+        if (pureFunction.isPresent()) {
+          return logicNGSatisfiabilityCount(pureFunction.arg1(), (IAST) pureFunction.arg2());
+        }
         VariablesSet vSet = new VariablesSet(arg1);
         userDefinedVariables = vSet.getVarList();
       }
@@ -4816,6 +4887,57 @@ public final class BooleanFunctions {
       List<Assignment> assignments = miniSat.enumerateAllModels(vars);
       return F.ZZ(assignments.size());
     }
+  }
+
+  /**
+   * The body of the pure function <code>f</code>, with a new variable for each of its parameters
+   * or slots, and the list of these variables.
+   *
+   * @return <code>{body, {v1, v2, ...}}</code> or {@link F#NIL} if <code>f</code> is no pure
+   *         function
+   */
+  private static IAST pureBooleanFunction(IExpr f) {
+    if (!f.isAST(S.Function) || f.argSize() < 1 || f.argSize() > 2) {
+      return F.NIL;
+    }
+    IAST function = (IAST) f;
+    if (function.argSize() == 1) {
+      IExpr body = function.arg1();
+      int n = 0;
+      while (n < Config.MAX_BOOLEAN_COUNTING_FUNCTION_VARIABLES && !body.isFree(F.Slot(n + 1))) {
+        n++;
+      }
+      if (!body.isFree(F.Slot(n + 1)) || !body.isFree(x -> x.isAST(S.SlotSequence), true)) {
+        return F.NIL;
+      }
+      final int slots = n;
+      IASTAppendable variables = F.ListAlloc(slots);
+      for (int i = 1; i <= slots; i++) {
+        variables.append(F.Dummy("slot" + i));
+      }
+      IExpr formula = body.replaceAll(x -> {
+        if (x.isSlot()) {
+          int k = x.first().toIntDefault();
+          if (k >= 1 && k <= slots) {
+            return variables.get(k);
+          }
+        }
+        return F.NIL;
+      }).orElse(body);
+      return F.list(formula, variables);
+    }
+    IAST parameters = function.arg1().makeList();
+    if (!parameters.forAll(x -> x.isSymbol())) {
+      return F.NIL;
+    }
+    IASTAppendable variables = F.ListAlloc(parameters.argSize());
+    IASTAppendable rules = F.ListAlloc(parameters.argSize());
+    for (int i = 1; i < parameters.size(); i++) {
+      ISymbol variable = F.Dummy(((ISymbol) parameters.get(i)).getSymbolName());
+      variables.append(variable);
+      rules.append(F.Rule(parameters.get(i), variable));
+    }
+    return F.list(F.subst(function.arg2(), rules), variables);
   }
 
   private static final class SatisfiabilityInstances extends AbstractFunctionEvaluator {
@@ -4852,7 +4974,17 @@ public final class BooleanFunctions {
         }
       }
       if (userDefinedVariables.isNIL()) {
-        userDefinedVariables = variablesInFormula;
+        IAST pureFunction = pureBooleanFunction(arg1);
+        if (pureFunction.isPresent()) {
+          arg1 = pureFunction.arg1();
+          userDefinedVariables = (IAST) pureFunction.arg2();
+        } else if (arg1.isAST() && arg1.head().isSymbol()
+            && ((ISymbol) arg1.head()).hasNumericFunctionAttribute()) {
+          // `1` is not a boolean-valued pure function.
+          return Errors.printMessage(S.SatisfiabilityInstances, "bfun", F.List(arg1), engine);
+        } else {
+          userDefinedVariables = variablesInFormula;
+        }
       }
       // a formula with variables outside of the variable list stays unevaluated
       arg1 = booleanEquationsToFormula(arg1, userDefinedVariables);
@@ -4936,7 +5068,8 @@ public final class BooleanFunctions {
           }
 
         } else {
-          return logicNGSatisfiableQ(arg1);
+          IAST pureFunction = pureBooleanFunction(arg1);
+          return logicNGSatisfiableQ(pureFunction.isPresent() ? pureFunction.arg1() : arg1);
         }
         return bruteForce(arg1, userDefinedVariables, 1, false) ? S.True : S.False;
       } catch (MathException me) {
@@ -4986,7 +5119,8 @@ public final class BooleanFunctions {
             return logicNGTautologyQ(arg1);
           }
         } else {
-          return logicNGTautologyQ(arg1);
+          IAST pureFunction = pureBooleanFunction(arg1);
+          return logicNGTautologyQ(pureFunction.isPresent() ? pureFunction.arg1() : arg1);
         }
 
         return bruteForce(arg1, userDefinedVariables, 1, true) ? S.True : S.False;
@@ -5311,10 +5445,8 @@ public final class BooleanFunctions {
     if (result.isFalse()) {
       return S.True;
     }
-    if (result.isPresent() || expanded[0] == null) {
-      return F.NIL;
-    }
-    return Equal.simplifyCompare(S.Unequal, expanded[0], expanded[1]);
+    // an undecided inequation keeps both sides as written
+    return F.NIL;
   }
 
   /**

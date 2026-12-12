@@ -1537,6 +1537,10 @@ public final class Combinatoric {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (ast.isAST2() && ast.arg2().isNumber() && !ast.arg2().isInteger()) {
+        // Single or list of non-negative machine-sized integers expected at position `1` of `2`.
+        return Errors.printMessage(S.Tuples, "ilsmn", F.list(F.C2, ast), engine);
+      }
       if (ast.isAST1() && arg1.isList()) {
 
         IAST list = (IAST) arg1;

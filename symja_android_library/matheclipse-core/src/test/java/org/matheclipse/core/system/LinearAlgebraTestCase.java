@@ -439,9 +439,14 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testCharacteristicPolynomial() {
     check("CharacteristicPolynomial({{0,-t,t},{0,1,t},{0,-t,1}}, x)", //
-        "x+t^2*x-2*x^2+x^3");
+        "-x-t^2*x+2*x^2-x^3");
     // https://codegolf.stackexchange.com/questions/150613/characteristic-polynomial
     // [0] -> [1 0]
+    // Det(m - t*IdentityMatrix(3)), exact and numeric
+    check("CharacteristicPolynomial({{2, 1, 0}, {1, 3, 1}, {0, 1, 4}}, t)", //
+        "18-24*t+9*t^2-t^3");
+    check("CharacteristicPolynomial(N({{2, 1, 0}, {1, 3, 1}, {0, 1, 4}}), t)", //
+        "18.0-24.0*t+9.0*t^2-t^3");
     check("CharacteristicPolynomial({{0}}, x)", //
         "-x");
 
@@ -459,7 +464,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
     // [1 2 0; 2 -3 5; 0 1 1] -> [1 1 -14 12]
     check("CharacteristicPolynomial({{1, 2, 0},{2, -3, 5},{0, 1, 1}}, x)", //
-        "12-14*x+x^2+x^3");
+        "-12+14*x-x^2-x^3");
 
     // [4 2 1 3; 4 -3 9 0; -1 1 0 3; 20 -4 5 20] -> [1 -21 -83 559 -1987]
     check("CharacteristicPolynomial({{4, 2, 1, 3},{4, -3, 9, 0},{-1, 1, 0, 3},{20, -4, 5, 20}}, x)", //
@@ -478,12 +483,12 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "CharacteristicPolynomial({{1, 0, 0, 1, 0, 0, 0},{1, 1, 0, 0, 1, 0, 1},{1, 1, 0, 1, 1, 0, 0},"//
             + "{1, 1, 0, 1, 1, 0, 0},{1, 1, 0, 1, 1, 1, 1},{1, 1, 1, 0, 1, 1, 1},{0, 1, 0, 0, 0, 0, 1}" //
             + "}, x)", //
-        "-2*x^2+3*x^3-6*x^4+10*x^5-6*x^6+x^7");
+        "2*x^2-3*x^3+6*x^4-10*x^5+6*x^6-x^7");
 
     check("CharacteristicPolynomial({{a, b}, {c, d}}, x)", //
         "-b*c+a*d-a*x-d*x+x^2");
     check("CharacteristicPolynomial({{1, 1, 1}, {1, 1/2, 1/3}, {1, 2, 3}},x)", //
-        "1/3+7/3*x-9/2*x^2+x^3");
+        "-1/3-7/3*x+9/2*x^2-x^3");
     check("CharacteristicPolynomial(N({{1, 1, 1}, {1, 1/2, 1/3}, {1, 2, 3}}),x)", //
         "-0.333333-2.33333*x+4.5*x^2-x^3");
     check("CharacteristicPolynomial({{1, 2*I}, {3 + 4*I, 5}}, z)", //
@@ -644,7 +649,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         "False");
     // all points are tested against the plane through the first three points
     check("CoplanarPoints({{1, a, 1}, {a, 2, 1}, {1, 2, 1}, {2, 3, 4}, {a, b, c}})", //
-        "(-2+a)*(-1+a)==0&&(2-a)*(-1+a)*(-1+c)==0");
+        "-3*(-2+a)*(-1+a)==0&&(2-a)*(-1+a)*(-1+c)==0");
     check("CoplanarPoints({ {a, 2, 1}, {1, 2, 1}, {2, 3, 4}, {a, b, c} })", //
         "(-1+a)*(-5+3*b-c)==0");
     check("CoplanarPoints({ {a, 2, 1}, {1, 2, 1}, {a, b, c}, {2, 3, 4}})", //
@@ -652,7 +657,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("CoplanarPoints( {{0, 0, 0}, {1, 1, -2}, {-1, 2, -1}, {3, -4, 1}} )", //
         "True");
     check("CoplanarPoints( {{0, 0, 0}, {1, 1, -2}, {-1, 2, -1}, {x,y,z}} )", //
-        "x+y+z==0");
+        "3*(x+y+z)==0");
     check("CoplanarPoints( {{1,2}, {3,4}, {a,b}, {c,d}})", //
         "True");
     check("CoplanarPoints( {{1,2}, {3,4}, {a,b,r}, {c,d}})", //
@@ -2204,7 +2209,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("MatrixMinimalPolynomial({{3, -1, 0}, {0, 2, 0}, {1, -1, 2}}, x)", //
         "6-5*x+x^2");
     check("CharacteristicPolynomial({{3, -1, 0}, {0, 2, 0}, {1, -1, 2}}, x)", //
-        "-12+16*x-7*x^2+x^3");
+        "12-16*x+7*x^2-x^3");
     check("Factor(6-5*x+x^2)", //
         "(-3+x)*(-2+x)");
     check("Factor(12-16*x+7*x^2-x^3)", //

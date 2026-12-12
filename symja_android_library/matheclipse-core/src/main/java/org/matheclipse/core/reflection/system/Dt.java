@@ -6,6 +6,8 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -88,8 +90,25 @@ public class Dt extends AbstractFunctionOptionEvaluator {
     // Dt(f, {x, n})
     if (x.isList()) {
       IAST xList = (IAST) x;
+      if (xList.isEmpty()) {
+        // Dt(f, {}) is the total differential Dt(f)
+        IExpr differential = totalDerivative(f, F.NIL, constantsList, engine);
+        return differential.isPresent() ? differential : ast.removeAtCopy(2);
+      }
+      if (xList.isAST1()) {
+        // Dt(f, {x}) is the first derivative Dt(f, x)
+        IExpr variable = xList.arg1();
+        if (!isDifferentiationVariable(variable)) {
+          return invalidVariable(variable, engine);
+        }
+        IExpr derivative = totalDerivative(f, variable, constantsList, engine);
+        return derivative.isPresent() ? derivative : ast.setAtCopy(2, variable);
+      }
       if (xList.isAST2() && xList.arg2().isInteger()) {
         IExpr variable = xList.arg1();
+        if (!isDifferentiationVariable(variable)) {
+          return invalidVariable(variable, engine);
+        }
         int n = xList.arg2().toIntDefault();
         if (n >= 0) {
           IExpr temp = f;
@@ -104,12 +123,33 @@ public class Dt extends AbstractFunctionOptionEvaluator {
           return temp;
         }
       }
+      if (xList.argSize() > 2 || (xList.isAST2() && (xList.arg2().isNegativeResult()
+          || (!xList.arg2().isInteger() && xList.arg2().isNumericFunction())))) {
+        // the order of a multiple derivative is a non-negative integer or symbolic: D::dvar
+        // Multiple derivative specifier `1` does not have the form {variable, n} where n is a
+        // symbolic expression or a non-negative integer.
+        return Errors.printMessage(S.D, "dvar", F.list(xList), engine);
+      }
       return F.NIL;
     }
     if (!isDifferentiationVariable(x)) {
-      return F.NIL;
+      return invalidVariable(x, engine);
     }
     return totalDerivative(f, x, constantsList, engine);
+  }
+
+  /**
+   * The message <code>ivar</code> for a number or a constant in the place of a variable; other
+   * expressions like sums stay unevaluated without a message.
+   *
+   * @return {@link F#NIL}
+   */
+  private static @AllowNIL IExpr invalidVariable(IExpr x, EvalEngine engine) {
+    if (x.isAtom()) {
+      // `1` is not a valid variable.
+      return Errors.printMessage(S.Dt, "ivar", F.List(x), engine);
+    }
+    return F.NIL;
   }
 
   /**
@@ -121,6 +161,11 @@ public class Dt extends AbstractFunctionOptionEvaluator {
     if (f.isList() || f.isAST(S.Equal)) {
       // thread over lists and equations
       return ((IAST) f).mapThread(buildDt(F.Slot1, x, constants), 1);
+    }
+    if (f.isRuleAST()) {
+      // RuleDelayed holds its right side
+      return ((IAST) f).mapThreadEvaled(engine, F.ast(f.head(), 2),
+          buildDt(F.Slot1, x, constants), 1);
     }
     if (isConstant(f, constants)) {
       return F.C0;

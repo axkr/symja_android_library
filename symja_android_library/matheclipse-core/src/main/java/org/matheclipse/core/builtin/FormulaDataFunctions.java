@@ -26,6 +26,7 @@ public class FormulaDataFunctions {
 
     private static void init() {
       S.FormulaData.setEvaluator(new FormulaData());
+      S.FormulaLookup.setEvaluator(new FormulaLookup());
     }
   }
 
@@ -225,6 +226,74 @@ public class FormulaDataFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_0_2;
+    }
+  }
+
+  /**
+   * <code>FormulaLookup("query")</code> - the names of the formulas which match every word of the
+   * query, case ignored: a word matches a part of the name or a physical quantity of one of the
+   * formula's variables. <code>FormulaLookup("query", n)</code> gives at most <code>n</code> names,
+   * <code>FormulaLookup(All)</code> all of them.
+   */
+  private static final class FormulaLookup extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      int max = Integer.MAX_VALUE;
+      if (ast.isAST2()) {
+        max = ast.arg2().toIntDefault();
+        if (max < 0) {
+          // Non-negative machine-sized integer expected at position `2` in `1`
+          return org.matheclipse.core.eval.Errors.printMessage(S.FormulaLookup, "intnm",
+              F.List(ast, F.C2), engine);
+        }
+      }
+      IExpr query = ast.arg1();
+      String[] words;
+      if (query == S.All) {
+        words = new String[0];
+      } else if (query.isString()) {
+        words = query.toString().toLowerCase(java.util.Locale.ROOT).trim().split("\\s+");
+      } else {
+        return F.NIL;
+      }
+      IASTAppendable names = F.ListAlloc();
+      for (Map.Entry<String, IAST> entry : Catalogue.FORMULAS.entrySet()) {
+        if (names.argSize() >= max) {
+          break;
+        }
+        if (matches(entry.getKey(), entry.getValue(), words)) {
+          names.append(F.stringx(entry.getKey()));
+        }
+      }
+      return names;
+    }
+
+    private static boolean matches(String name, IAST equation, String[] words) {
+      StringBuilder text = new StringBuilder(name.toLowerCase(java.util.Locale.ROOT));
+      equation.forAll(x -> quantities(x, text), 0);
+      String haystack = text.toString();
+      for (String word : words) {
+        if (!word.isEmpty() && haystack.indexOf(word) < 0) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** Append the physical quantity names of the variables in <code>expr</code>. */
+    private static boolean quantities(IExpr expr, StringBuilder text) {
+      if (expr.isAST(S.QuantityVariable, 3)) {
+        text.append(' ').append(expr.second().toString().toLowerCase(java.util.Locale.ROOT));
+      } else if (expr.isAST()) {
+        ((IAST) expr).forAll(x -> quantities(x, text), 0);
+      }
+      return true;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
     }
   }
 

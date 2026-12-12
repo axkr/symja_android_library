@@ -89,14 +89,39 @@ public class GroebnerModulusTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testExponentBeyondInt() {
+    // substituting x == 3*y would build the coefficient 3^(2^40); reducing by x-3*y takes a step
+    // for every degree of x
+    check("GroebnerBasis({x^(2^40)*y^(2^40) - 1, x - 3*y}, {x, y})", //
+        "GroebnerBasis({-1+x^1099511627776*y^1099511627776,x-3*y},{x,y})");
+    check("GroebnerBasis({x^(2^40)*y^(2^40) - 1, x - y - 1}, {x, y}, Modulus -> 7)", //
+        "GroebnerBasis({-1+x^1099511627776*y^1099511627776,-1+x-y},{x,y},Modulus->7)");
+    // the exponents beyond int are for the Groebner bases only: a division or a factorization
+    // would take a step for every degree
+    check("PolynomialRemainder(x^3000000007, x^2 + 2, x)", //
+        "PolynomialRemainder(x^3000000007,2+x^2,x)");
+    check("Factor(x^3000000002 - 1, Modulus -> 5)", //
+        "Factor(-1+x^3000000002,Modulus->5)");
+  }
+
+  @Test
   public void testFunctionOfVariableIsCoefficient() {
-    // Cos(x) is a coefficient c: c*y == 2 and y^2 == x give c^2*x == 4
+    // Cos(x) is an indeterminate c of its own, ranked below the variables
     check("GroebnerBasis({Cos(x)*y - 2, y^2 - x}, {x, y}, Modulus -> 7)", //
-        "{5+y*Cos(x),3+x*Cos(x)^2}");
+        "{5+y*Cos(x),x+6*y^2}");
     check("GroebnerBasis({Cos(x)*y - 2, y^2 - x}, {x, y})", //
+        "{-2+y*Cos(x),x-y^2}");
+    // as a coefficient c of the rational functions: c*y == 2 and y^2 == x give c^2*x == 4
+    check("GroebnerBasis({Cos(x)*y - 2, y^2 - x}, {x, y}, Modulus -> 7, "
+        + "CoefficientDomain -> RationalFunctions)", //
+        "{5+y*Cos(x),3+x*Cos(x)^2}");
+    check("GroebnerBasis({Cos(x)*y - 2, y^2 - x}, {x, y}, "
+        + "CoefficientDomain -> RationalFunctions)", //
         "{-2+y*Cos(x),-4+x*Cos(x)^2}");
     // an exponential of a variable as well
-    check("GroebnerBasis({E^x*y - 1, y^2 - x}, {x, y})", //
+    check("GroebnerBasis({E^x*y - 1, y^2 - x}, {x, y}, CoefficientDomain -> RationalFunctions)", //
         "{-1+E^x*y,-1+E^(2*x)*x}");
+    check("GroebnerBasis({E^x*y - 1, y^2 - x}, {x, y})", //
+        "{-1+E^x*y,x-y^2}");
   }
 }

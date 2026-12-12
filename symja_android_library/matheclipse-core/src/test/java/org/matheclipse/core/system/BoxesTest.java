@@ -703,4 +703,27 @@ public class BoxesTest extends ExprEvaluatorTestCase {
     check("ToBoxes(NumberForm({u, v}, 3))", //
         "RowBox({NumberForm,[,RowBox({RowBox({{,RowBox({u,,,v}),}}),,,3}),]})");
   }
+
+  @Test
+  public void testRationalCoefficientOfHeavyFactors() {
+    // factors which box too heavily for the bar get the coefficient as a fraction in front
+    check("ToBoxes(-Cos(3*y)/5)", //
+        "RowBox({RowBox({-,FractionBox(1,5)}), ,RowBox({Cos,[,RowBox({3, ,y}),]})})");
+    check("ToBoxes(-2/9*y*Sinh(y))", //
+        "RowBox({RowBox({-,FractionBox(2,9)}), ,y, ,RowBox({Sinh,[,y,]})})");
+    check("ToBoxes(y*Cos(3*y)/5)", //
+        "RowBox({FractionBox(1,5), ,y, ,RowBox({Cos,[,RowBox({3, ,y}),]})})");
+    // as a later term of a sum the minus sign stands between the terms
+    check("ToBoxes(y/3 - Cos(3*y)/5)", //
+        "RowBox({FractionBox(y,3),-,RowBox({FractionBox(1,5), ,RowBox({Cos,[,RowBox({3, ,y}),]})})})");
+    check("ToBoxes(-Log(y + 5)/2, TraditionalForm)", //
+        "FormBox(RowBox({RowBox({-,FractionBox(1,2)}), ,RowBox({log,(,RowBox({y,+,5}),)})}),TraditionalForm)");
+    // light factors stay over one bar
+    check("ToBoxes(-Cos(y)/5)", //
+        "RowBox({-,FractionBox(RowBox({Cos,[,y,]}),5)})");
+    check("ToBoxes(Cos(3*y)/5)", //
+        "FractionBox(RowBox({Cos,[,RowBox({3, ,y}),]}),5)");
+    check("ToBoxes(-y^3/5)", //
+        "RowBox({-,FractionBox(SuperscriptBox(y,3),5)})");
+  }
 }

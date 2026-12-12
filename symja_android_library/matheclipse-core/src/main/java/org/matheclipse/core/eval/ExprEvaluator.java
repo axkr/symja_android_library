@@ -16,6 +16,7 @@ import org.matheclipse.core.eval.exception.BreakException;
 import org.matheclipse.core.eval.exception.ContinueException;
 import org.matheclipse.core.eval.exception.ExitException;
 import org.matheclipse.core.eval.exception.FailedException;
+import org.matheclipse.core.eval.exception.GotoException;
 import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.exception.ReturnException;
@@ -398,6 +399,12 @@ public class ExprEvaluator {
       // No enclosing For, While or Do found for `1`.
       Errors.printMessage(isBreak ? S.Break : S.Continue, "nofwd", F.list(ast), engine);
       temp = F.Hold(ast);
+    } catch (GotoException ge) {
+      if (ge.getTag() == null) {
+        throw ge;
+      }
+      // a Goto without a matching label
+      temp = F.Hold(F.unaryAST1(S.Goto, ge.getTag()));
     } catch (ThrowException e) {
       // LOGGER.debug("ExprEvaluator.evalTryCatch() failed", e);
       // Uncaught `1` returned to top level.
@@ -682,7 +689,7 @@ public class ExprEvaluator {
   public String toJavaForm(final String inputExpression) throws SymjaMathException {
     IExpr parsedExpression;
     if (inputExpression != null) {
-      ExprParser parser = new ExprParser(fEngine);
+      ExprParser parser = new ExprParser(fEngine).setRunContextStatements(false);
       parsedExpression = parser.parse(inputExpression);
       return parsedExpression.internalFormString(false, 0).toString();
     }
@@ -698,7 +705,7 @@ public class ExprEvaluator {
   public String toScalaForm(final String inputExpression) throws SymjaMathException {
     IExpr parsedExpression;
     if (inputExpression != null) {
-      ExprParser parser = new ExprParser(fEngine);
+      ExprParser parser = new ExprParser(fEngine).setRunContextStatements(false);
       parsedExpression = parser.parse(inputExpression);
       return parsedExpression.internalScalaString(false, 0).toString();
     }

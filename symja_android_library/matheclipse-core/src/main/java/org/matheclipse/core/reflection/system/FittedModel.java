@@ -42,8 +42,6 @@ public class FittedModel extends AbstractEvaluator {
 
   @Override
   public void setUp(final ISymbol newSymbol) {
-    newSymbol.putMessage(IPatternMatcher.SET, "elmntav",
-        F.stringx("\"`1`\" is not an available property."));
     newSymbol.putMessage(IPatternMatcher.SET, "notprop", F.stringx(
         "`1` is not a known property for FittedModel[\u2026]. Use FittedModel[\u2026][\"Properties\"] for a list of properties."));
   }

@@ -26,6 +26,7 @@ import org.matheclipse.ortools.lpdata.LinearProgram;
 import org.matheclipse.ortools.lpdata.LpTypes;
 import org.matheclipse.ortools.lpdata.ProblemSolution;
 import org.matheclipse.ortools.lpdata.VariableStatus;
+import org.matheclipse.ortools.util.TimeLimit;
 
 /** Tests of the Glop preprocessors. */
 public class PreprocessorTest {
@@ -263,5 +264,50 @@ public class PreprocessorTest {
       assertEquals(4.0, solver.variableValues()[0], 1e-9);
       assertEquals(0.0, solver.variableValues()[1], 1e-9);
     }
+  }
+
+  /**
+   * Two singleton columns with nonzero cost in one narrow row. Making the row an equality for the
+   * second column relaxes its bound and one row bound to infinity, so the cached bound sums of the
+   * row are stale when the first column is processed.
+   */
+  private static void checkNarrowRowTwoSingletons(double cost0, double lb1, double ub1,
+      double cost1, double expected1) {
+    LinearProgram lp = new LinearProgram();
+    int row = lp.createNewConstraint();
+    lp.setConstraintBounds(row, 15.0, 15.0 + 1e-10);
+    int x0 = lp.createNewVariable();
+    lp.setVariableBounds(x0, 15.0, 15.0);
+    lp.setObjectiveCoefficient(x0, cost0);
+    lp.setCoefficient(row, x0, 1.0);
+    int x1 = lp.createNewVariable();
+    lp.setVariableBounds(x1, lb1, ub1);
+    lp.setObjectiveCoefficient(x1, cost1);
+    lp.setCoefficient(row, x1, 1.0);
+    lp.cleanUp();
+    SingletonPreprocessor preprocessor = new SingletonPreprocessor(new GlopParameters());
+    preprocessor.setTimeLimit(
+        new TimeLimit(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY));
+    assertTrue(preprocessor.run(lp));
+    assertEquals(ProblemStatus.INIT, preprocessor.status());
+    assertEquals(1, lp.numVariables());
+    assertEquals(0, lp.numConstraints());
+
+    ProblemSolution solution = new ProblemSolution(0, 1);
+    solution.primalValues = new double[] {15.0};
+    solution.variableStatuses = new VariableStatus[] {VariableStatus.FIXED_VALUE};
+    preprocessor.recoverSolution(solution);
+    assertEquals(15.0, solution.primalValues[x0], 0.0);
+    assertEquals(expected1, solution.primalValues[x1], 1e-12);
+  }
+
+  @Test
+  public void testSingletonEqualityInvalidatesCachedLowerSum() {
+    checkNarrowRowTwoSingletons(3.0, -4.0, 1e-10, -2.0, 1e-10);
+  }
+
+  @Test
+  public void testSingletonEqualityInvalidatesCachedUpperSum() {
+    checkNarrowRowTwoSingletons(-3.0, 0.0, 6.0, 2.0, 0.0);
   }
 }

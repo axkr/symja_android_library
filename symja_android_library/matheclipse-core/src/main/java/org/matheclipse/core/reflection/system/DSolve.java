@@ -166,6 +166,16 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
       // equations with machine numbers have a solution in machine numbers
       result = engine.evaluate(numericSolution(result));
     }
+    if (DEPTH.get()[0] == 1 && ast.arg1().has(S.UnitStep, true)
+        && !ast.arg1().has(x -> x == S.HeavisideTheta || x == S.DiracDelta, true)
+        && result.has(S.HeavisideTheta, true)) {
+      // the solver writes a step as HeavisideTheta; a solution of the user's equations with
+      // UnitStep and without DiracDelta is written with UnitStep: a step of the forcing is
+      // integrated, so the solution is continuous at it and the value 1 of UnitStep at 0 is right
+      result = engine.evaluate(result.replaceAll(
+          x -> x.isAST(S.HeavisideTheta) ? ((IAST) x).setAtCopy(0, S.UnitStep) : F.NIL)
+          .orElse(result));
+    }
     IExpr parameterHead = options[GENERATED_PARAMETERS];
     if (parameterHead.isPresent() && !parameterHead.equals(S.C)) {
       result = engine.evaluate(renameParameters(result, parameterHead));

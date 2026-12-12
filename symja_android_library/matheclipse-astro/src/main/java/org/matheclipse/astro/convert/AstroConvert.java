@@ -64,8 +64,7 @@ public class AstroConvert {
    * The WGS84 reference ellipsoid attached to GCRF instead of to ITRF. Earth orientation
    * parameters, and therefore the external Orekit data, are not needed to build this frame, so it
    * can be used for calculations which only depend on the shape of the ellipsoid and not on how it
-   * is oriented in space - the loxodrome of {@link org.matheclipse.core.expression.S#GeoDistance}
-   * for instance.
+   * is oriented in space - the gravity model for instance.
    */
   public static OneAxisEllipsoid earthEllipsoidGeometryOnly() {
     return new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS,

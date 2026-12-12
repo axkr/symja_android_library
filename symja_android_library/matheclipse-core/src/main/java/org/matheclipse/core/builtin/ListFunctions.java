@@ -1807,6 +1807,18 @@ public final class ListFunctions {
    */
   private static final class Cases extends AbstractCoreFunctionOptionEvaluator {
 
+    @Override
+    public int emptyOptionListPosition() {
+      // no level specification is an empty list
+      return 3;
+    }
+
+    @Override
+    public IExpr evaluate(IAST ast, EvalEngine engine) {
+      // Cases holds its arguments: a list of options in a variable is only seen evaluated
+      return super.evaluate(AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine), engine);
+    }
+
     private static class CasesPatternMatcherFunctor implements Function<IExpr, IExpr> {
       protected final IPatternMatcher matcher;
       protected IASTAppendable resultCollection;
@@ -2640,6 +2652,11 @@ public final class ListFunctions {
           int indx1, indx2;
           final List<ArrayIterator> iterList = new ArrayList<ArrayIterator>();
           final IExpr constantExpr = ast.arg1();
+          if (ast.isAST2() && ast.arg2().isNumber() && !ast.arg2().isInteger()) {
+            // Single or list of non-negative machine-sized integers expected at position `1` of
+            // `2`.
+            return Errors.printMessage(S.ConstantArray, "ilsmn", F.list(F.C2, ast), engine);
+          }
           if ((ast.isAST2()) && (ast.arg2().isInteger())) {
             indx1 = Validate.checkIntType(ast, 2);
             return constantExpr.constantArray(S.List, 0, indx1);
@@ -2733,6 +2750,12 @@ public final class ListFunctions {
    * </pre>
    */
   private static final class Count extends AbstractFunctionOptionEvaluator {
+
+    @Override
+    public int emptyOptionListPosition() {
+      // no level specification is an empty list
+      return 3;
+    }
     private static class CountFunctor implements Function<IExpr, IExpr> {
       protected final IPatternMatcher matcher;
       protected int counter;
@@ -2784,7 +2807,7 @@ public final class ListFunctions {
         final IExpr arg1 = ast.arg1();
         final VisitorLevelSpecification level;
         CountFunctor mf = new CountFunctor(engine.evalPatternMatcher(ast.arg2()));
-        if (ast.size() >= 4) {
+        if (argSize >= 3) {
           final IExpr arg3 = engine.evaluate(ast.arg3());
           level = new VisitorLevelSpecification(mf, arg3, includeHeads, engine);
         } else {
@@ -3022,6 +3045,8 @@ public final class ListFunctions {
       if (arg1.isASTOrAssociation()) {
         final IPatternMatcher matcher = engine.evalPatternMatcher(ast.arg2());
         boolean includeHeads = false;
+        // a list of options in the place of the level specification or of the count
+        ast = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
         if (ast.argSize() > 2 && ast.last().isRuleAST() && ast.last().first() == S.Heads) {
           includeHeads = engine.evaluate(ast.last().second()).isTrue();
           ast = ast.removeAtClone(ast.argSize());
@@ -3315,13 +3340,18 @@ public final class ListFunctions {
   private static final class DuplicateFreeQ extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       // the default test is SameQ: 1 and 1. are no duplicates
       IExpr test = S.SameQ;
       if (ast.isAST2()) {
         test = ast.arg2();
       }
-      if (ast.arg1().isList()) {
+      if (ast.arg1().isAtom()) {
+        // Nonatomic expression expected at position `1` in `2`.
+        return Errors.printMessage(S.DuplicateFreeQ, "normal", F.List(F.C1, ast), engine);
+      }
+      if (ast.arg1().isAST()) {
+        // the arguments of any head are tested
         IAST list = (IAST) ast.arg1();
 
         BiPredicate<IExpr, IExpr> biPredicate = Predicates.duplicateTest(test);
@@ -4742,12 +4772,19 @@ public final class ListFunctions {
       SameTestComparator sameTest) {
     if (arg1.isASTOrAssociation()) {
       IAST sorted = EvalAttributes.copySort((IAST) arg1);
+      // the elements of f(3,1,2) keep their head f; built-in data like Quantity or SeriesData
+      // give a list
+      final IExpr head =
+          arg1.isAST() && !arg1.isAssociation() && !arg1.head().isBuiltInSymbol() ? arg1.head()
+              : S.List;
       if (sameTestOption != S.Automatic) {
-        return firstOfEachClass(S.List, sorted, sameTest);
+        return firstOfEachClass(head, sorted, sameTest);
       }
       Set<IExpr> set = sorted.asSortedSet(sameTest);
       if (set != null) {
-        return F.ListAlloc(set);
+        IASTAppendable result = F.ast(head, set.size());
+        set.forEach(result::append);
+        return result;
       }
     }
     return F.NIL;
@@ -5469,6 +5506,13 @@ public final class ListFunctions {
       }
       // a QuantityArray is as long as the array it stands for, not as its two arguments
       arg1 = QuantityFunctions.normalizeQuantityArray(arg1);
+      if (arg1.isAST(S.Tabular, 2)) {
+        // a table is as long as its columns
+        IAST dimensions = TabularFunctions.dimensions(arg1);
+        if (dimensions.isPresent()) {
+          return dimensions.arg1();
+        }
+      }
       if (arg1.isAST(S.TemporalData, 5)) {
         // a time series is as long as its list of time stamps
         int pathLength =
@@ -5637,6 +5681,12 @@ public final class ListFunctions {
    * </pre>
    */
   private static final class Level extends AbstractFunctionOptionEvaluator {
+
+    @Override
+    public int emptyOptionListPosition() {
+      // in the place of the head an empty list is an empty list of options
+      return 3;
+    }
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
@@ -6609,6 +6659,8 @@ public final class ListFunctions {
       if (positionArg1 != ast.arg1()) {
         ast = ast.setAtCopy(1, positionArg1);
       }
+      // a list of options in the place of the level specification, of the count or after them
+      ast = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
 
       // Position(expr, pattern[, levelspec[, n]], options): the options come last, and the level
       // specification and the count keep their places whether options follow them or not
@@ -8583,25 +8635,32 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1().isASTOrAssociation()) {
+      if (ast.arg1().isAssociation()) {
+        // Nonatomic expression expected at position `1` in `2`.
+        return Errors.printMessage(S.Split, "normal", F.List(F.C1, ast), engine);
+      }
+      if (ast.arg1().isAST()) {
         IExpr predicateHead = S.Equal;
         if (ast.isAST2()) {
           predicateHead = ast.arg2();
         }
         BiPredicate<IExpr, IExpr> pred = Predicates.isBinaryTrue(predicateHead);
         IAST list = (IAST) ast.arg1();
+        // the runs and the result keep the head of a general expression: Split(f(1,1,2)) gives
+        // f(f(1,1),f(2))
+        final IExpr head = list.head();
 
-        IASTAppendable result = F.ListAlloc(8);
+        IASTAppendable result = F.ast(head, 8);
         if (list.size() > 1) {
           IExpr current = list.arg1();
-          IASTAppendable subResultList = F.ListAlloc(8);
+          IASTAppendable subResultList = F.ast(head, 8);
           result.append(subResultList);
           subResultList.append(current);
           for (int i = 2; i < list.size(); i++) {
             IExpr listElement = list.get(i);
             if (pred.test(current, listElement)) {
             } else {
-              subResultList = F.ListAlloc(8);
+              subResultList = F.ast(head, 8);
               result.append(subResultList);
             }
             subResultList.append(listElement);
@@ -9994,6 +10053,15 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() >= 2 && ast.last().isRuleAST() && ast.last().first() == S.Method) {
+        // the summation method doesn't change the exact or machine sums
+        return engine.evaluate(ast.most());
+      }
+      if (ast.argSize() == 3) {
+        // only a Method option may follow the level specification
+        // `1` called with `2` arguments; `3` or `4` arguments are expected.
+        return Errors.printMessage(S.Total, "argt", F.List(S.Total, F.C3, F.C1, F.C2), engine);
+      }
 
       VisitorLevelSpecification level = null;
       Function<IExpr, IExpr> tf = x -> x.isASTOrAssociation() ? ((IAST) x).setAtCopy(0, S.Plus) : x;
@@ -10167,7 +10235,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_2;
+      return ARGS_1_3;
     }
   }
 

@@ -67,6 +67,7 @@ import org.matheclipse.core.interfaces.statistics.IStatistics;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.reflection.system.BinLists;
 import org.matheclipse.core.reflection.system.NSum;
+import org.matheclipse.core.reflection.system.TemporalData;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
 import org.matheclipse.external.fastutil.ints.IntList;
 
@@ -109,6 +110,8 @@ public class StatisticsFunctions {
       S.Covariance.setEvaluator(new Covariance());
       S.DistributionParameterAssumptions.setEvaluator(new DistributionParameterAssumptions());
       S.DistributionParameterQ.setEvaluator(new DistributionParameterQ());
+      S.DistributionDomain
+          .setEvaluator(new org.matheclipse.core.reflection.system.DistributionDomain());
       S.EstimatedDistribution.setEvaluator(new EstimatedDistribution());
       S.FindDistributionParameters.setEvaluator(new FindDistributionParameters());
       S.DistributionFitTest
@@ -131,6 +134,8 @@ public class StatisticsFunctions {
           .setEvaluator(new org.matheclipse.core.reflection.system.RandomFunction());
       S.TemporalData.setEvaluator(new org.matheclipse.core.reflection.system.TemporalData());
       S.TimeSeries.setEvaluator(new org.matheclipse.core.reflection.system.TimeSeries());
+      S.EventSeries.setEvaluator(new org.matheclipse.core.reflection.system.EventSeries());
+      org.matheclipse.core.reflection.system.TemporalOperations.initialize();
       S.WienerProcess.setEvaluator(
           new org.matheclipse.core.builtin.StochasticProcesses.WienerProcess());
       S.OrnsteinUhlenbeckProcess.setEvaluator(
@@ -860,6 +865,32 @@ public class StatisticsFunctions {
         return ast.arg1().argSize() == 0 ? F.NIL : F.list(F.CEmptyList, F.CEmptyList);
       }
       IExpr bspec = ast.argSize() >= 2 ? ast.arg2() : S.Automatic;
+      int binKind = org.matheclipse.core.builtin.graphics.Histogram
+          .checkBinSpecification(S.HistogramList, bspec, engine);
+      if (binKind == org.matheclipse.core.builtin.graphics.Histogram.BINS_UNEVALUATED) {
+        return F.NIL;
+      }
+      if (binKind == org.matheclipse.core.builtin.graphics.Histogram.BINS_AUTOMATIC) {
+        bspec = S.Automatic;
+      } else if (bspec.isString("Sturges")) {
+        // the widest round width which gives Sturges' number of bins
+        double[] values = data.toDoubleVector();
+        if (values == null) {
+          return F.NIL;
+        }
+        double min = Arrays.stream(values).min().getAsDouble();
+        double max = Arrays.stream(values).max().getAsDouble();
+        if (max > min && Double.isFinite(max - min)) {
+          double width = org.matheclipse.core.builtin.graphics.Histogram.sturgesWidth(values,
+              min, max, ast.arg1().argSize());
+          bspec = F.list(width == Math.rint(width) ? F.ZZ((long) width) : F.num(width));
+        } else {
+          bspec = S.Automatic;
+        }
+      } else if (bspec.isString()) {
+        // the other bin width rules choose the automatic bins
+        bspec = S.Automatic;
+      }
       String hspec = "Count";
       if (ast.argSize() >= 3) {
         if (!ast.arg3().isString()) {
@@ -2084,7 +2115,11 @@ public class StatisticsFunctions {
           } else if (distribution.isContinuousDistribution()) {
             IExpr result = expectationContinuous(xExpr, x, distribution, engine);
             if (result.isPresent()) {
-              return result;
+              // an integral which stays unevaluated leaves the expectation unevaluated
+              result = engine.evaluate(result);
+              if (result.isFree(S.Integrate, true) || !xExpr.isFree(S.Integrate, true)) {
+                return result;
+              }
             }
           } else if (distribution.isDiscreteDistribution()) {
             IExpr result = expectationDiscrete(xExpr, x, distribution, engine);
@@ -3265,6 +3300,11 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr argument, EvalEngine engine) {
+      // the mean of temporal data is the mean of the values of all its paths
+      IAST temporalValues = TemporalData.allValues(argument, engine);
+      if (temporalValues.isPresent()) {
+        return F.Mean(temporalValues);
+      }
       // the mean of a dataset is the mean of its rows - see IASTDataset#normalizeDataset
       final IExpr arg1 = IASTDataset.normalizeDataset(argument);
       try {
@@ -3297,7 +3337,7 @@ public class StatisticsFunctions {
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (dimensions.size() >= 2) {
-          return F.ArrayReduce(S.Variance, arg1, F.C1);
+          return F.ArrayReduce(S.Mean, arg1, F.C1);
         }
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
@@ -3380,6 +3420,8 @@ public class StatisticsFunctions {
       }
       IExpr condition = engine.evaluate(assumptions);
       if (condition.isFalse()) {
+        // prints the message of the distribution about the invalid parameter, if it has one
+        distribution.checkParameters(dist);
         return S.False;
       }
       return S.True;

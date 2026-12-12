@@ -72,6 +72,14 @@ public final class Normal extends AbstractFunctionEvaluator {
       // the rules {wind -> coefficients, ...}
       return arg1.first();
     }
+    if ((arg1.isAST(S.Tabular, 2) || arg1.isAST(S.TabularColumn, 2) || arg1.isAST(S.TabularRow, 2))
+        && (heads.isAST0() || heads.exists(y -> y == arg1.head()))) {
+      // the rows as associations, the values of a column, the association of a row
+      IExpr rows = org.matheclipse.core.builtin.TabularFunctions.normal(arg1);
+      if (rows.isPresent()) {
+        return rows;
+      }
+    }
     if (arg1.isAST(S.TemporalData, 5)
         && (heads.isAST0() || heads.exists(y -> y == S.TemporalData))) {
       // the path {{t1, x1}, {t2, x2}, ...} of a time series, the list of the paths of other data

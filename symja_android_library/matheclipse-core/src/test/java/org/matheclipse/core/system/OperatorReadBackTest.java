@@ -8,9 +8,9 @@ public class OperatorReadBackTest extends ExprEvaluatorTestCase {
   @Test
   public void testOperatorsReadBack() {
     check("Module({s = ToString(GreaterSlantEqual(a, b), InputForm)}, {s, ToExpression(s) === GreaterSlantEqual(a, b)})", //
-        "{a⩾b,True}");
+        "{GreaterSlantEqual(a,b),True}");
     check("Module({s = ToString(LessSlantEqual(a, b), InputForm)}, {s, ToExpression(s) === LessSlantEqual(a, b)})", //
-        "{a⩽b,True}");
+        "{LessSlantEqual(a,b),True}");
     check("Module({s = ToString(SuchThat(a, b), InputForm)}, {s, ToExpression(s) === SuchThat(a, b)})", //
         "{a∍b,True}");
     check("Module({s = ToString(UpArrow(a, b), InputForm)}, {s, ToExpression(s) === UpArrow(a, b)})", //

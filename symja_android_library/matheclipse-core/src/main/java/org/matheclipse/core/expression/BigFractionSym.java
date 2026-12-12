@@ -409,7 +409,8 @@ public class BigFractionSym extends AbstractFractionSym {
   @Override
   public IFraction gcd(IFraction that) {
     if (that.isZero()) {
-      return this;
+      // the greatest common divisor is never negative
+      return this.abs();
     }
     BigInteger p = toBigNumerator().gcd(that.toBigNumerator());
     BigInteger q = AbstractIntegerSym.lcm(fFraction.getDenominator(), that.toBigDenominator());

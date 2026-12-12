@@ -39,6 +39,12 @@ public class DateListPlot extends AbstractFunctionEvaluator {
   /** About this many ticks at most along the bottom of the frame. */
   private static final int MAX_TICKS = 7;
 
+  /**
+   * The times, in seconds from 1900, whose ticks are dates: about 300 million years, which keeps
+   * the ticks inside the range of {@link LocalDateTime}.
+   */
+  private static final double MAX_DATE_SECONDS = 1.0e16;
+
   private static final DateTimeFormatter MONTH_LABEL =
       DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
   private static final DateTimeFormatter DAY_LABEL =
@@ -172,6 +178,9 @@ public class DateListPlot extends AbstractFunctionEvaluator {
    * {@link #MAX_TICKS} of them.
    */
   static IAST dateTicks(double min, double max) {
+    if (!(Math.abs(min) < MAX_DATE_SECONDS && Math.abs(max) < MAX_DATE_SECONDS)) {
+      return farYearTicks(min, max);
+    }
     IASTAppendable ticks = F.ListAlloc();
     double span = max - min;
     LocalDateTime from = at(min);
@@ -220,6 +229,27 @@ public class DateListPlot extends AbstractFunctionEvaluator {
       for (; !t.isAfter(to); t = t.plusHours(step)) {
         add(ticks, t, HOUR_LABEL.format(t));
       }
+    }
+    return ticks;
+  }
+
+  /**
+   * Year ticks for times too far from 1900 for a date: a power of ten of years apart, placed with
+   * the mean length of a year.
+   */
+  private static IAST farYearTicks(double min, double max) {
+    IASTAppendable ticks = F.ListAlloc();
+    if (!Double.isFinite(min) || !Double.isFinite(max) || max < min) {
+      return ticks;
+    }
+    double from = min / YEAR;
+    double to = max / YEAR;
+    double step = Math.pow(10.0, Math.ceil(Math.log10(Math.max(1.0, (to - from) / MAX_TICKS))));
+    double year = Math.ceil(from / step) * step;
+    for (int i = 0; year <= to && i <= 2 * MAX_TICKS; i++, year += step) {
+      java.math.BigDecimal label =
+          new java.math.BigDecimal(year).add(java.math.BigDecimal.valueOf(1900));
+      ticks.append(F.List(F.num(year * YEAR), F.stringx(label.toPlainString())));
     }
     return ticks;
   }

@@ -996,11 +996,12 @@ public abstract class AbstractFractionSym implements IFraction {
   /** {@inheritDoc} */
   @Override
   public IRational gcd(IRational that) {
+    // the greatest common divisor is never negative, also with a zero argument
     if (that.isZero()) {
-      return this;
+      return this.abs();
     }
     if (this.isZero()) {
-      return that;
+      return that.abs();
     // CPD-OFF literal constant table
     }
     BigInteger tdenom = this.toBigDenominator();

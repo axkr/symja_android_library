@@ -827,6 +827,20 @@ public final class PatternMatching {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST2()) {
+        // the only option is Sort -> True or False; the rules are listed in the order in which
+        // they are tried
+        IExpr sort = ast.arg2().isRuleAST() && ast.arg2().first() == S.Sort
+            ? engine.evaluate(ast.arg2().second())
+            : F.NIL;
+        if (!sort.isTrue() && !sort.isFalse()) {
+          if (sort.isPresent()) {
+            // Value of option `1` -> `2` should be True or False.
+            return Errors.printMessage(S.DownValues, "opttf", F.List(S.Sort, sort), engine);
+          }
+          return F.NIL;
+        }
+      }
       IExpr arg1 = Validate.checkSymbolType(ast, 1, engine);
       if (arg1.isPresent()) {
         ISymbol symbol = (ISymbol) arg1;
@@ -841,7 +855,7 @@ public final class PatternMatching {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_1;
+      return ARGS_1_2;
     }
 
     @Override
@@ -1834,12 +1848,18 @@ public final class PatternMatching {
         if (options.isNIL()) {
           return F.NIL;
         }
-      } else if (arg1.isAST() && !arg1.isList()) {
-        // the rules at the end of an expression, as the options of Graphics(prims, opts)
+      } else if (arg1.isList() && isOptionList((IAST) arg1)) {
+        // a list of option rules, as a function collects them, is its own options:
+        // Options({a -> 1, {b :> 2}}) gives {a -> 1, b :> 2}
+        options = flattenOptionList((IAST) arg1);
+      } else if (arg1.isAST()) {
+        // the rules at the end of an expression, as the options of Graphics(prims, opts); a list
+        // with other elements is an expression like any other: Options({a -> 1, 7}) gives {}
         IAST expr = (IAST) arg1;
         options = takesOptions(expr.head()) ? trailingOptionRun(expr) : lastArgumentOptions(expr);
       } else {
-        return F.NIL;
+        // a number or a string has no options
+        options = F.CEmptyList;
       }
       if (ast.isAST2()) {
         // Options(expr, name) or Options(expr, {name1, name2, ...})
@@ -1857,6 +1877,37 @@ public final class PatternMatching {
         return result;
       }
       return options;
+    }
+
+    /** Whether every element of a list is a rule or a (possibly empty) list of such elements. */
+    private static boolean isOptionList(IAST list) {
+      for (IExpr arg : list) {
+        if (arg.isList()) {
+          if (!isOptionList((IAST) arg)) {
+            return false;
+          }
+        } else if (!arg.isRuleAST()) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** The rules of a list of option rules, with nested lists spliced in. */
+    private static IAST flattenOptionList(IAST list) {
+      IASTAppendable result = F.ListAlloc(list.argSize());
+      appendOptionRules(list, result);
+      return result;
+    }
+
+    private static void appendOptionRules(IAST list, IASTAppendable result) {
+      for (IExpr arg : list) {
+        if (arg.isList()) {
+          appendOptionRules((IAST) arg, result);
+        } else {
+          result.append(arg);
+        }
+      }
     }
 
     /**

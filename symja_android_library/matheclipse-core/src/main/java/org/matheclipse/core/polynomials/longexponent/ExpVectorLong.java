@@ -613,7 +613,7 @@ public final class ExpVectorLong implements Serializable {
     ExpVectorLong result = valueOf(u.length);
     long[] w = result.val;
     for (int i = 0; i < u.length; i++) {
-      w[i] = u[i] + v[i];
+      w[i] = Math.addExact(u[i], v[i]);
     }
     return result;
   }
@@ -680,7 +680,7 @@ public final class ExpVectorLong implements Serializable {
     long t = 0;
     long[] u = val; // U.val;
     for (int i = 0; i < u.length; i++) {
-      t += u[i];
+      t = Math.addExact(t, u[i]);
     }
     return t;
     // return EVTDEG(this);
@@ -718,7 +718,7 @@ public final class ExpVectorLong implements Serializable {
     for (int j = 0; j < w.length; j++) {
       long[] wj = w[j];
       for (int i = 0; i < u.length; i++) {
-        t += wj[i] * u[i];
+        t = Math.addExact(t, Math.multiplyExact(wj[i], u[i]));
       }
     }
     return t;
@@ -1030,8 +1030,8 @@ public final class ExpVectorLong implements Serializable {
     long up = 0;
     long vp = 0;
     for (int j = i; j < u.length; j++) {
-      up += u[j];
-      vp += v[j];
+      up = Math.addExact(up, u[j]);
+      vp = Math.addExact(vp, v[j]);
     }
     if (up > vp) {
       t = 1;
@@ -1074,8 +1074,8 @@ public final class ExpVectorLong implements Serializable {
     long up = 0;
     long vp = 0;
     for (int j = i; j < end; j++) {
-      up += u[j];
-      vp += v[j];
+      up = Math.addExact(up, u[j]);
+      vp = Math.addExact(vp, v[j]);
     }
     if (up > vp) {
       t = 1;
@@ -1158,8 +1158,8 @@ public final class ExpVectorLong implements Serializable {
     long up = 0;
     long vp = 0;
     for (int j = i; j >= 0; j--) {
-      up += u[j];
-      vp += v[j];
+      up = Math.addExact(up, u[j]);
+      vp = Math.addExact(vp, v[j]);
     }
     if (up > vp) {
       t = 1;
@@ -1202,8 +1202,8 @@ public final class ExpVectorLong implements Serializable {
     long up = 0;
     long vp = 0;
     for (int j = i; j >= begin; j--) {
-      up += u[j];
-      vp += v[j];
+      up = Math.addExact(up, u[j]);
+      vp = Math.addExact(vp, v[j]);
     }
     if (up > vp) {
       t = 1;
@@ -1244,8 +1244,8 @@ public final class ExpVectorLong implements Serializable {
     long up = 0;
     long vp = 0;
     for (int j = i; j < u.length; j++) {
-      up += u[j];
-      vp += v[j];
+      up = Math.addExact(up, u[j]);
+      vp = Math.addExact(vp, v[j]);
     }
     if (up > vp) {
       t = 1;
@@ -1286,8 +1286,8 @@ public final class ExpVectorLong implements Serializable {
     long up = 0;
     long vp = 0;
     for (int j = i; j >= 0; j--) {
-      up += u[j];
-      vp += v[j];
+      up = Math.addExact(up, u[j]);
+      vp = Math.addExact(vp, v[j]);
     }
     if (up > vp) {
       t = 1;
@@ -1330,8 +1330,8 @@ public final class ExpVectorLong implements Serializable {
       long vp = 0;
       for (int j = i; j < u.length; j++) {
       // CPD-ON
-        up += wk[j] * u[j];
-        vp += wk[j] * v[j];
+        up = Math.addExact(up, Math.multiplyExact(wk[j], u[j]));
+        vp = Math.addExact(vp, Math.multiplyExact(wk[j], v[j]));
       }
       if (up > vp) {
         return 1;
@@ -1377,8 +1377,8 @@ public final class ExpVectorLong implements Serializable {
       long vp = 0;
       for (int j = i; j < end; j++) {
       // CPD-ON
-        up += wk[j] * u[j];
-        vp += wk[j] * v[j];
+        up = Math.addExact(up, Math.multiplyExact(wk[j], u[j]));
+        vp = Math.addExact(vp, Math.multiplyExact(wk[j], v[j]));
       }
       if (up > vp) {
         return 1;

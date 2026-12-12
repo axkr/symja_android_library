@@ -10,6 +10,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.external.apfloat.ApcomplexAppellMath;
@@ -134,7 +135,7 @@ public final class ClassicalSpecialFunctions {
         return F.NIL;
       }
       IAST arguments = F.ternaryAST3(S.List, a, b, z);
-      return WorkingPrecision.evaluate(arguments, engine, true,
+      return WorkingPrecision.evaluateOrOverflow(S.MittagLefflerE, arguments, engine, true,
           v -> ApcomplexMittagLefflerMath.mittagLefflerE(v[0], v[1], v[2]));
     }
 
@@ -160,6 +161,10 @@ public final class ClassicalSpecialFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       final IExpr z = ast.arg1();
       final IExpr q = ast.arg2();
+      if (q.isOne()) {
+        // the limit q -> 1 is the Gamma function
+        return F.Gamma(z);
+      }
       if (z.isInteger()) {
         int n = z.toIntDefault();
         if (n <= 0) {
@@ -172,7 +177,8 @@ public final class ClassicalSpecialFunctions {
         IASTAppendable product = F.TimesAlloc(n);
         for (int k = 1; k < n; k++) {
           IASTAppendable sum = F.PlusAlloc(k);
-          for (int j = 0; j < k; j++) {
+          sum.append(F.C1);
+          for (int j = 1; j < k; j++) {
             sum.append(F.Power(q, F.ZZ(j)));
           }
           product.append(sum);
@@ -279,7 +285,16 @@ public final class ClassicalSpecialFunctions {
       if (q.isZero()) {
         return F.C0;
       }
+      if (q.isOne()) {
+        // the nome 1 is the limit of the parameter 1
+        return q.isInexactNumber() ? F.CD1 : F.C1;
+      }
       if (!isNumeric(ast, engine)) {
+        return F.NIL;
+      }
+      final IExpr absQ = engine.evalN(F.Abs(q));
+      if (absQ.isReal() && !((IReal) absQ).isLT(F.C1)) {
+        // the nome lies in the unit disk
         return F.NIL;
       }
       return F.Power(F.Times(F.EllipticTheta(F.C2, F.C0, q),

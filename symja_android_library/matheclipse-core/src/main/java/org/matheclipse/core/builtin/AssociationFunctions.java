@@ -1065,6 +1065,10 @@ public class AssociationFunctions {
       if (onRows.isPresent()) {
         return onRows;
       }
+      if (TabularFunctions.columns(ast.arg1()) != null) {
+        // the key columns of a table; a table has none
+        return S.None;
+      }
       return keysOrValues(ast, true);
     }
 

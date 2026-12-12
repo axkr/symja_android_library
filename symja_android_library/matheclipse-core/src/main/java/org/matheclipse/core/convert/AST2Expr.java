@@ -309,23 +309,23 @@ public class AST2Expr {
       "DownRightTeeVector", "DownRightVector", "DownRightVectorBar", "Downsample", "DownTee",
       "DownTeeArrow", "DownValues", "DrazinInverse", "Drop", "DropShadowing", "DSolve",
       "DSolveValue", "Dt", "DualLinearProgramming", "DualPlanarGraph", "DuplicateFreeQ", "Duration",
-      "Dynamic", "DynamicLibraryExtension", "DynamicModule", "DynamicModuleBox", "DynamicWrapper",
-      "EasterSunday", "EccentricityCentrality", "ECharts", "Echo", "EchoFunction", "EchoLabel",
-      "EclipseType", "EdgeAdd", "EdgeBetweennessCentrality", "EdgeCapacity", "EdgeChromaticNumber",
-      "EdgeConnectivity", "EdgeCount", "EdgeContract", "EdgeCoverQ", "EdgeDelete", "EdgeDetect",
-      "EdgeForm", "EdgeIndex", "EdgeLabelStyle", "EdgeList", "EdgeQ", "EdgeRenderingFunction",
-      "EdgeRules", "EdgeTaggedGraph", "EdgeTaggedGraphQ", "EdgeTags", "EdgeWeight",
-      "EdgeWeightedGraphQ", "Editable", "EditDistance", "EffectiveInterest", "Eigensystem",
-      "Eigenvalues", "EigenvectorCentrality", "Eigenvectors", "Element", "ElementData",
-      "ElidedForms", "Eliminate", "Ellipsoid", "EllipticE", "EllipticExp", "EllipticF", "EllipticK",
-      "EllipticLog", "EllipticNomeQ", "EllipticPi", "EllipticTheta", "EllipticThetaPrime",
-      "EmitSound", "Empirical", "EmpiricalDistribution", "EmptyGraphQ", "EmptyRegion", "Enabled",
-      "Enclose", "End", "EndOfBuffer", "EndPackage", "EndTestSection", "EngineeringForm",
-      "EnterExpressionPacket", "EnterTextPacket", "Entity", "EntityClass", "EntityClassList",
-      "EntityInstance", "EntityList", "EntityProperties", "EntityProperty", "EntityRegister",
-      "EntityStore", "EntityStores", "EntityUnregister", "EntityValue", "Entropy", "EntropyFilter",
-      "Environment", "Equal", "EqualTilde", "EqualTo", "EquatedTo", "Equilibrium", "Equivalent",
-      "Erf", "Erfc", "Erfi", "ErlangB", "ErlangC", "ErlangDistribution", "Erosion",
+      "DwarfPlanetData", "Dynamic", "DynamicLibraryExtension", "DynamicModule", "DynamicModuleBox",
+      "DynamicWrapper", "EasterSunday", "EccentricityCentrality", "ECharts", "Echo", "EchoFunction",
+      "EchoLabel", "EclipseType", "EdgeAdd", "EdgeBetweennessCentrality", "EdgeCapacity",
+      "EdgeChromaticNumber", "EdgeConnectivity", "EdgeCount", "EdgeContract", "EdgeCoverQ",
+      "EdgeDelete", "EdgeDetect", "EdgeForm", "EdgeIndex", "EdgeLabelStyle", "EdgeList", "EdgeQ",
+      "EdgeRenderingFunction", "EdgeRules", "EdgeTaggedGraph", "EdgeTaggedGraphQ", "EdgeTags",
+      "EdgeWeight", "EdgeWeightedGraphQ", "Editable", "EditDistance", "EffectiveInterest",
+      "Eigensystem", "Eigenvalues", "EigenvectorCentrality", "Eigenvectors", "Element",
+      "ElementData", "ElidedForms", "Eliminate", "Ellipsoid", "EllipticE", "EllipticExp",
+      "EllipticF", "EllipticK", "EllipticLog", "EllipticNomeQ", "EllipticPi", "EllipticTheta",
+      "EllipticThetaPrime", "EmitSound", "Empirical", "EmpiricalDistribution", "EmptyGraphQ",
+      "EmptyRegion", "Enabled", "Enclose", "End", "EndOfBuffer", "EndPackage", "EndTestSection",
+      "EngineeringForm", "EnterExpressionPacket", "EnterTextPacket", "Entity", "EntityClass",
+      "EntityClassList", "EntityInstance", "EntityList", "EntityProperties", "EntityProperty",
+      "EntityRegister", "EntityStore", "EntityStores", "EntityUnregister", "EntityValue", "Entropy",
+      "EntropyFilter", "Environment", "Equal", "EqualTilde", "EqualTo", "EquatedTo", "Equilibrium",
+      "Equivalent", "Erf", "Erfc", "Erfi", "ErlangB", "ErlangC", "ErlangDistribution", "Erosion",
       "EstimatedDistribution", "EuclideanDistance", "EulerAngles", "EulerE", "EulerEquations",
       "EulerianGraphQ", "EulerMatrix", "EulerPhi", "Evaluate", "Evaluated", "EvaluatePacket",
       "EvaluationData", "EvaluationMonitor", "EvaluationNotebook", "EvaluationObject", "Evaluator",
@@ -626,8 +626,8 @@ public class AST2Expr {
       "PairedHistogram", "PairedSmoothHistogram", "PalindromeQ", "Pane", "PaneBox", "Panel",
       "Paneled", "PaneSelector", "ParabolicCylinderD", "ParallelArray", "ParallelCases",
       "ParallelDo", "Parallelize", "ParallelMap", "Parallelepiped", "Parallelogram",
-      "ParallelSelect", "ParallelSubmit", "ParallelTable", "Parameter",
-      "ParameterMixtureDistribution", "ParametricFunction", "ParametricNDSolve",
+      "ParallelProduct", "ParallelSelect", "ParallelSubmit", "ParallelSum", "ParallelTable",
+      "Parameter", "ParameterMixtureDistribution", "ParametricFunction", "ParametricNDSolve",
       "ParametricNDSolveValue", "ParametricPlot", "ParametricPlot3D", "ParametricRegion",
       "ParentDirectory", "Parenthesis", "ParetoDistribution", "Part", "PartialCorrelationFunction",
       "PartialD", "Partition", "PartitionsP", "PartitionsQ", "ParzenWindow", "PascalBinomial",
@@ -643,10 +643,10 @@ public class AST2Expr {
       "PERTDistribution", "PetersenGraph", "PfaffianDet", "Pick", "Piecewise", "PiecewiseExpand",
       "PieChart", "PieChart3D", "Pivoting", "PixelValue", "PixelValuePositions", "Placed",
       "Placeholder", "Plain", "PlanarAngle", "PlanarFaceList", "PlanarGraph", "PlanarGraphQ",
-      "PlanetData", "Play", "PlayRange", "Plot", "Plot3D", "PlotFit", "PlotFitElements", "PlotGrid",
-      "PlotHighlighting", "PlotLayout", "PlotMarkers", "PlotTheme", "Plus", "PlusMinus",
-      "Pochhammer", "Point", "Point3DBox", "PointBox", "PointFigureChart", "PointLegend",
-      "PointLight", "PointSize", "PoissonConsulDistribution", "PoissonDistribution",
+      "PlanetaryMoonData", "PlanetData", "Play", "PlayRange", "Plot", "Plot3D", "PlotFit",
+      "PlotFitElements", "PlotGrid", "PlotHighlighting", "PlotLayout", "PlotMarkers", "PlotTheme",
+      "Plus", "PlusMinus", "Pochhammer", "Point", "Point3DBox", "PointBox", "PointFigureChart",
+      "PointLegend", "PointLight", "PointSize", "PoissonConsulDistribution", "PoissonDistribution",
       "PoissonProcess", "PoissonWindow", "PolarAxes", "PolarAxesOrigin", "PolarCurve",
       "PolarGridLines", "PolarPlot", "PolarTicks", "PoleZeroMarkers", "PolyaAeppliDistribution",
       "PolyGamma", "Polygon", "Polygon3DBox", "PolygonalNumber", "PolygonAngle", "PolygonBox",
@@ -1243,16 +1243,9 @@ public class AST2Expr {
             }
           }
           break;
-        case ID.Get:
-          if (ast.isAST1() && ast.arg1().isString()) {
-            return S.Get.of(ast.arg1());
-          }
-          break;
-        case ID.Import:
-          if (ast.isAST1() && ast.arg1().isString()) {
-            return S.Import.of(ast.arg1());
-          }
-          break;
+        // Get["file"] and Import["file"] are converted as they are written. Running them here would
+        // load the file while the input is read - also inside Hold, Unevaluated, a delayed
+        // definition or a packet that LinkWrite sends to another kernel
         case ID.Times:
           if (ast.isAST2() && ast.arg1().isMinusOne() && ast.arg2().isNumber()) {
             // a - 4 is read as a + (-4), also where it is never evaluated, as in the pattern of

@@ -42,6 +42,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.ExprAnalyzer;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -1140,6 +1141,13 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IExpr result = singularities(ast, engine);
+      // the singularities as solved relations, x==2 instead of -4+2*x==0
+      return result.isPresent() ? SolveUtils.tidyRelations(result) : result;
+    }
+
+    @AllowNIL
+    private IExpr singularities(IAST ast, EvalEngine engine) {
       IExpr function = ast.arg1();
       IExpr vars = ast.arg2();
       IExpr domain = S.Reals; // Default domain
@@ -1741,6 +1749,21 @@ public class MinMaxFunctions {
           return Errors.printMessage(ast.topHead(), "nonopt", F.List(ast.get(i), F.C2, ast),
               engine);
         }
+      }
+      if (ast.arg2().isList()
+          && ((IAST) ast.arg2()).exists(v -> v.isList() && v.argSize() == 3 && v.first().isSymbol())) {
+        // NMinimize(f, {{x, a, b}, y}): a <= x <= b is only the region where the search starts,
+        // not a constraint; the global search covers it
+        IAST specs = (IAST) ast.arg2();
+        IASTAppendable variables = F.ListAlloc(specs.argSize());
+        for (IExpr spec : specs) {
+          if (spec.isList() && spec.argSize() == 3 && spec.first().isSymbol()) {
+            variables.append(spec.first());
+          } else {
+            variables.append(spec);
+          }
+        }
+        return numericEval(ast.setAtCopy(2, variables), engine);
       }
       IExpr method = OptimizationMethod.methodOption(ast, 3);
       if (OptimizationMethod.useORTools(ast.topHead(), method, ILinearOptimizer.isAvailable(),

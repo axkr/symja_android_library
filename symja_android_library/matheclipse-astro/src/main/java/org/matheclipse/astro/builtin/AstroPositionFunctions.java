@@ -22,7 +22,6 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.orekit.bodies.CelestialBody;
 import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.bodies.GeodeticPoint;
-import org.orekit.bodies.LoxodromeArc;
 import org.orekit.errors.OrekitException;
 import org.orekit.frames.Frame;
 import org.orekit.frames.FramesFactory;
@@ -47,7 +46,6 @@ public class AstroPositionFunctions {
     private static void init() {
       S.SunPosition.setEvaluator(new SunPosition());
       S.MoonPosition.setEvaluator(new MoonPosition());
-      S.GeoDistance.setEvaluator(new GeoDistance());
       S.AstroPosition.setEvaluator(new AstroPosition());
       S.AstroDistance.setEvaluator(new AstroDistance());
       S.AstroAngularSeparation.setEvaluator(new AstroAngularSeparation());
@@ -175,37 +173,6 @@ public class AstroPositionFunctions {
       return S.MoonPosition;
     }
 
-  }
-
-  /**
-   * <code>GeoDistance({lat1,lon1}, {lat2,lon2})</code> measures the rhumb line (loxodrome) on the
-   * WGS84 ellipsoid, i.e. the track of constant bearing between the two points. This is always at
-   * least as long as the geodesic which
-   * {@link org.matheclipse.core.numerics.geodesy.GeodesicSolver} computes.
-   */
-  private static final class GeoDistance extends AbstractEvaluator {
-
-    @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      GeodeticPoint from = AstroConvert.toGeodeticPoint(ast.arg1());
-      GeodeticPoint to = AstroConvert.toGeodeticPoint(ast.arg2());
-      if (from == null || to == null) {
-        return F.NIL;
-      }
-      try {
-        // the loxodrome is pure ellipsoid geometry, so this works without the external data
-        LoxodromeArc arc = new LoxodromeArc(from, to, AstroConvert.earthEllipsoidGeometryOnly());
-        return AstroConvert.meters(arc.getDistance());
-      } catch (OrekitException oex) {
-        return Errors.printMessage(S.GeoDistance, "orekitdata", F.List(F.stringx(oex.getMessage())),
-            engine);
-      }
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
   }
 
   /**

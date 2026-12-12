@@ -87,7 +87,12 @@ public class ShiftRegisterSequence extends AbstractFunctionOptionEvaluator {
     try {
       // ----- Parse specification format -----
       if (spec.isInteger()) {
-        n = ((IInteger) spec).toInt();
+        n = ((IInteger) spec).toIntDefault();
+        if (n < 2) {
+          // `1` is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple
+          // {n, taps, f}.
+          return Errors.printMessage(S.ShiftRegisterSequence, "rlpec", F.List(spec), engine);
+        }
         int[][] td = defaultTapsFor(n);
         tapPositions = td[0];
         tapCoeffs = td[1];

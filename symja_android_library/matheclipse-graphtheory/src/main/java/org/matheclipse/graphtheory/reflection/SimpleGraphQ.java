@@ -31,7 +31,7 @@ public class SimpleGraphQ extends AbstractFunctionEvaluator {
     return false;
   }
 
-  private static boolean hasParallelEdges(GraphView view) {
+  static boolean hasParallelEdges(GraphView view) {
     java.util.Set<Long> pairs = new java.util.HashSet<Long>();
     for (int e = 0; e < view.m; e++) {
       int a = view.source[e];

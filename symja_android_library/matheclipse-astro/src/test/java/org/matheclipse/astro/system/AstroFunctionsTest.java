@@ -508,10 +508,10 @@ public class AstroFunctionsTest extends AbstractTestCase {
     // on the June solstice it reaches the midnight sun limit, 66.56 degrees less the 0.83 of
     // solar semidiameter and refraction
     check("Part(First(DayNightTerminator(DateObject({2026,6,21,12,0,0}))), -1)", //
-        "GeoPosition({65.77651082721516,179.999999,0.0})");
+        "GeoPosition({65.77651082721516,179.99999900000003,0.0})");
     // and on the central meridian it is the subsolar latitude less the cap radius
     check("Part(First(DayNightTerminator(DateObject({2026,6,21,12,0,0}))), 181)", //
-        "GeoPosition({-67.34654615420422,2.842170943040401E-14,0.0})");
+        "GeoPosition({-67.34654615420422,2.5444437451708134E-14,0.0})");
   }
 
   @Test
@@ -1062,6 +1062,71 @@ public class AstroFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testGeoGridPosition() {
+    // equirectangular and Mercator coordinates are in degrees
+    check("GeoGridPosition(GeoPosition({30,60}),\"Equirectangular\")", //
+        "GeoGridPosition({60.0,30.0},Equirectangular)");
+    check("GeoGridPosition(GeoPosition({30,60}),\"Mercator\")", //
+        "GeoGridPosition({60.0,31.47292},Mercator)");
+    // the other projections are those of the unit sphere
+    check("GeoGridPosition(GeoPosition({30,60}),\"Mollweide\")", //
+        "GeoGridPosition({0.862454,0.571304},Mollweide)");
+    check("GeoGridPosition(GeoPosition({30,60}),\"Orthographic\")", //
+        "GeoGridPosition({0.75,0.5},Orthographic)");
+    // the transverse Mercator projection of a UTM zone in meters on the WGS84 ellipsoid
+    check("GeoGridPosition(GeoPosition({48.1,11.6}),\"UTMZone32\")", //
+        "GeoGridPosition({693566.1,5.33068*10^6},UTMZone32)");
+    check("GeoGridPosition(GeoPosition({30,60}),\"UTMZone32\")", //
+        "GeoGridPosition({5.70967*10^6,4.7179*10^6},UTMZone32)");
+    // GeoPosition is the inverse
+    check("GeoPosition(GeoGridPosition({1.0472,0.549306},\"Mercator\"))", //
+        "GeoPosition({0.5492975853407575,1.0472,0.0})");
+    check("GeoDistance(GeoPosition(GeoGridPosition({693566.0882897965,5330684.896675282},"
+        + "\"UTMZone32\")), GeoPosition({48.1,11.6})) < Quantity(1,\"Millimeters\")", //
+        "True");
+    check("GeoGridPosition(GeoGridPosition({1.0472,0.549306},\"Mercator\"),\"Equirectangular\")", //
+        "GeoGridPosition({1.0472,0.549298},Equirectangular)");
+    // the grid coordinates themselves stay
+    check("GeoGridPosition({1.5,2.5},\"Mercator\")", //
+        "GeoGridPosition({1.5,2.5},Mercator)");
+  }
+
+  @Test
+  public void testGeoPrimitives() {
+    // the geographic primitives become plain primitives over projected points
+    check("FreeQ(GeoGraphics({GeoPath({{48,11},{52.5,13.4}}),GeoPolygon({{0,0},{0,10},{10,10}}),"
+        + "GeoDisk({0,0},Quantity(500,\"Kilometers\")),GeoCircle({20,20},300000),GeoMarker({10,10}),"
+        + "GeoStyling(Red)}), GeoPath|GeoPolygon|GeoDisk|GeoCircle|GeoMarker|GeoStyling|GeoPosition)", //
+        "True");
+    check("{GeoPath({{48,11},{52.5,13.4}}), GeoDisk({0,0},100)}", //
+        "{GeoPath({{48,11},{52.5,13.4}}),GeoDisk({0,0},100)}");
+    check("{Head(GeoHistogram({{48,11},{48.5,11.5},{52.5,13.4},{50.1,8.7}})), "
+        + "Head(GeoRegionValuePlot({GeoDisk({0,0},400000)->1,GeoDisk({10,10},400000)->5}))}", //
+        "{Graphics,Legended}");
+  }
+
+  @Test
+  public void testGeoGraphicsAutomaticRange() {
+    // the map shows the primitives: their bounds widened by a tenth, in the Mercator projection
+    check("Options(GeoGraphics({GeoDisk({0,0},Quantity(500,\"Kilometers\"))}), "
+        + "{GeoRange,GeoCenter,GeoProjection})", //
+        "{GeoRange->{{-4.97393,4.97393},{-4.94073,4.94073}},GeoCenter->GeoPosition({0.0,0.0,0.0}),"
+            + "GeoProjection->Mercator}");
+    check("Options(GeoGraphics({GeoPath({{48,11},{52.5,13.4}}),GeoMarker({50,10})}), "
+        + "{GeoRange,GeoCenter})", //
+        "{GeoRange->{{47.775,52.725},{9.83,13.57}},GeoCenter->GeoPosition({50.25,11.7,0.0})}");
+    // a range given as {{latmin, latmax}, {lonmin, lonmax}}
+    check("Options(GeoGraphics({GeoMarker({50,10})},GeoRange->{{40,60},{0,20}}), "
+        + "{GeoRange,GeoCenter})", //
+        "{GeoRange->{{40.0,60.0},{0.0,20.0}},GeoCenter->GeoPosition({50.0,10.0,0.0})}");
+    // without primitives, or with ones that span the world, the whole world
+    check("Options(GeoGraphics(), {GeoRange,GeoProjection})", //
+        "{GeoRange->All,GeoProjection->Equirectangular}");
+    check("Options(GeoGraphics(DayNightTerminator(DateObject({2026,6,21,12,0,0}))), GeoRange)", //
+        "{GeoRange->All}");
+  }
+
+  @Test
   public void testGeoGraphicsRenders() {
     check("Head(GeoGraphics())", //
         "Graphics");
@@ -1126,12 +1191,14 @@ public class AstroFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testGeoDistance() {
-    // Oslo to Berlin along a rhumb line
+    // Oslo to Berlin along the geodesic, the same as GeoLength in core
     check("GeoDistance({59.914,10.752},{52.523,13.412})", //
-        "Quantity(839236.2,\"Meters\")");
-    // a quarter of the equator, 40075/4 kilometers
-    check("GeoDistance({0,0},{0,90})", //
-        "Quantity(1.00188*10^7,\"Meters\")");
+        "Quantity(521.4299,\"Miles\")");
+    check("GeoDistance({59.914,10.752},{52.523,13.412}) == GeoLength(GeoPath({{59.914,10.752},{52.523,13.412}}))", //
+        "True");
+    // a quarter of the equator
+    check("UnitConvert(GeoDistance({0,0},{0,90}),\"Kilometers\")", //
+        "Quantity(10018.75,\"Kilometers\")");
   }
 
   /**
@@ -1154,8 +1221,8 @@ public class AstroFunctionsTest extends AbstractTestCase {
         "AstronomicalData(10)");
     check("AstronomicalData(\"Vulcan\", {\"Position\"})", //
         "AstronomicalData(Vulcan,{Position})");
-    check("AstronomicalData(\"Mars\", {\"Mass\"})", //
-        "AstronomicalData(Mars,{Mass})");
+    check("AstronomicalData(\"Mars\", {\"Nonsense\"})", //
+        "AstronomicalData(Mars,{Nonsense})");
   }
 
   /**
@@ -1221,8 +1288,10 @@ public class AstroFunctionsTest extends AbstractTestCase {
   @Test
   public void testPlanetDataObserved() {
     check("PlanetData(\"Properties\")", //
-        "{AngularDiameter,ApparentMagnitude,DistanceFromEarth,DistanceFromSun,Eccentricity,"
-            + "HelioCoordinates,IlluminationFraction,OrbitPeriod,PhaseAngle,SemimajorAxis}");
+        "{AngularDiameter,Apoapsis,ApparentMagnitude,Density,DistanceFromEarth,DistanceFromSun,"
+            + "Eccentricity,EquatorialRadius,EscapeVelocity,Gravity,HelioCoordinates,"
+            + "IlluminationFraction,Mass,Oblateness,Obliquity,OrbitPeriod,Periapsis,PhaseAngle,"
+            + "PolarRadius,Radius,RotationPeriod,SemimajorAxis}");
     check("PlanetData(\"Venus\", {\"ApparentMagnitude\", DateObject({1992,12,20})})", //
         "-4.21679");
     check("PlanetData(\"Venus\", {\"PhaseAngle\", DateObject({1992,12,20})})", //
@@ -1326,6 +1395,161 @@ public class AstroFunctionsTest extends AbstractTestCase {
         "Missing(UnknownProperty,{Planet,Nonsense})");
   }
 
+  /**
+   * The physical properties: IAU 2015 radii, JPL gravitational parameters and the WGCCRE 2015
+   * rotation models, all from Orekit.
+   */
+  @Test
+  public void testPlanetDataPhysical() {
+    // the Earth's volumetric mean radius is 6371.0 km
+    check("Round(QuantityMagnitude(UnitConvert(PlanetData(\"Earth\", \"Radius\"), \"Kilometers\")))", //
+        "6371");
+    check("PlanetData(\"Saturn\", \"EquatorialRadius\") > PlanetData(\"Saturn\", \"PolarRadius\")", //
+        "True");
+    check("PlanetData(\"Venus\", \"Oblateness\")", //
+        "0.0");
+    check("Round(PlanetData(\"Jupiter\", \"Oblateness\"), 1/1000)", //
+        "13/200");
+    check("Round(QuantityMagnitude(PlanetData(\"Earth\", \"Mass\"))/10^21)", //
+        "5972");
+    check("Round(QuantityMagnitude(PlanetData(\"Saturn\", \"Density\")), 1/100)", //
+        "69/100");
+    check("Round(QuantityMagnitude(PlanetData(\"Mars\", \"Gravity\")), 1/100)", //
+        "371/100");
+    check("Round(QuantityMagnitude(UnitConvert(PlanetData(\"Earth\", \"EscapeVelocity\"),"
+        + " \"Kilometers\"/\"Seconds\")), 1/100)", //
+        "559/50");
+    // sidereal rotation, negative where the body turns retrograde
+    check("Round(QuantityMagnitude(PlanetData(\"Earth\", \"RotationPeriod\")), 1/10000)", //
+        "47869/2000");
+    check("Round(QuantityMagnitude(PlanetData(\"Mars\", \"RotationPeriod\")), 1/1000)", //
+        "24623/1000");
+    check("Sign(QuantityMagnitude(PlanetData(\"Venus\", \"RotationPeriod\")))", //
+        "-1");
+    check("Sign(QuantityMagnitude(PlanetData(\"Uranus\", \"RotationPeriod\")))", //
+        "-1");
+    check("Sign(QuantityMagnitude(PlanetData(\"Neptune\", \"RotationPeriod\")))", //
+        "1");
+    // the obliquity is measured against the orbit at the date asked for, and follows the
+    // right hand rule, so a retrograde rotator is tilted beyond 90 degrees
+    check("Round(QuantityMagnitude(PlanetData(\"Earth\", {\"Obliquity\", DateObject({2000,1,1,12})})),"
+        + " 1/100)", //
+        "586/25");
+    check("Round(QuantityMagnitude(PlanetData(\"Uranus\", {\"Obliquity\", DateObject({2020,6,1})})),"
+        + " 1/10)", //
+        "489/5");
+    check("Round(QuantityMagnitude(PlanetData(\"Venus\", {\"Obliquity\", DateObject({2020,6,1})})),"
+        + " 1/10)", //
+        "887/5");
+    // apsides from the mean elements
+    check("Round(QuantityMagnitude(PlanetData(\"Mercury\", \"Periapsis\")), 1/100)", //
+        "31/100");
+    check("Round(QuantityMagnitude(MinorPlanetData(\"Ceres\", \"Apoapsis\")), 1/100)", //
+        "299/100");
+    // the older spelling answers in plain SI numbers, and knows the Sun, the Moon and Pluto
+    check("Round(AstronomicalData(\"Sun\", \"RotationPeriod\")/86400, 1/100)", //
+        "1269/50");
+    check("Round(AstronomicalData(\"Moon\", \"RotationPeriod\")/86400, 1/1000)", //
+        "13661/500");
+    check("AstronomicalData(\"Moon\", \"Radius\")", //
+        "1.7374*10^6");
+    check("AstronomicalData(\"Sun\", {\"Obliquity\", DateObject({2020,6,1})})", //
+        "Missing(NotApplicable)");
+    // Pluto's satellites are part of its gravitational parameter, so its mass is not known
+    check("AstronomicalData(\"Pluto\", \"Mass\")", //
+        "Missing(NotAvailable)");
+    check("EntityValue(Entity(\"Planet\", \"Neptune\"), \"Mass\") > "
+        + "EntityValue(Entity(\"Planet\", \"Uranus\"), \"Mass\")", //
+        "True");
+  }
+
+  /**
+   * <code>PlanetaryMoonData</code> knows the Moon: physical constants, its mean orbit, the observed
+   * properties and the libration from the DE440 libration angles.
+   */
+  @Test
+  public void testPlanetaryMoonData() {
+    check("PlanetaryMoonData()", //
+        "{Entity(PlanetaryMoon,Moon)}");
+    check("PlanetaryMoonData(\"moon\")", //
+        "Entity(PlanetaryMoon,Moon)");
+    check("PlanetaryMoonData(\"Moon\", \"ParentPlanet\")", //
+        "Entity(Planet,Earth)");
+    check("Round(QuantityMagnitude(UnitConvert(PlanetaryMoonData(\"Moon\", \"Radius\"),"
+        + " \"Kilometers\")), 1/10)", //
+        "8687/5");
+    check("Round(QuantityMagnitude(PlanetaryMoonData(\"Moon\", \"Mass\"))/10^20)", //
+        "735");
+    // the Moon turns once per sidereal month
+    check("Round(QuantityMagnitude(PlanetaryMoonData(\"Moon\", \"RotationPeriod\"))/24, 1/100)", //
+        "683/25");
+    check("Round(QuantityMagnitude(PlanetaryMoonData(\"Moon\", \"OrbitPeriod\")), 1/100)", //
+        "683/25");
+    // the libration swings the visible disk by up to about 8 degrees in longitude
+    check("Round(QuantityMagnitude(PlanetaryMoonData(\"Moon\","
+        + " {\"LibrationLongitude\", DateObject({2026,1,7})})), 1/10)", //
+        "69/10");
+    check("Round(QuantityMagnitude(PlanetaryMoonData(\"Moon\","
+        + " {\"LibrationLatitude\", DateObject({2026,12,9})})), 1/10)", //
+        "61/10");
+    check("Max(Abs(Table(QuantityMagnitude(PlanetaryMoonData(\"Moon\","
+        + " {\"LibrationLongitude\", DateObject({2025,m,1})})), {m, 1, 12}))) < 8", //
+        "True");
+    // outside the ephemerides the WGCCRE 2015 rotation model and the Meeus Moon take over
+    check("Quiet(Abs(QuantityMagnitude(PlanetaryMoonData(\"Moon\","
+        + " {\"LibrationLatitude\", DateObject({2200,3,1})}))) < 7)", //
+        "True");
+    check("EntityValue(Entity(\"PlanetaryMoon\", \"Moon\"), \"Mass\") === "
+        + "PlanetaryMoonData(\"Moon\", \"Mass\")", //
+        "True");
+    check("PlanetaryMoonData(\"Phobos\", \"Mass\")", //
+        "PlanetaryMoonData(Phobos,Mass)");
+    check("PlanetaryMoonData(\"Moon\", \"Nonsense\")", //
+        "PlanetaryMoonData(Moon,Nonsense)");
+  }
+
+  /**
+   * <code>DwarfPlanetData</code>: Pluto from the ephemerides and its rotation model, Ceres from its
+   * orbital elements.
+   */
+  @Test
+  public void testDwarfPlanetData() {
+    check("DwarfPlanetData()", //
+        "{Entity(DwarfPlanet,Ceres),Entity(DwarfPlanet,Pluto)}");
+    check("DwarfPlanetData(\"pluto\")", //
+        "Entity(DwarfPlanet,Pluto)");
+    check("Round(QuantityMagnitude(DwarfPlanetData(\"Pluto\", \"SemimajorAxis\")), 1/100)", //
+        "987/25");
+    check("Round(QuantityMagnitude(DwarfPlanetData(\"Pluto\", \"Periapsis\")), 1/10)", //
+        "297/10");
+    check("Round(QuantityMagnitude(UnitConvert(DwarfPlanetData(\"Pluto\", \"Radius\"),"
+        + " \"Kilometers\")))", //
+        "1188");
+    // Charon is part of the gravitational parameter, so Pluto's own mass is not known
+    check("DwarfPlanetData(\"Pluto\", \"Mass\")", //
+        "Missing(NotAvailable)");
+    check("Round(QuantityMagnitude(DwarfPlanetData(\"Pluto\", \"RotationPeriod\"))/24, 1/100)", //
+        "-639/100");
+    check("Round(QuantityMagnitude(DwarfPlanetData(\"Pluto\","
+        + " {\"Obliquity\", DateObject({2024,3,1})})))", //
+        "120");
+    check("Round(Norm(QuantityMagnitude(DwarfPlanetData(\"Pluto\","
+        + " {\"HelioCoordinates\", DateObject({2026,12,9})}))))", //
+        "36");
+    check("Round(DwarfPlanetData(\"Pluto\", {\"ApparentMagnitude\", DateObject({2026,12,9})}), 1/10)", //
+        "73/5");
+    check("DwarfPlanetData(\"Ceres\", \"SemimajorAxis\") === MinorPlanetData(\"Ceres\", \"SemimajorAxis\")", //
+        "True");
+    check("DwarfPlanetData(\"Ceres\", \"Radius\")", //
+        "Missing(NotAvailable)");
+    check("EntityList(\"DwarfPlanet\")", //
+        "{Entity(DwarfPlanet,Ceres),Entity(DwarfPlanet,Pluto)}");
+    check("DwarfPlanetData(\"Eris\", \"Mass\")", //
+        "DwarfPlanetData(Eris,Mass)");
+    check("DwarfPlanetData(\"Pluto\", \"Nonsense\")", //
+        "DwarfPlanetData(Pluto,Nonsense)");
+  }
+
   /** Minor planets are their own entity type, read by MinorPlanetData. */
   @Test
   public void testMinorPlanetData() {
@@ -1336,7 +1560,7 @@ public class AstroFunctionsTest extends AbstractTestCase {
     check("MinorPlanetData(\"Ceres\", \"SemimajorAxis\")", //
         "Quantity(2.76662,\"AstronomicalUnit\")");
     check("MinorPlanetData(\"Properties\")", //
-        "{Eccentricity,OrbitPeriod,SemimajorAxis}");
+        "{Apoapsis,Eccentricity,OrbitPeriod,Periapsis,SemimajorAxis}");
     check("MinorPlanetData(\"Ceres\", \"Eccentricity\")", //
         "0.0791839");
     check("MinorPlanetData(Entity(\"MinorPlanet\", \"Ceres\"), \"OrbitPeriod\")", //

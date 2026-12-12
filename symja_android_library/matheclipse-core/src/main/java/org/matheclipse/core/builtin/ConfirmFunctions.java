@@ -7,6 +7,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.exception.ConfirmationException;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
+import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFastFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -16,6 +17,7 @@ import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -53,6 +55,379 @@ public final class ConfirmFunctions {
       S.ConfirmQuiet.setEvaluator(new Confirm(S.ConfirmQuiet, "ConfirmQuiet"));
       S.Failure.setEvaluator(new FailureObject(S.Failure));
       S.Success.setEvaluator(new FailureObject(S.Success));
+      S.Exception.setEvaluator(new ExceptionObject());
+      S.ExceptionQ.setEvaluator(new ExceptionQ());
+      S.ExceptionTypes.setEvaluator(new ExceptionTypes());
+      S.ExceptionTypeRegisteredQ.setEvaluator(new ExceptionTypeRegisteredQ());
+    }
+  }
+
+  private static final IExpr EXCEPTION_VALIDATED = F.stringx("ExceptionValidated");
+
+  private static final IExpr EXCEPTION_API_VERSION = F.stringx("ExceptionAPIVersion");
+
+  private static final IExpr EXCEPTION_FAILURE_TAG = F.stringx("ExceptionFailureTag");
+
+  /**
+   * Keys the system sets, which given exception data must not contain; besides these
+   * <code>"ExceptionValidated"</code> is dropped without a message.
+   */
+  private static final IExpr[] RESERVED_KEYS = {EXCEPTION_API_VERSION,
+      F.stringx("ExceptionTag"), F.stringx("ExceptionTagList")};
+
+  /**
+   * The properties every exception has; <code>exc("Properties")</code> adds the keys of
+   * <code>exc("ExceptionData")</code>.
+   */
+  private static final String[] EXCEPTION_PROPERTIES = {"Message", "ExceptionTag",
+      "ExceptionTagList", "ExceptionData", "ExceptionAPIVersion", "ExceptionFailure"};
+
+  /**
+   * <code>Exception(tag)</code>, <code>Exception({tag1, tag2, ...})</code>,
+   * <code>Exception(tags, payload)</code>, <code>Exception(tags, assoc)</code>: an exception
+   * object. The tags are strings or symbols; the object is <code>Exception({tags...},
+   * &lt;|"ExceptionPayload" -&gt; payload, "ExceptionValidated" -&gt; True, "ExceptionAPIVersion"
+   * -&gt; "1"|&gt;)</code>. An association as second argument is the data of the exception, which
+   * gets the two keys <code>"ExceptionValidated"</code> and <code>"ExceptionAPIVersion"</code>. An
+   * exception object as only argument is that object.
+   *
+   * <p>
+   * <code>exc("key")</code> is a value of its association, <code>exc("Tag")</code> and
+   * <code>exc("ExceptionTagList")</code> the list of tags, <code>exc("ExceptionTag")</code> the
+   * first tag, <code>exc("Message")</code> the text of its message,
+   * <code>exc("ExceptionData")</code>, <code>exc("ExceptionFailure")</code> its data as an
+   * association and as a <code>Failure</code>, and <code>exc({"key1", ...})</code> the list of
+   * values. A single argument which is not a tag, or an empty list of tags, gives an
+   * <code>"ErrorHandlingException"</code> and the message <code>Exception::untagged</code>; with a
+   * second argument the call stays unevaluated. The key <code>"ExceptionAPIVersion"</code> in the
+   * given data is dropped, as are <code>"ExceptionTag"</code> and <code>"ExceptionTagList"</code>,
+   * with the message <code>Exception::rsrvd</code>.
+   */
+  private static final class ExceptionObject extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr head = ast.head();
+      if (head.isAST(S.Exception)) {
+        if (isException(head) && ast.isAST1()) {
+          IExpr spec = ast.arg1();
+          if (spec.isList() && ((IAST) spec).forAll(x -> x.isString())) {
+            return F.mapList((IAST) spec, key -> exceptionProperty((IAST) head, key));
+          }
+          if (spec.isString()) {
+            return exceptionProperty((IAST) head, spec);
+          }
+        }
+        return F.NIL;
+      }
+      if (ast.argSize() < 1 || ast.argSize() > 2 || isException(ast) || containsPattern(ast)) {
+        // a pattern like Exception(t_, a_) stays as it is
+        return F.NIL;
+      }
+      IExpr spec = ast.arg1();
+      if (isException(spec)) {
+        // an exception object is itself; with another argument the call stays unevaluated
+        return ast.isAST1() ? spec : F.NIL;
+      }
+      IAST tags = spec.isList() ? (IAST) spec : F.list(spec);
+      if (tags.isEmpty() || !tags.forAll(t -> t.isString() || t.isSymbol())) {
+        if (ast.isAST2()) {
+          return F.NIL;
+        }
+        // The construction of the untagged exception from general expression `1` is not
+        // supported. Please provide some exception tag.
+        Errors.printMessage(S.Exception, "untagged", F.list(spec), engine);
+        IASTAppendable rules = F.ListAlloc(8);
+        rules.append(F.Rule(F.stringx("ErrorType"), F.stringx("UnttaggedExceptionPayload")));
+        rules.append(F.Rule(F.stringx("ExceptionFailureTag"), F.stringx("ErrorHandlingError")));
+        rules.append(F.Rule(F.stringx("FailingFunction"), S.Exception));
+        rules.append(F.Rule(F.stringx("FailingPayload"), spec));
+        rules.append(F.RuleDelayed(F.stringx("MessageTemplate"),
+            F.binaryAST2(S.MessageName, S.Exception, F.stringx("untagged"))));
+        rules.append(F.Rule(F.stringx("MessageParameters"), F.list(spec)));
+        return exception(F.list(F.stringx("ErrorHandlingException")), rules);
+      }
+      IASTAppendable rules = F.ListAlloc(3);
+      if (ast.isAST2()) {
+        if (ast.arg2().isAssociation()) {
+          // the data of the exception; the system keys are set below
+          IAssociation given = (IAssociation) ast.arg2();
+          IASTAppendable reserved = F.ListAlloc(RESERVED_KEYS.length);
+          for (IExpr rule : given.normal(false)) {
+            for (IExpr key : RESERVED_KEYS) {
+              if (rule.first().equals(key)) {
+                reserved.append(key);
+              }
+            }
+          }
+          if (reserved.argSize() > 0) {
+            // Warning: the user-provided exception data with keys `1` will be ignored /
+            // overridden by the system.
+            Errors.printMessage(S.Exception, "rsrvd", F.list(reserved), engine);
+          }
+          IExpr[] dropped = new IExpr[RESERVED_KEYS.length + 1];
+          dropped[0] = EXCEPTION_VALIDATED;
+          System.arraycopy(RESERVED_KEYS, 0, dropped, 1, RESERVED_KEYS.length);
+          rules.appendArgs(rulesWithout(given, dropped));
+        } else {
+          rules.append(F.Rule(F.stringx("ExceptionPayload"), ast.arg2()));
+        }
+      }
+      return exception(tags, rules);
+    }
+
+    /**
+   * Test if an argument of <code>ast</code> holds a pattern object such as <code>x_</code> or
+   * <code>__</code>. Pattern constructs without one, such as <code>a|b</code>, are data here.
+   *
+   * @param ast an <code>Exception(...)</code> call
+   * @return <code>true</code> if the call is a pattern
+   */
+  private static boolean containsPattern(IAST ast) {
+    return !ast.isFree(x -> x instanceof IPatternObject, false);
+  }
+
+  private static IAST exception(IAST tags, IASTAppendable rules) {
+      IAssociation data = F.assoc(rules);
+      data.appendRule(F.Rule(EXCEPTION_VALIDATED, S.True));
+      data.appendRule(F.Rule(EXCEPTION_API_VERSION, F.stringx("1")));
+      return F.binaryAST2(S.Exception, tags, data);
+    }
+
+  /**
+   * The rules of an association, in order, without those for the given keys.
+   *
+   * @param assoc the association
+   * @param keys the keys to leave out
+   * @return a new list of rules
+   */
+  private static IASTAppendable rulesWithout(IAssociation assoc, IExpr... keys) {
+    IAST normal = assoc.normal(false);
+    IASTAppendable rules = F.ListAlloc(normal.argSize());
+    for (IExpr rule : normal) {
+      boolean drop = false;
+      for (IExpr key : keys) {
+        if (rule.first().equals(key)) {
+          drop = true;
+          break;
+        }
+      }
+      if (!drop) {
+        rules.append(rule);
+      }
+    }
+    return rules;
+  }
+
+    /**
+     * A property of an exception object: <code>"Tag"</code>, <code>"Message"</code>,
+     * <code>"Properties"</code>, one of the derived properties or a key of its association, else
+     * <code>Missing("NotAvailable", key)</code>.
+     */
+    private static IExpr exceptionProperty(IAST exception, IExpr key) {
+      IAssociation data = (IAssociation) exception.second();
+      IAST tags = (IAST) exception.first();
+      switch (key.toString()) {
+        case "Tag":
+        case "ExceptionTagList":
+          return tags;
+        case "ExceptionTag":
+          return tags.first();
+        case "ExceptionFailureTag":
+          return failureTag(exception);
+        case "ExceptionData":
+          return exceptionData(exception);
+        case "ExceptionFailure": {
+          // the data without the failure tag, which becomes the tag of the Failure
+          IASTAppendable rules =
+              rulesWithout(data, EXCEPTION_VALIDATED, EXCEPTION_FAILURE_TAG);
+          rules.append(F.Rule(F.stringx("ExceptionTagList"), tags));
+          return F.binaryAST2(S.Failure, failureTag(exception), F.assoc(rules));
+        }
+        case "Message":
+          if (data.getRule(F.stringx("MessageTemplate")).isPresent()) {
+            return F.stringx(message(data));
+          }
+          return F.stringx("An unknown exception occurred.");
+        case "Properties": {
+          IASTAppendable list = F.ListAlloc(EXCEPTION_PROPERTIES.length + data.argSize() + 3);
+          for (String name : EXCEPTION_PROPERTIES) {
+            list.append(F.stringx(name));
+          }
+          for (IExpr rule : exceptionData(exception).normal(false)) {
+            IExpr name = rule.first();
+            if (list.indexOf(name) < 0) {
+              list.append(name);
+            }
+          }
+          return list;
+        }
+        default:
+          return data.getValue(key, () -> F.Missing(S.NotAvailable, key));
+      }
+    }
+
+    /**
+     * The tag of the failure an exception describes: its <code>"ExceptionFailureTag"</code> key, or
+     * else its first tag.
+     */
+    private static IExpr failureTag(IAST exception) {
+      IAssociation data = (IAssociation) exception.second();
+      IAST rule = data.getRule(EXCEPTION_FAILURE_TAG);
+      return rule.isPresent() ? rule.second() : ((IAST) exception.first()).first();
+    }
+
+    /**
+     * The data of an exception without <code>"ExceptionValidated"</code>, with the keys
+     * <code>"ExceptionTag"</code>, <code>"ExceptionTagList"</code> and
+     * <code>"ExceptionFailureTag"</code>.
+     */
+    private static IAssociation exceptionData(IAST exception) {
+      IAssociation data = (IAssociation) exception.second();
+      IAST tags = (IAST) exception.first();
+      IAssociation result = F.assoc(rulesWithout(data, EXCEPTION_VALIDATED));
+      result.appendRule(F.Rule(F.stringx("ExceptionTag"), tags.first()));
+      result.appendRule(F.Rule(F.stringx("ExceptionTagList"), tags));
+      result.appendRule(F.Rule(EXCEPTION_FAILURE_TAG, failureTag(exception)));
+      return result;
+    }
+
+    @Override
+    public int status() {
+      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * Whether the expression is a constructed exception object <code>Exception({tags...},
+   * &lt;|..., "ExceptionValidated" -&gt; True, ...|&gt;)</code> with at least one tag.
+   */
+  private static boolean isException(IExpr expr) {
+    return expr.isAST(S.Exception, 3) && expr.first().isList() && expr.first().argSize() > 0
+        && expr.second().isAssociation()
+        && ((IAssociation) expr.second()).getValue(EXCEPTION_VALIDATED, () -> F.NIL).isTrue();
+  }
+
+  /**
+   * Whether <code>ast.arg2()</code> is a tag or a non-empty list of tags (strings or symbols); if
+   * not, print the message <code>invpars</code> for the head of <code>ast</code>.
+   */
+  private static boolean isTagSpecification(IAST ast, EvalEngine engine) {
+    IExpr spec = ast.arg2();
+    if (spec.isString() || spec.isSymbol() || (spec.isList() && ((IAST) spec).argSize() > 0
+        && ((IAST) spec).forAll(t -> t.isString() || t.isSymbol()))) {
+      return true;
+    }
+    // Symbol, string, or a (mixed) list of symbols and strings expected as the second
+    // (optional) argument, instead got `1`.
+    Errors.printMessage(ast.topHead(), "invpars", F.list(spec), engine);
+    return false;
+  }
+
+  /**
+   * <code>ExceptionQ(expr)</code>, <code>ExceptionQ(expr, tag)</code>,
+   * <code>ExceptionQ(expr, {tag1, ...})</code>: whether <code>expr</code> is an exception object,
+   * and one with the tag or with one of the tags of the list. A second argument which is not a tag
+   * or a non-empty list of tags prints <code>ExceptionQ::invpars</code>; the call stays
+   * unevaluated.
+   */
+  private static final class ExceptionQ extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST2() && !isTagSpecification(ast, engine)) {
+        return F.NIL;
+      }
+      IExpr expr = ast.arg1();
+      if (!isException(expr)) {
+        return S.False;
+      }
+      if (ast.isAST1()) {
+        return S.True;
+      }
+      IAST tags = (IAST) expr.first();
+      IExpr tag = ast.arg2();
+      if (tag.isList()) {
+        // one of the tags of the list
+        return F.booleSymbol(((IAST) tag).exists(t -> tags.indexOf(t) > 0));
+      }
+      return F.booleSymbol(tags.indexOf(tag) > 0);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+
+    @Override
+    public int status() {
+      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * <code>ExceptionTypes()</code>, <code>ExceptionTypes(type)</code>: the registered exception
+   * types. Symja has no way to register one, so the list is empty. Other arguments give a
+   * <code>Failure("ErrorHandlingError", ...)</code> without printing a message.
+   */
+  private static final class ExceptionTypes extends AbstractFunctionEvaluator {
+
+    @Override
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        return F.CEmptyList;
+      }
+      if (ast.isAST1()) {
+        IExpr type = ast.arg1();
+        if (type.isString() || type.isSymbol()
+            || (type.isList() && ((IAST) type).forAll(t -> t.isString() || t.isSymbol()))) {
+          return F.CEmptyList;
+        }
+      }
+      IAST payload = ast.apply(S.List);
+      IASTAppendable rules = F.ListAlloc(7);
+      rules.append(F.Rule(F.stringx("ErrorType"), F.stringx("InvalidFunctionArguments")));
+      rules.append(F.Rule(F.stringx("FailingFunction"), S.ExceptionTypes));
+      rules.append(F.Rule(F.stringx("FailingPayload"), payload));
+      rules.append(F.Rule(EXCEPTION_API_VERSION, F.stringx("1")));
+      rules.append(F.Rule(F.stringx("ExceptionTagList"),
+          F.list(F.stringx("ErrorHandlingException"))));
+      rules.append(F.RuleDelayed(F.stringx("MessageTemplate"),
+          F.binaryAST2(S.MessageName, S.ExceptionTypes, F.stringx("invargs"))));
+      rules.append(F.Rule(F.stringx("MessageParameters"), F.list(payload)));
+      return F.binaryAST2(S.Failure, F.stringx("ErrorHandlingError"), F.assoc(rules));
+    }
+
+    @Override
+    public int status() {
+      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * <code>ExceptionTypeRegisteredQ(type)</code>, <code>ExceptionTypeRegisteredQ(type, tags)</code>:
+   * whether the exception type is registered; no type is. A second argument which is not a tag or a
+   * non-empty list of tags prints <code>ExceptionTypeRegisteredQ::invpars</code>; the call stays
+   * unevaluated.
+   */
+  private static final class ExceptionTypeRegisteredQ extends AbstractFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST2() && !isTagSpecification(ast, engine)) {
+        return F.NIL;
+      }
+      return S.False;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+
+    @Override
+    public int status() {
+      return org.matheclipse.core.expression.ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 
@@ -291,7 +666,7 @@ public final class ConfirmFunctions {
   /** Is <code>value</code> one of the values <code>Confirm</code> treats as a failure? */
   private static boolean isFailure(IExpr value) {
     return value == S.$Failed || value == S.$Aborted || value.isAST(S.Failure)
-        || value.isAST(S.Missing);
+        || value.isAST(S.Missing) || isException(value);
   }
 
   /**
@@ -334,10 +709,22 @@ public final class ConfirmFunctions {
 
   /**
    * The <code>"MessageTemplate"</code> of the association with its <code>"MessageParameters"</code>
-   * filled in: <code>``</code> takes the next parameter, <code>`n`</code> the n-th one.
+   * filled in: <code>``</code> takes the next parameter, <code>`n`</code> the n-th one. A template
+   * given as <code>symbol::tag</code> is the text of that message, or of <code>General::tag</code>.
    */
   private static String message(IAssociation assoc) {
     IExpr template = assoc.getValue(F.stringx("MessageTemplate"), () -> F.NIL);
+    if (template.isAST(S.MessageName, 3) && template.first().isSymbol()
+        && template.second().isString()) {
+      String tag = template.second().toString();
+      IExpr text = ((ISymbol) template.first()).evalMessage(tag);
+      if (!text.isString()) {
+        text = S.General.evalMessage(tag);
+      }
+      if (text.isString()) {
+        template = text;
+      }
+    }
     if (!template.isString()) {
       return template.isPresent() ? template.toString() : "";
     }

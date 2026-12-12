@@ -15,6 +15,8 @@ import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.ArgumentTypeStopException;
 import org.matheclipse.core.eval.exception.Validate;
@@ -24,11 +26,13 @@ import org.matheclipse.core.eval.util.InverseFunctionExpander;
 import org.matheclipse.core.eval.util.TrigEqualFamilies;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.AbstractFractionSym;
+import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.Symbol;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -36,6 +40,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
 import org.matheclipse.core.annotation.AllowNIL;
@@ -2560,6 +2565,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     // the zeros of the residual cut the window into cells of constant sign
     IExpr zeros = reducePeriodicEquation(F.Equal(residual, F.C0), variable, S.Reals, engine);
     if (zeros.isNIL()) {
+      zeros = reduceSinCosPolynomial(F.Equal(residual, F.C0), variable, S.Reals, engine);
+    }
+    if (zeros.isNIL() || zeros.isTrue()) {
       return F.NIL;
     }
     List<IExpr> breakPoints = new ArrayList<IExpr>();
@@ -3101,7 +3109,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     }
     PeriodicTerm term =
         parsePeriodicTerm(residual, variable, InverseFunctionExpander::isPeriodicFunction);
-    if (term == null || term.isPower() || !isPoleFreeTrigFunction(term.head)) {
+    if ((term == null || term.isPower() || !isPoleFreeTrigFunction(term.head))
+        && sinCosPolynomial(residual, variable, engine) == null) {
+      // neither one periodic term nor a polynomial in Sin(u) and Cos(u), which has no pole
       return F.NIL;
     }
     IExpr period = engine.evalQuiet(F.binaryAST2(S.FunctionPeriod, residual, variable));
@@ -3497,6 +3507,869 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The context of the coordinates <code>s == Sin(u)</code>, <code>c == Cos(u)</code> on the unit
+   * circle. It is in no context path, so the symbols can't meet a user's symbol.
+   */
+  private static final Context CIRCLE_CONTEXT = new Context("ReduceCircle`");
+
+  /** The largest number of points of a polynomial in <code>Sin(u)</code>, <code>Cos(u)</code>. */
+  private static final int MAX_SIN_COS_POINTS = 32;
+
+  /** The time of the reduction of the polynomial on the unit circle. */
+  private static final long MAX_SIN_COS_MILLIS = 5000L;
+
+  /**
+   * <code>p(Sin(u), Cos(u)) == 0</code> for a polynomial <code>p</code> with exact numbers as
+   * coefficients and <code>u == a*x+b</code> with real numbers <code>a != 0</code> and
+   * <code>b</code>, after <code>TrigExpand</code> of multiple angles. The points <code>(s, c)</code>
+   * of <code>p(s, c) == 0 &amp;&amp; s^2+c^2 == 1</code> are reduced as a polynomial system, and
+   * every point is the family <code>u == ArcTan(c, s) + 2*Pi*C(1)</code>; over the
+   * {@link S#Complexes} a complex point is <code>u == -I*Log(c+I*s) + 2*Pi*C(1)</code>, because
+   * <code>Cos(u)+I*Sin(u) == E^(I*u)</code>. <code>Sin(x)*Cos(x) == 1/4</code> has four points.
+   *
+   * @return <code>True</code>, <code>False</code>, the families in the form of
+   *         {@link #reducePeriodicEquation(IAST, IExpr, ISymbol, EvalEngine)}, or {@link F#NIL}
+   *         if the equation has another form
+   */
+  @AllowNIL
+  private static IExpr reduceSinCosPolynomial(IAST equation, IExpr variable, ISymbol domain,
+      EvalEngine engine) {
+    if (domain != S.Reals && domain != S.Complexes) {
+      return F.NIL;
+    }
+    IExpr f = engine.evaluate(F.Subtract(equation.arg1(), equation.arg2()));
+    IExpr[] substitution = sinCosPolynomial(f, variable, engine);
+    if (substitution == null) {
+      return F.NIL;
+    }
+    IExpr g = substitution[0];
+    IExpr s = substitution[1];
+    IExpr c = substitution[2];
+    IExpr a = substitution[3];
+    IExpr b = substitution[4];
+    final boolean reals = domain == S.Reals;
+    IExpr points = linearCirclePoints(g, s, c, reals, engine);
+    List<IExpr> directAngles = null;
+    if (points.isNIL()) {
+      // factors of degree 5 and more: the nested reduction would give Root objects only, and
+      // may spend its whole time budget on them
+      directAngles = highDegreeHalfAngles(g, s, c, reals, engine);
+      if (directAngles != null) {
+        if (directAngles.isEmpty()) {
+          return S.False;
+        }
+        if (directAngles.size() > MAX_SIN_COS_POINTS) {
+          return F.NIL;
+        }
+        points = S.True;
+      }
+    }
+    if (points.isNIL()) {
+      IExpr circle = F.And(F.Equal(g, F.C0), F.Equal(F.Plus(F.Sqr(s), F.Sqr(c)), F.C1));
+      points = TimeLimits.callOrNil(engine,
+          // c first: the circle and many polynomials give s by a polynomial in c
+          () -> engine.evalQuiet(F.Reduce(circle, F.list(c, s), reals ? S.Reals : S.Complexes)),
+          MachineProfile.millis(MAX_SIN_COS_MILLIS));
+    }
+    if (points.isNIL() || !points.isFree(S.Reduce)) {
+      return F.NIL;
+    }
+    if (directAngles == null && points.isTrue()) {
+      // p vanishes on the unit circle
+      return S.True;
+    }
+    if (points.isFalse()) {
+      return S.False;
+    }
+    IAST branches = directAngles != null ? F.CEmptyList
+        : points.isOr() ? (IAST) points : F.list(points);
+    if (branches.argSize() > MAX_SIN_COS_POINTS) {
+      return F.NIL;
+    }
+    // the angles u of the points, and their numeric values in (-Pi, Pi]
+    List<IExpr> angles = new ArrayList<IExpr>(branches.argSize());
+    List<Double> angleValues = new ArrayList<Double>(branches.argSize());
+    List<Double> angleImaginaryValues = new ArrayList<Double>(branches.argSize());
+    // the half-angle roots, factored once for all points
+    HalfAngleRoots[] halfAngle = new HalfAngleRoots[1];
+    int count = directAngles != null ? directAngles.size() : branches.argSize();
+    for (int index = 0; index < count; index++) {
+      IExpr angle;
+      if (directAngles != null) {
+        angle = directAngles.get(index);
+      } else {
+      IExpr branch = branches.get(index + 1);
+      IExpr[] point = circlePoint(branch, s, c, engine);
+      if (point == null) {
+        return F.NIL;
+      }
+      IExpr sValue = squareRootRadicals(point[0], engine);
+      IExpr cValue = squareRootRadicals(point[1], engine);
+      if (isExactReal(sValue, engine) && isExactReal(cValue, engine)) {
+        angle = rationalAngle(sValue, cValue, engine);
+        if (angle.isNIL() && !(isQuadraticSurd(sValue) && isQuadraticSurd(cValue))) {
+          // cube roots or Root objects: the half-angle tangent as a Root object
+          angle = halfAngleRoot(halfAngle, g, s, c, sValue, cValue, engine);
+        }
+        if (angle.isNIL()) {
+          angle = inverseAngle(sValue, cValue, engine);
+        }
+      } else if (reals) {
+        return F.NIL;
+      } else {
+        angle = halfAngleRoot(halfAngle, g, s, c, sValue, cValue, engine).orElseGet(() -> engine
+            .evaluate(F.Times(F.CNI, F.Log(F.Plus(cValue, F.Times(F.CI, sValue))))));
+      }
+      }
+      double angleValue;
+      double angleImaginary;
+      try {
+        // the value solves the equation: a numeric check of the whole construction
+        IExpr value = engine.evaluate(F.Divide(F.Subtract(angle, b), a));
+        IExpr residual = engine.evalN(F.subst(f, variable, value));
+        if (!residual.isNumber() || ((INumber) residual).abs().evalf() > 1.0e-8) {
+          return F.NIL;
+        }
+        angleValue = engine.evalN(F.Re(angle)).evalf();
+        angleImaginary = engine.evalN(F.Im(angle)).evalf();
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+      angles.add(angle);
+      angleValues.add(angleValue);
+      angleImaginaryValues.add(angleImaginary);
+    }
+    // the smallest period 2*Pi/k under which the points are invariant, e.g. Pi for the points
+    // Pi/12, 5*Pi/12, 13*Pi/12 and 17*Pi/12 of `Sin(x)*Cos(x)==1/4`
+    final int n = angles.size();
+    int k = 1;
+    for (int d = n; d >= 2; d--) {
+      if (n % d == 0 && isInvariantUnderRotation(angleValues, angleImaginaryValues,
+          2 * Math.PI / d)) {
+        k = d;
+        break;
+      }
+    }
+    double period = 2 * Math.PI / k;
+    List<IExpr> values = new ArrayList<IExpr>(n);
+    List<Double> sortKeys = new ArrayList<Double>(n);
+    for (int i = 0; i < n; i++) {
+      double angleValue = angleValues.get(i);
+      if (k > 1 && (angleValue <= -period / 2 + 1.0e-12 || angleValue > period / 2 + 1.0e-12)) {
+        // a rotation of another point: one representative in the half-open (-period/2, period/2]
+        continue;
+      }
+      IExpr value = engine.evaluate(F.Divide(F.Subtract(angles.get(i), b), a));
+      double key;
+      try {
+        key = engine.evalN(F.Re(value)).evalf();
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+      int index = 0;
+      while (index < sortKeys.size() && sortKeys.get(index) < key) {
+        index++;
+      }
+      sortKeys.add(index, key);
+      values.add(index, value);
+    }
+    if (values.size() * k != n) {
+      return F.NIL;
+    }
+    IExpr shift =
+        engine.evaluate(F.Times(F.Divide(F.C2Pi, F.Times(F.ZZ(k), F.Abs(a))), F.C(1)));
+    IASTAppendable or = F.OrAlloc(values.size());
+    for (IExpr value : values) {
+      or.append(F.Equal(variable, engine.evaluate(F.Plus(value, shift))));
+    }
+    return engine.evaluate(F.And(F.Element(F.C(1), S.Integers), or.oneIdentity1()));
+  }
+
+  /**
+   * The angle in <code>(-Pi, Pi]</code> with the sine <code>s</code> and the cosine <code>c</code>
+   * of a point of the unit circle, by the shorter of <code>ArcSin(s)</code> (for <code>c&gt;=0</code>)
+   * and <code>ArcCos(c)</code> (with the sign of <code>s</code>).
+   */
+  private static IExpr inverseAngle(IExpr s, IExpr c, EvalEngine engine) {
+    double sValue;
+    double cValue;
+    try {
+      sValue = engine.evalN(s).evalf();
+      cValue = engine.evalN(c).evalf();
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return engine.evaluate(F.ArcTan(c, s));
+    }
+    IExpr byCos = F.NIL;
+    if (sValue > 1.0e-12 || s.isZero()) {
+      byCos = engine.evaluate(F.ArcCos(c));
+    } else if (sValue < -1.0e-12) {
+      byCos = engine.evaluate(F.Negate(F.ArcCos(c)));
+    }
+    IExpr bySin = F.NIL;
+    if (cValue > 1.0e-12 || c.isZero()) {
+      bySin = engine.evaluate(F.ArcSin(s));
+    } else if (cValue < -1.0e-12) {
+      // Pi-ArcSin(s) in [Pi/2, Pi] for s>=0, -Pi-ArcSin(s) in (-Pi, -Pi/2) for s<0
+      bySin = engine.evaluate(F.Subtract(sValue >= 0 || s.isZero() ? S.Pi : F.CNPi, F.ArcSin(s)));
+    }
+    if (bySin.isPresent() && (byCos.isNIL() || bySin.leafCount() <= byCos.leafCount())) {
+      return bySin;
+    }
+    return byCos.isPresent() ? byCos : engine.evaluate(F.ArcTan(c, s));
+  }
+
+  /**
+   * Whether the number is built from rational numbers with arithmetic operations and square roots
+   * only.
+   */
+  private static boolean isQuadraticSurd(IExpr x) {
+    return x.isFree(e -> e.isAST(S.Root) || (e.isPower() && e.exponent().isRational()
+        && !e.exponent().isInteger() && !((IRational) e.exponent()).denominator().equals(F.C2)),
+        true);
+  }
+
+  /**
+   * A value with {@link S#Root} objects in square roots only, e.g.
+   * <code>Root(-1+#1^2+#1^4&amp;,2,0)</code> as <code>Sqrt(1/2*(-1+Sqrt(5)))</code>, so that its
+   * angle is found exactly; otherwise the value itself.
+   */
+  private static IExpr squareRootRadicals(IExpr value, EvalEngine engine) {
+    if (value.isFree(x -> x.isAST(S.Root), true)) {
+      return value;
+    }
+    IExpr radicals = engine.evalQuiet(F.ToRadicals(value));
+    if (radicals.isFree(x -> x.isAST(S.Root) || x.isAST(S.ToRadicals), true)
+        && radicals.isFree(x -> x.isInexactNumber(), true) && isQuadraticSurd(radicals)) {
+      return radicals;
+    }
+    return value;
+  }
+
+  /**
+   * The angles <code>2*ArcTan(Root(h, k))</code> of the points of <code>g == 0</code> on the unit
+   * circle, and <code>Pi</code> if <code>(0, -1)</code> is one of them, where every irreducible
+   * factor <code>h</code> of the half-angle polynomial of {@link HalfAngleRoots} has a degree of 5
+   * or more. Over the reals only the real roots of the factors are taken.
+   *
+   * @return <code>null</code> if a factor has a degree below 5 or above
+   *         {@link #MAX_HALF_ANGLE_DEGREE}, or the polynomial doesn't factor
+   */
+  private static List<IExpr> highDegreeHalfAngles(IExpr g, IExpr s, IExpr c, boolean reals,
+      EvalEngine engine) {
+    try {
+      ISymbol t = F.Dummy("t");
+      IExpr h = halfAnglePolynomial(g, s, c, t, engine);
+      if (h.isZero() || h.isFree(t)) {
+        return null;
+      }
+      IExpr factors = engine.evaluate(F.FactorList(h));
+      if (!factors.isList()) {
+        return null;
+      }
+      List<IExpr> functions = new ArrayList<IExpr>();
+      List<Integer> rootCounts = new ArrayList<Integer>();
+      for (IExpr factorPair : (IAST) factors) {
+        if (!factorPair.isList2()) {
+          return null;
+        }
+        IExpr factor = factorPair.first();
+        int degree = engine.evaluate(F.Exponent(factor, t)).toIntDefault();
+        if (degree < 1) {
+          continue;
+        }
+        if (degree < 5 || degree > MAX_HALF_ANGLE_DEGREE) {
+          return null;
+        }
+        int roots = reals ? engine.evaluate(F.binaryAST2(S.CountRoots, factor, t)).toIntDefault() : degree;
+        if (roots < 0) {
+          return null;
+        }
+        functions.add(F.Function(F.subst(factor, t, F.Slot1)));
+        rootCounts.add(roots);
+      }
+      List<IExpr> angles = new ArrayList<IExpr>();
+      if (engine.evaluate(F.subst(g, F.list(F.Rule(s, F.C0), F.Rule(c, F.CN1)))).isZero()) {
+        // the point (0, -1) at the angle Pi has no half-angle tangent
+        angles.add(S.Pi);
+      }
+      for (int i = 0; i < functions.size(); i++) {
+        for (int k = 1; k <= rootCounts.get(i); k++) {
+          angles.add(engine.evaluate(F.Times(F.C2, F.ArcTan(F.Root(functions.get(i), F.ZZ(k))))));
+        }
+      }
+      return angles;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return null;
+    }
+  }
+
+  /**
+   * The numerator of <code>g(2*t/(1+t^2), (1-t^2)/(1+t^2))</code>: its roots are the tangents
+   * <code>t == Tan(u/2)</code> of the points <code>(Sin(u), Cos(u))</code> of <code>g == 0</code>
+   * other than <code>(0, -1)</code>.
+   */
+  private static IExpr halfAnglePolynomial(IExpr g, IExpr s, IExpr c, ISymbol t,
+      EvalEngine engine) {
+    IExpr square = F.Plus(F.C1, F.Sqr(t));
+    IExpr substituted = F.subst(g, F.list(F.Rule(s, F.Divide(F.Times(F.C2, t), square)),
+        F.Rule(c, F.Divide(F.Subtract(F.C1, F.Sqr(t)), square))));
+    return engine.evaluate(F.Numerator(F.Together(substituted)));
+  }
+
+  /** The largest degree of a factor of the half-angle polynomial whose roots are tried. */
+  private static final int MAX_HALF_ANGLE_DEGREE = 32;
+
+  /**
+   * The roots <code>t</code> of the numerator of <code>g(2*t/(1+t^2), (1-t^2)/(1+t^2))</code> as
+   * {@link S#Root} objects of its irreducible factors, with their numeric values. A point
+   * <code>(s0, c0)</code> of <code>g == 0</code> on the unit circle other than <code>(0, -1)</code>
+   * has <code>t == Tan(u/2) == s0/(1+c0)</code> among them.
+   */
+  private static final class HalfAngleRoots {
+    final List<IExpr> roots = new ArrayList<IExpr>();
+    final List<org.hipparchus.complex.Complex> values =
+        new ArrayList<org.hipparchus.complex.Complex>();
+
+    /** The roots, or <code>null</code> if a factor is too large or a root has no value. */
+    static HalfAngleRoots of(IExpr g, IExpr s, IExpr c, EvalEngine engine) {
+      try {
+        ISymbol t = F.Dummy("t");
+        IExpr h = halfAnglePolynomial(g, s, c, t, engine);
+        IExpr factors = engine.evaluate(F.FactorList(h));
+        if (!factors.isList()) {
+          return null;
+        }
+        HalfAngleRoots result = new HalfAngleRoots();
+        for (IExpr factorPair : (IAST) factors) {
+          if (!factorPair.isList2()) {
+            return null;
+          }
+          IExpr factor = factorPair.first();
+          int degree = engine.evaluate(F.Exponent(factor, t)).toIntDefault();
+          if (degree < 1) {
+            continue;
+          }
+          if (degree > MAX_HALF_ANGLE_DEGREE) {
+            return null;
+          }
+          IExpr function = F.Function(F.subst(factor, t, F.Slot1));
+          for (int k = 1; k <= degree; k++) {
+            IExpr root = engine.evaluate(F.Root(function, k));
+            result.roots.add(root);
+            result.values.add(engine.evalN(root).evalfc());
+          }
+        }
+        return result;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return null;
+      }
+    }
+  }
+
+  /**
+   * The angle <code>2*ArcTan(Root(h, k))</code> of the point <code>(s0, c0)</code> of the unit
+   * circle: the root of {@link HalfAngleRoots} which is numerically equal to
+   * <code>t == Tan(u/2) == s0/(1+c0)</code>.
+   *
+   * @param halfAngle the roots, computed on the first call for the polynomial <code>g</code>
+   * @return {@link F#NIL} for the point <code>(0, -1)</code> or if no root is found
+   */
+  @AllowNIL
+  private static IExpr halfAngleRoot(HalfAngleRoots[] halfAngle, IExpr g, IExpr s, IExpr c,
+      IExpr sValue, IExpr cValue, EvalEngine engine) {
+    try {
+      org.hipparchus.complex.Complex s0 = engine.evalN(sValue).evalfc();
+      org.hipparchus.complex.Complex c0 = engine.evalN(cValue).evalfc();
+      org.hipparchus.complex.Complex denominator = c0.add(1.0);
+      if (denominator.norm() < 1.0e-8) {
+        return F.NIL;
+      }
+      org.hipparchus.complex.Complex t0 = s0.divide(denominator);
+      if (halfAngle[0] == null) {
+        halfAngle[0] = HalfAngleRoots.of(g, s, c, engine);
+        if (halfAngle[0] == null) {
+          // don't try again for the next point
+          halfAngle[0] = new HalfAngleRoots();
+        }
+      }
+      HalfAngleRoots roots = halfAngle[0];
+      for (int i = 0; i < roots.roots.size(); i++) {
+        if (roots.values.get(i).subtract(t0).norm() < 1.0e-8 * (1.0 + t0.norm())) {
+          return engine.evaluate(F.Times(F.C2, F.ArcTan(roots.roots.get(i))));
+        }
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Whether the rotation by <code>shift</code> maps the angles onto themselves. A rotation changes
+   * the real part of an angle only, so the imaginary parts must agree.
+   *
+   * @param angles the real parts of the angles
+   * @param imaginaryParts the imaginary parts of the angles
+   */
+  private static boolean isInvariantUnderRotation(List<Double> angles,
+      List<Double> imaginaryParts, double shift) {
+    for (int i = 0; i < angles.size(); i++) {
+      double angle = angles.get(i);
+      boolean found = false;
+      for (int j = 0; j < angles.size(); j++) {
+        double d = Math.IEEEremainder(angle + shift - angles.get(j), 2 * Math.PI);
+        if (Math.abs(d) < 1.0e-9
+            && Math.abs(imaginaryParts.get(i) - imaginaryParts.get(j)) < 1.0e-9) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The largest number of points in one common period which {@link #mergePeriodicFamilies} merges. */
+  private static final int MAX_MERGED_POINTS = 64;
+
+  /**
+   * An {@link S#Or} of periodic families <code>x == v + r*Pi*C(1)</code> of one variable, each with
+   * the condition <code>C(1) &isin; Integers</code> and a positive rational <code>r</code>, as one
+   * family with the smallest common period. <code>Sin(x)^4+Cos(x)^4==5/8</code> factors into
+   * four families of the period <code>2*Pi</code>, whose eight points per period repeat after
+   * <code>Pi/2</code>: <code>x==-Pi/6+Pi/2*C(1)||x==Pi/6+Pi/2*C(1)</code>.
+   *
+   * @return the merged family, or <code>result</code> if it has another form
+   */
+  private static IExpr mergePeriodicFamilies(IExpr result, EvalEngine engine) {
+    if (!result.isOr()) {
+      return result;
+    }
+    IExpr variable = null;
+    IExpr parameter = null;
+    List<IExpr> points = new ArrayList<IExpr>();
+    List<Double> pointValues = new ArrayList<Double>();
+    List<IRational> periods = new ArrayList<IRational>();
+    try {
+      for (IExpr block : (IAST) result) {
+        if (!block.isAnd() || block.argSize() != 2) {
+          return result;
+        }
+        IExpr element = block.first();
+        if (!element.isAST(S.Element, 3) || element.second() != S.Integers
+            || !element.first().isAST(S.C, 2)) {
+          return result;
+        }
+        if (parameter == null) {
+          parameter = element.first();
+        } else if (!parameter.equals(element.first())) {
+          return result;
+        }
+        IAST equations = block.second().isOr() ? (IAST) block.second() : F.list(block.second());
+        for (IExpr equation : equations) {
+          if (!equation.isAST(S.Equal, 3) || !equation.first().isVariable()) {
+            return result;
+          }
+          if (variable == null) {
+            variable = equation.first();
+          } else if (!variable.equals(equation.first())) {
+            return result;
+          }
+          IExpr family = equation.second();
+          IExpr value = engine.evaluate(F.subst(family, parameter, F.C0));
+          IExpr slope = engine.evaluate(
+              F.Divide(F.Subtract(F.subst(family, parameter, F.C1), value), S.Pi));
+          if (!value.isFree(parameter, true) || !slope.isRational() || !slope.isPositive()
+              || !engine.evaluate(F.Subtract(family, F.Plus(value, F.Times(slope, S.Pi, parameter))))
+                  .isZero()) {
+            return result;
+          }
+          org.hipparchus.complex.Complex z = engine.evalN(value).evalfc();
+          if (Math.abs(z.getImaginary()) > 1.0e-12) {
+            return result;
+          }
+          points.add(value);
+          pointValues.add(z.getReal());
+          periods.add((IRational) slope);
+        }
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return result;
+    }
+    // the common period L*Pi, L the least common multiple of the rational slopes
+    BigInteger numerator = BigInteger.ONE;
+    BigInteger denominator = BigInteger.ZERO;
+    for (IRational period : periods) {
+      BigInteger n = period.toBigNumerator();
+      BigInteger d = period.toBigDenominator();
+      numerator = numerator.divide(numerator.gcd(n)).multiply(n);
+      denominator = denominator.gcd(d);
+    }
+    IRational common = F.QQ(F.ZZ(numerator), F.ZZ(denominator));
+    double commonValue = common.doubleValue() * Math.PI;
+    List<IExpr> exact = new ArrayList<IExpr>();
+    List<Double> numeric = new ArrayList<Double>();
+    for (int i = 0; i < points.size(); i++) {
+      IRational ratio = common.divideBy(periods.get(i));
+      int copies = ratio.toIntDefault();
+      if (copies <= 0 || exact.size() + copies > MAX_MERGED_POINTS) {
+        return result;
+      }
+      for (int j = 0; j < copies; j++) {
+        double x = pointValues.get(i) + j * periods.get(i).doubleValue() * Math.PI;
+        double reduced = x - commonValue * Math.floor(x / commonValue);
+        boolean known = false;
+        for (double y : numeric) {
+          if (Math.abs(Math.IEEEremainder(reduced - y, commonValue)) < 1.0e-9) {
+            known = true;
+            break;
+          }
+        }
+        if (!known) {
+          exact.add(engine.evaluate(F.Plus(points.get(i), F.Times(F.ZZ(j), periods.get(i), S.Pi))));
+          numeric.add(reduced);
+        }
+      }
+    }
+    final int n = numeric.size();
+    int k = 1;
+    for (int d = n; d >= 2; d--) {
+      if (n % d == 0 && isPeriodic(numeric, commonValue / d, commonValue)) {
+        k = d;
+        break;
+      }
+    }
+    IRational period = common.divideBy(F.ZZ(k));
+    double periodValue = commonValue / k;
+    List<IExpr> representatives = new ArrayList<IExpr>();
+    List<Double> keys = new ArrayList<Double>();
+    for (int i = 0; i < n; i++) {
+      double x = numeric.get(i);
+      double m = Math.floor((x + periodValue / 2 - 1.0e-12) / periodValue);
+      double key = x - m * periodValue;
+      if (key <= -periodValue / 2 + 1.0e-12 || key > periodValue / 2 + 1.0e-12) {
+        return result;
+      }
+      boolean known = false;
+      for (double y : keys) {
+        if (Math.abs(key - y) < 1.0e-9) {
+          known = true;
+          break;
+        }
+      }
+      if (known) {
+        continue;
+      }
+      // the exact point moved into the window by whole periods, exact and numeric agree mod L*Pi
+      double shift = (pointValueOf(exact.get(i), engine) - key) / periodValue;
+      long multiple = Math.round(shift);
+      if (Math.abs(shift - multiple) > 1.0e-6) {
+        return result;
+      }
+      IExpr representative =
+          engine.evaluate(F.Subtract(exact.get(i), F.Times(F.ZZ(multiple), period, S.Pi)));
+      int index = 0;
+      while (index < keys.size() && keys.get(index) < key) {
+        index++;
+      }
+      keys.add(index, key);
+      representatives.add(index, representative);
+    }
+    if (representatives.size() * k != n) {
+      return result;
+    }
+    IASTAppendable or = F.OrAlloc(representatives.size());
+    for (IExpr representative : representatives) {
+      or.append(F.Equal(variable,
+          engine.evaluate(F.Plus(representative, F.Times(period, S.Pi, parameter)))));
+    }
+    return engine.evaluate(F.And(F.Element(parameter, S.Integers), or.oneIdentity1()));
+  }
+
+  private static double pointValueOf(IExpr point, EvalEngine engine) {
+    return engine.evalN(point).evalf();
+  }
+
+  /** Whether the points modulo <code>common</code> are invariant under the shift. */
+  private static boolean isPeriodic(List<Double> points, double shift, double common) {
+    for (double x : points) {
+      boolean found = false;
+      for (double y : points) {
+        if (Math.abs(Math.IEEEremainder(x + shift - y, common)) < 1.0e-9) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The largest denominator of a rational multiple of Pi which is tried as an angle. */
+  private static final int MAX_ANGLE_DENOMINATOR = 120;
+
+  /**
+   * The angle <code>r*Pi</code> in <code>(-Pi, Pi]</code> with a rational <code>r</code> whose
+   * sine and cosine are exactly <code>s</code> and <code>c</code>, checked by
+   * <code>RootReduce</code>.
+   *
+   * @return {@link F#NIL} if there is no such angle with a small denominator
+   */
+  @AllowNIL
+  private static IExpr rationalAngle(IExpr s, IExpr c, EvalEngine engine) {
+    double ratio;
+    try {
+      ratio = Math.atan2(engine.evalN(s).evalf(), engine.evalN(c).evalf()) / Math.PI;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    }
+    for (int q = 1; q <= MAX_ANGLE_DENOMINATOR; q++) {
+      long p = Math.round(ratio * q);
+      if (Math.abs(ratio * q - p) > 1.0e-9 * q) {
+        continue;
+      }
+      IExpr angle = engine.evaluate(F.Times(F.QQ(p, q), S.Pi));
+      IExpr sDifference = engine.evalQuiet(F.RootReduce(F.Subtract(F.Sin(angle), s)));
+      IExpr cDifference = engine.evalQuiet(F.RootReduce(F.Subtract(F.Cos(angle), c)));
+      return sDifference.isZero() && cDifference.isZero() ? angle : F.NIL;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The points of <code>p == 0</code> on the unit circle <code>s^2+c^2 == 1</code> for a
+   * polynomial <code>p == a1*v+a0</code> of degree 1 in one of the variables <code>v</code>, with
+   * <code>a1</code> and <code>a0</code> polynomials in the other variable <code>w</code>: the
+   * values of <code>w</code> are the roots of the resultant <code>a0^2+a1^2*(w^2-1)</code>, and
+   * <code>v == -a0/a1</code> at each of them.
+   *
+   * @return <code>False</code>, the disjunction of the points <code>w==w0 &amp;&amp; v==v0</code>,
+   *         or {@link F#NIL} if <code>p</code> isn't of that form or <code>a1</code> vanishes at a
+   *         root
+   */
+  @AllowNIL
+  private static IExpr linearCirclePoints(IExpr p, IExpr s, IExpr c, boolean reals,
+      EvalEngine engine) {
+    IExpr v;
+    IExpr w;
+    if (engine.evaluate(F.Exponent(p, s)).isOne()) {
+      v = s;
+      w = c;
+    } else if (engine.evaluate(F.Exponent(p, c)).isOne()) {
+      v = c;
+      w = s;
+    } else {
+      return F.NIL;
+    }
+    IExpr a1 = engine.evaluate(F.Coefficient(p, v, F.C1));
+    IExpr a0 = engine.evaluate(F.Coefficient(p, v, F.C0));
+    IExpr resultant = engine.evaluate(F.Expand(
+        F.Plus(F.Sqr(a0), F.Times(F.Sqr(a1), F.Subtract(F.Sqr(w), F.C1)))));
+    if (resultant.isZero() || resultant.isFree(w)) {
+      return F.NIL;
+    }
+    IExpr roots = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(
+            F.Reduce(F.Equal(resultant, F.C0), w, reals ? S.Reals : S.Complexes)),
+        MachineProfile.millis(MAX_SIN_COS_MILLIS));
+    if (roots.isNIL() || !roots.isFree(S.Reduce)) {
+      return F.NIL;
+    }
+    if (roots.isFalse()) {
+      return S.False;
+    }
+    IAST disjuncts = roots.isOr() ? (IAST) roots : F.list(roots);
+    IASTAppendable points = F.OrAlloc(disjuncts.argSize());
+    for (IExpr disjunct : disjuncts) {
+      if (!disjunct.isEqual() || !disjunct.first().equals(w)) {
+        return F.NIL;
+      }
+      IExpr w0 = disjunct.second();
+      IExpr a1Value = engine.evaluate(F.subst(a1, w, w0));
+      IExpr a1Reduced = a1Value.isNumber() ? a1Value : engine.evalQuiet(F.RootReduce(a1Value));
+      if (!a1Reduced.isNumber() && !a1Reduced.isAST(S.Root)) {
+        // undecided whether a1 vanishes
+        return F.NIL;
+      }
+      if (a1Reduced.isZero()) {
+        // v isn't given by the other variable at this root
+        return F.NIL;
+      }
+      IExpr v0 = engine.evaluate(F.Divide(F.Negate(F.subst(a0, w, w0)), a1Value));
+      if (!w0.isFree(x -> x.isInexactNumber(), true)
+          || !v0.isFree(x -> x.isInexactNumber(), true)) {
+        // an approximate root decides neither the point nor whether it is real
+        return F.NIL;
+      }
+      if (reals && !isExactReal(v0, engine)) {
+        if (!isNumericallyNonReal(v0, engine)) {
+          // undecided whether the point is real
+          return F.NIL;
+        }
+        continue;
+      }
+      points.append(F.And(F.Equal(w, w0), F.Equal(v, v0)));
+    }
+    return points.isAST0() ? S.False : points.oneIdentity1();
+  }
+
+  /**
+   * The polynomial <code>p(s, c)</code> of <code>f == p(Sin(a*x+b), Cos(a*x+b))</code>.
+   *
+   * @return <code>{p, s, c, a, b}</code>, or <code>null</code> if <code>f</code> isn't of that form
+   */
+  private static IExpr[] sinCosPolynomial(IExpr f, IExpr variable, EvalEngine engine) {
+    IExpr[] argument = new IExpr[1];
+    if (!collectSinCosArgument(f, variable, argument)) {
+      IExpr expanded = engine.evaluate(F.TrigExpand(f));
+      argument[0] = null;
+      if (!collectSinCosArgument(expanded, variable, argument)) {
+        return null;
+      }
+      f = expanded;
+    }
+    if (argument[0] == null) {
+      return null;
+    }
+    IExpr u = argument[0];
+    IExpr[] linear = linearCoefficients(u, variable, engine);
+    if (linear == null) {
+      return null;
+    }
+    IExpr b = linear[0];
+    IExpr a = linear[1];
+    if (a.isZero() || !isExactReal(a, engine) || !isExactReal(b, engine)) {
+      return null;
+    }
+    // not dummy symbols, whose polynomials get numeric roots instead of Root objects
+    ISymbol s = new Symbol("s", CIRCLE_CONTEXT);
+    ISymbol c = new Symbol("c", CIRCLE_CONTEXT);
+    IExpr g = f.replaceAll(x -> {
+      if (x.isSin() && x.first().equals(u)) {
+        return s;
+      }
+      if (x.isCos() && x.first().equals(u)) {
+        return c;
+      }
+      return F.NIL;
+    }).orElse(f);
+    g = engine.evaluate(F.Expand(g));
+    IAST sc = F.list(s, c);
+    if (!g.isFree(variable) || !g.isPolynomial(sc) || (g.isFree(s) && g.isFree(c))) {
+      return null;
+    }
+    for (IExpr symbol : new VariablesSet(g).getVarList()) {
+      if (!symbol.equals(s) && !symbol.equals(c)) {
+        return null;
+      }
+    }
+    return new IExpr[] {g, s, c, a, b};
+  }
+
+  /**
+   * Whether every occurrence of <code>variable</code> in <code>expr</code> is the argument of a
+   * <code>Sin</code> or <code>Cos</code> in sums, products and powers with non negative integer
+   * exponents, and all these arguments are equal: the argument is stored in
+   * <code>argument[0]</code>.
+   */
+  private static boolean collectSinCosArgument(IExpr expr, IExpr variable, IExpr[] argument) {
+    if (expr.isFree(variable)) {
+      return true;
+    }
+    if (expr.isSin() || expr.isCos()) {
+      if (argument[0] == null) {
+        argument[0] = expr.first();
+        return true;
+      }
+      return argument[0].equals(expr.first());
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(arg -> collectSinCosArgument(arg, variable, argument));
+    }
+    if (expr.isPower() && expr.exponent().isInteger() && !expr.exponent().isNegative()) {
+      return collectSinCosArgument(expr.base(), variable, argument);
+    }
+    return false;
+  }
+
+  /** The values <code>{s, c}</code> of a point of the unit circle, or <code>null</code>. */
+  private static IExpr[] circlePoint(IExpr branch, IExpr s, IExpr c, EvalEngine engine) {
+    if (!branch.isAnd() || branch.argSize() != 2) {
+      return null;
+    }
+    IExpr sValue = F.NIL;
+    IExpr cValue = F.NIL;
+    for (int pass = 0; pass < 2; pass++) {
+      for (IExpr equation : (IAST) branch) {
+        if (!equation.isEqual()) {
+          return null;
+        }
+        IExpr value = equation.second();
+        if (sValue.isPresent()) {
+          value = F.subst(value, s, sValue);
+        }
+        if (cValue.isPresent()) {
+          value = F.subst(value, c, cValue);
+        }
+        value = engine.evaluate(value);
+        if (!value.isFree(s) || !value.isFree(c)) {
+          continue;
+        }
+        if (equation.first().equals(s)) {
+          sValue = value;
+        } else if (equation.first().equals(c)) {
+          cValue = value;
+        } else {
+          return null;
+        }
+      }
+    }
+    if (sValue.isNIL() || cValue.isNIL() || !sValue.isNumericFunction(true)
+        || !cValue.isNumericFunction(true) || !sValue.isFree(x -> x.isInexactNumber(), true)
+        || !cValue.isFree(x -> x.isInexactNumber(), true)) {
+      // an approximate point isn't a solution
+      return null;
+    }
+    return new IExpr[] {sValue, cValue};
+  }
+
+  /** Whether the numeric value of the exact number has an imaginary part clearly away from 0. */
+  private static boolean isNumericallyNonReal(IExpr value, EvalEngine engine) {
+    try {
+      org.hipparchus.complex.Complex z = engine.evalN(value).evalfc();
+      return Math.abs(z.getImaginary()) > 1.0e-8 * (1.0 + z.norm());
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return false;
+    }
+  }
+
+  /** Whether the exact number is real: its imaginary part is <code>0</code>. */
+  private static boolean isExactReal(IExpr value, EvalEngine engine) {
+    if (!value.isNumericFunction(true) || !value.isFree(x -> x.isInexactNumber(), true)) {
+      return false;
+    }
+    if (value.isReal()) {
+      return true;
+    }
+    if (value.isRealResult()) {
+      return true;
+    }
+    return engine.evaluate(F.Im(value)).isZero();
   }
 
   /**
@@ -4375,6 +5248,26 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    // in a residue class ring a numeric factor can't be divided out
+    final boolean tidy = SolveOptions.of(SolveOptions.REDUCE_KEYS, options).modulus().isZero();
+    if (tidy && ast.argSize() >= 1) {
+      // 2*x!=4 || x==2 is x!=2 || x==2, which the logical reduction recognizes as True
+      IExpr condition = SolveUtils.tidyRelations(ast.arg1());
+      if (condition != ast.arg1()) {
+        ast = ast.setAtCopy(1, condition);
+      }
+    }
+    IExpr result = evaluateReduce(ast, argSize, options, engine, originalAST);
+    if (tidy && result.isPresent()) {
+      // the families of the factors of a periodic equation as one family
+      return mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine);
+    }
+    return result;
+  }
+
+  @AllowNIL
+  private IExpr evaluateReduce(IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine, IAST originalAST) {
     IExpr withRenamedVariables =
         SolveUtils.solveWithRenamedBuiltinVariables(originalAST, true, engine);
     if (withRenamedVariables.isPresent()) {
@@ -4423,6 +5316,16 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       // E^(I*x) > 0 for a complex x holds where Re(x) is a multiple of 2*Pi: the interval and sign
       // methods assume real-valued functions and decided it from its value at one point
       return F.NIL;
+    }
+    if (ast.argSize() >= 2) {
+      // the values of the variables of these domains are real
+      final boolean reals = ast.argSize() >= 3 && (ast.arg3() == S.Reals
+          || ast.arg3() == S.Integers || ast.arg3() == S.Rationals || ast.arg3() == S.Primes);
+      final IAST variables = ast.arg2().makeList();
+      IExpr finite = ast.arg1().replaceAll(x -> infiniteComparison(x, variables, reals, engine));
+      if (finite.isPresent()) {
+        ast = ast.setAtCopy(1, engine.evaluate(finite));
+      }
     }
     if (!withOptions && ast.argSize() == 3 && ast.arg3() == S.Reals
         && (ast.arg2().isSymbol() || (ast.arg2().isList1() && ast.arg2().first().isSymbol()))) {
@@ -4505,6 +5408,129 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * A comparison with <code>Infinity</code> or <code>-Infinity</code> on one side. A real value is
+   * finite: <code>f &gt; Infinity</code>, <code>f &lt;= -Infinity</code> and
+   * <code>f == Infinity</code> never hold, <code>f &lt; Infinity</code> and
+   * <code>f &gt; -Infinity</code> hold wherever <code>f</code> is real - over the reals in the
+   * domain of <code>f</code>, else for a real <code>x</code> if <code>f</code> is linear in its
+   * only variable <code>x</code> with real coefficients, and where <code>Im(f) == 0</code> for
+   * another polynomial <code>f</code>. A chain with an infinite element is split into its
+   * comparisons.
+   *
+   * @return {@link F#NIL} if <code>expr</code> isn't such a comparison or its condition isn't known
+   */
+  private static @AllowNIL IExpr infiniteComparison(IExpr expr, IAST variables, boolean reals,
+      EvalEngine engine) {
+    if (expr.isAST(S.Inequality) && expr.argSize() >= 5 && expr.argSize() % 2 == 1
+        && ((IAST) expr).exists(x -> x.isInfinity() || x.isNegativeInfinity())) {
+      final IAST chain = (IAST) expr;
+      IASTAppendable and = F.ast(S.And, chain.argSize() / 2);
+      for (int i = 1; i + 2 <= chain.argSize(); i += 2) {
+        final IAST relation = F.binaryAST2(chain.get(i + 1), chain.get(i), chain.get(i + 2));
+        and.append(infiniteComparison(relation, variables, reals, engine).orElse(relation));
+      }
+      return and;
+    }
+    if (expr.argSize() >= 3 && swappedComparison(expr.head()).isPresent()
+        && ((IAST) expr).exists(x -> x.isInfinity() || x.isNegativeInfinity())) {
+      // -Infinity < x < 3
+      final IAST chain = (IAST) expr;
+      IASTAppendable and = F.ast(S.And, chain.argSize());
+      for (int i = 1; i < chain.argSize(); i++) {
+        final IAST relation = F.binaryAST2(chain.head(), chain.get(i), chain.get(i + 1));
+        and.append(infiniteComparison(relation, variables, reals, engine).orElse(relation));
+      }
+      return and;
+    }
+    if (!expr.isAST2() || expr.isFree(x -> x.isInfinity() || x.isNegativeInfinity(), false)) {
+      return F.NIL;
+    }
+    IExpr head = expr.head();
+    IExpr lhs = expr.first();
+    IExpr rhs = expr.second();
+    if (lhs.isInfinity() || lhs.isNegativeInfinity()) {
+      final IExpr swapped = swappedComparison(head);
+      if (swapped.isNIL()) {
+        return F.NIL;
+      }
+      head = swapped;
+      IExpr temp = lhs;
+      lhs = rhs;
+      rhs = temp;
+    }
+    if (!(rhs.isInfinity() || rhs.isNegativeInfinity()) || lhs.isInfinity()
+        || lhs.isNegativeInfinity() || lhs.isFree(x -> variables.exists(v -> v.equals(x)), true)) {
+      return F.NIL;
+    }
+    final boolean positive = rhs.isInfinity();
+    // a real value and the value of a polynomial are finite; Log(0) is -Infinity
+    final boolean finite = reals || lhs.isPolynomial(new VariablesSet(lhs).getVarList());
+    if (head == S.Equal) {
+      return finite ? S.False : F.NIL;
+    }
+    final boolean upper = head == S.Less || head == S.LessEqual;
+    final boolean lower = head == S.Greater || head == S.GreaterEqual;
+    if (!upper && !lower) {
+      return F.NIL;
+    }
+    if (upper != positive) {
+      // f > Infinity, f < -Infinity; f >= Infinity holds where f is Infinity
+      return finite || head == S.Less || head == S.Greater ? S.False : F.NIL;
+    }
+    if (reals) {
+      if (lhs.isPolynomial(variables) && lhs.isFree(x -> x.isNumber() && !x.isReal(), true)
+          && new VariablesSet(lhs).getVarList().forAll(v -> variables.exists(v::equals))) {
+        return S.True;
+      }
+      IExpr domain = engine.evalQuiet(F.FunctionDomain(lhs, variables));
+      return domain.isAST(S.FunctionDomain) ? F.NIL : domain;
+    }
+    IAST lhsVariables = new VariablesSet(lhs).getVarList();
+    if (lhsVariables.isAST1() && variables.exists(v -> v.equals(lhsVariables.arg1()))
+        && lhs.isPolynomial(lhsVariables)) {
+      final IExpr x = lhsVariables.arg1();
+      IExpr coefficients = engine.evalQuiet(F.CoefficientList(lhs, x));
+      if (coefficients.isList() && coefficients.argSize() == 2
+          && ((IAST) coefficients).forAll(c -> c.isRealResult())) {
+        return F.Element(x, S.Reals);
+      }
+    }
+    if (lhs.isPolynomial(lhsVariables) && lhsVariables.forAll(v -> variables.exists(v::equals))) {
+      // a polynomial is finite: the comparison only requires a real value. The real and imaginary
+      // parts of a polynomial of a high degree may not be solvable in time
+      final IExpr imaginaryPart = F.Equal(F.Im(lhs), F.C0);
+      final IExpr real = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.Reduce(imaginaryPart, variables)),
+          MachineProfile.millis(REAL_VALUE_MILLIS));
+      return real.isPresent() && real.isFree(S.Reduce, true) ? real : F.NIL;
+    }
+    return F.NIL;
+  }
+
+  /** The time for the condition of a real value of a polynomial, in milliseconds. */
+  private static final long REAL_VALUE_MILLIS = 1000L;
+
+  /** The comparison of the swapped sides: <code>a &lt; b</code> is <code>b &gt; a</code>. */
+  private static @AllowNIL IExpr swappedComparison(IExpr head) {
+    if (head == S.Less) {
+      return S.Greater;
+    }
+    if (head == S.LessEqual) {
+      return S.GreaterEqual;
+    }
+    if (head == S.Greater) {
+      return S.Less;
+    }
+    if (head == S.GreaterEqual) {
+      return S.LessEqual;
+    }
+    if (head == S.Equal) {
+      return S.Equal;
+    }
+    return F.NIL;
+  }
+
+  /**
    * The equations of the components of an equation between a list and a scalar:
    * <code>{a, b} == 0</code> is <code>a == 0 &amp;&amp; b == 0</code>.
    *
@@ -4573,7 +5599,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   }
 
   /** The first complex number of the system, or {@link F#NIL}. */
-  private static IExpr firstNonrealConstant(IExpr system) {
+  @AllowNIL
+  static IExpr firstNonrealConstant(IExpr system) {
     IExpr[] found = {F.NIL};
     system.isFree(x -> {
       if (x.isComplex() || x.isComplexNumeric()) {
@@ -5240,6 +6267,13 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         domain = discreteDomain;
       }
       arg1 = strippedArg1;
+      if (arg1.isTrue() && domain == S.Complexes
+          && elementDomains.values().stream().allMatch(d -> d == S.Reals)) {
+        // over the complex numbers `x ∈ Reals` alone is the condition itself
+        IASTAppendable conditions = F.ast(S.And, elementDomains.size());
+        elementDomains.forEach((variable, d) -> conditions.append(F.Element(variable, d)));
+        return conditions.oneIdentity1();
+      }
     }
 
     // rewrite list valued relations like `{x,y}=={1,2}` into their logical form `x==1&&y==2`, so
@@ -5480,6 +6514,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
             reduceTranscendentalEquation((IAST) expr, variable, domain, solveOptions, engine);
         if (transcendental.isPresent()) {
           return transcendental;
+        }
+        // a polynomial in Sin(u) and Cos(u), e.g. `Sin(x)*Cos(x)==1/4`, on the unit circle
+        IExpr sinCos = reduceSinCosPolynomial((IAST) expr, variable, domain, engine);
+        if (sinCos.isPresent()) {
+          return sinCos;
         }
       }
 
@@ -6567,15 +7606,65 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     }
     IAST solutionList = (IAST) solutions;
     IASTAppendable branches = F.ListAlloc(solutionList.argSize());
+    boolean hasConditions = false;
     for (int i = 1; i < solutionList.size(); i++) {
       IExpr solution = solutionList.get(i);
-      if (!solution.isListOfRules(false)) {
+      if (!solution.isList()
+          || !((IAST) solution).forAll(r -> r.isRuleAST() || r.isAST(S.Unequal, 3))) {
         return F.NIL;
       }
       IAST rules = (IAST) solution;
-      branches.append(F.mapList(rules, rule -> F.Equal(rule.first(), rule.second())));
+      hasConditions |= rules.exists(r -> r.isAST(S.Unequal, 3));
+      branches.append(
+          F.mapList(rules, rule -> rule.isRuleAST() ? F.Equal(rule.first(), rule.second()) : rule));
     }
-    return branchesToOr(branches, vars, engine);
+    if (branches.isList1()) {
+      // a single branch names the variables which occur in no equation as free parameters
+      branches.set(1, withFreeVariables((IAST) branches.arg1(), vars));
+    }
+    if (!hasConditions) {
+      return branchesToOr(branches, vars, false, engine);
+    }
+    // the inequations of a parametric branch come first, then the equations in variable order
+    IASTAppendable orResult = F.ast(S.Or, branches.argSize());
+    for (IExpr branch : branches) {
+      IAST relations = (IAST) branch;
+      IASTAppendable andResult = F.ast(S.And, relations.argSize());
+      relations.filter(andResult, r -> r.isAST(S.Unequal, 3));
+      andResult.appendArgs(
+          sortByVariables(relations.filter(F.ListAlloc(), r -> !r.isAST(S.Unequal, 3)), vars));
+      orResult.append(andResult);
+    }
+    return engine.evaluate(orResult);
+  }
+
+  /**
+   * Append <code>v==C(k)</code> for every variable <code>v</code> which has no equation in the
+   * branch. The new parameters follow the largest <code>C(k)</code> of the branch and are numbered
+   * from the last variable.
+   *
+   * @param branch the relations of one solution branch
+   * @param vars the variables to reduce
+   */
+  private static IAST withFreeVariables(IAST branch, IAST vars) {
+    int[] maxIndex = {0};
+    branch.forAll(relation -> {
+      relation.isFree(x -> {
+        if (x.isAST(S.C, 2)) {
+          maxIndex[0] = Math.max(maxIndex[0], x.first().toIntDefault());
+        }
+        return false;
+      }, true);
+      return true;
+    });
+    IASTAppendable result = branch.copyAppendable();
+    for (int i = vars.argSize(); i >= 1; i--) {
+      IExpr variable = vars.get(i);
+      if (!branch.exists(r -> r.isAST(S.Equal, 3) && r.first().equals(variable))) {
+        result.append(F.Equal(variable, F.C(++maxIndex[0])));
+      }
+    }
+    return result;
   }
 
   /**
@@ -7640,6 +8729,14 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
    * @return {@link S#False} if there is no branch, i.e. the system is not satisfiable
    */
   private static IExpr branchesToOr(IAST branches, IAST vars, EvalEngine engine) {
+    return branchesToOr(branches, vars, true, engine);
+  }
+
+  /**
+   * @param tidy whether a relation like <code>-2+x!=0</code> is written <code>x!=2</code> before
+   *        the relations are sorted by the variables; not in a residue class ring
+   */
+  private static IExpr branchesToOr(IAST branches, IAST vars, boolean tidy, EvalEngine engine) {
     if (branches.isAST0()) {
       return S.False;
     }
@@ -7647,6 +8744,9 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     Set<IExpr> seen = new HashSet<IExpr>();
     for (int i = 1; i < branches.size(); i++) {
       IAST branch = (IAST) branches.get(i);
+      if (tidy) {
+        branch = (IAST) SolveUtils.tidyRelations(branch);
+      }
       IExpr rendered = branch.isAST0() ? S.True : engine.evaluate(sortByVariables(branch, vars));
       // a multiple root gives the same branch more than once
       if (seen.add(rendered)) {
@@ -8015,6 +9115,36 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Refine the relations which contain a parameter <code>C(k)</code> under the side conditions of
+   * a root, e.g. <code>C(1) ∈ Integers</code>, and drop the relations which become
+   * <code>True</code>. A refined relation is used only if it keeps the head of the relation, so
+   * that an equation stays an equation.
+   *
+   * @return <code>null</code> if a relation becomes <code>False</code>
+   */
+  private static IASTAppendable refineByParameters(IAST relations, IAST assumptions,
+      EvalEngine engine) {
+    IASTAppendable result = F.ListAlloc(relations.argSize());
+    for (IExpr relation : relations) {
+      IExpr refined = relation;
+      if (!relation.isFree(x -> x.isAST(S.C, 2), true)) {
+        refined = engine.evalQuiet(F.Refine(relation, assumptions.oneIdentity1()));
+        if (refined.isFalse()) {
+          return null;
+        }
+        if (refined.isTrue()) {
+          continue;
+        }
+        if (!refined.isFree(S.Refine) || !refined.isAST(relation.head(), 3)) {
+          refined = relation;
+        }
+      }
+      result.append(refined);
+    }
+    return result;
+  }
+
+  /**
    * Substitute every root of one variable into the remaining relations and solve the remaining
    * system in each of the resulting branches.
    *
@@ -8058,6 +9188,16 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
               engine)) {
         // the root contradicts one of the remaining relations
         continue;
+      }
+      IAST assumptions = root.rest().filter(F.ast(S.And), r -> r.isAST(S.Element, 3));
+      if (assumptions.argSize() > 0) {
+        // `Cos(2*Pi*C(1))==1` is decided by `C(1) ∈ Integers`
+        substEquations = refineByParameters(substEquations, assumptions, engine);
+        substConstraints = substEquations == null ? null
+            : refineByParameters(substConstraints, assumptions, engine);
+        if (substConstraints == null) {
+          continue;
+        }
       }
       if (domain == S.Reals && !appendRealityConditions(value, substConstraints, engine)) {
         // the root is never real

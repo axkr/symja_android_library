@@ -89,8 +89,10 @@ final class RuleGenerality {
         .equals(slotted(specificConditions, specificMap))) {
       return false;
     }
-    return new Relaxation(generalMap, specificMap, false).compare(generalLHS,
-        specificLHS) == RELAXED;
+    Relaxation relaxation = new Relaxation(generalMap, specificMap, false);
+    int result = relaxation.compare(generalLHS, specificLHS);
+    // f[n_, k_] relaxes f[n_, n_]: two names of the general side are one name of the specific side
+    return result == RELAXED || (result == EQUAL && relaxation.merges());
   }
 
   /**
@@ -120,7 +122,7 @@ final class RuleGenerality {
     }
     Relaxation integerExponents = new Relaxation(previousMap, ruleMap, true);
     return integerExponents.compare(previousLHS, ruleLHS) == EQUAL
-        && integerExponents.tieUsed;
+        && integerExponents.tieUsed && !integerExponents.merges();
   }
 
   /**
@@ -189,14 +191,34 @@ final class RuleGenerality {
     /** Was such an exponent found? */
     boolean tieUsed;
 
+    /**
+     * The index of the pattern of the specific side for each pattern index of the general side,
+     * <code>-1</code> if not yet seen.
+     */
+    private final int[] indexMap;
+
     Relaxation(IPatternMap generalMap, IPatternMap specificMap, boolean integerTie) {
       this.generalMap = generalMap;
       this.specificMap = specificMap;
       this.integerTie = integerTie;
+      this.indexMap = new int[Math.max(generalMap.size(), 0)];
+      java.util.Arrays.fill(indexMap, -1);
+    }
+
+    /** Are two patterns of the general side mapped to the same pattern of the specific side? */
+    boolean merges() {
+      HashSet<Integer> seen = new HashSet<Integer>();
+      for (int index : indexMap) {
+        if (index >= 0 && !seen.add(index)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     int compare(IExpr general, IExpr specific) {
-      if (general == specific || (general.isFreeOfPatterns() && general.equals(specific))) {
+      // a pattern object shared by both sides still has to record its index mapping in sameIndex
+      if (general.isFreeOfPatterns() && (general == specific || general.equals(specific))) {
         return EQUAL;
       }
       if (general instanceof Blank) {
@@ -290,12 +312,25 @@ final class RuleGenerality {
           && ((Blank) expr).getHeadTest() == S.Integer;
     }
 
-    /** Do the two patterns have the same index in the pattern maps of their rules? */
+    /**
+     * Do the two patterns correspond to each other? Every name of the general side stands for one
+     * name of the specific side, wherever it occurs; several names of the general side may stand
+     * for the same name of the specific side.
+     */
     private boolean sameIndex(IPatternObject general, IPatternObject specific) {
       if (general.getSymbol() == null || specific.getSymbol() == null) {
         return general.getSymbol() == specific.getSymbol();
       }
-      return general.getIndex(generalMap) == specific.getIndex(specificMap);
+      int g = general.getIndex(generalMap);
+      int s = specific.getIndex(specificMap);
+      if (g < 0 || s < 0 || g >= indexMap.length) {
+        return g == s;
+      }
+      if (indexMap[g] < 0) {
+        indexMap[g] = s;
+        return true;
+      }
+      return indexMap[g] == s;
     }
   }
 

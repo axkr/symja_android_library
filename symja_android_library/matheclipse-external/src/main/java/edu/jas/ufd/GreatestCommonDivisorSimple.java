@@ -319,15 +319,16 @@ public class GreatestCommonDivisorSimple<C extends GcdRingElem<C>> extends Great
         GenPolynomial<GenPolynomial<C>> x;
         RingFactory<GenPolynomial<C>> cofac = P.ring.coFac;
         GenPolynomial<C> c = cofac.getONE();
+        // the dense pseudo remainder is lc(r)^(e-f+1) times the remainder rho, and
+        // res(r, lc(r)^(e-f+1)*rho) = lc(r)^((e-f+1)*f)*res(r, rho): the product of these factors
+        // divides c at the end
+        GenPolynomial<C> d = cofac.getONE();
         long g;
         do {
-            x = PolyUtil.<C> recursiveSparsePseudoRemainder(q, r);
-            //x = PolyUtil.<C>recursiveDensePseudoRemainder(q,r);
+            x = PolyUtil.<C> recursiveDensePseudoRemainder(q, r);
             if (x.isZERO()) {
                 return x;
             }
-            //no: x = recursivePrimitivePart(x);
-            //System.out.println("x = " + x);
             e = q.degree(0);
             f = r.degree(0);
             if ((e % 2 != 0) && (f % 2 != 0)) { // odd(e) && odd(f)
@@ -338,6 +339,7 @@ public class GreatestCommonDivisorSimple<C extends GcdRingElem<C>> extends Great
             for (int i = 0; i < (e - g); i++) {
                 c = c.multiply(c2);
             }
+            d = d.multiply(c2.power((e - f + 1) * f));
             q = r;
             r = x;
         } while (g != 0);
@@ -345,6 +347,7 @@ public class GreatestCommonDivisorSimple<C extends GcdRingElem<C>> extends Great
         for (int i = 0; i < f; i++) {
             c = c.multiply(c2);
         }
+        c = PolyUtil.<C> basePseudoDivide(c, d);
         if (s == 1) {
             c = c.negate();
         }

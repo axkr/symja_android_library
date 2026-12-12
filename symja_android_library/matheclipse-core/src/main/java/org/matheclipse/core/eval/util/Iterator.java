@@ -61,7 +61,14 @@ public class Iterator {
     /** Remember the value from outside; called before the limits are evaluated. */
     void save() {
       firstValue = null;
-      valueBefore = variable.assignedValue();
+      final EvalEngine engine = EvalEngine.get();
+      // the iteration's bookkeeping is no read or change by a condition, even inside one
+      final int conditionDepth = engine.suspendConditionScope();
+      try {
+        valueBefore = variable.assignedValue();
+      } finally {
+        engine.resumeConditionScope(conditionDepth);
+      }
     }
 
     /**
@@ -72,7 +79,7 @@ public class Iterator {
       beginLocalScope();
       if (first != null) {
         firstValue = first;
-        variable.assignValue(first, false);
+        assignValue(first);
       }
     }
 
@@ -86,18 +93,31 @@ public class Iterator {
         }
       }
       beginLocalScope();
-      variable.assignValue(value, false);
+      assignValue(value);
+    }
+
+    private void assignValue(IExpr value) {
+      final EvalEngine engine = EvalEngine.get();
+      final int conditionDepth = engine.suspendConditionScope();
+      try {
+        variable.assignValue(value, false);
+      } finally {
+        engine.resumeConditionScope(conditionDepth);
+      }
     }
 
     /** Put the value from outside back, if the iteration started. */
     void restore() {
       if (outerMarks >= 0) {
+        final EvalEngine engine = EvalEngine.get();
+        final int conditionDepth = engine.suspendConditionScope();
         try {
           variable.clearValue(valueBefore);
         } finally {
           // also after a value function which failed on the restored value
           variable.endLocalScope(outerMarks);
           outerMarks = -1;
+          engine.resumeConditionScope(conditionDepth);
         }
       }
     }
@@ -1458,9 +1478,26 @@ public class Iterator {
         checkIteratorForm((IAST) spec, i);
         iterList.add(new LazyIterator((IAST) spec, i, unbounded, engine));
       } else {
-        // a bare count is evaluated before the iteration starts, as in Mathematica:
+        // a bare count is evaluated before the iteration starts:
         // Table(x, {i, 2}, i) reports nliter
         IExpr count = engine.evaluate(spec);
+        if (unbounded && count.isInfinity()) {
+          // Do(expr, Infinity) runs until Return or Break leaves the loop
+          iterList.add(new LazyIterator(F.list(count), i, unbounded, engine));
+          continue;
+        }
+        if (!count.isReal() && count.isNumericFunction() && count.isRealResult()) {
+          // a numeric constant like Pi or Sqrt(2) counts like its value: Table(x, Pi) has 3
+          // elements. The exact Floor decides a count close to an integer, Table(x, 3-Pi/10^16) has
+          // 2 elements; a machine value only if Floor stays unevaluated
+          IExpr value = engine.evalQuiet(F.Floor(count));
+          if (!value.isInteger()) {
+            value = engine.evalN(count);
+          }
+          if (value.isReal()) {
+            count = value;
+          }
+        }
         if (!count.isReal()) {
           // Non-list iterator `1` at position `2` does not evaluate to a real numeric value.
           throw new ArgumentTypeException(

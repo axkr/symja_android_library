@@ -34,6 +34,12 @@
 
 		<dependency>
 			<groupId>${project.groupId}</groupId>
+			<artifactId>matheclipse-audio</artifactId>
+			<version>${project.version}</version>
+		</dependency>
+
+		<dependency>
+			<groupId>${project.groupId}</groupId>
 			<artifactId>matheclipse-nlp</artifactId>
 			<version>${project.version}</version>
 		</dependency>

@@ -73,8 +73,14 @@ public final class Entities {
     return propertyOf(expr, type).toString();
   }
 
-  /** The type an entity, an entity class or a property belongs to, or {@code null}. */
+  /**
+   * The type an entity, an entity class or a property belongs to, or {@code null}. An
+   * <code>EntityInstance(entity, amount)</code> belongs to the type of its entity.
+   */
   public static String typeOf(IExpr expr) {
+    if (expr.isAST(S.EntityInstance, 3) && expr.first().isAST(S.Entity, 3)) {
+      expr = expr.first();
+    }
     if ((expr.isAST(S.Entity, 3) || expr.isAST(S.EntityClass, 3)
         || expr.isAST(S.EntityProperty, 3)) && expr.first().isString()) {
       return expr.first().toString();

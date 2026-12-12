@@ -39,6 +39,7 @@ public class MoleculeFunctions {
       S.BondCount.setEvaluator(new BondCount());
       S.AtomList.setEvaluator(new AtomList());
       S.BondList.setEvaluator(new BondList());
+      S.BondQ.setEvaluator(new BondQ());
       S.ChemicalFormula.setEvaluator(new ChemicalFormula());
       S.ChemicalConvert.setEvaluator(new ChemicalConvert());
       S.MoleculeName.setEvaluator(new MoleculeName());
@@ -253,6 +254,46 @@ public class MoleculeFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_1;
+    }
+  }
+
+  /**
+   * <code>BondQ(mol, Bond({i, j}))</code> — <code>True</code> if the atoms <code>i</code> and
+   * <code>j</code> of the molecule, numbered as in <code>AtomList</code>, are bonded;
+   * <code>BondQ(mol, Bond({i, j}, type))</code> — if they are bonded by a bond of the type
+   * <code>"Single"</code>, <code>"Double"</code>, <code>"Triple"</code> or
+   * <code>"Aromatic"</code>.
+   */
+  private static class BondQ extends AbstractEvaluator {
+
+    @Override
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr bond = ast.arg2();
+      if (bond.isList2()) {
+        // a pair of atom indices is a bond of any type
+        bond = F.unaryAST1(S.Bond, bond);
+      }
+      IAtomContainer molecule = molecule(ast.arg1());
+      if (molecule == null || !(bond.isAST(S.Bond, 2) || bond.isAST(S.Bond, 3))
+          || !bond.first().isList() || bond.first().argSize() != 2) {
+        return S.False;
+      }
+      IExpr from = bond.first().first();
+      IExpr to = bond.first().second();
+      for (IExpr each : ChemConvert.bondList(withExplicitHydrogens(molecule))) {
+        IExpr atoms = each.first();
+        boolean same = (atoms.first().equals(from) && atoms.second().equals(to))
+            || (atoms.first().equals(to) && atoms.second().equals(from));
+        if (same && (bond.argSize() == 1 || each.second().equals(bond.second()))) {
+          return S.True;
+        }
+      }
+      return S.False;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
     }
   }
 

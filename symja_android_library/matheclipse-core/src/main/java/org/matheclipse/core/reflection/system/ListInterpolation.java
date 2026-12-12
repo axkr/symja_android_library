@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -72,6 +73,24 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
       double[] ys = axis(domain, 2, dims[1]);
       if (xs == null || ys == null) {
         return F.NIL;
+      }
+      if (order > Math.min(dims[0], dims[1]) - 1) {
+        // Requested order is too high; order has been reduced to `1`.
+        Errors.printMessage(S.ListInterpolation, "inhr", F.list(
+            F.list(F.ZZ(Math.min(order, dims[0] - 1)), F.ZZ(Math.min(order, dims[1] - 1)))),
+            engine);
+      }
+      if (array.isMatrix() != null && ((IAST) array).forAll(
+          row -> ((IAST) row).forAll(value -> value.isReal() && !value.isInexactNumber()))) {
+        // exact values: the grid properties give the exact grid
+        IExpr exactDomain = argSize >= 2 ? engine.evaluate(ast.arg2()) : F.NIL;
+        IAST exactXs = exactAxis(exactDomain, 1, dims[0], engine);
+        IAST exactYs = exactAxis(exactDomain, 2, dims[1], engine);
+        if (exactXs != null && exactYs != null) {
+          // a new list, without the matrix flag of the input, prints like the other properties
+          return InterpolatingFunctionExpr.newGrid(xs, ys, values, order,
+              F.list(exactXs, exactYs), F.mapList((IAST) array, row -> row));
+        }
       }
       return grid(xs, ys, values, order);
     }
@@ -185,6 +204,36 @@ public class ListInterpolation extends AbstractFunctionOptionEvaluator {
       axis[i] = n == 1 ? min : min + (max - min) * i / (n - 1);
     }
     return axis;
+  }
+
+  /**
+   * The exact coordinates of the <code>n</code> points of axis <code>k</code>, chosen as
+   * {@link #axis(IExpr, int, int)} chooses them; <code>null</code> if the domain isn't exact.
+   */
+  private static IAST exactAxis(IExpr domain, int k, int n, EvalEngine engine) {
+    IExpr min = F.C1;
+    IExpr max = F.ZZ(n);
+    if (domain.isPresent()) {
+      if (!domain.isList() || domain.argSize() < k || !domain.getAt(k).isList()) {
+        return null;
+      }
+      IAST axis = (IAST) domain.getAt(k);
+      if (!axis.forAll(x -> x.isReal() && !x.isInexactNumber())) {
+        return null;
+      }
+      if (axis.argSize() == n && n > 2) {
+        return axis;
+      }
+      if (axis.argSize() != 2) {
+        return null;
+      }
+      min = axis.arg1();
+      max = axis.arg2();
+    }
+    final IExpr from = min;
+    final IExpr to = max;
+    return F.mapRange(0, n, i -> n == 1 ? from
+        : engine.evaluate(F.Plus(from, F.Times(F.Subtract(to, from), F.QQ(i, n - 1)))));
   }
 
   @Override

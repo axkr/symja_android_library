@@ -147,16 +147,17 @@ public class NotationFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testGreaterSlantEqual() {
+    // no built-in meaning and no operator form; the character ⩾ is read as >=
     check("GreaterSlantEqual(3, 2)", //
-        "3⩾2");
+        "GreaterSlantEqual(3,2)");
     check("GreaterSlantEqual(x, 2)", //
-        "x⩾2");
+        "GreaterSlantEqual(x,2)");
   }
 
   @Test
   public void testLessSlantEqual() {
     check("LessSlantEqual(1/2, 0.4, -1)", //
-        "1/2⩽0.4⩽-1");
+        "LessSlantEqual(1/2,0.4,-1)");
   }
 
   @Test

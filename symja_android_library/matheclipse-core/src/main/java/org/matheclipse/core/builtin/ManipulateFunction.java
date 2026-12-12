@@ -17,7 +17,9 @@ import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /**
  * The interactive front end heads: <code>Manipulate</code>, <code>Animate</code>,
- * <code>ListAnimate</code>, <code>Animator</code> and <code>Dynamic</code>.
+ * <code>ListAnimate</code>, <code>Animator</code> and <code>Dynamic</code>, the controller form
+ * <code>ControllerManipulate</code>, which becomes a <code>Manipulate</code>, and
+ * <code>ControlActive</code>, which has a value outside a front end.
  *
  * <p>
  * These stay unevaluated. They describe a widget, and only a front end can show one; the browser
@@ -47,11 +49,16 @@ public class ManipulateFunction {
       S.Animate.setEvaluator(new HeldFrontEndObject());
       S.ListAnimate.setEvaluator(new HeldFrontEndObject());
       S.Animator.setEvaluator(new HeldFrontEndObject());
+      S.ControllerManipulate.setEvaluator(new ControllerManipulate());
       S.Dynamic.setEvaluator(new DynamicObject());
       S.DynamicWrapper.setEvaluator(new DynamicObject());
       S.Refresh.setEvaluator(new Refresh());
       S.Button.setEvaluator(new ButtonObject());
       S.Setting.setEvaluator(new Setting());
+      S.ControlActive.setEvaluator(new ControlActive());
+      // inert box and scene heads which hold (some of) their arguments
+      S.DynamicModuleBox.setAttributes(Attribute.HOLDALL);
+      S.GeometricScene.setAttributes(Attribute.HOLDREST);
     }
   }
 
@@ -242,6 +249,76 @@ public class ManipulateFunction {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_INFINITY;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * <code>ControllerManipulate(expr, {u, umin, umax}, ...)</code> - a <code>Manipulate</code> whose
+   * controls are driven by an external controller: the <code>Manipulate</code> with the options
+   * <code>AppearanceElements -&gt; None</code>, <code>ControllerMethod -&gt; Automatic</code>,
+   * <code>ControlType -&gt; None</code>, <code>Paneled -&gt; False</code> and
+   * <code>SynchronousUpdating -&gt; True</code>, unless the arguments set them.
+   */
+  private static class ControllerManipulate extends AbstractEvaluator {
+
+    @Override
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IASTAppendable manipulate = ast.apply(S.Manipulate).copyAppendable(5);
+      appendDefault(manipulate, S.AppearanceElements, S.None);
+      appendDefault(manipulate, S.ControllerMethod, S.Automatic);
+      appendDefault(manipulate, S.ControlType, S.None);
+      appendDefault(manipulate, S.Paneled, S.False);
+      appendDefault(manipulate, S.SynchronousUpdating, S.True);
+      return manipulate;
+    }
+
+    /** Append <code>option -&gt; value</code> unless one of the arguments sets the option. */
+    private static void appendDefault(IASTAppendable manipulate, ISymbol option, IExpr value) {
+      for (int i = 2; i < manipulate.size(); i++) {
+        IExpr arg = manipulate.get(i);
+        if (arg.isRuleAST() && arg.first() == option) {
+          return;
+        }
+      }
+      manipulate.append(F.Rule(option, value));
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_INFINITY;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.HOLDALL);
+    }
+  }
+
+  /**
+   * <code>ControlActive(act, norm)</code> - <code>act</code> while a control is being dragged,
+   * otherwise <code>norm</code>. An evaluation outside a front end happens while no control moves,
+   * so it is <code>norm</code>.
+   */
+  private static class ControlActive extends AbstractEvaluator {
+
+    @Override
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      return ast.arg2();
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_2_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.HOLDALL);
     }
 
     @Override

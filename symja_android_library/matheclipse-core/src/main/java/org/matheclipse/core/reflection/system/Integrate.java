@@ -44,6 +44,7 @@ import org.matheclipse.core.integrate.ChebyshevIntegration;
 import org.matheclipse.core.integrate.DerivativeDivides;
 import org.matheclipse.core.integrate.DiffUnderIntegral;
 import org.matheclipse.core.integrate.ExponentialPolyLogIntegration;
+import org.matheclipse.core.integrate.GlasserIntegration;
 import org.matheclipse.core.integrate.HolonomicIntegration;
 import org.matheclipse.core.integrate.IntegralTable;
 import org.matheclipse.core.integrate.IntegrateTimeBudget;
@@ -770,13 +771,55 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         IExpr symbolic = engine.evaluate(inSymbol);
         return symbolic.isFreeAST(S.Integrate) ? F.subst(symbolic, dummy, indexed) : F.NIL;
       }
+      if (indexed.isSymbol()
+          && arg1.has(s -> s.isAST(S.Sinc, 2) && !s.first().isFree(indexed), true)) {
+        // Sinc(u) is Sin(u)/u: its removable singularity at u == 0 doesn't change an integral
+        IExpr sinOverU = arg1.replaceAll(s -> s.isAST(S.Sinc, 2) && !s.first().isFree(indexed)
+            ? F.Times(F.Sin(s.first()), F.Power(s.first(), F.CN1))
+            : F.NIL);
+        if (sinOverU.isPresent()) {
+          // the call keeps the options like PrincipalValue
+          IASTMutable call = originalAST.copy();
+          call.set(1, sinOverU);
+          call.set(2, arg2);
+          IExpr value = engine.evaluate(call);
+          if (value.isFreeAST(S.Integrate)) {
+            return value;
+          }
+        }
+      }
+      if (arg2.isList() && arg2.argSize() > 3 && arg2.first().isVariable()) {
+        // {x, a, b, ..., c}: the integral along the path through the points is the sum of the
+        // integrals over its segments; it stays unevaluated if one of them does
+        IAST xList = (IAST) arg2;
+        IASTAppendable sum = F.PlusAlloc(xList.argSize() - 2);
+        for (int i = 2; i < xList.argSize(); i++) {
+          IASTMutable segment = originalAST.copy();
+          segment.set(1, arg1);
+          segment.set(2, F.list(xList.arg1(), xList.get(i), xList.get(i + 1)));
+          IExpr value = engine.evaluate(segment);
+          if (!value.isFreeAST(S.Integrate)) {
+            return F.NIL;
+          }
+          sum.append(value);
+        }
+        return engine.evaluate(sum);
+      }
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {
-          if (xList.arg2().equals(xList.arg3()) && !xList.arg2().isDirectedInfinity()
+          if (xList.arg2().equals(xList.arg3())
+              && (!xList.arg2().isDirectedInfinity() || !arg1.isFree(xList.arg1(), true)
+                  || arg1.isZero())
               && !arg1.isDirectedInfinity() && !arg1.isIndeterminate()) {
-            // an interval of no width, whatever the integrand is
+            // an interval of no width, whatever the integrand is; over {x, Infinity, Infinity} only
+            // an integrand in x, a constant one is c*(Infinity-Infinity)
             return F.C0;
+          }
+          if (xList.arg2().equals(xList.arg3()) && xList.arg2().isDirectedInfinity()) {
+            // a constant over {x, Infinity, Infinity} - the message names the whole constant
+            // Integral of `1` does not converge on `2`.
+            return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
           }
           // Integrate(Derivative(n)[f][x], {x,a,b}) for an unknown function f stays unevaluated,
           // the fundamental theorem of calculus value f(b)-f(a) needs f' to be integrable on [a,b],
@@ -851,6 +894,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             }
             if (pieces.isPresent()) {
               return pieces;
+            }
+            // Integrate(F(x-1/x), {x,-Infinity,Infinity}) is Integrate(F(y), {y,-Infinity,Infinity})
+            IExpr glasser = GlasserIntegration.integrate(arg1, xList.arg1(), xList.arg2(),
+                xList.arg3(), engine);
+            if (glasser.isPresent()) {
+              return glasser;
             }
           }
           // Integrate(f(x), {x,a,b}) by differentiating under the integral sign. Before the
@@ -933,7 +982,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                 && !b.first().isFree(variable)
                     ? F.Piecewise(F.list(F.list(F.C1, b.first())), F.C0)
                     : F.NIL);
-            if (piecewise.isPresent() && piecewise.isFree(S.Boole)) {
+            // a Boole factor free of the variable stays a constant factor
+            if (piecewise.isPresent()
+                && piecewise.isFree(b -> b.isAST(S.Boole) && !b.isFree(variable), true)) {
               IExpr value = engine.evaluate(holdallAST.setAtCopy(1, piecewise));
               if (value.isFree(S.Integrate)) {
                 return value;
@@ -943,7 +994,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
           IExpr temp = engine.evaluate(copy);
-          boolean antiderivative = temp.isFreeAST(h -> h == S.Integrate || h == S.Boole) //
+          // a Boole factor free of the variable is a constant factor of the antiderivative
+          boolean antiderivative = temp.isFreeAST(h -> h == S.Integrate) //
+              && temp.isFree(e -> e.isAST(S.Boole) && !e.isFree(variable), true) //
               && temp.isSpecialsFree();
           if (antiderivative && hasPiecewiseCondition(temp, xList.arg1())) {
             // the antiderivative of each piece jumps where the condition changes: its values at
@@ -1016,6 +1069,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (arg1.equals(x)) {
         // Integrate[x_,x_Symbol] -> x^2 / 2
         return Times(F.C1D2, Power(arg1, F.C2));
+      }
+      IExpr partial = integratePartialDerivative(arg1, x);
+      if (partial.isPresent()) {
+        return partial;
+      }
+      IExpr product = integrateDerivativeOfProduct(arg1, x, engine);
+      if (product.isPresent()) {
+        return product;
       }
       if (arg1.isAST()) {
         final IAST fx = (IAST) arg1;
@@ -3701,6 +3762,19 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         if (solved.isList() && !solved.isFree(S.C, true)) {
           solved = membersOfFamilies((IAST) solved, x, lower, upper, engine);
         }
+        if (solved.isList() && engine.getAssumptions() != null && isNumericOrInfinite(lower)
+            && isNumericOrInfinite(upper) && isPolynomialEquation(eq, x) && !eq.isFree(v -> v.isVariable() && !v.equals(x), true)
+            && hasUndecidedPoint(rootsOf(eq, x, (IAST) solved, engine), x, lower, upper,
+                engine)) {
+          // a root like Sqrt(1-a), which is real for some values of the parameters
+          IExpr condition = noRootBetween(eq, x, lower, upper, engine);
+          if (condition.isNIL() || condition.isFalse()) {
+            return F.NIL;
+          }
+          if (!condition.isTrue() && !poleConditions.contains(condition)) {
+            poleConditions.append(condition);
+          }
+        }
         if (solved.isList()) {
           singularities.appendArgs((IAST) solved);
         }
@@ -3718,7 +3792,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               }
             }
 
-            if (singularPoint.isPresent()) {
+            if (singularPoint.isPresent() && !isNonRealConstant(singularPoint)
+                && isProvedReal(singularPoint, engine)) {
               // Check if lower < singularPoint < upper
               if (engine
                   .evalTrue(F.And(F.Less(lower, singularPoint), F.Less(singularPoint, upper)))) {
@@ -3823,6 +3898,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           return withPoleConditions(realForm(quotient, integrand, engine), poleConditions,
               engine);
         }
+        if (quotient.leafCount() < 200) {
+          // a common factor of the parameters: (b-a)*Pi/(a*b*(b-a)*(a+b)) is undefined at a==b
+          IExpr cancelled = engine.evalQuiet(F.Cancel(quotient));
+          if (cancelled.isPresent() && cancelled.isFree(S.Cancel)
+              && cancelled.leafCount() < quotient.leafCount()) {
+            quotient = cancelled;
+          }
+        }
         return withPoleConditions(quotient, poleConditions, engine);
       }
     }
@@ -3842,6 +3925,100 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return withPoleConditions(realForm(difference, integrand, engine), poleConditions, engine);
   }
 
+  /**
+   * Whether the point is real for all values of its parameters: <code>-Sqrt(1-a)</code> isn't for
+   * <code>a&gt;0</code>, but the comparisons <code>-Infinity&lt;-Sqrt(1-a)&lt;Infinity</code> are
+   * decided as <code>True</code>.
+   */
+  private static boolean isProvedReal(IExpr point, EvalEngine engine) {
+    if (point.isNumericFunction(true)) {
+      return point.isRealResult();
+    }
+    return engine.evalQuiet(F.Refine(F.Element(point, S.Reals))).isTrue();
+  }
+
+  /** The roots of the equation: those found between the bounds, or else all of them. */
+  private static IAST rootsOf(IExpr eq, IExpr x, IAST solved, EvalEngine engine) {
+    if (!solved.isEmpty()) {
+      return solved;
+    }
+    IExpr all = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Solve(eq, x)),
+        MachineProfile.millis(REDUCE_CONDITION_MILLIS));
+    return all.isList() ? (IAST) all : solved;
+  }
+
+  /**
+   * Whether a root of a pole equation depends on parameters such that neither its position inside
+   * or outside of the interval nor that it isn't real is proved: <code>Sqrt(1-a)</code> for
+   * <code>a&gt;0</code>.
+   */
+  private static boolean hasUndecidedPoint(IAST solved, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    for (IExpr solution : solved) {
+      IExpr point = valueOf(solution, x);
+      if (point.isNIL() || point.isNumericFunction(true) || isNonRealConstant(point)) {
+        continue;
+      }
+      if (engine.evalQuiet(F.Refine(F.Element(point, S.Reals))).isFalse()) {
+        continue;
+      }
+      if (isProvedReal(point, engine) && (engine.evalTrue(F.And(F.Less(lower, point),
+          F.Less(point, upper)))
+          || engine.evalTrue(F.Or(F.LessEqual(point, lower), F.GreaterEqual(point, upper))))) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The condition on the parameters under which the polynomial equation <code>eq</code> in
+   * <code>x</code> has no real root between the bounds, refined by the assumptions.
+   *
+   * @return {@link F#NIL} if it isn't found in time
+   */
+  private static @AllowNIL IExpr noRootBetween(IExpr eq, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    IAST parameters = parametersOf(eq, x);
+    if (parameters.isNIL() || parameters.isEmpty()) {
+      return F.NIL;
+    }
+    // a pole at a finite bound makes the integral diverge too
+    IExpr inside = F.And(eq, F.LessEqual(lower, x), F.LessEqual(x, upper));
+    if (lower.isNegativeInfinity() && upper.isInfinity()) {
+      inside = eq;
+    } else if (lower.isNegativeInfinity()) {
+      inside = F.And(eq, F.LessEqual(x, upper));
+    } else if (upper.isInfinity()) {
+      inside = F.And(eq, F.LessEqual(lower, x));
+    }
+    IExpr reduced = TimeLimits.evaluateOrNil(
+        F.Quiet(F.Reduce(F.Not(F.Exists(x, inside)), parameters, S.Reals)),
+        MachineProfile.millis(2000));
+    if (!reduced.isPresent() || !reduced.isFree(S.Reduce, true)) {
+      return F.NIL;
+    }
+    return engine.evalQuiet(F.Refine(reduced));
+  }
+
+  /**
+   * A numeric constant with a nonzero imaginary part, like <code>-I</code> or
+   * <code>(-1)^(1/4)</code>: no point of a real interval.
+   */
+  private static boolean isNonRealConstant(IExpr point) {
+    if (!point.isNumericFunction(true) || point.isRealResult()) {
+      return false;
+    }
+    try {
+      Complex c = point.evalfc();
+      return Math.abs(c.getImaginary()) > 1.0e-12 * (1.0 + c.norm());
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return false;
+    }
+  }
+
   /** Test if a limit of integration is a number or an infinity, free of parameters. */
   private static boolean isNumericOrInfinite(IExpr limit) {
     return limit.isNumericFunction() || limit.isInfinity() || limit.isNegativeInfinity();
@@ -3859,6 +4036,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       EvalEngine engine) {
     if (poleConditions.isEmpty() || value.isNIL()) {
       return value;
+    }
+    if (value.isAST(S.ConditionalExpression, 3)) {
+      // the conditions of the value and of the poles are reduced together
+      IASTAppendable all = poleConditions.copyAppendable();
+      all.append(value.second());
+      return withPoleConditions(value.first(), all, engine);
     }
     IExpr condition = engine.evaluate(F.And(poleConditions.toArray(1)));
     IAST variables = new VariablesSet(condition).getVarList();
@@ -3891,6 +4074,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (condition.isFalse()) {
       // a pole lies between the limits for every value of the parameters
       return F.NIL;
+    }
+    // the value only matters where the condition holds: Sqrt(-1/(2-c)) is 1/Sqrt(-2+c) for c>2
+    final IExpr cond = condition;
+    IExpr refined = TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Simplify(value, cond)), REDUCE_CONDITION_MILLIS);
+    if (refined.isPresent() && refined.isFree(S.Simplify)
+        && refined.leafCount() <= value.leafCount()) {
+      return F.ConditionalExpression(refined, condition);
     }
     return F.ConditionalExpression(value, condition);
   }
@@ -4363,37 +4554,42 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * Two sets of sample values for the parameters, which lie in the intervals the assumptions give
    * them: <code>7/3+k</code> and <code>3/7+k</code> above a lower bound for the <code>k</code>-th
    * one (or below an upper bound), and two inner points of a bounded interval. A sign alone is the
-   * interval above or below <code>0</code>. No parameters give one empty set.
+   * interval above or below <code>0</code>. A parameter without assumptions gets a positive value
+   * in the first set and a negative one in the second: a value for all parameters must hold on both
+   * sides of <code>0</code>. No parameters give one empty set.
    *
-   * @return <code>null</code> if a parameter has no such interval, or it is an integer
+   * @return <code>null</code> if a parameter has assumptions but no such interval, or it is an
+   *         integer
    */
   private static IAST[] sampleRules(IAST parameters, EvalEngine engine) {
     if (parameters.isEmpty()) {
       return new IAST[] {F.CEmptyList};
     }
     IAssumptions assumptions = engine.getAssumptions();
-    if (assumptions == null) {
-      return null;
-    }
     IASTAppendable first = F.ListAlloc(parameters.argSize());
     IASTAppendable second = F.ListAlloc(parameters.argSize());
     for (int k = 1; k <= parameters.argSize(); k++) {
       IExpr p = parameters.get(k);
-      if (assumptions.isInteger(p)) {
+      if (assumptions != null && assumptions.isInteger(p)) {
         return null;
       }
       IExpr lower;
       IExpr upper;
-      IAST data = assumptions.intervalData(p);
+      IAST data = assumptions == null ? F.NIL : assumptions.intervalData(p);
       if (data.isPresent() && data.argSize() == 1 && data.arg1().isAST(S.List, 5)) {
         lower = data.arg1().first();
         upper = ((IAST) data.arg1()).arg4();
-      } else if (assumptions.isPositive(p)) {
+      } else if (assumptions != null && assumptions.isPositive(p)) {
         lower = F.C0;
         upper = F.CInfinity;
-      } else if (assumptions.isNegative(p)) {
+      } else if (assumptions != null && assumptions.isNegative(p)) {
         lower = F.CNInfinity;
         upper = F.C0;
+      } else if (assumptions == null || (!assumptions.hasRelations()
+          && !assumptions.isNonNegative(p) && !assumptions.isNonPositive(p))) {
+        first.append(F.Rule(p, F.QQ(7 + 3 * (k - 1), 3)));
+        second.append(F.Rule(p, F.QQ(-3 - 7 * (k - 1), 7)));
+        continue;
       } else {
         return null;
       }
@@ -4632,6 +4828,94 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       // https://github.com/RuleBasedIntegration/Rubi/issues/12
       return F.Integrate(F.TrigToExp(arg1).eval(engine), x)//
           .eval(engine);
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The antiderivative of a partial derivative <code>Derivative(n1,...,nm)[f][a1,...,am]</code> in
+   * <code>x</code>, where exactly one argument <code>aj</code> is <code>x</code> with an order
+   * <code>nj &gt; 0</code> and the other arguments and <code>f</code> are free of <code>x</code>:
+   * the same derivative with the order <code>nj - 1</code>.
+   *
+   * @return {@link F#NIL} if <code>expr</code> is no such derivative
+   */
+  private static @AllowNIL IExpr integratePartialDerivative(IExpr expr, IExpr x) {
+    final IAST[] derivative = expr.isDerivative();
+    if (derivative == null || derivative[2] == null) {
+      return F.NIL;
+    }
+    final IAST orders = derivative[0];
+    final IAST function = derivative[1];
+    final IAST call = derivative[2];
+    if (!function.isAST1() || !function.first().isFree(x, true)
+        || orders.argSize() != call.argSize()) {
+      return F.NIL;
+    }
+    int position = -1;
+    for (int i = 1; i < call.size(); i++) {
+      final IExpr arg = call.get(i);
+      if (arg.equals(x)) {
+        if (position > 0) {
+          return F.NIL;
+        }
+        position = i;
+      } else if (!arg.isFree(x, true)) {
+        return F.NIL;
+      }
+    }
+    if (position < 0 || !orders.get(position).isInteger()
+        || !((IInteger) orders.get(position)).isPositive()) {
+      return F.NIL;
+    }
+    final IASTMutable lowered = orders.copy();
+    lowered.set(position, orders.get(position).dec());
+    return call.apply(F.unaryAST1(lowered, function.first()));
+  }
+
+  /**
+   * The antiderivative of a sum which is the derivative of a product with an undefined function,
+   * <code>g'(x)*k(x) + g(x)*k'(x)</code> is the derivative of <code>g(x)*k(x)</code>. A candidate
+   * replaces one derivative factor of a term by its antiderivative; a candidate, or the sum of all
+   * of them, whose derivative is the integrand is the result.
+   *
+   * @return {@link F#NIL} if no candidate fits
+   */
+  private static @AllowNIL IExpr integrateDerivativeOfProduct(IExpr integrand, IExpr x,
+      EvalEngine engine) {
+    if (!integrand.isPlus() || integrand.argSize() > 8) {
+      return F.NIL;
+    }
+    final java.util.Set<IExpr> candidates = new java.util.LinkedHashSet<IExpr>();
+    for (IExpr term : (IAST) integrand) {
+      final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+      for (int i = 1; i < factors.size(); i++) {
+        final IExpr factor = factors.get(i);
+        final IAST[] derivative = factor.isDerivative();
+        if (derivative == null || derivative[2] == null || !derivative[1].isAST1()
+            || !derivative[1].first().isSymbol() || derivative[1].first().isBuiltInSymbol()) {
+          continue;
+        }
+        final IExpr antiderivative = integratePartialDerivative(factor, x);
+        if (antiderivative.isPresent()) {
+          candidates.add(engine.evaluate(factors.setAtCopy(i, antiderivative).oneIdentity1()));
+        }
+      }
+    }
+    if (candidates.isEmpty() || candidates.size() > 8) {
+      return F.NIL;
+    }
+    final java.util.List<IExpr> tries = new java.util.ArrayList<IExpr>(candidates);
+    if (candidates.size() > 1) {
+      tries.add(F.Plus(candidates.toArray(new IExpr[0])));
+    }
+    for (IExpr candidate : tries) {
+      engine.checkTimeLimit();
+      final IExpr difference =
+          engine.evaluate(F.Expand(F.Subtract(F.D(candidate, x), integrand)));
+      if (difference.isZero()) {
+        return engine.evaluate(candidate);
+      }
     }
     return F.NIL;
   }

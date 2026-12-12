@@ -152,13 +152,48 @@ public class ColorFunctionsTest extends AbstractTestCase {
     check("ImageData(ColorReplace(Image({{{1.0,0.0,0.0},{0.0,0.0,1.0}}}),"
         + "RGBColor(1.0,0.0,0.0)->RGBColor(0.0,1.0,0.0)),\"Byte\")", //
         "{{{0,255,0},{0,0,255}}}");
+    // the tolerance is a colour distance: 0.15 reaches a near red, 0.01 doesn't
+    check("ImageData(ColorReplace(Image({{{0.9,0.05,0.05},{0.0,0.0,1.0}}}),"
+        + "RGBColor(1.0,0.0,0.0)->RGBColor(0.0,1.0,0.0),0.15),\"Byte\")", //
+        "{{{0,255,0},{0,0,255}}}");
+    check("ImageData(ColorReplace(Image({{{0.9,0.05,0.05},{0.0,0.0,1.0}}}),"
+        + "RGBColor(1.0,0.0,0.0)->RGBColor(0.0,1.0,0.0),0.01),\"Byte\")", //
+        "{{{230,13,13},{0,0,255}}}");
   }
 
-  /** CIE76 measures in a space whose lightness axis runs from 0 to 100. */
+  /**
+   * The distance in L*a*b* relative to D50, where black and white are 1.0 apart; CIE76 is the
+   * Euclidean distance.
+   */
   @Test
   public void colorDistanceIsTheCie76Difference() {
-    check("ColorDistance(RGBColor(0.0,0.0,0.0),RGBColor(1.0,1.0,1.0))", "100.0");
+    check("ColorDistance(RGBColor(0.0,0.0,0.0),RGBColor(1.0,1.0,1.0))", "1.0");
     check("ColorDistance(RGBColor(1.0,0.0,0.0),RGBColor(1.0,0.0,0.0))", "0.0");
+    check("ColorDistance(GrayLevel(0.25),GrayLevel(0.75))", "0.504485");
+    // a list of colours threads, a bare number is no colour
+    check("ColorDistance({RGBColor(0.0,0.0,0.0),RGBColor(1.0,1.0,1.0)},RGBColor(0.0,0.0,0.0))",
+        "{0.0,1.0}");
+    check("ColorDistance(RGBColor(1.0,1.0,1.0),{RGBColor(1.0,1.0,1.0),RGBColor(0.0,0.0,0.0)})",
+        "{0.0,1.0}");
+    check("ColorDistance(3,RGBColor(1.0,0.0,0.0))", "ColorDistance(3,RGBColor(1.0,0.0,0.0))");
+  }
+
+  /** The distance functions CIE76, CIE94 and CIE2000. */
+  @Test
+  public void colorDistanceFunctions() {
+    check("ColorDistance(RGBColor(0.1,0.5,0.3),RGBColor(0.6,0.2,0.4),DistanceFunction->\"CIE76\")",
+        "0.895173");
+    check("ColorDistance(RGBColor(0.1,0.5,0.3),RGBColor(0.6,0.2,0.4),DistanceFunction->\"CIE94\")",
+        "0.546619");
+    check(
+        "ColorDistance(RGBColor(0.1,0.5,0.3),RGBColor(0.6,0.2,0.4),DistanceFunction->\"CIE2000\")",
+        "0.645211");
+    // pixels are measured like colours
+    check("ImageData(ColorDistance(Image({{{0.6,0.2,0.4}}}),RGBColor(0.1,0.5,0.3),"
+        + "DistanceFunction->\"CIE2000\"))", "{{0.647059}}");
+    // a distance function which is not known
+    check("ColorDistance(RGBColor(0.1,0.5,0.3),RGBColor(0.6,0.2,0.4),DistanceFunction->\"X\")",
+        "ColorDistance(RGBColor(0.1,0.5,0.3),RGBColor(0.6,0.2,0.4),DistanceFunction->X)");
   }
 
   /** Against an image it gives a greyscale picture of the distance, scaled into 0...1. */

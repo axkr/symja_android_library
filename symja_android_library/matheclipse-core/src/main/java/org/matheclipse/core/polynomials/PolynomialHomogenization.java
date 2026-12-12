@@ -269,6 +269,103 @@ public class PolynomialHomogenization {
    */
   private final boolean isFactorTrigOption;
 
+  /**
+   * The largest number of terms, estimated by {@link #expandedTrigTerms(IExpr)}, for which the
+   * trigonometric functions are rewritten with expanded angles. Above it the functions stay
+   * kernels of their own: the expanded form of <code>Tan(a+b)^3*Tan(c)^3</code> and its
+   * cancellations run into millions of leaves.
+   */
+  private static final long MAX_EXPANDED_TRIG_TERMS = 2000L;
+
+  /**
+   * An estimate of the number of terms of <code>expr</code> after <code>TrigExpand</code> and
+   * <code>ExpandAll</code>, which doesn't build the expansion: a sum adds the terms of its
+   * summands, a product multiplies them, an integer power raises them to its absolute value, and
+   * a trigonometric function of a sum of <code>k</code> multiples <code>c_i*u_i</code> counts
+   * <code>2^(k-1)*|c_1|*...*|c_k|</code> terms. Other functions are single kernels, which count as
+   * many terms as the largest expansion inside them, since their arguments are expanded too.
+   *
+   * @return the estimate, at most {@link Long#MAX_VALUE}
+   */
+  static long expandedTrigTerms(IExpr expr) {
+    if (expr.isPlus()) {
+      long sum = 0L;
+      for (IExpr arg : (IAST) expr) {
+        sum = saturatedAdd(sum, expandedTrigTerms(arg));
+      }
+      return sum;
+    }
+    if (expr.isTimes()) {
+      long product = 1L;
+      for (IExpr arg : (IAST) expr) {
+        product = saturatedMultiply(product, expandedTrigTerms(arg));
+      }
+      return product;
+    }
+    if (expr.isPower()) {
+      long base = expandedTrigTerms(expr.base());
+      int exponent = expr.exponent().toIntDefault();
+      if (F.isPresent(exponent) && base > 1L) {
+        // base >= 2 saturates after at most 63 factors
+        long power = 1L;
+        for (int i = Math.abs(exponent); i > 0 && power < Long.MAX_VALUE; i--) {
+          power = saturatedMultiply(power, base);
+        }
+        return power;
+      }
+      return Math.max(base, expandedTrigTerms(expr.exponent()));
+    }
+    if (expr.isAST1() && (expr.isTrigFunction() || expr.isHyperbolicFunction())) {
+      IExpr arg = expr.first();
+      long terms = 1L;
+      int summands = 1;
+      if (arg.isPlus()) {
+        summands = arg.argSize();
+        for (IExpr summand : (IAST) arg) {
+          terms = saturatedMultiply(terms, angleMultiple(summand));
+        }
+      } else {
+        terms = angleMultiple(arg);
+      }
+      for (int i = 1; i < summands && terms < Long.MAX_VALUE; i++) {
+        terms = saturatedMultiply(terms, 2L);
+      }
+      return terms;
+    }
+    if (expr.isAST()) {
+      long largest = 1L;
+      for (IExpr arg : (IAST) expr) {
+        largest = Math.max(largest, expandedTrigTerms(arg));
+      }
+      return largest;
+    }
+    return 1L;
+  }
+
+  /**
+   * The absolute value of the integer factor of <code>c*u</code>, or <code>1</code>. A constant
+   * summand of the angle doesn't multiply the terms.
+   */
+  private static long angleMultiple(IExpr summand) {
+    if (summand.isTimes() && summand.first().isInteger()) {
+      long value = ((IInteger) summand.first()).toLongDefault(Long.MAX_VALUE);
+      return value == Long.MIN_VALUE ? Long.MAX_VALUE : Math.max(1L, Math.abs(value));
+    }
+    return 1L;
+  }
+
+  private static long saturatedAdd(long a, long b) {
+    long sum = a + b;
+    return sum < 0L ? Long.MAX_VALUE : sum;
+  }
+
+  private static long saturatedMultiply(long a, long b) {
+    if (a == 0L || b == 0L) {
+      return 0L;
+    }
+    return a > Long.MAX_VALUE / b ? Long.MAX_VALUE : a * b;
+  }
+
   private final EvalEngine engine;
 
   /**
@@ -378,7 +475,8 @@ public class PolynomialHomogenization {
     if (!isFactorTrigOption) {
       return expr;
     }
-    if (!expr.isFree(x -> x.isCos() || x.isSin(), false)) {
+    if (!expr.isFree(x -> x.isCos() || x.isSin(), false)
+        && expandedTrigTerms(expr) <= MAX_EXPANDED_TRIG_TERMS) {
       expr = new CosSinTransform().applyGlobal(expr, engine);
       return F.evalExpandAll(expr, engine);
     }

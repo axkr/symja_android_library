@@ -411,6 +411,10 @@ public final class SingletonPreprocessor extends Preprocessor {
           rowLbSum[i] = new LpUtils.SumWithOneMissing(false);
           rowUbSum[i] = new LpUtils.SumWithOneMissing(true);
         }
+      } else {
+        // The cached sums were invalidated: start again from empty sums.
+        rowLbSum[e.row] = new LpUtils.SumWithOneMissing(false);
+        rowUbSum[e.row] = new LpUtils.SumWithOneMissing(true);
       }
       rowSumIsCached[e.row] = true;
       rowLbSum[e.row].add(cstLowerBound);
@@ -458,6 +462,11 @@ public final class SingletonPreprocessor extends Preprocessor {
       if (status == ProblemStatus.INFEASIBLE_OR_UNBOUNDED) {
         return false;
       }
+      // Relaxing the variable bound makes one constraint bound infinite in
+      // deleteSingletonColumnInEquality(), so the cached sums are stale if both bounds were finite.
+      if (LpTypes.isFinite(cstLowerBound) && LpTypes.isFinite(cstUpperBound)) {
+        rowSumIsCached[e.row] = false;
+      }
       lp.setVariableBounds(e.col, lp.variableLowerBounds()[e.col], LpTypes.INFINITY);
     }
     if (cost > 0.0 && isSmallerWithinPreprocessorZeroTolerance(lp.variableLowerBounds()[e.col],
@@ -479,6 +488,10 @@ public final class SingletonPreprocessor extends Preprocessor {
       }
       if (status == ProblemStatus.INFEASIBLE_OR_UNBOUNDED) {
         return false;
+      }
+      // Same remark as above for a lower bounded variable.
+      if (LpTypes.isFinite(cstLowerBound) && LpTypes.isFinite(cstUpperBound)) {
+        rowSumIsCached[e.row] = false;
       }
       lp.setVariableBounds(e.col, -LpTypes.INFINITY, lp.variableUpperBounds()[e.col]);
     }

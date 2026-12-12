@@ -1372,19 +1372,20 @@ public class MainTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testSystem118() {
     check("a==a==a", "True");
-    check("3*x==6", "x==2");
-    check("-3*x==6", "x==-2");
-    check("3+x==6", "x==3");
-    check("-3+x==6", "x==9");
+    // Equal keeps both sides: 3*x==6 isn't x==2 modulo 3
+    check("3*x==6", "3*x==6");
+    check("-3*x==6", "-3*x==6");
+    check("3+x==6", "3+x==6");
+    check("-3+x==6", "-3+x==6");
   }
 
   @Test
   public void testSystem119() {
     check("a!=b!=a", "a!=b!=a");
-    check("3*x!=6", "x!=2");
-    check("-3*x!=6", "x!=-2");
-    check("3+x!=6", "x!=3");
-    check("-3+x!=6", "x!=9");
+    check("3*x!=6", "3*x!=6");
+    check("-3*x!=6", "-3*x!=6");
+    check("3+x!=6", "3+x!=6");
+    check("-3+x!=6", "-3+x!=6");
   }
 
   @Test

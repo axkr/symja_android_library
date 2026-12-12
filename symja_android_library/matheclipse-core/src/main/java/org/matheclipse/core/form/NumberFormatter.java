@@ -289,7 +289,14 @@ public class NumberFormatter {
       return null;
     }
     int precision = (int) Math.min(value.precision(), Integer.MAX_VALUE);
-    return format(decimal, significantDigits(significantFigures, precision), true);
+    // an arbitrary precision number is known to the digits the wrapper asks for, up to its own
+    // precision: they are all shown, NumberForm(N(-7, 20), 4) is -7.000 and
+    // NumberForm(N(1/4, 25), 30) has 25 digits, while NumberForm(-7., 4) is -7.
+    int digits = significantDigits(significantFigures, precision);
+    if (precision > 0) {
+      digits = Math.min(digits, precision);
+    }
+    return format(decimal, digits, true, true, totalDigits > 0);
   }
 
   /**
@@ -344,6 +351,16 @@ public class NumberFormatter {
    */
   private FormattedNumber format(BigDecimal value, int significantFigures, boolean approximate,
       boolean point) {
+    return format(value, significantFigures, approximate, point, false);
+  }
+
+  /**
+   * @param point whether a number without fraction digits shows the decimal point
+   * @param keepZeros whether a mantissa rounded to <code>significantFigures</code> keeps its
+   *        trailing zeros
+   */
+  private FormattedNumber format(BigDecimal value, int significantFigures, boolean approximate,
+      boolean point, boolean keepZeros) {
     boolean negative = value.signum() < 0;
     BigDecimal abs = value.abs();
 
@@ -374,6 +391,10 @@ public class NumberFormatter {
     } else if (fractionDigits < 0 && significantFigures > 0) {
       mantissa = mantissa.round(new MathContext(significantFigures, RoundingMode.HALF_UP));
       mantissa = stripTrailingZeros(mantissa);
+      if (keepZeros && mantissa.signum() != 0 && mantissa.precision() < significantFigures) {
+        mantissa = mantissa.setScale(
+            Math.max(0, mantissa.scale() + significantFigures - mantissa.precision()));
+      }
     }
 
     String plain = mantissa.abs().toPlainString();

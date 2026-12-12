@@ -28,6 +28,9 @@ import org.matheclipse.core.interfaces.IExpr;
  * <li><code>{"MultipartiteLayout", "VertexPartition" -&gt; {n1, n2, ...}}</code> and
  * <code>"BipartiteEmbedding"</code>;</li>
  * <li><code>"SpiralEmbedding"</code>, <code>{"RadialEmbedding", "RootVertex" -&gt; v}</code>;</li>
+ * <li><code>"PlanarEmbedding"</code>: straight edges without crossings for a planar graph;</li>
+ * <li><code>"TutteEmbedding"</code>: the same drawing, a connected graph with its outer face on the
+ * unit circle;</li>
  * <li><code>"LayeredEmbedding"</code>, <code>"LayeredDigraphEmbedding"</code> with the sub-options
  * <code>"RootVertex"</code> and <code>"Orientation"</code>.</li>
  * </ul>
@@ -219,6 +222,10 @@ public final class GraphLayouts {
       }
       case "SpiralEmbedding":
         return n < 2 ? automatic() : spiral();
+      case "PlanarEmbedding":
+        return planarPieces(false);
+      case "TutteEmbedding":
+        return planarPieces(true);
       case "RadialEmbedding": {
         IExpr root = subOption(spec, "RootVertex");
         return radialPieces(root.isPresent() && index.containsKey(root) ? index.get(root) : -1,
@@ -1419,6 +1426,57 @@ public final class GraphLayouts {
    * @param root the root of its piece or <code>-1</code>; every other piece hangs from its centre
    * @param layerSizeFunction the function or {@link F#NIL}
    */
+  /**
+   * Every connected piece drawn with straight edges which don't cross, scaled to a root mean square
+   * edge length of 1, the pieces packed as in {@link #packPieces(List, double[][], double[][])}.
+   *
+   * @param unitCircle keep a connected graph as it is drawn, its outer face on the unit circle
+   * @return <code>null</code> if the graph isn't planar
+   */
+  private double[][] planarPieces(boolean unitCircle) {
+    List<int[]> pieces = components();
+    double[][] points = new double[n][];
+    double[][] sizes = new double[pieces.size()][];
+    for (int i = 0; i < pieces.size(); i++) {
+      EvalEngine.get().checkTimeLimit();
+      int[] piece = pieces.get(i);
+      GraphLayouts layouts = piece(piece);
+      double[][] piecePoints = PlanarEmbedding.coordinates(piece.length, layouts.edges);
+      if (piecePoints == null) {
+        return null;
+      }
+      if (unitCircle && pieces.size() == 1) {
+        for (int k = 0; k < piece.length; k++) {
+          points[piece[k]] = piecePoints[k];
+        }
+        return points;
+      }
+      double squares = 0.0;
+      for (int[] e : layouts.edges) {
+        double dx = piecePoints[e[0]][0] - piecePoints[e[1]][0];
+        double dy = piecePoints[e[0]][1] - piecePoints[e[1]][1];
+        squares += dx * dx + dy * dy;
+      }
+      double scale = squares > 0.0 ? Math.sqrt(layouts.edges.size() / squares) : 1.0;
+      double minX = Double.POSITIVE_INFINITY;
+      double minY = Double.POSITIVE_INFINITY;
+      for (double[] p : piecePoints) {
+        minX = Math.min(minX, p[0]);
+        minY = Math.min(minY, p[1]);
+      }
+      double width = 0.0;
+      double height = 0.0;
+      for (int k = 0; k < piece.length; k++) {
+        double[] p = {(piecePoints[k][0] - minX) * scale, (piecePoints[k][1] - minY) * scale};
+        points[piece[k]] = p;
+        width = Math.max(width, p[0]);
+        height = Math.max(height, p[1]);
+      }
+      sizes[i] = new double[] {width, height};
+    }
+    return pieces.size() == 1 ? points : packPieces(pieces, sizes, points);
+  }
+
   private double[][] radialPieces(int root, IExpr layerSizeFunction) {
     List<int[]> pieces = n > MAX_LAYERED_VERTICES ? null : components();
     if (pieces == null || pieces.size() == 1) {

@@ -37,6 +37,13 @@ public class PageRankCentrality extends AbstractFunctionEvaluator {
     if (n == 0) {
       return F.CEmptyList;
     }
+    // the targets of the edges of each vertex; a self-loop passes no rank on
+    final int[][] targets = new int[n][];
+    for (int u = 0; u < n; u++) {
+      final int vertex = u;
+      targets[u] = java.util.Arrays.stream(view.out[u]).map(e -> view.other(e, vertex))
+          .filter(v -> v != vertex).toArray();
+    }
     double[] x = new double[n];
     double[] y = new double[n];
     java.util.Arrays.fill(x, 1.0 / n);
@@ -44,14 +51,14 @@ public class PageRankCentrality extends AbstractFunctionEvaluator {
       double dangling = 0.0;
       java.util.Arrays.fill(y, 0.0);
       for (int u = 0; u < n; u++) {
-        int out = view.out[u].length;
+        int out = targets[u].length;
         if (out == 0) {
           dangling += x[u];
           continue;
         }
         double share = x[u] / out;
-        for (int e : view.out[u]) {
-          y[view.other(e, u)] += share;
+        for (int v : targets[u]) {
+          y[v] += share;
         }
       }
       double base = (alpha * dangling + (1.0 - alpha)) / n;
