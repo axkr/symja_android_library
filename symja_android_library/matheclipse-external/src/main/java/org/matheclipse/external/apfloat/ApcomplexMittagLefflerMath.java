@@ -239,7 +239,9 @@ public class ApcomplexMittagLefflerMath
     private static double logGamma(double x)
     {
         double shift = 0.0;
-        while (x < 8.0)
+        // shift x up to at least 8 with the recurrence Γ(x) = Γ(x + 1) / x
+        int steps = x < 8.0 ? (int) Math.ceil(8.0 - x) : 0;
+        for (int k = 0; k < steps; k++)
         {
             shift -= Math.log(x);
             x += 1.0;

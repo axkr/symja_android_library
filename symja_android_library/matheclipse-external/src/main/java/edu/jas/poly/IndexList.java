@@ -72,7 +72,7 @@ public class IndexList implements MonoidElem<IndexList> {
             if (s != 0) {
                 throw new IllegalArgumentException("inconsistent: s = " + s + ", v = null");
             }
-            val = v;
+            val = null;
             sign = 0; // only when exception deactivated
         } else {
             val = Arrays.copyOf(v, v.length);
