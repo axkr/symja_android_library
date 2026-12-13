@@ -340,7 +340,8 @@ public class ToRadicals extends AbstractFunctionEvaluator {
 
           final long varDegree = polynomial.degree(0);
           if (polynomial.isConstant()) {
-            return F.CEmptyList;
+            // a constant has no roots: Root(2&, 1) stays unevaluated
+            return F.NIL;
           }
           // A reducible polynomial is resolved factor by factor: the roots of an irreducible
           // factor of degree <= maxDegree have a radical form even when the product doesn't -

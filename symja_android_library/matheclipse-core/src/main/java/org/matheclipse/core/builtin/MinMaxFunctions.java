@@ -1210,6 +1210,11 @@ public class MinMaxFunctions {
         }
 
         if (domain == S.Complexes) {
+          if (ast.isAST(S.Surd, 3)) {
+            // the real root is no analytic function of a complex argument anywhere
+            conditions.add(S.True);
+            return;
+          }
           if (ast.isPower()) {
             // Base^Exponent
             IExpr base = ast.base();
@@ -1326,13 +1331,17 @@ public class MinMaxFunctions {
         } else {
           // Logic for Reals (simplified)
           if (ast.isPower()) {
-            IExpr base = ast.base();
+            // the real root Surd(u, n) is zero where its radicand is
+            IExpr base = ast.base().isAST(S.Surd, 3) ? ast.base().first() : ast.base();
             IExpr exponent = ast.exponent();
             if (exponent.isNegative()) {
               conditions.add(F.Equal(base, F.C0));
             } else if (!exponent.isInteger()) {
               conditions.add(F.Equal(base, F.C0));
             }
+          } else if (ast.isAST(S.Surd, 3)) {
+            // the real root has an infinite derivative where its radicand is zero, as u^(1/n) has
+            conditions.add(F.Equal(ast.first(), F.C0));
           }
 
           if (ast.argSize() == 1) {

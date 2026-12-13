@@ -109,16 +109,39 @@ public class RootSum extends AbstractFunctionEvaluator {
       // explicit roots defeats its purpose: the radicals only exist for degree <= 4, they are far
       // larger than the RootSum, and Sum_i Log(x + r_i) is not equal to Log(Product_i (x + r_i)) on
       // the principal branch anyway. Use Normal(RootSum(...)) to expand over the roots on demand.
-      return F.NIL;
+      return evaluatedSummand(ast, form, engine);
     }
 
-    if (!hasParameters(F.List(px, qx), r, engine)) {
-      // Variables doesn't count a kernel like E^x as a parameter, so the summand would go to the
-      // parameter free algorithm below, whose extended GCD expands the kernel without end. With a
-      // parameter that Variables sees, the coefficient algorithm below already takes care of it.
-      IAST kernels = parameterKernels(F.List(px, qx), r, engine);
-      if (kernels.argSize() > 0) {
-        return sumWithKernelsAsSymbols(px, qx, r, kernels, engine);
+    // Variables doesn't count a kernel like E^x as a parameter, so the summand would go to the
+    // parameter free algorithm below, whose extended GCD expands the kernel without end. A kernel
+    // of a variable, like (1+x)^(1/10) in the derivative of a RootSum of Log((1+x)^(1/10)-#), is a
+    // parameter of the coefficient algorithm, whose solve puts its powers over common denominators
+    // again and again: as a symbol it is a polynomial parameter.
+    IAST kernels = parameterKernels(F.List(px, qx), r, engine);
+    if (kernels.argSize() > 0) {
+      IExpr sum = sumWithKernelsAsSymbols(px, qx, r, kernels, engine);
+      if (sum.isPresent() || !hasParameters(F.List(px, qx), r, engine)) {
+        return sum;
+      }
+      // with a parameter which Variables sees the coefficient algorithm below takes the kernels
+    }
+
+    // the sum is linear: a factor of the summand which is free of the root variable is a factor of
+    // the sum. Without it the summand may have a single parameter, which the residue algorithm
+    // below sums in closed form, where the general solve over the parameters is slow.
+    IExpr contentA = parameterContent(ax, r, engine);
+    IExpr contentB = parameterContent(bx, r, engine);
+    if (contentA.isPresent() || contentB.isPresent()) {
+      IExpr numerator = contentA.isPresent() ? engine.evaluate(F.Cancel(F.Divide(ax, contentA))) : ax;
+      IExpr denominator =
+          contentB.isPresent() ? engine.evaluate(F.Cancel(F.Divide(bx, contentB))) : bx;
+      if (numerator.isPolynomial(F.list(r)) && denominator.isPolynomial(F.list(r))) {
+        IExpr sum = engine.evaluate(F.RootSum(F.Function(F.List(r), px),
+            F.Function(F.List(r), F.Divide(numerator, denominator))));
+        if (!sum.isAST(S.RootSum)) {
+          return F.Times(contentA.orElse(F.C1), F.Power(contentB.orElse(F.C1), F.CN1), sum);
+        }
+        // the algorithms below get the summand with its content
       }
     }
 
@@ -457,6 +480,65 @@ public class RootSum extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     return engine.evaluate(sum.replaceAll(back).orElse(sum));
+  }
+
+  /**
+   * The {@code RootSum} with the arithmetic in its summand function evaluated: a substitution into
+   * the held body of {@code Log((2+1*x^1)^(1/14)-#1)&} leaves the term {@code (2+1*x^1)^(1/14)},
+   * which evaluates to {@code (2+x)^(1/14)}. Only sums, products and powers free of the slot are
+   * evaluated: a function of the slot, like {@code Length(#1)}, has its value at each root only.
+   *
+   * @return {@link F#NIL} if there is no such term to evaluate
+   */
+  private static @AllowNIL IExpr evaluatedSummand(IAST ast, IExpr form, EvalEngine engine) {
+    if (!form.isFunction() || form.argSize() != 1) {
+      return F.NIL;
+    }
+    IExpr held = form.first();
+    IExpr body = F.subst(held, e -> {
+      if (e.isAST() && (e.isPlus() || e.isTimes() || e.isPower()) && isArithmetic(e)) {
+        IExpr value = engine.evalQuiet(e);
+        return value.equals(e) ? F.NIL : value;
+      }
+      return F.NIL;
+    });
+    if (body.equals(held)) {
+      return F.NIL;
+    }
+    return F.RootSum(ast.arg1(), F.Function(body));
+  }
+
+  /** Whether every subexpression of <code>expr</code> is an atom, a sum, a product or a power. */
+  private static boolean isArithmetic(IExpr expr) {
+    return !expr.has(e -> e.isAST() && !e.isPlus() && !e.isTimes() && !e.isPower(), false);
+  }
+
+  /**
+   * The greatest common divisor of the coefficients of the polynomial <code>poly</code> in
+   * <code>r</code>, if it has a parameter: <code>k</code> of <code>4*k+3*k*r</code>.
+   *
+   * @return {@link F#NIL} if the content is a number
+   */
+  private static @AllowNIL IExpr parameterContent(IExpr poly, ISymbol r, EvalEngine engine) {
+    if (poly.isFree(r) || poly.isNumber()) {
+      return F.NIL;
+    }
+    IExpr coefficients = engine.evaluate(F.CoefficientList(poly, r));
+    if (!coefficients.isList() || coefficients.argSize() < 2) {
+      return F.NIL;
+    }
+    IASTAppendable gcd = F.ast(S.PolynomialGCD, coefficients.argSize());
+    for (IExpr coefficient : (IAST) coefficients) {
+      if (!coefficient.isZero()) {
+        gcd.append(coefficient);
+      }
+    }
+    IExpr content = gcd.argSize() == 1 ? gcd.arg1() : engine.evaluate(gcd);
+    if (content.isNumber() || content.isAST(S.PolynomialGCD)
+        || content.isFree(x -> x.isSymbol() && !((ISymbol) x).isConstantAttribute(), true)) {
+      return F.NIL;
+    }
+    return content;
   }
 
   /**

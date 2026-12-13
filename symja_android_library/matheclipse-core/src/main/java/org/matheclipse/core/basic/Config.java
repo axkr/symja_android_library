@@ -638,6 +638,13 @@ public class Config {
   public static boolean INTEGRATE_ALGORITHM_SURD_RATIONALIZATION = true;
 
   /**
+   * Enable the stage of <code>Integrate()</code> which integrates the real roots
+   * <code>Surd(u, n)</code> of radicands in the integration variable as the radicals
+   * <code>u^(1/n)</code>, and writes the answer in the real roots again.
+   */
+  public static boolean INTEGRATE_ALGORITHM_SURD_RADICAL = true;
+
+  /**
    * Enable the primitive-monomial (Log tower) Risch stage in <code>Integrate()</code>: partial
    * fractions in the monomial plus the logarithmic-derivative test for its simple poles.
    */

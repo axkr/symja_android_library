@@ -5258,6 +5258,51 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Write each real root <code>Surd(u, n)</code> of a radicand <code>u</code> in the limit variable
+   * as the radical it equals on the side of the approach: <code>u^(1/n)</code> where
+   * <code>u</code> is positive, <code>-(-u)^(1/n)</code> where it is negative and <code>n</code> is
+   * odd. The series of the radical is known, the one of <code>Surd</code> at a zero of its radicand
+   * isn't. A two sided limit rewrites only a root whose radicand is not zero at the limit point.
+   *
+   * @return {@link F#NIL} if no root is rewritten
+   */
+  private static @AllowNIL IExpr rewriteSurdForDirection(IExpr expr, IExpr variable, Direction direction,
+      IExpr limitValue, EvalEngine engine) {
+    if (!variable.isSymbol() || !limitValue.isRealResult() || !limitValue.isNumericFunction()) {
+      return F.NIL;
+    }
+    final ISymbol x = (ISymbol) variable;
+    IExpr rewritten = F.subst(expr, y -> {
+      if (!y.isAST(S.Surd, 3) || y.first().isFree(x, true) || !y.second().isInteger()) {
+        return F.NIL;
+      }
+      final IExpr radicand = y.first();
+      final int n = y.second().toIntDefault();
+      if (n < 2) {
+        return F.NIL;
+      }
+      int sign;
+      if (direction == Direction.TWO_SIDED) {
+        IExpr value = engine.evalQuiet(F.N(F.subst(radicand, x, limitValue)));
+        if (!value.isReal() || value.isZero()) {
+          return F.NIL;
+        }
+        sign = value.isNegative() ? -1 : 1;
+      } else {
+        sign = signViaApproach(radicand, x, limitValue, direction, engine);
+      }
+      if (sign > 0) {
+        return F.Power(radicand, F.QQ(1, n));
+      }
+      if (sign < 0 && (n & 1) == 1) {
+        return F.Negate(F.Power(F.Negate(radicand), F.QQ(1, n)));
+      }
+      return F.NIL;
+    });
+    return rewritten.equals(expr) ? F.NIL : rewritten;
+  }
+
+  /**
    * Rewrite <code>Sqrt(f^2)</code> as <code>Abs(f)</code>, which is the same function for a real
    * <code>f</code> but the form the limit machinery reasons about correctly.
    *
@@ -6513,6 +6558,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         IExpr rewritten = rewriteAbsForDirection(arg1, rule.arg1(), direction, rule.arg2(), engine);
         if (rewritten.isPresent()) {
           // Compute the limit on the rewritten expression (without Abs)
+          arg1 = rewritten;
+        }
+      }
+
+      if (arg1.has(S.Surd, true)) {
+        IExpr rewritten =
+            rewriteSurdForDirection(arg1, rule.arg1(), direction, rule.arg2(), engine);
+        if (rewritten.isPresent()) {
           arg1 = rewritten;
         }
       }

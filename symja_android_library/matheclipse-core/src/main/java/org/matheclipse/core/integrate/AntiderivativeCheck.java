@@ -1,7 +1,9 @@
 package org.matheclipse.core.integrate;
 
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
@@ -40,6 +42,12 @@ public final class AntiderivativeCheck {
 
   private static final int OFF_LINE_DIGITS = 30;
 
+  /**
+   * The time in milliseconds for the symbolic diff-back check of {@link #verifySymbolic}, before
+   * the sample points decide.
+   */
+  private static final long SYMBOLIC_CHECK_MILLIS = 4_000L;
+
   private AntiderivativeCheck() {}
 
   /**
@@ -49,7 +57,17 @@ public final class AntiderivativeCheck {
    */
   public static Verdict differentiatesBack(IExpr antiderivative, IExpr integrand, IExpr x,
       int minPoints, EvalEngine engine) {
-    IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
+    return derivativeAgrees(engine.evalQuiet(F.D(antiderivative, x)), integrand, x, minPoints,
+        engine);
+  }
+
+  /**
+   * Compare <code>derivative</code> with <code>integrand</code> at the real sample points.
+   *
+   * @param minPoints the number of agreeing real sample points needed for {@link Verdict#AGREES}
+   */
+  private static Verdict derivativeAgrees(IExpr derivative, IExpr integrand, IExpr x,
+      int minPoints, EvalEngine engine) {
     int checked = 0;
     for (double point : POINTS) {
       double deviation = deviationAt(derivative, integrand, x, point, engine);
@@ -166,7 +184,10 @@ public final class AntiderivativeCheck {
 
   /**
    * Diff-back check of a stage result: <code>D(result, x) - integrand</code> must vanish under
-   * <code>Together</code> or <code>Simplify</code>.
+   * <code>Together</code> or <code>Simplify</code>. If they take longer than
+   * {@link #SYMBOLIC_CHECK_MILLIS}, the derivative has to agree with the integrand at the real
+   * sample points and at the points off the real line. If too few real sample points have a value
+   * to decide, the symbolic check runs to its end.
    *
    * @return <code>false</code> for a missing result, one that still contains <code>Integrate</code>
    *         or special values, and a difference that is not zero
@@ -176,15 +197,47 @@ public final class AntiderivativeCheck {
       return false;
     }
     try {
-      IExpr diff = engine.evalQuiet(F.Together(F.Subtract(F.D(result, x), integrand)));
-      if (diff.isZero()) {
-        return true;
+      final IExpr[] derivative = new IExpr[1];
+      // only the own time limit ends the check early; a size or recursion limit rejects the result
+      IExpr verdict = TimeLimits.call(engine, () -> {
+        derivative[0] = engine.evalQuiet(F.D(result, x));
+        return isZeroDifference(derivative[0], integrand, engine) ? S.True : S.False;
+      }, MachineProfile.millis(SYMBOLIC_CHECK_MILLIS), () -> F.NIL);
+      if (verdict.isPresent()) {
+        return verdict.isTrue();
       }
-      return engine.evalQuiet(F.Simplify(diff)).isZero();
+      if (derivative[0] != null) {
+        // the common denominator of the difference is too large to be formed in time, like the
+        // one of twelfth roots of 1+x^12: every real sample point and the points off the real
+        // line, where a wrong branch of a radical shows, decide
+        Verdict real = derivativeAgrees(derivative[0], integrand, x, POINTS.length - 2, engine);
+        if (real == Verdict.DISAGREES) {
+          return false;
+        }
+        if (real == Verdict.AGREES) {
+          return derivativeAgreesOffTheRealLine(derivative[0], integrand, x,
+              OFF_LINE_POINTS.length, engine);
+        }
+      }
+      // the integrand has a value at too few sample points to decide
+      IExpr d = derivative[0] != null ? derivative[0] : engine.evalQuiet(F.D(result, x));
+      return isZeroDifference(d, integrand, engine);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return false;
     }
+  }
+
+  /**
+   * Whether <code>derivative - integrand</code> is zero by <code>Together</code> or
+   * <code>Simplify</code>.
+   */
+  private static boolean isZeroDifference(IExpr derivative, IExpr integrand, EvalEngine engine) {
+    IExpr diff = engine.evalQuiet(F.Together(F.Subtract(derivative, integrand)));
+    if (diff.isZero()) {
+      return true;
+    }
+    return engine.evalQuiet(F.Simplify(diff)).isZero();
   }
 
   /**
@@ -199,7 +252,13 @@ public final class AntiderivativeCheck {
    */
   public static boolean agreesOffTheRealLine(IExpr antiderivative, IExpr integrand, IExpr x,
       int points, EvalEngine engine) {
-    IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
+    return derivativeAgreesOffTheRealLine(engine.evalQuiet(F.D(antiderivative, x)), integrand, x,
+        points, engine);
+  }
+
+  /** {@link #agreesOffTheRealLine} for the derivative of the antiderivative. */
+  private static boolean derivativeAgreesOffTheRealLine(IExpr derivative, IExpr integrand,
+      IExpr x, int points, EvalEngine engine) {
     int compared = 0;
     for (int i = 0; i < points && i < OFF_LINE_POINTS.length; i++) {
       int[] point = OFF_LINE_POINTS[i];

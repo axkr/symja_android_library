@@ -1490,6 +1490,19 @@ public class CompareUtil {
   }
 
   /**
+   * Whether <code>x</code> is <code>Root(f, k, ...)</code> of a polynomial <code>f</code> with a
+   * parameter: <code>Root(#^3-a*#-1&amp;, 1)</code> has a value at each value of <code>a</code>.
+   */
+  private static boolean isParametricRoot(IExpr x) {
+    if (!x.isAST(S.Root) || x.argSize() < 2 || !x.first().isFunction() || x.first().argSize() != 1
+        || !x.second().isInteger()) {
+      return false;
+    }
+    final IExpr body = x.first().first();
+    return !new VariablesSet(body).isEmpty();
+  }
+
+  /**
    * Whether <code>expr</code> with <code>RootSum</code>s is zero at a few sample points, under a
    * time limit. The values are sums over machine roots, as exact as machine numbers are: the
    * symbols also get non-real values, where the branch cuts of a summand show, and one point which
@@ -1811,9 +1824,12 @@ public class CompareUtil {
       }
       return rest.isPossibleZero(fastTest, tolerance);
     }
-    if (function.has(x -> x.isAST(S.RootSum, 3), true)) {
+    if (function.has(x -> x.isAST(S.RootSum, 3), true) || (engine.getSimplifyDepth() == 0
+        && function.has(CompareUtil::isParametricRoot, true))) {
       // a RootSum is no numeric function for the tests below, but it has numeric values: the sum
-      // of its summand over the roots, the parameters of the summand bound
+      // of its summand over the roots, the parameters of the summand bound. So has a Root of a
+      // polynomial with a parameter, at a value of the parameter; Simplify, which asks for every
+      // quotient it visits, doesn't sample the roots of a solution with parameters.
       int sampled = isZeroWithRootSumsAtSamples(function, engine);
       if (sampled != 0) {
         return sampled > 0;

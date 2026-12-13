@@ -60,6 +60,7 @@ import org.matheclipse.core.integrate.RationalIntegration;
 import org.matheclipse.core.integrate.ResidueIntegration;
 import org.matheclipse.core.integrate.RischNorman;
 import org.matheclipse.core.integrate.SquareRootLogIntegration;
+import org.matheclipse.core.integrate.SurdRadical;
 import org.matheclipse.core.integrate.SurdRationalization;
 import org.matheclipse.core.integrate.TranscendentalRisch;
 import org.matheclipse.core.integrate.WeierstrassIntegration;
@@ -1472,6 +1473,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           if (result.isPresent()) {
             return result;
           }
+          // a real root Surd(u, n) is the radical u^(1/n) for the integration algorithms: both
+          // satisfy y^n == u, so the radical form is integrated and written back in Surd
+          result = quietStage(engine, fx, x, "integrating the real root as a radical",
+              () -> SurdRadical.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
           // An exponential times a trigonometric function of the same frequency, written with
           // Cos and Sin: E^(-I*a*x)*Sec(a*x) is 1 - I*Tan(a*x), whose integral is elementary,
           // while the rules read it as the degenerate case of two different frequencies.
@@ -1829,6 +1837,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       case "SurdRationalization":
       case "ConjugateRationalization":
         return SurdRationalization.integrate(fx, x, engine);
+      case "SurdRadical":
+        return SurdRadical.integrate(fx, x, engine);
       case "ProductPower":
       case "ProductOfPowers":
         return ProductPowerIntegration.integrate(fx, x, engine);
