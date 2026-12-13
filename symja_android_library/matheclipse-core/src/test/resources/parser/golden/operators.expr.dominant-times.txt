@@ -4304,9 +4304,9 @@ a⊗b==c	Equal(CircleTimes(a, b), c)
 a⊗(b⊗c)	CircleTimes(a, CircleTimes(b, c))
 a⊗-b	CircleTimes(a, Times(-1, b))
 a⊗b^2	CircleTimes(a, Power(b, 2))
-⊗a	!syntax@1: Operator: ⊗ is no prefix operator.
-⊗a+b	!syntax@1: Operator: ⊗ is no prefix operator.
-⊗(a+b)	!syntax@1: Operator: ⊗ is no prefix operator.
+⊗a	CircleTimes(a)
+⊗a+b	Plus(CircleTimes(a), b)
+⊗(a+b)	CircleTimes(Plus(a, b))
 a⊗	!syntax@3: Error in factor at character: ' ' (Token:0 \\u0020)
 a⊗+b	CircleTimes(a, Plus(b))
 (a+b)⊗	!syntax@7: Error in factor at character: ' ' (Token:0 \\u0020)
