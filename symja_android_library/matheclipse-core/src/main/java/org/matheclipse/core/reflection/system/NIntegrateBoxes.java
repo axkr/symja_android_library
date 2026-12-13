@@ -5,6 +5,7 @@ import java.util.List;
 import org.hipparchus.analysis.integration.gauss.GaussIntegrator;
 import org.hipparchus.analysis.integration.gauss.GaussIntegratorFactory;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -71,6 +72,14 @@ final class NIntegrateBoxes {
       }
       iterators[i] = (IAST) iterator;
       variables.append(iterator.first());
+    }
+    for (IAST iterator : iterators) {
+      IExpr a = iterator.arg2();
+      IExpr b = iterator.arg3();
+      if (NIntegrate.isEmptyRange(a, b, a.evalfNaN(), b.evalfNaN(), workingPrecision, engine)) {
+        // an empty range, also from Infinity to Infinity, whose length isn't a difference
+        return NIntegrate.zeroOfPrecision(workingPrecision);
+      }
     }
     if (workingPrecision > 0L) {
       IExpr exact = exactPolynomial(integrand, variables, iterators, workingPrecision, engine);
@@ -569,6 +578,18 @@ final class NIntegrateBoxes {
       return F.NIL;
     }
     IExpr result = constant;
+    for (int i = 0; i < n; i++) {
+      if ((used & (1L << i)) == 0L && (iterators[i].arg2().isDirectedInfinity()
+          || iterators[i].arg3().isDirectedInfinity())) {
+        if (engine.evalQuiet(constant).isZero()) {
+          return NIntegrate.zeroOfPrecision(workingPrecision);
+        }
+        // a variable no factor contains over an infinite range: the integrand doesn't decay in it
+        // Integral of `1` does not converge on `2`.
+        Errors.printMessage(S.NIntegrate, "idiv", F.List(call.arg1(), iterators[i]), engine);
+        return FAILED;
+      }
+    }
     for (int i = 0; i < n; i++) {
       if ((used & (1L << i)) == 0L) {
         // a variable no factor contains: the length of its range

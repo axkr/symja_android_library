@@ -17,6 +17,7 @@ import org.hipparchus.complex.Complex;
 import org.hipparchus.exception.LocalizedCoreFormats;
 import org.hipparchus.exception.MathIllegalStateException;
 import org.hipparchus.exception.MathRuntimeException;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -597,14 +598,42 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     private final EvalEngine engine;
     /** the values of the variables at the last evaluation, or {@link F#NIL} */
     private IAST lastValues = F.NIL;
+    /** the steps of a trial run, kept until it is known whether they are shown, or null */
+    private final java.util.List<IAST[]> recorded;
 
     StepMonitor(IExpr expr, EvalEngine engine) {
+      this(expr, engine, null);
+    }
+
+    private StepMonitor(IExpr expr, EvalEngine engine, java.util.List<IAST[]> recorded) {
       this.expr = expr;
       this.engine = engine;
+      this.recorded = recorded;
+    }
+
+    /**
+     * A monitor which keeps the steps of a trial run instead of evaluating them, see
+     * {@link #replayTo(StepMonitor)}.
+     */
+    StepMonitor recorder() {
+      return new StepMonitor(expr, engine, new java.util.ArrayList<>());
+    }
+
+    /** Evaluate the steps this recorder kept with <code>target</code>, in their order. */
+    void replayTo(StepMonitor target) {
+      if (recorded != null) {
+        for (IAST[] step : recorded) {
+          target.step(step[0], step[1]);
+        }
+      }
     }
 
     /** Evaluate the monitor with the <code>variables</code> set to <code>values</code>. */
     void step(IAST variables, IAST values) {
+      if (recorded != null) {
+        recorded.add(new IAST[] {variables, values});
+        return;
+      }
       lastValues = values;
       IASTAppendable block = F.ListAlloc(variables.argSize());
       for (int i = 1; i < variables.size() && i < values.size(); i++) {
@@ -746,6 +775,19 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
 
   /** How often a step of the multivariate Newton iteration is halved in its line search. */
   private static final int MAX_LINE_SEARCH_HALVINGS = 10;
+
+  /** How often the backtracking line search of a system shortens a step before it gives up. */
+  private static final int MAX_SYSTEM_BACKTRACKS = 20;
+
+  /** The longest Newton step of a system, relative to the norm of the current point. */
+  private static final double MAX_RELATIVE_STEP_SIZE = 10.0;
+
+  /**
+   * After how many steps in a row whose line search found no decrease of the merit the damped
+   * iteration of a system gives up: it sits at a minimum of the merit which isn't a root, and the
+   * full steps are tried instead.
+   */
+  private static final int MAX_STALLED_STEPS = 5;
 
   /**
    * The solver of one of the bracketing methods by name.
@@ -1875,8 +1917,34 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       }
       // the function gives the list of the residuals itself
     } else {
+      // The steps of a system are first damped by a line search on the merit ||f||^2/2. On a
+      // badly scaled system that search may only creep towards the root; if it runs out of
+      // iterations, Newton's full steps take over from the start value, and the better point wins.
+      // The monitor is shown only the steps of the run whose point is reported.
+      double[] dampedResidual = new double[1];
+      StepMonitor dampedSteps = monitor == null ? null : monitor.recorder();
       result = multivariateNewton(vectorValuedFunction, vectorOfVariables, initialGuess,
-          tolerance, maxIterations, monitor, engine);
+          tolerance, maxIterations, dampedSteps, true, dampedResidual, engine);
+      StepMonitor shownSteps = dampedSteps;
+      if (result.isPresent() && vectorOfVariables.argSize() > 1
+          && !(dampedResidual[0] <= tolerance)) {
+        double[] fullResidual = new double[1];
+        StepMonitor fullSteps = monitor == null ? null : monitor.recorder();
+        IExpr full = multivariateNewton(vectorValuedFunction, vectorOfVariables, initialGuess,
+            tolerance, maxIterations, fullSteps, false, fullResidual, engine);
+        if (full.isPresent() && fullResidual[0] < dampedResidual[0]) {
+          result = full;
+          dampedResidual[0] = fullResidual[0];
+          shownSteps = fullSteps;
+        }
+      }
+      if (shownSteps != null) {
+        shownSteps.replayTo(monitor);
+      }
+      if (result.isPresent() && !(dampedResidual[0] <= tolerance)) {
+        // Failed to converge to the requested accuracy or precision within `1` iterations.
+        Errors.printMessage(S.FindRoot, "cvmit", F.list(F.ZZ(maxIterations)), engine);
+      }
     }
     if (result.isNIL() && allStartValuesAreReal) {
       // The jacobian matrix could not be determined symbolically, or could not be evaluated to
@@ -1923,7 +1991,8 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
    */
   private static IExpr multivariateNewton(IAST vectorValuedFunction, IAST vectorOfVariables,
       IAST initialGuessVector, double tolerance, int maxIterations, StepMonitor monitor,
-      EvalEngine engine) {
+      boolean damped, double[] residualOut, EvalEngine engine) {
+    residualOut[0] = 0.0;
 
     IExpr jacobianMatrix = S.Grad.ofNIL(engine, vectorValuedFunction, vectorOfVariables);
     if (jacobianMatrix.isMatrix(false) == null) {
@@ -1937,6 +2006,8 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     double bestResidual = Double.MAX_VALUE;
     // the negated function value at xCurr, known from the line search of the last step
     IExpr nextValue = F.NIL;
+    // the damped steps in a row whose line search failed
+    int stalledSteps = 0;
     for (int k = 0; k < maxIterations; k++) {
       engine.checkTimeLimit();
       Map<IExpr, IExpr> map = createSubsMap(vectorOfVariables, xCurr);
@@ -1981,11 +2052,18 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       boolean numericTrial = false;
       final int halvings = argSize == 1 ? MAX_LINE_SEARCH_HALVINGS : -1;
       if (halvings < 0) {
-        IExpr temp = engine.evaluate(F.Plus(xCurr, y));
-        if (!isNumericVector(temp, argSize)) {
+        IAST step = systemStep(vectorValuedFunction, vectorOfVariables, xCurr, (IAST) y,
+            (IAST) fValue, damped, engine);
+        if (step.isNIL()) {
           break;
         }
-        xNext = (IAST) temp;
+        if (step.arg2().isPresent() && step.arg2().isList()) {
+          nextValue = step.arg2();
+          stalledSteps = 0;
+        } else if (damped && ++stalledSteps >= MAX_STALLED_STEPS) {
+          break;
+        }
+        xNext = (IAST) step.arg1();
       }
       for (int halving = 0; halving <= halvings; halving++) {
         engine.checkTimeLimit();
@@ -2035,11 +2113,117 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     if (!bestPoint.isPresent()) {
       return F.NIL;
     }
-    if (bestResidual > tolerance) {
-      // Failed to converge to the requested accuracy or precision within `1` iterations.
-      Errors.printMessage(S.FindRoot, "cvmit", F.list(F.ZZ(maxIterations)), engine);
-    }
+    residualOut[0] = bestResidual;
     return vectorOfVariables.mapThread(bestPoint, (a, b) -> F.Rule(a, b));
+  }
+
+  /**
+   * One damped Newton step of a system. The Newton step <code>y</code> is first cut back to at most
+   * {@link #MAX_RELATIVE_STEP_SIZE} times the norm of the current point (at least 1), so a step from
+   * a poor start can't jump far outside the region the start values imply. It is then shortened by
+   * a backtracking line search on the merit <code>||f||^2/2</code>: a trial which doesn't decrease
+   * the merit enough is replaced by the minimum of the quadratic model of the merit along the step,
+   * kept between a tenth and a half of the trial. A trial whose residual isn't a vector of numbers
+   * (an overflow far from the root) shrinks by a tenth. When no trial decreases the merit the capped
+   * step is taken as it is, since the residual of a badly scaled system may grow on the way to the
+   * root.
+   *
+   * @param vectorValuedFunction the functions whose root is searched
+   * @param vectorOfVariables the variables
+   * @param xCurr the current point
+   * @param y the Newton step at <code>xCurr</code>
+   * @param residual the norm of the function values at <code>xCurr</code>
+   * @param engine the evaluation engine
+   * @return <code>{xNext, negatedValue}</code> where <code>negatedValue</code> is the negated
+   *         function value at <code>xNext</code> or <code>Null</code> if it isn't known, or
+   *         {@link F#NIL} if no step could be taken
+   */
+  @AllowNIL
+  private static IAST systemStep(IAST vectorValuedFunction, IAST vectorOfVariables, IAST xCurr,
+      IAST y, IAST negatedValue, boolean damped, EvalEngine engine) {
+    final int argSize = vectorOfVariables.argSize();
+    final double residual = normOf(negatedValue, engine);
+    double pointNorm = Math.max(normOf(xCurr, engine), 1.0);
+    double stepNorm = normOf(y, engine);
+    double scale = 1.0;
+    if (Double.isFinite(stepNorm) && stepNorm > MAX_RELATIVE_STEP_SIZE * pointNorm) {
+      scale = MAX_RELATIVE_STEP_SIZE * pointNorm / stepNorm;
+    }
+    final double merit0 = 0.5 * residual * residual;
+    // the directional derivative of the merit along the scaled Newton step
+    final double slope = -2.0 * merit0 * scale;
+    if (damped && Double.isFinite(merit0)) {
+      double t = 1.0;
+      // the previous trial and its merit, for the cubic model
+      double tPrevious = Double.NaN;
+      double meritPrevious = Double.NaN;
+      for (int i = 0; i < MAX_SYSTEM_BACKTRACKS; i++) {
+        engine.checkTimeLimit();
+        IExpr trial = engine.evaluate(F.Plus(xCurr, F.Times(F.num(t * scale), y)));
+        if (!isNumericVector(trial, argSize)) {
+          break;
+        }
+        IExpr value = engine.evalN(F.Negate(
+            F.subsList(vectorValuedFunction, createSubsMap(vectorOfVariables, (IAST) trial))));
+        double norm = isNumericVector(value, argSize) ? normOf(value, engine) : Double.NaN;
+        double merit = 0.5 * norm * norm;
+        if (!Double.isFinite(merit)) {
+          tPrevious = Double.NaN;
+          t *= 0.1;
+          continue;
+        }
+        if (merit <= merit0 + 1.0e-4 * t * slope) {
+          return F.list(trial, value);
+        }
+        double next = Double.isNaN(tPrevious) ? quadraticMinimum(merit0, slope, t, merit)
+            : cubicMinimum(merit0, slope, t, merit, tPrevious, meritPrevious);
+        tPrevious = t;
+        meritPrevious = merit;
+        t = Math.min(Math.max(next, 0.1 * t), 0.5 * t);
+      }
+    }
+    IExpr full = engine.evaluate(scale == 1.0 ? F.Plus(xCurr, y)
+        : F.Plus(xCurr, F.Times(F.num(scale), y)));
+    if (!isNumericVector(full, argSize)) {
+      return F.NIL;
+    }
+    return F.list(full, S.Null);
+  }
+
+  /**
+   * The minimum of the quadratic with value <code>merit0</code> and slope <code>slope</code> at 0
+   * and value <code>merit</code> at <code>t</code>, or <code>t/2</code> if it has none.
+   */
+  private static double quadraticMinimum(double merit0, double slope, double t, double merit) {
+    double denominator = 2.0 * (merit - merit0 - slope * t);
+    return denominator > 0.0 ? -slope * t * t / denominator : 0.5 * t;
+  }
+
+  /**
+   * The minimum of the cubic with value <code>merit0</code> and slope <code>slope</code> at 0 and
+   * the values <code>merit</code> at <code>t</code> and <code>meritPrevious</code> at
+   * <code>tPrevious</code>, or <code>t/2</code> if it has none.
+   */
+  private static double cubicMinimum(double merit0, double slope, double t, double merit,
+      double tPrevious, double meritPrevious) {
+    double r1 = (merit - merit0 - slope * t) / (t * t);
+    double r2 = (meritPrevious - merit0 - slope * tPrevious) / (tPrevious * tPrevious);
+    double a = (r1 - r2) / (t - tPrevious);
+    double b = (-tPrevious * r1 + t * r2) / (t - tPrevious);
+    double next;
+    if (a == 0.0) {
+      next = b == 0.0 ? 0.5 * t : -slope / (2.0 * b);
+    } else {
+      double discriminant = b * b - 3.0 * a * slope;
+      if (discriminant < 0.0) {
+        next = 0.5 * t;
+      } else if (b <= 0.0) {
+        next = (-b + Math.sqrt(discriminant)) / (3.0 * a);
+      } else {
+        next = -slope / (b + Math.sqrt(discriminant));
+      }
+    }
+    return Double.isFinite(next) ? next : 0.5 * t;
   }
 
   /**
@@ -2090,7 +2274,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
    * <p>
    * Real start values only. The finite differences and the residual comparison are real arithmetic,
    * and a complex problem stays with the symbolic jacobian matrix of
-   * {@link #multivariateNewton(IAST, IAST, IAST, double, int, EvalEngine)}.
+   * {@link #multivariateNewton(IAST, IAST, IAST, double, int, StepMonitor, boolean, double[], EvalEngine)}.
    *
    * <p>
    * See: <a href="https://en.wikipedia.org/wiki/Broyden%27s_method">Wikipedia - Broyden's

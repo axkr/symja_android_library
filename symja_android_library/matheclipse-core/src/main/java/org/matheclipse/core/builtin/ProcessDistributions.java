@@ -851,6 +851,10 @@ public final class ProcessDistributions {
   private static final class GeometricBrownianMotion extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0() && ast.head() == S.GeometricBrownianMotionProcess) {
+        // the standard process, drift 0, volatility 1 and start value 1
+        return F.ternaryAST3(S.GeometricBrownianMotionProcess, F.C0, F.C1, F.C1);
+      }
       if (ast.head().isAST(S.GeometricBrownianMotionProcess, 4) && ast.isAST1()) {
         IAST process = (IAST) ast.head();
         IExpr t = ast.arg1();

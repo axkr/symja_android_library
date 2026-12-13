@@ -2079,6 +2079,9 @@ public class PolynomialFunctions {
       IAST rules = (IAST) ast.arg1();
       if (rules.argSize() > 0 && !rules.arg1().isRuleAST()) {
         // a list of rule lists is the shape CoefficientRules answers a list of polynomials with
+        if (!rules.forAll(x -> x.isList())) {
+          return F.NIL;
+        }
         return rules.mapThread(ast, 1);
       }
       IAST variables = ast.arg2().isList() ? (IAST) ast.arg2() : F.list(ast.arg2());

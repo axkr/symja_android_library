@@ -524,7 +524,8 @@ public final class PatternMatching {
         return contextPath.getContexts();
       }
       if (!ast.arg1().isString()) {
-        return F.NIL;
+        // a number or a symbol matches no context name
+        return ast.arg1().isAtom() ? F.CEmptyList : F.NIL;
       }
       if (ast.isAST2() && !ast.arg2().isRuleAST()) {
         return F.NIL;

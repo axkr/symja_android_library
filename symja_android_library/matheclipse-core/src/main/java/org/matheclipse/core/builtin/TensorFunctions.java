@@ -1996,6 +1996,38 @@ public class TensorFunctions {
 
   private static class TensorSymmetry extends AbstractEvaluator {
 
+    /**
+     * Whether exchanging two slots of the same dimension leaves the array <code>tensor</code> as it
+     * is or negates it.
+     */
+    private static boolean hasSlotPairSymmetry(IAST tensor, IntList dims, EvalEngine engine) {
+      final int rank = dims.size();
+      IExpr negated = null;
+      for (int i = 0; i < rank; i++) {
+        for (int j = i + 1; j < rank; j++) {
+          if (dims.getInt(i) != dims.getInt(j)) {
+            continue;
+          }
+          engine.checkTimeLimit();
+          final int first = i;
+          final int second = j;
+          IAST permutation = F.mapRange(1, rank + 1,
+              k -> F.ZZ(k - 1 == first ? second + 1 : k - 1 == second ? first + 1 : k));
+          IExpr transposed = engine.evaluate(F.Transpose(tensor, permutation));
+          if (transposed.equals(tensor)) {
+            return true;
+          }
+          if (negated == null) {
+            negated = engine.evaluate(F.Negate(tensor));
+          }
+          if (transposed.equals(negated)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IAssumptions oldAssumptions = engine.getAssumptions();
@@ -2017,11 +2049,24 @@ public class TensorFunctions {
         IExpr symmetry = ((IArraySymbol) arg1).getSymmetry();
         return symmetry.isNone() ? F.CEmptyList : symmetry;
       }
+      if (arg1.isNumber()) {
+        // a scalar has no slots to permute
+        return F.CEmptyList;
+      }
       arg1 = arg1.normal(false);
       if (arg1.isAST()) {
         IAST tensor = (IAST) arg1;
         final IntList dims = LinearAlgebraUtil.dimensions(tensor, tensor.head());
         final int dimsSize = dims.size();
+        if (tensor.isList() && (dimsSize == 1
+            || (dimsSize == 2 && dims.getInt(0) != dims.getInt(1)))) {
+          // a vector has one slot, and the two slots of a non-square matrix can't be exchanged
+          return F.CEmptyList;
+        }
+        if (tensor.isList() && dimsSize >= 3 && !hasSlotPairSymmetry(tensor, dims, engine)) {
+          // no two slots of the array can be exchanged, with or without a change of sign
+          return F.CEmptyList;
+        }
         if (dimsSize > 0) {
           if (dimsSize == 2 && dims.getInt(0) == dims.getInt(1)) {
             // square matrix

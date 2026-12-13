@@ -53,6 +53,7 @@ import org.matheclipse.core.integrate.NestedRootEuler;
 import org.matheclipse.core.integrate.PiecewiseIntegration;
 import org.matheclipse.core.integrate.PrimitiveTowerIntegration;
 import org.matheclipse.core.integrate.ProductPowerIntegration;
+import org.matheclipse.core.integrate.QuadraticRadicalPolynomial;
 import org.matheclipse.core.integrate.RadicalCoefficients;
 import org.matheclipse.core.integrate.RadicalSubstitution;
 import org.matheclipse.core.integrate.RationalIntegration;
@@ -1169,6 +1170,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // that are unit-tested but not yet trusted to change production output forms are left
           // un-wired (still reachable via the Method -> option and their direct tests).
 
+          // Stage: a polynomial of large degree over the square root of a quadratic, reduced to
+          // Q(x)*Sqrt(R) and one integral of 1/Sqrt(R) in steps linear in the degree
+          result = quietStage(engine, fx, x, "reducing a polynomial over the root of a quadratic",
+              () -> QuadraticRadicalPolynomial.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
+
           // Stage: native rational function integration
           // (Hermite/Horowitz-Ostrogradsky reduction + Lazard-Rioboo-Trager logarithmic part).
           // RootSumMode.DEFER: when the antiderivative is essentially a bare RootSum, defer the
@@ -1798,6 +1807,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       case "RadicalSubstitution":
       case "LinearRadicals":
         return RadicalSubstitution.integrate(fx, x, engine);
+      case "QuadraticRadicalPolynomial":
+        return QuadraticRadicalPolynomial.integrate(fx, x, engine);
       case "Chebyshev":
       case "Chebychev":
         return ChebyshevIntegration.integrate(fx, x, engine);

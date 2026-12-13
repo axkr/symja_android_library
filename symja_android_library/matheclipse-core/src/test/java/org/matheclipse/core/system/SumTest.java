@@ -96,17 +96,21 @@ public class SumTest extends ExprEvaluatorTestCase {
         "0^a+HarmonicNumber(n,-a)");
   }
 
-  /**
-   * An iterator is a list, <code>{i, imax}</code> or <code>{i, imin, imax}</code>, or the bare
-   * symbol of an indefinite sum. A number is neither.
-   *
-   * <p>
-   * Sum inherits its unrolling from Table, where a count <em>is</em> a valid specification -
-   * <code>Table[x, 3]</code> is <code>{x, x, x}</code> - so <code>Sum(x, 3)</code> answered
-   * <code>3*x</code>. Accepting it also let a first argument of <code>Times()</code> reach the rule
-   * index with no factors at all, which no bucket describes, and the index answered an array index
-   * of <code>-1</code>.
-   */
+  @Test
+  public void testSumOfMaxAndMinOfLists() {
+    // Max and Min of a list or of a call which gives a list stay together with their argument
+    check("Sum(Max({k, 2}), {k, 0, 4})", //
+        "13");
+    check("Sum(Min({k^2, 5}), {k, 1, 3})", //
+        "10");
+    check("Sum(Max(FoldList(Plus, 0, {k, -2, 1})), {k, 1, 3})", //
+        "6");
+    check("Sum(Max(Map((# - k)&, {1, 4})), {k, 0, 2})", //
+        "9");
+    check("Sum(Max(k, 1), {k, 0, 2})", //
+        "4");
+  }
+
   @Test
   public void testSumEvaluatesIteratorBoundsFirst() {
     // the summand is evaluated term by term once the bound is known to be a number
@@ -129,6 +133,17 @@ public class SumTest extends ExprEvaluatorTestCase {
         "13");
   }
 
+  /**
+   * An iterator is a list, <code>{i, imax}</code> or <code>{i, imin, imax}</code>, or the bare
+   * symbol of an indefinite sum. A number is neither.
+   *
+   * <p>
+   * Sum inherits its unrolling from Table, where a count <em>is</em> a valid specification -
+   * <code>Table[x, 3]</code> is <code>{x, x, x}</code> - so <code>Sum(x, 3)</code> answered
+   * <code>3*x</code>. Accepting it also let a first argument of <code>Times()</code> reach the rule
+   * index with no factors at all, which no bucket describes, and the index answered an array index
+   * of <code>-1</code>.
+   */
   @Test
   public void testSumIteratorMustBeListOrSymbol() {
     check("Sum(x,3)", "Sum(x,3)");
@@ -1157,5 +1172,18 @@ public class SumTest extends ExprEvaluatorTestCase {
         "{1,4,36,370,4012}");
     check("Sum(Multinomial(k-1,1-k), {k,0,2})", //
         "1");
+  }
+
+  @Test
+  public void testOuterValueOfIndex() {
+    // the summand runs over the index without its outer value: no message of a step which
+    // takes the value for the index
+    check("Check(Block({j = 2}, Sum(1/(j*(j + 2)), {j, 1, Infinity})), $Failed)", //
+        "3/4");
+    check("Check(Block({j = 5}, Sum(j/3^j, {j, 0, Infinity})), $Failed)", //
+        "3/4");
+    // the bounds see the outer value
+    check("Block({j = 4}, Sum(1/2^j, {j, 1, j}))", //
+        "15/16");
   }
 }

@@ -66,6 +66,7 @@ import org.matheclipse.core.numerics.integral.NewtonCotes;
 import org.matheclipse.core.numerics.integral.OscillatoryTail;
 import org.matheclipse.core.numerics.integral.Quadrature;
 import org.matheclipse.core.numerics.integral.Quadrature.QuadratureResult;
+import org.matheclipse.core.numerics.integral.QuasiMonteCarlo;
 import org.matheclipse.core.numerics.integral.SphericalQuadrature;
 import org.matheclipse.core.numerics.integral.TanhSinh;
 import org.matheclipse.parser.client.ParserConfig;
@@ -184,6 +185,9 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
 
   /** QUADPACK rejects a relative tolerance below <code>50</code> machine epsilons. */
   private static final double MIN_RELATIVE_TOLERANCE = 50.0 * Math.ulp(1.0);
+
+  /** The message of <code>Integrate</code> for an integral which doesn't converge. */
+  private static final Set<String> INTEGRATE_DIVERGENT = Set.of("Integrate::idiv");
 
   /** The number of enclosing outer integrals of a multidimensional integral on this thread. */
   private static final ThreadLocal<int[]> NEST_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
@@ -1955,6 +1959,17 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
               ? (long) Math.ceil(digits)
               : -1L;
         }
+        final String methodName = methodName(option[0]);
+        final boolean monteCarlo = MONTE_CARLO_METHODS.contains(methodName)
+            || QUASI_MONTE_CARLO_METHODS.contains(methodName);
+        if (monteCarlo && boxPrecision == 0L && option[6].isNone()) {
+          // Method -> "QuasiMonteCarlo" or "MonteCarlo" runs as requested
+          IExpr sampled =
+              monteCarloBox(ast, integrand, argSize, option, methodName, false, engine);
+          if (sampled.isPresent()) {
+            return sampled;
+          }
+        }
         if (explicitMethod.isEmpty() && boxPrecision >= 0L && option[6].isNone()) {
           // a separable integrand or a polynomial over a box, without nesting the rules
           IExpr box = NIntegrateBoxes.integrate(ast, integrand, argSize, boxPrecision, engine);
@@ -1963,6 +1978,17 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
           }
           if (box.isPresent()) {
             return box;
+          }
+        }
+        if (methodName.isEmpty() && argSize - 1 >= QUASI_MONTE_CARLO_DIMENSION
+            && boxPrecision == 0L && option[6].isNone() && option[8].isNone()
+            && quasiMonteCarloReaches(option[3])) {
+          // the cost of nested rules grows exponentially with the dimension, the one of
+          // quasi-Monte Carlo points does not; without convergence the nested rules follow
+          IExpr sampled = monteCarloBox(ast, integrand, argSize, option,
+              "quasimontecarlo", true, engine);
+          if (sampled.isPresent()) {
+            return sampled;
           }
         }
         if (integrand.isFree(S.Function, true)) {
@@ -2023,6 +2049,25 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     }
     double minDouble = list.arg2().evalfNaN();
     double maxDouble = list.arg3().evalfNaN();
+    if (isEmptyRange(list.arg2(), list.arg3(), minDouble, maxDouble, workingPrecision, engine)) {
+      if (isFreeOfOtherVariables(function, x)) {
+        return zeroOfPrecision(workingPrecision);
+      }
+    } else if (workingPrecision <= ParserConfig.MACHINE_PRECISION && x.isSymbol()
+        && Double.isFinite(minDouble) && minDouble == maxDouble && isNumericLimit(list.arg2())
+        && isNumericLimit(list.arg3())) {
+      // exact bounds closer than machine numbers tell apart: the width w of the range is exact,
+      // the integral is Integrate(w*f(a + w*t), {t, 0, 1})
+      final IExpr width = engine.evalN(F.Subtract(list.arg3(), list.arg2()));
+      if (width.isNumber() && !width.isZero()) {
+        final ISymbol t = F.Dummy("t");
+        final IExpr scaled =
+            F.Times(width, F.subst(function, x, F.Plus(list.arg2(), F.Times(width, t))));
+        IASTMutable unit = ast.setAtCopy(1, scaled);
+        unit.set(2, F.list(t, F.C0, F.C1));
+        return engine.evaluate(unit.removeIf(arg -> arg.isRuleAST() && arg.first() == S.Exclusions));
+      }
+    }
     // the exact points of the option Exclusions, for a working precision
     final List<IExpr> exactExclusions = new ArrayList<IExpr>();
     final double[] exclusions = x.isSymbol()
@@ -2048,11 +2093,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         // actually be divergent.
         Errors.printMessage(ast.topHead(), "oidiv", F.list(originalAST.arg1()), engine);
       }
-      if (workingPrecision > ParserConfig.MACHINE_PRECISION) {
-        // a zero known to the working precision behind the decimal point
-        return ApfloatNum.zero(Math.min(workingPrecision, Config.MAX_PRECISION_APFLOAT));
-      }
-      return F.CD0;
+      return zeroOfPrecision(workingPrecision);
     }
     if (workingPrecision > ParserConfig.MACHINE_PRECISION && x.isSymbol()) {
       IExpr result = apfloatIntegral(function, (ISymbol) x, list.arg2(), list.arg3(),
@@ -2212,9 +2253,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       // repeats it
       // Not inside a nest of integrals either: a symbolic attempt for every outer abscissa costs
       // far more than the numerical rules
+      // The symbolic attempt also tells a divergent integral: Integrate::idiv
       final IAST symbolicIntegral = F.Integrate(function, list);
+      final boolean[] divergent = new boolean[1];
       IExpr symbolic = NEST_DEPTH.get()[0] > 0 ? F.NIL
-          : engine.withQuietMode(() -> engine.evaluateNonNumeric(symbolicIntegral));
+          : Errors.listenQuietly(engine, INTEGRATE_DIVERGENT, divergent,
+              () -> engine.evaluateNonNumeric(symbolicIntegral));
       if (symbolic.isPresent() && symbolic.isFree(S.Integrate)) {
         IExpr numeric = engine.evalQuiet(F.N(symbolic));
         if (numeric.isNumber()) {
@@ -2235,6 +2279,12 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         // the region with boundaries `2`.
         return Errors.printMessage(ast.topHead(), "inumr",
             F.List(function, F.List(list.arg2(), list.arg3())), engine);
+      }
+      if (divergent[0] && !symbolic.isNumber()) {
+        // the estimates of a divergent integral are noise, an extrapolation even changes the sign
+        // Integral of `1` does not converge on `2`.
+        return Errors.printMessage(ast.topHead(), "idiv", F.List(originalAST.arg1(), list),
+            engine);
       }
       if (failed != null) {
         return printNonConvergence(ast.topHead(), failed, xSymbol, engine);
@@ -2259,6 +2309,181 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         NEST_DEPTH.get()[0]--;
       }
     }
+  }
+
+  /** The names of <code>Method</code> which sample pseudorandom points, in lower case. */
+  private static final Set<String> MONTE_CARLO_METHODS =
+      Set.of("montecarlo", "adaptivemontecarlo", "montecarlorule");
+
+  /** The names of <code>Method</code> which sample randomly shifted Sobol points, in lower case. */
+  private static final Set<String> QUASI_MONTE_CARLO_METHODS =
+      Set.of("quasimontecarlo", "adaptivequasimontecarlo");
+
+  /**
+   * The dimension from which a box without an explicit <code>Method</code> is integrated by
+   * quasi-Monte Carlo points instead of nested rules.
+   */
+  static final int QUASI_MONTE_CARLO_DIMENSION = 5;
+
+  /**
+   * The largest <code>PrecisionGoal</code> for which a box without an explicit <code>Method</code>
+   * is integrated by quasi-Monte Carlo points: their error falls about as the inverse of their
+   * number, so more digits need too many points.
+   */
+  private static final int QUASI_MONTE_CARLO_PRECISION_GOAL = 6;
+
+  /**
+   * Whether the automatic quasi-Monte Carlo points reach the <code>PrecisionGoal</code> within the
+   * default number of evaluations.
+   */
+  private static boolean quasiMonteCarloReaches(IExpr precisionGoal) {
+    if (precisionGoal.isAutomatic()) {
+      return true;
+    }
+    final double goal = precisionGoal.evalfNaN();
+    return Double.isFinite(goal) && goal <= QUASI_MONTE_CARLO_PRECISION_GOAL;
+  }
+
+  /** The default largest number of integrand evaluations of the Monte Carlo rules. */
+  private static final long MONTE_CARLO_MAX_EVALUATIONS = 1L << 20;
+
+  /** The seed of the Monte Carlo rules without the sub-option <code>RandomSeed</code>. */
+  private static final long MONTE_CARLO_SEED = 0x5EED_2026L;
+
+  /**
+   * The lower case name of the option <code>Method -> name</code> or <code>Method -> {name,
+   * subOptions}</code>; <code>""</code> for <code>Automatic</code>.
+   */
+  private static String methodName(IExpr method) {
+    IExpr name = method.isList() && method.argSize() > 0 ? method.first() : method;
+    if ((name.isString() || name.isSymbol()) && !name.isAutomatic()) {
+      return name.toString().toLowerCase(java.util.Locale.ROOT);
+    }
+    return "";
+  }
+
+  /**
+   * The value of the sub-option <code>key</code> of <code>Method -> {name, key -> value, ...}
+   * </code>.
+   *
+   * @return {@link F#NIL} if there is no such sub-option
+   */
+  private static @AllowNIL IExpr subOption(IExpr method, String key) {
+    if (method.isList()) {
+      for (IExpr subOption : ((IAST) method).rest()) {
+        if (subOption.isRuleAST() && key.equalsIgnoreCase(subOption.first().toString())) {
+          return subOption.second();
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /** The machine value of a limit, also <code>Infinity</code> or <code>-Infinity</code>. */
+  private static double limitValue(IExpr limit, EvalEngine engine) {
+    IExpr value = engine.evalN(limit);
+    if (value.isInfinity()) {
+      return Double.POSITIVE_INFINITY;
+    }
+    if (value.isNegativeInfinity()) {
+      return Double.NEGATIVE_INFINITY;
+    }
+    return value.isReal() ? value.evalfNaN() : Double.NaN;
+  }
+
+  /**
+   * The integral over a box of numeric limits by Monte Carlo or quasi-Monte Carlo points, see
+   * {@link QuasiMonteCarlo}. Without a <code>PrecisionGoal</code> the relative goal is
+   * <code>10^-4</code> for quasi-Monte Carlo points and <code>10^-2</code> for pseudorandom points.
+   * The option <code>MaxPoints</code>, or the sub-option of <code>Method</code> of that name, bounds
+   * the number of integrand evaluations; the sub-option <code>RandomSeed</code> sets the seed.
+   *
+   * @param ast the call with the iterators from the second argument on
+   * @param integrand the integrand, evaluated with symbolic variables
+   * @param name the lower case name of the method
+   * @param automatic the method wasn't asked for: no result without convergence
+   * @return {@link F#NIL} if a limit depends on a variable or isn't real, the integrand has a
+   *         value which isn't a finite real number, or an automatic estimate doesn't converge
+   */
+  private static @AllowNIL IExpr monteCarloBox(IAST ast, IExpr integrand, int argSize,
+      IExpr[] option, String name, boolean automatic, EvalEngine engine) {
+    final boolean quasi = !MONTE_CARLO_METHODS.contains(name);
+    final int dimension = argSize - 1;
+    if (dimension > QuasiMonteCarlo.MAX_DIMENSION) {
+      return F.NIL;
+    }
+    final IASTAppendable variables = F.ListAlloc(dimension);
+    for (int i = 2; i <= argSize; i++) {
+      variables.append(ast.get(i).first());
+    }
+    final double[] lower = new double[dimension];
+    final double[] upper = new double[dimension];
+    double sign = 1.0;
+    for (int i = 0; i < dimension; i++) {
+      final IAST iterator = (IAST) ast.get(i + 2);
+      if (!iterator.arg2().isFree(variables::contains, true)
+          || !iterator.arg3().isFree(variables::contains, true)) {
+        // a limit depends on an outer variable: no box
+        return F.NIL;
+      }
+      double a = limitValue(iterator.arg2(), engine);
+      double b = limitValue(iterator.arg3(), engine);
+      if (Double.isNaN(a) || Double.isNaN(b)) {
+        return F.NIL;
+      }
+      if (a == b) {
+        // an empty range, also from Infinity to Infinity
+        return F.CD0;
+      }
+      if (a > b) {
+        double swap = a;
+        a = b;
+        b = swap;
+        sign = -sign;
+      }
+      lower[i] = a;
+      upper[i] = b;
+    }
+    double epsrel = quasi ? 1.0e-4 : 1.0e-2;
+    if (!option[3].isAutomatic()) {
+      epsrel = Math.max(Math.pow(10.0, -option[3].toIntDefault(16)), MIN_RELATIVE_TOLERANCE);
+    }
+    double epsabs = quasi ? 1.0e-10 : 1.0e-6;
+    if (!option[4].isAutomatic()) {
+      epsabs = option[4].isInfinity() ? 0.0 : Math.pow(10.0, -option[4].toIntDefault(10));
+    }
+    long maxEvaluations = MONTE_CARLO_MAX_EVALUATIONS;
+    IExpr maxPoints = subOption(option[0], "MaxPoints");
+    if (maxPoints.isNIL() && !option[1].isAutomatic()) {
+      maxPoints = option[1];
+    }
+    if (maxPoints.isPresent()) {
+      maxEvaluations = maxPoints.isInfinity() ? Long.MAX_VALUE : maxPoints.toLongDefault();
+      if (maxEvaluations <= 0) {
+        maxEvaluations = MONTE_CARLO_MAX_EVALUATIONS;
+      }
+    }
+    long seed = MONTE_CARLO_SEED;
+    final IExpr randomSeed = subOption(option[0], "RandomSeed");
+    if (randomSeed.isInteger()) {
+      seed = ((IInteger) randomSeed).toBigNumerator().longValue();
+    }
+    final MultiVariateNumerical f = new MultiVariateNumerical(integrand, variables);
+    final QuasiMonteCarlo.Result result = QuasiMonteCarlo.integrate(f::value, lower, upper, quasi,
+        epsabs, epsrel, maxEvaluations, seed, engine);
+    if (result == null) {
+      return F.NIL;
+    }
+    if (!result.converged) {
+      if (automatic) {
+        return F.NIL;
+      }
+      // The integral failed to converge after `1` integrand evaluations. NIntegrate obtained `2`
+      // and `3` for the integral and error estimates.
+      Errors.printMessage(ast.topHead(), "maxp", F.List(F.ZZ(result.evaluations),
+          F.num(sign * result.estimate), F.num(result.error)), engine);
+    }
+    return F.num(sign * result.estimate);
   }
 
   private static boolean isPrincipalValueMethod(IExpr method) {
@@ -2549,6 +2774,56 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       sum.append(piece);
     }
     return engine.evaluate(sum);
+  }
+
+  /**
+   * Whether the range from <code>a</code> to <code>b</code> of numeric bounds is empty: the same
+   * bounds, also <code>Infinity</code> twice, or bounds whose difference is zero. The exact
+   * difference of exact bounds decides, so that bounds which differ in the 20th digit enclose a
+   * range also at machine precision; for a bound which is a machine number at machine precision
+   * the equal machine numbers suffice.
+   *
+   * @return <code>false</code> if a bound isn't a number or <code>Infinity</code> or
+   *         <code>-Infinity</code>
+   */
+  static boolean isEmptyRange(IExpr a, IExpr b, double aDouble, double bDouble,
+      long workingPrecision, EvalEngine engine) {
+    if (!isNumericLimit(a) || !isNumericLimit(b)) {
+      return false;
+    }
+    if (a.equals(b)) {
+      return true;
+    }
+    if (!Double.isFinite(aDouble) || !Double.isFinite(bDouble) || aDouble != bDouble) {
+      return false;
+    }
+    final boolean exact = a.isFree(IExpr::isInexactNumber, true)
+        && b.isFree(IExpr::isInexactNumber, true);
+    if (!exact && workingPrecision <= ParserConfig.MACHINE_PRECISION) {
+      return true;
+    }
+    return engine.evalQuiet(F.Subtract(b, a)).isZero();
+  }
+
+  /** Whether the only variable of <code>function</code> is <code>x</code>. */
+  private static boolean isFreeOfOtherVariables(IExpr function, IExpr x) {
+    return new VariablesSet(function).getVarList().forAll(v -> v.equals(x));
+  }
+
+  /** A numeric limit of integration: a numeric expression, <code>Infinity</code> or its negation. */
+  private static boolean isNumericLimit(IExpr limit) {
+    return limit.isInfinity() || limit.isNegativeInfinity() || limit.isNumericFunction(true);
+  }
+
+  /**
+   * The value <code>0</code> of an integral at <code>workingPrecision</code> digits: a zero known
+   * to the working precision behind the decimal point, or <code>0.0</code> at machine precision.
+   */
+  static IExpr zeroOfPrecision(long workingPrecision) {
+    if (workingPrecision > ParserConfig.MACHINE_PRECISION) {
+      return ApfloatNum.zero(Math.min(workingPrecision, Config.MAX_PRECISION_APFLOAT));
+    }
+    return F.CD0;
   }
 
   /**
@@ -2972,6 +3247,35 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
         || atEnd.isIndeterminate());
   }
 
+  /** The ratio of the size of the ends to their distance from which a range counts as narrow. */
+  private static final double NARROW_RANGE_RATIO = 1000.0;
+
+  /** The digits of the distance of the ends of a range in {@link #isNarrowExactRange}. */
+  private static final long NARROW_RANGE_DIGITS = 30L;
+
+  /**
+   * Whether the exact real ends <code>min != 0</code> and <code>max</code> are more than
+   * {@link #NARROW_RANGE_RATIO} times farther from 0 than from each other.
+   */
+  private static boolean isNarrowExactRange(IExpr min, IExpr max, EvalEngine engine) {
+    if (min.isZero() || !isFiniteEnd(min, engine) || !isFiniteEnd(max, engine)
+        || !min.isFree(IExpr::isInexactNumber, true) || !max.isFree(IExpr::isInexactNumber, true)) {
+      return false;
+    }
+    IExpr width = engine.evalQuiet(F.Subtract(max, min));
+    if (width.isZero() || !width.isNumericFunction(true)) {
+      return false;
+    }
+    // the difference of nearly equal exact ends needs more than machine digits
+    double size = Math.max(Math.abs(min.evalfNaN()), Math.abs(max.evalfNaN()));
+    IExpr distance = engine.evalQuiet(F.N(F.Abs(width), F.ZZ(NARROW_RANGE_DIGITS)));
+    if (!distance.isReal() || !Double.isFinite(size)) {
+      return false;
+    }
+    double d = distance.evalfNaN();
+    return d >= 0.0 && size > NARROW_RANGE_RATIO * d;
+  }
+
   /** The time for expanding an integrand shifted to a singular end. */
   private static final long SHIFT_EXPAND_MILLIS = 1000L;
 
@@ -3299,6 +3603,14 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       IExpr segment = F.Times(F.subst(function, x, F.Plus(min, F.Times(t, delta))), delta);
       return apfloatPiece(segment, t, F.C0, F.C1, precision, engine);
     }
+    if (isNarrowExactRange(min, max, engine)) {
+      // exact ends far from 0 compared with their distance: the abscissas min + t*(max - min)
+      // rounded to the working precision keep only its digits beyond those of the distance. The
+      // integrand f(min + t) over [0, max - min] keeps them all
+      ISymbol t = F.Dummy("t");
+      return apfloatPiece(shiftedIntegrand(function, x, F.Plus(min, t), engine), t, F.C0,
+          engine.evaluate(F.Subtract(max, min)), precision, engine);
+    }
     boolean lowerSingular = isShiftableSingularEnd(function, x, min, engine);
     boolean upperSingular = isShiftableSingularEnd(function, x, max, engine);
     if (lowerSingular || upperSingular) {
@@ -3513,6 +3825,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     // the index of the last partial sum of the series, -1 before its first period
     int n = -1;
     boolean lastZero = false;
+    boolean lastNegligible = false;
     Apfloat upper = start;
     for (int i = 0; n < MAX_APFLOAT_PERIODS - 1; i++) {
       engine.checkTimeLimit();
@@ -3535,6 +3848,14 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       }
       lastZero = zero;
       partialSums[++n] = sum;
+      // a period which adds nothing at the precision, twice in a row: the envelope decays so fast
+      // that the sum itself has converged, an extrapolation of such terms only loses digits
+      final boolean negligible = ApcomplexMath.abs(piece)
+          .compareTo(goal.multiply(ApcomplexMath.abs(sum))) <= 0;
+      if (negligible && lastNegligible) {
+        return sum;
+      }
+      lastNegligible = negligible;
       if (n < 3) {
         continue;
       }

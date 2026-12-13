@@ -36,11 +36,42 @@ public class BigFractionSym extends AbstractFractionSym {
 
   transient int fHashValue;
 
-  BigFraction fFraction;
+  /** The numerator, which carries the sign. */
+  BigInteger fNumerator;
+
+  /** The positive denominator, coprime to the numerator. */
+  BigInteger fDenominator;
+
+  /** The fraction as a {@link BigFraction}, created when it is asked for. */
+  transient BigFraction fFraction;
 
   BigFractionSym(BigFraction fraction) {
+    fNumerator = fraction.getNumerator();
+    fDenominator = fraction.getDenominator();
     fFraction = fraction;
     checkBitLength();
+  }
+
+  /**
+   * A fraction from a numerator and a positive denominator which are known to be coprime: no
+   * greatest common divisor is computed, which costs time quadratic in the length of the numbers.
+   */
+  private BigFractionSym(BigInteger reducedNumerator, BigInteger positiveDenominator,
+      boolean reduced) {
+    fNumerator = reducedNumerator;
+    fDenominator = positiveDenominator;
+    checkBitLength();
+  }
+
+  /**
+   * The rational <code>numerator / denominator</code> for a numerator and a positive denominator
+   * which are coprime.
+   */
+  static IFraction ofReduced(BigInteger numerator, BigInteger denominator) {
+    if (NumberUtil.hasIntValue(numerator) && NumberUtil.hasIntValue(denominator)) {
+      return AbstractFractionSym.valueOf(numerator.intValue(), denominator.intValue());
+    }
+    return new BigFractionSym(numerator, denominator, true);
   }
 
   // public void checkBitLength( ) {
@@ -70,13 +101,16 @@ public class BigFractionSym extends AbstractFractionSym {
     if (Config.MAX_BIT_LENGTH < bitLength) {
       BigIntegerLimitExceeded.throwIt(bitLength);
     }
-    fFraction = new BigFraction(nom, denom);
+    BigFraction fraction = new BigFraction(nom, denom);
+    fNumerator = fraction.getNumerator();
+    fDenominator = fraction.getDenominator();
+    fFraction = fraction;
   }
 
   @Override
   public IFraction abs() {
     if (isNegative()) {
-      return valueOf(fFraction.abs());
+      return ofReduced(fNumerator.negate(), fDenominator);
     }
     return this;
   }
@@ -94,11 +128,6 @@ public class BigFractionSym extends AbstractFractionSym {
     }
     if (this.isZero()) {
       return other;
-    }
-
-    if (other instanceof BigFractionSym) {
-      BigFraction res = fFraction.add(((BigFractionSym) other).toBigFraction());
-      return valueOf(res);
     }
 
     BigInteger tdenom = toBigDenominator();
@@ -159,11 +188,7 @@ public class BigFractionSym extends AbstractFractionSym {
 
   @Override
   public int compareAbsValueToOne() {
-    BigFraction temp = fFraction;
-    if (fFraction.compareTo(BigFraction.ZERO) < 0) {
-      temp = temp.negate();
-    }
-    return temp.compareTo(BigFraction.ONE);
+    return fNumerator.abs().compareTo(fDenominator);
   }
 
   @Override
@@ -181,8 +206,7 @@ public class BigFractionSym extends AbstractFractionSym {
         return valthis.compareTo(valo);
       }
       if (expr instanceof IInteger) {
-        return fFraction
-            .compareTo(new BigFraction(((IInteger) expr).toBigNumerator(), BigInteger.ONE));
+        return fNumerator.compareTo(fDenominator.multiply(((IInteger) expr).toBigNumerator()));
       }
     }
     if (expr.isReal()) {
@@ -213,7 +237,7 @@ public class BigFractionSym extends AbstractFractionSym {
   /** {@inheritDoc} */
   @Override
   public int complexSign() {
-    return fFraction.getNumerator().signum();
+    return fNumerator.signum();
   }
 
   /** {@inheritDoc} */
@@ -258,6 +282,19 @@ public class BigFractionSym extends AbstractFractionSym {
     if (other.isMinusOne()) {
       return this.negate();
     }
+    if (other.toBigNumerator().signum() != 0) {
+      // (a/b) / (c/d) is (a/g1 * d/g2) / (b/g2 * c/g1) with g1 = gcd(a, c), g2 = gcd(b, d)
+      BigInteger c = other.toBigNumerator();
+      BigInteger d = other.toBigDenominator();
+      if (c.signum() < 0) {
+        c = c.negate();
+        d = d.negate();
+      }
+      BigInteger g1 = fNumerator.gcd(c);
+      BigInteger g2 = fDenominator.gcd(d.abs());
+      return ofReduced(fNumerator.divide(g1).multiply(d.divide(g2)),
+          fDenominator.divide(g2).multiply(c.divide(g1)));
+    }
     BigInteger denom = toBigDenominator().multiply(other.toBigNumerator());
     BigInteger nom = toBigNumerator().multiply(other.toBigDenominator());
     // +-inf : -c = -+inf
@@ -300,7 +337,7 @@ public class BigFractionSym extends AbstractFractionSym {
   public boolean equals(Object o) {
     if (o instanceof BigFractionSym) {
       BigFractionSym r = (BigFractionSym) o;
-      return fFraction.equals(r.fFraction);
+      return fNumerator.equals(r.fNumerator) && fDenominator.equals(r.fDenominator);
     }
     // EQ_CHECK_FOR_OPERAND_NOT_COMPATIBLE_WITH_THIS
     // if (o instanceof FractionSym) {
@@ -312,16 +349,16 @@ public class BigFractionSym extends AbstractFractionSym {
 
   @Override
   public final boolean equalsFraction(final int numerator, final int denominator) {
-    BigInteger num = fFraction.getNumerator();
-    BigInteger den = fFraction.getDenominator();
+    BigInteger num = fNumerator;
+    BigInteger den = fDenominator;
     return num.intValue() == numerator && den.intValue() == denominator && num.bitLength() <= 31
         && den.bitLength() <= 31;
   }
 
   @Override
   public boolean equalsInt(final int numerator) {
-    BigInteger num = fFraction.getNumerator();
-    return num.intValue() == numerator && fFraction.getDenominator().equals(BigInteger.ONE)
+    BigInteger num = fNumerator;
+    return num.intValue() == numerator && fDenominator.equals(BigInteger.ONE)
         && num.bitLength() <= 31;
   }
 
@@ -365,9 +402,9 @@ public class BigFractionSym extends AbstractFractionSym {
     if (isIntegral()) {
       return FractionSym.ZERO;
     }
-    BigInteger den = fFraction.getDenominator();
+    BigInteger den = fDenominator;
     // the remainder keeps the sign of the numerator, like the truncation towards 0
-    return AbstractFractionSym.valueOf(fFraction.getNumerator().remainder(den), den);
+    return ofReduced(fNumerator.remainder(den), den);
   }
 
   @Override
@@ -378,9 +415,9 @@ public class BigFractionSym extends AbstractFractionSym {
     } else {
       buf.append('[');
     }
-    buf.append(fFraction.getNumerator().toString());
+    buf.append(fNumerator.toString());
     buf.append(',');
-    buf.append(fFraction.getDenominator().toString());
+    buf.append(fDenominator.toString());
     if (ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS) {
       buf.append(')');
     } else {
@@ -392,9 +429,9 @@ public class BigFractionSym extends AbstractFractionSym {
   @Override
   public IExpr gcd(IExpr that) {
     if (that instanceof IFraction) {
-      BigFraction arg2 = ((IFraction) that).toBigFraction();
-      return valueOf(fFraction.getNumerator().gcd(arg2.getNumerator()),
-          AbstractIntegerSym.lcm(fFraction.getDenominator(), arg2.getDenominator()));
+      IFraction arg2 = (IFraction) that;
+      return valueOf(fNumerator.gcd(arg2.toBigNumerator()),
+          AbstractIntegerSym.lcm(fDenominator, arg2.toBigDenominator()));
     }
     return super.gcd(that);
   }
@@ -413,14 +450,15 @@ public class BigFractionSym extends AbstractFractionSym {
       return this.abs();
     }
     BigInteger p = toBigNumerator().gcd(that.toBigNumerator());
-    BigInteger q = AbstractIntegerSym.lcm(fFraction.getDenominator(), that.toBigDenominator());
+    BigInteger q = AbstractIntegerSym.lcm(fDenominator, that.toBigDenominator());
     return AbstractFractionSym.valueOf(p, q);
   }
 
   @Override
   public int hashCode() {
-    if (fHashValue == 0 && fFraction != null) {
-      fHashValue = fFraction.hashCode();
+    if (fHashValue == 0 && fNumerator != null) {
+      // the hash code of the equal BigFraction
+      fHashValue = 37 * (37 * 17 + fNumerator.hashCode()) + fDenominator.hashCode();
     }
     return fHashValue;
   }
@@ -451,8 +489,8 @@ public class BigFractionSym extends AbstractFractionSym {
   public CharSequence internalJavaString(SourceCodeProperties properties, int depth,
       Function<ISymbol, ? extends CharSequence> variables) {
     String prefix = SourceCodeProperties.getPrefixF(properties);
-    BigInteger numerator = fFraction.getNumerator();
-    BigInteger denominator = fFraction.getDenominator();
+    BigInteger numerator = fNumerator;
+    BigInteger denominator = fDenominator;
     if (NumberUtil.hasIntValue(numerator) && NumberUtil.hasIntValue(denominator)) {
       String name = JavaConstantNames.fraction(numerator.longValue(), denominator.longValue());
       if (name != null) {
@@ -475,7 +513,7 @@ public class BigFractionSym extends AbstractFractionSym {
    */
   @Override
   public IRational inverse() {
-    IFraction result = valueOf(fFraction.reciprocal());
+    IFraction result = inverseFraction();
     if (result.denominator().isOne()) {
       return result.numerator();
     }
@@ -484,7 +522,11 @@ public class BigFractionSym extends AbstractFractionSym {
 
   @Override
   public IFraction inverseFraction() {
-    return valueOf(fFraction.reciprocal());
+    if (fNumerator.signum() == 0) {
+      return valueOf(toBigFraction().reciprocal());
+    }
+    return fNumerator.signum() < 0 ? ofReduced(fDenominator.negate(), fNumerator.negate())
+        : ofReduced(fDenominator, fNumerator);
   }
 
   /**
@@ -494,51 +536,51 @@ public class BigFractionSym extends AbstractFractionSym {
    */
   @Override
   public boolean isIntegral() {
-    return fFraction.getDenominator().equals(BigInteger.ONE);
+    return fDenominator.equals(BigInteger.ONE);
   }
 
   /** {@inheritDoc} */
   @Override
   public boolean isMinusOne() {
-    return fFraction.equals(BigFraction.MINUS_ONE);
+    return fDenominator.equals(BigInteger.ONE) && fNumerator.equals(BigInteger.ONE.negate());
   }
 
   /** {@inheritDoc} */
   @Override
   public boolean isNegative() {
-    return fFraction.getNumerator().signum() < 0;
+    return fNumerator.signum() < 0;
   }
 
   /** {@inheritDoc} */
   @Override
   public boolean isNonNegative() {
-    return fFraction.getNumerator().signum() >= 0;
+    return fNumerator.signum() >= 0;
   }
 
   /** {@inheritDoc} */
   @Override
   public boolean isOne() {
-    return fFraction.equals(BigFraction.ONE);
+    return fDenominator.equals(BigInteger.ONE) && fNumerator.equals(BigInteger.ONE);
   }
 
   /** {@inheritDoc} */
   @Override
   public boolean isPositive() {
-    return fFraction.getNumerator().signum() > 0;
+    return fNumerator.signum() > 0;
   }
 
   /** {@inheritDoc} */
   @Override
   public boolean isZero() {
-    return fFraction.equals(BigFraction.ZERO);
+    return fNumerator.signum() == 0;
   }
 
   @Override
   public IExpr lcm(IExpr that) {
     if (that instanceof IFraction) {
-      BigFraction arg2 = ((IFraction) that).toBigFraction();
-      return valueOf(AbstractIntegerSym.lcm(fFraction.getNumerator(), arg2.getNumerator()),
-          fFraction.getDenominator().gcd(arg2.getDenominator()));
+      IFraction arg2 = (IFraction) that;
+      return valueOf(AbstractIntegerSym.lcm(fNumerator, arg2.toBigNumerator()),
+          fDenominator.gcd(arg2.toBigDenominator()));
     }
     return super.lcm(that);
   }
@@ -562,7 +604,39 @@ public class BigFractionSym extends AbstractFractionSym {
         return FractionSym.ZERO;
       }
     }
-    return valueOf(toBigNumerator().multiply(other), toBigDenominator());
+    if (other.signum() == 0) {
+      return FractionSym.ZERO;
+    }
+    // (a/b) * c is (a * c/g) / (b/g) with g = gcd(b, c)
+    BigInteger g = fDenominator.gcd(other);
+    return ofReduced(fNumerator.multiply(other.divide(g)), fDenominator.divide(g));
+  }
+
+  /**
+   * Return a new rational representing <code>this * other</code>. The factors are cancelled
+   * crosswise, so that no greatest common divisor of the large products is needed.
+   *
+   * @param other Rational to multiply.
+   * @return Product of <code>this</code> and <code>other</code>.
+   */
+  @Override
+  public IFraction mul(IFraction other) {
+    if (other.isOne()) {
+      return this;
+    }
+    if (other.isZero()) {
+      return other;
+    }
+    if (other.isMinusOne()) {
+      return this.negate();
+    }
+    // (a/b) * (c/d) is (a/g1 * c/g2) / (b/g2 * d/g1) with g1 = gcd(a, d), g2 = gcd(b, c)
+    BigInteger c = other.toBigNumerator();
+    BigInteger d = other.toBigDenominator();
+    BigInteger g1 = fNumerator.gcd(d);
+    BigInteger g2 = fDenominator.gcd(c);
+    return ofReduced(fNumerator.divide(g1).multiply(c.divide(g2)),
+        fDenominator.divide(g2).multiply(d.divide(g1)));
   }
 
   @Override
@@ -576,8 +650,7 @@ public class BigFractionSym extends AbstractFractionSym {
     if (n == -1) {
       return this.negate();
     }
-    BigInteger newnum = toBigNumerator().multiply(BigInteger.valueOf(n));
-    return valueOf(newnum, toBigDenominator()).normalize();
+    return mul(BigInteger.valueOf(n)).normalize();
   }
 
   @Override
@@ -594,9 +667,7 @@ public class BigFractionSym extends AbstractFractionSym {
     if (parm1 instanceof IFraction) {
       return mul((IFraction) parm1).normalize();
     }
-    IInteger p1 = (IInteger) parm1;
-    BigInteger newnum = toBigNumerator().multiply(p1.toBigNumerator());
-    return valueOf(newnum, toBigDenominator()).normalize();
+    return mul(((IInteger) parm1).toBigNumerator()).normalize();
   }
 
   /**
@@ -606,7 +677,7 @@ public class BigFractionSym extends AbstractFractionSym {
    */
   @Override
   public IFraction negate() {
-    return valueOf(fFraction.negate());
+    return ofReduced(fNumerator.negate(), fDenominator);
   }
 
   @Override
@@ -623,23 +694,28 @@ public class BigFractionSym extends AbstractFractionSym {
   /** {@inheritDoc} */
   @Override
   public IInteger roundExpr() {
-    return AbstractIntegerSym.valueOf(NumberUtil.round(fFraction, RoundingMode.HALF_EVEN));
+    return AbstractIntegerSym.valueOf(NumberUtil.round(toBigFraction(), RoundingMode.HALF_EVEN));
   }
 
   @Override
   public BigInteger toBigDenominator() {
-    return fFraction.getDenominator();
+    return fDenominator;
   }
 
   /** {@inheritDoc} */
   @Override
   public BigFraction toBigFraction() {
-    return fFraction;
+    BigFraction fraction = fFraction;
+    if (fraction == null) {
+      fraction = new BigFraction(fNumerator, fDenominator);
+      fFraction = fraction;
+    }
+    return fraction;
   }
 
   @Override
   public BigInteger toBigNumerator() {
-    return fFraction.getNumerator();
+    return fNumerator;
   }
 
   @Override
@@ -673,7 +749,7 @@ public class BigFractionSym extends AbstractFractionSym {
         return defaultValue;
       }
     }
-    return fFraction.equals(BigFraction.ZERO) ? 0 : defaultValue;
+    return fNumerator.signum() == 0 ? 0 : defaultValue;
   }
 
   /** {@inheritDoc} */
@@ -705,7 +781,7 @@ public class BigFractionSym extends AbstractFractionSym {
       }
       return defaultValue;
     }
-    return fFraction.equals(BigFraction.ZERO) ? 0 : defaultValue;
+    return fNumerator.signum() == 0 ? 0 : defaultValue;
   }
 
   @Override
@@ -718,7 +794,7 @@ public class BigFractionSym extends AbstractFractionSym {
     } catch (Exception e1) {
       Errors.rethrowsInterruptException(e1);
       // fall back to simple output format
-      return fFraction.getNumerator().toString() + "/" + fFraction.getDenominator().toString();
+      return fNumerator.toString() + "/" + fDenominator.toString();
     }
   }
 }

@@ -815,7 +815,8 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      IExpr arg1 = engine.evaluate(ast.arg1());
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(engine.evaluate(ast.arg1()));
       if (arg1.isDataset()) {
         // Append holds its arguments, so the dataset is only here once arg1 is evaluated - the
         // call still carries the unevaluated one, which is what onDatasetRows would look at
@@ -3636,6 +3637,18 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IExpr data = ast.last();
+      if (data.isSparseArray()) {
+        ISparseArray sparseArray = (ISparseArray) data;
+        if (sparseArray.getDimension().length == 1 && sparseArray.getDimension()[0] > 0) {
+          // the entropy of the elements of a vector, counted without building the dense list
+          final IAST logAST =
+              ast.isAST1() ? F.Log(F.Slot1) : F.Log(ast.arg1(), F.Slot1);
+          return sparseVectorEntropy(sparseArray, logAST, ast.isAST1() ? 1 : 2);
+        }
+        // the elements of a matrix or array are its rows
+        return engine.evaluate(ast.setAtCopy(ast.argSize(), data.normal(false)));
+      }
       IAST list = F.NIL;
       if (ast.isAST1()) {
         IAST logAST = F.Log(F.Slot1);
@@ -3698,6 +3711,28 @@ public final class ListFunctions {
       return calcEntropy(logAST, logASTIndex, n, map);
     }
 
+    /**
+     * The entropy of the elements of a sparse vector: the values which are stored, and the default
+     * value at every other position.
+     */
+    private static IExpr sparseVectorEntropy(ISparseArray sparseArray, IAST logAST,
+        int logASTIndex) {
+      final int n = sparseArray.getDimension()[0];
+      java.util.Map<IExpr, Integer> map = new LinkedHashMap<IExpr, Integer>();
+      int stored = 0;
+      for (IExpr rule : sparseArray.arrayRules()) {
+        if (rule.isRuleAST() && rule.first().isList() && ((IAST) rule.first()).argSize() == 1
+            && rule.first().first().isInteger()) {
+          stored++;
+          map.merge(rule.second(), 1, Integer::sum);
+        }
+      }
+      if (stored < n) {
+        map.merge(sparseArray.getDefaultValue(), n - stored, Integer::sum);
+      }
+      return calcEntropy(logAST, logASTIndex, n, map);
+    }
+
     private static IExpr calcEntropy(IAST logAST, int logASTIndex, final int n,
         java.util.Map<?, Integer> map) {
       IASTAppendable result = F.PlusAlloc(map.size());
@@ -3750,7 +3785,8 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(ast.arg1());
       if (arg1 instanceof org.matheclipse.core.expression.data.DateObjectExpr) {
         // the date list of DateObject(dateList, ...)
         return ((org.matheclipse.core.expression.data.DateObjectExpr) arg1).dateList();
@@ -5449,7 +5485,8 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr arg1 = ast.arg1();
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(ast.arg1());
       IExpr last = arg1.size() > 1 ? arg1.last() : F.NIL;
       if (last.isPresent()) {
         return last;
@@ -5458,7 +5495,7 @@ public final class ListFunctions {
         // default value
         return ast.arg2();
       }
-      if (ast.arg1().size() == 1) {
+      if (arg1.size() == 1) {
         // `1` has zero length and no last element.
         // CPD-OFF sibling list functions with their own argument checks
         return Errors.printMessage(ast.topHead(), "nolast", F.list(ast.arg1()), engine);
@@ -5864,11 +5901,12 @@ public final class ListFunctions {
       if (onRows.isPresent()) {
         return onRows;
       }
-      IExpr arg1 = ast.arg1();
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(ast.arg1());
       if (arg1.size() > 0) {
         if (arg1.size() == 1) {
           // Cannot take Most of expression `1` with length zero.
-          return Errors.printMessage(ast.topHead(), "nomost", F.list(arg1), engine);
+          return Errors.printMessage(ast.topHead(), "nomost", F.list(ast.arg1()), engine);
           // CPD-ON
         }
         IExpr most = arg1.most();
@@ -6812,7 +6850,8 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
-      IExpr arg1 = engine.evaluate(ast.arg1());
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(engine.evaluate(ast.arg1()));
       if (arg1 instanceof ISparseArray) {
         // CPD-OFF Append and Prepend handle associations differently
         return appendSparse(S.Prepend, arg1, engine.evaluate(ast.arg2()), engine);
@@ -7891,11 +7930,12 @@ public final class ListFunctions {
       if (onRows.isPresent()) {
         return onRows;
       }
-      IExpr arg1 = ast.arg1();
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(ast.arg1());
       if (arg1.size() > 0) {
         if (arg1.size() == 1) {
           // Cannot take Rest of expression `1` with length zero.
-          return Errors.printMessage(ast.topHead(), "norest", F.list(arg1), engine);
+          return Errors.printMessage(ast.topHead(), "norest", F.list(ast.arg1()), engine);
           // CPD-ON
         }
         IExpr rest = arg1.rest();
@@ -7955,7 +7995,8 @@ public final class ListFunctions {
       if (onRows.isPresent()) {
         return onRows;
       }
-      IExpr arg1 = ast.arg1();
+      // a pattern object has the parts of its FullForm
+      IExpr arg1 = IPatternObject.normalForm(ast.arg1());
       if (arg1.isNumericArray()) {
         // reverse the array and keep its type
         return NumericArrayExpr.evalNormal(ast, true, engine);

@@ -15,9 +15,11 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numerics.fft.FFT;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 /**
@@ -71,6 +73,15 @@ public abstract class AbstractFourier extends AbstractFunctionOptionEvaluator {
         paramB = params.arg2().evalfNaN();
         if (Double.isNaN(paramA) || Double.isNaN(paramB)) {
           return F.NIL;
+        }
+        if (params.arg2().isInteger() && Math.abs(paramB) >= 0x1p53) {
+          // a machine number would round the integer: exp(2 Pi I b r s/n) and the chirp
+          // exp(Pi I b k^2/n) are periodic in b with period 2 n, so b modulo 2 times the product
+          // of the dimensions is exact for every dimension
+          long period = periodOfFactor(listExpr);
+          if (period > 0) {
+            paramB = ((IInteger) params.arg2()).mod(F.ZZ(period)).toLong();
+          }
         }
       }
 
@@ -312,6 +323,26 @@ public abstract class AbstractFourier extends AbstractFunctionOptionEvaluator {
     return F.eval(F.Transpose(result));
   }
 
+  /**
+   * Twice the product of the lengths of the dimensions of a rectangular array: a period of the
+   * transforms along all of its dimensions in the frequency factor <code>b</code>.
+   *
+   * @return <code>-1</code> if the product doesn't fit into a long
+   */
+  private static long periodOfFactor(IExpr array) {
+    long period = 2L;
+    IExpr level = array;
+    try {
+      while (level.isList() && level.argSize() > 0) {
+        period = Math.multiplyExact(period, level.argSize());
+        level = level.first();
+      }
+    } catch (ArithmeticException ae) {
+      return -1L;
+    }
+    return period;
+  }
+
   private IExpr compute1D(IAST list, double a, double b) {
     int n = list.argSize();
     Complex[] input = Convert.list2Complex(list);
@@ -335,17 +366,36 @@ public abstract class AbstractFourier extends AbstractFunctionOptionEvaluator {
           output[i] = output[i].multiply(correction);
         }
       }
-    } else {
-      // Direct DFT for general n and {a,b}
+    } else if (n < DIRECT_DFT_LIMIT) {
+      // a short list: the direct sum
       output = new Complex[n];
       double constant = sign * 2.0 * Math.PI / n;
       for (int s = 0; s < n; s++) {
         double[] term = dftTerm(input, constant * s, targetScale);
         output[s] = new Complex(term[0], term[1]);
       }
+    } else {
+      // any other length or frequency factor b: Bluestein's chirp transform in O(n log n)
+      double[] re = new double[n];
+      double[] im = new double[n];
+      for (int r = 0; r < n; r++) {
+        re[r] = input[r].getReal();
+        im[r] = input[r].getImaginary();
+      }
+      FFT.unscaled(re, im, sign);
+      output = new Complex[n];
+      for (int s = 0; s < n; s++) {
+        output[s] = new Complex(targetScale * re[s], targetScale * im[s]);
+      }
     }
     return Convert.toVector(output);
   }
+
+  /**
+   * Lists shorter than this are transformed by the direct sum, longer ones which aren't a power of
+   * two by {@link FFT#unscaled(double[], double[], double)}.
+   */
+  private static final int DIRECT_DFT_LIMIT = 32;
 
   private static boolean isPowerOfTwo(int n) {
     return n > 0 && (n & (n - 1)) == 0;

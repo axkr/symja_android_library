@@ -207,6 +207,8 @@ public class StructureFunctions {
       // Apply replaces the head of its argument, which a Dataset has no way to do: setAtCopy threw
       // and the evaluation aborted. Its rows are what a head can be applied to.
       IExpr arg2 = IASTDataset.normalizeDataset(evaledAST.arg2());
+      // a pattern object has the parts of its FullForm, also at a level specification
+      arg2 = IPatternObject.normalForm(arg2);
       if (arg2.isSparseArray()) {
         ISparseArray sparseArray = (ISparseArray) arg2;
         if (lastIndex == 3) {
@@ -242,8 +244,11 @@ public class StructureFunctions {
     public static @AllowNIL IExpr evalApply(IExpr f, IExpr expr, IExpr levelExpr, int lastIndex,
         boolean includeHeads, EvalEngine engine) {
 
-      java.util.function.Function<IExpr, IExpr> af =
-          x -> x.isASTOrAssociation() ? ((IAST) x).apply(f) : F.NIL;
+      // a pattern object at the level has the parts of its FullForm
+      java.util.function.Function<IExpr, IExpr> af = x -> {
+        IExpr normal = IPatternObject.normalForm(x);
+        return normal.isASTOrAssociation() ? ((IAST) normal).apply(f) : F.NIL;
+      };
       try {
         VisitorLevelSpecification level = null;
         if (lastIndex == 3) {
@@ -1245,8 +1250,9 @@ public class StructureFunctions {
         final EvalEngine engine, IAST originalAST) {
       boolean includeHeads = option[0].isTrue();
       IExpr arg1 = ast.arg1();
-      // a Dataset walks as rows, not as a structure - see IASTDataset#normalizeDataset
-      IExpr arg2 = IASTDataset.normalizeDataset(ast.arg2());
+      // a Dataset walks as rows, not as a structure - see IASTDataset#normalizeDataset; a pattern
+      // object has the parts of its FullForm
+      IExpr arg2 = IPatternObject.normalForm(IASTDataset.normalizeDataset(ast.arg2()));
       if (arg2.isNumericArray()) {
         // The function `1` does not currently support traversal of NumericArray objects.
         return Errors.printMessage(S.Map, "bnadis", F.list(S.Map), engine);
@@ -2446,6 +2452,10 @@ public class StructureFunctions {
       if (ast.isAST2()) {
         arg2 = ast.arg2();
         comparator = new Predicates.IsBinaryFalse(arg2);
+      }
+      if (ast.arg1() instanceof IPatternObject) {
+        // a pattern object has the parts of its FullForm
+        return evaluate(ast.setAtCopy(1, ((IPatternObject) ast.arg1()).toFullFormAST()), engine);
       }
       IExpr arg1 = IASTDataset.normalizeDataset(ast.arg1());
       if (ast.isAST2() && arg1 == ast.arg1() && arg1.isASTOrAssociation()) {

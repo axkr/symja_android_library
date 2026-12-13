@@ -2029,6 +2029,17 @@ public class PredicateQ {
       implements IPredicate, IEvaluatedArguments {
 
     @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, final EvalEngine engine) {
+      final IExpr arg1 = engine.evaluate(ast.arg1());
+      if (ast.isAST1() && !arg1.isString()) {
+        // String expected at position `1` in `2`.
+        return Errors.printMessage(S.SyntaxQ, "string",
+            F.list(F.C1, F.unaryAST1(S.SyntaxQ, arg1)), engine);
+      }
+      return evaluatePredicate(ast, arg1, engine);
+    }
+
+    @Override
     public boolean evalArg1Boole(final IExpr arg1, EvalEngine engine) {
       return arg1.isString() ? ExprParser.isSyntax(arg1.toString(), engine) : false;
     }

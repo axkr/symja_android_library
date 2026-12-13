@@ -20,6 +20,31 @@ public class ColorFunctionsTest extends AbstractTestCase {
     check("ColorNegate(RGBColor(1.0,0.0,0.25))", "RGBColor(0.0,1.0,0.75)");
   }
 
+  /** The opacity of a colour directive, 1 if it has none. */
+  @Test
+  public void alphaChannelOfAColor() {
+    check("AlphaChannel(RGBColor(0.2,0.4,0.6,0.75))", "0.75");
+    check("AlphaChannel(RGBColor(0.2,0.4,0.6))", "1.0");
+    check("AlphaChannel(GrayLevel(0.7,0.125))", "0.125");
+    check("AlphaChannel(Hue(0.6))", "1.0");
+    check("AlphaChannel(CMYKColor(0.1,0.2,0.3,0.4,0.9))", "0.9");
+    // a symbolic component is no colour
+    check("AlphaChannel(RGBColor(a,0,0))", "AlphaChannel(RGBColor(a,0,0))");
+  }
+
+  /** A colour directive with the given opacity, its missing components filled in. */
+  @Test
+  public void setAlphaChannelOfAColor() {
+    check("SetAlphaChannel(RGBColor(0.2,0.4,0.6),0.25)", "RGBColor(0.2,0.4,0.6,0.25)");
+    check("SetAlphaChannel(RGBColor(0.2,0.4,0.6,0.25))", "RGBColor(0.2,0.4,0.6,1)");
+    check("SetAlphaChannel(GrayLevel(0.7),3/4)", "GrayLevel(0.7,0.75)");
+    check("SetAlphaChannel(GrayLevel(1/2),3/4)", "GrayLevel(1/2,3/4)");
+    check("SetAlphaChannel(LABColor(0.5,0.1,0.2),0.3)", "LABColor(0.5,0.1,0.2,0.3)");
+    check("SetAlphaChannel(Hue(0.6),0.5)", "Hue(0.6,1,1,0.5)");
+    check("SetAlphaChannel(CMYKColor(0.1,0.2,0.3),0.5)", "CMYKColor(0.1,0.2,0.3,0,0.5)");
+    check("SetAlphaChannel(RGBColor(0.2,0.4,0.6),t)", "SetAlphaChannel(RGBColor(0.2,0.4,0.6),t)");
+  }
+
   @Test
   public void colorNegateOnAnImage() {
     check("ImageData(ColorNegate(Image({{0.0,1.0}})),\"Byte\")", "{{255,0}}");
