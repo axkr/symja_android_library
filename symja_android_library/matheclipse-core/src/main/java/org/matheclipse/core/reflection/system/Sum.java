@@ -719,7 +719,13 @@ public class Sum extends ListFunctions.Table implements SumRules {
       // a count isn't an iterator, Sum(x, 3) stays unevaluated
       return F.NIL;
     }
-    if (forcedMethod == null) {
+    if (forcedMethod != null) {
+      // the bounds see an outer value of an index, the summand below doesn't
+      IAST withEvaluatedBounds = evaluateIteratorBounds(ast, engine);
+      if (withEvaluatedBounds.isPresent()) {
+        ast = withEvaluatedBounds;
+      }
+    } else {
       IAST withEvaluatedBounds = evaluateIteratorBounds(ast, engine);
       if (withEvaluatedBounds.isPresent()) {
         // the summand of Sum(f(i), {i, 1, Length(list)}) is evaluated term by term only if the
@@ -731,6 +737,27 @@ public class Sum extends ListFunctions.Table implements SumRules {
         return numericSum;
       }
     }
+    // the bounds were evaluated with an outer value of an index, a symbolic sum runs over the index
+    // without it: Block({j = 2}, Sum(1/(j*(j+1)), {j, 1, Infinity})) asked Coefficient for the
+    // coefficients of a polynomial in 2. Numeric iterators give their variables the values
+    // themselves.
+    final IAST locals = hasNumericIterators(ast) ? F.CEmptyList : NSum.iteratorVariables(ast);
+    if (locals.argSize() > 0) {
+      final IAST sum = ast;
+      final String method = forcedMethod;
+      return engine.evalBlock(() -> symbolicSum(sum, method, engine), locals);
+    }
+    return symbolicSum(ast, forcedMethod, engine);
+  }
+
+  /**
+   * The sum with evaluated bounds, whose iterator variables have no outer values.
+   *
+   * @param forcedMethod the summation method of the <code>Method</code> option, or
+   *        <code>null</code>
+   * @return {@link F#NIL} if the sum has no closed form
+   */
+  private @AllowNIL IExpr symbolicSum(IAST ast, String forcedMethod, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     if (arg1.isList()) {
       // Sum({f,g},{i,1,n}) is the list of the two sums

@@ -591,6 +591,13 @@ public class Config {
   /** Enable the linear radical substitution stage in <code>Integrate()</code>. */
   public static boolean INTEGRATE_ALGORITHM_RADICAL_SUBSTITUTION = true;
 
+  /**
+   * Enable the stage which reduces a polynomial of large degree times an odd power of the square
+   * root of a quadratic to <code>Q(x)*Sqrt(R)</code> and one integral of <code>1/Sqrt(R)</code> in
+   * <code>Integrate()</code>.
+   */
+  public static boolean INTEGRATE_ALGORITHM_QUADRATIC_RADICAL_POLYNOMIAL = true;
+
   /** Enable the quadratic radical (Euler substitution) stage in <code>Integrate()</code>. */
   public static boolean INTEGRATE_ALGORITHM_QUADRATIC_RADICALS = false;
 

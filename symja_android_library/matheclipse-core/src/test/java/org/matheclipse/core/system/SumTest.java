@@ -1158,4 +1158,17 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Sum(Multinomial(k-1,1-k), {k,0,2})", //
         "1");
   }
+
+  @Test
+  public void testOuterValueOfIndex() {
+    // the summand runs over the index without its outer value: no message of a step which
+    // takes the value for the index
+    check("Check(Block({j = 2}, Sum(1/(j*(j + 2)), {j, 1, Infinity})), $Failed)", //
+        "3/4");
+    check("Check(Block({j = 5}, Sum(j/3^j, {j, 0, Infinity})), $Failed)", //
+        "3/4");
+    // the bounds see the outer value
+    check("Block({j = 4}, Sum(1/2^j, {j, 1, j}))", //
+        "15/16");
+  }
 }

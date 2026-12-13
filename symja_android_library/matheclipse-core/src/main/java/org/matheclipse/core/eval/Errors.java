@@ -742,6 +742,7 @@ public class Errors {
       "A character unicode, which should be a non-negative integer less than 1114112, is expected at position `2` in `1`.", //
       "noval", "Symbol `1` in part assignment does not have an immediate value.", //
       "npa", "The angle `1` should be a positive number less than `2`.", //
+      "nplim", "Limit of product `1` is not a number.", //
       "npoly", "`1` is not a polynomial in `2`.", //
       "nps", "The triangle side `1` should be a positive number.", //
       "nquan",

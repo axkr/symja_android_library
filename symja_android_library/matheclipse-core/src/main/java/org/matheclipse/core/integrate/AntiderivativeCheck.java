@@ -15,6 +15,11 @@ import org.matheclipse.core.interfaces.IExpr;
  * sides may be continued on different branches. The stages call this before the symbolic
  * <code>Together</code>/<code>Simplify</code> checks: for an antiderivative with nested radical
  * constants those can take seconds, the numeric comparison milliseconds.
+ *
+ * <p>
+ * Every evaluation of a check is quiet: an underflow of a high power at a sample point, or a
+ * message of a <code>Simplify</code> of the difference, belongs to the check and not to the
+ * integral which was asked for.
  */
 public final class AntiderivativeCheck {
 
@@ -44,7 +49,7 @@ public final class AntiderivativeCheck {
    */
   public static Verdict differentiatesBack(IExpr antiderivative, IExpr integrand, IExpr x,
       int minPoints, EvalEngine engine) {
-    IExpr derivative = engine.evaluate(F.D(antiderivative, x));
+    IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
     int checked = 0;
     for (double point : POINTS) {
       double deviation = deviationAt(derivative, integrand, x, point, engine);
@@ -66,7 +71,7 @@ public final class AntiderivativeCheck {
    */
   public static boolean contradicts(IExpr antiderivative, IExpr integrand, IExpr x,
       EvalEngine engine) {
-    IExpr derivative = engine.evaluate(F.D(antiderivative, x));
+    IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
     for (double point : POINTS) {
       if (deviationAt(derivative, integrand, x, point, engine) > 1e-6) {
         return true;
@@ -84,7 +89,7 @@ public final class AntiderivativeCheck {
    */
   private static double deviationAt(IExpr derivative, IExpr integrand, IExpr x, double point,
       EvalEngine engine) {
-    IExpr f = engine.evaluate(F.N(F.subst(integrand, x, F.num(point))));
+    IExpr f = engine.evalQuiet(F.N(F.subst(integrand, x, F.num(point))));
     if (!f.isReal()) {
       return Double.NaN;
     }
@@ -92,11 +97,11 @@ public final class AntiderivativeCheck {
     if (Double.isNaN(scale) || Double.isInfinite(scale)) {
       return Double.NaN;
     }
-    IExpr d = engine.evaluate(F.N(F.subst(derivative, x, F.num(point))));
+    IExpr d = engine.evalQuiet(F.N(F.subst(derivative, x, F.num(point))));
     if (!d.isNumber()) {
       return -1.0;
     }
-    double deviation = engine.evaluate(F.Abs(F.Subtract(d, f))).evalfNaN();
+    double deviation = engine.evalQuiet(F.Abs(F.Subtract(d, f))).evalfNaN();
     return Double.isNaN(deviation) ? -1.0 : deviation / (1.0 + scale);
   }
 
@@ -122,13 +127,13 @@ public final class AntiderivativeCheck {
     }
     try {
       IExpr diff = F.Subtract(F.D(result, x), integrand);
-      if (engine.evaluate(F.Together(diff)).isZero()) {
+      if (engine.evalQuiet(F.Together(diff)).isZero()) {
         return true;
       }
-      if (engine.evaluate(F.Simplify(diff)).isZero()) {
+      if (engine.evalQuiet(F.Simplify(diff)).isZero()) {
         return true;
       }
-      if (tryTrigReduce && engine.evaluate(F.Simplify(F.TrigReduce(diff))).isZero()) {
+      if (tryTrigReduce && engine.evalQuiet(F.Simplify(F.TrigReduce(diff))).isZero()) {
         return true;
       }
       // special function and half-angle antiderivatives often do not reduce symbolically (Log
@@ -147,7 +152,7 @@ public final class AntiderivativeCheck {
       IExpr check;
       try {
         check =
-            engine.evaluate(F.Less(F.Abs(F.ReplaceAll(expr, F.Rule(x, F.num(pt)))), F.num(1.0e-9)));
+            engine.evalQuiet(F.Less(F.Abs(F.ReplaceAll(expr, F.Rule(x, F.num(pt)))), F.num(1.0e-9)));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         return false;
@@ -171,11 +176,11 @@ public final class AntiderivativeCheck {
       return false;
     }
     try {
-      IExpr diff = engine.evaluate(F.Together(F.Subtract(F.D(result, x), integrand)));
+      IExpr diff = engine.evalQuiet(F.Together(F.Subtract(F.D(result, x), integrand)));
       if (diff.isZero()) {
         return true;
       }
-      return engine.evaluate(F.Simplify(diff)).isZero();
+      return engine.evalQuiet(F.Simplify(diff)).isZero();
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return false;
@@ -194,7 +199,7 @@ public final class AntiderivativeCheck {
    */
   public static boolean agreesOffTheRealLine(IExpr antiderivative, IExpr integrand, IExpr x,
       int points, EvalEngine engine) {
-    IExpr derivative = engine.evaluate(F.D(antiderivative, x));
+    IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
     int compared = 0;
     for (int i = 0; i < points && i < OFF_LINE_POINTS.length; i++) {
       int[] point = OFF_LINE_POINTS[i];
@@ -224,7 +229,7 @@ public final class AntiderivativeCheck {
    */
   public static boolean contradictedOffTheRealLine(IExpr antiderivative, IExpr integrand, IExpr x,
       EvalEngine engine) {
-    IExpr derivative = engine.evaluate(F.D(antiderivative, x));
+    IExpr derivative = engine.evalQuiet(F.D(antiderivative, x));
     for (int[] point : OFF_LINE_POINTS) {
       if (point[0] <= 0) {
         continue;
@@ -245,13 +250,13 @@ public final class AntiderivativeCheck {
   /** The values at <code>z</code>, with <code>digits</code> digits or machine values for 0. */
   private static IExpr.COMPARE_TERNARY compareAt(IExpr derivative, IExpr integrand, IExpr x, IExpr z,
       int digits, double tolerance, EvalEngine engine) {
-    IExpr f = engine.evaluate(numeric(F.subst(integrand, x, z), digits));
-    IExpr d = engine.evaluate(numeric(F.subst(derivative, x, z), digits));
+    IExpr f = engine.evalQuiet(numeric(F.subst(integrand, x, z), digits));
+    IExpr d = engine.evalQuiet(numeric(F.subst(derivative, x, z), digits));
     if (!f.isNumber() || !d.isNumber() || !f.isSpecialsFree() || !d.isSpecialsFree()) {
       return IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
-    double deviation = engine.evaluate(F.Abs(F.Subtract(d, f))).evalfNaN();
-    double scale = engine.evaluate(F.Abs(f)).evalfNaN();
+    double deviation = engine.evalQuiet(F.Abs(F.Subtract(d, f))).evalfNaN();
+    double scale = engine.evalQuiet(F.Abs(f)).evalfNaN();
     return Double.isNaN(deviation) || deviation > tolerance * (1.0 + scale)
         ? IExpr.COMPARE_TERNARY.FALSE
         : IExpr.COMPARE_TERNARY.TRUE;
@@ -279,10 +284,10 @@ public final class AntiderivativeCheck {
         return true;
       }
       IExpr diff = F.Subtract(F.D(result, x), integrand);
-      if (engine.evaluate(F.Together(diff)).isZero()) {
+      if (engine.evalQuiet(F.Together(diff)).isZero()) {
         return true;
       }
-      if (engine.evaluate(F.Simplify(diff)).isZero()) {
+      if (engine.evalQuiet(F.Simplify(diff)).isZero()) {
         return true;
       }
       return vanishesNumerically(diff, x, points, engine);
@@ -301,7 +306,7 @@ public final class AntiderivativeCheck {
     for (double point : points) {
       IExpr value;
       try {
-        value = engine.evaluate(F.N(F.ReplaceAll(expr, F.Rule(x, F.num(point)))));
+        value = engine.evalQuiet(F.N(F.ReplaceAll(expr, F.Rule(x, F.num(point)))));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         return false;
@@ -310,7 +315,7 @@ public final class AntiderivativeCheck {
         continue;
       }
       evaluated++;
-      if (!engine.evaluate(F.Less(F.Abs(value), F.num(1.0e-8))).isTrue()) {
+      if (!engine.evalQuiet(F.Less(F.Abs(value), F.num(1.0e-8))).isTrue()) {
         return false;
       }
     }
