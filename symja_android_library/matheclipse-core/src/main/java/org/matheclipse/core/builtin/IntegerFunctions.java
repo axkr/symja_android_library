@@ -3348,6 +3348,12 @@ public class IntegerFunctions {
     return sign > 0 ? n.inc() : n;
   }
 
+  /**
+   * The digits beyond the last one asked for with which an exact value is evaluated to read its
+   * digits; a value which is closer to a boundary between two digit strings is that boundary.
+   */
+  private static final long GUARD_DIGITS = 11;
+
   /** The fewest digits a value is evaluated with to read digits of it. */
   private static final long MIN_REAL_DIGITS = 20;
 
@@ -3444,16 +3450,19 @@ public class IntegerFunctions {
     final double digitsPerPlace = Math.max(1.0, Math.log10(radix));
     long needed = (long) Math
         .ceil((length + (F.isPresent(startDigit) ? Math.abs(startDigit) : 0)) * digitsPerPlace);
-    // digits beyond the last one asked for: N rounds its last digit
-    long digits = Math.max(needed + 10, MIN_REAL_DIGITS);
+    // digits beyond the last one asked for: N rounds its last digit, and a run of 9s or 0s which
+    // ends within them decides the digits asked for
+    long digits = Math.max(needed + GUARD_DIGITS, 16);
+    // near the precision limit at least 10 guard digits
+    digits = Math.min(digits, Math.max(Config.MAX_PRECISION_APFLOAT, needed + 10));
     final EvalEngine engine = EvalEngine.get();
     IExpr value = engine.evaluate(F.N(x, digits));
     if (value.isReal() && F.isPresent(startDigit)) {
       // a position far below the leading digit is that many digits away from it
       final long reach = ((IReal) value).apfloatValue().scale()
           + (long) Math.ceil((length - startDigit) * digitsPerPlace);
-      if (reach + 10 > digits && digits < Config.MAX_PRECISION_APFLOAT) {
-        digits = Math.min(reach + 10, Config.MAX_PRECISION_APFLOAT);
+      if (reach + GUARD_DIGITS > digits && digits < Config.MAX_PRECISION_APFLOAT) {
+        digits = Math.min(reach + GUARD_DIGITS, Config.MAX_PRECISION_APFLOAT);
         value = engine.evaluate(F.N(x, digits));
       }
     }

@@ -7372,6 +7372,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testDivide() {
     check("Divide(a,b) // FullForm", //
         "Times(a, Power(b, -1))");
+    // the factors of a quotient keep the order they are written in, and are evaluated in it
+    check("Hold(z/b) // FullForm", //
+        "Hold(Times(z, Power(b, -1)))");
+    check("Hold(a*b/c/d) // FullForm", //
+        "Hold(Times(a, Times(Times(b, Power(c, -1)), Power(d, -1))))");
+    check("(v1 = 3)/Length(Range(v1))", //
+        "1");
+    // the factors of fractions are cancelled crosswise
+    check("{(5^40/7^20) * (7^21/5^41), (5^40/7^20) / (-5^41/7^19), 1/(-(10^30+1)/7)}", //
+        "{7/5,-1/35,-7/1000000000000000000000000000001}");
+    check("Times @@ (1 - 1/2^Range(100)) == Product(1 - 1/2^k, {k, 100})", //
+        "True");
+    check("Denominator(Times @@ (1 - 1/3^Range(60))) == 3^1830", //
+        "True");
     check("1/2/3/5", //
         "1/30");
     check("30 / 5", //
@@ -27643,7 +27657,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("InverseFunction((a*#)/(c*#) &)", //
         "InverseFunction((a*#1)/(c*#1)&)");
     check("InverseFunction((a*#)/(c*# + d) &)", //
-        "(#1*d)/(a*(1+(-#1*c)/a))&");
+        "(#1*d)/(a-#1*c)&");
     check("InverseFunction((a*# + b)/(c*# + d) &)", //
         "(-b+#1*d)/(a-#1*c)&");
     check("InverseFunction((a * # + b)&)", //
@@ -38500,6 +38514,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testRealDigits() {
+    // a run of 9s which ends at least 10 digits behind the last digit asked for is rounded up
+    check("Table(First(RealDigits(2/10 - Pi/10^(25 + d), 10, 25))[[1]], {d, 8, 13})", //
+        "{1,1,1,2,2,2}");
+    check("Table(First(RealDigits(2/10 - Pi/10^(5 + d), 10, 5))[[1]], {d, 8, 13})", //
+        "{1,1,1,2,2,2}");
     // the shortest pre-period
     check("RealDigits(20/3)", //
         "{{{6}},1}");
@@ -41975,6 +41994,25 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{{1,1,10},{2,7,7}}");
     check("PowersRepresentations(100, 2, 2)", //
         "{{0,10},{6,8}}");
+    // sums of two squares of a number beyond the machine integers from its factorization
+    check("Length(PowersRepresentations(5^30, 2, 2))", //
+        "16");
+    check("First(PowersRepresentations(5^30, 2, 2))", //
+        "{0,30517578125}");
+    check("PowersRepresentations(2*3^4*7^2*10^22, 2, 2)", //
+        "{{88458983424,8909106296832},{587462400000,8890156800000},{1260000000000,\n" //
+            + "8820000000000},{1925280000000,8699040000000},{2579470387200,8527973529600},{\n" //
+            + "3053207808000,8370061056000},{3679200000000,8114400000000},{4284000000000,\n" //
+            + "7812000000000},{4864124160000,7464602880000},{5274696591360,7180360427520},{\n" //
+            + "5804064000000,6759648000000},{6300000000000,6300000000000}}");
+    // a prime 3 (mod 4) with an odd exponent
+    check("PowersRepresentations(3*5^30, 2, 2)", //
+        "{}");
+    check("PowersRepresentations(0, 2, 2)", //
+        "{{0,0}}");
+    check("Select(Range(0, 300), PowersRepresentations(#, 2, 2) =!= "
+        + "Select(Flatten(Table({a, b}, {a, 0, 17}, {b, a, 17}), 1), Function(v, v.v == #)) &)", //
+        "{}");
     check("PowersRepresentations(87539319, 2, 3)", //
         "{{167,436},{228,423},{255,414}}");
     check("PowersRepresentations(6963472309248, 2, 3)", //

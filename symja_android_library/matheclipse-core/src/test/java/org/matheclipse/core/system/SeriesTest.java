@@ -197,6 +197,14 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testCoefficientList() {
+    // the half powers of Sqrt(x) cancel: the coefficients of the integer powers
+    check("CoefficientList(Series(((1+Sqrt(x))^6+(1-Sqrt(x))^6)/(1-x), {x, 0, 4}), x)", //
+        "{2,32,62,64,64}");
+    // a term with a fractional exponent belongs to the coefficient of the integer power below it
+    check("CoefficientList(Series(Sqrt(x)*(2+Sqrt(x))^2, {x, 0, 2}), x)", //
+        "{4*Sqrt(x)+x^(3/2),4}");
+    check("CoefficientList(Series(x^(1/3)+3*x, {x, 0, 2}), x)", //
+        "{x^(1/3),3}");
     check("CoefficientList(Series(Log(1-x), {x, 0, 9}), x)", //
         "{0,-1,-1/2,-1/3,-1/4,-1/5,-1/6,-1/7,-1/8,-1/9}");
     check("CoefficientList(Series(Log(1-x), {x, 0, 9}), x)", //

@@ -267,7 +267,7 @@ public class ExprParserTestCase extends ExprEvaluatorTestCase {
     assertEquals("Map[Function[CompoundExpression[a, Null]], List[1]]",
         scriptExpressions("Map[a; &, {1}]"));
     // more generally: an operator with no prefix reading applies to what stands to its left
-    assertEquals("Times[Power[b, -1], CompoundExpression[a, Null]]", scriptExpressions("a ;/ b"));
+    assertEquals("Times[CompoundExpression[a, Null], Power[b, -1]]", scriptExpressions("a ;/ b"));
 
     // a part, an application, and a part again
     assertEquals("Part[Part[t, i][\"pos\"], 2]", scriptExpressions("t[[i]][\"pos\"][[2]]"));

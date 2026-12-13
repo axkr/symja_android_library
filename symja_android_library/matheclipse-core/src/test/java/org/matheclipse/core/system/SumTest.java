@@ -96,17 +96,21 @@ public class SumTest extends ExprEvaluatorTestCase {
         "0^a+HarmonicNumber(n,-a)");
   }
 
-  /**
-   * An iterator is a list, <code>{i, imax}</code> or <code>{i, imin, imax}</code>, or the bare
-   * symbol of an indefinite sum. A number is neither.
-   *
-   * <p>
-   * Sum inherits its unrolling from Table, where a count <em>is</em> a valid specification -
-   * <code>Table[x, 3]</code> is <code>{x, x, x}</code> - so <code>Sum(x, 3)</code> answered
-   * <code>3*x</code>. Accepting it also let a first argument of <code>Times()</code> reach the rule
-   * index with no factors at all, which no bucket describes, and the index answered an array index
-   * of <code>-1</code>.
-   */
+  @Test
+  public void testSumOfMaxAndMinOfLists() {
+    // Max and Min of a list or of a call which gives a list stay together with their argument
+    check("Sum(Max({k, 2}), {k, 0, 4})", //
+        "13");
+    check("Sum(Min({k^2, 5}), {k, 1, 3})", //
+        "10");
+    check("Sum(Max(FoldList(Plus, 0, {k, -2, 1})), {k, 1, 3})", //
+        "6");
+    check("Sum(Max(Map((# - k)&, {1, 4})), {k, 0, 2})", //
+        "9");
+    check("Sum(Max(k, 1), {k, 0, 2})", //
+        "4");
+  }
+
   @Test
   public void testSumEvaluatesIteratorBoundsFirst() {
     // the summand is evaluated term by term once the bound is known to be a number
@@ -129,6 +133,17 @@ public class SumTest extends ExprEvaluatorTestCase {
         "13");
   }
 
+  /**
+   * An iterator is a list, <code>{i, imax}</code> or <code>{i, imin, imax}</code>, or the bare
+   * symbol of an indefinite sum. A number is neither.
+   *
+   * <p>
+   * Sum inherits its unrolling from Table, where a count <em>is</em> a valid specification -
+   * <code>Table[x, 3]</code> is <code>{x, x, x}</code> - so <code>Sum(x, 3)</code> answered
+   * <code>3*x</code>. Accepting it also let a first argument of <code>Times()</code> reach the rule
+   * index with no factors at all, which no bucket describes, and the index answered an array index
+   * of <code>-1</code>.
+   */
   @Test
   public void testSumIteratorMustBeListOrSymbol() {
     check("Sum(x,3)", "Sum(x,3)");
