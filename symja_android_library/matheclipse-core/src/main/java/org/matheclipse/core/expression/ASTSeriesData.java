@@ -2737,10 +2737,38 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    * 
    * @return
    */
+  /**
+   * Test if all the non-zero coefficients with the exponent indices <code>from</code> to
+   * <code>to - 1</code> belong to integer powers of the expansion variable.
+   */
+  private boolean onIntegerExponents(int from, int to) {
+    for (int i = from; i < to; i++) {
+      if (Math.floorMod(i, puiseuxDenominator) != 0) {
+        IExpr coefficient = coefficient(i);
+        if (coefficient != null && !coefficient.isZero()) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   public IAST coefficientList() {
-    if (expansionPoint.isZero()) {
-      int startIndex = Math.min(0, minExponent);
-      int endIndex = exponentBound;
+    final int startIndex = Math.min(0, minExponent);
+    final int endIndex = exponentBound;
+    final int den = puiseuxDenominator;
+    // a term with a fractional exponent is a coefficient of the integer power below it, as in the
+    // normal form of the series
+    if (expansionPoint.isZero() && (den == 1 || onIntegerExponents(startIndex, endIndex))) {
+      if (den > 1) {
+        // the terms with fractional exponents vanish: the list holds the coefficients of the
+        // integer powers x^0, x^1, ...
+        IASTAppendable coefficientList = F.ListAlloc(4 + (endIndex - startIndex) / den);
+        for (int i = Math.floorDiv(startIndex, den) * den; i < endIndex; i += den) {
+          coefficientList.append(coefficient(i));
+        }
+        return coefficientList;
+      }
       int capacity = endIndex - startIndex;
       if (capacity < 4) {
         capacity = 4;

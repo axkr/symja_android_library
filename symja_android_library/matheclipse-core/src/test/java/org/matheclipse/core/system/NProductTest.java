@@ -32,4 +32,26 @@ public class NProductTest extends ExprEvaluatorTestCase {
     check("NProduct(Exp(1/k!), {k, 0, Infinity})", //
         "15.15426");
   }
+
+  @Test
+  public void testOuterValueOfIndex() {
+    // the convergence tests evaluate the factor at a symbolic index, not at the outer value:
+    // no message
+    check("Check(Block({j = 3}, NProduct(1 - 1/(j + 2)^2, {j, 1, Infinity})), $Failed)", //
+        "0.666667");
+    check("Check(Block({j = 6}, NProduct(1 - (-1)^j/(j + 1), {j, 1, Infinity})), $Failed)", //
+        "1.0");
+    // the bounds don't see the outer value either: the bound j is no number
+    check("Block({j = 4}, NProduct(1 + 1/j, {j, 1, j}))", //
+        "NProduct(1+1/j,{j,1,j})");
+    // with a working precision: a global value, which no evaluation after the call removes
+    check("j = 3; r = NProduct(1 - 1/(j + 2)^2, {j, 1, Infinity}, WorkingPrecision -> 20); "
+        + "Clear(j); r", //
+        "0.66666666666666666667");
+    check("j = 4; r = NProduct(1 + 1/j, {j, 1, j}, WorkingPrecision -> 20); Clear(j); r", //
+        "NProduct(1+1/j,{j,1,j},WorkingPrecision->20)");
+    // a bound which is no number
+    check("NProduct(1 + 1/k^2, {k, 1, n})", //
+        "NProduct(1+1/k^2,{k,1,n})");
+  }
 }

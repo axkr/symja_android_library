@@ -1,10 +1,9 @@
-package org.matheclipse.core.numerics.linalg;
+package org.matheclipse.external.apfloat;
 
 import java.util.Arrays;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.FixedPrecisionApfloatHelper;
-import org.matheclipse.core.eval.EvalEngine;
 
 /**
  * The eigenvalues of a real symmetric matrix with a fixed number of digits: the Householder
@@ -23,15 +22,17 @@ public final class ApfloatSymmetricEigenvalues {
    *
    * @param a the rows of the matrix; only the lower triangle is read, the array is overwritten
    * @param precision the digits of the arithmetic
+   * @param checkpoint called in the long loops; it may throw to stop the computation, for a
+   *        time limit
    * @return <code>null</code> if the iteration doesn't converge
    */
-  public static Apfloat[] eigenvalues(Apfloat[][] a, long precision) {
+  public static Apfloat[] eigenvalues(Apfloat[][] a, long precision, Runnable checkpoint) {
     final int n = a.length;
     final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(precision);
     Apfloat[] d = new Apfloat[n];
     Apfloat[] e = new Apfloat[n];
-    tridiagonal(a, d, e, h);
-    if (!ql(d, e, precision, h)) {
+    tridiagonal(a, d, e, h, checkpoint);
+    if (!ql(d, e, precision, h, checkpoint)) {
       return null;
     }
     Arrays.sort(d, (x, y) -> ApfloatMath.abs(y).compareTo(ApfloatMath.abs(x)));
@@ -43,11 +44,10 @@ public final class ApfloatSymmetricEigenvalues {
    * the diagonal <code>d</code> and the subdiagonal <code>e[1..n-1]</code>.
    */
   private static void tridiagonal(Apfloat[][] a, Apfloat[] d, Apfloat[] e,
-      FixedPrecisionApfloatHelper h) {
+      FixedPrecisionApfloatHelper h, Runnable checkpoint) {
     final int n = a.length;
-    final EvalEngine engine = EvalEngine.get();
     for (int i = n - 1; i > 0; i--) {
-      engine.checkTimeLimit();
+      checkpoint.run();
       final int l = i - 1;
       if (l > 0) {
         Apfloat scale = Apfloat.ZERO;
@@ -108,9 +108,8 @@ public final class ApfloatSymmetricEigenvalues {
    * @return <code>false</code> if an eigenvalue needs too many iterations
    */
   private static boolean ql(Apfloat[] d, Apfloat[] e, long precision,
-      FixedPrecisionApfloatHelper h) {
+      FixedPrecisionApfloatHelper h, Runnable checkpoint) {
     final int n = d.length;
-    final EvalEngine engine = EvalEngine.get();
     for (int i = 1; i < n; i++) {
       e[i - 1] = e[i];
     }
@@ -130,7 +129,7 @@ public final class ApfloatSymmetricEigenvalues {
           if (iterations++ == MAX_ITERATIONS) {
             return false;
           }
-          engine.checkTimeLimit();
+          checkpoint.run();
           Apfloat g = h.divide(h.subtract(d[l + 1], d[l]), h.multiply(two, e[l]));
           Apfloat r = hypot(g, Apfloat.ONE, h);
           g = h.add(h.subtract(d[m], d[l]),

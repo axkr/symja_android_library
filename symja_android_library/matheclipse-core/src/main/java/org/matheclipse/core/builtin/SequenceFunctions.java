@@ -26,6 +26,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
@@ -366,6 +367,11 @@ public class SequenceFunctions {
     @Override
     protected IExpr apply(IAST ast, int argSize, IAST list, IExpr pattern, IExpr overlapsOption,
         EvalEngine engine) {
+      if (!pattern.isList() && pattern.isFree(x -> x instanceof IPatternObject, true)) {
+        // a symbol or another expression without a pattern can't match a sequence
+        // List or pattern matching a list expected at position `1` in `2`.
+        return Errors.printMessage(ast.topHead(), "lstpat", F.List(F.C2, ast), engine);
+      }
       int maxMatches = Integer.MAX_VALUE;
       if (argSize == 3) {
         final IExpr arg3 = engine.evaluate(ast.arg3());

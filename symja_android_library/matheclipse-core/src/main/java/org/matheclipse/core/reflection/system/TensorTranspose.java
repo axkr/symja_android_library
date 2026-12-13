@@ -44,10 +44,25 @@ public class TensorTranspose extends AbstractEvaluator {
   @Override
   public IExpr evaluate(final IAST ast, final EvalEngine engine) {
     IExpr tensor = ast.arg1();
-    IExpr permSpec = ast.arg2();
-
     // Determine Tensor Rank
     int rank = getTensorRank(tensor, engine);
+    if (ast.isAST1()) {
+      if (rank >= 0 && rank < 2) {
+        // a scalar or a vector has no two slots to exchange
+        return F.NIL;
+      }
+      // without a permutation the first two slots are exchanged
+      return F.TensorTranspose(tensor, F.List(F.C2, F.C1));
+    }
+    IExpr permSpec = ast.arg2();
+    if (permSpec.isList() && ((IAST) permSpec).argSize() > 0
+        && (rank < 0 || rank >= ((IAST) permSpec).argSize())
+        && isIdentityPermutation((IAST) permSpec)) {
+      // the identity leaves a tensor alone, also one whose rank is unknown; a permutation longer
+      // than the rank of the tensor is checked below
+      return tensor;
+    }
+
     if (rank < 0) {
       // Rank could not be determined
       return F.NIL;
@@ -282,7 +297,7 @@ public class TensorTranspose extends AbstractEvaluator {
 
   private boolean isIdentityPermutation(IAST perm) {
     for (int i = 1; i <= perm.argSize(); i++) {
-      if (perm.get(i).toMachineInt() != i) {
+      if (perm.get(i).toIntDefault() != i) {
         return false;
       }
     }
@@ -370,6 +385,6 @@ public class TensorTranspose extends AbstractEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_2_2;
+    return ARGS_1_2;
   }
 }

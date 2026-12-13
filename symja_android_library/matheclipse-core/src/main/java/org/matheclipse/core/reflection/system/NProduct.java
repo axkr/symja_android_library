@@ -71,18 +71,44 @@ public class NProduct extends AbstractFunctionEvaluator {
     if (ast.isAST3()) {
       return workingPrecisionProduct(ast, engine);
     }
-    IExpr function = ast.arg1();
-    IExpr limitList = ast.arg2();
+    final IExpr function = ast.arg1();
+    return withLocalIndex(ast,
+        () -> productOverLimits(function, evaluateBounds(ast.arg2(), engine), engine), engine);
+  }
+
+  /**
+   * The iterator with its bounds evaluated. The index keeps its name: a global value of it doesn't
+   * leak into the iterator.
+   */
+  private static IExpr evaluateBounds(IExpr limitList, EvalEngine engine) {
     if (limitList.isList() && limitList.argSize() >= 2 && limitList.first().isSymbol()) {
-      // the bounds are evaluated, the index keeps its name: a global value of it doesn't leak
       IASTMutable bounds = ((IAST) limitList).copy();
       for (int i = 2; i < bounds.size(); i++) {
         bounds.set(i, engine.evaluate(bounds.get(i)));
       }
-      limitList = bounds;
-    } else {
-      limitList = engine.evaluate(limitList);
+      return bounds;
     }
+    return engine.evaluate(limitList);
+  }
+
+  /**
+   * Run <code>product</code> with the indices of <code>ast</code> local: an outer value of an index
+   * is seen neither by the factor nor by the bounds, <code>k = 3; NProduct(1 + 1/k, {k, 1, k})</code>
+   * has the bound <code>k</code>, which is no number. The limits and sums which decide the
+   * convergence evaluate the factor at a symbolic index.
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr withLocalIndex(IAST ast, java.util.function.Supplier<IExpr> product,
+      EvalEngine engine) {
+    final IAST locals = NSum.iteratorVariables(ast);
+    if (locals.argSize() > 0) {
+      return engine.evalBlock(product, locals);
+    }
+    return product.get();
+  }
+
+  @org.matheclipse.core.annotation.AllowNIL
+  private IExpr productOverLimits(IExpr function, IExpr limitList, EvalEngine engine) {
     if (limitList.isList1()) {
       // a count is an iterator of Product, not of a numerical product
       // Raw object `1` cannot be used as an iterator.
@@ -99,6 +125,14 @@ public class NProduct extends AbstractFunctionEvaluator {
     }
     IExpr lowerLimit = limits.arg2();
     IExpr upperLimit = limits.arg3();
+    if (!NSum.isNumericLimit(lowerLimit)) {
+      // Limit of product `1` is not a number.
+      return Errors.printMessage(S.NProduct, "nplim", F.List(lowerLimit));
+    }
+    if (!NSum.isNumericLimit(upperLimit)) {
+      // Limit of product `1` is not a number.
+      return Errors.printMessage(S.NProduct, "nplim", F.List(upperLimit));
+    }
     long start = lowerLimit.toLongDefault();
     long end = upperLimit.toLongDefault();
     final long step = limits.isList4() ? limits.arg4().toLongDefault() : 1L;
@@ -498,11 +532,30 @@ public class NProduct extends AbstractFunctionEvaluator {
     if (precision <= ParserConfig.MACHINE_PRECISION) {
       return numericProduct(F.binaryAST2(S.NProduct, ast.arg1(), ast.arg2()), engine);
     }
-    IExpr limitList = engine.evaluate(ast.arg2());
+    return withLocalIndex(ast,
+        () -> precisionProduct(ast.arg1(), evaluateBounds(ast.arg2(), engine), precision, engine),
+        engine);
+  }
+
+  /**
+   * The product of <code>function</code> over the evaluated iterator <code>limitList</code> with
+   * <code>precision</code> digits.
+   *
+   * @return {@link F#NIL} if the product has no value with <code>precision</code> digits
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr precisionProduct(IExpr function, IExpr limitList, int precision,
+      EvalEngine engine) {
     if (!(limitList.isList3() || limitList.isList4()) || !limitList.first().isSymbol()) {
       return F.NIL;
     }
     IAST limits = (IAST) limitList;
+    for (int i = 2; i <= 3; i++) {
+      if (!NSum.isNumericLimit(limits.get(i))) {
+        // Limit of product `1` is not a number.
+        return Errors.printMessage(S.NProduct, "nplim", F.List(limits.get(i)));
+      }
+    }
     long start = limits.arg2().toLongDefault();
     long end = limits.arg3().toLongDefault();
     long step = limits.isList4() ? limits.arg4().toLongDefault() : 1L;
@@ -511,17 +564,17 @@ public class NProduct extends AbstractFunctionEvaluator {
     }
     if (F.isPresent(start) && F.isPresent(end)) {
       if (step == 1L && end - start < MAX_DIRECT_RANGE) {
-        IExpr product = engine.evalN(F.Product(ast.arg1(), limits), precision);
+        IExpr product = engine.evalN(F.Product(function, limits), precision);
         if (product.isNumber()) {
           return product;
         }
       }
-      return factorProduct(ast.arg1(), limits.arg1(), start, end, step, precision, engine);
+      return factorProduct(function, limits.arg1(), start, end, step, precision, engine);
     }
     if (step != 1L || !F.isPresent(start) || !limits.arg3().isInfinity()) {
       return F.NIL;
     }
-    IExpr sum = engine.evaluate(F.ternaryAST3(S.NSum, F.Log(ast.arg1()), limits,
+    IExpr sum = engine.evaluate(F.ternaryAST3(S.NSum, F.Log(function), limits,
         F.Rule(S.WorkingPrecision, F.ZZ(precision))));
     if (!sum.isNumber()) {
       return F.NIL;

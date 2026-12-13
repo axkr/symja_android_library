@@ -796,7 +796,12 @@ public class FileSystemFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!(ast.arg1() instanceof IStringX)) {
-        return F.NIL;
+        if (ast.arg1().isAST(S.File) || ast.arg1() instanceof FileExpr) {
+          return F.NIL;
+        }
+        // The specified argument, `1`, should be a valid string or File object.
+        Errors.printMessage(S.ExpandFileName, "badfile", F.list(ast.arg1()), engine);
+        return S.$Failed;
       }
       String name = ast.arg1().toString();
       Path path = namePath(S.ExpandFileName, name, engine);
@@ -880,6 +885,10 @@ public class FileSystemFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr name = ast.arg1();
+      if (name.isList()) {
+        // the size of each file of a list
+        return ((IAST) name).map(x -> F.unaryAST1(S.FileSize, x));
+      }
       if (name instanceof FileExpr) {
         // File("name") - the name it was made from, which the sandbox then resolves like any other
         name = F.stringx(((FileExpr) name).toData().getPath());

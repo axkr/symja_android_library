@@ -7166,6 +7166,16 @@ public class EvalEngine implements Serializable {
     // values, so that in Sum((g /. x -> k/n), {k, 0, n}) the value of g is substituted
     IAST moduleVariablesList =
         iteratorVariables != null ? iteratorVariables : new VariablesSet(0, arg1).getVarList();
+    if (iteratorVariables == null) {
+      // the replaced heads make inert calls whose value may be a list; Max and Min flatten list
+      // arguments and give a single argument back, Max(f(k)) would become f(k) although f(k)
+      // evaluates to a list: these heads are replaced too
+      for (ISymbol listFlattening : new ISymbol[] {S.Max, S.Min}) {
+        if (arg1.has(x -> x.head() == listFlattening, true)) {
+          moduleVariablesList = moduleVariablesList.appendClone(listFlattening);
+        }
+      }
+    }
 
     java.util.List<IExpr> reapList = getReapList();
     boolean quietMode = isQuietMode();

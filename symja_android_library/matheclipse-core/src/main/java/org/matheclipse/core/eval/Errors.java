@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.apache.commons.io.output.StringBuilderWriter;
 import org.apache.commons.lang3.Strings;
 import org.apfloat.ApfloatInterruptedException;
@@ -121,6 +122,7 @@ public class Errors {
       "argx", "`1` called with `2` arguments; 1 argument is expected.", //
       "sysname", "`1` is not a known SystemOption.", //
       "args", "`1` called with invalid parameters.", //
+      "arg3", "The third argument to `1` should be a list of three elements or a rule.", //
       "argt", "`1` called with `2` arguments; `3` or `4` arguments are expected.", //
       "array",
       "The array dimensions `1` given in position 2 of `2` should be a list of non-negative "
@@ -587,6 +589,9 @@ public class Errors {
       "matsq", "Argument `1` at position `2` is not a non-empty square matrix.", //
       "maxrts", "The value `1` of the `2` options is not a positive integer, Infinity or Automatic", //
       "maxorder", "The order `1` is larger than the largest order `2` that is computed.", //
+      "maxp",
+      "The integral failed to converge after `1` integrand evaluations. NIntegrate obtained `2` "
+          + "and `3` for the integral and error estimates.", //
       "memlimit",
       "This computation has exceeded the memeory limit settings of this evaluation engines instance.", //
       "meprec", "Internal precision limit `1` reached while evaluating `2`.", //
@@ -675,6 +680,7 @@ public class Errors {
       "nodim", "Invalid dimension specification `1`.", //
       "naqs", "`1` is not a quantified system of equations and inequalities.", //
       "nofirst", "`1` has zero length and no first element.", //
+      "nofunc", "Function `1` not found enclosing `2`.", //
       "nofwd", "No enclosing For, While or Do found for `1`.", //
       "nopid", "No process with the process ID `1` was found.", //
       "noneg", "Argument `1` should be a real non-negative number.", //
@@ -742,6 +748,7 @@ public class Errors {
       "A character unicode, which should be a non-negative integer less than 1114112, is expected at position `2` in `1`.", //
       "noval", "Symbol `1` in part assignment does not have an immediate value.", //
       "npa", "The angle `1` should be a positive number less than `2`.", //
+      "nplim", "Limit of product `1` is not a number.", //
       "npoly", "`1` is not a polynomial in `2`.", //
       "nps", "The triangle side `1` should be a positive number.", //
       "nquan",
@@ -955,6 +962,7 @@ public class Errors {
       "step", "The step size `1` is expected to be positive", //
       "stream", "`1` is not string, InputStream[], or OutputStream[].", //
       "steps", "Evaluation steps are switched off in this build (ToggleFeature#SHOW_STEPS).", //
+      "sympatt", "Symbol or symbol pattern expected at position `1` in `2`.", //
       "string", "String expected at position `1` in `2`.", //
       "strse", "String or list of strings expected at position `1` in `2`.", //
       "symname",
@@ -1388,13 +1396,21 @@ public class Errors {
      */
     private final Set<String> quietNames;
 
+    /**
+     * An internal evaluation listens: its messages are neither printed nor listed in
+     * <code>MessageList</code> and <code>$MessageList</code>.
+     */
+    private final boolean internal;
+
     /** Set by the thread which evaluates, also a worker thread of <code>TimeConstrained</code>. */
     private volatile boolean fired = false;
 
-    private CheckScope(boolean silent, Set<String> messageNames, Set<String> quietNames) {
-      this.silent = silent;
+    private CheckScope(boolean silent, Set<String> messageNames, Set<String> quietNames,
+        boolean internal) {
+      this.silent = silent || internal;
       this.messageNames = messageNames;
       this.quietNames = quietNames;
+      this.internal = internal;
     }
 
     /**
@@ -1427,7 +1443,7 @@ public class Errors {
    *        <code>null</code> for all messages
    */
   public static CheckScope enterCheck(boolean silent, Set<String> messageNames) {
-    CheckScope scope = new CheckScope(silent, messageNames, null);
+    CheckScope scope = new CheckScope(silent, messageNames, null, false);
     CHECK_SCOPES.get().push(scope);
     return scope;
   }
@@ -1440,10 +1456,36 @@ public class Errors {
    * @param quietNames the <code>symbol::tag</code> names which are not printed
    */
   public static CheckScope enterQuiet(Set<String> quietNames) {
-    CheckScope scope = new CheckScope(false, null, quietNames);
+    CheckScope scope = new CheckScope(false, null, quietNames, false);
     CHECK_SCOPES.get().push(scope);
     return scope;
   }
+
+  /**
+   * Whether evaluating <code>supplier</code> generated one of the messages
+   * <code>messageNames</code>, as <code>symbol::tag</code>. The messages of the evaluation are
+   * not printed and not listed in <code>MessageList</code> or <code>$MessageList</code>; as for
+   * <code>Check</code>, those of the internal speculative evaluations below it in quiet mode are not
+   * heard.
+   *
+   * @param messages receives at index <code>0</code> whether one of the messages was generated
+   * @return the value of <code>supplier</code>
+   */
+  public static <T> T listenQuietly(EvalEngine engine, Set<String> messageNames,
+      boolean[] messages, Supplier<T> supplier) {
+    final boolean quiet = engine.isQuietMode();
+    final CheckScope scope = new CheckScope(true, messageNames, null, true);
+    CHECK_SCOPES.get().push(scope);
+    try {
+      engine.setQuietMode(false);
+      return supplier.get();
+    } finally {
+      engine.setQuietMode(quiet);
+      exitCheck(scope);
+      messages[0] = scope.isFired();
+    }
+  }
+
 
   public static void exitCheck(CheckScope scope) {
     ArrayDeque<CheckScope> scopes = CHECK_SCOPES.get();
@@ -1521,6 +1563,55 @@ public class Errors {
       // a message suppressed by Quiet(expr, symbol::tag) isn't listed, like one in Quiet(expr)
       return;
     }
+    if (!isInternal(scopes)) {
+      recordMessage(symbol, tag, engine);
+    }
+  }
+
+  /**
+   * Whether the message <code>symbol::tag</code> generated now would be printed or seen by an
+   * enclosing <code>Check</code>: not in quiet mode, nor suppressed by an enclosing
+   * <code>Quiet(expr, {..., symbol::tag, ...})</code>, nor inside a silent scope which doesn't
+   * listen to it, like the evaluation of {@link #listenQuietly} for other messages. Work done only
+   * to generate a message can be skipped if it isn't heard.
+   */
+  public static boolean isHeard(ISymbol symbol, String tag, EvalEngine engine) {
+    if (engine.isQuietMode()) {
+      return false;
+    }
+    final String messageName = symbol.toString() + "::" + tag;
+    for (CheckScope scope : CHECK_SCOPES.get()) {
+      if (scope.quietNames != null) {
+        if (scope.suppresses(messageName, tag)) {
+          return false;
+        }
+        continue;
+      }
+      if (scope.messageNames == null || scope.messageNames.contains(messageName)) {
+        return true;
+      }
+      if (scope.silent) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether a scope of an internal evaluation is inside the first silent scope. */
+  private static boolean isInternal(ArrayDeque<CheckScope> scopes) {
+    for (CheckScope scope : scopes) {
+      if (scope.internal) {
+        return true;
+      }
+      if (scope.silent) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /** List the message in <code>MessageList</code> and <code>$MessageList</code>. */
+  private static void recordMessage(ISymbol symbol, String tag, EvalEngine engine) {
     final IAST messageEntry = F.HoldForm(F.binaryAST2(S.MessageName, symbol, F.stringx(tag)));
     // MessageList(n) lists the messages of the line n
     engine.addLineMessage(messageEntry);

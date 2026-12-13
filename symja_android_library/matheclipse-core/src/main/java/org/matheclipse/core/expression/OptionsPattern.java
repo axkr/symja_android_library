@@ -153,23 +153,47 @@ public class OptionsPattern extends AbstractPatternSequence {
   }
 
   /**
-   * @param x
-   * @param engine
+   * Add the options matched by this pattern to the options of its head on the options stack. The
+   * rules of <code>x</code> come first, in their order also when lists of rules are mixed with
+   * rules, so that the first rule of an option is its value; the defaults of the pattern follow
+   * once after all of them.
+   *
+   * @param x a rule, a list of rules or a sequence of rules and lists of rules
+   * @param engine the evaluation engine
    */
   public void addOptionsPattern(@Nonnull IExpr x, @Nonnull EvalEngine engine) {
-    if (x.size() > 1 && (x.isSequence() || x.isList())) {
-      ((IAST) x).forEach(arg -> addOptionsPattern(arg, engine));
-    } else {
-      addOptionsPatternRule((IAST) x, engine);
+    IdentityHashMap<ISymbol, IASTAppendable> optionsPatternMap = engine.peekOptionsStack();
+    IASTAppendable list = optionsList(optionsPatternMap);
+    appendRules(x, list);
+    IExpr defaultOptions = getDefaultOptions();
+    if (defaultOptions.isPresent()) {
+      extractDefaults(defaultOptions, list);
     }
   }
 
-  /**
-   * @param rule may be <code>null</code>
-   */
-  private void addOptionsPatternRule(@Nullable IAST rule, @Nonnull EvalEngine engine) {
-    IdentityHashMap<ISymbol, IASTAppendable> optionsPattern = engine.peekOptionsStack();
-    optionsPattern(rule, optionsPattern);
+  /** The list of the options of the head of this pattern in <code>optionsPatternMap</code>. */
+  private IASTAppendable optionsList(IdentityHashMap<ISymbol, IASTAppendable> optionsPatternMap) {
+    IASTAppendable list = optionsPatternMap.get(getOptionsPatternHead());
+    if (list == null) {
+      list = F.ListAlloc(10);
+      optionsPatternMap.put(getOptionsPatternHead(), list);
+    }
+    return list;
+  }
+
+  /** Append the rules of <code>x</code>, a rule or nested lists and sequences of rules. */
+  private static void appendRules(IExpr x, IASTAppendable list) {
+    if (x.isSequence() || x.isList()) {
+      ((IAST) x).forEach(arg -> appendRules(arg, list));
+    } else if (x.isRuleAST()) {
+      IAST rule = (IAST) x;
+      if (rule.first().isSymbol()) {
+        list.append(
+            F.binaryAST2(rule.topHead(), ((ISymbol) rule.first()).getSymbolName(), rule.second()));
+      } else {
+        list.append(rule);
+      }
+    }
   }
 
   @Override
@@ -366,18 +390,9 @@ public class OptionsPattern extends AbstractPatternSequence {
    */
   public void optionsPattern(@Nullable IAST rule,
       IdentityHashMap<ISymbol, IASTAppendable> optionsPatternMap) {
-    IASTAppendable list = optionsPatternMap.get(getOptionsPatternHead());
-    if (list == null) {
-      list = F.ListAlloc(10);
-      optionsPatternMap.put(getOptionsPatternHead(), list);
-    }
-    if (rule != null && rule.isRuleAST()) {
-      if (rule.first().isSymbol()) {
-        list.append(
-            F.binaryAST2(rule.topHead(), ((ISymbol) rule.first()).getSymbolName(), rule.second()));
-      } else {
-        list.append(rule);
-      }
+    IASTAppendable list = optionsList(optionsPatternMap);
+    if (rule != null) {
+      appendRules(rule, list);
     }
     IExpr defaultOptions = getDefaultOptions();
     if (defaultOptions.isPresent()) {

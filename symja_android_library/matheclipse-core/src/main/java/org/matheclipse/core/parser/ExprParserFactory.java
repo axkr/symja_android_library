@@ -197,10 +197,20 @@ public class ExprParserFactory implements IParserFactory {
           return F.binaryAST2(S.Power, rhs, F.CN1);
         }
         if (rhs.isPower() && isReciprocalRewritable((IAST) rhs)) {
-          return F.Times(lhs, F.Power(rhs.base(), rhs.exponent().negate()));
+          return timesInWrittenOrder(lhs, F.Power(rhs.base(), rhs.exponent().negate()));
         }
       }
-      return F.Times(lhs, F.Power(rhs, F.CN1));
+      return timesInWrittenOrder(lhs, F.Power(rhs, F.CN1));
+    }
+
+    /**
+     * The product <code>lhs * reciprocal</code> with the factors in the order they were written:
+     * the arguments are evaluated in this order, <code>(v = 2) / v</code> assigns <code>v</code>
+     * before it is read. A product <code>lhs</code> stays a nested factor: <code>b/c/d</code> is
+     * <code>Times(Times(b, Power(c, -1)), Power(d, -1))</code>.
+     */
+    private static IASTMutable timesInWrittenOrder(final IExpr lhs, final IExpr reciprocal) {
+      return F.binaryAST2(S.Times, lhs, reciprocal);
     }
   }
 

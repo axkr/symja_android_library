@@ -105,7 +105,7 @@ public class NSum extends Sum {
   private static final long SYMBOLIC_SUMMAND_MILLIS = 2000L;
 
   /** A limit of summation is a number, a numeric constant or an infinity. */
-  private static boolean isNumericLimit(IExpr limit) {
+  static boolean isNumericLimit(IExpr limit) {
     return limit.isInfinity() || limit.isNegativeInfinity() || limit.isNumericFunction(true);
   }
 

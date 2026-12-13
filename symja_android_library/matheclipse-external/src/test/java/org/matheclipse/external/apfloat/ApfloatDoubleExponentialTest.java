@@ -39,6 +39,19 @@ public class ApfloatDoubleExponentialTest
     }
 
     @Test
+    public void testGrowingSamples()
+    {
+        // the weighted samples of a constant grow without bound on a half-infinite interval: the first level, of 17 samples, fails
+        int[] samples = {0};
+        assertThrows(ApfloatDoubleExponential.Failure.class, () -> ApfloatDoubleExponential.integrate(x -> {
+            samples[0]++;
+            return f(1);
+        }, end(0), null, PRECISION));
+        assertTrue(samples[0] <= 17, "samples of the first level only: " + samples[0]);
+        assertThrows(ApfloatDoubleExponential.Failure.class, () -> ApfloatDoubleExponential.integrate(x -> x, null, null, PRECISION));
+    }
+
+    @Test
     @Tag("slow")
     public void testFiniteInterval()
         throws ApfloatDoubleExponential.Failure

@@ -28,6 +28,13 @@ public class GaussianFactorIntegerTest extends ExprEvaluatorTestCase {
         "7/6+I*5/4");
     check("FactorInteger(1/2, GaussianIntegers->True)", //
         "{{I,1},{1+I,-2}}");
+    // 1 has the factorization {{1,1}}, like over the integers
+    check("FactorInteger(1, GaussianIntegers->True)", //
+        "{{1,1}}");
+    check("FactorInteger(0, GaussianIntegers->True)", //
+        "{{0,1}}");
+    check("Table(Length(FactorInteger(n, GaussianIntegers->True)), {n, 1, 6})", //
+        "{1,2,1,2,3,3}");
     // a number which isn't real is factored over the Gaussian integers whatever the option says
     check("FactorInteger(10*I, GaussianIntegers->False)", //
         "{{-I,1},{1+I,2},{1+I*2,1},{2+I,1}}");

@@ -3849,7 +3849,11 @@ public final class NumberTheory {
             // option says
             return gaussianFactors(arg1);
           }
-          if (option.isTrue() && arg1.isRational() && !arg1.isZero()) {
+          if (option.isTrue() && arg1.isRational()) {
+            if (arg1.isOne() || arg1.isZero()) {
+              // the factorizations of 0 and 1 are {{0, 1}} and {{1, 1}}, like over the integers
+              return ((IRational) arg1).factorInteger();
+            }
             if (arg1.isInteger()) {
               return GaussianInteger.factorize((IInteger) arg1,
                   ((IInteger) arg1).toBigNumerator(), BigInteger.ZERO);
@@ -8021,9 +8025,122 @@ public final class NumberTheory {
 
     }
 
+    /**
+     * The representations <code>n = a^2 + b^2</code> with <code>0 <= a <= b</code>, ordered by
+     * <code>a</code>, from the factorization of <code>n</code>: a prime <code>p = 1 (mod 4)</code>
+     * is <code>x^2 + y^2</code>, a prime <code>q = 3 (mod 4)</code> has an even exponent or there is
+     * no representation. Each choice of how the exponent of <code>p</code> is shared between the
+     * Gaussian prime <code>x + i*y</code> and its conjugate gives one product <code>a + i*b</code>.
+     */
+    private static IAST sumsOfTwoSquares(BigInteger n, EvalEngine engine) {
+      if (n.signum() == 0) {
+        return F.list(F.list(F.C0, F.C0));
+      }
+      SortedMap<BigInteger, Integer> factors = Config.PRIME_FACTORS.factorInteger(n);
+      // the Gaussian products, each as {real part, imaginary part}
+      List<BigInteger[]> products = new ArrayList<BigInteger[]>();
+      products.add(new BigInteger[] {BigInteger.ONE, BigInteger.ZERO});
+      final BigInteger four = BigInteger.valueOf(4);
+      for (Map.Entry<BigInteger, Integer> entry : factors.entrySet()) {
+        final BigInteger prime = entry.getKey();
+        final int exponent = entry.getValue();
+        final int residue = prime.mod(four).intValue();
+        if (residue == 3) {
+          if ((exponent & 1) != 0) {
+            return F.CEmptyList;
+          }
+          BigInteger scale = prime.pow(exponent / 2);
+          for (BigInteger[] z : products) {
+            z[0] = z[0].multiply(scale);
+            z[1] = z[1].multiply(scale);
+          }
+          continue;
+        }
+        BigInteger[] gaussianPrime = residue == 2 ? new BigInteger[] {BigInteger.ONE, BigInteger.ONE}
+            : gaussianPrimeAbove(prime);
+        // the powers of the Gaussian prime and of its conjugate
+        BigInteger[][] powers = new BigInteger[exponent + 1][];
+        BigInteger[][] conjugatePowers = new BigInteger[exponent + 1][];
+        powers[0] = new BigInteger[] {BigInteger.ONE, BigInteger.ZERO};
+        conjugatePowers[0] = powers[0];
+        BigInteger[] conjugate = {gaussianPrime[0], gaussianPrime[1].negate()};
+        for (int i = 1; i <= exponent; i++) {
+          powers[i] = gaussianTimes(powers[i - 1], gaussianPrime);
+          conjugatePowers[i] = gaussianTimes(conjugatePowers[i - 1], conjugate);
+        }
+        List<BigInteger[]> next = new ArrayList<BigInteger[]>();
+        // 1+i and its conjugate are associates: one split is enough for the prime 2
+        final int splits = residue == 2 ? 0 : exponent;
+        for (BigInteger[] z : products) {
+          for (int a = 0; a <= splits; a++) {
+            engine.checkTimeLimit();
+            BigInteger[] factor = residue == 2 ? powers[exponent]
+                : gaussianTimes(powers[a], conjugatePowers[exponent - a]);
+            next.add(gaussianTimes(z, factor));
+          }
+        }
+        products = next;
+      }
+      java.util.TreeMap<BigInteger, BigInteger> pairs = new java.util.TreeMap<BigInteger, BigInteger>();
+      for (BigInteger[] z : products) {
+        BigInteger a = z[0].abs();
+        BigInteger b = z[1].abs();
+        if (a.compareTo(b) > 0) {
+          BigInteger t = a;
+          a = b;
+          b = t;
+        }
+        pairs.put(a, b);
+      }
+      IASTAppendable result = F.ListAlloc(pairs.size());
+      for (Map.Entry<BigInteger, BigInteger> pair : pairs.entrySet()) {
+        result.append(F.list(F.ZZ(pair.getKey()), F.ZZ(pair.getValue())));
+      }
+      return result;
+    }
+
+    private static BigInteger[] gaussianTimes(BigInteger[] u, BigInteger[] v) {
+      return new BigInteger[] {u[0].multiply(v[0]).subtract(u[1].multiply(v[1])),
+          u[0].multiply(v[1]).add(u[1].multiply(v[0]))};
+    }
+
+    /**
+     * The Gaussian prime <code>x + i*y</code> with <code>x^2 + y^2 = p</code> for a prime
+     * <code>p = 1 (mod 4)</code>: a square root <code>r</code> of <code>-1</code> modulo
+     * <code>p</code> is reduced with the Euclidean algorithm until the remainder is below
+     * <code>Sqrt(p)</code>.
+     */
+    private static BigInteger[] gaussianPrimeAbove(BigInteger p) {
+      final BigInteger pMinus1 = p.subtract(BigInteger.ONE);
+      final BigInteger quarter = pMinus1.shiftRight(2);
+      BigInteger r = null;
+      for (BigInteger c = BigInteger.TWO;; c = c.add(BigInteger.ONE)) {
+        // c is a quadratic non-residue if c^((p-1)/2) is -1
+        BigInteger root = c.modPow(quarter, p);
+        if (root.multiply(root).mod(p).equals(pMinus1)) {
+          r = root;
+          break;
+        }
+      }
+      BigInteger a = p;
+      BigInteger b = r;
+      while (b.multiply(b).compareTo(p) > 0) {
+        BigInteger t = a.mod(b);
+        a = b;
+        b = t;
+      }
+      BigInteger y = p.subtract(b.multiply(b)).sqrt();
+      return new BigInteger[] {b, y};
+    }
+
     /** {@inheritDoc} */
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isInteger() && !ast.arg1().isNegative() && ast.arg2().equals(F.C2)
+          && ast.arg3().equals(F.C2)) {
+        // the sums of two squares are read from the factorization of n of any size
+        return sumsOfTwoSquares(((IInteger) ast.arg1()).toBigNumerator(), engine);
+      }
 
       long n = ast.arg1().toLongDefault();
       if (F.isNotPresent(n)) {
