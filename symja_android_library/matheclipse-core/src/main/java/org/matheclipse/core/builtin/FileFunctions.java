@@ -3542,6 +3542,13 @@ public class FileFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1.isList()) {
+        // encode each element with the same options
+        return ((IAST) arg1).mapThread(x -> ast.setAtCopy(1, x));
+      }
+      if (arg1.isInteger() || (arg1.isReal() && arg1.isInexactNumber())) {
+        return F.stringx(arg1.toString());
+      }
       if (!(arg1 instanceof IStringX)) {
         if (arg1.isTrue()) {
           return F.stringx("true");

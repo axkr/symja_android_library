@@ -86,7 +86,12 @@ public class AssumptionFunctions {
         return F.Matrices((IAST) dimensions, S.Complexes);
       }
       if (ast.isAST2() && ast.arg2().isSymbol()) {
-        return F.Matrices((IAST) dimensions, (ISymbol) ast.arg2());
+        // a symbol which is no domain leaves the call as it is
+        if (S.isDomain((ISymbol) ast.arg2())) {
+          return F.Matrices((IAST) dimensions, (ISymbol) ast.arg2());
+        }
+        // Invalid symmetry specification `1`.
+        return Errors.printMessage(S.Matrices, "symm", F.list(ast.arg2()), engine);
       }
       if (ast.isAST2() && ast.arg2().isAST()) {
         // a symmetry like Antisymmetric({1, 2}) of complex matrices

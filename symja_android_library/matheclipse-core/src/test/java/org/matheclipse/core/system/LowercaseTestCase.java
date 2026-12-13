@@ -1499,9 +1499,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "ArrayPad(\n" //
             + "{{1,0},\n" //
             + " {0,1}},2147483647)");
-    // display error messages: Maximum AST dimension 4294967296 exceeded
+    // ArrayPad: First argument 1/2+I*1/2*Sqrt(3) to ArrayPad should be an array.
     check("ArrayPad(E^(I*1/3*Pi),2147483647,2*Pi)", //
-        "ArrayPad(E^(I*1/3*Pi),2147483647,2*Pi)");
+        "1/2+I*1/2*Sqrt(3)");
 
     check("ArrayPad({a, b, c}, 1, x)", //
         "{x,a,b,c,x}");

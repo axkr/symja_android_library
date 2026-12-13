@@ -1248,6 +1248,17 @@ public class QuantityFunctions {
           }
           return F.NIL;
         }
+        if (ast.isAST2() && arg1.isNumericFunction(true)) {
+          // a pure number is a dimensionless quantity
+          IExpr target = ast.arg2();
+          if (target.isNumericFunction(true) || target.isString("DimensionlessUnit")) {
+            return arg1;
+          }
+          if (target.isString()) {
+            return convertTo(F.Quantity(arg1, F.stringx("DimensionlessUnit")), target, engine);
+          }
+          return F.NIL;
+        }
         IAST quantity = asQuantity(arg1);
         if (quantity == null) {
           return F.NIL;

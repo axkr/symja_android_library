@@ -316,7 +316,9 @@ public final class StringFunctions {
       if (order.isNIL()) {
         return x.compareTo(y) <= 0;
       }
-      return engine.evalTrue(F.binaryAST2(order, x, y));
+      // a test which gives neither False nor -1 puts the elements in order, as for Sort
+      IExpr test = engine.evaluate(F.binaryAST2(order, x, y));
+      return !test.isFalse() && !test.isMinusOne();
     }
 
     @Override

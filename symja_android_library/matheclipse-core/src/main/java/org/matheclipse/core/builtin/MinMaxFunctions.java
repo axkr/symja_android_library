@@ -1418,16 +1418,68 @@ public class MinMaxFunctions {
    * The NArgMax function is used to find the values of the variables that maximize the given
    * function.
    */
+  /**
+   * The range <code>{x, a, b}</code> of a single variable <code>x</code> with numeric bounds, which
+   * is only the region where a numerical search starts.
+   *
+   * @return {@link F#NIL} if <code>spec</code> is no such range
+   */
+  private static @AllowNIL IAST singleVariableRange(IExpr spec) {
+    if (spec.isList3() && spec.first().isSymbol() && spec.second().isNumericFunction(true)
+        && spec.getAt(3).isNumericFunction(true)) {
+      return (IAST) spec;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The values of the variables of an optimum <code>{value, {x -> x0, ...}}</code>: a single value
+   * for a variable which isn't given in a list.
+   *
+   * @return {@link F#NIL} if <code>optimum</code> has no list of rules
+   */
+  private static @AllowNIL IExpr argumentValues(IExpr optimum, IExpr variables) {
+    if (optimum.isList2() && optimum.second().isListOfRules()) {
+      IAST listOfRules = (IAST) optimum.second();
+      IAST values = listOfRules.map(x -> x.second());
+      if ((!variables.isList() || singleVariableRange(variables).isPresent())
+          && values.argSize() == 1) {
+        return values.arg1();
+      }
+      return values;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Print the message <code>head::ivar</code> for a number or a string among the variables, unless
+   * they are the range <code>{x, a, b}</code> of a single variable.
+   *
+   * @return <code>true</code> if a variable is invalid
+   */
+  private static boolean invalidVariable(ISymbol head, IExpr variables, EvalEngine engine) {
+    if (singleVariableRange(variables).isPresent()) {
+      return false;
+    }
+    for (IExpr v : variables.makeList()) {
+      if (v.isString() || v.isNumber()) {
+        // `1` is not a valid variable.
+        Errors.printMessage(head, "ivar", F.list(v), engine);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static class NArgMax extends AbstractFunctionEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
-      if (maximize.isList2() && maximize.second().isListOfRules()) {
-        IAST listOfRules = (IAST) maximize.second();
-        return listOfRules.map(x -> x.second());
+      if (invalidVariable(S.NArgMax, ast.arg2(), engine)) {
+        return F.NIL;
       }
-      return F.NIL;
+      IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
+      return argumentValues(maximize, ast.arg2());
     }
 
     @Override
@@ -1450,18 +1502,11 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      for (IExpr v : ast.arg2().makeList()) {
-        if (v.isString() || v.isNumber()) {
-          // `1` is not a valid variable.
-          return Errors.printMessage(S.NArgMin, "ivar", F.list(v), engine);
-        }
+      if (invalidVariable(S.NArgMin, ast.arg2(), engine)) {
+        return F.NIL;
       }
       IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
-      if (minimize.isList2() && minimize.second().isListOfRules()) {
-        IAST listOfRules = (IAST) minimize.second();
-        return listOfRules.map(x -> x.second());
-      }
-      return F.NIL;
+      return argumentValues(minimize, ast.arg2());
     }
 
     @Override
@@ -1765,6 +1810,10 @@ public class MinMaxFunctions {
               engine);
         }
       }
+      if (singleVariableRange(ast.arg2()).isPresent()) {
+        // NMinimize(f, {x, a, b}) is the range of the single variable x
+        return numericEval(ast.setAtCopy(2, F.list(ast.arg2())), engine);
+      }
       if (ast.arg2().isList()
           && ((IAST) ast.arg2()).exists(v -> v.isList() && v.argSize() == 3 && v.first().isSymbol())) {
         // NMinimize(f, {{x, a, b}, y}): a <= x <= b is only the region where the search starts,
@@ -1779,6 +1828,16 @@ public class MinMaxFunctions {
           }
         }
         return numericEval(ast.setAtCopy(2, variables), engine);
+      }
+      IAST withDomains = domainsAsConstraints(ast);
+      if (withDomains.isPresent()) {
+        return numericEval(withDomains, engine);
+      }
+      for (IExpr v : ast.arg2().makeList()) {
+        if (v.isNumber() || v.isString()) {
+          // `1` is not a valid variable.
+          return Errors.printMessage(ast.topHead(), "ivar", F.list(v), engine);
+        }
       }
       IExpr method = OptimizationMethod.methodOption(ast, 3);
       if (OptimizationMethod.useORTools(ast.topHead(), method, ILinearOptimizer.isAvailable(),
@@ -1820,7 +1879,9 @@ public class MinMaxFunctions {
             }
             return F.NIL;
           }).orElse(constraints);
-          Search search = new Search(listOfVariables, vars, engine);
+          // the search evaluates the objective at points whose coordinates are in the order of
+          // vars, the order its result rules name them in
+          Search search = new Search(F.ListAlloc(vars.getArrayList()), vars, engine);
           List<IExpr> integerVariables = new ArrayList<IExpr>();
           constraints = withoutDomains(constraints, integerVariables, engine);
 
@@ -1855,8 +1916,9 @@ public class MinMaxFunctions {
           if (isUnboundedResult(best)) {
             // The problem is unbounded.
             Errors.printMessage(ast.topHead(), "ubnd", F.CEmptyList, engine);
-            return best;
+            return inGivenOrder(best, listOfVariables, F.list(function, constraints));
           }
+          best = inGivenOrder(best, listOfVariables, F.list(function, constraints));
           return withWorkingPrecision(best, function, constraints, ast, engine);
         }
       } catch (ValidateException ve) {
@@ -1865,6 +1927,71 @@ public class MinMaxFunctions {
         return Errors.printMessage(ast.topHead(), e, engine);
       }
       return F.NIL;
+    }
+
+    /**
+     * <code>NMinimize(f, {x, Element(y, dom), ...})</code> is
+     * <code>NMinimize({f, Element(y, dom)}, {x, y, ...})</code>: a domain among the variables is a
+     * constraint.
+     *
+     * @return {@link F#NIL} if no variable is given with a domain
+     */
+    private static @AllowNIL IAST domainsAsConstraints(IAST ast) {
+      IAST specs = ast.arg2().makeList();
+      if (!specs.exists(v -> v.isAST(S.Element, 3))) {
+        return F.NIL;
+      }
+      IASTAppendable variables = F.ListAlloc(specs.argSize());
+      IAST problem = ast.arg1().makeList();
+      IASTAppendable conditions = F.ast(S.And);
+      if (problem.argSize() > 1) {
+        conditions.appendArgs(problem.rest());
+      }
+      for (IExpr spec : specs) {
+        if (spec.isAST(S.Element, 3)) {
+          IExpr domainVariables = spec.first();
+          if (domainVariables.isList() || domainVariables.isAlternatives()) {
+            variables.appendArgs((IAST) domainVariables);
+          } else {
+            variables.append(domainVariables);
+          }
+          conditions.append(spec);
+        } else {
+          variables.append(spec);
+        }
+      }
+      IAST objective = F.list(problem.arg1(), conditions.oneIdentity1());
+      return ast.setAtCopy(1, objective).setAtCopy(2, variables);
+    }
+
+    /**
+     * The rules of the optimum <code>{value, {x -> x0, ...}}</code> in the order of the given
+     * variables. A variable on which neither the objective nor the constraints depend is
+     * <code>0.</code>.
+     *
+     * @param best the optimum
+     * @param listOfVariables the variables in the given order
+     * @param problem the objective and the constraints
+     * @return <code>best</code> if it has no list of rules
+     */
+    private static IExpr inGivenOrder(IExpr best, IAST listOfVariables, IAST problem) {
+      if (!best.isList2() || !best.second().isListOfRules()) {
+        return best;
+      }
+      IAST rules = (IAST) best.second();
+      IASTAppendable ordered = F.ListAlloc(listOfVariables.argSize());
+      for (IExpr variable : listOfVariables) {
+        if (problem.isFree(variable)) {
+          ordered.append(F.Rule(variable, F.CD0));
+          continue;
+        }
+        int index = rules.indexOf(rule -> rule.first().equals(variable));
+        if (index < 0) {
+          return best;
+        }
+        ordered.append(rules.get(index));
+      }
+      return F.list(best.first(), ordered);
     }
 
     /**

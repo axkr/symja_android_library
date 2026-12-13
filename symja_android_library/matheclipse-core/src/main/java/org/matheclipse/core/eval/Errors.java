@@ -128,6 +128,10 @@ public class Errors {
       "The array dimensions `1` given in position 2 of `2` should be a list of non-negative "
           + "machine-sized integers giving the dimensions for the result.", //
       "arrayerr", "`1` must be a valid array.", //
+      "arr", "First argument `1` to `2` should be an array.", //
+      "adimsp",
+      "The specified array dimension `1` should be a positive machine integer, Inherited or a "
+          + "list of such elements.", //
       "argtu", "`1` called with 1 argument; `2` or `3` arguments are expected.", //
       "argtype",
       "Arguments `1` and `2` of `3` should be either non-negative integers or one-character strings.", //
@@ -789,6 +793,7 @@ public class Errors {
       "measdur", "The total duration of beats `1` exceeds the allowed number of beats per measure `2`.", //
       "music", "Expecting a valid music object instead of `1`.", //
       "optx", "Unknown option `1` in `2`.", //
+      "opsym", "Second argument in `1` should be a symbol or a list of symbols.", //
       "passc", "`1` is not a valid property association.", //
       "orekitdata", "The external Orekit data files are not available: `1`", //
       "overdet", "The system is overdetermined .", //

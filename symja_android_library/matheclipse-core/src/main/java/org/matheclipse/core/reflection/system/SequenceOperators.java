@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.Arrays;
 import java.util.Comparator;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -468,6 +469,16 @@ public class SequenceOperators {
           return F.NIL;
         }
         return F.ternaryAST3(S.SparseArray, dense, S.Dimensions.of(engine, dense), pad);
+      }
+      IExpr nonInteger = spec.isNumber() && !spec.isInteger() ? spec : F.NIL;
+      if (spec.isList()) {
+        int index = ((IAST) spec).indexOf(d -> d.isNumber() && !d.isInteger());
+        nonInteger = index > 0 ? spec.getAt(index) : F.NIL;
+      }
+      if (nonInteger.isPresent()) {
+        // The specified array dimension `1` should be a positive machine integer, Inherited or a
+        // list of such elements.
+        return Errors.printMessage(S.CenterArray, "adimsp", F.list(nonInteger), engine);
       }
       int[] dims;
       if (spec.isList()) {

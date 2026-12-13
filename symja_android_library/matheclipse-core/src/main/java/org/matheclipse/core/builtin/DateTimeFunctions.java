@@ -2488,7 +2488,10 @@ public class DateTimeFunctions {
       }
       DateSpec spec = dateSpec(ast.arg1());
       if (spec == null) {
-        return F.NIL;
+        // a list of elements of something which is no date gives the list of the calls
+        return ast.arg2().isList() && ast.arg2().argSize() > 0
+            ? ((IAST) ast.arg2()).mapThread(x -> ast.setAtCopy(2, x))
+            : F.NIL;
       }
       IExpr arg2 = ast.arg2();
       if (arg2.isList()) {

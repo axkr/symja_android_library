@@ -7,6 +7,7 @@ import java.util.Locale;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
+import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -171,7 +172,27 @@ public class GraphicsFunctions {
       if (ast.argSize() == 0) {
         return F.binaryAST2(S.Annulus, F.CListC0C0, F.List(F.C1D2, F.C1));
       }
-      return F.NIL;
+      return RegionPrimitives.halfInnerRadius(ast);
+    }
+  }
+
+  /**
+   * <code>Torus()</code> is <code>Torus({0,0,0}, {1/2, 1})</code> and <code>Torus(c, r)</code> is
+   * <code>Torus(c, {r/2, r})</code>.
+   */
+  private static class Torus extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() == 0) {
+        return F.binaryAST2(S.Torus, F.List(F.C0, F.C0, F.C0), F.List(F.C1D2, F.C1));
+      }
+      return RegionPrimitives.halfInnerRadius(ast);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_0_2;
     }
   }
 
@@ -579,6 +600,7 @@ public class GraphicsFunctions {
       S.Circle.setEvaluator(new Circle());
       S.Disk.setEvaluator(new Disk());
       S.Annulus.setEvaluator(new Annulus());
+      S.Torus.setEvaluator(new Torus());
       S.Cone.setEvaluator(new Cone());
       S.Cube.setEvaluator(new Cube());
       S.Cuboid.setEvaluator(new Cuboid());

@@ -1111,6 +1111,10 @@ public class SequenceFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
         IAST originalAST) {
+      if (argSize == 1 && ast.arg1().isAST() && !ast.arg1().isList()) {
+        // a single expression which is no list is its own symmetric difference
+        return ast.arg1();
+      }
       for (int i = 1; i <= argSize; i++) {
         if (!ast.get(i).isAST()) {
           return F.NIL;

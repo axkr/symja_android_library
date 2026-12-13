@@ -694,10 +694,8 @@ public final class LinearAlgebra {
           if (element.isList()) {
             IntArrayList dimensions = LinearAlgebraUtil.dimensions((IAST) element);
             if (dimensions.size() < rank) {
-              // The array depth of the expression at position `1` of `2` must be at least equal
-              // to the specified rank `3`.
-              Errors.printMessage(S.ArrayFlatten, "depth", F.List(F.C1, list, F.ZZ(rank)), engine);
-              return false;
+              // a block of a lower depth, like a vector, is a scalar of one row and column
+              continue;
             }
             if (rowDimensions[i - 1] != 0 && rowDimensions[i - 1] != dimensions.getInt(0)) {
               return false;
@@ -6872,29 +6870,39 @@ public final class LinearAlgebra {
           return Errors.printMessage(ast.topHead(), e, engine);
         }
       }
-      if (arg1.isNumber()) {
-        if (ast.isAST2()) {
-          return F.NIL;
+      boolean infinite = arg1.isComplexInfinity() || (arg1.isDirectedInfinity()
+          && arg1.argSize() == 1 && arg1.first().isNumericFunction(true));
+      // a quantity is a scalar here; NumericQ is False for one
+      boolean scalar = arg1.isNumber() || (arg1.isNumericFunction(true) && !arg1.isList())
+          || infinite || arg1.isQuantity();
+      if (scalar) {
+        if (ast.isAST2() && !isPNormSpecification(ast.arg2())) {
+          // The second argument of Norm, `1`, should be a symbol, Infinity, or a number greater
+          // equal 1 for p-norms, or \"Frobenius\" for matrix norms.
+          return Errors.printMessage(S.Norm, "ptype", F.List(ast.arg2()), engine);
         }
-        // absolute Value of a number
-        return arg1.abs();
-      }
-      if (arg1.isNumericFunction(true) && !arg1.isList()) {
-        if (ast.isAST2()) {
-          return F.NIL;
+        // every norm of a scalar is its absolute value
+        if (infinite) {
+          return F.CInfinity;
         }
-        // absolute Value
-        return F.Abs(arg1);
-      }
-      if (arg1.isQuantity()) {
-        // a quantity is a scalar here; NumericQ is False for one, so the branch above misses it
-        if (ast.isAST2()) {
-          return F.NIL;
-        }
-        return F.Abs(arg1);
+        return arg1.isNumber() ? arg1.abs() : F.Abs(arg1);
       }
       // The first Norm argument should be a scalar, vector or matrix.
       return Errors.printMessage(ast.topHead(), "nvm", F.CEmptyList, engine);
+    }
+
+    /**
+     * Whether <code>p</code> may be the second argument of <code>Norm</code>: a symbol, a real
+     * number greater equal <code>1</code>, <code>Infinity</code> or <code>"Frobenius"</code>.
+     */
+    private static boolean isPNormSpecification(IExpr p) {
+      if (p.isString("Frobenius") || p.isInfinity()) {
+        return true;
+      }
+      if (p.isSymbol()) {
+        return true;
+      }
+      return p.isReal() && !p.isZero() && !p.lessThan(F.C1).isTrue();
     }
 
     /** The time for the closed form of the norm of a symbolic 2x2 matrix. */

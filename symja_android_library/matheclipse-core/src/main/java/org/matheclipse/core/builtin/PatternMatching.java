@@ -1876,6 +1876,10 @@ public final class PatternMatching {
         // Options(expr, name) or Options(expr, {name1, name2, ...})
         IExpr names = engine.evaluate(ast.arg2());
         IAST nameList = names.isList() ? (IAST) names : F.list(names);
+        if (nameList.exists(name -> !name.isSymbol() && !name.isString())) {
+          // Second argument in `1` should be a symbol or a list of symbols.
+          return Errors.printMessage(S.Options, "opsym", F.list(ast), engine);
+        }
         // the rules in the order of the names asked for; a repeated name repeats its rules
         IASTAppendable result = F.ListAlloc(nameList.argSize());
         for (IExpr name : nameList) {
@@ -2900,7 +2904,7 @@ public final class PatternMatching {
           if (!leftHandSide.isAST() && !leftHandSide.isSymbolOrPattern()) {
             // Cannot assign to raw object `1`.
             Errors.printMessage(S.SetDelayed, "setraw", F.list(leftHandSide), engine);
-            return rightHandSide;
+            return S.$Failed;
           }
 
           if (leftHandSide.isAST()) {
@@ -4330,23 +4334,17 @@ public final class PatternMatching {
         final IExpr leftHandSide = ast.arg1();
         IExpr rightHandSide = ast.arg2();
         try {
-          if (leftHandSide.isList()) {
-            // thread over lists
-            try {
-              rightHandSide = engine.evaluate(rightHandSide);
-            } catch (final ReturnException e) {
-              rightHandSide = e.getValue();
+          // a list on the left-hand side is no list of assignments: the rule {p, q} ^= {1, 2} is
+          // attached to p and q
+          if (!leftHandSide.isAST()) {
+            if (leftHandSide.isSymbolOrPattern()) {
+              // `1` does not contain a symbol to attach a rule to.
+              Errors.printMessage(S.UpSet, "nosym", F.list(leftHandSide), engine);
+            } else {
+              // Cannot assign to raw object `1`.
+              Errors.printMessage(S.UpSet, "setraw", F.list(leftHandSide), engine);
             }
-            IExpr temp =
-                engine.threadASTListArgs(F.UpSet(leftHandSide, rightHandSide), S.UpSet, "tdlen");
-            if (temp.isPresent()) {
-              return engine.evaluate(temp);
-            }
-          }
-          if (!leftHandSide.isAST() && !leftHandSide.isSymbolOrPattern()) {
-            // Cannot assign to raw object `1`.
-            Errors.printMessage(S.UpSet, "setraw", F.list(leftHandSide), engine);
-            return rightHandSide;
+            return evaluateRightHandSide(rightHandSide, engine);
           }
           return upSet(leftHandSide, rightHandSide, engine);
         } catch (final ValidateException ve) {
@@ -4374,17 +4372,30 @@ public final class PatternMatching {
         throws RuleCreationError {
       int[] flags = new int[] {IPatternMatcher.NOFLAG};
       leftHandSide = evalLHS(leftHandSide, flags, engine);
-
+      rightHandSide = evaluateRightHandSide(rightHandSide, engine);
+      // the assignment gives the right-hand side, also when a tag is protected or there is no
+      // symbol to attach the rule to
       try {
-        rightHandSide = engine.evaluate(rightHandSide);
-      } catch (final ConditionException e) {
-      } catch (final ReturnException e) {
-        rightHandSide = e.getValue();
+        putUpRules(S.UpSet, leftHandSide, rightHandSide, flags[0] | IPatternMatcher.UPSET, false,
+            engine);
+      } catch (FailedException fe) {
+        // the message is printed
       }
-      // the assignment gives the right-hand side, also when a tag is protected
-      putUpRules(S.UpSet, leftHandSide, rightHandSide, flags[0] | IPatternMatcher.UPSET, false,
-          engine);
       return rightHandSide;
+    }
+
+    /**
+     * The value of the right-hand side of an assignment: the value of a <code>Return(v)</code> is
+     * <code>v</code>, and a failed condition leaves the right-hand side as it is.
+     */
+    private static IExpr evaluateRightHandSide(IExpr rightHandSide, EvalEngine engine) {
+      try {
+        return engine.evaluate(rightHandSide);
+      } catch (final ConditionException e) {
+        return rightHandSide;
+      } catch (final ReturnException e) {
+        return e.getValue();
+      }
     }
 
     @Override
@@ -4402,10 +4413,14 @@ public final class PatternMatching {
         final IExpr leftHandSide = ast.arg1();
         final IExpr rightHandSide = ast.arg2();
         try {
-          if (!leftHandSide.isAST() && !leftHandSide.isSymbolOrPattern()) {
-            // Cannot assign to raw object `1`.
-            Errors.printMessage(S.UpSetDelayed, "setraw", F.list(leftHandSide), engine);
-            return rightHandSide;
+          if (!leftHandSide.isAST()) {
+            if (leftHandSide.isSymbolOrPattern()) {
+              // `1` does not contain a symbol to attach a rule to.
+              Errors.printMessage(S.UpSetDelayed, "nosym", F.list(leftHandSide), engine);
+              return S.$Failed;
+            }
+            // Nonatomic expression expected at position `1` in `2`.
+            return Errors.printMessage(S.UpSetDelayed, "normal", F.list(F.C1, ast), engine);
           }
 
           upSetDelayed(leftHandSide, rightHandSide, engine);

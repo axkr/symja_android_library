@@ -1446,6 +1446,11 @@ public final class ListFunctions {
       if (ast.argSize() > 3) {
         return F.NIL;
       }
+      if (ast.arg1().isAST() && !ast.arg1().isList() && !ast.arg1().isSparseArray()) {
+        // First argument `1` to `2` should be an array.
+        Errors.printMessage(S.ArrayPad, "arr", F.list(ast.arg1(), S.ArrayPad), engine);
+        return ast.arg1();
+      }
       if (ast.arg1().isAST()) {
         IAST arg1 = (IAST) ast.arg1();
         IExpr general = padLevels(ast, arg1, engine);
@@ -4824,6 +4829,10 @@ public final class ListFunctions {
    */
   private static @AllowNIL IExpr sortedUnion1(IExpr arg1, IExpr sameTestOption,
       SameTestComparator sameTest) {
+    if (arg1.isDirectedInfinity()) {
+      // an infinite quantity is no collection of its direction
+      return arg1;
+    }
     if (arg1.isASTOrAssociation()) {
       IAST sorted = EvalAttributes.copySort((IAST) arg1);
       // the elements of f(3,1,2) keep their head f; built-in data like Quantity or SeriesData
