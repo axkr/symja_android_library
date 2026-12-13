@@ -664,6 +664,10 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        // the standard form of the distribution, location 0 and scale 1
+        return F.binaryAST2(ast.topHead(), F.C0, F.C1);
+      }
       return F.NIL;
     }
 
@@ -3102,6 +3106,10 @@ public class StatisticsContinousDistribution {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       // 0 or 2 args
+      if (ast.isAST0()) {
+        // the standard form of the distribution, location 0 and scale 1
+        return F.binaryAST2(ast.topHead(), F.C0, F.C1);
+      }
       return F.NIL;
     }
 
@@ -7476,12 +7484,20 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        // the standard form of the distribution, location 0 and scale 1
+        return F.binaryAST2(ast.topHead(), F.C0, F.C1);
+      }
+      if (ast.isAST1()) {
+        // `1` called with 1 argument; `2` arguments are expected.
+        return Errors.printMessage(ast.topHead(), "argr", F.List(ast.topHead(), F.C2), engine);
+      }
       return F.NIL;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_0_2;
     }
 
     @Override
@@ -8259,6 +8275,10 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        // the standard form of the distribution, location 0 and scale 1
+        return F.binaryAST2(ast.topHead(), F.C0, F.C1);
+      }
       return F.NIL;
     }
 
@@ -8358,6 +8378,10 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0()) {
+        // the standard form of the distribution, location 0 and scale 1
+        return F.binaryAST2(ast.topHead(), F.C0, F.C1);
+      }
       return F.NIL;
     }
 
@@ -8759,6 +8783,10 @@ public class StatisticsContinousDistribution {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       // 0 or 2 args
+      if (ast.isAST0()) {
+        // the standard form of the distribution, location 0 and scale 1
+        return F.binaryAST2(ast.topHead(), F.C0, F.C1);
+      }
       return F.NIL;
     }
 

@@ -3739,6 +3739,112 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSchurDecompositionArbitraryPrecision() {
+    // a real 30-digit matrix with one complex pair: an orthogonal p and a real Schur form t
+    check("m=N({{4,1,-2,3},{2,7,1,-1},{-3,1,5,2},{1,-2,3,6}}, 30);" //
+        + "{p,t}=SchurDecomposition(m);" //
+        + "{Precision(p), Precision(t), Max(Abs(Flatten(p.t.Transpose(p)-m))) < 10^-25," //
+        + " Max(Abs(Flatten(Transpose(p).p-IdentityMatrix(4)))) < 10^-25," //
+        + " {t[[3,1]], t[[4,1]], t[[4,2]], t[[4,3]]}}", //
+        "{30,30,True,True,{0,0,0,0}}");
+    // the 2x2 block has the complex pair as eigenvalues: the characteristic polynomials agree
+    check("m=N({{4,1,-2,3},{2,7,1,-1},{-3,1,5,2},{1,-2,3,6}}, 30);" //
+        + "t=Last(SchurDecomposition(m));" //
+        + "b=t[[2;;3,2;;3]];" //
+        + "{(Tr(b)/2)^2 < Det(b), Max(Abs(CoefficientList(Expand((x-t[[1,1]])*(x-t[[4,4]])" //
+        + "*CharacteristicPolynomial(b,x)) - CharacteristicPolynomial(" //
+        + "{{4,1,-2,3},{2,7,1,-1},{-3,1,5,2},{1,-2,3,6}},x), x))) < 10^-24}", //
+        "{True,True}");
+    // a complex 30-digit matrix: a unitary p and an upper triangular t
+    check("z=N({{1+I,2,0},{-1,3-2*I,1},{2*I,1,1}}, 30);" //
+        + "{p,t}=SchurDecomposition(z);" //
+        + "{Precision(p), Max(Abs(Flatten(p.t.ConjugateTranspose(p)-z))) < 10^-25," //
+        + " Max(Abs(Flatten(ConjugateTranspose(p).p-IdentityMatrix(3)))) < 10^-25," //
+        + " {t[[2,1]], t[[3,1]], t[[3,2]]}}", //
+        "{30,True,True,{0,0,0}}");
+    check("{p,h}=HessenbergDecomposition(N({{4,1,-2,3},{2,7,1,-1},{-3,1,5,2},{1,-2,3,6}}, 30));" //
+        + "{Precision(h), Max(Abs(Flatten(p.h.Transpose(p)" //
+        + "-N({{4,1,-2,3},{2,7,1,-1},{-3,1,5,2},{1,-2,3,6}}, 30)))) < 10^-25," //
+        + " {h[[3,1]], h[[4,1]], h[[4,2]]}}", //
+        "{30,True,{0,0,0}}");
+    // a complex 30-digit matrix keeps its precision in the Hessenberg decomposition
+    check("z=N({{1+I,2,3},{4,5-I,6},{7,8,9+2*I}}, 30);" //
+        + "{p,h}=HessenbergDecomposition(z);" //
+        + "{Precision(h), Max(Abs(Flatten(p.h.ConjugateTranspose(p)-z))) < 10^-25, h[[3,1]]}", //
+        "{30,True,0}");
+    // a cyclic matrix needs the exceptional shifts of the complex iteration, in arbitrary and in
+    // machine precision
+    check("c=I*{{0,0,0,1},{1,0,0,0},{0,1,0,0},{0,0,1,0}};" //
+        + "{p,t}=SchurDecomposition(N(c, 30));" //
+        + "{Max(Abs(Flatten(p.t.ConjugateTranspose(p)-c))) < 10^-25, Sort(Chop(Diagonal(t)))}", //
+        "{True,{-1,I*(-1),I*1,1}}");
+    check("c=I*{{0,0,0,1},{1,0,0,0},{0,1,0,0},{0,0,1,0}};" //
+        + "{p,t}=SchurDecomposition(N(c));" //
+        + "{Max(Abs(Flatten(p.t.ConjugateTranspose(p)-c))) < 10^-12, Sort(Chop(Diagonal(t)))}", //
+        "{True,{-1.0,I*(-1.0),I*1.0,1.0}}");
+    // a matrix of zeros is its own Schur form
+    check("SchurDecomposition({{0.0,0.0},{0.0,0.0}})", //
+        "{\n{{1.0,0.0},\n {0.0,1.0}},\n{{0.0,0.0},\n {0.0,0.0}}}");
+  }
+
+  @Test
+  public void testSingularValueDecompositionTimeConstrained() {
+    // the arbitrary-precision iteration stops at the time limit
+    check("SeedRandom(1); big=N(RandomInteger(9,{60,60}), 200);" //
+        + "TimeConstrained(SingularValueDecomposition(big); \"finished\", 0.3)", //
+        "$Aborted");
+  }
+
+  @Test
+  public void testSingularValueDecompositionArbitraryPrecision() {
+    check("m=N({{4,1,-2,3},{2,7,1,-1},{-3,1,5,2},{1,-2,3,6}}, 30);" //
+        + "{u,s,v}=SingularValueDecomposition(m);" //
+        + "{Precision(u), Precision(s), Max(Abs(Flatten(u.s.Transpose(v)-m))) < 10^-25," //
+        + " Max(Abs(Flatten(Transpose(u).u-IdentityMatrix(4)))) < 10^-25," //
+        + " Max(Abs(Flatten(Transpose(v).v-IdentityMatrix(4)))) < 10^-25," //
+        + " Max(Abs(Diagonal(s)-SingularValueList(m))) < 10^-25}", //
+        "{30,30,True,True,True,True}");
+    // wide and tall matrices: u and v are square, s has the shape of the matrix
+    check("a=N({{1,2,3,4,5},{2,0,-1,3,1},{7,1,1,0,2}}, 30);" //
+        + "{u,s,v}=SingularValueDecomposition(a);" //
+        + "{Dimensions(u), Dimensions(s), Dimensions(v), Max(Abs(Flatten(u.s.Transpose(v)-a))) < 10^-25," //
+        + " Max(Abs(Flatten(Transpose(v).v-IdentityMatrix(5)))) < 10^-25}", //
+        "{{3,3},{3,5},{5,5},True,True}");
+    check("b=Transpose(N({{1,2,3,4,5},{2,0,-1,3,1},{7,1,1,0,2}}, 30));" //
+        + "{u,s,v}=SingularValueDecomposition(b);" //
+        + "{Dimensions(u), Dimensions(s), Dimensions(v), Max(Abs(Flatten(u.s.Transpose(v)-b))) < 10^-25," //
+        + " Max(Abs(Flatten(Transpose(u).u-IdentityMatrix(5)))) < 10^-25}", //
+        "{{5,5},{5,3},{3,3},True,True}");
+    // a rank-deficient matrix: the last singular value is zero and u is completed
+    check("r=N({{1,2,3},{2,4,6},{1,0,1}}, 30);" //
+        + "{u,s,v}=SingularValueDecomposition(r);" //
+        + "{Diagonal(s), Max(Abs(Flatten(u.s.Transpose(v)-r))) < 10^-25," //
+        + " Max(Abs(Flatten(Transpose(u).u-IdentityMatrix(3)))) < 10^-25}", //
+        "{{8.43544851578704684182845136348,0.918263762492078605985496810199,0},True,True}");
+    // a complex 30-digit matrix: unitary u and v, positive singular values in decreasing order
+    check("z=N({{1+I,2,-I},{3,4-2*I,1},{2*I,1,1+3*I},{0,-1,2}}, 30);" //
+        + "{u,s,v}=SingularValueDecomposition(z);" //
+        + "{Precision(u), Dimensions(u), Dimensions(s), Dimensions(v)," //
+        + " Max(Abs(Flatten(u.s.ConjugateTranspose(v)-z))) < 10^-25," //
+        + " Max(Abs(Flatten(ConjugateTranspose(u).u-IdentityMatrix(4)))) < 10^-25," //
+        + " Max(Abs(Flatten(ConjugateTranspose(v).v-IdentityMatrix(3)))) < 10^-25," //
+        + " OrderedQ(Reverse(Diagonal(s))) && Last(Diagonal(s)) > 0}", //
+        "{30,{4,4},{4,3},{3,3},True,True,True,True}");
+    check("w=ConjugateTranspose(N({{1+I,2,-I},{3,4-2*I,1},{2*I,1,1+3*I},{0,-1,2}}, 30));" //
+        + "{u,s,v}=SingularValueDecomposition(w);" //
+        + "{Dimensions(u), Dimensions(s), Dimensions(v)," //
+        + " Max(Abs(Flatten(u.s.ConjugateTranspose(v)-w))) < 10^-25," //
+        + " Max(Abs(Flatten(ConjugateTranspose(v).v-IdentityMatrix(4)))) < 10^-25}", //
+        "{{3,3},{3,4},{4,4},True,True}");
+    // rank 1: the third row is I times the first and the second twice the first
+    check("c=N({{1+I,2-I},{2+2*I,4-2*I},{-1+I,1+2*I}}, 30);" //
+        + "{u,s,v}=SingularValueDecomposition(c);" //
+        + "{Diagonal(s)[[2]], Max(Abs(Flatten(u.s.ConjugateTranspose(v)-c))) < 10^-25," //
+        + " Max(Abs(Flatten(ConjugateTranspose(u).u-IdentityMatrix(3)))) < 10^-25}", //
+        "{0,True,True}");
+  }
+
+  @Test
   public void testSingularValueDecomposition() {
 
     check("{u,s,v}=SingularValueDecomposition({{1/2+1/2*I, 11/10},{-I,32/10-45/10*I}}) // N", //

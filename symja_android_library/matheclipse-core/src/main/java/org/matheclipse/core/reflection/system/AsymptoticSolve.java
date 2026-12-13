@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -64,6 +65,10 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
     }
 
     IExpr arg3 = ast.arg3();
+    if (!arg3.isRule() && (!arg3.isList() || (arg3.argSize() == 2 && arg3.first().isSymbol()))) {
+      // The third argument to `1` should be a list of three elements or a rule.
+      return Errors.printMessage(S.AsymptoticSolve, "arg3", F.list(S.AsymptoticSolve), engine);
+    }
     if (arg3.isRule()) {
       xSpecs.append(F.List(arg3.first(), arg3.second(), F.ZZ(order)));
     } else if (arg3.isList()) {

@@ -9,6 +9,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.Predicates;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IPredicate;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -89,8 +90,9 @@ public class ContainsFunctions {
       if (argSize >= 2 && validateArgs(ast.arg1(), ast.arg2(), engine)) {
         final BiPredicate<IExpr, IExpr> sameTest = Predicates.identicalTest(option[0], engine);
         // IExpr sameTest = option[0].equals(S.Automatic) ? S.SameQ : option[0];
-        IAST list1 = (IAST) ast.arg1();
-        IAST list2 = (IAST) ast.arg2();
+        // an association stands for its values
+        IAST list1 = valuesOf((IAST) ast.arg1());
+        IAST list2 = valuesOf((IAST) ast.arg2());
         return containsFunction(list1, list2, sameTest, engine);
       }
       return F.NIL;
@@ -98,6 +100,10 @@ public class ContainsFunctions {
 
     public boolean validateArgs(IExpr arg1, IExpr arg2, EvalEngine engine) {
       return arg1.isListOrAssociation() && arg2.isListOrAssociation();
+    }
+
+    private static IAST valuesOf(IAST collection) {
+      return collection.isAssociation() ? ((IAssociation) collection).values() : collection;
     }
 
     public IExpr containsFunction(IAST list1, IAST list2, BiPredicate<IExpr, IExpr> sameTest,

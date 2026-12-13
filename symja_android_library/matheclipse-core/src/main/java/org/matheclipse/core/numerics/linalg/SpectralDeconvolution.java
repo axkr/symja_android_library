@@ -1,6 +1,7 @@
 package org.matheclipse.core.numerics.linalg;
 
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.numerics.fft.FFT;
 
 /**
  * Regularized deconvolution of a vector or a matrix by a kernel, solved in a spectral basis which
@@ -528,7 +529,7 @@ public final class SpectralDeconvolution {
         re[j] = x[j];
         re[2 * n - 1 - j] = x[j];
       }
-      fft(re, im, false);
+      FFT.transform(re, im, false);
       for (int k = 0; k < n; k++) {
         double angle = -Math.PI * k / (2.0 * n);
         double value = 0.5 * (re[k] * Math.cos(angle) - im[k] * Math.sin(angle));
@@ -542,7 +543,7 @@ public final class SpectralDeconvolution {
         re[k] = scaled * Math.cos(angle);
         im[k] = scaled * Math.sin(angle);
       }
-      fft(re, im, true);
+      FFT.transform(re, im, true);
       for (int j = 0; j < n; j++) {
         x[j] = re[j] * (2 * n);
       }
@@ -559,7 +560,7 @@ public final class SpectralDeconvolution {
     EvalEngine engine = EvalEngine.get();
     for (int r = 0; r < rows; r++) {
       engine.checkTimeLimit();
-      fft(re[r], im[r], inverse);
+      FFT.transform(re[r], im[r], inverse);
     }
     double[] columnRe = new double[rows];
     double[] columnIm = new double[rows];
@@ -569,120 +570,11 @@ public final class SpectralDeconvolution {
         columnRe[r] = re[r][c];
         columnIm[r] = im[r][c];
       }
-      fft(columnRe, columnIm, inverse);
+      FFT.transform(columnRe, columnIm, inverse);
       for (int r = 0; r < rows; r++) {
         re[r][c] = columnRe[r];
         im[r][c] = columnIm[r];
       }
-    }
-  }
-
-  /**
-   * The discrete Fourier transform <code>X(k) = Sum(x(j) exp(-2 Pi I j k/n))</code> of any length
-   * in place, a radix 2 transform for a power of two and Bluestein's chirp transform otherwise. The
-   * inverse uses <code>exp(+2 Pi I j k/n)</code> and divides by <code>n</code>.
-   */
-  public static void fft(double[] re, double[] im, boolean inverse) {
-    final int n = re.length;
-    if (n <= 1) {
-      return;
-    }
-    if (Integer.bitCount(n) == 1) {
-      radix2(re, im, inverse);
-    } else {
-      bluestein(re, im, inverse);
-    }
-    if (inverse) {
-      for (int i = 0; i < n; i++) {
-        re[i] /= n;
-        im[i] /= n;
-      }
-    }
-  }
-
-  /** The unnormalized radix 2 transform of a power of two length. */
-  private static void radix2(double[] re, double[] im, boolean inverse) {
-    final int n = re.length;
-    for (int i = 1, j = 0; i < n; i++) {
-      int bit = n >> 1;
-      for (; (j & bit) != 0; bit >>= 1) {
-        j ^= bit;
-      }
-      j ^= bit;
-      if (i < j) {
-        double t = re[i];
-        re[i] = re[j];
-        re[j] = t;
-        t = im[i];
-        im[i] = im[j];
-        im[j] = t;
-      }
-    }
-    final double sign = inverse ? 1.0 : -1.0;
-    for (int length = 2; length <= n; length <<= 1) {
-      int half = length >> 1;
-      for (int k = 0; k < half; k++) {
-        double angle = sign * 2.0 * Math.PI * k / length;
-        double wr = Math.cos(angle);
-        double wi = Math.sin(angle);
-        for (int start = 0; start < n; start += length) {
-          int a = start + k;
-          int b = a + half;
-          double tr = re[b] * wr - im[b] * wi;
-          double ti = re[b] * wi + im[b] * wr;
-          re[b] = re[a] - tr;
-          im[b] = im[a] - ti;
-          re[a] += tr;
-          im[a] += ti;
-        }
-      }
-    }
-  }
-
-  /** The unnormalized transform of any length as a convolution of power of two length. */
-  private static void bluestein(double[] re, double[] im, boolean inverse) {
-    final int n = re.length;
-    int m = Integer.highestOneBit(2 * n - 1);
-    if (m < 2 * n - 1) {
-      m <<= 1;
-    }
-    final double sign = inverse ? 1.0 : -1.0;
-    // the chirp exp(sign I Pi k^2/n), with k^2 reduced modulo 2n
-    double[] chirpRe = new double[n];
-    double[] chirpIm = new double[n];
-    for (int k = 0; k < n; k++) {
-      long square = ((long) k * k) % (2L * n);
-      double angle = sign * Math.PI * square / n;
-      chirpRe[k] = Math.cos(angle);
-      chirpIm[k] = Math.sin(angle);
-    }
-    double[] aRe = new double[m];
-    double[] aIm = new double[m];
-    for (int k = 0; k < n; k++) {
-      aRe[k] = re[k] * chirpRe[k] - im[k] * chirpIm[k];
-      aIm[k] = re[k] * chirpIm[k] + im[k] * chirpRe[k];
-    }
-    double[] bRe = new double[m];
-    double[] bIm = new double[m];
-    bRe[0] = chirpRe[0];
-    bIm[0] = -chirpIm[0];
-    for (int k = 1; k < n; k++) {
-      bRe[k] = bRe[m - k] = chirpRe[k];
-      bIm[k] = bIm[m - k] = -chirpIm[k];
-    }
-    radix2(aRe, aIm, false);
-    radix2(bRe, bIm, false);
-    for (int i = 0; i < m; i++) {
-      double r = aRe[i] * bRe[i] - aIm[i] * bIm[i];
-      aIm[i] = aRe[i] * bIm[i] + aIm[i] * bRe[i];
-      aRe[i] = r;
-    }
-    radix2(aRe, aIm, true);
-    for (int k = 0; k < n; k++) {
-      double r = aRe[k] / m;
-      double i = aIm[k] / m;
-      re[k] = r * chirpRe[k] - i * chirpIm[k];
-      im[k] = r * chirpIm[k] + i * chirpRe[k];
     }
   }
 }

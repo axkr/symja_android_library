@@ -1363,6 +1363,10 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
         "0.5963473623231940743410785");
     check("NIntegrate(Exp(-x^2),{x,-Infinity,Infinity},WorkingPrecision->20)", //
         "1.7724538509055160273");
+    // a periodic factor under an envelope which decays faster than exponentially: the sum over the
+    // periods converges by itself, Sqrt(Pi)/E
+    check("NIntegrate(Exp(-x^2)*Cos(2*x),{x,-Infinity,Infinity},WorkingPrecision->30)", //
+        "0.652049332173292183059158613247");
   }
 
   @Test

@@ -1905,9 +1905,9 @@ public class DistributionTest extends ExprEvaluatorTestCase {
 
     // When degrees of freedom (nu) == 1, it should collapse into a CauchyDistribution
 
-    // Standard Multivariate Cauchy mapping (nu = 1) -> CauchyDistribution()
+    // Standard Multivariate Cauchy mapping (nu = 1) -> CauchyDistribution(0,1)
     check("MarginalDistribution(MultivariateTDistribution({{1, 0}, {0, 1}}, 1), 1)",
-        "CauchyDistribution()");
+        "CauchyDistribution(0,1)");
 
     // Located Multivariate Cauchy mapping (nu = 1) -> CauchyDistribution(mu, sigma)
     check("MarginalDistribution(MultivariateTDistribution({10, 20}, {{4, 0}, {0, 9}}, 1), 2)",
@@ -1928,7 +1928,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("MarginalDistribution(CauchyDistribution(5, 2), 1)", //
         "CauchyDistribution(5,2)");
     check("MarginalDistribution(CauchyDistribution(), 1)", //
-        "CauchyDistribution()");
+        "CauchyDistribution(0,1)");
     check("MarginalDistribution(StudentTDistribution(10, 2, 5), 1)", //
         "StudentTDistribution(10,2,5)");
     check("MarginalDistribution(NormalDistribution(0, 1), 1)", //

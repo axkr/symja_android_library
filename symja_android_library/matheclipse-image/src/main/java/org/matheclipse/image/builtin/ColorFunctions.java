@@ -3,6 +3,7 @@ package org.matheclipse.image.builtin;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -1157,13 +1158,76 @@ public class ColorFunctions {
   }
 
   /**
+   * The number of colour components of a colour directive with numeric components, without its
+   * opacity: 3 for <code>RGBColor(r,g,b)</code> and <code>Hue(h)</code>, which stands for
+   * <code>Hue(h,1,1)</code>, 1 for <code>GrayLevel(g)</code>, 4 for <code>CMYKColor</code>.
+   *
+   * @return the number of components, or <code>0</code> if <code>expr</code> is no such colour
+   */
+  private static int colorComponents(IExpr expr) {
+    if (!expr.isAST() || expr.argSize() == 0 || !((IAST) expr).forAll(x -> x.isNumber())) {
+      return 0;
+    }
+    final int n = expr.argSize();
+    IExpr head = expr.head();
+    if (head == S.GrayLevel) {
+      return n <= 2 ? 1 : 0;
+    }
+    if (head == S.CMYKColor) {
+      return n >= 3 && n <= 5 ? 4 : 0;
+    }
+    if (head == S.Hue) {
+      return n == 1 || n == 3 || n == 4 ? 3 : 0;
+    }
+    if (head == S.RGBColor || head == S.LABColor || head == S.LCHColor || head == S.LUVColor
+        || head == S.XYZColor) {
+      return n == 3 || n == 4 ? 3 : 0;
+    }
+    return 0;
+  }
+
+  /**
+   * The colour directive <code>color</code> with the opacity <code>alpha</code>, its missing
+   * components filled in: <code>Hue(h)</code> is <code>Hue(h,1,1)</code>, a
+   * <code>CMYKColor</code> without black has <code>k == 0</code>.
+   *
+   * @return the colour, or {@link F#NIL} if <code>alpha</code> is no number
+   */
+  private static @AllowNIL IExpr colorWithOpacity(IAST color, int components, IExpr alpha) {
+    if (!alpha.isNumber()) {
+      return F.NIL;
+    }
+    if (alpha.isFraction() && color.exists(x -> x.isInexactNumber())) {
+      // a fraction becomes a number of the precision of the colour components
+      alpha = F.num(alpha.evalf());
+    }
+    IASTAppendable result = F.ast(color.head(), components + 1);
+    for (int i = 1; i <= components; i++) {
+      if (i <= color.argSize()) {
+        result.append(color.get(i));
+      } else {
+        result.append(color.isAST(S.CMYKColor) ? F.C0 : F.C1);
+      }
+    }
+    result.append(alpha);
+    return result;
+  }
+
+  /**
    * <code>AlphaChannel(image)</code> - the transparency as a greyscale image. An image without an
-   * alpha channel is fully opaque, so the result is all white.
+   * alpha channel is fully opaque, so the result is all white. <code>AlphaChannel(color)</code> is
+   * the opacity of a colour directive.
    */
   private static class AlphaChannel extends AbstractEvaluator {
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      int colors = colorComponents(ast.arg1());
+      if (colors > 0) {
+        // the opacity of a colour directive, 1 if it has none
+        IAST color = (IAST) ast.arg1();
+        return color.argSize() > colors ? color.get(colors + 1) : F.CD1;
+      }
       if (!(ast.arg1() instanceof ImageExpr)) {
         return F.NIL;
       }
@@ -1210,6 +1274,11 @@ public class ColorFunctions {
         IExpr image = engine.evaluate(F.binaryAST2(S.Rasterize, ast.arg1(),
             F.Rule(S.RasterSize, F.List(F.ZZ(size.width), F.ZZ(size.height)))));
         return image instanceof ImageExpr ? engine.evaluate(ast.setAtCopy(1, image)) : F.NIL;
+      }
+      int components = colorComponents(ast.arg1());
+      if (components > 0) {
+        return colorWithOpacity((IAST) ast.arg1(), components,
+            ast.argSize() >= 2 ? ast.arg2() : F.C1);
       }
       IExpr rasterized = ImagePropertyFunctions.withRasterizedGraphics(ast, 1, engine);
       if (rasterized.isPresent()) {

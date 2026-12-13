@@ -157,4 +157,15 @@ public interface IPatternObject extends IExpr, IAtomicEvaluate {
    *         pattern object
    */
   public IAST toFullFormAST();
+
+  /**
+   * The <code>FullForm</code> structure of a pattern object, see {@link #toFullFormAST()}, for the
+   * functions which take the parts of a normal expression; any other expression as it is.
+   *
+   * @param expr an expression
+   * @return the <code>FullForm</code> AST of a pattern object, otherwise <code>expr</code>
+   */
+  public static IExpr normalForm(IExpr expr) {
+    return expr instanceof IPatternObject ? ((IPatternObject) expr).toFullFormAST() : expr;
+  }
 }

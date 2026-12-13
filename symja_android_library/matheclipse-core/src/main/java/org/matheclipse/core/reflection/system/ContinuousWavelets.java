@@ -16,7 +16,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
-import org.matheclipse.core.numerics.linalg.SpectralDeconvolution;
+import org.matheclipse.core.numerics.fft.FFT;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 
 /**
@@ -614,7 +614,7 @@ public final class ContinuousWavelets {
    */
   private static double[][] fourier(double[] re, double[] im, boolean inverse) {
     double[][] result = {re.clone(), im == null ? new double[re.length] : im.clone()};
-    SpectralDeconvolution.fft(result[0], result[1], inverse);
+    FFT.transform(result[0], result[1], inverse);
     return result;
   }
 

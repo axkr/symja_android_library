@@ -11,6 +11,7 @@ import java.io.StringWriter;
 import java.math.RoundingMode;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.ToggleFeature;
 import org.matheclipse.core.eval.EvalEngine;
@@ -25,6 +26,7 @@ import org.matheclipse.core.form.output.OutputFormFactory;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.SyntaxError;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,6 +57,17 @@ public abstract class ExprEvaluatorTestCase {
 
   public void check(String evalString, String expectedResult) {
     check(evaluator, evalString, expectedResult, "", -1);
+  }
+
+  /**
+   * The thread's engine keeps the numeric mode and precision of the last input, like a final
+   * <code>N(expr, 40)</code>, until its next evaluation. A following test class which calls
+   * <code>evalf()</code> directly on this engine would compute with that precision, so machine
+   * precision is set again.
+   */
+  @AfterEach
+  public final void resetNumericMode() {
+    EvalEngine.get().setNumericMode(false, ParserConfig.MACHINE_PRECISION - 1, 6);
   }
 
   /**

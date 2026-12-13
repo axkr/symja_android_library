@@ -51,6 +51,10 @@ public final class StochasticProcesses {
   public static final class WienerProcess extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST0() && ast.head() == S.WienerProcess) {
+        // the standard process, drift 0 and volatility 1
+        return F.binaryAST2(S.WienerProcess, F.C0, F.C1);
+      }
       // proc(t)
       if (ast.head().isAST(S.WienerProcess) && ast.isAST1()) {
         IAST process = (IAST) ast.head();

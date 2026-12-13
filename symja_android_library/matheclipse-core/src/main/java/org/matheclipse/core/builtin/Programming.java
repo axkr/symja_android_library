@@ -258,12 +258,20 @@ public final class Programming {
       if (ast.isAST0()) {
         throw BreakException.CONST;
       }
+      if (ast.isAST1()) {
+        // Break(value) leaves the innermost loop with value
+        throw new BreakException(engine.evaluate(ast.arg1()), null);
+      }
+      if (ast.isAST2()) {
+        // Break(value, head) leaves the innermost loop with that head
+        throw new BreakException(engine.evaluate(ast.arg1()), ast.arg2());
+      }
       return engine.checkBuiltinArgsSize(ast, this);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_0_0;
+      return ARGS_0_2;
     }
 
     @Override
@@ -1079,12 +1087,17 @@ public final class Programming {
                     IterationLimitExceeded.throwIt(iterationCounter, input);
                   }
                 } catch (final ReturnException e) {
-                  if (!e.isFor(S.Do)) {
+                  if (position > 0 || !e.isFor(S.Do)) {
+                    // Return leaves all iterators of one Do, as Break does
                     throw e;
                   }
                   return e.getValue();
                 } catch (final BreakException e) {
-                  return S.Null;
+                  if (position > 0 || !e.isFor(S.Do)) {
+                    // the iterators of one Do are one loop: Break leaves all of them
+                    throw e;
+                  }
+                  return e.getValue();
                 } catch (final ContinueException e) {
                 }
               }
@@ -1469,7 +1482,10 @@ public final class Programming {
             engine.evaluateNIL(body);
           }
         } catch (final BreakException e) {
-          return S.Null;
+          if (!e.isFor(S.For)) {
+            throw e;
+          }
+          return e.getValue();
         } catch (final ContinueException e) {
           engine.checkTimeLimit();
           if (Config.MAX_LOOP_COUNT <= ++iterationCounter) {
@@ -4223,7 +4239,10 @@ public final class Programming {
             IterationLimitExceeded.throwIt(iterationCounter, ast);
           }
         } catch (final BreakException e) {
-          return S.Null;
+          if (!e.isFor(S.While)) {
+            throw e;
+          }
+          return e.getValue();
         } catch (final ContinueException e) {
           // Return is deliberately not caught here: it leaves the loop *and* the function the
           // loop is written in, which is what it is for - `f[] := (While[…, Return[x]]; $Failed)`

@@ -395,9 +395,14 @@ public class ExprEvaluator {
     } catch (BreakException | ContinueException conex) {
       // LOGGER.debug("ExprEvaluator.evalTryCatch() failed", conex);
       boolean isBreak = conex instanceof BreakException;
-      IAST ast = isBreak ? F.Break() : F.Continue();
-      // No enclosing For, While or Do found for `1`.
-      Errors.printMessage(isBreak ? S.Break : S.Continue, "nofwd", F.list(ast), engine);
+      IExpr ast = isBreak ? ((BreakException) conex).toBreak() : F.Continue();
+      if (isBreak && ast.argSize() == 2) {
+        // Function `1` not found enclosing `2`.
+        Errors.printMessage(S.Break, "nofunc", F.list(ast.second(), ast), engine);
+      } else {
+        // No enclosing For, While or Do found for `1`.
+        Errors.printMessage(isBreak ? S.Break : S.Continue, "nofwd", F.list(ast), engine);
+      }
       temp = F.Hold(ast);
     } catch (GotoException ge) {
       if (ge.getTag() == null) {

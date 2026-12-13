@@ -35,8 +35,10 @@ public class HeavisidePi extends AbstractEvaluator implements IFunctionExpand {
     if (even.isPresent()) {
       return even;
     }
-    if (ast.size() > 2 && !ast.forAll(x -> x.isNumericFunction(true))) {
-      // f(x, y, 1/4) becomes f(1/4) * f(x, y)
+    if (ast.size() > 2 && !ast.forAll(x -> x.isNumericFunction(true))
+        && ast.forAll(x -> !x.isNumericFunction(true) || x.isRealResult())) {
+      // f(x, y, 1/4) becomes f(1/4) * f(x, y); a complex number isn't split off, the function
+      // isn't defined there
       return PiecewiseFunctions.splitNumericArguments(ast);
     }
     return F.NIL;
@@ -90,8 +92,10 @@ public class HeavisidePi extends AbstractEvaluator implements IFunctionExpand {
     if (size > 1) {
       for (int i = 1; i < size; i++) {
         IExpr expr = ast.get(i);
-        IReal temp = expr.abs().evalReal();
+        // a complex argument is outside the domain: it stays unevaluated
+        IReal temp = expr.evalReal();
         if (temp != null) {
+          temp = temp.abs();
           if (temp.isGT(F.C1D2)) {
             return F.C0;
           } else if (temp.isLT(F.C1D2)) {
