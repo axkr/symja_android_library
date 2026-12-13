@@ -1702,8 +1702,12 @@ public class Symbol implements ISymbol, Serializable {
     if ((fAttributes & TEMPORARY) != 0 && (attributes & TEMPORARY) == 0) {
       fContext.retainTemporary(this);
     }
+    final boolean changed = fAttributes != attributes;
     fAttributes = attributes;
-    EvalEngine.incEpoch();
+    if (changed) {
+      // Block maps a dummy symbol to a global one with the same attributes again and again
+      EvalEngine.incEpoch();
+    }
     EvalEngine engine = EvalEngine.get();
     engine.addModifiedVariable(this);
   }

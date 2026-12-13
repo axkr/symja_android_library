@@ -7403,8 +7403,13 @@ public class EvalEngine implements Serializable {
    * @param assumptions
    */
   public void setAssumptions(IAssumptions assumptions) {
+    final boolean unchanged = assumptions == null && fAssumptions == null;
     this.fAssumptions = assumptions;
-    EvalEngine.incEpoch();
+    if (!unchanged) {
+      // an assumptions object may have been changed in place, so only "none before and after"
+      // keeps the fixed point stamps
+      EvalEngine.incEpoch();
+    }
   }
 
   public void setConstantCounter(int counter) {

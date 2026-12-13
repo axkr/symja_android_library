@@ -5095,7 +5095,6 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       }
       return TimeLimits.call(() -> integrateByRubiRules(arg1, x, ast, engine), budget, () -> {
         timedOut[0] = true;
-        System.err.println("DBG rubi timed out depth=" + EVAL_DEPTH.get() + " " + arg1);
         return F.NIL;
       });
     } finally {
@@ -5130,7 +5129,6 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return callRestIntegrate(fx, x, engine);
     }
     final long deadline = EvalEngine.deadlineClockMillis() + shared;
-    System.err.println("DBG split shared=" + shared + " " + fx);
     final IExpr split =
         IntegrateTimeBudget.runWithin(() -> callRestIntegrate(fx, x, engine), shared);
     if (split.isNIL()) {
@@ -5159,17 +5157,31 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
       }
       if (integral.isNIL()) {
-        IAST unevaluated = F.Integrate(g, x);
-        engine.stampConstructedFixedPoint(unevaluated);
-        integral = unevaluated;
+        integral = F.Integrate(g, x);
       }
       integrals.put(ordered.get(i), integral);
-      System.err.println("DBG piece share=" + share + " " + g + " -> " + integral.leafCount());
     }
-    return F.subst(split, part -> {
+    IExpr result = F.subst(split, part -> {
       IExpr integral = integrals.get(part);
       return integral != null ? integral : F.NIL;
     });
+    // stamped last: the stamp of an integral given up inside a piece went stale while the pieces
+    // after it were integrated
+    stampIntegrals(result, x, engine);
+    return result;
+  }
+
+  /** Mark every integral <code>Integrate(g, x)</code> in <code>expr</code> as evaluated. */
+  private static void stampIntegrals(IExpr expr, IExpr x, EvalEngine engine) {
+    if (expr.isAST(S.Integrate, 3) && expr.second().equals(x)) {
+      engine.stampConstructedFixedPoint((IAST) expr);
+      return;
+    }
+    if (expr.isAST()) {
+      for (IExpr arg : (IAST) expr) {
+        stampIntegrals(arg, x, engine);
+      }
+    }
   }
 
   /** The integrals <code>Integrate(g, x)</code> in <code>expr</code> never evaluated so far. */
