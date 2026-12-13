@@ -974,12 +974,51 @@ public final class N extends AbstractCoreFunctionEvaluator {
     if (expr.isPower() && expr.exponent().isReal() && expr.exponent().isPositive()) {
       return expr.exponent().evalf() * termScale(expr.base(), engine);
     }
+    if (expr.isAST(S.Abs, 2)) {
+      // the absolute value has the size of its argument
+      return termScale(expr.first(), engine);
+    }
     if (expr.isNumber() && expr.isZero()) {
       return 0.0;
     }
+    // a numeric function of a cancelling sum, Sin(z) of a z near 0 from terms near 10^20, keeps
+    // the error of its arguments, which its value of nearly 0 doesn't show. Only an argument which
+    // cancels counts: the size of Log(10^100)'s argument isn't the size of its error, Log shrinks
+    // it. The arguments of other functions, such as the digits of N(x, 1001), aren't values
+    double arguments = Double.NEGATIVE_INFINITY;
+    if (expr.isAST() && !expr.isPower() && expr.head().isSymbol()
+        && ((ISymbol) expr.head()).hasNumericFunctionAttribute()) {
+      for (IExpr argument : (IAST) expr) {
+        if (argument.isAST()) {
+          // an atom has the size of its terms
+          final double scale = termScale(argument, engine);
+          if (scale > leafScale(argument, engine) + CANCELLED_DIGITS) {
+            arguments = Math.max(arguments, scale);
+          }
+        }
+      }
+    }
+    final double leaf = leafScale(expr, engine);
+    return arguments == Double.NEGATIVE_INFINITY ? leaf : Math.max(leaf, arguments);
+  }
+
+  /**
+   * The digits by which the terms of an argument must exceed its value for the argument to count as
+   * a cancelling sum in {@link #termScale(IExpr, EvalEngine)}.
+   */
+  private static final double CANCELLED_DIGITS = 1.0;
+
+  /**
+   * The decimal exponent of the size of <code>expr</code> from an evaluation with a few digits.
+   *
+   * @return <code>0</code> if the size can't be told
+   */
+  private static double leafScale(IExpr expr, EvalEngine engine) {
+    final int[] depth = TERM_SCALE_DEPTH.get();
     final boolean quiet = engine.isQuietMode();
     try {
       engine.setQuietMode(true);
+      depth[0]++;
       final IExpr value = engine.evaluate(F.N(F.Abs(expr), F.ZZ(20)));
       if (value.isReal() && value.isPositive()) {
         final Apfloat size = ((IReal) value).apfloatValue();
@@ -989,10 +1028,19 @@ public final class N extends AbstractCoreFunctionEvaluator {
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
     } finally {
+      depth[0]--;
       engine.setQuietMode(quiet);
     }
     return 0.0;
   }
+
+  /**
+   * The number of evaluations of a term's size by {@link #termScale(IExpr, EvalEngine)} which run
+   * on this thread. A zero which such an evaluation leaves isn't sized again: the size of a term
+   * which is itself a cancelling sum, inside a function, would otherwise be asked for the same
+   * expression once more on every level.
+   */
+  private static final ThreadLocal<int[]> TERM_SCALE_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
 
   /**
    * The numeric value of an exact expression. Every operation is calculated with the digits of the
@@ -1129,7 +1177,8 @@ public final class N extends AbstractCoreFunctionEvaluator {
             } else if (result.isNumber() && result.isZero()) {
               // zero to the accuracy which was reached: the digits of the precision on terms near
               // 10^20 leave an error near 10^(20-precision)
-              result = ApfloatNum.zero(maxPrecision - termScale(expr, engine));
+              result = ApfloatNum.zero(TERM_SCALE_DEPTH.get()[0] > 0 ? maxPrecision
+                  : maxPrecision - termScale(expr, engine));
             }
           }
         } else {

@@ -46,6 +46,47 @@ public class FourierTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFourierAnyLength() {
+    // lengths of 32 and more which aren't a power of two use the chirp transform; compare it with
+    // the direct sum
+    check("v = N(Table(Sin(k^2) + I*Cos(3*k), {k, 37})); n = Length(v); "
+        + "Max(Abs(Fourier(v) - (Exp(N(2*Pi*I/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v)/Sqrt(n))) < 10^-12", //
+        "True");
+    check("v = N(Table(k^3 - 7*k, {k, 100})); n = Length(v); "
+        + "Max(Abs(InverseFourier(v) - (Exp(N(-2*Pi*I/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v)/Sqrt(n))) / Max(Abs(v)) < 10^-12", //
+        "True");
+    // an integer and a non-integer frequency factor b
+    check("v = N(Table(Cos(k) - I*k/5, {k, 45})); n = Length(v); "
+        + "Max(Abs(Fourier(v, FourierParameters -> {1, -2}) - (Exp(N(-4*Pi*I/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v))) < 10^-11", //
+        "True");
+    check("v = N(Table(Cos(k) - I*k/5, {k, 45})); n = Length(v); "
+        + "Max(Abs(Fourier(v, FourierParameters -> {0, 1/3}) - (Exp(N(2/3*Pi*I/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v)/Sqrt(n))) < 10^-11", //
+        "True");
+    // an integer frequency factor beyond the integers of machine numbers is reduced exactly
+    check("v = N(Range(40)); n = Length(v); "
+        + "Max(Abs(Fourier(v, FourierParameters -> {0, 2^62 + 1}) - (Exp(N(2*Pi*I*Mod(2^62 + 1, n)/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v)/Sqrt(n))) < 10^-10", //
+        "True");
+    check("v = N(Range(40)); n = Length(v); "
+        + "Max(Abs(Fourier(v, FourierParameters -> {0, 2^40}) - (Exp(N(2*Pi*I*Mod(2^40, n)/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v)/Sqrt(n))) < 10^-10", //
+        "True");
+    // a power of two length with a frequency factor which isn't 1 or -1
+    check("v = N(Table(1/k, {k, 64})); n = Length(v); "
+        + "Max(Abs(Fourier(v, FourierParameters -> {0, 3}) - (Exp(N(6*Pi*I/n)*Outer(Times, Range(0, n-1), Range(0, n-1))) . v)/Sqrt(n))) < 10^-12", //
+        "True");
+    // a prime and a composite length: the round trip and Parseval's identity
+    check("v = N(Table(Mod(k^2, 17) - 8 + I*Sin(k), {k, 1009})); "
+        + "{Max(Abs(InverseFourier(Fourier(v)) - v)) < 10^-11, Abs(Norm(Fourier(v)) - Norm(v)) < 10^-10}", //
+        "{True,True}");
+    check("v = N(Table(Mod(7*k, 11) - 5, {k, 1000})); "
+        + "{Max(Abs(InverseFourier(Fourier(v)) - v)) < 10^-11, Abs(Norm(Fourier(v)) - Norm(v)) < 10^-10}", //
+        "{True,True}");
+    // the transform of a real symmetric list is real
+    check("f = Chop(Fourier(Table(Cos(2*Pi*3*(k-1)/40), {k, 40}))); "
+        + "{Flatten(Position(f, x_ /; x != 0, {1}, Heads -> False)), f[[4]], f[[38]], Head(f[[1]])}", //
+        "{{4,38},3.16228,3.16228,Integer}");
+  }
+
+  @Test
   public void testFourierSparse() {
     // Message: Position specification {5} in Fourier({1,2,0,0},{5}) is not applicable.
     check("Fourier({1, 2, 0, 0}, {5})", //

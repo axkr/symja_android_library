@@ -4315,6 +4315,11 @@ public final class LinearAlgebra {
             // Argument `1` at position `2` is not a non-empty square matrix.
             return Errors.printMessage(ast.topHead(), "matsq", F.list(arg1, F.C1), engine);
           }
+          // arbitrary-precision numbers keep their precision
+          IAST precise = decomposeArbitraryPrecision(arg1);
+          if (precise.isPresent()) {
+            return precise;
+          }
           matrix = arg1.toRealMatrix();
           if (matrix != null) {
             if (rejectsExactMatrix() && arg1.isFree(x -> x.isInexactNumber(), false)) {
@@ -4352,7 +4357,7 @@ public final class LinearAlgebra {
             return Errors.printMessage(ast.topHead(), "schurn", F.list(ast.topHead()), engine);
           }
         }
-      } catch (IndexOutOfBoundsException | ClassCastException e) {
+      } catch (IndexOutOfBoundsException | ClassCastException | MathRuntimeException e) {
         return Errors.printMessage(ast.topHead(), e, engine);
       } finally {
         engine.setTogetherMode(togetherMode);
@@ -4366,6 +4371,17 @@ public final class LinearAlgebra {
      */
     protected boolean rejectsExactMatrix() {
       return true;
+    }
+
+    /**
+     * The decomposition of a square matrix of arbitrary-precision numbers in the least precision of
+     * its entries.
+     *
+     * @return {@link F#NIL} if the matrix has no arbitrary-precision number, a machine number or an
+     *         entry which isn't a number
+     */
+    protected @AllowNIL IAST decomposeArbitraryPrecision(IExpr matrix) {
+      return ApfloatMatrices.hessenbergDecomposition(matrix);
     }
 
     /** The matrices <code>{p, h}</code> of the Hessenberg decomposition of <code>matrix</code>. */
@@ -8343,11 +8359,30 @@ public final class LinearAlgebra {
 
   private static class SchurDecomposition extends HessenbergDecomposition {
 
+    @Override
+    protected @AllowNIL IAST decomposeArbitraryPrecision(IExpr matrix) {
+      return ApfloatMatrices.schurDecomposition(matrix);
+    }
+
     /** The matrices <code>{p, t}</code> of the Schur decomposition of <code>matrix</code>. */
     @Override
     protected RealMatrix[] decompose(RealMatrix matrix) {
-      SchurTransformer schurTransformer = new SchurTransformer(matrix);
-      return new RealMatrix[] {schurTransformer.getP(), schurTransformer.getT()};
+      try {
+        SchurTransformer schurTransformer = new SchurTransformer(matrix);
+        RealMatrix p = schurTransformer.getP();
+        RealMatrix t = schurTransformer.getT();
+        if (ApfloatMatrices.reconstructs(matrix, p, t)) {
+          return new RealMatrix[] {p, t};
+        }
+      } catch (MathRuntimeException mre) {
+        // handled by the fallback below
+      }
+      // the machine iteration doesn't converge, or divides by zero for a matrix of zeros
+      RealMatrix[] pt = ApfloatMatrices.machineRealSchur(matrix);
+      if (pt == null) {
+        throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED);
+      }
+      return pt;
     }
 
     @Override
@@ -8362,15 +8397,31 @@ public final class LinearAlgebra {
     @Override
     @SuppressWarnings("unchecked")
     protected FieldMatrix<Complex>[] decompose(FieldMatrix<Complex> matrix) {
-      ComplexSchurTransformer schurTransformer = new ComplexSchurTransformer(matrix);
-      FieldMatrix<Complex> t = schurTransformer.getT();
+      FieldMatrix<Complex> p = null;
+      FieldMatrix<Complex> t = null;
+      try {
+        ComplexSchurTransformer schurTransformer = new ComplexSchurTransformer(matrix);
+        p = schurTransformer.getP();
+        t = schurTransformer.getT();
+      } catch (MathRuntimeException mre) {
+        // handled by the fallback below
+      }
+      if (p == null || !ApfloatMatrices.reconstructs(matrix, p, t)) {
+        // the machine iteration misses the matrix after an exceptional shift, or doesn't converge
+        FieldMatrix<Complex>[] pt = ApfloatMatrices.machineComplexSchur(matrix);
+        if (pt == null) {
+          throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED);
+        }
+        p = pt[0];
+        t = pt[1];
+      }
       // the rounding noise the iteration leaves below the diagonal of the triangular matrix
       for (int i = 1; i < t.getRowDimension(); i++) {
         for (int j = 0; j < i; j++) {
           t.setEntry(i, j, Complex.ZERO);
         }
       }
-      return new FieldMatrix[] {schurTransformer.getP(), t};
+      return new FieldMatrix[] {p, t};
     }
   }
 
@@ -8590,8 +8641,14 @@ public final class LinearAlgebra {
             || ((engine.isNumericMode() || arg1.isNumericArgument(true))
                 && !arg1.isSparseArray())) {
           try {
+            // arbitrary-precision numbers keep their precision
+            IAST precise = ApfloatMatrices.singularValueDecomposition(arg1);
+            if (precise.isPresent()) {
+              return precise;
+            }
             return numericSVD(arg1);
           } catch (final RuntimeException rex) {
+            Errors.rethrowsInterruptException(rex);
             Errors.printMessage(S.SingularValueDecomposition, rex);
           }
         } else {

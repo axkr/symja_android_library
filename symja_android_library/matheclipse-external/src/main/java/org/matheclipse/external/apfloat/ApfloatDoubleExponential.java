@@ -141,6 +141,8 @@ public final class ApfloatDoubleExponential
         Apcomplex sum = Apcomplex.ZERO;
         // The largest weighted sample so far: a term is negligible relative to it
         Apfloat largest = Apfloat.ZERO;
+        // whether the last weighted sample is the largest so far
+        boolean growing = false;
         int negligible = 0;
         for (int k = start; ; k += step)
         {
@@ -148,6 +150,11 @@ public final class ApfloatDoubleExponential
             Apfloat t = h.multiply(new Apfloat(sign * (long) k, this.workPrecision));
             if (ApfloatMath.abs(t).compareTo(new Apfloat(8, this.workPrecision)) > 0)
             {
+                if (growing)
+                {
+                    // The weighted samples still grow at the end of the range: the integral diverges, or its tail is cut off, and finer levels can't change that
+                    throw new Failure("the weighted samples grow");
+                }
                 return sum;
             }
             Apcomplex term = weightedSample(a, b, t);
@@ -158,6 +165,7 @@ public final class ApfloatDoubleExponential
             }
             sum = sum.add(term);
             Apfloat magnitude = ApcomplexMath.abs(term);
+            growing = magnitude.signum() != 0 && magnitude.compareTo(largest) >= 0;
             if (magnitude.compareTo(largest) > 0)
             {
                 largest = magnitude;

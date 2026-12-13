@@ -21,6 +21,129 @@ public class NestedNIntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDivergentIntegral() {
+    // a variable which no factor of a separable integrand contains, over an infinite range
+    check("Check(NIntegrate(1, {a, 0, 1}, {b, 0, Infinity}), bad)", //
+        "bad");
+    check("Check(NIntegrate(Exp(-a^2), {a, -Infinity, Infinity}, {b, -Infinity, Infinity}), bad)", //
+        "bad");
+    check("NIntegrate(0, {a, 0, 1}, {b, 0, Infinity})", //
+        "0.0");
+    // the symbolic attempt tells a divergent integral, not an extrapolated estimate
+    check("Check(NIntegrate(1, {b, 3, Infinity}), bad)", //
+        "bad");
+    check("Check(NIntegrate(1/Sqrt(b), {b, 2, Infinity}), bad)", //
+        "bad");
+    check("Block({$MessageList = {}}, Quiet(NIntegrate(b, {b, 0, Infinity})); $MessageList)", //
+        "{}");
+    check("Block({$MessageList = {}}, NIntegrate(b, {b, 0, Infinity}); $MessageList)", //
+        "{NIntegrate::idiv}");
+    check("Block({$MessageList = {}}, NIntegrate(1/b^3, {b, 1, Infinity}); $MessageList)", //
+        "{}");
+    // the arbitrary-precision rule gives up as soon as its samples grow at the end of the range
+    check("Check(NIntegrate(1, {b, 0, Infinity}, WorkingPrecision -> 30), bad)", //
+        "bad");
+  }
+
+  @Test
+  public void testEmptyRangeAtWorkingPrecision() {
+    check("NIntegrate(b^2, {b, 3, 3}, WorkingPrecision -> 25) // InputForm", //
+        "0``25");
+    check("NIntegrate(Cos(b), {b, Pi/2, Pi/2}, WorkingPrecision -> 25) // InputForm", //
+        "0``25");
+    check("NIntegrate(b, {b, Infinity, Infinity}, WorkingPrecision -> 25) // InputForm", //
+        "0``25");
+    check("NIntegrate(b, {b, 1, 1 + 10^-20}, WorkingPrecision -> 30) > 0", //
+        "True");
+    // the width of an exact range below the distance of machine numbers keeps its digits
+    check("NIntegrate(10^20, {b, 1, 1 + 10^-20}, WorkingPrecision -> 30) // InputForm", //
+        "1`30");
+    check("NIntegrate(b, {b, 1, 1 + 10^-30}, WorkingPrecision -> 40) // InputForm", //
+        "1.0000000000000000000000000000005`40*^-30");
+  }
+
+  @Test
+  public void testNarrowExactRange() {
+    // exact bounds which round to the same machine number don't enclose an empty range
+    check("NIntegrate(a, {a, 0, 1}, {b, 1, 1 + 10^-20})", //
+        "5.*10^-21");
+    check("NIntegrate(10^20*b, {b, 2, 2 + 10^-20})", //
+        "2.0");
+    check("NIntegrate(a, {a, 0, 1}, {b, 1.0, 1.0})", //
+        "0.0");
+    // symbolic limits are no empty range
+    check("NIntegrate(b, {b, c, c})", //
+        "NIntegrate(b,{b,c,c})");
+    check("NIntegrate(a*b, {a, 0, 1}, {b, c, c})", //
+        "NIntegrate(a*b,{a,0,1},{b,c,c})");
+  }
+
+  @Test
+  public void testQuasiMonteCarloAutomaticFromFiveDimensions() {
+    // no separable or polynomial integrand: from 5 dimensions on quasi-Monte Carlo points instead
+    // of nested rules; Integrate(Exp(x1*...*xn), unit cube) is Sum(1/(k!*(k+1)^n), {k, 0, Infinity})
+    check("r = NIntegrate(Exp(a*b*c*d*e), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, {e, 0, 1}); "
+        + "Abs(r - Sum(1/(k!*(k+1)^5), {k, 0, 30}))/r < 10^-4", //
+        "True");
+    check("r = NIntegrate(Exp(a*b*c*d*e*f), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, {e, 0, 1}, "
+        + "{f, 0, 1}); Abs(r - Sum(1/(k!*(k+1)^6), {k, 0, 30}))/r < 10^-4", //
+        "True");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testQuasiMonteCarloMethodAccuracy() {
+    // an explicit method runs also for an integrand which the box rules would integrate exactly
+    check("r = NIntegrate(Cos(a + b + c + d + e + f), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, "
+        + "{e, 0, 1}, {f, 0, 1}, Method -> \"QuasiMonteCarlo\"); "
+        + "Abs(r - Re(((E^I - 1)/I)^6)) < 10^-4", //
+        "True");
+    // the same seed gives the same points, another seed other ones
+    check("g(s_) := NIntegrate(Exp(a*b*c*d*e), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, "
+        + "{e, 0, 1}, Method -> {\"QuasiMonteCarlo\", \"RandomSeed\" -> s}); "
+        + "{g(11) == g(11), g(11) == g(12), Abs(g(11) - g(12)) < 10^-3}", //
+        "{True,False,True}");
+  }
+
+  @Test
+  public void testQuasiMonteCarloMethod() {
+    // infinite limits are mapped onto the unit interval
+    check("r = NIntegrate(Exp(-a^2 - b^2 - c^2), {a, -Infinity, Infinity}, {b, 0, Infinity}, "
+        + "{c, 0, 1}, Method -> \"QuasiMonteCarlo\", PrecisionGoal -> 3); "
+        + "Abs(r - Pi/4*Sqrt(Pi)*Erf(1)) < 10^-3", //
+        "True");
+    // pseudorandom points with the default relative goal 10^-2
+    check("r = NIntegrate(Cos(a + b + c + d + e + f), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, "
+        + "{e, 0, 1}, {f, 0, 1}, Method -> {\"MonteCarlo\", \"RandomSeed\" -> 3}); "
+        + "Abs(r - Re(((E^I - 1)/I)^6)) < 0.05", //
+        "True");
+    // too few points for the goal: the estimate, with the message NIntegrate::maxp
+    check("r = NIntegrate(Exp(a*b*c*d*e), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, {e, 0, 1}, "
+        + "Method -> \"QuasiMonteCarlo\", MaxPoints -> 4096); Abs(r - 1.03348) < 0.01", //
+        "True");
+    // a MaxPoints below the points of two default rounds is kept
+    check("calls = 0; g(a_?NumericQ, b_, c_, d_, e_) := (calls++; Exp(a*b*c*d*e)); "
+        + "r = NIntegrate(g(a, b, c, d, e), {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, {e, 0, 1}, "
+        + "Method -> {\"QuasiMonteCarlo\", \"MaxPoints\" -> 500}); {calls <= 500, Abs(r - 1.03348) < 0.05}", //
+        "{True,True}");
+    // an empty range, also from Infinity to Infinity
+    check("NIntegrate(Exp(-e^2)*a, {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, "
+        + "{e, Infinity, Infinity}, Method -> \"QuasiMonteCarlo\")", //
+        "0.0");
+    // without a method: the box rule, whose range length would be Infinity-Infinity
+    check("NIntegrate(1, {a, 0, 1}, {b, 0, 1}, {c, 0, 1}, {d, 0, 1}, {e, Infinity, Infinity})", //
+        "0.0");
+    check("NIntegrate(a*b, {a, 0, 1}, {b, 0, 1}, {e, -Infinity, -Infinity})", //
+        "0.0");
+    check("NIntegrate(a*b, {a, 0, 1}, {b, 0, 1}, {e, Infinity, Infinity}, "
+        + "WorkingPrecision -> 30) // InputForm", //
+        "0``30");
+    // limits which depend on an outer variable: the nested rules
+    check("NIntegrate(x*y, {x, 0, 1}, {y, 0, x}, Method -> \"QuasiMonteCarlo\")", //
+        "0.125");
+  }
+
+  @Test
   public void testCosineCancellation() {
     // 1-Cos(x) keeps no digits for small x, the half angle form does
     check("Abs(NIntegrate(x^2/(1 - Cos(x)), {x, 0, 1}, PrecisionGoal -> 14) "

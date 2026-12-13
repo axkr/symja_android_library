@@ -19238,6 +19238,22 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // without a precision the machine value is the answer
     check("N(Pi - 31415926535897932384/10^19)", //
         "0.0");
+    // the absolute value of an exact zero which no rule cancels: its size is the one of the terms,
+    // asked for once, not again for Abs(Abs(...)) on every level
+    check("N(Abs(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi)), 20) // InputForm", //
+        "0``68.0553");
+    // a function of such a zero keeps the error of its argument
+    check("N(Sin(Abs(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi))), 20) // InputForm", //
+        "0``68.0553");
+    check("N(Sin(10^20*(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi))), 20) // InputForm", //
+        "0``48.0553");
+    check("N(Abs(Abs(5*Sqrt(10)*Pi^(3/2) - 5*Pi*Sqrt(10*Pi))*7), 20) // InputForm", //
+        "0``67.2102");
+    // a large argument which doesn't cancel isn't the size of the error: Log and ArcTan shrink it
+    check("N(Log(10^100) - 100*Log(10), 30) // InputForm", //
+        "0``77.6378");
+    check("N(ArcTan(10^30) + ArcTan(10^-30) - Pi/2, 30) // InputForm", //
+        "0``79.8039");
   }
 
   @Test

@@ -1,15 +1,22 @@
 package org.matheclipse.core.numerics.linalg;
 
+import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
-import org.apfloat.FixedPrecisionApfloatHelper;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr;
+import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.external.apfloat.ApfloatMatrixMath;
+import org.matheclipse.external.apfloat.ApfloatSVD;
+import org.matheclipse.external.apfloat.ApfloatSchur;
+import org.matheclipse.external.apfloat.ApfloatSymmetricEigenvalues;
 
 /**
  * Real matrices of arbitrary-precision numbers: their spectral quantities in the precision of
@@ -19,6 +26,9 @@ public final class ApfloatMatrices {
 
   /** The guard digits of the arithmetic. */
   private static final long GUARD_DIGITS = 10L;
+
+  /** The time limit check of the long loops of the arbitrary-precision algorithms. */
+  private static final Runnable CHECKPOINT = () -> EvalEngine.get().checkTimeLimit();
 
   private ApfloatMatrices() {}
 
@@ -69,29 +79,6 @@ public final class ApfloatMatrices {
     return a;
   }
 
-  /** The product <code>Transpose(a) . a</code>. */
-  private static Apfloat[][] gram(Apfloat[][] a, long digits) {
-    FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(digits);
-    final int rows = a.length;
-    final int columns = a[0].length;
-    Apfloat[][] g = new Apfloat[columns][columns];
-    for (int i = 0; i < columns; i++) {
-      EvalEngine.get().checkTimeLimit();
-      for (int j = 0; j <= i; j++) {
-        Apfloat sum = Apfloat.ZERO;
-        for (int k = 0; k < rows; k++) {
-          sum = h.add(sum, h.multiply(a[k][i], a[k][j]));
-        }
-        g[i][j] = sum;
-        g[j][i] = sum;
-      }
-    }
-    return g;
-  }
-
-  /** The largest number of power iterations for the largest singular value. */
-  private static final int MAX_POWER_ITERATIONS = 2000;
-
   /**
    * The largest singular value of a real matrix of arbitrary-precision numbers, in the least
    * precision of its entries: the power iteration on <code>Transpose(a) . a</code> from the machine
@@ -101,7 +88,7 @@ public final class ApfloatMatrices {
    *
    * @return {@link F#NIL} if it isn't such a matrix
    */
-  public static IExpr largestSingularValue(IExpr matrix) {
+  public static @AllowNIL IExpr largestSingularValue(IExpr matrix) {
     final long precision = precision(matrix);
     if (precision < 0) {
       return F.NIL;
@@ -111,90 +98,14 @@ public final class ApfloatMatrices {
     if (a == null) {
       return F.NIL;
     }
-    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(digits);
-    final int rows = a.length;
-    final int columns = a[0].length;
-    Apfloat[] v = new Apfloat[columns];
-    double[] start = machineSingularVector(a);
-    for (int j = 0; j < columns; j++) {
-      v[j] = new Apfloat(start[j], digits);
+    final Apfloat largest = ApfloatMatrixMath.largestSingularValue(a, machineSingularVector(a),
+        precision, digits, CHECKPOINT);
+    if (largest != null) {
+      return F.num(largest);
     }
-    v = normalized(v, h);
-    if (v == null) {
-      // the machine matrix is zero: a matrix of tiny numbers
-      IAST all = singularValues(matrix, true);
-      return all.isPresent() ? all.arg1() : F.NIL;
-    }
-    final Apfloat tolerance = new Apfloat("1e-" + (precision + 2L), digits);
-    Apfloat previous = null;
-    Apfloat change = null;
-    for (int iteration = 0; iteration < MAX_POWER_ITERATIONS; iteration++) {
-      EvalEngine.get().checkTimeLimit();
-      Apfloat[] w = new Apfloat[rows];
-      Apfloat norm2 = Apfloat.ZERO;
-      for (int i = 0; i < rows; i++) {
-        Apfloat sum = Apfloat.ZERO;
-        for (int j = 0; j < columns; j++) {
-          sum = h.add(sum, h.multiply(a[i][j], v[j]));
-        }
-        w[i] = sum;
-        norm2 = h.add(norm2, h.multiply(sum, sum));
-      }
-      if (norm2.signum() == 0) {
-        return F.num(new Apfloat(0, precision));
-      }
-      if (previous != null) {
-        Apfloat newChange = ApfloatMath.abs(h.subtract(norm2, previous));
-        if (newChange.signum() == 0) {
-          return F.num(h.sqrt(norm2).precision(precision));
-        }
-        if (change != null && change.signum() != 0) {
-          // the error left after a geometric rate rho is change*rho/(1-rho)
-          double rho = h.divide(newChange, change).doubleValue();
-          if (rho < 0.99) {
-            Apfloat left = h.multiply(newChange, new Apfloat(rho / (1.0 - rho), digits));
-            if (left.compareTo(h.multiply(tolerance, norm2)) < 0) {
-              return F.num(h.sqrt(norm2).precision(precision));
-            }
-          } else if (iteration > 50) {
-            break;
-          }
-        }
-        change = newChange;
-      }
-      previous = norm2;
-      Apfloat[] u = new Apfloat[columns];
-      for (int j = 0; j < columns; j++) {
-        Apfloat sum = Apfloat.ZERO;
-        for (int i = 0; i < rows; i++) {
-          sum = h.add(sum, h.multiply(a[i][j], w[i]));
-        }
-        u[j] = sum;
-      }
-      v = normalized(u, h);
-      if (v == null) {
-        break;
-      }
-    }
+    // a matrix of tiny numbers, or a slow rate: all the singular values
     IAST all = singularValues(matrix, true);
     return all.isPresent() ? all.arg1() : F.NIL;
-  }
-
-  /** The vector divided by its length, <code>null</code> for the zero vector. */
-  private static Apfloat[] normalized(Apfloat[] v, FixedPrecisionApfloatHelper h) {
-    Apfloat norm2 = Apfloat.ZERO;
-    for (Apfloat x : v) {
-      norm2 = h.add(norm2, h.multiply(x, x));
-    }
-    if (norm2.signum() == 0) {
-      return null;
-    }
-    Apfloat norm = h.sqrt(norm2);
-    Apfloat[] result = new Apfloat[v.length];
-    for (int i = 0; i < v.length; i++) {
-      result[i] = h.divide(v[i], norm);
-    }
-    return result;
   }
 
   /**
@@ -233,7 +144,7 @@ public final class ApfloatMatrices {
    *
    * @return {@link F#NIL} if it isn't such a matrix
    */
-  public static IAST symmetricEigenvalues(IExpr matrix) {
+  public static @AllowNIL IAST symmetricEigenvalues(IExpr matrix) {
     long precision = precision(matrix);
     int[] dim = matrix.isMatrix(false);
     if (precision < 0 || dim[0] != dim[1] || !matrix.normal(false).equals(
@@ -244,11 +155,328 @@ public final class ApfloatMatrices {
     if (a == null) {
       return F.NIL;
     }
-    Apfloat[] values = ApfloatSymmetricEigenvalues.eigenvalues(a, precision + GUARD_DIGITS);
+    Apfloat[] values = ApfloatSymmetricEigenvalues.eigenvalues(a, precision + GUARD_DIGITS, CHECKPOINT);
     if (values == null) {
       return F.NIL;
     }
     return F.mapRange(0, values.length, i -> F.num(values[i].precision(precision)));
+  }
+
+  /** A matrix of numbers in the given precision. */
+  private static IAST toList(Apfloat[][] a, long precision) {
+    return F.mapRange(0, a.length, i -> F.mapRange(0, a[i].length, j -> F.num(a[i][j].precision(precision))));
+  }
+
+  /** A matrix of complex numbers in the given precision. */
+  private static IAST toList(Apcomplex[][] a, long precision) {
+    return F.mapRange(0, a.length,
+        i -> F.mapRange(0, a[i].length, j -> F.complexNum(a[i][j].precision(precision))));
+  }
+
+  /**
+   * The singular value decomposition <code>{u, s, v}</code> of a real or complex matrix of
+   * arbitrary-precision numbers in the least precision of its entries, see {@link ApfloatSVD}:
+   * <code>u</code> and <code>v</code> are unitary (orthogonal for a real matrix) and <code>s</code>
+   * is a real matrix with the shape of the matrix.
+   *
+   * @return {@link F#NIL} if it isn't such a matrix or the iteration doesn't converge
+   */
+  public static @AllowNIL IAST singularValueDecomposition(IExpr matrix) {
+    long precision = precision(matrix);
+    final boolean real = precision >= 0;
+    if (!real) {
+      precision = complexPrecision(matrix);
+      if (precision < 0) {
+        return F.NIL;
+      }
+    }
+    final long digits = precision + GUARD_DIGITS;
+    final Apcomplex[][] a = real ? toApfloat(matrix, digits) : toApcomplex(matrix, digits);
+    if (a == null) {
+      return F.NIL;
+    }
+    final Apcomplex[][][] usv = ApfloatSVD.decompose(a, digits, precision, CHECKPOINT);
+    if (usv == null) {
+      return F.NIL;
+    }
+    final int m = a.length;
+    final int n = a[0].length;
+    final Apcomplex[] sigma = usv[1][0];
+    final Apfloat[][] s = new Apfloat[m][n];
+    for (int i = 0; i < m; i++) {
+      for (int j = 0; j < n; j++) {
+        s[i][j] = i == j ? sigma[i].real() : Apfloat.ZERO;
+      }
+    }
+    if (real) {
+      // the imaginary parts of the factors of a real matrix are exact zeros
+      return F.list(toList(realParts(usv[0]), precision), toList(s, precision),
+          toList(realParts(usv[2]), precision));
+    }
+    return F.list(toList(usv[0], precision), toList(s, precision), toList(usv[2], precision));
+  }
+
+  private static Apfloat[][] realParts(Apcomplex[][] a) {
+    final Apfloat[][] result = new Apfloat[a.length][];
+    for (int i = 0; i < a.length; i++) {
+      result[i] = new Apfloat[a[i].length];
+      for (int j = 0; j < a[i].length; j++) {
+        result[i][j] = a[i][j].real();
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The Hessenberg decomposition <code>{p, h}</code> of a real or complex square matrix of
+   * arbitrary-precision numbers in the least precision of its entries, see {@link ApfloatSchur}.
+   *
+   * @return {@link F#NIL} if it isn't such a matrix
+   */
+  public static @AllowNIL IAST hessenbergDecomposition(IExpr matrix) {
+    final int[] dim = matrix.isMatrix(false);
+    if (dim == null || dim[0] == 0 || dim[0] != dim[1]) {
+      return F.NIL;
+    }
+    final long precision = precision(matrix);
+    if (precision >= 0) {
+      final long digits = precision + GUARD_DIGITS;
+      final Apfloat[][] a = toApfloat(matrix, digits);
+      if (a == null) {
+        return F.NIL;
+      }
+      final Apfloat[][][] ph = ApfloatSchur.hessenberg(a, digits, CHECKPOINT);
+      return F.list(toList(ph[0], precision), toList(ph[1], precision));
+    }
+    final long complexPrecision = complexPrecision(matrix);
+    if (complexPrecision < 0) {
+      return F.NIL;
+    }
+    final long digits = complexPrecision + GUARD_DIGITS;
+    final Apcomplex[][] a = toApcomplex(matrix, digits);
+    if (a == null) {
+      return F.NIL;
+    }
+    final Apcomplex[][][] ph = ApfloatSchur.complexHessenberg(a, digits, CHECKPOINT);
+    return F.list(toList(ph[0], complexPrecision), toList(ph[1], complexPrecision));
+  }
+
+  /**
+   * The Schur decomposition <code>{p, t}</code> of a square matrix of arbitrary-precision numbers in
+   * the least precision of its entries, see {@link ApfloatSchur}: the real Schur form of a real
+   * matrix, a triangular <code>t</code> for a complex one.
+   *
+   * @return {@link F#NIL} if it isn't such a matrix or the iteration doesn't converge
+   */
+  public static @AllowNIL IAST schurDecomposition(IExpr matrix) {
+    final int[] dim = matrix.isMatrix(false);
+    if (dim == null || dim[0] == 0 || dim[0] != dim[1]) {
+      return F.NIL;
+    }
+    final long precision = precision(matrix);
+    if (precision >= 0) {
+      final long digits = precision + GUARD_DIGITS;
+      final Apfloat[][] a = toApfloat(matrix, digits);
+      if (a == null) {
+        return F.NIL;
+      }
+      final Apfloat[][][] pt = ApfloatSchur.realSchur(a, digits, CHECKPOINT);
+      if (pt == null) {
+        return F.NIL;
+      }
+      return F.list(toList(pt[0], precision), toList(pt[1], precision));
+    }
+    final long complexPrecision = complexPrecision(matrix);
+    if (complexPrecision < 0) {
+      return F.NIL;
+    }
+    final long digits = complexPrecision + GUARD_DIGITS;
+    final Apcomplex[][] a = toApcomplex(matrix, digits);
+    if (a == null) {
+      return F.NIL;
+    }
+    final Apcomplex[][][] pt = ApfloatSchur.complexSchur(a, digits, CHECKPOINT);
+    if (pt == null) {
+      return F.NIL;
+    }
+    return F.list(toList(pt[0], complexPrecision), toList(pt[1], complexPrecision));
+  }
+
+  /** The digits of the arbitrary-precision fallback of the machine Schur decompositions. */
+  private static final long MACHINE_FALLBACK_DIGITS = 30L;
+
+  /**
+   * The real Schur decomposition <code>{p, t}</code> of a machine matrix, computed with
+   * {@link #MACHINE_FALLBACK_DIGITS} digits and rounded to machine numbers. It is the fallback for
+   * the matrices the machine iteration doesn't decompose.
+   *
+   * @return <code>null</code> if the iteration doesn't converge
+   */
+  public static org.hipparchus.linear.RealMatrix[] machineRealSchur(
+      org.hipparchus.linear.RealMatrix matrix) {
+    final int n = matrix.getRowDimension();
+    final Apfloat[][] a = new Apfloat[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        a[i][j] = new Apfloat(matrix.getEntry(i, j), MACHINE_FALLBACK_DIGITS);
+      }
+    }
+    final Apfloat[][][] pt = ApfloatSchur.realSchur(a, MACHINE_FALLBACK_DIGITS, CHECKPOINT);
+    if (pt == null) {
+      return null;
+    }
+    final org.hipparchus.linear.RealMatrix[] result = new org.hipparchus.linear.RealMatrix[2];
+    for (int k = 0; k < 2; k++) {
+      final double[][] d = new double[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          d[i][j] = pt[k][i][j].doubleValue();
+        }
+      }
+      result[k] = new org.hipparchus.linear.Array2DRowRealMatrix(d, false);
+    }
+    return result;
+  }
+
+  /**
+   * The complex Schur decomposition <code>{p, t}</code> of a machine matrix, computed with
+   * {@link #MACHINE_FALLBACK_DIGITS} digits and rounded to machine numbers. It is the fallback for
+   * the matrices the machine iteration doesn't decompose.
+   *
+   * @return <code>null</code> if the iteration doesn't converge
+   */
+  @SuppressWarnings("unchecked")
+  public static org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex>[] machineComplexSchur(
+      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> matrix) {
+    final int n = matrix.getRowDimension();
+    final Apcomplex[][] a = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        final org.hipparchus.complex.Complex z = matrix.getEntry(i, j);
+        a[i][j] = new Apcomplex(new Apfloat(z.getReal(), MACHINE_FALLBACK_DIGITS),
+            new Apfloat(z.getImaginary(), MACHINE_FALLBACK_DIGITS));
+      }
+    }
+    final Apcomplex[][][] pt = ApfloatSchur.complexSchur(a, MACHINE_FALLBACK_DIGITS, CHECKPOINT);
+    if (pt == null) {
+      return null;
+    }
+    final org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex>[] result =
+        new org.hipparchus.linear.FieldMatrix[2];
+    for (int k = 0; k < 2; k++) {
+      final org.hipparchus.complex.Complex[][] d = new org.hipparchus.complex.Complex[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          d[i][j] = new org.hipparchus.complex.Complex(pt[k][i][j].real().doubleValue(),
+              pt[k][i][j].imag().doubleValue());
+        }
+      }
+      result[k] = new org.hipparchus.linear.Array2DRowFieldMatrix<>(d, false);
+    }
+    return result;
+  }
+
+  /**
+   * Whether <code>p . t . Transpose(p)</code> reproduces the machine matrix up to a relative error
+   * of <code>1e-8</code>.
+   */
+  public static boolean reconstructs(org.hipparchus.linear.RealMatrix matrix,
+      org.hipparchus.linear.RealMatrix p, org.hipparchus.linear.RealMatrix t) {
+    final org.hipparchus.linear.RealMatrix difference =
+        p.multiply(t).multiplyTransposed(p).subtract(matrix);
+    final int n = matrix.getRowDimension();
+    double norm = 0.0;
+    double error = 0.0;
+    for (int i = 0; i < n; i++) {
+      CHECKPOINT.run();
+      for (int j = 0; j < n; j++) {
+        final double d = Math.abs(difference.getEntry(i, j));
+        if (!Double.isFinite(d)) {
+          return false;
+        }
+        error = Math.max(error, d);
+        norm = Math.max(norm, Math.abs(matrix.getEntry(i, j)));
+      }
+    }
+    return error <= 1.0e-8 * Math.max(norm, Double.MIN_NORMAL);
+  }
+
+  /**
+   * Whether <code>p . t . ConjugateTranspose(p)</code> reproduces the machine matrix up to a
+   * relative error of <code>1e-8</code>.
+   */
+  public static boolean reconstructs(
+      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> matrix,
+      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> p,
+      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> t) {
+    final int n = matrix.getRowDimension();
+    double norm = 0.0;
+    double error = 0.0;
+    final org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> pt = p.multiply(t);
+    for (int i = 0; i < n; i++) {
+      CHECKPOINT.run();
+      for (int j = 0; j < n; j++) {
+        org.hipparchus.complex.Complex sum = org.hipparchus.complex.Complex.ZERO;
+        for (int k = 0; k < n; k++) {
+          sum = sum.add(pt.getEntry(i, k).multiply(p.getEntry(j, k).conjugate()));
+        }
+        final org.hipparchus.complex.Complex entry = matrix.getEntry(i, j);
+        norm = Math.max(norm, entry.norm());
+        final double difference = sum.subtract(entry).norm();
+        if (!Double.isFinite(difference)) {
+          return false;
+        }
+        error = Math.max(error, difference);
+      }
+    }
+    return error <= 1.0e-8 * Math.max(norm, Double.MIN_NORMAL);
+  }
+
+  /**
+   * The least precision of the arbitrary-precision numbers of a matrix of exact and inexact
+   * complex numbers which has no machine number.
+   *
+   * @return <code>-1</code> if the matrix isn't such a matrix
+   */
+  private static long complexPrecision(IExpr matrix) {
+    int[] dim = matrix.isMatrix(false);
+    if (dim == null || dim[0] == 0 || dim[1] == 0
+        || !AbstractMatrix1Expr.hasArbitraryPrecisionNumber(matrix)) {
+      return -1L;
+    }
+    long precision = Long.MAX_VALUE;
+    IAST rows = (IAST) matrix.normal(false);
+    for (IExpr row : rows) {
+      for (IExpr entry : (IAST) row) {
+        if (entry instanceof ApfloatNum || entry instanceof ApcomplexNum) {
+          precision = Math.min(precision, ((INumber) entry).apcomplexValue().precision());
+        } else if (!entry.isRational() && !(entry instanceof IComplex)) {
+          return -1L;
+        }
+      }
+    }
+    return precision == Long.MAX_VALUE ? -1L : precision;
+  }
+
+  /** The entries of a complex matrix, see {@link #complexPrecision(IExpr)}, with the digits. */
+  private static Apcomplex[][] toApcomplex(IExpr matrix, long digits) {
+    IAST rows = (IAST) matrix.normal(false);
+    Apcomplex[][] a = new Apcomplex[rows.argSize()][];
+    for (int i = 1; i < rows.size(); i++) {
+      IAST row = (IAST) rows.get(i);
+      a[i - 1] = new Apcomplex[row.argSize()];
+      for (int j = 1; j < row.size(); j++) {
+        IExpr entry = row.get(j);
+        if (!(entry instanceof ApfloatNum) && !(entry instanceof ApcomplexNum)) {
+          entry = EvalEngine.get().evalN(entry, digits);
+        }
+        if (!(entry instanceof INumber)) {
+          return null;
+        }
+        a[i - 1][j - 1] = ((INumber) entry).apcomplexValue().precision(digits);
+      }
+    }
+    return a;
   }
 
   /**
@@ -261,7 +489,7 @@ public final class ApfloatMatrices {
    *        suffices
    * @return {@link F#NIL} if it isn't such a matrix
    */
-  public static IAST singularValues(IExpr matrix, boolean largestOnly) {
+  public static @AllowNIL IAST singularValues(IExpr matrix, boolean largestOnly) {
     long precision = precision(matrix);
     if (precision < 0) {
       return F.NIL;
@@ -271,14 +499,11 @@ public final class ApfloatMatrices {
     if (a == null) {
       return F.NIL;
     }
-    Apfloat[] values = ApfloatSymmetricEigenvalues.eigenvalues(gram(a, digits), digits);
+    Apfloat[] values = ApfloatMatrixMath.singularValues(a, digits, CHECKPOINT);
     if (values == null) {
       return F.NIL;
     }
-    FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(digits);
     int count = largestOnly ? 1 : values.length;
-    return F.mapRange(0, count,
-        i -> F.num(values[i].signum() <= 0 ? new Apfloat(0, precision)
-            : h.sqrt(values[i]).precision(precision)));
+    return F.mapRange(0, count, i -> F.num(values[i].precision(precision)));
   }
 }
