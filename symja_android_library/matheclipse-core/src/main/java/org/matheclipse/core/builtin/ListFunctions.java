@@ -3160,7 +3160,8 @@ public final class ListFunctions {
         test = ast.arg2();
       }
       IExpr arg1 = ast.arg1();
-      if (arg1.isListOrAssociation()) {
+      // the arguments of any head, f(1, 2, 1) gives f(1, 2)
+      if (arg1.isASTOrAssociation()) {
         IAST list = (IAST) arg1;
 
         BiPredicate<IExpr, IExpr> biPredicate = Predicates.duplicateTest(test);
@@ -3192,10 +3193,11 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       if (ast.isAST2()) {
-        if (ast.arg1().isList() || ast.arg1().isAssociation()) {
+        if (ast.arg1().isASTOrAssociation()) {
           IExpr test = ast.arg2();
           Set<IExpr> set = new HashSet<IExpr>();
-          if (ast.arg1().isList()) {
+          if (!ast.arg1().isAssociation()) {
+            // the arguments of any head
             IAST list = (IAST) ast.arg1();
             int size = list.size();
             final IASTAppendable result = list.copyHead(size);

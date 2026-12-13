@@ -1357,6 +1357,10 @@ public class QuantityFunctions {
       if (arg1.isList()) {
         return arg1.mapThread(F.UnitDimensions(F.Slot1), 1);
       }
+      if (arg1.isNumericFunction(true) || arg1.isDirectedInfinity()) {
+        // a number has no units
+        return F.CEmptyList;
+      }
       return unitDimensionsList(unitOf(arg1));
     }
 

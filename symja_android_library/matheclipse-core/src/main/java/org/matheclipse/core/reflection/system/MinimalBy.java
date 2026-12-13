@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -36,7 +37,12 @@ public class MinimalBy extends AbstractFunctionEvaluator {
     }
 
     IExpr dataArg = ast.arg1();
-    if (!dataArg.isASTOrAssociation()) {
+    if (!dataArg.isList() && !dataArg.isAssociation()) {
+      if (dataArg.isAST()) {
+        // The first argument `1` is expected to be `2`.
+        return Errors.printMessage(ast.topHead(), "arg1",
+            F.list(dataArg, F.stringx("a list or association")), engine);
+      }
       return F.NIL;
     }
 

@@ -1304,10 +1304,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         IExpr normalized = normalizePerfectPowerBase(fx, x, engine);
         // the rules integrate many pieces of the integrand on their way, each through Integrate:
         // the radical tower stage is tried on the whole integrand afterwards, not on every piece
+        final boolean[] rubiTimedOut = new boolean[1];
         result = RischNorman.withoutRadicalTower(() -> normalized.isPresent() //
             ? integrateByRubiRulesWithBudget((IAST) normalized, x, ast.setAtCopy(1, normalized),
-                engine)
-            : integrateByRubiRulesWithBudget(fx, x, ast, engine));
+                engine, rubiTimedOut)
+            : integrateByRubiRulesWithBudget(fx, x, ast, engine, rubiTimedOut));
         if (result.isPresent() && hasComplexNumber(result)) {
           // a polynomial over the root of a quadratic, which the rules wrote with complex numbers:
           // integrated monomial by monomial it is real. It goes on as the result of the rules.
@@ -1422,7 +1423,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           }
         }
 
-        result = callRestIntegrate(fx, x, engine);
+        result = rubiTimedOut[0] ? integrateSplitWithin(fx, x, engine)
+            : callRestIntegrate(fx, x, engine);
         if (result.isPresent()) {
           return result;
         }
@@ -5081,16 +5083,108 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * <code>Integrate(Sin(Cos(Tan(x))), {x,1,3})</code> did not return (issue #1528).
    */
   private static IExpr integrateByRubiRulesWithBudget(IAST arg1, IExpr x, IAST ast,
-      EvalEngine engine) {
+      EvalEngine engine, boolean[] timedOut) {
     if (RUBI_BUDGET_ARMED.get()) {
       return integrateByRubiRules(arg1, x, ast, engine);
     }
     RUBI_BUDGET_ARMED.set(Boolean.TRUE);
     try {
-      return IntegrateTimeBudget.runWithin(() -> integrateByRubiRules(arg1, x, ast, engine),
-          rubiBudgetMillis(engine));
+      final long budget = rubiBudgetMillis(engine);
+      if (budget <= 0) {
+        return integrateByRubiRules(arg1, x, ast, engine);
+      }
+      return TimeLimits.call(() -> integrateByRubiRules(arg1, x, ast, engine), budget, () -> {
+        timedOut[0] = true;
+        System.err.println("DBG rubi timed out depth=" + EVAL_DEPTH.get() + " " + arg1);
+        return F.NIL;
+      });
     } finally {
       RUBI_BUDGET_ARMED.remove();
+    }
+  }
+
+  /**
+   * {@link #callRestIntegrate} for an integrand on which the Rubi rules ran out of their budget.
+   * The integrals it splits the integrand into are integrated here, all of them within one half of
+   * the Rubi budget, and not handed back unevaluated.
+   *
+   * <p>
+   * Handed back, every piece is evaluated afterwards as an integral of its own, with a whole Rubi
+   * budget of its own. A piece which holds the part the rules could not finish runs out of that
+   * budget once more: <code>Integrate(Sqrt(x)*(a+b*ArcTan(c*x^2))^2, x)</code> took two budgets,
+   * one for the whole integrand and one for the term with <code>b^2</code>, and every further
+   * hard term took another one.
+   *
+   * <p>
+   * The pieces are integrated from the smallest to the largest, each within an equal share of the
+   * time left, so the time an easy piece doesn't use goes to the ones after it. A piece is
+   * integrated at the depth it would have been evaluated at when handed back. One which doesn't
+   * finish in its share stays an unevaluated integral, marked as evaluated, so that it is not tried
+   * once more.
+   *
+   * @return {@link F#NIL} if the integrand isn't split
+   */
+  private static @AllowNIL IExpr integrateSplitWithin(IAST fx, IExpr x, EvalEngine engine) {
+    final long shared = rubiBudgetMillis(engine) / 2;
+    if (shared <= 0) {
+      return callRestIntegrate(fx, x, engine);
+    }
+    final long deadline = EvalEngine.deadlineClockMillis() + shared;
+    System.err.println("DBG split shared=" + shared + " " + fx);
+    final IExpr split =
+        IntegrateTimeBudget.runWithin(() -> callRestIntegrate(fx, x, engine), shared);
+    if (split.isNIL()) {
+      return F.NIL;
+    }
+    // the integrals of the split which were never evaluated
+    java.util.Set<IExpr> pieces = new java.util.LinkedHashSet<>();
+    collectUnevaluatedIntegrals(split, x, pieces);
+    if (pieces.isEmpty()) {
+      return split;
+    }
+    java.util.List<IExpr> ordered = new java.util.ArrayList<>(pieces);
+    ordered.sort(java.util.Comparator.comparingLong(IExpr::leafCount));
+    java.util.Map<IExpr, IExpr> integrals = new java.util.HashMap<>();
+    final int depth = EVAL_DEPTH.get();
+    for (int i = 0; i < ordered.size(); i++) {
+      final IExpr g = engine.evaluate(ordered.get(i).first());
+      final long share = (deadline - EvalEngine.deadlineClockMillis()) / (ordered.size() - i);
+      IExpr integral = F.NIL;
+      if (share > 0) {
+        EVAL_DEPTH.set(depth - 1);
+        try {
+          integral = IntegrateTimeBudget.runWithin(() -> engine.evaluate(F.Integrate(g, x)), share);
+        } finally {
+          EVAL_DEPTH.set(depth);
+        }
+      }
+      if (integral.isNIL()) {
+        IAST unevaluated = F.Integrate(g, x);
+        engine.stampConstructedFixedPoint(unevaluated);
+        integral = unevaluated;
+      }
+      integrals.put(ordered.get(i), integral);
+      System.err.println("DBG piece share=" + share + " " + g + " -> " + integral.leafCount());
+    }
+    return F.subst(split, part -> {
+      IExpr integral = integrals.get(part);
+      return integral != null ? integral : F.NIL;
+    });
+  }
+
+  /** The integrals <code>Integrate(g, x)</code> in <code>expr</code> never evaluated so far. */
+  private static void collectUnevaluatedIntegrals(IExpr expr, IExpr x,
+      java.util.Set<IExpr> integrals) {
+    if (expr.isAST(S.Integrate, 3) && expr.second().equals(x)) {
+      if (((IAST) expr).getEvalEpoch() == 0L) {
+        integrals.add(expr);
+      }
+      return;
+    }
+    if (expr.isAST()) {
+      for (IExpr arg : (IAST) expr) {
+        collectUnevaluatedIntegrals(arg, x, integrals);
+      }
     }
   }
 

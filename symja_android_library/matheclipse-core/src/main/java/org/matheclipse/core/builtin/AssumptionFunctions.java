@@ -70,6 +70,10 @@ public class AssumptionFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr dimensions = ast.arg1();
+      if (dimensions.isInteger() && dimensions.isPositive()) {
+        // Matrices(n) are the square matrices Matrices({n, n})
+        return engine.evaluate(ast.setAtCopy(1, F.List(dimensions, dimensions)));
+      }
       if (!dimensions.isList() || dimensions.argSize() != 2) {
         // The list `1` of dimensions `3` must have length `2`.
         return Errors.printMessage(S.Matrices, "rankl",
@@ -83,6 +87,10 @@ public class AssumptionFunctions {
       }
       if (ast.isAST2() && ast.arg2().isSymbol()) {
         return F.Matrices((IAST) dimensions, (ISymbol) ast.arg2());
+      }
+      if (ast.isAST2() && ast.arg2().isAST()) {
+        // a symmetry like Antisymmetric({1, 2}) of complex matrices
+        return F.Matrices(dimensions, S.Complexes, ast.arg2());
       }
       return F.NIL;
     }

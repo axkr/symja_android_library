@@ -363,6 +363,16 @@ public final class PatternMatching {
    */
   private static @AllowNIL IExpr assignToEvaluatedHead(IBuiltInSymbol assignment, IExpr leftHandSide,
       IExpr rawHead, IExpr evaluatedHead, IExpr rightHandSide, EvalEngine engine) {
+    if (leftHandSide.isAST(S.Condition, 3) && leftHandSide.first().isAST()) {
+      // g(x_) /; test := v with g = f defines the conditional rule of f
+      IAST pattern = (IAST) leftHandSide.first();
+      IExpr head = engine.evaluate(pattern.head());
+      if (!head.equals(pattern.head())
+          && (head.isSymbol() || (head.isAST() && !head.isAssociation()))) {
+        IAST rewritten = ((IAST) leftHandSide).setAtCopy(1, pattern.setAtCopy(0, head));
+        return engine.evaluate(F.binaryAST2(assignment, rewritten, rightHandSide));
+      }
+    }
     if (leftHandSide.isAST() && evaluatedHead.isAST() && !evaluatedHead.isAssociation()
         && !evaluatedHead.equals(rawHead)) {
       IAST rewritten = ((IAST) leftHandSide).setAtCopy(0, evaluatedHead);
@@ -3956,12 +3966,22 @@ public final class PatternMatching {
       if (ast.isAST0()) {
         return F.symbol(EvalEngine.uniqueName("$"), engine);
       }
+      IExpr attributes = F.NIL;
+      if (ast.isAST2()) {
+        // the attributes are checked before any symbol is made
+        attributes = engine.evaluate(ast.arg2());
+        for (IExpr attribute : attributes.makeList()) {
+          if (!attribute.isSymbol() || Attribute.of((ISymbol) attribute) == null) {
+            // `1` is not a known attribute.
+            return Errors.printMessage(S.Unique, "attnf", F.list(attribute), engine);
+          }
+        }
+      }
       IExpr result = uniqueSymbols(ast.arg1(), engine);
       if (result.isNIL()) {
         return F.NIL;
       }
       if (ast.isAST2()) {
-        IExpr attributes = engine.evaluate(ast.arg2());
         for (IExpr symbol : result.makeList()) {
           engine.evaluate(F.SetAttributes(symbol, attributes));
         }

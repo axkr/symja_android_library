@@ -21700,7 +21700,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PositionLargest({v, w})", //
         "PositionLargest({v,w})");
     check("PositionSmallest({})", //
-        "PositionSmallest({})");
+        "{}");
   }
 
   @Test

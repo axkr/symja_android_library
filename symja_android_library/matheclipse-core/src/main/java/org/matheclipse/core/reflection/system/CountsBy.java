@@ -2,9 +2,11 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
@@ -34,17 +36,8 @@ public class CountsBy extends AbstractFunctionEvaluator {
 
         return buildAssociation(map);
       } else if (arg1.isAssociation()) {
-        IAssociation assoc = (IAssociation) arg1;
-        Map<IExpr, Integer> map = new LinkedHashMap<>();
-
-        // Functions that consume a collection operate on an association's values
-        for (int i = 1; i <= assoc.argSize(); i++) {
-          IExpr mappedKey = engine.evaluate(F.unaryAST1(arg2, assoc.getValue(i)));
-          Integer count = map.get(mappedKey);
-          map.put(mappedKey, count == null ? 1 : count + 1);
-        }
-
-        return buildAssociation(map);
+        // List expected at position `1` in `2`.
+        return Errors.printMessage(S.CountsBy, "list", F.list(F.C1, arg1), engine);
       }
     }
     return F.NIL;

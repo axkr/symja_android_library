@@ -1399,6 +1399,17 @@ public final class Arithmetic {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       int c = 1;
+      if (ast.isAST3() || (ast.isAST2() && ast.arg2().isList())) {
+        if (arg1.isSparseArray()) {
+          arg1 = arg1.normal(false);
+        }
+        if (arg1.isList()) {
+          // Differences(list, {n1, n2, ...}) or Differences(list, n, s) with the step s
+          return org.matheclipse.core.reflection.system.Ratios.steppedOperation(ast, ast.arg2(),
+              ast.isAST3() ? ast.arg3() : F.C1, (IAST) arg1,
+              (later, earlier) -> F.Subtract(later, earlier), engine);
+        }
+      }
 
       // Parse the second argument if it exists
       if (ast.isAST2()) {

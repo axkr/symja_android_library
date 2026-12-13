@@ -576,7 +576,7 @@ public final class EvaluationControlFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       final int argSize = traceArgSize(ast);
       final int first = scan ? 2 : 1;
-      if (argSize < first || argSize > first + 1) {
+      if (argSize < first || argSize > first + (scan ? 2 : 1)) {
         return engine.checkBuiltinArgsSize(ast, this);
       }
       final int maxDepth = traceDepth(ast, argSize, engine);
@@ -585,23 +585,32 @@ public final class EvaluationControlFunctions {
       }
       final IExpr function = scan ? engine.evaluate(ast.arg1()) : S.Null;
       IPatternMatcher matcher = null;
-      if (argSize == first + 1) {
+      if (argSize >= first + 1) {
         matcher = engine.evalPatternMatcher(ast.get(first + 1));
       }
+      // TraceScan(f, expr, form, fp) applies fp to the steps of a level after that level
+      final IExpr after = argSize == first + 2 ? engine.evaluate(ast.get(first + 2)) : F.NIL;
       IExpr[] result = new IExpr[] {S.Null};
       IAST trace = pruneTrace(engine.evalTrace(ast.get(first), matcher, result), maxDepth);
-      walk(trace, 1, function, engine);
+      walk(trace, 1, function, after, engine);
       return result[0];
     }
 
-    private void walk(IAST trace, int level, IExpr function, EvalEngine engine) {
+    private void walk(IAST trace, int level, IExpr function, IExpr after, EvalEngine engine) {
       for (IExpr step : trace) {
         if (step.isList()) {
-          walk((IAST) step, level + 1, function, engine);
+          walk((IAST) step, level + 1, function, after, engine);
         } else if (scan) {
           engine.evaluate(F.unaryAST1(function, F.HoldForm(step)));
         } else {
           engine.evaluate(F.binaryAST2(S.Print, F.stringx(" ".repeat(level)), F.HoldForm(step)));
+        }
+      }
+      if (after.isPresent()) {
+        for (IExpr step : trace) {
+          if (!step.isList()) {
+            engine.evaluate(F.unaryAST1(after, F.HoldForm(step)));
+          }
         }
       }
     }

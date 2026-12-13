@@ -120,6 +120,21 @@ public class AttributeFunctions {
   }
 
   /**
+   * The first element of an attribute specification which isn't a symbol: the specification
+   * itself, or an element of a list.
+   *
+   * @return {@link F#NIL} if the specification is a symbol or a list of symbols
+   */
+  private static @AllowNIL IExpr nonSymbolAttribute(IExpr attributes) {
+    if (attributes.isList()) {
+      IAST list = (IAST) attributes;
+      int index = list.indexOf(x -> !x.isSymbol());
+      return index > 0 ? list.get(index) : F.NIL;
+    }
+    return attributes.isSymbol() ? F.NIL : attributes;
+  }
+
+  /**
    *
    *
    * <pre>
@@ -160,6 +175,11 @@ public class AttributeFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IAST list = ast.arg1().makeList();
       IExpr arg2 = engine.evaluate(ast.arg2());
+      IExpr nonSymbol = nonSymbolAttribute(arg2);
+      if (nonSymbol.isPresent()) {
+        // Argument `1` at position `2` is expected to be a symbol.
+        return Errors.printMessage(S.ClearAttributes, "sym", F.List(nonSymbol, F.C2), engine);
+      }
       for (int i = 1; i < list.size(); i++) {
         IExpr temp = clearAttributes(list.get(i), arg2, ast, engine);
         if (temp.isNIL()) {
@@ -359,14 +379,10 @@ public class AttributeFunctions {
     private static @AllowNIL IExpr setSymbolsAttributes(IAST listOfSymbols, IExpr attributes, IAST ast,
         EvalEngine engine) {
       attributes = engine.evaluate(attributes);
-      if (attributes.isList()) {
-        IAST list = (IAST) attributes;
-        int index = list.indexOf(x -> !x.isSymbol());
-        if (index > 0) {
-          // Argument `1` at position `2` is expected to be a symbol.
-          return Errors.printMessage(S.SetAttributes, "sym", F.List(list.get(index), F.C2),
-              engine);
-        }
+      IExpr nonSymbol = nonSymbolAttribute(attributes);
+      if (nonSymbol.isPresent()) {
+        // Argument `1` at position `2` is expected to be a symbol.
+        return Errors.printMessage(S.SetAttributes, "sym", F.List(nonSymbol, F.C2), engine);
       }
       for (int i = 1; i < listOfSymbols.size(); i++) {
         final IExpr arg = listOfSymbols.get(i);

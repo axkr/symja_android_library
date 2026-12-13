@@ -993,7 +993,7 @@ public class SequenceFunctions {
         return ast.setAtCopy(1,
             F.mapRange(1, association.size(), i -> association.getValue(i)));
       }
-      if (!ast.arg1().isList() || ast.arg1().isEmptyList()) {
+      if (!ast.arg1().isAST() || ast.arg1().isAssociation()) {
         return F.NIL;
       }
       IAST list = (IAST) ast.arg1();
@@ -1005,6 +1005,10 @@ public class SequenceFunctions {
           // Positive machine-sized integer or Automatic expected at position `2` in `1`.
           return Errors.printMessage(ast.topHead(), "intpma", F.list(ast, F.C2), engine);
         }
+      }
+      if (list.argSize() == 0) {
+        // no element, no position
+        return F.CEmptyList;
       }
       IExpr orderFunction = ast.isAST3() ? ast.arg3() : F.NIL;
       if (orderFunction.isNIL() && !list.forAll(x -> !Double.isNaN(x.evalfNaN()))) {

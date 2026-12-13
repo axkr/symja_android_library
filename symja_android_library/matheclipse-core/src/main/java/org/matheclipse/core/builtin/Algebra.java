@@ -4444,20 +4444,51 @@ public class Algebra {
    *
    * @return {@link F#NIL} if the arguments are polynomials in symbols, or no generators are found
    */
+  /**
+   * <code>PolynomialGCD(p)</code> or <code>PolynomialLCM(p)</code>: the polynomial <code>p</code>
+   * with the sign that the call for <code>p</code> and itself gives, so <code>-2*x</code> gives
+   * <code>2*x</code> and <code>1-x</code> gives <code>-1+x</code>; a content like
+   * <code>Sqrt(2)</code> or <code>I</code> is kept. With options the call for <code>p</code> and
+   * itself is the result, normalized in the coefficient domain of the options.
+   *
+   * @param head <code>PolynomialGCD</code> or <code>PolynomialLCM</code>
+   * @param originalAST the call with one polynomial and its options
+   */
+  private static IExpr singlePolynomial(IBuiltInSymbol head, IAST originalAST,
+      EvalEngine engine) {
+    IExpr p = originalAST.arg1();
+    IASTAppendable call = F.ast(head, originalAST.argSize() + 1);
+    call.append(p);
+    call.appendArgs(originalAST);
+    IExpr self = engine.evaluate(call);
+    if (originalAST.argSize() > 1) {
+      return self.isAST(head) ? p : self;
+    }
+    if (self.isAST(head) || self.isZero() || p.isZero()) {
+      return p;
+    }
+    IExpr ratio = engine.evaluate(F.Cancel(F.Divide(self, p)));
+    if (ratio.isRealResult() && ratio.isNegativeResult()) {
+      return engine.evaluate(F.Negate(p));
+    }
+    return p;
+  }
+
   private static @AllowNIL IExpr overGenerators(IAST ast, int argSize, EvalEngine engine) {
     IAST arguments = ast.copyUntil(argSize + 1).setAtCopy(0, S.List);
     IAST symbols = new VariablesSet(arguments).getVarList();
     if (arguments.forAll(x -> x.isPolynomial(symbols))
-        || !arguments.isFree(
-            x -> x.isInexactNumber() || (x.isAST() && !x.head().isBuiltInSymbol()), false)) {
+        || !arguments.isFree(x -> x.isInexactNumber(), false)) {
       return F.NIL;
     }
     try {
       // trigonometric functions are generators of their own: Cos(x)^2 stays a power of Cos(x), the
-      // common factor of Sin(x)^2-Cos(x)^2 and Sin(x)-Cos(x) is lost in 1-2*Sin(x)^2
+      // common factor of Sin(x)^2-Cos(x)^2 and Sin(x)-Cos(x) is lost in 1-2*Sin(x)^2; a call of a
+      // function without definitions like f(x) is a generator as well
       java.util.Map<IExpr, IExpr> functions = new java.util.HashMap<IExpr, IExpr>();
       IExpr withoutFunctions = arguments.replaceAll(x -> {
-        if (x.isTrigFunction()) {
+        if (x.isTrigFunction() || (x.isAST() && x.head().isSymbol()
+            && !x.head().isBuiltInSymbol() && !x.isList())) {
           return functions.computeIfAbsent(x, key -> F.Dummy());
         }
         return F.NIL;
@@ -4981,11 +5012,7 @@ public class Algebra {
       }
       if (checkPolyStruct(ast, engine)) {
         if (argSize == 1) {
-          IExpr arg1 = ast.arg1();
-          if (arg1.isNegativeResult()) {
-            return arg1.negate();
-          }
-          return arg1;
+          return singlePolynomial(S.PolynomialGCD, originalAST, engine);
         }
         VariablesSet eVar = new VariablesSet();
         eVar.addVarList(ast, 1);
@@ -5570,11 +5597,7 @@ public class Algebra {
 
       if (checkPolyStruct(ast, engine)) {
         if (argSize == 1) {
-          IExpr arg1 = ast.arg1();
-          if (arg1.isNegativeResult()) {
-            return arg1.negate();
-          }
-          return arg1;
+          return singlePolynomial(S.PolynomialLCM, originalAST, engine);
         }
 
         for (int i = 1; i <= argSize; i++) {

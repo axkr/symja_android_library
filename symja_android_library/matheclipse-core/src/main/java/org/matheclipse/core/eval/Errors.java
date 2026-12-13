@@ -279,6 +279,8 @@ public class Errors {
       "depth",
       "The array depth of the expression at position `1` of `2` must be at least equal to the specified rank `3`.", //
       "depthratios", "Requested ratios `1` exceeds the array depth `2`, of the input.", //
+      "fracspec", "The fraction specification `1` should be a number between 0 and 1.", //
+      "depthdiff", "Requested differences `1` exceeds the array depth, `2`, of the input.", //
       "deqn", "Equation or list of equations expected instead of `1` in the first argument `2`.", //
       "dimb", "Dimension specification `1` should be a positive integer.", //
       "dimm",
@@ -409,6 +411,7 @@ public class Errors {
       "iseq", "Invalid sequence specification `1` for an expression of length `2`.", //
       "ilsmp",
       "Single or list of positive machine-sized integers expected at position `1` of `2`.", //
+      "ilsmp2", "Single or list of machine-sized integers expected at position `1` of `2`.", //
       "ilsnn", "Single or list of non-negative integers expected at position `1`.", //
       "imginv", "Expecting an image or graphics instead of `1`.", //
       "incmp", "The arguments `1` and `2` in `3` are incompatible.", //
@@ -965,6 +968,9 @@ public class Errors {
       "sympatt", "Symbol or symbol pattern expected at position `1` in `2`.", //
       "string", "String expected at position `1` in `2`.", //
       "strse", "String or list of strings expected at position `1` in `2`.", //
+      "str", "`1` cannot be interpreted as a degree-minute-second string specification.", //
+      "ang", "`1` cannot be interpreted as a degree-minute-second angle specification.", //
+      "bvar", "`1` is not a valid Boolean variable.", //
       "symname",
       "The string `1` cannot be used for a symbol name. A symbol name must start with a letter followed by letters and numbers.", //
       "sym", "Argument `1` at position `2` is expected to be a symbol.", //

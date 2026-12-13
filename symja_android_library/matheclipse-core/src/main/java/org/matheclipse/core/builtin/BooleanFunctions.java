@@ -4117,7 +4117,9 @@ public final class BooleanFunctions {
           evaled = true;
           continue;
         }
-        if (arg.isNumericArray()) {
+        if (arg.isNumericArray()
+            || arg instanceof org.matheclipse.core.expression.data.ByteArrayExpr) {
+          // the elements of a numeric array, the byte values of a byte array
           flattenListRecursive((IAST) arg.normal(false), result, seen, engine);
           evaled = true;
           continue;
@@ -5013,6 +5015,11 @@ public final class BooleanFunctions {
             argSize--;
           }
         }
+        if (argSize > 2 && !ast.get(3).isRule() && !ast.get(3).isListOfRules()) {
+          // the third argument is a number of instances, All or an option
+          // Positive machine-sized integer expected at position `2` in `1`.
+          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast.topHead(), F.C3), engine);
+        }
         if (argSize > 1) {
           userDefinedVariables = ast.arg2().makeList();
           if (argSize > 2) {
@@ -5163,6 +5170,12 @@ public final class BooleanFunctions {
             EvalAttributes.sort(userDefinedVariables);
           } else {
             userDefinedVariables = F.ListAlloc(ast.arg2());
+          }
+          for (IExpr v : userDefinedVariables) {
+            if (v.isTrue() || v.isFalse() || v.isNumber() || v.isString()) {
+              // `1` is not a valid Boolean variable.
+              return Errors.printMessage(S.TautologyQ, "bvar", F.list(v), engine);
+            }
           }
           VariablesSet vSet = new VariablesSet(arg1);
           IAST variables = vSet.getVarList();

@@ -37,7 +37,14 @@ public class MapPositions extends PositionsVisitor {
   public static IExpr mapListOfPositions(Function<IExpr, IExpr> f, IAST ast,
       IAST listOfListsOfPositions) {
     MapPositions mapPositions = new MapPositions(f, ast);
-    for (int i = 1; i < listOfListsOfPositions.size(); i++) {
+    // a deeper position first: applying f at {1} first would move the part at {1, 2} into f(...)
+    Integer[] order = new Integer[listOfListsOfPositions.argSize()];
+    for (int i = 0; i < order.length; i++) {
+      order[i] = i + 1;
+    }
+    java.util.Arrays.sort(order, (i, j) -> Integer.compare(
+        listOfListsOfPositions.get(j).argSize(), listOfListsOfPositions.get(i).argSize()));
+    for (int i : order) {
       IAST subList = (IAST) listOfListsOfPositions.get(i);
       if (subList.isEmpty()) {
         IExpr temp = f.apply(ast);

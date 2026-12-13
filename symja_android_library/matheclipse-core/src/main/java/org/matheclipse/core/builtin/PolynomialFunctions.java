@@ -1447,6 +1447,10 @@ public class PolynomialFunctions {
       if (ast.arg1().isList()) {
         return arg1.mapThread(ast, 1);
       }
+      if (arg1.isString()) {
+        // `1` is not a valid variable.
+        return Errors.printMessage(S.CoefficientRules, "ivar", F.list(arg1), engine);
+      }
       IExpr expr = F.evalExpandAll(ast.arg1(), engine);
       IAST symbolList = polynomialVariableList(ast, ast.argSize(), engine);
       if (symbolList.isNIL()) {

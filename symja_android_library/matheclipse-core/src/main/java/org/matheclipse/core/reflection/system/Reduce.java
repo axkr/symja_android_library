@@ -5322,6 +5322,104 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     return result;
   }
 
+  /** The domains a declaration <code>Element(x, domain)</code> in a Reduce statement may name. */
+  private static boolean isDeclarationDomain(IExpr domain) {
+    return domain == S.Integers || domain == S.Reals || domain == S.Rationals
+        || domain == S.Primes || domain == S.Complexes || domain == S.Algebraics;
+  }
+
+  /**
+   * A statement with domain declarations <code>Element(x, domain)</code> of variables which appear
+   * nowhere else: they are their own part of the result, and the rest is reduced for the other
+   * variables. <code>Element(x | y, domain)</code> declares each of the variables.
+   *
+   * @param ast the call without its options
+   * @param optionRules the options of the call, passed on to the rewritten calls
+   * @return {@link F#NIL} if there are no such declarations or the rest isn't reduced
+   */
+  @AllowNIL
+  private static IExpr withDomainDeclarations(IAST ast, IAST optionRules, EvalEngine engine) {
+    IExpr statement = ast.arg1();
+    IAST conjuncts = statement.isAnd() ? (IAST) statement : F.And(statement);
+    IAST variables = ast.arg2().makeList();
+    IASTAppendable expanded = F.ast(S.And, conjuncts.argSize());
+    boolean changed = false;
+    for (IExpr conjunct : conjuncts) {
+      if (conjunct.isAST(S.Element, 3) && conjunct.first().isAlternatives()
+          && isDeclarationDomain(conjunct.second())
+          && ((IAST) conjunct.first()).forAll(v -> variables.contains(v))) {
+        for (IExpr v : (IAST) conjunct.first()) {
+          expanded.append(F.Element(v, conjunct.second()));
+        }
+        changed = true;
+      } else {
+        expanded.append(conjunct);
+      }
+    }
+    IASTAppendable declarations = F.ast(S.And);
+    IASTAppendable rest = F.ast(S.And);
+    for (int i = 1; i <= expanded.argSize(); i++) {
+      IExpr conjunct = expanded.get(i);
+      if (conjunct.isAST(S.Element, 3) && variables.contains(conjunct.first())
+          && isDeclarationDomain(conjunct.second())) {
+        final IExpr v = conjunct.first();
+        boolean elsewhere = false;
+        for (int j = 1; j <= expanded.argSize(); j++) {
+          if (j != i && !expanded.get(j).isFree(v)) {
+            elsewhere = true;
+            break;
+          }
+        }
+        if (!elsewhere) {
+          declarations.append(conjunct);
+          continue;
+        }
+      }
+      rest.append(conjunct);
+    }
+    if (declarations.argSize() == 0) {
+      if (changed) {
+        return engine.evaluate(withOptions(ast.setAtCopy(1, expanded.oneIdentity1()), optionRules));
+      }
+      return F.NIL;
+    }
+    IExpr reduced = S.True;
+    if (rest.argSize() > 0) {
+      IAST others = variables.filter(F.ListAlloc(variables.argSize()),
+          v -> declarations.forAll(d -> !d.first().equals(v)));
+      IASTMutable call = ast.setAtCopy(1, rest.oneIdentity1());
+      call.set(2, others);
+      reduced = engine.evaluate(withOptions(call, optionRules));
+      if (reduced.isAST(S.Reduce)) {
+        return F.NIL;
+      }
+    }
+    IASTAppendable result = F.ast(S.And, declarations.argSize() + 1);
+    for (IExpr d : declarations) {
+      if (d.second() == S.Complexes) {
+        // a complex variable takes every value
+        continue;
+      }
+      result.append(d);
+      if (d.second() == S.Primes) {
+        // the smallest prime is 2
+        result.append(F.GreaterEqual(d.first(), F.C2));
+      }
+    }
+    result.append(reduced);
+    return engine.evaluate(result);
+  }
+
+  /** The call with the option rules appended. */
+  private static IAST withOptions(IAST call, IAST optionRules) {
+    if (optionRules.argSize() == 0) {
+      return call;
+    }
+    IASTAppendable result = call.copyAppendable(optionRules.argSize());
+    result.appendArgs(optionRules);
+    return result;
+  }
+
   @AllowNIL
   private IExpr evaluateReduce(IAST ast, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
@@ -5355,6 +5453,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     }
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.REDUCE_KEYS, options);
     final boolean withOptions = argSize > 0 && argSize < ast.argSize();
+    // the options, which a rewritten call of Reduce passes on
+    final IAST optionRules = withOptions ? ast.subList(argSize + 1) : F.CEmptyList;
     if (withOptions) {
       ast = ast.copyUntil(argSize + 1);
     }
@@ -5369,6 +5469,12 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       if (symbols.argSize() > (domainOnly ? 0 : 1) && ast.arg1().isFree(S.Element, true)) {
         ast = domainOnly ? F.ternaryAST3(S.Reduce, ast.arg1(), symbols, ast.arg2())
             : F.binaryAST2(S.Reduce, ast.arg1(), symbols);
+      }
+    }
+    if (ast.argSize() >= 2) {
+      IExpr declared = withDomainDeclarations(ast, optionRules, engine);
+      if (declared.isPresent()) {
+        return declared;
       }
     }
     if (ast.argSize() >= 3 && ast.arg3() == S.Reals) {

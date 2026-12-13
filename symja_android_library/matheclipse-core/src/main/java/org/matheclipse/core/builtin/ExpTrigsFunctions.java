@@ -235,6 +235,10 @@ public class ExpTrigsFunctions {
       } else if (ast.isAST2()) {
         IExpr arg1 = ast.first();
         IExpr arg2 = ast.arg2();
+        if (!arg1.isList() && !arg1.isAssociation() && arg2.isList()) {
+          // the start angle t0 at the origin {0, 0}
+          arg1 = F.list(F.list(F.C0, F.C0), arg1);
+        }
         if (arg1.isList2()) {
           // {{x, y}, t0} or the start point {x, y} with the angle 0
           final boolean withAngle = arg1.first().isList2();

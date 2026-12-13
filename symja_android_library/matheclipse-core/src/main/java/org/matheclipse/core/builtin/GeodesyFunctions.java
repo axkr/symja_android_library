@@ -423,6 +423,14 @@ public class GeodesyFunctions {
           + "([NnSsEeWw]?)\\s*$");
 
   /**
+   * Three unsigned integers for degrees, minutes and seconds separated by white space, like
+   * <code>"23 30 45"</code>. The empty first and last groups stand for the sign and direction of
+   * {@link #DMS_STRING}.
+   */
+  private static final java.util.regex.Pattern DMS_PLAIN_STRING =
+      java.util.regex.Pattern.compile("^\\s*()(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*()$");
+
+  /**
    * The degrees, minutes and seconds of an angle string like <code>"23d30m45s"</code> or
    * <code>"23d30m S"</code>. A component written with a decimal point is a machine number, the
    * others are integers. A leading minus sign or the direction south or west negates every
@@ -433,7 +441,10 @@ public class GeodesyFunctions {
   private static IAST parseDMS(String str) {
     java.util.regex.Matcher matcher = DMS_STRING.matcher(str);
     if (!matcher.matches()) {
-      return null;
+      matcher = DMS_PLAIN_STRING.matcher(str);
+      if (!matcher.matches()) {
+        return null;
+      }
     }
     String direction = matcher.group(5).toUpperCase(java.util.Locale.US);
     boolean negative =
@@ -465,7 +476,8 @@ public class GeodesyFunctions {
       }
       arg = degrees.first();
     }
-    return arg.isReal() ? arg : F.NIL;
+    // an exact real like Pi is split exactly
+    return arg.isReal() || (arg.isNumericFunction(true) && arg.isRealResult()) ? arg : F.NIL;
   }
 
   private static final String ANGULAR_DEGREES = "AngularDegrees";
@@ -481,11 +493,13 @@ public class GeodesyFunctions {
       IExpr arg1 = ast.arg1();
       if (arg1.isString()) {
         IAST dms = parseDMS(arg1.toString());
-        return dms == null ? F.NIL : dms;
+        // `1` cannot be interpreted as a degree-minute-second string specification.
+        return dms == null ? Errors.printMessage(S.DMSList, "str", F.list(arg1), engine) : dms;
       }
       IExpr degrees = toDegrees(arg1, engine);
       if (degrees.isNIL()) {
-        return F.NIL;
+        // `1` cannot be interpreted as a degree-minute-second angle specification.
+        return Errors.printMessage(S.DMSList, "ang", F.list(arg1), engine);
       }
       if (degrees.isMachineNumber()) {
         // in machine arithmetic, so that the seconds keep the rounding of the subtractions
@@ -498,8 +512,13 @@ public class GeodesyFunctions {
         double m = r < 0.0 ? Math.ceil(r) : Math.floor(r);
         return F.List(F.ZZ((long) d), F.ZZ((long) m), F.num((r - m) * 60.0));
       }
-      if (!degrees.isRational() && !degrees.isInexactNumber()) {
+      if (!degrees.isInexactNumber() && !degrees.isFree(x -> x.isInexactNumber(), false)) {
         return F.NIL;
+      }
+      if (degrees.isNegativeResult()) {
+        // the components of the opposite angle, negated
+        IExpr opposite = engine.evaluate(F.unaryAST1(S.DMSList, degrees.negate()));
+        return opposite.isList() ? ((IAST) opposite).map(x -> x.negate()) : F.NIL;
       }
       IExpr d = engine.evaluate(F.IntegerPart(degrees));
       IExpr r = engine.evaluate(F.Times(F.ZZ(60), F.Subtract(degrees, d)));
@@ -523,10 +542,12 @@ public class GeodesyFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       if (arg1.isString()) {
-        arg1 = parseDMS(arg1.toString());
-        if (arg1 == null) {
-          return F.NIL;
+        IAST dms = parseDMS(arg1.toString());
+        if (dms == null) {
+          // `1` cannot be interpreted as a degree-minute-second string specification.
+          return Errors.printMessage(S.FromDMS, "str", F.list(arg1), engine);
         }
+        arg1 = dms;
       }
       if (arg1.isReal()) {
         return arg1;

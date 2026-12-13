@@ -2868,22 +2868,32 @@ public final class StringFunctions {
     }
 
     /**
-     * Join the neighbouring string arguments, so that <code>StringJoin("a", "b", x)</code> becomes
-     * <code>StringJoin("ab", x)</code>.
+     * Join the neighbouring string arguments and lists of strings, so that
+     * <code>StringJoin("a", {"b"}, x)</code> becomes <code>StringJoin("ab", x)</code>.
      *
-     * @return {@link F#NIL} if no two string arguments are neighbours
+     * @return {@link F#NIL} if nothing was joined
      */
     @AllowNIL
     private static IAST joinAdjacentStrings(IAST ast) {
       IASTAppendable merged = F.ast(ast.head(), ast.argSize());
       StringBuilder run = null;
+      boolean joined = false;
       for (int i = 1; i < ast.size(); i++) {
         IExpr arg = ast.get(i);
-        if (arg.isString()) {
+        StringBuilder strings = new StringBuilder();
+        if (appendStrings(strings, arg)) {
+          if (strings.length() == 0) {
+            // an empty list or string adds nothing
+            joined = true;
+            continue;
+          }
           if (run == null) {
             run = new StringBuilder();
+          } else {
+            joined = true;
           }
-          run.append(arg.toString());
+          joined |= arg.isList();
+          run.append(strings);
         } else {
           if (run != null) {
             merged.append(F.$str(run.toString()));
@@ -2895,7 +2905,7 @@ public final class StringFunctions {
       if (run != null) {
         merged.append(F.$str(run.toString()));
       }
-      return merged.argSize() < ast.argSize() ? merged : F.NIL;
+      return joined ? merged : F.NIL;
     }
 
     /** Append the strings of <code>expr</code>; <code>false</code> if something else is found. */

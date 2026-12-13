@@ -3679,6 +3679,10 @@ public class DateTimeFunctions {
         if (Double.isNaN(value)) {
           return F.NIL;
         }
+        if (value < 0.0 || value > 1.0) {
+          // The fraction specification `1` should be a number between 0 and 1.
+          return Errors.printMessage(S.MidDate, "fracspec", F.list(ast.arg3()), engine);
+        }
         fraction = value;
         explicitFraction = true;
       }

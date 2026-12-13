@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
@@ -14,7 +15,7 @@ import org.matheclipse.external.fastutil.ints.IntArrayList;
 public class Ratios extends AbstractFunctionEvaluator {
 
   @Override
-  public IExpr evaluate(final IAST ast, EvalEngine engine) {
+  public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
 
     if (!arg1.isList()) {
@@ -27,8 +28,11 @@ public class Ratios extends AbstractFunctionEvaluator {
       return calculateRepeatedRatios(list, 1);
     }
     IExpr arg2 = ast.arg2();
-
-
+    if (ast.isAST3()) {
+      // Ratios(list, n, s): the ratios of elements s apart
+      return steppedOperation(ast, ast.arg2(), ast.arg3(), list,
+          (later, earlier) -> F.Divide(later, earlier), engine);
+    }
 
     if (arg2.isList()) {
       // Tensor usage Ratios(array, {n1, n2, ...})
@@ -140,8 +144,101 @@ public class Ratios extends AbstractFunctionEvaluator {
     return currentExpr;
   }
 
+  /**
+   * <code>Differences(list, n, s)</code> or <code>Ratios(list, n, s)</code>: <code>n</code> times
+   * the operation on the elements <code>s</code> apart. <code>n</code> and <code>s</code> may be
+   * lists, one entry for each level.
+   *
+   * @param ast the call as given, for the messages
+   * @param orderSpec the order, or the list of orders for the levels
+   * @param stepSpec the step, or the list of steps for the levels
+   * @param list the array
+   * @param operation the operation of the later and the earlier element
+   * @return {@link F#NIL} if the orders or steps are invalid or the array isn't deep enough
+   */
+  public static @AllowNIL IExpr steppedOperation(IAST ast, IExpr orderSpec, IExpr stepSpec,
+      IAST list, java.util.function.BinaryOperator<IExpr> operation, EvalEngine engine) {
+    int[] orders = levelIntegers(orderSpec, 0);
+    if (orders == null) {
+      // Single or list of non-negative machine-sized integers expected at position `1` of `2`.
+      return Errors.printMessage(ast.topHead(), "ilsmn", F.List(F.C2, ast), engine);
+    }
+    int[] steps = levelIntegers(stepSpec, Integer.MIN_VALUE);
+    if (steps == null) {
+      // Single or list of machine-sized integers expected at position `1` of `2`.
+      return Errors.printMessage(ast.topHead(), "ilsmp2", F.List(F.C3, ast), engine);
+    }
+    int depth = Math.max(orders.length, steps.length);
+    int arrayDepth = LinearAlgebraUtil.dimensions(list).size();
+    if (depth > arrayDepth) {
+      // Requested differences `1` exceeds the array depth, `2`, of the input.
+      return Errors.printMessage(ast.topHead(),
+          ast.topHead() == S.Ratios ? "depthratios" : "depthdiff",
+          F.List(orders.length >= steps.length ? orderSpec : stepSpec, F.ZZ(arrayDepth)), engine);
+    }
+    IExpr result = steppedAtLevel(list, orders, steps, 0, depth, operation, engine);
+    return result == null ? F.NIL : result;
+  }
+
+  /**
+   * The integers of a single integer or a list of integers not less than <code>min</code>, or
+   * <code>null</code>.
+   */
+  private static int[] levelIntegers(IExpr spec, int min) {
+    IAST list = spec.isList() ? (IAST) spec : F.list(spec);
+    int[] result = new int[list.argSize()];
+    for (int i = 1; i <= list.argSize(); i++) {
+      int value = list.get(i).toMachineInt();
+      if (value == Integer.MIN_VALUE || value < min) {
+        return null;
+      }
+      result[i - 1] = value;
+    }
+    return result;
+  }
+
+  private static IExpr steppedAtLevel(IExpr expr, int[] orders, int[] steps, int level, int depth,
+      java.util.function.BinaryOperator<IExpr> operation, EvalEngine engine) {
+    if (level == depth) {
+      return expr;
+    }
+    if (!expr.isList()) {
+      return null;
+    }
+    // a single order or step is the one of every level
+    int order = orders.length == 1 ? orders[0] : level < orders.length ? orders[level] : 0;
+    int step = steps.length == 1 ? steps[0] : level < steps.length ? steps[level] : 1;
+    IAST current = (IAST) expr;
+    for (int k = 0; k < order; k++) {
+      engine.checkTimeLimit();
+      int n = current.argSize();
+      IASTAppendable next = F.ListAlloc(n);
+      for (int j = Math.max(1, 1 - step); j <= Math.min(n, n - step); j++) {
+        next.append(engine.evaluate(operation.apply(current.get(j + step), current.get(j))));
+      }
+      if (next.equals(current)) {
+        // a fixed point, like the empty list or the zeros of step 0: further passes change nothing
+        break;
+      }
+      current = next;
+    }
+    if (level + 1 == depth) {
+      return current;
+    }
+    IASTAppendable result = F.ListAlloc(current.argSize());
+    for (int i = 1; i <= current.argSize(); i++) {
+      IExpr element =
+          steppedAtLevel(current.get(i), orders, steps, level + 1, depth, operation, engine);
+      if (element == null) {
+        return null;
+      }
+      result.append(element);
+    }
+    return result;
+  }
+
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_1_2;
+    return ARGS_1_3;
   }
 }

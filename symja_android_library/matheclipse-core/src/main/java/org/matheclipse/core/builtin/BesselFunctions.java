@@ -38,6 +38,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IInexactNumber;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
@@ -1331,6 +1332,23 @@ public class BesselFunctions {
         F.Exp(F.Times(unit, F.C1D2, S.Pi, n)), besselK));
   }
 
+  /**
+   * <code>(-1)^n * hankel(n, z)</code> for <code>hankel(-n, z)</code> with a positive integer
+   * <code>n</code> and an exact or symbolic <code>z</code>.
+   *
+   * @return {@link F#NIL} if the order isn't a negative integer or <code>z</code> is an inexact
+   *         number
+   */
+  private static @AllowNIL IExpr negativeOrderReflection(IBuiltInSymbol hankel, IExpr n,
+      IExpr z) {
+    if (n.isInteger() && n.isNegative() && !z.isInexactNumber()) {
+      IInteger order = ((IInteger) n).negate();
+      IExpr reflected = F.binaryAST2(hankel, order, z);
+      return order.isOdd() ? F.Negate(reflected) : reflected;
+    }
+    return F.NIL;
+  }
+
   private static final class HankelH1 extends AbstractFunctionEvaluator implements IFunctionExpand {
 
     @Override
@@ -1348,6 +1366,10 @@ public class BesselFunctions {
 
       if (z.isZero()) {
         return F.CComplexInfinity;
+      }
+      IExpr reflected = negativeOrderReflection(S.HankelH1, n, z);
+      if (reflected.isPresent()) {
+        return reflected;
       }
       if (n.isNumber() && z.isNumber()) {
         // if (engine.isDoubleMode()) {
@@ -1443,6 +1465,10 @@ public class BesselFunctions {
       IExpr z = ast.arg2();
       if (z.isZero()) {
         return F.CComplexInfinity;
+      }
+      IExpr reflected = negativeOrderReflection(S.HankelH2, n, z);
+      if (reflected.isPresent()) {
+        return reflected;
       }
       if (isNonFiniteNumber(n) || isNonFiniteNumber(z)) {
         // apfloat has no representation for these and answers a NumberFormatException from its

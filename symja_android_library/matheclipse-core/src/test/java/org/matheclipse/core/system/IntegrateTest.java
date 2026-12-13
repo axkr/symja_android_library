@@ -454,6 +454,21 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testIntegrateRubiCorrectedRules() {
+    // rules 5388/5389 integrated x^m*(a+b*ArcTan(c*x))^p in place of x^m*(a+b*ArcTan(c*x^n))^p
+    check("Integrate(Sqrt(d*x)*ArcTan(2*x^(3/2)), x)", //
+        "2/3*x*Sqrt(d*x)*ArcTan(2*x^(3/2))+(-Sqrt(d*x)*Log(1+4*x^3))/(6*Sqrt(x))");
+    check("Integrate((d*x)^(5/2)*ArcCot(Sqrt(x)), x)", //
+        "1/7*d^2*Sqrt(x)*Sqrt(d*x)-1/14*d^2*x^(3/2)*Sqrt(d*x)+1/21*d^2*x^(5/2)*Sqrt(d*x)+\n"
+            + "2/7*d^2*x^3*Sqrt(d*x)*ArcCot(Sqrt(x))+(-d^2*Sqrt(d*x)*Log(1+x))/(7*Sqrt(x))");
+    // rules 4202/4203 had the sign of the substitution u = Cot(d+e*x)/g, u = Tan(d+e*x)/g swapped
+    check("Integrate(Cot(2*x+1)^(3/2)/(2+3*Tan(2*x+1)^2+Tan(2*x+1)^4), x)", //
+        "-1/13*AppellF1(13/4,2,1,17/4,-Cot(1+2*x)^2,-2*Cot(1+2*x)^2)*Cot(1+2*x)^(13/2)");
+    check("Integrate(Sqrt(Tan(x))/(2+3*Cot(x)^2+Cot(x)^4), x)", //
+        "2/11*AppellF1(11/4,2,1,15/4,-Tan(x)^2,-2*Tan(x)^2)*Tan(x)^(11/2)");
+  }
+
+  @Test
   public void testIntegrateWithInertIntegralOfTheVariable() {
     // Inactive(f)[...] holds its arguments: TrigSimplifyRecur was left in the inert integral,
     // E^(2*Inactive(Integrate)[Rubi`trigsimplifyrecur(w(s)),{s,0,x}])/2
