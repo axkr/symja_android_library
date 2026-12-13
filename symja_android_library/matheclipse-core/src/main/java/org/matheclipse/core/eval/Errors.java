@@ -121,6 +121,7 @@ public class Errors {
       "argx", "`1` called with `2` arguments; 1 argument is expected.", //
       "sysname", "`1` is not a known SystemOption.", //
       "args", "`1` called with invalid parameters.", //
+      "arg3", "The third argument to `1` should be a list of three elements or a rule.", //
       "argt", "`1` called with `2` arguments; `3` or `4` arguments are expected.", //
       "array",
       "The array dimensions `1` given in position 2 of `2` should be a list of non-negative "
@@ -675,6 +676,7 @@ public class Errors {
       "nodim", "Invalid dimension specification `1`.", //
       "naqs", "`1` is not a quantified system of equations and inequalities.", //
       "nofirst", "`1` has zero length and no first element.", //
+      "nofunc", "Function `1` not found enclosing `2`.", //
       "nofwd", "No enclosing For, While or Do found for `1`.", //
       "nopid", "No process with the process ID `1` was found.", //
       "noneg", "Argument `1` should be a real non-negative number.", //
@@ -956,6 +958,7 @@ public class Errors {
       "step", "The step size `1` is expected to be positive", //
       "stream", "`1` is not string, InputStream[], or OutputStream[].", //
       "steps", "Evaluation steps are switched off in this build (ToggleFeature#SHOW_STEPS).", //
+      "sympatt", "Symbol or symbol pattern expected at position `1` in `2`.", //
       "string", "String expected at position `1` in `2`.", //
       "strse", "String or list of strings expected at position `1` in `2`.", //
       "symname",

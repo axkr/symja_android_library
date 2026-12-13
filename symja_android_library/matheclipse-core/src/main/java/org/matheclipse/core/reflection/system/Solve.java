@@ -6129,33 +6129,54 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         return F.NIL;
       }
     }
+    // The polynomials of the equations themselves are candidates at their level too: at a large
+    // partial solution the coefficients of a polynomial of the basis may cancel down to rounding
+    // noise, where an equation still gives the values of the next variable.
+    for (IExpr p : numerators) {
+      if (!isRationalPolynomial(p, variables)) {
+        continue;
+      }
+      for (int k = n; k >= 1; k--) {
+        if (!p.isFree(variables.get(k))) {
+          IExpr coefficientList = engine.evaluate(F.CoefficientList(p, variables.get(k)));
+          if (coefficientList.isList()) {
+            levels.get(k - 1).add(((IAST) coefficientList).map(c -> F.evalExpandAll(c)));
+          }
+          break;
+        }
+      }
+    }
     java.util.List<IASTAppendable> partials = new ArrayList<>();
     partials.add(F.ListAlloc(n));
     for (int k = 1; k <= n; k++) {
       final ISymbol variable = (ISymbol) variables.get(k);
       java.util.List<IASTAppendable> extended = new ArrayList<>();
       for (IASTAppendable partial : partials) {
-        java.util.List<org.hipparchus.complex.Complex[]> univariates = new ArrayList<>();
+        java.util.List<NumericPolynomial> univariates = new ArrayList<>();
         for (IAST coefficientList : levels.get(k - 1)) {
-          org.hipparchus.complex.Complex[] coefficients =
-              numericCoefficients(coefficientList, partial, engine);
-          if (coefficients == null) {
+          NumericPolynomial univariate = numericCoefficients(coefficientList, partial, engine);
+          if (univariate == null) {
             return F.NIL;
           }
-          if (coefficients.length > 0) {
-            univariates.add(coefficients);
+          if (univariate.coefficients.length > 0) {
+            univariates.add(univariate);
           }
         }
         if (univariates.isEmpty()) {
           // every polynomial vanishes: the variable is free at this partial solution
           return F.NIL;
         }
-        org.hipparchus.complex.Complex[] lowest = null;
-        for (org.hipparchus.complex.Complex[] coefficients : univariates) {
-          if (lowest == null || coefficients.length < lowest.length) {
-            lowest = coefficients;
+        // the polynomial of the lowest degree is solved, preferably one whose coefficients don't
+        // cancel down to rounding noise
+        NumericPolynomial lowestPolynomial = null;
+        for (NumericPolynomial univariate : univariates) {
+          if (lowestPolynomial == null || (lowestPolynomial.noisy && !univariate.noisy)
+              || (lowestPolynomial.noisy == univariate.noisy
+                  && univariate.coefficients.length < lowestPolynomial.coefficients.length)) {
+            lowestPolynomial = univariate;
           }
         }
+        final org.hipparchus.complex.Complex[] lowest = lowestPolynomial.coefficients;
         if (lowest.length == 1) {
           // a nonzero constant: the partial solution doesn't extend
           continue;
@@ -6179,8 +6200,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           }
           org.hipparchus.complex.Complex z = complexValue((INumber) root);
           boolean isExtension = true;
-          for (org.hipparchus.complex.Complex[] coefficients : univariates) {
-            if (coefficients != lowest && !isNumericRoot(coefficients, z)) {
+          for (NumericPolynomial univariate : univariates) {
+            if (univariate != lowestPolynomial && !isNumericRoot(univariate, z)) {
               isExtension = false;
               break;
             }
@@ -6268,13 +6289,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    *
    * @param coefficientList the expanded coefficients in the earlier variables
    * @param partial the rules of the values of the earlier variables
-   * @return <code>null</code> if a coefficient has no numeric value, and an empty array if every
+   * @return <code>null</code> if a coefficient has no numeric value, and no coefficients if every
    *         coefficient is <code>0</code>
    */
-  private static org.hipparchus.complex.Complex[] numericCoefficients(IAST coefficientList,
-      IAST partial, EvalEngine engine) {
+  private static NumericPolynomial numericCoefficients(IAST coefficientList, IAST partial,
+      EvalEngine engine) {
     org.hipparchus.complex.Complex[] coefficients =
         new org.hipparchus.complex.Complex[coefficientList.argSize()];
+    double[] scales = new double[coefficientList.argSize()];
+    // the position of the highest coefficient which is rounding noise of nonzero terms
+    int noise = -1;
     int length = 0;
     for (int i = 0; i < coefficients.length; i++) {
       IExpr coefficient = coefficientList.get(i + 1);
@@ -6293,12 +6317,37 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
       if (value.norm() <= POLYNOMIAL_SYSTEM_NOISE * scale) {
         value = org.hipparchus.complex.Complex.ZERO;
+        if (scale > 0.0) {
+          noise = i;
+        }
       } else {
         length = i + 1;
       }
       coefficients[i] = value;
+      scales[i] = scale;
     }
-    return java.util.Arrays.copyOf(coefficients, length);
+    // a vanishing leading coefficient lowers the degree; one below it which is lost in rounding
+    // noise leaves the polynomial undetermined
+    return new NumericPolynomial(java.util.Arrays.copyOf(coefficients, length),
+        java.util.Arrays.copyOf(scales, length), noise >= 0 && noise < length);
+  }
+
+  /**
+   * A polynomial in one variable with machine number coefficients, the sizes of the terms each
+   * coefficient was summed from, and whether a coefficient below the leading one was lost in the
+   * rounding noise of its terms.
+   */
+  private static final class NumericPolynomial {
+    final org.hipparchus.complex.Complex[] coefficients;
+    final double[] scales;
+    final boolean noisy;
+
+    NumericPolynomial(org.hipparchus.complex.Complex[] coefficients, double[] scales,
+        boolean noisy) {
+      this.coefficients = coefficients;
+      this.scales = scales;
+      this.noisy = noisy;
+    }
   }
 
   /**
@@ -6328,11 +6377,12 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * Whether <code>z</code> is a root of the polynomial with the <code>coefficients</code>, up to
-   * the rounding noise of the sizes of its terms.
+   * Whether <code>z</code> is a root of the <code>polynomial</code>, up to the rounding noise of
+   * the sizes of its terms, also of the terms its coefficients were summed from.
    */
-  private static boolean isNumericRoot(org.hipparchus.complex.Complex[] coefficients,
+  private static boolean isNumericRoot(NumericPolynomial polynomial,
       org.hipparchus.complex.Complex z) {
+    final org.hipparchus.complex.Complex[] coefficients = polynomial.coefficients;
     org.hipparchus.complex.Complex value = org.hipparchus.complex.Complex.ZERO;
     double scale = 0.0;
     double power = 1.0;
@@ -6341,7 +6391,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       value = value.multiply(z).add(coefficients[i]);
     }
     for (int i = 0; i < coefficients.length; i++) {
-      scale += coefficients[i].norm() * power;
+      scale += Math.max(coefficients[i].norm(), polynomial.scales[i]) * power;
       power *= absZ;
     }
     return value.norm() <= POLYNOMIAL_SYSTEM_RESIDUAL * scale;
@@ -7109,6 +7159,9 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     if (isNumericArgument) {
       result = withRationalizedSolutions(ast, result, false, true, engine);
       result = withRationalizedParameters(ast, result, engine);
+      if (ast.arg1().isFree(x -> x.isInexactNumber() && !x.isMachineNumber(), false)) {
+        result = dropSolutionsWithLargeResiduals(ast, result, engine);
+      }
     }
     // the rules of every solution in the order of the variables, which the elimination of the
     // radicals or the numerical methods do not keep
@@ -8157,6 +8210,105 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
       return true;
     });
+  }
+
+  /**
+   * The relative residual above which a numerical solution of a system with machine number
+   * coefficients doesn't satisfy its equations.
+   */
+  private static final double MAX_RELATIVE_RESIDUAL = 1.0e-6;
+
+  /**
+   * Drop the numerical solutions of a system with machine number coefficients which don't satisfy
+   * an equation: a coefficient which should vanish but is left over as rounding noise (like
+   * <code>5.6*10^-17*y^4</code>) gives the eliminated system roots near infinity, whose residual is
+   * a sizeable part of the terms of the equation, where the residual of a solution is rounding
+   * noise.
+   *
+   * @param ast the <code>Solve(eqns, vars, ...)</code> call
+   * @param result the solutions
+   * @return the solutions which satisfy every equation, or <code>result</code> if a residual
+   *         can't be determined
+   */
+  static IExpr dropSolutionsWithLargeResiduals(IAST ast, IExpr result,
+      EvalEngine engine) {
+    if (!result.isListOfLists() || result.argSize() == 0) {
+      return result;
+    }
+    IAST equations = equationsOf(ast.arg1());
+    if (equations.isEmpty() || !ast.arg2().isList()) {
+      return result;
+    }
+    final IAST variables = (IAST) ast.arg2();
+    // the terms of lhs-rhs of every equation, expanded once for all solutions
+    IASTAppendable termsOfEquations = F.ListAlloc(equations.argSize());
+    for (IExpr equation : equations) {
+      IExpr difference =
+          engine.evaluate(F.Expand(F.Subtract(equation.first(), equation.second())));
+      termsOfEquations.append(difference.isPlus() ? difference : F.list(difference));
+    }
+    IASTAppendable kept = F.ListAlloc(result.argSize());
+    for (IExpr solution : (IAST) result) {
+      IAST rules = (IAST) solution;
+      if (rules.argSize() != variables.argSize() || !rules.forAll(
+          r -> r.isRuleAST() && r.first().isSymbol() && r.second().isNumber())) {
+        return result;
+      }
+      boolean satisfied = true;
+      for (IExpr terms : termsOfEquations) {
+        double relative = relativeResidual((IAST) terms, rules, engine);
+        if (Double.isNaN(relative)) {
+          return result;
+        }
+        if (relative > MAX_RELATIVE_RESIDUAL) {
+          satisfied = false;
+          break;
+        }
+      }
+      if (satisfied) {
+        kept.append(solution);
+      }
+    }
+    return kept;
+  }
+
+  /**
+   * The absolute value of <code>lhs-rhs</code> at a solution relative to the sum of the absolute
+   * values of the terms of both sides, or to <code>1</code> if that sum is smaller.
+   *
+   * @param terms the terms of the expanded <code>lhs-rhs</code>
+   * @return the relative residual, <code>0.0</code> if every term vanishes, or
+   *         {@link Double#NaN} if it isn't a number
+   */
+  private static double relativeResidual(IAST terms, IAST rules, EvalEngine engine) {
+    double real = 0.0;
+    double imaginary = 0.0;
+    double size = 0.0;
+    IASTAppendable values = F.ListAlloc(terms.argSize());
+    for (IExpr term : terms) {
+      values.append(term.replaceAll(rules).orElse(term));
+    }
+    IExpr numeric = engine.evalQuiet(F.N(values));
+    if (!numeric.isList() || numeric.argSize() != terms.argSize()) {
+      return Double.NaN;
+    }
+    for (IExpr value : (IAST) numeric) {
+      if (!value.isNumber()) {
+        return Double.NaN;
+      }
+      org.hipparchus.complex.Complex c = ((org.matheclipse.core.interfaces.INumber) value)
+          .evalfc();
+      real += c.getReal();
+      imaginary += c.getImaginary();
+      size += c.norm();
+    }
+    double residual = Math.hypot(real, imaginary);
+    if (!Double.isFinite(residual) || !Double.isFinite(size)) {
+      return Double.NaN;
+    }
+    // terms which are rounding noise themselves, like Sin(Pi) evaluated in machine precision,
+    // say nothing about the root: a sum below 1 is measured against 1
+    return residual / Math.max(size, 1.0);
   }
 
   /**

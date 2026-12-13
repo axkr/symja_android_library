@@ -566,9 +566,18 @@ public class CompileFactory {
     return true;
   }
 
+  /**
+   * Whether <code>loop</code> contains <code>Break(value)</code> or <code>Break(value, head)</code>.
+   * A compiled loop only leaves itself with <code>Null</code>, so such a loop is left to the
+   * evaluator, which gives the value and finds the loop with that head.
+   */
+  private static boolean hasBreakWithValue(IAST loop) {
+    return !loop.isFree(x -> x.isAST(S.Break) && x.argSize() > 0, true);
+  }
+
   private static boolean convertDo(CompileFactory factory, final StringBuilder parentBuffer,
       final IAST f) {
-    if (f.argSize() != 2 || !f.arg2().isList()) {
+    if (hasBreakWithValue(f) || f.argSize() != 2 || !f.arg2().isList()) {
       return false;
     }
     IAST iter = (IAST) f.arg2();
@@ -716,7 +725,7 @@ public class CompileFactory {
 
   private static boolean convertWhile(CompileFactory factory, final StringBuilder parentBuffer,
       final IAST f) {
-    if (f.argSize() < 1 || f.argSize() > 2) {
+    if (hasBreakWithValue(f) || f.argSize() < 1 || f.argSize() > 2) {
       return false;
     }
     factory.variables.push();
@@ -772,7 +781,7 @@ public class CompileFactory {
 
   private static boolean convertFor(CompileFactory factory, final StringBuilder parentBuffer,
       final IAST f) {
-    if (f.argSize() != 4) {
+    if (hasBreakWithValue(f) || f.argSize() != 4) {
       return false;
     }
     factory.variables.push();
@@ -1037,8 +1046,10 @@ public class CompileFactory {
             converted = convertFor(this, sb, ast);
             break;
           case ID.Break:
-            sb.append("throw new org.matheclipse.core.eval.exception.BreakException()");
-            converted = true;
+            if (ast.isAST0()) {
+              sb.append("throw new org.matheclipse.core.eval.exception.BreakException()");
+              converted = true;
+            }
             break;
           case ID.Continue:
             sb.append("throw new org.matheclipse.core.eval.exception.ContinueException()");

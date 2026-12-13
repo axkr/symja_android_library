@@ -62,6 +62,10 @@ public class AroundFunctions {
         return F.NIL;
       }
       if (ast.isAST2()) {
+        if (ast.arg1().isDirectedInfinity() || ast.arg1().isIndeterminate()) {
+          // an uncertainty doesn't change an infinite or indeterminate value
+          return ast.arg1();
+        }
         IExpr value = numeric(ast.arg1(), engine);
         IExpr uncertainty = numeric(ast.arg2(), engine);
         if (value.isNIL() && uncertainty.isNIL()) {

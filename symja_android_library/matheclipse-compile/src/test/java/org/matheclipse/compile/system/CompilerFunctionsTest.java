@@ -510,6 +510,23 @@ public class CompilerFunctionsTest extends AbstractTestCase {
     }
   }
 
+  @Test
+  public void testCompileBreakWithValue() {
+    if (ToggleFeature.COMPILE) {
+      // Break(value) leaves the loop with value, as it does without Compile
+      check("cf = Compile({{n, _Integer}},\n" //
+          + "  Module({i = 0},\n" //
+          + "    While(True, i = i + 1; If(i*i > n, Break(i)))\n" //
+          + "  )\n" //
+          + ");", //
+          "");
+      check("cf(30)", //
+          "6");
+      check("cf(100)", //
+          "11");
+    }
+  }
+
 
   @Test
   public void testCompileRuntimeAttributes() {

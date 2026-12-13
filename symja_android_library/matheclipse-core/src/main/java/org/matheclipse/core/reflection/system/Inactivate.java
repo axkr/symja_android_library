@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Predicate;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -42,6 +43,11 @@ public class Inactivate extends AbstractFunctionOptionEvaluator {
   public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
     IExpr expr = ast.arg1();
+    if (argSize == 2 && ast.arg2().isAtom() && !ast.arg2().isSymbol()
+        && !(ast.arg2() instanceof org.matheclipse.core.interfaces.IPatternObject)) {
+      // Symbol or symbol pattern expected at position `1` in `2`.
+      return Errors.printMessage(ast.topHead(), "sympatt", F.list(F.C2, ast), engine);
+    }
     // Heads -> True, the default, goes into the compound heads as well
     boolean heads = option[0].isTrue();
 
