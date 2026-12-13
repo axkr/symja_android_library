@@ -24,6 +24,9 @@ public class GruntzLimitTest extends ExprEvaluatorTestCase {
   private EvalEngine engine() {
     EvalEngine engine = evaluator.getEvalEngine();
     EvalEngine.set(engine);
+    // the helpers are called without a Limit call, which would drop the per-thread caches that
+    // earlier tests of the same JVM filled
+    LimitGruntz.clearSessionCaches();
     return engine;
   }
 

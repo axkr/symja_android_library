@@ -723,6 +723,7 @@ public class FileFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (Config.isFileSystemEnabled(engine)) {
+        InputStreamExpr opened = null;
         try {
           IAST searchStrings = Validate.checkListOfStrings(ast, 2, S.FindList, engine);
           if (searchStrings.isNIL()) {
@@ -732,7 +733,9 @@ public class FileFunctions {
             return F.CEmptyList;
           }
 
-          final DataInput reader = getDataInput(ast.arg1(), engine);
+          opened = openUnlessOpen(ast.arg1(), engine);
+          final DataInput reader =
+              opened != null ? opened.getDataInput() : getDataInput(ast.arg1(), engine);
           if (reader != null) {
             int n = Integer.MAX_VALUE;
             if (ast.isAST3()) {
@@ -776,6 +779,8 @@ public class FileFunctions {
         } catch (IOException | RuntimeException ex) {
           Errors.printMessage(S.FindList, ex);
           return S.$Failed;
+        } finally {
+          closeQuietly(opened);
         }
       }
       return F.NIL;
@@ -2305,8 +2310,11 @@ public class FileFunctions {
         return readListFromStream((InputStreamExpr) source, ast, engine);
       }
       if (Config.isFileSystemEnabled(engine)) {
+        InputStreamExpr opened = null;
         try {
-          final DataInput reader = getDataInput(ast.arg1(), engine);
+          opened = openUnlessOpen(ast.arg1(), engine);
+          final DataInput reader =
+              opened != null ? opened.getDataInput() : getDataInput(ast.arg1(), engine);
           if (reader != null) {
             if (ast.argSize() >= 2) {
               IExpr typeExpr = ast.arg2();
@@ -2363,6 +2371,8 @@ public class FileFunctions {
         } catch (IOException | RuntimeException ex) {
           Errors.printMessage(S.ReadList, ex);
           return S.$Failed;
+        } finally {
+          closeQuietly(opened);
         }
       }
       return F.NIL;
@@ -3966,6 +3976,34 @@ public class FileFunctions {
       return bytes;
     }
     return new byte[0];
+  }
+
+  /**
+   * A new stream on the file of a <code>File(...)</code> argument that is not open yet, which the
+   * caller reads to the end and closes. A file that is already open is read from its open stream
+   * and stays open.
+   *
+   * @return <code>null</code> if the argument is not a <code>File(...)</code> or its file is open
+   */
+  private static InputStreamExpr openUnlessOpen(IExpr source, EvalEngine engine)
+      throws FileNotFoundException {
+    if (source instanceof FileExpr) {
+      File file = ((FileExpr) source).toData();
+      if (!(engine.getRemember(file) instanceof InputStreamExpr)) {
+        return InputStreamExpr.newInstance(file, "String");
+      }
+    }
+    return null;
+  }
+
+  private static void closeQuietly(InputStreamExpr stream) {
+    if (stream != null) {
+      try {
+        stream.close();
+      } catch (IOException e) {
+        //
+      }
+    }
   }
 
   private static DataInput getDataInput(IExpr readerExpr, EvalEngine engine)

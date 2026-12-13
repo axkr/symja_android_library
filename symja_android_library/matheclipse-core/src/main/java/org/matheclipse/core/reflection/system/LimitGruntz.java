@@ -214,9 +214,10 @@ public class LimitGruntz {
    * printed variable -&gt; +Infinity", so they stay valid across the several Gruntz attempts one
    * user-level Limit makes - but they must not leak across user calls, whose assumptions
    * ($Assumptions) can differ, and the sign cache is also fed by non-Gruntz callers (Max/Min
-   * rewrites, step functions) and would otherwise grow without bound.
+   * rewrites, step functions) and would otherwise grow without bound. Code that calls the Gruntz
+   * helpers directly, like the unit tests, calls this first for the same reason.
    */
-  static void clearSessionCaches() {
+  public static void clearSessionCaches() {
     RunState run = RUN.get();
     run.compareGrowthCache.clear();
     run.signInfCache.clear();
