@@ -1,0 +1,46 @@
+english_words.txt.gz is the word list below with the possessive forms ('s) and the acronyms (no
+lower case letter, or two capitals in a row) removed, sorted in dictionary order (Symja's
+matheclipse-nlp module, DictionaryLookup and DictionaryWordQ).
+
+english_variants.txt.gz holds the words of a second list from the same generator, with the
+parameters Size 60, Spelling US GB, Variant Level 4 *common*, Diacritics strip (filtered the same
+way), that are not in english_words.txt.gz: British spellings and common variants, which
+DictionaryWordQ accepts too.
+
+Custom wordlist generated from https://app.aspell.net/create using
+the English Speller Database (ESDB) with parameters:
+  Size: 60 (default)
+  Spelling: US
+  Variant Level: 1 *default*
+  Special: <none>
+  Diacritics: strip
+
+https://wordlist.aspell.net
+
+ESDB Git Revision: Sat Nov 28 21:33:43 2026 -0500 [f7f278c]
+App Git Revision: Thu Jun 25 15:43:51 2026 -0400 [156fb4e]
+
+Copyright 2000-2026 by Kevin Atkinson
+
+Permission to use, copy, modify, distribute, and sell any part of the English
+Speller Database (ESDB, previously known as SCOWLv2), or word lists
+created from it, is hereby granted without fee, provided that the above
+copyright notice appears in all copies and that both the above copyright
+notice and this notice appear in supporting documentation.  Kevin Atkinson
+makes no representations about the suitability of this database for any
+purpose.  It is provided "as is" without express or implied warranty.
+
+ESDB is derived from many sources, most of which are in the Public Domain.
+Data from the Corpus of Contemporary American English (COCA) was also used.
+
+All data from COCA comes from 3-gram data that is not freely available;
+however, the usage is within the rights given by the NDA that was signed when
+purchasing the data.  Data from COCA is also used in such a way that a
+separate COCA license is not required as long as this notice is preserved.
+More information on COCA is available at https://www.english-corpora.org/.
+
+The primary source of words for ESDB comes from 12dicts and ENABLE2K.  Both
+are in the Public Domain, but Alan Beale <biljir@pobox.com> deserves special
+credit as he is the author of 12dicts and a major contributor to ENABLE2K.  In
+addition, he gave me an incredible amount of feedback and created a number of
+special lists in order to help improve the overall quality of ESDB.
