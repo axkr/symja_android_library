@@ -39,6 +39,17 @@ public final class ApfloatMatrices {
    * @return <code>-1</code> if the matrix isn't such a matrix
    */
   public static long precision(IExpr matrix) {
+    return leastPrecision(matrix, false);
+  }
+
+  /**
+   * The least precision of the arbitrary-precision numbers of a matrix of exact and inexact
+   * numbers, real ones or also complex ones, which has no machine number.
+   *
+   * @param complex whether complex entries are allowed
+   * @return <code>-1</code> if the matrix isn't such a matrix
+   */
+  private static long leastPrecision(IExpr matrix, boolean complex) {
     int[] dim = matrix.isMatrix(false);
     if (dim == null || dim[0] == 0 || dim[1] == 0
         || !AbstractMatrix1Expr.hasArbitraryPrecisionNumber(matrix)) {
@@ -48,9 +59,9 @@ public final class ApfloatMatrices {
     IAST rows = (IAST) matrix.normal(false);
     for (IExpr row : rows) {
       for (IExpr entry : (IAST) row) {
-        if (entry instanceof ApfloatNum) {
-          precision = Math.min(precision, ((ApfloatNum) entry).apfloatValue().precision());
-        } else if (!entry.isRational()) {
+        if (entry instanceof ApfloatNum || complex && entry instanceof ApcomplexNum) {
+          precision = Math.min(precision, ((INumber) entry).apcomplexValue().precision());
+        } else if (!entry.isRational() && !(complex && entry instanceof IComplex)) {
           return -1L;
         }
       }
@@ -234,31 +245,7 @@ public final class ApfloatMatrices {
    * @return {@link F#NIL} if it isn't such a matrix
    */
   public static @AllowNIL IAST hessenbergDecomposition(IExpr matrix) {
-    final int[] dim = matrix.isMatrix(false);
-    if (dim == null || dim[0] == 0 || dim[0] != dim[1]) {
-      return F.NIL;
-    }
-    final long precision = precision(matrix);
-    if (precision >= 0) {
-      final long digits = precision + GUARD_DIGITS;
-      final Apfloat[][] a = toApfloat(matrix, digits);
-      if (a == null) {
-        return F.NIL;
-      }
-      final Apfloat[][][] ph = ApfloatSchur.hessenberg(a, digits, CHECKPOINT);
-      return F.list(toList(ph[0], precision), toList(ph[1], precision));
-    }
-    final long complexPrecision = complexPrecision(matrix);
-    if (complexPrecision < 0) {
-      return F.NIL;
-    }
-    final long digits = complexPrecision + GUARD_DIGITS;
-    final Apcomplex[][] a = toApcomplex(matrix, digits);
-    if (a == null) {
-      return F.NIL;
-    }
-    final Apcomplex[][][] ph = ApfloatSchur.complexHessenberg(a, digits, CHECKPOINT);
-    return F.list(toList(ph[0], complexPrecision), toList(ph[1], complexPrecision));
+    return squareDecomposition(matrix, ApfloatSchur::hessenberg, ApfloatSchur::complexHessenberg);
   }
 
   /**
@@ -269,6 +256,24 @@ public final class ApfloatMatrices {
    * @return {@link F#NIL} if it isn't such a matrix or the iteration doesn't converge
    */
   public static @AllowNIL IAST schurDecomposition(IExpr matrix) {
+    return squareDecomposition(matrix, ApfloatSchur::realSchur, ApfloatSchur::complexSchur);
+  }
+
+  /** A decomposition of a square matrix into two matrices, <code>null</code> if it fails. */
+  @FunctionalInterface
+  private interface SquareDecomposition<T extends Apcomplex> {
+    T[][][] apply(T[][] a, long digits, Runnable checkpoint);
+  }
+
+  /**
+   * The decomposition <code>{p, x}</code> of a square matrix of arbitrary-precision numbers in the
+   * least precision of its entries: by <code>real</code> for a real matrix, else by
+   * <code>complex</code>.
+   *
+   * @return {@link F#NIL} if it isn't such a matrix or the decomposition fails
+   */
+  private static @AllowNIL IAST squareDecomposition(IExpr matrix, SquareDecomposition<Apfloat> real,
+      SquareDecomposition<Apcomplex> complex) {
     final int[] dim = matrix.isMatrix(false);
     if (dim == null || dim[0] == 0 || dim[0] != dim[1]) {
       return F.NIL;
@@ -280,11 +285,8 @@ public final class ApfloatMatrices {
       if (a == null) {
         return F.NIL;
       }
-      final Apfloat[][][] pt = ApfloatSchur.realSchur(a, digits, CHECKPOINT);
-      if (pt == null) {
-        return F.NIL;
-      }
-      return F.list(toList(pt[0], precision), toList(pt[1], precision));
+      final Apfloat[][][] px = real.apply(a, digits, CHECKPOINT);
+      return px == null ? F.NIL : F.list(toList(px[0], precision), toList(px[1], precision));
     }
     final long complexPrecision = complexPrecision(matrix);
     if (complexPrecision < 0) {
@@ -295,11 +297,9 @@ public final class ApfloatMatrices {
     if (a == null) {
       return F.NIL;
     }
-    final Apcomplex[][][] pt = ApfloatSchur.complexSchur(a, digits, CHECKPOINT);
-    if (pt == null) {
-      return F.NIL;
-    }
-    return F.list(toList(pt[0], complexPrecision), toList(pt[1], complexPrecision));
+    final Apcomplex[][][] px = complex.apply(a, digits, CHECKPOINT);
+    return px == null ? F.NIL
+        : F.list(toList(px[0], complexPrecision), toList(px[1], complexPrecision));
   }
 
   /** The digits of the arbitrary-precision fallback of the machine Schur decompositions. */
@@ -439,23 +439,7 @@ public final class ApfloatMatrices {
    * @return <code>-1</code> if the matrix isn't such a matrix
    */
   private static long complexPrecision(IExpr matrix) {
-    int[] dim = matrix.isMatrix(false);
-    if (dim == null || dim[0] == 0 || dim[1] == 0
-        || !AbstractMatrix1Expr.hasArbitraryPrecisionNumber(matrix)) {
-      return -1L;
-    }
-    long precision = Long.MAX_VALUE;
-    IAST rows = (IAST) matrix.normal(false);
-    for (IExpr row : rows) {
-      for (IExpr entry : (IAST) row) {
-        if (entry instanceof ApfloatNum || entry instanceof ApcomplexNum) {
-          precision = Math.min(precision, ((INumber) entry).apcomplexValue().precision());
-        } else if (!entry.isRational() && !(entry instanceof IComplex)) {
-          return -1L;
-        }
-      }
-    }
-    return precision == Long.MAX_VALUE ? -1L : precision;
+    return leastPrecision(matrix, true);
   }
 
   /** The entries of a complex matrix, see {@link #complexPrecision(IExpr)}, with the digits. */
