@@ -134,6 +134,36 @@ public class Dimension {
     breakIntervalsOrdering = new int[vehicles];
   }
 
+  /** The name of the dimension. */
+  public String name() {
+    return name;
+  }
+
+  /** Whether the transit evaluator of every vehicle is a unary callback. */
+  boolean isUnary() {
+    for (int evaluator : evaluatorOfVehicle) {
+      if (!model.isUnaryTransitCallback(evaluator)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether some vehicle has a positive span cost or some cumul a soft bound. */
+  boolean hasSoftOrSpanCosts() {
+    for (long c : spanCost) {
+      if (c > 0) {
+        return true;
+      }
+    }
+    for (int i = 0; i < cumuls.length; i++) {
+      if (hasCumulVarSoftUpperBound(i) || hasCumulVarSoftLowerBound(i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The transit of the arc for the given vehicle. */
   public long getTransitValue(long fromIndex, long toIndex, long vehicle) {
     return model.transitValue(evaluatorOfVehicle[(int) vehicle], fromIndex, toIndex);

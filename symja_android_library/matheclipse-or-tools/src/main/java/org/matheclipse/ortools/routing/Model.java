@@ -142,6 +142,9 @@ public class Model {
 
   private final List<LongBinaryOperator> transitCallbacks = new ArrayList<>();
 
+  /** The evaluators registered as unary callbacks (functions of the start index only). */
+  private final BitSet unaryCallbacks = new BitSet();
+
   private final Map<Integer, ArcMatrix> matrices = new HashMap<>();
 
   private final int[] vehicleEvaluator;
@@ -229,7 +232,13 @@ public class Model {
   /** Registers a callback of the start index of an arc. */
   public int registerUnaryTransitCallback(LongUnaryOperator callback) {
     transitCallbacks.add((i, j) -> callback.applyAsLong(i));
+    unaryCallbacks.set(transitCallbacks.size() - 1);
     return transitCallbacks.size() - 1;
+  }
+
+  /** Whether the evaluator was registered as a unary callback. */
+  boolean isUnaryTransitCallback(int evaluator) {
+    return unaryCallbacks.get(evaluator);
   }
 
   /** Registers a transit callback given by a matrix indexed by nodes. */
@@ -428,6 +437,43 @@ public class Model {
   /** The dimension of this name, or null. */
   public Dimension getMutableDimension(String dimensionName) {
     return dimensionByName.get(dimensionName);
+  }
+
+  /** The names of all dimensions, sorted. */
+  public List<String> getAllDimensionNames() {
+    final List<String> names = new ArrayList<>(dimensionByName.keySet());
+    names.sort(null);
+    return names;
+  }
+
+  /** All dimensions in the order of their creation. */
+  public Dimension[] getDimensions() {
+    return dimensions.toArray(new Dimension[0]);
+  }
+
+  /**
+   * The dimensions with a positive span cost coefficient for some vehicle or a soft upper or lower
+   * bound on some cumul.
+   */
+  public Dimension[] getDimensionsWithSoftOrSpanCosts() {
+    final List<Dimension> result = new ArrayList<>();
+    for (Dimension d : dimensions) {
+      if (d.hasSoftOrSpanCosts()) {
+        result.add(d);
+      }
+    }
+    return result.toArray(new Dimension[0]);
+  }
+
+  /** The dimensions whose transits of every vehicle come from unary callbacks. */
+  public Dimension[] getUnaryDimensions() {
+    final List<Dimension> result = new ArrayList<>();
+    for (Dimension d : dimensions) {
+      if (d.isUnary()) {
+        result.add(d);
+      }
+    }
+    return result.toArray(new Dimension[0]);
   }
 
   /** Records the primary dimension (no effect on the engine). */

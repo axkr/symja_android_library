@@ -107,7 +107,7 @@ public class OrToolsSymjaTest extends AbstractTestCase {
           "{x->0.0,y->1.5}");
       check("LinearOptimization(-2*x+y,{x+2*y<=6,3*x+2*y<=12,x>=0,y>=0},{x,y},Method->\"ORTools\")", //
           "{x->4.0,y->0.0}");
-      // There are no points which satisfy the constraints.
+      // There are no points that satisfy the constraints.
       check("LinearOptimization(x + y, {x + 2*y >= 3, x < 0, y < 0}, {x, y}, "
           + "Method->\"ORTools\")", //
           "{x->Indeterminate,y->Indeterminate}");
