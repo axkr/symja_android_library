@@ -6900,6 +6900,8 @@ public class Algebra {
       /** {@inheritDoc} */
       @Override
       public @AllowNIL IExpr visit2(IExpr head, IExpr arg1) {
+        // the Log rules expand their results again: a deep sum of logarithms grows
+        EvalEngine.get().checkTimeLimit();
         boolean evaled = false;
         IExpr result = arg1.accept(this);
         if (result.isPresent()) {
@@ -6970,6 +6972,7 @@ public class Algebra {
       /** {@inheritDoc} */
       @Override
       public @AllowNIL IExpr visit3(IExpr head, IExpr arg1, IExpr arg2) {
+        EvalEngine.get().checkTimeLimit();
         boolean evaled = false;
         IExpr x1 = arg1;
         IExpr result = arg1.accept(this);

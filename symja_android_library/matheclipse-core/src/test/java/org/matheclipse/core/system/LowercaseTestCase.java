@@ -20228,6 +20228,27 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testArcTanExactZeroArgument() {
+    // (Sqrt(5)+Sqrt(7))^2 == 12+2*Sqrt(35): the point lies on an axis
+    check("ArcTan(-3, 12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2)", //
+        "Pi");
+    check("ArcTan(12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2, -2)", //
+        "-Pi/2");
+    check("ArcTan(12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2, 5)", //
+        "Pi/2");
+    check("ArcTan(12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2, (Sqrt(2)-1)^2-3+2*Sqrt(2))", //
+        "Indeterminate");
+    // a small nonzero constant keeps its sign: the angle is just below Pi, or just above -Pi
+    check("0 < N(Pi-ArcTan(-1, 12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2+10^(-30)), 50) < 10^(-20)", //
+        "True");
+    check("0 < N(Pi+ArcTan(-1, 12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2-10^(-30)), 50) < 10^(-20)", //
+        "True");
+    // Tanh(100)-1 is about -2.8*10^-87, not zero
+    check("ArcTan(-1, Tanh(100)-1)", //
+        "-Pi+ArcTan(1-Tanh(100))");
+  }
+
+  @Test
   public void testOverflowUnderflowAlgebra() {
     check(
         "{2.^Overflow(), 3*Overflow(), Overflow() - Overflow(), Overflow()/Overflow(), "

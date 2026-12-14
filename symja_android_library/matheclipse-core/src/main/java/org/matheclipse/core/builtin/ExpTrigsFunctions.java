@@ -43,6 +43,7 @@ import org.matheclipse.external.apfloat.ApcomplexTrigMath;
 import org.matheclipse.external.apfloat.ApfloatTrigMath;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.util.FastMath;
+import org.matheclipse.core.eval.CompareUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.PrecisionLoss;
@@ -1523,8 +1524,29 @@ public class ExpTrigsFunctions {
       return F.NIL;
     }
 
+    /**
+     * Is <code>c</code> an exact real constant, not a number literal, which is zero: its numeric
+     * value cannot be told from zero and its exact form is proven zero, see
+     * {@link CompareUtil#numericSignOrExactZero(IExpr, EvalEngine)}.
+     */
+    private static boolean isProvenZeroConstant(IExpr c, EvalEngine engine) {
+      if (c.isNumber() || !c.isNumericFunction(true) || !c.isFree(IExpr::isInexactNumber, false)) {
+        return false;
+      }
+      return CompareUtil.numericSignOrExactZero(c, engine) == 0;
+    }
+
     @Override
     public @AllowNIL IExpr e2ObjArg(IExpr x, IExpr y) {
+      // an exact constant like 5+2*Sqrt(6)-(Sqrt(2)+Sqrt(3))^2 which is proven zero puts the point
+      // on an axis; its numeric sign is noise. A tiny constant which isn't proven zero, like
+      // Tanh(100)-1, keeps its sign.
+      EvalEngine eng = EvalEngine.get();
+      boolean xZero = isProvenZeroConstant(x, eng);
+      boolean yZero = isProvenZeroConstant(y, eng);
+      if (xZero || yZero) {
+        return F.ArcTan(xZero ? F.C0 : x, yZero ? F.C0 : y);
+      }
       // the two-argument form is the angle of the point (x,y), so only an *exact* zero puts the
       // point on an axis. F.isExactZero() is used instead of IExpr#isZero(), whose tolerance for
       // inexact numbers would collapse a tiny but perfectly ordinary point like

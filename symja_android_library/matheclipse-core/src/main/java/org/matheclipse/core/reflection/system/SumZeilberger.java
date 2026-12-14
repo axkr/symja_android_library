@@ -146,6 +146,19 @@ final class SumZeilberger {
   private @AllowNIL IExpr closedForm() {
     integerParameters = undefinedForRationalParameters();
     IExpr[] sigma = recurrence(1);
+    if (sigma != null && sigma.length > 2) {
+      // the recurrence of order 1 with the terms at the bounds annihilated; without a closed form
+      // from it a recurrence of a higher order is searched
+      if (integerParameters) {
+        return F.NIL;
+      }
+      IExpr result = hyperForm(sigma);
+      if (result.isPresent()) {
+        return result;
+      }
+      sigma = higherOrderRecurrence();
+      return sigma == null ? F.NIL : hyperForm(sigma);
+    }
     if (sigma != null) {
       IExpr ratio = engine.evaluate(F.Together(F.Divide(F.Negate(sigma[0]), sigma[1])));
       if (!integerParameters) {
@@ -830,9 +843,20 @@ final class SumZeilberger {
       IExpr symmetric = symmetricForm(folded);
       IExpr normalized = TimeLimits.callOrNil(engine, () -> radicalCoefficientForm(folded),
           MachineProfile.millis(SIMPLIFY_MILLIS)).orElse(folded);
-      IExpr shortest = normalized.leafCount() < symmetric.leafCount() ? normalized : symmetric;
+      IExpr shorter = normalized.leafCount() < symmetric.leafCount() ? normalized : symmetric;
+      // terms over a common polynomial denominator in n are written as one fraction:
+      // (1+2^(1+n)*n)/((1+n)*(2+n))
+      IExpr combined = TimeLimits.callOrNil(engine, () -> {
+        IExpr fraction = engine.evalQuiet(F.Together(shorter));
+        IExpr denominator = engine.evalQuiet(F.Denominator(fraction));
+        if (denominator.isFree(n) || !denominator.isPolynomial(F.list(n))) {
+          return F.NIL;
+        }
+        return engine.evalQuiet(F.Divide(F.Numerator(fraction), F.Factor(denominator)));
+      }, MachineProfile.millis(SIMPLIFY_MILLIS)).orElse(shorter);
+      IExpr shortest = combined.leafCount() < shorter.leafCount() ? combined : shorter;
       IExpr result = fibonacciForm(shortest.leafCount() <= raw.leafCount() ? shortest : raw);
-      if (Sum.agreesOnSmallBounds(result, term, k, from, to, engine)) {
+      if (Sum.agreesOnSmallBounds(result, term, k, from, to, true, engine)) {
         return result;
       }
       return F.NIL;
@@ -860,12 +884,10 @@ final class SumZeilberger {
           F.ExpandAll(result), powers, org.matheclipse.core.expression.S.Together));
     }
     IExpr fibonacci = RSolve.recognizeFibonacciAndLucas(collected, n, engine);
-    System.out.println("TMPDEBUG collected=" + collected + "\n recognized=" + fibonacci);
     if (!fibonacci.isPresent() || !fibonacci.isFree(x -> x.isSqrt(), false)) {
       return result;
     }
     fibonacci = shiftedFibonacci(fibonacci);
-    System.out.println("TMPDEBUG shifted=" + fibonacci + " agrees=" + Sum.agreesOnSmallBounds(fibonacci, term, k, from, to, engine) + " symAgrees=" + Sum.agreesOnSmallBounds(result, term, k, from, to, engine));
     return fibonacci.leafCount() < result.leafCount() ? fibonacci : result;
   }
 
@@ -1284,10 +1306,138 @@ final class SumZeilberger {
     }
     IExpr[] result = new IExpr[order + 1];
     System.arraycopy(solution, xi.length, result, 0, order + 1);
-    if (!holdsForSmallBounds(result)) {
+    if (holdsForSmallBounds(result)) {
+      return result;
+    }
+    if (!n.equals(bound)) {
       return null;
     }
-    return result;
+    // the sum doesn't end where the summand does: the terms at the bounds are no longer zero
+    IASTAppendable xPolynomial = F.PlusAlloc(xi.length);
+    for (int i = 0; i < xi.length; i++) {
+      xPolynomial.append(F.Times(solution[i], F.Power(k, F.ZZ(i))));
+    }
+    IExpr certificate =
+        together(F.Divide(F.Times(bShift, xPolynomial), F.Times(q, normalForm[2])));
+    IExpr[] annihilator = boundaryAnnihilator(result, certificate, shiftN, shiftK);
+    return annihilator != null && holdsForSmallBounds(annihilator) ? annihilator : null;
+  }
+
+  /**
+   * The recurrence for the sum to the bound <code>u(n) = to</code>, if the summand doesn't vanish
+   * past it. With <code>G(n,k) = certificate(k)*F(n,k)</code> and
+   * <code>Sum(sigma_j*F(n+j,k), {j,0,J}) == G(n,k+1)-G(n,k)</code> the sum satisfies
+   * <code>Sum(sigma_j*S(n+j)) == G(n,u+1) - G(n,from) + Sum(sigma_j*F(n+j,k), {k, u(n)+1, u(n+j)})</code>.
+   * The terms on the right are a multiple of <code>F(n,u+1)</code> and a multiple of
+   * <code>F(n,from)</code>, hypergeometric terms in <code>n</code> with rational ratios
+   * <code>r(n)</code>: each is annihilated by the operator <code>E-r(n)</code>, which raises the
+   * order by one.
+   *
+   * @return <code>null</code> if a term isn't finite or the order would exceed
+   *         {@link #MAX_ORDER}+2
+   */
+  private IExpr[] boundaryAnnihilator(IExpr[] sigma, IExpr certificate, IExpr[] shiftN,
+      IExpr[] shiftK) {
+    int step = engine.evaluate(F.Subtract(F.xreplace(to, n, F.Plus(n, F.C1)), to)).toIntDefault();
+    if (step < 1) {
+      return null;
+    }
+    int order = sigma.length - 1;
+    IExpr rhoN = F.Divide(shiftN[0], shiftN[1]);
+    IExpr rhoK = F.Divide(shiftK[0], shiftK[1]);
+    List<IExpr> ratios = new ArrayList<>();
+    // the terms at the upper bound as multiples of the last term F(n,u) of the range: the rational
+    // factors are cancelled as functions of k before k == u, so that 0*Infinity at the end of the
+    // summand cancels
+    IExpr lastTerm = engine.evalQuiet(F.xreplace(term, k, to));
+    if (lastTerm.isZero() || !isFinite(lastTerm)) {
+      return null;
+    }
+    IASTAppendable a = F.PlusAlloc(order * step + 2);
+    // G(n,u+1)/F(n,u)
+    a.append(F.Times(F.xreplace(certificate, k, F.Plus(k, F.C1)), rhoK));
+    for (int j = 1; j <= order; j++) {
+      for (int m = 0; m < step * j; m++) {
+        // sigma_j*F(n+j,u+1+m)/F(n,u)
+        IASTAppendable rho = F.TimesAlloc(m + j + 2);
+        rho.append(sigma[j]);
+        for (int i = 0; i <= m; i++) {
+          rho.append(F.xreplace(rhoK, k, F.Plus(k, F.ZZ(i))));
+        }
+        for (int i = 0; i < j; i++) {
+          rho.append(F.xreplace(F.xreplace(rhoN, n, F.Plus(n, F.ZZ(i))), k,
+              F.Plus(k, F.ZZ(m + 1))));
+        }
+        a.append(rho);
+      }
+    }
+    IExpr multiple = together(F.xreplace(together(a), k, to));
+    if (!isFinite(multiple)) {
+      return null;
+    }
+    if (!multiple.isZero()) {
+      // F(n+1,u(n+1))/F(n,u(n)) with u(n+1) == u(n)+step
+      IASTAppendable baseRatio = F.TimesAlloc(step + 1);
+      baseRatio.append(rhoN);
+      for (int i = 0; i < step; i++) {
+        baseRatio.append(F.xreplace(F.xreplace(rhoK, n, F.Plus(n, F.C1)), k,
+            F.Plus(k, F.ZZ(i))));
+      }
+      IExpr ratio = together(F.Times(F.xreplace(together(baseRatio), k, to),
+          F.xreplace(multiple, n, F.Plus(n, F.C1)), F.Power(multiple, F.CN1)));
+      ratios.add(ratio);
+    }
+    IExpr lowerTerm = engine.evalQuiet(F.xreplace(term, k, from));
+    if (!lowerTerm.isZero()) {
+      // G(n,from) == certificate(from)*F(n,from)
+      IExpr lowerMultiple = together(F.xreplace(certificate, k, from));
+      if (!isFinite(lowerMultiple)) {
+        return null;
+      }
+      if (!lowerMultiple.isZero()) {
+        ratios.add(together(F.Times(F.xreplace(rhoN, k, from),
+            F.xreplace(lowerMultiple, n, F.Plus(n, F.C1)), F.Power(lowerMultiple, F.CN1))));
+      }
+    }
+    if (ratios.isEmpty() || order + ratios.size() > MAX_ORDER + 2) {
+      return null;
+    }
+    IExpr[] operator = sigma;
+    for (int i = 0; i < ratios.size(); i++) {
+      IExpr r = ratios.get(i);
+      if (!isFinite(r) || r.isZero()) {
+        return null;
+      }
+      IExpr rn = engine.evaluate(F.Numerator(r));
+      IExpr rd = engine.evaluate(F.Denominator(r));
+      // (E - r(n)) applied to the operator, times the denominator of r(n)
+      IExpr[] next = new IExpr[operator.length + 1];
+      for (int j = 0; j < next.length; j++) {
+        IExpr shifted = j > 0
+            ? F.Times(rd, F.xreplace(operator[j - 1], n, F.Plus(n, F.C1)))
+            : F.C0;
+        IExpr same = j < operator.length ? F.Times(rn, operator[j]) : F.C0;
+        next[j] = together(F.Subtract(shifted, same));
+      }
+      operator = next;
+      // the operator applied to the terms which are left multiplies each by rd*(r_m - r)
+      for (int m = i + 1; m < ratios.size(); m++) {
+        IExpr rm = ratios.get(m);
+        IExpr w = together(F.Times(rd, F.Subtract(rm, r)));
+        if (w.isZero()) {
+          ratios.remove(m--);
+          continue;
+        }
+        ratios.set(m, together(F.Times(rm, F.xreplace(w, n, F.Plus(n, F.C1)), F.Power(w,
+            F.CN1))));
+      }
+    }
+    return operator;
+  }
+
+  private static boolean isFinite(IExpr x) {
+    return x.isFree(y -> y.isIndeterminate() || y.isComplexInfinity() || y.isDirectedInfinity(),
+        true);
   }
 
   /**
@@ -1431,7 +1581,7 @@ final class SumZeilberger {
       return F.NIL;
     }
     IExpr result = engine.evaluate(F.Times(initial, t.form));
-    if (!Sum.agreesOnSmallBounds(result, term, k, from, to, engine)) {
+    if (!Sum.agreesOnSmallBounds(result, term, k, from, to, true, engine)) {
       return F.NIL;
     }
     return result;
@@ -1565,11 +1715,16 @@ final class SumZeilberger {
     return F.Pochhammer(base, m);
   }
 
-  /** The smallest value of <code>n</code> with <code>to &gt;= from</code>. */
+  /**
+   * The first value of <code>n</code> from 0 on at which the range of the sum isn't empty: a closed
+   * form holds for the nonnegative values of the bound, <code>Sum(Binomial(n,k),{k,0,n+1})</code>
+   * at <code>n == -1</code> sums <code>Binomial(-1,k)</code>.
+   */
   private int firstValue() {
     IExpr[] linear = to.linear(n);
     IExpr first = engine.evaluate(F.Ceiling(F.Divide(F.Subtract(from, linear[0]), linear[1])));
-    return first.toIntDefault();
+    int value = first.toIntDefault();
+    return value == Integer.MIN_VALUE ? value : Math.max(0, value);
   }
 
   private IExpr together(IExpr x) {

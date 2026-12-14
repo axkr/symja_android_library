@@ -101,7 +101,8 @@ public final class N extends AbstractCoreFunctionEvaluator {
       // is the exact value, see evalN1() and evalN2(); the argument isn't evaluated once more
       return ast.setAtCopy(1, result);
     }
-    if (result.isPresent() && !arg1.isFree(N::isDefiniteSum, true)
+    if (result.isPresent()
+        && (!arg1.isFree(N::isDefiniteSum, true) || result.isAST(S.Integrate))
         && !result.isFree(N::isNumericalSumHead, true)) {
       // the definite sums, products and integrals which stayed unevaluated are numerical ones;
       // the rest of the result is numeric already and isn't evaluated again

@@ -1715,4 +1715,60 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit(Sqrt(x)/Log(x)^4 + Log(x)/x, x->Infinity)", //
         "Infinity");
   }
+
+  @Test
+  public void testLimitUnimodularFactor() {
+    // |(-1)^x| == 1 on the real line: the other factor decides
+    check("Limit((-1)^x/(x^2+1), x->Infinity)", //
+        "0");
+    check("Limit(E^(I*x)/Log(x), x->Infinity)", //
+        "0");
+    check("Limit(x^2*(-1)^x, x->Infinity)", //
+        "ComplexInfinity");
+    check("Limit((x+1)*E^(I*2*x), x->-Infinity)", //
+        "ComplexInfinity");
+    // the factor alone turns around the unit circle
+    check("Limit((-1)^x*(2-1/x), x->Infinity)", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testLimitComplexConstantBase() {
+    check("Limit((-3)^x, x->Infinity)", //
+        "ComplexInfinity");
+    check("Limit((-3)^x, x->-Infinity)", //
+        "0");
+    check("Limit((1/3+I/3)^x, x->Infinity)", //
+        "0");
+    check("Limit((3*I)^x, x->Infinity)", //
+        "ComplexInfinity");
+    // no message about a comparison with I
+    check("Limit(I^x, x->Infinity)", //
+        "Indeterminate");    // c^x == (c/|c|)^x*|c|^x: the magnitude decides
+    check("Limit((-2/3)^x*x^4, x->Infinity)", //
+        "0");
+    check("Limit((-3/2)^x/x^2, x->Infinity)", //
+        "ComplexInfinity");
+    check("Limit((1/2+I/2)^x*Log(x), x->Infinity)", //
+        "0");
+    check("Limit((-5)^x*x^3, x->-Infinity)", //
+        "0");
+  }
+
+  @Test
+  public void testLimitInfinityBasePowers() {
+    check("Limit(Infinity^x, x->0, Direction->\"FromAbove\")", //
+        "Infinity");
+    check("Limit(Infinity^x, x->0, Direction->\"FromBelow\")", //
+        "0");
+    check("Limit(Infinity^x, x->0)", //
+        "Indeterminate");
+    // E^(x*Log(0)) == E^(-Infinity*x)
+    check("Limit(E^(x*Log(0)), x->0, Direction->\"FromAbove\")", //
+        "0");
+    check("Limit(E^(x*Log(0)), x->0, Direction->\"FromBelow\")", //
+        "Infinity");
+    check("Limit(E^(Infinity*(x-2)), x->3)", //
+        "Infinity");
+  }
 }

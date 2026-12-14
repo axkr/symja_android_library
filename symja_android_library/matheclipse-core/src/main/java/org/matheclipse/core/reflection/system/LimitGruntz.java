@@ -2491,9 +2491,9 @@ public class LimitGruntz {
     if (expr.isFree(x)) {
       if (expr.isZero())
         return 0;
-      if (engine.evaluate(F.Greater(expr, F.C0)).isTrue())
+      if (engine.evalQuiet(F.Greater(expr, F.C0)).isTrue())
         return 1;
-      if (engine.evaluate(F.Less(expr, F.C0)).isTrue())
+      if (engine.evalQuiet(F.Less(expr, F.C0)).isTrue())
         return -1;
       return Integer.MIN_VALUE;
     }
@@ -2558,10 +2558,11 @@ public class LimitGruntz {
       if (value.isZero()) {
         return 0;
       }
-      if (engine.evaluate(F.Greater(value, F.C0)).isTrue()) {
+      // a complex constant like Log(I) has no sign: no message about the comparison
+      if (engine.evalQuiet(F.Greater(value, F.C0)).isTrue()) {
         return 1;
       }
-      if (engine.evaluate(F.Less(value, F.C0)).isTrue()) {
+      if (engine.evalQuiet(F.Less(value, F.C0)).isTrue()) {
         return -1;
       }
       return Integer.MIN_VALUE;
@@ -2657,9 +2658,9 @@ public class LimitGruntz {
       }
 
       if (limitResult.isNumericFunction(true)) {
-        if (engine.evaluate(F.Greater(limitResult, F.C0)).isTrue())
+        if (engine.evalQuiet(F.Greater(limitResult, F.C0)).isTrue())
           return 1;
-        if (engine.evaluate(F.Less(limitResult, F.C0)).isTrue())
+        if (engine.evalQuiet(F.Less(limitResult, F.C0)).isTrue())
           return -1;
 
         // Safely extract the bounds of an Interval to rigorously prove its sign
