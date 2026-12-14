@@ -214,10 +214,13 @@ public class LimitGruntz {
    * printed variable -&gt; +Infinity", so they stay valid across the several Gruntz attempts one
    * user-level Limit makes - but they must not leak across user calls, whose assumptions
    * ($Assumptions) can differ, and the sign cache is also fed by non-Gruntz callers (Max/Min
-   * rewrites, step functions) and would otherwise grow without bound. Code that calls the Gruntz
-   * helpers directly, like the unit tests, calls this first for the same reason.
+   * rewrites, step functions) and would otherwise grow without bound. The step budgets of
+   * {@link #evalGruntz} and of the Limit sub-limits start again too: a previous Limit call that
+   * used them up would otherwise make every sub-limit of the next run fail at once. Code that calls
+   * the Gruntz helpers directly, like the unit tests, calls this first for the same reasons.
    */
   public static void clearSessionCaches() {
+    Limit.resetLimitSteps();
     RunState run = RUN.get();
     run.compareGrowthCache.clear();
     run.signInfCache.clear();

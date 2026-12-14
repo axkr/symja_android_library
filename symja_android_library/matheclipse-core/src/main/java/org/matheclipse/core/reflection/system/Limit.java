@@ -342,6 +342,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
 
   private static final ThreadLocal<int[]> LIMIT_STEPS = ThreadLocal.withInitial(() -> new int[1]);
 
+  /** Give the current thread the full {@link #MAX_LIMIT_STEPS} budget again. */
+  static void resetLimitSteps() {
+    LIMIT_STEPS.get()[0] = 0;
+  }
+
 
   /**
    * The strategies this evaluator tries, for the hit counters below.
@@ -6490,7 +6495,6 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // fresh user-level Limit call: assumptions may differ from the previous call and the
         // sign cache is also fed outside Gruntz runs - start clean (see clearSessionCaches)
         LimitGruntz.clearSessionCaches();
-        LIMIT_STEPS.get()[0] = 0;
         SUB_CONDITIONS.get().clear();
       }
       engine.setNumericMode(false);
