@@ -1,12 +1,19 @@
 package org.matheclipse.core.expression;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.function.IntFunction;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.ExprEvaluator;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.core.interfaces.IExpr;
 
 /**
  * Tests for the uniform type flags of {@link IAST} arguments.
@@ -256,5 +263,138 @@ class UniformFlagsTest {
     result.appendArgs(F.List(5.0, 6.0, 7.0, 8.0));
     assertFalse(result.isUniform(UniformFlags.INTEGER));
     assertTrue(result.isUniform(UniformFlags.NUMBER));
+  }
+
+  /** The sizes of a short list and of lists stored in an {@link ASTRRBTree}. */
+  private static final int[] SIZES = {4, Config.MIN_LIMIT_PERSISTENT_LIST + 1, 1000};
+
+  private static IASTAppendable plusOf(int n, IntFunction<IExpr> element) {
+    IASTAppendable sum = F.ast(S.Plus, n);
+    for (int i = 1; i <= n; i++) {
+      sum.append(element.apply(i));
+    }
+    return sum;
+  }
+
+  @Test
+  void testLongSumsOfMachineAndExactNumbers() {
+    for (int n : SIZES) {
+      IAST integers = plusOf(n, i -> F.ZZ(3 * i - 7));
+      IAST reals = plusOf(n, i -> F.num(0.25 * i - 3.0));
+      IAST complexes = plusOf(n, i -> F.complexNum(0.5 * i, -1.5));
+      IAST realsAndComplexes = plusOf(n, i -> i % 3 == 0 ? F.complexNum(1.0, 0.5 * i) : F.num(i));
+      IAST realsAndIntegers = plusOf(n, i -> i % 2 == 0 ? F.ZZ(i) : F.num(i + 0.5));
+      assertEquals(n > Config.MIN_LIMIT_PERSISTENT_LIST, reals instanceof ASTRRBTree);
+
+      assertTrue(integers.isUniform(UniformFlags.INTEGER | UniformFlags.INT));
+      assertFalse(integers.isUniformAny(UniformFlags.REAL | UniformFlags.COMPLEX));
+
+      assertTrue(reals.isUniform(UniformFlags.DOUBLE | UniformFlags.REAL | UniformFlags.NUMBER));
+      assertFalse(reals.isUniformAny(UniformFlags.INTEGER | UniformFlags.COMPLEX));
+
+      assertTrue(complexes.isUniform(UniformFlags.DOUBLECOMPLEX | UniformFlags.COMPLEX));
+      assertFalse(complexes.isUniformAny(UniformFlags.REAL | UniformFlags.INTEGER));
+
+      assertTrue(realsAndComplexes.isUniform(UniformFlags.NUMBER));
+      assertFalse(realsAndComplexes.isUniformAny(
+          UniformFlags.REAL | UniformFlags.DOUBLE | UniformFlags.COMPLEX | UniformFlags.DOUBLECOMPLEX));
+
+      assertTrue(realsAndIntegers.isUniform(UniformFlags.NUMBER | UniformFlags.ATOM));
+      assertFalse(realsAndIntegers.isUniformAny(UniformFlags.REAL | UniformFlags.INTEGER));
+
+      assertTrue(complexes.copy().isUniform(UniformFlags.DOUBLECOMPLEX));
+      assertTrue(reals.removeAtCopy(n / 2).isUniform(UniformFlags.REAL));
+    }
+  }
+
+  /** Replacing the only argument of another type makes the list uniform again. */
+  @Test
+  void testSetBackToTheCommonTypeWidensFlags() {
+    for (int n : SIZES) {
+      IASTMutable reals = plusOf(n, i -> F.num(1.5 * i));
+      reals.set(n / 2, F.Sin(F.x));
+      assertFalse(reals.isUniform(UniformFlags.NUMBER));
+      reals.set(n / 2, F.num(-2.5));
+      assertTrue(reals.isUniform(UniformFlags.REAL));
+      assertTrue(reals.copy().isUniform(UniformFlags.REAL));
+
+      IASTMutable complexes = plusOf(n, i -> F.complexNum(i, 2.0));
+      complexes.set(1, F.ZZ(4));
+      assertTrue(complexes.isUniform(UniformFlags.NUMBER));
+      assertFalse(complexes.isUniform(UniformFlags.COMPLEX));
+      complexes.set(1, F.complexNum(-1.0, 0.25));
+      assertTrue(complexes.isUniform(UniformFlags.DOUBLECOMPLEX));
+
+      // a machine number in a list of integers: only NUMBER is common
+      IASTMutable integers = plusOf(n, i -> F.ZZ(i));
+      integers.set(n, F.num(0.5));
+      assertTrue(integers.isUniform(UniformFlags.NUMBER));
+      assertFalse(integers.isUniformAny(UniformFlags.INTEGER | UniformFlags.REAL));
+      // replacing it with a nested list keeps the list non-uniform
+      integers.set(n, F.List(F.C1));
+      assertFalse(integers.isUniform());
+    }
+  }
+
+  /** Removing the only argument of another type makes the list uniform again. */
+  @Test
+  void testRemoveWidensFlags() {
+    for (int n : SIZES) {
+      IASTAppendable reals = plusOf(n, i -> i == 2 ? F.x : F.num(0.5 * i));
+      assertFalse(reals.isUniform(UniformFlags.NUMBER));
+      reals.remove(2);
+      assertTrue(reals.isUniform(UniformFlags.REAL));
+
+      IASTAppendable complexes =
+          plusOf(n, i -> i >= 2 && i <= 3 ? F.stringx("s" + i) : F.complexNum(i, -i));
+      assertFalse(complexes.isUniform(UniformFlags.NUMBER));
+      complexes.removeRange(2, 4);
+      assertTrue(complexes.isUniform(UniformFlags.DOUBLECOMPLEX));
+
+      complexes.removeRange(1, complexes.size());
+      assertFalse(complexes.isUniform());
+    }
+    IASTAppendable two = F.ListAlloc(F.C1, F.C2);
+    two.remove(2);
+    assertTrue(two.isUniform(UniformFlags.INTEGER));
+    two.remove(1);
+    assertFalse(two.isUniform());
+  }
+
+  /** Machine numeric evaluation replaces the arguments one by one; the result is uniform. */
+  @Test
+  void testMachineNumericResultsAreUniform() {
+    ExprEvaluator evaluator = new ExprEvaluator(new EvalEngine(true), true, (short) 100);
+    IAST complexes = (IAST) evaluator.eval("N(Range(40) + 3*I)");
+    assertTrue(complexes.isUniform(UniformFlags.DOUBLECOMPLEX));
+    IAST shortComplexes = (IAST) evaluator.eval("N({1 + I, 2 - I, 3 + 2*I, 1/2 + I})");
+    assertTrue(shortComplexes.isUniform(UniformFlags.DOUBLECOMPLEX));
+    IAST reals = (IAST) evaluator.eval("N(Range(300) / 7)");
+    assertTrue(reals.isUniform(UniformFlags.DOUBLE));
+    IAST mixed = (IAST) evaluator.eval("N(Table(If(OddQ(k), k, k + I), {k, 50}))");
+    assertTrue(mixed.isUniform(UniformFlags.NUMBER));
+    assertFalse(mixed.isUniformAny(UniformFlags.REAL | UniformFlags.COMPLEX));
+  }
+
+  /** A failed set leaves the list and its flags unchanged. */
+  @Test
+  void testFailedSetKeepsFlags() {
+    IASTMutable reals = plusOf(40, i -> F.num(0.5 * i));
+    assertTrue(reals.isUniform(UniformFlags.REAL));
+    assertThrows(IndexOutOfBoundsException.class, () -> reals.set(100, F.ZZ(1)));
+    assertTrue(reals.isUniform(UniformFlags.REAL));
+  }
+
+  /** The uniform rows of a matrix with ignored non-list rows go to the right result rows. */
+  @Test
+  void testUniformRowsAfterIgnoredRows() {
+    IAST matrix = F.List(F.x, F.ListAlloc(F.num(1.5), F.num(2.5)),
+        F.ListAlloc(F.num(3.5), F.num(4.5)));
+    double[][] values = matrix.toDoubleMatrixIgnore();
+    assertEquals(2, values.length);
+    assertEquals(1.5, values[0][0]);
+    assertEquals(2.5, values[0][1]);
+    assertEquals(3.5, values[1][0]);
+    assertEquals(4.5, values[1][1]);
   }
 }

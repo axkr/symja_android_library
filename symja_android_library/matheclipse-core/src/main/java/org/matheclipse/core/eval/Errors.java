@@ -773,7 +773,7 @@ public class Errors {
       "nsmet", "The system cannot be solved with the methods available to `1`.", //
       "nspecnl",
       "Rule specification `1` should be an integer, a List, a pure Boolean function, a String or an Association.", //
-      "nsolc", "There are no points which satisfy the constraints.", //
+      "nsolc", "There are no points that satisfy the constraints.", //
       "nunipf", "`1` is not a univariate pure function.", //
       "nupr", "`1` is not a univariate polynomial with rational number coefficients.", //
       "nvarl", "`1` is not list of variables.", //

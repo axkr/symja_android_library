@@ -7217,7 +7217,7 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
         IAST list = (IAST) row;
         if (list.isUniform(UniformFlags.REAL)) {
           for (int j = 1; j <= dim[1]; j++) {
-            result[i - 1][j - 1] = ((INum) list.get(j)).doubleValue();
+            result[rowIndex][j - 1] = ((INum) list.get(j)).doubleValue();
           }
         } else {
           for (int j = 1; j <= dim[1]; j++) {

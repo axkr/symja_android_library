@@ -15878,6 +15878,37 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTotalCompensatedNestedComplexMixed() {
+    // deeper levels, machine complex numbers and symbolic terms are compensated too
+    check("Total(Table({0.2, 0.2, 0.2}, 5), 2) // InputForm", //
+        "3.0`");
+    check("Total({{3.0, 1.0*^20}, {-1.0*^20}}, 2)", //
+        "3.0");
+    check("Total({{1/4, 0.1}, {0.1, 0.1, {0.1, 0.1, 0.1}}, {0.1, 0.1, 0.1, 0.1}}, Infinity)", //
+        "1.25");
+    check("Total(Table(0.2 + 0.2*I, 15)) // InputForm", //
+        "3.0` + 3.0`*I");
+    check("Total({2.0, x, 1.0*^100, 2.0, y^2, -1.0*^100})", //
+        "4.0+x+y^2");
+    check("Total({1 + I, 0.25, 2/3})", //
+        "1.91667+I*1.0");
+    // the plain sum decides about infinite, overflowing and indeterminate sums
+    check("Total({Infinity, 2.5, x})", //
+        "Infinity+x");
+    check("Total({1.5*^308, 1.5*^308}) // InputForm", //
+        "3`16*^308");
+    check("Total({Indeterminate, 2.5, 1/3})", //
+        "Indeterminate");
+    check("Total({2.5, -2.5, x})", //
+        "x");
+    // lists are threaded over as before
+    check("Total({{0.5, 1.5}, {2.5, 3.5}})", //
+        "{3.0,5.0}");
+    check("Total({{{0.5, 1.5}}, {{2.5, 3.5}}}, 2)", //
+        "{3.0,5.0}");
+  }
+
+  @Test
   public void testKendallTauTest() {
     check(
         "{KendallTau({4, 1, 3, 2, 6, 5}, {3, 2, 1, 5, 4, 6}), "
@@ -17503,7 +17534,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // message LinearOptimization: The problem is unbounded.
     check("LinearOptimization({1, 1}, {{{1, -1}}, {0}})", //
         "{Indeterminate,Indeterminate}");
-    // message LinearOptimization: There are no points which satisfy the constraints.
+    // message LinearOptimization: There are no points that satisfy the constraints.
     check("LinearOptimization({1, 1}, {{{1, 0}, {-1, 0}}, {-3, 1}})", //
         "{Indeterminate,Indeterminate}");
   }

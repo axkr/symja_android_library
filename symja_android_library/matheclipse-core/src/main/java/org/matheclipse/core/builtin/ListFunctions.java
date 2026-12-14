@@ -44,7 +44,6 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
-import org.matheclipse.core.eval.util.CompensatedSum;
 import org.matheclipse.core.eval.util.ISequence;
 import org.matheclipse.core.eval.util.Iterator;
 import org.matheclipse.core.eval.util.LevelSpec;
@@ -61,6 +60,7 @@ import org.matheclipse.core.expression.DefaultDict;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.RealNumberComparison;
 import org.matheclipse.core.expression.S;
@@ -89,6 +89,7 @@ import org.matheclipse.core.interfaces.IIterator;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumericArray;
 import org.matheclipse.core.interfaces.IPatternObject;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISparseArray;
@@ -10206,7 +10207,7 @@ public final class ListFunctions {
       // dataset itself - see IASTDataset#normalizeDataset
       arg1 = IASTDataset.normalizeDataset(arg1);
       if (arg1.isList() && (ast.isAST1() || ast.arg2().isOne())) {
-        IExpr machineSum = compensatedSum((IAST) arg1);
+        IExpr machineSum = compensatedSum((IAST) arg1, engine);
         if (machineSum.isPresent()) {
           return machineSum;
         }
@@ -10224,6 +10225,10 @@ public final class ListFunctions {
           }
           IASTAppendable sum = F.PlusAlloc(16);
           totalElements(arg1, n, sum);
+          IExpr machineSum = compensatedSum(sum, engine);
+          if (machineSum.isPresent()) {
+            return machineSum;
+          }
           return engine.evaluate(sum);
         }
       }
@@ -10263,35 +10268,73 @@ public final class ListFunctions {
     }
 
     /**
-     * The sum of a list of real machine numbers with Neumaier's compensated summation, which
-     * carries the rounding error of every addition along: <code>Total(Table(0.1, 10))</code> is
-     * <code>1.0</code>, where adding the elements one after the other gives
-     * <code>0.9999999999999999</code>.
+     * The sum of the terms <code>terms.get(1), ..., terms.get(argSize)</code> with the machine
+     * numbers added by Neumaier's compensated summation, which carries the rounding error of every
+     * addition along: <code>Total(Table(0.1, 10))</code> is <code>1.0</code>, where adding the
+     * elements one after the other gives <code>0.9999999999999999</code>. Real and imaginary parts
+     * of machine complex numbers are summed separately, exact numbers stay exact until they meet
+     * the machine sum, and the terms which aren't numbers are added to it with <code>Plus</code>.
      *
-     * @return {@link F#NIL} if the list has less than two elements or one which is not a real
-     *         machine number
+     * @param terms the terms; the head is ignored
+     * @return {@link F#NIL} if there are less than two terms, no machine number, an arbitrary
+     *         precision number, a term which <code>Plus</code> threads over (a list, association,
+     *         sparse or numeric array), or if the machine sum is infinite or NaN: the plain sum
+     *         knows what to do with them
      */
-    private static @AllowNIL IExpr compensatedSum(IAST list) {
-      final int size = list.argSize();
+    private static @AllowNIL IExpr compensatedSum(IAST terms, EvalEngine engine) {
+      final int size = terms.argSize();
       if (size < 2) {
         return F.NIL;
       }
+      boolean hasMachineNumber = false;
       for (int i = 1; i <= size; i++) {
-        IExpr element = list.get(i);
-        if (!(element instanceof Num) || !element.isMachineNumber()) {
+        IExpr term = terms.get(i);
+        if (term.isNumber()) {
+          if ((term instanceof Num || term instanceof ComplexNum) && term.isMachineNumber()) {
+            hasMachineNumber = true;
+          } else if (!term.isExactNumber()) {
+            return F.NIL;
+          }
+        } else if (term.isListOrAssociation() || term.isSparseArray() || term.isNumericArray()) {
           return F.NIL;
         }
       }
-      final CompensatedSum compensatedSum = new CompensatedSum();
-      for (int i = 1; i <= size; i++) {
-        compensatedSum.add(((Num) list.get(i)).doubleValue());
-      }
-      final double sum = compensatedSum.value();
-      if (!Double.isFinite(sum)) {
-        // overflow, or infinite and NaN elements: the plain sum knows what to do with them
+      if (!hasMachineNumber) {
         return F.NIL;
       }
-      return F.num(sum);
+      final NumberAccumulator accumulator = NumberAccumulator.sum(F.PlusAlloc(4), false);
+      for (int i = 1; i <= size; i++) {
+        accumulator.add(terms.get(i));
+      }
+      final INumber number = accumulator.number();
+      if (!isFiniteMachineNumber(number)) {
+        return F.NIL;
+      }
+      final IExpr result = accumulator.result();
+      if (accumulator.isNumeric()) {
+        return result;
+      }
+      try {
+        return engine.evaluate(result);
+      } catch (RuntimeException rex) {
+        // like the plain sum: an error in Plus is reported by Total, which stays unevaluated
+        Errors.rethrowsInterruptException(rex);
+        Errors.printMessage(S.Total, rex, engine);
+        return F.NIL;
+      }
+    }
+
+    /** <code>true</code> for a machine number with finite real and imaginary parts. */
+    private static boolean isFiniteMachineNumber(INumber number) {
+      if (number instanceof Num) {
+        return Double.isFinite(((Num) number).doubleValue());
+      }
+      if (number instanceof ComplexNum) {
+        return Double.isFinite(((ComplexNum) number).getRealPart())
+            && Double.isFinite(((ComplexNum) number).getImaginaryPart());
+      }
+      // an arbitrary precision number
+      return false;
     }
 
     /**

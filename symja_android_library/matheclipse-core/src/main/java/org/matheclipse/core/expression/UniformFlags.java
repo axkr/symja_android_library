@@ -79,6 +79,38 @@ public final class UniformFlags {
   }
 
   /**
+   * The accumulated type flags of a list after one of its arguments was replaced.
+   * <p>
+   * The flags are the AND of the flags of all arguments. If the new argument has no flag which the
+   * list lacks, the AND is exactly the flags of the new argument. Otherwise the replaced argument
+   * may have been the only one without such a flag, and only a new count over the arguments can
+   * tell: a list of machine numbers in which one element is replaced by <code>Sin(x)</code> and
+   * then by a machine number again is uniform again.
+   *
+   * @param current the accumulated type flags of the list before the replacement
+   * @param argFlags the type flags of the new argument
+   * @return the new accumulated type flags of the list or {@link #UNKNOWN} if they have to be
+   *         counted again
+   */
+  static int replace(int current, int argFlags) {
+    if (current == UNKNOWN) {
+      return UNKNOWN;
+    }
+    return (argFlags & ~current) == 0 ? argFlags : UNKNOWN;
+  }
+
+  /**
+   * The accumulated type flags of a list after arguments or the head were removed.
+   *
+   * @param sizeAfter the size of the list (including the head) after the removal
+   * @return {@link #NONE} if no argument is left, otherwise {@link #UNKNOWN}: a removed argument
+   *         may have been the only one without some flag
+   */
+  static int remove(int sizeAfter) {
+    return sizeAfter <= 1 ? NONE : UNKNOWN;
+  }
+
+  /**
    * Get the type mask of the arguments which can never be equal to the given <code>expr</code>.
    * <p>
    * A mask is only derived for the expressions which
