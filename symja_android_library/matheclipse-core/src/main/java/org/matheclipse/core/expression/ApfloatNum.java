@@ -2599,9 +2599,9 @@ public class ApfloatNum implements INum {
   @Override
   public IInexactNumber log() {
     if (isNegative()) {
-      return ApcomplexNum.valueOf(h().log(apcomplexValue()));
+      return ApcomplexNum.valueOf(PrecisionLoss.logarithm(h().log(apcomplexValue())));
     }
-    return valueOf(h().log(fApfloat));
+    return valueOf(PrecisionLoss.logarithm(h().log(fApfloat)));
   }
 
   @Override

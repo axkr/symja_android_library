@@ -1175,11 +1175,15 @@ public final class N extends AbstractCoreFunctionEvaluator {
                 && previous instanceof INumber && result.isInexactNumber() && !result.isZero()) {
               // a periodic function lost digits: those in which the last two evaluations agree
               result = agreedDigits((INumber) previous, (INumber) result, precision);
-            } else if (result.isNumber() && result.isZero()) {
+            } else if (result.isNumber() && (result.isZero() || lost >= working)) {
               // zero to the accuracy which was reached: the digits of the precision on terms near
-              // 10^20 leave an error near 10^(20-precision)
-              result = ApfloatNum.zero(TERM_SCALE_DEPTH.get()[0] > 0 ? maxPrecision
-                  : maxPrecision - termScale(expr, engine));
+              // 10^20 leave an error near 10^(20-precision). An operand which lost every digit,
+              // Log(1 + 3^-256) with 76 digits, leaves a result with the digits above that error,
+              // none if it is no larger than the error.
+              final double accuracy = TERM_SCALE_DEPTH.get()[0] > 0 ? maxPrecision
+                  : maxPrecision - termScale(expr, engine);
+              result = result.isZero() ? ApfloatNum.zero(accuracy)
+                  : toAccuracy((INumber) result, accuracy, precision);
             }
           }
         } else {
@@ -1283,6 +1287,23 @@ public final class N extends AbstractCoreFunctionEvaluator {
       return ((IAST) expr).forAll(N::isGaussianIntegerArithmetic);
     }
     return false;
+  }
+
+  /**
+   * A result with the digits above an absolute error of <code>10^-accuracy</code>, at most the
+   * precision; a zero of that accuracy if it has none.
+   */
+  private static IExpr toAccuracy(INumber result, final double accuracy, final long precision) {
+    final Apcomplex y = result.apcomplexValue();
+    if (accuracy + log10Abs(y) < 1.0) {
+      return ApfloatNum.zero(accuracy);
+    }
+    if (y.imag().signum() == 0) {
+      final long digits = (long) Math.floor(accuracy + log10Abs(y));
+      return digits >= precision ? result : ApfloatNum.valueOf(y.real().precision(digits));
+    }
+    return ApcomplexNum.valueOf(new Apcomplex(agreedPart(y.real(), accuracy, precision),
+        agreedPart(y.imag(), accuracy, precision)));
   }
 
   /** A zero of the size of a number of which no digit is known; below 1 for a bounded function. */

@@ -3241,17 +3241,17 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ApfloatArg(Apfloat arg1) {
-      return F.num(ApfloatMath.log(arg1));
+      return F.num(PrecisionLoss.logarithm(ApfloatMath.log(arg1)));
     }
 
     @Override
     public IExpr e1ApcomplexArg(Apcomplex arg1) {
-      return F.complexNum(ApcomplexMath.log(arg1));
+      return F.complexNum(PrecisionLoss.logarithm(ApcomplexMath.log(arg1)));
     }
 
     @Override
     public IExpr e1DblArg(final INum arg1) {
-      return Num.valueOf(Math.log(arg1.getRealPart()));
+      return Num.valueOf(PrecisionLoss.machineLogarithm(Math.log(arg1.getRealPart())));
     }
 
     @Override

@@ -145,6 +145,27 @@ public final class PrecisionLoss {
     }
   }
 
+  /**
+   * Report the digits which a logarithm of a machine number loses near <code>1</code>, while
+   * {@link #startMachine(EvalEngine)} tracks them: those which its value has after the radix
+   * point, all of them for a value <code>0.0</code>, the logarithm of a rounded <code>1.0</code>.
+   *
+   * @param result the logarithm, or the absolute value of a complex logarithm
+   * @return <code>result</code>
+   */
+  public static double machineLogarithm(double result) {
+    final EvalEngine engine = EvalEngine.get();
+    if (engine.fMachineLoss < 0L || !Double.isFinite(result)) {
+      return result;
+    }
+    final long digits =
+        result == 0.0 ? TOTAL : -(long) Math.floor(Math.log10(Math.abs(result)));
+    if (digits >= THRESHOLD && digits > engine.fMachineLoss) {
+      engine.fMachineLoss = digits;
+    }
+    return result;
+  }
+
   /** The binary digits a machine sum has to lose before it is reported: two decimal digits. */
   private static final int MACHINE_THRESHOLD_BITS = 7;
 
@@ -268,6 +289,41 @@ public final class PrecisionLoss {
         }
       }
     }
+    return result;
+  }
+
+  /**
+   * Report the digits which a logarithm loses near <code>1</code>: those which its value has after
+   * the radix point, <code>Log(1 + 10^-20)</code> keeps 20 digits fewer than its argument. A
+   * value <code>0</code> is a logarithm of a rounded <code>1</code>, all digits are lost.
+   *
+   * @param result the logarithm
+   * @return <code>result</code>
+   */
+  public static Apcomplex logarithm(Apcomplex result) {
+    if (result.isZero()) {
+      report(TOTAL);
+    } else {
+      final long scale = result.imag().signum() == 0 ? result.real().scale()
+          : result.real().signum() == 0 ? result.imag().scale()
+              : Math.max(result.real().scale(), result.imag().scale());
+      final long digits = 1L - scale;
+      if (digits >= THRESHOLD) {
+        report(digits);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Report the digits which a logarithm of a real number loses near <code>1</code>, see
+   * {@link #logarithm(Apcomplex)}.
+   *
+   * @param result the logarithm
+   * @return <code>result</code>
+   */
+  public static Apfloat logarithm(Apfloat result) {
+    logarithm((Apcomplex) result);
     return result;
   }
 
