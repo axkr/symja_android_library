@@ -35,7 +35,7 @@ public final class ContextPath implements Iterable<Context> {
     cp.fContextMap.put(Context.GLOBAL_CONTEXT_NAME, global);
     cp.fContext = global;
     cp.fPackages = initialPackages();
-    cp.fContextAliases = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
+    cp.fContextAliases = new ContextAliases();
     return cp;
   }
 
@@ -63,7 +63,36 @@ public final class ContextPath implements Iterable<Context> {
    * though the full context had been written: <code>a`x</code> is <code>A`x</code>. Shared like
    * {@link #fPackages}.
    */
-  private Map<String, String> fContextAliases;
+  private ContextAliases fContextAliases;
+
+  /**
+   * The alias table shared by a path and its copies. The table is private to this holder, which
+   * locks itself for every access.
+   */
+  private static final class ContextAliases {
+    private final Map<String, String> aliases = new java.util.LinkedHashMap<>();
+
+    synchronized void put(String alias, String contextName) {
+      aliases.put(alias, contextName);
+    }
+
+    synchronized String get(String alias) {
+      return aliases.get(alias);
+    }
+
+    synchronized boolean isEmpty() {
+      return aliases.isEmpty();
+    }
+
+    synchronized Map<String, String> copy() {
+      return new java.util.LinkedHashMap<>(aliases);
+    }
+
+    synchronized void replaceAll(Map<String, String> newAliases) {
+      aliases.clear();
+      aliases.putAll(newAliases);
+    }
+  }
 
   private Context fContext;
 
@@ -91,9 +120,7 @@ public final class ContextPath implements Iterable<Context> {
   public ContextPath(Context context, ContextPath outer) {
     fContextMap = outer == null ? new HashMap<>(17) : new HashMap<>(outer.fContextMap);
     fPackages = outer == null ? initialPackages() : outer.fPackages;
-    fContextAliases = outer == null
-        ? java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>())
-        : outer.fContextAliases;
+    fContextAliases = outer == null ? new ContextAliases() : outer.fContextAliases;
     path.add(context);
     path.add(Context.SYSTEM);
     fContextMap.put(Context.SYSTEM.getContextName(), Context.SYSTEM);
@@ -407,17 +434,12 @@ public final class ContextPath implements Iterable<Context> {
 
   /** The aliases in force, for <code>$ContextAliases</code>. */
   public Map<String, String> contextAliases() {
-    synchronized (fContextAliases) {
-      return new java.util.LinkedHashMap<>(fContextAliases);
-    }
+    return fContextAliases.copy();
   }
 
   /** Replace every alias, for a fresh <code>$ContextAliases</code> assignment. */
   public void setContextAliases(Map<String, String> aliases) {
-    synchronized (fContextAliases) {
-      fContextAliases.clear();
-      fContextAliases.putAll(aliases);
-    }
+    fContextAliases.replaceAll(aliases);
   }
 
   /**

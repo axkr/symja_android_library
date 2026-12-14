@@ -563,7 +563,7 @@ public final class MatrixDecompositionFunctions {
         return F.NIL;
       }
       final int n = a.length;
-      if (n % 2 == 1) {
+      if ((n & 1) != 0) {
         return F.C0;
       }
       IExpr pf = F.C1;

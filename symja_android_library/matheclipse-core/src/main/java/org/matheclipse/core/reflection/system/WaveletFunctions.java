@@ -710,7 +710,7 @@ public class WaveletFunctions {
     }
     int n = wave.first().toIntDefault();
     int m = wave.second().toIntDefault();
-    if (n < 1 || m < 1 || n > 9 || m > 9 || (n + m) % 2 != 0) {
+    if (n < 1 || m < 1 || n > 9 || m > 9 || ((n + m) & 1) != 0) {
       return null;
     }
     return new int[] {n, m};

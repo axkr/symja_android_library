@@ -5594,7 +5594,7 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
    */
   private static @AllowNIL IExpr infiniteComparison(IExpr expr, IAST variables, boolean reals,
       EvalEngine engine) {
-    if (expr.isAST(S.Inequality) && expr.argSize() >= 5 && expr.argSize() % 2 == 1
+    if (expr.isAST(S.Inequality) && expr.argSize() >= 5 && (expr.argSize() & 1) != 0
         && ((IAST) expr).exists(x -> x.isInfinity() || x.isNegativeInfinity())) {
       final IAST chain = (IAST) expr;
       IASTAppendable and = F.ast(S.And, chain.argSize() / 2);

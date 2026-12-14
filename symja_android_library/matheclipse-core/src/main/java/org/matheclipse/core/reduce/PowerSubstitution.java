@@ -200,7 +200,7 @@ public final class PowerSubstitution {
       return F.NIL;
     }
     IExpr exponent = F.QQ(1, g);
-    if (g % 2 == 1) {
+    if ((g & 1) != 0) {
       // increasing: the real g-th root keeps the sign
       IExpr root = sign >= 0 ? F.Power(c, exponent) : F.Negate(F.Power(F.Negate(c), exponent));
       return F.binaryAST2(head, x, engine.evaluate(root));

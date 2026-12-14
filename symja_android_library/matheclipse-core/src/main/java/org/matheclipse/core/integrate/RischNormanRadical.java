@@ -527,7 +527,7 @@ final class RischNormanRadical {
         }
         root.append(sqrt);
       } else {
-        if (exponent % 2 != 0) {
+        if ((exponent & 1) != 0) {
           return F.NIL;
         }
         root.append(F.Power(factor, F.ZZ(exponent / 2)));

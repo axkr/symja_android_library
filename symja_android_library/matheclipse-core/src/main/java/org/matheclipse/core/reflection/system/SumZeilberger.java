@@ -550,7 +550,7 @@ final class SumZeilberger {
       // (Gamma(x)/Gamma(x+d))^exponent
       shift.append(F.Power(Sum.gammaShiftRatio(x, d, engine), F.ZZ(-exponent)));
     }
-    if (reflected % 2 != 0) {
+    if ((reflected & 1) != 0) {
       g.append(F.Power(F.CN1, n));
     }
     IExpr gForm = engine.evaluate(g);

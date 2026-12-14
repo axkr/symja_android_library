@@ -4843,7 +4843,7 @@ public final class Arithmetic {
      */
     private static int integerPowerBits(final double x, final long n) {
       final double power = Math.pow(x, n);
-      if ((Double.isFinite(power) && Math.abs(power) >= Double.MIN_NORMAL) || n % 2 != 0) {
+      if ((Double.isFinite(power) && Math.abs(power) >= Double.MIN_NORMAL) || (n & 1) != 0) {
         return ApfloatNum.MACHINE_BITS;
       }
       return Math.max(1, integerPowerBits(x, n / 2) - 1);
