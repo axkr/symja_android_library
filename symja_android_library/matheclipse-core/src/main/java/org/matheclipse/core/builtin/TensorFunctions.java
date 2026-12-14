@@ -1950,11 +1950,14 @@ public class TensorFunctions {
    *
    * @return the dimensions list, or {@link F#NIL} if the shape is not known
    */
-  private static IExpr dimensionsUnderAssumptions(IAST ast, IExpr tensor, EvalEngine engine) {
+  private static @AllowNIL IExpr dimensionsUnderAssumptions(IAST ast, IExpr tensor, EvalEngine engine) {
     IAssumptions oldAssumptions = engine.getAssumptions();
     OptionArgs options = null;
     if (ast.size() > 2) {
       options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+      if (options.isUnknownOption()) {
+        return F.NIL;
+      }
     }
     try {
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
@@ -2035,6 +2038,9 @@ public class TensorFunctions {
       IExpr sameTest = S.SameQ;
       if (ast.size() > 2) {
         options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
         IExpr option = options.getOption(S.SameTest);
         if (option.isPresent()) {
           sameTest = option;

@@ -149,13 +149,13 @@ public class ImageDataOptionsTest extends AbstractTestCase {
         "ImageData(Image(Dimensions: 2,1 Transparency: 1),DataReversed->7)");
   }
 
-  /** An unknown option is reported, and the pixels are still handed back. */
+  /** An unknown option is reported, and the call stays unevaluated. */
   @Test
-  public void anUnknownOptionIsReportedAndTheDataStillComesBack() {
-    check("ImageData(Image({{0.0,1.0}}),Bogus->1)=={{0.0,1.0}}", //
-        "True");
-    check("ImageData(Image({{0.0,1.0}}),\"Byte\",Bogus->1)=={{0,255}}", //
-        "True");
+  public void anUnknownOptionIsReportedAndTheCallStaysUnevaluated() {
+    check("ImageData(Image({{0.0,1.0}}),Bogus->1)", //
+        "ImageData(Image(Dimensions: 2,1 Transparency: 1),bogus->1)");
+    check("ImageData(Image({{0.0,1.0}}),\"Byte\",Bogus->1)", //
+        "ImageData(Image(Dimensions: 2,1 Transparency: 1),Byte,bogus->1)");
   }
 
   @Test

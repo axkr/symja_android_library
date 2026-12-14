@@ -4,6 +4,7 @@ import static org.matheclipse.core.expression.F.ReplaceAll;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.OptionsPattern;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -17,6 +18,18 @@ import org.matheclipse.core.interfaces.ISymbol;
  */
 public class OptionArgs {
   public static final OptionArgs DUMMY_OPTIONS_ARGS = new OptionArgs();
+
+  /** The names which the function declares, <code>null</code> if it isn't a built-in function. */
+  private OptionTable fOptionTable;
+
+  /** The owner of the message for an unknown option, <code>null</code> if none is printed. */
+  private ISymbol fReportHead;
+
+  /** The call in which an unknown option is reported. */
+  private IAST fReportAST;
+
+  /** Whether the invalid position is an unknown option whose message was printed. */
+  private boolean fUnknownOptionReported;
 
   public static OptionArgs createOptionArgs(IAST ast, EvalEngine engine) {
     final OptionArgs options = new OptionArgs(ast.topHead(), ast, ast.size() - 1, engine, false);
@@ -35,7 +48,10 @@ public class OptionArgs {
           if (option == S.$Assumptions) {
             assumptionExpr = S.$Assumptions.assignedValue();
             if (assumptionExpr == null) {
-              assumptionExpr = F.NIL;
+              // no global assumptions: the argument at the position holds them, if it isn't an
+              // option itself
+              assumptionExpr = position > 0 && ast.size() > position
+                  && !ast.get(position).isRuleAST() ? ast.get(position) : F.NIL;
             }
           } else {
             assumptionExpr = option;
@@ -134,9 +150,33 @@ public class OptionArgs {
    */
   public OptionArgs(final ISymbol symbol, final IAST currentOptionsList, final int startIndex,
       final EvalEngine engine, boolean evaluate) {
+    this(symbol, currentOptionsList, startIndex, engine, evaluate, true);
+  }
+
+  /**
+   * Construct the <i>Options</i> of a function call.
+   *
+   * @param symbol the options symbol for determining &quot;default option values&quot;
+   * @param currentOptionsList the AST where the option could be defined starting at position <code>
+   *     startIndex</code>
+   * @param startIndex the index from which to look for options defined in <code>currentOptionsList
+   *     </code>
+   * @param engine the evaluation engine
+   * @param evaluate do an extra evaluation step for each potential option argument
+   * @param reportUnknownOption print the message <code>optx</code> for a rule whose name is none of
+   *        the options which <code>symbol</code> declares; <code>false</code> where the call was
+   *        checked before, as in the formatting of an evaluated number form
+   */
+  public OptionArgs(final ISymbol symbol, final IAST currentOptionsList, final int startIndex,
+      final EvalEngine engine, boolean evaluate, boolean reportUnknownOption) {
     fEngine = engine;
     evalDefaultOptions(symbol);
     this.fCurrentOptionsList = F.NIL;
+    fOptionTable = OptionTable.of(symbol);
+    if (reportUnknownOption) {
+      fReportHead = symbol;
+      fReportAST = currentOptionsList;
+    }
 
     if (currentOptionsList.isPresent() && startIndex < currentOptionsList.size()) {
       int size = currentOptionsList.size();
@@ -178,11 +218,11 @@ public class OptionArgs {
         IExpr arg = currentOptionsList.get(i);
         arg = evaluate ? engine.evaluate(arg) : arg;
         if (arg.isRule()) {
-          this.fCurrentOptionsList.append(arg);
+          this.fCurrentOptionsList.append(declaredName((IAST) arg));
         } else if (arg.isListOfRules(false)) {
           IAST listOfRules = (IAST) arg;
           for (int j = 1; j < listOfRules.size(); j++) {
-            this.fCurrentOptionsList.append(listOfRules.get(j));
+            this.fCurrentOptionsList.append(declaredName((IAST) listOfRules.get(j)));
           }
         }
       }
@@ -266,26 +306,56 @@ public class OptionArgs {
     }
   }
 
+  /**
+   * The rule with the declared symbol as its name, if the option is named by a string:
+   * <code>"Modulus" -&gt; 3</code> is read as <code>Modulus -&gt; 3</code>.
+   */
+  private IExpr declaredName(IAST rule) {
+    if (fOptionTable != null && rule.first().isString()) {
+      int position = fOptionTable.indexOf(rule.first());
+      if (position >= 0) {
+        return rule.setAtCopy(1, fOptionTable.name(position));
+      }
+    }
+    return rule;
+  }
+
   private boolean checkOptionRule(int i, IAST rule) {
     if (fDefaultOptionsList.isPresent()) {
-      if (fDefaultOptionsList.exists(x -> x.first().equals(rule.first()))) {
+      // the table holds the names declared at start-up, the list the ones set since
+      if ((fOptionTable != null && fOptionTable.contains(rule.first()))
+          || fDefaultOptionsList.exists(x -> x.first().equals(rule.first()))) {
         return true;
       }
       fInvalidPosition = i;
+      if (fReportHead != null) {
+        // Unknown option `1` in `2`.
+        Errors.printUnknownOption(fReportHead, rule, fReportAST, fEngine);
+        fUnknownOptionReported = true;
+      }
       return false;
     }
     return true;
   }
 
   /**
-   * Evaluate {@link F#Options(IExpr)} for the <code>symbol</code> to determine the List of
-   * pre-defined default options.
+   * Read the list of default options which is stored for <code>symbol</code> as
+   * <code>Options(symbol)</code>. The stored list is read directly, without an evaluation of
+   * <code>Options(symbol)</code>.
    *
    * @param symbol
    */
   private void evalDefaultOptions(final ISymbol symbol) {
-    final IExpr temp = fEngine.evaluate(F.Options(symbol));
-    fDefaultOptionsList = temp.isList() && temp.size() > 1 ? (IAST) temp : F.NIL;
+    final IAST temp = OptionsPattern.optionsList(symbol, false);
+    fDefaultOptionsList = temp.isList() && temp.size() > 1 ? temp : F.NIL;
+  }
+
+  /**
+   * Whether the message for an unknown option was printed while the options were read. The call
+   * stays unevaluated then.
+   */
+  public boolean isUnknownOption() {
+    return fUnknownOptionReported;
   }
 
   public IASTAppendable getCurrentOptionsList() {
@@ -419,6 +489,10 @@ public class OptionArgs {
   public boolean isInvalidPosition(IAST ast, int greaterThanPositon) {
     int invalidPosition = getInvalidPosition();
     if (invalidPosition > greaterThanPositon) {
+      if (fUnknownOptionReported) {
+        // the unknown option at this position was reported already
+        return true;
+      }
       // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
       // rule or a list of rules.
       Errors.printMessage(ast.topHead(), "nonopt",
@@ -464,6 +538,10 @@ public class OptionArgs {
    * @return
    */
   public IAST printNonopt(IAST ast, int optionPosition, EvalEngine engine) {
+    if (fUnknownOptionReported) {
+      // the unknown option at this position was reported already
+      return F.NIL;
+    }
     // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule or
     // a list of rules.
     return Errors.printMessage(ast.topHead(), "nonopt",

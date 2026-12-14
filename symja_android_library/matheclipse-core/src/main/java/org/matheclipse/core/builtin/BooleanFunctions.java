@@ -5024,6 +5024,9 @@ public final class BooleanFunctions {
           userDefinedVariables = ast.arg2().makeList();
           if (argSize > 2) {
             final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+            if (options.isUnknownOption()) {
+              return F.NIL;
+            }
             IExpr optionMethod = options.getOption(S.Method);
             if (optionMethod.isString()) {
               method = optionMethod.toString();
@@ -5055,6 +5058,11 @@ public final class BooleanFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.Method, S.Automatic)));
     }
   }
 
@@ -5099,7 +5107,7 @@ public final class BooleanFunctions {
 
   private static final class SatisfiableQ extends AbstractFunctionEvaluator implements IPredicate {
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IASTMutable userDefinedVariables;
       IExpr arg1 = ast.arg1();
 
@@ -5114,6 +5122,9 @@ public final class BooleanFunctions {
           }
           if (ast.size() > 3) {
             final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+            if (options.isUnknownOption()) {
+              return F.NIL;
+            }
             IExpr optionMethod = options.getOption(S.Method);
             if (optionMethod.isString()) {
               method = optionMethod.toString();
@@ -5138,6 +5149,11 @@ public final class BooleanFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.Method, S.Automatic)));
     }
 
     private static @AllowNIL IExpr logicNGSatisfiableQ(IExpr arg1) {

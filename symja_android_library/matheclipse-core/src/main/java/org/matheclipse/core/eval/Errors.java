@@ -1240,6 +1240,23 @@ public class Errors {
   }
 
   /**
+   * Print the message <code>optx</code> for an option which the function doesn't have: Unknown
+   * option `1` in `2`.
+   *
+   * @param head the function which owns the message
+   * @param option the rule <code>name -&gt; value</code> with the unknown name, or the name; the
+   *        message shows the name
+   * @param ast the call which holds the option
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printUnknownOption(ISymbol head, IExpr option, IAST ast,
+      EvalEngine engine) {
+    IExpr name = option.isRuleAST() ? option.first() : option;
+    // Unknown option `1` in `2`.
+    return printMessage(head, "optx", F.list(name, ast), engine);
+  }
+
+  /**
    * Format a message according to the shortcut from the {@link #MESSAGES} array and print it to the
    * error stream with the <code>engine.printMessage()</code>method.
    *

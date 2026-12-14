@@ -692,10 +692,13 @@ public class AssumptionFunctions {
   private static class Refine extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       OptionArgs options = null;
       if (ast.size() > 2) {
         options = new OptionArgs(S.Refine, ast, 2, engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
       }
       final IAssumptions assumptions;
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);

@@ -30,6 +30,13 @@ import org.matheclipse.core.interfaces.ISymbol;
 public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
 
   /**
+   * The number of arguments which
+   * {@link #determineOptions(IExpr[], IAST, int, int[], IBuiltInSymbol[], EvalEngine)} returns
+   * after it printed the message for an unknown option: the call stays unevaluated.
+   */
+  public static final int UNKNOWN_OPTION = -1;
+
+  /**
    * Determine the options only from the last arguments of <code>ast</code>. Possibly additional
    * options are <code>null</code> if no matching option is found in the arguments of the <code>ast
    * </code>.
@@ -65,9 +72,14 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
 
     int counter = 0;
     boolean evaled = true;
+    // the scan runs from the last argument to the first, so this ends as the first unknown option
+    IExpr unknownOption = null;
     IAST listOfRules;
     // an empty list past the last positional argument is read even when every option is set
+    // a rule past the last positional argument is read even when every option is set, so that an
+    // unknown option in front of the known ones is found
     while (argSize > minNumberOfArgs && evaled && (counter < optionSymbol.length
+        || (argSize > maxNumberOfArgs && ast.get(argSize).isRuleAST())
         || (isEmptyOptionList(ast.get(argSize), argSize, maxNumberOfArgs,
             emptyOptionListPosition)))) {
       IExpr arg = ast.get(argSize);
@@ -82,7 +94,7 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
       if (arg.isRule() || arg.isAST(S.RuleDelayed, 3)) {
         evaled = false;
         for (int i = 0; i < optionSymbol.length; i++) {
-          if (optionSymbol[i].equals(arg.first())) {
+          if (isOptionName(optionSymbol[i], arg.first())) {
             options[i] = arg.second();
             argSize--;
             counter++;
@@ -94,34 +106,43 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
           // This argument sits past the last positional one, so it cannot be anything but an
           // option, and stopping here would leave every option written in front of it unread -
           // the function would then be reported as called with too many arguments because of one
-          // misspelled option name. Report the name and carry on instead.
-          // Unknown option `1` in `2`.
-          Errors.printMessage(ast.topHead(), "optx", F.list(arg, ast.topHead()), engine);
+          // misspelled option name. Note the name and carry on instead.
+          unknownOption = arg;
           argSize--;
           evaled = true;
         }
       } else if (arg.isList() && !arg.isEmptyList()
           && (listOfRules = optionRules((IAST) arg)).isPresent()) {
         boolean listUsed = false;
+        IExpr unknownRule = null;
         for (int j = 1; j < listOfRules.size(); j++) {
           IAST rule = (IAST) listOfRules.get(j);
-          evaled = false;
           if (!rule.isRuleAST()) {
             // an empty list inside of the list of rules
             continue;
           }
+          boolean known = false;
           for (int i = 0; i < optionSymbol.length; i++) {
-            if (optionSymbol[i].equals(rule.first())) {
+            if (isOptionName(optionSymbol[i], rule.first())) {
               options[i] = rule.second();
               counter++;
-              evaled = true;
+              known = true;
               listUsed = true;
               break;
             }
           }
+          if (!known && unknownRule == null) {
+            unknownRule = rule;
+          }
         }
-        if (listUsed) {
-          // the list is one argument, however many options it sets
+        // a list which sets an option, or which sits past the last positional argument, is a list
+        // of options: a name in it which the function doesn't have is an unknown option, and the
+        // list is one argument, however many options it sets
+        evaled = listUsed || argSize > maxNumberOfArgs;
+        if (evaled) {
+          if (unknownRule != null) {
+            unknownOption = unknownRule;
+          }
           argSize--;
         }
       } else if (isEmptyOptionList(arg, argSize, maxNumberOfArgs, emptyOptionListPosition)) {
@@ -133,7 +154,20 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
         break;
       }
     }
+    if (unknownOption != null) {
+      // the first unknown option is reported and the call stays unevaluated
+      Errors.printUnknownOption(ast.topHead(), unknownOption, ast, engine);
+      return UNKNOWN_OPTION;
+    }
     return argSize;
+  }
+
+  /**
+   * Whether <code>name</code> is the option <code>optionSymbol</code>, given as the symbol or as a
+   * string with the name of the symbol.
+   */
+  private static boolean isOptionName(IBuiltInSymbol optionSymbol, IExpr name) {
+    return org.matheclipse.core.eval.util.OptionTable.isName(optionSymbol, name);
   }
 
   /**
@@ -269,6 +303,9 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
       IBuiltInSymbol[] optionSymbol, int emptyOptionListPosition, EvalEngine engine) {
     argSize = determineArgumentOptions(options, ast, argSize, expectedArgSize, optionSymbol,
         emptyOptionListPosition, engine);
+    if (argSize == UNKNOWN_OPTION) {
+      return UNKNOWN_OPTION;
+    }
 
     determineDefaultOptions(options, ast, optionSymbol, engine);
     return argSize;

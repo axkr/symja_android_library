@@ -6759,8 +6759,12 @@ public final class ListFunctions {
       }
       IExpr heads = F.NIL;
       if (end < ast.size()) {
-        final OptionArgs options = OptionArgs.createOptionArgs(ast, engine);
-        if (options != null) {
+        final OptionArgs options =
+            new OptionArgs(ast.topHead(), ast, ast.size() - 1, engine, false);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
+        if (options.getInvalidPosition() != ast.argSize()) {
           heads = options.getOption(S.Heads);
         }
         if (heads.isPresent() && !heads.isTrue() && !heads.isFalse()) {
@@ -7876,6 +7880,9 @@ public final class ListFunctions {
       int maxIterations = -1;
       if (ast.isAST3()) {
         final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
         maxIterations = options.getOptionMaxIterations(S.MaxIterations);
         if (F.isNotPresent(maxIterations)) {
           return F.NIL;

@@ -1462,7 +1462,10 @@ public class PolynomialFunctions {
       if (ast.size() > 3) {
         exprTermOrder = termOrderOf(ast.arg3());
         if (exprTermOrder == null) {
-          final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+          final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+          if (options.isInvalidPosition()) {
+            return F.NIL;
+          }
           IExpr option = options.getOption(S.Modulus);
           if (option.isInteger()) {
             try {
@@ -1523,6 +1526,11 @@ public class PolynomialFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_4;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.Modulus, F.C0)));
     }
   }
 

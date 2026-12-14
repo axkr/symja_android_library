@@ -1615,7 +1615,9 @@ public class GraphFunctions {
             return sparse ? GraphExpr.newInstance(graph, true) : GraphExpr.newInstance(graph);
           }
           IExpr edgeWeight = F.NIL;
-          final OptionArgs options = new OptionArgs(S.Graph, ast, ast.argSize(), engine);
+          // every rule is kept as an option of the graph, so no name is unknown here
+          final OptionArgs options =
+              new OptionArgs(S.Graph, ast, ast.argSize(), engine, false, false);
           IExpr option = options.getOption(S.EdgeWeight);
           if (option.isPresent() && option != S.Automatic) {
             edgeWeight = option;

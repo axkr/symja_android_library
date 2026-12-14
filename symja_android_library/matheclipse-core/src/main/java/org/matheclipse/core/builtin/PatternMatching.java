@@ -541,9 +541,15 @@ public final class PatternMatching {
         return F.NIL;
       }
       String pattern = ast.arg1().toString();
-      if (!ast.isAST2()
-          || !new OptionArgs(ast.topHead(), ast, 2, engine, true)
-              .getOption(S.ResolveContextAliases).isFalse()) {
+      boolean resolveAliases = true;
+      if (ast.isAST2()) {
+        final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine, true);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
+        resolveAliases = !options.getOption(S.ResolveContextAliases).isFalse();
+      }
+      if (resolveAliases) {
         pattern = contextPath.expandAlias(pattern);
       }
       java.util.regex.Pattern regex = IStringX.toRegexPattern(F.$str(pattern), true, false, ast,
@@ -569,7 +575,9 @@ public final class PatternMatching {
     }
 
     @Override
-    public void setUp(ISymbol newSymbol) {}
+    public void setUp(ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.ResolveContextAliases, S.True)));
+    }
   }
 
   /**
@@ -1443,6 +1451,9 @@ public final class PatternMatching {
           boolean longForm = true;
           if (ast.size() == 3) {
             final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+            if (options.isUnknownOption()) {
+              return F.NIL;
+            }
             if (options.isFalse(S.LongForm)) {
               longForm = false;
             }
@@ -1605,6 +1616,8 @@ public final class PatternMatching {
     @Override
     public void setUp(ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
+      setOptions(newSymbol,
+          F.list(F.Rule(S.LongForm, S.True), F.Rule(S.ResolveContextAliases, S.True)));
     }
   }
 
@@ -1852,6 +1865,14 @@ public final class PatternMatching {
         if (arg1.isBuiltInSymbol()) {
           options = EvalAttributes.copySort(options);
         }
+      } else if (arg1.isString()) {
+        // the name of a symbol stands for the symbol; a name which is no symbol has no options
+        ISymbol symbol = Validate.symbolOfIdentifier(arg1.toString(), false, engine);
+        options = symbol == null ? F.CEmptyList
+            : org.matheclipse.core.expression.OptionsPattern.optionsList(symbol, false);
+        if (symbol != null && symbol.isBuiltInSymbol()) {
+          options = EvalAttributes.copySort(options);
+        }
       } else if (arg1 instanceof IDataExpr) {
         // an image carries its options inside; a name is looked up among all of them, so that
         // one left at its default is reported too
@@ -1934,8 +1955,11 @@ public final class PatternMatching {
       if (head == S.Graphics || head == S.Graphics3D) {
         return true;
       }
-      return head.isBuiltInSymbol() && org.matheclipse.core.expression.OptionsPattern
-          .optionsList((ISymbol) head, false).argSize() > 0;
+      if (!head.isBuiltInSymbol()) {
+        return false;
+      }
+      return org.matheclipse.core.expression.OptionsPattern.optionsList((ISymbol) head, false)
+          .argSize() > 0;
     }
 
     /**

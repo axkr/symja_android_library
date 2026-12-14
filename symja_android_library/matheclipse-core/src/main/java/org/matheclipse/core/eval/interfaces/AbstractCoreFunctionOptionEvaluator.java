@@ -13,7 +13,8 @@ public abstract class AbstractCoreFunctionOptionEvaluator extends AbstractCoreFu
 
   @Override
   // CPD-OFF option handling of the core and the normal evaluator hierarchies
-  public IExpr evaluate(IAST ast, EvalEngine engine) {
+  public @org.matheclipse.core.annotation.AllowNIL IExpr evaluate(IAST ast,
+      EvalEngine engine) {
     IExpr[] option;
     int argSize = ast.argSize();
     if (optionSymbols == null) {
@@ -22,6 +23,9 @@ public abstract class AbstractCoreFunctionOptionEvaluator extends AbstractCoreFu
       option = new IExpr[optionSymbols.length];
       argSize = AbstractFunctionEvaluator.determineOptions(option, ast, ast.argSize(),
           expectedArgSize(ast), optionSymbols, emptyOptionListPosition(), engine);
+      if (argSize == AbstractFunctionEvaluator.UNKNOWN_OPTION) {
+        return F.NIL;
+      }
     }
 
     // CPD-ON

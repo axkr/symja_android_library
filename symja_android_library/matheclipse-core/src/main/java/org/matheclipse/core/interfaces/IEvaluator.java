@@ -37,6 +37,7 @@ public interface IEvaluator {
   default void setOptions(final ISymbol symbol, IAST listOfRules) {
     symbol.putDownRule(IPatternMatcher.SET, true, F.Options(symbol), listOfRules,
         IPatternMap.DEFAULT_RULE_PRIORITY, true);
+    org.matheclipse.core.eval.util.OptionTable.register(symbol, listOfRules);
   }
 
   /**

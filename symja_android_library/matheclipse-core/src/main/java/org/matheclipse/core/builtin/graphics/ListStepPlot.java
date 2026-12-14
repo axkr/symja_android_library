@@ -413,6 +413,8 @@ public class ListStepPlot extends ListPlot {
     GraphicsOptions.OptionSet optionSet = GraphicsOptions.listPlotExtras(
         new GraphicsOptions.OptionSet().add(GraphicsOptions.listPlotDefaultOptionKeys(),
             GraphicsOptions.listPlotDefaultOptionValues(false, true)));
+    // read from the call by its name
+    optionSet.add(S.Automatic, S.ExtentSize);
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
 }

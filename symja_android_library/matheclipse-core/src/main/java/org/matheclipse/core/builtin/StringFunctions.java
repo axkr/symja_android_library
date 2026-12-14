@@ -5148,6 +5148,12 @@ public final class StringFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.CombinerFunction, S.Inherited),
+          F.Rule(S.InsertionFunction, S.Inherited)));
+    }
   }
 
   /**

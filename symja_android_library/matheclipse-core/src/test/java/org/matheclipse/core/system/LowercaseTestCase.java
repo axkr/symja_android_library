@@ -22781,9 +22781,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "w==3||w==3||w==3||w==3");
     check("Roots(w^2+w==0,w,Modulus->6)", //
         "w==0||w==2||w==3||w==5");
-    // an unknown option is ignored
+    // an unknown option leaves the call unevaluated
     check("Roots(w^2==4,w,Bar->1)", //
-        "w==-2||w==2");
+        "Roots(w^2==4,w,bar->1)");
   }
 
   @Test

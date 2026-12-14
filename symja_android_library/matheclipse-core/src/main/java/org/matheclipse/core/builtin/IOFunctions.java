@@ -431,7 +431,7 @@ public class IOFunctions {
 
   private static final class Names extends AbstractFunctionEvaluator {
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST0()) {
         return Documentation.getAllNames();
       }
@@ -441,6 +441,14 @@ public class IOFunctions {
       boolean resolveAliases = true;
       if (ast.size() > 2) {
         final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine, true);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
+        if (options.isTrue(S.SpellingCorrection)) {
+          // `1` currently not supported in `2`.
+          return Errors.printMessage(S.Names, "unsupported",
+              F.List(F.Rule(S.SpellingCorrection, S.True), S.Names), engine);
+        }
         IExpr option = options.getOption(S.IgnoreCase);
         if (option.isTrue()) {
           ignoreCase = true;
@@ -467,6 +475,12 @@ public class IOFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_0_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.IgnoreCase, S.False),
+          F.Rule(S.ResolveContextAliases, S.True), F.Rule(S.SpellingCorrection, S.False)));
     }
   }
 

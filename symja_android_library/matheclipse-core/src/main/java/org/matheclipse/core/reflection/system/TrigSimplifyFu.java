@@ -1865,6 +1865,9 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
       OptionArgs options = null;
       if (ast.size() > 2) {
         options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
         complexityFunctionHead = options.getOptionAutomatic(S.ComplexityFunction);
       }
       assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);

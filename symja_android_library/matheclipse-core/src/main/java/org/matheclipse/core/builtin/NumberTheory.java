@@ -3843,6 +3843,9 @@ public final class NumberTheory {
         }
         if (ast.size() == 3) {
           final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+          if (options.isUnknownOption()) {
+            return F.NIL;
+          }
           IExpr option = options.getOption(S.GaussianIntegers);
           if (arg1.isComplex()) {
             // a number which isn't real is factored over the Gaussian integers, whatever the
@@ -4072,6 +4075,7 @@ public final class NumberTheory {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE);
+      setOptions(newSymbol, F.list(F.Rule(S.GaussianIntegers, S.False)));
     }
   }
 

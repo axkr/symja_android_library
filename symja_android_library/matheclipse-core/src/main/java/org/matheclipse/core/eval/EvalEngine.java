@@ -1939,6 +1939,9 @@ public class EvalEngine implements Serializable {
         }
         if (argSize > expected[0]) {
           OptionsResult temp = getOptions(functionEvaluator, opres, ast, expected);
+          if (temp == UNKNOWN_OPTION_RESULT) {
+            return null;
+          }
           if (temp != null) {
             return temp;
           }
@@ -1953,6 +1956,9 @@ public class EvalEngine implements Serializable {
     if (functionEvaluator instanceof AbstractFunctionOptionEvaluator
         || functionEvaluator instanceof AbstractCoreFunctionOptionEvaluator) {
       opres = getOptions(functionEvaluator, opres, ast, expected);
+      if (opres == UNKNOWN_OPTION_RESULT) {
+        return null;
+      }
     }
 
     return opres;
@@ -6225,6 +6231,13 @@ public class EvalEngine implements Serializable {
     return globalObjectCache.getIfPresent(key);
   }
 
+  /**
+   * The result of {@link #getOptions} after the message for an unknown option was printed. It is
+   * only compared by identity and holds no expression: a static initializer of this class must not
+   * use {@link F}, whose own initializer waits for this class.
+   */
+  private static final OptionsResult UNKNOWN_OPTION_RESULT = new OptionsResult(null, 0, null);
+
   private OptionsResult getOptions(IFunctionEvaluator optionEvaluator, OptionsResult opres,
       IAST ast, @Nonnull int[] expected) {
     IBuiltInSymbol[] optionSymbols = optionEvaluator.getOptionSymbols();
@@ -6232,6 +6245,9 @@ public class EvalEngine implements Serializable {
       opres.options = new IExpr[optionSymbols.length];
       int argSize = AbstractFunctionEvaluator.determineOptions(opres.options, ast, ast.argSize(),
           expected, optionSymbols, optionEvaluator.emptyOptionListPosition(), this);
+      if (argSize == AbstractFunctionEvaluator.UNKNOWN_OPTION) {
+        return UNKNOWN_OPTION_RESULT;
+      }
       if (expected != null && argSize <= expected[1] && argSize >= expected[0]) {
         opres.argSize = argSize;
         return opres;

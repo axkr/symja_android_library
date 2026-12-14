@@ -1543,6 +1543,11 @@ public final class RandomFunctions {
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
     }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.Method, S.Automatic)));
+    }
   }
 
   /**

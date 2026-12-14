@@ -456,6 +456,8 @@ public class ArrayPlot extends ListPlot {
 
     GraphicsOptions.OptionSet optionSet = GraphicsOptions.rasterExtras(
         new GraphicsOptions.OptionSet().add(GraphicsOptions.listPlotDefaultOptionKeys(), defaults));
+    // read from the call by its name
+    optionSet.add(S.Automatic, S.ClippingStyle);
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
 }
