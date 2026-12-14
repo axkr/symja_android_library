@@ -12,6 +12,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.NumStr;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -1196,6 +1197,11 @@ public class AST2Expr {
           return F.num(ApfloatMath.scale(apfloatValue, exponent));
         }
         return F.num(apfloatValue);
+      }
+      NumStr literal = new NumStr(floatStr, exponent);
+      if (literal.precision() > ParserConfig.MACHINE_PRECISION) {
+        // a literal of more digits than a machine number has the precision of its digits
+        return Double.isInfinite(literal.doubleValue()) ? literal.promoted() : literal;
       }
       double doubleValue = Double.parseDouble(floatStr);
       if (hasExponent) {

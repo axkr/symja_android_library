@@ -445,6 +445,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       engine = EvalEngine.get();
     }
 
+    IExpr branched = branchSwitchForm(evaledExpr, data, engine);
+    if (branched.isPresent()) {
+      return evalLimit(branched, data, engine);
+    }
+
     // Limit[RootSum[f, g], x -> x0] with finite x0 and a root polynomial f free of x is the direct
     // substitution RootSum[f, g /. x -> x0]; this is what Integrate uses to evaluate a RootSum
     // antiderivative at the bounds of a definite integral.
@@ -1880,6 +1885,56 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return true;
     }
+  }
+
+  /**
+   * The expression with the functions which switch their branch at the finite limit point written
+   * in a form whose one-sided limits the substitution machinery finds: <code>If</code> and
+   * <code>Which</code> of the variable as <code>Piecewise</code>, and for an argument <code>u</code>
+   * which is real for real <code>x</code> and vanishes at the point <code>Sign(u)</code> and
+   * <code>Arg(u)</code> as <code>Piecewise</code>, <code>ArcCot(u)</code> as
+   * <code>ArcTan(1/u)</code> and <code>ArcCoth(u)</code> as <code>ArcTanh(1/u)</code>.
+   * <code>ArcCot(x)</code> tends to <code>-Pi/2</code> from below 0 and to <code>Pi/2</code> from
+   * above.
+   *
+   * @return {@link F#NIL} if there is no such function
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr branchSwitchForm(IExpr expr, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IExpr point = data.limitValue();
+    if (point.isDirectedInfinity() || !point.isNumericFunction(true)) {
+      return F.NIL;
+    }
+    IExpr result = F.subst(expr, e -> {
+      if (!e.isAST() || e.isFree(x, true)) {
+        return F.NIL;
+      }
+      if (e.isAST(S.If) || e.isAST(S.Which)) {
+        return org.matheclipse.core.eval.PiecewiseUtil.piecewiseExpand((IAST) e, S.Reals);
+      }
+      if (!e.isAST1() || !(e.isAST(S.Sign) || e.isAST(S.Arg) || e.isAST(S.ArcCot)
+          || e.isAST(S.ArcCoth))) {
+        return F.NIL;
+      }
+      IExpr u = e.first();
+      if (!isRealOnReals(u, x) || !engine.evalQuiet(F.subst(u, x, point)).isZero()) {
+        return F.NIL;
+      }
+      if (e.isAST(S.ArcCot)) {
+        return F.ArcTan(F.Power(u, F.CN1));
+      }
+      if (e.isAST(S.ArcCoth)) {
+        return F.ArcTanh(F.Power(u, F.CN1));
+      }
+      return org.matheclipse.core.eval.PiecewiseUtil.piecewiseExpand((IAST) e, S.Reals);
+    });
+    if (result.equals(expr)) {
+      return F.NIL;
+    }
+    // an evaluation which folds the form back, like ArcTan(1/x) into ArcCot(x), gives nothing new
+    result = engine.evalQuiet(result);
+    return result.equals(expr) ? F.NIL : result;
   }
 
   /** Whether {@code expr} applies a jumping head to the limit variable, and jumps at the point. */
@@ -4875,6 +4930,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final ISymbol x = (ISymbol) rule.arg1();
     final IExpr x0 = rule.arg2();
     return function.has(e -> {
+      if (e.isAST1() && (e.isAST(S.ArcCot) || e.isAST(S.ArcCoth) || e.isAST(S.Sign)
+          || e.isAST(S.Arg)) && !e.first().isFree(x) && isRealOnReals(e.first(), x)) {
+        // ArcCot(u) and ArcCoth(u) have a cut through u == 0, Sign(u) and Arg(u) jump there
+        return engine.evalQuiet(F.subst(e.first(), x, x0)).isZero();
+      }
       if (!isCutCall(e, x)) {
         return false;
       }

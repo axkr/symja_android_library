@@ -3062,6 +3062,13 @@ public class HypergeometricFunctions {
       }
       // also -2.0 with a machine number argument; a nonzero inexact z with a numeric b goes to the
       // numeric routine, the alternating sum of the polynomial cancels most of its digits
+      if (z.isZero() && a.isInteger() && a.isNegative() && !b.isNegativeResult()) {
+        // the constant term (-1)^n*Pochhammer(b,n) of the polynomial for a == -n, without the
+        // other terms
+        IInteger n = ((IInteger) a).negate();
+        IExpr value = F.Times(F.Power(F.CN1, n), F.Pochhammer(b, n));
+        return z.isInexactNumber() ? F.N(value) : value;
+      }
       if (a.isMathematicalIntegerNegative() && F.isPresent(a.toIntDefault())
           && !(z.isInexactNumber() && !z.isZero() && b.isNumber())) {
         IExpr polynomial = negativeIntegerA(-a.toIntDefault(), b, z);
@@ -3072,6 +3079,25 @@ public class HypergeometricFunctions {
       if (z.isZero()) {
         // https://functions.wolfram.com/HypergeometricFunctions/HypergeometricU/03/01/01/
         IExpr bRe = b.re();
+        if (b.isOne()) {
+          // the logarithmic term -Log(z)/Gamma(a) dominates and diverges in the direction of
+          // 1/Gamma(a); a nonpositive integer a is the polynomial above. The exact U(1,1,0) is
+          // E^z*Gamma(0,z) at 0.
+          if (!a.isNumber() || a.isMathematicalIntegerNegative() || a.isZero()) {
+            // a symbolic a may be a nonpositive integer, with a finite value
+            return F.NIL;
+          }
+          if (!(a.isOne() && z.isExactNumber())) {
+            IExpr direction = engine.evaluate(F.Sign(F.Gamma(a)));
+            if (direction.isOne()) {
+              return F.CInfinity;
+            }
+            if (direction.isMinusOne()) {
+              return F.CNInfinity;
+            }
+          }
+          return F.CComplexInfinity;
+        }
         if (bRe.greaterThan(F.C1).isTrue()) {
           return F.CComplexInfinity;
         }

@@ -4298,6 +4298,10 @@ public final class PatternMatching {
     private static void printAssignmentNotFound(final ISymbol lhsSymbol, final IExpr leftHandSide) {
       // Assignment on `2` for `1` not found.
       Errors.printMessage(S.Unset, "norep", F.List(leftHandSide, lhsSymbol));
+      if (leftHandSide.isAST()) {
+        // a rule which isn't there can't be removed: Unset gives $Failed
+        throw new FailedException();
+      }
     }
 
     @Override
@@ -4619,7 +4623,11 @@ public final class PatternMatching {
     return null;
   }
 
-  private static java.util.List<ISymbol> getMatchedSymbols(String patternStr, EvalEngine engine) {
+  /**
+   * The symbols of the current or the named context whose names match the string pattern
+   * <code>patternStr</code>, like <code>"a*"</code> or <code>"Global`x@"</code>.
+   */
+  static java.util.List<ISymbol> getMatchedSymbols(String patternStr, EvalEngine engine) {
     java.util.List<ISymbol> result = new java.util.ArrayList<>();
     int lastTick = patternStr.lastIndexOf('`');
     org.matheclipse.core.expression.Context context;

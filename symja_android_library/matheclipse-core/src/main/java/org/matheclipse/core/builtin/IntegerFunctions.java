@@ -2047,6 +2047,23 @@ public class IntegerFunctions {
             || n.isComplexNumeric() || d.isComplexNumeric()) {
           return modComplex(m, n, engine.evaluate(F.Divide(F.Subtract(m, d), n)), engine);
         }
+        if (m.isMachineNumber() && m.isReal() && (n.isMachineNumber() || n.isRational())
+            && (d.isMachineNumber() || d.isRational()) && n.isReal() && d.isReal()) {
+          // the exact remainder of m first, then the shift into [d, d+n) on small numbers: m-d
+          // loses the low digits of a large m, Mod(1.*^17, 3., 1.) is 1.
+          final double dividend = m.evalf();
+          final double divisor = n.evalf();
+          final double offset = d.evalf();
+          if (divisor != 0.0 && Double.isFinite(dividend) && Double.isFinite(divisor)
+              && Double.isFinite(offset)) {
+            double shifted = (dividend % divisor) - offset;
+            double result = offset + (shifted - divisor * Math.floor(shifted / divisor));
+            if (divisor > 0 ? result >= offset + divisor : result <= offset + divisor) {
+              result -= divisor;
+            }
+            return F.num(result);
+          }
+        }
         if (m.isReal() && n.isReal() && d.isReal()) {
           // rational or inexact numbers: m-n*Floor((m-d)/n)
           return F.Subtract(m, F.Times(n, F.Floor(F.Divide(F.Subtract(m, d), n))));

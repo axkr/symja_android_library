@@ -31,6 +31,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IStringX;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.ISymbolicArray;
 import com.google.common.math.LongMath;
@@ -573,6 +574,18 @@ public class D extends AbstractFunctionOptionEvaluator {
           }
           IExpr arg2 = xListN;
           int n = arg2.toMachineInt();
+          if (arg2.isInteger() && arg2.isPositive() && (n < 0 || n > LARGE_ORDER)) {
+            // the closed form for a symbolic order: the derivative of order 10^6 of Sin(x) is
+            // Sin(x+500000*Pi) without a million steps
+            IExpr closedForm = largeOrderDerivative(fx, x, arg2, engine);
+            if (closedForm.isPresent()) {
+              return closedForm;
+            }
+            if (n < 0) {
+              // an order beyond the machine integers isn't differentiated step by step
+              return F.NIL;
+            }
+          }
           if (n >= 0) {
             if (fx.isTimes() && fx.argSize() >= 2 && x.isVariable()) {
               IAST timesAST = (IAST) fx;
@@ -592,7 +605,8 @@ public class D extends AbstractFunctionOptionEvaluator {
               }
               return DLeibnitzRule.nThDerivative(timesAST, x, n, (int) numberOfTerms, engine);
             }
-            if (n >= 2 && fx.isAST1() && fx.head().isSymbol() && !fx.first().isFree(x, true)) {
+            if (n >= 2 && n <= MAX_FAA_DI_BRUNO_ORDER && fx.isAST1() && fx.head().isSymbol()
+                && !fx.first().isFree(x, true)) {
               IExpr head = fx.head();
               if (head == S.Boole) {
                 return F.C0;
@@ -606,6 +620,7 @@ public class D extends AbstractFunctionOptionEvaluator {
 
             IExpr temp = fx;
             for (int i = 0; i < n; i++) {
+              engine.checkTimeLimit();
               temp = S.D.ofNIL(engine, temp, x);
               if (temp.isNIL() || temp.isZero()) {
                 return temp;
@@ -702,11 +717,52 @@ public class D extends AbstractFunctionOptionEvaluator {
    * @param engine
    * @return
    */
+  /** The order from which a closed form for a symbolic order is tried first. */
+  private static final int LARGE_ORDER = 64;
+
+  /** The largest order for the Faa di Bruno formula, which needs all lower derivatives. */
+  private static final int MAX_FAA_DI_BRUNO_ORDER = 1000;
+
+  /**
+   * The derivative of a large integer order <code>n</code> from the closed form for a symbolic
+   * order, or <code>0</code> for a polynomial of a lower degree.
+   *
+   * @return {@link F#NIL} if there is no closed form
+   */
+  @AllowNIL
+  private static IExpr largeOrderDerivative(IExpr fx, IExpr x, IExpr n, EvalEngine engine) {
+    if (x.isSymbol() && fx.isPolynomial(x)) {
+      IExpr degree = engine.evaluate(F.Exponent(fx, x));
+      return degree.isInteger() && engine.evalTrue(F.Less(degree, n)) ? F.C0 : F.NIL;
+    }
+    ISymbol k = F.Dummy("k");
+    IExpr closedForm = DSymbolicOrder.nThDerivative(fx, x, k, engine);
+    if (closedForm.isNIL() || closedForm.has(S.Derivative, true)) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.subst(closedForm, k, n));
+  }
+
   private static IExpr binaryD(final IExpr functionOfX, IExpr x, final IAST ast,
       EvalEngine engine) {
     int[] dim = functionOfX.isPiecewise();
     if (dim != null) {
       return dPiecewise(dim, (IAST) functionOfX, x, ast, engine);
+    }
+    if ((functionOfX.isAST(S.If, 4, 5) && !functionOfX.first().isFree(x))
+        || (functionOfX.isAST(S.Which) && functionOfX.argSize() >= 2
+            && (functionOfX.argSize() & 1) == 0)) {
+      // every branch is differentiated; the conditions stay. If(c, a, b, u) has the value u where
+      // c is neither True nor False
+      IASTMutable branchesD = ((IAST) functionOfX).copy();
+      int step = functionOfX.isAST(S.If) ? 1 : 2;
+      for (int i = 2; i <= functionOfX.argSize(); i += step) {
+        IASTMutable branchD = ast.copy();
+        branchD.set(1, functionOfX.getAt(i));
+        // If and Which hold their branches: the derivatives are evaluated here
+        branchesD.set(i, engine.evaluate(branchD));
+      }
+      return branchesD;
     }
     if (functionOfX.isAST(S.ConditionalExpression, 3)) {
       // the derivative of the expression, valid under the same condition

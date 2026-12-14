@@ -1331,6 +1331,10 @@ public final class Arithmetic {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1.isList()) {
+        // {a, b}++ changes every element and gives the list of their results
+        return ((IAST) arg1).map(element -> engine.evaluate(ast.setAtCopy(1, element)), 1);
+      }
       try {
         if (arg1.isASTSizeGE(S.Part, 3) && arg1.first().isSymbol()) {
           ISymbol sym = (ISymbol) arg1.first();

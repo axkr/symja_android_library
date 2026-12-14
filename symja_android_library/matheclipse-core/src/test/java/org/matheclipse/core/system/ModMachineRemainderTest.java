@@ -29,4 +29,15 @@ public class ModMachineRemainderTest extends ExprEvaluatorTestCase {
     check("Mod(-8.,-4)", //
         "0.0");
   }
+
+  @Test
+  public void testOffsetRemainderOfLargeMachineNumber() {
+    // the remainder of the large number first, then the shift into [d, d+n)
+    check("Mod(1.*^16, 7., 2.)", //
+        "4.0");
+    check("Mod(2.*^17, 11., -3.)", //
+        "-2.0");
+    check("Mod(7.5, -2., 1.)", //
+        "-0.5");
+  }
 }

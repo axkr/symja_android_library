@@ -54,6 +54,10 @@ import org.matheclipse.parser.client.operator.Precedence;
  */
 public class ExprParser extends Scanner {
 
+  /** The largest exponent of 10 in a literal <code>n*^e</code> which is multiplied out while parsing. */
+  private static final int MAX_LITERAL_EXPONENT = 100000;
+
+
   static {
     F.initSymja();
   }
@@ -1287,6 +1291,14 @@ public class ExprParser extends Scanner {
               // n*^e is the exact number n*10^e: 2*^2 is 200 and 6*^-1 is 3/5
               int exponent = Integer.parseInt(exponentStr, numFormat);
               IInteger mantissa = F.ZZ(numberStr, numFormat);
+              if (Math.abs(exponent) > MAX_LITERAL_EXPONENT
+                  || Math.abs((double) exponent) * 3.3219280948873626 > Config.MAX_BIT_LENGTH) {
+                // a large power of 10 is left to the evaluation, which checks the size limit and
+                // the time limit, instead of being computed while the input is read
+                temp = F.Times(mantissa, F.Power(F.C10, F.ZZ(exponent)));
+                getNextToken();
+                return temp;
+              }
               IInteger powerOf10 = F.ZZ(createPowersOf10(Math.abs(exponent)).toString(), numFormat);
               if (exponent < 0) {
                 temp = F.QQ(mantissa, powerOf10).normalize();
