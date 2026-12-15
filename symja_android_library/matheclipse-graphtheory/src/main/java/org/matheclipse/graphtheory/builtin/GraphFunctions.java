@@ -2175,7 +2175,7 @@ public class GraphFunctions {
       }
       if (argSize == 1 && ast.arg1().head() == S.Graph) {
         GraphExpr<?> graph = GraphExpr.newInstance(ast.arg1());
-        return graph == null ? F.NIL : graphTour(graph.toData(), engine);
+        return graph == null ? F.NIL : graphTour(graph.toData(), ast, engine);
       }
       if (!ast.arg1().isList()) {
         return F.NIL;
@@ -2264,17 +2264,25 @@ public class GraphFunctions {
 
     /**
      * The shortest closed tour of an undirected graph along its edges, weighted by their
-     * <code>EdgeWeight</code> or <code>1</code>, as <code>{length, {v1, v2, ..., v1}}</code>, or
-     * <code>{}</code> if no tour through all vertices was found.
+     * <code>EdgeWeight</code> or <code>1</code>, as <code>{length, {i1, i2, ..., i1}}</code> with the
+     * positions of the vertices in the vertex list, or <code>{}</code> if no tour through all
+     * vertices was found. A single vertex is a tour of length <code>0</code>; two vertices are
+     * joined by going along their lightest edge and back.
+     * Directed graphs are left unevaluated with a message.
      */
-    private static IExpr graphTour(Graph<IExpr, ?> graph, EvalEngine engine) {
-      if (graph.getType().isDirected()) {
-        return F.NIL;
+    private static IExpr graphTour(Graph<IExpr, ?> graph, IAST ast, EvalEngine engine) {
+      // a graph without edges is built as a directed graph, but has no direction to follow
+      if (graph.getType().isDirected() && !graph.edgeSet().isEmpty()) {
+        // The generalized `1` is not implemented.
+        return Errors.printMessage(S.FindShortestTour, "ngen", F.list(ast), engine);
       }
       IAST vertices = GraphExpr.vertexToIExpr(graph);
       final int n = vertices.argSize();
-      if (n < 3) {
+      if (n == 0) {
         return F.CEmptyList;
+      }
+      if (n == 1) {
+        return F.list(F.C0, F.list(F.C1));
       }
       Map<IExpr, Integer> index = new HashMap<IExpr, Integer>();
       for (int i = 0; i < n; i++) {
@@ -2300,6 +2308,13 @@ public class GraphFunctions {
         }
         total += value;
       }
+      if (n == 2) {
+        if (weights[0][1] == null) {
+          return F.CEmptyList;
+        }
+        return F.list(engine.evaluate(F.Plus(weights[0][1], weights[0][1])),
+            F.list(F.C1, F.C2, F.C1));
+      }
       // a missing edge is longer than any tour along the edges
       final double missing = (total + 1.0) * n;
       double[][] dist = new double[n][n];
@@ -2318,10 +2333,10 @@ public class GraphFunctions {
         if (weights[from][to] == null) {
           return F.CEmptyList;
         }
-        tour.append(vertices.get(from + 1));
+        tour.append(F.ZZ(from + 1));
         length.append(weights[from][to]);
       }
-      tour.append(vertices.get(order[0] + 1));
+      tour.append(F.ZZ(order[0] + 1));
       return F.list(engine.evaluate(length), tour);
     }
 

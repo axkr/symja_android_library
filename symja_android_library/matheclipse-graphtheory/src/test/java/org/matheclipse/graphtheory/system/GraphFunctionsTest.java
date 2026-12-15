@@ -791,15 +791,37 @@ public class GraphFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testFindShortestTourOfAGraph() {
-    // along the edges, weighted by EdgeWeight
+    // along the edges, weighted by EdgeWeight; the tour lists positions in VertexList: a, c, d, b, a
     check("FindShortestTour(Graph({a, b, c, d}, {a <-> b, b <-> c, c <-> d, d <-> a, a <-> c, b <-> d}, "
         + "EdgeWeight -> {1, 5, 1, 5, 2, 2}))", //
-        "{6,{a,c,d,b,a}}");
+        "{6,{1,3,4,2,1}}");
+    // positions, not the integer vertex names
+    check("g = Graph({20 <-> 30, 30 <-> 10, 10 <-> 40, 40 <-> 20}, EdgeWeight -> {2, 3, 4, 5}); "
+        + "t = FindShortestTour(g); {t, VertexList(g)[[Last(t)]]}", //
+        "{{14,{1,4,3,2,1}},{20,40,10,30,20}}");
     check("FindShortestTour(SetProperty(CycleGraph(4), EdgeWeight -> {3, 4, 5, 6}))", //
         "{18,{1,4,3,2,1}}");
     // no closed tour through all vertices
     check("FindShortestTour(StarGraph(4))", //
         "{}");
+  }
+
+  @Test
+  public void testFindShortestTourOfASmallGraph() {
+    // one vertex: a tour of length 0
+    check("FindShortestTour(Graph({u}, {}))", //
+        "{0,{1}}");
+    // two vertices: along the edge and back
+    check("FindShortestTour(Graph({p <-> q}, EdgeWeight -> {3}))", //
+        "{6,{1,2,1}}");
+    check("FindShortestTour(Graph({7 <-> 4}))", //
+        "{2,{1,2,1}}");
+    // two vertices without an edge
+    check("FindShortestTour(Graph({x, y}, {}))", //
+        "{}");
+    // directed graphs are not supported
+    check("FindShortestTour(Graph({1 -> 2, 2 -> 3, 3 -> 1}))", //
+        "FindShortestTour(Graph({1,2,3},{1->2,2->3,3->1}))");
   }
 
   @Test

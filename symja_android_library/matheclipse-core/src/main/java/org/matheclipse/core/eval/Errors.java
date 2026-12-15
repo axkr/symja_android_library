@@ -510,6 +510,7 @@ public class Errors {
       "The integrand `1` has evaluated to non-numerical values for all sampling points in the region with boundaries `2`.", //
       "inv", "The argument `2`  in  `1`  is not a valid parameter.", //
       "nplanar", "`1` is not a planar graph.", //
+      "ngen", "The generalized `1` is not implemented.", //
       "invvtx", "The argument `2` in `1` is not a valid vertex.", //
       "invcpts",
       "`1` should be a rectangular array of machine-sized real numbers of any depth, whose dimensions are greater than 1.", //
