@@ -20,6 +20,7 @@ import org.apache.commons.text.similarity.LevenshteinDistance;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
@@ -1282,9 +1283,14 @@ public final class StringFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST3()) {
         // MergeDifferences gives the same alignment either way
-        if (!ast.arg3().isRuleAST() || ast.arg3().first() != S.MergeDifferences) {
-          // Unknown option `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "optx", F.list(ast.arg3(), ast), engine);
+        if (OptionTable.reportUnknownOption(ast, 3, engine)) {
+          return F.NIL;
+        }
+        if (!ast.arg3().isRuleAST()) {
+          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
+          // rule or a list of rules.
+          return Errors.printMessage(ast.topHead(), "nonopt", F.list(ast.arg3(), F.C2, ast),
+              engine);
         }
       }
       IExpr a = ast.arg1();
@@ -1393,6 +1399,11 @@ public final class StringFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_2_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.MergeDifferences, S.True)));
     }
   }
 

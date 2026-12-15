@@ -1065,11 +1065,6 @@ public final class OutputFunctions {
         final EvalEngine engine, IAST originalAST) {
       if (argSize >= 2) {
         IExpr arg2 = ast.arg2();
-        if (arg2.isRule()) {
-          // a rule that survived option stripping names an option this form does not accept
-          // Unknown option `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "optx", F.list(arg2, ast.topHead()), engine);
-        }
         if (arg2.isList()) {
           if (arg2.size() != 3 || !isPositiveOrZero(arg2.first()) || !isPositiveOrZero(arg2.second())) {
             // Positive machine-sized integer expected at position `2` in `1`.
@@ -1117,6 +1112,12 @@ public final class OutputFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    /** The second argument is a number of digits, so a rule there is an option. */
+    @Override
+    public int ruleOptionPosition() {
+      return 2;
     }
 
     @Override

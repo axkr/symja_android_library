@@ -1258,6 +1258,22 @@ public class Errors {
   }
 
   /**
+   * Print the message <code>optx</code> for a setting of an option which the function doesn't
+   * have, as a method which is named in a <code>Method</code> option: Unknown option `1` in `2`.
+   *
+   * @param head the function which owns the message
+   * @param setting the rule <code>name -&gt; value</code>, or the entry of a list of settings; the
+   *        message shows it as a whole
+   * @param ast the call which holds the setting
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printUnknownOptionSetting(ISymbol head, IExpr setting, IAST ast,
+      EvalEngine engine) {
+    // Unknown option `1` in `2`.
+    return printMessage(head, "optx", F.list(setting, ast), engine);
+  }
+
+  /**
    * Format a message according to the shortcut from the {@link #MESSAGES} array and print it to the
    * error stream with the <code>engine.printMessage()</code>method.
    *

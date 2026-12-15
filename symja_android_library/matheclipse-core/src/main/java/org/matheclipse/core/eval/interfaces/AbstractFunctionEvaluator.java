@@ -50,7 +50,7 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
    */
   private static int determineArgumentOptions(IExpr[] options, IAST ast, int argSize,
       int[] expectedArgSize, IBuiltInSymbol[] optionSymbol, int emptyOptionListPosition,
-      EvalEngine engine) {
+      int ruleOptionPosition, EvalEngine engine) {
     int minNumberOfArgs = 1;
     // the number of arguments past which nothing can be positional any more. A function which
     // takes any number of arguments keeps Integer.MAX_VALUE here, which is what stops the scan
@@ -70,6 +70,9 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
           + " are used, the expected argument size of a function is expected.");
     }
 
+    // the last position at which a rule may be a positional argument
+    final int lastRuleArgument =
+        ruleOptionPosition > maxNumberOfArgs ? maxNumberOfArgs : ruleOptionPosition - 1;
     int counter = 0;
     boolean evaled = true;
     // the scan runs from the last argument to the first, so this ends as the first unknown option
@@ -79,7 +82,7 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
     // a rule past the last positional argument is read even when every option is set, so that an
     // unknown option in front of the known ones is found
     while (argSize > minNumberOfArgs && evaled && (counter < optionSymbol.length
-        || (argSize > maxNumberOfArgs && ast.get(argSize).isRuleAST())
+        || (argSize > lastRuleArgument && ast.get(argSize).isRuleAST())
         || (isEmptyOptionList(ast.get(argSize), argSize, maxNumberOfArgs,
             emptyOptionListPosition)))) {
       IExpr arg = ast.get(argSize);
@@ -102,8 +105,8 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
             break;
           }
         }
-        if (!evaled && argSize > maxNumberOfArgs) {
-          // This argument sits past the last positional one, so it cannot be anything but an
+        if (!evaled && argSize > lastRuleArgument) {
+          // This argument sits past the last position where a rule is an argument, so it cannot be anything but an
           // option, and stopping here would leave every option written in front of it unread -
           // the function would then be reported as called with too many arguments because of one
           // misspelled option name. Note the name and carry on instead.
@@ -301,8 +304,22 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
    */
   public static int determineOptions(IExpr[] options, IAST ast, int argSize, int[] expectedArgSize,
       IBuiltInSymbol[] optionSymbol, int emptyOptionListPosition, EvalEngine engine) {
+    return determineOptions(options, ast, argSize, expectedArgSize, optionSymbol,
+        emptyOptionListPosition, Integer.MAX_VALUE, engine);
+  }
+
+  /**
+   * Determine the options from the last arguments of <code>ast</code> or from the default options.
+   *
+   * @param ruleOptionPosition the first position at which a rule is an option and never an
+   *        argument, see {@link IFunctionEvaluator#ruleOptionPosition()}
+   * @see #determineOptions(IExpr[], IAST, int, int[], IBuiltInSymbol[], int, EvalEngine)
+   */
+  public static int determineOptions(IExpr[] options, IAST ast, int argSize, int[] expectedArgSize,
+      IBuiltInSymbol[] optionSymbol, int emptyOptionListPosition, int ruleOptionPosition,
+      EvalEngine engine) {
     argSize = determineArgumentOptions(options, ast, argSize, expectedArgSize, optionSymbol,
-        emptyOptionListPosition, engine);
+        emptyOptionListPosition, ruleOptionPosition, engine);
     if (argSize == UNKNOWN_OPTION) {
       return UNKNOWN_OPTION;
     }

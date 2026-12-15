@@ -148,7 +148,7 @@ public class NSum extends Sum {
       }
       if (!known) {
         // Unknown option `1` in `2`.
-        Errors.printMessage(head, "optx", F.list(option.first(), ast));
+        Errors.printUnknownOption(head, option, ast, EvalEngine.get());
         return false;
       }
     }

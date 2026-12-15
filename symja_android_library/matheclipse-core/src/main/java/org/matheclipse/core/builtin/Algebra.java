@@ -3256,17 +3256,13 @@ public class Algebra {
   private static class FactorSquareFree extends Factor {
 
     @Override
-    public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
+    public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] squareFreeOptions,
         final EvalEngine engine, IAST originalAST) {
       IExpr arg1 = ast.arg1();
-      for (IExpr option : originalAST) {
-        if (option.isRuleAST() && option.first() == S.GaussianIntegers) {
-          // Unknown option GaussianIntegers in FactorSquareFree(...): the square-free factors
-          // don't depend on the field
-          return Errors.printMessage(S.FactorSquareFree, "optx", F.List(option, originalAST),
-              engine);
-        }
-      }
+      // the options in the order of Factor. GaussianIntegers is no option here: the square-free
+      // factors don't depend on the field
+      final IExpr[] options =
+          {squareFreeOptions[0], squareFreeOptions[1], S.False, squareFreeOptions[2]};
       IAST list = CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
       if (list.isPresent()) {
         return list;
@@ -3325,10 +3321,17 @@ public class Algebra {
       return ARGS_1_2;
     }
 
+    /** A rule is always an option. */
+    @Override
+    public int ruleOptionPosition() {
+      return 2;
+    }
+
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE);
-      super.setUp(newSymbol);
+      setOptions(newSymbol, new IBuiltInSymbol[] {S.Modulus, S.Extension, S.Trig},
+          new IExpr[] {F.C0, S.None, S.False});
     }
   }
 

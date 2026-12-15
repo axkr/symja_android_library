@@ -6,6 +6,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
@@ -18,6 +19,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IDataExpr;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.core.interfaces.ISymbol;
 
 public class WXFFunctions {
 
@@ -58,6 +60,11 @@ public class WXFFunctions {
       }
       return F.NIL;
     }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.PerformanceGoal, S.Automatic)));
+    }
   }
 
   /**
@@ -82,6 +89,9 @@ public class WXFFunctions {
    */
   public static IExpr.COMPARE_TERNARY sizeGoal(IAST ast, int from, EvalEngine engine) {
     boolean compressed = false;
+    if (OptionTable.reportUnknownOption(ast, from, engine)) {
+      return IExpr.COMPARE_TERNARY.UNDECIDABLE;
+    }
     for (int i = from; i < ast.size(); i++) {
       IExpr option = ast.get(i);
       IAST rules = option.isList() ? (IAST) option : F.list(option);
@@ -91,12 +101,6 @@ public class WXFFunctions {
           // or a list of rules.
           Errors.printMessage(ast.topHead(), "nonopt", F.list(option, F.ZZ(from - 1), ast),
               engine);
-          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
-        }
-        IExpr name = rule.first();
-        if (name != S.PerformanceGoal && !name.isString("PerformanceGoal")) {
-          // Unknown option `1` in `2`.
-          Errors.printMessage(ast.topHead(), "optx", F.list(rule, ast), engine);
           return IExpr.COMPARE_TERNARY.UNDECIDABLE;
         }
         IExpr value = rule.second();

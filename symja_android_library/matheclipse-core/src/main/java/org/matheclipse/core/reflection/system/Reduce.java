@@ -6385,10 +6385,6 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     ISymbol domain = S.Complexes;
     if (ast.isAST3()) {
       if (!isReduceDomain(ast.arg3())) {
-        if (ast.arg3().isRuleAST()) {
-          // Unknown option `1` in `2`.
-          return Errors.printMessage(S.Reduce, "optx", F.list(ast.arg3(), S.Reduce), engine);
-        }
         return F.NIL;
       }
       domain = (ISymbol) ast.arg3();
@@ -10700,6 +10696,12 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_1_3;
+  }
+
+  /** The third argument is a domain, so a rule there is an option. */
+  @Override
+  public int ruleOptionPosition() {
+    return 3;
   }
 
   @Override

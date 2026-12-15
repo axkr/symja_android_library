@@ -4,6 +4,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
@@ -188,6 +190,42 @@ public final class OptionTable {
 
   public boolean contains(IExpr name) {
     return indexOf(name) >= 0;
+  }
+
+  /**
+   * Print the message for an unknown option for the first rule in the arguments of
+   * <code>ast</code> from <code>from</code> on whose name is none of the options which the head of
+   * <code>ast</code> declares. A rule may stand in a list of rules. An argument which is no option
+   * is left to the caller.
+   *
+   * @return <code>true</code> if the message was printed; <code>false</code> also if the head
+   *         declares no options
+   */
+  public static boolean reportUnknownOption(IAST ast, int from, EvalEngine engine) {
+    final ISymbol head = ast.topHead();
+    final OptionTable table = of(head);
+    if (table == null) {
+      return false;
+    }
+    for (int i = from; i < ast.size(); i++) {
+      IExpr arg = ast.get(i);
+      IExpr unknown = null;
+      if (arg.isRuleAST()) {
+        unknown = table.contains(arg.first()) ? null : arg;
+      } else if (arg.isList()) {
+        for (IExpr rule : (IAST) arg) {
+          if (rule.isRuleAST() && !table.contains(rule.first())) {
+            unknown = rule;
+            break;
+          }
+        }
+      }
+      if (unknown != null) {
+        Errors.printUnknownOption(head, unknown, ast, engine);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The name of the option at <code>position</code> of the declared order, from 0. */

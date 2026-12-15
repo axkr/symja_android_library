@@ -61,10 +61,6 @@ public class DiscreteRiccatiSolve extends AbstractFunctionOptionEvaluator {
       IAST originalAST) {
     if (argSize > 2) {
       final IExpr extra = ast.get(3);
-      if (extra.isRuleAST()) {
-        return Errors.printMessage(S.DiscreteRiccatiSolve, "optx", F.list(extra.first(), ast),
-            engine);
-      }
       return Errors.printMessage(S.DiscreteRiccatiSolve, "nonopt", F.list(extra, F.C2, ast),
           engine);
     }
@@ -391,6 +387,12 @@ public class DiscreteRiccatiSolve extends AbstractFunctionOptionEvaluator {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return ARGS_2_3;
+  }
+
+  /** The third argument only exists to tell an argument which is no option from an option. */
+  @Override
+  public int ruleOptionPosition() {
+    return 3;
   }
 
   @Override

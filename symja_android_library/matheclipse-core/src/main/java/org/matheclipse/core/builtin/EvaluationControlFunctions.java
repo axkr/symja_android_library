@@ -9,6 +9,7 @@ import java.util.Random;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.EvalHistory;
 import org.matheclipse.core.eval.MemoryLimits;
 import org.matheclipse.core.eval.exception.GotoException;
@@ -504,13 +505,11 @@ public final class EvaluationControlFunctions {
    */
   static int traceDepth(IAST ast, int argSize, EvalEngine engine) {
     int depth = Integer.MAX_VALUE;
+    if (OptionTable.reportUnknownOption(ast, argSize + 1, engine)) {
+      return -1;
+    }
     for (int i = argSize + 1; i < ast.size(); i++) {
       IExpr option = ast.get(i);
-      if (option.first() != S.TraceDepth) {
-        // Unknown option `1` in `2`.
-        Errors.printMessage(ast.topHead(), "optx", F.list(option, ast), engine);
-        return -1;
-      }
       IExpr value = engine.evaluate(option.second());
       if (value.isInfinity()) {
         depth = Integer.MAX_VALUE;
@@ -623,6 +622,7 @@ public final class EvaluationControlFunctions {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
+      setOptions(newSymbol, F.list(F.Rule(S.TraceDepth, F.CInfinity)));
     }
   }
 

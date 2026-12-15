@@ -9,6 +9,7 @@ import org.hipparchus.complex.Complex;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.Validate;
@@ -1484,7 +1485,7 @@ public final class RandomFunctions {
   private static final class SeedRandom extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       long seedValue = ast.arg1().toLongDefault();
       if (seedValue <= 0L) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
@@ -1498,10 +1499,15 @@ public final class RandomFunctions {
       }
       if (ast.isAST2()) {
         // "A Method option to SeedRandom can be given to specify the pseudorandom generator used"
+        if (OptionTable.reportUnknownOption(ast, 2, engine)) {
+          return F.NIL;
+        }
         IExpr option = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
-        if (!option.isRuleAST() || option.first() != S.Method) {
-          // Unknown option `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "optx", F.List(option, ast), engine);
+        if (!option.isRuleAST()) {
+          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
+          // rule or a list of rules.
+          return Errors.printMessage(ast.topHead(), "nonopt", F.List(ast.arg2(), F.C1, ast),
+              engine);
         }
         Random generator = generatorFor(option.second());
         if (generator != null) {

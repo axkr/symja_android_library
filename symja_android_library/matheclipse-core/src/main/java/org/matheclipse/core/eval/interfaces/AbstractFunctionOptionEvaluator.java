@@ -405,7 +405,8 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
     } else {
       option = new IExpr[optionSymbols.length];
       argSize = AbstractFunctionEvaluator.determineOptions(option, ast, ast.argSize(),
-          expectedArgSize(ast), optionSymbols, emptyOptionListPosition(), engine);
+          expectedArgSize(ast), optionSymbols, emptyOptionListPosition(),
+          ruleOptionPosition(), engine);
       if (argSize == AbstractFunctionEvaluator.UNKNOWN_OPTION) {
         return F.NIL;
       }

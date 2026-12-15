@@ -4411,7 +4411,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       if (!method.isList()) {
         // Unknown option `1` in `2`.
-        Errors.printMessage(ast.topHead(), "optx", F.List(F.Rule(S.Method, method), ast), engine);
+        Errors.printUnknownOptionSetting(ast.topHead(), F.Rule(S.Method, method), ast, engine);
         return false;
       }
       IAST list = (IAST) method;
@@ -4434,7 +4434,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           continue;
         }
         if (!entry.isRuleAST()) {
-          Errors.printMessage(ast.topHead(), "optx", F.List(entry, ast), engine);
+          Errors.printUnknownOptionSetting(ast.topHead(), entry, ast, engine);
           return false;
         }
         IExpr lhs = entry.first();
@@ -4456,7 +4456,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           case "Direction":
             direction = rhs == S.All ? 0 : rhs.toIntDefault();
             if (direction != 0 && direction != 1 && direction != -1) {
-              Errors.printMessage(ast.topHead(), "optx", F.List(entry, ast), engine);
+              Errors.printUnknownOptionSetting(ast.topHead(), entry, ast, engine);
               return false;
             }
             break;
@@ -4471,13 +4471,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           case "DifferenceOrder":
             differenceOrder = rhs.isAutomatic() ? 0 : rhs.toIntDefault();
             if (differenceOrder < 0) {
-              Errors.printMessage(ast.topHead(), "optx", F.List(entry, ast), engine);
+              Errors.printUnknownOptionSetting(ast.topHead(), entry, ast, engine);
               return false;
             }
             break;
           default:
             // Unknown option `1` in `2`.
-            Errors.printMessage(ast.topHead(), "optx", F.List(entry, ast), engine);
+            Errors.printUnknownOptionSetting(ast.topHead(), entry, ast, engine);
             return false;
         }
       }
@@ -4508,8 +4508,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
       // "StepBegin" and "StepEnd" report the event at a step boundary rather than solving for it,
       // which the integrator does not offer a hook for.
-      Errors.printMessage(ast.topHead(), "optx",
-          F.List(F.Rule(F.$str("EventLocationMethod"), value), ast), engine);
+      Errors.printUnknownOptionSetting(ast.topHead(),
+          F.Rule(F.$str("EventLocationMethod"), value), ast, engine);
       return false;
     }
 
@@ -4548,7 +4548,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         default:
           // The other stiff solvers - "IDA", "ImplicitRungeKutta" and the "LinearlyImplicit..."
           // submethods - have no counterpart.
-          Errors.printMessage(ast.topHead(), "optx", F.List(F.Rule(S.Method, F.$str(name)), ast),
+          Errors.printUnknownOptionSetting(ast.topHead(), F.Rule(S.Method, F.$str(name)), ast,
               engine);
           return false;
       }

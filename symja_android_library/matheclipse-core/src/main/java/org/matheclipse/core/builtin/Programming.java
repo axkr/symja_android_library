@@ -3852,6 +3852,7 @@ public final class Programming {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
+      setOptions(newSymbol, F.list(F.Rule(S.TraceDepth, F.CInfinity)));
     }
   }
 

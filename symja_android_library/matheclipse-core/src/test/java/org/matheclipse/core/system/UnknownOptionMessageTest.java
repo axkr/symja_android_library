@@ -221,4 +221,55 @@ public class UnknownOptionMessageTest extends ExprEvaluatorTestCase {
     check("Options(\"System`PrimeQ\")", //
         "{GaussianIntegers->False}");
   }
+
+  @Test
+  public void testRuleInPositionalSlot() {
+    // a rule where the function takes no rule as an argument
+    assertEquals("Reduce: Unknown option foo in Reduce(u^2==4,u,foo->1).\n",
+        messagesOf("Reduce(u^2 == 4, u, foo -> 1)"));
+    // the call is printed as the number form which it is
+    assertEquals("NumberForm: Unknown option foo in 2.5.\n",
+        messagesOf("NumberForm(2.5, foo -> 1)"));
+    assertEquals(
+        "Interpolation: Unknown option foo in Interpolation({{1,2},{2,5},{3,7}},foo->1).\n",
+        messagesOf("Interpolation({{1, 2}, {2, 5}, {3, 7}}, foo -> 1)"));
+    assertEquals(
+        "FactorSquareFree: Unknown option GaussianIntegers in FactorSquareFree(1+2*u+u^2,GaussianIntegers->True).\n",
+        messagesOf("FactorSquareFree(u^2 + 2*u + 1, GaussianIntegers -> True)"));
+    check("FactorSquareFree(u^2 + 2*u + 1)", //
+        "(1+u)^2");
+    check("Options(FactorSquareFree)", //
+        "{Extension->None,Modulus->0,Trig->False}");
+  }
+
+  @Test
+  public void testHandParsedOptions() {
+    assertEquals("SeedRandom: Unknown option foo in SeedRandom(7,foo->1).\n",
+        messagesOf("SeedRandom(7, foo -> 1)"));
+    assertEquals("", messagesOf("SeedRandom(7, Method -> \"MersenneTwister\")"));
+    assertEquals("SequenceAlignment: Unknown option foo in SequenceAlignment(abcd,abed,foo->1).\n",
+        messagesOf("SequenceAlignment(\"abcd\", \"abed\", foo -> 1)"));
+    assertEquals("", messagesOf("SequenceAlignment(\"abcd\", \"abed\", MergeDifferences -> True)"));
+    assertEquals("Trace: Unknown option foo in Trace(1+2,foo->1).\n",
+        messagesOf("Trace(1 + 2, foo -> 1)"));
+    assertEquals("", messagesOf("Trace(1 + 2, TraceDepth -> 1)"));
+    assertEquals(
+        "InterpolatingPolynomial: Unknown option foo in InterpolatingPolynomial({3,8,15},u,foo->1).\n",
+        messagesOf("InterpolatingPolynomial({3, 8, 15}, u, foo -> 1)"));
+    check("InterpolatingPolynomial({3, 8, 15}, u, \"Modulus\" -> 7)", //
+        "3+(-1+u)*(3+u)");
+    assertEquals("BinarySerialize: Unknown option foo in BinarySerialize(5,foo->1).\n",
+        messagesOf("BinarySerialize(5, foo -> 1)"));
+    assertEquals("", messagesOf("BinarySerialize(5, PerformanceGoal -> \"Size\")"));
+    check("Options(Trace)", //
+        "{TraceDepth->Infinity}");
+  }
+
+  @Test
+  public void testUnknownSetting() {
+    // the setting of a known option is shown as a whole
+    String message = messagesOf("Interpolation({{1, 2}, {2, 5}, {3, 7}}, Method -> \"foo\")");
+    assertEquals(true,
+        message.startsWith("Interpolation: Unknown option Method->foo in Interpolation("), message);
+  }
 }
