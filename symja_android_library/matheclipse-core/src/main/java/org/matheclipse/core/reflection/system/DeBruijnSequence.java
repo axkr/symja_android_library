@@ -32,7 +32,7 @@ public class DeBruijnSequence extends AbstractEvaluator {
     int n = arg2.toMachineInt();
     if (!arg2.isInteger() || n < 1) {
       // Positive machine-sized integer expected at position `2` in `1`.
-      return Errors.printMessage(S.DeBruijnSequence, "intpm", F.List(ast, F.C2), engine);
+      return Errors.printPositionMessage(S.DeBruijnSequence, "intpm", ast, 2, engine);
     }
 
     IExpr[] alphabet;

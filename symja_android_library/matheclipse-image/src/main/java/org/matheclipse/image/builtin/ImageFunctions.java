@@ -182,7 +182,7 @@ public class ImageFunctions {
         axis = ast.arg3().toIntDefault();
         if (axis < 1 || axis > 3) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.Image3DSlices, "intpm", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(S.Image3DSlices, "intpm", ast, 3, engine);
         }
       }
       IAST data = volume.toData();
@@ -693,11 +693,10 @@ public class ImageFunctions {
       IAST data = (IAST) ast.arg1();
 
       // an option name Image does not know sits where the sample type goes, because the scan for
-      // options stops at the first argument that cannot be one. Say so and carry on, which is what
-      // a misspelled option does everywhere else.
+      // options stops at the first argument that cannot be one. Say so and leave the call
+      // unevaluated, which is what a misspelled option does everywhere else.
       if (argSize >= 2 && isOptionShaped(ast.arg2())) {
-        Errors.printMessage(S.Image, "optx", F.list(ast.arg2(), S.Image), engine);
-        argSize = 1;
+        return Errors.printUnknownOption(S.Image, ast.arg2(), originalAST, engine);
       }
 
       String type = null;
@@ -718,7 +717,7 @@ public class ImageFunctions {
       // Writes the image of one channel with Interleaving -> None
       if (!interleavingValue.isTrue() && !interleavingValue.isFalse()
           && interleavingValue != S.Automatic && interleavingValue != S.None) {
-        return Errors.printMessage(S.Image, "opttfa", F.list(S.Interleaving, interleavingValue),
+        return Errors.printOptionValue(S.Image, "opttfa", S.Interleaving, interleavingValue,
             engine);
       }
       // Automatic reads the data the way it is usually written, which is interleaved
@@ -910,8 +909,7 @@ public class ImageFunctions {
       ImageExpr imageExpr = (ImageExpr) arg1;
 
       if (argSize >= 2 && isOptionShaped(ast.arg2())) {
-        Errors.printMessage(S.ImageData, "optx", F.list(ast.arg2(), S.ImageData), engine);
-        argSize = 1;
+        return Errors.printUnknownOption(S.ImageData, ast.arg2(), originalAST, engine);
       }
 
       // a bit image is read as its zeros and ones
@@ -928,7 +926,7 @@ public class ImageFunctions {
 
       IExpr dataReversedValue = options[OPTION_DATA_REVERSED];
       if (!dataReversedValue.isTrue() && !dataReversedValue.isFalse()) {
-        return Errors.printMessage(S.ImageData, "opttf", F.list(S.DataReversed, dataReversedValue),
+        return Errors.printOptionValue(S.ImageData, "opttf", S.DataReversed, dataReversedValue,
             engine);
       }
       boolean dataReversed = dataReversedValue.isTrue();
@@ -942,7 +940,7 @@ public class ImageFunctions {
       } else if (interleavingValue.isTrue() || interleavingValue.isFalse()) {
         interleaved = interleavingValue.isTrue();
       } else {
-        return Errors.printMessage(S.ImageData, "opttfa", F.list(S.Interleaving, interleavingValue),
+        return Errors.printOptionValue(S.ImageData, "opttfa", S.Interleaving, interleavingValue,
             engine);
       }
       if (!interleaved && engine.evaluate(F.unaryAST1(S.ImageChannels, arg1)).isOne()) {

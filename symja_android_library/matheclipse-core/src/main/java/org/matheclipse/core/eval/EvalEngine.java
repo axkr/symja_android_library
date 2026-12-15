@@ -69,6 +69,7 @@ import org.matheclipse.core.expression.BuiltinFunctionCalls;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.Num;
@@ -1939,6 +1940,9 @@ public class EvalEngine implements Serializable {
         }
         if (argSize > expected[0]) {
           OptionsResult temp = getOptions(functionEvaluator, opres, ast, expected);
+          if (temp == UNKNOWN_OPTION_RESULT) {
+            return null;
+          }
           if (temp != null) {
             return temp;
           }
@@ -1953,6 +1957,9 @@ public class EvalEngine implements Serializable {
     if (functionEvaluator instanceof AbstractFunctionOptionEvaluator
         || functionEvaluator instanceof AbstractCoreFunctionOptionEvaluator) {
       opres = getOptions(functionEvaluator, opres, ast, expected);
+      if (opres == UNKNOWN_OPTION_RESULT) {
+        return null;
+      }
     }
 
     return opres;
@@ -2472,6 +2479,10 @@ public class EvalEngine implements Serializable {
   private static boolean hasOwnPrecision(IExpr number) {
     final long digits;
     final boolean tracked;
+    if (number instanceof ApfloatNum && !Double.isNaN(((ApfloatNum) number).zeroAccuracy10())) {
+      // a zero of a given accuracy: its value 0 has no digits, its accuracy is its precision
+      return true;
+    }
     if (number instanceof ApfloatNum) {
       digits = ((ApfloatNum) number).apfloatValue().precision();
       tracked = ((ApfloatNum) number).isSignificanceTracked();
@@ -4968,6 +4979,13 @@ public class EvalEngine implements Serializable {
     if (temp.isPresent()) {
       return temp;
     }
+    if (ast.argSize() >= 1 && ast.argSize() <= 2 && ast.last() instanceof ASTSeriesData) {
+      // a numeric function of a series is a series as well
+      temp = ASTSeriesData.functionOfSeries(ast, this);
+      if (temp.isPresent()) {
+        return temp;
+      }
+    }
     if (fNumericMode && RulesData.isUpRulesDefined()) {
       // N(f(x_)) := value: the numerical value of a call which has no other value
       RulesData rulesData = symbol.getRulesData();
@@ -6225,13 +6243,24 @@ public class EvalEngine implements Serializable {
     return globalObjectCache.getIfPresent(key);
   }
 
+  /**
+   * The result of {@link #getOptions} after the message for an unknown option was printed. It is
+   * only compared by identity and holds no expression: a static initializer of this class must not
+   * use {@link F}, whose own initializer waits for this class.
+   */
+  private static final OptionsResult UNKNOWN_OPTION_RESULT = new OptionsResult(null, 0, null);
+
   private OptionsResult getOptions(IFunctionEvaluator optionEvaluator, OptionsResult opres,
       IAST ast, @Nonnull int[] expected) {
     IBuiltInSymbol[] optionSymbols = optionEvaluator.getOptionSymbols();
     if (optionSymbols != null) {
       opres.options = new IExpr[optionSymbols.length];
       int argSize = AbstractFunctionEvaluator.determineOptions(opres.options, ast, ast.argSize(),
-          expected, optionSymbols, optionEvaluator.emptyOptionListPosition(), this);
+          expected, optionSymbols, optionEvaluator.emptyOptionListPosition(),
+          optionEvaluator.ruleOptionPosition(), this);
+      if (argSize == AbstractFunctionEvaluator.UNKNOWN_OPTION) {
+        return UNKNOWN_OPTION_RESULT;
+      }
       if (expected != null && argSize <= expected[1] && argSize >= expected[0]) {
         opres.argSize = argSize;
         return opres;

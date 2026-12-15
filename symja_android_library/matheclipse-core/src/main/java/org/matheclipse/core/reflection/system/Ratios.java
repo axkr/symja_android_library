@@ -161,12 +161,12 @@ public class Ratios extends AbstractFunctionEvaluator {
     int[] orders = levelIntegers(orderSpec, 0);
     if (orders == null) {
       // Single or list of non-negative machine-sized integers expected at position `1` of `2`.
-      return Errors.printMessage(ast.topHead(), "ilsmn", F.List(F.C2, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
     }
     int[] steps = levelIntegers(stepSpec, Integer.MIN_VALUE);
     if (steps == null) {
       // Single or list of machine-sized integers expected at position `1` of `2`.
-      return Errors.printMessage(ast.topHead(), "ilsmp2", F.List(F.C3, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "ilsmp2", ast, 3, engine);
     }
     int depth = Math.max(orders.length, steps.length);
     int arrayDepth = LinearAlgebraUtil.dimensions(list).size();

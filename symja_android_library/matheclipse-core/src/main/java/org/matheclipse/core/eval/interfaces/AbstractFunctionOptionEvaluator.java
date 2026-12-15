@@ -387,7 +387,8 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   }
 
   @Override
-  public IExpr evaluate(IAST ast, EvalEngine engine) {
+  public @org.matheclipse.core.annotation.AllowNIL IExpr evaluate(IAST ast,
+      EvalEngine engine) {
     if (localIterators()) {
       return evaluateLocal(ast, engine, call -> evaluateWithOptions(call, engine));
     }
@@ -395,7 +396,8 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
   }
 
   // CPD-OFF option handling of the core and the normal evaluator hierarchies
-  private IExpr evaluateWithOptions(IAST ast, EvalEngine engine) {
+  private @org.matheclipse.core.annotation.AllowNIL IExpr evaluateWithOptions(IAST ast,
+      EvalEngine engine) {
     IExpr[] option;
     int argSize = ast.argSize();
     if (optionSymbols == null) {
@@ -403,7 +405,11 @@ public abstract class AbstractFunctionOptionEvaluator extends AbstractFunctionEv
     } else {
       option = new IExpr[optionSymbols.length];
       argSize = AbstractFunctionEvaluator.determineOptions(option, ast, ast.argSize(),
-          expectedArgSize(ast), optionSymbols, emptyOptionListPosition(), engine);
+          expectedArgSize(ast), optionSymbols, emptyOptionListPosition(),
+          ruleOptionPosition(), engine);
+      if (argSize == AbstractFunctionEvaluator.UNKNOWN_OPTION) {
+        return F.NIL;
+      }
     }
     return evaluate(ast, argSize, option, engine, ast);
     // CPD-ON

@@ -589,11 +589,11 @@ public final class ModularSystemSolver {
     for (int i = 1; i < basis.size(); i++) {
       IExpr g = basis.get(i);
       List<IExpr> factors = new ArrayList<IExpr>();
-      Boolean split = factorize(g, remaining, p, factors);
-      if (split == null) {
+      Factorization split = factorize(g, remaining, p, factors);
+      if (split == Factorization.UNKNOWN) {
         return false;
       }
-      if (split) {
+      if (split == Factorization.SPLIT) {
         for (IExpr factor : factors) {
           IASTAppendable system = basis.copyAppendable();
           system.set(i, factor);
@@ -681,25 +681,33 @@ public final class ModularSystemSolver {
     return out.size() <= MAX_SOLUTIONS;
   }
 
+  /** What {@link #factorize} found out about a polynomial. */
+  private enum Factorization {
+    /** More than one factor or a repeated factor. */
+    SPLIT,
+    /** Irreducible. */
+    IRREDUCIBLE,
+    /** The polynomial couldn't be factored. */
+    UNKNOWN
+  }
+
   /**
    * The distinct irreducible factors of a polynomial over <code>GF(p)</code>.
    *
    * @param factors the list the factors are added to
-   * @return <code>true</code> if the polynomial has more than one factor or a repeated factor,
-   *         <code>false</code> if it is irreducible, <code>null</code> if it isn't factored
    */
-  private static Boolean factorize(IExpr polynomial, IAST variables, BigInteger p,
+  private static Factorization factorize(IExpr polynomial, IAST variables, BigInteger p,
       List<IExpr> factors) {
     try {
       return factorize(JASModular.of(F.ZZ(p), variables, TermOrderByName.INVLEX), polynomial,
           factors);
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
-      return null;
+      return Factorization.UNKNOWN;
     }
   }
 
-  private static <C extends GcdRingElem<C> & Modular> Boolean factorize(JASModular<C> jas,
+  private static <C extends GcdRingElem<C> & Modular> Factorization factorize(JASModular<C> jas,
       IExpr polynomial, List<IExpr> factors) throws JASConversionException {
     SortedMap<GenPolynomial<C>, Long> map = jas.factors(jas.expr2JAS(polynomial), false);
     boolean repeated = false;
@@ -709,7 +717,7 @@ public final class ModularSystemSolver {
         repeated |= entry.getValue() > 1L;
       }
     }
-    return factors.size() > 1 || repeated;
+    return factors.size() > 1 || repeated ? Factorization.SPLIT : Factorization.IRREDUCIBLE;
   }
 
   /** The rules in the order of the variables. */

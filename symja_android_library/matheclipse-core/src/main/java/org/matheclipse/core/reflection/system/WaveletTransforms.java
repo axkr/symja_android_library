@@ -1441,7 +1441,7 @@ public final class WaveletTransforms {
     if (n == 0) {
       return 0.0;
     }
-    return n % 2 == 1 ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+    return (n & 1) != 0 ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
   }
 
   /** The noise level: the median deviation divided by the 3/4 quantile of the normal one. */

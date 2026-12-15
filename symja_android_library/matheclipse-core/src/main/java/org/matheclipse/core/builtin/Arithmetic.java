@@ -1331,6 +1331,10 @@ public final class Arithmetic {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1.isList()) {
+        // {a, b}++ changes every element and gives the list of their results
+        return ((IAST) arg1).map(element -> engine.evaluate(ast.setAtCopy(1, element)), 1);
+      }
       try {
         if (arg1.isASTSizeGE(S.Part, 3) && arg1.first().isSymbol()) {
           ISymbol sym = (ISymbol) arg1.first();
@@ -1419,7 +1423,7 @@ public final class Arithmetic {
         }
         if (n < 0) {
           // Single or list of non-negative machine-sized integers expected at position 2 of 2.
-          return Errors.printMessage(ast.topHead(), "ilsmn", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
         }
         c = n;
       }
@@ -1447,7 +1451,7 @@ public final class Arithmetic {
 
         } else if (arg1.isNumber()) {
           // List or SparseArray or structured array expected at position 1 in 2.
-          return Errors.printMessage(ast.topHead(), "listrp", F.list(F.C1, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "listrp", ast, 1, engine);
         }
       }
 
@@ -4181,6 +4185,14 @@ public final class Arithmetic {
               return IntervalDataSym.power((IAST) base, (IAST) exponent);
             }
           } else if (base instanceof ASTSeriesData) {
+            IExpr emptyPower = ((ASTSeriesData) base).powerOfEmptySeries(exponent);
+            if (emptyPower.isPresent()) {
+              return emptyPower;
+            }
+            if (((ASTSeriesData) base).isEmptySeries() && exponent.isRational()) {
+              // the order of the power doesn't fit an int
+              return F.NIL;
+            }
             int exp = exponent.toIntDefault();
             if (exp == 0 && exponent.isInteger()) {
               // the exact 1, not the series 1+O(x)^n; a machine 0.0 isn't an exact exponent
@@ -4843,7 +4855,7 @@ public final class Arithmetic {
      */
     private static int integerPowerBits(final double x, final long n) {
       final double power = Math.pow(x, n);
-      if ((Double.isFinite(power) && Math.abs(power) >= Double.MIN_NORMAL) || n % 2 != 0) {
+      if ((Double.isFinite(power) && Math.abs(power) >= Double.MIN_NORMAL) || (n & 1) != 0) {
         return ApfloatNum.MACHINE_BITS;
       }
       return Math.max(1, integerPowerBits(x, n / 2) - 1);
@@ -7721,7 +7733,7 @@ public final class Arithmetic {
         }
         if (root.isNumber() && !root.isInteger()) {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(S.Surd, "int", F.List(F.C2, ast), engine);
+          return Errors.printPositionMessage(S.Surd, "int", ast, 2, engine);
         }
         if (root.isZero()) {
           // Indeterminate expression `1` encountered.
@@ -7809,7 +7821,7 @@ public final class Arithmetic {
           }
         } else {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "int", F.list(ast, F.C2), EvalEngine.get());
+          return Errors.printPositionMessage(ast.topHead(), "int", ast, 2, EvalEngine.get());
         }
       }
 

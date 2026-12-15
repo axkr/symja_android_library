@@ -157,7 +157,7 @@ public class MannWhitneyTest extends AbstractFunctionEvaluator {
     if (x == null || y == null || x.length < 2 || y.length < 2) {
       // The argument `1` at position `2` should be a list containing two rectangular arrays of
       // real numbers where each array has length greater than its dimension.
-      return Errors.printMessage(S.MannWhitneyTest, "rctndmln", F.list(data, F.C1), engine);
+      return Errors.printPositionMessage(S.MannWhitneyTest, "rctndmln", ast, 1, engine);
     }
     IExpr mu0 = positional >= 2 && ast.arg2() != S.Automatic ? ast.arg2() : F.C0;
     double mu = mu0.evalfNaN();

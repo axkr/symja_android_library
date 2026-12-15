@@ -632,7 +632,7 @@ public class StructureFunctions {
         return F.NIL;
       }
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     @Override
@@ -2537,7 +2537,7 @@ public class StructureFunctions {
         }
       } else {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "normal", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
       }
     }
 
@@ -2643,7 +2643,7 @@ public class StructureFunctions {
             });
           } else {
             // Nonatomic expression expected at position `1` in `2`.
-            return Errors.printMessage(S.SortBy, "normal", F.List(F.C1, ast), engine);
+            return Errors.printPositionMessage(S.SortBy, "normal", ast, 1, engine);
           }
         } catch (ValidateException ve) {
           return Errors.printMessage(S.SortBy, ve, engine);
@@ -2786,7 +2786,7 @@ public class StructureFunctions {
         return F.symbol(withoutMark, engine);
       }
       // String expected at position `1` in `2`.
-      return Errors.printMessage(S.Symbol, "string", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(S.Symbol, "string", ast, 1, engine);
     }
 
     /**

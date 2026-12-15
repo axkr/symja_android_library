@@ -44,7 +44,7 @@ public class FindPlanarColoring extends AbstractFunctionEvaluator {
         limit = arg2.toIntDefault();
         if (limit < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 2, engine);
         }
       }
     }

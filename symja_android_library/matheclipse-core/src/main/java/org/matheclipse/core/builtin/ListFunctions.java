@@ -44,7 +44,6 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
-import org.matheclipse.core.eval.util.CompensatedSum;
 import org.matheclipse.core.eval.util.ISequence;
 import org.matheclipse.core.eval.util.Iterator;
 import org.matheclipse.core.eval.util.LevelSpec;
@@ -61,6 +60,7 @@ import org.matheclipse.core.expression.DefaultDict;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.RealNumberComparison;
 import org.matheclipse.core.expression.S;
@@ -89,6 +89,7 @@ import org.matheclipse.core.interfaces.IIterator;
 import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumericArray;
 import org.matheclipse.core.interfaces.IPatternObject;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISparseArray;
@@ -754,7 +755,7 @@ public final class ListFunctions {
       }
       if (isPlainAtom(arg1)) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(S.Accumulate, "normal", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.Accumulate, "normal", ast, 1, engine);
       }
       return F.NIL;
     }
@@ -1019,7 +1020,7 @@ public final class ListFunctions {
       }
       if (!symbolValue.isASTOrAssociation()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(head, "normal", F.list(F.C1, ast), EvalEngine.get());
+        return Errors.printPositionMessage(head, "normal", ast, 1, EvalEngine.get());
       }
       final IAST list = (IAST) symbolValue;
       final IASTAppendable result =
@@ -1281,7 +1282,7 @@ public final class ListFunctions {
             if (length < 0) {
               // Single or list of non-negative machine-sized integers expected at position `1` of
               // `2`.
-              return Errors.printMessage(ast.topHead(), "ilsmn", F.list(F.C2, ast), engine);
+              return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
             }
             IExpr indexOrigin = arg3;
 
@@ -1303,7 +1304,7 @@ public final class ListFunctions {
             if (n < 0) {
               // Single or list of non-negative machine-sized integers expected at position `1` of
               // `2`.
-              return Errors.printMessage(ast.topHead(), "ilsmn", F.list(F.C2, ast), engine);
+              return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
             }
             if (n == 0) {
               // no sample points in the interval: the empty head
@@ -1352,7 +1353,7 @@ public final class ListFunctions {
         } else {
           // Single or list of non-negative machine-sized integers expected at position `1` of
           // `2`.
-          return Errors.printMessage(ast.topHead(), "ilsmn", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
         }
 
         if (iterList.size() > 0) {
@@ -1445,6 +1446,11 @@ public final class ListFunctions {
       }
       if (ast.argSize() > 3) {
         return F.NIL;
+      }
+      if (ast.arg1().isAST() && !ast.arg1().isList() && !ast.arg1().isSparseArray()) {
+        // First argument `1` to `2` should be an array.
+        Errors.printMessage(S.ArrayPad, "arr", F.list(ast.arg1(), S.ArrayPad), engine);
+        return ast.arg1();
       }
       if (ast.arg1().isAST()) {
         IAST arg1 = (IAST) ast.arg1();
@@ -2170,7 +2176,7 @@ public final class ListFunctions {
       }
       if (!ast.arg1().isListOrAssociation()) {
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       }
       IAST list = (IAST) ast.arg1();
       int n = -1;
@@ -2672,7 +2678,7 @@ public final class ListFunctions {
           if (ast.isAST2() && ast.arg2().isNumber() && !ast.arg2().isInteger()) {
             // Single or list of non-negative machine-sized integers expected at position `1` of
             // `2`.
-            return Errors.printMessage(S.ConstantArray, "ilsmn", F.list(F.C2, ast), engine);
+            return Errors.printPositionMessage(S.ConstantArray, "ilsmn", ast, 2, engine);
           }
           if ((ast.isAST2()) && (ast.arg2().isInteger())) {
             indx1 = Validate.checkIntType(ast, 2);
@@ -3367,7 +3373,7 @@ public final class ListFunctions {
       }
       if (ast.arg1().isAtom()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(S.DuplicateFreeQ, "normal", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.DuplicateFreeQ, "normal", ast, 1, engine);
       }
       if (ast.arg1().isAST()) {
         // the arguments of any head are tested
@@ -3493,7 +3499,7 @@ public final class ListFunctions {
       }
       if (!arg1.isASTOrAssociation() && !arg1.isSparseArray()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "normal", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
       }
       if (ast.isAST2() && ast.arg2().isZero()) {
         return arg1;
@@ -3807,7 +3813,7 @@ public final class ListFunctions {
         return Errors.printMessage(ast.topHead(), "nofirst", F.list(ast.arg1()), engine);
       }
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     @Override
@@ -4121,7 +4127,7 @@ public final class ListFunctions {
         if (ast.isAST2()) {
           if (!arg2.isAST()) {
             // Nonatomic expression expected at position `1` in `2`.
-            return Errors.printMessage(S.Fold, "normal", F.list(F.C2, ast), engine);
+            return Errors.printPositionMessage(S.Fold, "normal", ast, 2, engine);
           }
           if (arg2.size() <= 1) {
             // an empty IAST cannot be folded
@@ -4177,7 +4183,7 @@ public final class ListFunctions {
         if (ast.size() == 3) {
           if (!arg2.isAST()) {
             // Nonatomic expression expected at position `1` in `2`.
-            return Errors.printMessage(S.FoldList, "normal", F.list(F.C2, ast), engine);
+            return Errors.printPositionMessage(S.FoldList, "normal", ast, 2, engine);
           }
           return evaluateNestList3(ast, engine);
         } else if (ast.size() == 4) {
@@ -4609,7 +4615,7 @@ public final class ListFunctions {
       IExpr arg3 = ast.arg3();
       if (!arg3.isAST()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(S.FoldPairList, "normal", F.list(F.C3, ast), engine);
+        return Errors.printPositionMessage(S.FoldPairList, "normal", ast, 3, engine);
       }
       final IAST list = (IAST) arg3;
       final IExpr function = ast.arg1();
@@ -4771,7 +4777,7 @@ public final class ListFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!ast.arg1().isList()) {
-        return Errors.printMessage(ast.topHead(), "list", F.CEmptyList, engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       }
       IAST list1 = (IAST) ast.arg1();
       if (ast.isAST1()) {
@@ -4824,6 +4830,10 @@ public final class ListFunctions {
    */
   private static @AllowNIL IExpr sortedUnion1(IExpr arg1, IExpr sameTestOption,
       SameTestComparator sameTest) {
+    if (arg1.isDirectedInfinity()) {
+      // an infinite quantity is no collection of its direction
+      return arg1;
+    }
     if (arg1.isASTOrAssociation()) {
       IAST sorted = EvalAttributes.copySort((IAST) arg1);
       // the elements of f(3,1,2) keep their head f; built-in data like Quantity or SeriesData
@@ -5292,7 +5302,7 @@ public final class ListFunctions {
       int index = ast.indexOf(x -> x.isAtom() && !x.isAssociation() && !x.isSparseArray());
       if (index > 0) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "normal", F.list(F.ZZ(index), ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "normal", ast, index, engine);
       }
       if (ast.size() == 2) {
         return ast.arg1();
@@ -5503,7 +5513,7 @@ public final class ListFunctions {
         return Errors.printMessage(ast.topHead(), "nolast", F.list(ast.arg1()), engine);
       }
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     @Override
@@ -5925,7 +5935,7 @@ public final class ListFunctions {
       // return Errors.printMessage(ast.topHead(), "nomost", F.list(arg1), engine);
       // }
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     @Override
@@ -6013,6 +6023,10 @@ public final class ListFunctions {
       }
       if (ast.arg1().isASTOrAssociation()) {
         IAST listArg1 = (IAST) ast.arg1();
+        if (!listArg1.isList() && !listArg1.isRuleAST() && !listArg1.isAssociation()) {
+          // the data is a list, a list of rules, a rule or an association
+          return Errors.printMessage(S.Nearest, "near1", F.list(listArg1), engine);
+        }
         if (listArg1.argSize() > 0) {
           if (argSize == 2 || argSize == 3) {
             // the number of elements which should be returned; all elements with minimal distance
@@ -6042,25 +6056,42 @@ public final class ListFunctions {
             // the elements whose distance is measured and the values which are returned for them
             IAST elements = listArg1;
             IAST values = listArg1;
+            // the requested property (or list of properties) of {elem1, elem2,...} -> "Index"
+            IExpr properties = F.NIL;
             if (listArg1.isRuleAST()) {
-              if (!listArg1.first().isList()) {
+              IExpr leftHandSide = listArg1.first();
+              if (leftHandSide.isAssociation()) {
+                // an association already gives its keys, it has no values or properties
+                return Errors.printMessage(S.Nearest, "near1", F.list(listArg1), engine);
+              }
+              if (!leftHandSide.isList()) {
                 return F.NIL;
               }
-              elements = (IAST) listArg1.first();
+              elements = (IAST) leftHandSide;
               IExpr rightHandSide = listArg1.second();
               if (rightHandSide == S.Automatic) {
                 // {elem1, elem2,...} -> Automatic - return the positions of the nearest elements
                 values = IAST.range(elements.size());
+              } else if (isPropertySpec(rightHandSide)) {
+                // {elem1, elem2,...} -> "Index" or {"Index", "Distance"} and similar
+                properties = rightHandSide;
               } else if (rightHandSide.isList() && rightHandSide.argSize() == elements.argSize()) {
                 // {elem1, elem2,...} -> {v1, v2,...} - return the value at the position of the
                 // nearest element
                 values = (IAST) rightHandSide;
+              } else if (rightHandSide.isList()) {
+                // no values for some elements
+                return Errors.printMessage(S.Nearest, "near1", F.list(listArg1), engine);
               } else {
                 return F.NIL;
               }
               if (elements.argSize() == 0) {
                 return F.NIL;
               }
+            } else if (listArg1.isAssociation()) {
+              // <|k1 -> elem1, k2 -> elem2,...|> - determine the nearest elem, but return its key
+              elements = ((IAssociation) listArg1).values();
+              values = ((IAssociation) listArg1).keys();
             } else if (listArg1.isListOfRules(false)) {
               // {elem1 -> v1, elem2 -> v2,...} - determine the nearest elem, but return the
               // corresponding value
@@ -6074,25 +6105,217 @@ public final class ListFunctions {
               elements = keys;
               values = ruleValues;
             }
-            if (option[0] == S.Automatic && ast.arg2().isString()
-                && elements.forAll(x -> x.isString())) {
-              // the default distance of strings is their edit distance
-              return nearestStrings(elements, values, ast.arg2().toString(), n, radius, engine);
+            ResultValue resultValue = resultValue(elements, values, properties);
+            int elementDepth = commonDepth(elements);
+            if (option[0] == S.Automatic
+                && (elementDepth < 0 || !sameDimensions(elements, elementDepth))) {
+              // the default distance needs elements of one shape
+              return Errors.printMessage(S.Nearest, "near1", F.list(listArg1), engine);
             }
-            IExpr distanceFunction;
-            if (option[0] == S.Automatic) {
-              // Norm() is the default distance function for numeric data
-              distanceFunction = F.Function(F.Norm(F.Subtract(F.Slot1, F.Slot2)));
-            } else {
-              distanceFunction = F.Function(F.binary(option[0], F.Slot1, F.Slot2));
-            }
-            return nearest(elements, values, ast.arg2(), distanceFunction, n, radius, engine);
+            boolean machineElements = elements.forAll(Nearest::isMachineData);
+            return nearestAt(listArg1, ast.arg2(), elements, elementDepth, machineElements,
+                resultValue, ast.arg2(), option[0], n, radius, engine);
           }
         }
       }
 
 
       return F.NIL;
+    }
+
+    /**
+     * The nearest elements to the query <code>x</code>: a point with the shape of the elements, or
+     * a (possibly nested) list of such points, which gives a result for each point.
+     *
+     * @param data the data argument, for messages
+     * @param query the query argument, for messages
+     * @param elementDepth the depth all elements share, or -1 if they differ
+     * @param machineElements whether all elements are made of machine numbers
+     */
+    private static @AllowNIL IAST nearestAt(IAST data, IExpr query, IAST elements,
+        int elementDepth, boolean machineElements, ResultValue resultValue, IExpr x,
+        IExpr distanceOption, int n, IExpr radius, EvalEngine engine) {
+      if (elementDepth >= 0 && x.isList()) {
+        if (x.argSize() == 0) {
+          // no query points
+          return F.CEmptyList;
+        }
+        int depth = pointDepth(x);
+        if (depth < 0) {
+          // empty or differently shaped query points
+          return Errors.printMessage(S.Nearest, "dmtch", F.list(data, query), engine);
+        }
+        if (depth > elementDepth) {
+          // a list of query points: one result for each of them
+          IAST points = (IAST) x;
+          IASTAppendable results = F.ListAlloc(points.argSize());
+          for (int i = 1; i < points.size(); i++) {
+            IAST result = nearestAt(data, query, elements, elementDepth, machineElements,
+                resultValue, points.get(i), distanceOption, n, radius, engine);
+            if (result.isNIL()) {
+              return F.NIL;
+            }
+            results.append(result);
+          }
+          return results;
+        }
+      }
+      if (distanceOption == S.Automatic && elementDepth > 0 && elements.arg1().isList()
+          && !x.isString()) {
+        // the default distance measures points of one shape
+        if (!sameShape(elements.arg1(), x)) {
+          return Errors.printMessage(S.Nearest, "dmtch", F.list(data, query), engine);
+        }
+      }
+      return nearestTo(elements, machineElements, resultValue, x, distanceOption, n, radius,
+          engine);
+    }
+
+    /** Whether the list elements of the given depth all have the shape of the first. */
+    private static boolean sameDimensions(IAST elements, int elementDepth) {
+      if (elementDepth == 0) {
+        return true;
+      }
+      IExpr first = elements.arg1();
+      return elements.forAll(e -> sameShape(first, e), 2);
+    }
+
+    /** Lists with the same lengths at every level, or two non-lists. */
+    private static boolean sameShape(IExpr a, IExpr b) {
+      if (!a.isList() || !b.isList()) {
+        return !a.isList() && !b.isList();
+      }
+      if (a.argSize() != b.argSize()) {
+        return false;
+      }
+      for (int i = 1; i <= a.argSize(); i++) {
+        if (!sameShape(a.getAt(i), b.getAt(i))) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** The value returned for the element at a 0-based position and its distance. */
+    @FunctionalInterface
+    private interface ResultValue {
+      IExpr apply(int position, IExpr distance);
+    }
+
+    /** The names of the properties Nearest can return for an element. */
+    private static boolean isProperty(IExpr expr) {
+      if (expr.isString()) {
+        String name = expr.toString();
+        return name.equals("Element") || name.equals("Index") || name.equals("Distance");
+      }
+      return false;
+    }
+
+    /** A property name, or a non-empty list of property names. */
+    private static boolean isPropertySpec(IExpr expr) {
+      if (expr.isList()) {
+        return expr.argSize() > 0 && ((IAST) expr).forAll(Nearest::isProperty);
+      }
+      return isProperty(expr);
+    }
+
+    /**
+     * The value returned for a nearest element: its entry in <code>values</code>, or with
+     * <code>properties</code> present the requested property, or a list of the requested
+     * properties.
+     */
+    private static ResultValue resultValue(IAST elements, IAST values, IExpr properties) {
+      if (properties.isNIL()) {
+        return (position, distance) -> values.get(position + 1);
+      }
+      if (!properties.isList()) {
+        return propertyValue(elements, properties.toString());
+      }
+      ResultValue[] parts = new ResultValue[properties.argSize()];
+      for (int i = 0; i < parts.length; i++) {
+        parts[i] = propertyValue(elements, properties.getAt(i + 1).toString());
+      }
+      return (position, distance) -> {
+        IASTAppendable row = F.ListAlloc(parts.length);
+        for (ResultValue part : parts) {
+          row.append(part.apply(position, distance));
+        }
+        return row;
+      };
+    }
+
+    /** One property of a nearest element: "Index", "Distance" or "Element". */
+    private static ResultValue propertyValue(IAST elements, String name) {
+      if (name.equals("Index")) {
+        return (position, distance) -> F.ZZ(position + 1);
+      }
+      if (name.equals("Distance")) {
+        return (position, distance) -> distance;
+      }
+      return (position, distance) -> elements.get(position + 1);
+    }
+
+    /**
+     * The depth of a point: 0 for a non-list, 1 + the depth of its entries for a non-empty list
+     * whose entries have one depth, -1 otherwise.
+     */
+    private static int pointDepth(IExpr expr) {
+      if (!expr.isList()) {
+        return 0;
+      }
+      if (expr.argSize() == 0) {
+        return -1;
+      }
+      int depth = commonDepth((IAST) expr);
+      return depth < 0 ? -1 : depth + 1;
+    }
+
+    /** The depth all entries of a list share, or -1 if they differ. */
+    private static int commonDepth(IAST list) {
+      int depth = pointDepth(list.arg1());
+      for (int i = 2; i < list.size() && depth >= 0; i++) {
+        if (pointDepth(list.get(i)) != depth) {
+          return -1;
+        }
+      }
+      return depth;
+    }
+
+    /** The nearest elements to the single point <code>x</code>. */
+    private static @AllowNIL IAST nearestTo(IAST elements, boolean machineElements,
+        ResultValue resultValue, IExpr x, IExpr distanceOption, int n, IExpr radius,
+        EvalEngine engine) {
+      if (distanceOption == S.Automatic && x.isString() && elements.forAll(e -> e.isString())) {
+        // the default distance of strings is their edit distance
+        return nearestStrings(elements, resultValue, x.toString(), n, radius, engine);
+      }
+      IExpr distanceFunction;
+      final boolean defaultDistance = distanceOption == S.Automatic;
+      // the Euclidean distances of machine numbers are machine numbers
+      final boolean machineDistances =
+          (defaultDistance || distanceOption == S.EuclideanDistance) && machineElements
+              && isMachineData(x);
+      if (defaultDistance) {
+        // Norm() is the default distance function for numeric data
+        distanceFunction = F.Function(F.Norm(F.Subtract(F.Slot1, F.Slot2)));
+      } else {
+        distanceFunction = F.Function(F.binary(distanceOption, F.Slot1, F.Slot2));
+      }
+      return nearest(elements, resultValue, x, distanceFunction, defaultDistance,
+          machineDistances, n, radius, engine);
+    }
+
+    /**
+     * Integers, machine reals, quantities with such a magnitude, and lists of these.
+     */
+    private static boolean isMachineData(IExpr expr) {
+      if (expr.isList()) {
+        return ((IAST) expr).forAll(Nearest::isMachineData);
+      }
+      if (expr.isQuantity()) {
+        return isMachineData(expr.first());
+      }
+      return expr.isInteger() || (expr.isReal() && expr.isMachineNumber());
     }
 
     @Override
@@ -6106,10 +6329,10 @@ public final class ListFunctions {
     }
 
     /**
-     * {@link #nearest(IAST, IAST, IExpr, IExpr, int, IExpr, EvalEngine)} for strings, measured by
+     * {@link #nearest(IAST, ResultValue, IExpr, IExpr, boolean, boolean, int, IExpr, EvalEngine)} for strings, measured by
      * their edit distance.
      */
-    private static IAST nearestStrings(IAST inputList, IAST valueList, String x, int n,
+    private static @AllowNIL IAST nearestStrings(IAST inputList, ResultValue resultValue, String x, int n,
         IExpr radius, EvalEngine engine) {
       double maxDistance = Double.POSITIVE_INFINITY;
       if (radius.isPresent()) {
@@ -6138,28 +6361,17 @@ public final class ListFunctions {
       }
       IASTAppendable result = F.ListAlloc(resultSize);
       for (int i = 0; i < resultSize && distances[positions[i]] <= maxDistance; i++) {
-        result.append(valueList.get(positions[i] + 1));
+        result.append(resultValue.apply(positions[i], F.ZZ(distances[positions[i]])));
       }
       return result;
     }
 
-    /**
-     * Gives the list of elements from <code>valueList</code> whose element in <code>inputList
-     * </code> is nearest to x, ordered by increasing distance. Elements with equal distance keep
-     * the order they have in <code>inputList</code>.
-     *
-     * @param inputList the elements whose distance to <code>x</code> is measured
-     * @param valueList the elements which are returned; the same as <code>inputList</code>, except
-     *        for a list of rules <code>{elem1 -> v1,...}</code>, where the values are returned
-     * @param x
-     * @param distanceFunction
-     * @param n the number of elements which should be returned; {@link #ALL_NEAREST} returns all
-     *        elements with minimal distance
-     * @param radius the maximum distance of the returned elements; {@link F#NIL} if the distance
-     *        isn't limited
-     * @param engine
-     * @return {@link F#NIL} if the distances of two elements can't be compared
-     */
+    /** A real numeric distance, or a quantity with a real numeric magnitude. */
+    private static boolean isRealDistance(IExpr distance) {
+      IExpr magnitude = distance.isQuantity() ? distance.first() : distance;
+      return magnitude.isNumericFunction(true) && magnitude.isRealResult();
+    }
+
     /** Equal distances; machine real distances must agree exactly. */
     private static boolean sameDistance(IExpr d1, IExpr d2, EvalEngine engine) {
       if (d1.isReal() && d1.isMachineNumber() && d2.isReal() && d2.isMachineNumber()) {
@@ -6168,8 +6380,29 @@ public final class ListFunctions {
       return S.Equal.ofQ(engine, d1, d2);
     }
 
-    private static IAST nearest(IAST inputList, IAST valueList, IExpr x, IExpr distanceFunction,
-        int n, IExpr radius, EvalEngine engine) {
+    /**
+     * Gives the values of the elements in <code>inputList</code> which are nearest to x, ordered
+     * by increasing distance. Elements with equal distance keep
+     * the order they have in <code>inputList</code>.
+     *
+     * @param inputList the elements whose distance to <code>x</code> is measured
+     * @param resultValue the value returned for a nearest element, given its position and
+     *        distance
+     * @param x
+     * @param distanceFunction
+     * @param n the number of elements which should be returned; {@link #ALL_NEAREST} returns all
+     *        elements with minimal distance
+     * @param radius the maximum distance of the returned elements; {@link F#NIL} if the distance
+     *        isn't limited
+     * @param defaultDistance <code>true</code> if <code>distanceFunction</code> is the default
+     *        distance, which must give real numbers or quantities
+     * @param machineDistances <code>true</code> if the distances are reported as machine numbers
+     * @param engine
+     * @return {@link F#NIL} if the distances of two elements can't be compared
+     */
+    private static @AllowNIL IAST nearest(IAST inputList, ResultValue resultValue, IExpr x,
+        IExpr distanceFunction, boolean defaultDistance, boolean machineDistances, int n,
+        IExpr radius, EvalEngine engine) {
       try {
         final int size = inputList.argSize();
         IExpr[] distances = new IExpr[size];
@@ -6178,6 +6411,10 @@ public final class ListFunctions {
           distance.append(x);
           distance.append(inputList.get(i + 1));
           distances[i] = engine.evaluate(distance);
+          if (defaultDistance && !isRealDistance(distances[i])) {
+            return Errors.printMessage(S.Nearest, "neard", F.list(x, inputList.get(i + 1)),
+                engine);
+          }
         }
 
         // sort the positions of the elements by increasing distance; Arrays#sort() is stable, so
@@ -6238,7 +6475,11 @@ public final class ListFunctions {
         }
         IASTAppendable result = F.ListAlloc(resultSize);
         for (int i = 0; i < resultSize; i++) {
-          result.append(valueList.get(positions[i] + 1));
+          IExpr distance = distances[positions[i]];
+          if (machineDistances) {
+            distance = engine.evalN(distance);
+          }
+          result.append(resultValue.apply(positions[i], distance));
         }
         return result;
       } catch (RuntimeException e) {
@@ -6750,8 +6991,12 @@ public final class ListFunctions {
       }
       IExpr heads = F.NIL;
       if (end < ast.size()) {
-        final OptionArgs options = OptionArgs.createOptionArgs(ast, engine);
-        if (options != null) {
+        final OptionArgs options =
+            new OptionArgs(ast.topHead(), ast, ast.size() - 1, engine, false);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
+        if (options.getInvalidPosition() != ast.argSize()) {
           heads = options.getOption(S.Heads);
         }
         if (heads.isPresent() && !heads.isTrue() && !heads.isFalse()) {
@@ -6766,7 +7011,7 @@ public final class ListFunctions {
             maxResults = Integer.MAX_VALUE;
           } else {
             // Non-negative integer or Infinity expected at position `1` in `2`.
-            return Errors.printMessage(S.Position, "innf", F.List(F.C4, ast), engine);
+            return Errors.printPositionMessage(S.Position, "innf", ast, 4, engine);
           }
         }
       }
@@ -7575,7 +7820,7 @@ public final class ListFunctions {
             }
             if (maxNumberOfResults < 0) {
               // Non-negative integer or Infinity expected at position `1` in `2`.
-              return Errors.printMessage(S.ReplaceList, "innf", F.List(F.C3, ast), engine);
+              return Errors.printPositionMessage(S.ReplaceList, "innf", ast, 3, engine);
             }
             if (maxNumberOfResults == 0) {
               return F.CEmptyList;
@@ -7624,7 +7869,7 @@ public final class ListFunctions {
       } else {
         if (headsOption != S.Automatic) {
           // Value of option `1` -> `2` should be True, False or Automatic.
-          return Errors.printMessage(S.ReplacePart, "opttfa", F.List(S.Heads, headsOption), engine);
+          return Errors.printOptionValue(S.ReplacePart, "opttfa", S.Heads, headsOption, engine);
         }
       }
       if (argSize == 4) {
@@ -7867,6 +8112,9 @@ public final class ListFunctions {
       int maxIterations = -1;
       if (ast.isAST3()) {
         final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
         maxIterations = options.getOptionMaxIterations(S.MaxIterations);
         if (F.isNotPresent(maxIterations)) {
           return F.NIL;
@@ -7950,7 +8198,7 @@ public final class ListFunctions {
       // return arg1.rest();
       // }
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     @Override
@@ -8009,7 +8257,7 @@ public final class ListFunctions {
       }
       if (!arg1.isASTOrAssociation()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(S.Reverse, "normal", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.Reverse, "normal", ast, 1, engine);
       }
       if (ast.isAST1()) {
         return reverseAtLevel(arg1, 1);
@@ -8032,7 +8280,7 @@ public final class ListFunctions {
         }
       }
       // Single or list of positive machine-sized integers expected at position `1` of `2`.
-      return Errors.printMessage(S.Reverse, "ilsmp", F.list(F.C2, ast), engine);
+      return Errors.printPositionMessage(S.Reverse, "ilsmp", ast, 2, engine);
     }
 
     private static IExpr reverseAtLevel(IExpr expr, int n) {
@@ -8137,15 +8385,15 @@ public final class ListFunctions {
       IExpr arg1 = engine.evaluate(ast.arg1());
       if (!arg1.isAST()) {
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       }
       IExpr arg2 = engine.evaluate(ast.arg2());
       if (!arg1.isList()) {
         // the elements of f(a, b) or of a SparseArray(...) call which didn't evaluate to an array
         // are not riffled
         // List or SparseArray or structured array expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "listrp",
-            F.list(F.C1, ast.setAtCopy(1, arg1).setAtCopy(2, arg2)), engine);
+        IAST call = ast.setAtCopy(1, arg1).setAtCopy(2, arg2);
+        return Errors.printPositionMessage(ast.topHead(), "listrp", call, 1, engine);
       }
 
       IAST list = (IAST) arg1;
@@ -8431,7 +8679,7 @@ public final class ListFunctions {
       return rotateLevels(list, rotations, 1, left);
     }
     // Nonatomic expression expected at position `1` in `2`.
-    return Errors.printMessage(head, "normal", F.list(F.C1, ast), engine);
+    return Errors.printPositionMessage(head, "normal", ast, 1, engine);
   }
 
   /**
@@ -8551,7 +8799,7 @@ public final class ListFunctions {
               maxNumberOfResults = arg3.toMachineInt();
               if (maxNumberOfResults < 0) {
                 // Non-negative integer or Infinity expected at position `1` in `2`.
-                return Errors.printMessage(S.Select, "innf", F.List(F.C3, ast), engine);
+                return Errors.printPositionMessage(S.Select, "innf", ast, 3, engine);
               }
               if (maxNumberOfResults == 0) {
                 // no element, in the container of the argument: f() or an empty association
@@ -8563,7 +8811,7 @@ public final class ListFunctions {
         }
         if (isPlainAtom(ast.arg1())) {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(S.Select, "normal", F.List(F.C1, ast), engine);
+          return Errors.printPositionMessage(S.Select, "normal", ast, 1, engine);
         }
       } catch (IllegalArgumentException iae) {
         return Errors.printMessage(S.Select, iae, engine);
@@ -8599,7 +8847,7 @@ public final class ListFunctions {
         n = ast.arg3().toIntDefault();
         if (n < 0) {
           // Non-negative integer or Infinity expected at position `1` in `2`.
-          return Errors.printMessage(S.Discard, "innf", F.List(F.C3, ast), engine);
+          return Errors.printPositionMessage(S.Discard, "innf", ast, 3, engine);
         }
       }
       final int maxDropped = n;
@@ -8720,7 +8968,7 @@ public final class ListFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.arg1().isAssociation()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(S.Split, "normal", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.Split, "normal", ast, 1, engine);
       }
       if (ast.arg1().isAST()) {
         IExpr predicateHead = S.Equal;
@@ -9266,7 +9514,7 @@ public final class ListFunctions {
       final IExpr tallyArg1 = IASTDataset.normalizeDataset(ast.arg1());
       if (!tallyArg1.isListOrAssociation()) {
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       }
       IAST list = (IAST) tallyArg1;
       if (list.isPresent()) {
@@ -9497,7 +9745,7 @@ public final class ListFunctions {
           }
         } else {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "normal", F.List(F.C1, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
         }
       } catch (
 
@@ -9590,7 +9838,8 @@ public final class ListFunctions {
             resultList.append(take((IAST) arg, newLevel, sequenceSpecifications));
           } else {
             // List expected at position `1` in `2`.
-            String str = Errors.getMessage("list", F.list(F.ZZ(i), list), EvalEngine.get());
+            String str = Errors.getMessage("list", Errors.positionMessageArguments("list", list, i),
+                EvalEngine.get());
             throw new ArgumentTypeException(str);
           }
         } else {
@@ -9632,7 +9881,8 @@ public final class ListFunctions {
               F.Rule(rule.first(), take((IAST) arg, newLevel, sequenceSpecifications)));
         } else {
           // List expected at position `1` in `2`.
-          String str = Errors.getMessage("list", F.list(F.ZZ(i), assoc2), EvalEngine.get());
+          String str = Errors.getMessage("list", Errors.positionMessageArguments("list", assoc2, i),
+              EvalEngine.get());
           throw new ArgumentTypeException(str);
         }
       } else {
@@ -10190,7 +10440,7 @@ public final class ListFunctions {
       // dataset itself - see IASTDataset#normalizeDataset
       arg1 = IASTDataset.normalizeDataset(arg1);
       if (arg1.isList() && (ast.isAST1() || ast.arg2().isOne())) {
-        IExpr machineSum = compensatedSum((IAST) arg1);
+        IExpr machineSum = compensatedSum((IAST) arg1, engine);
         if (machineSum.isPresent()) {
           return machineSum;
         }
@@ -10208,6 +10458,10 @@ public final class ListFunctions {
           }
           IASTAppendable sum = F.PlusAlloc(16);
           totalElements(arg1, n, sum);
+          IExpr machineSum = compensatedSum(sum, engine);
+          if (machineSum.isPresent()) {
+            return machineSum;
+          }
           return engine.evaluate(sum);
         }
       }
@@ -10247,35 +10501,73 @@ public final class ListFunctions {
     }
 
     /**
-     * The sum of a list of real machine numbers with Neumaier's compensated summation, which
-     * carries the rounding error of every addition along: <code>Total(Table(0.1, 10))</code> is
-     * <code>1.0</code>, where adding the elements one after the other gives
-     * <code>0.9999999999999999</code>.
+     * The sum of the terms <code>terms.get(1), ..., terms.get(argSize)</code> with the machine
+     * numbers added by Neumaier's compensated summation, which carries the rounding error of every
+     * addition along: <code>Total(Table(0.1, 10))</code> is <code>1.0</code>, where adding the
+     * elements one after the other gives <code>0.9999999999999999</code>. Real and imaginary parts
+     * of machine complex numbers are summed separately, exact numbers stay exact until they meet
+     * the machine sum, and the terms which aren't numbers are added to it with <code>Plus</code>.
      *
-     * @return {@link F#NIL} if the list has less than two elements or one which is not a real
-     *         machine number
+     * @param terms the terms; the head is ignored
+     * @return {@link F#NIL} if there are less than two terms, no machine number, an arbitrary
+     *         precision number, a term which <code>Plus</code> threads over (a list, association,
+     *         sparse or numeric array), or if the machine sum is infinite or NaN: the plain sum
+     *         knows what to do with them
      */
-    private static @AllowNIL IExpr compensatedSum(IAST list) {
-      final int size = list.argSize();
+    private static @AllowNIL IExpr compensatedSum(IAST terms, EvalEngine engine) {
+      final int size = terms.argSize();
       if (size < 2) {
         return F.NIL;
       }
+      boolean hasMachineNumber = false;
       for (int i = 1; i <= size; i++) {
-        IExpr element = list.get(i);
-        if (!(element instanceof Num) || !element.isMachineNumber()) {
+        IExpr term = terms.get(i);
+        if (term.isNumber()) {
+          if ((term instanceof Num || term instanceof ComplexNum) && term.isMachineNumber()) {
+            hasMachineNumber = true;
+          } else if (!term.isExactNumber()) {
+            return F.NIL;
+          }
+        } else if (term.isListOrAssociation() || term.isSparseArray() || term.isNumericArray()) {
           return F.NIL;
         }
       }
-      final CompensatedSum compensatedSum = new CompensatedSum();
-      for (int i = 1; i <= size; i++) {
-        compensatedSum.add(((Num) list.get(i)).doubleValue());
-      }
-      final double sum = compensatedSum.value();
-      if (!Double.isFinite(sum)) {
-        // overflow, or infinite and NaN elements: the plain sum knows what to do with them
+      if (!hasMachineNumber) {
         return F.NIL;
       }
-      return F.num(sum);
+      final NumberAccumulator accumulator = NumberAccumulator.sum(F.PlusAlloc(4), false);
+      for (int i = 1; i <= size; i++) {
+        accumulator.add(terms.get(i));
+      }
+      final INumber number = accumulator.number();
+      if (!isFiniteMachineNumber(number)) {
+        return F.NIL;
+      }
+      final IExpr result = accumulator.result();
+      if (accumulator.isNumeric()) {
+        return result;
+      }
+      try {
+        return engine.evaluate(result);
+      } catch (RuntimeException rex) {
+        // like the plain sum: an error in Plus is reported by Total, which stays unevaluated
+        Errors.rethrowsInterruptException(rex);
+        Errors.printMessage(S.Total, rex, engine);
+        return F.NIL;
+      }
+    }
+
+    /** <code>true</code> for a machine number with finite real and imaginary parts. */
+    private static boolean isFiniteMachineNumber(INumber number) {
+      if (number instanceof Num) {
+        return Double.isFinite(((Num) number).doubleValue());
+      }
+      if (number instanceof ComplexNum) {
+        return Double.isFinite(((ComplexNum) number).getRealPart())
+            && Double.isFinite(((ComplexNum) number).getImaginaryPart());
+      }
+      // an arbitrary precision number
+      return false;
     }
 
     /**
@@ -10650,7 +10942,7 @@ public final class ListFunctions {
       return SparseArrayExpr.evalNormal(ast, true, engine);
     }
     if (!list.isAST()) {
-      return Errors.printMessage(ast.topHead(), "normal", F.List(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
     IExpr nExpr = ast.argSize() >= 2 ? ast.arg2() : F.NIL;
     IExpr padding = ast.argSize() >= 3 ? ast.arg3() : F.C0;

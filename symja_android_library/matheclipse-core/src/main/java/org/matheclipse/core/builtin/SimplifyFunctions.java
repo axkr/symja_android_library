@@ -423,6 +423,9 @@ public class SimplifyFunctions {
       OptionArgs options = null;
       if (ast.argSize() > 1) {
         options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
         complexityFunctionHead = options.getOptionAutomatic(S.ComplexityFunction);
       }
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);

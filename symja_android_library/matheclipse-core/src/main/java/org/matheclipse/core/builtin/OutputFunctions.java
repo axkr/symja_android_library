@@ -1065,19 +1065,14 @@ public final class OutputFunctions {
         final EvalEngine engine, IAST originalAST) {
       if (argSize >= 2) {
         IExpr arg2 = ast.arg2();
-        if (arg2.isRule()) {
-          // a rule that survived option stripping names an option this form does not accept
-          // Unknown option `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "optx", F.list(arg2, ast.topHead()), engine);
-        }
         if (arg2.isList()) {
           if (arg2.size() != 3 || !isPositiveOrZero(arg2.first()) || !isPositiveOrZero(arg2.second())) {
             // Positive machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
           }
         } else if (!isPositive(arg2)) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
       }
       IExpr digitBlock = digitBlockIndex >= 0 && digitBlockIndex < option.length
@@ -1086,8 +1081,7 @@ public final class OutputFunctions {
       if (digitBlock != null && digitBlock.isPresent() && !digitBlock.isInfinity()
           && !isPositive(digitBlock) && !isDigitBlockPair(digitBlock)) {
         // Value of option `1` should be a non-negative integer or Infinity.
-        return Errors.printMessage(ast.topHead(), "iopnf", F.list(F.Rule(S.DigitBlock, digitBlock)),
-            engine);
+        return Errors.printOptionValue(ast.topHead(), "iopnf", S.DigitBlock, digitBlock, engine);
       }
       // the wrapper must survive evaluation - it is resolved by the output factories
       return F.NIL;
@@ -1117,6 +1111,12 @@ public final class OutputFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    /** The second argument is a number of digits, so a rule there is an option. */
+    @Override
+    public int ruleOptionPosition() {
+      return 2;
     }
 
     @Override

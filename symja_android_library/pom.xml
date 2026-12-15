@@ -171,7 +171,7 @@
 			<dependency>
 				<groupId>com.github.wnameless.json</groupId>
 				<artifactId>json-flattener</artifactId>
-				<version>0.19.0</version>
+				<version>0.19.1</version>
 			</dependency>
 			<dependency>
 				<groupId>com.google.code.gson</groupId>
@@ -385,17 +385,17 @@
 			<dependency>
 				<groupId>org.biojava</groupId>
 				<artifactId>biojava-core</artifactId>
-				<version>7.4.0</version>
+				<version>7.5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.biojava</groupId>
 				<artifactId>biojava-alignment</artifactId>
-				<version>7.4.0</version>
+				<version>7.5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.biojava</groupId>
 				<artifactId>biojava-aa-prop</artifactId>
-				<version>7.4.0</version>
+				<version>7.5.0</version>
 			</dependency>
 			<dependency>
 				<groupId>org.openscience.cdk</groupId>

@@ -343,7 +343,7 @@ public final class NumberFieldUtils {
       if (exponent < 0) {
         return null;
       }
-      if (exponent % 2 != 0) {
+      if ((exponent & 1) != 0) {
         result = result.multiply(prime);
       }
     }

@@ -383,6 +383,9 @@ public class BioAlignmentFunctions {
       return settings;
     }
     final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+    if (options.isUnknownOption()) {
+      return null;
+    }
 
     IExpr gapPenalty = options.getOption(S.GapPenalty);
     if (gapPenalty.isPresent()) {

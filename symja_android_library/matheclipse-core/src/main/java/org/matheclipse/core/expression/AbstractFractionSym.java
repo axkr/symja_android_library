@@ -206,7 +206,7 @@ public abstract class AbstractFractionSym implements IFraction {
       return F.CN1D2;
     } else if (n < 0) {
       throw new ArithmeticException("BernoulliB(n): n is not a positive int number");
-    } else if (n % 2 != 0) {
+    } else if ((n & 1) != 0) {
       // http://fungrim.org/entry/a98234/
       return F.C0;
     }

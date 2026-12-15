@@ -419,7 +419,7 @@ public class DistributionDomain extends AbstractFunctionEvaluator {
       }
       return result;
     }
-    if (condition.isAST(S.Inequality) && condition.argSize() >= 3 && condition.argSize() % 2 == 1) {
+    if (condition.isAST(S.Inequality) && condition.argSize() >= 3 && (condition.argSize() & 1) != 0) {
       // Inequality(a, op1, b, op2, c, ...)
       IAST inequality = (IAST) condition;
       Bounds result = Bounds.ALL;

@@ -504,6 +504,7 @@ public class RegionPrimitives {
    * SphericalShell()                  SphericalShell({0,0,0}, {1/2, 1})
    * SphericalShell(r)                 SphericalShell({0,0,0}, {r/2, r})
    * SphericalShell({rin,rout})        SphericalShell({0,0,0}, {rin, rout})
+   * SphericalShell(c, r)              SphericalShell(c, {r/2, r})
    * </pre>
    *
    * @return {@link F#NIL} if <code>reg</code> already is in standard form or doesn't match one of
@@ -524,9 +525,25 @@ public class RegionPrimitives {
         }
         return F.NIL;
       }
+      case 2:
+        return halfInnerRadius(reg);
       default:
         return F.NIL;
     }
+  }
+
+  /**
+   * A shell <code>head(c, r)</code> around the point <code>c</code> with the single radius
+   * <code>r</code> is the shell <code>head(c, {r/2, r})</code>.
+   *
+   * @return {@link F#NIL} if <code>shell</code> has no point and single radius
+   */
+  public static @AllowNIL IExpr halfInnerRadius(IAST shell) {
+    if (shell.isAST2() && shell.arg1().isList() && !shell.arg2().isList()) {
+      IExpr r = shell.arg2();
+      return F.binaryAST2(shell.head(), shell.arg1(), F.List(F.Times(F.C1D2, r), r));
+    }
+    return F.NIL;
   }
 
   /**

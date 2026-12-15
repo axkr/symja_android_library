@@ -307,6 +307,8 @@ public class NumberLinePlot extends ListPlot {
     defaults[GraphicsOptions.X_ASPECTRATIO] = F.num(0.2);
     GraphicsOptions.OptionSet optionSet = GraphicsOptions.listPlotExtras(
         new GraphicsOptions.OptionSet().add(GraphicsOptions.listPlotDefaultOptionKeys(), defaults));
+    // read from the call by its name
+    optionSet.add(S.Automatic, S.Spacings);
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
 

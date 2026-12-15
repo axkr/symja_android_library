@@ -93,18 +93,21 @@ public class Classify extends AbstractEvaluator {
         method = value.toString();
         for (IExpr suboption : suboptions) {
           if (!suboption.isRuleAST()) {
-            return Errors.printMessage(S.Classify, "bdmtd", F.list(option), engine);
+            return Errors.printOptionValue(S.Classify, "bdmtd", option.first(), option.second(),
+                engine);
           }
           String name = suboption.first().isString() ? suboption.first().toString() : "";
           if (name.equals("NeighborsNumber") && suboption.second() != S.Automatic) {
             neighborsNumber = suboption.second().toIntDefault();
             if (neighborsNumber <= 0) {
-              return Errors.printMessage(S.Classify, "bdmtd", F.list(option), engine);
+              return Errors.printOptionValue(S.Classify, "bdmtd", option.first(), option.second(),
+                  engine);
             }
           } else if (name.equals("DistributionSmoothing")) {
             distributionSmoothing = engine.evalDoubleNaN(suboption.second());
             if (!(distributionSmoothing >= 0.0)) {
-              return Errors.printMessage(S.Classify, "bdmtd", F.list(option), engine);
+              return Errors.printOptionValue(S.Classify, "bdmtd", option.first(), option.second(),
+                  engine);
             }
           }
         }
@@ -121,7 +124,8 @@ public class Classify extends AbstractEvaluator {
     if (ClassifierModel.MARKOV.equals(method)
         && !ClassifierModel.isTextTrainingSet(trainingSet)) {
       // the Markov method classifies strings only
-      return Errors.printMessage(S.Classify, "bdmtd", F.list(methodOption), engine);
+      return Errors.printOptionValue(S.Classify, "bdmtd", methodOption.first(),
+          methodOption.second(), engine);
     }
     ClassifierModel model = ClassifierModel.train(method, neighborsNumber,
         distributionSmoothing, trainingSet, engine);

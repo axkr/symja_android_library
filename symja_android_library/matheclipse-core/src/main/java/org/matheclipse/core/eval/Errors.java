@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.apache.commons.io.output.StringBuilderWriter;
 import org.apache.commons.lang3.Strings;
@@ -79,6 +80,21 @@ public class Errors {
     return null;
   }
 
+  /**
+   * The template of <code>messageShortcut</code> which {@link #printMessage(ISymbol, String, IAST,
+   * EvalEngine)} prints for <code>head</code>: the head's own message if it defines one, else the
+   * General message.
+   */
+  public static String template(ISymbol head, String messageShortcut) {
+    if (head != null) {
+      IExpr own = head.evalMessage(messageShortcut);
+      if (own.isPresent()) {
+        return own.toString();
+      }
+    }
+    return template(messageShortcut);
+  }
+
   public static void initGeneralMessages() {
     for (int i = 0; i < Errors.MESSAGES.length; i += 2) {
       S.General.putMessage(IPatternMatcher.SET, Errors.MESSAGES[i],
@@ -128,6 +144,10 @@ public class Errors {
       "The array dimensions `1` given in position 2 of `2` should be a list of non-negative "
           + "machine-sized integers giving the dimensions for the result.", //
       "arrayerr", "`1` must be a valid array.", //
+      "arr", "First argument `1` to `2` should be an array.", //
+      "adimsp",
+      "The specified array dimension `1` should be a positive machine integer, Inherited or a "
+          + "list of such elements.", //
       "argtu", "`1` called with 1 argument; `2` or `3` arguments are expected.", //
       "argtype",
       "Arguments `1` and `2` of `3` should be either non-negative integers or one-character strings.", //
@@ -294,6 +314,7 @@ public class Errors {
       "divz", "The argument `1` in `2` should be nonzero.", //
       "digit", "Digit at position `1` in `2` is too large to be used in base `3`.", //
       "dlim", "The limit point `1` in `2` should be Infinity or -Infinity.", //
+      "dmtch", "The dimensions of `1` and `2` do not match.", //
       "dmval",
       "Input value `1` lies outside the range of data in the interpolating function. Extrapolation will be used.",
       "dotdim",
@@ -386,6 +407,18 @@ public class Errors {
       "len",
       "`1` cannot be computed because its length is `2`, which is not a machine integer.", //
       "toobig", "Insufficient memory available to evaluate `1`.", //
+      "initn",
+      "The initial condition specification `1` should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank `3` array whose elements at level `3` are integers i in the range 0 <= i <= `2`.", //
+      "invn",
+      "Value `1` of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.", //
+      "keytm",
+      "Expecting only one of the keys \"RuleNumber\", \"TotalisticCode\", \"OuterTotalisticCode\", \"GrowthCases\", \"GrowthSurvivalCases\", or \"GrowthDecayCases\" in rule specification `1`.", //
+      "invgc",
+      "Value `1` of key `2` should be an empty list or a list of distinct non-negative integers.", //
+      "invgsc",
+      "Value `1` of key `2` should be a list of two elements, with each element an empty list or a list of distinct non-negative integers. The second element can also be All.", //
+      "nbrsize",
+      "Value `1` of key `2` should be a list of distinct positive integers smaller than or equal to `3`.", //
       "rsize",
       "The specified rule number `1` is greater than the largest possible rule number (`2`).", //
       "npdef", "The matrix `1` is not positive definite.", //
@@ -432,6 +465,7 @@ public class Errors {
       "incompCF", "Warning: `1` terminated before `2` terms.", //
       "incpt", "incompatible elements in `1` cannot be joined.", //
       "indet", "Indeterminate expression `1` encountered.", //
+      "ind", "The index `1` is not a nonzero integer.", //
       "indep", "`1` does not exist for `2`.", //
       "indp", "There are duplicated abscissa points in `1`.", //
       "infeas",
@@ -618,6 +652,8 @@ public class Errors {
       "nas", "The argument `1` is not a string.", //
       "natt", "The `1` is not attained at any point satisfying the constraints.", //
       "ncsol", "Cannot compute a stabilizing solution to the matrix equation.", //
+      "neard",
+      "The default distance function does not give a real numeric distance when applied to the point pair `1` and `2`.", //
       "near1", "`1` is neither a list of real points nor a valid list of rules.", //
       "needsjdk",
       "For compiling functions, Symja needs to be executed on a Java Development Kit with javax.tools.JavaCompiler installed.", //
@@ -769,7 +805,7 @@ public class Errors {
       "nsmet", "The system cannot be solved with the methods available to `1`.", //
       "nspecnl",
       "Rule specification `1` should be an integer, a List, a pure Boolean function, a String or an Association.", //
-      "nsolc", "There are no points which satisfy the constraints.", //
+      "nsolc", "There are no points that satisfy the constraints.", //
       "nunipf", "`1` is not a univariate pure function.", //
       "nupr", "`1` is not a univariate polynomial with rational number coefficients.", //
       "nvarl", "`1` is not list of variables.", //
@@ -789,6 +825,7 @@ public class Errors {
       "measdur", "The total duration of beats `1` exceeds the allowed number of beats per measure `2`.", //
       "music", "Expecting a valid music object instead of `1`.", //
       "optx", "Unknown option `1` in `2`.", //
+      "opsym", "Second argument in `1` should be a symbol or a list of symbols.", //
       "passc", "`1` is not a valid property association.", //
       "orekitdata", "The external Orekit data files are not available: `1`", //
       "overdet", "The system is overdetermined .", //
@@ -1232,6 +1269,224 @@ public class Errors {
       printMessage(symbol, "ifun", F.CEmptyList, engine);
     }
     return true;
+  }
+
+  /** The order of the two arguments of a message which names a position in a call. */
+  private enum PositionOrder {
+    /** <code>... expected at position `2` in `1`</code>: the call, then the position */
+    CALL_POSITION,
+    /** <code>... expected at position `1` in `2`</code>: the position, then the call */
+    POSITION_CALL,
+    /** <code>Argument `1` at position `2` ...</code>: the argument, then the position */
+    ARGUMENT_POSITION
+  }
+
+  /** The argument orders of the position messages, read from their templates when first used. */
+  private static final Map<String, PositionOrder> POSITION_ORDERS = new ConcurrentHashMap<>();
+
+  /**
+   * The order of the arguments of the template <code>text</code>.
+   *
+   * @return <code>null</code> if the template takes other arguments than a call or an argument and
+   *         a position
+   */
+  private static PositionOrder positionOrderOf(String text) {
+    if (text == null || text.contains("`3`")) {
+      return null;
+    }
+    if (text.contains("position `2` in `1`") || text.contains("position `2` of `1`")) {
+      return PositionOrder.CALL_POSITION;
+    }
+    if (text.contains("position `1` in `2`") || text.contains("position `1` of `2`")) {
+      return PositionOrder.POSITION_CALL;
+    }
+    if (text.contains("`1` at position `2`") || text.contains("`1` in position `2`")) {
+      return PositionOrder.ARGUMENT_POSITION;
+    }
+    return null;
+  }
+
+  /**
+   * Whether <code>messageShortcut</code> names a message whose template takes a call, or an
+   * argument of it, and a position: <code>intpm</code>, <code>string</code>, <code>matsq</code>
+   * and the others of that form.
+   */
+  public static boolean isPositionMessage(String messageShortcut) {
+    return positionOrderOf(template(messageShortcut)) != null;
+  }
+
+  /**
+   * The arguments of a message which names a position in a call, in the order of the template of
+   * <code>messageShortcut</code>. A template like <code>Argument `1` at position `2`</code> shows
+   * the argument at that position of the call.
+   *
+   * @param messageShortcut a shortcut for which {@link #isPositionMessage(String)} is
+   *        <code>true</code>
+   * @param call the call which holds the argument
+   * @param position the position of the argument in <code>call</code>
+   * @throws IllegalArgumentException if the template takes other arguments, or if it shows the
+   *         argument and <code>call</code> has none at <code>position</code>
+   */
+  public static IAST positionMessageArguments(String messageShortcut, IExpr call, int position) {
+    PositionOrder order = POSITION_ORDERS.get(messageShortcut);
+    if (order == null) {
+      order = positionOrderOf(template(messageShortcut));
+      if (order == null) {
+        throw new IllegalArgumentException(messageShortcut);
+      }
+      POSITION_ORDERS.put(messageShortcut, order);
+    }
+    return positionArguments(order, messageShortcut, call, position);
+  }
+
+  private static IAST positionArguments(PositionOrder order, String messageShortcut, IExpr call,
+      int position) {
+    switch (order) {
+      case CALL_POSITION:
+        return F.list(call, F.ZZ(position));
+      case POSITION_CALL:
+        return F.list(F.ZZ(position), call);
+      default:
+        if (call instanceof IAST ast && position > 0 && position < ast.size()) {
+          return F.list(ast.get(position), F.ZZ(position));
+        }
+        throw new IllegalArgumentException(messageShortcut + " " + position);
+    }
+  }
+
+  /**
+   * Print a message which names a position in a call, as <code>intpm</code>: Positive
+   * machine-sized integer expected at position `2` in `1`. The templates of these messages take
+   * the call and the position in different orders, which this method knows.
+   *
+   * @param head the function which owns the message
+   * @param messageShortcut a shortcut for which {@link #isPositionMessage(String)} is
+   *        <code>true</code>
+   * @param call the call which holds the argument
+   * @param position the position of the argument in <code>call</code>
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printPositionMessage(ISymbol head, String messageShortcut,
+      IExpr call, int position, EvalEngine engine) {
+    IExpr own = head.evalMessage(messageShortcut);
+    if (own.isPresent()) {
+      // the head's own template decides the order
+      PositionOrder order = positionOrderOf(own.toString());
+      if (order == null) {
+        throw new IllegalArgumentException(head + "::" + messageShortcut);
+      }
+      return printMessage(head, messageShortcut,
+          positionArguments(order, messageShortcut, call, position), engine);
+    }
+    return printMessage(head, messageShortcut,
+        positionMessageArguments(messageShortcut, call, position), engine);
+  }
+
+  /**
+   * Print the message <code>nonopt</code> for an argument which stands where only options may
+   * follow: Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
+   * or a list of rules.
+   *
+   * @param head the function which owns the message
+   * @param ast the call
+   * @param position the position in <code>ast</code> of the argument which is no option
+   * @param lastArgument the position of the last argument which is no option by its place
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printNonOption(ISymbol head, IAST ast, int position,
+      int lastArgument, EvalEngine engine) {
+    return printMessage(head, "nonopt", F.list(ast.get(position), F.ZZ(lastArgument), ast),
+        engine);
+  }
+
+  /**
+   * The arguments of a message about the value of an option, in the form its template shows the
+   * setting: <code>`1` -&gt; `2`</code> takes the name and the value,
+   * <code>Name -&gt; `1`</code> the value alone, and <code>option `1`</code> the rule.
+   *
+   * @param messageShortcut the shortcut of the message
+   * @param name the name of the option
+   * @param value the value which is not valid
+   * @throws IllegalArgumentException if the template shows the setting in none of these forms
+   */
+  public static IAST optionValueArguments(String messageShortcut, IExpr name, IExpr value) {
+    return optionValueArguments(null, messageShortcut, name, value);
+  }
+
+  /**
+   * The arguments of a message about the value of an option, in the form the template which
+   * <code>head</code> prints shows the setting.
+   *
+   * @see #optionValueArguments(String, IExpr, IExpr)
+   * @see #template(ISymbol, String)
+   */
+  public static IAST optionValueArguments(ISymbol head, String messageShortcut, IExpr name,
+      IExpr value) {
+    String text = template(head, messageShortcut);
+    if (text != null && !text.contains("`3`")) {
+      if (text.contains("`1` -> `2`")) {
+        return F.list(name, value);
+      }
+      if (!text.contains("`2`")) {
+        if (text.contains("-> `1`")) {
+          return F.list(value);
+        }
+        if (text.contains("option `1`")) {
+          return F.list(F.Rule(name, value));
+        }
+      }
+    }
+    throw new IllegalArgumentException(messageShortcut);
+  }
+
+  /**
+   * Print a message about a value of an option which the function doesn't accept, as
+   * <code>opttf</code>: Value of option `1` -&gt; `2` should be True or False.
+   *
+   * @param head the function which owns the message
+   * @param messageShortcut the shortcut of the message
+   * @param name the name of the option
+   * @param value the value which is not valid
+   * @return always {@link F#NIL}
+   * @see #optionValueArguments(String, IExpr, IExpr)
+   */
+  public static @AllowNIL IAST printOptionValue(ISymbol head, String messageShortcut, IExpr name,
+      IExpr value, EvalEngine engine) {
+    return printMessage(head, messageShortcut,
+        optionValueArguments(head, messageShortcut, name, value), engine);
+  }
+
+  /**
+   * Print the message <code>optx</code> for an option which the function doesn't have: Unknown
+   * option `1` in `2`.
+   *
+   * @param head the function which owns the message
+   * @param option the rule <code>name -&gt; value</code> with the unknown name, or the name; the
+   *        message shows the name
+   * @param ast the call which holds the option
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printUnknownOption(ISymbol head, IExpr option, IAST ast,
+      EvalEngine engine) {
+    IExpr name = option.isRuleAST() ? option.first() : option;
+    // Unknown option `1` in `2`.
+    return printMessage(head, "optx", F.list(name, ast), engine);
+  }
+
+  /**
+   * Print the message <code>optx</code> for a setting of an option which the function doesn't
+   * have, as a method which is named in a <code>Method</code> option: Unknown option `1` in `2`.
+   *
+   * @param head the function which owns the message
+   * @param setting the rule <code>name -&gt; value</code>, or the entry of a list of settings; the
+   *        message shows it as a whole
+   * @param ast the call which holds the setting
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printUnknownOptionSetting(ISymbol head, IExpr setting, IAST ast,
+      EvalEngine engine) {
+    // Unknown option `1` in `2`.
+    return printMessage(head, "optx", F.list(setting, ast), engine);
   }
 
   /**

@@ -244,4 +244,39 @@ public class SumZeilbergerTest extends ExprEvaluatorTestCase {
     check("Sum(Binomial(n,2*k),{k,0,n})", //
         "Sum(Binomial(n,2*k),{k,0,n})");
   }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testUpperBoundPastNaturalEnd() {
+    // the summand vanishes past k == n: the sum ends there
+    checkSum("Sum(Binomial(n,k)*3^k,{k,0,n+2})", //
+        "4^n");
+    checkSum("Sum(Binomial(n,k)*x^k,{k,0,2*n+1})", //
+        "(1+x)^n");
+    checkSum("Sum((-1)^k*Binomial(n,k)^2,{k,0,3*n})", //
+        "(2^n*Sqrt(Pi))/(Gamma(1/2-n/2)*Gamma(1+n/2))");
+    // a pole of the summand at k == 2*n+1 inside the range: the terms after it aren't zero
+    check("Sum(Binomial(n,k)/(k-2*n-1),{k,0,3*n})", //
+        "Sum(Binomial(n,k)/(-1+k-2*n),{k,0,3*n})");
+  }
+
+  @Test
+  public void testUpperBoundBeforeNaturalEnd() {
+    // Zeilberger's recurrence with the terms at the bounds: one order more
+    checkSum("Sum(Binomial(2*n,k),{k,0,n},Method->\"Zeilberger\")", //
+        "2^(-1+2*n)+(2*n)!/(2*(n!)^2)");
+    checkSum("Sum(k*Binomial(n,k),{k,0,n-1},Method->\"Zeilberger\")", //
+        "-n+n/2^(1-n)");
+    checkSum("Sum(Binomial(n,k)*2^k,{k,0,n+1},Method->\"Zeilberger\")", //
+        "3^n");
+  }
+
+  @Test
+  public void testLowerBoundTerm() {
+    // the certificate is nonzero at the lower bound: G(n,0) is a hypergeometric term in n
+    checkSum("Sum(Binomial(n,k)/(k+2),{k,0,n},Method->\"Zeilberger\")", //
+        "(1+2^(1+n)*n)/((1+n)*(2+n))");
+    checkSum("Sum(Binomial(n,k)/(k+4),{k,0,n},Method->\"Zeilberger\")", //
+        "(6+2^(4+n)*n+3*2^(1+n)*n^2+2^(1+n)*n^3)/((1+n)*(2+n)*(3+n)*(4+n))");
+  }
 }

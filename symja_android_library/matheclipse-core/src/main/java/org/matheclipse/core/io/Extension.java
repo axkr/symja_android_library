@@ -1,5 +1,6 @@
 package org.matheclipse.core.io;
 
+import java.util.List;
 import java.util.Locale;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.interfaces.IExpr;
@@ -206,6 +207,24 @@ public enum Extension {
     return STRING;
   }
 
+  /** The elements of <code>Import(file, {"MAT", element})</code>. */
+  public static final List<String> MAT_ELEMENTS = List.of("Data", "LabeledData", "Labels");
+
+  /**
+   * <code>true</code> if <code>format</code> has an element <code>name</code>, so that
+   * <code>Import(file, name)</code> imports that element of a file in this format.
+   */
+  public static boolean hasElement(Extension format, String name) {
+    switch (format) {
+      case GRAPH6:
+        return Graph6Format.isElement(name);
+      case MAT:
+        return MAT_ELEMENTS.contains(name);
+      default:
+        return false;
+    }
+  }
+
   /** A format argument of <code>Import</code> or <code>ImportString</code>. */
   public static final class ImportSpec {
     public final Extension format;
@@ -235,8 +254,8 @@ public enum Extension {
       return null;
     }
     Extension format = importExtension(formatArg.toString());
-    if (!element.isEmpty() && format != GRAPH6) {
-      // only Graph6 has elements
+    if (!element.isEmpty() && format != GRAPH6 && format != MAT) {
+      // only Graph6 and MAT have elements
       return null;
     }
     return new ImportSpec(format, element);

@@ -70,8 +70,13 @@ final public class GraphGraphics {
 
   public final static int X_VERTEX_LABELS = 3;
 
+  public final static int X_IMAGE_SIZE = 4;
+
   public static IBuiltInSymbol[] defaultGraphOptionKeys() {
-    return new IBuiltInSymbol[] {S.DirectedEdges, S.GraphLayout, S.VertexSize, S.VertexLabels};
+    return new IBuiltInSymbol[] {S.DirectedEdges, S.GraphLayout, S.VertexSize, S.VertexLabels,
+        S.ImageSize, S.EdgeLabels, S.EdgeLabelStyle, S.EdgeShapeFunction, S.EdgeStyle,
+        S.GraphHighlight, S.GraphHighlightStyle, S.GraphStyle, S.PlotLabel, S.VertexCoordinates,
+        S.VertexLabelStyle, S.VertexShapeFunction, S.VertexStyle};
   }
 
   /**
@@ -79,7 +84,11 @@ final public class GraphGraphics {
    * leaves the layout to the graph, see {@link #createOptionsList(IExpr[])}.
    */
   public static IExpr[] defaultGraphOptionValues() {
-    return new IExpr[] {S.False, S.Automatic, S.Automatic, S.None};
+    IExpr[] values = new IExpr[defaultGraphOptionKeys().length];
+    java.util.Arrays.fill(values, S.Automatic);
+    values[X_DIRECTED_EDGES] = S.False;
+    values[X_VERTEX_LABELS] = S.None;
+    return values;
   }
 
   /** The default values of {@link #defaultGraphOptionKeys()} with the given graph layout. */
@@ -1638,6 +1647,13 @@ final public class GraphGraphics {
     }
     if (options.length > X_VERTEX_LABELS && options[X_VERTEX_LABELS] != S.None) {
       optionsList.append(F.Rule(S.VertexLabels, options[X_VERTEX_LABELS]));
+    }
+    // the other options are kept for the drawing of the graph, if they are set
+    IBuiltInSymbol[] keys = defaultGraphOptionKeys();
+    for (int i = X_IMAGE_SIZE; i < options.length && i < keys.length; i++) {
+      if (options[i] != null && options[i] != S.Automatic) {
+        optionsList.append(F.Rule(keys[i], options[i]));
+      }
     }
     return optionsList;
   }

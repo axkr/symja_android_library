@@ -2,6 +2,7 @@ package org.matheclipse.io.builtin;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,7 +19,7 @@ import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.ExpressionJSONConvert;
 import org.matheclipse.core.convert.JSONConvert;
-import org.matheclipse.core.convert.matlab.Mat5Symja;
+import org.matheclipse.io.convert.matlab.Mat5Symja;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -59,12 +60,17 @@ public class Import extends AbstractEvaluator {
       String element = "";
 
       if (ast.size() > 2) {
-        Extension.ImportSpec spec = Extension.importSpec(ast.arg2());
-        if (spec == null) {
-          return F.NIL;
+        if (ast.arg2().isString() && Extension.hasElement(format, ast.arg2().toString())) {
+          // Import(file, element) for an element of the format the file name gives
+          element = ast.arg2().toString();
+        } else {
+          Extension.ImportSpec spec = Extension.importSpec(ast.arg2());
+          if (spec == null) {
+            return F.NIL;
+          }
+          format = spec.format;
+          element = spec.element;
         }
-        format = spec.format;
-        element = spec.element;
       }
 
       return importFromPath(arg1, format, element, null, engine);
@@ -98,7 +104,7 @@ public class Import extends AbstractEvaluator {
    * @param engine
    * @return
    */
-  private static IExpr importFromPath(IStringX pathName, Extension format, String element,
+  public static IExpr importFromPath(IStringX pathName, Extension format, String element,
       File dataFile, EvalEngine engine) {
     FileReader reader = null;
     String fileName = pathName.toString();
@@ -185,8 +191,16 @@ public class Import extends AbstractEvaluator {
         case M:
           return S.Get.of(engine, pathName);
         case MAT:
-          try (InputStream inputStream = new FileInputStream(file)) {//
-            return Mat5Symja.importMAT(inputStream, file.getName());
+          try (InputStream inputStream = new FileInputStream(file)) {
+            return Mat5Symja.importMAT(inputStream, file.getName(), element);
+          } catch (FileNotFoundException fnfe) {
+            throw fnfe;
+          } catch (IOException ioe) {
+            // the file is there but its contents are no MAT 5 file
+            LOGGER.log(engine.getLogLevel(), "Import: {}", ioe.getMessage(), ioe);
+            // Cannot import data as `1` format.
+            Errors.printMessage(S.Import, "fmterr", F.list(F.stringx("MAT")), engine);
+            return S.$Failed;
           }
         case TABLE:
           reader = new FileReader(file);

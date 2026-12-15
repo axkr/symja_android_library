@@ -3491,12 +3491,55 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           new OpenIntToIExprHashMap<IExpr>(coefficientMap));
       return outer.composeOrMessage((ASTSeriesData) expansionVariable, this, engine);
     }
+    if (expansionVariable.isNumber() || expansionVariable.isNumericFunction(true)) {
+      // a numeric value like 2, 1.5 or Pi
+      return valueAtNumber(expansionVariable, engine);
+    }
     if (expansionVariable.isPlus() || expansionVariable.isTimes()) {
       // f /. x -> 3*y
       // First argument `1` is not a valid variable.
       Errors.printMessage(S.SeriesData, "sdatv", F.list(expansionVariable), engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * The value of this series about the point <code>0</code> with the number <code>value</code>
+   * substituted for its variable. At <code>1</code> every power of the variable is 1 and the value
+   * is the sum of the coefficients; at <code>0</code> each term <code>c*0^k</code> and the order
+   * term <code>0^n</code> are evaluated, so a constant term gives <code>Indeterminate</code>.
+   * Anywhere else, or about another point, the truncated series has no value: a message is printed
+   * and the result is <code>Indeterminate</code>.
+   */
+  private IExpr valueAtNumber(IExpr value, EvalEngine engine) {
+    if (expansionPoint.isZero() && value.isNumber()) {
+      if (value.isZero()) {
+        IASTAppendable sum = F.PlusAlloc(coefficientMap.size() + 1);
+        for (int i = minExponent; i < exponentBound; i++) {
+          IExpr c = coefficient(i);
+          if (!c.isZero()) {
+            sum.append(F.Times(c, F.Power(value, F.QQ(i, puiseuxDenominator))));
+          }
+        }
+        sum.append(F.Power(value, F.QQ(truncateOrder, puiseuxDenominator)));
+        return engine.evaluate(sum.oneIdentity0());
+      }
+      if (value.isOne()) {
+        IASTAppendable sum = F.PlusAlloc(coefficientMap.size());
+        for (int i = minExponent; i < exponentBound; i++) {
+          IExpr c = coefficient(i);
+          if (!c.isZero()) {
+            sum.append(c);
+          }
+        }
+        IExpr total = sum.oneIdentity0();
+        // an inexact 1.0 gives an inexact value
+        return engine.evaluate(value.isInexactNumber() ? F.Times(total, value) : total);
+      }
+    }
+    // Attempt to evaluate a series at the number `1`. Returning Indeterminate.
+    Errors.printMessage(S.SeriesData, "ssdn", F.List(value), engine);
+    return S.Indeterminate;
   }
 
   /**
@@ -3898,7 +3941,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    */
   public ASTSeriesData plusExpr(IExpr b) {
     if (b instanceof ASTSeriesData) {
-      return plusPS((ASTSeriesData) b);
+      return combineSeries((ASTSeriesData) b, false);
     }
     if (b.isZero()) {
       return this;
@@ -4040,6 +4083,82 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         || head == S.Re //
         || head == S.Im //
         || head == S.Conjugate);
+  }
+
+  /**
+   * <code>true</code> if <code>that</code> series has the same expansion variable and expansion
+   * point as this series, so that both can be combined term by term.
+   */
+  public boolean isCompatible(ASTSeriesData that) {
+    return expansionVariable.equals(that.expansionVariable)
+        && expansionPoint.equals(that.expansionPoint);
+  }
+
+  /**
+   * The sum or product of this series and <code>that</code> series. Series in the same variable
+   * about the same point combine term by term. Series in different variables nest: the series in
+   * the canonically first variable is the outer series and the other one, if it doesn't involve
+   * that variable, is a constant coefficient of it.
+   *
+   * @param times <code>true</code> for the product, <code>false</code> for the sum
+   * @return <code>null</code> if the two series can't be combined, for example series in the same
+   *         variable about different points
+   */
+  public ASTSeriesData combineSeries(ASTSeriesData that, boolean times) {
+    if (isCompatible(that)) {
+      return times ? timesPS(that) : plusPS(that);
+    }
+    if (expansionVariable.equals(that.expansionVariable)) {
+      return null;
+    }
+    ASTSeriesData outer = this;
+    ASTSeriesData inner = that;
+    if (that.expansionVariable.compareTo(expansionVariable) < 0) {
+      outer = that;
+      inner = this;
+    }
+    final IExpr x = outer.expansionVariable;
+    if (!inner.expansionPoint.isFree(x) || !inner.isFreeOfCoefficients(x)) {
+      return null;
+    }
+    if (times) {
+      ASTSeriesData series = outer.copy();
+      for (int i = outer.minExponent; i < outer.exponentBound; i++) {
+        IExpr c = outer.coefficient(i);
+        if (!c.isZero()) {
+          series.setNestedCoeff(i, F.eval(F.Times(c, inner)));
+        }
+      }
+      return series;
+    }
+    ASTSeriesData series = outer.copy();
+    if (outer.truncateOrder > 0) {
+      series.setNestedCoeff(0, F.eval(F.Plus(outer.coefficient(0), inner)));
+    }
+    return series;
+  }
+
+  /**
+   * Set the coefficient of index <code>k</code>, where a series in another variable without any
+   * coefficient, like <code>O(y)</code>, is kept: it isn't zero but an unknown term of its order.
+   */
+  private void setNestedCoeff(int k, IExpr value) {
+    if (k >= truncateOrder) {
+      return;
+    }
+    if (value instanceof ASTSeriesData && value.isFree(expansionVariable)) {
+      coefficientMap.put(k, value);
+      if (coefficientMap.size() == 1) {
+        minExponent = k;
+        exponentBound = k + 1;
+      } else if (k < minExponent) {
+        minExponent = k;
+      } else if (k >= exponentBound) {
+        exponentBound = k + 1;
+      }
+      return;
+    }
+    setCoeff(k, value);
   }
 
   public ASTSeriesData plusPS(ASTSeriesData that) {
@@ -4198,6 +4317,52 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return result.reducePuiseuxDenominator();
     }
     return result;
+  }
+
+  /** <code>true</code> if this series has no coefficient, like <code>O(x)^n</code>. */
+  public boolean isEmptySeries() {
+    return coefficientMap.size() == 0;
+  }
+
+  /**
+   * A rational power <code>p</code> of a series without any coefficient, like
+   * <code>O(x)^n</code>: the series without coefficients of the order <code>n*p</code>.
+   *
+   * @return {@link F#NIL} if this series has a coefficient or <code>p</code> is no non-zero
+   *         rational number
+   */
+  public @AllowNIL IExpr powerOfEmptySeries(IExpr p) {
+    if (coefficientMap.size() != 0 || !p.isRational() || p.isZero()
+        || (expansionPoint.isDirectedInfinity() && !p.isPositive())) {
+      return F.NIL;
+    }
+    IRational exponent = (IRational) p;
+    long pNumerator = exponent.numerator().toLongDefault(Long.MIN_VALUE);
+    long pDenominator = exponent.denominator().toLongDefault(Long.MIN_VALUE);
+    if (pNumerator == Long.MIN_VALUE || pDenominator <= 0) {
+      return F.NIL;
+    }
+    long numerator;
+    long denominator;
+    try {
+      numerator = Math.multiplyExact((long) truncateOrder, pNumerator);
+      denominator = Math.multiplyExact((long) puiseuxDenominator, pDenominator);
+    } catch (ArithmeticException ae) {
+      return F.NIL;
+    }
+    if (numerator == Long.MIN_VALUE) {
+      return F.NIL;
+    }
+    long gcd = ArithmeticUtils.gcd(Math.abs(numerator), denominator);
+    if (gcd > 1) {
+      numerator /= gcd;
+      denominator /= gcd;
+    }
+    if (Math.abs(numerator) > Integer.MAX_VALUE || denominator > Integer.MAX_VALUE) {
+      return F.NIL;
+    }
+    int order = (int) numerator;
+    return new ASTSeriesData(expansionVariable, expansionPoint, order, order, (int) denominator);
   }
 
   public ASTSeriesData powerSeries(final long n) {
@@ -4382,13 +4547,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       pSeries = pExpr;
     }
 
-    IExpr newVar = variable;
-    if (!constantTerm.isZero()) {
-      newVar = F.Plus(variable, constantTerm.negate());
-    }
-
-    ASTSeriesData result =
-        new ASTSeriesData(newVar, F.C0, pSeries.minExponent, pSeries.truncateOrder, k);
+    // the inverse is a series in powers of (variable - constantTerm)
+    ASTSeriesData result = new ASTSeriesData(variable, constantTerm, pSeries.minExponent,
+        pSeries.truncateOrder, k);
     for (int i = pSeries.minExponent; i < pSeries.truncateOrder; i++) {
       IExpr c = pSeries.coefficient(i);
       result.setCoeff(i, c == null ? F.C0 : c);
@@ -4542,6 +4703,53 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (!UNARY_SERIES_FUNCTIONS.contains(head)) {
       return F.NIL;
     }
+    return composeFunction(head, arg -> F.unaryAST1(head, arg), series, false, engine);
+  }
+
+  /** Functions of a series which stay unevaluated, because they aren't analytic. */
+  private static final java.util.Set<IExpr> NON_ANALYTIC_FUNCTIONS = java.util.Set.of(S.Plus,
+      S.Times, S.Power, S.HeavisideTheta, S.FractionalPart, S.RealAbs, S.RealSign, S.Max, S.Min,
+      S.Clip, S.UnitBox, S.UnitTriangle, S.Ramp, S.SquareWave, S.TriangleWave, S.SawtoothWave,
+      S.Chop, S.Rationalize, S.N, S.Unitize, S.Positive, S.Negative, S.NonNegative,
+      S.NonPositive, S.HeavisideLambda, S.HeavisidePi, S.DiracDelta, S.DiscreteDelta);
+
+  /**
+   * A numeric function <code>f(a1, ..., s)</code> whose last argument is a series <code>s</code>
+   * and whose other arguments are free of the series variable: the series of
+   * <code>f(a1, ..., z)</code> about the constant term of <code>s</code>, composed with
+   * <code>s</code>.
+   *
+   * @return {@link F#NIL} if <code>f</code> isn't analytic there, or its series can't be found
+   */
+  public static @AllowNIL IExpr functionOfSeries(IAST ast, EvalEngine engine) {
+    final IExpr head = ast.head();
+    if (ast.argSize() < 1 || ast.argSize() > 2 || !(ast.last() instanceof ASTSeriesData)
+        || !head.isBuiltInSymbol() || NON_ANALYTIC_FUNCTIONS.contains(head)
+        || !((ISymbol) head).hasNumericFunctionAttribute()) {
+      return F.NIL;
+    }
+    final ASTSeriesData series = (ASTSeriesData) ast.last();
+    if (ast.argSize() == 2 && (ast.arg1() instanceof ASTSeriesData
+        || !ast.arg1().isFree(series.expansionVariable))) {
+      return F.NIL;
+    }
+    if (!isAnalyticTerm(ast.setAtCopy(ast.argSize(), series.expansionVariable))) {
+      return F.NIL;
+    }
+    return composeFunction(head, arg -> ast.setAtCopy(ast.argSize(), arg), series, true, engine);
+  }
+
+  /**
+   * The function <code>call(s)</code> of the series <code>s</code>, see
+   * {@link #unaryFunction(IExpr, ASTSeriesData, EvalEngine)}.
+   *
+   * @param valueRequired <code>true</code> if the value of <code>call</code> at the constant term
+   *        must be free of <code>head</code>; a function which isn't elementary is only expanded
+   *        where it evaluates
+   */
+  private static @AllowNIL IExpr composeFunction(IExpr head,
+      java.util.function.Function<IExpr, IExpr> call, ASTSeriesData series, boolean valueRequired,
+      EvalEngine engine) {
     int lead = series.minExponent;
     while (lead < series.truncateOrder && series.coefficient(lead).isZero()) {
       lead++;
@@ -4594,7 +4802,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       ASTSeriesData constant =
           new ASTSeriesData(s.expansionVariable, s.expansionPoint, 0, s.truncateOrder,
               s.puiseuxDenominator);
-      IExpr value = engine.evaluate(F.Plus(logTerm, F.unaryAST1(head, s0)));
+      IExpr value = engine.evaluate(F.Plus(logTerm, call.apply(s0)));
+      if (!value.isFreeOfInfinityOrIndeterminate() || (valueRequired && !value.isFree(head))) {
+        return F.NIL;
+      }
       if (!value.isZero()) {
         constant.setCoeff(0, value);
       }
@@ -4610,11 +4821,18 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
     // the terms t^k with (k+1)*v beyond the order of t can't change the result
     final int outerN = (s.truncateOrder + v - 1) / v + 1;
-    ASTSeriesData outer =
-        seriesDataRecursive(F.unaryAST1(head, y), y, s0, outerN, 0, engine);
-    if (outer == null || outer.puiseuxDenominator != 1 || outer.minExponent < 0
-        || outer.truncateOrder <= outerN) {
+    ASTSeriesData outer = seriesDataRecursive(call.apply(y), y, s0, outerN, 0, engine);
+    if (outer == null || outer.puiseuxDenominator != 1 || outer.truncateOrder <= outerN
+        || (outer.minExponent < 0 && head == S.Log)) {
       return F.NIL;
+    }
+    for (int k = outer.minExponent; k < outer.exponentBound; k++) {
+      IExpr a = outer.coefficient(k);
+      if (!a.isFree(y) || !a.isFree(S.Derivative, true) || !a.isFree(S.DiracDelta, true)
+          || !a.isFreeOfInfinityOrIndeterminate()) {
+        // the series of f at the point isn't a plain Taylor or Laurent series
+        return F.NIL;
+      }
     }
     // the first neglected term of the outer series
     ASTSeriesData result = new ASTSeriesData(s.expansionVariable, s.expansionPoint, 0,
@@ -4622,6 +4840,21 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     IExpr c0 = engine.evaluate(F.Plus(logTerm, outer.coefficient(0)));
     if (!c0.isZero()) {
       result.setCoeff(0, c0);
+    }
+    if (outer.minExponent < 0) {
+      // the poles of f at the constant term: the negative powers of t
+      ASTSeriesData tInverse = t.inverse();
+      ASTSeriesData inversePower = tInverse;
+      for (int k = -1; k >= outer.minExponent; k--) {
+        engine.checkTimeLimit();
+        if (k < -1) {
+          inversePower = inversePower.timesPS(tInverse);
+        }
+        IExpr a = outer.coefficient(k);
+        if (!a.isZero()) {
+          result = result.plusPS(inversePower.times(a));
+        }
+      }
     }
     ASTSeriesData power = t;
     for (int k = 1; k <= outerN; k++) {
@@ -4696,7 +4929,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   @Override
   public ASTSeriesData subtract(IExpr b) {
     if (b instanceof ASTSeriesData) {
-      return subtractPS((ASTSeriesData) b);
+      ASTSeriesData difference = combineSeries(((ASTSeriesData) b).negate(), false);
+      return difference != null ? difference : subtractPS((ASTSeriesData) b);
     }
     if (b.isZero()) {
       return this;
@@ -4754,7 +4988,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   @Override
   public ASTSeriesData times(IExpr b) {
     if (b instanceof ASTSeriesData) {
-      return timesPS((ASTSeriesData) b);
+      ASTSeriesData product = combineSeries((ASTSeriesData) b, true);
+      return product != null ? product : timesPS((ASTSeriesData) b);
     }
     if (b.isOne()) {
       return this;
@@ -4813,7 +5048,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    */
   public ASTSeriesData timesExpr(IExpr b) {
     if (b instanceof ASTSeriesData) {
-      return timesPS((ASTSeriesData) b);
+      return combineSeries((ASTSeriesData) b, true);
     }
     if (b.isOne()) {
       return this;

@@ -541,7 +541,7 @@ final class DSolveKovacic {
           nonNegativeInteger(discriminant, 0, engine) == 0 ? S.True : S.False};
       return isUsable(out[1]) && isUsable(out[2]) ? out : null;
     }
-    if (order % 2 != 0) {
+    if ((order & 1) != 0) {
       // An odd pole of the third order or above cannot be reached this way at all.
       return null;
     }
@@ -603,7 +603,7 @@ final class DSolveKovacic {
           engine.evaluate(F.Simplify(F.Divide(F.Subtract(F.C1, discriminant), F.C2)))};
       return isUsable(out[1]) && isUsable(out[2]) ? out : null;
     }
-    if (orderAtInfinity == 1 || orderAtInfinity % 2 != 0) {
+    if (orderAtInfinity == 1 || (orderAtInfinity & 1) != 0) {
       return null;
     }
 
@@ -697,7 +697,7 @@ final class DSolveKovacic {
   private static IExpr withPolynomialFactor(IExpr r, IExpr xVar, DSolveContext ctx) {
     EvalEngine engine = ctx.engine;
     int degree = engine.evaluate(F.Exponent(r, xVar)).toIntDefault();
-    if (degree < 2 || degree % 2 != 0) {
+    if (degree < 2 || (degree & 1) != 0) {
       return F.NIL;
     }
     int half = degree / 2;

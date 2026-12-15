@@ -12,6 +12,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.NumStr;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -112,26 +113,27 @@ public class AST2Expr {
 
   // START_FUNCTION_SYMBOLS
 
-  public static final String[] FUNCTION_STRINGS = {"$BoxForms", "$ByteOrdering",
-      "$CharacterEncodings", "$CommandLine", "$ContextAliases", "$DateStringFormat", "$DefaultFont",
-      "$Echo", "$ExportFormats", "$GeoLocation", "$GeoLocationSource", "$ImportFormats",
-      "$InitialDirectory", "$InstallationDirectory", "$Language", "$MachineName",
+  public static final String[] FUNCTION_STRINGS = {"$AddOnsDirectory", "$BasePacletsDirectory",
+      "$BoxForms", "$ByteOrdering", "$CacheBaseDirectory", "$CharacterEncodings", "$CommandLine",
+      "$ContextAliases", "$DateStringFormat", "$DefaultFont", "$Echo", "$ExportFormats",
+      "$GeoLocation", "$GeoLocationSource", "$ImportFormats", "$InitialDirectory",
+      "$InstallationDirectory", "$Language", "$LaunchDirectory", "$MachineName",
       "$MaxExtraPrecision", "$MaxPrecision", "$Messages", "$MinPrecision", "$ModuleNumber",
       "$Output", "$OutputForms", "$ParentLink", "$ParentProcessID", "$Post", "$Pre", "$PrintForms",
       "$ProcessID", "$ProcessorType", "$SessionID", "$StandardOutputStream", "$SyntaxHandler",
       "$SystemID", "$SystemTimeZone", "$SystemWordLength", "$TimedOut", "$TimeUnit", "$TimeZone",
-      "$UnitSystem", "$UserDocumentsDirectory", "$VersionNumber", "AASTriangle", "AbelianGroup",
-      "Abort", "AbortProtect", "Above", "Abs", "AbsArg", "AbsArgPlot",
-      "AbsoluteCorrelationFunction", "AbsoluteDashing", "AbsoluteCorrelation", "AbsoluteFileName",
-      "AbsoluteOptions", "AbsoluteTime", "AbsoluteTiming", "AccountingForm", "Accumulate",
-      "Accuracy", "ActionMenu", "Activate", "AcyclicGraphQ", "AddSides", "AddTo", "AddToClassPath",
-      "AdjacencyGraph", "AdjacencyList", "AdjacencyMatrix", "Adjugate", "AdjustmentBox",
-      "AffineTransform", "After", "AggregateBy", "AiryAi", "AiryAiPrime", "AiryAiZero", "AiryBi",
-      "AiryBiPrime", "AiryBiZero", "AlgebraicIntegerQ", "AlgebraicNumber",
-      "AlgebraicNumberDenominator", "AlgebraicNumberNorm", "AlgebraicNumberPolynomial",
-      "AlgebraicNumberQ", "AlgebraicNumberTrace", "AlgebraicUnitQ", "Alignment", "AllMatch",
-      "AllowedDimensions", "AllPoints", "AllSameBy", "AllTrue", "Alpha", "Alphabet",
-      "AlphabeticOrder", "AlphabeticSort", "AlphaChannel", "AlternatingFactorial",
+      "$TopDirectory", "$UnitSystem", "$UserAddOnsDirectory", "$UserBasePacletsDirectory",
+      "$UserDocumentsDirectory", "$VersionNumber", "AASTriangle", "AbelianGroup", "Abort",
+      "AbortProtect", "Above", "Abs", "AbsArg", "AbsArgPlot", "AbsoluteCorrelationFunction",
+      "AbsoluteDashing", "AbsoluteCorrelation", "AbsoluteFileName", "AbsoluteOptions",
+      "AbsoluteTime", "AbsoluteTiming", "AccountingForm", "Accumulate", "Accuracy", "ActionMenu",
+      "Activate", "AcyclicGraphQ", "AddSides", "AddTo", "AddToClassPath", "AdjacencyGraph",
+      "AdjacencyList", "AdjacencyMatrix", "Adjugate", "AdjustmentBox", "AffineTransform", "After",
+      "AggregateBy", "AiryAi", "AiryAiPrime", "AiryAiZero", "AiryBi", "AiryBiPrime", "AiryBiZero",
+      "AlgebraicIntegerQ", "AlgebraicNumber", "AlgebraicNumberDenominator", "AlgebraicNumberNorm",
+      "AlgebraicNumberPolynomial", "AlgebraicNumberQ", "AlgebraicNumberTrace", "AlgebraicUnitQ",
+      "Alignment", "AllMatch", "AllowedDimensions", "AllPoints", "AllSameBy", "AllTrue", "Alpha",
+      "Alphabet", "AlphabeticOrder", "AlphabeticSort", "AlphaChannel", "AlternatingFactorial",
       "AlternatingGroup", "AlternatingHarmonicNumber", "AlternativeHypothesis", "Alternatives",
       "AltitudeMethod", "AmbientLight", "And", "AndersonDarlingTest", "AngerJ", "AngleBisector",
       "AngleBracket", "AnglePath", "AnglePath3D", "AngleVector", "AngularGauge", "Animate",
@@ -1196,6 +1198,11 @@ public class AST2Expr {
           return F.num(ApfloatMath.scale(apfloatValue, exponent));
         }
         return F.num(apfloatValue);
+      }
+      NumStr literal = new NumStr(floatStr, exponent);
+      if (literal.precision() > ParserConfig.MACHINE_PRECISION) {
+        // a literal of more digits than a machine number has the precision of its digits
+        return Double.isInfinite(literal.doubleValue()) ? literal.promoted() : literal;
       }
       double doubleValue = Double.parseDouble(floatStr);
       if (hasExponent) {

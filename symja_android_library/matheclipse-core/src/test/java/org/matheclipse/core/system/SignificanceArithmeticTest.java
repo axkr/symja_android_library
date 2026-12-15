@@ -230,11 +230,11 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testInexactZeroNextToSymbols() {
-    // left out as a machine zero is, whatever else the sum has
-    check("x + 0``10", //
-        "x");
-    check("x + 0``10 + 0", //
-        "x");
+    // kept as the error bound of the sum
+    check("InputForm(x + 0``10)", //
+        "0``10 + x");
+    check("InputForm(x + 0``10 + 0)", //
+        "0``10 + x");
     // with a number it adds its error
     check("InputForm(2 + 0``10 + x)", //
         "2`10.301 + x");
@@ -439,6 +439,31 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
     // a zero of a given accuracy
     check("InputForm(ArcCosh(0``15))", //
         "I*1.5707963267949`15.1961");
+  }
+
+  @Test
+  public void testLogarithmNearOne() {
+    // a logarithm near 1 loses the digits its value has after the radix point: the input is
+    // evaluated again with as many digits more
+    check("N(Log(1 + 1/5^40), 30)", //
+        "0.000000000000000000000000000109951162777599999999999999994");
+    check("N(Log(1 + 1/2^130), 25)", //
+        "7.346839692639296924804603*10^-40");
+    // more than $MaxExtraPrecision digits lost: a zero with the accuracy which was reached
+    check("Precision(N(Log(1 + 1/7^90), 20))", //
+        "0");
+    check("Block({$MaxExtraPrecision = 100}, N(Log(1 + 1/7^90), 20))", //
+        "8.7332601785619664591*10^-77");
+    // below the machine precision: the machine logarithm reports its lost digits too
+    check("N(Log(1 + 1/5^40), 8)", //
+        "1.0995116*10^-28");
+    // an operand which lost every digit leaves the digits of the result above its error
+    check("Precision(N(Log(1 + 1/3^158) + 1/10^74, 26))", //
+        "2");
+    check("N(1 + 10^70*Log(1 + 1/3^158), 26)", //
+        "1");
+    check("Precision(N(1 + 10^70*Log(1 + 1/3^158), 26))", //
+        "6");
   }
 
   @Test

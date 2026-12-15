@@ -467,7 +467,37 @@ public class AttributeFunctions {
    * @return a copy of <code>ast</code> or {@link F#NIL} (with a message) if an argument is not an
    *         identifier
    */
-  private static IASTMutable checkIdentifiers(final IAST ast, EvalEngine engine) {
+  /**
+   * Whether <code>arg</code> is a string with the metacharacters <code>*</code> or <code>@</code>;
+   * a plain name stands for its symbol, which is created if it doesn't exist.
+   */
+  private static boolean isNamePattern(IExpr arg) {
+    if (!arg.isString()) {
+      return false;
+    }
+    String name = arg.toString();
+    return name.indexOf('*') >= 0 || name.indexOf('@') >= 0;
+  }
+
+  private static IASTMutable checkIdentifiers(IAST ast, EvalEngine engine) {
+    if (ast.exists(AttributeFunctions::isNamePattern)) {
+      // a string is a pattern for the names of symbols: "a*" stands for every symbol whose name
+      // starts with a; a pattern which matches nothing adds nothing
+      IASTAppendable expanded = F.ast(ast.head(), ast.argSize());
+      for (int i = 1; i < ast.size(); i++) {
+        IExpr arg = ast.get(i);
+        if (isNamePattern(arg)) {
+          java.util.List<ISymbol> matched =
+              PatternMatching.getMatchedSymbols(arg.toString(), engine);
+          // in the order of the names, not of the symbol table
+          matched.sort((a, b) -> a.getSymbolName().compareTo(b.getSymbolName()));
+          matched.forEach(expanded::append);
+        } else {
+          expanded.append(arg);
+        }
+      }
+      ast = expanded;
+    }
     IASTMutable mutable = ast.copyAST();
     for (int i = 1; i < ast.size(); i++) {
       IExpr x = Validate.checkIdentifierHoldPattern(ast.get(i), ast, engine);

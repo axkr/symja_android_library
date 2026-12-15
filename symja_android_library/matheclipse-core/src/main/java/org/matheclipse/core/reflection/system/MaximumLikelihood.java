@@ -178,7 +178,7 @@ public final class MaximumLikelihood {
     if (dist.isAST(S.LaplaceDistribution, 3)) {
       double[] sorted = data.clone();
       Arrays.sort(sorted);
-      double median = (n % 2 == 1) ? sorted[n / 2] //
+      double median = (n & 1) != 0 ? sorted[n / 2] //
           : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0;
       double meanAbsoluteDeviation = 0.0;
       for (int i = 0; i < n; i++) {

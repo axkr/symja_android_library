@@ -30,7 +30,7 @@ public class ZetaZero extends AbstractFunctionEvaluator {
     if (index == 0 || index == Integer.MIN_VALUE) {
       if (arg1.isNumber()) {
         // ZetaZero(0) and ZetaZero(3.0) - Nonzero integer expected at position `1` in `2`.
-        return Errors.printMessage(S.ZetaZero, "intnz", F.List(F.C1, S.ZetaZero), engine);
+        return Errors.printPositionMessage(S.ZetaZero, "intnz", ast, 1, engine);
       }
       return F.NIL;
     }

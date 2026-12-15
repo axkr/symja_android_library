@@ -278,7 +278,7 @@ public class QuantumPhysicsFunctions {
       int dm1 = d[1];
       int dm2 = d[2];
       if (dj < 0 || Math.abs(dm1) > dj || Math.abs(dm2) > dj //
-          || (dj - dm1) % 2 != 0 || (dj - dm2) % 2 != 0) {
+          || ((dj - dm1) & 1) != 0 || ((dj - dm2) & 1) != 0) {
         // TODO not physical; could be evaluated numerically
         return F.NIL;
       }

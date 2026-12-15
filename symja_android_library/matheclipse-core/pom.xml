@@ -140,10 +140,6 @@
 			<artifactId>AdaptiveQuadrature</artifactId>
 		</dependency>
 		<dependency>
-			<groupId>us.hebi.matlab.mat</groupId>
-			<artifactId>mfl-core</artifactId>
-		</dependency>
-		<dependency>
 			<groupId>org.roaringbitmap</groupId>
 			<artifactId>RoaringBitmap</artifactId>
 		</dependency>

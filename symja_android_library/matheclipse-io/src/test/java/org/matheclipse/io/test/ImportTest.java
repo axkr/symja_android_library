@@ -2,22 +2,39 @@
 package org.matheclipse.io.test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import javax.imageio.ImageIO;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.io.Extension;
+import org.matheclipse.io.IOInit;
 import org.matheclipse.io.builtin.Import;
+import org.matheclipse.io.convert.matlab.Mat5Symja;
 import org.matheclipse.core.io.ImageFormat;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
 
 public class ImportTest {
+
+  @BeforeAll
+  public static void setUp() throws InterruptedException {
+    // installs the Import evaluator for the tests that go through S.Import
+    IOInit.init();
+    F.await();
+  }
   // @Test
   // public void testCsv() throws Exception {
   // File file = new File(ImportTest.class.getResource("/io/libreoffice_calc.csv").getFile());
@@ -123,6 +140,147 @@ public class ImportTest {
     }
 
     fail();
+  }
+
+  private static String importMat(String resourceName) {
+    File file = new File(ImportTest.class.getResource("/io/mat/" + resourceName).getFile());
+    return Import.importFromPath(F.stringx("dummy"), Extension.MAT, file, EvalEngine.get())
+        .toString();
+  }
+
+  /** A uint8 array that is not a MATLAB logical imports as integers, not as booleans. */
+  @Test
+  public void testUInt8Mat() {
+    assertEquals("{{0,7,255}}", importMat("uint8.mat"));
+  }
+
+  /** Every MATLAB integer class imports as exact integers over its whole range. */
+  @Test
+  public void testIntegerTypesMat() {
+    // [-5 2; 3 2147483647]
+    assertEquals("{{-5,2},{3,2147483647}}", importMat("int32.mat"));
+    assertEquals("{{-128,127}}", importMat("int8.mat"));
+    assertEquals("{{-32768,32767}}", importMat("int16.mat"));
+    assertEquals("{{-9223372036854775808,9223372036854775807}}", importMat("int64.mat"));
+    assertEquals("{{0,65535}}", importMat("uint16.mat"));
+    assertEquals("{{0,4294967295}}", importMat("uint32.mat"));
+    assertEquals("{{0,18446744073709551615}}", importMat("uint64.mat"));
+  }
+
+  /**
+   * A truncated MAT file or a file that is no MAT file is reported with the fmterr message and
+   * imports as $Failed.
+   */
+  @Test
+  public void testInvalidMat() {
+    // the first 150 bytes of int32.mat: the header and part of the matrix
+    assertEquals("$Failed", importMat("truncated.mat"));
+    assertEquals("$Failed", importMat("notMat.mat"));
+  }
+
+  /** Complex arrays keep their imaginary parts, for double, single and integer classes. */
+  @Test
+  public void testComplexMat() {
+    // [1+2i 3; -0.5i 4-1.5i]
+    assertEquals("{{1.0+I*2.0,3.0},{I*(-0.5),4.0+I*(-1.5)}}", importMat("complexDouble.mat"));
+    // single([0.5+0.25i -2])
+    assertEquals("{{0.5+I*0.25,-2.0}}", importMat("complexSingle.mat"));
+    // int16([3-4i 7])
+    assertEquals("{{3-I*4,7}}", importMat("complexInt16.mat"));
+    // 2x1x2: (1,1,1) = 1+i, (2,1,2) = 2-3i
+    assertEquals("{{{1.0+I*1.0,0.0}},{{0.0,2.0+I*(-3.0)}}}", importMat("complex3D.mat"));
+  }
+
+  private static String importMat(String resourceName, String element) throws IOException {
+    return importMatExpr(resourceName, element).toString();
+  }
+
+  private static IExpr importMatExpr(String resourceName, String element) throws IOException {
+    try (InputStream inputStream =
+        ImportTest.class.getResourceAsStream("/io/mat/" + resourceName)) {
+      return Mat5Symja.importMAT(inputStream, resourceName, element);
+    }
+  }
+
+  /** Import(path, format) through the evaluator, with the file system enabled. */
+  private static String evalImport(String resourceName, IExpr format) {
+    String path =
+        new File(ImportTest.class.getResource("/io/mat/" + resourceName).getFile())
+            .getAbsolutePath();
+    boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;
+    try {
+      Config.FILESYSTEM_ENABLED = true;
+      return S.Import.of(EvalEngine.get(), F.stringx(path), format).toString();
+    } finally {
+      Config.FILESYSTEM_ENABLED = fileSystemEnabled;
+    }
+  }
+
+  /**
+   * Import(file, {"MAT", element}) and Import(file, element) reach the MAT reader with the
+   * element; a bare element that is no MAT element is still read as a format name.
+   */
+  @Test
+  public void testMatElementThroughImport() {
+    assertEquals("{alpha,beta}",
+        evalImport("multiVar.mat", F.List(F.stringx("MAT"), F.stringx("Labels"))));
+    assertEquals("{alpha,beta}", evalImport("multiVar.mat", F.stringx("Labels")));
+    assertEquals("{alpha->{{1.5,2.0}},beta->{{3},{-4}}}",
+        evalImport("multiVar.mat", F.stringx("LabeledData")));
+    assertEquals("{{{1.5,2.0}},{{3},{-4}}}", evalImport("multiVar.mat", F.stringx("MAT")));
+  }
+
+  /**
+   * A file with several variables imports all numeric arrays in file order; the character array
+   * between them is skipped.
+   */
+  @Test
+  public void testMultiVariableMat() throws IOException {
+    // alpha = [1.5 2]; note = 'hi'; beta = int32([3; -4])
+    assertEquals("{{{1.5,2.0}},{{3},{-4}}}", importMat("multiVar.mat"));
+    assertEquals("{{{1.5,2.0}},{{3},{-4}}}", importMat("multiVar.mat", "Data"));
+    assertEquals("{alpha,beta}", importMat("multiVar.mat", "Labels"));
+    // OutputForm prints strings without quotes: check they are strings, not symbols
+    IAST labels = (IAST) importMatExpr("multiVar.mat", "Labels");
+    assertTrue(labels.forAll((IExpr x) -> x.isString()), labels.fullFormString());
+    IAST rules = (IAST) importMatExpr("multiVar.mat", "LabeledData");
+    assertTrue(rules.forAll((IExpr rule) -> rule.isRuleAST() && rule.first().isString()),
+        rules.fullFormString());
+    assertEquals("{alpha->{{1.5,2.0}},beta->{{3},{-4}}}",
+        importMat("multiVar.mat", "LabeledData"));
+    assertEquals("NIL", importMat("multiVar.mat", "Comments"));
+  }
+
+  /** With one variable the default element is the array itself, "Data" is still a list. */
+  @Test
+  public void testSingleVariableMatElements() throws IOException {
+    assertEquals("{{0,7,255}}", importMat("uint8.mat", ""));
+    assertEquals("{{{0,7,255}}}", importMat("uint8.mat", "Data"));
+    assertEquals("{u8->{{0,7,255}}}", importMat("uint8.mat", "LabeledData"));
+  }
+
+  /** A file without a numeric array has no default import, but empty lists for the elements. */
+  @Test
+  public void testNoMatrixMat() throws IOException {
+    assertEquals("NIL", importMat("noMatrix.mat"));
+    assertEquals("{}", importMat("noMatrix.mat", "Data"));
+    assertEquals("{}", importMat("noMatrix.mat", "LabeledData"));
+  }
+
+  /** Empty double arrays import as empty lists instead of failing the whole file. */
+  @Test
+  public void testEmptyMat() throws IOException {
+    // e = zeros(0, 0); z = zeros(2, 0)
+    assertEquals("{e->{},z->{{},{}}}", importMat("emptyDouble.mat", "LabeledData"));
+  }
+
+  /** Import(file, {"MAT", element}) is accepted. */
+  @Test
+  public void testMatImportSpec() {
+    Extension.ImportSpec spec = Extension.importSpec(F.List(F.stringx("MAT"), F.stringx("Labels")));
+    assertNotNull(spec);
+    assertEquals(Extension.MAT, spec.format);
+    assertEquals("Labels", spec.element);
   }
 
   /**

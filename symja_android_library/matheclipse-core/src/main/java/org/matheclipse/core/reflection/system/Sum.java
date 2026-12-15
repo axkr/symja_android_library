@@ -1412,7 +1412,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
                   temp = digammaAtElementaryFractions(temp, engine);
                 }
               } else {
-                temp = definiteSum(arg1, iterator, (IAST) lastArg, engine);
+                // a summand which ends before the upper bound: the sum to its last nonzero term
+                temp = naturalEndSum(arg1, iterator.getVariable(), iterator.getLowerLimit(),
+                    iterator.getUpperLimit(), engine);
+                if (temp.isNIL()) {
+                  temp = definiteSum(arg1, iterator, (IAST) lastArg, engine);
+                }
                 if (temp.isNIL()) {
                   temp = summationByParts(arg1, iterator.getVariable(), iterator.getLowerLimit(),
                       iterator.getUpperLimit(), false, engine);
@@ -1780,6 +1785,131 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * <code>Sum(term, {k, from, k0})</code> for a summand which is a hypergeometric term in
+   * <code>k</code> and vanishes past <code>k0 = c*n+d</code>, below the upper bound
+   * <code>to = a*n+b</code> for all <code>n &gt;= 0</code>, like <code>Binomial(n,k)^2</code> past
+   * <code>k == n</code>. The numerator of the ratio <code>term(k+1)/term(k)</code> vanishes at
+   * <code>k0</code>, the term at <code>k0</code> is finite, and the denominator of the ratio has no
+   * root between <code>k0</code> and <code>to</code> which would make a later term nonzero again.
+   *
+   * @return {@link F#NIL} if the summand doesn't end before the upper bound in this way
+   */
+  private static @AllowNIL IExpr naturalEndSum(IExpr term, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (!from.isInteger() || to.isNumber() || !to.isFree(k, true)) {
+      return F.NIL;
+    }
+    IAST symbols = new VariablesSet(to).getVarList();
+    if (symbols.argSize() != 1 || !symbols.arg1().isSymbol()) {
+      return F.NIL;
+    }
+    ISymbol n = (ISymbol) symbols.arg1();
+    IExpr[] upper = to.linear(n);
+    if (upper == null || !upper[0].isInteger() || !upper[1].isInteger()
+        || !upper[1].isPositive() || !term.isFree(x -> x.isAST(S.Piecewise), true)) {
+      return F.NIL;
+    }
+    IExpr[] ratio = hypergeometricRatio(term, k, engine);
+    if (ratio == null) {
+      return F.NIL;
+    }
+    List<IExpr> zeros = linearFactorRoots(ratio[0], k, engine);
+    List<IExpr> poles = zeros == null ? null : linearFactorRoots(ratio[1], k, engine);
+    if (poles == null) {
+      return F.NIL;
+    }
+    int fromValue = from.toIntDefault();
+    if (fromValue == Integer.MIN_VALUE) {
+      return F.NIL;
+    }
+    IExpr best = null;
+    for (IExpr alpha : zeros) {
+      // the factor k+alpha vanishes at k0 = -alpha
+      IExpr k0 = engine.evaluate(F.Negate(alpha));
+      IExpr[] end = k0.linear(n);
+      if (end == null || !end[0].isInteger() || !end[1].isInteger() || end[1].isNegative()) {
+        continue;
+      }
+      // fromValue <= k0 <= to for all n >= 0, and k0 < to for some n
+      IExpr slack = engine.evaluate(F.Subtract(to, k0));
+      IExpr[] gap = slack.linear(n);
+      if (gap == null || !gap[0].isInteger() || !gap[1].isInteger() || gap[0].isNegative()
+          || gap[1].isNegative() || slack.isZero()
+          || ((IInteger) end[0]).toIntDefault() < fromValue) {
+        continue;
+      }
+      // the smallest end for all n >= 0
+      IExpr[] difference = best == null ? null : engine.evaluate(F.Subtract(k0, best)).linear(n);
+      if (best == null || (difference != null && !difference[0].isPositive()
+          && !difference[1].isPositive())) {
+        best = k0;
+      }
+    }
+    if (best == null) {
+      return F.NIL;
+    }
+    // the term at k0 is finite
+    IExpr last = engine.evalQuiet(F.xreplace(term, k, best));
+    if (!last.isFree(x -> x.isIndeterminate() || x.isComplexInfinity() || x.isDirectedInfinity(),
+        true)) {
+      return F.NIL;
+    }
+    // no integer pole r(n) of the ratio with k0 <= r < to: the term at r+1 would be nonzero again
+    for (IExpr beta : poles) {
+      IExpr r = engine.evaluate(F.Negate(beta));
+      if (r.isFree(n, true) && !r.isInteger()) {
+        continue;
+      }
+      IExpr[] pole = r.linear(n);
+      if (pole == null || !pole[0].isRational() || !pole[1].isRational()) {
+        return F.NIL;
+      }
+      // the set of n with k0 <= r < to is an interval: its ends are 0, a crossing or infinity
+      java.util.TreeSet<Integer> values = new java.util.TreeSet<>();
+      for (int m = 0; m <= MAX_NATURAL_END_CHECKS; m++) {
+        values.add(m);
+      }
+      values.add(LARGE_NATURAL_END_CHECK);
+      for (IExpr bound : new IExpr[] {best, to}) {
+        // r(n) == bound(n) at n == (bound_0-r_0)/(r_1-bound_1)
+        IExpr[] other = bound.linear(n);
+        IExpr slope = engine.evaluate(F.Subtract(pole[1], other[1]));
+        IExpr at = slope.isZero() ? F.NIL
+            : engine.evaluate(F.Divide(F.Subtract(other[0], pole[0]), slope));
+        if (at.isRational()) {
+          int c = engine.evaluate(F.Floor(at)).toIntDefault();
+          for (int m = c - 1; m <= c + 2 && c != Integer.MIN_VALUE; m++) {
+            if (m >= 0 && m <= LARGE_NATURAL_END_CHECK) {
+              values.add(m);
+            }
+          }
+        }
+      }
+      // a pole with fractional coefficients is an integer only on a residue class of n which the
+      // samples may miss: any n in the interval refuses it
+      boolean integral = pole[0].isInteger() && pole[1].isInteger();
+      for (int m : values) {
+        IInteger value = F.ZZ(m);
+        IExpr rm = engine.evaluate(F.subst(r, n, value));
+        if ((rm.isInteger() || (!integral && rm.isRational()))
+            && engine.evalTrue(F.LessEqual(F.subst(best, n, value), rm))
+            && engine.evalTrue(F.Less(rm, F.subst(to, n, value)))) {
+          return F.NIL;
+        }
+      }
+    }
+    IExpr result = engine.evaluate(F.Sum(term, F.List(k, from, best)));
+    // an unevaluated sum keeps its own bound
+    return result.isAST(S.Sum) ? F.NIL : result;
+  }
+
+  /** The values of the bound symbol at which a pole is compared with the range past the end. */
+  private static final int MAX_NATURAL_END_CHECKS = 64;
+
+  /** A large value of the bound symbol at which a pole is compared with the range past the end. */
+  private static final int LARGE_NATURAL_END_CHECK = 1_000_000;
+
+  /**
    * Whether <code>closedForm</code>, the sum of <code>term</code> from <code>from</code> to
    * <code>to</code>, agrees with the sums written out for the first values of <code>to</code>. A
    * closed form found for a generic upper bound can fail for small ones when the summand depends on
@@ -1792,6 +1922,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
    */
   static boolean agreesOnSmallBounds(IExpr closedForm, IExpr term, ISymbol var,
       IExpr from, IExpr to, EvalEngine engine) {
+    return agreesOnSmallBounds(closedForm, term, var, from, to, false, engine);
+  }
+
+  /**
+   * {@link #agreesOnSmallBounds(IExpr, IExpr, ISymbol, IExpr, IExpr, EvalEngine)}, from the bound
+   * symbol 0 on if <code>nonnegative</code>: a closed form found by a recurrence holds for the
+   * nonnegative values of the symbol.
+   */
+  static boolean agreesOnSmallBounds(IExpr closedForm, IExpr term, ISymbol var,
+      IExpr from, IExpr to, boolean nonnegative, EvalEngine engine) {
     if (!from.isInteger()) {
       return false;
     }
@@ -1809,6 +1949,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr first = engine.evaluate(F.Ceiling(F.Divide(F.Subtract(from, linear[0]), linear[1])));
     if (!first.isInteger()) {
       return false;
+    }
+    if (nonnegative && first.isNegative()) {
+      first = F.C0;
     }
     for (int i = 0; i < 4; i++) {
       IInteger value = ((IInteger) first).add(F.ZZ(i));

@@ -45,7 +45,7 @@ public class Partition extends AbstractFunctionEvaluator {
     if (nSpec == null || !nSpec.allMatch(n -> n >= 1)) {
       if (nExpr.isNumber() && !nExpr.isInteger()) {
         // Single or list of positive machine-sized integers expected at position `1` of `2`.
-        return Errors.printMessage(S.Partition, "ilsmp", F.list(F.C2, ast), engine);
+        return Errors.printPositionMessage(S.Partition, "ilsmp", ast, 2, engine);
       }
       return F.NIL;
     }

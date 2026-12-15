@@ -355,19 +355,19 @@ public class NumberTest extends ExprEvaluatorTestCase {
       check("{Precision(N(Pi,1001)),2/3}", //
           "{512,2/3}");
 
-      // the flag doesn't touch the lower bound, N::precsm is still reported. getMessageShortcut()
-      // has to be asserted immediately after its own check() - EvalEngine#initInstance() nulls it
-      // at the start of the next evaluation.
-      check("N(Pi,0)", //
-          "N(Pi,0)");
-      assertEquals("precsm", evaluator.getEvalEngine().getMessageShortcut());
+      // the flag doesn't touch the lower bound: precision 0 gives a zero of accuracy
+      // -Log10(Pi), a negative precision reports N::precsm and is raised to 0.
+      // getMessageShortcut() has to be asserted immediately after its own check() -
+      // EvalEngine#initInstance() nulls it at the start of the next evaluation.
+      check("Accuracy(N(Pi,0))", //
+          "-0.49714987269413385");
       check("N(Pi,-5)", //
-          "N(Pi,-5)");
+          "0.0*10^1");
       assertEquals("precsm", evaluator.getEvalEngine().getMessageShortcut());
       // a second argument which isn't a real number is refused, the flag doesn't turn it into one
       check("N(Pi,1+I)", //
           "N(Pi,1+I)");
-      assertEquals("precsm", evaluator.getEvalEngine().getMessageShortcut());
+      assertEquals("precbd", evaluator.getEvalEngine().getMessageShortcut());
       // known limitation: the bound is tested on arg2.toIntDefault(), so a request which doesn't
       // fit an int collapses to Config.INVALID_INT and reports N::precsm instead of truncating.
       // 2147483646 is the largest request which is still truncated, Integer.MAX_VALUE is not.
@@ -388,7 +388,7 @@ public class NumberTest extends ExprEvaluatorTestCase {
       assertEquals("precsm", evaluator.getEvalEngine().getMessageShortcut());
       check("N(Pi,Infinity)", //
           "N(Pi,Infinity)");
-      assertEquals("precsm", evaluator.getEvalEngine().getMessageShortcut());
+      assertEquals("precbd", evaluator.getEvalEngine().getMessageShortcut());
 
       // the truncated precision is the precision of the value, also in sibling subexpressions
       check("Precision(N(Pi,1001)*1)", //
@@ -456,11 +456,11 @@ public class NumberTest extends ExprEvaluatorTestCase {
     check("NumberQ(N(Pi,1001))", //
         "False");
 
-    // the lower bound reports N::precsm, unchanged by this feature
-    check("N(Pi,0)", //
-        "N(Pi,0)");
-    check("N(Pi,-5)", //
-        "N(Pi,-5)");
+    // the lower bound is unchanged by this feature
+    check("Precision(N(Pi,0))", //
+        "0");
+    check("Precision(N(Pi,-5))", //
+        "0");
     check("N(Pi,2147483646)", //
         "N(Pi,2147483646)");
     assertEquals("precgt", evaluator.getEvalEngine().getMessageShortcut());

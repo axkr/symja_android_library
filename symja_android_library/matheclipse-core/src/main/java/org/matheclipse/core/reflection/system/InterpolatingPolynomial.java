@@ -12,6 +12,7 @@ import org.hipparchus.util.MathArrays.OrderDirection;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -25,6 +26,7 @@ import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  *
@@ -272,27 +274,19 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
       BigInteger modulus = BigInteger.ZERO;
       if (ast.argSize() == 3) {
         IExpr options = ast.arg3();
-        if (!options.isRuleAST() && !options.isListOfRules()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
-          // rule or a list of rules.
-          return Errors.printMessage(S.InterpolatingPolynomial, "nonopt",
-              F.List(options, F.C2, ast), engine);
+        if (!OptionTable.checkOptions(ast, 3, engine)) {
+          return F.NIL;
         }
         IAST optionList = options.isRuleAST() ? F.List(options) : (IAST) options;
         for (int i = 1; i < optionList.size(); i++) {
           IExpr option = optionList.get(i);
-          if (option.first() != S.Modulus) {
-            // Unknown option `1` in `2`.
-            return Errors.printMessage(S.InterpolatingPolynomial, "optx", F.List(option, ast),
-                engine);
-          }
           IExpr value = option.second();
           if (value.isZero()) {
             modulus = BigInteger.ZERO;
           } else if (!value.isInteger() || !((IInteger) value).isPositive()
               || !((IInteger) value).isProbablePrime()) {
             // The value of the option `1` should be a prime number or zero.
-            return Errors.printMessage(S.InterpolatingPolynomial, "modp", F.List(option),
+            return Errors.printOptionValue(S.InterpolatingPolynomial, "modp", S.Modulus, value,
                 engine);
           } else {
             modulus = ((IInteger) value).toBigNumerator();
@@ -679,6 +673,11 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_3;
+  }
+
+  @Override
+  public void setUp(final ISymbol newSymbol) {
+    setOptions(newSymbol, F.list(F.Rule(S.Modulus, F.C0)));
   }
 
 }

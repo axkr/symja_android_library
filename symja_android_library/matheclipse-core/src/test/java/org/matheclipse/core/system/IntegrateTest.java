@@ -2109,4 +2109,56 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     check("NIntegrate(x^3, {x, -1/3, 1/3})", //
         "0.0");
   }
+
+  @Test
+  public void testIntegrateRationalPoleWithRadicalFactor() {
+    // 2*x^4-5 vanishes inside [1,2], the radical factor doesn't: a pole of order 1, found before
+    // the search for an antiderivative
+    // message - Integrate: Integral of ... does not converge on {x,1,2}.
+    check("Integrate(x^2*(x^2-1)^(1/3)/(2*x^4-5),{x,1,2})", //
+        "Integrate((x^2*(-1+x^2)^(1/3))/(-5+2*x^4),{x,1,2})");
+    check("Check(N(Integrate(x^2*(x^2-1)^(1/3)/(2*x^4-5),{x,1,2})), failed)", //
+        "failed");
+    check("Check(NIntegrate(x^2*(x^2-1)^(1/3)/(2*x^4-5),{x,1,2}), failed)", //
+        "failed");
+    // a pole at a bound
+    check("Integrate((x+2)^(1/3)/(x^2-x),{x,1,3})", //
+        "Integrate((2+x)^(1/3)/(-x+x^2),{x,1,3})");
+    // the numerator vanishes at the root: no pole, no message
+    check("Integrate((x^2-3)^(1/3)*Sin(x^2-3)/(x^2-3),{x,0,2})", //
+        "Integrate(-Sin(3-x^2)/(-3+x^2)^(2/3),{x,0,2})");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testIntegrateRadicalVanishingAtIrrationalPole() {
+    // the cube root vanishes at Sqrt(2) like |x-Sqrt(2)|^(1/3): the integrand is ~|x-Sqrt(2)|^(-2/3)
+    // and integrable, although the cube root of the rounding error at the machine root isn't small
+    check("r=Check(Integrate(Surd(x-Sqrt(2),3)/(x^2-2),{x,0,2}),failed);"
+        + "{FreeQ(r,Integrate),Chop(N(r)-NIntegrate(Surd(x-Sqrt(2),3)/(x^2-2),{x,0,Sqrt(2),2}))}", //
+        "{True,0}");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testIntegrateRootNextToBoundIsNoPole() {
+    // Sqrt(2) lies just below the lower bound; the upper bound 2 is a root of the denominator, but
+    // the numerator vanishes there too: no pole, no message
+    check("Check(Integrate(Sin(Pi*x/2)/((x-2)*(x^2-2)),{x,14142135624/10^10,2}),failed)", //
+        "Integrate(Sin(1/2*Pi*x)/((-2+x)*(-2+x^2)),{x,1767766953/1250000000,2})");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testIntegrateRadicandRootSplit() {
+    // the radicand is negative on [4,4.152...) and changes its sign at a root of a quartic: the
+    // split point is a Root object, a limit at its Ferrari radicals didn't finish
+    check("r=Integrate(x/Sqrt(x^4+10*x^2-96*x-71),{x,4,9});"
+        + "{FreeQ(r,Integrate),Chop(N(r)-NIntegrate(x/Sqrt(x^4+10*x^2-96*x-71),{x,4,9}))}", //
+        "{True,0}");
+    // on [3,6] the argument of the logarithm of the antiderivative crosses the negative real axis
+    // near x == 3.55: the antiderivative jumps, the integral stays unevaluated
+    check("Integrate(x/Sqrt(x^4+10*x^2-96*x-71),{x,3,6})", //
+        "Integrate(x/Sqrt(-71-96*x+10*x^2+x^4),{x,3,6})");
+  }
 }

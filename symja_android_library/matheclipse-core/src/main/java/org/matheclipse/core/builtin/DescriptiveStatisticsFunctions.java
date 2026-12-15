@@ -445,7 +445,7 @@ public final class DescriptiveStatisticsFunctions {
       int c = servers.toIntDefault(-1);
       if (servers.isNumber() && (!servers.isInteger() || (servers.isInteger() && !servers.isPositive()))) {
         // Positive integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
       }
       if (servers.isInteger() && (c <= 0 || c > MAX_SERVERS)) {
         return F.NIL;

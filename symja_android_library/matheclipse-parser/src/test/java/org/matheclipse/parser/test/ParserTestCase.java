@@ -1012,4 +1012,20 @@ class ParserTestCase {
     }
     assertEquals(expected, actual);
   }
+
+  @Test
+  void testSpanBeforeCompoundExpression() {
+    ASTNode obj = PARSE_UNRELAXED.parse("Hold[a ;; b; d]");
+    assertEquals("Hold(CompoundExpression(Span(a, b), d))", obj.toString());
+    obj = PARSE_UNRELAXED.parse("x = a ;; b ;; c; d");
+    assertEquals("CompoundExpression(Set(x, Span(a, b, c)), d)", obj.toString());
+    obj = PARSE_UNRELAXED.parse("f[;; b; d]");
+    assertEquals("f(CompoundExpression(Span(1, b), d))", obj.toString());
+  }
+
+  @Test
+  void testLargeExponentLiteralIsDeferred() {
+    ASTNode obj = PARSE_UNRELAXED.parse("2*^200001");
+    assertEquals("Times(2, Power(10, 200001))", obj.toString());
+  }
 }

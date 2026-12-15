@@ -75,7 +75,7 @@ public final class RasterPlots {
       double[][] h = matrix(evaluated);
       if (h == null || h.length < 2 || h[0].length < 2) {
         // Argument `1` at position `2` is not a 2 x 2 or larger numerical matrix of real values.
-        return Errors.printMessage(S.ReliefPlot, "input", F.list(ast.arg1(), F.C1), engine);
+        return Errors.printPositionMessage(S.ReliefPlot, "input", ast, 1, engine);
       }
       int rows = h.length;
       int cols = h[0].length;

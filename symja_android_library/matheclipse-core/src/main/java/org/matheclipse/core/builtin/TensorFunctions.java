@@ -409,7 +409,7 @@ public class TensorFunctions {
       if (!arg1.isList()) {
         // an unevaluated SparseArray(...) call whose rules were rejected is no array either
         // List or SparseArray or structured array expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "listrp", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "listrp", ast, 1, engine);
       }
       final int[] dimension = dimensions(ast.arg2());
       if (dimension == null) {
@@ -1036,12 +1036,12 @@ public class TensorFunctions {
         if (!arg1.isInteger()) {
           if (arg1.isNumber()) {
             // Positive integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.C1), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
           }
           return F.NIL;
         }
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
 
       // Factorial growth is fast; prevent OutOfMemory errors for extremely large n
@@ -1921,11 +1921,11 @@ public class TensorFunctions {
           if (arg2 != S.All) {
             if (!arg2.isReal()) {
               // neither All nor a number of elements; do not silently fall back to All
-              return Errors.printMessage(ast.topHead(), "int", F.list(ast, F.C2), engine);
+              return Errors.printPositionMessage(ast.topHead(), "int", ast, 2, engine);
             }
             n = ((IReal) arg2).toIntDefault();
             if (F.isNotPresent(n)) {
-              return Errors.printMessage(ast.topHead(), "int", F.list(ast, F.C2), engine);
+              return Errors.printPositionMessage(ast.topHead(), "int", ast, 2, engine);
             }
           }
         }
@@ -1950,11 +1950,14 @@ public class TensorFunctions {
    *
    * @return the dimensions list, or {@link F#NIL} if the shape is not known
    */
-  private static IExpr dimensionsUnderAssumptions(IAST ast, IExpr tensor, EvalEngine engine) {
+  private static @AllowNIL IExpr dimensionsUnderAssumptions(IAST ast, IExpr tensor, EvalEngine engine) {
     IAssumptions oldAssumptions = engine.getAssumptions();
     OptionArgs options = null;
     if (ast.size() > 2) {
       options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+      if (options.isUnknownOption()) {
+        return F.NIL;
+      }
     }
     try {
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
@@ -2035,6 +2038,9 @@ public class TensorFunctions {
       IExpr sameTest = S.SameQ;
       if (ast.size() > 2) {
         options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
         IExpr option = options.getOption(S.SameTest);
         if (option.isPresent()) {
           sameTest = option;

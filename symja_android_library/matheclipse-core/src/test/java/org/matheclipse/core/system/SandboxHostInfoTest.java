@@ -24,14 +24,20 @@ public class SandboxHostInfoTest extends ExprEvaluatorTestCase {
       + "StringQ($MachineName), IntegerQ($ProcessID), StringQ($TemporaryDirectory), " //
       + "IntegerQ($SystemMemory), StringQ($UserDocumentsDirectory), " //
       + "StringQ($InstallationDirectory), StringQ($BaseDirectory), StringQ($UserBaseDirectory), " //
+      + "StringQ($TopDirectory), StringQ($LaunchDirectory), StringQ($InitialDirectory), " //
+      + "StringQ($AddOnsDirectory), StringQ($UserAddOnsDirectory), " //
+      + "StringQ($BasePacletsDirectory), StringQ($UserBasePacletsDirectory), " //
+      + "StringQ($CacheBaseDirectory), " //
       + "IntegerQ(MemoryInUse()), IntegerQ(MaxMemoryUsed()), IntegerQ(MemoryAvailable()), " //
       + "MatchQ(Environment(\"PATH\"), _String|$Failed)}";
 
   private static final String NONE_VISIBLE =
-      "{False,False,False,False,False,False,False,False,False,False,False,False,False,False}";
+      "{False,False,False,False,False,False,False,False,False,False,False,False,False,False,False,False,"
+          + "False,False,False,False,False,False}";
 
   private static final String ALL_VISIBLE =
-      "{True,True,True,True,True,True,True,True,True,True,True,True,True,True}";
+      "{True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,"
+          + "True,True,True}";
 
   private final boolean fileSystemEnabled = Config.FILESYSTEM_ENABLED;
 
@@ -65,6 +71,12 @@ public class SandboxHostInfoTest extends ExprEvaluatorTestCase {
         ALL_VISIBLE);
     check("StringQ(Directory())", //
         "True");
+    // the top directory is the installation, the add-on directories are the base directories
+    check("{$TopDirectory === $InstallationDirectory, $AddOnsDirectory === $BaseDirectory, "
+        + "$UserAddOnsDirectory === $UserBaseDirectory, "
+        + "$UserBasePacletsDirectory === FileNameJoin({$UserBaseDirectory, \"Paclets\"}), "
+        + "$CacheBaseDirectory === FileNameJoin({$UserBaseDirectory, \"Caches\"})}", //
+        "{True,True,True,True,True}");
   }
 
   @Test

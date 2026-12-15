@@ -36,6 +36,10 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
     if (ast.argSize() == 0) {
       return F.NIL;
     }
+    if (ast.isAST1() && ast.arg1().isList()) {
+      // the regions given as one list
+      return ((IAST) ast.arg1()).apply(S.RegionIntersection);
+    }
     List<IExpr> regions = new ArrayList<IExpr>();
     BooleanRegions.flatten(ast, S.RegionIntersection, S.And, regions);
 

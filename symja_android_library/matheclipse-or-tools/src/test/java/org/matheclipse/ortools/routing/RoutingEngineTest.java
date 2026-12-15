@@ -507,4 +507,58 @@ public class RoutingEngineTest {
     assertEquals(0.1, Globals.defaultRoutingSearchParameters()
         .getGuidedLocalSearchLambdaCoefficient());
   }
+
+  /** The node of every index, with a start node that differs from the end node. */
+  @Test
+  public void testIndexToNodeMap() {
+    // nodes 0..5, vehicle 0 runs 2 -> 4, vehicle 1 runs 2 -> 2
+    IndexManager manager = new IndexManager(6, 2, new int[] {2, 2}, new int[] {4, 2});
+    int[] map = manager.getIndexToNodeMap();
+    assertEquals(manager.getNumberOfIndices(), map.length);
+    for (int i = 0; i < map.length; i++) {
+      assertEquals(manager.indexToNode(i), map[i]);
+    }
+    assertEquals(2, map[(int) manager.getStartIndex(1)]);
+    assertEquals(4, map[(int) manager.getEndIndex(0)]);
+    map[0] = 99;
+    assertEquals(manager.indexToNode(0), manager.getIndexToNodeMap()[0]);
+  }
+
+  /** Dimension lists: sorted names, creation order, soft or span costs, unary transits. */
+  @Test
+  public void testDimensionLists() {
+    IndexManager manager = new IndexManager(5, 2, 0);
+    Model model = new Model(manager);
+    long[][] m = randomMatrix(5, 17, true);
+    int arc = model.registerTransitCallback(
+        (i, j) -> m[manager.indexToNode(i)][manager.indexToNode(j)]);
+    int load = model.registerUnaryTransitVector(new long[] {0, 3, 1, 4, 1});
+    int service = model.registerUnaryTransitCallback(i -> 2);
+    model.setArcCostEvaluatorOfAllVehicles(arc);
+    assertTrue(model.addDimension(arc, 50, 500, false, "Distance"));
+    assertTrue(model.addDimension(load, 0, 8, true, "Load"));
+    assertTrue(model.addDimensionWithVehicleTransits(new int[] {service, arc}, 0, 100, true,
+        "Mixed"));
+    assertTrue(model.addDimensionWithVehicleTransits(new int[] {service, load}, 0, 100, true,
+        "Busy"));
+
+    assertEquals(List.of("Busy", "Distance", "Load", "Mixed"), model.getAllDimensionNames());
+    Dimension[] all = model.getDimensions();
+    assertEquals(4, all.length);
+    assertEquals("Distance", all[0].name());
+    assertEquals("Busy", all[3].name());
+
+    Dimension[] unary = model.getUnaryDimensions();
+    assertEquals(2, unary.length);
+    assertEquals("Load", unary[0].name());
+    assertEquals("Busy", unary[1].name());
+
+    assertEquals(0, model.getDimensionsWithSoftOrSpanCosts().length);
+    model.getMutableDimension("Load").setCumulVarSoftLowerBound(manager.nodeToIndex(3), 2, 5);
+    model.getMutableDimension("Mixed").setSpanCostCoefficientForVehicle(3, 1);
+    Dimension[] soft = model.getDimensionsWithSoftOrSpanCosts();
+    assertEquals(2, soft.length);
+    assertEquals("Load", soft[0].name());
+    assertEquals("Mixed", soft[1].name());
+  }
 }

@@ -343,7 +343,7 @@ public final class DataCharts {
       double majorLength = look == BAR ? 3.0 : 4.0;
       double labelDrop = look == SMOOTH ? -3.0 : -7.0;
       List<double[]> counts = ticks(0.0, span, step);
-      for (double side = -1.0; side <= 1.0; side += 2.0) {
+      for (double side : new double[] {-1.0, 1.0}) {
         prims.append(line(side * gap, lo, side * extent, lo));
         prims.append(line(side * gap, lo, side * gap, hi));
         for (double v : counts.get(0)) {

@@ -40,13 +40,13 @@ public class PiecewiseFunctions {
         int d = dArg1.toIntDefault();
         if (d < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 1, engine);
         }
         IInteger di = F.ZZ(d);
         int n = nArg2.toIntDefault();
         if (n < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 1, engine);
         }
         if (n > d) {
           // Index `1` should be a machine sized integer between `2` and `3`.

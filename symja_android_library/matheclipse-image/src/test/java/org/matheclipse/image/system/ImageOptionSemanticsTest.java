@@ -282,15 +282,15 @@ public class ImageOptionSemanticsTest extends AbstractTestCase {
   }
 
   /**
-   * An option name <code>Image</code> does not know is reported, and the image is still built - the
-   * same thing a misspelled option does everywhere else.
+   * An option name <code>Image</code> does not know is reported, and no image is built - the same
+   * thing a misspelled option does everywhere else.
    */
   @Test
-  public void anUnknownOptionIsReportedAndTheImageIsStillBuilt() {
-    check("ImageDimensions(Image({{0.0,1.0}},Bogus->1))", //
-        "{2,1}");
-    check("ImageDimensions(Image({{0.0,1.0}},\"Byte\",Bogus->1))", //
-        "{2,1}");
+  public void anUnknownOptionIsReportedAndNoImageIsBuilt() {
+    check("ImageQ(Image({{0.0,1.0}},Bogus->1))", //
+        "False");
+    check("ImageQ(Image({{0.0,1.0}},\"Byte\",Bogus->1))", //
+        "False");
   }
 
   /** Options may be written as a list of rules as well as as trailing rules. */

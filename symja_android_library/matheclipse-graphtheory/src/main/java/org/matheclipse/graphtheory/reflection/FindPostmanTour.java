@@ -48,7 +48,7 @@ public class FindPostmanTour extends AbstractFunctionEvaluator {
         limit = arg2.toIntDefault();
         if (limit < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
       }
     }

@@ -15,6 +15,7 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.S;
@@ -187,8 +188,14 @@ public class InputStreamExpr extends DataExpr<InputStream> implements Externaliz
         : -1;
   }
 
-  /** The position of the first character of {@link #reader} in the stream. */
-  private long startPosition;
+  /**
+   * The position of the first character of {@link #reader} in the stream: an index into the text
+   * read as a string, so it fits in an <code>int</code>.
+   */
+  @SuppressFBWarnings(value = "AT_STALE_THREAD_WRITE_OF_PRIMITIVE",
+      justification = "a stream is read by one evaluation thread at a time, like its reader; "
+          + "only the static STREAM_COUNTER is shared between threads")
+  private int startPosition;
 
   /**
    * The whole text of the stream from its first character, once it is known: a stream over a string
@@ -238,7 +245,8 @@ public class InputStreamExpr extends DataExpr<InputStream> implements Externaliz
    */
   public void pushBack(String rest) {
     if (reader instanceof PositionReader) {
-      startPosition += ((PositionReader) reader).position - rest.length();
+      startPosition =
+          Math.toIntExact(startPosition + ((PositionReader) reader).position - rest.length());
     }
     reader = new PositionReader(new StringReader(rest));
     dataIn = null;

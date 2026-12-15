@@ -1070,7 +1070,7 @@ public class RootsFunctions {
         if (g % 2 == 0) {
           radicals.add(engine.evaluate(F.Negate(r)));
         }
-      } else if (sign < 0 && g % 2 == 1) {
+      } else if (sign < 0 && (g & 1) != 0) {
         radicals.add(engine.evaluate(F.Negate(F.Power(F.Negate(c), exponent))));
       }
     }

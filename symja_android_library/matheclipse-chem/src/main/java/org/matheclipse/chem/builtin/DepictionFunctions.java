@@ -1018,7 +1018,8 @@ public class DepictionFunctions {
     if (ast.argSize() < start) {
       return defaultValue;
     }
-    final OptionArgs options = new OptionArgs(ast.topHead(), ast, start, engine);
+    // the other rules are options of the graphics
+    final OptionArgs options = new OptionArgs(ast.topHead(), ast, start, engine, false, false);
     IExpr value = options.getOption(S.IncludeHydrogens);
     return value.isPresent() ? value.isTrue() : defaultValue;
   }
@@ -1029,7 +1030,8 @@ public class DepictionFunctions {
     if (ast.argSize() < start) {
       return false;
     }
-    final OptionArgs options = new OptionArgs(ast.topHead(), ast, start, engine);
+    // the other rules are options of the graphics
+    final OptionArgs options = new OptionArgs(ast.topHead(), ast, start, engine, false, false);
     IExpr value = options.getOption(S.PlotTheme);
     return value.isPresent() && "spacefilling".equalsIgnoreCase(value.toString());
   }

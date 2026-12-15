@@ -1931,6 +1931,46 @@ public class Maximize extends AbstractFunctionEvaluator {
     return true;
   }
 
+  /** The half width of the range sampled by {@link #holdsOnSamples}. */
+  private static final double SAMPLE_RANGE = 20.0;
+
+  /** The number of points sampled by {@link #holdsOnSamples}. */
+  private static final int RANGE_SAMPLES = 1000;
+
+  /** Whether <code>function</code> has a circular function of <code>x</code>. */
+  private static boolean hasTrigonometricOf(IExpr function, IExpr x) {
+    return function.has(e -> e.isAST1() && !e.isFree(x, true)
+        && (e.isAST(S.Sin) || e.isAST(S.Cos) || e.isAST(S.Tan) || e.isAST(S.Cot)
+            || e.isAST(S.Sec) || e.isAST(S.Csc)), true);
+  }
+
+  /**
+   * Whether no sample of <code>function</code> on <code>[-SAMPLE_RANGE, SAMPLE_RANGE]</code> lies
+   * beyond <code>value</code>. Samples which aren't real numbers are skipped, and a value which
+   * isn't a number holds.
+   *
+   * @param maximum <code>true</code> for a maximum, <code>false</code> for a minimum
+   */
+  private static boolean holdsOnSamples(IExpr function, IExpr x, IExpr value, boolean maximum,
+      EvalEngine engine) {
+    double bound = engine.evalQuiet(F.N(value)).evalfNaN();
+    if (Double.isNaN(bound)) {
+      // a value with parameters isn't compared with samples
+      return true;
+    }
+    double tolerance = Config.SPECIAL_FUNCTIONS_TOLERANCE * Math.max(1.0, Math.abs(bound));
+    for (int i = 0; i <= RANGE_SAMPLES; i++) {
+      engine.checkTimeLimit();
+      double point = -SAMPLE_RANGE + 2.0 * SAMPLE_RANGE * i / RANGE_SAMPLES;
+      double sample = engine.evalQuiet(F.N(F.xreplace(function, x, F.num(point)))).evalfNaN();
+      if (Double.isFinite(sample)
+          && (maximum ? sample > bound + tolerance : sample < bound - tolerance)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Add the members <code>offset+step*k</code> of a periodic family of stationary points which lie
    * in the interval. On an unbounded interval this is only possible if the objective takes the
@@ -4852,6 +4892,12 @@ public class Maximize extends AbstractFunctionEvaluator {
           if (bestCandidate.isPresent()) {
             if (!holdsOverPeriod(function, x, bestSolution, bestValue, isMax, engine)) {
               // only a local extremum: the function is better elsewhere in the period
+              return F.NIL;
+            }
+            if (!isPeriodicFamily(bestSolution) && hasTrigonometricOf(function, x)
+                && !holdsOnSamples(function, x, bestValue, isMax, engine)) {
+              // the stationary points of a trigonometric function came as single values: the
+              // branches the inverse functions lost may hold a better one
               return F.NIL;
             }
             return F.list(bestValue, F.list(F.Rule(x, bestCandidate)));
