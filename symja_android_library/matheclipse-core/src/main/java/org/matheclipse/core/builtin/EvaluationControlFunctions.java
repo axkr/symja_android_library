@@ -282,7 +282,7 @@ public final class EvaluationControlFunctions {
       final long bytes = budget.isInteger() ? budget.toLongDefault() : Long.MIN_VALUE;
       if (bytes <= 0L) {
         // Positive machine-sized integer or Infinity expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "ipnfm", F.list(F.C2, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "ipnfm", ast, 2, engine);
       }
       final IExpr result = MemoryLimits.evaluateOrNil(ast.arg1(), bytes, engine);
       if (result.isPresent()) {

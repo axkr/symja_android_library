@@ -255,7 +255,7 @@ public final class Validate {
               if (F.isNotPresent(intValue)) {
                 // Sequence specification or a list of sequence specifications expected at position
                 // `1` in `2`.
-                Errors.printMessage(ast.topHead(), "mseqs", F.list(F.ZZ(position), ast), engine);
+                Errors.printPositionMessage(ast.topHead(), "mseqs", ast, position, engine);
                 return null;
               }
               result[i - 1][0] = intValue;
@@ -264,7 +264,7 @@ public final class Validate {
               if (F.isNotPresent(intValue)) {
                 // Sequence specification or a list of sequence specifications expected at position
                 // `1` in `2`.
-                Errors.printMessage(ast.topHead(), "mseqs", F.list(F.ZZ(position), ast), engine);
+                Errors.printPositionMessage(ast.topHead(), "mseqs", ast, position, engine);
                 return null;
               }
               result[i - 1][0] = intValue;
@@ -381,7 +381,8 @@ public final class Validate {
       int result = ((IntegerSym) arg).toInt();
       if (startValue > result) {
         // Machine-sized integer expected at position `2` in `1`.
-        String str = Errors.getMessage("intm", F.list(ast, F.ZZ(position)), EvalEngine.get());
+        String str = Errors.getMessage("intm",
+            Errors.positionMessageArguments("intm", ast, position), EvalEngine.get());
         throw new ArgumentTypeException(str);
       }
       return result;
@@ -390,13 +391,15 @@ public final class Validate {
       int result = arg.toIntDefault();
       if (F.isNotPresent(result) || startValue > result) {
         // Machine-sized integer expected at position `2` in `1`.
-        String str = Errors.getMessage("intm", F.list(ast, F.ZZ(position)), EvalEngine.get());
+        String str = Errors.getMessage("intm",
+            Errors.positionMessageArguments("intm", ast, position), EvalEngine.get());
         throw new ArgumentTypeException(str);
       }
       return result;
     }
     // Machine-sized integer expected at position `2` in `1`.
-    String str = Errors.getMessage("intm", F.list(ast, F.ZZ(position)), EvalEngine.get());
+    String str = Errors.getMessage("intm",
+        Errors.positionMessageArguments("intm", ast, position), EvalEngine.get());
     throw new ArgumentTypeException(str);
   }
 
@@ -405,13 +408,15 @@ public final class Validate {
       int result = ast.get(pos).toIntDefault();
       if (F.isNotPresent(result) || 0 > result) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        String str = Errors.getMessage("intnm", F.list(ast, F.ZZ(pos)), EvalEngine.get());
+        String str = Errors.getMessage("intnm",
+            Errors.positionMessageArguments("intnm", ast, pos), EvalEngine.get());
         throw new ArgumentTypeException(str);
       }
       return result;
     }
     // Non-negative machine-sized integer expected at position `2` in `1`.
-    String str = Errors.getMessage("intnm", F.list(ast, F.ZZ(pos)), EvalEngine.get());
+    String str = Errors.getMessage("intnm",
+        Errors.positionMessageArguments("intnm", ast, pos), EvalEngine.get());
     throw new ArgumentTypeException(str);
   }
 

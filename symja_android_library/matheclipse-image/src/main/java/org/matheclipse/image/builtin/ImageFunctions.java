@@ -717,7 +717,7 @@ public class ImageFunctions {
       // Writes the image of one channel with Interleaving -> None
       if (!interleavingValue.isTrue() && !interleavingValue.isFalse()
           && interleavingValue != S.Automatic && interleavingValue != S.None) {
-        return Errors.printMessage(S.Image, "opttfa", F.list(S.Interleaving, interleavingValue),
+        return Errors.printOptionValue(S.Image, "opttfa", S.Interleaving, interleavingValue,
             engine);
       }
       // Automatic reads the data the way it is usually written, which is interleaved
@@ -926,7 +926,7 @@ public class ImageFunctions {
 
       IExpr dataReversedValue = options[OPTION_DATA_REVERSED];
       if (!dataReversedValue.isTrue() && !dataReversedValue.isFalse()) {
-        return Errors.printMessage(S.ImageData, "opttf", F.list(S.DataReversed, dataReversedValue),
+        return Errors.printOptionValue(S.ImageData, "opttf", S.DataReversed, dataReversedValue,
             engine);
       }
       boolean dataReversed = dataReversedValue.isTrue();
@@ -940,7 +940,7 @@ public class ImageFunctions {
       } else if (interleavingValue.isTrue() || interleavingValue.isFalse()) {
         interleaved = interleavingValue.isTrue();
       } else {
-        return Errors.printMessage(S.ImageData, "opttfa", F.list(S.Interleaving, interleavingValue),
+        return Errors.printOptionValue(S.ImageData, "opttfa", S.Interleaving, interleavingValue,
             engine);
       }
       if (!interleaved && engine.evaluate(F.unaryAST1(S.ImageChannels, arg1)).isOne()) {

@@ -230,8 +230,8 @@ public class ImageStructureFunctions {
           interleaving = true;
         } else if (!option.second().isFalse()) {
           // Value of option `1` -> `2` should be True or False.
-          return Errors.printMessage(S.ImageFilter, "opttf",
-              F.list(S.Interleaving, option.second()), engine);
+          return Errors.printOptionValue(S.ImageFilter, "opttf", S.Interleaving, option.second(),
+              engine);
         }
       }
       IExpr function = ast.arg1();

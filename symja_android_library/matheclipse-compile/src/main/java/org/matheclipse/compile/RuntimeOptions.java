@@ -238,13 +238,13 @@ public final class RuntimeOptions implements Serializable {
       return false;
     }
     // Value of option `1` -> `2` should be True or False.
-    Errors.printMessage(ast.topHead(), "opttf", F.list(name, value), engine);
+    Errors.printOptionValue(ast.topHead(), "opttf", name, value, engine);
     return currentValue;
   }
 
   private static void printInvalidSetting(IExpr setting, IAST ast, EvalEngine engine) {
     // Value of option RuntimeOptions -> `1` should be ...
-    Errors.printMessage(ast.topHead(), "cfro", F.list(setting), engine);
+    Errors.printOptionValue(ast.topHead(), "cfro", S.RuntimeOptions, setting, engine);
   }
 
   /** Whether an integer result which leaves the machine integer range is detected. */

@@ -379,7 +379,7 @@ public class VectorPlot extends AbstractFunctionEvaluator {
    */
   private static double[] tooFewPoints(IAST ast, int count, EvalEngine engine) {
     // The value of the option PlotPoints -> `1` is not an integer >= 2.
-    Errors.printMessage(ast.topHead(), "ppts", F.list(F.ZZ(count)), engine);
+    Errors.printOptionValue(ast.topHead(), "ppts", S.PlotPoints, F.ZZ(count), engine);
     return new double[] {0, 0, 1};
   }
 

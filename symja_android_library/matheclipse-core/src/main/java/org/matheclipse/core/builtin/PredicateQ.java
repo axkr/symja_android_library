@@ -2200,8 +2200,7 @@ public class PredicateQ {
         } else {
           // Value of option `1` is not Automatic, SymbolDefinitionsPresent, OwnValuesPresent or
           // TrialEvaluation.
-          return Errors.printMessage(S.ValueQ, "bdmtd", F.List(F.Rule(S.Method, options[0])),
-              engine);
+          return Errors.printOptionValue(S.ValueQ, "bdmtd", S.Method, options[0], engine);
         }
       }
       // don't eval first argument; symbol has attribute HoldAll

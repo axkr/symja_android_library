@@ -457,8 +457,8 @@ public class OptionArgs {
       int maxIterations = optionMaxIterations.toIntDefault();
       if (maxIterations <= 0) {
         // Value of option `1` should be a non-negative integer or Infinity.
-        Errors.printMessage(fCurrentOptionsList.topHead(), "iopnf",
-            F.list(F.Rule(S.MaxIterations, optionMaxIterations)), fEngine);
+        Errors.printOptionValue(fCurrentOptionsList.topHead(), "iopnf", S.MaxIterations,
+            optionMaxIterations, fEngine);
         return Integer.MIN_VALUE;
       }
       return maxIterations;

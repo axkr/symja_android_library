@@ -87,7 +87,7 @@ public class FindVertexColoring extends AbstractFunctionOptionEvaluator {
       if (colors == null) {
         // only Chordal declines, and only on a graph that is not chordal
         // Value of option `1` -> `2` is not valid; the default value is used.
-        Errors.printMessage(ast.topHead(), "nresopt", F.list(S.Method, options[0]), engine);
+        Errors.printOptionValue(ast.topHead(), "nresopt", S.Method, options[0], engine);
       }
     }
 

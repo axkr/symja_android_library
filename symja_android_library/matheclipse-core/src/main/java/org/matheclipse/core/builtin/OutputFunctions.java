@@ -1081,8 +1081,7 @@ public final class OutputFunctions {
       if (digitBlock != null && digitBlock.isPresent() && !digitBlock.isInfinity()
           && !isPositive(digitBlock) && !isDigitBlockPair(digitBlock)) {
         // Value of option `1` should be a non-negative integer or Infinity.
-        return Errors.printMessage(ast.topHead(), "iopnf", F.list(F.Rule(S.DigitBlock, digitBlock)),
-            engine);
+        return Errors.printOptionValue(ast.topHead(), "iopnf", S.DigitBlock, digitBlock, engine);
       }
       // the wrapper must survive evaluation - it is resolved by the output factories
       return F.NIL;

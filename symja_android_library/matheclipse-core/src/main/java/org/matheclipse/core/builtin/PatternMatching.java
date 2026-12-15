@@ -855,7 +855,7 @@ public final class PatternMatching {
         if (!sort.isTrue() && !sort.isFalse()) {
           if (sort.isPresent()) {
             // Value of option `1` -> `2` should be True or False.
-            return Errors.printMessage(S.DownValues, "opttf", F.List(S.Sort, sort), engine);
+            return Errors.printOptionValue(S.DownValues, "opttf", S.Sort, sort, engine);
           }
           return F.NIL;
         }

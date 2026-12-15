@@ -270,7 +270,7 @@ public final class PlotColorFunction {
         if (scheme == null) {
           // The value of the option ColorFunction -> `1` is not a valid color function or a
           // gradient ColorData entity.
-          Errors.printMessage(plotSymbol, "cfun", F.list(spec), engine);
+          Errors.printOptionValue(plotSymbol, "cfun", S.ColorFunction, spec, engine);
           return null;
         }
         if (!scaled) {

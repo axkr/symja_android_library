@@ -7869,7 +7869,7 @@ public final class ListFunctions {
       } else {
         if (headsOption != S.Automatic) {
           // Value of option `1` -> `2` should be True, False or Automatic.
-          return Errors.printMessage(S.ReplacePart, "opttfa", F.List(S.Heads, headsOption), engine);
+          return Errors.printOptionValue(S.ReplacePart, "opttfa", S.Heads, headsOption, engine);
         }
       }
       if (argSize == 4) {
@@ -8280,7 +8280,7 @@ public final class ListFunctions {
         }
       }
       // Single or list of positive machine-sized integers expected at position `1` of `2`.
-      return Errors.printMessage(S.Reverse, "ilsmp", F.list(F.C2, ast), engine);
+      return Errors.printPositionMessage(S.Reverse, "ilsmp", ast, 2, engine);
     }
 
     private static IExpr reverseAtLevel(IExpr expr, int n) {
@@ -8392,8 +8392,8 @@ public final class ListFunctions {
         // the elements of f(a, b) or of a SparseArray(...) call which didn't evaluate to an array
         // are not riffled
         // List or SparseArray or structured array expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "listrp",
-            F.list(F.C1, ast.setAtCopy(1, arg1).setAtCopy(2, arg2)), engine);
+        IAST call = ast.setAtCopy(1, arg1).setAtCopy(2, arg2);
+        return Errors.printPositionMessage(ast.topHead(), "listrp", call, 1, engine);
       }
 
       IAST list = (IAST) arg1;
@@ -9838,7 +9838,8 @@ public final class ListFunctions {
             resultList.append(take((IAST) arg, newLevel, sequenceSpecifications));
           } else {
             // List expected at position `1` in `2`.
-            String str = Errors.getMessage("list", F.list(F.ZZ(i), list), EvalEngine.get());
+            String str = Errors.getMessage("list", Errors.positionMessageArguments("list", list, i),
+                EvalEngine.get());
             throw new ArgumentTypeException(str);
           }
         } else {
@@ -9880,7 +9881,8 @@ public final class ListFunctions {
               F.Rule(rule.first(), take((IAST) arg, newLevel, sequenceSpecifications)));
         } else {
           // List expected at position `1` in `2`.
-          String str = Errors.getMessage("list", F.list(F.ZZ(i), assoc2), EvalEngine.get());
+          String str = Errors.getMessage("list", Errors.positionMessageArguments("list", assoc2, i),
+              EvalEngine.get());
           throw new ArgumentTypeException(str);
         }
       } else {

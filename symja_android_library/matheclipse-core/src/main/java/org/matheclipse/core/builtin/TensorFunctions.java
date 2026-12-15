@@ -409,7 +409,7 @@ public class TensorFunctions {
       if (!arg1.isList()) {
         // an unevaluated SparseArray(...) call whose rules were rejected is no array either
         // List or SparseArray or structured array expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "listrp", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "listrp", ast, 1, engine);
       }
       final int[] dimension = dimensions(ast.arg2());
       if (dimension == null) {
@@ -1921,11 +1921,11 @@ public class TensorFunctions {
           if (arg2 != S.All) {
             if (!arg2.isReal()) {
               // neither All nor a number of elements; do not silently fall back to All
-              return Errors.printMessage(ast.topHead(), "int", F.list(ast, F.C2), engine);
+              return Errors.printPositionMessage(ast.topHead(), "int", ast, 2, engine);
             }
             n = ((IReal) arg2).toIntDefault();
             if (F.isNotPresent(n)) {
-              return Errors.printMessage(ast.topHead(), "int", F.list(ast, F.C2), engine);
+              return Errors.printPositionMessage(ast.topHead(), "int", ast, 2, engine);
             }
           }
         }

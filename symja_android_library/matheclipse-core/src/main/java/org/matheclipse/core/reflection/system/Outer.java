@@ -164,7 +164,7 @@ public class Outer extends AbstractFunctionEvaluator {
           : level.isInteger() ? level.toIntDefault() : -1;
       if (n <= 0) {
         // Positive machine-sized integer or Infinity expected at position `1` in `2`.
-        return Errors.printMessage(S.Outer, "ipnfm", F.list(F.ZZ(i), ast), engine);
+        return Errors.printPositionMessage(S.Outer, "ipnfm", ast, i, engine);
       }
       limited |= n != Integer.MAX_VALUE;
       if (levelCount == 1) {

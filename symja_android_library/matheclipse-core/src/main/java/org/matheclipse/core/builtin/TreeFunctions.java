@@ -109,7 +109,7 @@ public final class TreeFunctions {
   /** Print <code>head::tree</code> for a non-tree at the given position and return NIL. */
   private static IExpr treeExpected(IAST ast, int position, EvalEngine engine) {
     // Tree expected at position `1` in `2`.
-    return Errors.printMessage(ast.topHead(), "tree", F.list(F.ZZ(position), ast), engine);
+    return Errors.printPositionMessage(ast.topHead(), "tree", ast, position, engine);
   }
 
   /**

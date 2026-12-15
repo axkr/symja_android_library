@@ -652,8 +652,7 @@ public class SolveUtils {
       ISymbol reportingSymbol, EvalEngine engine) {
     if (!modulusOption.isInteger() || !modulusOption.isPositive()) {
       // The value of the option `1` should be a prime number or zero.
-      return Errors.printMessage(reportingSymbol, "modp", F.List(F.Rule(S.Modulus, modulusOption)),
-          engine);
+      return Errors.printOptionValue(reportingSymbol, "modp", S.Modulus, modulusOption, engine);
     }
     IInteger modulusValue = (IInteger) modulusOption;
 

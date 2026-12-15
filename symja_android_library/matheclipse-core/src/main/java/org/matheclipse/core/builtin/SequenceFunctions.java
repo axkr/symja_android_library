@@ -178,12 +178,11 @@ public class SequenceFunctions {
       try {
         if (ast.arg2().isAST(S.Rule, 3, S.Overlaps)) {
           // List or pattern matching a list expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "lstpat", F.List(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "lstpat", ast, 2, engine);
         }
         if (!(options[0] == S.All || options[0].isFalse() || options[0].isTrue())) {
           // Value of option `1` must be True, False or All.
-          return Errors.printMessage(ast.topHead(), "ovls", F.List(F.Rule(S.Overlaps, options[0])),
-              engine);
+          return Errors.printOptionValue(ast.topHead(), "ovls", S.Overlaps, options[0], engine);
         }
         final IExpr overlapsOption = options[0];
 
@@ -370,7 +369,7 @@ public class SequenceFunctions {
       if (!pattern.isList() && pattern.isFree(x -> x instanceof IPatternObject, true)) {
         // a symbol or another expression without a pattern can't match a sequence
         // List or pattern matching a list expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "lstpat", F.List(F.C2, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "lstpat", ast, 2, engine);
       }
       int maxMatches = Integer.MAX_VALUE;
       if (argSize == 3) {
@@ -570,7 +569,7 @@ public class SequenceFunctions {
               int maxParts = arg3.toMachineInt();
               if (maxParts <= 0) {
                 // Positive integer or Infinity expected at position `1` in `2`.
-                return Errors.printMessage(ast.topHead(), "ipnf", F.List(F.C3, ast), engine);
+                return Errors.printPositionMessage(ast.topHead(), "ipnf", ast, 3, engine);
               }
               maxSplits = maxParts - 1;
             }

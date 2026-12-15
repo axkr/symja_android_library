@@ -286,7 +286,7 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
           } else if (!value.isInteger() || !((IInteger) value).isPositive()
               || !((IInteger) value).isProbablePrime()) {
             // The value of the option `1` should be a prime number or zero.
-            return Errors.printMessage(S.InterpolatingPolynomial, "modp", F.List(option),
+            return Errors.printOptionValue(S.InterpolatingPolynomial, "modp", S.Modulus, value,
                 engine);
           } else {
             modulus = ((IInteger) value).toBigNumerator();

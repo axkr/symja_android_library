@@ -2631,7 +2631,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
               break;
             }
             // Value of option `1` -> `2` should be True, False or Automatic.
-            Errors.printMessage(ast.topHead(), "opttfa", F.List(lhs, value), engine);
+            Errors.printOptionValue(ast.topHead(), "opttfa", lhs, value, engine);
             return null;
           }
           // The option `1` of the method `2` is not one of `3`.

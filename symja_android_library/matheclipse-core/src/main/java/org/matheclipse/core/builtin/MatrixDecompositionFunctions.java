@@ -267,11 +267,10 @@ public final class MatrixDecompositionFunctions {
       if (a == null) {
         if (ast.arg1().isMatrix(false) != null) {
           // Argument `1` at position `2` is not a non-empty square matrix.
-          return Errors.printMessage(S.LDLDecomposition, "matsq", F.list(ast.arg1(), F.C1),
-              engine);
+          return Errors.printPositionMessage(S.LDLDecomposition, "matsq", ast, 1, engine);
         }
         // Argument `1` at position `2` is not a non-empty rectangular matrix.
-        return Errors.printMessage(S.LDLDecomposition, "matrix", F.list(ast.arg1(), F.C1), engine);
+        return Errors.printPositionMessage(S.LDLDecomposition, "matrix", ast, 1, engine);
       }
       if (!engine.evaluate(F.unaryAST1(S.HermitianMatrixQ, ast.arg1())).isTrue()) {
         // The matrix `1` is not hermitian or real and symmetric.

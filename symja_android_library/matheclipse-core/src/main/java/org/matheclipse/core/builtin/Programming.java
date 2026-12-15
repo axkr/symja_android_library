@@ -2390,7 +2390,7 @@ public final class Programming {
           int tmpInt = ast.arg5().toMachineInt();
           if (tmpInt < 0) {
             // Machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intm", F.List(ast, F.C5), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intm", ast, 5, engine);
           }
           max = tmpInt;
         }

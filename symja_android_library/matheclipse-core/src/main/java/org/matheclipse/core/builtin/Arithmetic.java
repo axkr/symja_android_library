@@ -1451,7 +1451,7 @@ public final class Arithmetic {
 
         } else if (arg1.isNumber()) {
           // List or SparseArray or structured array expected at position 1 in 2.
-          return Errors.printMessage(ast.topHead(), "listrp", F.list(F.C1, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "listrp", ast, 1, engine);
         }
       }
 
@@ -7733,7 +7733,7 @@ public final class Arithmetic {
         }
         if (root.isNumber() && !root.isInteger()) {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(S.Surd, "int", F.List(F.C2, ast), engine);
+          return Errors.printPositionMessage(S.Surd, "int", ast, 2, engine);
         }
         if (root.isZero()) {
           // Indeterminate expression `1` encountered.
@@ -7821,7 +7821,7 @@ public final class Arithmetic {
           }
         } else {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "int", F.list(ast, F.C2), EvalEngine.get());
+          return Errors.printPositionMessage(ast.topHead(), "int", ast, 2, EvalEngine.get());
         }
       }
 

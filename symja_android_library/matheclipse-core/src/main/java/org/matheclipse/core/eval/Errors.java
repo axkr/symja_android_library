@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.apache.commons.io.output.StringBuilderWriter;
 import org.apache.commons.lang3.Strings;
@@ -77,6 +78,21 @@ public class Errors {
       }
     }
     return null;
+  }
+
+  /**
+   * The template of <code>messageShortcut</code> which {@link #printMessage(ISymbol, String, IAST,
+   * EvalEngine)} prints for <code>head</code>: the head's own message if it defines one, else the
+   * General message.
+   */
+  public static String template(ISymbol head, String messageShortcut) {
+    if (head != null) {
+      IExpr own = head.evalMessage(messageShortcut);
+      if (own.isPresent()) {
+        return own.toString();
+      }
+    }
+    return template(messageShortcut);
   }
 
   public static void initGeneralMessages() {
@@ -1255,29 +1271,87 @@ public class Errors {
     return true;
   }
 
-  /** The messages <code>... expected at position `2` in `1`</code>. */
-  private static final Set<String> CALL_POSITION_MESSAGES = Set.of("intpm", "intnm", "intp");
+  /** The order of the two arguments of a message which names a position in a call. */
+  private enum PositionOrder {
+    /** <code>... expected at position `2` in `1`</code>: the call, then the position */
+    CALL_POSITION,
+    /** <code>... expected at position `1` in `2`</code>: the position, then the call */
+    POSITION_CALL,
+    /** <code>Argument `1` at position `2` ...</code>: the argument, then the position */
+    ARGUMENT_POSITION
+  }
 
-  /** The messages <code>... expected at position `1` in `2`</code>. */
-  private static final Set<String> POSITION_CALL_MESSAGES =
-      Set.of("normal", "string", "list", "innf", "ilsmn");
+  /** The argument orders of the position messages, read from their templates when first used. */
+  private static final Map<String, PositionOrder> POSITION_ORDERS = new ConcurrentHashMap<>();
+
+  /**
+   * The order of the arguments of the template <code>text</code>.
+   *
+   * @return <code>null</code> if the template takes other arguments than a call or an argument and
+   *         a position
+   */
+  private static PositionOrder positionOrderOf(String text) {
+    if (text == null || text.contains("`3`")) {
+      return null;
+    }
+    if (text.contains("position `2` in `1`") || text.contains("position `2` of `1`")) {
+      return PositionOrder.CALL_POSITION;
+    }
+    if (text.contains("position `1` in `2`") || text.contains("position `1` of `2`")) {
+      return PositionOrder.POSITION_CALL;
+    }
+    if (text.contains("`1` at position `2`") || text.contains("`1` in position `2`")) {
+      return PositionOrder.ARGUMENT_POSITION;
+    }
+    return null;
+  }
+
+  /**
+   * Whether <code>messageShortcut</code> names a message whose template takes a call, or an
+   * argument of it, and a position: <code>intpm</code>, <code>string</code>, <code>matsq</code>
+   * and the others of that form.
+   */
+  public static boolean isPositionMessage(String messageShortcut) {
+    return positionOrderOf(template(messageShortcut)) != null;
+  }
 
   /**
    * The arguments of a message which names a position in a call, in the order of the template of
-   * <code>messageShortcut</code>.
+   * <code>messageShortcut</code>. A template like <code>Argument `1` at position `2`</code> shows
+   * the argument at that position of the call.
    *
-   * @param messageShortcut one of <code>intpm, intnm, intp, normal, string, list, innf, ilsmn</code>
+   * @param messageShortcut a shortcut for which {@link #isPositionMessage(String)} is
+   *        <code>true</code>
    * @param call the call which holds the argument
    * @param position the position of the argument in <code>call</code>
+   * @throws IllegalArgumentException if the template takes other arguments, or if it shows the
+   *         argument and <code>call</code> has none at <code>position</code>
    */
   public static IAST positionMessageArguments(String messageShortcut, IExpr call, int position) {
-    if (CALL_POSITION_MESSAGES.contains(messageShortcut)) {
-      return F.list(call, F.ZZ(position));
+    PositionOrder order = POSITION_ORDERS.get(messageShortcut);
+    if (order == null) {
+      order = positionOrderOf(template(messageShortcut));
+      if (order == null) {
+        throw new IllegalArgumentException(messageShortcut);
+      }
+      POSITION_ORDERS.put(messageShortcut, order);
     }
-    if (POSITION_CALL_MESSAGES.contains(messageShortcut)) {
-      return F.list(F.ZZ(position), call);
+    return positionArguments(order, messageShortcut, call, position);
+  }
+
+  private static IAST positionArguments(PositionOrder order, String messageShortcut, IExpr call,
+      int position) {
+    switch (order) {
+      case CALL_POSITION:
+        return F.list(call, F.ZZ(position));
+      case POSITION_CALL:
+        return F.list(F.ZZ(position), call);
+      default:
+        if (call instanceof IAST ast && position > 0 && position < ast.size()) {
+          return F.list(ast.get(position), F.ZZ(position));
+        }
+        throw new IllegalArgumentException(messageShortcut + " " + position);
     }
-    throw new IllegalArgumentException(messageShortcut);
   }
 
   /**
@@ -1286,13 +1360,24 @@ public class Errors {
    * the call and the position in different orders, which this method knows.
    *
    * @param head the function which owns the message
-   * @param messageShortcut one of <code>intpm, intnm, intp, normal, string, list, innf, ilsmn</code>
+   * @param messageShortcut a shortcut for which {@link #isPositionMessage(String)} is
+   *        <code>true</code>
    * @param call the call which holds the argument
    * @param position the position of the argument in <code>call</code>
    * @return always {@link F#NIL}
    */
   public static @AllowNIL IAST printPositionMessage(ISymbol head, String messageShortcut,
       IExpr call, int position, EvalEngine engine) {
+    IExpr own = head.evalMessage(messageShortcut);
+    if (own.isPresent()) {
+      // the head's own template decides the order
+      PositionOrder order = positionOrderOf(own.toString());
+      if (order == null) {
+        throw new IllegalArgumentException(head + "::" + messageShortcut);
+      }
+      return printMessage(head, messageShortcut,
+          positionArguments(order, messageShortcut, call, position), engine);
+    }
     return printMessage(head, messageShortcut,
         positionMessageArguments(messageShortcut, call, position), engine);
   }
@@ -1312,6 +1397,63 @@ public class Errors {
       int lastArgument, EvalEngine engine) {
     return printMessage(head, "nonopt", F.list(ast.get(position), F.ZZ(lastArgument), ast),
         engine);
+  }
+
+  /**
+   * The arguments of a message about the value of an option, in the form its template shows the
+   * setting: <code>`1` -&gt; `2`</code> takes the name and the value,
+   * <code>Name -&gt; `1`</code> the value alone, and <code>option `1`</code> the rule.
+   *
+   * @param messageShortcut the shortcut of the message
+   * @param name the name of the option
+   * @param value the value which is not valid
+   * @throws IllegalArgumentException if the template shows the setting in none of these forms
+   */
+  public static IAST optionValueArguments(String messageShortcut, IExpr name, IExpr value) {
+    return optionValueArguments(null, messageShortcut, name, value);
+  }
+
+  /**
+   * The arguments of a message about the value of an option, in the form the template which
+   * <code>head</code> prints shows the setting.
+   *
+   * @see #optionValueArguments(String, IExpr, IExpr)
+   * @see #template(ISymbol, String)
+   */
+  public static IAST optionValueArguments(ISymbol head, String messageShortcut, IExpr name,
+      IExpr value) {
+    String text = template(head, messageShortcut);
+    if (text != null && !text.contains("`3`")) {
+      if (text.contains("`1` -> `2`")) {
+        return F.list(name, value);
+      }
+      if (!text.contains("`2`")) {
+        if (text.contains("-> `1`")) {
+          return F.list(value);
+        }
+        if (text.contains("option `1`")) {
+          return F.list(F.Rule(name, value));
+        }
+      }
+    }
+    throw new IllegalArgumentException(messageShortcut);
+  }
+
+  /**
+   * Print a message about a value of an option which the function doesn't accept, as
+   * <code>opttf</code>: Value of option `1` -&gt; `2` should be True or False.
+   *
+   * @param head the function which owns the message
+   * @param messageShortcut the shortcut of the message
+   * @param name the name of the option
+   * @param value the value which is not valid
+   * @return always {@link F#NIL}
+   * @see #optionValueArguments(String, IExpr, IExpr)
+   */
+  public static @AllowNIL IAST printOptionValue(ISymbol head, String messageShortcut, IExpr name,
+      IExpr value, EvalEngine engine) {
+    return printMessage(head, messageShortcut,
+        optionValueArguments(head, messageShortcut, name, value), engine);
   }
 
   /**

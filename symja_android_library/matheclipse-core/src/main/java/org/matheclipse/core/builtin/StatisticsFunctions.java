@@ -6200,7 +6200,7 @@ public class StatisticsFunctions {
                   // numbers with length greater than the dimension of the array or two such arrays
                   // with
                   // of equal dimension.
-                  return Errors.printMessage(ast.topHead(), "rctndm1", F.list(arg1, F.C1), engine);
+                  return Errors.printPositionMessage(ast.topHead(), "rctndm1", ast, 1, engine);
                 }
                 org.hipparchus.stat.inference.TTest tTest =
                     new org.hipparchus.stat.inference.TTest();
@@ -6220,7 +6220,7 @@ public class StatisticsFunctions {
             // The argument `1` at position `2` should be a rectangular array of real
             // numbers with length greater than the dimension of the array or two such arrays with
             // of equal dimension.
-            return Errors.printMessage(ast.topHead(), "rctndm1", F.list(arg1, F.C1), engine);
+            return Errors.printPositionMessage(ast.topHead(), "rctndm1", ast, 1, engine);
           }
 
           org.hipparchus.stat.inference.TTest tTest = new org.hipparchus.stat.inference.TTest();

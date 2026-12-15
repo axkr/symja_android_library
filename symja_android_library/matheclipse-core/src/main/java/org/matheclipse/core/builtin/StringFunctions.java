@@ -1636,7 +1636,7 @@ public final class StringFunctions {
           if (unicode < 0 || unicode >= 1114112) {
             // A character unicode, which should be a non-negative integer less than 1114112, is
             // expected at position `2` in `1`.
-            return Errors.printMessage(S.FromCharacterCode, "notunicode", F.list(charList, F.ZZ(i)),
+            return Errors.printPositionMessage(S.FromCharacterCode, "notunicode", charList, i,
                 engine);
           }
           // a code point above U+FFFF is a surrogate pair in Java; a (char) cast cut it off
@@ -2786,7 +2786,7 @@ public final class StringFunctions {
           if (listOfInts[i] < 0) {
             listOfInts[i] = str1.length() + listOfInts[i] + 2;
           } else if (listOfInts[i] == 0) {
-            return Errors.printMessage(ast.topHead(), "ins", F.list(F.C0, arg1), engine);
+            return Errors.printPositionMessage(ast.topHead(), "ins", arg1, 0, engine);
           }
         }
         Arrays.sort(listOfInts);
@@ -2984,7 +2984,7 @@ public final class StringFunctions {
       if (!n.isInteger()) {
         if (n.isNumber()) {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(S.IntegerString, "int", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.IntegerString, "int", ast, 1, engine);
         }
         return F.NIL;
       }

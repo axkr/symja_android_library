@@ -503,7 +503,7 @@ public class IntegerFunctions {
         }
         if (!arg2.isInteger() || ((IInteger) arg2).bitLength() > 63) {
           // Machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intm", ast, 2, engine);
         }
         // -Long.MIN_VALUE does not exist; a shift by Long.MAX_VALUE has the same result
         k = Math.max(((IInteger) arg2).toLong(), -Long.MAX_VALUE);
@@ -856,7 +856,7 @@ public class IntegerFunctions {
       } else {
         if (arg1.isNumber()) {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(S.DigitCount, "int", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.DigitCount, "int", ast, 1, engine);
         }
         return F.NIL;
       }

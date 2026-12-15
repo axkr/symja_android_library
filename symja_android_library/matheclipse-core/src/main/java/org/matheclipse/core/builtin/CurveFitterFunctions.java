@@ -559,7 +559,7 @@ public class CurveFitterFunctions {
       }
       // The value of the option MaxIterations -> `1` should be a positive integer, Infinity or
       // Automatic.
-      Errors.printMessage(S.FindFit, "ioppfa", F.list(option), engine);
+      Errors.printOptionValue(S.FindFit, "ioppfa", S.MaxIterations, option, engine);
       return -1;
     }
 

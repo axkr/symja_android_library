@@ -990,7 +990,7 @@ public final class NumberTheory {
           if (!ast.arg3().isInteger()) {
             // Integer expected at position `2` in `1`.
             return ast.arg3().isNumber()
-                ? Errors.printMessage(S.ChineseRemainder, "int", F.list(ast, F.C3), engine)
+                ? Errors.printPositionMessage(S.ChineseRemainder, "int", ast, 3, engine)
                 : F.NIL;
           }
           d = ((IInteger) ast.arg3()).toBigNumerator();
@@ -5640,7 +5640,7 @@ public final class NumberTheory {
       if (arg1.isInteger() && arg2.isInteger()) {
         if (arg2.isZero()) {
           // Nonzero integer expected at position `1` in `2`.
-          return Errors.printMessage(S.ModularInverse, "intnz", F.List(F.C2, ast), engine);
+          return Errors.printPositionMessage(S.ModularInverse, "intnz", ast, 2, engine);
         }
         java.math.BigInteger k = ((IInteger) arg1).toBigNumerator();
         java.math.BigInteger n = ((IInteger) arg2).toBigNumerator();
@@ -5672,8 +5672,8 @@ public final class NumberTheory {
     private static @AllowNIL IExpr gaussianInverse(IExpr k, IExpr n, EvalEngine engine) {
       if (n.isZero()) {
         // Nonzero integer expected at position `1` in `2`.
-        return Errors.printMessage(S.ModularInverse, "intnz", F.List(F.C2, F.binaryAST2(S.ModularInverse, k, n)),
-            engine);
+        IAST call = F.binaryAST2(S.ModularInverse, k, n);
+        return Errors.printPositionMessage(S.ModularInverse, "intnz", call, 2, engine);
       }
       IExpr extendedGCD = S.ExtendedGCD.of(engine, k, n);
       if (extendedGCD.isList() && extendedGCD.argSize() == 2 && extendedGCD.second().isList()) {
@@ -7881,7 +7881,7 @@ public final class NumberTheory {
       }
       if (d <= 0) {
         // The value `1` in position `2` must be a non-negative machine sized integer
-        return Errors.printMessage(S.SquaresR, "pint", F.List(ast.arg1(), F.C1), engine);
+        return Errors.printPositionMessage(S.SquaresR, "pint", ast, 1, engine);
       }
       IExpr arg2 = ast.arg2();
       if (arg2.isInteger()) {
@@ -7920,7 +7920,7 @@ public final class NumberTheory {
       int n = ast.arg2().toMachineInt();
       if (F.isNotPresent(n)) {
         // Machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.SquaresR, "pint", F.List(ast.arg2(), F.C2), engine);
+        return Errors.printPositionMessage(S.SquaresR, "pint", ast, 2, engine);
       }
 
 
@@ -8149,14 +8149,12 @@ public final class NumberTheory {
       long n = ast.arg1().toLongDefault();
       if (F.isNotPresent(n)) {
         // Machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.PowersRepresentations, "pint", F.List(ast.arg1(), F.C1),
-            engine);
+        return Errors.printPositionMessage(S.PowersRepresentations, "pint", ast, 1, engine);
       }
       int k = ast.arg2().toMachineInt();
       if (k < 0) {
         // The value `1` in position `2` must be a non-negative machine sized integer
-        return Errors.printMessage(S.PowersRepresentations, "pint", F.List(ast.arg2(), F.C2),
-            engine);
+        return Errors.printPositionMessage(S.PowersRepresentations, "pint", ast, 2, engine);
       }
       int p = ast.arg3().toMachineInt();
       if (p <= 0) {
