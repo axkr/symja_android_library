@@ -89,20 +89,13 @@ public class WXFFunctions {
    */
   public static IExpr.COMPARE_TERNARY sizeGoal(IAST ast, int from, EvalEngine engine) {
     boolean compressed = false;
-    if (OptionTable.reportUnknownOption(ast, from, engine)) {
+    if (!OptionTable.checkOptions(ast, from, engine)) {
       return IExpr.COMPARE_TERNARY.UNDECIDABLE;
     }
     for (int i = from; i < ast.size(); i++) {
       IExpr option = ast.get(i);
       IAST rules = option.isList() ? (IAST) option : F.list(option);
       for (IExpr rule : rules) {
-        if (!rule.isRuleAST()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
-          // or a list of rules.
-          Errors.printMessage(ast.topHead(), "nonopt", F.list(option, F.ZZ(from - 1), ast),
-              engine);
-          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
-        }
         IExpr value = rule.second();
         if (value.isString("Size")) {
           compressed = true;

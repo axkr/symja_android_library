@@ -1423,7 +1423,7 @@ public final class Arithmetic {
         }
         if (n < 0) {
           // Single or list of non-negative machine-sized integers expected at position 2 of 2.
-          return Errors.printMessage(ast.topHead(), "ilsmn", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
         }
         c = n;
       }

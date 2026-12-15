@@ -73,7 +73,7 @@ public class UnitTestingFunctions {
         }
         if (!(ast.arg1() instanceof IStringX)) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.CEmptyList, engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
         }
         String arg1 = ast.arg1().toString();
         if (arg1.startsWith("https://") || arg1.startsWith("http://")) {

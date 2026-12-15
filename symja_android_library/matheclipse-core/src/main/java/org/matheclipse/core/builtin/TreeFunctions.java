@@ -233,7 +233,7 @@ public final class TreeFunctions {
         IExpr last = ast.last();
         if (!last.isRuleAST() && !(last.isList() && ((IAST) last).forAll(x -> x.isRuleAST()))) {
           // Options expected (instead of `1`) beyond position `2` in `3`.
-          return Errors.printMessage(S.Tree, "nonopt", F.list(last, F.C2, ast), engine);
+          return Errors.printNonOption(S.Tree, ast, ast.argSize(), 2, engine);
         }
         return F.NIL;
       }
@@ -499,8 +499,7 @@ public final class TreeFunctions {
       final int max = limit.isInfinity() ? Integer.MAX_VALUE : limit.toIntDefault();
       if (max < 0) {
         // Non-negative integer or Infinity expected at position `1` in `2`.
-        return Errors.printMessage(S.TreeSelect, "innf", F.list(F.ZZ(ast.argSize()), ast),
-            engine);
+        return Errors.printPositionMessage(S.TreeSelect, "innf", ast, ast.argSize(), engine);
       }
       final IExpr criterion = ast.arg2();
       IASTAppendable result = F.ListAlloc();

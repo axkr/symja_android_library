@@ -502,8 +502,7 @@ public final class ComposedPlots {
       if (ast.argSize() >= 2 && !ast.arg2().isRuleAST()) {
         // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
         // or a list of rules.
-        return Errors.printMessage(S.ListFitPlot, "nonopt", F.list(ast.arg2(), F.C1, ast),
-            engine);
+        return Errors.printNonOption(S.ListFitPlot, ast, 2, 1, engine);
       }
       IExpr data = engine.evaluate(ast.arg1());
       IAST points = fitPoints(data);

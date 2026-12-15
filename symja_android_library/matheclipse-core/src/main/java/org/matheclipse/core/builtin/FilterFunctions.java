@@ -637,7 +637,7 @@ public class FilterFunctions {
             : orders.toIntDefault() < 0) {
           // Single or list of non-negative machine-sized integers expected at position `1` of
           // `2`.
-          return Errors.printMessage(S.GaussianMatrix, "ilsmn", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(S.GaussianMatrix, "ilsmn", ast, 2, engine);
         }
         if (orders.isList()) {
           if (orders.argSize() != 2) {

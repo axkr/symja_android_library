@@ -274,13 +274,7 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
       BigInteger modulus = BigInteger.ZERO;
       if (ast.argSize() == 3) {
         IExpr options = ast.arg3();
-        if (!options.isRuleAST() && !options.isListOfRules()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
-          // rule or a list of rules.
-          return Errors.printMessage(S.InterpolatingPolynomial, "nonopt",
-              F.List(options, F.C2, ast), engine);
-        }
-        if (OptionTable.reportUnknownOption(ast, 3, engine)) {
+        if (!OptionTable.checkOptions(ast, 3, engine)) {
           return F.NIL;
         }
         IAST optionList = options.isRuleAST() ? F.List(options) : (IAST) options;

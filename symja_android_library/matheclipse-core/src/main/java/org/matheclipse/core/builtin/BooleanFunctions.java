@@ -5018,7 +5018,7 @@ public final class BooleanFunctions {
         if (argSize > 2 && !ast.get(3).isRule() && !ast.get(3).isListOfRules()) {
           // the third argument is a number of instances, All or an option
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast.topHead(), F.C3), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 3, engine);
         }
         if (argSize > 1) {
           userDefinedVariables = ast.arg2().makeList();

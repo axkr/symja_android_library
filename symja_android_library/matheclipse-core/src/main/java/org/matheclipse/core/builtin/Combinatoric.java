@@ -424,7 +424,7 @@ public final class Combinatoric {
       IExpr arg1 = ast.arg1();
       if (!arg1.isAST()) {
         // Nonatomic expression expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
       }
 
       IAST ast1 = (IAST) arg1;
@@ -434,7 +434,7 @@ public final class Combinatoric {
         arg2 = ast.arg2();
         if (!arg2.isAST()) {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "normal", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "normal", ast, 2, engine);
         }
         ast2 = (IAST) arg2;
       } else {
@@ -1178,7 +1178,7 @@ public final class Combinatoric {
         }
       }
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
 
@@ -1539,7 +1539,7 @@ public final class Combinatoric {
       IExpr arg1 = ast.arg1();
       if (ast.isAST2() && ast.arg2().isNumber() && !ast.arg2().isInteger()) {
         // Single or list of non-negative machine-sized integers expected at position `1` of `2`.
-        return Errors.printMessage(S.Tuples, "ilsmn", F.list(F.C2, ast), engine);
+        return Errors.printPositionMessage(S.Tuples, "ilsmn", ast, 2, engine);
       }
       if (ast.isAST1() && arg1.isList()) {
 

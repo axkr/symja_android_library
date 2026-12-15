@@ -228,6 +228,24 @@ public final class OptionTable {
     return false;
   }
 
+  /**
+   * Check that the arguments of <code>ast</code> from <code>from</code> on are options which the
+   * head of <code>ast</code> declares: rules or lists of rules. The first argument which is no
+   * option, or else the first option with an unknown name, is reported with a message.
+   *
+   * @return <code>false</code> if a message was printed
+   */
+  public static boolean checkOptions(IAST ast, int from, EvalEngine engine) {
+    for (int i = from; i < ast.size(); i++) {
+      IExpr arg = ast.get(i);
+      if (!arg.isRuleAST() && !(arg.isList() && ((IAST) arg).forAll(x -> x.isRuleAST()))) {
+        Errors.printNonOption(ast.topHead(), ast, i, from - 1, engine);
+        return false;
+      }
+    }
+    return !reportUnknownOption(ast, from, engine);
+  }
+
   /** The name of the option at <code>position</code> of the declared order, from 0. */
   public IExpr name(int position) {
     return names[position];

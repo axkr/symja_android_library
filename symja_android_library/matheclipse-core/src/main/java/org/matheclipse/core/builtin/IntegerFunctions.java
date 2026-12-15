@@ -3010,7 +3010,7 @@ public class IntegerFunctions {
 
         if (length < 0 && F.isPresent(length)) {
           // Non-negative machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(F.C3, ast.arg3()), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast.arg3(), 3, engine);
         }
         IExpr realDigits = realDigits(arg1, base, length, startDigit);
         if (realDigits.isPresent()) {

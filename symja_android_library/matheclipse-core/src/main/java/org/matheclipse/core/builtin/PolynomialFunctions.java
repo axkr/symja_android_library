@@ -1632,7 +1632,7 @@ public class PolynomialFunctions {
       }
       if (ast.arg1().isNumber()) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        Errors.printMessage(ast.topHead(), "intnm", F.list(F.C1, ast), engine);
+        Errors.printPositionMessage(ast.topHead(), "intnm", ast, 1, engine);
       }
       return F.NIL;
     }

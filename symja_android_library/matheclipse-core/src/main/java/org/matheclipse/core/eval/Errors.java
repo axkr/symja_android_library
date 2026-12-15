@@ -298,6 +298,7 @@ public class Errors {
       "divz", "The argument `1` in `2` should be nonzero.", //
       "digit", "Digit at position `1` in `2` is too large to be used in base `3`.", //
       "dlim", "The limit point `1` in `2` should be Infinity or -Infinity.", //
+      "dmtch", "The dimensions of `1` and `2` do not match.", //
       "dmval",
       "Input value `1` lies outside the range of data in the interpolating function. Extrapolation will be used.",
       "dotdim",
@@ -390,6 +391,18 @@ public class Errors {
       "len",
       "`1` cannot be computed because its length is `2`, which is not a machine integer.", //
       "toobig", "Insufficient memory available to evaluate `1`.", //
+      "initn",
+      "The initial condition specification `1` should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank `3` array whose elements at level `3` are integers i in the range 0 <= i <= `2`.", //
+      "invn",
+      "Value `1` of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.", //
+      "keytm",
+      "Expecting only one of the keys \"RuleNumber\", \"TotalisticCode\", \"OuterTotalisticCode\", \"GrowthCases\", \"GrowthSurvivalCases\", or \"GrowthDecayCases\" in rule specification `1`.", //
+      "invgc",
+      "Value `1` of key `2` should be an empty list or a list of distinct non-negative integers.", //
+      "invgsc",
+      "Value `1` of key `2` should be a list of two elements, with each element an empty list or a list of distinct non-negative integers. The second element can also be All.", //
+      "nbrsize",
+      "Value `1` of key `2` should be a list of distinct positive integers smaller than or equal to `3`.", //
       "rsize",
       "The specified rule number `1` is greater than the largest possible rule number (`2`).", //
       "npdef", "The matrix `1` is not positive definite.", //
@@ -623,6 +636,8 @@ public class Errors {
       "nas", "The argument `1` is not a string.", //
       "natt", "The `1` is not attained at any point satisfying the constraints.", //
       "ncsol", "Cannot compute a stabilizing solution to the matrix equation.", //
+      "neard",
+      "The default distance function does not give a real numeric distance when applied to the point pair `1` and `2`.", //
       "near1", "`1` is neither a list of real points nor a valid list of rules.", //
       "needsjdk",
       "For compiling functions, Symja needs to be executed on a Java Development Kit with javax.tools.JavaCompiler installed.", //
@@ -1238,6 +1253,65 @@ public class Errors {
       printMessage(symbol, "ifun", F.CEmptyList, engine);
     }
     return true;
+  }
+
+  /** The messages <code>... expected at position `2` in `1`</code>. */
+  private static final Set<String> CALL_POSITION_MESSAGES = Set.of("intpm", "intnm", "intp");
+
+  /** The messages <code>... expected at position `1` in `2`</code>. */
+  private static final Set<String> POSITION_CALL_MESSAGES =
+      Set.of("normal", "string", "list", "innf", "ilsmn");
+
+  /**
+   * The arguments of a message which names a position in a call, in the order of the template of
+   * <code>messageShortcut</code>.
+   *
+   * @param messageShortcut one of <code>intpm, intnm, intp, normal, string, list, innf, ilsmn</code>
+   * @param call the call which holds the argument
+   * @param position the position of the argument in <code>call</code>
+   */
+  public static IAST positionMessageArguments(String messageShortcut, IExpr call, int position) {
+    if (CALL_POSITION_MESSAGES.contains(messageShortcut)) {
+      return F.list(call, F.ZZ(position));
+    }
+    if (POSITION_CALL_MESSAGES.contains(messageShortcut)) {
+      return F.list(F.ZZ(position), call);
+    }
+    throw new IllegalArgumentException(messageShortcut);
+  }
+
+  /**
+   * Print a message which names a position in a call, as <code>intpm</code>: Positive
+   * machine-sized integer expected at position `2` in `1`. The templates of these messages take
+   * the call and the position in different orders, which this method knows.
+   *
+   * @param head the function which owns the message
+   * @param messageShortcut one of <code>intpm, intnm, intp, normal, string, list, innf, ilsmn</code>
+   * @param call the call which holds the argument
+   * @param position the position of the argument in <code>call</code>
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printPositionMessage(ISymbol head, String messageShortcut,
+      IExpr call, int position, EvalEngine engine) {
+    return printMessage(head, messageShortcut,
+        positionMessageArguments(messageShortcut, call, position), engine);
+  }
+
+  /**
+   * Print the message <code>nonopt</code> for an argument which stands where only options may
+   * follow: Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
+   * or a list of rules.
+   *
+   * @param head the function which owns the message
+   * @param ast the call
+   * @param position the position in <code>ast</code> of the argument which is no option
+   * @param lastArgument the position of the last argument which is no option by its place
+   * @return always {@link F#NIL}
+   */
+  public static @AllowNIL IAST printNonOption(ISymbol head, IAST ast, int position,
+      int lastArgument, EvalEngine engine) {
+    return printMessage(head, "nonopt", F.list(ast.get(position), F.ZZ(lastArgument), ast),
+        engine);
   }
 
   /**

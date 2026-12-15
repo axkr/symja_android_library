@@ -213,13 +213,13 @@ public final class NumberTheory {
         IExpr arg1 = ast.arg1();
         if (arg1.isNegative()) {
           // Non-negative machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(S.BellB, "intnm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.BellB, "intnm", ast, 1, engine);
         }
         int n = arg1.toMachineInt();
         if (n < 0) {
           if (arg1.isNumber()) {
             // Non-negative machine-sized integer expected at position `2` in `1`
-            return Errors.printMessage(S.BellB, "intnm", F.list(ast, F.C1), engine);
+            return Errors.printPositionMessage(S.BellB, "intnm", ast, 1, engine);
           }
         }
         if (ast.isAST2()) {
@@ -306,7 +306,7 @@ public final class NumberTheory {
       IExpr n = ast.arg1();
       if (n.isNegative()) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.BernoulliB, "intnm", F.List(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.BernoulliB, "intnm", ast, 1, engine);
       }
       if (ast.isAST1()) {
         if (n.isZero()) {
@@ -1505,7 +1505,7 @@ public final class NumberTheory {
           maxNTerms = ast.arg2().toMachineInt();
           if (maxNTerms <= 0) {
             // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-            return Errors.printMessage(S.ContinuedFraction, "intpm", F.list(ast, F.C2), engine);
+            return Errors.printPositionMessage(S.ContinuedFraction, "intpm", ast, 2, engine);
           }
         } else {
           return F.NIL;
@@ -4282,7 +4282,7 @@ public final class NumberTheory {
           // FindLinearRecurrence(list, maximumOrder)
           int maximumOrder = ast.arg2().toIntDefault();
           if (maximumOrder < 1) {
-            return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
           }
           order = Math.min(order, maximumOrder);
         }
@@ -4899,7 +4899,7 @@ public final class NumberTheory {
           int n = arg3.toIntDefault(-1);
           if (n <= 0) {
             // Positive integer expected at position `2` in `1`.
-            return Errors.printMessage(S.LinearRecurrence, "intp", F.List(ast, F.C3), engine);
+            return Errors.printPositionMessage(S.LinearRecurrence, "intp", ast, 3, engine);
           }
           return linearRecurrence(list1, list2, n, ast, engine);
         }
@@ -4928,7 +4928,7 @@ public final class NumberTheory {
               }
               if (nmax < 0) {
                 // Positive integer expected at position `2` in `1`.
-                return Errors.printMessage(S.LinearRecurrence, "intp", F.List(arg3, F.C2), engine);
+                return Errors.printPositionMessage(S.LinearRecurrence, "intp", arg3, 2, engine);
               }
               IAST result = linearRecurrence(list1, list2, nmax, ast, engine);
               if (result.isPresent()) {

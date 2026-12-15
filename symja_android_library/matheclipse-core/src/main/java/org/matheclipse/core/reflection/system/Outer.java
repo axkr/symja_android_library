@@ -139,7 +139,7 @@ public class Outer extends AbstractFunctionEvaluator {
       head = arg2.head();
     } else {
       // Nonatomic expression expected at position `1` in `2`.
-      return Errors.printMessage(S.Outer, "normal", F.list(F.C2, ast), engine);
+      return Errors.printPositionMessage(S.Outer, "normal", ast, 2, engine);
     }
     // Outer(f, list1, list2, ..., n) or Outer(f, list1, list2, ..., n1, n2, ...): everything from
     // the first atom on is a level, and the parts at level n of a list are the elements which are

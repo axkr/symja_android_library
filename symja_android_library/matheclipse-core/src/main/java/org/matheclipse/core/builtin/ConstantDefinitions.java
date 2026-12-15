@@ -568,8 +568,8 @@ public class ConstantDefinitions {
           historyLength = Short.MAX_VALUE;
         } else {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.$HistoryLength, "intpm",
-              F.list(F.C2, F.Set(S.$HistoryLength, rightHandSide)), engine);
+          return Errors.printPositionMessage(S.$HistoryLength, "intpm", F.Set(S.$HistoryLength,
+              rightHandSide), 2, engine);
         }
       } else if (iValue < Short.MAX_VALUE) {
         historyLength = (short) iValue;
@@ -768,8 +768,8 @@ public class ConstantDefinitions {
       int outputSizeLimit = rightHandSide.toIntDefault();
       if (outputSizeLimit < 0) {
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.$OutputSizeLimit, "intpm",
-            F.list(F.C2, F.Set(S.$OutputSizeLimit, rightHandSide)), engine);
+        return Errors.printPositionMessage(S.$OutputSizeLimit, "intpm", F.Set(S.$OutputSizeLimit,
+            rightHandSide), 2, engine);
       }
       engine.setOutputSizeLimit(outputSizeLimit);
       IInteger value = F.ZZ(outputSizeLimit);

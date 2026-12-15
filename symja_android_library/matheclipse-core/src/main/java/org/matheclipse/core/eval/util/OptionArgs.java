@@ -495,8 +495,8 @@ public class OptionArgs {
       }
       // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
       // rule or a list of rules.
-      Errors.printMessage(ast.topHead(), "nonopt",
-          F.list(ast.get(invalidPosition), F.ZZ(greaterThanPositon), ast), EvalEngine.get());
+      Errors.printNonOption(ast.topHead(), ast, invalidPosition, greaterThanPositon,
+          EvalEngine.get());
       return true;
     }
     return false;
@@ -544,8 +544,7 @@ public class OptionArgs {
     }
     // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule or
     // a list of rules.
-    return Errors.printMessage(ast.topHead(), "nonopt",
-        F.list(ast.get(fInvalidPosition), F.ZZ(optionPosition), ast), engine);
+    return Errors.printNonOption(ast.topHead(), ast, fInvalidPosition, optionPosition, engine);
   }
 
   public IAST replaceAll(final IAST options) {

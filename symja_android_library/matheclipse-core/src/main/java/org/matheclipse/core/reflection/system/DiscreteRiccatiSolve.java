@@ -60,9 +60,7 @@ public class DiscreteRiccatiSolve extends AbstractFunctionOptionEvaluator {
   public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
     if (argSize > 2) {
-      final IExpr extra = ast.get(3);
-      return Errors.printMessage(S.DiscreteRiccatiSolve, "nonopt", F.list(extra, F.C2, ast),
-          engine);
+      return Errors.printNonOption(S.DiscreteRiccatiSolve, ast, 3, 2, engine);
     }
     if (argSize < 2 || ast.arg2().isRuleAST()) {
       // the second argument is an option

@@ -1068,11 +1068,11 @@ public final class OutputFunctions {
         if (arg2.isList()) {
           if (arg2.size() != 3 || !isPositiveOrZero(arg2.first()) || !isPositiveOrZero(arg2.second())) {
             // Positive machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
           }
         } else if (!isPositive(arg2)) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
       }
       IExpr digitBlock = digitBlockIndex >= 0 && digitBlockIndex < option.length

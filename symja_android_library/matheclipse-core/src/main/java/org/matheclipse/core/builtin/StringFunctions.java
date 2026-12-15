@@ -278,7 +278,7 @@ public final class StringFunctions {
         elements = (IAST) arg1;
       } else {
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       }
       IExpr order = call.isAST2() ? call.arg2() : F.NIL;
       int n = elements.argSize();
@@ -1283,14 +1283,13 @@ public final class StringFunctions {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (ast.isAST3()) {
         // MergeDifferences gives the same alignment either way
-        if (OptionTable.reportUnknownOption(ast, 3, engine)) {
-          return F.NIL;
-        }
         if (!ast.arg3().isRuleAST()) {
           // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
           // rule or a list of rules.
-          return Errors.printMessage(ast.topHead(), "nonopt", F.list(ast.arg3(), F.C2, ast),
-              engine);
+          return Errors.printNonOption(ast.topHead(), ast, 3, 2, engine);
+        }
+        if (!OptionTable.checkOptions(ast, 3, engine)) {
+          return F.NIL;
         }
       }
       IExpr a = ast.arg1();
@@ -2874,7 +2873,7 @@ public final class StringFunctions {
             return merged;
           }
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.ZZ(i), ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, i, engine);
         }
       }
       return F.$str(buf.toString());
@@ -3179,7 +3178,7 @@ public final class StringFunctions {
       }
       if (!arg1.isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "string", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
       }
       if (longest) {
         // the length of the longest is only defined for a list of strings
@@ -3235,7 +3234,7 @@ public final class StringFunctions {
         return BioSequenceStrings.evaluate(ast, ast.arg1(), engine);
       }
       // String expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "string", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
     }
 
     @Override
@@ -3509,14 +3508,14 @@ public final class StringFunctions {
         int n = ast.arg2().toMachineInt();
         if (n < 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intp", F.List(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intp", ast, 2, engine);
         }
         int max = Integer.MAX_VALUE;
         if (ast.isAST3()) {
           max = ast.arg3().toMachineInt();
           if (max < 0) {
             // Positive integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intp", F.List(ast, F.C3), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intp", ast, 3, engine);
           }
         }
 
@@ -4135,7 +4134,7 @@ public final class StringFunctions {
           right = list.arg3().toString();
         } else {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
         }
       }
       if (ast.isAST3()) {
@@ -4144,7 +4143,7 @@ public final class StringFunctions {
           sep2 = arg3.toString();
         } else {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.C3, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 3, engine);
         }
       }
       if (isListOfLists) {
@@ -4179,7 +4178,7 @@ public final class StringFunctions {
         return F.stringx(buf.toString());
       }
       // String expected at position `1` in `2`.
-      return Errors.printMessage(S.StringRiffle, "string", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(S.StringRiffle, "string", ast, 1, engine);
     }
 
     @Override

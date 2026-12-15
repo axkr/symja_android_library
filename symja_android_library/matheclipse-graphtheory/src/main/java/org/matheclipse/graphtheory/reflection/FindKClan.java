@@ -43,14 +43,14 @@ public class FindKClan extends AbstractFunctionEvaluator {
     int k = ast.arg2().toIntDefault();
     if (k < 1) {
       // Positive machine-sized integer expected at position `2` in `1`.
-      return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+      return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
     }
     VertexSetSearch.SizeSpec spec = ast.size() > 3 //
         ? VertexSetSearch.sizeSpec(ast.arg3()) //
         : VertexSetSearch.sizeSpec(F.CInfinity);
     if (spec.invalid) {
       // Non-negative machine-sized integer expected at position `2` in `1`.
-      return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C3), engine);
+      return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, engine);
     }
     int limit = 1;
     if (ast.size() > 4) {
@@ -61,7 +61,7 @@ public class FindKClan extends AbstractFunctionEvaluator {
         limit = arg4.toIntDefault();
         if (limit < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C4), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 4, engine);
         }
       }
     }

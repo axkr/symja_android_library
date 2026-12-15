@@ -1806,8 +1806,7 @@ public class MinMaxFunctions {
         if (!ast.get(i).isRuleAST()) {
           // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
           // or a list of rules.
-          return Errors.printMessage(ast.topHead(), "nonopt", F.List(ast.get(i), F.C2, ast),
-              engine);
+          return Errors.printNonOption(ast.topHead(), ast, i, 2, engine);
         }
       }
       if (singleVariableRange(ast.arg2()).isPresent()) {

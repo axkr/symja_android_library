@@ -2892,6 +2892,10 @@ public class TeXFormFactory {
     initTeXConverter(S.Erf, new UnaryFunction("\\text{erf}(", ")"));
     initTeXConverter(S.Erfc, new UnaryFunction("\\text{erfc}(", ")"));
     initTeXConverter(S.Erfi, new UnaryFunction("\\text{erfi}(", ")"));
+    initTeXConverter(S.FresnelC, new UnaryFunction("C(", ")"));
+    initTeXConverter(S.FresnelS, new UnaryFunction("S(", ")"));
+    initTeXConverter(S.StirlingS1, new BinaryFunction("S_{", "}^{(", ")}"));
+    initTeXConverter(S.StirlingS2, new BinaryFunction("\\mathcal{S}_{", "}^{(", ")}"));
     initTeXConverter(S.EulerE, new UnaryBinaryFunction("E_", "(", ")", true));
 
     initTeXConverter(S.FactorialPower, new BinaryTernaryFunction("", "^{(", ",", ")}", false));

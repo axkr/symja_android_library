@@ -2033,8 +2033,8 @@ public class PredicateQ {
       final IExpr arg1 = engine.evaluate(ast.arg1());
       if (ast.isAST1() && !arg1.isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.SyntaxQ, "string",
-            F.list(F.C1, F.unaryAST1(S.SyntaxQ, arg1)), engine);
+        return Errors.printPositionMessage(S.SyntaxQ, "string", F.unaryAST1(S.SyntaxQ, arg1), 1,
+            engine);
       }
       return evaluatePredicate(ast, arg1, engine);
     }

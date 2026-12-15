@@ -182,7 +182,7 @@ public class ImageFunctions {
         axis = ast.arg3().toIntDefault();
         if (axis < 1 || axis > 3) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.Image3DSlices, "intpm", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(S.Image3DSlices, "intpm", ast, 3, engine);
         }
       }
       IAST data = volume.toData();

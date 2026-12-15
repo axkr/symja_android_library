@@ -742,7 +742,7 @@ public class FileFunctions {
               n = ast.arg3().toMachineInt();
               if (n <= 0) {
                 // Non-negative machine-sized integer expected at position `2` in `1`
-                return Errors.printMessage(S.FindList, "intnm", F.List(F.C3, ast), engine);
+                return Errors.printPositionMessage(S.FindList, "intnm", ast, 3, engine);
               }
             }
 
@@ -893,7 +893,7 @@ public class FileFunctions {
         try {
           if (!(ast.arg1() instanceof IStringX)) {
             // String expected at position `1` in `2`.
-            return Errors.printMessage(S.Get, "string", F.List(), engine);
+            return Errors.printPositionMessage(S.Get, "string", ast, 1, engine);
           }
           String arg1Str = ast.arg1().toString();
           if (arg1Str.startsWith("https://") || arg1Str.startsWith("http://")) {
@@ -1057,12 +1057,12 @@ public class FileFunctions {
       IExpr name = ast.arg1();
       if (!name.isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.DefineOutputStreamMethod, "string", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.DefineOutputStreamMethod, "string", ast, 1, engine);
       }
       IExpr definitions = ast.arg2();
       if (!definitions.isList()) {
         // List expected at position `1` in `2`.
-        return Errors.printMessage(S.DefineOutputStreamMethod, "list", F.List(F.C2, ast), engine);
+        return Errors.printPositionMessage(S.DefineOutputStreamMethod, "list", ast, 2, engine);
       }
       OutputStreamMethods.define(name.toString(), (IAST) definitions);
       return name;
@@ -1246,7 +1246,7 @@ public class FileFunctions {
       }
       if (!arg1.isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.Needs, "string", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.Needs, "string", ast, 1, engine);
       }
       String contextName = arg1.toString();
       if (!contextName.endsWith("`")) {
@@ -1397,7 +1397,7 @@ public class FileFunctions {
         final int argSize = ast.argSize();
         if (!(ast.last() instanceof IStringX)) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(symbol, "string", F.List(F.ZZ(argSize), ast), engine);
+          return Errors.printPositionMessage(symbol, "string", ast, argSize, engine);
         }
         IStringX fileName = (IStringX) ast.last();
 
@@ -2140,7 +2140,7 @@ public class FileFunctions {
             position = ast.arg2().toLongDefault();
             if (position == Long.MIN_VALUE) {
               // Non-negative machine-sized integer expected at position `2` in `1`
-              return Errors.printMessage(S.SetStreamPosition, "intnm", F.List(ast, F.C2), engine);
+              return Errors.printPositionMessage(S.SetStreamPosition, "intnm", ast, 2, engine);
             }
             if (position < 0) {
               // a negative position counts from the end
@@ -2185,7 +2185,7 @@ public class FileFunctions {
         n = ast.arg3().toIntDefault();
         if (n < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(S.Skip, "intnm", F.List(ast, F.C3), engine);
+          return Errors.printPositionMessage(S.Skip, "intnm", ast, 3, engine);
         }
       }
       for (int i = 0; i < n; i++) {
@@ -2255,7 +2255,7 @@ public class FileFunctions {
       }
       if (!ast.arg1().isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.Streams, "string", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.Streams, "string", ast, 1, engine);
       }
       String name = ast.arg1().toString();
       return result.select(stream -> name.equals(streamName(stream)));
@@ -2327,7 +2327,7 @@ public class FileFunctions {
               n = ast.arg3().toMachineInt();
               if (n <= 0) {
                 // Non-negative machine-sized integer expected at position `2` in `1`
-                return Errors.printMessage(S.ReadList, "intnm", F.List(F.C3, ast), engine);
+                return Errors.printPositionMessage(S.ReadList, "intnm", ast, 3, engine);
               }
             }
             // "String" is String
@@ -2450,7 +2450,7 @@ public class FileFunctions {
         n = ast.arg3().toMachineInt();
         if (n < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(S.ReadList, "intnm", F.List(F.C3, ast), engine);
+          return Errors.printPositionMessage(S.ReadList, "intnm", ast, 3, engine);
         }
       }
       final IExpr type = ast.argSize() >= 2 ? ast.arg2() : S.Expression;
@@ -2681,7 +2681,7 @@ public class FileFunctions {
       }
       if (Config.isFileSystemEnabled(engine)) {
         if (!(ast.arg1() instanceof IStringX)) {
-          return Errors.printMessage(ast.topHead(), "string", F.List(), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
         }
         String arg1 = ast.arg1().toString();
         if (arg1.startsWith("https://") || arg1.startsWith("http://")) {
@@ -2792,7 +2792,7 @@ public class FileFunctions {
 
         if (!(ast.arg1() instanceof IStringX)) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(S.Save, "string", F.List(F.C1, ast), engine);
+          return Errors.printPositionMessage(S.Save, "string", ast, 1, engine);
         }
         IStringX fileName = (IStringX) ast.arg1();
         IExpr arg2 = ast.arg2();
@@ -3601,7 +3601,7 @@ public class FileFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!(ast.arg1() instanceof IStringX)) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.URLExecute, "string", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.URLExecute, "string", ast, 1, engine);
       }
       String address = ast.arg1().toString();
       if (ast.argSize() >= 2) {
@@ -3773,7 +3773,7 @@ public class FileFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!(ast.arg1() instanceof IStringX)) {
-        return Errors.printMessage(ast.topHead(), "string", F.List(), engine);
+        return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
       }
       String arg1Str = ast.arg1().toString();
       if (arg1Str.startsWith("https://") || arg1Str.startsWith("http://")) {
@@ -3916,7 +3916,7 @@ public class FileFunctions {
       if (standard != null) {
         if (!ast.arg2().isString()) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
         }
         return writeToStream(standard, ast.arg2().toString(), engine);
       }
@@ -3925,18 +3925,18 @@ public class FileFunctions {
         // that had to be allowed
         if (!ast.arg2().isString()) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
         }
         return writeToStream((OutputStreamExpr) ast.arg1(), ast.arg2().toString(), engine);
       }
       if (Config.isFileSystemEnabled(engine)) {
         if (!(ast.arg1().isString())) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.C1, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
         }
         if (!(ast.arg2().isString())) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 2, engine);
         }
         IStringX fileName = (IStringX) ast.arg1();
         IStringX str = (IStringX) ast.arg2();

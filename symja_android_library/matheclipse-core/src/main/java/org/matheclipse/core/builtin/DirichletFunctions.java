@@ -74,7 +74,7 @@ public final class DirichletFunctions {
         }
       }
       if (arg.isNumber()) {
-        Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.ZZ(i)), engine);
+        Errors.printPositionMessage(ast.topHead(), "intp", ast, i, engine);
       }
       return null;
     }

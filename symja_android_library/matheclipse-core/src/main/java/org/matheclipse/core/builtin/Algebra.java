@@ -7967,7 +7967,7 @@ public class Algebra {
     }
     // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule or
     // a list of rules.
-    return Errors.printMessage(ast.topHead(), "nonopt", F.List(arg2, F.C1, ast), engine);
+    return Errors.printNonOption(ast.topHead(), ast, 2, 1, engine);
   }
 
   /**

@@ -43,7 +43,7 @@ public final class CurvePlots {
     int n = ast.arg1().isInteger() ? ast.arg1().toIntDefault(-1) : -1;
     if (n < 1) {
       // Positive machine-sized integer expected at position `2` in `1`.
-      Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+      Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       return -1;
     }
     if (n > max) {
@@ -120,7 +120,7 @@ public final class CurvePlots {
       int n = ast.arg1().isInteger() ? ast.arg1().toIntDefault(-1) : -1;
       if (n < 0) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.KochCurve, "intnm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.KochCurve, "intnm", ast, 1, engine);
       }
       double[] angles = KOCH;
       if (ast.argSize() == 2) {

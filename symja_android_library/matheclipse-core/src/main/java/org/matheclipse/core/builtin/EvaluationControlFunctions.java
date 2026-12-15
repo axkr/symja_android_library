@@ -517,7 +517,7 @@ public final class EvaluationControlFunctions {
         depth = value.toIntDefault();
         if (depth < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          Errors.printMessage(ast.topHead(), "intnm", F.list(option, F.C2), engine);
+          Errors.printPositionMessage(ast.topHead(), "intnm", option, 2, engine);
           return -1;
         }
       }

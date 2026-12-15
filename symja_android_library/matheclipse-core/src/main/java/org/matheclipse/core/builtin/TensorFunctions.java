@@ -1036,12 +1036,12 @@ public class TensorFunctions {
         if (!arg1.isInteger()) {
           if (arg1.isNumber()) {
             // Positive integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.C1), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
           }
           return F.NIL;
         }
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
 
       // Factorial growth is fast; prevent OutOfMemory errors for extremely large n

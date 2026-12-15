@@ -579,7 +579,7 @@ public final class LinearAlgebra {
         int r = ast.arg2().toMachineInt();
         if (r <= 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.ArrayFlatten, "intnm", ast, engine);
+          return Errors.printPositionMessage(S.ArrayFlatten, "intnm", ast, 2, engine);
         }
         rank = r;
       }
@@ -1597,7 +1597,7 @@ public final class LinearAlgebra {
         if (maximumLevel < 0) {
           if (ast.arg2().isNumber()) {
             // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-            return Errors.printMessage(S.Dimensions, "intpm", F.list(ast, F.C2), engine);
+            return Errors.printPositionMessage(S.Dimensions, "intpm", ast, 2, engine);
           }
           return F.NIL;
         }
@@ -3857,7 +3857,7 @@ public final class LinearAlgebra {
       if (m <= 0) {
         if (arg1.isNumber()) {
           // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-          return Errors.printMessage(S.FourierMatrix, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.FourierMatrix, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -4083,7 +4083,7 @@ public final class LinearAlgebra {
       if (order <= 0) {
         if (arg1.isNumber()) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.HadamardMatrix, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.HadamardMatrix, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -4284,7 +4284,7 @@ public final class LinearAlgebra {
           }
           if (n != Integer.MAX_VALUE) {
             // Positive machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(S.HankelMatrix, "intpm", F.List(F.C1, ast), engine);
+            return Errors.printPositionMessage(S.HankelMatrix, "intpm", ast, 1, engine);
           }
         }
       }
@@ -4446,7 +4446,7 @@ public final class LinearAlgebra {
       int[] dimension = LinearAlgebraUtil.dimensionMatrix(ast.arg1(), engine);
       if (dimension == null) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.HilbertMatrix, "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.HilbertMatrix, "intpm", ast, 1, engine);
       }
       return F.matrix((i, j) -> F.QQ(1, i + j + 1), dimension[0], dimension[1]);
     }
@@ -4486,7 +4486,7 @@ public final class LinearAlgebra {
       int[] dimension = LinearAlgebraUtil.dimensionMatrix(ast.arg1(), engine);
       if (dimension == null) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.IdentityMatrix, "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.IdentityMatrix, "intpm", ast, 1, engine);
       }
       if (ast.isAST2()) {
         IExpr structure = ast.arg2();
@@ -4734,11 +4734,11 @@ public final class LinearAlgebra {
         IntArrayList dim2 = LinearAlgebraUtil.dimensions(list2);
         if (dim1.size() == 0) {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(S.Inner, "normal", F.list(F.C2, list1), EvalEngine.get());
+          return Errors.printPositionMessage(S.Inner, "normal", list1, 2, EvalEngine.get());
         }
         if (dim2.size() == 0) {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(S.Inner, "normal", F.list(F.C3, list2), EvalEngine.get());
+          return Errors.printPositionMessage(S.Inner, "normal", list2, 3, EvalEngine.get());
         }
         int dimSize1 = dim1.getInt(dim1.size() - 1);
         int dimSize2 = dim2.getInt(0);
@@ -6887,6 +6887,10 @@ public final class LinearAlgebra {
         }
         return arg1.isNumber() ? arg1.abs() : F.Abs(arg1);
       }
+      if (!arg1.isList() && !arg1.isString()) {
+        // a symbolic expression may be a scalar, vector or matrix: no closed form, no error
+        return F.NIL;
+      }
       // The first Norm argument should be a scalar, vector or matrix.
       return Errors.printMessage(ast.topHead(), "nvm", F.CEmptyList, engine);
     }
@@ -8866,7 +8870,7 @@ public final class LinearAlgebra {
       int n = spec.toIntDefault();
       if (n == 0 || F.isNotPresent(n)) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
       }
       if (n > 0) {
         return all.copyUntil(Math.min(n, size) + 1);
@@ -9064,7 +9068,7 @@ public final class LinearAlgebra {
       if (m < 0) {
         if (ast.arg1().isNumber()) {
           // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-          return Errors.printMessage(S.ToeplitzMatrix, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.ToeplitzMatrix, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -9549,7 +9553,7 @@ public final class LinearAlgebra {
             return F.NIL;
           }
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.UnitVector, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.UnitVector, "intpm", ast, 1, engine);
         }
         int k = ast.arg2().toMachineInt();
         if (k <= 0) {
@@ -9557,7 +9561,7 @@ public final class LinearAlgebra {
             return F.NIL;
           }
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.UnitVector, "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(S.UnitVector, "intpm", ast, 2, engine);
         }
 
         if (k <= n) {
@@ -9572,7 +9576,7 @@ public final class LinearAlgebra {
       if (k <= 0) {
         if (arg1.isNumber()) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.UnitVector, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.UnitVector, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }

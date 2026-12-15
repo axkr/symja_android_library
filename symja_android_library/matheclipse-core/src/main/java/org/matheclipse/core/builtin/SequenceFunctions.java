@@ -193,7 +193,7 @@ public class SequenceFunctions {
           return apply(ast, argSize, (IAST) arg1, arg2, overlapsOption, engine);
         }
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       } catch (final ValidateException ve) {
         return Errors.printMessage(ast.topHead(), ve, engine);
       }
@@ -379,7 +379,7 @@ public class SequenceFunctions {
           int maxN = arg3.toMachineInt();
           if (maxN < 0 || !arg3.isInteger()) {
             // Non-negative integer or Infinity expected at position `3` in `ast`.
-            return Errors.printMessage(ast.topHead(), "innf", F.List(F.C3, ast), engine);
+            return Errors.printPositionMessage(ast.topHead(), "innf", ast, 3, engine);
           }
           maxMatches = maxN;
         }
@@ -508,7 +508,7 @@ public class SequenceFunctions {
               int maxN = arg3.toMachineInt();
               if (maxN < 0) {
                 // Non-negative integer or Infinity expected at position `1` in `2`.
-                return Errors.printMessage(ast.topHead(), "innf", F.List(F.C3, ast), engine);
+                return Errors.printPositionMessage(ast.topHead(), "innf", ast, 3, engine);
               }
               maxReplacements = maxN;
             }
@@ -519,7 +519,7 @@ public class SequenceFunctions {
           return sequenceReplace((IAST) arg1, list, maxReplacements, resultAST, engine);
         }
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       } catch (final ValidateException ve) {
         return Errors.printMessage(ast.topHead(), ve, engine);
       }
@@ -581,7 +581,7 @@ public class SequenceFunctions {
           return sequenceSplitList((IAST) arg1, list, maxSplits, resultAST, engine);
         }
         // List expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "list", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
       } catch (final ValidateException ve) {
         return Errors.printMessage(ast.topHead(), ve, engine);
       }
@@ -630,7 +630,7 @@ public class SequenceFunctions {
             limit = ast.arg3().toIntDefault();
             if (limit < 0) {
               // Non-negative machine-sized integer expected at position `2` in `1`.
-              return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C3), engine);
+              return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, engine);
             }
           }
 
@@ -870,7 +870,7 @@ public class SequenceFunctions {
         minRepeats = (ast.arg2().isList1() ? ast.arg2().first() : ast.arg2()).toIntDefault();
         if (minRepeats < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
       }
       RepeatElements elements = RepeatElements.of(ast.arg1(), option[0], engine);
@@ -922,7 +922,7 @@ public class SequenceFunctions {
       int minRepeats = ast.arg2().toIntDefault();
       if (minRepeats < 1) {
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
       }
       RepeatElements elements = RepeatElements.of(ast.arg1(), option[0], engine);
       if (elements == null) {
@@ -1214,7 +1214,7 @@ public class SequenceFunctions {
       int n = ast.arg2().toIntDefault();
       if (n <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
       }
       int offset = ast.argSize() >= 3 ? ast.arg3().toIntDefault() : 1;
       // the value of the inserted elements

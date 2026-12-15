@@ -4448,7 +4448,7 @@ public final class PatternMatching {
               return S.$Failed;
             }
             // Nonatomic expression expected at position `1` in `2`.
-            return Errors.printMessage(S.UpSetDelayed, "normal", F.list(F.C1, ast), engine);
+            return Errors.printPositionMessage(S.UpSetDelayed, "normal", ast, 1, engine);
           }
 
           upSetDelayed(leftHandSide, rightHandSide, engine);

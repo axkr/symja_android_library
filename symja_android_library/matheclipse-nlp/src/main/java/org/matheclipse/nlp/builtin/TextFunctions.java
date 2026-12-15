@@ -208,7 +208,7 @@ public class TextFunctions {
     int n = ast.arg2().toIntDefault();
     if (n <= 0) {
       // Positive integer expected at position `2` in `1`.
-      Errors.printMessage(ast.topHead(), "intp", F.List(ast, F.C2), engine);
+      Errors.printPositionMessage(ast.topHead(), "intp", ast, 2, engine);
       return Integer.MIN_VALUE;
     }
     return n;
@@ -232,7 +232,7 @@ public class TextFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!ast.arg1().isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "string", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
       }
       int n = count(ast, engine);
       return n == Integer.MIN_VALUE ? F.NIL : strings(words(ast.arg1().toString()), n);
@@ -255,7 +255,7 @@ public class TextFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (!ast.arg1().isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(ast.topHead(), "string", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
       }
       int n = count(ast, engine);
       return n == Integer.MIN_VALUE ? F.NIL : strings(sentences(ast.arg1().toString(), n), -1);
@@ -345,7 +345,7 @@ public class TextFunctions {
         n = ast.arg3().toIntDefault();
         if (n <= 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intp", F.List(ast, F.C3), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intp", ast, 3, engine);
         }
       }
       IExpr type = ast.arg2();
@@ -418,7 +418,7 @@ public class TextFunctions {
         n = ast.arg2().toIntDefault();
         if (n <= 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(S.WordCounts, "intp", F.List(ast, F.C2), engine);
+          return Errors.printPositionMessage(S.WordCounts, "intp", ast, 2, engine);
         }
       }
       List<String> words = words(text);

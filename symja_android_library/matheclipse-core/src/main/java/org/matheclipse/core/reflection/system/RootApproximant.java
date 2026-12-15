@@ -88,7 +88,7 @@ public class RootApproximant extends AbstractFunctionEvaluator {
       maxDegree = ast.arg2().toIntDefault();
       if (maxDegree <= 0) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.RootApproximant, "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(S.RootApproximant, "intpm", ast, 2, engine);
       }
     }
 
