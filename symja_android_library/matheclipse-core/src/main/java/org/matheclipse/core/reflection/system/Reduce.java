@@ -7923,10 +7923,15 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (vars.isList1()) {
       return reduceIntegersUnivariate(expr, vars.arg1(), domain, engine);
     }
-    if (domain != S.Rationals && vars.isList2() && expr.isEqual()) {
-      IExpr twoVar = reduceIntegersTwoVar((IAST) expr, vars, domain, engine);
-      if (twoVar.isPresent()) {
-        return twoVar;
+    if (domain != S.Rationals && vars.isList2()) {
+      // a quadratic equation with finitely many solutions, possibly with conditions on them
+      IExpr[] split = IntegerEquation.equationAndConditions(expr, vars);
+      if (split != null) {
+        IExpr twoVar =
+            reduceIntegersTwoVar((IAST) split[0], (IAST) split[1], vars, domain, engine);
+        if (twoVar.isPresent()) {
+          return twoVar;
+        }
       }
     }
     if (domain == S.Integers && vars.isList2()) {
@@ -8536,8 +8541,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
    * finite by {@link QuadraticDiophantine}. Linear equations never get here: the exact engine
    * parametrizes them first.
    */
-  private static IExpr reduceIntegersTwoVar(IAST equation, IAST vars, ISymbol domain,
-      EvalEngine engine) {
+  private static IExpr reduceIntegersTwoVar(IAST equation, IAST conditions, IAST vars,
+      ISymbol domain, EvalEngine engine) {
     IExpr x = vars.arg1();
     IExpr y = vars.arg2();
     IExpr poly = engine.evaluate(F.Expand(F.Subtract(equation.arg1(), equation.arg2())));
@@ -8562,7 +8567,18 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     });
     IASTAppendable solutions = F.ListAlloc(finite.size());
     for (BigInteger[] pair : finite) {
-      solutions.append(F.list(F.Rule(x, F.ZZ(pair[0])), F.Rule(y, F.ZZ(pair[1]))));
+      IAST rules = F.list(F.Rule(x, F.ZZ(pair[0])), F.Rule(y, F.ZZ(pair[1])));
+      if (conditions.argSize() > 0) {
+        // the conditions decide each of the finitely many points
+        IExpr holds = engine.evaluate(F.subst(conditions.oneIdentity0(), rules));
+        if (holds.isFalse()) {
+          continue;
+        }
+        if (!holds.isTrue()) {
+          return F.NIL;
+        }
+      }
+      solutions.append(rules);
     }
     return diophantineSolutionsToOr(solutions, domain);
   }

@@ -6957,6 +6957,85 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         coefficients[3], coefficients[4], coefficients[5], limit) != null;
   }
 
+  /**
+   * The integer solutions of one quadratic equation in two unknowns and at least one condition on
+   * them, if the equation has finitely many solutions: each of them is tested against the
+   * conditions.
+   *
+   * @param equationsAndInequations the equation and the conditions
+   * @param equationVariables the variables occurring in them
+   * @param userDefinedVariables the variables to solve for
+   * @param maximumNumberOfResults the largest number of solutions to report
+   * @param primes if <code>true</code> only solutions in prime numbers are reported
+   * @return the sorted list of solutions, possibly empty, or {@link F#NIL} if the system has
+   *         another form, the equation has infinitely many solutions or a condition isn't decided
+   */
+  @AllowNIL
+  private static IAST finiteQuadraticSolutions(IAST equationsAndInequations,
+      IAST equationVariables, IAST userDefinedVariables, int maximumNumberOfResults,
+      boolean primes, EvalEngine engine) {
+    if (equationVariables.argSize() != 2 || userDefinedVariables.argSize() != 2
+        || !equationVariables.forAll(v -> userDefinedVariables.contains(v))) {
+      return F.NIL;
+    }
+    IExpr equation = F.NIL;
+    IASTAppendable conditions = F.ListAlloc();
+    for (IExpr part : equationsAndInequations) {
+      if (part.isEqual() && equation.isNIL()) {
+        equation = part;
+      } else if (part.isComparatorFunction() && !part.isEqual()) {
+        conditions.append(part);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (equation.isNIL() || conditions.argSize() == 0) {
+      // a single equation is enumerated by the Diophantine solvers
+      return F.NIL;
+    }
+    IExpr x = equationVariables.arg1();
+    IExpr y = equationVariables.arg2();
+    IExpr polynomial =
+        engine.evaluate(F.Expand(F.Subtract(equation.first(), equation.second())));
+    java.math.BigInteger[] c = QuadraticDiophantine.coefficients(polynomial, x, y, engine);
+    if (c == null) {
+      return F.NIL;
+    }
+    java.util.List<java.math.BigInteger[]> points =
+        QuadraticDiophantine.finiteSolutions(c[0], c[1], c[2], c[3], c[4], c[5], 1000);
+    if (points == null) {
+      return F.NIL;
+    }
+    IASTAppendable result = F.ListAlloc(points.size());
+    for (java.math.BigInteger[] point : points) {
+      engine.checkTimeLimit();
+      if (primes && !(point[0].signum() > 0 && point[0].isProbablePrime(32)
+          && point[1].signum() > 0 && point[1].isProbablePrime(32))) {
+        continue;
+      }
+      IAST rules = F.list(F.Rule(x, F.ZZ(point[0])), F.Rule(y, F.ZZ(point[1])));
+      boolean holds = true;
+      for (IExpr condition : conditions) {
+        IExpr value = engine.evaluate(F.subst(condition, rules));
+        if (value.isFalse()) {
+          holds = false;
+          break;
+        }
+        if (!value.isTrue()) {
+          return F.NIL;
+        }
+      }
+      if (holds) {
+        result.append(rules);
+      }
+    }
+    EvalAttributes.sort(result);
+    if (maximumNumberOfResults > 0 && result.argSize() > maximumNumberOfResults) {
+      return result.copyUntil(maximumNumberOfResults + 1);
+    }
+    return result;
+  }
+
   public static IExpr solveIntegers(final IAST ast, IAST equationVariables,
       IAST userDefinedVariables, int maximumNumberOfResults, ISymbol domain, EvalEngine engine) {
     return solveIntegers(ast, equationVariables, userDefinedVariables, maximumNumberOfResults,
@@ -7011,6 +7090,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         // default search box is an arbitrary answer, so the family is returned in closed form.
         // The engine also proves the absence of a solution from the coefficients themselves,
         // which the constraint solver can only do by exhausting its box.
+        // true if an empty result of the box search below proves nothing
+        boolean emptyUnproved = false;
         IntegerSolveResult exact =
             IntegerReduceEngine.solve(equationsAndInequations, userDefinedVariables, domain);
         switch (exact.kind()) {
@@ -7028,12 +7109,28 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             // the enumeration below
             break;
           case UNSUPPORTED:
+            if (ast.topHead() == S.FindInstance) {
+              // instances need not be all the solutions: the search below may find some, but
+              // finding none in its box doesn't prove that there are none
+              emptyUnproved = true;
+              break;
+            }
             // the condition is integer arithmetic whose solution set was not proved finite.
             // Enumerating a search box would answer a different question, and answering the empty
             // set would be plainly wrong, so the expression stays unevaluated.
             return F.NIL;
           default:
             break;
+        }
+
+        if (domain == S.Integers || domain == S.Primes) {
+          // a quadratic equation in two unknowns with finitely many solutions, which the
+          // conditions filter; a box search can't prove that none of them is left
+          IAST finite = finiteQuadraticSolutions(equationsAndInequations, equationVariables,
+              userDefinedVariables, maximumNumberOfResults, domain == S.Primes, engine);
+          if (finite.isPresent()) {
+            return finite;
+          }
         }
 
         if (ast.topHead() == S.Solve
@@ -7075,7 +7172,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               ChocoConvert.CHOCO_MIN_VALUE, ChocoConvert.CHOCO_MAX_VALUE, engine);
           if (resultList.isPresent()) {
             if (resultList.isEmpty()) {
-              return resultList;
+              return emptyUnproved ? F.NIL : resultList;
             }
             resultList = resultList.copy();
             EvalAttributes.sort((IASTMutable) resultList);
@@ -7087,6 +7184,9 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           IAST resultList = ChocoConvert.integerSolve(equationsAndInequations, equationVariables,
               userDefinedVariables, maximumNumberOfResults, domain, engine);
           if (resultList.isPresent()) {
+            if (resultList.isEmpty() && emptyUnproved) {
+              return F.NIL;
+            }
             EvalAttributes.sort((IASTMutable) resultList);
             return resultList;
           }

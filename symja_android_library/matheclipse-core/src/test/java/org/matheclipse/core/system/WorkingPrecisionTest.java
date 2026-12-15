@@ -24,6 +24,22 @@ public class WorkingPrecisionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
+  public void testNSumLogarithmicDecay() {
+    // terms like 1/(n*Log(n)^2): the tail integral is taken in t == Log(n), no extrapolation of
+    // the partial sums
+    check("Abs(NSum(1/(n*Log(n+1)^2), {n,1,Infinity}) - 3.3877355) < 10^-6", //
+        "True");
+    check("Abs(NSum(1/(n*Log(n+1)^(3/2)), {n,1,Infinity}) - 4.0789312) < 10^-6", //
+        "True");
+    check("Abs(NSum(1/(n*HarmonicNumber(n)^2), {n,1,Infinity}) - 1.8482545) < 10^-6", //
+        "True");
+    // no tail integral with these digits
+    check("NSum(1/(n*HarmonicNumber(n)^2), {n,1,Infinity}, WorkingPrecision->30)", //
+        "NSum(1/(n*HarmonicNumber(n)^2),{n,1,Infinity},WorkingPrecision->30)");
+  }
+
+  @Test
   public void testNSumAlternatingAndFast() {
     check("Abs(NSum((-1)^k/(3*k+1), {k,0,Infinity}, WorkingPrecision->30) - (Pi/(3*Sqrt(3))+Log(2)/3)) < 10^-28", //
         "True");

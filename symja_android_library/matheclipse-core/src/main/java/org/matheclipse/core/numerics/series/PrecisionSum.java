@@ -13,6 +13,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * The value of an infinite series <code>Sum(f(k), {k, a, Infinity})</code> with a given number of
@@ -431,10 +432,17 @@ public final class PrecisionSum {
     if (m < 2) {
       return null;
     }
-    // the j-th correction of a power k^-s at N is about 2 ((2j)/(2 Pi e N))^(2j)
-    double start = 2.0 * m * Math.pow(10.0, (work + 2.0) / (2.0 * m)) / (2.0 * Math.PI * Math.E);
+    // the j-th correction of a power k^-s at N is about 2 ((2j)/(2 Pi e N))^(2j); it has to fall
+    // below the digits of the result, which the last correction is tested against
+    double start =
+        2.0 * m * Math.pow(10.0, (digits + 3.0) / (2.0 * m)) / (2.0 * Math.PI * Math.E);
     long tail = Math.max(lower + PROBE, (long) Math.ceil(start));
     if (tail - lower > MAX_TERMS) {
+      return null;
+    }
+    // the integral first: without it the many terms before the tail are summed for nothing
+    IExpr integral = tailIntegral(tail);
+    if (!integral.isNumber()) {
       return null;
     }
     Apcomplex sum = Apcomplex.ZERO;
@@ -447,10 +455,6 @@ public final class PrecisionSum {
         return null;
       }
       sum = helper.add(sum, t);
-    }
-    IExpr integral = tailIntegral(tail);
-    if (!integral.isNumber()) {
-      return null;
     }
     sum = helper.add(sum, helper.valueOf(((INumber) integral).apcomplexValue()));
     Apcomplex atTail = term(tail);
@@ -490,18 +494,40 @@ public final class PrecisionSum {
       if (symbolic.isPresent()) {
         return symbolic;
       }
-    }
-    IExpr numeric = engine.evalQuiet(F.NIntegrate(function,
-        F.list(variable, F.ZZ(tail), F.CInfinity), F.Rule(S.WorkingPrecision, F.ZZ(work))));
-    if (!numeric.isNumber()) {
+      // x == E^t turns a slow algebraic or logarithmic decay, 1/(x Log(x)^2), into a fast one in
+      // t, 1/t^2, which the numerical integration to infinity resolves
+      ISymbol t = F.Dummy("t");
+      IExpr substituted = F.Times(F.subst(function, x -> x.equals(variable) ? F.Exp(t) : F.NIL),
+          F.Exp(t));
+      IExpr logarithmic = workingPrecisionIntegral(substituted, t, F.Log(F.ZZ(tail)));
+      if (logarithmic.isPresent()) {
+        return logarithmic;
+      }
       return F.NIL;
     }
-    // a numerical integral without the working precision is no tail of the digits of the sum
-    if (numeric.isInexactNumber()
-        && ((INumber) numeric).apcomplexValue().precision() >= digits + 2L) {
+    IExpr numeric = workingPrecisionIntegral(function, variable, F.ZZ(tail));
+    return numeric.isPresent() ? numeric : symbolicTailIntegral(tail);
+  }
+
+  /**
+   * <code>NIntegrate(integrand, {x, from, Infinity})</code> with the working precision.
+   *
+   * @return {@link F#NIL} if the integral has no value with the digits of the sum
+   */
+  private IExpr workingPrecisionIntegral(IExpr integrand, ISymbol x, IExpr from) {
+    IExpr numeric = engine.evalQuiet(F.NIntegrate(integrand, F.list(x, from, F.CInfinity),
+        F.Rule(S.WorkingPrecision, F.ZZ(work))));
+    if (!numeric.isInexactNumber()) {
+      return F.NIL;
+    }
+    // a numerical integral without the working precision is no tail of the digits of the sum; a
+    // machine number is enough for a sum with the digits of a machine number
+    if (((INumber) numeric).apcomplexValue().precision() >= digits + 2L
+        || (digits <= ParserConfig.MACHINE_PRECISION && numeric.isNumber()
+            && !((INumber) numeric).isNaN())) {
       return numeric;
     }
-    return decay < SLOW_DECAY ? F.NIL : symbolicTailIntegral(tail);
+    return F.NIL;
   }
 
   /**

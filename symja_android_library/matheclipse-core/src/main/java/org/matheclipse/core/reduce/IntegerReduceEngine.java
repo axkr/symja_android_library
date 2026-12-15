@@ -226,7 +226,11 @@ public final class IntegerReduceEngine {
       return F.NIL;
     }
     Formula simplified = Presburger.simplify(normalized);
-    // a residue class is written with a generated parameter, the way Mathematica does
+    if (isUnsatisfiable(simplified, request.targets())) {
+      // no integers satisfy x > y && y > x: the answer is False, not a restatement
+      return S.False;
+    }
+    // a residue class is written with a generated parameter
     IExpr parametrized = ResidueClasses.form(simplified, request.targets());
     if (parametrized.isPresent()) {
       return engine.evaluate(parametrized);
@@ -258,7 +262,29 @@ public final class IntegerReduceEngine {
         return system;
       }
     }
-    return FiniteIntegerSolver.solve(request.formula(), request.targets(), domain);
+    IntegerSolveResult finite =
+        FiniteIntegerSolver.solve(request.formula(), request.targets(), domain);
+    if (domain == IntegerDomain.INTEGERS
+        && (finite.is(IntegerSolveResult.Kind.UNSUPPORTED)
+            || finite.is(IntegerSolveResult.Kind.NOT_APPLICABLE))
+        && isUnsatisfiable(request.formula(), request.targets())) {
+      // an unbounded linear system without solutions, as x > y && y > x
+      return IntegerSolveResult.infeasible();
+    }
+    return finite;
+  }
+
+  /**
+   * Test whether no integer values of the targets satisfy a formula of linear integer arithmetic,
+   * whatever the values of its other variables are.
+   *
+   * @return <code>false</code> if the formula has a solution, or if it is outside linear integer
+   *         arithmetic or the elimination of the targets exceeded its budget
+   */
+  private static boolean isUnsatisfiable(Formula formula, List<Variable> targets) {
+    Formula closed = Presburger.eliminateQuantifiers(
+        Formula.quantified(Formula.Kind.EXISTS, new ArrayList<Variable>(targets), formula));
+    return closed != null && closed.isFalse();
   }
 
   /**

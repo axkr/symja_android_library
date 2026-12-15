@@ -155,4 +155,35 @@ public class FindInstanceTest extends ExprEvaluatorTestCase {
     check("FindInstance((w<-1&&w>2)||(w>9&&w<8),w,Reals)", //
         "{}");
   }
+
+  @Test
+  public void testFindInstanceIntegerQuadraticConditions() {
+    // x^2-y^2==n has finitely many integer solutions; the conditions filter them
+    check("FindInstance(x^2-y^2==6 && x>y>=0, {x,y}, Integers, 5)", //
+        "{}");
+    check("FindInstance(x^2-y^2==15 && x>y>=0, {x,y}, Integers, 5)", //
+        "{{x->4,y->1},{x->8,y->7}}");
+    check("Table(Length(FindInstance(x^2-y^2==n && x>y>=0, {x,y}, Integers, 10)), {n,1,10})", //
+        "{1,0,1,1,1,0,1,1,2,0}");
+    check("Solve(x^2-y^2==10 && x>y, {x,y}, Integers)", //
+        "{}");
+    check("FindInstance(x^2-y^2==35 && x>y, {x,y}, Primes, 5)", //
+        "{}");
+    check("Solve(x^2-y^2==40 && x>y, {x,y}, Primes)", //
+        "{{x->7,y->3}}");
+  }
+
+  @Test
+  public void testFindInstanceIntegerInequalities() {
+    // no integers satisfy these unbounded linear systems
+    check("FindInstance(x>y+5 && y>x, {x,y}, Integers)", //
+        "{}");
+    check("Solve(x>=y+2 && y>=x, {x,y}, Integers)", //
+        "{}");
+    // an instance of an unbounded system; a search which finds none proves nothing
+    check("FindInstance(x>2*y, {x,y}, Integers)", //
+        "{{x->0,y->-1}}");
+    check("FindInstance(x>y && y>10^9, {x,y}, Integers)", //
+        "FindInstance(x>y&&y>1000000000,{x,y},Integers)");
+  }
 }

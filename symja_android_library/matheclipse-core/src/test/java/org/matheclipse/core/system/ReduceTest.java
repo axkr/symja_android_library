@@ -2306,4 +2306,14 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     check("Reduce(r == (r*b^4 + r)/(b^4 + 1) && w == (2*w + c*w)/(c + 2), {r, w})", //
         "True");
   }
+
+  @Test
+  public void testReduceIntegersFiniteQuadraticWithConditions() {
+    check("Reduce(x^2-y^2==14 && y>=0, {x,y}, Integers)", //
+        "False");
+    check("Reduce(x^2+3*y^2==28 && x>0 && y>0, {x,y}, Integers)", //
+        "(x==1&&y==3)||(x==4&&y==2)||(x==5&&y==1)");
+    check("Reduce(x>y && y>x+3, {x,y}, Integers)", //
+        "False");
+  }
 }
