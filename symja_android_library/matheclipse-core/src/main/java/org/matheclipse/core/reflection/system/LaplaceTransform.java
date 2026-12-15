@@ -108,6 +108,14 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
         if (floor.isPresent()) {
           return floor;
         }
+        IExpr staircase = laplaceTransformOfStaircase(a1, t, s, engine);
+        if (staircase.isPresent()) {
+          return staircase;
+        }
+        IExpr scaled = laplaceTransformOfScaledArgument(a1, t, s, engine);
+        if (scaled.isPresent()) {
+          return scaled;
+        }
         IExpr special = laplaceTransformOfSpecialFunction(a1, t, s, engine);
         if (special.isPresent()) {
           return special;
@@ -367,7 +375,7 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     }
     IExpr shifted = engine.evaluate(F.subst(rest, t, F.Plus(t, a)));
     IExpr transformed = engine.evaluate(F.LaplaceTransform(shifted, t, s));
-    if (transformed.has(S.LaplaceTransform)) {
+    if (transformed.has(S.LaplaceTransform) && !hasUnspecifiedFunction(rest, t)) {
       return F.NIL;
     }
     return engine.evaluate(F.Times(F.Exp(F.Times(F.CN1, a, s)), transformed));
@@ -599,14 +607,19 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
       IASTMutable r = timesAST.removeAtCopy(indexOfPower);
       // LaplaceTransform(r_ * t_ ^n_, t_, s_Symbol) := (-1)^n * D(LaplaceTransform(r, t, s),
       // {s,n}) /; FreeQ({n,s}, t) && n>0
-      temp = engine.evaluate(F.D(F.LaplaceTransform(r, t, s), F.List(s, n)));
-      if (temp.isAST()) {
-        IAST derivedLaplaceTransform = (IAST) temp;
-        if (derivedLaplaceTransform
-            .isFree(x -> x.isFunctionID(ID.D, ID.Derivative, ID.LaplaceTransform), true)) {
-          return F.Times(F.Power(-1, n), derivedLaplaceTransform);
+      // the transform at s+c, the exponential shift, is differentiated in s
+      IExpr sVariable = shiftedVariable(s);
+      if (sVariable.isPresent()) {
+        temp = engine.evaluate(F.D(F.LaplaceTransform(r, t, s),
+            n.isOne() ? sVariable : F.List(sVariable, n)));
+        if (temp.isAST()) {
+          IAST derivedLaplaceTransform = (IAST) temp;
+          if (derivedLaplaceTransform
+              .isFree(x -> x.isFunctionID(ID.D, ID.Derivative, ID.LaplaceTransform), true)
+              || hasUnspecifiedFunction(r, t)) {
+            return F.Times(F.Power(-1, n), derivedLaplaceTransform);
+          }
         }
-
       }
     }
     // Division-by-t rule: L{f(t)/t} = Integrate(F(u), {u, s, Infinity})
@@ -628,10 +641,402 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
           if (!temp.has(S.Integrate)) {
             return temp;
           }
+        } else if (hasUnspecifiedFunction(remainder, t)) {
+          // the integral of the transform of an unspecified function stays
+          return F.Integrate(innerLT, F.list(u, s, F.CInfinity));
         }
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * A symbol <code>sigma</code> of a transform variable <code>s == sigma + c</code> with
+   * <code>c</code> free of <code>sigma</code>, as the exponential shift writes it. The transform
+   * depends on <code>s</code> only, so the derivative in any such symbol is the derivative in
+   * <code>s</code>; of several symbols the last one is taken.
+   *
+   * @return {@link F#NIL} if <code>s</code> has no such form
+   */
+  @AllowNIL
+  private static IExpr shiftedVariable(IExpr s) {
+    if (s.isSymbol()) {
+      return s;
+    }
+    if (s.isPlus()) {
+      IExpr symbol = F.NIL;
+      for (IExpr term : (IAST) s) {
+        if (term.isSymbol() && !term.isConstantAttribute()) {
+          symbol = term;
+        }
+      }
+      final IExpr sigma = symbol;
+      if (sigma.isPresent()
+          && ((IAST) s).forAll(term -> term == sigma || term.isFree(sigma))) {
+        return sigma;
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * <code>true</code> if <code>expr</code> contains a call in <code>t</code> of a function without
+   * definitions, or of a derivative of one: its transform stays, and the operational rules write
+   * the transform of <code>expr</code> with it.
+   */
+  static boolean hasUnspecifiedFunction(IExpr expr, IExpr t) {
+    return expr.has(x -> unspecifiedFunction(x, t).isPresent(), true);
+  }
+
+  /**
+   * The function symbol <code>f</code> of a call <code>f(u)</code> or
+   * <code>Derivative(n)[f](u)</code> with <code>t</code> in <code>u</code>, where <code>f</code>
+   * has no definitions.
+   *
+   * @return {@link F#NIL} if <code>x</code> is no such call
+   */
+  @AllowNIL
+  private static IExpr unspecifiedFunction(IExpr x, IExpr t) {
+    if (!x.isAST() || x.isFree(t)) {
+      return F.NIL;
+    }
+    IExpr head = x.head();
+    if (head.isAST1() && head.head().isAST(S.Derivative)) {
+      head = head.first();
+    }
+    if (head.isSymbol() && !head.isBuiltInSymbol()) {
+      ISymbol symbol = (ISymbol) head;
+      if (!symbol.hasAssignedSymbolValue() && symbol.getRulesData() == null) {
+        return symbol;
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The transform of a call <code>f(a*t)</code> (or of a derivative of <code>f</code>) of a
+   * function <code>f</code> without definitions, with <code>a</code> free of <code>t</code>:
+   * <code>LaplaceTransform(f(t), t, s/a)/a</code>.
+   *
+   * @return {@link F#NIL} if <code>a1</code> is no such call
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfScaledArgument(IExpr a1, IExpr t, IExpr s,
+      EvalEngine engine) {
+    if (!a1.isAST1() || unspecifiedFunction(a1, t).isNIL()) {
+      return F.NIL;
+    }
+    IExpr argument = a1.first();
+    IExpr a = engine.evaluate(F.Divide(argument, t));
+    if (!a.isFree(t) || a.isOne() || a.isZero()
+        || (a.isNumber() && !a.isPositive())) {
+      return F.NIL;
+    }
+    // also for Derivative(n)[f](a*t), the derivative of f at a*t
+    IAST call = ((IAST) a1).setAtCopy(1, t);
+    return engine.evaluate(
+        F.Divide(F.LaplaceTransform(call, t, F.Divide(s, a)), a));
+  }
+
+  /** The functions which the staircase method writes with <code>Floor</code>. */
+  private static final java.util.Set<IExpr> STAIRCASE_HEADS = java.util.Set.of(S.Floor,
+      S.Ceiling, S.Round, S.IntegerPart, S.FractionalPart, S.Mod, S.SawtoothWave, S.SquareWave,
+      S.TriangleWave);
+
+  /**
+   * The transform of a function built with <code>Floor(c*t+d)</code> and the functions
+   * of {@link #STAIRCASE_HEADS} written with it, where every <code>c &gt; 0</code> and
+   * <code>d</code> is rational, and which is a polynomial in <code>t</code> and the floors
+   * otherwise. With the common period <code>T</code> of the floors, <code>t == k*T + tau</code>
+   * splits the integral into the pieces of one period, on which every floor is <code>c*T*k</code>
+   * plus a constant, and the sums <code>Sum(k^m*z^k, {k, 0, Infinity})</code> with
+   * <code>z == E^(-s*T)</code>. A periodic function is the case without powers of <code>k</code>,
+   * a staircase like <code>Floor(t)</code> one with them.
+   *
+   * @return {@link F#NIL} if <code>a1</code> is no such function
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfStaircase(IExpr a1, IExpr t, IExpr s,
+      EvalEngine engine) {
+    if (!t.isSymbol() || a1.isFree(x -> x.isAST() && STAIRCASE_HEADS.contains(x.head()), true)) {
+      return F.NIL;
+    }
+    IExpr floors = toFloors(a1, t, engine);
+    if (floors.isNIL()) {
+      return F.NIL;
+    }
+    IExpr scaled = laplaceTransformOfScaledStaircase(a1, floors, t, s, engine);
+    if (scaled.isPresent()) {
+      return scaled;
+    }
+    // the floors and their linear arguments {atom, c, d, sign}: the atom is
+    // sign*Floor(c*t+d) with c > 0, a Ceiling(u) of negative slope is -Floor(-u)
+    java.util.List<IExpr[]> floorTerms = new java.util.ArrayList<IExpr[]>();
+    boolean[] valid = {true};
+    F.subst(floors, x -> {
+      if ((x.isAST(S.Floor, 2) || x.isAST(S.Ceiling, 2)) && !x.isFree(t)) {
+        IExpr u = x.first();
+        IExpr c = engine.evaluate(F.Coefficient(u, t, F.C1));
+        IExpr d = engine.evaluate(F.Coefficient(u, t, F.C0));
+        IExpr sign = F.C1;
+        if (x.isAST(S.Ceiling, 2)) {
+          c = engine.evaluate(F.Negate(c));
+          d = engine.evaluate(F.Negate(d));
+          sign = F.CN1;
+        }
+        if (!c.isRational() || !c.isPositive() || !d.isRational()
+            || !engine.evaluate(F.Subtract(u, F.Times(sign, F.Plus(F.Times(c, t), d))))
+                .isZero()) {
+          valid[0] = false;
+        } else if (floorTerms.stream().noneMatch(f -> f[0].equals(x))) {
+          floorTerms.add(new IExpr[] {x, c, d, sign});
+        }
+        return x;
+      }
+      return F.NIL;
+    });
+    if (!valid[0] || floorTerms.isEmpty()) {
+      return F.NIL;
+    }
+    // a polynomial in t and the floors
+    IASTAppendable polynomialVariables = F.ListAlloc(floorTerms.size() + 1);
+    polynomialVariables.append(t);
+    IExpr withSymbols = floors;
+    for (IExpr[] f : floorTerms) {
+      ISymbol symbol = F.Dummy("f");
+      withSymbols = F.subst(withSymbols, f[0], symbol);
+      polynomialVariables.append(symbol);
+    }
+    if (!withSymbols.isPolynomial(polynomialVariables)) {
+      return F.NIL;
+    }
+    // T with c*T an integer for every c
+    org.matheclipse.core.interfaces.IInteger numeratorGCD = F.C0;
+    org.matheclipse.core.interfaces.IInteger denominatorLCM = F.C1;
+    for (IExpr[] f : floorTerms) {
+      org.matheclipse.core.interfaces.IRational c = (org.matheclipse.core.interfaces.IRational) f[1];
+      numeratorGCD = numeratorGCD.gcd(c.numerator());
+      denominatorLCM = denominatorLCM.lcm(c.denominator());
+    }
+    final IExpr period = F.QQ(denominatorLCM, numeratorGCD);
+    // the points in [0, T) where a floor jumps
+    java.util.TreeSet<IExpr> cuts = new java.util.TreeSet<IExpr>();
+    cuts.add(F.C0);
+    cuts.add(period);
+    for (IExpr[] f : floorTerms) {
+      IExpr c = f[1];
+      IExpr d = f[2];
+      // tau == (m - d)/c for the integers m in (d, c*T + d)
+      IExpr first = engine.evaluate(F.Floor(d));
+      IExpr last = engine.evaluate(F.Plus(F.Times(c, period), d));
+      for (IExpr m = engine.evaluate(F.Plus(first, F.C1)); engine.evaluate(F.Less(m, last))
+          .isTrue(); m = engine.evaluate(F.Plus(m, F.C1))) {
+        engine.checkTimeLimit();
+        cuts.add(engine.evaluate(F.Divide(F.Subtract(m, d), c)));
+        if (cuts.size() > 64) {
+          return F.NIL;
+        }
+      }
+    }
+    final ISymbol k = F.Dummy("k");
+    final ISymbol tau = F.Dummy("tau");
+    // the integral over one period of the terms k^m
+    java.util.Map<Integer, IASTAppendable> integrals = new java.util.TreeMap<Integer, IASTAppendable>();
+    IExpr[] points = cuts.toArray(new IExpr[0]);
+    for (int j = 0; j + 1 < points.length; j++) {
+      IExpr lo = points[j];
+      IExpr hi = points[j + 1];
+      IExpr mid = engine.evaluate(F.Divide(F.Plus(lo, hi), F.C2));
+      IExpr piece = floors;
+      for (IExpr[] f : floorTerms) {
+        IExpr value = engine.evaluate(F.Floor(F.Plus(F.Times(f[1], mid), f[2])));
+        piece = F.subst(piece, f[0],
+            F.Times(f[3], F.Plus(F.Times(f[1], period, k), value)));
+      }
+      piece = engine.evaluate(F.Expand(F.subst(piece, t, F.Plus(F.Times(k, period), tau))));
+      IExpr coefficients = engine.evaluate(F.CoefficientList(piece, k));
+      if (!coefficients.isList()) {
+        return F.NIL;
+      }
+      for (int m = 1; m <= coefficients.argSize(); m++) {
+        IExpr q = coefficients.get(m);
+        if (q.isZero()) {
+          continue;
+        }
+        IExpr integral = engine.evaluate(F.Integrate(
+            F.Times(q, F.Exp(F.Times(F.CN1, s, tau))), F.list(tau, lo, hi)));
+        if (integral.has(S.Integrate, true)) {
+          return F.NIL;
+        }
+        integrals.computeIfAbsent(m - 1, key -> F.PlusAlloc(8)).append(integral);
+      }
+    }
+    // Sum(k^m*z^k, {k,0,Infinity}) with z == E^(-s*T): (z*D(#, z))^m applied to 1/(1-z)
+    final ISymbol z = F.Dummy("z");
+    IExpr powerSum = F.Power(F.Subtract(F.C1, z), F.CN1);
+    IASTAppendable result = F.PlusAlloc(integrals.size());
+    int order = 0;
+    for (java.util.Map.Entry<Integer, IASTAppendable> entry : integrals.entrySet()) {
+      while (order < entry.getKey()) {
+        powerSum = engine.evaluate(F.Together(F.Times(z, F.D(powerSum, z))));
+        order++;
+      }
+      result.append(F.Times(entry.getValue().oneIdentity0(), powerSum));
+    }
+    IExpr transform = F.subst(result.oneIdentity0(), z, F.Exp(F.Times(F.CN1, s, period)));
+    transform = engine.evaluate(F.Together(transform));
+    // a rational function in w == E^(s/n): cancelled there
+    org.matheclipse.core.interfaces.IInteger n = denominatorLCM;
+    for (IExpr cut : points) {
+      n = n.lcm(((org.matheclipse.core.interfaces.IRational) cut).denominator());
+    }
+    final IExpr nExpr = n;
+    final ISymbol w = F.Dummy("w");
+    IExpr inW = F.subst(transform, x -> {
+      if (x.isPower() && x.base().isE()) {
+        IExpr c = engine.evaluate(F.Divide(x.exponent(), s));
+        if (c.isRational()) {
+          return F.Power(w, engine.evaluate(F.Times(c, nExpr)));
+        }
+      }
+      return F.NIL;
+    });
+    if (inW.has(x -> x.isPower() && x.base().isE() && !x.isFree(s), true)) {
+      return transform;
+    }
+    IExpr cancelled = engine.evaluate(F.Cancel(F.Together(inW)));
+    return engine.evaluate(F.subst(cancelled, w, F.Exp(F.Divide(s, nExpr))));
+  }
+
+  /**
+   * The transform of a staircase function whose floors <code>Floor(c*t+d)</code> have slopes
+   * <code>c</code> which are rational multiples of one irrational number <code>r &gt; 0</code>:
+   * <code>LaplaceTransform(f(t/r), t, s/r)/r</code> with rational slopes.
+   *
+   * @return {@link F#NIL} if every slope is rational or the slopes have no such common factor
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfScaledStaircase(IExpr a1, IExpr floors, IExpr t,
+      IExpr s, EvalEngine engine) {
+    java.util.List<IExpr> slopes = floorSlopes(floors, t, engine);
+    IExpr r = F.NIL;
+    for (IExpr c : slopes) {
+      if (!c.isRational()) {
+        r = c;
+        break;
+      }
+    }
+    if (r.isNIL() || !r.isRealResult() || !engine.evaluate(F.Positive(r)).isTrue()) {
+      return F.NIL;
+    }
+    final IExpr factor = r;
+    if (!slopes.stream()
+        .allMatch(c -> engine.evaluate(F.Divide(c, factor)).isRational())) {
+      return F.NIL;
+    }
+    IExpr substituted = engine.evaluate(F.subst(a1, t, F.Divide(t, r)));
+    return engine.evaluate(F.Divide(F.LaplaceTransform(substituted, t, F.Divide(s, r)), r));
+  }
+
+  /**
+   * The slopes of the floors of <code>floors</code>, of a <code>Ceiling(u)</code> the slope of
+   * <code>Floor(-u)</code>.
+   */
+  private static java.util.List<IExpr> floorSlopes(IExpr floors, IExpr t, EvalEngine engine) {
+    java.util.List<IExpr> slopes = new java.util.ArrayList<IExpr>();
+    F.subst(floors, x -> {
+      if ((x.isAST(S.Floor, 2) || x.isAST(S.Ceiling, 2)) && !x.isFree(t)) {
+        IExpr c = engine.evaluate(F.Coefficient(x.first(), t, F.C1));
+        slopes.add(x.isAST(S.Ceiling, 2) ? engine.evaluate(F.Negate(c)) : c);
+        return x;
+      }
+      return F.NIL;
+    });
+    return slopes;
+  }
+
+  /**
+   * <code>expr</code> with the functions of {@link #STAIRCASE_HEADS} of a linear argument
+   * <code>u == c*t + d</code> written with <code>Floor(c*t+d)</code>, <code>c &gt; 0</code>, or
+   * with <code>Ceiling(c*t+d) == -Floor(-c*t-d)</code>, <code>c &lt; 0</code>; equal for
+   * <code>t &gt; 0</code> but at the jumps, which the integral does not see.
+   * <code>IntegerPart</code> and <code>FractionalPart</code> need <code>d &gt;= 0</code>, where they
+   * agree with the floor.
+   *
+   * @return {@link F#NIL} if one of them has another argument
+   */
+  @AllowNIL
+  private static IExpr toFloors(IExpr expr, IExpr t, EvalEngine engine) {
+    boolean[] valid = {true};
+    IExpr result = F.subst(expr, x -> {
+      if (!valid[0] || !x.isAST() || x.isFree(t) || !STAIRCASE_HEADS.contains(x.head())) {
+        return F.NIL;
+      }
+      IExpr u = x.first();
+      if (x.isAST(S.Floor, 2) || x.isAST(S.Ceiling, 2)) {
+        IExpr slope = engine.evaluate(F.Coefficient(u, t, F.C1));
+        if (slope.isNegativeResult()) {
+          // a Ceiling of negative slope is a floor -Floor(-u); Floor(u) == Ceiling(u)-1 but at the
+          // jumps
+          return x.isAST(S.Floor, 2) ? F.Subtract(F.Ceiling(u), F.C1) : F.NIL;
+        }
+        if (x.isAST(S.Floor, 2)) {
+          return F.NIL;
+        }
+        return F.Plus(F.Floor(u), F.C1);
+      }
+      if (x.isAST(S.Mod, 3)) {
+        IExpr m = x.second();
+        if (!m.isRational() || !m.isPositive()) {
+          valid[0] = false;
+          return F.NIL;
+        }
+        // u - m*Floor(u/m)
+        IExpr inner = toFloors(u, t, engine);
+        if (inner.isNIL()) {
+          valid[0] = false;
+          return F.NIL;
+        }
+        return F.Subtract(inner, F.Times(m, F.Floor(F.Divide(inner, m))));
+      }
+      if (!x.isAST1()) {
+        valid[0] = false;
+        return F.NIL;
+      }
+      IExpr d = engine.evaluate(F.Coefficient(u, t, F.C0));
+      int id = x.headID();
+      if (!d.isRational()
+          || (d.isNegative() && (id == ID.IntegerPart || id == ID.FractionalPart))) {
+        valid[0] = false;
+        return F.NIL;
+      }
+      switch (id) {
+        case ID.Round:
+          return F.Floor(F.Plus(u, F.C1D2));
+        case ID.IntegerPart:
+          return F.Floor(u);
+        case ID.FractionalPart:
+        case ID.SawtoothWave:
+          return F.Subtract(u, F.Floor(u));
+        case ID.SquareWave:
+          // 1 on the first half of a period, -1 on the second
+          return F.Plus(F.C1, F.Times(F.CN2, F.Floor(F.Times(F.C2, u))),
+              F.Times(F.C4, F.Floor(u)));
+        case ID.TriangleWave: {
+          // f == u - Floor(u): 4*f, 2-4*f, 4*f-4 on the quarters 1, 2-3, 4 of a period
+          IExpr f = F.Subtract(u, F.Floor(u));
+          IExpr fromFirstQuarter = F.Subtract(F.Floor(F.Plus(u, F.C3D4)), F.Floor(u));
+          IExpr fromLastQuarter = F.Subtract(F.Floor(F.Plus(u, F.C1D4)), F.Floor(u));
+          return F.Plus(F.Times(F.C4, f),
+              F.Times(F.Subtract(F.C2, F.Times(F.C8, f)), fromFirstQuarter),
+              F.Times(F.Plus(F.ZZ(-6), F.Times(F.C8, f)), fromLastQuarter));
+        }
+        default:
+          valid[0] = false;
+          return F.NIL;
+      }
+    });
+    return valid[0] ? engine.evaluate(result) : F.NIL;
   }
 
   /**

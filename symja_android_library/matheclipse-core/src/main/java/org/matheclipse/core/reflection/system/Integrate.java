@@ -815,6 +815,22 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
         return engine.evaluate(sum);
       }
+      if (arg1 instanceof ASTSeriesData && arg2.isList3()
+          && ((ASTSeriesData) arg1).expansionVariable().equals(arg2.first())) {
+        // a definite integral of a series over its variable: the integral of its polynomial part
+        IASTMutable integral = originalAST.copy();
+        integral.set(1, ((ASTSeriesData) arg1).normal(false));
+        integral.set(2, arg2);
+        return engine.evaluate(integral);
+      }
+      if (arg1 instanceof ASTSeriesData && arg2.isList3() && arg2.first().isVariable()) {
+        // a definite integral of a series over another variable: integrate each coefficient
+        IExpr integral =
+            integrateSeriesCoefficients((ASTSeriesData) arg1, (IAST) arg2, engine);
+        if (integral.isPresent()) {
+          return integral;
+        }
+      }
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {
@@ -841,6 +857,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           if (derivative != null && derivative[2] != null && derivative[2].isAST1()
               && derivative[2].first().equals(xList.arg1()) //
               && derivative[1].isAST1() && derivative[1].first().isSymbol()) {
+            return F.NIL;
+          }
+          if (isInertTransform(arg1, xList.arg1())) {
+            // an integral transform which stayed unevaluated is an unknown function of its
+            // variable, like f(x)
             return F.NIL;
           }
           // Integrate(c, {x,a,b}) for an infinite constant c is c*(b-a). The generic route cannot
@@ -5097,6 +5118,65 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     final IASTMutable lowered = orders.copy();
     lowered.set(position, orders.get(position).dec());
     return call.apply(F.unaryAST1(lowered, function.first()));
+  }
+
+  /**
+   * The definite integral over <code>{y, a, b}</code> of a series in a variable other than
+   * <code>y</code>, coefficient by coefficient.
+   *
+   * @return {@link F#NIL} if the series depends on <code>y</code> through its variable, its point
+   *         or the limits, or if a coefficient can't be integrated
+   */
+  @AllowNIL
+  private static IExpr integrateSeriesCoefficients(ASTSeriesData series, IAST yList,
+      EvalEngine engine) {
+    IExpr y = yList.arg1();
+    IExpr x = series.expansionVariable();
+    if (x.equals(y) || !x.isFree(y) || !series.expansionPoint().isFree(y)
+        || !yList.arg2().isFree(x) || !yList.arg3().isFree(x)) {
+      return F.NIL;
+    }
+    int truncate = series.truncateOrder();
+    ASTSeriesData result = new ASTSeriesData(x, series.expansionPoint(), truncate, truncate,
+        series.puiseuxDenominator());
+    for (int k = series.minExponent(); k < series.exponentBound(); k++) {
+      IExpr c = series.coefficient(k);
+      if (!c.isZero()) {
+        IExpr integral = engine.evaluate(F.Integrate(c, yList));
+        if (!integral.isFreeAST(S.Integrate)) {
+          return F.NIL;
+        }
+        result.setCoeff(k, integral);
+      }
+    }
+    return result;
+  }
+
+  /** The integral transforms whose unevaluated form is an unknown function of their variable. */
+  private static final java.util.Set<IExpr> INERT_TRANSFORMS = java.util.Set.of(
+      S.LaplaceTransform, S.InverseLaplaceTransform, S.FourierTransform,
+      S.InverseFourierTransform, S.FourierSinTransform, S.FourierCosTransform, S.ZTransform,
+      S.InverseZTransform, S.MellinTransform, S.InverseMellinTransform);
+
+  /**
+   * <code>true</code> if <code>integrand</code> is an unevaluated integral transform with
+   * <code>x</code> in its arguments, or such a transform times factors free of <code>x</code>.
+   */
+  private static boolean isInertTransform(IExpr integrand, IExpr x) {
+    IExpr transform = integrand;
+    if (integrand.isTimes()) {
+      transform = F.NIL;
+      for (IExpr factor : (IAST) integrand) {
+        if (!factor.isFree(x)) {
+          if (transform.isPresent()) {
+            return false;
+          }
+          transform = factor;
+        }
+      }
+    }
+    return transform.isAST() && INERT_TRANSFORMS.contains(transform.head())
+        && !transform.isFree(x);
   }
 
   /**

@@ -1645,16 +1645,34 @@ public final class Programming {
         // Indexed(a, {i,j}) is the component representation of a symbolic array and stays as it is
         return F.NIL;
       }
-      int[] positions = arg2.toIntVector();
-      if (positions != null) {
-        // the component of a list or an association; the arguments of another expression aren't
-        // its components: Indexed(f(x, y), {1}) stays until f(x, y) evaluates to a list
-        if (arg1.isList() || arg1.isAssociation()) {
-          try {
-            return ((IAST) arg1).getPart(positions);
-          } catch (IndexOutOfBoundsException ex) {
-            // ex.printStackTrace();
+      if (arg1.isList()) {
+        // the integer indices are applied one at a time while the expression is a list:
+        // Indexed({{a, b}, c}, {1, All}) is Indexed({a, b}, {All}); the arguments of another
+        // expression or the values of an association aren't components
+        IExpr part = arg1;
+        int used = 0;
+        while (part.isList() && used < arg2.argSize()) {
+          IExpr index = arg2.getAt(used + 1);
+          if (index.isNumber() && !index.isInteger() || index.isZero()) {
+            // The index `1` is not a nonzero integer.
+            return Errors.printMessage(S.Indexed, "ind", F.list(index), engine);
           }
+          if (!index.isInteger()) {
+            break;
+          }
+          int i = index.toIntDefault();
+          if (F.isNotPresent(i) || Math.abs(i) > part.argSize()) {
+            // Part `1` of `2` does not exist.
+            return Errors.printMessage(S.Indexed, "partw", F.list(index, part), engine);
+          }
+          part = ((IAST) part).get(i > 0 ? i : part.size() + i);
+          used++;
+        }
+        if (used == arg2.argSize()) {
+          return part;
+        }
+        if (used > 0) {
+          return F.binaryAST2(S.Indexed, part, ((IAST) arg2).subList(used + 1));
         }
       }
       return F.NIL;

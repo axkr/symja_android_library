@@ -1288,6 +1288,36 @@ public class TeXFormFactory {
     }
   }
 
+  /**
+   * <code>Indexed(x, {i, j})</code> of a symbol <code>x</code> as <code>x_{i&#92;, j}</code>, a
+   * single one-character index without braces.
+   */
+  private static final class Indexed extends AbstractTeXConverter {
+    @Override
+    public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
+      if (f.size() != 3 || !f.arg1().isSymbol() || !f.arg2().isList()
+          || f.arg2().argSize() == 0) {
+        return false;
+      }
+      StringBuilder subscript = new StringBuilder();
+      IAST indices = (IAST) f.arg2();
+      for (int i = 1; i < indices.size(); i++) {
+        fFactory.convertInternal(subscript, indices.get(i), 0, NO_PLUS_CALL);
+        if (i < indices.argSize()) {
+          subscript.append("\\, ");
+        }
+      }
+      fFactory.convertInternal(buffer, f.arg1(), precedence, NO_PLUS_CALL);
+      buffer.append('_');
+      if (subscript.length() == 1) {
+        buffer.append(subscript);
+      } else {
+        buffer.append('{').append(subscript).append('}');
+      }
+      return true;
+    }
+  }
+
   private static final class Subscript extends AbstractTeXConverter {
     @Override
     public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
@@ -2882,6 +2912,7 @@ public class TeXFormFactory {
     initTeXConverter(S.Row, new Row());
     initTeXConverter(S.Style, new Style());
     initTeXConverter(S.Subscript, new Subscript());
+    initTeXConverter(S.Indexed, new Indexed());
     initTeXConverter(S.C, new C());
     initTeXConverter(S.Subsuperscript, new Subsuperscript());
     initTeXConverter(S.Underscript, new Underscript());

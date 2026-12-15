@@ -627,6 +627,18 @@ public final class PlusOp {
                   numberValue = arg;
                   return F.NIL;
                 }
+                if (numberValue instanceof ASTSeriesData) {
+                  // series in different variables nest; about different points they stay apart
+                  ASTSeriesData sum =
+                      ((ASTSeriesData) arg).combineSeries((ASTSeriesData) numberValue, false);
+                  if (sum == null) {
+                    addMerge(arg, F.C1);
+                    return F.NIL;
+                  }
+                  numberValue = sum;
+                  evaled = true;
+                  return F.NIL;
+                }
                 numberValue = ((ASTSeriesData) arg).plus(numberValue);
                 evaled = true;
                 return F.NIL;

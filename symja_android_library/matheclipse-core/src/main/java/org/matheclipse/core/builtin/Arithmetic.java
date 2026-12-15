@@ -4185,6 +4185,14 @@ public final class Arithmetic {
               return IntervalDataSym.power((IAST) base, (IAST) exponent);
             }
           } else if (base instanceof ASTSeriesData) {
+            IExpr emptyPower = ((ASTSeriesData) base).powerOfEmptySeries(exponent);
+            if (emptyPower.isPresent()) {
+              return emptyPower;
+            }
+            if (((ASTSeriesData) base).isEmptySeries() && exponent.isRational()) {
+              // the order of the power doesn't fit an int
+              return F.NIL;
+            }
             int exp = exponent.toIntDefault();
             if (exp == 0 && exponent.isInteger()) {
               // the exact 1, not the series 1+O(x)^n; a machine 0.0 isn't an exact exponent

@@ -91,11 +91,29 @@ public class PredicateFunctions {
 
   /**
    * Is <code>expr</code> free of the values which signal a failed computation:
-   * <code>Indeterminate</code> and the infinities?
+   * <code>Indeterminate</code>, the infinities, <code>$Failed</code>, <code>Overflow()</code> and
+   * <code>Underflow()</code>? Heads and held parts are searched too, the values of an association
+   * are not.
    */
   private static boolean isExceptionFree(IExpr expr) {
-    return expr.isFree(x -> x == S.Indeterminate || x == S.Infinity || x == S.ComplexInfinity
-        || x.isAST(S.DirectedInfinity), true);
+    if (expr.isAssociation()) {
+      return true;
+    }
+    if (expr == S.Indeterminate || expr == S.Infinity || expr == S.ComplexInfinity
+        || expr == S.$Failed
+        || expr.isAST(S.DirectedInfinity) || expr.isOverflow()
+        || expr.isUnderflow()) {
+      return false;
+    }
+    if (expr.isAST()) {
+      IAST ast = (IAST) expr;
+      for (int i = 0; i < ast.size(); i++) {
+        if (!isExceptionFree(ast.get(i))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private static boolean isPatternFree(IExpr expr) {

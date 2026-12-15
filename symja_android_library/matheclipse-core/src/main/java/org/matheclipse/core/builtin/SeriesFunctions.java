@@ -1114,7 +1114,8 @@ public class SeriesFunctions {
       if (ast.isAST2()) {
         // O(x, x0) is O(x - x0)
         IExpr x0 = ast.arg2();
-        if (arg1.isVariable() && x0.isFree(arg1) && !x0.isInfinite()) {
+        if (arg1.isVariable() && x0.isFree(arg1) && (!x0.isInfinite() || x0.isInfinity())) {
+          // at Infinity a series in 1/x
           return new ASTSeriesData(arg1, x0, 1, 1, 1);
         }
         return F.NIL;
@@ -4603,6 +4604,10 @@ public class SeriesFunctions {
             return composed;
           }
           // ASTSeriesData.evaluate() prints the message
+        }
+        if (coefficients.forAll(c -> c.isZero())) {
+          // no coefficient is left, also of inexact zeros: the series is only its order
+          return new ASTSeriesData(x, x0, truncate, truncate, denominator);
         }
         return new ASTSeriesData(x, x0, coefficients, nMin, truncate, denominator);
       }

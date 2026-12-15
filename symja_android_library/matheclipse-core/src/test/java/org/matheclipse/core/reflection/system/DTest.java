@@ -59,17 +59,13 @@ public class DTest extends ExprEvaluatorTestCase {
         "D(ZTransform(f(n),n,z),{z,2})");
     check("D(ZTransform(f(a), n, z), {z, 2})", //
         "(-2/(1-z)^2+(-2*z)/(1-z)^3)*f(a)");
-    // TODO
+    // the transform of n^k*f(n) applies -z*D(#, z) k times
     check("ZTransform((1+n)^2*f(n),n,z)", //
-        "-2*z*D(ZTransform(f(n),n,z),z)+ZTransform(f(n),n,z)+z*(D(ZTransform(f(n),n,z),z)+z*(Derivative(\n"
-            + "0,1)[D][ZTransform(f(n),n,z),z]+D(ZTransform(f(n),n,z),z)*Derivative(1,0)[D][ZTransform(f(n),n,z),z]))");
-    // TODO
+        "-2*z*D(ZTransform(f(n),n,z),z)+z*(D(ZTransform(f(n),n,z),z)+z*D(ZTransform(f(n),n,z),{z,\n"
+            + "2}))+ZTransform(f(n),n,z)");
     check("ZTransform(n^3*f(n),n,z)", //
-        "-z*(D(ZTransform(f(n),n,z),z)+3*z*Derivative(0,1)[D][ZTransform(f(n),n,z),z]+z^2*Derivative(\n"
-            + "0,2)[D][ZTransform(f(n),n,z),z]+3*z*D(ZTransform(f(n),n,z),z)*Derivative(1,0)[D][ZTransform(f(n),n,z),z]+z^\n"
-            + "2*Derivative(0,1)[D][ZTransform(f(n),n,z),z]*Derivative(1,0)[D][ZTransform(f(n),n,z),z]+z^\n"
-            + "2*D(ZTransform(f(n),n,z),z)*Derivative(1,0)[D][ZTransform(f(n),n,z),z]^2+2*z^2*D(ZTransform(f(n),n,z),z)*Derivative(\n"
-            + "1,1)[D][ZTransform(f(n),n,z),z]+z^2*D(ZTransform(f(n),n,z),z)^2*Derivative(2,0)[D][ZTransform(f(n),n,z),z])");
+        "-z*(D(ZTransform(f(n),n,z),z)+3*z*D(ZTransform(f(n),n,z),{z,2})+z^2*D(ZTransform(f(n),n,z),{z,\n"
+            + "3}))");
   }
 
 

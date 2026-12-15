@@ -268,6 +268,16 @@ public class D extends AbstractFunctionOptionEvaluator {
           || id == ID.InverseZTransform) {
         return F.NIL;
       }
+      if (id == ID.D && ast.isAST2() && ast.arg1().isFree(y -> y.isAST(S.D), true)) {
+        // a derivative which stays, like D(LaplaceTransform(f(t),t,s),s): the orders add
+        IExpr spec = ast.arg2();
+        if (spec.equals(x)) {
+          return F.D(ast.arg1(), F.list(x, F.C2));
+        }
+        if (spec.isList2() && spec.first().equals(x) && spec.second().isInteger()) {
+          return F.D(ast.arg1(), F.list(x, spec.second().inc()));
+        }
+      }
       if ((id == ID.WeierstrassP || id == ID.WeierstrassPPrime || id == ID.WeierstrassSigma
           || id == ID.WeierstrassZeta) && ast.isAST2() && ast.arg2().isList()
           && ast.arg2().isFree(x)) {
@@ -483,8 +493,17 @@ public class D extends AbstractFunctionOptionEvaluator {
         return S.Indeterminate;
       }
       if (ast.size() > 3) {
-        // reduce arguments by folding D[fxy, x, y] to D[ D[fxy, x], y] ...
-        return ast.foldLeft((x, y) -> engine.evaluateNIL(F.D(x, y)), fx, 2);
+        // reduce arguments by folding D[fxy, x, y] to D[ D[fxy, x], y] ...; a step which stays,
+        // like D(LaplaceTransform(f(t),t,s),s), is differentiated further as it is
+        IExpr result = fx;
+        boolean changed = false;
+        for (int i = 2; i < ast.size(); i++) {
+          IAST step = F.D(result, ast.get(i));
+          IExpr evaluated = engine.evaluateNIL(step);
+          changed |= evaluated.isPresent();
+          result = evaluated.orElse(step);
+        }
+        return changed ? result : F.NIL;
       }
       IExpr x = ast.arg2();
       if (fx.isAST(S.Equal) || fx.isRuleAST()) {

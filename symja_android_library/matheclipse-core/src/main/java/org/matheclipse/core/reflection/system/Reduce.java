@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -6535,6 +6536,14 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
           return parts;
         }
       }
+      if (domain == S.Complexes && elementDomains.isEmpty()) {
+        // a variable which occurs in inequalities only inside a non-algebraic function stays
+        // complex: the function value is the real quantity
+        IExpr standIn = reduceRealStandIns(arg1, vars, engine);
+        if (standIn.isPresent()) {
+          return standIn;
+        }
+      }
       IExpr rationalSplit = splitRationalRelations(arg1, vars, engine);
       if (rationalSplit.isPresent()) {
         if (rationalSplit.isTrue() || rationalSplit.isFalse()) {
@@ -10467,6 +10476,178 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return value;
+  }
+
+  /**
+   * The inverse functions whose value is real only for a real argument: an inequality between
+   * their values makes the argument real as well.
+   */
+  private static final Set<IExpr> REAL_ARGUMENT_FUNCTIONS = Set.of(S.Log, S.ArcTan, S.ArcCot,
+      S.ArcSinh, S.ArcSin, S.ArcCos, S.ArcTanh, S.ArcCoth, S.ArcCosh, S.ArcSec, S.ArcCsc);
+
+  /**
+   * Test if <code>variable</code> occurs in <code>expr</code> as a real quantity of an inequality:
+   * through sums, products and numeric powers, or as the argument of a function in
+   * {@link #REAL_ARGUMENT_FUNCTIONS}.
+   */
+  private static boolean occursAsRealQuantity(IExpr expr, IExpr variable) {
+    if (expr.equals(variable)) {
+      return true;
+    }
+    if (expr.isFree(variable) || !expr.isAST()) {
+      return false;
+    }
+    if (expr.isPower()) {
+      return expr.exponent().isRational() && occursAsRealQuantity(expr.base(), variable);
+    }
+    IAST ast = (IAST) expr;
+    if (expr.isPlus() || expr.isTimes() || expr.isComparatorFunction()
+        || expr.isAST(S.Inequality) || (ast.isAST1() && REAL_ARGUMENT_FUNCTIONS.contains(ast.head()))) {
+      return ast.exists(arg -> occursAsRealQuantity(arg, variable));
+    }
+    return false;
+  }
+
+  /**
+   * Reduce a condition over the default domain in which some variable occurs only in inequalities,
+   * and there only inside non-algebraic subterms such as <code>E^x</code> or <code>Sin(x)</code>:
+   * such a variable is complex, and each subterm containing it is a real quantity. The subterms
+   * are replaced by real stand-ins, the condition is reduced over the reals, and the subterms are
+   * put back. An inequality of the result is a condition on real quantities; a subterm which no
+   * inequality of the result contains gets the condition that it is real. <code>Sin(x)&gt;2</code>
+   * holds for a complex <code>x</code> like <code>Pi/2+I*ArcCosh(3)</code>.
+   *
+   * @return {@link F#NIL} if no variable occurs that way, or the reduction over the reals fails
+   */
+  @AllowNIL
+  private static IExpr reduceRealStandIns(IExpr condition, IAST vars, EvalEngine engine) {
+    if (!condition.isFree(x -> x.isAST(S.ForAll) || x.isAST(S.Exists) || x.isAST(S.Element)
+        || x.isAST(S.NotElement), true)) {
+      return F.NIL;
+    }
+    List<IExpr> inequalities = new ArrayList<IExpr>();
+    List<IExpr> others = new ArrayList<IExpr>();
+    if (!collectRelations(condition, inequalities, others)) {
+      return F.NIL;
+    }
+    IASTAppendable complexVars = F.ListAlloc(vars.argSize());
+    for (IExpr variable : vars) {
+      if (!variable.isVariable() || others.stream().anyMatch(r -> !r.isFree(variable))) {
+        continue;
+      }
+      boolean occurs = false;
+      boolean real = false;
+      for (IExpr inequality : inequalities) {
+        if (!inequality.isFree(variable)) {
+          occurs = true;
+          if (occursAsRealQuantity(inequality, variable)) {
+            real = true;
+            break;
+          }
+        }
+      }
+      if (occurs && !real) {
+        complexVars.append(variable);
+      }
+    }
+    if (complexVars.isEmpty()) {
+      return F.NIL;
+    }
+    if (condition.isOr()) {
+      // each disjunct needs only its own subterms to be real
+      IASTAppendable disjuncts = F.ast(S.Or, condition.argSize());
+      for (IExpr disjunct : (IAST) condition) {
+        IExpr reducedDisjunct = engine.evaluate(F.Reduce(disjunct, vars));
+        if (!reducedDisjunct.isFree(S.Reduce, true)) {
+          return F.NIL;
+        }
+        disjuncts.append(reducedDisjunct);
+      }
+      return engine.evaluate(disjuncts);
+    }
+    if (!condition.isFree(x -> x.isFunctionID(ID.Or, ID.Not, ID.Xor, ID.Implies)
+        && complexVars.exists(v -> !x.isFree(v)), true)) {
+      // the subterms of a nested disjunction or a negation need not all be real
+      return F.NIL;
+    }
+    Map<IExpr, IExpr> standIns = new LinkedHashMap<IExpr, IExpr>();
+    IExpr realCondition = replaceStandIns(condition, complexVars, standIns);
+    IASTAppendable realVars = F.ListAlloc(vars.argSize() + standIns.size());
+    for (IExpr variable : vars) {
+      if (!complexVars.exists(v -> v.equals(variable))) {
+        realVars.append(variable);
+      }
+    }
+    standIns.values().forEach(realVars::append);
+    IExpr reduced = engine.evaluate(F.Reduce(realCondition, realVars, S.Reals));
+    if (!reduced.isFree(S.Reduce, true)) {
+      return F.NIL;
+    }
+    if (reduced.isFalse()) {
+      return S.False;
+    }
+    Map<IExpr, IExpr> back = new HashMap<IExpr, IExpr>();
+    standIns.forEach((subterm, standIn) -> back.put(standIn, subterm));
+    IExpr substituted = reduced.isTrue() ? S.True : F.subst(reduced, back);
+    List<IExpr> resultInequalities = new ArrayList<IExpr>();
+    collectRelations(substituted, resultInequalities, new ArrayList<IExpr>());
+    IASTAppendable result = F.ast(S.And, standIns.size() + 1);
+    for (IExpr subterm : standIns.keySet()) {
+      // an inequality is a condition on real quantities, so only a subterm which no inequality
+      // contains needs its own condition
+      if (resultInequalities.stream().allMatch(inequality -> inequality.isFree(subterm))) {
+        result.append(F.Element(subterm, S.Reals));
+      }
+    }
+    if (!substituted.isTrue()) {
+      result.append(substituted);
+    }
+    return result.isEmpty() ? S.True : result.oneIdentity1();
+  }
+
+  /**
+   * Collect the inequalities and the other relations of a logical combination of relations.
+   *
+   * @return <code>false</code> if a part isn't a relation or a logical combination of them
+   */
+  private static boolean collectRelations(IExpr expr, List<IExpr> inequalities,
+      List<IExpr> others) {
+    if (expr.isFunctionID(ID.And, ID.Or, ID.Not, ID.Xor, ID.Implies)) {
+      for (IExpr arg : (IAST) expr) {
+        if (!collectRelations(arg, inequalities, others)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (expr.isFunctionID(ID.Less, ID.LessEqual, ID.Greater, ID.GreaterEqual, ID.Inequality)) {
+      inequalities.add(expr);
+      return true;
+    }
+    if (expr.isTrue() || expr.isFalse()) {
+      return true;
+    }
+    others.add(expr);
+    return true;
+  }
+
+  /**
+   * Replace every maximal subterm which contains one of <code>complexVars</code> and is no sum,
+   * product or numeric power by a real stand-in variable.
+   *
+   * @param standIns the stand-in of each subterm, updated in place
+   */
+  private static IExpr replaceStandIns(IExpr expr, IAST complexVars, Map<IExpr, IExpr> standIns) {
+    if (!expr.isAST() || complexVars.forAll(v -> expr.isFree(v))) {
+      return expr;
+    }
+    IAST ast = (IAST) expr;
+    if (expr.isFunctionID(ID.And, ID.Or, ID.Not, ID.Xor, ID.Implies, ID.Less, ID.LessEqual,
+        ID.Greater, ID.GreaterEqual, ID.Inequality) || expr.isPlus() || expr.isTimes()
+        || (expr.isPower() && expr.exponent().isRational())) {
+      return ast.map(arg -> replaceStandIns(arg, complexVars, standIns), 1);
+    }
+    return standIns.computeIfAbsent(expr, k -> F.Dummy("u" + standIns.size()));
   }
 
   /**

@@ -69,6 +69,7 @@ import org.matheclipse.core.expression.BuiltinFunctionCalls;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.Num;
@@ -4973,6 +4974,13 @@ public class EvalEngine implements Serializable {
     temp = evalASTBuiltinFunction(symbol, ast);
     if (temp.isPresent()) {
       return temp;
+    }
+    if (ast.argSize() >= 1 && ast.argSize() <= 2 && ast.last() instanceof ASTSeriesData) {
+      // a numeric function of a series is a series as well
+      temp = ASTSeriesData.functionOfSeries(ast, this);
+      if (temp.isPresent()) {
+        return temp;
+      }
     }
     if (fNumericMode && RulesData.isUpRulesDefined()) {
       // N(f(x_)) := value: the numerical value of a call which has no other value

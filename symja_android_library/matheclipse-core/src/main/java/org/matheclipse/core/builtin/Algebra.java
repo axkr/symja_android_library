@@ -6394,6 +6394,12 @@ public class Algebra {
         arg1 = F.ExpandAll.of(engine, arg1);
         arg2 = F.ExpandAll.of(engine, arg2);
 
+        if (!arg2.isZero() && options[MODULUS_OPTION].isZero()) {
+          Optional<IExpr[]> rational = rationalDividend(arg1, arg2, variable, engine);
+          if (rational.isPresent()) {
+            return rational.get()[0];
+          }
+        }
         if (arg2.isZero() || notPolynomialMessage(ast, arg1, arg2, engine)) {
           return F.NIL;
         }
@@ -6467,6 +6473,107 @@ public class Algebra {
    * </blockquote>
    */
   private static class PolynomialQuotientRemainder extends AbstractFunctionOptionEvaluator {
+
+    /**
+     * Whether <code>p</code> contains a negative integer power of a subexpression which depends on
+     * <code>variable</code>, so that it may be a rational function with a denominator in
+     * <code>variable</code>.
+     */
+    private static boolean hasDenominatorIn(IExpr p, IExpr variable) {
+      return p.has(e -> e.isPower() && e.exponent().isInteger() && e.exponent().isNegative()
+          && !e.base().isFree(variable), true);
+    }
+
+    /**
+     * Divide the rational function <code>p = N/Q</code> of <code>variable</code> by the polynomial
+     * <code>d</code>. The remainder is the residue <code>R = N*Q^(-1) mod d</code> with
+     * <code>deg(R) &lt; deg(d)</code> and the quotient is <code>(p-R)/d</code>, so
+     * <code>p == quotient*d + remainder</code> holds. If <code>Q</code> and <code>d</code> share the
+     * factor <code>g = s*Q + t*d</code>, the residue is taken modulo <code>d/g</code>:
+     * <code>R = (N*s mod d/g)/g</code>. Rubi divides <code>(d+e*x)^m*Pq</code> with
+     * <code>m&lt;0</code> by a quadratic this way.
+     *
+     * @return the quotient and the remainder, or {@link Optional#empty()} if <code>p</code> has no
+     *         denominator in <code>variable</code>, or if <code>p</code> and <code>d</code> are no
+     *         rational function and polynomial; inexact coefficients give an inexact result
+     */
+    static Optional<IExpr[]> rationalDividend(IExpr p, IExpr d, IExpr variable,
+        EvalEngine engine) {
+      if (!variable.isVariable() || !hasDenominatorIn(p, variable)) {
+        return Optional.empty();
+      }
+      if (p.has(IExpr::isInexactNumber, false) || d.has(IExpr::isInexactNumber, false)) {
+        // the exact division of the exact values of the inexact numbers, made inexact again
+        IExpr exactP = engine.evaluate(F.Rationalize(p, F.C0));
+        IExpr exactD = engine.evaluate(F.Rationalize(d, F.C0));
+        if (exactP.has(IExpr::isInexactNumber, false)
+            || exactD.has(IExpr::isInexactNumber, false)) {
+          return Optional.empty();
+        }
+        Optional<IExpr[]> exact = rationalDividend(exactP, exactD, variable, engine);
+        return exact.map(result -> new IExpr[] {engine.evaluate(F.N(result[0])),
+            engine.evaluate(F.N(result[1]))});
+      }
+      try {
+        IExpr together = engine.evaluate(F.Together(p));
+        IExpr numerator = engine.evaluate(F.Expand(F.Numerator(together)));
+        IExpr denominator = engine.evaluate(F.Expand(F.Denominator(together)));
+        IExpr divisor = engine.evaluate(F.Expand(d));
+        IAST variables = F.list(variable);
+        if (denominator.isFree(variable) //
+            || !numerator.isPolynomial(variables) //
+            || !denominator.isPolynomial(variables) //
+            || !divisor.isPolynomial(variables)) {
+          return Optional.empty();
+        }
+        IAST parameters =
+            JASQuotient.parametersOf(F.list(numerator, denominator, divisor), variables);
+        if (parameters.isEmpty()) {
+          JASConvert<BigRational> jas = new JASConvert<BigRational>(variables, BigRational.ZERO);
+          return rationalDividend(jas.expr2JAS(numerator, false), jas.expr2JAS(denominator, false),
+              jas.expr2JAS(divisor, false), poly -> jas.rationalPoly2Expr(poly, false), engine);
+        }
+        ExprPolynomialRing ring = new ExprPolynomialRing(variables);
+        JASQuotient<BigRational> jas = JASQuotient.rational(variables, parameters, null);
+        return rationalDividend(jas.expr2JAS(ring.create(numerator)),
+            jas.expr2JAS(ring.create(denominator)), jas.expr2JAS(ring.create(divisor)),
+            jas::quotientPoly2Expr, engine);
+      } catch (JASConversionException jce) {
+        // no rational function
+      } catch (LimitException le) {
+        throw le;
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+      }
+      return Optional.empty();
+    }
+
+    /**
+     * The quotient and the remainder of <code>n/q</code> divided by <code>d</code> over the field
+     * <code>C</code>, see {@link #rationalDividend(IExpr, IExpr, IExpr, EvalEngine)}.
+     */
+    private static <C extends GcdRingElem<C>> Optional<IExpr[]> rationalDividend(
+        GenPolynomial<C> n, GenPolynomial<C> q, GenPolynomial<C> d,
+        Function<GenPolynomial<C>, IExpr> toExpr, EvalEngine engine) {
+      if (n == null || q == null || d == null || q.isZERO() || d.isZERO()) {
+        return Optional.empty();
+      }
+      // g == s*q + t*d with g monic
+      GenPolynomial<C>[] egcd = q.egcd(d);
+      GenPolynomial<C> g = egcd[0];
+      GenPolynomial<C> dReduced = d.divide(g);
+      GenPolynomial<C> r = n.multiply(egcd[1]).remainder(dReduced);
+      // q*s == g modulo d/g, so n*g - r*q is a multiple of d/g and
+      // (n/q - r/g)/d == ((n*g - r*q)/(d/g)) / (q*g^2)
+      GenPolynomial<C> quotientNumerator = n.multiply(g).subtract(r.multiply(q)).divide(dReduced);
+      GenPolynomial<C> quotientDenominator = q.multiply(g).multiply(g);
+      IExpr quotient = engine.evaluate(F.Together(
+          F.Divide(toExpr.apply(quotientNumerator), toExpr.apply(quotientDenominator))));
+      IExpr remainder = g.isConstant() //
+          ? toExpr.apply(r.divide(g.leadingBaseCoefficient())) //
+          : engine.evaluate(F.Together(F.Divide(toExpr.apply(r), toExpr.apply(g))));
+      return Optional.of(new IExpr[] {quotient, remainder});
+    }
 
     private static Optional<IExpr[]> polynomialQuotientRemainderExpr(final IExpr arg1, IExpr arg2,
         IExpr variable) {
@@ -6618,6 +6725,14 @@ public class Algebra {
       // IExpr arg2 = F.evalExpandAll(ast.arg2(), engine);
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
+      if (!arg2.isZero() && options[MODULUS_OPTION].isZero()) {
+        Optional<IExpr[]> rational = rationalDividend(arg1, arg2, variable, engine);
+        if (rational.isPresent()) {
+          IExpr result = F.list(rational.get()[0], rational.get()[1]);
+          engine.putCache(ast, result);
+          return result;
+        }
+      }
       if (notPolynomialMessage(ast, arg1, arg2, engine)) {
         return F.NIL;
       }
@@ -6784,6 +6899,12 @@ public class Algebra {
       }
       IExpr arg1 = F.evalExpandAll(ast.arg1(), engine);
       IExpr arg2 = F.evalExpandAll(ast.arg2(), engine);
+      if (!arg2.isZero() && options[MODULUS_OPTION].isZero()) {
+        Optional<IExpr[]> rational = rationalDividend(arg1, arg2, variable, engine);
+        if (rational.isPresent()) {
+          return rational.get()[1];
+        }
+      }
       if (arg2.isZero() || notPolynomialMessage(ast, arg1, arg2, engine)) {
         return F.NIL;
       }

@@ -34858,9 +34858,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PolynomialQuotient(x^2+4*x+1,-10,x,Modulus->2)", //
         "PolynomialQuotient(1+4*x+x^2,-10,x,Modulus->2)");
 
-    // check(
-    // "PolynomialQuotientRemainder((2+x^2+x^3)/x,1-x^2,x)", //
-    // "(2-x)/x");
+    check("PolynomialQuotientRemainder((2+x^2+x^3)/x,1-x^2,x)", //
+        "{(2-x)/x,1+3*x}");
     check("PolynomialQuotient(0,2,x,Modulus->2)", //
         "PolynomialQuotient(0,2,x,Modulus->2)");
 

@@ -436,6 +436,7 @@ public class Errors {
       "incompCF", "Warning: `1` terminated before `2` terms.", //
       "incpt", "incompatible elements in `1` cannot be joined.", //
       "indet", "Indeterminate expression `1` encountered.", //
+      "ind", "The index `1` is not a nonzero integer.", //
       "indep", "`1` does not exist for `2`.", //
       "indp", "There are duplicated abscissa points in `1`.", //
       "infeas",
