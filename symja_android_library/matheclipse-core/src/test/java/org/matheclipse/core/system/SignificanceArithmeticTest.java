@@ -230,11 +230,11 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testInexactZeroNextToSymbols() {
-    // left out as a machine zero is, whatever else the sum has
-    check("x + 0``10", //
-        "x");
-    check("x + 0``10 + 0", //
-        "x");
+    // kept as the error bound of the sum
+    check("InputForm(x + 0``10)", //
+        "0``10 + x");
+    check("InputForm(x + 0``10 + 0)", //
+        "0``10 + x");
     // with a number it adds its error
     check("InputForm(2 + 0``10 + x)", //
         "2`10.301 + x");

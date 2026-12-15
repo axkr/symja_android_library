@@ -2479,6 +2479,10 @@ public class EvalEngine implements Serializable {
   private static boolean hasOwnPrecision(IExpr number) {
     final long digits;
     final boolean tracked;
+    if (number instanceof ApfloatNum && !Double.isNaN(((ApfloatNum) number).zeroAccuracy10())) {
+      // a zero of a given accuracy: its value 0 has no digits, its accuracy is its precision
+      return true;
+    }
     if (number instanceof ApfloatNum) {
       digits = ((ApfloatNum) number).apfloatValue().precision();
       tracked = ((ApfloatNum) number).isSignificanceTracked();

@@ -7,6 +7,7 @@ import org.apfloat.ApfloatMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apcomplex;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -324,31 +325,32 @@ public final class N extends AbstractCoreFunctionEvaluator {
       }
       long nDigitPrecision = oldDigitPrecision;
       // the precision asked for, a real number: N(Pi, 20.3) has the precision 20.3
-      final IExpr requested = engine.evalN(arg2.isAST() ? ((IAST) arg2).copy() : arg2);
+      // the precision argument evaluated once, also for the messages: a copy, an Orderless argument
+      // such as 1+I would be sorted in place, which changes the call that is given back when the
+      // precision is refused
+      final IExpr arg2Value = engine.evaluate(arg2.isAST() ? ((IAST) arg2).copy() : arg2);
+      final IExpr requested =
+          engine.evalN(arg2Value.isAST() ? ((IAST) arg2Value).copy() : arg2Value);
       double requestedPrecision =
           requested.isReal() ? requested.evalf() : Double.NaN;
-      // arg2 = engine.evaluateNonNumeric(arg2);
-      // a copy: an Orderless argument such as 1+I would be sorted in place, which changes the call
-      // that is given back when the precision is refused
-      arg2 = engine.evalN(F.Ceiling(arg2.isAST() ? ((IAST) arg2).copy() : arg2));
+      arg2 = engine.evalN(F.Ceiling(arg2Value.isAST() ? ((IAST) arg2Value).copy() : arg2Value));
       nDigitPrecision = arg2.toIntDefault();
-      if (nDigitPrecision <= 0) {
-        // Requested precision `1` is smaller than `2`.
-        return Errors.printMessage(S.N, "precsm", F.list(arg2, F.C1), engine);
+      if (nDigitPrecision <= 0 && Double.isNaN(requestedPrecision)) {
+        // Requested precision `1` is not a machine-sized real number.
+        return Errors.printMessage(S.N, "precbd", F.list(arg2Value), engine);
       }
       if (!Double.isNaN(requestedPrecision)) {
         // the requested precision within $MinPrecision and $MaxPrecision
         final double bounded = engine.boundedPrecision(requestedPrecision);
         if (bounded != requestedPrecision) {
-          final IExpr requestedExpr = engine.evaluate(ast.arg2());
           if (bounded < requestedPrecision) {
             // Requested precision `1` is larger than $MaxPrecision. Using current $MaxPrecision of
             // `2` instead. ...
             Errors.printMessage(S.N, "preclg",
-                F.list(requestedExpr, engine.precisionBoundValue(false).orElse(S.$MaxPrecision)), engine);
+                F.list(arg2Value, engine.precisionBoundValue(false).orElse(S.$MaxPrecision)), engine);
           } else {
             // Requested precision `1` is smaller than `2`.
-            Errors.printMessage(S.N, "precsm", F.list(requestedExpr, S.$MinPrecision), engine);
+            Errors.printMessage(S.N, "precsm", F.list(arg2Value, S.$MinPrecision), engine);
           }
           requestedPrecision = bounded;
           nDigitPrecision = (long) Math.ceil(bounded);
@@ -363,6 +365,28 @@ public final class N extends AbstractCoreFunctionEvaluator {
         // truncate the requested precision to the maximum precision Symja supports
         nDigitPrecision = Config.MAX_PRECISION_APFLOAT;
         requestedPrecision = nDigitPrecision;
+      }
+      if (requestedPrecision <= 0.0) {
+        if (requestedPrecision < 0.0) {
+          // a negative precision is the lower bound 0 of $MinPrecision
+          // Requested precision `1` is smaller than `2`.
+          Errors.printMessage(S.N, "precsm", F.list(arg2Value, S.$MinPrecision), engine);
+        }
+        // N(x, 0): every number becomes a zero whose accuracy is -Log10(Abs(x)), worked out with
+        // the digits of a machine number and guard digits. Machine numbers keep their values.
+        final IExpr value;
+        engine.suspendSignificance();
+        try {
+          value = org.matheclipse.core.reflection.system.N.evalN2(arg1,
+              FRACTIONAL_PRECISION_DIGITS, engine);
+        } finally {
+          engine.resumeSignificance();
+        }
+        return withZeroPrecision(value);
+      }
+      if (nDigitPrecision <= 0) {
+        // Requested precision `1` is smaller than `2`.
+        return Errors.printMessage(S.N, "precsm", F.list(arg2, F.C1), engine);
       }
       // an exact expression: lost working digits are calculated again, they are no errors of the
       // input
@@ -941,6 +965,39 @@ public final class N extends AbstractCoreFunctionEvaluator {
           : F.NIL).orElse(result);
     }
     return result;
+  }
+
+  /**
+   * The result of <code>N(expr, 0)</code>: every arbitrary-precision real or complex number
+   * <code>x</code> becomes a zero whose accuracy is <code>-Log10(Abs(x))</code>.
+   *
+   * @param result the numeric value
+   */
+  private static IExpr withZeroPrecision(IExpr result) {
+    final IExpr zero = zeroPrecisionNumber(result);
+    if (zero.isPresent()) {
+      return zero;
+    }
+    if (result.isAST()) {
+      return result.replaceAll(N::zeroPrecisionNumber).orElse(result);
+    }
+    return result;
+  }
+
+  /** The zero of an arbitrary-precision number, see {@link #withZeroPrecision(IExpr)}. */
+  @AllowNIL
+  private static IExpr zeroPrecisionNumber(IExpr x) {
+    if (x instanceof ApfloatNum) {
+      return ((ApfloatNum) x).withZeroPrecision();
+    }
+    if (x instanceof ApcomplexNum) {
+      final Apcomplex z = ((ApcomplexNum) x).apcomplexValue();
+      if (z.real().signum() == 0 && z.imag().signum() == 0) {
+        return F.NIL;
+      }
+      return ApfloatNum.zero(-ApfloatNum.roundedLog10Abs(ApcomplexMath.abs(z)));
+    }
+    return F.NIL;
   }
 
   /** The working digits of <code>N(x, p)</code> for a precision <code>0 &lt; p &lt; 1</code>. */

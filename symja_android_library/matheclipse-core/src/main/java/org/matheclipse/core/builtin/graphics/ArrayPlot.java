@@ -114,6 +114,17 @@ public class ArrayPlot extends ListPlot {
         for (int c = 0; c < Math.min(cols, rowAst.argSize()); c++) {
           IExpr val = rowAst.get(c + 1);
           grid[r][c] = val;
+          if (isChannelCell(val)) {
+            // the channels of an {r, g, b} cell are values of the array's scale
+            for (IExpr channel : (IAST) val) {
+              double d = channel.evalf();
+              if (Double.isFinite(d)) {
+                min = Math.min(min, d);
+                max = Math.max(max, d);
+              }
+            }
+            continue;
+          }
 
           // Check for numeric
           try {
@@ -180,6 +191,8 @@ public class ArrayPlot extends ListPlot {
         // 1. Check if explicit color
         if (GraphicsOptions.isBasicColor(val)) {
           color = val;
+        } else if (isChannelCell(val)) {
+          color = channelColor((IAST) val, valueRange, greyLimit, scaling);
         } else {
           // 2. Numeric Mapping
           try {
@@ -403,6 +416,36 @@ public class ArrayPlot extends ListPlot {
       }
     }
     return F.num(greyLimit);
+  }
+
+  /** Test if a cell is a list of three real numbers, the channels of an RGB color. */
+  private static boolean isChannelCell(IExpr val) {
+    return val.isList() && val.argSize() == 3 && ((IAST) val).forAll(IExpr::isReal);
+  }
+
+  /**
+   * The colour of an <code>{r, g, b}</code> cell: every channel is shaded on the grey scale of the
+   * array, so a larger channel value is darker, like the grey level of a single number. With a
+   * range of values a channel is a position in that range, a channel outside it is clamped to its
+   * ends.
+   *
+   * @param valueRange the range of values of <code>PlotRange</code>, or <code>null</code>
+   */
+  private static IExpr channelColor(IAST channels, double[] valueRange, double greyLimit,
+      boolean scaling) {
+    double[] rgb = new double[3];
+    for (int i = 0; i < 3; i++) {
+      double d = channels.get(i + 1).evalf();
+      final IExpr grey;
+      if (valueRange != null) {
+        d = Math.min(Math.max(d, valueRange[0]), valueRange[1]);
+        grey = greyColor(scaling ? d - valueRange[0] : d, valueRange[1] - valueRange[0], scaling);
+      } else {
+        grey = greyColor(d, greyLimit, scaling);
+      }
+      rgb[i] = grey.first().evalf();
+    }
+    return F.RGBColor(rgb[0], rgb[1], rgb[2]);
   }
 
   /**

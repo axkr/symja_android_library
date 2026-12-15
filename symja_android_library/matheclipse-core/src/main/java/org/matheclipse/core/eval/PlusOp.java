@@ -140,7 +140,7 @@ public final class PlusOp {
     // merge both values
     if (temp.isNumberLike() && value.isNumberLike()) {
       temp = temp.plus(value);
-      if (temp.isZero()) {
+      if (temp.isZero() && !isZeroOfAccuracy(temp)) {
         map.remove(key);
         return true;
       }
@@ -180,7 +180,7 @@ public final class PlusOp {
     }
     foldIntoSeries();
     IASTAppendable result = F.PlusAlloc(plusMap.size() + 1);
-    if (numberValue.isPresent() && !numberValue.isZero()) {
+    if (numberValue.isPresent() && (!numberValue.isZero() || isZeroOfAccuracy(numberValue))) {
       if (numberValue.isComplexInfinity()) {
         return numberValue;
       }
@@ -405,16 +405,20 @@ public final class PlusOp {
 
       if (arg.isNumber()) {
         if (arg.isZero()) {
-          evaled = true;
           if (!isZeroOfAccuracy(arg)) {
+            evaled = true;
             return F.NIL;
           }
           // a zero of a given accuracy adds its error to the other numbers; next to symbolic
-          // terms it is left out, as a machine zero is
+          // terms it stays as the error bound of the sum: 0``3+y
           if (numberValue.isNIL()) {
             numberValue = arg;
-          } else if (numberValue.isNumber()) {
-            numberValue = ((INumber) numberValue).plusExpr((INumber) arg);
+          } else {
+            if (numberValue.isNumber()) {
+              numberValue = ((INumber) numberValue).plusExpr((INumber) arg);
+            }
+            // a quantity, an infinity or a series absorbs it as it absorbs a machine zero
+            evaled = true;
           }
           return F.NIL;
         }
@@ -460,6 +464,12 @@ public final class PlusOp {
       } else if (arg.isQuantity()) {
         if (numberValue.isNIL()) {
           numberValue = arg;
+          return F.NIL;
+        }
+        if (isZeroOfAccuracy(numberValue)) {
+          // a quantity absorbs a zero of a given accuracy as it absorbs a machine zero
+          numberValue = arg;
+          evaled = true;
           return F.NIL;
         }
         IExpr temp = F.NIL;
