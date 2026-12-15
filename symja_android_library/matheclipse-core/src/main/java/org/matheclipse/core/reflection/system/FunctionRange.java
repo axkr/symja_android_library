@@ -139,7 +139,8 @@ public class FunctionRange extends AbstractFunctionEvaluator {
   private static Double findRootRefine(IExpr expr, ISymbol x, double guess, EvalEngine engine) {
     try {
       IExpr eq = F.Equal(expr, F.C0);
-      IExpr result = engine.evaluate(F.FindRoot(eq, F.list(x, F.num(guess))));
+      IExpr result =
+          FindRoot.rootsOnly(() -> engine.evaluate(F.FindRoot(eq, F.list(x, F.num(guess)))));
       if (result.isList() && result.size() == 2) {
         IExpr rule = result.first();
         if (rule.isRuleAST() && rule.second().isNumber()) {

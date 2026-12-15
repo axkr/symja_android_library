@@ -920,7 +920,7 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       gradient.append(F.Equal(F.D(function, rule.first()), F.C0));
       start.append(F.list(rule.first(), rule.second()));
     }
-    IExpr root = engine.evalQuiet(F.FindRoot(gradient, start));
+    IExpr root = FindRoot.rootsOnly(() -> engine.evalQuiet(F.FindRoot(gradient, start)));
     if (!root.isListOfRules() || root.argSize() != rules.argSize()) {
       return F.NIL;
     }

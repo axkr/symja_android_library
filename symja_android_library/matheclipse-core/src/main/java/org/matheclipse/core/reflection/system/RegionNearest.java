@@ -156,7 +156,7 @@ public class RegionNearest extends AbstractFunctionEvaluator {
     IASTAppendable findRoot = F.ast(S.FindRoot, 2);
     findRoot.append(equations);
     findRoot.append(specs);
-    IExpr root = engine.evalQuiet(findRoot);
+    IExpr root = FindRoot.rootsOnly(() -> engine.evalQuiet(findRoot));
     if (!root.isListOfRules()) {
       return nearest;
     }

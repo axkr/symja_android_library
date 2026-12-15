@@ -857,9 +857,9 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             }
           }
 
-          IExpr temp = engine.evaluate( //
+          IExpr temp = FindRoot.rootsOnly(() -> engine.evaluate( //
               F.FindRoot(originalExpr, //
-                  F.List(variable, F.C1)));
+                  F.List(variable, F.C1))));
           if (temp.isList()) {
             return (IAST) temp;
           }
@@ -899,15 +899,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           }
         }
         if (value != null) {
-          IExpr list1Root = engine.evaluate( //
+          final IReal seed = value;
+          IExpr list1Root = FindRoot.rootsOnly(() -> engine.evaluate( //
               F.FindRoot(originalExpr, //
-                  F.List(variable, value.add(Config.DEFAULT_ROOTS_CHOP_DELTA))));
+                  F.List(variable, seed.add(Config.DEFAULT_ROOTS_CHOP_DELTA)))));
           if (list1Root.isList1()) {
             solutionSet.add(list1Root.first());
           }
-          list1Root = engine.evaluate( //
+          list1Root = FindRoot.rootsOnly(() -> engine.evaluate( //
               F.FindRoot(originalExpr, //
-                  F.List(variable, value.subtract(Config.DEFAULT_ROOTS_CHOP_DELTA))));
+                  F.List(variable, seed.subtract(Config.DEFAULT_ROOTS_CHOP_DELTA)))));
           if (list1Root.isList1()) {
             solutionSet.add(list1Root.first());
           }
@@ -1874,7 +1875,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (numericFlag) {
           IExpr termEqualZero = termsEqualZeroList.arg1();
           // find numerically with start value 0
-          res = engine.evalQuiet(F.FindRoot(termEqualZero, F.list(firstVariable, F.C0)));
+          res = FindRoot.rootsOnly(
+              () -> engine.evalQuiet(F.FindRoot(termEqualZero, F.list(firstVariable, F.C0))));
         }
       }
       if (!res.isList() || !res.isFreeOfInfinityOrIndeterminate()) {
@@ -3036,8 +3038,9 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               if (res.isNIL()) {
                 if (numericFlag) {
                   // find numerically with start value 0
-                  res = S.FindRoot.ofNIL(engine, clonedEqualZeroList.arg1(),
-                      F.list(firstVariable, F.C0));
+                  final IExpr equation = clonedEqualZeroList.arg1();
+                  res = FindRoot.rootsOnly(() -> S.FindRoot.ofNIL(engine, equation,
+                      F.list(firstVariable, F.C0)));
                 }
               }
               if (!res.isList()
@@ -7530,6 +7533,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       result = withRationalizedParameters(ast, result, engine);
       if (ast.arg1().isFree(x -> x.isInexactNumber() && !x.isMachineNumber(), false)) {
         result = dropSolutionsWithLargeResiduals(ast, result, engine);
+      }
+      if (ast.arg2().isList() && SolveData.leavesVariablesFree(result, (IAST) ast.arg2())) {
+        // inexact coefficients give the message of exact ones; the numeric solving doesn't
+        // Equations may not give solutions for all "solve" variables.
+        Errors.printMessage(ast.topHead(), "svars", F.CEmptyList, engine);
       }
     }
     // the rules of every solution in the order of the variables, which the elimination of the

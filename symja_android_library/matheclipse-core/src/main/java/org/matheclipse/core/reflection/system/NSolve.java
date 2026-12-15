@@ -474,7 +474,8 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    */
   private static double newtonRoot(IExpr f, ISymbol variable, UnaryNumerical function,
       double start, EvalEngine engine) {
-    IExpr result = engine.evalQuiet(F.FindRoot(F.Equal(f, F.C0), F.list(variable, F.num(start))));
+    IExpr result = FindRoot.rootsOnly(
+        () -> engine.evalQuiet(F.FindRoot(F.Equal(f, F.C0), F.list(variable, F.num(start)))));
     if (!result.isList1() || !result.first().isRuleAST() || !result.first().first().equals(variable)
         || !result.first().second().isReal()) {
       return Double.NaN;

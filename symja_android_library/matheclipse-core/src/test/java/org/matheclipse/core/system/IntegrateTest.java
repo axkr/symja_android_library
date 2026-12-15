@@ -2161,4 +2161,46 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     check("Integrate(x/Sqrt(x^4+10*x^2-96*x-71),{x,3,6})", //
         "Integrate(x/Sqrt(-71-96*x+10*x^2+x^4),{x,3,6})");
   }
+
+  @Test
+  public void testIntegrateReversedBoundsAcrossPole() {
+    // the singular points are searched between the limits in increasing order
+    check("Integrate(Tan(x), {x, 1, -3})", //
+        "Integrate(Tan(x),{x,1,-3})");
+    check("Integrate(1/(x-2), {x, 3, 1})", //
+        "Integrate(1/(-2+x),{x,3,1})");
+    check("Integrate(Tan(x), {x, 1, -1})", //
+        "0");
+  }
+
+  @Test
+  public void testIntegratePeriodicPolesOnBothSidesOfSymbolicBound() {
+    // the symbolic bound may lie below the numeric one: the poles on both sides count
+    check("Integrate(Sec(x)^2, {x, 0, t})", //
+        "ConditionalExpression(Tan(t),t>-Pi/2&&t<Pi/2)");
+    check("Integrate(Cot(x), {x, 2, t})", //
+        "ConditionalExpression(Log(Csc(2)*Sin(t)),t>0&&t<Pi)");
+    // two symbolic limits: any pole of the family may lie between them
+    check("Integrate(Sec(x)^2, {x, p, q})", //
+        "Integrate(Sec(x)^2,{x,p,q})");
+    // a family of removable singularities is no pole
+    check("Integrate(1/(1+Tan(x)^2), {x, p, q})", //
+        "-p/2+q/2-1/2*Cos(p)*Sin(p)+1/2*Cos(q)*Sin(q)");
+  }
+
+  @Test
+  public void testIntegrateRescaledSymbolicBound() {
+    // x == c*u on {u,0,1}: the value holds for every c
+    check("Integrate(Sqrt(c*x-x^2), {x, 0, c})", //
+        "1/8*c*Sqrt(c^2)*Pi");
+    check("Integrate(Log(c-x), {x, 0, c})", //
+        "-c+c*Log(c)");
+    check("Integrate(x^2*Sqrt(s^2-x^2), {x, -s, s})", //
+        "1/8*Pi*s^3*Sqrt(s^2)");
+    check("Integrate(Sqrt(s^2+x^2), {x, 0, s})", //
+        "s*Sqrt(s^2)*(1/Sqrt(2)+ArcSinh(1)/2)");
+    // a parameter which isn't the bound
+    check("Integrate(Sqrt(d^2-x^2), {x, 0, s})", //
+        "Integrate(Sqrt(d^2-x^2),{x,0,s})");
+  }
 }

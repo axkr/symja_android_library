@@ -4446,4 +4446,30 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{f(n)->(-1)^n+3^n}}");
   }
 
+  @Test
+  public void testSolveInexactIndexedUnknownNoMessage() {
+    // the numeric roots of a polynomial in h(4) are not RootIntervals' business
+    check("Check(Solve(2.5*h(4)==5,h(4)), msg)", //
+        "{{h(4)->2.0}}");
+    check("Check(Solve({0.5*b(1)+b(2)==2, b(1)-b(2)==1}, {b(1),b(2)}), msg)", //
+        "{{b(1)->2.0,b(2)->1.0}}");
+    // a free variable is reported as for exact coefficients
+    check("Check(Solve(0.5*u+v==2, {u,v}), msg)", //
+        "msg");
+  }
+
+  @Test
+  public void testGeneratedConstantAttributes() {
+    check("Attributes(C)", //
+        "{NHoldAll,Protected,ReadProtected}");
+    check("N(3*C(2)-C(5)/2)", //
+        "3.0*C(2)-0.5*C(5)");
+  }
+
+  @Test
+  public void testNRootsSymbolicCoefficientMessage() {
+    // the numeric roots of Solve are quiet, NRoots says why it stays unevaluated
+    check("Check(NRoots(x^2+y==0, x), msg)", //
+        "msg");
+  }
 }

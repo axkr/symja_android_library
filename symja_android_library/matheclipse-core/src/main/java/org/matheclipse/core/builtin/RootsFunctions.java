@@ -87,11 +87,15 @@ public class RootsFunctions {
      * @param numeric if <code>true</code> create a numerically evaluated result. Otherwise return a
      *        symbolic result.
      */
-    public static IAST croots(final IExpr arg, boolean numeric, EvalEngine engine) {
+    public static @AllowNIL IAST croots(final IExpr arg, boolean numeric, EvalEngine engine) {
 
       try {
         VariablesSet eVar = new VariablesSet(arg);
         if (!eVar.isSize(1)) {
+          if (numeric) {
+            // the numeric roots are a step of Solve and NRoots, which try other ways
+            return F.NIL;
+          }
           // `1` is not a univariate polynomial with rational number coefficients
           return Errors.printMessage(S.RootIntervals, "nupr", F.List(arg), engine);
         }
@@ -141,6 +145,10 @@ public class RootsFunctions {
         }
       } catch (IllegalArgumentException | InvalidBoundaryException | JASConversionException e) {
         //
+      }
+      if (numeric) {
+        // a variable like f(2) or a coefficient which isn't converted: the callers try other ways
+        return F.NIL;
       }
       // Illegal arguments: \"`1`\" in `2`
       return Errors.printMessage(S.RootIntervals, "argillegal", F.List(arg), engine);
@@ -228,7 +236,14 @@ public class RootsFunctions {
       }
 
       IAST values = numericRoots(arg1, variables, engine);
-      if (values.isNIL() || ast.isAST1()) {
+      if (values.isNIL()) {
+        // the numeric roots give no message of their own: x^2+y has a symbolic coefficient
+        // `1` is expected to be a polynomial equation in the variable `2` with numeric
+        // coefficients.
+        return Errors.printMessage(ast.topHead(), "nnumeq",
+            F.List(arg1, variables.argSize() == 1 ? variables.arg1() : variables), engine);
+      }
+      if (ast.isAST1()) {
         return values;
       }
       IExpr variable = variables.arg1();

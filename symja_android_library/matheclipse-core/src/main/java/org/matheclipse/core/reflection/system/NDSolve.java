@@ -639,7 +639,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         IExpr atStart = F.subst(F.subst(F.subst(g, F.Rule(timeVar, point)), valueRules), toUnknowns);
         initialEquations.append(F.Equal(atStart, F.C0));
       }
-      IExpr roots = engine.evalQuiet(F.FindRoot(initialEquations, starts));
+      IExpr roots =
+          FindRoot.rootsOnly(() -> engine.evalQuiet(F.FindRoot(initialEquations, starts)));
       if (!roots.isList() || roots.argSize() != m) {
         return null;
       }

@@ -1027,7 +1027,8 @@ public class F extends S {
 
       initApfloat();
       FormalSymbol.initGreekFormalSymbols();
-      S.C.setAttributes(Attribute.NHOLDALL);
+      // the generated constants C(1), C(2), ... stay exact under N
+      S.C.setAttributes(Attribute.NHOLDALL, Attribute.PROTECTED, Attribute.READPROTECTED);
       Slot.setAttributes(Attribute.NHOLDALL);
       Slot.setEvaluator(ICoreFunctionEvaluator.ARGS_EVALUATOR);
       SlotSequence.setAttributes(Attribute.NHOLDALL);

@@ -704,6 +704,15 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         }
         final double f0 = y0.getValue();
         final double d0 = y0.getPartialDerivative(1);
+        if (f0 == 0.0 && (d0 != 0.0 || x0 == getStartValue())) {
+          // a root, also a start value where the slope is zero. Far out, where the function and its
+          // slope underflow to 0, it is no root
+          return x0;
+        }
+        if (d0 == 0.0 && f0 != 0.0 && Double.isFinite(f0)) {
+          // a horizontal tangent: Newton's step goes nowhere
+          throw new SingularJacobian(x0);
+        }
         double x1 = x0 - (f0 / d0);
         final double modelStep = exponentialModelStep(x0, f0, d0, xPrevious, fPrevious, dPrevious);
         if (!Double.isNaN(modelStep)) {
@@ -724,6 +733,87 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       }
     }
   }
+
+  /**
+   * Newton's iteration of one variable reached a point where the derivative is zero and the
+   * function isn't.
+   */
+  private static final class SingularJacobian extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+    /** the point */
+    final double x;
+
+    SingularJacobian(double x) {
+      super(null, null, false, false);
+      this.x = x;
+    }
+  }
+
+  /**
+   * Set while a builtin searches for roots with <code>FindRoot</code>: a point where the jacobian
+   * matrix is singular is not returned to it, which would take it for a root.
+   */
+  private static final ThreadLocal<Boolean> ROOTS_ONLY = ThreadLocal.withInitial(() -> false);
+
+  /**
+   * Set when the last search ended at a singular jacobian matrix: such a point isn't refined to a
+   * higher working precision.
+   */
+  private static final ThreadLocal<Boolean> SINGULAR_POINT = ThreadLocal.withInitial(() -> false);
+
+  /**
+   * Evaluate a <code>FindRoot</code> call for a builtin which takes every list of rules as a root:
+   * a search which stops at a singular jacobian matrix stays unevaluated, without a message.
+   *
+   * @param search the evaluation of the <code>FindRoot</code> call
+   * @return its result
+   */
+  public static IExpr rootsOnly(Supplier<IExpr> search) {
+    final boolean previous = ROOTS_ONLY.get();
+    ROOTS_ONLY.set(true);
+    try {
+      return search.get();
+    } finally {
+      ROOTS_ONLY.set(previous);
+    }
+  }
+
+  /**
+   * The message <code>FindRoot::jsing</code> for a singular jacobian matrix at <code>point</code>,
+   * and the point as the result, or {@link F#NIL} for a builtin's search in
+   * {@link #rootsOnly(Supplier)}.
+   */
+  private static @AllowNIL IAST singularJacobian(IAST variables, IAST point, EvalEngine engine) {
+    if (ROOTS_ONLY.get()) {
+      return F.NIL;
+    }
+    SINGULAR_POINT.set(true);
+    // Encountered a singular Jacobian at the point `1` = `2`. Try perturbing the initial point(s).
+    Errors.printMessage(S.FindRoot, "jsing", F.list(variables, point), engine);
+    return variables.mapThread(point, (a, b) -> F.Rule(a, b));
+  }
+
+  /**
+   * Whether the numeric square matrix <code>jacobian</code> is singular to machine precision: its
+   * determinant is small against the product of the norms of its rows (Hadamard's bound).
+   */
+  private static boolean isSingular(IExpr jacobian, EvalEngine engine) {
+    if (!jacobian.isList()) {
+      return false;
+    }
+    double bound = 1.0;
+    for (IExpr row : (IAST) jacobian) {
+      bound *= engine.evalQuiet(F.Norm(row)).evalfNaN();
+    }
+    double determinant = engine.evalQuiet(F.Abs(F.Det(jacobian))).evalfNaN();
+    if (Double.isNaN(bound) || Double.isNaN(determinant)) {
+      return false;
+    }
+    return determinant <= SINGULAR_TOLERANCE * bound;
+  }
+
+  /** A determinant below this, relative to Hadamard's bound, is zero to machine precision. */
+  private static final double SINGULAR_TOLERANCE = 1.0e-13;
 
   /**
    * The step to the root of the model <code>A*E^(c*x)+B</code> fitted to the values and slopes at
@@ -896,16 +986,21 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         ? new StepMonitor(options[5], engine) //
         : null);
     IExpr result;
+    final boolean previousSingular = SINGULAR_POINT.get();
+    boolean singular;
     try {
+      SINGULAR_POINT.set(false);
       result = machineRoot(ast, options, monitor, engine);
+      singular = SINGULAR_POINT.get();
     } finally {
       EVALUATION_MONITOR.set(previousEvaluationMonitor);
+      SINGULAR_POINT.set(previousSingular);
     }
     if (monitor != null) {
       result = monitor.finish(result);
     }
     int precision = workingPrecision(options.length > 3 ? options[3] : S.MachinePrecision);
-    if (precision > 0 && result.isListOfRules()) {
+    if (precision > 0 && result.isListOfRules() && !singular) {
       // WorkingPrecision -> p: the machine root is the start of a Newton iteration with p digits
       IAST equations = ast.arg1().makeList();
       IASTAppendable functions = F.ListAlloc(equations.argSize());
@@ -1487,10 +1582,10 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       return multivariateFindRoot(listOfEquations, arg2, (IAST) ast.arg1(), accuracy,
           maxIterations, monitor, engine);
     } else if ((arg2.isList2() || arg2.isList3()) && !arg2.isListOfLists()) {
-      return univariateFindRoot(ast.arg1(), arg2, method, maxIterations, accuracyGoal, monitor,
-          engine);
+      return univariateFindRootOrPoint(ast.arg1(), arg2, method, maxIterations, accuracyGoal,
+          monitor, engine);
     } else if (arg2.isList1() && (arg2.first().isList2() || arg2.first().isList3())) {
-      return univariateFindRoot(ast.arg1(), (IAST) arg2.first(), method, maxIterations,
+      return univariateFindRootOrPoint(ast.arg1(), (IAST) arg2.first(), method, maxIterations,
           accuracyGoal, monitor, engine);
     } else if (arg2.isList1() && (arg2.first().isAST(S.List, 5) || arg2.first().isAST(S.List, 6))) {
       // {x, x0, xmin, xmax} or {x, x0, x1, xmin, xmax}
@@ -1531,8 +1626,14 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     boolean quiet = engine.isQuietMode();
     try {
       engine.setQuietMode(true);
-      IExpr fromStart = univariateFindRoot(equations, spec.copyUntil(boundsPosition), method,
-          maxIterations, accuracyGoal, monitor, engine);
+      IExpr fromStart;
+      try {
+        fromStart = univariateFindRoot(equations, spec.copyUntil(boundsPosition), method,
+            maxIterations, accuracyGoal, monitor, engine);
+      } catch (SingularJacobian sj) {
+        // no root from the start: the region is searched as a bracket
+        fromStart = F.NIL;
+      }
       if (fromStart.isList1() && fromStart.first().isRuleAST()) {
         double root = fromStart.first().second().evalfNaN();
         if (root >= xmin && root <= xmax) {
@@ -1752,12 +1853,37 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     if (varValuePairs.isList2() && !varValuePairs.isListOfLists()) {
       if (!needsComplexComputation) {
         IExpr startValue = varValuePairs.second();
-        if (Double.isNaN(startValue.evalfNaN())) {
+        if (Double.isNaN(startValue.evalfNaN()) || isComplexStart(startValue)) {
           needsComplexComputation = true;
         }
       }
     }
     return needsComplexComputation;
+  }
+
+  /**
+   * {@link #univariateFindRoot}, or the point where the derivative is zero with the message
+   * <code>FindRoot::jsing</code>.
+   */
+  /**
+   * Whether the start value is a complex number, also one like <code>1.0+0.0*I</code> with a zero
+   * imaginary part: the search goes on in complex arithmetic. <code>Abs(3+4*I)</code> is the real
+   * start value <code>5</code>.
+   */
+  private static boolean isComplexStart(IExpr startValue) {
+    IExpr value = EvalEngine.get().evalQuiet(F.N(startValue));
+    return value.isNumber() && !value.isReal();
+  }
+
+  private static @AllowNIL IExpr univariateFindRootOrPoint(IExpr listOfEquations, IAST varValuePairs,
+      String method, int maxIterations, int accuracyGoal, StepMonitor monitor,
+      final EvalEngine engine) {
+    try {
+      return univariateFindRoot(listOfEquations, varValuePairs, method, maxIterations,
+          accuracyGoal, monitor, engine);
+    } catch (SingularJacobian sj) {
+      return singularJacobian(F.list(varValuePairs.arg1()), F.list(F.num(sj.x)), engine);
+    }
   }
 
   private static IExpr univariateFindRoot(IExpr listOfEquations, IAST varValuePairs, String method,
@@ -1776,6 +1902,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         try {
           UnivariateSolverSupplier optimizeSupplier = new UnivariateSolverSupplier(listOfEquations,
               list, min, max, maxIterations, method, accuracyGoal, monitor, engine);
+          // a SingularJacobian goes to the caller: the point is no root
           IExpr result = optimizeSupplier.get();
           // engine.evalBlock(optimizeSupplier, list);
           return F.list(F.Rule(list.arg1(), result));
@@ -1869,7 +1996,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         vectorOfVariables.append(variable);
         IExpr guessedValue = variableInitialGuessPair.second();
         // a non-numeric or non-finite guess falls back to the complex computation
-        double doubleValue = guessedValue.evalfNaN();
+        double doubleValue = isComplexStart(guessedValue) ? Double.NaN : guessedValue.evalfNaN();
         if (Double.isFinite(doubleValue)) {
           initialGuess.append(doubleValue);
           realInitialGuess[i - 1] = doubleValue;
@@ -1920,25 +2047,33 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       // badly scaled system that search may only creep towards the root; if it runs out of
       // iterations, Newton's full steps take over from the start value, and the better point wins.
       // The monitor is shown only the steps of the run whose point is reported.
-      double[] dampedResidual = new double[1];
+      // {residual, 1.0 if the run stopped at a singular jacobian matrix}
+      double[] dampedResidual = new double[2];
       StepMonitor dampedSteps = monitor == null ? null : monitor.recorder();
       result = multivariateNewton(vectorValuedFunction, vectorOfVariables, initialGuess,
           tolerance, maxIterations, dampedSteps, true, dampedResidual, engine);
       StepMonitor shownSteps = dampedSteps;
       if (result.isPresent() && vectorOfVariables.argSize() > 1
           && !(dampedResidual[0] <= tolerance)) {
-        double[] fullResidual = new double[1];
+        double[] fullResidual = new double[2];
         StepMonitor fullSteps = monitor == null ? null : monitor.recorder();
         IExpr full = multivariateNewton(vectorValuedFunction, vectorOfVariables, initialGuess,
             tolerance, maxIterations, fullSteps, false, fullResidual, engine);
         if (full.isPresent() && fullResidual[0] < dampedResidual[0]) {
           result = full;
           dampedResidual[0] = fullResidual[0];
+          dampedResidual[1] = fullResidual[1];
           shownSteps = fullSteps;
         }
       }
       if (shownSteps != null) {
         shownSteps.replayTo(monitor);
+      }
+      if (result.isListOfRules() && dampedResidual[1] != 0.0) {
+        // the point of the run which is kept stopped at a singular jacobian matrix
+        final IExpr found = result;
+        return singularJacobian(vectorOfVariables,
+            F.mapRange(1, found.size(), j -> found.getAt(j).second()), engine);
       }
       if (result.isPresent() && !(dampedResidual[0] <= tolerance)) {
         // Failed to converge to the requested accuracy or precision within `1` iterations.
@@ -1992,6 +2127,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       IAST initialGuessVector, double tolerance, int maxIterations, StepMonitor monitor,
       boolean damped, double[] residualOut, EvalEngine engine) {
     residualOut[0] = 0.0;
+    residualOut[1] = 0.0;
 
     IExpr jacobianMatrix = S.Grad.ofNIL(engine, vectorValuedFunction, vectorOfVariables);
     if (jacobianMatrix.isMatrix(false) == null) {
@@ -2025,8 +2161,14 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         bestResidual = residual;
         bestPoint = xCurr;
       }
-      IExpr y = S.LinearSolve.ofNIL(engine, jValue, fValue);
+      IExpr y = engine.evalQuiet(F.LinearSolve(jValue, fValue));
       if (!isNumericVector(y, argSize)) {
+        if (residual > tolerance && isSingular(jValue, engine)) {
+          // the caller reports the point with FindRoot::jsing if it keeps it
+          residualOut[0] = residual;
+          residualOut[1] = 1.0;
+          return vectorOfVariables.mapThread(xCurr, (a, b) -> F.Rule(a, b));
+        }
         break;
       }
       double norm = engine.evalDouble(F.Norm(y));
@@ -2050,6 +2192,20 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       double lambda = 1.0;
       boolean numericTrial = false;
       final int halvings = argSize == 1 ? MAX_LINE_SEARCH_HALVINGS : -1;
+      if (halvings >= 0) {
+        // a step is at most MAX_RELATIVE_STEP_SIZE times the size of the point (at least 1): the
+        // halvings alone can't shorten a step of 10^6 from Exp(x)==10^6 at 0 to one whose value
+        // doesn't overflow
+        double pointNorm = Math.max(normOf(xCurr, engine), 1.0);
+        double stepNorm = normOf(y, engine);
+        if (Double.isFinite(stepNorm) && stepNorm > MAX_RELATIVE_STEP_SIZE * pointNorm) {
+          IExpr capped =
+              engine.evaluate(F.Times(F.num(MAX_RELATIVE_STEP_SIZE * pointNorm / stepNorm), y));
+          if (isNumericVector(capped, argSize)) {
+            y = capped;
+          }
+        }
+      }
       if (halvings < 0) {
         IAST step = systemStep(vectorValuedFunction, vectorOfVariables, xCurr, (IAST) y,
             (IAST) fValue, damped, engine);

@@ -1027,6 +1027,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             // Integral of `1` does not converge on `2`.
             return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
           }
+          if (forcedMethod == null) {
+            // Integrate(Sqrt(s^2-x^2), {x,0,s}) for every s, by x == s*u on {u,0,1}
+            IExpr rescaled = rescaledBoundIntegral(arg1, xList, engine);
+            if (rescaled.isPresent()) {
+              return rescaled;
+            }
+          }
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
           IExpr temp = engine.evaluate(copy);
@@ -3726,6 +3733,149 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * <code>Integrate(f(x), {x, 0, s})</code> or <code>Integrate(f(x), {x, -s, s})</code> where the
+   * bound <code>s</code> is the only parameter of <code>f</code> and occurs in a radical or a
+   * logarithm, as <code>Sqrt(s^2-x^2)</code>. With <code>x == s*u</code> the integral is
+   * <code>s*Integrate(f(s*u), {u, 0, 1})</code> (or over <code>{u, -1, 1}</code>), the straight
+   * path from <code>0</code> to <code>s</code>, so the value holds for every <code>s</code>. A
+   * radicand or a logarithm's argument <code>p(s)*q(u)</code> with a polynomial <code>q(u)</code>
+   * which is positive inside the interval is split into <code>p(s)^a*q(u)^a</code> or
+   * <code>Log(p(s))+Log(q(u))</code>, which holds on the principal branch. It is used only if every
+   * term of the result is a factor in <code>s</code> times a factor in <code>u</code> whose
+   * integral evaluates.
+   *
+   * @return {@link F#NIL} if the integral isn't of this form
+   */
+  private static @AllowNIL IExpr rescaledBoundIntegral(IExpr integrand, IAST xList,
+      EvalEngine engine) {
+    if (engine.getAssumptions() != null || !xList.isAST3() || !xList.arg1().isSymbol()) {
+      return F.NIL;
+    }
+    final IExpr x = xList.arg1();
+    final IExpr s = xList.arg3();
+    if (!s.isSymbol() || s.equals(x) || !(s instanceof ISymbol) || ((ISymbol) s).isBuiltInSymbol()) {
+      return F.NIL;
+    }
+    final IExpr uLower;
+    if (xList.arg2().isZero()) {
+      uLower = F.C0;
+    } else if (engine.evaluate(F.Plus(xList.arg2(), s)).isZero()) {
+      uLower = F.CN1;
+    } else {
+      return F.NIL;
+    }
+    IAST parameters = integrandParameters(integrand, x);
+    if (parameters.argSize() != 1 || !parameters.arg1().equals(s)
+        || !integrand.has(e -> isSplitCandidate(e, s, x), true)) {
+      return F.NIL;
+    }
+    final ISymbol u = F.Dummy("u");
+    IExpr scaled = engine.evalQuiet(F.Times(s, F.subst(integrand, x, F.Times(s, u))));
+    boolean[] failed = new boolean[1];
+    IExpr split = scaled.replaceAll(e -> {
+      if (failed[0] || !isSplitCandidate(e, s, u)) {
+        return F.NIL;
+      }
+      IExpr argument = e.isLog() ? e.first() : e.base();
+      IExpr[] parts = separatedFactors(argument, s, u, uLower, engine);
+      if (parts == null) {
+        failed[0] = true;
+        return F.NIL;
+      }
+      if (e.isLog()) {
+        return F.Plus(F.Log(parts[0]), F.Log(parts[1]));
+      }
+      return F.Times(F.Power(parts[0], e.exponent()), F.Power(parts[1], e.exponent()));
+    });
+    if (failed[0] || split.isNIL()) {
+      return F.NIL;
+    }
+    IExpr expanded = engine.evalQuiet(F.Expand(split));
+    IAST terms = expanded.isPlus() ? (IAST) expanded : F.list(expanded);
+    IASTAppendable result = F.PlusAlloc(terms.argSize());
+    for (IExpr term : terms) {
+      engine.checkTimeLimit();
+      IAST factors = term.isTimes() ? (IAST) term : F.list(term);
+      IASTAppendable sPart = F.TimesAlloc(factors.argSize());
+      IASTAppendable uPart = F.TimesAlloc(factors.argSize());
+      for (IExpr factor : factors) {
+        if (factor.isFree(u, true)) {
+          sPart.append(factor);
+        } else if (factor.isFree(s, true)) {
+          uPart.append(factor);
+        } else {
+          return F.NIL;
+        }
+      }
+      IExpr value = engine.evalQuiet(F.Integrate(uPart.oneIdentity1(), F.list(u, uLower, F.C1)));
+      if (!value.isFree(S.Integrate, true) || value.isConditionalExpression()
+          || !value.isFree(u, true) || !value.isSpecialsFree() || value.isIndeterminate()
+          || value.isDirectedInfinity()) {
+        return F.NIL;
+      }
+      result.append(F.Times(sPart.oneIdentity1(), value));
+    }
+    return engine.evaluate(result.oneIdentity0());
+  }
+
+  /**
+   * Whether <code>e</code> is a power with a non-integer exponent or a logarithm whose argument
+   * depends on both <code>s</code> and <code>x</code>.
+   */
+  private static boolean isSplitCandidate(IExpr e, IExpr s, IExpr x) {
+    IExpr argument;
+    if (e.isLog()) {
+      argument = e.first();
+    } else if (e.isPower() && !e.exponent().isInteger() && e.exponent().isFree(s, true)
+        && e.exponent().isFree(x, true)) {
+      argument = e.base();
+    } else {
+      return false;
+    }
+    return !argument.isFree(s, true) && !argument.isFree(x, true);
+  }
+
+  /**
+   * <code>{p(s), q(u)}</code> with <code>argument == p(s)*q(u)</code>, where <code>q</code> is a
+   * polynomial which is positive on the open interval <code>(uLower, 1)</code>.
+   *
+   * @return <code>null</code> if there are no such factors
+   */
+  private static IExpr[] separatedFactors(IExpr argument, IExpr s, IExpr u, IExpr uLower,
+      EvalEngine engine) {
+    if (!argument.isPolynomial(F.list(s, u))) {
+      return null;
+    }
+    IExpr factored = engine.evalQuiet(F.Factor(argument));
+    IAST factors = factored.isTimes() ? (IAST) factored : F.list(factored);
+    IASTAppendable sPart = F.TimesAlloc(factors.argSize());
+    IASTAppendable uPart = F.TimesAlloc(factors.argSize());
+    for (IExpr factor : factors) {
+      if (factor.isNumber()) {
+        uPart.append(factor);
+      } else if (factor.isFree(u, true)) {
+        sPart.append(factor);
+      } else if (factor.isFree(s, true)) {
+        uPart.append(factor);
+      } else {
+        return null;
+      }
+    }
+    IExpr q = engine.evaluate(F.Expand(uPart.oneIdentity1()));
+    if (!q.isPolynomial(F.list(u)) || q.isFree(u, true)) {
+      return null;
+    }
+    // no zero and no negative value inside the interval
+    IExpr notPositive = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(
+        F.Reduce(F.And(F.LessEqual(q, F.C0), F.Less(uLower, u), F.Less(u, F.C1)), u, S.Reals)),
+        REDUCE_CONDITION_MILLIS);
+    if (!notPositive.isFalse()) {
+      return null;
+    }
+    return new IExpr[] {engine.evaluate(sPart.oneIdentity1()), q};
+  }
+
   /** The symbols of <code>integrand</code> other than <code>x</code> and the constants. */
   private static IAST integrandParameters(IExpr integrand, IExpr x) {
     IAST variables = new VariablesSet(integrand).getVarList();
@@ -3778,6 +3928,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     IExpr x = xValueList.arg1();
     IExpr lower = xValueList.arg2();
     IExpr upper = xValueList.arg3();
+    if (isNumericOrInfinite(lower) && isNumericOrInfinite(upper)
+        && engine.evalTrue(F.Less(upper, lower))) {
+      // the singular points are searched between the limits in increasing order
+      IExpr swapped =
+          definiteIntegral(function, integrand, F.List(x, upper, lower), originalAST, engine);
+      return swapped.isPresent() ? engine.evaluate(F.Negate(swapped)) : F.NIL;
+    }
     // a pole between symbolic limits: the value holds where it is outside of them
     IASTAppendable poleConditions = F.ListAlloc();
 
@@ -3815,10 +3972,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         // Solve({eq, x >= lower, x <= upper}, x) - quiet, its messages (InverseFunction::ifun for
         // Sin(x)==0) are about a search the caller never sees
         // the bounds lower <= x <= upper would hide a pole on the other side of a symbolic limit:
-        // Integrate(1/x^3, {x, 2, d}) for d < 0
-        IExpr solved = (!isNumericOrInfinite(lower) || !isNumericOrInfinite(upper))
-            && isPolynomialEquation(eq, x)
-                ? F.NIL
+        // Integrate(1/x^3, {x, 2, d}) for d < 0 or Integrate(Tan(x), {x, 0, d}) for d < -Pi/2
+        IExpr solved = !isNumericOrInfinite(lower) || !isNumericOrInfinite(upper) //
+            ? F.NIL
                 : engine.evalQuiet(F.SolveDistinct(
                     F.List(eq, F.GreaterEqual(x, lower), F.LessEqual(x, upper)), x));
         if (!solved.isList() || (solved.isEmptyList() && !isPolynomialEquation(eq, x))) {
@@ -3827,6 +3983,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           solved = engine.evalQuiet(F.Solve(eq, x, S.Reals));
         }
         if (solved.isList() && !solved.isFree(S.C, true)) {
+          if (!isNumericOrInfinite(lower) && !isNumericOrInfinite(upper)
+              && hasPoleFamily((IAST) solved, function, x, engine)) {
+            // a periodic family of poles and no numeric limit to say which members are near: any
+            // of them may lie between the limits
+            return F.NIL;
+          }
           solved = membersOfFamilies((IAST) solved, x, lower, upper, engine);
         }
         if (solved.isList() && engine.getAssumptions() != null && isNumericOrInfinite(lower)
@@ -4222,16 +4384,41 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         && eq.second().isPolynomial(variables);
   }
 
+  /**
+   * Whether a family <code>a + p*C(1)</code> of the solutions is a family of poles of the
+   * antiderivative <code>function</code>: its limit at the member <code>a</code> isn't finite, or
+   * isn't known.
+   */
+  private static boolean hasPoleFamily(IAST solved, IExpr function, IExpr x, EvalEngine engine) {
+    IExpr constant = F.unaryAST1(S.C, F.$b());
+    for (IExpr solution : solved) {
+      if (solution.isFree(S.C, true)) {
+        continue;
+      }
+      IExpr member = valueOf(engine.evaluate(F.ReplaceAll(solution, F.Rule(constant, F.C0))), x);
+      if (member.isNIL() || !member.isFree(S.C, true)) {
+        return true;
+      }
+      IExpr atMember = engine.evalQuiet(F.Limit(function, F.Rule(x, member)));
+      if (!atMember.isFree(S.Limit, true) || atMember.isIndeterminate()
+          || atMember.isDirectedInfinity() || !atMember.isSpecialsFree()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The largest index of a member of a family which {@link #membersOfFamilies} picks. */
   private static final double MAX_FAMILY_INDEX = 1.0e6;
 
   /**
    * The solutions of an equation with each family <code>a + p*C(1)</code> replaced by members of
-   * it. For a real period <code>p</code> these are the two members next to a numeric bound on
-   * the side of the interval, as <code>5*Pi/4</code> of <code>Pi/4 + Pi*C(1)</code> for the lower
-   * bound 2: the integral is split at a point inside, and each part is searched again. Every
-   * family contributes its member at <code>C(1) == 0</code> as well, which is the only real one of
-   * a family with a complex period.
+   * it. For a real period <code>p</code> and two numeric limits these are the two members above
+   * the lower limit, as <code>5*Pi/4</code> of <code>Pi/4 + Pi*C(1)</code> for the lower limit 2:
+   * the integral is split at a point inside, and each part is searched again. With one symbolic
+   * limit the other one may lie on either side of the numeric one: the two members next to it on
+   * each side are taken. Every family contributes its member at <code>C(1) == 0</code> as well,
+   * which is the only real one of a family with a complex period.
    */
   private static IAST membersOfFamilies(IAST solved, IExpr x, IExpr lower, IExpr upper,
       EvalEngine engine) {
@@ -4252,17 +4439,31 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (Double.isNaN(period) || period == 0.0 || (Double.isNaN(from) && Double.isNaN(to))) {
         continue;
       }
-      // the member above the lower bound, or below the upper one, and its neighbour inside: the
-      // first of them may be the bound itself
-      double index = Double.isNaN(from) ? Math.ceil((to - a) / Math.abs(period)) - 1.0
-          : Math.floor((from - a) / Math.abs(period)) + 1.0;
+      long sign = period > 0.0 ? 1L : -1L;
+      if (Double.isNaN(from) || Double.isNaN(to)) {
+        // the other limit is symbolic and may lie on either side of the numeric one: the two
+        // members next to it on each side, the first of them may be the bound itself
+        double bound = Double.isNaN(from) ? to : from;
+        double below = Math.floor((bound - a) / Math.abs(period));
+        if (Math.abs(below) > MAX_FAMILY_INDEX) {
+          continue;
+        }
+        for (int i = -1; i <= 2; i++) {
+          long k = sign * ((long) below + i);
+          if (k != 0L) {
+            result.append(engine.evaluate(F.ReplaceAll(solution, F.Rule(constant, F.ZZ(k)))));
+          }
+        }
+        continue;
+      }
+      // the member above the lower bound and its neighbour inside: the first of them may be the
+      // bound itself
+      double index = Math.floor((from - a) / Math.abs(period)) + 1.0;
       if (Math.abs(index) > MAX_FAMILY_INDEX) {
         continue;
       }
-      long step = Double.isNaN(from) ? -1L : 1L;
-      long sign = period > 0.0 ? 1L : -1L;
       for (int i = 0; i < 2; i++) {
-        long k = sign * ((long) index + i * step);
+        long k = sign * ((long) index + i);
         if (k != 0L) {
           result.append(engine.evaluate(F.ReplaceAll(solution, F.Rule(constant, F.ZZ(k)))));
         }

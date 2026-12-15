@@ -1153,7 +1153,7 @@ public class Root extends AbstractFunctionEvaluator {
       IAST findRoot = precision > 0
           ? F.FindRoot(eq, F.list(x, c), F.Rule(S.WorkingPrecision, F.ZZ(precision)))
           : F.FindRoot(eq, F.list(x, c));
-      IExpr findRootResult = engine.evalQuiet(findRoot);
+      IExpr findRootResult = FindRoot.rootsOnly(() -> engine.evalQuiet(findRoot));
       // FindRoot returns {x -> value}
       if (findRootResult.isList() && findRootResult.size() == 2) {
         IExpr rule = findRootResult.first();

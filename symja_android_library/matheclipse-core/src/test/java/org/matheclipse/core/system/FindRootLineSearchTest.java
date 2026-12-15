@@ -46,4 +46,51 @@ public class FindRootLineSearchTest extends ExprEvaluatorTestCase {
         + "StepMonitor :> Sow(1)))[[2,1]]) <= 101", //
         "True");
   }
+
+  @Test
+  public void testCappedStepsFromComplexStart() {
+    // the first Newton step from a complex start is 10^5 long; capped to 10 times the size of the
+    // point, the halvings reach a point whose value doesn't overflow
+    check("Chop(x/.FindRoot(Exp(x)==10^5, {x, 0.5+0.25*I}))", //
+        "11.51293");
+  }
+
+  @Test
+  public void testComplexStartWithZeroImaginaryPart() {
+    // 1.0+0.0*I is a complex start value, the search is in complex arithmetic
+    check("FindRoot(Exp(x)==10^5, {x, 2.0+0.0*I})", //
+        "{x->11.51293}");
+    check("FindRoot(x^3==27, {x, 1.0+0.0*I})", //
+        "{x->3.0}");
+    // a held start value which evaluates to a real number is real
+    check("FindRoot(x^2==2, {x, Abs(3+4*I)})", //
+        "{x->1.41421}");
+  }
+
+  @Test
+  public void testSingularJacobian() {
+    // a horizontal tangent at the start: FindRoot::jsing and the point
+    check("FindRoot(x^3==27, {x, 0})", //
+        "{x->0.0}");
+    check("FindRoot(x^4==5, {x, 0.0+0.0*I})", //
+        "{x->0.0}");
+    check("FindRoot({x^2+y^2==2, x*y==1}, {{x,0},{y,0}})", //
+        "{x->0.0,y->0.0}");
+    // the point isn't refined to a higher working precision
+    check("FindRoot(x^3==27, {x, 0}, WorkingPrecision->30)", //
+        "{x->0.0}");
+    // a start value which is a multiple root
+    check("FindRoot(x^3-3*x+2==0, {x, 1})", //
+        "{x->1.0}");
+  }
+
+  @Test
+  public void testSingularJacobianIsNoRootOfSolve() {
+    // the slope of the function underflows with it far out: no root
+    check("Solve(5.0/(E^x*(1.0+E^(-x))^2)==0, x)", //
+        "Solve(5.0/(E^x*(1.0+E^(-x))^2)==0,x)");
+    // the numeric search of Solve stops at the singular point and gives no root
+    check("Maximize({4.0/(1.0+E^(-x))-4.0, x>0}, x)", //
+        "Maximize({-4.0+4.0/(1.0+E^(-x)),x>0},x)");
+  }
 }
