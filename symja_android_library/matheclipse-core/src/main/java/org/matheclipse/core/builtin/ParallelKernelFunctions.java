@@ -118,7 +118,7 @@ public class ParallelKernelFunctions {
         count = ast.arg1().toIntDefault();
         if (count < 0) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.LaunchKernels, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.LaunchKernels, "intpm", ast, 1, engine);
         }
       }
       List<String> relaunch = Config.RELAUNCH_COMMAND;

@@ -7318,6 +7318,12 @@ public interface IExpr
         temp = result.accept(visitor);
       }
       return result;
+    } catch (org.matheclipse.core.eval.exception.FlowControlException fce) {
+      // Throw, Return and Abort leave ReplaceRepeated like any other evaluation; a limit hit in a
+      // replacement step leaves the expression as it was
+      if (!(fce instanceof org.matheclipse.core.eval.exception.LimitException)) {
+        throw fce;
+      }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       if (Config.SHOW_STACKTRACE) {

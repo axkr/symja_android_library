@@ -266,7 +266,12 @@ public class DiscretePlot extends ListPlot {
 
   @Override
   public void setUp(final ISymbol newSymbol) {
-    super.setUp(newSymbol);
+    GraphicsOptions.OptionSet optionSet = GraphicsOptions.listPlotExtras(
+        new GraphicsOptions.OptionSet().add(GraphicsOptions.listPlotDefaultOptionKeys(),
+            GraphicsOptions.listPlotDefaultOptionValues(false, false)));
+    // read from the call by its name
+    optionSet.add(S.Automatic, S.ExtentSize);
+    setOptions(newSymbol, optionSet.keys(), optionSet.values());
     newSymbol.setAttributes(Attribute.HOLDALL);
   }
 }

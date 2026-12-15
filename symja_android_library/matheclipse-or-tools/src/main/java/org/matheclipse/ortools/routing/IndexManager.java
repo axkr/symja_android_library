@@ -132,6 +132,11 @@ public class IndexManager {
     return vehicleToEnd[vehicle];
   }
 
+  /** The node of every index, a fresh array of length {@link #getNumberOfIndices()}. */
+  public int[] getIndexToNodeMap() {
+    return indexToNode.clone();
+  }
+
   /** The index of a node ({@link #getKUnassigned()} for a pure end node). */
   public long nodeToIndex(int node) {
     return nodeToIndex[node];

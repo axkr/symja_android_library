@@ -148,13 +148,13 @@ public final class CompilationOptions {
       return value;
     }
     // Value of option `1` -> `2` should be True, False or Automatic.
-    Errors.printMessage(ast.topHead(), "opttfa", F.list(name, value), engine);
+    Errors.printOptionValue(ast.topHead(), "opttfa", name, value, engine);
     return currentValue;
   }
 
   private static void printInvalidSetting(IExpr setting, IAST ast, EvalEngine engine) {
     // Value of option CompilationOptions -> `1` should be ...
-    Errors.printMessage(ast.topHead(), "cfco", F.list(setting), engine);
+    Errors.printOptionValue(ast.topHead(), "cfco", S.CompilationOptions, setting, engine);
   }
 
   /**

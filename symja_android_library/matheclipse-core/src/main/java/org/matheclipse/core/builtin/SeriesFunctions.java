@@ -1114,7 +1114,8 @@ public class SeriesFunctions {
       if (ast.isAST2()) {
         // O(x, x0) is O(x - x0)
         IExpr x0 = ast.arg2();
-        if (arg1.isVariable() && x0.isFree(arg1) && !x0.isInfinite()) {
+        if (arg1.isVariable() && x0.isFree(arg1) && (!x0.isInfinite() || x0.isInfinity())) {
+          // at Infinity a series in 1/x
           return new ASTSeriesData(arg1, x0, 1, 1, 1);
         }
         return F.NIL;
@@ -1636,7 +1637,15 @@ public class SeriesFunctions {
     }
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (switchesAtExpansionPoint(ast, engine)) {
+        // the function has different expansions on the two sides of the point
+        return F.NIL;
+      }
+      IExpr withJumps = seriesWithJumpFactors(ast, engine);
+      if (withJumps.isPresent()) {
+        return withJumps;
+      }
       IExpr inSubexpression = seriesInSubexpression(ast, engine);
       if (inSubexpression.isPresent()) {
         return inSubexpression;
@@ -1683,6 +1692,87 @@ public class SeriesFunctions {
       } finally {
         engine.setAssumptions(oldAssumptions);
       }
+    }
+
+    /**
+     * Whether <code>Series(f, {x, x0, n})</code> has a function of <code>x</code> which switches its
+     * branch at the finite point <code>x0</code>: an <code>If</code>, <code>Which</code>,
+     * <code>Boole</code> or <code>Piecewise</code> condition whose comparison has equal sides at
+     * <code>x0</code>. <code>If(x &gt; 0, Sin(x), 0)</code> has no series at <code>0</code>;
+     * <code>Sign</code> and <code>UnitStep</code> of a series stay factors of the result.
+     */
+    private static boolean switchesAtExpansionPoint(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() < 2 || !ast.arg2().isList3() || !ast.arg2().first().isSymbol()) {
+        return false;
+      }
+      IExpr x = ast.arg2().first();
+      IExpr x0 = ast.arg2().second();
+      if (x0.isDirectedInfinity() || !x0.isNumericFunction(true)) {
+        return false;
+      }
+      return ast.arg1().has(e -> {
+        if (!e.isAST() || e.isFree(x, true)) {
+          return false;
+        }
+        if (e.isAST(S.If) || e.isAST(S.Which) || e.isAST(S.Boole, 2) || e.isAST(S.Piecewise)) {
+          return e.has(c -> (c.isAST(S.Less, 3) || c.isAST(S.LessEqual, 3)
+              || c.isAST(S.Greater, 3) || c.isAST(S.GreaterEqual, 3) || c.isAST(S.Equal, 3)
+              || c.isAST(S.Unequal, 3)) && !c.isFree(x, true)
+              && vanishesAt(F.Subtract(c.first(), c.second()), x, x0, engine), true);
+        }
+        return false;
+      }, true);
+    }
+
+    /**
+     * The series of a product with factors <code>Sign(u)</code>, <code>UnitStep(u)</code> or
+     * <code>HeavisideTheta(u)</code> whose argument vanishes at the expansion point: those factors
+     * jump there and have no derivatives, so they stay as functions of the series of their
+     * argument. <code>Series(x*Sign(x), {x, 0, 2})</code> is the series of <code>x</code> times
+     * <code>Sign</code> of the series of <code>x</code>.
+     *
+     * @return {@link F#NIL} if there is no such factor
+     */
+    private static @AllowNIL IExpr seriesWithJumpFactors(final IAST ast, EvalEngine engine) {
+      if (ast.argSize() != 2 || !ast.arg2().isList3() || !ast.arg2().first().isSymbol()) {
+        return F.NIL;
+      }
+      IAST spec = (IAST) ast.arg2();
+      IExpr x = spec.first();
+      IExpr x0 = spec.second();
+      if (x0.isDirectedInfinity() || !x0.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      IExpr f = ast.arg1();
+      IAST factors = f.isTimes() ? (IAST) f : F.Times(f);
+      IASTAppendable rest = F.TimesAlloc(factors.argSize());
+      IASTAppendable jumps = F.TimesAlloc(factors.argSize());
+      for (IExpr factor : factors) {
+        if (factor.isAST1() && (factor.isAST(S.Sign) || factor.isAST(S.UnitStep)
+            || factor.isAST(S.HeavisideTheta)) && !factor.first().isFree(x, true)
+            && vanishesAt(factor.first(), x, x0, engine)) {
+          IExpr argumentSeries = engine.evaluate(F.Series(factor.first(), spec));
+          if (!argumentSeries.isFree(S.Series, true)) {
+            return F.NIL;
+          }
+          jumps.append(F.unaryAST1(factor.head(), argumentSeries));
+        } else {
+          rest.append(factor);
+        }
+      }
+      if (jumps.argSize() == 0) {
+        return F.NIL;
+      }
+      IExpr restSeries = engine.evaluate(F.Series(rest.oneIdentity1(), spec));
+      if (!restSeries.isFree(S.Series, true)) {
+        return F.NIL;
+      }
+      jumps.append(1, restSeries);
+      return jumps;
+    }
+
+    private static boolean vanishesAt(IExpr u, IExpr x, IExpr x0, EvalEngine engine) {
+      return engine.evalQuiet(F.subst(u, x, x0)).isZero();
     }
 
     /**
@@ -2897,7 +2987,7 @@ public class SeriesFunctions {
 
     /** <code>(-1)^(k+1)*BernoulliB(k+1,a)/(k*(k+1))</code> */
     private static IExpr stirlingCoefficient(IRational a, int k) {
-      return F.Times(F.ZZ(k % 2 != 0 ? 1 : -1), F.BernoulliB(F.ZZ(k + 1), a),
+      return F.Times(F.ZZ((k & 1) != 0 ? 1 : -1), F.BernoulliB(F.ZZ(k + 1), a),
           F.QQ(1, (long) k * (k + 1)));
     }
 
@@ -4514,6 +4604,10 @@ public class SeriesFunctions {
             return composed;
           }
           // ASTSeriesData.evaluate() prints the message
+        }
+        if (coefficients.forAll(c -> c.isZero())) {
+          // no coefficient is left, also of inexact zeros: the series is only its order
+          return new ASTSeriesData(x, x0, truncate, truncate, denominator);
         }
         return new ASTSeriesData(x, x0, coefficients, nMin, truncate, denominator);
       }

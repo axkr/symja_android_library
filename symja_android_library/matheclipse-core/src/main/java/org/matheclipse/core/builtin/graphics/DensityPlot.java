@@ -388,6 +388,8 @@ public class DensityPlot extends ListPlot {
   @Override
   public void setUp(final ISymbol newSymbol) {
     GraphicsOptions.OptionSet optionSet = GraphicsOptions.densityPlotOptions();
+    // read from the call by its name
+    optionSet.add(S.None, S.ClippingStyle);
     setOptions(newSymbol, optionSet.keys(), optionSet.values());
   }
 }

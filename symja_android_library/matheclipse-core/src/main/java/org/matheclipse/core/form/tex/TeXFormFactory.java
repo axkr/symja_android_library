@@ -1240,28 +1240,83 @@ public class TeXFormFactory {
     }
   }
 
+  /**
+   * <code>Style(expr, styles...)</code>: the expression in the first color among the styles, the
+   * other styles have no TeX form, so <code>Style(a, Bold)/2</code> is written like
+   * <code>a/2</code>.
+   */
   private static final class Style extends AbstractTeXConverter {
 
     /** {@inheritDoc} */
     @Override
     public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
-      if (f.size() != 3) {
+      if (f.size() < 2) {
         return false;
       }
-      IExpr arg1 = f.arg1();
-      IExpr arg2 = f.arg2();
-      if (arg2.isBuiltInSymbol()) {
-        if (((IBuiltInSymbol) arg2).isSymbolID(ID.Black, ID.Brown, ID.Blue, ID.Cyan, ID.Green,
-            ID.Pink, ID.Red, ID.Yellow, ID.White)) {
-          buffer.append("\\textcolor{");
-          buffer.append(arg2.toString().toLowerCase(Locale.US));
-          buffer.append("}{");
-          fFactory.convertInternal(buffer, arg1, Precedence.NO_PRECEDENCE, NO_PLUS_CALL);
-          buffer.append("}");
-          return true;
-        }
+      String color = null;
+      for (int i = 2; i < f.size() && color == null; i++) {
+        color = textColor(f.get(i));
       }
-      return false;
+      if (color == null) {
+        fFactory.convertInternal(buffer, f.arg1(), precedence, NO_PLUS_CALL);
+        return true;
+      }
+      buffer.append("\\textcolor").append(color).append("{");
+      fFactory.convertInternal(buffer, f.arg1(), precedence, NO_PLUS_CALL);
+      buffer.append("}");
+      return true;
+    }
+
+    /**
+     * The color argument of <code>&#92;textcolor</code>: <code>{red}</code> for a named color,
+     * <code>[rgb]{1,0.5,0}</code> for an <code>RGBColor</code> and <code>[gray]{0.3}</code> for a
+     * <code>GrayLevel</code> of numbers between 0 and 1, also as the value of a
+     * <code>FontColor</code> option.
+     *
+     * @return <code>null</code> if <code>style</code> is no color
+     */
+    private static String textColor(IExpr style) {
+      if (style.isBuiltInSymbol() && ((IBuiltInSymbol) style).isSymbolID(ID.Black, ID.Brown,
+          ID.Blue, ID.Cyan, ID.Green, ID.Pink, ID.Red, ID.Yellow, ID.White)) {
+        return "{" + style.toString().toLowerCase(Locale.US) + "}";
+      }
+      if (style.isRuleAST() && style.first() == S.FontColor) {
+        return textColor(style.second());
+      }
+      if (style.isAST(S.RGBColor) && (style.argSize() == 3 || style.argSize() == 4)) {
+        String components = colorComponents((IAST) style, 3);
+        return components == null ? null : "[rgb]{" + components + "}";
+      }
+      if (style.isAST(S.GrayLevel) && (style.argSize() == 1 || style.argSize() == 2)) {
+        String components = colorComponents((IAST) style, 1);
+        return components == null ? null : "[gray]{" + components + "}";
+      }
+      return null;
+    }
+
+    /**
+     * The first <code>count</code> arguments of a color as decimal numbers separated by commas.
+     *
+     * @return <code>null</code> if one of them is no real number between 0 and 1
+     */
+    private static String colorComponents(IAST color, int count) {
+      StringBuilder components = new StringBuilder();
+      for (int i = 1; i <= count; i++) {
+        IExpr component = color.get(i);
+        if (!component.isReal()) {
+          return null;
+        }
+        double value = component.evalf();
+        if (!(value >= 0.0 && value <= 1.0)) {
+          return null;
+        }
+        if (i > 1) {
+          components.append(',');
+        }
+        components.append(new java.math.BigDecimal(Double.toString(value)).stripTrailingZeros()
+            .toPlainString());
+      }
+      return components.toString();
     }
   }
 
@@ -1283,6 +1338,36 @@ public class TeXFormFactory {
         buffer.append(index);
       } else {
         buffer.append('{').append(index).append('}');
+      }
+      return true;
+    }
+  }
+
+  /**
+   * <code>Indexed(x, {i, j})</code> of a symbol <code>x</code> as <code>x_{i&#92;, j}</code>, a
+   * single one-character index without braces.
+   */
+  private static final class Indexed extends AbstractTeXConverter {
+    @Override
+    public boolean convert(final StringBuilder buffer, final IAST f, final int precedence) {
+      if (f.size() != 3 || !f.arg1().isSymbol() || !f.arg2().isList()
+          || f.arg2().argSize() == 0) {
+        return false;
+      }
+      StringBuilder subscript = new StringBuilder();
+      IAST indices = (IAST) f.arg2();
+      for (int i = 1; i < indices.size(); i++) {
+        fFactory.convertInternal(subscript, indices.get(i), 0, NO_PLUS_CALL);
+        if (i < indices.argSize()) {
+          subscript.append("\\, ");
+        }
+      }
+      fFactory.convertInternal(buffer, f.arg1(), precedence, NO_PLUS_CALL);
+      buffer.append('_');
+      if (subscript.length() == 1) {
+        buffer.append(subscript);
+      } else {
+        buffer.append('{').append(subscript).append('}');
       }
       return true;
     }
@@ -2807,6 +2892,10 @@ public class TeXFormFactory {
     initTeXConverter(S.Erf, new UnaryFunction("\\text{erf}(", ")"));
     initTeXConverter(S.Erfc, new UnaryFunction("\\text{erfc}(", ")"));
     initTeXConverter(S.Erfi, new UnaryFunction("\\text{erfi}(", ")"));
+    initTeXConverter(S.FresnelC, new UnaryFunction("C(", ")"));
+    initTeXConverter(S.FresnelS, new UnaryFunction("S(", ")"));
+    initTeXConverter(S.StirlingS1, new BinaryFunction("S_{", "}^{(", ")}"));
+    initTeXConverter(S.StirlingS2, new BinaryFunction("\\mathcal{S}_{", "}^{(", ")}"));
     initTeXConverter(S.EulerE, new UnaryBinaryFunction("E_", "(", ")", true));
 
     initTeXConverter(S.FactorialPower, new BinaryTernaryFunction("", "^{(", ",", ")}", false));
@@ -2882,6 +2971,7 @@ public class TeXFormFactory {
     initTeXConverter(S.Row, new Row());
     initTeXConverter(S.Style, new Style());
     initTeXConverter(S.Subscript, new Subscript());
+    initTeXConverter(S.Indexed, new Indexed());
     initTeXConverter(S.C, new C());
     initTeXConverter(S.Subsuperscript, new Subsuperscript());
     initTeXConverter(S.Underscript, new Underscript());

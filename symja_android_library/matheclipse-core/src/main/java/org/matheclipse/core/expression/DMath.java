@@ -12,6 +12,7 @@ import org.apfloat.LossOfPrecisionException;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.eval.EvalEngine;
 import org.hipparchus.complex.Complex;
+import org.hipparchus.special.elliptic.carlson.CarlsonEllipticIntegral;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.numerics.functions.BesselIK;
 import org.matheclipse.core.numerics.functions.BesselJY;
@@ -976,10 +977,22 @@ public class DMath {
   }
 
   public static double ellipticE(double value) {
+    if (value >= 0.5 && value < 1.0) {
+      // 1-m is exact in double for m >= 1/2; a decimal conversion of m would round it away
+      // close to the logarithmic singularity at m == 1
+      final double m1 = 1.0 - value;
+      return m1 / 3.0 * (CarlsonEllipticIntegral.rD(0.0, m1, 1.0)
+          + CarlsonEllipticIntegral.rD(0.0, 1.0, m1));
+    }
     return EvalEngine.getApfloatDouble().ellipticE(apfloatOf(value)).doubleValue();
   }
 
   public static double ellipticK(double value) {
+    if (value >= 0.5 && value < 1.0) {
+      // 1-m is exact in double for m >= 1/2; a decimal conversion of m would round it away
+      // close to the logarithmic singularity at m == 1
+      return CarlsonEllipticIntegral.rF(0.0, 1.0 - value, 1.0);
+    }
     return EvalEngine.getApfloatDouble().ellipticK(apfloatOf(value)).doubleValue();
   }
 

@@ -579,7 +579,7 @@ public final class LinearAlgebra {
         int r = ast.arg2().toMachineInt();
         if (r <= 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.ArrayFlatten, "intnm", ast, engine);
+          return Errors.printPositionMessage(S.ArrayFlatten, "intnm", ast, 2, engine);
         }
         rank = r;
       }
@@ -694,10 +694,8 @@ public final class LinearAlgebra {
           if (element.isList()) {
             IntArrayList dimensions = LinearAlgebraUtil.dimensions((IAST) element);
             if (dimensions.size() < rank) {
-              // The array depth of the expression at position `1` of `2` must be at least equal
-              // to the specified rank `3`.
-              Errors.printMessage(S.ArrayFlatten, "depth", F.List(F.C1, list, F.ZZ(rank)), engine);
-              return false;
+              // a block of a lower depth, like a vector, is a scalar of one row and column
+              continue;
             }
             if (rowDimensions[i - 1] != 0 && rowDimensions[i - 1] != dimensions.getInt(0)) {
               return false;
@@ -783,8 +781,7 @@ public final class LinearAlgebra {
       int[] dimensions = ast.arg1().isMatrix();
       if (ast.arg1().isList() && (dimensions == null || dimensions[0] != dimensions[1])) {
         // Argument `1` at position `2` is not a non-empty square matrix.
-        return Errors.printMessage(S.CharacteristicPolynomial, "matsq", F.list(ast.arg1(), F.C1),
-            engine);
+        return Errors.printPositionMessage(S.CharacteristicPolynomial, "matsq", ast, 1, engine);
       }
       if (dimensions != null && dimensions[0] == dimensions[1]) {
         // a matrix with nXn square dimensions
@@ -1599,7 +1596,7 @@ public final class LinearAlgebra {
         if (maximumLevel < 0) {
           if (ast.arg2().isNumber()) {
             // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-            return Errors.printMessage(S.Dimensions, "intpm", F.list(ast, F.C2), engine);
+            return Errors.printPositionMessage(S.Dimensions, "intpm", ast, 2, engine);
           }
           return F.NIL;
         }
@@ -3859,7 +3856,7 @@ public final class LinearAlgebra {
       if (m <= 0) {
         if (arg1.isNumber()) {
           // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-          return Errors.printMessage(S.FourierMatrix, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.FourierMatrix, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -4085,7 +4082,7 @@ public final class LinearAlgebra {
       if (order <= 0) {
         if (arg1.isNumber()) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.HadamardMatrix, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.HadamardMatrix, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -4286,7 +4283,7 @@ public final class LinearAlgebra {
           }
           if (n != Integer.MAX_VALUE) {
             // Positive machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(S.HankelMatrix, "intpm", F.List(F.C1, ast), engine);
+            return Errors.printPositionMessage(S.HankelMatrix, "intpm", ast, 1, engine);
           }
         }
       }
@@ -4313,7 +4310,7 @@ public final class LinearAlgebra {
         if (dim != null && dim[0] > 0 && dim[1] > 0) {
           if (dim[0] != dim[1]) {
             // Argument `1` at position `2` is not a non-empty square matrix.
-            return Errors.printMessage(ast.topHead(), "matsq", F.list(arg1, F.C1), engine);
+            return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
           }
           // arbitrary-precision numbers keep their precision
           IAST precise = decomposeArbitraryPrecision(arg1);
@@ -4448,7 +4445,7 @@ public final class LinearAlgebra {
       int[] dimension = LinearAlgebraUtil.dimensionMatrix(ast.arg1(), engine);
       if (dimension == null) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.HilbertMatrix, "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.HilbertMatrix, "intpm", ast, 1, engine);
       }
       return F.matrix((i, j) -> F.QQ(1, i + j + 1), dimension[0], dimension[1]);
     }
@@ -4488,7 +4485,7 @@ public final class LinearAlgebra {
       int[] dimension = LinearAlgebraUtil.dimensionMatrix(ast.arg1(), engine);
       if (dimension == null) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.IdentityMatrix, "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.IdentityMatrix, "intpm", ast, 1, engine);
       }
       if (ast.isAST2()) {
         IExpr structure = ast.arg2();
@@ -4736,11 +4733,11 @@ public final class LinearAlgebra {
         IntArrayList dim2 = LinearAlgebraUtil.dimensions(list2);
         if (dim1.size() == 0) {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(S.Inner, "normal", F.list(F.C2, list1), EvalEngine.get());
+          return Errors.printPositionMessage(S.Inner, "normal", list1, 2, EvalEngine.get());
         }
         if (dim2.size() == 0) {
           // Nonatomic expression expected at position `1` in `2`.
-          return Errors.printMessage(S.Inner, "normal", F.list(F.C3, list2), EvalEngine.get());
+          return Errors.printPositionMessage(S.Inner, "normal", list2, 3, EvalEngine.get());
         }
         int dimSize1 = dim1.getInt(dim1.size() - 1);
         int dimSize2 = dim2.getInt(0);
@@ -5436,7 +5433,7 @@ public final class LinearAlgebra {
       }
       if (!METHODS.contains(name)) {
         // The value of the option Method -> `1` should be Cholesky, ... or Automatic.
-        Errors.printMessage(S.LinearSolve, "rmeth", F.list(method), engine);
+        Errors.printOptionValue(S.LinearSolve, "rmeth", S.Method, method, engine);
         return false;
       }
       if (matrix.isMatrix() == null) {
@@ -5638,7 +5635,7 @@ public final class LinearAlgebra {
       final int[] matrixDims = ast.arg1().isMatrix();
       if (matrixDims == null && ast.arg1().isList()) {
         // Argument `1` at position `2` is not a non-empty rectangular matrix.
-        return Errors.printMessage(ast.topHead(), "matrix", F.list(ast.arg1(), F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "matrix", ast, 1, engine);
       }
       if (argSize == 2 && ast.arg2().isVector() < 0 && ast.arg2().isMatrix(false) == null) {
         // a right-hand side which is no vector or matrix leaves nothing to solve: the call stays
@@ -5697,12 +5694,10 @@ public final class LinearAlgebra {
                 if (vector.getDimension() == matrix.getRowDimension()) {
                   return underdeterminedSystem(matrix, vector, engine);
                 }
-                return Errors.printMessage(ast.topHead(), "matsq", F.List(ast.arg1(), F.C1),
-                    engine);
+                return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
               }
               if (vector.getDimension() != matrix.getRowDimension()) {
-                return Errors.printMessage(ast.topHead(), "matsq", F.List(ast.arg1(), F.C1),
-                    engine);
+                return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
               }
               if (matrixDims[0] == 1 && matrixDims[1] >= 1) {
                 IExpr temp = eval1x1Matrix(matrix, vector, engine);
@@ -5878,7 +5873,7 @@ public final class LinearAlgebra {
     int[] dim = ast.arg1().isMatrix(false);
     if (dim == null) {
       // Argument `1` at position `2` is not a non-empty rectangular matrix.
-      return Errors.printMessage(ast.topHead(), "matrix", F.list(ast.arg1(), F.C1), engine);
+      return Errors.printPositionMessage(ast.topHead(), "matrix", ast, 1, engine);
     }
     final int k;
     if (ast.size() == 3) {
@@ -5964,7 +5959,7 @@ public final class LinearAlgebra {
               return rectangularLU((IAST) ast.arg1(), dim[0], dim[1], engine);
             }
             // Argument `1` at position `2` is not a non-empty square matrix.
-            return Errors.printMessage(ast.topHead(), "matsq", F.CEmptyList, engine);
+            return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
           }
           matrix = Convert.list2Matrix(ast.arg1());
           if (matrix != null) {
@@ -6137,7 +6132,7 @@ public final class LinearAlgebra {
             F.Table(F.Power(variable, i), F.list(i, F.C0, F.ZZ(--n))));
       }
       // Argument `1` at position `2` is not a non-empty square matrix.
-      return Errors.printMessage(ast.topHead(), "matsq", F.list(ast.arg1(), F.C1), engine);
+      return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
     }
 
     @Override
@@ -6248,7 +6243,7 @@ public final class LinearAlgebra {
         BigInteger exponent, final IAST ast, EvalEngine engine) {
       if (matrix.getRowDimension() != matrix.getColumnDimension()) {
         // Argument `1` at position `2` is not a non-empty square matrix.
-        return Errors.printMessage(ast.topHead(), "matsq", F.list(ast.arg1(), F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
       }
       if (exponent.signum() < 0) {
         matrix = inverseMatrix(matrix,
@@ -6303,7 +6298,7 @@ public final class LinearAlgebra {
         EvalEngine engine) {
       if (matrix.getRowDimension() != matrix.getColumnDimension()) {
         // Argument `1` at position `2` is not a non-empty square matrix.
-        return Errors.printMessage(ast.topHead(), "matsq", F.list(ast.arg1(), F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "matsq", ast, 1, engine);
       }
       final IExpr arg3 = ast.arg3();
       if (arg3.isMatrix(false) != null) {
@@ -6872,29 +6867,43 @@ public final class LinearAlgebra {
           return Errors.printMessage(ast.topHead(), e, engine);
         }
       }
-      if (arg1.isNumber()) {
-        if (ast.isAST2()) {
-          return F.NIL;
+      boolean infinite = arg1.isComplexInfinity() || (arg1.isDirectedInfinity()
+          && arg1.argSize() == 1 && arg1.first().isNumericFunction(true));
+      // a quantity is a scalar here; NumericQ is False for one
+      boolean scalar = arg1.isNumber() || (arg1.isNumericFunction(true) && !arg1.isList())
+          || infinite || arg1.isQuantity();
+      if (scalar) {
+        if (ast.isAST2() && !isPNormSpecification(ast.arg2())) {
+          // The second argument of Norm, `1`, should be a symbol, Infinity, or a number greater
+          // equal 1 for p-norms, or \"Frobenius\" for matrix norms.
+          return Errors.printMessage(S.Norm, "ptype", F.List(ast.arg2()), engine);
         }
-        // absolute Value of a number
-        return arg1.abs();
+        // every norm of a scalar is its absolute value
+        if (infinite) {
+          return F.CInfinity;
+        }
+        return arg1.isNumber() ? arg1.abs() : F.Abs(arg1);
       }
-      if (arg1.isNumericFunction(true) && !arg1.isList()) {
-        if (ast.isAST2()) {
-          return F.NIL;
-        }
-        // absolute Value
-        return F.Abs(arg1);
-      }
-      if (arg1.isQuantity()) {
-        // a quantity is a scalar here; NumericQ is False for one, so the branch above misses it
-        if (ast.isAST2()) {
-          return F.NIL;
-        }
-        return F.Abs(arg1);
+      if (!arg1.isList() && !arg1.isString()) {
+        // a symbolic expression may be a scalar, vector or matrix: no closed form, no error
+        return F.NIL;
       }
       // The first Norm argument should be a scalar, vector or matrix.
       return Errors.printMessage(ast.topHead(), "nvm", F.CEmptyList, engine);
+    }
+
+    /**
+     * Whether <code>p</code> may be the second argument of <code>Norm</code>: a symbol, a real
+     * number greater equal <code>1</code>, <code>Infinity</code> or <code>"Frobenius"</code>.
+     */
+    private static boolean isPNormSpecification(IExpr p) {
+      if (p.isString("Frobenius") || p.isInfinity()) {
+        return true;
+      }
+      if (p.isSymbol()) {
+        return true;
+      }
+      return p.isReal() && !p.isZero() && !p.lessThan(F.C1).isTrue();
     }
 
     /** The time for the closed form of the norm of a symbolic 2x2 matrix. */
@@ -8858,7 +8867,7 @@ public final class LinearAlgebra {
       int n = spec.toIntDefault();
       if (n == 0 || F.isNotPresent(n)) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
       }
       if (n > 0) {
         return all.copyUntil(Math.min(n, size) + 1);
@@ -9056,7 +9065,7 @@ public final class LinearAlgebra {
       if (m < 0) {
         if (ast.arg1().isNumber()) {
           // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-          return Errors.printMessage(S.ToeplitzMatrix, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.ToeplitzMatrix, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -9435,7 +9444,7 @@ public final class LinearAlgebra {
         int k = arg2.toIntDefault();
         if (k == Integer.MIN_VALUE) {
           // Invalid permutation specification found at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "permspec", F.List(F.C2, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "permspec", ast, 2, engine);
         }
         arg2 = F.List(SymbolicArrayUtil.cyclicTransposePermutation(k, length));
       }
@@ -9541,7 +9550,7 @@ public final class LinearAlgebra {
             return F.NIL;
           }
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.UnitVector, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.UnitVector, "intpm", ast, 1, engine);
         }
         int k = ast.arg2().toMachineInt();
         if (k <= 0) {
@@ -9549,7 +9558,7 @@ public final class LinearAlgebra {
             return F.NIL;
           }
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.UnitVector, "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(S.UnitVector, "intpm", ast, 2, engine);
         }
 
         if (k <= n) {
@@ -9564,7 +9573,7 @@ public final class LinearAlgebra {
       if (k <= 0) {
         if (arg1.isNumber()) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.UnitVector, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.UnitVector, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -11165,7 +11174,7 @@ public final class LinearAlgebra {
     final int[] permutationArray = Transpose.getPermutation(permutation, length, ast, engine);
     if (permutationArray == null) {
       // Invalid permutation specification found at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "permspec", F.List(F.C2, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "permspec", ast, 2, engine);
     }
 
     if (permutationArray.length != length) {

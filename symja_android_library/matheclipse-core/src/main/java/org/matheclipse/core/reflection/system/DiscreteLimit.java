@@ -57,7 +57,7 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
   public IExpr evaluate(final IAST ast, final EvalEngine engine) {
     if (ast.isAST3() && !ast.arg3().isRuleAST() && !ast.arg3().isListOfRules()) {
       // Options expected (instead of `1`) beyond position `2` in `3`.
-      return Errors.printMessage(S.DiscreteLimit, "nonopt", F.List(ast.arg3(), F.C2, ast), engine);
+      return Errors.printNonOption(S.DiscreteLimit, ast, 3, 2, engine);
     }
     List<IAST> limitSpecs = limitSpecifications(ast, engine);
     if (limitSpecs == null) {

@@ -119,16 +119,27 @@ public abstract class Preprocessor {
     return VariableStatus.FREE;
   }
 
+  /**
+   * The new capacity of a deletion array that must hold the index {@code index}: at least twice the
+   * old capacity, so that ascending deletions copy the array O(log n) times instead of n times.
+   */
+  static int grownCapacity(int capacity, int index) {
+    return Math.max(index + 1, Math.max(8, 2 * capacity));
+  }
+
   /** Records deleted columns with their value and status, and restores them. */
   static final class ColumnDeletionHelper {
     private boolean[] isColumnDeleted = new boolean[0];
     private double[] storedValue = new double[0];
     private VariableStatus[] storedStatus = new VariableStatus[0];
+    /** The number of columns covered: the largest marked column + 1. */
+    private int size;
 
     void clear() {
       isColumnDeleted = new boolean[0];
       storedValue = new double[0];
       storedStatus = new VariableStatus[0];
+      size = 0;
     }
 
     void markColumnForDeletion(int col) {
@@ -138,12 +149,14 @@ public abstract class Preprocessor {
     void markColumnForDeletionWithState(int col, double fixedValue, VariableStatus status) {
       if (col >= isColumnDeleted.length) {
         final int old = isColumnDeleted.length;
-        isColumnDeleted = Arrays.copyOf(isColumnDeleted, col + 1);
-        storedValue = Arrays.copyOf(storedValue, col + 1);
-        storedStatus = Arrays.copyOf(storedStatus, col + 1);
-        for (int i = old; i <= col; ++i) {
-          storedStatus[i] = VariableStatus.FREE;
-        }
+        final int capacity = grownCapacity(old, col);
+        isColumnDeleted = Arrays.copyOf(isColumnDeleted, capacity);
+        storedValue = Arrays.copyOf(storedValue, capacity);
+        storedStatus = Arrays.copyOf(storedStatus, capacity);
+        Arrays.fill(storedStatus, old, capacity, VariableStatus.FREE);
+      }
+      if (col >= size) {
+        size = col + 1;
       }
       isColumnDeleted[col] = true;
       storedValue[col] = fixedValue;
@@ -151,15 +164,16 @@ public abstract class Preprocessor {
     }
 
     boolean isColumnMarked(int col) {
-      return col < isColumnDeleted.length && isColumnDeleted[col];
+      return col < size && isColumnDeleted[col];
     }
 
     boolean isEmpty() {
-      return isColumnDeleted.length == 0;
+      return size == 0;
     }
 
+    /** The deletion marks of the columns 0 .. largest marked column. */
     boolean[] getMarkedColumns() {
-      return isColumnDeleted;
+      return Arrays.copyOf(isColumnDeleted, size);
     }
 
     void restoreDeletedColumns(ProblemSolution solution) {
@@ -167,7 +181,7 @@ public abstract class Preprocessor {
       final List<Double> newPrimalValues = new ArrayList<>();
       final List<VariableStatus> newVariableStatuses = new ArrayList<>();
       int oldIndex = 0;
-      for (int col = 0; col < isColumnDeleted.length; ++col) {
+      for (int col = 0; col < size; ++col) {
         if (isColumnDeleted[col]) {
           newPrimalValues.add(storedValue[col]);
           newVariableStatuses.add(storedStatus[col]);
@@ -193,35 +207,42 @@ public abstract class Preprocessor {
   /** Records deleted rows and restores them (dual value 0, BASIC status). */
   static final class RowDeletionHelper {
     private boolean[] isRowDeleted = new boolean[0];
+    /** The number of rows covered: the largest marked row + 1. */
+    private int size;
 
     void clear() {
       isRowDeleted = new boolean[0];
+      size = 0;
     }
 
     void markRowForDeletion(int row) {
       if (row >= isRowDeleted.length) {
-        isRowDeleted = Arrays.copyOf(isRowDeleted, row + 1);
+        isRowDeleted = Arrays.copyOf(isRowDeleted, grownCapacity(isRowDeleted.length, row));
+      }
+      if (row >= size) {
+        size = row + 1;
       }
       isRowDeleted[row] = true;
     }
 
     void unmarkRow(int row) {
-      if (row >= isRowDeleted.length) {
+      if (row >= size) {
         return;
       }
       isRowDeleted[row] = false;
     }
 
     boolean isRowMarked(int row) {
-      return row < isRowDeleted.length && isRowDeleted[row];
+      return row < size && isRowDeleted[row];
     }
 
     boolean isEmpty() {
-      return isRowDeleted.length == 0;
+      return size == 0;
     }
 
+    /** The deletion marks of the rows 0 .. largest marked row. */
     boolean[] getMarkedRows() {
-      return isRowDeleted;
+      return Arrays.copyOf(isRowDeleted, size);
     }
 
     void restoreDeletedRows(ProblemSolution solution) {
@@ -229,7 +250,7 @@ public abstract class Preprocessor {
       final List<Double> newDualValues = new ArrayList<>();
       final List<ConstraintStatus> newConstraintStatuses = new ArrayList<>();
       int oldIndex = 0;
-      for (int row = 0; row < isRowDeleted.length; ++row) {
+      for (int row = 0; row < size; ++row) {
         if (isRowDeleted[row]) {
           newDualValues.add(0.0);
           newConstraintStatuses.add(ConstraintStatus.BASIC);

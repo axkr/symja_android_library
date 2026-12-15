@@ -93,8 +93,7 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
       if (!modulus.isZero()) {
         if (!modulus.isInteger() || ((IInteger) modulus).abs().isOne()) {
           // The value of the option `1` should be a prime number or zero.
-          return Errors.printMessage(S.PolynomialReduce, "modp",
-              F.list(F.Rule(S.Modulus, modulus)), engine);
+          return Errors.printOptionValue(S.PolynomialReduce, "modp", S.Modulus, modulus, engine);
         }
         // a negative modulus stands for its absolute value; modulo a composite number the
         // division goes through as long as every leading coefficient it divides by is a unit

@@ -19,8 +19,10 @@ package org.matheclipse.ortools.glop;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.ortools.lpdata.LinearProgram;
 import org.matheclipse.ortools.lpdata.LpTypes;
@@ -64,6 +66,67 @@ public class PreprocessorTest {
     assertEquals(3.0, solution.primalValues[7]);
     assertEquals(-1.0, solution.primalValues[0]);
     assertEquals(-1.0, solution.primalValues[12]);
+  }
+
+  /**
+   * Ascending deletions grow the arrays geometrically: 500,000 marks take milliseconds instead of
+   * the O(n^2) copies of a one-element growth.
+   */
+  @Test
+  public void testDeletionHelpersAscendingDeletionsGrowGeometrically() {
+    final int n = 1_000_000;
+    assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+      Preprocessor.ColumnDeletionHelper columns = new Preprocessor.ColumnDeletionHelper();
+      Preprocessor.RowDeletionHelper rows = new Preprocessor.RowDeletionHelper();
+      for (int i = 1; i < n; i += 2) {
+        columns.markColumnForDeletionWithState(i, 0.5 * i, VariableStatus.AT_UPPER_BOUND);
+        rows.markRowForDeletion(i);
+      }
+      final boolean[] deletedColumns = columns.getMarkedColumns();
+      final boolean[] deletedRows = rows.getMarkedRows();
+      final int last = n - 1;
+      assertEquals(last + 1, deletedColumns.length);
+      assertEquals(last + 1, deletedRows.length);
+      for (int i = 0; i <= last; ++i) {
+        assertEquals((i & 1) == 1, deletedColumns[i]);
+        assertEquals((i & 1) == 1, deletedRows[i]);
+        assertEquals((i & 1) == 1, columns.isColumnMarked(i));
+        assertEquals((i & 1) == 1, rows.isRowMarked(i));
+      }
+      assertFalse(columns.isColumnMarked(last + 1));
+      assertFalse(rows.isRowMarked(last + 1));
+    });
+  }
+
+  /** The covered range ends at the largest marked index, not at the array capacity. */
+  @Test
+  public void testDeletionHelpersSizeIsLargestMarkPlusOne() {
+    Preprocessor.ColumnDeletionHelper columns = new Preprocessor.ColumnDeletionHelper();
+    columns.markColumnForDeletionWithState(0, 4.0, VariableStatus.AT_LOWER_BOUND);
+    columns.markColumnForDeletion(2);
+    assertEquals(3, columns.getMarkedColumns().length);
+    ProblemSolution solution = new ProblemSolution(0, 2);
+    solution.primalValues = new double[] {7.0, 9.0};
+    solution.variableStatuses = new VariableStatus[] {VariableStatus.BASIC, VariableStatus.BASIC};
+    columns.restoreDeletedColumns(solution);
+    assertEquals(4, solution.primalValues.length);
+    assertEquals(4.0, solution.primalValues[0]);
+    assertEquals(7.0, solution.primalValues[1]);
+    assertEquals(0.0, solution.primalValues[2]);
+    assertEquals(9.0, solution.primalValues[3]);
+    assertEquals(VariableStatus.AT_LOWER_BOUND, solution.variableStatuses[0]);
+    assertEquals(VariableStatus.FREE, solution.variableStatuses[2]);
+
+    Preprocessor.RowDeletionHelper rows = new Preprocessor.RowDeletionHelper();
+    rows.markRowForDeletion(1);
+    rows.unmarkRow(1);
+    rows.unmarkRow(5);
+    assertFalse(rows.isRowMarked(1));
+    assertFalse(rows.isRowMarked(5));
+    assertEquals(2, rows.getMarkedRows().length);
+    rows.clear();
+    assertTrue(rows.isEmpty());
+    assertEquals(0, rows.getMarkedRows().length);
   }
 
   /** clear() also forgets the stored statuses, a reused helper restores the new ones. */

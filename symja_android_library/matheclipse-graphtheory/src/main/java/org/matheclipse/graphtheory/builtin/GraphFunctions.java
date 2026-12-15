@@ -234,7 +234,7 @@ public class GraphFunctions {
         maxLevel = ast.arg2().toIntDefault();
         if (maxLevel < 0) {
           // Positive machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
       }
       Graph<IExpr, ExprEdge> graph = new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
@@ -1615,7 +1615,9 @@ public class GraphFunctions {
             return sparse ? GraphExpr.newInstance(graph, true) : GraphExpr.newInstance(graph);
           }
           IExpr edgeWeight = F.NIL;
-          final OptionArgs options = new OptionArgs(S.Graph, ast, ast.argSize(), engine);
+          // every rule is kept as an option of the graph, so no name is unknown here
+          final OptionArgs options =
+              new OptionArgs(S.Graph, ast, ast.argSize(), engine, false, false);
           IExpr option = options.getOption(S.EdgeWeight);
           if (option.isPresent() && option != S.Automatic) {
             edgeWeight = option;
@@ -2169,8 +2171,7 @@ public class GraphFunctions {
       if (argSize > 3) {
         // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
         // or a list of rules.
-        return Errors.printMessage(S.FindShortestTour, "nonopt",
-            F.List(ast.get(4), F.C3, ast), engine);
+        return Errors.printNonOption(S.FindShortestTour, ast, 4, 3, engine);
       }
       if (argSize == 1 && ast.arg1().head() == S.Graph) {
         GraphExpr<?> graph = GraphExpr.newInstance(ast.arg1());
@@ -3810,7 +3811,7 @@ public class GraphFunctions {
         IExpr arg2 = ast.arg2();
         if (!arg2.isInfinity() && arg2 != S.All && arg2.toIntDefault() < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
       }
 
@@ -3869,7 +3870,7 @@ public class GraphFunctions {
           maximum = ast.arg3().toIntDefault();
           if (maximum < 1) {
             // Positive machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C3), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 3, engine);
           }
         }
       }

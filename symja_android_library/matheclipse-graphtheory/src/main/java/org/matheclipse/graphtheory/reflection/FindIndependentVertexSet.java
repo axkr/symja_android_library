@@ -43,7 +43,7 @@ public class FindIndependentVertexSet extends AbstractFunctionEvaluator {
         : VertexSetSearch.sizeSpec(F.CInfinity);
     if (spec.invalid) {
       // Non-negative machine-sized integer expected at position `2` in `1`.
-      return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C2), engine);
+      return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 2, engine);
     }
     // without the third argument only one set is reported
     int limit = 1;
@@ -55,7 +55,7 @@ public class FindIndependentVertexSet extends AbstractFunctionEvaluator {
         limit = arg3.toIntDefault();
         if (limit < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 3, engine);
         }
       }
     }

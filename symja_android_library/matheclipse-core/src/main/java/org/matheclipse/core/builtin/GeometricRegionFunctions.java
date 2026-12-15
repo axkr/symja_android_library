@@ -2124,7 +2124,7 @@ public final class GeometricRegionFunctions {
       }
       IASTAppendable result = F.ListAlloc();
       for (int outer = 0; outer < m; outer++) {
-        if (depth[outer] % 2 != 0) {
+        if ((depth[outer] & 1) != 0) {
           continue;
         }
         List<List<Integer>> component = new ArrayList<>();

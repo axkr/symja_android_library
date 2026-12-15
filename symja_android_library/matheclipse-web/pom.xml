@@ -136,6 +136,11 @@
 			<groupId>org.commonmark</groupId>
 			<artifactId>commonmark-ext-github</artifactId>
 		</dependency>
+		<!-- MATLAB .mat files for Import[..., "MAT"] (org.matheclipse.io.convert.matlab) -->
+		<dependency>
+			<groupId>us.hebi.matlab.mat</groupId>
+			<artifactId>mfl-core</artifactId>
+		</dependency>
 		<!-- The servlets extend HttpServlet, so the servlet API has to load in the browser too; the
 		kernel calls their doGet/doPost itself, there is no container. The version is the one
 		undertow-servlet brings to the server. -->

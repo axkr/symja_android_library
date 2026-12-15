@@ -1499,9 +1499,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "ArrayPad(\n" //
             + "{{1,0},\n" //
             + " {0,1}},2147483647)");
-    // display error messages: Maximum AST dimension 4294967296 exceeded
+    // ArrayPad: First argument 1/2+I*1/2*Sqrt(3) to ArrayPad should be an array.
     check("ArrayPad(E^(I*1/3*Pi),2147483647,2*Pi)", //
-        "ArrayPad(E^(I*1/3*Pi),2147483647,2*Pi)");
+        "1/2+I*1/2*Sqrt(3)");
 
     check("ArrayPad({a, b, c}, 1, x)", //
         "{x,a,b,c,x}");
@@ -15878,6 +15878,37 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTotalCompensatedNestedComplexMixed() {
+    // deeper levels, machine complex numbers and symbolic terms are compensated too
+    check("Total(Table({0.2, 0.2, 0.2}, 5), 2) // InputForm", //
+        "3.0`");
+    check("Total({{3.0, 1.0*^20}, {-1.0*^20}}, 2)", //
+        "3.0");
+    check("Total({{1/4, 0.1}, {0.1, 0.1, {0.1, 0.1, 0.1}}, {0.1, 0.1, 0.1, 0.1}}, Infinity)", //
+        "1.25");
+    check("Total(Table(0.2 + 0.2*I, 15)) // InputForm", //
+        "3.0` + 3.0`*I");
+    check("Total({2.0, x, 1.0*^100, 2.0, y^2, -1.0*^100})", //
+        "4.0+x+y^2");
+    check("Total({1 + I, 0.25, 2/3})", //
+        "1.91667+I*1.0");
+    // the plain sum decides about infinite, overflowing and indeterminate sums
+    check("Total({Infinity, 2.5, x})", //
+        "Infinity+x");
+    check("Total({1.5*^308, 1.5*^308}) // InputForm", //
+        "3`16*^308");
+    check("Total({Indeterminate, 2.5, 1/3})", //
+        "Indeterminate");
+    check("Total({2.5, -2.5, x})", //
+        "x");
+    // lists are threaded over as before
+    check("Total({{0.5, 1.5}, {2.5, 3.5}})", //
+        "{3.0,5.0}");
+    check("Total({{{0.5, 1.5}}, {{2.5, 3.5}}}, 2)", //
+        "{3.0,5.0}");
+  }
+
+  @Test
   public void testKendallTauTest() {
     check(
         "{KendallTau({4, 1, 3, 2, 6, 5}, {3, 2, 1, 5, 4, 6}), "
@@ -17503,7 +17534,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // message LinearOptimization: The problem is unbounded.
     check("LinearOptimization({1, 1}, {{{1, -1}}, {0}})", //
         "{Indeterminate,Indeterminate}");
-    // message LinearOptimization: There are no points which satisfy the constraints.
+    // message LinearOptimization: There are no points that satisfy the constraints.
     check("LinearOptimization({1, 1}, {{{1, 0}, {-1, 0}}, {-3, 1}})", //
         "{Indeterminate,Indeterminate}");
   }
@@ -20228,6 +20259,27 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testArcTanExactZeroArgument() {
+    // (Sqrt(5)+Sqrt(7))^2 == 12+2*Sqrt(35): the point lies on an axis
+    check("ArcTan(-3, 12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2)", //
+        "Pi");
+    check("ArcTan(12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2, -2)", //
+        "-Pi/2");
+    check("ArcTan(12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2, 5)", //
+        "Pi/2");
+    check("ArcTan(12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2, (Sqrt(2)-1)^2-3+2*Sqrt(2))", //
+        "Indeterminate");
+    // a small nonzero constant keeps its sign: the angle is just below Pi, or just above -Pi
+    check("0 < N(Pi-ArcTan(-1, 12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2+10^(-30)), 50) < 10^(-20)", //
+        "True");
+    check("0 < N(Pi+ArcTan(-1, 12+2*Sqrt(35)-(Sqrt(5)+Sqrt(7))^2-10^(-30)), 50) < 10^(-20)", //
+        "True");
+    // Tanh(100)-1 is about -2.8*10^-87, not zero
+    check("ArcTan(-1, Tanh(100)-1)", //
+        "-Pi+ArcTan(1-Tanh(100))");
+  }
+
+  @Test
   public void testOverflowUnderflowAlgebra() {
     check(
         "{2.^Overflow(), 3*Overflow(), Overflow() - Overflow(), Overflow()/Overflow(), "
@@ -22760,9 +22812,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "w==3||w==3||w==3||w==3");
     check("Roots(w^2+w==0,w,Modulus->6)", //
         "w==0||w==2||w==3||w==5");
-    // an unknown option is ignored
+    // an unknown option leaves the call unevaluated
     check("Roots(w^2==4,w,Bar->1)", //
-        "w==-2||w==2");
+        "Roots(w^2==4,w,bar->1)");
   }
 
   @Test
@@ -34806,9 +34858,8 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PolynomialQuotient(x^2+4*x+1,-10,x,Modulus->2)", //
         "PolynomialQuotient(1+4*x+x^2,-10,x,Modulus->2)");
 
-    // check(
-    // "PolynomialQuotientRemainder((2+x^2+x^3)/x,1-x^2,x)", //
-    // "(2-x)/x");
+    check("PolynomialQuotientRemainder((2+x^2+x^3)/x,1-x^2,x)", //
+        "{(2-x)/x,1+3*x}");
     check("PolynomialQuotient(0,2,x,Modulus->2)", //
         "PolynomialQuotient(0,2,x,Modulus->2)");
 

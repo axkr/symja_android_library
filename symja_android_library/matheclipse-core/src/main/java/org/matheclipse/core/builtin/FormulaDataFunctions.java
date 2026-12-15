@@ -244,8 +244,8 @@ public class FormulaDataFunctions {
         max = ast.arg2().toIntDefault();
         if (max < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`
-          return org.matheclipse.core.eval.Errors.printMessage(S.FormulaLookup, "intnm",
-              F.List(ast, F.C2), engine);
+          return org.matheclipse.core.eval.Errors.printPositionMessage(S.FormulaLookup, "intnm",
+              ast, 2, engine);
         }
       }
       IExpr query = ast.arg1();

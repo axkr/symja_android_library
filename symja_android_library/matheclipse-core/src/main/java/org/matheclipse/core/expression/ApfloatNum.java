@@ -711,6 +711,42 @@ public class ApfloatNum implements INum {
   }
 
   /**
+   * This number as a result of <code>N(expr, 0)</code>: a zero whose accuracy is
+   * <code>-Log10(Abs(x))</code>, the place of the first digit of the number, which isn't known. A
+   * machine number keeps its value.
+   */
+  public ApfloatNum withZeroPrecision() {
+    if (fSignificance == ZERO_ACCURACY || fSignificance == MACHINE || fApfloat.signum() == 0) {
+      return this;
+    }
+    return zero(-roundedLog10Abs(extendedValue()));
+  }
+
+  /**
+   * <code>Log10(Abs(x))</code> of a nonzero number rounded once to a double: taken from the stored
+   * digits with guard digits, not from the logarithm of <code>x</code> already rounded to a machine
+   * number, which can be an ulp off.
+   *
+   * @param x a nonzero number
+   */
+  public static double roundedLog10Abs(final Apfloat x) {
+    // more digits than MAX_LOG_DIGITS change the double only for a number within 10^-90 of 1
+    final long precision = x.precision() == Apfloat.INFINITE ? ZERO_PRECISION_LOG_DIGITS
+        : Math.min(Math.max(x.precision(), ZERO_PRECISION_LOG_DIGITS), MAX_LOG_DIGITS);
+    final Apfloat value = ApfloatMath.abs(x).precision(precision);
+    // the integer part of the logarithm needs digits of its own beyond the ones of the fraction
+    final long digits =
+        precision + Math.max(1L, (long) Math.ceil(Math.log10(Math.abs(value.scale()) + 1.0)));
+    return nearestDouble(ApfloatMath.log(value.precision(digits), new Apfloat(10, digits)));
+  }
+
+  /** The working digits of {@link #roundedLog10Abs(Apfloat)}. */
+  private static final long ZERO_PRECISION_LOG_DIGITS = 30;
+
+  /** The most digits of the argument {@link #roundedLog10Abs(Apfloat)} works with. */
+  private static final long MAX_LOG_DIGITS = 110;
+
+  /**
    * This number with a precision of at most <code>precision</code>: the value of a numeric function
    * without condition numbers, whose arguments have that precision.
    *
@@ -2599,9 +2635,9 @@ public class ApfloatNum implements INum {
   @Override
   public IInexactNumber log() {
     if (isNegative()) {
-      return ApcomplexNum.valueOf(h().log(apcomplexValue()));
+      return ApcomplexNum.valueOf(PrecisionLoss.logarithm(h().log(apcomplexValue())));
     }
-    return valueOf(h().log(fApfloat));
+    return valueOf(PrecisionLoss.logarithm(h().log(fApfloat)));
   }
 
   @Override

@@ -503,7 +503,7 @@ public class IntegerFunctions {
         }
         if (!arg2.isInteger() || ((IInteger) arg2).bitLength() > 63) {
           // Machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intm", ast, 2, engine);
         }
         // -Long.MIN_VALUE does not exist; a shift by Long.MAX_VALUE has the same result
         k = Math.max(((IInteger) arg2).toLong(), -Long.MAX_VALUE);
@@ -856,7 +856,7 @@ public class IntegerFunctions {
       } else {
         if (arg1.isNumber()) {
           // Integer expected at position `2` in `1`.
-          return Errors.printMessage(S.DigitCount, "int", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.DigitCount, "int", ast, 1, engine);
         }
         return F.NIL;
       }
@@ -2047,6 +2047,23 @@ public class IntegerFunctions {
             || n.isComplexNumeric() || d.isComplexNumeric()) {
           return modComplex(m, n, engine.evaluate(F.Divide(F.Subtract(m, d), n)), engine);
         }
+        if (m.isMachineNumber() && m.isReal() && (n.isMachineNumber() || n.isRational())
+            && (d.isMachineNumber() || d.isRational()) && n.isReal() && d.isReal()) {
+          // the exact remainder of m first, then the shift into [d, d+n) on small numbers: m-d
+          // loses the low digits of a large m, Mod(1.*^17, 3., 1.) is 1.
+          final double dividend = m.evalf();
+          final double divisor = n.evalf();
+          final double offset = d.evalf();
+          if (divisor != 0.0 && Double.isFinite(dividend) && Double.isFinite(divisor)
+              && Double.isFinite(offset)) {
+            double shifted = (dividend % divisor) - offset;
+            double result = offset + (shifted - divisor * Math.floor(shifted / divisor));
+            if (divisor > 0 ? result >= offset + divisor : result <= offset + divisor) {
+              result -= divisor;
+            }
+            return F.num(result);
+          }
+        }
         if (m.isReal() && n.isReal() && d.isReal()) {
           // rational or inexact numbers: m-n*Floor((m-d)/n)
           return F.Subtract(m, F.Times(n, F.Floor(F.Divide(F.Subtract(m, d), n))));
@@ -2993,7 +3010,7 @@ public class IntegerFunctions {
 
         if (length < 0 && F.isPresent(length)) {
           // Non-negative machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(F.C3, ast.arg3()), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast.arg3(), 3, engine);
         }
         IExpr realDigits = realDigits(arg1, base, length, startDigit);
         if (realDigits.isPresent()) {

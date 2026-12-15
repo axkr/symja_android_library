@@ -165,7 +165,7 @@ public final class IntegerSequenceFunctions {
       if (ast.argSize() == 3) {
         length = ast.arg3().toIntDefault();
         if (length < 0) {
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, engine);
         }
       }
       BigInteger n = ((IInteger) arg1).toBigNumerator();
@@ -319,7 +319,7 @@ public final class IntegerSequenceFunctions {
         }
         if (n.signum() < 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
         }
         BigInteger count = BigInteger.ONE;
         if (!n.equals(BigInteger.ONE)) {

@@ -98,7 +98,7 @@ public class FindFormula extends AbstractFunctionOptionEvaluator {
             maxParameters = ast.arg3().toMachineInt();
             if (maxParameters < 0) {
               // Positive machine-sized integer expected at position `2` in `1`.
-              return Errors.printMessage(S.FindFormula, "intpm", F.List(F.C3, ast), engine);
+              return Errors.printPositionMessage(S.FindFormula, "intpm", ast, 3, engine);
             }
             if (ast.argSize() > 3) {
               arg4 = ast.arg4();

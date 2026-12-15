@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -12,6 +13,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISparseArray;
@@ -60,6 +62,13 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
             } catch (NumberFormatException e) {
               // Keep rule as is if parsing fails
             }
+          }
+        }
+        if (rule.isAssociation()) {
+          // a rule association is a rule with explicit weights
+          rule = associationRule((IAssociation) rule);
+          if (rule.isNIL()) {
+            return F.NIL;
           }
         }
 
@@ -234,6 +243,22 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
                       }
                     } else if (wspec.isList()) {
                       IAST wList = (IAST) wspec;
+                      // the order s of the rule
+                      int order = rSize >= 4 ? ruleList.arg4().toIntDefault(1) : 1;
+                      if (is2D && order > 1) {
+                        // a rule of order s weights the s preceding steps: an
+                        // s x (2 ry+1) x (2 rx+1) array; only equal weights for all steps are
+                        // supported
+                        if (!isWeightArray(wList, order, 2 * rY + 1, 2 * rX + 1)) {
+                          return Errors.printMessage(S.CellularAutomaton, "wtspec",
+                              F.List(F.List(F.C2, F.C2), ruleList, F.C1, F.List(F.ZZ(order),
+                                  F.ZZ(2 * rY + 1), F.ZZ(2 * rX + 1))));
+                        }
+                        if (!isEqualLayers(wList)) {
+                          return F.NIL;
+                        }
+                        wList = (IAST) wList.arg1();
+                      }
                       if (is2D) {
                         boolean validWeights = wList.argSize() == 2 * rY + 1;
                         if (validWeights) {
@@ -270,6 +295,19 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
                         }
                       } else {
                         // 1D check
+                        if (order > 1) {
+                          // a rule of order s weights the s preceding steps: an s x (2r+1)
+                          // array; only equal weights for all steps are supported
+                          if (!isWeightArray(wList, order, 2 * r + 1)) {
+                            return Errors.printMessage(S.CellularAutomaton, "wtspec",
+                                F.List(F.List(F.C2, F.C2), ruleList, F.C1,
+                                    F.List(F.ZZ(order), F.ZZ(2 * r + 1))));
+                          }
+                          if (!isEqualLayers(wList)) {
+                            return F.NIL;
+                          }
+                          wList = (IAST) wList.arg1();
+                        }
                         boolean validWeights = wList.argSize() == 2 * r + 1;
                         if (validWeights) {
                           for (int j = 1; j <= wList.argSize(); j++) {
@@ -333,6 +371,32 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
             if (weight <= 4096) {
               java.math.BigInteger largest =
                   java.math.BigInteger.valueOf(k).pow(weight).subtract(java.math.BigInteger.ONE);
+              if (baseRule.toBigNumerator().compareTo(largest) > 0) {
+                // The specified rule number `1` is greater than the largest possible rule number
+                // (`2`).
+                return Errors.printMessage(S.CellularAutomaton, "rsize",
+                    F.List(baseRule, F.ZZ(largest)));
+              }
+            }
+          }
+
+          if (baseRule != null && offsets == null && (explicitWeights != null || isTotalistic)) {
+            // the weighted sum of the s preceding neighbourhoods is one of 0..(k-1)*s*sum(weights),
+            // each one selects a digit of the rule number
+            long cases = 0;
+            if (explicitWeights != null) {
+              for (int[] row : explicitWeights) {
+                for (int w : row) {
+                  cases += w;
+                }
+              }
+            } else {
+              cases = is2D ? (2L * rY + 1) * (2L * rX + 1) : 2L * r + 1;
+            }
+            cases = cases * (k - 1) * Math.max(s, 1) + 1;
+            if (k >= 2 && cases <= 4096) {
+              java.math.BigInteger largest = java.math.BigInteger.valueOf(k).pow((int) cases)
+                  .subtract(java.math.BigInteger.ONE);
               if (baseRule.toBigNumerator().compareTo(largest) > 0) {
                 // The specified rule number `1` is greater than the largest possible rule number
                 // (`2`).
@@ -476,6 +540,256 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
     }
     IAST grid = F.mapRange(0, rows, i -> F.mapRange(0, columns, j -> cells[i][j]));
     return F.List(dimension == 1 ? grid.arg1() : grid, init.second());
+  }
+
+  /** The keys of an association which select the rule; exactly one of them is allowed. */
+  private static final String[] RULE_KEYS = {"RuleNumber", "TotalisticCode",
+      "OuterTotalisticCode", "GrowthCases", "GrowthSurvivalCases", "GrowthDecayCases"};
+
+  /**
+   * The rule <code>{code, {k, weights}, range}</code> of a rule association.
+   * <ul>
+   * <li><code>"RuleNumber" -&gt; n</code>: the rule number of the 3 cell neighbourhood in one
+   * dimension.</li>
+   * <li><code>"TotalisticCode" -&gt; n</code>: the new value depends on the sum of the
+   * neighbourhood (all weights 1).</li>
+   * <li><code>"OuterTotalisticCode" -&gt; n</code>: the new value depends on the cell and the sum
+   * of its neighbours (center weight 1, neighbour weight k).</li>
+   * <li><code>"GrowthCases"</code>: a 0 cell becomes 1 when its number of 1 neighbours is one of
+   * the cases. A 1 cell stays 1, unless <code>"GrowthSurvivalCases" -&gt; {growth, survival}</code>
+   * keeps it only for the survival counts or <code>"GrowthDecayCases" -&gt; {growth, decay}</code>
+   * clears it for the decay counts. These are outer totalistic rules with two colors: the
+   * weighted sum <code>c + 2*n</code> holds the cell value and the neighbour count.</li>
+   * </ul>
+   * <code>"Dimension"</code> is 1 (default) or 2; <code>"Neighborhood"</code> is 3 in one
+   * dimension and 5 (<code>"VonNeumann"</code>) or 9 (<code>"Moore"</code>, default) in two;
+   * <code>"Colors"</code> is the number of colors k of the code rules (default 2).
+   *
+   * @return {@link F#NIL} for an unknown or invalid specification
+   */
+  private static @AllowNIL IExpr associationRule(IAssociation spec) {
+    IExpr neighborhoodSpec = spec.getValue(F.stringx("Neighborhood"), () -> F.NIL);
+    // the 5 and 9 cell neighbourhoods are two-dimensional
+    IExpr defaultDimension =
+        neighborhoodSpec.isInteger() && (neighborhoodSpec.toIntDefault() == 5
+            || neighborhoodSpec.toIntDefault() == 9) ? F.C2 : F.C1;
+    int dimension = spec.getValue(F.stringx("Dimension"), () -> defaultDimension).toIntDefault();
+    if (dimension != 1 && dimension != 2) {
+      return F.NIL;
+    }
+    if (neighborhoodSpec.isNIL()) {
+      neighborhoodSpec = F.ZZ(dimension == 1 ? 3 : 9);
+    }
+    int neighborhood;
+    if (neighborhoodSpec.isString("Moore")) {
+      neighborhood = dimension == 1 ? 3 : 9;
+    } else if (neighborhoodSpec.isString("VonNeumann")) {
+      neighborhood = dimension == 1 ? 3 : 5;
+    } else {
+      neighborhood = neighborhoodSpec.toIntDefault();
+    }
+    // the cells of the neighbourhood around the center, as offsets
+    boolean[][] cells;
+    IExpr range;
+    if (dimension == 1 && neighborhood == 3) {
+      cells = new boolean[][] {{true, true, true}};
+      range = F.C1;
+    } else if (dimension == 2 && neighborhood == 9) {
+      cells = new boolean[][] {{true, true, true}, {true, true, true}, {true, true, true}};
+      range = F.List(F.C1, F.C1);
+    } else if (dimension == 2 && neighborhood == 5) {
+      cells = new boolean[][] {{false, true, false}, {true, true, true}, {false, true, false}};
+      range = F.List(F.C1, F.C1);
+    } else if (neighborhoodSpec.isList() && isNonNegativeIntegerArray((IAST) neighborhoodSpec)) {
+      // an explicit neighbourhood array is a valid specification, which isn't supported here
+      return F.NIL;
+    } else {
+      // Value `1` of key "Neighborhood" should be ...
+      return Errors.printMessage(S.CellularAutomaton, "invn", F.List(neighborhoodSpec));
+    }
+    final int neighbours = neighborhood - 1;
+    String ruleKey = null;
+    for (String key : RULE_KEYS) {
+      if (spec.isKey(F.stringx(key))) {
+        if (ruleKey != null) {
+          // Expecting only one of the keys ...
+          return Errors.printMessage(S.CellularAutomaton, "keytm", F.List(spec));
+        }
+        ruleKey = key;
+      }
+    }
+    for (int i = 1; i < spec.size(); i++) {
+      IExpr key = spec.getRule(i).first();
+      if (!key.isString() || !(key.isString("Dimension") || key.isString("Neighborhood")
+          || key.isString("Colors") || key.toString().equals(ruleKey))) {
+        return F.NIL;
+      }
+    }
+    if (ruleKey == null) {
+      return F.NIL;
+    }
+    IExpr value = spec.getValue(F.stringx(ruleKey));
+    int k = spec.getValue(F.stringx("Colors"), () -> F.C2).toIntDefault();
+    if (k < 2) {
+      return F.NIL;
+    }
+    switch (ruleKey) {
+      case "RuleNumber":
+        if (dimension != 1 || !value.isInteger()) {
+          return F.NIL;
+        }
+        return F.List(value, F.ZZ(k), range);
+      case "TotalisticCode":
+        if (!value.isInteger()) {
+          return F.NIL;
+        }
+        return F.List(value, F.List(F.ZZ(k), weights(cells, F.C1, F.C1)), range);
+      case "OuterTotalisticCode":
+        if (!value.isInteger()) {
+          return F.NIL;
+        }
+        return F.List(value, F.List(F.ZZ(k), weights(cells, F.C1, F.ZZ(k))), range);
+      default:
+        break;
+    }
+    if (k != 2) {
+      return F.NIL;
+    }
+    boolean[] growth;
+    // the new value of a 1 cell for each neighbour count
+    boolean[] stays = new boolean[neighbours + 1];
+    java.util.Arrays.fill(stays, true);
+    if (ruleKey.equals("GrowthCases")) {
+      growth = counts(value, value, neighbours, ruleKey, "invgc", false);
+    } else {
+      if (!value.isList2()) {
+        // Value `1` of key `2` should be a list of two elements, ...
+        return Errors.printMessage(S.CellularAutomaton, "invgsc",
+            F.List(value, F.stringx(ruleKey)));
+      }
+      // the messages name the whole pair
+      growth = counts(value.first(), value, neighbours, ruleKey, "invgsc", false);
+      if (growth == null) {
+        return F.NIL;
+      }
+      boolean[] other = counts(value.second(), value, neighbours, ruleKey, "invgsc", true);
+      if (other == null) {
+        return F.NIL;
+      }
+      boolean survival = ruleKey.equals("GrowthSurvivalCases");
+      for (int n = 0; n <= neighbours; n++) {
+        stays[n] = survival ? other[n] : !other[n];
+      }
+    }
+    if (growth == null) {
+      return F.NIL;
+    }
+    java.math.BigInteger code = java.math.BigInteger.ZERO;
+    for (int n = 0; n <= neighbours; n++) {
+      if (growth[n]) {
+        code = code.setBit(2 * n);
+      }
+      if (stays[n]) {
+        code = code.setBit(2 * n + 1);
+      }
+    }
+    return F.List(F.ZZ(code), F.List(F.C2, weights(cells, F.C1, F.C2)), range);
+  }
+
+  /** A nested list of non-negative machine integers with the given dimensions. */
+  private static boolean isWeightArray(IExpr weights, int... dimensions) {
+    return isWeightArray(weights, dimensions, 0);
+  }
+
+  private static boolean isWeightArray(IExpr weights, int[] dimensions, int level) {
+    if (level == dimensions.length) {
+      return weights.isInteger() && weights.toIntDefault(-1) >= 0;
+    }
+    return weights.isList() && weights.argSize() == dimensions[level]
+        && ((IAST) weights).forAll(w -> isWeightArray(w, dimensions, level + 1));
+  }
+
+  /** Whether all entries of a non-empty list are equal. */
+  private static boolean isEqualLayers(IAST list) {
+    return list.forAll(layer -> layer.equals(list.arg1()), 2);
+  }
+
+  /** An integer cell value of a rule with <code>k</code> colors: 0..k-1. */
+  private static boolean isCellValue(IExpr cell, int k) {
+    if (!cell.isInteger()) {
+      return false;
+    }
+    int value = cell.toIntDefault(-1);
+    return value >= 0 && value < k;
+  }
+
+  /** A non-empty list whose entries are non-negative machine integers or such lists. */
+  private static boolean isNonNegativeIntegerArray(IAST list) {
+    return list.argSize() > 0 && list.forAll(e -> e.isList()
+        ? isNonNegativeIntegerArray((IAST) e)
+        : e.isInteger() && !e.isNegative() && F.isPresent(e.toIntDefault()));
+  }
+
+  /**
+   * The weights of a neighbourhood: <code>center</code> for the center cell,
+   * <code>neighbour</code> for the other cells of the neighbourhood and 0 outside of it.
+   */
+  private static IAST weights(boolean[][] cells, IInteger center, IInteger neighbour) {
+    IASTAppendable rows = F.ListAlloc(cells.length);
+    for (int i = 0; i < cells.length; i++) {
+      IASTAppendable row = F.ListAlloc(cells[i].length);
+      for (int j = 0; j < cells[i].length; j++) {
+        if (!cells[i][j]) {
+          row.append(F.C0);
+        } else if (i == cells.length / 2 && j == cells[i].length / 2) {
+          row.append(center);
+        } else {
+          row.append(neighbour);
+        }
+      }
+      rows.append(row);
+    }
+    // one dimension: the weights of the single row
+    return cells.length == 1 ? (IAST) rows.arg1() : rows;
+  }
+
+  /**
+   * The neighbour counts of a list of distinct integers from 0 to max, or null with a message
+   * for the value <code>keyValue</code> of <code>key</code>: <code>invalidMessage</code> for a
+   * list which isn't a list of distinct non-negative integers, nbrsize for a count above max.
+   *
+   * @param allowAll whether <code>All</code> stands for all counts
+   */
+  private static boolean[] counts(IExpr list, IExpr keyValue, int max, String key,
+      String invalidMessage, boolean allowAll) {
+    boolean[] result = new boolean[max + 1];
+    if (allowAll && list == S.All) {
+      java.util.Arrays.fill(result, true);
+      return result;
+    }
+    java.util.Set<Integer> seen = new java.util.HashSet<>();
+    boolean valid = list.isList();
+    for (int i = 1; valid && i < list.size(); i++) {
+      int n = list.getAt(i).toIntDefault(-1);
+      valid = list.getAt(i).isInteger() && n >= 0 && seen.add(n);
+    }
+    if (!valid) {
+      // Value `1` of key `2` should be ... a list of distinct non-negative integers.
+      Errors.printMessage(S.CellularAutomaton, invalidMessage,
+          F.List(keyValue, F.stringx(key)));
+      return null;
+    }
+    for (int n : seen) {
+      if (n > max) {
+        // Value `1` of key `2` should be a list of distinct positive integers smaller than or
+        // equal to `3`.
+        Errors.printMessage(S.CellularAutomaton, "nbrsize",
+            F.List(keyValue, F.stringx(key), F.ZZ(max)));
+        return null;
+      }
+      result[n] = true;
+    }
+    return result;
   }
 
   /**
@@ -757,6 +1071,11 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
         if (idx < gridSize) {
           IExpr val = aspec.get(i);
           if (val.isInteger()) {
+            if (!isCellValue(val, k)) {
+              // the cells of a one-dimensional rule are integers 0..k-1
+              return Errors.printMessage(S.CellularAutomaton, "initn",
+                  F.List(init, F.ZZ(k - 1), F.C1));
+            }
             stateArr[idx] = val.toIntDefault(0);
           } else {
             return F.NIL;
@@ -1035,6 +1354,15 @@ public class CellularAutomaton extends AbstractFunctionEvaluator {
     if (initStates == null) {
       return F.NIL;
     // CPD-OFF int and expression states are filled and trimmed separately
+    }
+    for (IAST state : initStates) {
+      IExpr aspec = isCyclic ? state : state.arg1();
+      if (!aspec.isList() || aspec.argSize() == 0 || !((IAST) aspec).forAll(
+          row -> row.isList() && ((IAST) row).forAll(cell -> isCellValue(cell, k)))) {
+        // the cells of a two-dimensional rule are a matrix of integers 0..k-1
+        return Errors.printMessage(S.CellularAutomaton, "initn",
+            F.List(init, F.ZZ(k - 1), F.C2));
+      }
     }
 
     IAST firstInit = initStates.get(0);

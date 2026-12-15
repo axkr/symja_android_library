@@ -239,7 +239,7 @@ public class SidesFunctions {
       if (arg2.isTrue() || arg2.isFalse()) {
         return arg2;
       }
-      if (arg2.isComparatorFunction()) {
+      if (arg2.isComparatorFunction() || arg2.isAST(S.Inequality)) {
         return applyComparatorSides(arg1, arg2, engine);
       } else if (arg2.isConditionalExpression()) {
         if (arg2.first().isComparatorFunction()) {
@@ -248,24 +248,106 @@ public class SidesFunctions {
             return F.ConditionalExpression(temp, arg2.second());
           }
         }
+      } else if (isConnective(arg2)) {
+        // the sides of each relation in a logical combination of relations
+        IExpr result = applyConnectiveSides(arg1, arg2);
+        if (result.isPresent()) {
+          return result;
+        }
+        // `1` should be an equation or inequality.
+        return Errors.printMessage(S.ApplySides, "eqin",
+            F.list(firstNonRelation(arg2).orElse(arg2)), engine);
       }
 
       // `1` should be an equation or inequality.
       return Errors.printMessage(S.ApplySides, "eqin", F.list(arg2), engine);
     }
 
-    private static IAST applyComparatorSides(final IExpr arg1, IExpr arg2, EvalEngine engine) {
-      IAST comparator = (IAST) arg2;
-      int headID = comparator.headID();
-      switch (headID) {
+    /** The first part of a logical combination which is no relation and no combination. */
+    private static @AllowNIL IExpr firstNonRelation(IExpr expr) {
+      if (isConnective(expr)) {
+        for (IExpr part : (IAST) expr) {
+          IExpr nonRelation = firstNonRelation(part);
+          if (nonRelation.isPresent()) {
+            return nonRelation;
+          }
+        }
+        return F.NIL;
+      }
+      return applyConnectiveSides(S.Identity, expr).isPresent() ? F.NIL : expr;
+    }
+
+    private static boolean isConnective(IExpr expr) {
+      switch (expr.headID()) {
+        case ID.And:
+        case ID.Or:
+        case ID.Xor:
+        case ID.Nand:
+        case ID.Nor:
+        case ID.Not:
+        case ID.Implies:
+        case ID.Equivalent:
+          return expr.argSize() > 0;
+        default:
+          return false;
+      }
+    }
+
+    /**
+     * Apply <code>f</code> to the sides of the relations of a logical combination of relations.
+     *
+     * @return {@link F#NIL} if a part of the combination is no relation
+     */
+    private static @AllowNIL IExpr applyConnectiveSides(final IExpr f, IExpr expr) {
+      if (isConnective(expr)) {
+        IAST combination = (IAST) expr;
+        IASTAppendable result = F.ast(combination.head(), combination.argSize());
+        for (IExpr x : combination) {
+          IExpr part = applyConnectiveSides(f, x);
+          if (part.isNIL()) {
+            return F.NIL;
+          }
+          result.append(part);
+        }
+        return result;
+      }
+      return relationSides(f, expr);
+    }
+
+    /**
+     * Apply <code>f</code> to the sides of an equation, an inequality or a chain
+     * <code>Inequality(a, op1, b, op2, c, ...)</code>.
+     *
+     * @return {@link F#NIL} if <code>expr</code> is no relation
+     */
+    private static @AllowNIL IAST relationSides(final IExpr f, IExpr expr) {
+      switch (expr.headID()) {
         case ID.Equal:
         case ID.Unequal:
         case ID.Less:
         case ID.LessEqual:
         case ID.Greater:
         case ID.GreaterEqual:
-          return comparator.map(x -> F.unaryAST1(arg1, x));
+          return ((IAST) expr).map(x -> F.unaryAST1(f, x));
+        case ID.Inequality:
+          if (expr.argSize() >= 3 && (expr.argSize() & 1) != 0) {
+            // the operators are at the even positions
+            IASTMutable chain = ((IAST) expr).copy();
+            for (int i = 1; i < chain.size(); i += 2) {
+              chain.set(i, F.unaryAST1(f, chain.get(i)));
+            }
+            return chain;
+          }
+          return F.NIL;
         default:
+          return F.NIL;
+      }
+    }
+
+    private static IAST applyComparatorSides(final IExpr arg1, IExpr arg2, EvalEngine engine) {
+      IAST sides = relationSides(arg1, arg2);
+      if (sides.isPresent()) {
+        return sides;
       }
       // `1` should be an equation or inequality.
       return Errors.printMessage(S.ApplySides, "eqin", F.list(arg2), engine);
@@ -355,7 +437,7 @@ public class SidesFunctions {
 
   /** <code>Inequality(a, op1, b, op2, c, ...)</code> with the operators at the even positions. */
   private static boolean isInequalityChain(IExpr expr) {
-    return expr.isAST(S.Inequality) && expr.argSize() >= 3 && expr.argSize() % 2 != 0;
+    return expr.isAST(S.Inequality) && expr.argSize() >= 3 && (expr.argSize() & 1) != 0;
   }
 
   /** Whether <code>condition</code>, a sign of the operand <code>c</code>, is known to hold. */

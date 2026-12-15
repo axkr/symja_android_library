@@ -1873,7 +1873,9 @@ public class ComplexNum implements IComplexNum {
 
   @Override
   public ComplexNum log() {
-    return valueOf(fComplex.log());
+    final Complex log = fComplex.log();
+    PrecisionLoss.machineLogarithm(log.norm());
+    return valueOf(log);
   }
 
   @Override

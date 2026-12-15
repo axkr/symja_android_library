@@ -304,8 +304,9 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testNArgMax() {
+    // the position of a single variable is a number
     checkNumeric("NArgMax(-2*x^2-3*x+5,x)", //
-        "{-0.7500000000000001}");
+        "-0.7500000000000001");
     checkNumeric("NArgMax(1-(x*y-3)^2, {x, y})", //
         "{1.0,3.0}");
   }
@@ -313,8 +314,9 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testNArgMin() {
+    // the position of a single variable is a number
     checkNumeric("NArgMin(2*x^2-3*x+5,x)", //
-        "{0.7499999999999998}");
+        "0.7499999999999998");
 
     checkNumeric("NArgMin((x*y-3)^2+1, {x,y})", //
         "{1.0,3.0}");

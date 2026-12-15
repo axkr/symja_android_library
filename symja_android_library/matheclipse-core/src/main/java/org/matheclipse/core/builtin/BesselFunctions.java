@@ -1935,7 +1935,7 @@ public class BesselFunctions {
           return numericZero(((IReal) k).toIntDefault(), engine);
         }
         // Positive integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intp", F.List(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
       }
       return F.NIL;
     }

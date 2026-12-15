@@ -186,7 +186,7 @@ public class SubsetFunctions {
         maxResults = ast.arg3().toIntDefault(-1);
         if (maxResults < 0) {
           // Non-negative integer or Infinity expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "innf", F.List(F.C3, ast), engine);
+          return Errors.printPositionMessage(ast.topHead(), "innf", ast, 3, engine);
         }
       }
       IAST list = (IAST) ast.arg1();
@@ -457,7 +457,7 @@ public class SubsetFunctions {
       if (ast.argSize() >= 2 && ast.argSize() <= 3 && ast.arg1().isAST()) {
         if (!ast.arg1().isList()) {
           // List expected at position `1` in `2`.
-          return Errors.printMessage(S.SubsetReplace, "list", F.List(F.C1, ast));
+          return Errors.printPositionMessage(S.SubsetReplace, "list", ast, 1, EvalEngine.get());
         }
         try {
           int maxNumberOfResults = Integer.MAX_VALUE;

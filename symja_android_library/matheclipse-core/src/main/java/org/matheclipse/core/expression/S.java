@@ -49,6 +49,16 @@ public class S {
   public final static IBuiltInSymbol $Aborted = S.initFinalSymbol("$Aborted", ID.$Aborted);
 
   /**
+   * $AddOnsDirectory(x) - TODO describe `$AddOnsDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$AddOnsDirectory.md">$AddOnsDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $AddOnsDirectory =
+      S.initFinalSymbol("$AddOnsDirectory", ID.$AddOnsDirectory);
+
+  /**
    * $Assumptions - contains the default assumptions for `Integrate`, `Refine` and `Simplify`.
    * 
    * @see <a href=
@@ -60,6 +70,16 @@ public class S {
 
   public final static IBuiltInSymbol $BaseDirectory =
       S.initFinalSymbol("$BaseDirectory", ID.$BaseDirectory);
+
+  /**
+   * $BasePacletsDirectory(x) - TODO describe `$BasePacletsDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$BasePacletsDirectory.md">$BasePacletsDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $BasePacletsDirectory =
+      S.initFinalSymbol("$BasePacletsDirectory", ID.$BasePacletsDirectory);
 
   /**
    * $BoxForms(x) - TODO describe `$BoxForms`.
@@ -79,6 +99,16 @@ public class S {
    */
   public final static IBuiltInSymbol $ByteOrdering =
       S.initFinalSymbol("$ByteOrdering", ID.$ByteOrdering);
+
+  /**
+   * $CacheBaseDirectory(x) - TODO describe `$CacheBaseDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$CacheBaseDirectory.md">$CacheBaseDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $CacheBaseDirectory =
+      S.initFinalSymbol("$CacheBaseDirectory", ID.$CacheBaseDirectory);
 
   public final static IBuiltInSymbol $Cancel = S.initFinalSymbol("$Cancel", ID.$Cancel);
 
@@ -254,6 +284,16 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol $Language = S.initFinalSymbol("$Language", ID.$Language);
+
+  /**
+   * $LaunchDirectory(x) - TODO describe `$LaunchDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$LaunchDirectory.md">$LaunchDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $LaunchDirectory =
+      S.initFinalSymbol("$LaunchDirectory", ID.$LaunchDirectory);
 
   /**
    * $Line - holds the current input line number.
@@ -592,6 +632,16 @@ public class S {
   public final static IBuiltInSymbol $TimeZone = S.initFinalSymbol("$TimeZone", ID.$TimeZone);
 
   /**
+   * $TopDirectory(x) - TODO describe `$TopDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$TopDirectory.md">$TopDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $TopDirectory =
+      S.initFinalSymbol("$TopDirectory", ID.$TopDirectory);
+
+  /**
    * $UnitSystem(x) - TODO describe `$UnitSystem`.
    * 
    * @see <a href=
@@ -600,8 +650,28 @@ public class S {
    */
   public final static IBuiltInSymbol $UnitSystem = S.initFinalSymbol("$UnitSystem", ID.$UnitSystem);
 
+  /**
+   * $UserAddOnsDirectory(x) - TODO describe `$UserAddOnsDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$UserAddOnsDirectory.md">$UserAddOnsDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $UserAddOnsDirectory =
+      S.initFinalSymbol("$UserAddOnsDirectory", ID.$UserAddOnsDirectory);
+
   public final static IBuiltInSymbol $UserBaseDirectory =
       S.initFinalSymbol("$UserBaseDirectory", ID.$UserBaseDirectory);
+
+  /**
+   * $UserBasePacletsDirectory(x) - TODO describe `$UserBasePacletsDirectory`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/$UserBasePacletsDirectory.md">$UserBasePacletsDirectory
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol $UserBasePacletsDirectory =
+      S.initFinalSymbol("$UserBasePacletsDirectory", ID.$UserBasePacletsDirectory);
 
   /**
    * $UserDocumentsDirectory(x) - TODO describe `$UserDocumentsDirectory`.

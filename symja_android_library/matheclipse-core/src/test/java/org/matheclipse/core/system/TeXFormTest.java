@@ -134,6 +134,18 @@ public class TeXFormTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFresnelStirling() {
+    check("TeXForm(FresnelS(t))", //
+        "S(t)");
+    check("TeXForm(FresnelC(t))", //
+        "C(t)");
+    check("TeXForm(StirlingS1(m, 3))", //
+        "S_{m}^{(3)}");
+    check("TeXForm(StirlingS2(m, j))", //
+        "\\mathcal{S}_{m}^{(j)}");
+  }
+
+  @Test
   public void testChebyshevT() {
     check("TeXForm(ChebyshevT(a,b))", //
         "T_a(b)");

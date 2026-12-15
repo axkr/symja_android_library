@@ -6,6 +6,7 @@ import org.apfloat.ApcomplexMath;
 import org.apfloat.ApfloatMath;
 import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.apfloat.FixedPrecisionApfloatHelper;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -102,7 +103,7 @@ public final class PrecisionSum {
         return null;
       }
     }
-    if (!bound.decreasesGeometrically(probe) || !bound.decreasesGeometricallyFar(lower)) {
+    if (!bound.decreasesGeometrically(probe) || !bound.decreasesGeometricallyFar(lower, probe)) {
       return null;
     }
     return new PrecisionSum(function, variable, digits, engine).directDominated(lower, bound);
@@ -157,7 +158,7 @@ public final class PrecisionSum {
       }
       real &= probe[i].imag().signum() == 0;
     }
-    if (decreasesGeometrically(probe) && decreasesGeometricallyFar(lower)) {
+    if (decreasesGeometrically(probe) && decreasesGeometricallyFar(lower, probe)) {
       return direct(lower);
     }
     if (!real) {
@@ -202,10 +203,17 @@ public final class PrecisionSum {
    * ratio of the terms of a power <code>k^-s</code> approaches <code>1</code>, a few terms of it
    * shrink as fast as a geometric series.
    */
-  private boolean decreasesGeometricallyFar(long lower) {
+  private boolean decreasesGeometricallyFar(long lower, Apcomplex[] probe) {
     long far = lower + 16L * PROBE;
-    Apcomplex a = term(far);
-    Apcomplex b = term(far + 1L);
+    Apfloat largest = Apfloat.ZERO;
+    for (Apcomplex t : probe) {
+      Apfloat size = ApfloatMath.abs(t.real()).add(ApfloatMath.abs(t.imag()));
+      if (size.compareTo(largest) > 0) {
+        largest = size;
+      }
+    }
+    Apcomplex a = settledTerm(far, largest);
+    Apcomplex b = settledTerm(far + 1L, largest);
     if (a == null || b == null) {
       return false;
     }
@@ -219,6 +227,53 @@ public final class PrecisionSum {
     }
     return tiny(sizeB, sizeA) || sizeB.doubleValue() <= 0.9 * sizeA.doubleValue();
   }
+
+  /**
+   * The value of the term with index <code>n</code>, evaluated with twice the digits, at most with
+   * the precision limit, until two
+   * evaluations agree in their leading digits: a far term like <code>Log(1 + 3^-k)</code> cancels
+   * to noise at the working precision. A term which is far below the <code>largest</code> term of
+   * the probe with the precision limit is negligible: <code>0</code>.
+   *
+   * @return <code>null</code> if the term has no value or doesn't settle below the precision limit
+   */
+  private Apcomplex settledTerm(long n, Apfloat largest) {
+    Apcomplex previous = term(n);
+    final long maxDigits = Math.max(work, Config.MAX_PRECISION_APFLOAT);
+    if (work >= maxDigits) {
+      // no digits beyond the working precision: the term as it is
+      return previous;
+    }
+    long digits = work;
+    while (previous != null && digits < maxDigits) {
+      // the last evaluation is at the precision limit
+      digits = Math.min(2L * digits, maxDigits);
+      IExpr value =
+          engine.evalN(F.subst(function, x -> x.equals(variable) ? F.ZZ(n) : F.NIL), digits);
+      if (!value.isNumber()) {
+        return null;
+      }
+      Apcomplex current = ((INumber) value).apcomplexValue();
+      Apfloat size = ApfloatMath.abs(current.real()).add(ApfloatMath.abs(current.imag()));
+      Apcomplex difference = current.subtract(previous);
+      Apfloat change = ApfloatMath.abs(difference.real()).add(ApfloatMath.abs(difference.imag()));
+      if (change.signum() == 0
+          || size.signum() != 0 && change.scale() - size.scale() < -SETTLED_DIGITS) {
+        return current;
+      }
+      if (digits == maxDigits && maxDigits >= 2L * work && largest.signum() != 0
+          && (size.signum() == 0 || size.scale() < largest.scale() - 2L * work)) {
+        // below the noise of the precision limit or far below the terms of the probe: the terms
+        // are summed directly before they get there
+        return Apcomplex.ZERO;
+      }
+      previous = current;
+    }
+    return null;
+  }
+
+  /** The leading digits in which two evaluations of a term agree when it has settled. */
+  private static final long SETTLED_DIGITS = 8L;
 
   /** Test if the ratio of two magnitudes is below the range of a double. */
   private static boolean tiny(Apfloat size, Apfloat previous) {

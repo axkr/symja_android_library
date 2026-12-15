@@ -216,8 +216,7 @@ public class ImageStructureFunctions {
         if (!option.isRuleAST()) {
           // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
           // or a list of rules.
-          return Errors.printMessage(S.ImageFilter, "nonopt", F.list(option, F.ZZ(i - 1), ast),
-              engine);
+          return Errors.printNonOption(S.ImageFilter, ast, i, i - 1, engine);
         }
         if (option.first() == S.Padding) {
           // an option which isn't supported
@@ -231,8 +230,8 @@ public class ImageStructureFunctions {
           interleaving = true;
         } else if (!option.second().isFalse()) {
           // Value of option `1` -> `2` should be True or False.
-          return Errors.printMessage(S.ImageFilter, "opttf",
-              F.list(S.Interleaving, option.second()), engine);
+          return Errors.printOptionValue(S.ImageFilter, "opttf", S.Interleaving, option.second(),
+              engine);
         }
       }
       IExpr function = ast.arg1();

@@ -611,8 +611,9 @@ public class Derivative extends AbstractFunctionEvaluator {
         } else if (ni > 0) {
           int iterationLimit = engine.getIterationLimit();
           if (iterationLimit > 0 && iterationLimit < ni) {
-            // Iteration limit of `1` exceeded.
-            return Errors.printMessage(S.Derivative, "itlim", F.list(F.ZZ(iterationLimit)), engine);
+            // Iteration limit of `1` exceeded for `2`.
+            return Errors.printMessage(S.Derivative, "itlim",
+                F.list(F.ZZ(iterationLimit), headDerivative), engine);
           }
           list.append(F.list(symbol, n));
         }

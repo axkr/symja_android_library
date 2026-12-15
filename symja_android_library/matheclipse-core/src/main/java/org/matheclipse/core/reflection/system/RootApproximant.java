@@ -78,7 +78,7 @@ public class RootApproximant extends AbstractFunctionEvaluator {
     if (!arg1.isNumericFunction()) {
       if (!arg1.isList()) {
         // The value of the argument `1` in position `2` is not a number.
-        return Errors.printMessage(S.RootApproximant, "blnotn", F.list(arg1, F.C1), engine);
+        return Errors.printPositionMessage(S.RootApproximant, "blnotn", ast, 1, engine);
       }
       return F.NIL;
     }
@@ -88,7 +88,7 @@ public class RootApproximant extends AbstractFunctionEvaluator {
       maxDegree = ast.arg2().toIntDefault();
       if (maxDegree <= 0) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.RootApproximant, "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(S.RootApproximant, "intpm", ast, 2, engine);
       }
     }
 

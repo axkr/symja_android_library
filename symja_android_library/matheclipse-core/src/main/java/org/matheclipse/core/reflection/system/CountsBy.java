@@ -37,7 +37,7 @@ public class CountsBy extends AbstractFunctionEvaluator {
         return buildAssociation(map);
       } else if (arg1.isAssociation()) {
         // List expected at position `1` in `2`.
-        return Errors.printMessage(S.CountsBy, "list", F.list(F.C1, arg1), engine);
+        return Errors.printPositionMessage(S.CountsBy, "list", arg1, 1, engine);
       }
     }
     return F.NIL;

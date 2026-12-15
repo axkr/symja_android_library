@@ -216,7 +216,7 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     check("LaplaceTransform(-DiracDelta(-Pi+t),t,s)", //
         "-1/E^(Pi*s)");
     check("LaplaceTransform(t*UnitStep(a*t),t,s)", //
-        "LaplaceTransform(t*UnitStep(a*t),t,s)");
+        "-Which(Sign(a)==1,-1/s^2,Sign(a)==-1,0,True,0)");
     check("LaplaceTransform(UnitStep(a*t),t,s)", //
         "Which(Sign(a)==1,1/s,Sign(a)==-1,0,True,0)");
     check("LaplaceTransform(UnitStep(42*t),t,s)", //

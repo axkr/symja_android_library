@@ -75,6 +75,43 @@ public class ProtoFormatTest {
     assertEquals(0, SatParameters.getDefaultInstance().toByteArray().length);
   }
 
+  /** The cut round, LP branching and objective scaling parameters of tags 384..386. */
+  @Test
+  public void testCutRoundAndObjectiveScalingParameters() throws Exception {
+    SatParameters defaults = SatParameters.getDefaultInstance();
+    assertEquals(1, defaults.getMinCutRoundsAtLevelZero());
+    assertEquals(25, defaults.getMaxCutRoundsAtLevelZero());
+    assertEquals(1000L, defaults.getLpBranchingHalvingMinDomainSize());
+    assertEquals(60, defaults.getMipMaxObjectiveActivityExponent());
+
+    SatParameters params = SatParameters.newBuilder().setMinCutRoundsAtLevelZero(3)
+        .setLpBranchingHalvingMinDomainSize(5_000_000_000L).setMipMaxObjectiveActivityExponent(58)
+        .build();
+    byte[] encoded = bytes(0x80, 0x18, 0x03, 0x88, 0x18, 0x80, 0xE4, 0x97, 0xD0, 0x12, 0x90, 0x18,
+        0x3A);
+    assertArrayEquals(encoded, params.toByteArray());
+    SatParameters parsed = SatParameters.parseFrom(encoded);
+    assertEquals(params, parsed);
+    assertTrue(parsed.hasMinCutRoundsAtLevelZero());
+    assertFalse(parsed.hasMaxCutRoundsAtLevelZero());
+    assertEquals(5_000_000_000L, parsed.getLpBranchingHalvingMinDomainSize());
+
+    SatParameters.Builder text = SatParameters.newBuilder();
+    TextFormat.merge("min_cut_rounds_at_level_zero: 4 max_cut_rounds_at_level_zero: 9 "
+        + "lp_branching_halving_min_domain_size: 12 mip_max_objective_activity_exponent: 50",
+        text);
+    SatParameters fromText = text.build();
+    assertEquals(4, fromText.getMinCutRoundsAtLevelZero());
+    assertEquals(9, fromText.getMaxCutRoundsAtLevelZero());
+    assertEquals(12L, fromText.getLpBranchingHalvingMinDomainSize());
+    assertEquals(50, fromText.getMipMaxObjectiveActivityExponent());
+    SatParameters.Builder again = SatParameters.newBuilder();
+    TextFormat.merge(fromText.toString(), again);
+    assertEquals(fromText, again.build());
+    assertEquals(defaults, text.clearMinCutRoundsAtLevelZero().clearMaxCutRoundsAtLevelZero()
+        .clearLpBranchingHalvingMinDomainSize().clearMipMaxObjectiveActivityExponent().build());
+  }
+
   @Test
   public void testParseAcceptsPackedAndUnpacked() {
     // unpacked encoding of literals = [3, -1]

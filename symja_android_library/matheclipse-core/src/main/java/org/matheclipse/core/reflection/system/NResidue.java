@@ -285,7 +285,7 @@ public class NResidue extends AbstractFunctionOptionEvaluator {
       return option;
     }
     // Value of option `1` -> `2` is not valid; the default value is used.
-    Errors.printMessage(S.NResidue, "nresopt", F.List(S.Radius, option), engine);
+    Errors.printOptionValue(S.NResidue, "nresopt", S.Radius, option, engine);
     return F.QQ(1, 100);
   }
 
@@ -300,7 +300,7 @@ public class NResidue extends AbstractFunctionOptionEvaluator {
     final int digits = option.toIntDefault();
     if (digits <= 0) {
       // Value of option `1` -> `2` is not valid; the default value is used.
-      Errors.printMessage(S.NResidue, "nresopt", F.List(S.WorkingPrecision, option), engine);
+      Errors.printOptionValue(S.NResidue, "nresopt", S.WorkingPrecision, option, engine);
       return -1;
     }
     if (digits <= ParserConfig.MACHINE_PRECISION) {
@@ -325,7 +325,7 @@ public class NResidue extends AbstractFunctionOptionEvaluator {
     final double digits = option.evalfNaN();
     if (Double.isNaN(digits)) {
       // Value of option `1` -> `2` is not valid; the default value is used.
-      Errors.printMessage(S.NResidue, "nresopt", F.List(name, option), engine);
+      Errors.printOptionValue(S.NResidue, "nresopt", name, option, engine);
       return workingDigits - GOAL_GUARD_DIGITS;
     }
     return digits;
@@ -338,7 +338,7 @@ public class NResidue extends AbstractFunctionOptionEvaluator {
     final int recursion = option.toIntDefault();
     if (recursion < 0) {
       // Value of option `1` -> `2` is not valid; the default value is used.
-      Errors.printMessage(S.NResidue, "nresopt", F.List(S.MaxRecursion, option), engine);
+      Errors.printOptionValue(S.NResidue, "nresopt", S.MaxRecursion, option, engine);
       return DEFAULT_MAX_RECURSION;
     }
     return recursion;
@@ -354,7 +354,7 @@ public class NResidue extends AbstractFunctionOptionEvaluator {
       return;
     }
     // Value of option `1` -> `2` is not valid; the default value is used.
-    Errors.printMessage(S.NResidue, "nresopt", F.List(S.Method, option), engine);
+    Errors.printOptionValue(S.NResidue, "nresopt", S.Method, option, engine);
   }
 
   /** Machine precision contour arithmetic. */

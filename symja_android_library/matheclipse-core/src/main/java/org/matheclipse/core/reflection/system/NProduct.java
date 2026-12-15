@@ -68,7 +68,7 @@ public class NProduct extends AbstractFunctionEvaluator {
     if (ast.argSize() >= 3 && !ast.arg3().isRuleAST()) {
       return severalIterators(ast, engine);
     }
-    if (ast.isAST3()) {
+    if (ast.argSize() >= 3) {
       return workingPrecisionProduct(ast, engine);
     }
     final IExpr function = ast.arg1();
@@ -328,19 +328,6 @@ public class NProduct extends AbstractFunctionEvaluator {
     if (zeroFactor) {
       return Convergence.OPEN;
     }
-    Complex[] samples = new Complex[SAMPLES.length];
-    for (int i = 0; i < SAMPLES.length; i++) {
-      final IExpr index = F.ZZ(Math.max(start, 0L) + SAMPLES[i]);
-      try {
-        samples[i] = function.evalfc(x -> x.equals(k) ? index : F.NIL);
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
-        return Convergence.OPEN;
-      }
-      if (samples[i] == null || samples[i].isNaN()) {
-        return Convergence.OPEN;
-      }
-    }
     final IExpr limit = limitAtInfinity(function, k);
     boolean tendsToOne = false;
     if (limit.isPresent() && !limit.isIndeterminate() && limit.isDirectedInfinity()) {
@@ -365,6 +352,21 @@ public class NProduct extends AbstractFunctionEvaluator {
       tendsToOne = true;
     }
     if (!tendsToOne) {
+      // without a limit the factors far out decide: they are evaluated exactly first, which is
+      // why they are taken only here, 1 + 3^-k is a number of a million digits there
+      Complex[] samples = new Complex[SAMPLES.length];
+      for (int i = 0; i < SAMPLES.length; i++) {
+        final IExpr index = F.ZZ(Math.max(start, 0L) + SAMPLES[i]);
+        try {
+          samples[i] = function.evalfc(x -> x.equals(k) ? index : F.NIL);
+        } catch (RuntimeException rex) {
+          Errors.rethrowsInterruptException(rex);
+          return Convergence.OPEN;
+        }
+        if (samples[i] == null || samples[i].isNaN()) {
+          return Convergence.OPEN;
+        }
+      }
       boolean large = true;
       boolean small = true;
       boolean awayFromOne = false;
@@ -491,11 +493,18 @@ public class NProduct extends AbstractFunctionEvaluator {
    *
    * @return {@link F#NIL} if the product has no value
    */
+  @org.matheclipse.core.annotation.AllowNIL
   private static IExpr severalIterators(IAST ast, EvalEngine engine) {
     int iterators = 1;
     while (iterators + 2 <= ast.argSize() && !ast.get(iterators + 2).isRuleAST()) {
       iterators++;
     }
+    final IAST checked = NSum.listIterators(ast, iterators + 1, S.NProduct, engine);
+    if (checked.isNIL() || !NSum.isOptionSequence(checked, iterators + 2, S.NProduct,
+        "NProductFactors", "NProductExtraFactors")) {
+      return F.NIL;
+    }
+    ast = checked;
     IExpr lastIterator = engine.evaluate(ast.get(iterators + 1));
     if (lastIterator.isList1()) {
       // Raw object `1` cannot be used as an iterator.
@@ -517,23 +526,35 @@ public class NProduct extends AbstractFunctionEvaluator {
   }
 
   /**
-   * <code>NProduct(f, {k, a, b}, WorkingPrecision -> p)</code>: for a machine precision the product
-   * without the option; else the product of the factors with <code>p</code> digits, or for
-   * <code>b = Infinity</code> <code>Exp(NSum(Log(f), {k, a, Infinity}, WorkingPrecision -> p))</code>.
+   * <code>NProduct(f, {k, a, b}, options)</code>: with <code>WorkingPrecision -> p</code> above a
+   * machine precision the product of the factors with <code>p</code> digits, or for
+   * <code>b = Infinity</code> <code>Exp(NSum(Log(f), {k, a, Infinity}, WorkingPrecision -> p))</code>;
+   * else the product without the options. Other options, like the number of factors to multiply
+   * out, don't change the value.
    *
    * @return {@link F#NIL} if the product has no value with <code>p</code> digits
    */
+  @org.matheclipse.core.annotation.AllowNIL
   private IExpr workingPrecisionProduct(IAST ast, EvalEngine engine) {
-    IExpr option = ast.arg3();
-    if (!option.isRuleAST() || option.first() != S.WorkingPrecision) {
+    final IAST checked = NSum.listIterators(ast, 2, S.NProduct, engine);
+    if (checked.isNIL() || !NSum.isOptionSequence(checked, 3, S.NProduct, "NProductFactors",
+        "NProductExtraFactors")) {
       return F.NIL;
     }
-    int precision = FindRoot.workingPrecision(option.second());
-    if (precision <= ParserConfig.MACHINE_PRECISION) {
-      return numericProduct(F.binaryAST2(S.NProduct, ast.arg1(), ast.arg2()), engine);
+    int digits = 0;
+    for (int i = 3; i <= checked.argSize(); i++) {
+      IExpr option = checked.get(i);
+      if (NSum.isOption(option.first(), S.WorkingPrecision)) {
+        digits = FindRoot.workingPrecision(engine.evaluate(option.second()));
+      }
     }
-    return withLocalIndex(ast,
-        () -> precisionProduct(ast.arg1(), evaluateBounds(ast.arg2(), engine), precision, engine),
+    final int precision = digits;
+    if (precision <= ParserConfig.MACHINE_PRECISION) {
+      return numericProduct(F.binaryAST2(S.NProduct, checked.arg1(), checked.arg2()), engine);
+    }
+    return withLocalIndex(checked,
+        () -> precisionProduct(checked.arg1(), evaluateBounds(checked.arg2(), engine), precision,
+            engine),
         engine);
   }
 
@@ -697,7 +718,7 @@ public class NProduct extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return ARGS_2_3;
+    return ARGS_2_INFINITY;
   }
 
   @Override

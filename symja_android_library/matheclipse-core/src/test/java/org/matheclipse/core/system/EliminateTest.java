@@ -53,9 +53,9 @@ public class EliminateTest extends ExprEvaluatorTestCase {
     check("Eliminate({x == 2 + y^3, y^2 == z}, y)", //
         "-4*x+x^2-z^3==-4");
 
-    // use evaluation step: Cos(ArcSin(y)) => Sqrt(1-y^2)
+    // Sin(x) and Cos(x) are unknowns on the unit circle: both signs of the root
     check("Eliminate({Sin(x)==y, Cos(x) == z}, x)", //
-        "Sqrt(1-y^2)-z==0");
+        "y^2+z^2==1");
     check("Eliminate({a^x==y, b^(2*x) == z}, x)", //
         "b^((2*Log(y))/Log(a))-z==0");
   }

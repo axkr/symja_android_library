@@ -40,6 +40,11 @@ public class DiracComb extends AbstractEvaluator implements IFunctionExpand {
         result.set(i, negated);
       }
     }
+    if (ast.argSize() > 1 && ast.exists(x -> x.isNumericFunction(true))
+        && !ast.exists(x -> x.isList() || x.isRuleAST())) {
+      // once a coordinate is a number the comb is the product of the combs of the coordinates
+      return functionExpand(result.isPresent() ? result : ast, engine);
+    }
     return result;
   }
 

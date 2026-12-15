@@ -101,7 +101,7 @@ public class FiniteGroupCount extends AbstractEvaluator {
       if (F.isPresent(n)) {
         if (n <= 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(S.FiniteGroupCount, "intp", F.List(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.FiniteGroupCount, "intp", ast, 1, engine);
         }
         if (n <= FINITE_GROUP_COUNT_TABLE.length) {
           return F.ZZ(FINITE_GROUP_COUNT_TABLE[n - 1]);

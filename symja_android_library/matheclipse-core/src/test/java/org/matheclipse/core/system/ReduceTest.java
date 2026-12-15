@@ -1123,9 +1123,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "True");
     check("Reduce(E^x > 0, x, Reals)", //
         "True");
-    // without a domain the inequality still restricts x to the reals
+    // without a domain x occurs only inside E^x: x stays complex and E^x is the real quantity
     check("Reduce(E^x > 0, x)", //
-        "x∈Reals");
+        "E^x>0");
     check("Reduce(E^x < 0, x, Reals)", //
         "False");
     // the function isn't defined at `x==0`, so the range alone doesn't prove the universal claim
@@ -1754,9 +1754,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
   public void testReduceMonotoneInequality() {
     check("Reduce(E^x > 5, x, Reals)", //
         "x>Log(5)");
-    // over the complex numbers the case which holds for every argument still needs a real x
+    // over the complex numbers x stays complex, E^x is the real quantity
     check("Reduce(E^x > a, x)", //
-        "(a<=0&&x∈Reals)||(a>0&&x>Log(a))");
+        "E^x>a");
     check("Reduce(E^x < b, x, Reals)", //
         "b>0&&x<Log(b)");
     check("Reduce(Log(x) < 2, x, Reals)", //
@@ -1765,8 +1765,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "False");
     check("Reduce(ArcCos(x) <= 1/2, x, Reals)", //
         "x>=Cos(1/2)&&x<=1");
+    // x == I*Pi/2-1 holds as well: E^(2*x) is the real quantity
     check("Reduce(E^(2*x) > -1, x)", //
-        "x∈Reals");
+        "E^(2*x)>-1");
     check("Reduce(Tanh(x) > b, x, Reals)", //
         "b<=-1||(b>-1&&b<1&&x>ArcTanh(b))");
   }

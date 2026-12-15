@@ -305,7 +305,7 @@ public class SparseArrayFunctions {
       }
 
       // List expected at position `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "list", F.list(F.C1, ast), engine);
+      return Errors.printPositionMessage(ast.topHead(), "list", ast, 1, engine);
     }
 
     /**

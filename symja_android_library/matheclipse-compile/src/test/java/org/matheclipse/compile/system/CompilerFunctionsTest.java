@@ -943,8 +943,8 @@ public class CompilerFunctionsTest extends AbstractTestCase {
   }
 
   /**
-   * An option name <code>Compile</code> does not know is reported and skipped, rather than stopping
-   * the scan for options.
+   * An option name <code>Compile</code> does not know is reported and the call stays unevaluated,
+   * rather than stopping the scan for options.
    *
    * <p>
    * The scan runs backwards from the last argument, so stopping at the first name it does not
@@ -956,15 +956,15 @@ public class CompilerFunctionsTest extends AbstractTestCase {
   @Test
   public void testCompileUnknownOption() {
     if (ToggleFeature.COMPILE) {
-      // prints message "optx" - Unknown option Foo->1 in Compile
+      // prints message "optx" - Unknown option Foo in Compile(...)
       check("Compile({{x, _Real}}, x^2, Foo -> 1)[3.]", //
-          "9.0");
+          "Compile({{x,_Real}},x^2,foo->1)[3.0]");
 
-      // an option name written as a string is not an option name
+      // an option name written as a string names the option
       check("Compile({{x, _Real}}, x^2, \"CompilationTarget\" -> \"WVM\")[3.]", //
           "9.0");
 
-      // the options in front of the unknown one are still read: RuntimeAttributes takes effect
+      // the options in front of it are read too: RuntimeAttributes takes effect
       check(
           "Compile({{x, _Real}}, x^2, RuntimeAttributes -> {Listable},"
               + " \"CompilationTarget\" -> \"WVM\")[{1., 2., 3.}]", //
@@ -974,7 +974,7 @@ public class CompilerFunctionsTest extends AbstractTestCase {
       check(
           "Compile({{x, _Real}}, x^2, RuntimeAttributes -> {Listable}, Foo -> 1, Bar -> 2)"
               + "[{1., 2.}]", //
-          "{1.0,4.0}");
+          "Compile({{x,_Real}},x^2,RuntimeAttributes->{Listable},foo->1,bar->2)[{1.0,2.0}]");
 
       // too few arguments is still an error, and too many non-option arguments still is too
       check("Compile({{x, _Real}})", //

@@ -6,6 +6,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IEvaluatedArguments;
@@ -18,6 +19,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IDataExpr;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.core.interfaces.ISymbol;
 
 public class WXFFunctions {
 
@@ -58,6 +60,11 @@ public class WXFFunctions {
       }
       return F.NIL;
     }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.PerformanceGoal, S.Automatic)));
+    }
   }
 
   /**
@@ -82,23 +89,13 @@ public class WXFFunctions {
    */
   public static IExpr.COMPARE_TERNARY sizeGoal(IAST ast, int from, EvalEngine engine) {
     boolean compressed = false;
+    if (!OptionTable.checkOptions(ast, from, engine)) {
+      return IExpr.COMPARE_TERNARY.UNDECIDABLE;
+    }
     for (int i = from; i < ast.size(); i++) {
       IExpr option = ast.get(i);
       IAST rules = option.isList() ? (IAST) option : F.list(option);
       for (IExpr rule : rules) {
-        if (!rule.isRuleAST()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
-          // or a list of rules.
-          Errors.printMessage(ast.topHead(), "nonopt", F.list(option, F.ZZ(from - 1), ast),
-              engine);
-          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
-        }
-        IExpr name = rule.first();
-        if (name != S.PerformanceGoal && !name.isString("PerformanceGoal")) {
-          // Unknown option `1` in `2`.
-          Errors.printMessage(ast.topHead(), "optx", F.list(rule, ast), engine);
-          return IExpr.COMPARE_TERNARY.UNDECIDABLE;
-        }
         IExpr value = rule.second();
         if (value.isString("Size")) {
           compressed = true;
@@ -106,7 +103,7 @@ public class WXFFunctions {
           compressed = false;
         } else {
           // Value of option PerformanceGoal -> `1` is not Automatic, "Speed" or "Size".
-          Errors.printMessage(ast.topHead(), "perfgoal", F.list(value), engine);
+          Errors.printOptionValue(ast.topHead(), "perfgoal", S.PerformanceGoal, value, engine);
           return IExpr.COMPARE_TERNARY.UNDECIDABLE;
         }
       }
@@ -142,7 +139,7 @@ public class WXFFunctions {
           if (bArray == null) {
             // The argument at position `1` in `2` should be a vector of unsigned byte values or a
             // Base64 encoded string.
-            return Errors.printMessage(ast.topHead(), "lend", F.List(F.C1, ast), engine);
+            return Errors.printPositionMessage(ast.topHead(), "lend", ast, 1, engine);
           }
           return ByteArrayExpr.newInstance(bArray);
         } else if (arg1.isString()) {
@@ -153,7 +150,7 @@ public class WXFFunctions {
           if (!isBase64(str)) {
             // The argument at position `1` in `2` should be a vector of unsigned byte values or a
             // Base64 encoded string.
-            return Errors.printMessage(ast.topHead(), "lend", F.List(F.C1, ast), engine);
+            return Errors.printPositionMessage(ast.topHead(), "lend", ast, 1, engine);
           }
           try {
             byte[] bArray = Base64.getDecoder().decode(str);
@@ -164,7 +161,7 @@ public class WXFFunctions {
         }
         // The argument at position `1` in `2` should be a vector of unsigned byte values or a
         // Base64 encoded string.
-        return Errors.printMessage(ast.topHead(), "lend", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "lend", ast, 1, engine);
       }
       return F.NIL;
     }

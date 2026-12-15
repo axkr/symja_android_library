@@ -7,6 +7,7 @@ import java.util.TreeMap;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -138,7 +139,7 @@ public final class JASModular<C extends GcdRingElem<C> & Modular> {
       return false;
     }
     // The value of the option `1` should be a prime number or zero.
-    Errors.printMessage(symbol, "modp", F.List(F.Rule(S.Modulus, option)));
+    Errors.printOptionValue(symbol, "modp", S.Modulus, option, EvalEngine.get());
     return true;
   }
 

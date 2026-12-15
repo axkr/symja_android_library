@@ -376,7 +376,7 @@ public class FileSystemFunctions {
         levels = ast.arg2().toIntDefault();
         if (levels < 1) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
         firstOption = 3;
       }
@@ -595,7 +595,7 @@ public class FileSystemFunctions {
       String name = fileName(ast.arg1(), engine);
       if (name == null) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.FindFile, "string", F.list(F.C1, ast), engine);
+        return Errors.printPositionMessage(S.FindFile, "string", ast, 1, engine);
       }
       Path found;
       if (name.endsWith("`")) {

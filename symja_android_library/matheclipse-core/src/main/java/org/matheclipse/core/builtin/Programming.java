@@ -1180,7 +1180,7 @@ public final class Programming {
         IExpr f = ast.arg1();
         // if (f.isAtom() && !f.isSymbol()) {
         // // Nonatomic expression expected at position `1` in `2`.
-        // return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+        // return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
         // }
         int maxIterations = Integer.MAX_VALUE;
         if (argSize == 3) {
@@ -1195,8 +1195,7 @@ public final class Programming {
         }
         if (maxIterations < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.ZZ(3)),
-              EvalEngine.get());
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, EvalEngine.get());
         }
         if (maxIterations == 0) {
           return ast.arg2();
@@ -1338,7 +1337,7 @@ public final class Programming {
         IExpr f = ast.arg1();
         // if (f.isNumber()) {
         // // Nonatomic expression expected at position `1` in `2`.
-        // return Errors.printMessage(ast.topHead(), "normal", F.list(F.C1, ast), engine);
+        // return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
         // }
         IExpr current = ast.arg2();
         int iterations = Integer.MAX_VALUE;
@@ -1353,8 +1352,7 @@ public final class Programming {
         }
         if (iterations < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.ZZ(3)),
-              EvalEngine.get());
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, EvalEngine.get());
         }
         if (iterations == 0) {
           return F.list(ast.arg2());
@@ -1645,16 +1643,34 @@ public final class Programming {
         // Indexed(a, {i,j}) is the component representation of a symbolic array and stays as it is
         return F.NIL;
       }
-      int[] positions = arg2.toIntVector();
-      if (positions != null) {
-        // the component of a list or an association; the arguments of another expression aren't
-        // its components: Indexed(f(x, y), {1}) stays until f(x, y) evaluates to a list
-        if (arg1.isList() || arg1.isAssociation()) {
-          try {
-            return ((IAST) arg1).getPart(positions);
-          } catch (IndexOutOfBoundsException ex) {
-            // ex.printStackTrace();
+      if (arg1.isList()) {
+        // the integer indices are applied one at a time while the expression is a list:
+        // Indexed({{a, b}, c}, {1, All}) is Indexed({a, b}, {All}); the arguments of another
+        // expression or the values of an association aren't components
+        IExpr part = arg1;
+        int used = 0;
+        while (part.isList() && used < arg2.argSize()) {
+          IExpr index = arg2.getAt(used + 1);
+          if (index.isNumber() && !index.isInteger() || index.isZero()) {
+            // The index `1` is not a nonzero integer.
+            return Errors.printMessage(S.Indexed, "ind", F.list(index), engine);
           }
+          if (!index.isInteger()) {
+            break;
+          }
+          int i = index.toIntDefault();
+          if (F.isNotPresent(i) || Math.abs(i) > part.argSize()) {
+            // Part `1` of `2` does not exist.
+            return Errors.printMessage(S.Indexed, "partw", F.list(index, part), engine);
+          }
+          part = ((IAST) part).get(i > 0 ? i : part.size() + i);
+          used++;
+        }
+        if (used == arg2.argSize()) {
+          return part;
+        }
+        if (used > 0) {
+          return F.binaryAST2(S.Indexed, part, ((IAST) arg2).subList(used + 1));
         }
       }
       return F.NIL;
@@ -2101,7 +2117,7 @@ public final class Programming {
         int n = arg3.toIntDefault();
         if (n < 0) {
           // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-          return Errors.printMessage(S.Nest, "intpm", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(S.Nest, "intpm", ast, 3, engine);
         }
         if (Config.MAX_LOOP_COUNT < n) {
           IterationLimitExceeded.throwIt(n, ast);
@@ -2154,7 +2170,7 @@ public final class Programming {
       int n = ast.arg3().toMachineInt();
       if (n < 0) {
         // Positive integer (less equal 2147483647) expected at position `2` in `1`.
-        return Errors.printMessage(S.Nest, "intpm", F.list(ast, F.C3), engine);
+        return Errors.printPositionMessage(S.Nest, "intpm", ast, 3, engine);
       }
       if (Config.MAX_LOOP_COUNT < n) {
         IterationLimitExceeded.throwIt(n, ast);
@@ -2374,7 +2390,7 @@ public final class Programming {
           int tmpInt = ast.arg5().toMachineInt();
           if (tmpInt < 0) {
             // Machine-sized integer expected at position `2` in `1`.
-            return Errors.printMessage(ast.topHead(), "intm", F.List(ast, F.C5), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intm", ast, 5, engine);
           }
           max = tmpInt;
         }
@@ -3834,6 +3850,7 @@ public final class Programming {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
+      setOptions(newSymbol, F.list(F.Rule(S.TraceDepth, F.CInfinity)));
     }
   }
 
@@ -3953,7 +3970,7 @@ public final class Programming {
       if (ast.size() > 2) {
         maxDepth = maxDepth(engine.evaluate(ast.arg2()));
         if (maxDepth < 0) {
-          Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C2), engine);
+          Errors.printPositionMessage(ast.topHead(), "intnm", ast, 2, engine);
           return null;
         }
       }
@@ -3961,7 +3978,7 @@ public final class Programming {
       if (ast.size() > 3) {
         stepLevel = StepLevel.parse(engine.evaluate(ast.arg3()));
         if (stepLevel < 0) {
-          Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C3), engine);
+          Errors.printPositionMessage(ast.topHead(), "intnm", ast, 3, engine);
           return null;
         }
       }

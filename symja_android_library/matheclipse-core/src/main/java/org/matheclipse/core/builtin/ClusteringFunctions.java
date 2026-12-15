@@ -1062,6 +1062,9 @@ public class ClusteringFunctions {
           int minPts = 1;
           if (ast.size() > 2) {
             final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+            if (options.isUnknownOption()) {
+              return F.NIL;
+            }
             IExpr option = options.getOption(S.Method);
             if (option.isPresent()) {
               method = option.toString();

@@ -171,7 +171,7 @@ public final class NumberSequenceFunctions {
       if (n <= 0) {
         if (ast.arg1().isInteger()) {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.FareySequence, "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(S.FareySequence, "intpm", ast, 1, engine);
         }
         return F.NIL;
       }

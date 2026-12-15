@@ -74,7 +74,7 @@ public final class DirichletFunctions {
         }
       }
       if (arg.isNumber()) {
-        Errors.printMessage(ast.topHead(), "intp", F.list(ast, F.ZZ(i)), engine);
+        Errors.printPositionMessage(ast.topHead(), "intp", ast, i, engine);
       }
       return null;
     }
@@ -129,7 +129,7 @@ public final class DirichletFunctions {
       IExpr n = ast.arg3();
       if (!n.isInteger()) {
         if (n.isNumber()) {
-          return Errors.printMessage(S.DirichletCharacter, "int", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(S.DirichletCharacter, "int", ast, 3, engine);
         }
         return F.NIL;
       }

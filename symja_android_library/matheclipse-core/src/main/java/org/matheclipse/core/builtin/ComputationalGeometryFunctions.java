@@ -3251,7 +3251,7 @@ public class ComputationalGeometryFunctions {
       }
       IAST corners = (IAST) prism.arg1();
       int size = corners.argSize();
-      if (size < 6 || size % 2 != 0) {
+      if (size < 6 || (size & 1) != 0) {
         return F.NIL;
       }
       int n = size / 2;

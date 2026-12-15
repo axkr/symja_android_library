@@ -2033,8 +2033,8 @@ public class PredicateQ {
       final IExpr arg1 = engine.evaluate(ast.arg1());
       if (ast.isAST1() && !arg1.isString()) {
         // String expected at position `1` in `2`.
-        return Errors.printMessage(S.SyntaxQ, "string",
-            F.list(F.C1, F.unaryAST1(S.SyntaxQ, arg1)), engine);
+        return Errors.printPositionMessage(S.SyntaxQ, "string", F.unaryAST1(S.SyntaxQ, arg1), 1,
+            engine);
       }
       return evaluatePredicate(ast, arg1, engine);
     }
@@ -2200,8 +2200,7 @@ public class PredicateQ {
         } else {
           // Value of option `1` is not Automatic, SymbolDefinitionsPresent, OwnValuesPresent or
           // TrialEvaluation.
-          return Errors.printMessage(S.ValueQ, "bdmtd", F.List(F.Rule(S.Method, options[0])),
-              engine);
+          return Errors.printOptionValue(S.ValueQ, "bdmtd", S.Method, options[0], engine);
         }
       }
       // don't eval first argument; symbol has attribute HoldAll

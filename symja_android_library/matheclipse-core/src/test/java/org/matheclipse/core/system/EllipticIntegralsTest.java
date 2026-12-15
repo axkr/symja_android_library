@@ -35,6 +35,19 @@ public class EllipticIntegralsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testMachineParameterNearOne() {
+    // 1-m of a machine number close to 1 is exact; rounding it changes K by about 10^-5
+    check("Abs(EllipticK(0.999999999999) - EllipticK(SetPrecision(0.999999999999, 30))) < 10^-13", //
+        "True");
+    check("Abs(EllipticK(1.0 - 2^-40) - N(EllipticK(1 - 2^-40), 30)) < 10^-13", //
+        "True");
+    check("Abs(EllipticE(1.0 - 2^-40) - N(EllipticE(1 - 2^-40), 30)) < 10^-15", //
+        "True");
+    check("Abs(EllipticE(0.75) - N(EllipticE(3/4), 30)) < 10^-15", //
+        "True");
+  }
+
+  @Test
   public void testPoleAtParameterOne() {
     // 1/Cos(t) is not integrable over Pi/2
     check("EllipticF(2.5, 1.0)", //

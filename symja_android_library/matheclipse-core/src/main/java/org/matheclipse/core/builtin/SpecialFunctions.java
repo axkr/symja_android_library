@@ -3526,7 +3526,8 @@ public class SpecialFunctions {
         ki = k.toIntDefault();
         if (F.isNotPresent(ki)) {
           // Machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.ProductLog, "intm", F.list(F.ProductLog(k, z), F.C1));
+          return Errors.printPositionMessage(S.ProductLog, "intm", F.ProductLog(k, z), 1,
+              EvalEngine.get());
         }
         // ProductLog(0,z_) := ProductLog(z)
         if (ki == 0) {
@@ -3583,7 +3584,7 @@ public class SpecialFunctions {
       IExpr n = ast.arg1();
       if ((n.isNumber() && !n.isInteger()) || n.isNegativeResult()) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.StieltjesGamma, "intnm", F.List(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.StieltjesGamma, "intnm", ast, 1, engine);
       }
       int index = n.toIntDefault();
       IExpr a = ast.isAST2() ? ast.arg2() : F.C1;

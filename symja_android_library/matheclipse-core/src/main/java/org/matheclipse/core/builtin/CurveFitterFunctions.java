@@ -134,7 +134,7 @@ public class CurveFitterFunctions {
         return true;
       }
       if (constraint.isAST(S.Inequality) && constraint.argSize() >= 3
-          && constraint.argSize() % 2 != 0) {
+          && (constraint.argSize() & 1) != 0) {
         IAST inequality = (IAST) constraint;
         for (int i = 1; i + 2 <= inequality.argSize(); i += 2) {
           IExpr relation = inequality.get(i + 1);
@@ -559,7 +559,7 @@ public class CurveFitterFunctions {
       }
       // The value of the option MaxIterations -> `1` should be a positive integer, Infinity or
       // Automatic.
-      Errors.printMessage(S.FindFit, "ioppfa", F.list(option), engine);
+      Errors.printOptionValue(S.FindFit, "ioppfa", S.MaxIterations, option, engine);
       return -1;
     }
 

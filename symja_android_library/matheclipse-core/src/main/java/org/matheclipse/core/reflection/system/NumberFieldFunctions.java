@@ -373,7 +373,7 @@ public class NumberFieldFunctions {
       }
       final int degree = coefficients.length - 1;
       int realEmbeddings = NumberFieldUtils.realRootCount(coefficients, engine);
-      if (realEmbeddings < 0 || (degree - realEmbeddings) % 2 != 0) {
+      if (realEmbeddings < 0 || ((degree - realEmbeddings) & 1) != 0) {
         return F.NIL;
       }
       return F.list(F.ZZ(realEmbeddings), F.ZZ((degree - realEmbeddings) / 2));

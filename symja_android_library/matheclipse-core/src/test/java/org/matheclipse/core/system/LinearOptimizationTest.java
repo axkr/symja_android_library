@@ -15,7 +15,7 @@ public class LinearOptimizationTest extends ExprEvaluatorTestCase {
     // a machine number gives machine numbers
     check("LinearOptimization(0.5*x + y, {x + y >= 1, x >= 0, y >= 0}, {x, y})", //
         "{x->1.0,y->0.0}");
-    // message LinearOptimization: There are no points which satisfy the constraints.
+    // message LinearOptimization: There are no points that satisfy the constraints.
     check("LinearOptimization(x + y, {x + 2*y >= 3,  x < 0, y < 0}, {x, y})", //
         "{x->Indeterminate,y->Indeterminate}");
     // message LinearOptimization: The constraint x!=1 is not convex.
@@ -96,7 +96,7 @@ public class LinearOptimizationTest extends ExprEvaluatorTestCase {
     // an objective with a constant term
     check("LinearOptimization(x + 2*y + 5, {x >= 1, y >= 1}, {x, y}, \"PrimalMinimumValue\")", //
         "8");
-    // message LinearOptimization: There are no points which satisfy the constraints.
+    // message LinearOptimization: There are no points that satisfy the constraints.
     check("LinearOptimization(y, {y <= -3, y >= 1}, {y})", //
         "{y->Indeterminate}");
     check("LinearOptimization(y, {y <= -3, y >= 1}, {y}, \"PrimalMinimumValue\")", //
@@ -166,7 +166,7 @@ public class LinearOptimizationTest extends ExprEvaluatorTestCase {
     // the strict bound isn't active at the minimum
     check("LinearOptimization(x, {x > 2, x >= 3}, {x})", //
         "{x->3}");
-    // message LinearOptimization: There are no points which satisfy the constraints.
+    // message LinearOptimization: There are no points that satisfy the constraints.
     check("LinearOptimization(x, {x > 2, x <= 2}, {x})", //
         "{x->Indeterminate}");
     check("LinearOptimization(x + y, {x + y < 1, x + y >= 1}, {x, y}, {Integers, Reals})", //

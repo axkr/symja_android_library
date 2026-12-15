@@ -133,8 +133,12 @@ public class InternalFunctionsTest extends AbstractTestCase {
   @Test
   public void testExceptionFreeQ() {
     check("Map(Internal`ExceptionFreeQ, {2/0, 0/0, -Infinity, {3, ComplexInfinity}, a + b, "
-        + "$Failed})", //
-        "{False,False,False,False,True,True}");
+        + "$Failed, Hold({$Failed})})", //
+        "{False,False,False,False,True,False,False}");
+    // held parts and heads are searched, the values of an association are not
+    check("Map(Internal`ExceptionFreeQ, {Hold(-Infinity), Hold(3/0), h(Indeterminate)(2), "
+        + "Overflow(), {Underflow()}, <|1 -> Indeterminate|>, $Aborted})", //
+        "{False,True,False,False,False,True,True}");
   }
 
   @Test

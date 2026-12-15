@@ -196,7 +196,7 @@ public class NumberFormatter {
       }
     }
     OptionArgs options =
-        new OptionArgs((ISymbol) formAST.head(), formAST, optionStart, engine, true);
+        new OptionArgs((ISymbol) formAST.head(), formAST, optionStart, engine, true, false);
     return new NumberFormatter(kind, totalDigits, fractionDigits, options);
   }
 
