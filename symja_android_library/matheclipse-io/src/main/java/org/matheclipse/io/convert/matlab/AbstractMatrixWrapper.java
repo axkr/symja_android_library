@@ -1,4 +1,4 @@
-package org.matheclipse.core.convert.matlab;
+package org.matheclipse.io.convert.matlab;
 
 import static us.hebi.matlab.mat.format.Mat5WriteUtil.computeArrayHeaderSize;
 import static us.hebi.matlab.mat.format.Mat5WriteUtil.writeArrayHeader;
@@ -22,18 +22,22 @@ abstract class AbstractMatrixWrapper<M extends AnyMatrix> extends AbstractArray
 
   protected final M matrix;
 
-  protected AbstractMatrixWrapper(M matrix) {
-    super(Mat5.dims(matrix.getRowDimension(), matrix.getColumnDimension()));
+  /**
+   * @param matrix the matrix to write
+   * @param rows its row dimension
+   * @param columns its column dimension
+   */
+  protected AbstractMatrixWrapper(M matrix, int rows, int columns) {
+    super(Mat5.dims(rows, columns));
     this.matrix = matrix;
   }
 
   @Override
   public void close() throws IOException {}
 
+  /** The dimensions given to the constructor, those of the written data. */
   @Override
   public int[] getDimensions() {
-    dims[0] = matrix.getRowDimension();
-    dims[1] = matrix.getColumnDimension();
     return dims;
   }
 
@@ -57,17 +61,6 @@ abstract class AbstractMatrixWrapper<M extends AnyMatrix> extends AbstractArray
   @Override
   public boolean isLogical() {
     return false;
-  }
-
-  @Override
-  protected boolean subEqualsGuaranteedSameClass(Object otherGuaranteedSameClass) {
-    AnyMatrixWrapper other = (AnyMatrixWrapper) otherGuaranteedSameClass;
-    return other.matrix.equals(matrix);
-  }
-
-  @Override
-  protected int subHashCode() {
-    return matrix.hashCode();
   }
 
   @Override
