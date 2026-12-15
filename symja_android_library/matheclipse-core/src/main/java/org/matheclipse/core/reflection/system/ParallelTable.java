@@ -169,8 +169,8 @@ public class ParallelTable extends AbstractFunctionEvaluator {
       pieces = (long) method.second().toIntDefault() * kernels;
     } else {
       // Value of option `1` -> `2` is not Automatic, "CoarsestGrained", "FinestGrained", ...
-      org.matheclipse.core.eval.Errors.printMessage(S.ParallelTable, "parmthd",
-          F.list(S.Method, method), engine);
+      org.matheclipse.core.eval.Errors.printOptionValue(S.ParallelTable, "parmthd", S.Method,
+          method, engine);
       return 0;
     }
     pieces = Math.min(pieces, size);

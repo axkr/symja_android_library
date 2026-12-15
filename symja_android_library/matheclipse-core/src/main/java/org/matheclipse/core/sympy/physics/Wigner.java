@@ -107,7 +107,7 @@ public final class Wigner {
     }
     checkCouple(dj1, dj2, dj3);
     if (Math.abs(dm1) > dj1 || Math.abs(dm2) > dj2 || Math.abs(dm3) > dj3 //
-        || (dj1 - dm1) % 2 != 0 || (dj2 - dm2) % 2 != 0 || (dj3 - dm3) % 2 != 0) {
+        || ((dj1 - dm1) & 1) != 0 || ((dj2 - dm2) & 1) != 0 || ((dj3 - dm3) & 1) != 0) {
       throw new NotPhysicalException();
     }
 
@@ -133,7 +133,7 @@ public final class Wigner {
     if (sum.isZero()) {
       return F.C0;
     }
-    if ((dj1 + (dj3 + dm3) / 2 + imax) % 2 != 0) {
+    if (((dj1 + (dj3 + dm3) / 2 + imax) & 1) != 0) {
       sum = sum.negate();
     }
     IInteger numerator = binomial(dj1, jm2).multiply(binomial(dj2, jm1));
@@ -185,7 +185,7 @@ public final class Wigner {
     if (sum.isZero()) {
       return F.C0;
     }
-    if (imax % 2 != 0) {
+    if ((imax & 1) != 0) {
       sum = sum.negate();
     }
     IInteger numerator = binomial(j123 + 1, dj1 + 1).multiply(binomial(dj1, jpm123));
@@ -237,7 +237,7 @@ public final class Wigner {
     for (int s = sigmaMin; s <= sigmaMax; s++) {
       int r = jmm1 - s;
       IInteger coefficient = binomial(jpm2, r).multiply(binomial(jmm2, s));
-      if (r % 2 != 0) {
+      if ((r & 1) != 0) {
         coefficient = coefficient.negate();
       }
       terms.append(F.Times(coefficient, //
@@ -255,7 +255,7 @@ public final class Wigner {
    */
   private static void checkCouple(int dj1, int dj2, int dj3) throws TriangularException {
     if (dj1 < 0 || dj2 < 0 || dj3 < 0 //
-        || (dj1 + dj2 + dj3) % 2 != 0 //
+        || ((dj1 + dj2 + dj3) & 1) != 0 //
         || dj1 > dj2 + dj3 || dj2 > dj1 + dj3 || dj3 > dj1 + dj2) {
       throw new TriangularException();
     }

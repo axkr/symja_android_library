@@ -75,6 +75,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.expression.data.GridInterpolatingFunctionExpr;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
@@ -814,6 +815,22 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
         return engine.evaluate(sum);
       }
+      if (arg1 instanceof ASTSeriesData && arg2.isList3()
+          && ((ASTSeriesData) arg1).expansionVariable().equals(arg2.first())) {
+        // a definite integral of a series over its variable: the integral of its polynomial part
+        IASTMutable integral = originalAST.copy();
+        integral.set(1, ((ASTSeriesData) arg1).normal(false));
+        integral.set(2, arg2);
+        return engine.evaluate(integral);
+      }
+      if (arg1 instanceof ASTSeriesData && arg2.isList3() && arg2.first().isVariable()) {
+        // a definite integral of a series over another variable: integrate each coefficient
+        IExpr integral =
+            integrateSeriesCoefficients((ASTSeriesData) arg1, (IAST) arg2, engine);
+        if (integral.isPresent()) {
+          return integral;
+        }
+      }
       if (arg2.isList()) {
         IAST xList = (IAST) arg2;
         if (xList.isList3()) {
@@ -840,6 +857,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           if (derivative != null && derivative[2] != null && derivative[2].isAST1()
               && derivative[2].first().equals(xList.arg1()) //
               && derivative[1].isAST1() && derivative[1].first().isSymbol()) {
+            return F.NIL;
+          }
+          if (isInertTransform(arg1, xList.arg1())) {
+            // an integral transform which stayed unevaluated is an unknown function of its
+            // variable, like f(x)
             return F.NIL;
           }
           // Integrate(c, {x,a,b}) for an infinite constant c is c*(b-a). The generic route cannot
@@ -999,6 +1021,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                 return value;
               }
             }
+          }
+          if (!(option.length > 2 && option[2].isTrue())
+              && hasNonIntegrablePole(arg1, xList, engine)) {
+            // Integral of `1` does not converge on `2`.
+            return Errors.printMessage(S.Integrate, "idiv", F.List(arg1, xList), engine);
           }
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
@@ -3815,6 +3842,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             poleConditions.append(condition);
           }
         }
+        if (solved.isList() && isPolynomialEquation(eq, x)) {
+          solved = rootObjectSolutions((IAST) solved, eq, x, engine);
+        }
         if (solved.isList()) {
           singularities.appendArgs((IAST) solved);
         }
@@ -4126,6 +4156,65 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return F.ConditionalExpression(value, condition);
   }
 
+  /** The leaf count from which a root of a polynomial is replaced by its Root object. */
+  private static final int ROOT_OBJECT_LEAF_COUNT = 40;
+
+  /**
+   * The solutions <code>{x->v}</code> of the polynomial equation <code>eq</code> with rational
+   * coefficients with each large radical expression <code>v</code>, like a root of a quartic by
+   * Ferrari's formulas, replaced by the equal <code>Root(p, k)</code>: the limits of an
+   * antiderivative at a nested radical take long, at a Root object they don't.
+   */
+  private static IAST rootObjectSolutions(IAST solutions, IExpr eq, IExpr x, EvalEngine engine) {
+    if (!(x instanceof ISymbol)) {
+      return solutions;
+    }
+    IExpr polynomial = engine.evaluate(F.Expand(F.Subtract(eq.first(), eq.second())));
+    if (!polynomial.isPolynomial(F.list(x))) {
+      return solutions;
+    }
+    IExpr coefficients = engine.evaluate(F.CoefficientList(polynomial, x));
+    if (!coefficients.isList() || coefficients.argSize() < 4
+        || !((IAST) coefficients).forAll(IExpr::isRational)) {
+      return solutions;
+    }
+    int degree = coefficients.argSize() - 1;
+    IExpr function = F.Function(F.subst(polynomial, x, F.Slot1));
+    IASTMutable result = solutions.copy();
+    for (int i = 1; i < solutions.size(); i++) {
+      IExpr solution = solutions.get(i);
+      if (!solution.isList() || solution.argSize() != 1 || !solution.first().isRule()
+          || !solution.first().first().equals(x)) {
+        continue;
+      }
+      IExpr value = solution.first().second();
+      if (value.leafCount() < ROOT_OBJECT_LEAF_COUNT || !value.isNumericFunction(true)) {
+        continue;
+      }
+      IExpr numeric = engine.evalQuiet(F.N(value));
+      if (!numeric.isNumber()) {
+        continue;
+      }
+      IExpr match = F.NIL;
+      for (int k = 1; k <= degree; k++) {
+        IExpr root = engine.evaluate(F.binaryAST2(S.Root, function, F.ZZ(k)));
+        IExpr distance = engine.evalQuiet(F.N(F.Abs(F.Subtract(root, numeric))));
+        if (distance.isReal() && ((IReal) distance).isLT(F.num(1.0e-8))) {
+          if (match.isPresent()) {
+            // two roots too close to tell apart
+            match = F.NIL;
+            break;
+          }
+          match = root;
+        }
+      }
+      if (match.isPresent()) {
+        result.set(i, F.list(F.Rule(x, match)));
+      }
+    }
+    return result;
+  }
+
   /** Whether <code>eq</code> is an equation of two polynomials in <code>x</code>. */
   private static boolean isPolynomialEquation(IExpr eq, IExpr x) {
     IAST variables = F.list(x);
@@ -4427,8 +4516,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         || value.leafCount() > 400) {
       return value;
     }
-    IExpr expanded = engine.evalQuiet(F.ComplexExpand(value));
-    if (hasComplexNumber(expanded) || !expanded.isFree(S.Re) || !expanded.isFree(S.Im)
+    // ComplexExpand of the logarithms of a large value can take long: the value stays then
+    IExpr expanded = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.ComplexExpand(value)),
+        MachineProfile.millis(REAL_FORM_MILLIS));
+    if (expanded.isNIL() || hasComplexNumber(expanded) || !expanded.isFree(S.Re) || !expanded.isFree(S.Im)
         || !expanded.isFree(S.Arg) || !expanded.isFree(S.ComplexExpand)) {
       return value;
     }
@@ -4441,6 +4532,122 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     double scale = engine.evalQuiet(F.Abs(a)).evalfNaN();
     return d <= 1e-10 * (1.0 + scale) ? expanded : value;
   }
+
+  /**
+   * Whether <code>integrand = p(x)/q(x)</code>, with a polynomial <code>q</code> with rational
+   * coefficients and no other symbol than <code>x</code>, has a pole of an order <code>m &gt;= 1</code>
+   * in the closed interval of the numeric bounds of <code>xList</code>: a real root <code>r</code>
+   * of <code>q</code> at which <code>p</code> is continuous and clearly nonzero, see
+   * {@link #isContinuousNonzeroAt(IExpr, IExpr, IExpr, EvalEngine)}. Then
+   * <code>|integrand| ~ c/|x-r|^m</code> next to <code>r</code>, and the integral diverges, whatever
+   * an antiderivative would say. A root next to a bound counts only if the denominator is exactly
+   * zero at that bound.
+   */
+  private static boolean hasNonIntegrablePole(IExpr integrand, IAST xList, EvalEngine engine) {
+    IExpr x = xList.arg1();
+    if (!x.isSymbol() || !xList.isAST3() || integrand.isFree(x)
+        || !integrand.isFree(v -> v.isSymbol() && !v.equals(x) && !v.isBuiltInSymbol(), true)) {
+      return false;
+    }
+    double lower = engine.evalQuiet(F.N(xList.arg2())).evalfNaN();
+    double upper = engine.evalQuiet(F.N(xList.arg3())).evalfNaN();
+    if (Double.isNaN(lower) || Double.isNaN(upper) || !(lower < upper)) {
+      return false;
+    }
+    IExpr together = engine.evalQuiet(F.Together(integrand));
+    IExpr denominator = engine.evalQuiet(F.Denominator(together));
+    if (!denominator.isPolynomial(F.list(x)) || denominator.isFree(x)) {
+      return false;
+    }
+    IExpr coefficients = engine.evalQuiet(F.CoefficientList(denominator, x));
+    if (!coefficients.isList() || !((IAST) coefficients).forAll(IExpr::isRational)) {
+      return false;
+    }
+    IExpr numerator = engine.evalQuiet(F.Numerator(together));
+    IExpr roots =
+        engine.evalQuiet(F.ternaryAST3(S.NSolve, F.Equal(denominator, F.C0), x, S.Reals));
+    if (!roots.isList()) {
+      return false;
+    }
+    double scale = 0.0;
+    if (Double.isFinite(lower)) {
+      scale = Math.abs(lower);
+    }
+    if (Double.isFinite(upper)) {
+      scale = Math.max(scale, Math.abs(upper));
+    }
+    double margin = 1.0e-9 * (1.0 + scale);
+    for (IExpr solution : (IAST) roots) {
+      if (!solution.isList() || solution.argSize() != 1 || !solution.first().isRule()) {
+        continue;
+      }
+      IExpr r = solution.first().second();
+      double root = r.evalfNaN();
+      if (Double.isNaN(root) || root < lower - margin || root > upper + margin) {
+        continue;
+      }
+      boolean nearLower = Math.abs(root - lower) <= margin;
+      boolean nearUpper = Math.abs(root - upper) <= margin;
+      if (nearLower || nearUpper) {
+        // next to a bound the root counts only if it is that bound: which side it is on isn't
+        // certain otherwise
+        if (!(nearLower && engine.evalQuiet(F.subst(denominator, x, xList.arg2())).isZero())
+            && !(nearUpper && engine.evalQuiet(F.subst(denominator, x, xList.arg3())).isZero())) {
+          continue;
+        }
+      } else if (root < lower + margin || root > upper - margin) {
+        continue;
+      }
+      if (isContinuousNonzeroAt(numerator, x, r, engine)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The smallest magnitude of a value which {@link #isContinuousNonzeroAt} calls nonzero. */
+  private static final double CLEARLY_NONZERO = 1.0e-6;
+
+  /**
+   * Whether <code>f</code> is continuous at the numeric point <code>x = r</code> and clearly
+   * nonzero there. Sums, products and integer powers keep the continuity of their parts; any other
+   * function, like a fractional power, <code>Abs</code> or <code>Log</code>, is taken as continuous
+   * only where each of its arguments with <code>x</code> is clearly nonzero. <code>((x^2-2)*(x+1))^(1/3)</code>
+   * vanishes at <code>Sqrt(2)</code> like <code>|x-Sqrt(2)|^(1/3)</code>: its rounded value isn't
+   * small, but its base is, so it doesn't count.
+   */
+  private static boolean isContinuousNonzeroAt(IExpr f, IExpr x, IExpr r, EvalEngine engine) {
+    return isClearlyNonzeroAt(f, x, r, engine) && argumentsNonzeroAt(f, x, r, engine);
+  }
+
+  private static boolean argumentsNonzeroAt(IExpr f, IExpr x, IExpr r, EvalEngine engine) {
+    if (!f.isAST() || f.isFree(x)) {
+      return true;
+    }
+    IAST ast = (IAST) f;
+    boolean continuousHead =
+        ast.isPlus() || ast.isTimes() || (ast.isPower() && ast.exponent().isInteger());
+    for (IExpr arg : ast) {
+      if (arg.isFree(x)) {
+        continue;
+      }
+      if (!continuousHead && !isClearlyNonzeroAt(arg, x, r, engine)) {
+        return false;
+      }
+      if (!argumentsNonzeroAt(arg, x, r, engine)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isClearlyNonzeroAt(IExpr f, IExpr x, IExpr r, EvalEngine engine) {
+    double magnitude = engine.evalQuiet(F.N(F.Abs(F.subst(f, x, r)))).evalfNaN();
+    return Double.isFinite(magnitude) && magnitude > CLEARLY_NONZERO;
+  }
+
+  /** The time budget of the real form of a value in {@link #realForm}. */
+  private static final long REAL_FORM_MILLIS = 2000;
 
   /** The time budget of the limit of one term in {@link #limitTermwise}. */
   private static final long TERMWISE_LIMIT_MILLIS = 2000;
@@ -4911,6 +5118,65 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     final IASTMutable lowered = orders.copy();
     lowered.set(position, orders.get(position).dec());
     return call.apply(F.unaryAST1(lowered, function.first()));
+  }
+
+  /**
+   * The definite integral over <code>{y, a, b}</code> of a series in a variable other than
+   * <code>y</code>, coefficient by coefficient.
+   *
+   * @return {@link F#NIL} if the series depends on <code>y</code> through its variable, its point
+   *         or the limits, or if a coefficient can't be integrated
+   */
+  @AllowNIL
+  private static IExpr integrateSeriesCoefficients(ASTSeriesData series, IAST yList,
+      EvalEngine engine) {
+    IExpr y = yList.arg1();
+    IExpr x = series.expansionVariable();
+    if (x.equals(y) || !x.isFree(y) || !series.expansionPoint().isFree(y)
+        || !yList.arg2().isFree(x) || !yList.arg3().isFree(x)) {
+      return F.NIL;
+    }
+    int truncate = series.truncateOrder();
+    ASTSeriesData result = new ASTSeriesData(x, series.expansionPoint(), truncate, truncate,
+        series.puiseuxDenominator());
+    for (int k = series.minExponent(); k < series.exponentBound(); k++) {
+      IExpr c = series.coefficient(k);
+      if (!c.isZero()) {
+        IExpr integral = engine.evaluate(F.Integrate(c, yList));
+        if (!integral.isFreeAST(S.Integrate)) {
+          return F.NIL;
+        }
+        result.setCoeff(k, integral);
+      }
+    }
+    return result;
+  }
+
+  /** The integral transforms whose unevaluated form is an unknown function of their variable. */
+  private static final java.util.Set<IExpr> INERT_TRANSFORMS = java.util.Set.of(
+      S.LaplaceTransform, S.InverseLaplaceTransform, S.FourierTransform,
+      S.InverseFourierTransform, S.FourierSinTransform, S.FourierCosTransform, S.ZTransform,
+      S.InverseZTransform, S.MellinTransform, S.InverseMellinTransform);
+
+  /**
+   * <code>true</code> if <code>integrand</code> is an unevaluated integral transform with
+   * <code>x</code> in its arguments, or such a transform times factors free of <code>x</code>.
+   */
+  private static boolean isInertTransform(IExpr integrand, IExpr x) {
+    IExpr transform = integrand;
+    if (integrand.isTimes()) {
+      transform = F.NIL;
+      for (IExpr factor : (IAST) integrand) {
+        if (!factor.isFree(x)) {
+          if (transform.isPresent()) {
+            return false;
+          }
+          transform = factor;
+        }
+      }
+    }
+    return transform.isAST() && INERT_TRANSFORMS.contains(transform.head())
+        && !transform.isFree(x);
   }
 
   /**

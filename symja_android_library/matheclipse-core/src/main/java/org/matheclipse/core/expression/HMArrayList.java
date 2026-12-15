@@ -1135,9 +1135,7 @@ public abstract class HMArrayList extends AbstractAST
     IExpr result;
     final int size = lastIndex - firstIndex;
     if (0 <= location && location < size) {
-      if (location == 1 && size == 2) {
-        uniformTypeFlags = UniformFlags.NONE;
-      }
+      uniformTypeFlags = UniformFlags.remove(size - 1);
       if (location == size - 1) {
         result = array[--lastIndex];
         array[lastIndex] = null;
@@ -1195,6 +1193,7 @@ public abstract class HMArrayList extends AbstractAST
         Arrays.fill(array, newLast, lastIndex, null);
         lastIndex = newLast;
       }
+      uniformTypeFlags = UniformFlags.remove(lastIndex - firstIndex);
     } else {
       throw new IndexOutOfBoundsException("Index: " + (lastIndex - firstIndex - end));
     }
@@ -1237,8 +1236,8 @@ public abstract class HMArrayList extends AbstractAST
       throw new NullPointerException("Index: " + location + ", Size: " + (lastIndex - firstIndex));
     }
     argumentsChanged();
-    if (location != 0 && uniformTypeFlags != UniformFlags.UNKNOWN) {
-      uniformTypeFlags &= expr.uniformFlags();
+    if (location != 0) {
+      uniformTypeFlags = UniformFlags.replace(uniformTypeFlags, expr.uniformFlags());
     }
     // if (0 <= location && location < (lastIndex - firstIndex)) {
     IExpr result = array[firstIndex + location];

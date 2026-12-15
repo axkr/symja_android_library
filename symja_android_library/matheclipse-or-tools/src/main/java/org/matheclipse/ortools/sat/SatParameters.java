@@ -20,7 +20,7 @@ package org.matheclipse.ortools.sat;
  * Contains the definitions for all the sat algorithm parameters and their
  * default values.
  *
- * NEXT TAG: 375
+ * NEXT TAG: 387
  * </pre>
  *
  * <p>
@@ -1373,6 +1373,8 @@ public class SatParameters implements ProtoMessage {
   boolean hasRandomizeSearch_;
   long searchRandomVariablePoolSize_ = 0L;
   boolean hasSearchRandomVariablePoolSize_;
+  long lpBranchingHalvingMinDomainSize_ = 1000L;
+  boolean hasLpBranchingHalvingMinDomainSize_;
   boolean pushAllTasksTowardStart_ = false;
   boolean hasPushAllTasksTowardStart_;
   boolean useOptionalVariables_ = false;
@@ -1445,7 +1447,9 @@ public class SatParameters implements ProtoMessage {
   boolean hasRootLpIterations_;
   double minOrthogonalityForLpConstraints_ = 0.05;
   boolean hasMinOrthogonalityForLpConstraints_;
-  int maxCutRoundsAtLevelZero_ = 1;
+  int minCutRoundsAtLevelZero_ = 1;
+  boolean hasMinCutRoundsAtLevelZero_;
+  int maxCutRoundsAtLevelZero_ = 25;
   boolean hasMaxCutRoundsAtLevelZero_;
   int maxConsecutiveInactiveCount_ = 100;
   boolean hasMaxConsecutiveInactiveCount_;
@@ -1501,6 +1505,8 @@ public class SatParameters implements ProtoMessage {
   boolean hasMipWantedPrecision_;
   int mipMaxActivityExponent_ = 53;
   boolean hasMipMaxActivityExponent_;
+  int mipMaxObjectiveActivityExponent_ = 60;
+  boolean hasMipMaxObjectiveActivityExponent_;
   double mipCheckPrecision_ = 1e-5;
   boolean hasMipCheckPrecision_;
   boolean mipComputeTrueObjectiveBound_ = true;
@@ -5692,6 +5698,30 @@ public class SatParameters implements ProtoMessage {
     return searchRandomVariablePoolSize_;
   }
 
+  /** Returns true if {@code lp_branching_halving_min_domain_size} is set. */
+  public boolean hasLpBranchingHalvingMinDomainSize() {
+    return hasLpBranchingHalvingMinDomainSize_;
+  }
+
+  /**
+   * <pre>
+   * When branching on a variable using its LP value and the current domain
+   * [lb, ub] of the variable has at least this many values, we do not branch
+   * around the LP value. If the LP value is at a bound, we branch on this bound
+   * (moving away from it exponentially if such decisions keep being refuted),
+   * otherwise we split the domain in two halves and take the half containing
+   * the LP value. This guarantees that each variable is fixed after
+   * O(log(domain size)) decisions on it, and avoids very long dives on large
+   * domains when the LP value follows a bound of the variable.
+   * </pre>
+   *
+   * <p>
+   * The solver of this package stores this parameter but does not read it.
+   */
+  public long getLpBranchingHalvingMinDomainSize() {
+    return lpBranchingHalvingMinDomainSize_;
+  }
+
   /** Returns true if {@code push_all_tasks_toward_start} is set. */
   public boolean hasPushAllTasksTowardStart() {
     return hasPushAllTasksTowardStart_;
@@ -6279,6 +6309,27 @@ public class SatParameters implements ProtoMessage {
     return minOrthogonalityForLpConstraints_;
   }
 
+  /** Returns true if {@code min_cut_rounds_at_level_zero} is set. */
+  public boolean hasMinCutRoundsAtLevelZero() {
+    return hasMinCutRoundsAtLevelZero_;
+  }
+
+  /**
+   * <pre>
+   * Min and max number of times we perform cut generation and resolve the LP at
+   * level 0. If min == max (or min >= max, in which case min is clamped to
+   * max), we perform a fixed number of rounds with no dynamic stopping.
+   * Otherwise, we perform at least min rounds and dynamically continue up to
+   * max rounds while the LP objective is improving.
+   * </pre>
+   *
+   * <p>
+   * The solver of this package stores this parameter but does not read it.
+   */
+  public int getMinCutRoundsAtLevelZero() {
+    return minCutRoundsAtLevelZero_;
+  }
+
   /** Returns true if {@code max_cut_rounds_at_level_zero} is set. */
   public boolean hasMaxCutRoundsAtLevelZero() {
     return hasMaxCutRoundsAtLevelZero_;
@@ -6286,8 +6337,12 @@ public class SatParameters implements ProtoMessage {
 
   /**
    * <pre>
-   * Max number of time we perform cut generation and resolve the LP at level 0.
+   * Upper bound of the cut generation rounds at level 0, see
+   * min_cut_rounds_at_level_zero.
    * </pre>
+   *
+   * <p>
+   * The solver of this package stores this parameter but does not read it.
    */
   public int getMaxCutRoundsAtLevelZero() {
     return maxCutRoundsAtLevelZero_;
@@ -6736,6 +6791,29 @@ public class SatParameters implements ProtoMessage {
    */
   public int getMipMaxActivityExponent() {
     return mipMaxActivityExponent_;
+  }
+
+  /** Returns true if {@code mip_max_objective_activity_exponent} is set. */
+  public boolean hasMipMaxObjectiveActivityExponent() {
+    return hasMipMaxObjectiveActivityExponent_;
+  }
+
+  /**
+   * <pre>
+   * Similar to mip_max_activity_exponent, but specifically for scaling the
+   * floating-point objective. Defaults to 60 (also the maximum allowed value,
+   * leaving headroom so max_activity - min_activity stays below kint64max / 2)
+   * so objective terms can be scaled more accurately without raising constraint
+   * activity limits. Individual scaled integer objective coefficients are still
+   * capped to [-2^53, 2^53] so that int64_t -> double conversion in the LP
+   * relaxation never loses precision.
+   * </pre>
+   *
+   * <p>
+   * The solver of this package stores this parameter but does not read it.
+   */
+  public int getMipMaxObjectiveActivityExponent() {
+    return mipMaxObjectiveActivityExponent_;
   }
 
   /** Returns true if {@code mip_check_precision} is set. */
@@ -7401,6 +7479,8 @@ public class SatParameters implements ProtoMessage {
     hasRandomizeSearch_ = src.hasRandomizeSearch_;
     searchRandomVariablePoolSize_ = src.searchRandomVariablePoolSize_;
     hasSearchRandomVariablePoolSize_ = src.hasSearchRandomVariablePoolSize_;
+    lpBranchingHalvingMinDomainSize_ = src.lpBranchingHalvingMinDomainSize_;
+    hasLpBranchingHalvingMinDomainSize_ = src.hasLpBranchingHalvingMinDomainSize_;
     pushAllTasksTowardStart_ = src.pushAllTasksTowardStart_;
     hasPushAllTasksTowardStart_ = src.hasPushAllTasksTowardStart_;
     useOptionalVariables_ = src.useOptionalVariables_;
@@ -7473,6 +7553,8 @@ public class SatParameters implements ProtoMessage {
     hasRootLpIterations_ = src.hasRootLpIterations_;
     minOrthogonalityForLpConstraints_ = src.minOrthogonalityForLpConstraints_;
     hasMinOrthogonalityForLpConstraints_ = src.hasMinOrthogonalityForLpConstraints_;
+    minCutRoundsAtLevelZero_ = src.minCutRoundsAtLevelZero_;
+    hasMinCutRoundsAtLevelZero_ = src.hasMinCutRoundsAtLevelZero_;
     maxCutRoundsAtLevelZero_ = src.maxCutRoundsAtLevelZero_;
     hasMaxCutRoundsAtLevelZero_ = src.hasMaxCutRoundsAtLevelZero_;
     maxConsecutiveInactiveCount_ = src.maxConsecutiveInactiveCount_;
@@ -7529,6 +7611,8 @@ public class SatParameters implements ProtoMessage {
     hasMipWantedPrecision_ = src.hasMipWantedPrecision_;
     mipMaxActivityExponent_ = src.mipMaxActivityExponent_;
     hasMipMaxActivityExponent_ = src.hasMipMaxActivityExponent_;
+    mipMaxObjectiveActivityExponent_ = src.mipMaxObjectiveActivityExponent_;
+    hasMipMaxObjectiveActivityExponent_ = src.hasMipMaxObjectiveActivityExponent_;
     mipCheckPrecision_ = src.mipCheckPrecision_;
     hasMipCheckPrecision_ = src.hasMipCheckPrecision_;
     mipComputeTrueObjectiveBound_ = src.mipComputeTrueObjectiveBound_;
@@ -7816,6 +7900,9 @@ public class SatParameters implements ProtoMessage {
     if (hasSearchRandomVariablePoolSize_) {
       printer.printScalar("search_random_variable_pool_size", searchRandomVariablePoolSize_);
     }
+    if (hasLpBranchingHalvingMinDomainSize_) {
+      printer.printScalar("lp_branching_halving_min_domain_size", lpBranchingHalvingMinDomainSize_);
+    }
     if (hasInstantiateAllVariables_) {
       printer.printScalar("instantiate_all_variables", instantiateAllVariables_);
     }
@@ -7876,6 +7963,9 @@ public class SatParameters implements ProtoMessage {
     if (hasMipMaxActivityExponent_) {
       printer.printScalar("mip_max_activity_exponent", mipMaxActivityExponent_);
     }
+    if (hasMipMaxObjectiveActivityExponent_) {
+      printer.printScalar("mip_max_objective_activity_exponent", mipMaxObjectiveActivityExponent_);
+    }
     if (hasMipCheckPrecision_) {
       printer.printScalar("mip_check_precision", mipCheckPrecision_);
     }
@@ -7935,6 +8025,9 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasHintConflictLimit_) {
       printer.printScalar("hint_conflict_limit", hintConflictLimit_);
+    }
+    if (hasMinCutRoundsAtLevelZero_) {
+      printer.printScalar("min_cut_rounds_at_level_zero", minCutRoundsAtLevelZero_);
     }
     if (hasMaxCutRoundsAtLevelZero_) {
       printer.printScalar("max_cut_rounds_at_level_zero", maxCutRoundsAtLevelZero_);
@@ -9094,6 +9187,8 @@ public class SatParameters implements ProtoMessage {
         && hasRandomizeSearch_ == other.hasRandomizeSearch_
         && searchRandomVariablePoolSize_ == other.searchRandomVariablePoolSize_
         && hasSearchRandomVariablePoolSize_ == other.hasSearchRandomVariablePoolSize_
+        && lpBranchingHalvingMinDomainSize_ == other.lpBranchingHalvingMinDomainSize_
+        && hasLpBranchingHalvingMinDomainSize_ == other.hasLpBranchingHalvingMinDomainSize_
         && pushAllTasksTowardStart_ == other.pushAllTasksTowardStart_
         && hasPushAllTasksTowardStart_ == other.hasPushAllTasksTowardStart_
         && useOptionalVariables_ == other.useOptionalVariables_
@@ -9166,6 +9261,8 @@ public class SatParameters implements ProtoMessage {
         && hasRootLpIterations_ == other.hasRootLpIterations_
         && Double.compare(minOrthogonalityForLpConstraints_, other.minOrthogonalityForLpConstraints_) == 0
         && hasMinOrthogonalityForLpConstraints_ == other.hasMinOrthogonalityForLpConstraints_
+        && minCutRoundsAtLevelZero_ == other.minCutRoundsAtLevelZero_
+        && hasMinCutRoundsAtLevelZero_ == other.hasMinCutRoundsAtLevelZero_
         && maxCutRoundsAtLevelZero_ == other.maxCutRoundsAtLevelZero_
         && hasMaxCutRoundsAtLevelZero_ == other.hasMaxCutRoundsAtLevelZero_
         && maxConsecutiveInactiveCount_ == other.maxConsecutiveInactiveCount_
@@ -9222,6 +9319,8 @@ public class SatParameters implements ProtoMessage {
         && hasMipWantedPrecision_ == other.hasMipWantedPrecision_
         && mipMaxActivityExponent_ == other.mipMaxActivityExponent_
         && hasMipMaxActivityExponent_ == other.hasMipMaxActivityExponent_
+        && mipMaxObjectiveActivityExponent_ == other.mipMaxObjectiveActivityExponent_
+        && hasMipMaxObjectiveActivityExponent_ == other.hasMipMaxObjectiveActivityExponent_
         && Double.compare(mipCheckPrecision_, other.mipCheckPrecision_) == 0
         && hasMipCheckPrecision_ == other.hasMipCheckPrecision_
         && mipComputeTrueObjectiveBound_ == other.mipComputeTrueObjectiveBound_
@@ -9499,6 +9598,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(diversifyLnsParams_);
     h = 31 * h + Boolean.hashCode(randomizeSearch_);
     h = 31 * h + Long.hashCode(searchRandomVariablePoolSize_);
+    h = 31 * h + Long.hashCode(lpBranchingHalvingMinDomainSize_);
     h = 31 * h + Boolean.hashCode(pushAllTasksTowardStart_);
     h = 31 * h + Boolean.hashCode(useOptionalVariables_);
     h = 31 * h + Boolean.hashCode(useExactLpReason_);
@@ -9535,6 +9635,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(addLpConstraintsLazily_);
     h = 31 * h + Integer.hashCode(rootLpIterations_);
     h = 31 * h + Double.hashCode(minOrthogonalityForLpConstraints_);
+    h = 31 * h + Integer.hashCode(minCutRoundsAtLevelZero_);
     h = 31 * h + Integer.hashCode(maxCutRoundsAtLevelZero_);
     h = 31 * h + Integer.hashCode(maxConsecutiveInactiveCount_);
     h = 31 * h + Double.hashCode(cutMaxActiveCountValue_);
@@ -9563,6 +9664,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(onlySolveIp_);
     h = 31 * h + Double.hashCode(mipWantedPrecision_);
     h = 31 * h + Integer.hashCode(mipMaxActivityExponent_);
+    h = 31 * h + Integer.hashCode(mipMaxObjectiveActivityExponent_);
     h = 31 * h + Double.hashCode(mipCheckPrecision_);
     h = 31 * h + Boolean.hashCode(mipComputeTrueObjectiveBound_);
     h = 31 * h + Double.hashCode(mipMaxValidMagnitude_);
@@ -10305,6 +10407,15 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasLbTreeSearchUseResolution_) {
       w.bool(383, lbTreeSearchUseResolution_);
+    }
+    if (hasMinCutRoundsAtLevelZero_) {
+      w.int32(384, minCutRoundsAtLevelZero_);
+    }
+    if (hasLpBranchingHalvingMinDomainSize_) {
+      w.int64(385, lpBranchingHalvingMinDomainSize_);
+    }
+    if (hasMipMaxObjectiveActivityExponent_) {
+      w.int32(386, mipMaxObjectiveActivityExponent_);
     }
     if (hasShareGlueClauses_) {
       w.bool(285, shareGlueClauses_);
@@ -11415,6 +11526,9 @@ public class SatParameters implements ProtoMessage {
       if (other.hasSearchRandomVariablePoolSize_) {
         setSearchRandomVariablePoolSize(other.searchRandomVariablePoolSize_);
       }
+      if (other.hasLpBranchingHalvingMinDomainSize_) {
+        setLpBranchingHalvingMinDomainSize(other.lpBranchingHalvingMinDomainSize_);
+      }
       if (other.hasPushAllTasksTowardStart_) {
         setPushAllTasksTowardStart(other.pushAllTasksTowardStart_);
       }
@@ -11523,6 +11637,9 @@ public class SatParameters implements ProtoMessage {
       if (other.hasMinOrthogonalityForLpConstraints_) {
         setMinOrthogonalityForLpConstraints(other.minOrthogonalityForLpConstraints_);
       }
+      if (other.hasMinCutRoundsAtLevelZero_) {
+        setMinCutRoundsAtLevelZero(other.minCutRoundsAtLevelZero_);
+      }
       if (other.hasMaxCutRoundsAtLevelZero_) {
         setMaxCutRoundsAtLevelZero(other.maxCutRoundsAtLevelZero_);
       }
@@ -11606,6 +11723,9 @@ public class SatParameters implements ProtoMessage {
       }
       if (other.hasMipMaxActivityExponent_) {
         setMipMaxActivityExponent(other.mipMaxActivityExponent_);
+      }
+      if (other.hasMipMaxObjectiveActivityExponent_) {
+        setMipMaxObjectiveActivityExponent(other.mipMaxObjectiveActivityExponent_);
       }
       if (other.hasMipCheckPrecision_) {
         setMipCheckPrecision(other.mipCheckPrecision_);
@@ -11930,6 +12050,9 @@ public class SatParameters implements ProtoMessage {
           case 832:
             setSearchRandomVariablePoolSize(r.varint());
             break;
+          case 3080:
+            setLpBranchingHalvingMinDomainSize(r.varint());
+            break;
           case 848:
             setInstantiateAllVariables(r.varint() != 0);
             break;
@@ -11990,6 +12113,9 @@ public class SatParameters implements ProtoMessage {
           case 1016:
             setMipMaxActivityExponent((int) r.varint());
             break;
+          case 3088:
+            setMipMaxObjectiveActivityExponent((int) r.varint());
+            break;
           case 1025:
             setMipCheckPrecision(r.dbl());
             break;
@@ -12049,6 +12175,9 @@ public class SatParameters implements ProtoMessage {
             break;
           case 1224:
             setHintConflictLimit((int) r.varint());
+            break;
+          case 3072:
+            setMinCutRoundsAtLevelZero((int) r.varint());
             break;
           case 1232:
             setMaxCutRoundsAtLevelZero((int) r.varint());
@@ -14759,6 +14888,14 @@ public class SatParameters implements ProtoMessage {
             setSearchRandomVariablePoolSize(t.integer(Long.MIN_VALUE, Long.MAX_VALUE));
             break;
           }
+          case "lp_branching_halving_min_domain_size": {
+            if (strict && hasLpBranchingHalvingMinDomainSize_) {
+              throw ProtoWire.duplicate(t, "lp_branching_halving_min_domain_size");
+            }
+            t.consume(":");
+            setLpBranchingHalvingMinDomainSize(t.integer(Long.MIN_VALUE, Long.MAX_VALUE));
+            break;
+          }
           case "push_all_tasks_toward_start": {
             if (strict && hasPushAllTasksTowardStart_) {
               throw ProtoWire.duplicate(t, "push_all_tasks_toward_start");
@@ -15047,6 +15184,14 @@ public class SatParameters implements ProtoMessage {
             setMinOrthogonalityForLpConstraints(t.floating());
             break;
           }
+          case "min_cut_rounds_at_level_zero": {
+            if (strict && hasMinCutRoundsAtLevelZero_) {
+              throw ProtoWire.duplicate(t, "min_cut_rounds_at_level_zero");
+            }
+            t.consume(":");
+            setMinCutRoundsAtLevelZero((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
+            break;
+          }
           case "max_cut_rounds_at_level_zero": {
             if (strict && hasMaxCutRoundsAtLevelZero_) {
               throw ProtoWire.duplicate(t, "max_cut_rounds_at_level_zero");
@@ -15269,6 +15414,14 @@ public class SatParameters implements ProtoMessage {
             }
             t.consume(":");
             setMipMaxActivityExponent((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
+            break;
+          }
+          case "mip_max_objective_activity_exponent": {
+            if (strict && hasMipMaxObjectiveActivityExponent_) {
+              throw ProtoWire.duplicate(t, "mip_max_objective_activity_exponent");
+            }
+            t.consume(":");
+            setMipMaxObjectiveActivityExponent((int) t.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
             break;
           }
           case "mip_check_precision": {
@@ -19217,6 +19370,20 @@ public class SatParameters implements ProtoMessage {
       return this;
     }
 
+    /** Sets {@code lp_branching_halving_min_domain_size}. */
+    public Builder setLpBranchingHalvingMinDomainSize(long value) {
+      lpBranchingHalvingMinDomainSize_ = value;
+      hasLpBranchingHalvingMinDomainSize_ = true;
+      return this;
+    }
+
+    /** Resets {@code lp_branching_halving_min_domain_size} to its default value. */
+    public Builder clearLpBranchingHalvingMinDomainSize() {
+      lpBranchingHalvingMinDomainSize_ = 1000L;
+      hasLpBranchingHalvingMinDomainSize_ = false;
+      return this;
+    }
+
     /** Sets {@code push_all_tasks_toward_start}. */
     public Builder setPushAllTasksTowardStart(boolean value) {
       pushAllTasksTowardStart_ = value;
@@ -19721,6 +19888,20 @@ public class SatParameters implements ProtoMessage {
       return this;
     }
 
+    /** Sets {@code min_cut_rounds_at_level_zero}. */
+    public Builder setMinCutRoundsAtLevelZero(int value) {
+      minCutRoundsAtLevelZero_ = value;
+      hasMinCutRoundsAtLevelZero_ = true;
+      return this;
+    }
+
+    /** Resets {@code min_cut_rounds_at_level_zero} to its default value. */
+    public Builder clearMinCutRoundsAtLevelZero() {
+      minCutRoundsAtLevelZero_ = 1;
+      hasMinCutRoundsAtLevelZero_ = false;
+      return this;
+    }
+
     /** Sets {@code max_cut_rounds_at_level_zero}. */
     public Builder setMaxCutRoundsAtLevelZero(int value) {
       maxCutRoundsAtLevelZero_ = value;
@@ -19730,7 +19911,7 @@ public class SatParameters implements ProtoMessage {
 
     /** Resets {@code max_cut_rounds_at_level_zero} to its default value. */
     public Builder clearMaxCutRoundsAtLevelZero() {
-      maxCutRoundsAtLevelZero_ = 1;
+      maxCutRoundsAtLevelZero_ = 25;
       hasMaxCutRoundsAtLevelZero_ = false;
       return this;
     }
@@ -20110,6 +20291,20 @@ public class SatParameters implements ProtoMessage {
     public Builder clearMipMaxActivityExponent() {
       mipMaxActivityExponent_ = 53;
       hasMipMaxActivityExponent_ = false;
+      return this;
+    }
+
+    /** Sets {@code mip_max_objective_activity_exponent}. */
+    public Builder setMipMaxObjectiveActivityExponent(int value) {
+      mipMaxObjectiveActivityExponent_ = value;
+      hasMipMaxObjectiveActivityExponent_ = true;
+      return this;
+    }
+
+    /** Resets {@code mip_max_objective_activity_exponent} to its default value. */
+    public Builder clearMipMaxObjectiveActivityExponent() {
+      mipMaxObjectiveActivityExponent_ = 60;
+      hasMipMaxObjectiveActivityExponent_ = false;
       return this;
     }
 

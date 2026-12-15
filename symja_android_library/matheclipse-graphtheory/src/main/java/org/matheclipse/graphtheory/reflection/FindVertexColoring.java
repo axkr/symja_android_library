@@ -45,7 +45,7 @@ public class FindVertexColoring extends AbstractFunctionOptionEvaluator {
         limit = arg2.toIntDefault();
         if (limit < 0) {
           // Non-negative machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(ast.topHead(), "intnm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 2, engine);
         }
       }
     } else if (argSize != 1) {
@@ -87,7 +87,7 @@ public class FindVertexColoring extends AbstractFunctionOptionEvaluator {
       if (colors == null) {
         // only Chordal declines, and only on a graph that is not chordal
         // Value of option `1` -> `2` is not valid; the default value is used.
-        Errors.printMessage(ast.topHead(), "nresopt", F.list(S.Method, options[0]), engine);
+        Errors.printOptionValue(ast.topHead(), "nresopt", S.Method, options[0], engine);
       }
     }
 

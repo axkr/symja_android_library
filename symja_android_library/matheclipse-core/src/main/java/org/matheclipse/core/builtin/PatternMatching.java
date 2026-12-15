@@ -541,9 +541,15 @@ public final class PatternMatching {
         return F.NIL;
       }
       String pattern = ast.arg1().toString();
-      if (!ast.isAST2()
-          || !new OptionArgs(ast.topHead(), ast, 2, engine, true)
-              .getOption(S.ResolveContextAliases).isFalse()) {
+      boolean resolveAliases = true;
+      if (ast.isAST2()) {
+        final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine, true);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
+        resolveAliases = !options.getOption(S.ResolveContextAliases).isFalse();
+      }
+      if (resolveAliases) {
         pattern = contextPath.expandAlias(pattern);
       }
       java.util.regex.Pattern regex = IStringX.toRegexPattern(F.$str(pattern), true, false, ast,
@@ -569,7 +575,9 @@ public final class PatternMatching {
     }
 
     @Override
-    public void setUp(ISymbol newSymbol) {}
+    public void setUp(ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.ResolveContextAliases, S.True)));
+    }
   }
 
   /**
@@ -847,7 +855,7 @@ public final class PatternMatching {
         if (!sort.isTrue() && !sort.isFalse()) {
           if (sort.isPresent()) {
             // Value of option `1` -> `2` should be True or False.
-            return Errors.printMessage(S.DownValues, "opttf", F.List(S.Sort, sort), engine);
+            return Errors.printOptionValue(S.DownValues, "opttf", S.Sort, sort, engine);
           }
           return F.NIL;
         }
@@ -1443,6 +1451,9 @@ public final class PatternMatching {
           boolean longForm = true;
           if (ast.size() == 3) {
             final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+            if (options.isUnknownOption()) {
+              return F.NIL;
+            }
             if (options.isFalse(S.LongForm)) {
               longForm = false;
             }
@@ -1605,6 +1616,8 @@ public final class PatternMatching {
     @Override
     public void setUp(ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALL);
+      setOptions(newSymbol,
+          F.list(F.Rule(S.LongForm, S.True), F.Rule(S.ResolveContextAliases, S.True)));
     }
   }
 
@@ -1852,6 +1865,14 @@ public final class PatternMatching {
         if (arg1.isBuiltInSymbol()) {
           options = EvalAttributes.copySort(options);
         }
+      } else if (arg1.isString()) {
+        // the name of a symbol stands for the symbol; a name which is no symbol has no options
+        ISymbol symbol = Validate.symbolOfIdentifier(arg1.toString(), false, engine);
+        options = symbol == null ? F.CEmptyList
+            : org.matheclipse.core.expression.OptionsPattern.optionsList(symbol, false);
+        if (symbol != null && symbol.isBuiltInSymbol()) {
+          options = EvalAttributes.copySort(options);
+        }
       } else if (arg1 instanceof IDataExpr) {
         // an image carries its options inside; a name is looked up among all of them, so that
         // one left at its default is reported too
@@ -1876,6 +1897,10 @@ public final class PatternMatching {
         // Options(expr, name) or Options(expr, {name1, name2, ...})
         IExpr names = engine.evaluate(ast.arg2());
         IAST nameList = names.isList() ? (IAST) names : F.list(names);
+        if (nameList.exists(name -> !name.isSymbol() && !name.isString())) {
+          // Second argument in `1` should be a symbol or a list of symbols.
+          return Errors.printMessage(S.Options, "opsym", F.list(ast), engine);
+        }
         // the rules in the order of the names asked for; a repeated name repeats its rules
         IASTAppendable result = F.ListAlloc(nameList.argSize());
         for (IExpr name : nameList) {
@@ -1930,8 +1955,11 @@ public final class PatternMatching {
       if (head == S.Graphics || head == S.Graphics3D) {
         return true;
       }
-      return head.isBuiltInSymbol() && org.matheclipse.core.expression.OptionsPattern
-          .optionsList((ISymbol) head, false).argSize() > 0;
+      if (!head.isBuiltInSymbol()) {
+        return false;
+      }
+      return org.matheclipse.core.expression.OptionsPattern.optionsList((ISymbol) head, false)
+          .argSize() > 0;
     }
 
     /**
@@ -2900,7 +2928,7 @@ public final class PatternMatching {
           if (!leftHandSide.isAST() && !leftHandSide.isSymbolOrPattern()) {
             // Cannot assign to raw object `1`.
             Errors.printMessage(S.SetDelayed, "setraw", F.list(leftHandSide), engine);
-            return rightHandSide;
+            return S.$Failed;
           }
 
           if (leftHandSide.isAST()) {
@@ -4270,6 +4298,10 @@ public final class PatternMatching {
     private static void printAssignmentNotFound(final ISymbol lhsSymbol, final IExpr leftHandSide) {
       // Assignment on `2` for `1` not found.
       Errors.printMessage(S.Unset, "norep", F.List(leftHandSide, lhsSymbol));
+      if (leftHandSide.isAST()) {
+        // a rule which isn't there can't be removed: Unset gives $Failed
+        throw new FailedException();
+      }
     }
 
     @Override
@@ -4330,23 +4362,17 @@ public final class PatternMatching {
         final IExpr leftHandSide = ast.arg1();
         IExpr rightHandSide = ast.arg2();
         try {
-          if (leftHandSide.isList()) {
-            // thread over lists
-            try {
-              rightHandSide = engine.evaluate(rightHandSide);
-            } catch (final ReturnException e) {
-              rightHandSide = e.getValue();
+          // a list on the left-hand side is no list of assignments: the rule {p, q} ^= {1, 2} is
+          // attached to p and q
+          if (!leftHandSide.isAST()) {
+            if (leftHandSide.isSymbolOrPattern()) {
+              // `1` does not contain a symbol to attach a rule to.
+              Errors.printMessage(S.UpSet, "nosym", F.list(leftHandSide), engine);
+            } else {
+              // Cannot assign to raw object `1`.
+              Errors.printMessage(S.UpSet, "setraw", F.list(leftHandSide), engine);
             }
-            IExpr temp =
-                engine.threadASTListArgs(F.UpSet(leftHandSide, rightHandSide), S.UpSet, "tdlen");
-            if (temp.isPresent()) {
-              return engine.evaluate(temp);
-            }
-          }
-          if (!leftHandSide.isAST() && !leftHandSide.isSymbolOrPattern()) {
-            // Cannot assign to raw object `1`.
-            Errors.printMessage(S.UpSet, "setraw", F.list(leftHandSide), engine);
-            return rightHandSide;
+            return evaluateRightHandSide(rightHandSide, engine);
           }
           return upSet(leftHandSide, rightHandSide, engine);
         } catch (final ValidateException ve) {
@@ -4374,17 +4400,30 @@ public final class PatternMatching {
         throws RuleCreationError {
       int[] flags = new int[] {IPatternMatcher.NOFLAG};
       leftHandSide = evalLHS(leftHandSide, flags, engine);
-
+      rightHandSide = evaluateRightHandSide(rightHandSide, engine);
+      // the assignment gives the right-hand side, also when a tag is protected or there is no
+      // symbol to attach the rule to
       try {
-        rightHandSide = engine.evaluate(rightHandSide);
-      } catch (final ConditionException e) {
-      } catch (final ReturnException e) {
-        rightHandSide = e.getValue();
+        putUpRules(S.UpSet, leftHandSide, rightHandSide, flags[0] | IPatternMatcher.UPSET, false,
+            engine);
+      } catch (FailedException fe) {
+        // the message is printed
       }
-      // the assignment gives the right-hand side, also when a tag is protected
-      putUpRules(S.UpSet, leftHandSide, rightHandSide, flags[0] | IPatternMatcher.UPSET, false,
-          engine);
       return rightHandSide;
+    }
+
+    /**
+     * The value of the right-hand side of an assignment: the value of a <code>Return(v)</code> is
+     * <code>v</code>, and a failed condition leaves the right-hand side as it is.
+     */
+    private static IExpr evaluateRightHandSide(IExpr rightHandSide, EvalEngine engine) {
+      try {
+        return engine.evaluate(rightHandSide);
+      } catch (final ConditionException e) {
+        return rightHandSide;
+      } catch (final ReturnException e) {
+        return e.getValue();
+      }
     }
 
     @Override
@@ -4402,10 +4441,14 @@ public final class PatternMatching {
         final IExpr leftHandSide = ast.arg1();
         final IExpr rightHandSide = ast.arg2();
         try {
-          if (!leftHandSide.isAST() && !leftHandSide.isSymbolOrPattern()) {
-            // Cannot assign to raw object `1`.
-            Errors.printMessage(S.UpSetDelayed, "setraw", F.list(leftHandSide), engine);
-            return rightHandSide;
+          if (!leftHandSide.isAST()) {
+            if (leftHandSide.isSymbolOrPattern()) {
+              // `1` does not contain a symbol to attach a rule to.
+              Errors.printMessage(S.UpSetDelayed, "nosym", F.list(leftHandSide), engine);
+              return S.$Failed;
+            }
+            // Nonatomic expression expected at position `1` in `2`.
+            return Errors.printPositionMessage(S.UpSetDelayed, "normal", ast, 1, engine);
           }
 
           upSetDelayed(leftHandSide, rightHandSide, engine);
@@ -4580,7 +4623,11 @@ public final class PatternMatching {
     return null;
   }
 
-  private static java.util.List<ISymbol> getMatchedSymbols(String patternStr, EvalEngine engine) {
+  /**
+   * The symbols of the current or the named context whose names match the string pattern
+   * <code>patternStr</code>, like <code>"a*"</code> or <code>"Global`x@"</code>.
+   */
+  static java.util.List<ISymbol> getMatchedSymbols(String patternStr, EvalEngine engine) {
     java.util.List<ISymbol> result = new java.util.ArrayList<>();
     int lastTick = patternStr.lastIndexOf('`');
     org.matheclipse.core.expression.Context context;

@@ -401,6 +401,18 @@ public interface IFunctionEvaluator extends IEvaluator {
   }
 
   /**
+   * The first position at which a rule is an option and never an argument, so that a rule there
+   * whose name is no option of the function is reported as an unknown option. Past the largest
+   * number of arguments a rule is always an option.
+   *
+   * @return {@link Integer#MAX_VALUE} if a rule may be an argument up to the largest number of
+   *         arguments
+   */
+  default int ruleOptionPosition() {
+    return Integer.MAX_VALUE;
+  }
+
+  /**
    * Get the options in the order, in which they are predefined in the
    * {@link #setUp(org.matheclipse.core.interfaces.ISymbol)} method.
    * 

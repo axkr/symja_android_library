@@ -369,7 +369,7 @@ public class LinearOptimization extends LinearProgramming {
     } catch (MathIllegalStateException mise) {
       if (mise.getSpecifier() == LocalizedOptimFormats.NO_FEASIBLE_SOLUTION
           && variables.isPresent()) {
-        // There are no points which satisfy the constraints
+        // There are no points that satisfy the constraints
         return properties(property, objectiveFunction,
             indeterminateRules(variables, "nsolc", engine), F.CInfinity, engine);
       }
@@ -544,7 +544,7 @@ public class LinearOptimization extends LinearProgramming {
           case OPTIMAL:
             return rationalList(result.point);
           case INFEASIBLE:
-            // There are no points which satisfy the constraints.
+            // There are no points that satisfy the constraints.
             Errors.printMessage(S.LinearOptimization, "nsolc", F.CEmptyList, engine);
             return indeterminateVector(n);
           case UNBOUNDED:
@@ -577,7 +577,7 @@ public class LinearOptimization extends LinearProgramming {
       return F.List(solution.getPointRef());
     } catch (MathIllegalStateException mise) {
       if (mise.getSpecifier() == LocalizedOptimFormats.NO_FEASIBLE_SOLUTION) {
-        // There are no points which satisfy the constraints.
+        // There are no points that satisfy the constraints.
         Errors.printMessage(S.LinearOptimization, "nsolc", F.CEmptyList, engine);
         return indeterminateVector(n);
       }

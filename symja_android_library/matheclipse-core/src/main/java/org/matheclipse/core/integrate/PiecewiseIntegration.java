@@ -566,7 +566,7 @@ public final class PiecewiseIntegration {
       return ((IAST) condition).forAll(c -> isIntervalCondition(c, x));
     }
     if (condition.isAST(S.Inequality) && condition.argSize() >= 3
-        && condition.argSize() % 2 != 0) {
+        && (condition.argSize() & 1) != 0) {
       IAST inequality = (IAST) condition;
       for (int i = 1; i <= inequality.argSize(); i += 2) {
         if (!isIntervalBound(inequality.get(i), x)) {
@@ -1143,7 +1143,7 @@ public final class PiecewiseIntegration {
       }
       return true;
     }
-    if (ast.isAST(S.Inequality) && ast.argSize() >= 3 && ast.argSize() % 2 != 0) {
+    if (ast.isAST(S.Inequality) && ast.argSize() >= 3 && (ast.argSize() & 1) != 0) {
       // Inequality(a, Less, b, LessEqual, c,...)
       for (int i = 1; i + 2 < ast.size(); i += 2) {
         if (!addZerosAndPoles(F.Subtract(ast.get(i), ast.get(i + 2)), x, lower, upper, low, up,

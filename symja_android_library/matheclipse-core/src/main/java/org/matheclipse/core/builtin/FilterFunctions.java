@@ -450,12 +450,29 @@ public class FilterFunctions {
    */
   private static double[] radiusAndSigma(IExpr spec) {
     if (spec.isList2()) {
-      int radius = spec.first().toIntDefault();
+      int radius = kernelRadius(spec.first());
       double sigma = spec.second().evalfNaN();
       return radius < 0 || Double.isNaN(sigma) || sigma < 0.0 ? null : new double[] {radius, sigma};
     }
-    int radius = spec.toIntDefault();
-    return radius < 0 ? null : new double[] {radius, radius / 2.0};
+    int radius = kernelRadius(spec);
+    return radius < 0 ? null : new double[] {radius, spec.evalfNaN() / 2.0};
+  }
+
+  /**
+   * The radius of a kernel: a non-negative real number rounded half up, so that
+   * <code>1/2</code> is the radius <code>1</code> and <code>0.4</code> the radius <code>0</code>.
+   *
+   * @return <code>-1</code> if <code>r</code> is no non-negative real number of machine size
+   */
+  private static int kernelRadius(IExpr r) {
+    if (!r.isReal()) {
+      return -1;
+    }
+    double value = r.evalfNaN();
+    if (!(value >= 0.0) || value >= Integer.MAX_VALUE) {
+      return -1;
+    }
+    return (int) Math.floor(value + 0.5);
   }
 
   /**
@@ -467,7 +484,8 @@ public class FilterFunctions {
    * <p>
    * returns the <code>(2*r+1) x (2*r+1)</code> matrix of the discrete Gaussian kernel with the
    * standard deviation <code>r/2</code>; <code>GaussianMatrix({r, sigma})</code> states the
-   * standard deviation.
+   * standard deviation. A fractional radius is rounded half up for the size of the matrix, while
+   * the standard deviation stays half the given number.
    * </p>
    *
    * <p>
@@ -503,11 +521,11 @@ public class FilterFunctions {
       }
       final double[][] kernels = new double[n][];
       for (int i = 0; i < n; i++) {
-        int radius = radii.get(i + 1).toIntDefault();
+        int radius = kernelRadius(radii.get(i + 1));
         if (radius < 0) {
           return F.NIL;
         }
-        double sigma = sigmas.isNIL() ? radius / 2.0
+        double sigma = sigmas.isNIL() ? radii.get(i + 1).evalfNaN() / 2.0
             : (sigmas.isList() ? sigmas.getAt(i + 1) : sigmas).evalfNaN();
         if (Double.isNaN(sigma) || sigma < 0.0) {
           return F.NIL;
@@ -619,7 +637,7 @@ public class FilterFunctions {
             : orders.toIntDefault() < 0) {
           // Single or list of non-negative machine-sized integers expected at position `1` of
           // `2`.
-          return Errors.printMessage(S.GaussianMatrix, "ilsmn", F.list(F.C2, ast), engine);
+          return Errors.printPositionMessage(S.GaussianMatrix, "ilsmn", ast, 2, engine);
         }
         if (orders.isList()) {
           if (orders.argSize() != 2) {
@@ -758,7 +776,7 @@ public class FilterFunctions {
     final int width = 2 * radius + 1;
     double[] axis = new double[radius + 1];
     for (int k = 1; k <= radius; k++) {
-      axis[k] = (k % 2 != 0 ? 2.0 : -2.0) / (k * k);
+      axis[k] = ((k & 1) != 0 ? 2.0 : -2.0) / (k * k);
     }
     final double centre = -2.0 * Math.PI * Math.PI / 3.0;
     double coreSum = centre;

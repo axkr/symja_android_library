@@ -24,6 +24,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
@@ -341,6 +342,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
 
   private static final ThreadLocal<int[]> LIMIT_STEPS = ThreadLocal.withInitial(() -> new int[1]);
 
+  /** Give the current thread the full {@link #MAX_LIMIT_STEPS} budget again. */
+  static void resetLimitSteps() {
+    LIMIT_STEPS.get()[0] = 0;
+  }
+
 
   /**
    * The strategies this evaluator tries, for the hit counters below.
@@ -353,7 +359,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   enum Strategy {
     ROOT_SUM, TWO_SIDED, STEP_FUNCTION, MAX_MIN, OSCILLATING_SPECIAL, HYPERBOLIC_RETRY,
     LEADING_TERM, GRUNTZ_FIRST, REPLACE_ALL, NUMERIC_FUNCTION_ARGS, INFINITY_ZERO, SIMPLIFY_RETRY,
-    AST_DISPATCH, EXPAND_ALL_RETRY, GRUNTZ_LAST, ENVELOPE_BOUNDED, PLUS_LEADING_GROWTH,
+    AST_DISPATCH, EXPAND_ALL_RETRY, GRUNTZ_LAST, ENVELOPE_BOUNDED, UNIMODULAR_FACTORS,
+    PLUS_LEADING_GROWTH,
     PLUS_POLYNOMIAL, PLUS_MAP, TIMES_LIMIT, POWER_LIMIT, PIECEWISE, DIRECTED_INFINITY, LHOSPITAL,
     RATIONAL_DEGREE, SUBSTITUTE_INFINITY, RECIPROCAL_ZERO, RULE_TABLE, OSC_ENVELOPE, RADICAL_RETRY,
     EI_NEAR_ZERO, ERFC_ASYMPTOTIC, DOMINANT_TERM, TOWER_DIFF, LEADING_LOG_GAMMA, STIRLING,
@@ -436,6 +443,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // Android-changed: do not use shared EvalEngine
     if (engine == null) {
       engine = EvalEngine.get();
+    }
+
+    IExpr branched = branchSwitchForm(evaledExpr, data, engine);
+    if (branched.isPresent()) {
+      return evalLimit(branched, data, engine);
     }
 
     // Limit[RootSum[f, g], x -> x0] with finite x0 and a root polynomial f free of x is the direct
@@ -1129,6 +1141,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   private static IExpr evalLimitAST(final IExpr expression, final IExpr limitValue, LimitData data,
       EvalEngine engine) {
 
+    IExpr unimodular = unimodularFactors(expression, data, engine);
+    if (unimodular.isPresent()) {
+      return hit(Strategy.UNIMODULAR_FACTORS, unimodular);
+    }
+
     // Safely catches shapes like (Sin(1/x)/2)^(1/x^2) as x -> 0 natively
     IExpr envelope = envelopeBounded(expression, data, engine);
     if (envelope.isPresent()) {
@@ -1784,7 +1801,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       if (!value.isZero()) {
         int side = value.isNegative() ? -1 : 1;
-        if (data.direction() == Direction.FROM_BELOW && (k % 2 != 0)) {
+        if (data.direction() == Direction.FROM_BELOW && (k & 1) != 0) {
           side = -side;
         }
         return side;
@@ -1868,6 +1885,56 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return true;
     }
+  }
+
+  /**
+   * The expression with the functions which switch their branch at the finite limit point written
+   * in a form whose one-sided limits the substitution machinery finds: <code>If</code> and
+   * <code>Which</code> of the variable as <code>Piecewise</code>, and for an argument <code>u</code>
+   * which is real for real <code>x</code> and vanishes at the point <code>Sign(u)</code> and
+   * <code>Arg(u)</code> as <code>Piecewise</code>, <code>ArcCot(u)</code> as
+   * <code>ArcTan(1/u)</code> and <code>ArcCoth(u)</code> as <code>ArcTanh(1/u)</code>.
+   * <code>ArcCot(x)</code> tends to <code>-Pi/2</code> from below 0 and to <code>Pi/2</code> from
+   * above.
+   *
+   * @return {@link F#NIL} if there is no such function
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr branchSwitchForm(IExpr expr, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IExpr point = data.limitValue();
+    if (point.isDirectedInfinity() || !point.isNumericFunction(true)) {
+      return F.NIL;
+    }
+    IExpr result = F.subst(expr, e -> {
+      if (!e.isAST() || e.isFree(x, true)) {
+        return F.NIL;
+      }
+      if (e.isAST(S.If) || e.isAST(S.Which)) {
+        return org.matheclipse.core.eval.PiecewiseUtil.piecewiseExpand((IAST) e, S.Reals);
+      }
+      if (!e.isAST1() || !(e.isAST(S.Sign) || e.isAST(S.Arg) || e.isAST(S.ArcCot)
+          || e.isAST(S.ArcCoth))) {
+        return F.NIL;
+      }
+      IExpr u = e.first();
+      if (!isRealOnReals(u, x) || !engine.evalQuiet(F.subst(u, x, point)).isZero()) {
+        return F.NIL;
+      }
+      if (e.isAST(S.ArcCot)) {
+        return F.ArcTan(F.Power(u, F.CN1));
+      }
+      if (e.isAST(S.ArcCoth)) {
+        return F.ArcTanh(F.Power(u, F.CN1));
+      }
+      return org.matheclipse.core.eval.PiecewiseUtil.piecewiseExpand((IAST) e, S.Reals);
+    });
+    if (result.equals(expr)) {
+      return F.NIL;
+    }
+    // an evaluation which folds the form back, like ArcTan(1/x) into ArcCot(x), gives nothing new
+    result = engine.evalQuiet(result);
+    return result.equals(expr) ? F.NIL : result;
   }
 
   /** Whether {@code expr} applies a jumping head to the limit variable, and jumps at the point. */
@@ -3594,6 +3661,119 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The limit at <code>+/-Infinity</code> of a product <code>u(x)*r(x)</code> whose factors <code>u</code>
+   * have the magnitude 1 there, like <code>(-1)^x</code>, <code>I^x</code> or
+   * <code>E^(I*Pi*x)</code>: <code>|u*r| == |r|</code>, so the product tends to <code>0</code> where
+   * <code>r</code> does and to <code>ComplexInfinity</code> where <code>|r|</code> grows without
+   * bound.
+   *
+   * @return {@link F#NIL} if there is no such factor or <code>r</code> has a finite nonzero limit
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr unimodularFactors(final IExpr expr, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IExpr point = data.limitValue();
+    // at a finite point the factors are continuous: the limit of the product is the product of
+    // the limits
+    if (!(point.isInfinity() || point.isNegativeInfinity())) {
+      return F.NIL;
+    }
+    IAST factors = expr.isTimes() ? (IAST) expr : F.Times(expr);
+    IASTAppendable rest = F.TimesAlloc(factors.argSize());
+    boolean found = false;
+    for (IExpr factor : factors) {
+      if (isUnimodularOnReals(factor, x)) {
+        found = true;
+      } else if (isSignedPowerOnReals(factor, x)) {
+        // c^g == (c/|c|)^g * |c|^g for a real g: (-1/2)^x is (-1)^x*(1/2)^x
+        found = true;
+        rest.append(F.Power(F.Abs.of(engine, factor.base()), factor.exponent()));
+      } else {
+        rest.append(factor);
+      }
+    }
+    if (!found) {
+      return F.NIL;
+    }
+    IExpr r = engine.evaluate(rest.oneIdentity1());
+    if (!r.isFree(y -> isUnimodularOnReals(y, x), true)) {
+      return F.NIL;
+    }
+    IExpr limit = evalLimitQuiet(r, data);
+    if (limit.isZero()) {
+      return F.C0;
+    }
+    if (limit.isDirectedInfinity()) {
+      return F.CComplexInfinity;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Whether <code>e</code> is a power <code>c^g(x)</code> of a number <code>c</code> of magnitude 1
+   * (but not 1) with an exponent which is real for real <code>x</code>, or <code>E^(I*g(x))</code>.
+   */
+  private static boolean isUnimodularOnReals(IExpr e, ISymbol x) {
+    if (!e.isPower() || e.exponent().isFree(x)) {
+      return false;
+    }
+    IExpr base = e.base();
+    IExpr exponent = e.exponent();
+    if (base == S.E) {
+      if (!exponent.isTimes() || !exponent.first().isNumber()
+          || !((INumber) exponent.first()).re().isZero()) {
+        return false;
+      }
+      return isRealOnReals(((IAST) exponent).rest().oneIdentity1(), x);
+    }
+    if (!base.isNumber() || base.isOne()) {
+      return false;
+    }
+    if (!F.Abs.of(base).isOne()) {
+      return false;
+    }
+    return isRealOnReals(exponent, x);
+  }
+
+  /**
+   * Whether <code>e</code> is a power <code>c^g(x)</code> of a nonzero number <code>c</code> which
+   * isn't a positive real number and whose magnitude isn't 1, with an exponent which is real for
+   * real <code>x</code>.
+   */
+  private static boolean isSignedPowerOnReals(IExpr e, ISymbol x) {
+    if (!e.isPower() || e.exponent().isFree(x) || !e.base().isNumber() || e.base().isZero()
+        || e.base().isPositive()) {
+      return false;
+    }
+    IExpr magnitude = F.Abs.of(e.base());
+    return !magnitude.isOne() && magnitude.isNumericFunction(true)
+        && isRealOnReals(e.exponent(), x);
+  }
+
+  /**
+   * Whether <code>e</code> is built from <code>x</code> and real constants with
+   * <code>Plus</code>, <code>Times</code> and integer powers: real for all real <code>x</code>
+   * except at its poles.
+   */
+  private static boolean isRealOnReals(IExpr e, ISymbol x) {
+    if (e.equals(x)) {
+      return true;
+    }
+    if (e.isFree(x)) {
+      return e.isRealResult();
+    }
+    if (e.isPlus() || e.isTimes()) {
+      for (IExpr arg : (IAST) e) {
+        if (!isRealOnReals(arg, x)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return e.isPower() && e.exponent().isInteger() && isRealOnReals(e.base(), x);
+  }
+
+  /**
    * Resolves limits of vanishing magnitude-bounded expressions (e.g. envelope squeeze theorem).
    */
   private static IExpr envelopeBounded(final IExpr expr, LimitData data, EvalEngine engine) {
@@ -3619,15 +3799,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * <code>0^g(x)</code> next to the limit point: <code>0</code> where <code>g</code> is positive and
-   * <code>ComplexInfinity</code> where it is negative.
+   * The powers <code>0^g(x)</code>, <code>Infinity^g(x)</code> and
+   * <code>E^(+/-Infinity*g(x))</code> next to the limit point: their values where <code>g</code> is
+   * positive and where it is negative, <code>0</code> and <code>ComplexInfinity</code> for
+   * <code>0^g</code>, <code>Infinity</code> and <code>0</code> for <code>Infinity^g</code>.
    *
    * @return {@link F#NIL} if there is no such power whose exponent has a sign next to the point
    */
   @org.matheclipse.core.annotation.AllowNIL
   private static IExpr zeroBasePowers(IExpr expr, LimitData data, EvalEngine engine) {
     final ISymbol symbol = data.variable();
-    if (!expr.has(x -> x.isPower() && x.base().isZero() && !x.exponent().isFree(symbol), true)) {
+    if (!expr.has(x -> degeneratePowerExponent(x, symbol).isPresent(), true)) {
       return F.NIL;
     }
     final IExpr point = data.limitValue();
@@ -3635,15 +3817,51 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return F.subst(expr, x -> {
-      if (!x.isPower() || !x.base().isZero() || x.exponent().isFree(symbol)) {
+      final IExpr g = degeneratePowerExponent(x, symbol);
+      if (g.isNIL()) {
         return F.NIL;
       }
-      final int sign = signNextToLimit(x.exponent(), data, engine);
+      final int sign = signNextToLimit(g, data, engine);
       if (sign == 0) {
         return F.NIL;
       }
-      return sign > 0 ? F.C0 : F.CComplexInfinity;
+      if (x.base().isZero()) {
+        return sign > 0 ? F.C0 : F.CComplexInfinity;
+      }
+      return sign > 0 ? F.CInfinity : F.C0;
     });
+  }
+
+  /**
+   * The exponent <code>g</code> of a power <code>0^g</code> or <code>Infinity^g</code>, or
+   * <code>+/-g</code> of <code>E^(+/-Infinity*g)</code>, which depends on <code>symbol</code>.
+   *
+   * @return {@link F#NIL} if <code>x</code> isn't such a power
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  static IExpr degeneratePowerExponent(IExpr x, ISymbol symbol) {
+    if (!x.isPower() || x.exponent().isFree(symbol)) {
+      return F.NIL;
+    }
+    final IExpr base = x.base();
+    final IExpr exponent = x.exponent();
+    if (base.isZero() || base.isInfinity()) {
+      return exponent;
+    }
+    if (base == S.E && exponent.isTimes()) {
+      final IAST times = (IAST) exponent;
+      for (int i = 1; i < times.size(); i++) {
+        final IExpr factor = times.get(i);
+        if (factor.isInfinity() || factor.isNegativeInfinity()) {
+          final IExpr rest = times.removeAtCopy(i).oneIdentity1();
+          if (!rest.isFree(S.DirectedInfinity, true)) {
+            return F.NIL;
+          }
+          return factor.isInfinity() ? rest : F.Negate(rest);
+        }
+      }
+    }
+    return F.NIL;
   }
 
   /**
@@ -3845,7 +4063,19 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           // Fallback for unresolved symbolic bases (e.g., a^Infinity -> ConditionalExpression)
           if (limitExp.isInfinity() || limitExp.isNegativeInfinity()) {
             IExpr evalLogBase = engine.evaluate(F.Log(base));
-            if (evalLogBase.isNumericFunction(true)) {
+            if (evalLogBase.isNumericFunction(true) && !evalLogBase.isRealResult()) {
+              // a negative or complex constant base: |base^t| == E^(t*Re(Log(base)))
+              IExpr re = engine.evalQuiet(F.Re(evalLogBase));
+              int sign = re.isZero() ? 0
+                  : re.isPositiveResult() ? 1 : re.isNegativeResult() ? -1 : Integer.MIN_VALUE;
+              if (sign != Integer.MIN_VALUE) {
+                if (sign == 0) {
+                  // base^t turns around the unit circle
+                  return S.Indeterminate;
+                }
+                return (sign > 0) == limitExp.isInfinity() ? F.CComplexInfinity : F.C0;
+              }
+            } else if (evalLogBase.isNumericFunction(true)) {
               boolean isInf = limitExp.isInfinity();
               if (engine.evaluate(F.Greater(evalLogBase, F.C0)).isTrue()) {
                 return isInf ? F.CInfinity : F.C0;
@@ -4700,6 +4930,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final ISymbol x = (ISymbol) rule.arg1();
     final IExpr x0 = rule.arg2();
     return function.has(e -> {
+      if (e.isAST1() && (e.isAST(S.ArcCot) || e.isAST(S.ArcCoth) || e.isAST(S.Sign)
+          || e.isAST(S.Arg)) && !e.first().isFree(x) && isRealOnReals(e.first(), x)) {
+        // ArcCot(u) and ArcCoth(u) have a cut through u == 0, Sign(u) and Arg(u) jump there
+        return engine.evalQuiet(F.subst(e.first(), x, x0)).isZero();
+      }
       if (!isCutCall(e, x)) {
         return false;
       }
@@ -6320,7 +6555,6 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // fresh user-level Limit call: assumptions may differ from the previous call and the
         // sign cache is also fed outside Gruntz runs - start clean (see clearSessionCaches)
         LimitGruntz.clearSessionCaches();
-        LIMIT_STEPS.get()[0] = 0;
         SUB_CONDITIONS.get().clear();
       }
       engine.setNumericMode(false);
@@ -6363,11 +6597,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
 
-      // 0^g jumps between 0, 0^0 and ComplexInfinity with the sign of g: substituting the limit of
-      // g into it, or reading it as E^(g*Log(0)), is no limit
+      // 0^g jumps between 0, 0^0 and ComplexInfinity with the sign of g, Infinity^g and
+      // E^(Infinity*g) between 0 and Infinity: substituting the limit of g into it, or reading it
+      // as E^(g*Log(0)), is no limit
       final IExpr limitVariableOfPowers = rule.arg1();
-      if (limitVariableOfPowers.isSymbol() && arg1.has(x -> x.isPower() && x.base().isZero()
-          && !x.exponent().isFree(limitVariableOfPowers), true)) {
+      if (limitVariableOfPowers.isSymbol() && arg1.has(
+          x -> degeneratePowerExponent(x, (ISymbol) limitVariableOfPowers).isPresent(), true)) {
         if (direction == Direction.TWO_SIDED && !rule.arg2().isDirectedInfinity()) {
           IExpr below = engine.evalQuiet(F.Limit(arg1, rule, F.Rule(S.Direction, F.C1)));
           IExpr above = engine.evalQuiet(F.Limit(arg1, rule, F.Rule(S.Direction, F.CN1)));

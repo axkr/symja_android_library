@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Predicate;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.Algebra;
 import org.matheclipse.core.builtin.RootsFunctions;
@@ -2117,6 +2118,56 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
   }
 
   /**
+   * The elimination of a variable <code>t</code> which occurs only in <code>Sin(t)</code> and
+   * <code>Cos(t)</code>: both become unknowns <code>s, c</code> with <code>s^2+c^2==1</code>, so
+   * that <code>{x==3*Cos(t), y==3*Sin(t)}</code> eliminates to <code>x^2+y^2==9</code> with both
+   * signs of the roots, where a value <code>t==ArcSin(y/3)</code> keeps one branch only.
+   *
+   * @return {@link F#NIL} if no variable is of that kind or the system isn't polynomial then
+   */
+  @AllowNIL
+  private static IExpr eliminateCircular(IAST equations, IAST vars, EvalEngine engine) {
+    IExpr system = equations;
+    IASTAppendable newEquations = F.ListAlloc();
+    IASTAppendable newVars = F.ListAlloc(vars.argSize() + 2);
+    boolean changed = false;
+    for (int i = 1; i < vars.size(); i++) {
+      final IExpr t = vars.get(i);
+      if (!system.has(e -> (e.isSin() || e.isCos()) && e.first().equals(t), true)) {
+        newVars.append(t);
+        continue;
+      }
+      ISymbol sin = F.Dummy("s" + i);
+      ISymbol cos = F.Dummy("c" + i);
+      IExpr replaced = system.replaceAll(e -> {
+        if (e.isSin() && e.first().equals(t)) {
+          return sin;
+        }
+        if (e.isCos() && e.first().equals(t)) {
+          return cos;
+        }
+        return F.NIL;
+      }).orElse(system);
+      if (!replaced.isFree(t)) {
+        newVars.append(t);
+        continue;
+      }
+      system = replaced;
+      newEquations.append(F.Equal(F.Plus(F.Sqr(sin), F.Sqr(cos)), F.C1));
+      newVars.append(sin);
+      newVars.append(cos);
+      changed = true;
+    }
+    if (!changed) {
+      return F.NIL;
+    }
+    IASTAppendable all = F.ListAlloc(equations.size() + newEquations.size());
+    ((IAST) system).forEach(e -> all.append(e.isEqual() ? e : F.Equal(e, F.C0)));
+    all.appendArgs(newEquations);
+    return eliminateByGroebnerBasis(all, newVars, engine);
+  }
+
+  /**
    * <code>polynomial==0</code>, without a common factor and with a positive leading term in the
    * order of the variables: <code>x^3-y^2==0</code>.
    */
@@ -2158,6 +2209,10 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
         return F.NIL;
       }
 
+      IExpr circular = eliminateCircular(termsEqualZeroList, vars, engine);
+      if (circular.isPresent()) {
+        return withConstraints(engine.evaluate(circular), constraints, engine);
+      }
       // a value of a variable may be one branch of a root: the ideal decides
       IExpr ideal = solvesForEveryVariable(termsEqualZeroList, vars, engine) ? F.NIL
           : eliminateByGroebnerBasis(termsEqualZeroList, vars, engine);

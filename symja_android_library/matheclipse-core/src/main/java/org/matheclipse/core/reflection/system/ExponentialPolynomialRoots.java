@@ -54,7 +54,7 @@ public final class ExponentialPolynomialRoots {
     }
 
     double sign(double x) {
-      return Math.signum(c) * (k % 2 != 0 && x < 0.0 ? -1.0 : 1.0);
+      return Math.signum(c) * ((k & 1) != 0 && x < 0.0 ? -1.0 : 1.0);
     }
   }
 

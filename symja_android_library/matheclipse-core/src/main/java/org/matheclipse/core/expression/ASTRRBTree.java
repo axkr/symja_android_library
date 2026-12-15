@@ -574,11 +574,12 @@ public class ASTRRBTree extends AbstractAST
    */
   @Override
   public IExpr set(int location, IExpr expr) {
-    argumentsChanged();
-    if (location != 0 && uniformTypeFlags != UniformFlags.UNKNOWN) {
-      uniformTypeFlags &= expr.uniformFlags();
-    }
-    if (location < rrbTree.size()) {
+    if (location >= 0 && location < rrbTree.size()) {
+      // a failed set leaves the list and its cached flags unchanged
+      argumentsChanged();
+      if (location != 0) {
+        uniformTypeFlags = UniformFlags.replace(uniformTypeFlags, expr.uniformFlags());
+      }
       IExpr value = rrbTree.get(location);
       rrbTree = rrbTree.replace(location, expr);
       return value;
@@ -818,9 +819,7 @@ public class ASTRRBTree extends AbstractAST
 
     final int size = rrbTree.size();
     if (location >= 0 && location < size) {
-      if (location == 1 && size == 2) {
-        uniformTypeFlags = UniformFlags.NONE;
-      }
+      uniformTypeFlags = UniformFlags.remove(size - 1);
       IExpr expr = rrbTree.get(location);
       rrbTree = rrbTree.without(location);
       // deprecated?
@@ -842,6 +841,7 @@ public class ASTRRBTree extends AbstractAST
       for (int i = end - 1; i >= start; i--) {
         rrbTree = rrbTree.without(i);
       }
+      uniformTypeFlags = UniformFlags.remove(rrbTree.size());
 
       // MutRrbt<IExpr> mutable = StaticImports.mutableRrb();
       // for (int i = 0; i < start; i++) {

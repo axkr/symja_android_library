@@ -102,7 +102,7 @@ public final class ContinuousWavelets {
      */
     boolean hasComplexCoefficients(int n) {
       return hasComplexCoefficients()
-          || (type == Type.DGAUSSIAN && n % 2 == 0 && parameter.toIntDefault() % 2 == 1);
+          || (type == Type.DGAUSSIAN && n % 2 == 0 && (parameter.toIntDefault() & 1) != 0);
     }
 
     /** The parameter as a machine number, or <code>NaN</code>. */

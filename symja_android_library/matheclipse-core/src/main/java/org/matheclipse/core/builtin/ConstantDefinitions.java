@@ -128,6 +128,18 @@ public class ConstantDefinitions {
       S.$BoxForms.setEvaluator(new $BoxForms());
       S.$CommandLine.setEvaluator(new $CommandLine());
       S.$InstallationDirectory.setEvaluator(new $InstallationDirectory());
+      S.$TopDirectory.setEvaluator(S.$InstallationDirectory.getEvaluator());
+      S.$LaunchDirectory
+          .setEvaluator(new HostDirectory($InstallationDirectory::launchDirectory));
+      S.$InitialDirectory.setEvaluator(new HostDirectory(SymjaDirectories::initialDirectory));
+      // the add-on directories are the base directories
+      S.$AddOnsDirectory.setEvaluator(new HostDirectory(SymjaDirectories::baseDirectory));
+      S.$UserAddOnsDirectory.setEvaluator(new HostDirectory(SymjaDirectories::userBaseDirectory));
+      S.$BasePacletsDirectory
+          .setEvaluator(new HostDirectory(SymjaDirectories::basePacletsDirectory));
+      S.$UserBasePacletsDirectory
+          .setEvaluator(new HostDirectory(SymjaDirectories::userBasePacletsDirectory));
+      S.$CacheBaseDirectory.setEvaluator(new HostDirectory(SymjaDirectories::cacheBaseDirectory));
       S.$MachineName.setEvaluator(new $MachineName());
       S.$ProcessID.setEvaluator(new $ProcessID());
       S.$SystemID.setEvaluator(new $SystemID());
@@ -556,8 +568,8 @@ public class ConstantDefinitions {
           historyLength = Short.MAX_VALUE;
         } else {
           // Positive machine-sized integer expected at position `2` in `1`.
-          return Errors.printMessage(S.$HistoryLength, "intpm",
-              F.list(F.C2, F.Set(S.$HistoryLength, rightHandSide)), engine);
+          return Errors.printPositionMessage(S.$HistoryLength, "intpm", F.Set(S.$HistoryLength,
+              rightHandSide), 2, engine);
         }
       } else if (iValue < Short.MAX_VALUE) {
         historyLength = (short) iValue;
@@ -756,8 +768,8 @@ public class ConstantDefinitions {
       int outputSizeLimit = rightHandSide.toIntDefault();
       if (outputSizeLimit < 0) {
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.$OutputSizeLimit, "intpm",
-            F.list(F.C2, F.Set(S.$OutputSizeLimit, rightHandSide)), engine);
+        return Errors.printPositionMessage(S.$OutputSizeLimit, "intpm", F.Set(S.$OutputSizeLimit,
+            rightHandSide), 2, engine);
       }
       engine.setOutputSizeLimit(outputSizeLimit);
       IInteger value = F.ZZ(outputSizeLimit);
@@ -1071,6 +1083,28 @@ public class ConstantDefinitions {
     }
   }
 
+  /**
+   * A directory of the host: its path, the empty string if it is not known, and no value in a
+   * sandboxed kernel.
+   */
+  private static class HostDirectory extends AbstractSymbolEvaluator {
+    private final java.util.function.Supplier<Path> directory;
+
+    HostDirectory(java.util.function.Supplier<Path> directory) {
+      this.directory = directory;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(final ISymbol symbol, EvalEngine engine) {
+      if (!FileSandbox.isHostVisible(engine)) {
+        // a sandboxed kernel says nothing about the host
+        return F.NIL;
+      }
+      Path path = directory.get();
+      return path == null ? F.CEmptyString : F.stringx(path.toString());
+    }
+  }
+
   private static class $InstallationDirectory extends AbstractSymbolEvaluator {
 
     @Override
@@ -1085,6 +1119,33 @@ public class ConstantDefinitions {
       }
       Path directory = installationDirectory();
       return directory == null ? F.CEmptyString : F.stringx(directory.toString());
+    }
+
+    /**
+     * The directory Symja was started from: the directory of the jar holding the engine, the
+     * directory of the executable for a native image, and the working directory when neither can be
+     * determined.
+     */
+    static Path launchDirectory() {
+      try {
+        java.security.CodeSource codeSource =
+            ConstantDefinitions.class.getProtectionDomain().getCodeSource();
+        if (codeSource != null && codeSource.getLocation() != null) {
+          Path parent = Paths.get(codeSource.getLocation().toURI()).getParent();
+          if (parent != null) {
+            return parent;
+          }
+        }
+      } catch (RuntimeException | java.net.URISyntaxException ex) {
+        // a native image has no code source, and a security manager may refuse it
+      }
+      if (Config.RELAUNCH_COMMAND != null && !Config.RELAUNCH_COMMAND.isEmpty()) {
+        Path parent = Paths.get(Config.RELAUNCH_COMMAND.get(0)).toAbsolutePath().getParent();
+        if (parent != null) {
+          return parent;
+        }
+      }
+      return SymjaDirectories.initialDirectory();
     }
 
     /**

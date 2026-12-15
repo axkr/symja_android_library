@@ -97,7 +97,7 @@ public class PresburgerTest {
     for (int value = -4; value <= 4; value++) {
       Map<Variable, BigInteger> point = new TreeMap<Variable, BigInteger>();
       point.put(free, BigInteger.valueOf(value));
-      assertEquals(Math.floorMod(value, 2) == 1, evaluate(result, point), "x = " + value);
+      assertEquals((value & 1) != 0, evaluate(result, point), "x = " + value);
     }
   }
 

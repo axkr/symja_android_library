@@ -755,6 +755,11 @@ public class SymbolicArrayFunctions {
     }
 
     @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.RuleDelayed(S.Assumptions, S.$Assumptions)));
+    }
+
+    @Override
     public int status() {
       return ImplementationStatus.PARTIAL_SUPPORT;
     }
@@ -764,13 +769,16 @@ public class SymbolicArrayFunctions {
    * Evaluate <code>body</code> with the assumptions given as the second argument of
    * <code>ast</code>, restoring the previous assumptions afterwards.
    */
-  private static IExpr withAssumptions(IAST ast, EvalEngine engine,
+  private static @AllowNIL IExpr withAssumptions(IAST ast, EvalEngine engine,
       java.util.function.Supplier<IExpr> body) {
     IAssumptions oldAssumptions = engine.getAssumptions();
     try {
       OptionArgs options = null;
       if (ast.size() > 2) {
         options = new OptionArgs(ast.topHead(), ast, ast.argSize(), engine);
+        if (options.isUnknownOption()) {
+          return F.NIL;
+        }
       }
       IExpr assumptionExpr = OptionArgs.determineAssumptions(ast, 2, options);
       if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {

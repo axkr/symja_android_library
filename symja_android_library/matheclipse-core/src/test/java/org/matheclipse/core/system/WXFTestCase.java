@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.FutureTask;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -223,6 +224,8 @@ public class WXFTestCase extends ExprEvaluatorTestCase {
    * it. The recursion ends only with the {@link StackOverflowError}; <code>depth</code> counts the
    * frames.
    */
+  @SuppressFBWarnings(value = "IL_INFINITE_RECURSIVE_LOOP",
+      justification = "the recursion ends with the StackOverflowError it is there to cause")
   private static IExpr deserializeAtTheBottom(byte[] wxf, int depth) {
     try {
       return deserializeAtTheBottom(wxf, depth + 1);

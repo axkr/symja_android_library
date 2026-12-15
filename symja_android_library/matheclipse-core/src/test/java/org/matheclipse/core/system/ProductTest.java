@@ -648,4 +648,59 @@ public class ProductTest extends ExprEvaluatorTestCase {
     check("Product((k+a)/(k+1),{k,1,Infinity})", //
         "Product((a+k)/(1+k),{k,1,Infinity})");
   }
+
+  @Test
+  public void testNProductGeometricFactors() {
+    // factors 1 + 6^-k: a far factor is an exact number of a million digits, a far logarithm is
+    // below the noise of the working precision
+    check("NProduct(1+1/6^k, {k, 1, Infinity})", //
+        "1.20574");
+    check("NProduct(1-2/7^k, {k, 1, Infinity})", //
+        "0.680474");
+    check("NSum(Log(1+1/6^k), {k, 1, Infinity})", //
+        "0.187094");
+  }
+
+  @Test
+  public void testNProductOptions() {
+    // options besides the working precision leave the value alone
+    check("NProduct(1+1/6^k, {k, 1, Infinity}, NProductFactors -> 20, WorkingPrecision -> 25)", //
+        "1.205740884313623727756989");
+    check("NProduct(1+1/6^k, {k, 1, 8}, NProductFactors -> 3)", //
+        "1.20574");
+    check("NProduct(1+1/6^k, {k, 1, 8}, x)", //
+        "NProduct(1+1/6^k,{k,1,8},x)");
+    // an unknown option or a non-list iterator: a message, the call stays
+    check("Check(NProduct(1+1/6^k, {k, 1, Infinity}, opt -> 3), msg)", //
+        "msg");
+    check("Check(NProduct(1+1/6^k, {k, 1, 8}, x), msg)", //
+        "msg");
+    check("Check(NSum(1/(3^k+2), {k, 0, Infinity}, opt -> 3), msg)", //
+        "msg");
+    check("NSum(1/(3^k+2), {k, 0, Infinity}, NSumTerms -> 20)", //
+        "0.676908");
+    // Compiled is an option too; an option name can be a string
+    check("NSum(1/(3^k+2), {k, 0, Infinity}, Compiled -> False)", //
+        "0.676908");
+    check("NProduct(1+1/6^k, {k, 1, Infinity}, Compiled -> False)", //
+        "1.20574");
+    check("Precision(NSum(1/(3^k+2), {k, 0, Infinity}, \"WorkingPrecision\" -> 25))", //
+        "25");
+    // the working precision at the precision limit of the terms
+    check("Precision(NSum(1/(3^k+2), {k, 0, Infinity}, WorkingPrecision -> 246))", //
+        "246");
+    // an iterator is evaluated once
+    check("i = 0; NSum(k, {k, 1, (i++) + 3}); i", //
+        "1");
+    // a number is no iterator of a numerical sum; an iterator beside options is checked too
+    check("Check(NSum(1/k^2, {k, 1, 4}, 3), msg)", //
+        "msg");
+    check("Check(NProduct(1+1/6^k, x, WorkingPrecision -> 20), msg)", //
+        "msg");
+    // the value of an option is evaluated
+    check("w = 20; NProduct(1+1/6^k, {k, 1, Infinity}, WorkingPrecision -> w + 5)", //
+        "1.205740884313623727756989");
+    check("w = 20; NSum(1/(2^k+1), {k, 0, Infinity}, WorkingPrecision -> w + 5)", //
+        "1.26449978034844420919132");
+  }
 }

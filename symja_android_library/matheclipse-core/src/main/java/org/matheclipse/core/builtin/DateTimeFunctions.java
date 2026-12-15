@@ -1885,6 +1885,33 @@ public class DateTimeFunctions {
     return option.isPresent() && option.isReal() ? F.num(option.evalf()) : F.CD0;
   }
 
+  /** The options of <code>FromUnixTime</code> and <code>FromJulianDate</code>. */
+  private static IAST fromDateNumberOptions() {
+    return F.List(F.Rule(S.CalendarType, S.Automatic), F.Rule(S.DateFormat, S.Automatic),
+        F.Rule(S.DateGranularity, S.Automatic), F.Rule(S.TimeSystem, F.stringx("UT")),
+        F.Rule(S.TimeZone, S.Automatic));
+  }
+
+  /**
+   * Whether the options which only have their default implemented are left at it: the Gregorian
+   * calendar, no date format and universal time. Another value is reported.
+   */
+  private static boolean isDefaultCalendar(IAST ast, OptionArgs options, EvalEngine engine) {
+    IExpr[] names = {S.CalendarType, S.DateFormat, S.TimeSystem};
+    String[] defaults = {"Gregorian", null, "UT"};
+    for (int i = 0; i < names.length; i++) {
+      IExpr value = options.getOption((ISymbol) names[i]);
+      if (value.isPresent() && value != S.Automatic
+          && !(defaults[i] != null && value.isString(defaults[i]))) {
+        // `1` currently not supported in `2`.
+        Errors.printMessage(ast.topHead(), "unsupported",
+            F.List(F.Rule(names[i], value), ast.topHead()), engine);
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static final class FromUnixTime extends AbstractFunctionEvaluator {
 
     @Override
@@ -1897,9 +1924,12 @@ public class DateTimeFunctions {
       DateGranularity granularity = DateGranularity.INSTANT;
       if (ast.argSize() > 1) {
         OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+        if (options.isUnknownOption() || !isDefaultCalendar(ast, options, engine)) {
+          return F.NIL;
+        }
         timeZone = timeZoneOption(options);
         IExpr option = options.getOption(S.DateGranularity);
-        if (option.isPresent()) {
+        if (option.isPresent() && option != S.Automatic) {
           granularity = toGranularity(option);
           if (granularity == null) {
             return F.NIL;
@@ -1922,6 +1952,11 @@ public class DateTimeFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, fromDateNumberOptions());
     }
   }
 
@@ -2037,7 +2072,11 @@ public class DateTimeFunctions {
       }
       IExpr timeZone = F.CD0;
       if (ast.argSize() >= optionStart) {
-        timeZone = timeZoneOption(new OptionArgs(ast.topHead(), ast, optionStart, engine));
+        OptionArgs options = new OptionArgs(ast.topHead(), ast, optionStart, engine);
+        if (options.isUnknownOption() || !isDefaultCalendar(ast, options, engine)) {
+          return F.NIL;
+        }
+        timeZone = timeZoneOption(options);
       }
       double days = julianDate - JULIAN_DATE_EPOCH_1970;
       long epochDay = (long) Math.floor(days);
@@ -2066,6 +2105,11 @@ public class DateTimeFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, fromDateNumberOptions());
     }
   }
 
@@ -2488,7 +2532,10 @@ public class DateTimeFunctions {
       }
       DateSpec spec = dateSpec(ast.arg1());
       if (spec == null) {
-        return F.NIL;
+        // a list of elements of something which is no date gives the list of the calls
+        return ast.arg2().isList() && ast.arg2().argSize() > 0
+            ? ((IAST) ast.arg2()).mapThread(x -> ast.setAtCopy(2, x))
+            : F.NIL;
       }
       IExpr arg2 = ast.arg2();
       if (arg2.isList()) {

@@ -149,7 +149,7 @@ a;;b;;c	Span(a, b, c)
 a;	CompoundExpression(a, Null)
 a;b	CompoundExpression(a, b)
 a;b;	CompoundExpression(a, b, Null)
-a;;b;	Span(a, CompoundExpression(b, Null))
+a;;b;	CompoundExpression(Span(a, b), Null)
 ;a	!syntax@1: Operator: ; is no prefix operator.
 a;	CompoundExpression(a, Null)
 <||>	Association(List())

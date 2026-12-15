@@ -116,7 +116,7 @@ public class Permanent extends AbstractFunctionOptionEvaluator {
     int[] dims = matrix.isMatrix(false);
     if (dims == null || dims[0] != dims[1] || dims[0] == 0) {
       // Argument `1` at position `2` is not a non-empty square matrix.
-      return Errors.printMessage(S.Permanent, "matsq", F.List(ast.arg1(), F.C1), engine);
+      return Errors.printPositionMessage(S.Permanent, "matsq", ast, 1, engine);
     }
     final int n = dims[0];
     final IExpr[][] m = new IExpr[n][n];
@@ -130,14 +130,14 @@ public class Permanent extends AbstractFunctionOptionEvaluator {
     if (method == null) {
       // Warning: the value of the option Method -> `1` is not valid; use Method -> Automatic
       // instead.
-      return Errors.printMessage(S.Permanent, "nmthd", F.List(options[0]), engine);
+      return Errors.printOptionValue(S.Permanent, "nmthd", S.Method, options[0], engine);
     }
 
     IExpr modulusValue = options[1];
     if (modulusValue.isPresent() && modulusValue != S.None && modulusValue != S.Automatic) {
       if (!modulusValue.isInteger()) {
         // The value of the option Modulus -> `1` should be an integer.
-        return Errors.printMessage(S.Permanent, "modn", F.List(modulusValue), engine);
+        return Errors.printOptionValue(S.Permanent, "modn", S.Modulus, modulusValue, engine);
       }
       BigInteger signedModulus = ((IInteger) modulusValue).toBigNumerator();
       if (signedModulus.signum() != 0) {

@@ -11,6 +11,7 @@ import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.RGBColor;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
@@ -654,7 +655,7 @@ public class GraphicsOptions {
     }
     for (int i = 1; i < originalAST.size(); i++) {
       IExpr arg = originalAST.get(i);
-      if (arg.isRuleAST() && arg.first().equals(name)) {
+      if (arg.isRuleAST() && OptionTable.isName(name, arg.first())) {
         return ((IAST) arg).second();
       }
       if (arg.isList()) {

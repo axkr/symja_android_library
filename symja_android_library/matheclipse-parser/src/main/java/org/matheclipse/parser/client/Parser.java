@@ -61,6 +61,9 @@ public class Parser extends Scanner {
    */
   private int fPatternNameLevel = -1;
 
+  /** The largest exponent of 10 in a literal <code>n*^e</code> which is multiplied out while parsing. */
+  private static final int MAX_LITERAL_EXPONENT = 100000;
+
   /** The precedence of <code>;;</code>, <code>Span</code>. */
   private static final int SPAN_PRECEDENCE = 305;
 
@@ -960,6 +963,16 @@ public class Parser extends Scanner {
             try {
               // n*^e is the exact number n*10^e: 2*^2 is 200 and 6*^-1 is 3/5
               int exponent = Integer.parseInt(exponentStr, 10);
+              if (Math.abs(exponent) > MAX_LITERAL_EXPONENT) {
+                // a large power of 10 is left to the evaluation, which checks the size limit and
+                // the time limit, instead of being computed while the input is read
+                FunctionNode power = fFactory.createFunction(fFactory.createSymbol("Power"),
+                    fFactory.createInteger(10), fFactory.createInteger(exponent));
+                temp = fFactory.createFunction(fFactory.createSymbol("Times"),
+                    fFactory.createInteger(numberStr, 10), power);
+                getNextToken();
+                return temp;
+              }
               java.math.BigInteger mantissa = new java.math.BigInteger(numberStr, 10);
               java.math.BigInteger powerOf10 =
                   new java.math.BigInteger(createPowersOf10(Math.abs(exponent)).toString(), 10);
@@ -1222,16 +1235,17 @@ public class Parser extends Scanner {
           return parseInfixOperator(span, infixOperator);
         }
       }
-      span.add(parseExpression(parsePrimary(0), 0));
+      span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
       if (fToken == TT_SPAN) {
         getNextToken();
         if (fToken == TT_COMMA || fToken == TT_PARTCLOSE || fToken == TT_ARGUMENTS_CLOSE
             || fToken == TT_PRECEDENCE_CLOSE) {
           return span;
         }
-        span.add(parseExpression(parsePrimary(0), 0));
+        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
       }
-      return span;
+      // a looser operator after the span takes it as its left operand: (1 ;; b); d
+      return parseExpression(span, 0);
     }
     ASTNode temp = parseExpression(parsePrimary(0), 0);
 
@@ -1283,7 +1297,7 @@ public class Parser extends Scanner {
         span.add(new SymbolNode("All"));
         getNextToken();
       } else {
-        span.add(parseExpression(parsePrimary(0), 0));
+        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
       }
       if (fToken == TT_SPAN) {
         getNextToken();
@@ -1291,10 +1305,11 @@ public class Parser extends Scanner {
             || fToken == TT_PRECEDENCE_CLOSE) {
           return withSpan(spanOwner, temp, span);
         }
-        span.add(parseExpression(parsePrimary(0), 0));
+        span.add(parseExpression(parsePrimary(0), SPAN_PRECEDENCE + 1));
       }
-
-      return withSpan(spanOwner, temp, span);
+      // a looser operator after the span takes the whole expression as its left operand:
+      // (a ;; b); d
+      return parseExpression(withSpan(spanOwner, temp, span), 0);
     }
     return temp;
   }

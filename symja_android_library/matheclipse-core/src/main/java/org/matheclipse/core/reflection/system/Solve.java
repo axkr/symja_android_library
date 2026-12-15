@@ -3171,6 +3171,11 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                 // over the complexes the solutions form a family with a single real member
                 return engine.evaluate(F.Solve(squares, variables, S.Reals));
               }
+              IExpr piecewise = piecewiseSystemSolutions(ast.arg1(), variables, engine);
+              if (piecewise.isPresent()) {
+                return maxRoots < piecewise.argSize() ? ((IAST) piecewise).subList(1, maxRoots + 1)
+                    : piecewise;
+              }
             }
           }
 
@@ -3386,6 +3391,9 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
           }
           IExpr inDomain = checkDomain(result, domain, maxRoots);
+          if (variables.argSize() == 1 && ast.arg1().isEqual()) {
+            inDomain = withoutSingularMembers(inDomain, ast.arg1(), variables.arg1(), engine);
+          }
           if (!numericFlag && domain == S.Reals && termsEqualZeroList.argSize() == 1
               && variables.argSize() == 1 && inequationsList.isEmpty()
               && intervalDataMap.isEmpty()) {
@@ -4156,7 +4164,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     if (value.isConditionalExpression() && isIntegerParameterCondition(value.second())) {
       EvalEngine engine = EvalEngine.get();
-      for (IExpr integer : new IExpr[] {F.C0, F.C1}) {
+      for (IExpr integer : new IExpr[] {F.C0, F.C1, F.CN1}) {
         IExpr member = F.subst(value.first(), x -> x.isAST(S.C, 2) ? integer : F.NIL);
         if (!engine.evalQuiet(member).isRealResult()) {
           return false;
@@ -4282,12 +4290,19 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           // the condition of the solution itself, with real parameters: Log(x)==a has the
           // solution E^a for -Pi<Im(a)<=Pi
           IAST parameters = parametersOf(value);
-          if (parameters.argSize() > 0 && engine
-              .evaluate(F.Refine(value.second(), parameters.map(S.And, p -> F.Element(p, S.Reals))))
-              .isTrue()) {
-            IExpr newRule = F.Rule(rule.first(), value.first());
-            conditioned.add(newRule);
-            return newRule;
+          if (parameters.argSize() > 0) {
+            IExpr refined = engine.evaluate(
+                F.Refine(value.second(), parameters.map(S.And, p -> F.Element(p, S.Reals))));
+            if (refined.isFalse()) {
+              return S.False;
+            }
+            if (refined.isTrue() || (!refined.equals(value.second())
+                && refined.isFree(x -> x.isAST(S.Re, 2) || x.isAST(S.Im, 2), true))) {
+              IExpr newRule = F.Rule(rule.first(), refined.isTrue() ? value.first()
+                  : F.ConditionalExpression(value.first(), refined));
+              conditioned.add(newRule);
+              return newRule;
+            }
           }
         }
         return F.NIL;
@@ -4298,7 +4313,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (candidate.isPresent()) {
           value = candidate;
         } else if (value.second().has(x -> x.isAST(S.C, 2), true)) {
-          return F.NIL;
+          return realPeriodFamily((IAST) rule, conditioned, engine);
         } else {
           given = value.second();
           value = value.first();
@@ -4326,6 +4341,90 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     return result.isPresent()
         ? withRealOddRoots(withoutPointSolutions(result, engine), conditioned, engine)
         : F.NIL;
+  }
+
+  /**
+   * The rule <code>x->ConditionalExpression(a+b*C(k), C(k)&isin;Integers)</code> of a family with
+   * a real period <code>b</code> and parameters in <code>a</code>: all its members are real where
+   * <code>a</code> is, so the condition of <code>a</code> joins the family's condition.
+   * <code>ArcSin(a)+2*Pi*C(1)</code> is real for <code>-1&lt;=a&lt;=1</code>.
+   *
+   * @return {@link F#NIL} if the family isn't of this kind, {@link S#False} if it is real for no
+   *         real parameter
+   */
+  @AllowNIL
+  private static IExpr realPeriodFamily(IAST rule, Set<IExpr> conditioned, EvalEngine engine) {
+    IExpr family = rule.second();
+    IExpr[] ab = familyCoefficients(family, engine);
+    if (ab == null) {
+      return realIntegerFamily(rule, conditioned, engine);
+    }
+    if (ab[1].isZero() || !ab[1].isRealResult()) {
+      return F.NIL;
+    }
+    IAST parameters = parametersOf(ab[0]);
+    if (parameters.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr condition = realCondition(ab[0], parameters, engine);
+    if (condition.isFalse()) {
+      return S.False;
+    }
+    if (condition.isAST(S.Element, 3)) {
+      // a form whose condition isn't derived
+      return F.NIL;
+    }
+    IExpr newRule = F.Rule(rule.first(), condition.isTrue() ? family
+        : F.ConditionalExpression(family.first(), F.And(condition, family.second())));
+    conditioned.add(newRule);
+    return newRule;
+  }
+
+  /**
+   * The rule <code>x->ConditionalExpression(f(C(k)), C(k)&isin;Integers)</code> of a family which
+   * isn't linear in <code>C(k)</code> and has no other parameter, restricted to its real members:
+   * <code>Sqrt(Pi/2+2*Pi*C(1))</code> is real for <code>C(1)&gt;=0</code>.
+   *
+   * @return {@link F#NIL} if the family isn't of this kind or the condition isn't found,
+   *         {@link S#False} if no member is real
+   */
+  @AllowNIL
+  private static IExpr realIntegerFamily(IAST rule, Set<IExpr> conditioned, EvalEngine engine) {
+    IExpr family = rule.second();
+    IExpr condition = family.second();
+    if (!condition.isAST(S.Element, 3) || !condition.first().isAST(S.C, 2)
+        || condition.second() != S.Integers || !parametersOf(family.first()).isEmpty()) {
+      return F.NIL;
+    }
+    List<IExpr> relations = new ArrayList<IExpr>();
+    int found = realConditions(family.first(), relations);
+    if (found == 0) {
+      return S.False;
+    }
+    if (found < 0 || relations.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr c = condition.first();
+    ISymbol k = F.Dummy("k");
+    IExpr conjunction =
+        F.subst(F.And(relations.toArray(new IExpr[0])), x -> x.equals(c) ? k : F.NIL);
+    IExpr reduced = TimeLimits.evaluateOrNil(F.Reduce(conjunction, k, S.Integers), 2000L);
+    if (reduced.isFalse()) {
+      return S.False;
+    }
+    if (reduced.isNIL() || !reduced.isFree(S.Reduce, true) || reduced.isTrue()) {
+      return F.NIL;
+    }
+    if (reduced.isAnd()) {
+      reduced = ((IAST) reduced).select(x -> !x.isAST(S.Element, 3)).oneIdentity1();
+    } else if (reduced.isAST(S.Element, 3)) {
+      return F.NIL;
+    }
+    reduced = F.subst(reduced, x -> x.equals(k) ? c : F.NIL);
+    IExpr newRule =
+        F.Rule(rule.first(), F.ConditionalExpression(family.first(), F.And(condition, reduced)));
+    conditioned.add(newRule);
+    return newRule;
   }
 
   /**
@@ -4557,11 +4656,73 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   @AllowNIL
   private static IExpr realFamilyCandidate(IExpr family, EvalEngine engine) {
     IExpr[] ab = familyCoefficients(family, engine);
-    if (ab == null || !ab[1].isNumber() || ab[1].isZero()
+    if (ab == null || !ab[1].isNumericFunction(true) || ab[1].isZero()
         || !engine.evalQuiet(F.Re(ab[1])).isZero()) {
       return F.NIL;
     }
-    return ab[0];
+    IExpr a = ab[0];
+    if (a.isPlus()) {
+      // a numeric imaginary part of a is cancelled by the member with C(k)==-Im(a)/Im(b), if
+      // that is an integer: 2*I*Pi+Log(a)+2*I*Pi*C(1) has the member Log(a)
+      IExpr constant = ((IAST) a).select(arg -> arg.isNumericFunction(true)).oneIdentity0();
+      IExpr shift = engine.evalQuiet(F.Divide(F.Im(constant), F.Im(ab[1])));
+      if (shift.isInteger() && !shift.isZero()) {
+        a = engine.evalQuiet(F.Subtract(a, F.Times(shift, ab[1])));
+      }
+    }
+    return a;
+  }
+
+  /**
+   * The families <code>ConditionalExpression(a+b*C(k), C(k)&isin;Integers)</code> of solutions of
+   * <code>equation</code> without the members at which a denominator of the equation vanishes:
+   * <code>(x-3)*Sin(x)/x==0</code> has the family <code>2*Pi*C(1)</code> with
+   * <code>C(1)!=0</code>.
+   */
+  private static IExpr withoutSingularMembers(IExpr solutions, IExpr equation, IExpr x,
+      EvalEngine engine) {
+    if (!solutions.isListOfLists() || !x.isSymbol()
+        || !solutions.has(e -> e.isAST(S.C, 2), true)) {
+      return solutions;
+    }
+    IExpr denominator = engine.evalQuiet(
+        F.Denominator(F.Together(F.Subtract(equation.first(), equation.second()))));
+    if (denominator.isFree(x) || !denominator.isPolynomial(x)) {
+      return solutions;
+    }
+    IExpr singular = engine.evalQuiet(F.Solve(F.Equal(denominator, F.C0), x));
+    if (!singular.isListOfLists()) {
+      return solutions;
+    }
+    IASTMutable result = ((IAST) solutions).copy();
+    for (int i = 1; i < result.size(); i++) {
+      IExpr solution = result.get(i);
+      if (!solution.isList1() || !solution.first().isRuleAST()
+          || !solution.first().first().equals(x)
+          || !solution.first().second().isConditionalExpression()) {
+        continue;
+      }
+      IExpr family = solution.first().second();
+      IExpr[] ab = familyCoefficients(family, engine);
+      if (ab == null) {
+        continue;
+      }
+      IExpr parameter = family.second().first();
+      IASTAppendable condition = F.And();
+      condition.append(family.second());
+      for (IExpr point : (IAST) singular) {
+        IExpr x0 = point.first().second();
+        IExpr m = engine.evalQuiet(F.Divide(F.Subtract(x0, ab[0]), ab[1]));
+        if (m.isInteger()) {
+          condition.append(F.Unequal(parameter, m));
+        }
+      }
+      if (condition.argSize() > 1) {
+        result.set(i, F.list(
+            F.Rule(x, F.ConditionalExpression(family.first(), condition))));
+      }
+    }
+    return result;
   }
 
   /**
@@ -4687,8 +4848,22 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     if (expr.isNumber()) {
       return expr.isRealResult() ? 1 : -1;
     }
-    if (expr.isRealResult() || expr.isSymbol()) {
+    if (expr.isRealResult() || expr.isSymbol() || expr.isAST(S.C, 2)) {
       return 1;
+    }
+    if (expr.isPlus()) {
+      // a numeric term with an imaginary part and terms which are real under conditions: the sum
+      // is never real, I*Pi-ArcSinh(a)
+      IExpr constant = ((IAST) expr).select(arg -> arg.isNumericFunction(true)).oneIdentity0();
+      IExpr imaginary = EvalEngine.get().evalQuiet(F.Im(constant));
+      if (imaginary.isNumericFunction(true) && !imaginary.isZero()
+          && imaginary.isRealResult()) {
+        List<IExpr> collected = new ArrayList<IExpr>();
+        if (((IAST) expr).forAll(
+            arg -> arg.isNumericFunction(true) || realConditions(arg, collected) > 0)) {
+          return 0;
+        }
+      }
     }
     if (expr.isTimes()) {
       int found = rootProductConditions((IAST) expr, relations);
@@ -4735,6 +4910,32 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       }
       relations.add(F.Greater(expr.first(), F.C0));
       return 1;
+    }
+    if (expr.isAST(S.ArcSin, 2) || expr.isAST(S.ArcCos, 2)) {
+      if (realConditions(expr.first(), relations) <= 0) {
+        return -1;
+      }
+      relations.add(F.LessEqual(F.CN1, expr.first()));
+      relations.add(F.LessEqual(expr.first(), F.C1));
+      return 1;
+    }
+    if (expr.isAST(S.ArcCosh, 2)) {
+      if (realConditions(expr.first(), relations) <= 0) {
+        return -1;
+      }
+      relations.add(F.GreaterEqual(expr.first(), F.C1));
+      return 1;
+    }
+    if (expr.isAST(S.ArcTanh, 2)) {
+      if (realConditions(expr.first(), relations) <= 0) {
+        return -1;
+      }
+      relations.add(F.Less(F.CN1, expr.first()));
+      relations.add(F.Less(expr.first(), F.C1));
+      return 1;
+    }
+    if (expr.isAST1() && (expr.isAST(S.ArcSinh, 2) || expr.isAST(S.ArcTan, 2))) {
+      return realConditions(expr.first(), relations) > 0 ? 1 : -1;
     }
     if (expr.isAST1() && (expr.isAST(S.Abs, 2) || expr.isAST(S.Sin, 2) || expr.isAST(S.Cos, 2)
         || expr.isAST(S.ArcTan, 2) || expr.isAST(S.Sinh, 2) || expr.isAST(S.Cosh, 2)
@@ -4855,6 +5056,67 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       result.append(solution);
     }
     return result.argSize() == solutions.argSize() ? solutions : result;
+  }
+
+  /** The time for the real solutions of a system with piecewise functions. */
+  private static final long PIECEWISE_REDUCE_MILLIS = 5000L;
+
+  /**
+   * The real solutions of a system with a piecewise function of the variables, like
+   * <code>Abs</code>, <code>Max</code>, <code>Min</code>, <code>Sign</code>, <code>UnitStep</code>,
+   * <code>Clip</code> or <code>Piecewise</code>, read from its reduced form when that is a finite
+   * set of points: <code>Abs(x)+Abs(y)==4 &amp;&amp; x==y</code> has the solutions
+   * <code>(-2,-2)</code> and <code>(2,2)</code>. Inverting such a function on one branch loses the
+   * others.
+   *
+   * @return {@link F#NIL} if the system has no such function or the reduced form isn't a finite set
+   *         of points
+   */
+  @AllowNIL
+  private static IExpr piecewiseSystemSolutions(IExpr system, IAST variables, EvalEngine engine) {
+    if (variables.isNIL() || variables.isEmpty() || !variables.forAll(IExpr::isSymbol)) {
+      return F.NIL;
+    }
+    if (!system.has(x -> (x.isAST(S.Abs, 2) || x.isAST(S.Max) || x.isAST(S.Min)
+        || x.isAST(S.Sign, 2) || x.isAST(S.UnitStep) || x.isAST(S.Clip) || x.isAST(S.Piecewise))
+        && !x.isFree(v -> variables.contains(v), true), true)) {
+      return F.NIL;
+    }
+    IExpr conjunction = system.isList() ? ((IAST) system).setAtCopy(0, S.And) : system;
+    IExpr reduced =
+        TimeLimits.evaluateOrNil(F.Reduce(conjunction, variables, S.Reals), PIECEWISE_REDUCE_MILLIS);
+    if (reduced.isNIL() || reduced.isAST(S.Reduce)) {
+      return F.NIL;
+    }
+    if (reduced.isFalse()) {
+      return F.CEmptyList;
+    }
+    IAST disjuncts = reduced.isOr() ? (IAST) reduced : F.Or(reduced);
+    IASTAppendable result = F.ListAlloc(disjuncts.argSize());
+    for (IExpr disjunct : disjuncts) {
+      IAST equations = disjunct.isAnd() ? (IAST) disjunct : F.And(disjunct);
+      IASTAppendable rules = F.ListAlloc(variables.argSize());
+      for (IExpr variable : variables) {
+        IExpr value = F.NIL;
+        for (IExpr equation : equations) {
+          if (equation.isEqual() && equation.first().equals(variable)) {
+            value = equation.second();
+          }
+        }
+        if (value.isNIL() || !value.isFree(v -> variables.contains(v), true)
+            || !value.isNumericFunction(true)) {
+          return F.NIL;
+        }
+        rules.append(F.Rule(variable, value));
+      }
+      if (equations.argSize() != variables.argSize()) {
+        // a condition besides the values of the variables
+        return F.NIL;
+      }
+      result.append(rules);
+    }
+    EvalAttributes.sort(result);
+    return result;
   }
 
   /**
@@ -6774,6 +7036,13 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             break;
         }
 
+        if (ast.topHead() == S.Solve
+            && equationVariables.exists(v -> !userDefinedVariables.contains(v))) {
+          // a free parameter like a in a*x+b==0 isn't an unknown: a search over a box of its
+          // values would answer a different question and cut off an infinite set
+          return F.NIL;
+        }
+
         if (ToggleFeature.SOLVE_DIOPHANTINE) {
           if (equationsAndInequations.argSize() == 1) {
             IExpr eq1 = equationsAndInequations.arg1();
@@ -7665,6 +7934,12 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    *         doesn't succeed
    */
   private static IExpr solveEliminating(IAST ast, IAST withOptions, EvalEngine engine) {
+    if (ast.isAST3() && ast.arg3().isSymbol() && !ast.arg3().isBuiltInSymbol()
+        && ast.arg3().isVariable()) {
+      // Solve(eqns, vars, t): a single unknown to eliminate, not a domain
+      ast = ast.setAtCopy(3, F.list(ast.arg3()));
+      withOptions = withOptions.setAtCopy(3, ast.arg3());
+    }
     if (!ast.isAST3() || !ast.arg3().isList() || ast.arg3().isEmptyList()
         || !((IAST) ast.arg3()).forAll(x -> x.isVariable() || x.isAST())) {
       return F.NIL;

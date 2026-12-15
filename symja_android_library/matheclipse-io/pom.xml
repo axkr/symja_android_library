@@ -61,6 +61,12 @@
 		</dependency>
 
 		<dependency>
+			<!-- MATLAB .mat files for Import[..., "MAT"] -->
+			<groupId>us.hebi.matlab.mat</groupId>
+			<artifactId>mfl-core</artifactId>
+		</dependency>
+
+		<dependency>
 			<groupId>${project.groupId}</groupId>
 			<artifactId>matheclipse-bio</artifactId>
 			<version>${project.version}</version>

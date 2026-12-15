@@ -104,6 +104,88 @@ public class NSum extends Sum {
   /** The time budget of the symbolic evaluation of the summand. */
   private static final long SYMBOLIC_SUMMAND_MILLIS = 2000L;
 
+  /** The options of every numerical sum or product. */
+  private static final String[] NUMERICAL_SUM_OPTIONS = {"AccuracyGoal", "Compiled",
+      "EvaluationMonitor", "Method", "PrecisionGoal", "VerifyConvergence", "WorkingPrecision"};
+
+  /**
+   * The name of an option: of its symbol, or the string which names it.
+   *
+   * @return <code>null</code> if <code>name</code> is no symbol or string
+   */
+  private static String optionName(IExpr name) {
+    if (name.isSymbol()) {
+      return ((ISymbol) name).getSymbolName();
+    }
+    return name.isString() ? name.toString() : null;
+  }
+
+  /** Test if <code>name</code> is the option <code>option</code>, as a symbol or a string. */
+  static boolean isOption(IExpr name, ISymbol option) {
+    return name == option || name.isStringIgnoreCase(option.getSymbolName());
+  }
+
+  /**
+   * Test if the arguments of <code>ast</code> from <code>first</code> on are options of a numerical
+   * sum or product: rules for an option of every numerical sum or for one of the
+   * <code>names</code>. Else print a message for an unknown option.
+   */
+  static boolean isOptionSequence(IAST ast, int first, ISymbol head, String... names) {
+    for (int i = first; i <= ast.argSize(); i++) {
+      IExpr option = ast.get(i);
+      if (!option.isRuleAST()) {
+        return false;
+      }
+      final String name = optionName(option.first());
+      boolean known = false;
+      if (name != null) {
+        for (String n : NUMERICAL_SUM_OPTIONS) {
+          known |= n.equalsIgnoreCase(name);
+        }
+        for (String n : names) {
+          known |= n.equalsIgnoreCase(name);
+        }
+      }
+      if (!known) {
+        // Unknown option `1` in `2`.
+        Errors.printUnknownOption(head, option, ast, EvalEngine.get());
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The call with its iterators <code>ast.get(2), ..., ast.get(last)</code> as lists: an iterator
+   * which is no list is evaluated once here and replaced by its value, a list stays as it is
+   * written for the evaluation which uses it.
+   *
+   * @return {@link F#NIL} after a message if an iterator doesn't evaluate to a list
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  static IAST listIterators(IAST ast, int last, ISymbol head, EvalEngine engine) {
+    IASTMutable result = null;
+    for (int i = 2; i <= last; i++) {
+      if (ast.get(i).isList()) {
+        continue;
+      }
+      final IExpr iterator = engine.evaluate(ast.get(i));
+      if (!iterator.isList()) {
+        if (iterator.isNumber()) {
+          // Raw object `1` cannot be used as an iterator.
+          return Errors.printMessage(head, "itraw", F.List(iterator));
+        }
+        // Non-list iterator `1` at position `2` does not evaluate to a real numeric value.
+        return Errors.printMessage(head, "nliter", F.list(iterator, F.ZZ(i)));
+      }
+      if (result == null) {
+        result = ast.copy();
+      }
+      result.set(i, iterator);
+    }
+    return result == null ? ast : result;
+  }
+
   /** A limit of summation is a number, a numeric constant or an infinity. */
   static boolean isNumericLimit(IExpr limit) {
     return limit.isInfinity() || limit.isNegativeInfinity() || limit.isNumericFunction(true);
@@ -120,16 +202,17 @@ public class NSum extends Sum {
     if (iterators < 1) {
       return F.NIL;
     }
-    IAST options = ast.subList(iterators + 2);
-    for (IExpr option : options) {
-      if (!option.isRuleAST()) {
-        return F.NIL;
-      }
+    final IAST checked = listIterators(ast, iterators + 1, S.NSum, engine);
+    if (checked.isNIL() || !isOptionSequence(checked, iterators + 2, S.NSum, "NSumTerms",
+        "NSumExtraTerms")) {
+      return F.NIL;
     }
+    ast = checked;
+    IAST options = ast.subList(iterators + 2);
     long digits = ParserConfig.MACHINE_PRECISION;
     for (IExpr option : options) {
-      if (option.first() == S.WorkingPrecision) {
-        int p = FindRoot.workingPrecision(option.second());
+      if (isOption(option.first(), S.WorkingPrecision)) {
+        int p = FindRoot.workingPrecision(engine.evaluate(option.second()));
         digits = p > 0 ? p : ParserConfig.MACHINE_PRECISION;
       }
     }

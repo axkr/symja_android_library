@@ -1313,7 +1313,7 @@ public class PolynomialFunctions {
     }
     if (!modulus.isInteger() || !modulus.isPositive()) {
       // The value of the option `1` should be a prime number or zero.
-      return Errors.printMessage(ast.topHead(), "modp", F.List(last), engine);
+      return Errors.printOptionValue(ast.topHead(), "modp", S.Modulus, modulus, engine);
     }
     IExpr reduced = engine.evaluate(F.PolynomialMod(F.evalExpandAll(ast.arg1(), engine), modulus));
     if (!reduced.isFree(S.PolynomialMod)) {
@@ -1462,7 +1462,10 @@ public class PolynomialFunctions {
       if (ast.size() > 3) {
         exprTermOrder = termOrderOf(ast.arg3());
         if (exprTermOrder == null) {
-          final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+          final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
+          if (options.isInvalidPosition()) {
+            return F.NIL;
+          }
           IExpr option = options.getOption(S.Modulus);
           if (option.isInteger()) {
             try {
@@ -1523,6 +1526,11 @@ public class PolynomialFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_4;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.Modulus, F.C0)));
     }
   }
 
@@ -1624,7 +1632,7 @@ public class PolynomialFunctions {
       }
       if (ast.arg1().isNumber()) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        Errors.printMessage(ast.topHead(), "intnm", F.list(F.C1, ast), engine);
+        Errors.printPositionMessage(ast.topHead(), "intnm", ast, 1, engine);
       }
       return F.NIL;
     }
@@ -2208,7 +2216,7 @@ public class PolynomialFunctions {
             && java.util.Set.of("Buchberger", "GroebnerWalk").contains(method.toString()))) {
           // The value of the option Method -> `1` should be Automatic, "Buchberger" or
           // "GroebnerWalk".
-          return Errors.printMessage(S.GroebnerBasis, "gmeth2", F.list(method), engine);
+          return Errors.printOptionValue(S.GroebnerBasis, "gmeth2", S.Method, method, engine);
         }
         // a single variable needs no list of its own
         IAST vars = ast.arg2().isList() ? (IAST) ast.arg2() : F.list(ast.arg2());
@@ -2313,8 +2321,7 @@ public class PolynomialFunctions {
           // Modulus->0 is the documented way of asking for the rational computation
           if (!modulus.isInteger() || ((IInteger) modulus).abs().isOne()) {
             // The value of the option `1` should be a prime number or zero.
-            return Errors.printMessage(S.GroebnerBasis, "modp",
-                F.list(F.Rule(S.Modulus, modulus)), engine);
+            return Errors.printOptionValue(S.GroebnerBasis, "modp", S.Modulus, modulus, engine);
           }
           // a negative modulus stands for its absolute value. Z/nZ for a composite n is no field,
           // but the basis is computed as long as every leading coefficient on the way is a unit.
@@ -4688,7 +4695,7 @@ public class PolynomialFunctions {
         } catch (RuntimeException ex) {
           Errors.rethrowsInterruptException(ex);
           // Polynomial expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "polynomial", F.list(ast.get(2), F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "polynomial", ast, 2, engine);
         }
       }
       return F.NIL;
@@ -4825,8 +4832,7 @@ public class PolynomialFunctions {
     } catch (RuntimeException ex) {
       Errors.rethrowsInterruptException(ex);
       // Polynomial expected at position `1` in `2`.
-      Errors.printMessage(ast.topHead(), "polynomial",
-          F.list(ast.get(position), F.ZZ(position)), engine);
+      Errors.printPositionMessage(ast.topHead(), "polynomial", ast, position, engine);
       return false;
     }
   }

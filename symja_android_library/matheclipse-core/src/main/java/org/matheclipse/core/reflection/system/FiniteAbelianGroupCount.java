@@ -24,7 +24,7 @@ public class FiniteAbelianGroupCount extends AbstractEvaluator {
       // Abort evaluation for zero and negative inputs
       if (!n.isPositive()) {
         // Positive integer expected at position `2` in `1`.
-        return Errors.printMessage(S.FiniteAbelianGroupCount, "intp", F.List(ast, F.C1), engine);
+        return Errors.printPositionMessage(S.FiniteAbelianGroupCount, "intp", ast, 1, engine);
       }
       if (n.isOne()) {
         return F.C1;

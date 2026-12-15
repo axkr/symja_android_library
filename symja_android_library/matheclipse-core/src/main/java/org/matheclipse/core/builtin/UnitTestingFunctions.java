@@ -18,6 +18,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.util.OptionArgs;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.util.PackageUtil;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -72,7 +73,7 @@ public class UnitTestingFunctions {
         }
         if (!(ast.arg1() instanceof IStringX)) {
           // String expected at position `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "string", F.CEmptyList, engine);
+          return Errors.printPositionMessage(ast.topHead(), "string", ast, 1, engine);
         }
         String arg1 = ast.arg1().toString();
         if (arg1.startsWith("https://") || arg1.startsWith("http://")) {
@@ -193,17 +194,27 @@ public class UnitTestingFunctions {
       IExpr testID = S.None;
       IExpr actualOutput = S.None;
       IExpr expectedOutput = S.True;
+      // the options follow the expected output and messages. In the place of the expected output
+      // a rule is an option only if it names one, so that a rule can be expected
       int size = ast.size();
-      final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
-      if (options.isInvalidPosition()) {
-        size = options.getInvalidPosition() + 1;
+      OptionTable table = OptionTable.of(ast.topHead());
+      while (size > 3 && isOptions(ast.get(size - 1))) {
+        size--;
+      }
+      if (size == 3 && isOptions(ast.arg2()) && table != null
+          && optionNames(ast.arg2()).forAll(x -> table.contains(x))) {
+        size--;
+      }
+      final OptionArgs options = new OptionArgs(ast.topHead(), ast, size, engine);
+      if (options.isUnknownOption()) {
+        return F.NIL;
       }
       IExpr option = options.getOption(S.SameTest);
-      if (option.isPresent()) {
+      if (option.isPresent() && option != S.Inherited) {
         sameTest = option;
       }
       option = options.getOption(S.TestID);
-      if (option.isPresent()) {
+      if (option.isPresent() && option != S.Automatic) {
         testID = engine.evaluate(option);
       }
 
@@ -211,7 +222,11 @@ public class UnitTestingFunctions {
       Consumer<IExpr> out = Config.PRINT_OUT;
       try {
         out.accept(input);
-        actualOutput = engine.evaluate(input);
+        // TimeConstraint -> t: an evaluation which takes longer gives $Aborted
+        IExpr timeConstraint = engine.evaluate(options.getOption(S.TimeConstraint));
+        actualOutput = timeConstraint.isReal() && timeConstraint.isPositive()
+            ? engine.evaluate(F.TimeConstrained(input, timeConstraint))
+            : engine.evaluate(input);
 
       } catch (Exception ex) {
         Errors.rethrowsInterruptException(ex);
@@ -260,6 +275,16 @@ public class UnitTestingFunctions {
       return F.NIL;
     }
 
+    /** Whether an argument is a rule or a list of rules. */
+    private static boolean isOptions(IExpr arg) {
+      return arg.isRuleAST() || (arg.isList() && arg.argSize() > 0 && arg.isListOfRules(false));
+    }
+
+    /** The names of the rules in a rule or a list of rules. */
+    private static IAST optionNames(IExpr arg) {
+      return arg.isRuleAST() ? F.list(arg.first()) : ((IAST) arg).map(x -> x.first());
+    }
+
     private static void failure(IAssociation assoc) {
       assoc.appendRule(F.Rule("Outcome", "Failure"));
     }
@@ -281,6 +306,9 @@ public class UnitTestingFunctions {
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.HOLDALLCOMPLETE);
+      setOptions(newSymbol,
+          F.List(F.Rule(S.MetaInformation, S.None), F.Rule(S.SameTest, S.Inherited),
+              F.Rule(S.TestID, S.Automatic), F.Rule(S.TimeConstraint, S.Inherited)));
     }
   }
 

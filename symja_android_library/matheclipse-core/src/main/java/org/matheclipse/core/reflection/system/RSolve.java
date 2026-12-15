@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.dsolve.DSolveEngine;
 import org.matheclipse.core.eval.EvalEngine;
@@ -96,6 +97,36 @@ public class RSolve extends AbstractFunctionEvaluator {
   // Automatically absorbs fractional messy constants into fresh C identifiers.
   // Bypass Engine: If no overlapping constants exist, it preserves original AST structure!
   // ====================================================================================
+  /**
+   * Whether the coefficients of the bases which have constants can be chosen independently: their
+   * linear map from the constants has full row rank.
+   */
+  private static boolean independentCoefficients(Map<IExpr, IASTAppendable> basisMap,
+      IAST cVars, EvalEngine engine) {
+    IASTAppendable matrix = F.ListAlloc(basisMap.size());
+    for (IASTAppendable sumOfTerms : basisMap.values()) {
+      IExpr coeffSum = engine.evaluate(sumOfTerms);
+      if (coeffSum.isFree(x -> cVars.contains(x), true)) {
+        continue;
+      }
+      IASTAppendable row = F.ListAlloc(cVars.argSize());
+      for (int i = 1; i <= cVars.argSize(); i++) {
+        IExpr derivative = engine.evaluate(F.D(coeffSum, cVars.get(i)));
+        if (!derivative.isFree(x -> cVars.contains(x), true)) {
+          // not linear in the constants
+          return false;
+        }
+        row.append(derivative);
+      }
+      matrix.append(row);
+    }
+    if (matrix.argSize() > cVars.argSize()) {
+      return false;
+    }
+    IExpr rank = engine.evaluate(F.MatrixRank(matrix));
+    return rank.isInteger() && rank.toIntDefault() == matrix.argSize();
+  }
+
   private IExpr absorbArbitraryConstants(IExpr expr, IExpr nVar, EvalEngine engine) {
     IExpr expanded = engine.evaluate(F.ExpandAll(expr));
     IAST plus;
@@ -151,6 +182,11 @@ public class RSolve extends AbstractFunctionEvaluator {
       }
     }
 
+    if (collapsed && !independentCoefficients(basisMap, cVars, engine)) {
+      // the coefficients of the bases are tied together: n*C(2)+n^2*C(2) has one constant, not
+      // two, so a fresh constant per basis would be a wrong general solution
+      collapsed = false;
+    }
     if (!collapsed) {
       // No mathematical basis coefficients were merged.
       // Re-index the constants in the original expression to preserve its exact structure!
@@ -601,18 +637,24 @@ public class RSolve extends AbstractFunctionEvaluator {
         IExpr gfSol = methodGF(F.Equal(lhs, F.C0), uFunction1Arg, nVar, boundaryConditions, engine);
         if (gfSol.isPresent()) {
           gfSol = replaceUnboundInitialConditions(gfSol, head, engine);
-          gfSol = applyFibonacciLucas(gfSol, nVar, engine);
-          gfSol = absorbArbitraryConstants(gfSol, nVar, engine);
-          return formatResult(arg2, nVar, gfSol);
+          gfSol = consistentGeneralSolution(gfSol, lhs, head, nVar, engine);
+          if (gfSol.isPresent()) {
+            gfSol = applyFibonacciLucas(gfSol, nVar, engine);
+            gfSol = absorbArbitraryConstants(gfSol, nVar, engine);
+            return formatResult(arg2, nVar, gfSol);
+          }
         }
 
         IExpr egfSol =
             methodEGF(F.Equal(lhs, F.C0), uFunction1Arg, nVar, boundaryConditions, engine);
         if (egfSol.isPresent()) {
           egfSol = replaceUnboundInitialConditions(egfSol, head, engine);
-          egfSol = applyFibonacciLucas(egfSol, nVar, engine);
-          egfSol = absorbArbitraryConstants(egfSol, nVar, engine);
-          return formatResult(arg2, nVar, egfSol);
+          egfSol = consistentGeneralSolution(egfSol, lhs, head, nVar, engine);
+          if (egfSol.isPresent()) {
+            egfSol = applyFibonacciLucas(egfSol, nVar, engine);
+            egfSol = absorbArbitraryConstants(egfSol, nVar, engine);
+            return formatResult(arg2, nVar, egfSol);
+          }
         }
       }
     }
@@ -966,6 +1008,105 @@ public class RSolve extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
+  /** The first value of n at which a general solution is checked against its recurrence. */
+  private static final int FIRST_CHECK = 3;
+
+  /**
+   * The general solution <code>candidate</code> with free constants <code>C(k)</code>, if it
+   * satisfies the recurrence <code>lhs == 0</code>. The initial values which a generating function
+   * leaves free aren't always independent: then the residuals at several <code>n</code> are linear
+   * equations in the constants, whose solution ties them together.
+   *
+   * @return {@link F#NIL} if no choice of the constants satisfies the recurrence
+   */
+  @AllowNIL
+  private static IExpr consistentGeneralSolution(IExpr candidate, IExpr lhs, IExpr head,
+      IExpr nVar, EvalEngine engine) {
+    IASTAppendable constants = F.ListAlloc();
+    DSolveEngine.constantsOf(candidate, constants);
+    if (constants.isEmpty()) {
+      return candidate;
+    }
+    // the constants as symbols, for D and Solve
+    IASTAppendable toSymbols = F.ListAlloc(constants.argSize());
+    IASTAppendable toConstants = F.ListAlloc(constants.argSize());
+    IASTAppendable symbols = F.ListAlloc(constants.argSize());
+    for (IExpr c : constants) {
+      ISymbol symbol = F.Dummy("c" + symbols.argSize());
+      symbols.append(symbol);
+      toSymbols.append(F.Rule(c, symbol));
+      toConstants.append(F.Rule(symbol, c));
+    }
+    IExpr general = F.subst(candidate, toSymbols);
+    IAST equations = residualEquations(general, lhs, head, nVar, constants.argSize() + 2, engine);
+    if (equations == null || !equations.forAll(e -> isLinearIn(e.first(), symbols, engine))) {
+      // residuals which aren't numbers or linear in the constants aren't decided here
+      return candidate;
+    }
+    if (equations.isEmpty()) {
+      return candidate;
+    }
+    IExpr solved = engine.evalQuiet(F.Solve(equations, symbols));
+    if (!solved.isListOfLists() || solved.argSize() != 1) {
+      return F.NIL;
+    }
+    IExpr tied = engine.evaluate(F.ExpandAll(F.subst(general, (IAST) solved.first())));
+    IAST rest = residualEquations(tied, lhs, head, nVar, constants.argSize() + 4, engine);
+    if (rest == null || !rest.isEmpty()) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.subst(tied, toConstants));
+  }
+
+  /** Whether <code>r</code> is a numeric linear expression in the <code>symbols</code>. */
+  private static boolean isLinearIn(IExpr r, IAST symbols, EvalEngine engine) {
+    IExpr rest = engine.evalQuiet(F.subst(r, x -> symbols.contains(x) ? F.C0 : F.NIL));
+    if (!rest.isNumericFunction(true)) {
+      return false;
+    }
+    for (IExpr symbol : symbols) {
+      IExpr derivative = engine.evalQuiet(F.D(r, symbol));
+      if (!derivative.isNumericFunction(true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The equations <code>residual(m) == 0</code>, <code>m = FIRST_CHECK, ...</code>, of the
+   * recurrence <code>lhs == 0</code> at <code>a = candidate</code> which don't hold identically.
+   *
+   * @return <code>null</code> if a residual is no number or linear expression in the constants
+   */
+  private static IAST residualEquations(IExpr candidate, IExpr lhs, IExpr head, IExpr nVar,
+      int count, EvalEngine engine) {
+    // applied before n is replaced by numbers, which would also replace the parameter of the
+    // Function
+    IExpr substituted = engine.evalQuiet(
+        F.subst(lhs, F.List(F.Rule(head, F.Function(F.List(nVar), candidate)))));
+    IASTAppendable equations = F.ListAlloc(count);
+    for (int m = FIRST_CHECK; m < FIRST_CHECK + count; m++) {
+      engine.checkTimeLimit();
+      IExpr residual =
+          engine.evalQuiet(F.Together(F.ExpandAll(F.subst(substituted, nVar, F.ZZ(m)))));
+      if (residual.isZero()) {
+        continue;
+      }
+      if (residual.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity(), true)
+          && engine.evalQuiet(F.PossibleZeroQ(residual)).isTrue()) {
+        // a zero which Together doesn't reduce, like a sum of radicals or circular functions
+        continue;
+      }
+      if (!residual.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity(), true)
+          || !residual.isFree(head, true)) {
+        return null;
+      }
+      equations.append(F.Equal(residual, F.C0));
+    }
+    return equations;
+  }
+
   private IExpr replaceUnboundInitialConditions(IExpr expr, IExpr head, EvalEngine engine) {
     IASTAppendable initVals = F.ListAlloc();
     extractInitialValues(expr, head, initVals);
@@ -1016,11 +1157,25 @@ public class RSolve extends AbstractFunctionEvaluator {
 
     IExpr K = F.Dummy("K");
     IExpr p_K = engine.evaluate(F.subst(p_n, nVar, K));
+    // the product starts past the integer zeros and poles of p and the poles of q: a factor 0
+    // would make the homogeneous solution vanish for all larger n
+    int lower = 1;
+    for (IExpr polynomial : new IExpr[] {F.Numerator(p_n), F.Denominator(p_n)}) {
+      int root = largestIntegerRoot(engine.evaluate(polynomial), nVar, engine);
+      if (root != Integer.MIN_VALUE) {
+        lower = Math.max(lower, root + 1);
+      }
+    }
+    int qRoot = largestIntegerRoot(engine.evaluate(F.Denominator(q_n)), nVar, engine);
+    if (qRoot != Integer.MIN_VALUE) {
+      lower = Math.max(lower, qRoot + 2);
+    }
+    IInteger lowerLimit = F.ZZ(lower);
 
-    IExpr prod = org.matheclipse.core.reflection.system.Product.tryClosedFormReduction(p_K, K, F.C1,
-        F.Subtract(nVar, F.C1), true, engine);
+    IExpr prod = org.matheclipse.core.reflection.system.Product.tryClosedFormReduction(p_K, K,
+        lowerLimit, F.Subtract(nVar, F.C1), true, engine);
     if (!prod.isPresent()) {
-      prod = F.Product(p_K, F.List(K, F.C1, F.Subtract(nVar, F.C1)));
+      prod = F.Product(p_K, F.List(K, lowerLimit, F.Subtract(nVar, F.C1)));
     }
 
     IExpr C1 = F.C(startC);
@@ -1035,12 +1190,46 @@ public class RSolve extends AbstractFunctionEvaluator {
       IExpr q_K = engine.evaluate(F.subst(q_n, nVar, K));
 
       IExpr sumTerm = engine.evaluate(F.Simplify(F.PowerExpand(F.Divide(q_K, a_h_Kp1))));
-      IExpr sum = engine.evaluate(F.Sum(sumTerm, F.List(K, F.C0, F.Subtract(nVar, F.C1))));
+      IExpr sum = engine.evaluate(
+          F.Sum(sumTerm, F.List(K, F.ZZ(lower - 1), F.Subtract(nVar, F.C1))));
       IExpr a_p = engine.evaluate(F.Times(a_h_noC, sum));
 
       IExpr a_h_clean = absorbIntegrationConstants(a_h_raw, C1, engine);
       return engine.evaluate(F.ExpandAll(F.Plus(a_h_clean, a_p)));
     }
+  }
+
+  /**
+   * The largest integer root of a polynomial in <code>n</code> with rational coefficients.
+   *
+   * @return {@link Integer#MIN_VALUE} if it has no integer root or its roots aren't decided, like
+   *         for symbolic coefficients
+   */
+  private static int largestIntegerRoot(IExpr polynomial, IExpr n, EvalEngine engine) {
+    if (polynomial.isFree(n)) {
+      return Integer.MIN_VALUE;
+    }
+    if (!polynomial.isPolynomial(F.list(n))) {
+      return Integer.MIN_VALUE;
+    }
+    IExpr coefficients = engine.evalQuiet(F.CoefficientList(polynomial, n));
+    if (!coefficients.isList() || !((IAST) coefficients).forAll(IExpr::isRational)) {
+      return Integer.MIN_VALUE;
+    }
+    IExpr roots = engine.evalQuiet(F.Solve(F.Equal(polynomial, F.C0), n));
+    if (!roots.isList()) {
+      return Integer.MIN_VALUE;
+    }
+    int largest = Integer.MIN_VALUE;
+    for (IExpr solution : (IAST) roots) {
+      IExpr value = solution.isList1() && solution.first().isRuleAST() ? solution.first().second()
+          : F.NIL;
+      int k = value.isInteger() ? value.toIntDefault() : Integer.MIN_VALUE;
+      if (k != Integer.MIN_VALUE && k > largest) {
+        largest = k;
+      }
+    }
+    return largest;
   }
 
   /**

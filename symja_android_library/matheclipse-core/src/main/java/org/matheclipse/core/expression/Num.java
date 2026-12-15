@@ -2377,7 +2377,7 @@ public class Num implements INum {
     if (isNegative()) {
       return ComplexNum.valueOf(new Complex(value).log());
     }
-    return valueOf(Math.log(value));
+    return valueOf(PrecisionLoss.machineLogarithm(Math.log(value)));
   }
 
   @Override

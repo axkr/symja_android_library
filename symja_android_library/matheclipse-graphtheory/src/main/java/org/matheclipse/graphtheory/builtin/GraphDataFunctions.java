@@ -212,7 +212,7 @@ public class GraphDataFunctions {
         int size = list.get(i).toMachineInt();
         if (size <= 0) {
           // Positive machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
         }
         sizes[i - 1] = size;
         vertexCount *= size;
@@ -447,7 +447,7 @@ public class GraphDataFunctions {
             partitions[i - 1] = list.get(i).toMachineInt();
             if (partitions[i - 1] <= 0) {
               // Positive machine-sized integer expected at position `2` in `1`
-              return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+              return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
             }
             vertexCount += partitions[i - 1];
           }
@@ -472,7 +472,7 @@ public class GraphDataFunctions {
       int partition = arg1.toMachineInt();
       if (partition <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
       if (partition > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt(partition);
@@ -571,7 +571,7 @@ public class GraphDataFunctions {
       int n = ast.arg1().toIntDefault();
       if (n <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
       if (n > 20 || (long) (n + 1) << n > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt((long) (n + 1) << Math.min(n, 40));
@@ -621,7 +621,7 @@ public class GraphDataFunctions {
       int order = ast.arg1().toMachineInt();
       if (order <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
       if (order == 1) {
         return F.Graph(F.List(F.C1), F.List(F.UndirectedEdge(F.C1, F.C1)));
@@ -681,12 +681,12 @@ public class GraphDataFunctions {
         int m = list.first().toMachineInt();
         if (m <= 0) {
           // Positive machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
         }
         int n = list.second().toMachineInt();
         if (n <= 0) {
           // Positive machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
         }
         if ((long) m * n > Config.MAX_GRAPH_VERTICES_SIZE) {
           ASTElementLimitExceeded.throwIt((long) m * n);
@@ -704,7 +704,7 @@ public class GraphDataFunctions {
           dimensions[i] = list.getAt(i + 1).toMachineInt();
           if (dimensions[i] <= 0) {
             // Positive machine-sized integer expected at position `2` in `1`
-            return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+            return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
           }
           size *= dimensions[i];
           if (size > Config.MAX_GRAPH_VERTICES_SIZE) {
@@ -804,7 +804,7 @@ public class GraphDataFunctions {
       }
       if (order < 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
       if (order > Config.MAX_GRAPH_VERTICES_SIZE / 10) {
         ASTElementLimitExceeded.throwIt(order);
@@ -903,7 +903,7 @@ public class GraphDataFunctions {
         int order = ast.arg1().toMachineInt();
         if (order <= 0) {
           // Positive machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
         }
         if (order > Config.MAX_AST_SIZE / 2) {
           ASTElementLimitExceeded.throwIt(order);
@@ -911,7 +911,7 @@ public class GraphDataFunctions {
         int k = ast.arg2().toMachineInt();
         if (k <= 0 || k > order) {
           // Positive machine-sized integer expected at position `2` in `1`
-          return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
         }
         return petersenGraph(engine, order, k);
       }
@@ -1021,7 +1021,7 @@ public class GraphDataFunctions {
           for (int k : dims) {
             if (k <= 0) {
               // Positive machine-sized integer expected at position `2` in `1`
-              return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C2), engine);
+              return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 2, engine);
             }
             total *= k;
             if (total > Config.MAX_AST_SIZE) {
@@ -1069,7 +1069,7 @@ public class GraphDataFunctions {
         int edges = spec.second().toMachineInt();
         if (edges < 0 || (edges == 0 && spec.isList())) {
           // Positive machine-sized integer expected at position `2` in `1`
-          Errors.printMessage(ast.topHead(), "intpm", F.list(spec, F.C2), engine);
+          Errors.printPositionMessage(ast.topHead(), "intpm", spec, 2, engine);
           return null;
         }
         if (edges > Config.MAX_AST_SIZE) {
@@ -1085,7 +1085,7 @@ public class GraphDataFunctions {
         int k = spec.second().toMachineInt();
         if (k <= 0) {
           // Positive machine-sized integer expected at position `2` in `1`
-          Errors.printMessage(ast.topHead(), "intpm", F.list(spec, F.C2), engine);
+          Errors.printPositionMessage(ast.topHead(), "intpm", spec, 2, engine);
           return null;
         }
         return () -> barabasiAlbertGraph(vertices, k, random);
@@ -1146,7 +1146,7 @@ public class GraphDataFunctions {
           k = spec.getAt(3).toMachineInt();
           if (k <= 0) {
             // Positive machine-sized integer expected at position `2` in `1`
-            Errors.printMessage(ast.topHead(), "intpm", F.list(spec, F.C3), engine);
+            Errors.printPositionMessage(ast.topHead(), "intpm", spec, 3, engine);
             return null;
           }
         }
@@ -1161,7 +1161,7 @@ public class GraphDataFunctions {
       int vertices = spec.first().toMachineInt();
       if (vertices <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        Errors.printMessage(ast.topHead(), "intpm", F.list(spec, F.C1), engine);
+        Errors.printPositionMessage(ast.topHead(), "intpm", spec, 1, engine);
         return -1;
       }
       if (vertices > Config.MAX_GRAPH_VERTICES_SIZE) {
@@ -1491,7 +1491,7 @@ public class GraphDataFunctions {
       int order = ast.arg1().toMachineInt();
       if (order <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
       if (order > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt(order);
@@ -1543,7 +1543,7 @@ public class GraphDataFunctions {
       int order = ast.arg1().toMachineInt();
       if (order <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printMessage(ast.topHead(), "intpm", F.list(ast, F.C1), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
       if (order > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt(order);

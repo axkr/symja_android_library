@@ -49,6 +49,9 @@ public interface IPredicateHooks {
     }
     if (ast.size() == 3) {
       OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
+      if (options.isUnknownOption()) {
+        return F.NIL;
+      }
       return F.booleSymbol(evalArg1Boole(arg1, engine, options));
     }
     return F.booleSymbol(evalArg1Boole(arg1, engine));

@@ -348,6 +348,8 @@ public class ListPointPlot3D extends AbstractFunctionOptionEvaluator {
   @Override
   public void setUp(final ISymbol newSymbol) {
     GraphicsOptions.OptionSet options = Plot3DTools.listPlot();
+    // read from the call by its name
+    options.add(S.Automatic, S.TargetUnits);
     setOptions(newSymbol, options.keys(), options.values());
   }
 }

@@ -70,7 +70,7 @@ public class ND extends AbstractFunctionEvaluator {
         int order = arg2.second().toMachineInt();
         if (order <= 0) {
           // Positive integer expected at position `2` in `1`.
-          Errors.printMessage(S.ND, "intp", F.List(arg2, F.C2), engine);
+          Errors.printPositionMessage(S.ND, "intp", arg2, 2, engine);
         }
         if (order > 0 && arg2.first().isSymbol()) {
           return partialDerivative(arg1, (ISymbol) arg2.first(), order, arg3, engine);

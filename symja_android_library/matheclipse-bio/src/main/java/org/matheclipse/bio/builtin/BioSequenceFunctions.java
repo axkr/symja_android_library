@@ -568,6 +568,9 @@ public class BioSequenceFunctions {
       return DEFAULT_MAX_ITEMS;
     }
     final OptionArgs options = new OptionArgs(ast.topHead(), ast, lastPositionalArg + 1, engine);
+    if (options.isUnknownOption()) {
+      return -1;
+    }
     IExpr option = options.getOption(S.MaxItems);
     if (!option.isPresent()) {
       return DEFAULT_MAX_ITEMS;

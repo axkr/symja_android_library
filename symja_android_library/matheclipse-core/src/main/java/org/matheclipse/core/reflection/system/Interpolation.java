@@ -28,11 +28,6 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
-    if (argSize == 2 && ast.arg2().isRuleAST()) {
-      // an option which isn't supported is no point to evaluate the interpolation at
-      // Unknown option `1` in `2`.
-      return Errors.printMessage(ast.topHead(), "optx", F.list(ast.arg2(), originalAST), engine);
-    }
     IExpr result = interpolate(ast, argSize, options, engine, originalAST);
     if (result instanceof InterpolatingFunctionExpr
         && !(result instanceof GridInterpolatingFunctionExpr)) {
@@ -561,7 +556,8 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
       if ("Hermite".equalsIgnoreCase(method)) {
         return hermiteInterpolate((IAST) ast.arg1(), dims, engine);
       }
-      return Errors.printMessage(ast.topHead(), "optx", F.list(S.Method, ast), engine);
+      return Errors.printUnknownOptionSetting(ast.topHead(),
+          F.Rule(S.Method, F.stringx(method)), ast, engine);
     }
     if ((ast.argSize() == 1 || ast.argSize() == 2) && dims[1] >= 2 && dims[0] >= 4) {
       // the cubic through the 4 points around each interval, not one polynomial through all
@@ -702,6 +698,12 @@ public class Interpolation extends AbstractFunctionOptionEvaluator {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_1_2;
+  }
+
+  /** A rule is no point to evaluate the interpolation at. */
+  @Override
+  public int ruleOptionPosition() {
+    return 2;
   }
 
   @Override

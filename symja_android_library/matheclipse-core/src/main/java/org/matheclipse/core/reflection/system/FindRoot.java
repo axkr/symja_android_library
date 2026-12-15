@@ -1434,8 +1434,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         accuracyGoal = options[2].toIntDefault();
       } else {
         // Value of option `1` is not Automatic or a machine-sized integer.
-        return Errors.printMessage(S.FindRoot, "accg", F.List(F.Rule(S.AccuracyGoal, options[2])),
-            engine);
+        return Errors.printOptionValue(S.FindRoot, "accg", S.AccuracyGoal, options[2], engine);
       }
     }
 
@@ -1732,7 +1731,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     }
     // The value of the option MaxIterations -> `1` should be a positive integer, Infinity or
     // Automatic.
-    Errors.printMessage(head, "ioppfa", F.list(option), engine);
+    Errors.printOptionValue(head, "ioppfa", S.MaxIterations, option, engine);
     return -1;
   }
 

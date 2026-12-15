@@ -109,7 +109,7 @@ public class GeoGraphicsFunctions {
       } else {
         double[] center = resolveCenter(options[1], engine);
         if (center == null) {
-          return Errors.printMessage(S.GeoGraphics, "astrocenter", F.List(S.GeoCenter, options[1]),
+          return Errors.printOptionValue(S.GeoGraphics, "astrocenter", S.GeoCenter, options[1],
               engine);
         }
         chart.centerLongitude = center[0];
@@ -117,7 +117,7 @@ public class GeoGraphicsFunctions {
 
         Double range = resolveRange(options[4], engine);
         if (range == null) {
-          return Errors.printMessage(S.GeoGraphics, "astrorange", F.List(S.GeoRange, options[4]),
+          return Errors.printOptionValue(S.GeoGraphics, "astrorange", S.GeoRange, options[4],
               engine);
         }
         chart.range = range.doubleValue();

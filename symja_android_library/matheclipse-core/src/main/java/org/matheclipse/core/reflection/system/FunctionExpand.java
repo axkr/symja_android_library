@@ -746,7 +746,13 @@ public class FunctionExpand extends AbstractEvaluator {
         assumptionExpr = arg2;
       }
       final OptionArgs options = new OptionArgs(ast.topHead(), ast, 2, engine);
-      assumptionExpr = options.getOption(S.Assumptions).orElse(assumptionExpr);
+      if (options.isUnknownOption()) {
+        return F.NIL;
+      }
+      IExpr option = options.getOption(S.Assumptions);
+      if (option.isPresent() && option != S.$Assumptions) {
+        assumptionExpr = option;
+      }
     }
     if (assumptionExpr.isPresent()) {
       if (assumptionExpr.isAST()) {
@@ -811,5 +817,6 @@ public class FunctionExpand extends AbstractEvaluator {
   public void setUp(final ISymbol newSymbol) {
     // Initializer.init();
     LAZY_MATCHER = Suppliers.memoize(Initializer::init);
+    setOptions(newSymbol, F.list(F.RuleDelayed(S.Assumptions, S.$Assumptions)));
   }
 }

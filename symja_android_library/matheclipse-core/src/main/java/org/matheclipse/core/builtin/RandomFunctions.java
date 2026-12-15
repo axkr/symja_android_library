@@ -9,6 +9,7 @@ import org.hipparchus.complex.Complex;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.OptionTable;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.Validate;
@@ -936,8 +937,8 @@ public final class RandomFunctions {
       if (arg1.isInteger()) {
         upperLimit = ((IInteger) arg1).toBigNumerator();
         if (upperLimit.compareTo(TWO) < 0) {
-          // Positive integer expected.
-          return Errors.printMessage(ast.topHead(), "intp", F.CEmptyList, engine);
+          // Positive integer expected at position `2` in `1`.
+          return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
         }
         if (upperLimit.compareTo(TWO) < 0) {
           // There are no primes in the specified interval.
@@ -948,12 +949,12 @@ public final class RandomFunctions {
         lowerLimit = ((IInteger) arg1.first()).toBigNumerator();
         upperLimit = ((IInteger) arg1.second()).toBigNumerator();
         if (lowerLimit.compareTo(TWO) < 0) {
-          // Positive integer expected.
-          return Errors.printMessage(ast.topHead(), "intp", F.CEmptyList, engine);
+          // Positive integer expected at position `2` in `1`.
+          return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
         }
         if (upperLimit.compareTo(TWO) < 0) {
-          // Positive integer expected.
-          return Errors.printMessage(ast.topHead(), "intp", F.CEmptyList, engine);
+          // Positive integer expected at position `2` in `1`.
+          return Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
         }
         if (upperLimit.compareTo(lowerLimit) < 0) {
           // There are no primes in the specified interval.
@@ -966,8 +967,8 @@ public final class RandomFunctions {
         }
         parametersChecked = true;
       } else {
-        // Positive integer expected.
-        Errors.printMessage(ast.topHead(), "intp", F.CEmptyList, engine);
+        // Positive integer expected at position `2` in `1`.
+        Errors.printPositionMessage(ast.topHead(), "intp", ast, 1, engine);
         return F.NIL;
       }
       if (parametersChecked) {
@@ -1484,11 +1485,11 @@ public final class RandomFunctions {
   private static final class SeedRandom extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       long seedValue = ast.arg1().toLongDefault();
       if (seedValue <= 0L) {
         // Non-negative machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(ast.topHead(), "intnm", F.List(F.C1, ast), engine);
+        return Errors.printPositionMessage(ast.topHead(), "intnm", ast, 1, engine);
       }
       if (ast.isAST2() && ast.arg2().isEmptyList()) {
         // an empty list of options
@@ -1498,11 +1499,15 @@ public final class RandomFunctions {
       }
       if (ast.isAST2()) {
         // "A Method option to SeedRandom can be given to specify the pseudorandom generator used"
-        IExpr option = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
-        if (!option.isRuleAST() || option.first() != S.Method) {
-          // Unknown option `1` in `2`.
-          return Errors.printMessage(ast.topHead(), "optx", F.List(option, ast), engine);
+        if (!ast.arg2().isRuleAST() && !ast.arg2().isList1()) {
+          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a
+          // rule or a list of rules.
+          return Errors.printNonOption(ast.topHead(), ast, 2, 1, engine);
         }
+        if (!OptionTable.checkOptions(ast, 2, engine)) {
+          return F.NIL;
+        }
+        IExpr option = ast.arg2().isList1() ? ast.arg2().first() : ast.arg2();
         Random generator = generatorFor(option.second());
         if (generator != null) {
           engine.setRandom(generator);
@@ -1542,6 +1547,11 @@ public final class RandomFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.list(F.Rule(S.Method, S.Automatic)));
     }
   }
 

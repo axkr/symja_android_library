@@ -33,6 +33,19 @@ public final class Graph6Format {
 
   private static final String HEADER = ">>graph6<<";
 
+  /** <code>true</code> if <code>name</code> is one of the elements or <code>"Elements"</code>. */
+  static boolean isElement(String name) {
+    if (name.equals("Elements")) {
+      return true;
+    }
+    for (String e : ELEMENTS) {
+      if (e.equals(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** One decoded graph: <code>n</code> vertices and the edges <code>{i, j}</code>, i &lt; j. */
   private static final class Graph6 {
     final int n;

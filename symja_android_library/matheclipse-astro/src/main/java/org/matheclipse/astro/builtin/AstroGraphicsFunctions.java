@@ -272,8 +272,8 @@ public class AstroGraphicsFunctions {
           && (options[5] == null || options[5] == S.Automatic);
       chart.frame = resolveFrame(options[7], engine, chart, plain);
       if (chart.frame == null) {
-        return Errors.printMessage(S.AstroGraphics, "astroframe",
-            F.List(S.AstroReferenceFrame, options[7] == null ? S.Automatic : options[7]), engine);
+        return Errors.printOptionValue(S.AstroGraphics, "astroframe", S.AstroReferenceFrame,
+            options[7] == null ? S.Automatic : options[7], engine);
       }
       boolean horizon = chart.frame.isHorizon();
 
@@ -287,8 +287,8 @@ public class AstroGraphicsFunctions {
         center = new double[] {0.0, 90.0};
       }
       if (center == null) {
-        return Errors.printMessage(S.AstroGraphics, "astrocenter",
-            F.List(S.AstroCenter, options[1]), engine);
+        return Errors.printOptionValue(S.AstroGraphics, "astrocenter", S.AstroCenter, options[1],
+            engine);
       }
       chart.centerRightAscension = center[0];
       chart.centerDeclination = center[1];
@@ -302,7 +302,7 @@ public class AstroGraphicsFunctions {
           horizon && (options[5] == null || options[5] == S.Automatic) ? Double.valueOf(90.0)
               : resolveRange(options[5], engine);
       if (range == null) {
-        return Errors.printMessage(S.AstroGraphics, "astrorange", F.List(S.AstroRange, options[5]),
+        return Errors.printOptionValue(S.AstroGraphics, "astrorange", S.AstroRange, options[5],
             engine);
       }
       chart.range = range.doubleValue();

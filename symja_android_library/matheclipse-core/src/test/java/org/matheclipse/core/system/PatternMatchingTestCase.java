@@ -710,7 +710,7 @@ public class PatternMatchingTestCase {
         "14");
     // SetDelayed: Cannot assign to raw object 42.
     check("42 := 17-3*x", //
-        "17-3*x");
+        "$Failed");
   }
 
   @Test

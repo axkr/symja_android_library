@@ -77,6 +77,38 @@ public final class SymjaDirectories {
     return Paths.get(userHome, ".Symja");
   }
 
+  /** Sub-directory of a base directory holding installed paclets. */
+  public static final String PACLETS = "Paclets";
+
+  /** The working directory when the JVM started, before any <code>SetDirectory</code>. */
+  private static final String INITIAL_DIRECTORY = System.getProperty("user.dir");
+
+  /** The working directory when the JVM started, or <code>null</code> if it is not known. */
+  public static Path initialDirectory() {
+    return INITIAL_DIRECTORY == null ? null : Paths.get(INITIAL_DIRECTORY);
+  }
+
+  /** {@code <base>/Paclets}, or <code>null</code> when there is no base directory. */
+  public static Path basePacletsDirectory() {
+    Path base = baseDirectory();
+    return base == null ? null : base.resolve(PACLETS);
+  }
+
+  /** {@code <user base>/Paclets}, or <code>null</code> when there is no user base directory. */
+  public static Path userBasePacletsDirectory() {
+    Path base = userBaseDirectory();
+    return base == null ? null : base.resolve(PACLETS);
+  }
+
+  /** Sub-directory of the user base directory holding cached data. */
+  public static final String CACHES = "Caches";
+
+  /** {@code <user base>/Caches}, or <code>null</code> when there is no user base directory. */
+  public static Path cacheBaseDirectory() {
+    Path base = userBaseDirectory();
+    return base == null ? null : base.resolve(CACHES);
+  }
+
   /** {@code <base>/Kernel/init.m} for both base directories, base first, existing files only. */
   public static List<Path> kernelInitFiles() {
     List<Path> files = new ArrayList<Path>();

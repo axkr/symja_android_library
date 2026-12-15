@@ -773,7 +773,7 @@ public final class QuadraticQE {
         if (factor.isZero()) {
           throw new Declined();
         }
-        negative ^= factor.isNegative() && (exponent % 2 != 0);
+        negative ^= factor.isNegative() && (exponent & 1) != 0;
         continue;
       }
       IExpr polynomial = polynomial(factor);

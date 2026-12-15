@@ -1673,7 +1673,7 @@ public class EllipticIntegrals {
         Apcomplex angle = h.multiply(factor, z);
         Apcomplex term = h.multiply(h.multiply(factor, h.multiply(front, h.pow(q, power))),
             a == 1 ? h.cos(angle) : h.sin(angle));
-        sum = alternating && n % 2L == 1L ? h.subtract(sum, term) : h.add(sum, term);
+        sum = alternating && (n & 1) != 0 ? h.subtract(sum, term) : h.add(sum, term);
         if ((power * logQ + growth * m) / Math.log(10.0) < -digits - 5.0) {
           return h.multiply(new Apfloat(a == 1 ? 2L : -2L, digits), sum);
         }

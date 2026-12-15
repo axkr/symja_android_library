@@ -1896,7 +1896,7 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public ApcomplexNum log() {
-    return valueOf(h().log(fApcomplex));
+    return valueOf(PrecisionLoss.logarithm(h().log(fApcomplex)));
   }
 
   @Override

@@ -78,14 +78,14 @@ public final class StringUtilityFunctions {
       int n = ast.arg2().toIntDefault();
       if (n <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`.
-        return Errors.printMessage(S.StringPartition, "intpm", F.list(ast, F.C2), engine);
+        return Errors.printPositionMessage(S.StringPartition, "intpm", ast, 2, engine);
       }
       int d = n;
       if (ast.isAST3()) {
         d = ast.arg3().toIntDefault();
         if (d <= 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(S.StringPartition, "intp", F.list(ast, F.C3), engine);
+          return Errors.printPositionMessage(S.StringPartition, "intp", ast, 3, engine);
         }
       }
       String str = ast.arg1().toString();
@@ -260,7 +260,7 @@ public final class StringUtilityFunctions {
         width = ast.arg2().toIntDefault();
         if (width <= 0) {
           // Positive integer expected at position `2` in `1`.
-          return Errors.printMessage(S.InsertLinebreaks, "intp", F.list(ast, F.C2), engine);
+          return Errors.printPositionMessage(S.InsertLinebreaks, "intp", ast, 2, engine);
         }
       }
       List<String> lines = new ArrayList<String>();

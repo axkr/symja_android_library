@@ -1120,7 +1120,7 @@ public class Assumptions extends AbstractAssumptions {
       boolean evenDifferences = true;
       for (Map.Entry<IExpr, Integer> e : exponents.entrySet()) {
         int difference = e.getValue() - keyExponents.get(e.getKey());
-        if (difference % 2 != 0 || (difference != 0 && isComplexSymbol(e.getKey()))) {
+        if ((difference & 1) != 0 || (difference != 0 && isComplexSymbol(e.getKey()))) {
           evenDifferences = false;
           break;
         }
@@ -1156,7 +1156,7 @@ public class Assumptions extends AbstractAssumptions {
       if (x.isZero()) {
         return false;
       }
-      if (x.isNegative() && power % 2 != 0) {
+      if (x.isNegative() && (power & 1) != 0) {
         sign[0] = -sign[0];
       }
       return true;
