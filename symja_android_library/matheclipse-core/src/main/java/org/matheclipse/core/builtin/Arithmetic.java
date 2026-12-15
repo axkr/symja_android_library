@@ -4498,6 +4498,39 @@ public final class Arithmetic {
           return exponent.isNegative() ? F.Power(sqrt, F.CN1) : sqrt;
         }
       }
+      if (exponent.denominator().equals(F.C2) && !exponent.numerator().abs().isOne()) {
+        // z^(n/2) == Sqrt(z)^n on the principal branch: (2*I)^(3/2) is (1+I)^3
+        IExpr sqrt = perfectSquareRoot(base);
+        if (sqrt.isPresent()) {
+          return F.Power(sqrt, exponent.numerator());
+        }
+      }
+      IRational re = base.getRealPart();
+      IRational im = base.getImaginaryPart();
+      if (re.isZero() && !im.abs().isOne()) {
+        // (r*I)^e == |r|^e * (Sign(r)*I)^e == |r|^e * (-1)^(Sign(r)*e/2), since the positive factor
+        // |r| doesn't change the argument
+        IRational half = exponent.multiply(F.C1D2);
+        return F.Times(F.Power(im.abs(), exponent),
+            F.Power(F.CN1, im.isPositive() ? half : half.negate()));
+      }
+      if (!re.isZero()) {
+        // pull the positive rational content c out of (c*w)^e, if the exponent is above 1 in
+        // absolute value or c^e has a rational factor: (2+2*I)^(4/3) is 2^(4/3)*(1+I)^(4/3),
+        // (4+4*I)^(2/3) is 2*2^(1/3)*(1+I)^(2/3), but (2+2*I)^(1/3) stays
+        IInteger denominator = re.denominator().lcm(im.denominator());
+        IInteger content =
+            re.multiply(denominator).numerator().gcd(im.multiply(denominator).numerator()).abs();
+        IRational ratio = F.QQ(content, denominator);
+        if (!ratio.isOne()) {
+          IExpr contentPower = EvalEngine.get().evaluate(F.Power(ratio, exponent));
+          if (exponent.abs().isGT(F.C1) || contentPower.isRational()
+              || (contentPower.isTimes() && contentPower.first().isRational())) {
+            IComplex primitive = F.CC(re.divideBy(ratio), im.divideBy(ratio));
+            return F.Times(contentPower, F.Power(primitive, exponent));
+          }
+        }
+      }
       if (base.getRealPart().isZero()) {
         if (exponent.isNumEqualRational(F.CN1D2) && base.isImaginaryUnit()) {
           // I^(-1/2) == -(-1)^(3/4); another imaginary number has another modulus or argument
@@ -4525,6 +4558,24 @@ public final class Arithmetic {
     }
 
     /**
+     * The principal square root of the Gaussian rational <code>z == p/d</code> as
+     * <code>Sqrt(p)/Sqrt(d)</code>, if the Gaussian integer <code>p</code> is a perfect square.
+     *
+     * @return {@link F#NIL} if <code>p</code> is no perfect square
+     */
+    private static @AllowNIL IExpr perfectSquareRoot(final IComplex z) {
+      IRational re = z.getRealPart();
+      IRational im = z.getImaginaryPart();
+      IInteger denominator = re.denominator().lcm(im.denominator());
+      IComplex root = denominator.isOne() ? z.sqrtCC()
+          : F.CC(re.multiply(denominator), im.multiply(denominator)).sqrtCC();
+      if (root == null) {
+        return F.NIL;
+      }
+      return denominator.isOne() ? root : F.Times(root, F.Power(denominator, F.CN1D2));
+    }
+
+    /**
      * The principal square root of the Gaussian rational <code>z == p/d</code>, with the Gaussian
      * integer <code>p</code> and the common denominator <code>d</code>, if it can be written as
      * <code>Sqrt(p)/Sqrt(d)</code> for a perfect square <code>p</code>, or as
@@ -4535,16 +4586,15 @@ public final class Arithmetic {
      * @param z a Gaussian rational number with non-zero imaginary part
      * @return {@link F#NIL} if no such form exists
      */
-    private static IExpr sqrtGaussianRational(final IComplex z) {
+    private static @AllowNIL IExpr sqrtGaussianRational(final IComplex z) {
+      // Sqrt(p/d) -> Sqrt(p)/Sqrt(d) for a perfect square Gaussian integer p
+      IExpr root = perfectSquareRoot(z);
+      if (root.isPresent()) {
+        return root;
+      }
       IRational re = z.getRealPart();
       IRational im = z.getImaginaryPart();
       IInteger denominator = re.denominator().lcm(im.denominator());
-      // Sqrt(p/d) -> Sqrt(p)/Sqrt(d) for a perfect square Gaussian integer p
-      IComplex root = denominator.isOne() ? z.sqrtCC()
-          : F.CC(re.multiply(denominator), im.multiply(denominator)).sqrtCC();
-      if (root != null) {
-        return denominator.isOne() ? root : F.Times(root, F.Power(denominator, F.CN1D2));
-      }
       if (re.isZero()) {
         if (im.isPositive()) {
           // Sqrt(r*I) -> (-1)^(1/4)*Sqrt(r)

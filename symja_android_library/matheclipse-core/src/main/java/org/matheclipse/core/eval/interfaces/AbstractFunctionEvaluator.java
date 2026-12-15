@@ -376,28 +376,64 @@ public abstract class AbstractFunctionEvaluator extends AbstractEvaluator {
     return F.NIL;
   }
 
+  /**
+   * Test if the complex number lies on the imaginary axis or in the second or fourth quadrant:
+   * <code>-I*z</code> or <code>I*z</code> lies in the first quadrant or on the real axis.
+   */
+  private static boolean isTurnedQuadrant(IComplex z) {
+    return z.re().isZero() || z.re().isNegative() != z.im().isNegative();
+  }
+
+  /** Test if the real part of the complex number is zero or negative. */
+  private static boolean isLeftHalfPlane(IComplex z) {
+    return z.re().isZero() || z.re().isNegative();
+  }
+
+  /**
+   * The argument <code>factor*expr</code> of the function which a function of <code>expr</code>
+   * is written with, if <code>expr</code> is a complex number with a real part which is zero or
+   * negative, or a product or sum which starts with such a number.
+   *
+   * @return {@link F#NIL} if <code>expr</code> is no such expression
+   */
   public static IExpr getComplexExpr(final IExpr expr, IExpr factor) {
-    if (expr.isComplex() && (expr.re().isZero() || expr.re().isNegative())) {
+    if (expr.isComplex() && isLeftHalfPlane((IComplex) expr)) {
       return F.Times(factor, expr);
-    } else {
-      if (expr.isTimes() && expr.first().isComplex()) {
-        IComplex arg1 = (IComplex) expr.first();
-        if (arg1.re().isZero() || arg1.re().isNegative()) {
-          return F.Times(factor, expr);
-        }
-      } else if (expr.isPlus()) {
-        IExpr arg1 = expr.first();
-        if (arg1.isComplex() && (arg1.re().isZero() || arg1.re().isNegative())) {
-          // distribute the factor over the Plus() args
-          return F.Distribute(F.Times(factor, expr));
-        }
-        if (arg1.isTimes() && arg1.first().isComplex()) {
-          arg1 = arg1.first();
-          if (arg1.re().isZero() || arg1.re().isNegative()) {
-            // distribute the factor over the Plus() args
-            return F.Distribute(F.Times(factor, expr));
-          }
-        }
+    }
+    return getComplexTermExpr(expr, factor);
+  }
+
+  /**
+   * The argument <code>factor*expr</code> of the hyperbolic function which a trigonometric function
+   * of <code>expr</code> is written with, see {@link #getComplexExpr(IExpr, IExpr)}. A complex
+   * number on the imaginary axis or in the second or fourth quadrant is turned into the first
+   * quadrant: <code>Sin(6-3*I)</code> is <code>-I*Sinh(3+6*I)</code>; <code>Sin(6+3*I)</code> stays
+   * and <code>Sin(-6-3*I)</code> is <code>-Sin(6+3*I)</code>.
+   *
+   * @return {@link F#NIL} if <code>expr</code> is no such expression
+   */
+  public static IExpr getTrigComplexExpr(final IExpr expr, IExpr factor) {
+    if (expr.isComplex()) {
+      return isTurnedQuadrant((IComplex) expr) ? F.Times(factor, expr) : F.NIL;
+    }
+    return getComplexTermExpr(expr, factor);
+  }
+
+  private static IExpr getComplexTermExpr(final IExpr expr, IExpr factor) {
+    if (expr.isTimes() && expr.first().isComplex()) {
+      if (isLeftHalfPlane((IComplex) expr.first())) {
+        return F.Times(factor, expr);
+      }
+    } else if (expr.isPlus()) {
+      IExpr arg1 = expr.first();
+      if (arg1.isComplex() && isLeftHalfPlane((IComplex) arg1)) {
+        // distribute the factor over the Plus() args
+        return F.Distribute(F.Times(factor, expr));
+      }
+      if (arg1.isTimes() && arg1.first().isComplex()
+          && isLeftHalfPlane((IComplex) arg1.first())) {
+        // distribute the factor over the Plus() args
+        return F.Distribute(F.Times(factor, expr));
       }
     }
     return F.NIL;

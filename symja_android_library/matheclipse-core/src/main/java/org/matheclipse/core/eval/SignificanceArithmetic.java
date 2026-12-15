@@ -3,6 +3,7 @@ package org.matheclipse.core.eval;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.apfloat.ApcomplexMath;
 import org.apfloat.ApfloatMath;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
@@ -90,6 +91,7 @@ public final class SignificanceArithmetic {
     final double[] precisions = new double[args.length];
     boolean tracked = false;
     boolean extended = false;
+    boolean zeroArgument = false;
     for (int i = 1; i <= argSize; i++) {
       final IExpr arg = ast.get(i);
       if (!(arg instanceof IReal)) {
@@ -97,9 +99,18 @@ public final class SignificanceArithmetic {
       }
       if (arg instanceof ApfloatNum) {
         final ApfloatNum number = (ApfloatNum) arg;
-        if (!Double.isNaN(number.zeroAccuracy10())) {
-          // a zero of a given accuracy has no relative error
-          return result;
+        final double zeroAccuracy = number.zeroAccuracy10();
+        if (!Double.isNaN(zeroAccuracy)) {
+          if (argSize == 1) {
+            // a zero of a given accuracy has no relative error
+            return result;
+          }
+          // the error of the value is how much the function changes within the accuracy, as
+          // 2^(0``5); the precision of the zero is the negated accuracy
+          zeroArgument = true;
+          precisions[i - 1] = -zeroAccuracy;
+          args[i - 1] = Apfloat.ZERO;
+          continue;
         }
         tracked |= number.isSignificanceTracked();
         extended |= number.hasExtendedValue();
@@ -110,6 +121,13 @@ public final class SignificanceArithmetic {
         precisions[i - 1] = Double.POSITIVE_INFINITY;
         args[i - 1] = ((IReal) arg).apfloatValue();
       }
+    }
+    if (zeroArgument) {
+      if (sqrt) {
+        return result;
+      }
+      final Apfloat error = changeWithinArguments(function, args, precisions);
+      return error == null ? result : valueWithError(function, value.apfloatValue(), error);
     }
     if (!tracked) {
       return result;
@@ -130,10 +148,13 @@ public final class SignificanceArithmetic {
         final Apfloat error = changeWithinArguments(function, args, precisions);
         return error == null ? result : valueWithError(function, Apfloat.ZERO, error);
       }
-      if (precisions[0] < 1.0) {
-        return result;
-      }
       final Apfloat x = args[0];
+      if (precisions[0] < 1.0) {
+        final Apcomplex[] change = leadingChange(realFunction(function), x,
+            precisions[0] - ApfloatSignificance.log10Abs(x));
+        return change == null || change[0].imag().signum() != 0 ? result
+            : valueWithError(function, change[0].real(), change[1].real());
+      }
       final double accuracy = precisions[0] - ApfloatSignificance.log10Abs(x);
       final Apfloat delta = ApfloatMath.abs(x).multiply(
           ApfloatSignificance.tenToTheMinus(precisions[0], Math.max(x.precision(), 20L)));
@@ -245,9 +266,6 @@ public final class SignificanceArithmetic {
       if (Double.isInfinite(precisions[k])) {
         continue;
       }
-      if (precisions[k] < 1.0 || args[k].signum() == 0) {
-        return null;
-      }
       final int position = k;
       final ApfloatSignificance.ArgumentFunction partial = (t, precision) -> {
         final Apfloat[] values = new Apfloat[args.length];
@@ -257,13 +275,16 @@ public final class SignificanceArithmetic {
         return ApfloatSignificance.evaluate(function, values, precision);
       };
       final Apfloat x = args[k];
-      final Apfloat delta = ApfloatMath.abs(x).multiply(
-          ApfloatSignificance.tenToTheMinus(precisions[k], Math.max(x.precision(), 20L)));
-      final Apcomplex[] change = ApfloatSignificance.changeWithin(partial, x, delta,
-          precisions[k] - ApfloatSignificance.log10Abs(x));
-      if (change != null) {
-        total = total == null ? change[1].real() : total.add(change[1].real());
+      // the precision of a zero of a given accuracy is the negated accuracy
+      final double accuracy = x.signum() == 0 ? -precisions[k]
+          : precisions[k] - ApfloatSignificance.log10Abs(x);
+      final Apcomplex[] change = leadingChange(partial, x, accuracy);
+      if (change == null) {
+        // the function doesn't change with this argument, like x^0 with x
+        continue;
       }
+      final Apfloat size = ApcomplexMath.abs(change[1]);
+      total = total == null ? size : total.add(size);
     }
     return total == null || total.signum() == 0 ? null : total;
   }
@@ -350,7 +371,7 @@ public final class SignificanceArithmetic {
   private static IExpr ofZeroArgument(final ISymbol head, final Function function,
       final double accuracy, final IExpr result) {
     if (accuracy < 1.0) {
-      return result;
+      return ofLowAccuracyZero(function, accuracy, result);
     }
     final Apfloat delta = ApfloatSignificance.tenToTheMinus(accuracy, 20L);
     final Apfloat[] change =
@@ -373,6 +394,74 @@ public final class SignificanceArithmetic {
     }
     return ApcomplexNum.valueOf(((INumber) value).apcomplexValue(),
         -ApfloatSignificance.log10Abs(complexChange[1].real()));
+  }
+
+  /**
+   * The value of a real function at a zero of an accuracy below <code>1</code>, whose error
+   * <code>10^-accuracy</code> is too wide to calculate the function within, see
+   * {@link #leadingChange(ApfloatSignificance.ArgumentFunction, Apfloat, double)}.
+   * <code>Exp(0``0.5)</code> is <code>1`0.5</code>, <code>Exp(0``-3)</code> is <code>0``-3</code>.
+   */
+  private static IExpr ofLowAccuracyZero(final Function function, final double accuracy,
+      final IExpr result) {
+    final Apcomplex[] change = leadingChange(realFunction(function), Apfloat.ZERO, accuracy);
+    if (change == null || change[0].imag().signum() != 0) {
+      return result;
+    }
+    return valueWithError(function, change[0].real(), change[1].real());
+  }
+
+  /** The real values of a function of one argument. */
+  private static ApfloatSignificance.ArgumentFunction realFunction(final Function function) {
+    return (t, precision) -> ApfloatSignificance.evaluate(function, new Apfloat[] {t}, precision);
+  }
+
+  /**
+   * The largest <code>Log10(Abs(x))</code> at which the leading term of the change is read off
+   * within small absolute steps.
+   */
+  private static final double MAX_LEADING_DIGITS = 1000.0;
+
+  /**
+   * The value of a function at <code>x</code> and how much it changes within the error
+   * <code>10^-accuracy</code> of <code>x</code>: the leading term <code>c*delta^p</code>. Below
+   * the accuracy <code>1</code> the error is too wide to calculate the function within; the
+   * leading term is read off at two small errors and taken to the error of <code>x</code>.
+   *
+   * @return <code>{value, change}</code>, or <code>null</code> if the change cannot be calculated
+   */
+  private static Apcomplex[] leadingChange(final ApfloatSignificance.ArgumentFunction function,
+      final Apfloat x, final double accuracy) {
+    if (accuracy >= 1.0) {
+      return ApfloatSignificance.changeWithin(function, x,
+          ApfloatSignificance.tenToTheMinus(accuracy, 20L), accuracy);
+    }
+    final double size = x.signum() == 0 ? 0.0 : Math.max(0.0, ApfloatSignificance.log10Abs(x));
+    if (size > MAX_LEADING_DIGITS) {
+      // the small steps next to a huge argument would need as many digits as the argument has
+      return null;
+    }
+    final double reference = 20.0 + size;
+    final Apcomplex[] near = ApfloatSignificance.changeWithin(function, x,
+        ApfloatSignificance.tenToTheMinus(reference, 20L), reference);
+    final Apcomplex[] nearer = ApfloatSignificance.changeWithin(function, x,
+        ApfloatSignificance.tenToTheMinus(reference + 1.0, 20L), reference + 1.0);
+    if (near == null || nearer == null || ApcomplexMath.abs(near[1]).signum() == 0
+        || ApcomplexMath.abs(nearer[1]).signum() == 0) {
+      return null;
+    }
+    final double nearLog10 = ApfloatSignificance.log10Abs(ApcomplexMath.abs(near[1]));
+    double power = nearLog10 - ApfloatSignificance.log10Abs(ApcomplexMath.abs(nearer[1]));
+    final double twice = 2.0 * power;
+    if (Math.abs(twice - Math.rint(twice)) < 0.01) {
+      // a power like 1, 2 or 1/2 is taken as exact
+      power = Math.rint(twice) / 2.0;
+    }
+    if (!(power > 0.0)) {
+      return null;
+    }
+    final double errorLog10 = nearLog10 + power * (reference - accuracy);
+    return new Apcomplex[] {near[0], ApfloatSignificance.tenToTheMinus(-errorLog10, 20L)};
   }
 
   /**

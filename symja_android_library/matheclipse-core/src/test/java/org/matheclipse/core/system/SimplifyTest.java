@@ -862,8 +862,9 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
         "Conjugate(Cot(u+I*v))-Cot(u-I*v)");
     check("Simplify(Conjugate(Log(u+I*v)), Element(u,Reals)&&Element(v,Reals))", //
         "Conjugate(Log(u+I*v))");
+    // Cos(3-5*I) is Cosh(5+3*I)
     check("Conjugate(Cos(3-5*I))", //
-        "Cos(3+I*5)");
+        "Cosh(5-I*3)");
     // both are E^(Log(s)*Log(t))
     check("Simplify(s^Log(t)-t^Log(s))", //
         "0");

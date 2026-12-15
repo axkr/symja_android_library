@@ -569,6 +569,10 @@ public class PiecewiseFunctions {
       if (size > 1) {
         IExpr arg1 = engine.evaluate(ast.arg1());
         if (size == 2) {
+          if (arg1.isDirectedInfinity()) {
+            // an infinity is no number which is compared with 0
+            return F.NIL;
+          }
           IExpr exact = exactDelta(arg1, engine);
           if (exact != null) {
             return exact;
@@ -603,6 +607,9 @@ public class PiecewiseFunctions {
           }
           temp = expr.evalNumber();
           if (temp == null) {
+            if (isUnequal(arg1, expr, engine)) {
+              return F.C0;
+            }
             return hasDifferentSigns(ast, engine) ? F.C0 : F.NIL;
           } else {
             // the arguments are equal as Equal sees them: KroneckerDelta(0.1+0.2, 0.3) is 1
@@ -616,6 +623,21 @@ public class PiecewiseFunctions {
         return F.C1;
       }
       return F.NIL;
+    }
+
+    /**
+     * Test if <code>Equal</code> decides that two numeric quantities, which may be infinite, are
+     * different: <code>KroneckerDelta(Infinity, 2)</code> is <code>0</code>.
+     */
+    private static boolean isUnequal(IExpr a, IExpr b, EvalEngine engine) {
+      if (!isNumericQuantity(a) || !isNumericQuantity(b)) {
+        return false;
+      }
+      return engine.evaluate(F.Equal(a, b)).isFalse();
+    }
+
+    private static boolean isNumericQuantity(IExpr expr) {
+      return expr.isNumericFunction(true) || expr.isDirectedInfinity();
     }
 
     /**

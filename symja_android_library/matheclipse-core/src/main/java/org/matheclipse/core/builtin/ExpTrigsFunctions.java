@@ -1940,7 +1940,7 @@ public class ExpTrigsFunctions {
       if (arg1.isIntervalData()) {
         return IntervalDataSym.cos((IAST) arg1);
       }
-      IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
+      IExpr imPart = AbstractFunctionEvaluator.getTrigComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return F.Cosh(imPart);
       }
@@ -2285,7 +2285,7 @@ public class ExpTrigsFunctions {
         }
       }
 
-      IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
+      IExpr imPart = AbstractFunctionEvaluator.getTrigComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return F.Times(F.CNI, F.Csch(imPart));
       }
@@ -2661,7 +2661,7 @@ public class ExpTrigsFunctions {
         }
       }
 
-      IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
+      IExpr imPart = AbstractFunctionEvaluator.getTrigComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return Times(CNI, Coth(imPart));
       }
@@ -3624,7 +3624,7 @@ public class ExpTrigsFunctions {
         }
       }
 
-      IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
+      IExpr imPart = AbstractFunctionEvaluator.getTrigComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return F.Sech(imPart);
       }
@@ -3987,7 +3987,7 @@ public class ExpTrigsFunctions {
       if (arg1.isIntervalData()) {
         return IntervalDataSym.sin((IAST) arg1);
       }
-      IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
+      IExpr imPart = AbstractFunctionEvaluator.getTrigComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return F.Times(F.CI, F.Sinh(imPart));
       }
@@ -4508,7 +4508,7 @@ public class ExpTrigsFunctions {
         }
       }
 
-      IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
+      IExpr imPart = AbstractFunctionEvaluator.getTrigComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return F.Times(F.CI, F.Tanh(imPart));
       }

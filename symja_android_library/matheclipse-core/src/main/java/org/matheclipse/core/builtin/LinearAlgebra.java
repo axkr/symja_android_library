@@ -6198,6 +6198,16 @@ public final class LinearAlgebra {
             return F.NIL;
           }
 
+          if (arg2.isInteger()) {
+            if (dimensions[0] != dimensions[1]) {
+              // Argument `1` at position `2` is not a non-empty square matrix.
+              return Errors.printMessage(ast.topHead(), "matsq", F.list(arg1, F.C1), engine);
+            }
+            if (!arg2.isPositive() && isSingular(arg1, dimensions[0], engine)) {
+              // a power <= 0 needs the inverse: Matrix `1` is singular.
+              return Errors.printMessage(S.MatrixPower, "sing", F.list(arg1), engine);
+            }
+          }
           int p = arg2.toMachineInt();
           if (F.isNotPresent(p)) {
             if (arg2.isInteger() && !ast.isAST3()) {
@@ -6233,6 +6243,25 @@ public final class LinearAlgebra {
       } finally {
         engine.setTogetherMode(togetherMode);
       }
+    }
+
+    /** The time for the rank of a symbolic matrix, after which it is taken as regular. */
+    private static final long SINGULAR_MILLIS = 300L;
+
+    /**
+     * Test if the square matrix of dimension <code>n</code> is singular: a matrix of numbers by its
+     * rank, which is decided relative to the size of the entries, so that
+     * <code>{{1.*^-10,0},{0,1.*^-10}}</code> is regular. The rank of a symbolic matrix is tried
+     * within a short time only.
+     */
+    private static boolean isSingular(final IExpr matrix, final int n, EvalEngine engine) {
+      final IExpr rank = matrix.isNumericFunction(true) ? engine.evaluate(F.MatrixRank(matrix))
+          : TimeLimits.evaluateOrNil(F.MatrixRank(matrix), SINGULAR_MILLIS);
+      if (!rank.isInteger()) {
+        return false;
+      }
+      final int r = rank.toIntDefault();
+      return r >= 0 && r < n;
     }
 
     /**
