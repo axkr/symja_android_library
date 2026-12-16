@@ -1915,16 +1915,6 @@ public class SeriesFunctions {
     }
 
     /**
-     * Expansions at <code>Infinity</code> which the substitution <code>x -&gt; 1/x</code> can't
-     * do: <code>ArcSinh(c*x)</code> and <code>ArcCosh(c*x)</code> have a logarithm in their
-     * leading term, <code>ExpIntegralE(1, c*x)</code>, <code>Gamma(0, c*x)</code>,
-     * <code>ExpIntegralEi(c*x)</code> and a product with a factor <code>E^u</code> (<code>u</code>
-     * a polynomial in <code>x</code>) have an exponential factor, which is kept in front of the
-     * series as for <code>Gamma</code>. The sign of <code>c</code> has to be known.
-     *
-     * @return {@link F#NIL} if <code>function</code> is not of one of these forms
-     */
-    /**
      * <code>WhittakerM(k, m, u)</code> written as
      * <code>E^(-u/2)*u^(m+1/2)*Hypergeometric1F1(1/2+m-k, 1+2*m, u)</code>; at <code>Infinity</code>
      * only if the hypergeometric function is a polynomial. <code>WhittakerW(k, m, u)</code> written
@@ -2009,8 +1999,58 @@ public class SeriesFunctions {
       return (y.isAST(S.WhittakerM, 4) || y.isAST(S.WhittakerW, 4)) && !y.isFree(x);
     }
 
+    /**
+     * Expansions at <code>Infinity</code> which the substitution <code>x -&gt; 1/x</code> can't
+     * do: <code>ArcSinh(c*x)</code> and <code>ArcCosh(c*x)</code> have a logarithm in their
+     * leading term, <code>ExpIntegralE(1, c*x)</code>, <code>Gamma(0, c*x)</code>,
+     * <code>ExpIntegralEi(c*x)</code> and a product with a factor <code>E^u</code> (<code>u</code>
+     * a polynomial in <code>x</code>) have an exponential factor, which is kept in front of the
+     * series as for <code>Gamma</code>. <code>HypergeometricU(a, b, x)</code> has the
+     * factor <code>x^(-a)</code>. The sign of <code>c</code> has to be known.
+     *
+     * @return {@link F#NIL} if <code>function</code> is not of one of these forms
+     */
     private static @AllowNIL IExpr asymptoticAtInfinity(IExpr function, IExpr x, int n, EvalEngine engine) {
       final IAST iterator = F.List(x, F.CInfinity, F.ZZ(n));
+      if (function.isAST(S.HypergeometricU, 4) && ((IAST) function).arg3().equals(x)
+          && function.first().isFree(x) && function.second().isFree(x)
+          && n < MAX_ASYMPTOTIC_TERMS) {
+        // HypergeometricU(a, b, x) ~ x^(-a)*Sum(Pochhammer(a,k)*Pochhammer(1+a-b,k)/k!*(-1/x)^k)
+        // (DLMF 13.7.3)
+        IExpr a = function.first();
+        IExpr a1 = engine.evaluate(F.Plus(F.C1, a, F.Negate(function.second())));
+        // a rational a: the series of x^(-a)*Sum(...) is truncated at an absolute order like the
+        // series of other powers; the terms up to (1/x)^(n+1-a) are enough
+        int floor = a.isRational() ? ((IRational) a).floor().toIntDefault(Integer.MIN_VALUE) : 0;
+        // at least the leading term x^(-a), which may lie beyond the order n
+        int terms = a.isRational() ? Math.max(n + 1 - floor, 0) : n;
+        if (floor == Integer.MIN_VALUE || terms > MAX_ASYMPTOTIC_TERMS) {
+          return F.NIL;
+        }
+        IASTAppendable coefficients = F.ListAlloc(Math.max(terms, 0) + 1);
+        if (n < 0 && !a.isRational()) {
+          return F.NIL;
+        }
+        IExpr coefficient = F.C1;
+        for (int k = 0; k <= terms; k++) {
+          if (k > 0) {
+            IInteger kMinus1 = F.ZZ(k - 1);
+            coefficient = engine.evaluate(F.Times(coefficient, F.Plus(a, kMinus1),
+                F.Plus(a1, kMinus1), F.QQ(-1, k)));
+          }
+          coefficients.append(coefficient);
+        }
+        if (a.isRational()) {
+          IASTAppendable sum = F.PlusAlloc(coefficients.argSize());
+          for (int k = 1; k < coefficients.size(); k++) {
+            sum.append(F.Times(coefficients.get(k), F.Power(x, F.Subtract(F.Negate(a), F.ZZ(k - 1)))));
+          }
+          IExpr series = engine.evaluate(F.Series(sum.oneIdentity0(), iterator));
+          return series instanceof ASTSeriesData ? series : F.NIL;
+        }
+        return F.Times(F.Power(x, F.Negate(a)),
+            new ASTSeriesData(x, F.CInfinity, coefficients, 0, n + 1, 1));
+      }
       if (function.isAST(S.HermiteH, 3) && function.second().equals(x)
           && !function.first().isInteger() && function.first().isFree(x)) {
         // HermiteH(v, x) ~ (2*x)^v*Sum((-1)^k*v*(v-1)*...*(v-2*k+1)/k!*(2*x)^(-2*k))
@@ -2062,18 +2102,20 @@ public class SeriesFunctions {
           || function.isAST(S.ExpIntegralEi, 2)) {
         IExpr arg = function.isAST(S.ExpIntegralEi, 2) ? function.first() : function.second();
         IExpr c = scaleOf(arg, x, engine);
-        if (c.isNIL() || !c.isPositiveResult()) {
+        if (c.isNIL() || !c.isPositiveResult() || n < 0) {
           return F.NIL;
         }
         // E1(z) ~ E^(-z)*Sum((-1)^k*k!/z^(k+1)), Ei(z) ~ E^z*Sum(k!/z^(k+1)) for z -> Infinity
         boolean isEi = function.isAST(S.ExpIntegralEi, 2);
         IExpr z = F.Times(c, x);
-        IASTAppendable sum = F.PlusAlloc(n + 1);
-        for (int k = 0; k <= n; k++) {
+        // keep at least the leading term (1/x)^1
+        final int order = Math.max(n, 1);
+        IASTAppendable sum = F.PlusAlloc(order + 1);
+        for (int k = 0; k <= order; k++) {
           IExpr term = F.Times(F.ZZ(k).factorial(), F.Power(z, F.ZZ(-k - 1)));
           sum.append(isEi || (k & 1) == 0 ? term : F.Negate(term));
         }
-        IExpr series = engine.evaluate(F.Series(sum, iterator));
+        IExpr series = engine.evaluate(F.Series(sum, F.List(x, F.CInfinity, F.ZZ(order))));
         IExpr exponent = engine.evaluate(F.Series(isEi ? z : F.Negate(z), iterator));
         if (!(series instanceof ASTSeriesData) || !(exponent instanceof ASTSeriesData)) {
           return F.NIL;
@@ -2329,6 +2371,15 @@ public class SeriesFunctions {
               continue;
             }
           }
+          if (x0.isInfinity() && currentExpr.isPlus()
+              && currentExpr.has(y -> isGammaAtInfinity(y, x), true)) {
+            // the asymptotic series of the terms one by one: PolyGamma(x) + Log(1/x)
+            IExpr sum = seriesOfTerms((IAST) currentExpr, (IAST) iterator, engine);
+            if (sum.isPresent()) {
+              currentExpr = sum;
+              continue;
+            }
+          }
           if (currentExpr.has(y -> isGammaAtInfinity(y, x), true)) {
             // an essential singularity at infinity: there is no expansion in powers of 1/x, and
             // the Taylor coefficients of Gamma(1/x) at 0 can't be computed
@@ -2352,22 +2403,27 @@ public class SeriesFunctions {
             continue;
           }
         }
-        if (!leadingTermMode && x0.isNegativeInfinity() && currentExpr.hasEvenRootIn(x)) {
-          // An even root takes its branch from the sign of x: expand f(-x) at +Infinity, where
-          // the positive branch is the right one, and put -x back into the powers.
+        if (!leadingTermMode && x0.isNegativeInfinity() && (currentExpr.hasEvenRootIn(x)
+            || currentExpr.has(y -> y.isLog() && !y.first().isFree(x), true))) {
+          // An even root or a logarithm takes its branch from the sign of x: expand f(-x) at
+          // +Infinity, where the positive branch is the right one, and put -x back into the
+          // powers and into the coefficients, as in Log(-x) for the Log(t) of the expansion.
           ISymbol t = F.Dummy("t");
           IExpr reflected = engine.evaluate(F.subst(currentExpr, x, F.Negate(t)));
           IExpr atInfinity = engine.evaluate(F.Series(reflected, F.List(t, F.CInfinity, F.ZZ(n))));
           if (atInfinity instanceof ASTSeriesData
-              && ((ASTSeriesData) atInfinity).puiseuxDenominator() == 1
-              && ((ASTSeriesData) atInfinity).arg3().isFree(t, true)) {
+              && ((ASTSeriesData) atInfinity).puiseuxDenominator() == 1) {
             ASTSeriesData data = (ASTSeriesData) atInfinity;
             IAST coefficients = data.arg3();
             IASTAppendable flipped = F.ListAlloc(coefficients.argSize());
             for (int j = 1; j <= coefficients.argSize(); j++) {
               int exponent = data.minExponent() + j - 1;
-              flipped.append((exponent & 1) == 1 ? engine.evaluate(F.Negate(coefficients.get(j)))
-                  : coefficients.get(j));
+              IExpr coefficient = coefficients.get(j);
+              if (!coefficient.isFree(t)) {
+                coefficient = engine.evaluate(F.subst(coefficient, t, F.Negate(x)));
+              }
+              flipped.append(
+                  (exponent & 1) == 1 ? engine.evaluate(F.Negate(coefficient)) : coefficient);
             }
             currentExpr = new ASTSeriesData(x, x0, flipped, data.minExponent(),
                 data.truncateOrder(), 1);
@@ -2411,6 +2467,23 @@ public class SeriesFunctions {
       return currentExpr;
     }
 
+    /**
+     * The sum of the series of the terms of <code>plus</code>.
+     *
+     * @return {@link F#NIL} if a term has no series
+     */
+    private static @AllowNIL IExpr seriesOfTerms(IAST plus, IAST iterator, EvalEngine engine) {
+      IASTMutable result = plus.copy();
+      for (int i = 1; i < plus.size(); i++) {
+        IExpr term = engine.evaluate(F.Series(plus.get(i), iterator));
+        if (term.has(S.Series, true)) {
+          return F.NIL;
+        }
+        result.set(i, term);
+      }
+      return engine.evaluate(result);
+    }
+
     /** The <code>{x, x0, n}</code> form: expand to a fixed number of orders. */
     private static @AllowNIL IExpr fixedOrderSeries(IExpr seriesFunction, IExpr x, IExpr x0, IExpr seriesX0,
         int n, int direction, boolean isInfinity, EvalEngine engine) {
@@ -2425,9 +2498,36 @@ public class SeriesFunctions {
         return F.NIL;
       }
       return isInfinity //
-          ? new ASTSeriesData(x, x0, series.arg3(), series.minExponent(), series.truncateOrder(),
-              series.puiseuxDenominator())
+          ? new ASTSeriesData(x, x0, coefficientsAtInfinity(series.arg3(), x, x0, engine),
+              series.minExponent(), series.truncateOrder(), series.puiseuxDenominator())
           : series;
+    }
+
+    /**
+     * The coefficients of a series in <code>x</code> at <code>0</code>, which was computed for
+     * <code>f(1/x)</code>, as coefficients of the series of <code>f(x)</code> at
+     * <code>x0 = +/-Infinity</code>: a coefficient with <code>x</code> in it, like
+     * <code>Log(x)</code>, has <code>1/x</code> in place of <code>x</code>, and the logarithms of
+     * powers of <code>x</code> are split for the sign of <code>x</code> at <code>x0</code>, so that
+     * <code>Log(x)</code> becomes <code>-Log(x)</code> at <code>Infinity</code>.
+     */
+    private static IAST coefficientsAtInfinity(IAST coefficients, IExpr x, IExpr x0,
+        EvalEngine engine) {
+      if (coefficients.isFree(x)) {
+        return coefficients;
+      }
+      final boolean negative = !x0.isInfinity();
+      IExpr inverted = F.subst(coefficients, x, F.Power(x, F.CN1));
+      IExpr split = inverted.replaceAll(y -> {
+        if (y.isLog() && !y.first().isFree(x)) {
+          IExpr arg = engine.evaluate(y.first());
+          IExpr log = logOfPower(arg, x, F.Log(x), negative, negative);
+          return log.isPresent() ? log : F.Log(arg);
+        }
+        return F.NIL;
+      }).orElse(inverted);
+      IExpr result = engine.evaluate(split);
+      return result.isList() ? (IAST) result : coefficients;
     }
 
     /**
@@ -2609,9 +2709,11 @@ public class SeriesFunctions {
       IExpr series = engine.evaluate(F.Series(engine.evaluate(replaced), iterator));
       if (!(series instanceof ASTSeriesData)) {
         int n = iterator.arg3().toIntDefault();
-        if (keptLogs.isEmpty() || !series.isFree(x) || n < 0) {
+        if (!series.isFree(x) || n < 0) {
           return F.NIL;
         }
+        // a sum of logarithms of powers, like Log(1/x) == -Log(x) at Infinity, is constant in the
+        // expansion
         series = new ASTSeriesData(x, iterator.arg2(), F.list(series), 0, n + 1, 1);
       }
       ASTSeriesData data = (ASTSeriesData) series;
@@ -2871,37 +2973,168 @@ public class SeriesFunctions {
     }
 
     /**
-     * The asymptotic series of <code>Erfc(x)</code> and <code>Erf(x)</code> at <code>x ==
-     * Infinity</code>: <code>Erfc(x) == E^(-x^2)*Sum((-1)^k*(2*k-1)!!/(2^k*Sqrt(Pi))*(1/x)^(2*k+1))</code>
-     * (DLMF 7.12.1) and <code>Erf(x) == 1 - Erfc(x)</code>. The factor <code>E^(-x^2)</code> stays
-     * outside of the series.
+     * The asymptotic series of <code>Erfc(c*x)</code> and <code>Erf(c*x)</code> for a positive
+     * <code>c</code> at <code>x == Infinity</code>:
+     * <code>Erfc(z) == E^(-z^2)*Sum((-1)^k*(2*k-1)!!/(2^k*Sqrt(Pi))*(1/z)^(2*k+1))</code> (DLMF
+     * 7.12.1) and <code>Erf(z) == 1 - Erfc(z)</code>. The factor <code>E^(-z^2)</code> stays
+     * outside of the series. In a product <code>f(x)*Erfc(c*x)</code> the factors
+     * <code>E^u</code> with a polynomial <code>u</code> join that factor, and the series of the
+     * other factors is multiplied with enough terms of the asymptotic series.
      *
-     * @return {@link F#NIL} if <code>expr</code> isn't one of these functions of <code>x</code>
+     * @return {@link F#NIL} if <code>expr</code> isn't one of these functions of <code>x</code> or
+     *         such a product
      */
     private static @AllowNIL IExpr erfcSeries(IExpr expr, IExpr x, int n, EvalEngine engine) {
-      if (n < 0 || !(expr.isAST(S.Erfc, 2) || expr.isAST(S.Erf, 2)) || !expr.first().equals(x)) {
+      if (n < 0) {
         return F.NIL;
       }
+      if (expr.isAST(S.Erfc, 2) || expr.isAST(S.Erf, 2)) {
+        IExpr[] parts = erfcParts(expr, x, engine);
+        if (parts == null) {
+          return F.NIL;
+        }
+        // keep at least the leading term (1/x)^1
+        IExpr erfc = F.Times(F.Power(S.E, F.Negate(F.Sqr(F.Times(parts[0], x)))),
+            erfcAsymptotic(parts[0], x, Math.max(n, 1), engine));
+        if (parts[2].isMinusOne()) {
+          erfc = F.Negate(erfc);
+        }
+        if (parts[1].isZero()) {
+          return erfc;
+        }
+        return F.Plus(new ASTSeriesData(x, F.CInfinity, F.list(parts[1]), 0, n + 1, 1), erfc);
+      }
+      if (!expr.isTimes()) {
+        return F.NIL;
+      }
+      IAST times = (IAST) expr;
+      IASTAppendable[] split = times.filter(factor -> factor.isFree(x));
+      IExpr function = split[1].oneIdentity1();
+      if (function.isAST(S.Erfc, 2) || function.isAST(S.Erf, 2)) {
+        // a constant multiple like -Erf(x)
+        IExpr series = erfcSeries(function, x, n, engine);
+        return series.isPresent() ? engine.evaluate(F.Times(split[0].oneIdentity1(), series))
+            : F.NIL;
+      }
+      IExpr[] parts = null;
+      boolean exponentialFactor = false;
+      IASTAppendable exponent = F.PlusAlloc(times.argSize());
+      IASTAppendable rest = F.TimesAlloc(times.argSize());
+      for (IExpr factor : times) {
+        if ((factor.isAST(S.Erfc, 2) || factor.isAST(S.Erf, 2)) && parts == null) {
+          parts = erfcParts(factor, x, engine);
+          if (parts == null) {
+            return F.NIL;
+          }
+          exponent.append(F.Negate(F.Sqr(F.Times(parts[0], x))));
+        } else if (factor.isPower() && factor.base().isE() && !factor.exponent().isFree(x)) {
+          if (!factor.exponent().isPolynomial(F.list(x))) {
+            return F.NIL;
+          }
+          exponentialFactor = true;
+          exponent.append(factor.exponent());
+        } else if (factor.has(y -> y.isAST(S.Erfc, 2) || y.isAST(S.Erf, 2)
+            || (y.isPower() && y.base().isE() && !y.isFree(x)), true)) {
+          return F.NIL;
+        } else {
+          rest.append(factor);
+        }
+      }
+      if (parts == null || (exponentialFactor && !parts[1].isZero())) {
+        // the constant part times E^u has no series in powers of 1/x
+        return F.NIL;
+      }
+      IExpr restExpr = rest.oneIdentity1();
+      IExpr restSeries = restExpr;
+      IExpr constantPart = restExpr;
+      int lead = 0;
+      if (!restExpr.isFree(x)) {
+        // the index of the leading term of the other factors, which may lie beyond n
+        IExpr leading = engine.evaluate(F.Series(restExpr, F.Rule(x, F.CInfinity)));
+        if (!(leading instanceof ASTSeriesData)
+            || ((ASTSeriesData) leading).puiseuxDenominator() != 1) {
+          return F.NIL;
+        }
+        lead = ((ASTSeriesData) leading).minExponent();
+        restSeries = engine.evaluate(
+            F.Series(restExpr, F.List(x, F.CInfinity, F.ZZ(Math.max(n, lead)))));
+        if (!(restSeries instanceof ASTSeriesData)
+            || ((ASTSeriesData) restSeries).puiseuxDenominator() != 1) {
+          return F.NIL;
+        }
+        if (!parts[1].isZero()) {
+          constantPart = engine.evaluate(F.Series(restExpr, F.List(x, F.CInfinity, F.ZZ(n))));
+          if (!(constantPart instanceof ASTSeriesData)) {
+            return F.NIL;
+          }
+        }
+      }
+      // the asymptotic series starts with (1/x)^1: its terms up to (1/x)^(n-lead) reach (1/x)^n;
+      // at least the leading term is kept
+      int order = Math.max(n - lead, 1);
+      if (order > MAX_ASYMPTOTIC_TERMS) {
+        return F.NIL;
+      }
+      IExpr product = engine.evaluate(
+          F.Times(parts[2], restSeries, erfcAsymptotic(parts[0], x, order, engine)));
+      IExpr e = engine.evaluate(F.Expand(exponent.oneIdentity0()));
+      IExpr result = e.isZero() ? product : F.Times(F.Power(S.E, e), product);
+      if (parts[1].isZero()) {
+        return result;
+      }
+      return F.Plus(engine.evaluate(F.Times(parts[1], constantPart)), result);
+    }
+
+    /**
+     * <code>Erfc(c*x)</code> or <code>Erf(c*x)</code> for a real <code>c</code> free of
+     * <code>x</code> as <code>k + s*Erfc(c*x)</code>, whose asymptotic part has the series of
+     * {@link #erfcAsymptotic}: <code>Erfc(c*x) == 1-t + t*Erfc(|c|*x)</code> with
+     * <code>t == Sqrt(c^2)/c</code>, and the series of <code>t*Erfc(|c|*x)</code> is the one of
+     * <code>Erfc(c*x)</code> with <code>c</code> in place of <code>|c|</code>.
+     *
+     * @return <code>{c, k, s}</code> or <code>null</code> if the argument isn't such a multiple of
+     *         <code>x</code>
+     */
+    private static IExpr[] erfcParts(IExpr function, IExpr x, EvalEngine engine) {
+      IExpr c =
+          function.first().equals(x) ? F.C1 : engine.evaluate(F.Divide(function.first(), x));
+      if (!c.isFree(x) || c.isZero() || c.has(y -> y.isNumber() && !y.isReal(), true)) {
+        return null;
+      }
+      IExpr constant;
+      if (c.isPositiveResult()) {
+        constant = F.C0;
+      } else if (c.isNegativeResult()) {
+        constant = F.C2;
+      } else {
+        constant = engine.evaluate(F.Subtract(F.C1, F.Divide(F.Sqrt(F.Sqr(c)), c)));
+      }
+      if (function.isAST(S.Erf, 2)) {
+        // Erf(z) == 1 - Erfc(z)
+        return new IExpr[] {c, engine.evaluate(F.Subtract(F.C1, constant)), F.CN1};
+      }
+      return new IExpr[] {c, constant, F.C1};
+    }
+
+    /**
+     * The series <code>E^(z^2)*Erfc(z)</code> for <code>z = c*x</code> at <code>x ==
+     * Infinity</code> up to the order <code>n</code>.
+     */
+    private static ASTSeriesData erfcAsymptotic(IExpr c, IExpr x, int n, EvalEngine engine) {
       IASTAppendable coefficients = F.ListAlloc(n + 1);
-      // (2*k-1)!!/2^k with alternating sign
+      // (2*k-1)!!/2^k with alternating sign, times c^(-j)
       IRational factor = F.C1;
       for (int j = 1; j <= n; j++) {
         if ((j & 1) == 1) {
-          coefficients.append(F.Times(factor, F.Power(S.Pi, F.CN1D2)));
+          coefficients.append(
+              F.Times(factor, F.Power(S.Pi, F.CN1D2), F.Power(c, F.ZZ(-j))));
           int k = (j + 1) / 2;
           factor = factor.multiply(F.QQ(-(2 * k - 1), 2));
         } else {
           coefficients.append(F.C0);
         }
       }
-      IExpr series = new ASTSeriesData(x, F.CInfinity, (IAST) engine.evaluate(coefficients), 1,
-          n + 1, 1);
-      IExpr erfc = F.Times(F.Power(S.E, F.Negate(F.Sqr(x))), series);
-      if (expr.isAST(S.Erfc, 2)) {
-        return erfc;
-      }
-      ASTSeriesData one = new ASTSeriesData(x, F.CInfinity, F.list(F.C1), 0, n + 1, 1);
-      return F.Subtract(one, erfc);
+      return new ASTSeriesData(x, F.CInfinity, (IAST) engine.evaluate(coefficients), 1, n + 1, 1);
     }
 
     /**
@@ -3065,8 +3298,9 @@ public class SeriesFunctions {
       }
       IASTAppendable coeffs = F.ListAlloc(2);
       coeffs.append(series.coefficient(leadIndex));
-      return new ASTSeriesData(x, isInfinity ? x0 : seriesX0, coeffs, leadIndex, nextIndex,
-          series.puiseuxDenominator());
+      return new ASTSeriesData(x, isInfinity ? x0 : seriesX0,
+          isInfinity ? coefficientsAtInfinity(coeffs, x, x0, engine) : coeffs, leadIndex,
+          nextIndex, series.puiseuxDenominator());
     }
 
     /** Index of the first non-vanishing coefficient, or {@link Integer#MAX_VALUE}. */

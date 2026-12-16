@@ -4478,9 +4478,19 @@ public class Algebra {
   }
 
   private static @AllowNIL IExpr overGenerators(IAST ast, int argSize, EvalEngine engine) {
+    return overGenerators(ast, argSize, false, engine);
+  }
+
+  /**
+   * @param constants if constants like <code>Pi</code> are generators, so that the GCD of
+   *        <code>Pi*x</code> and <code>Pi^2</code> is <code>Pi</code>
+   */
+  private static @AllowNIL IExpr overGenerators(IAST ast, int argSize, boolean constants,
+      EvalEngine engine) {
     IAST arguments = ast.copyUntil(argSize + 1).setAtCopy(0, S.List);
     IAST symbols = new VariablesSet(arguments).getVarList();
-    if (arguments.forAll(x -> x.isPolynomial(symbols))
+    if ((arguments.forAll(x -> x.isPolynomial(symbols))
+        && (!constants || arguments.isFree(x -> x.isRealConstant(), false)))
         || !arguments.isFree(x -> x.isInexactNumber(), false)) {
       return F.NIL;
     }
@@ -4489,7 +4499,12 @@ public class Algebra {
       // common factor of Sin(x)^2-Cos(x)^2 and Sin(x)-Cos(x) is lost in 1-2*Sin(x)^2; a call of a
       // function without definitions like f(x) is a generator as well
       java.util.Map<IExpr, IExpr> functions = new java.util.HashMap<IExpr, IExpr>();
+      // a constant like Pi is a generator too, but it doesn't decide the sign of the result
+      java.util.Map<IExpr, IExpr> constantGenerators = new java.util.HashMap<IExpr, IExpr>();
       IExpr withoutFunctions = arguments.replaceAll(x -> {
+        if (constants && x.isRealConstant()) {
+          return constantGenerators.computeIfAbsent(x, key -> F.Dummy());
+        }
         if (x.isTrigFunction() || (x.isAST() && x.head().isSymbol()
             && !x.head().isBuiltInSymbol() && !x.isList())) {
           return functions.computeIfAbsent(x, key -> F.Dummy());
@@ -4498,7 +4513,8 @@ public class Algebra {
       }).orElse(arguments);
       PolynomialHomogenization substitutions = new PolynomialHomogenization(engine);
       IAST forward = substitutions.replaceForwardList((IAST) withoutFunctions);
-      if (forward.isNIL() || (substitutions.size() == 0 && functions.isEmpty())) {
+      if (forward.isNIL() || (substitutions.size() == 0 && functions.isEmpty()
+          && constantGenerators.isEmpty())) {
         return F.NIL;
       }
       IAST generators = new VariablesSet(forward).getVarList();
@@ -4517,12 +4533,27 @@ public class Algebra {
       for (java.util.Map.Entry<IExpr, IExpr> entry : functions.entrySet()) {
         backward = F.subst(backward, entry.getValue(), entry.getKey());
       }
+      for (java.util.Map.Entry<IExpr, IExpr> entry : constantGenerators.entrySet()) {
+        backward = F.subst(backward, entry.getValue(), entry.getKey());
+      }
       backward = engine.evaluate(backward);
       if (backward.isPlus() && ast.isAST(S.PolynomialGCD) && !functions.isEmpty()) {
         // the leading term in the order of the functions is positive: Cos(x)-Sin(x)
         IASTAppendable order = F.ListAlloc(functions.size());
         functions.keySet().forEach(order::append);
         order.sortInplace(org.matheclipse.core.generic.Comparators.CANONICAL_COMPARATOR);
+        if (AlgebraUtil.hasNegativeLeadingTerm((IAST) backward, order, engine)) {
+          return engine.evaluate(F.Negate(backward));
+        }
+      } else if (backward.isPlus() && ast.isAST(S.PolynomialGCD) && !constantGenerators.isEmpty()) {
+        // the leading term in the order of the variables is positive, as without the constants:
+        // -Pi+x
+        IASTAppendable order = F.ListAlloc(symbols.size() + constantGenerators.size());
+        order.appendArgs(symbols);
+        if (order.isEmpty()) {
+          constantGenerators.keySet().forEach(order::append);
+          order.sortInplace(org.matheclipse.core.generic.Comparators.CANONICAL_COMPARATOR);
+        }
         if (AlgebraUtil.hasNegativeLeadingTerm((IAST) backward, order, engine)) {
           return engine.evaluate(F.Negate(backward));
         }
@@ -5008,7 +5039,7 @@ public class Algebra {
             generatorGCD = result;
           }
         }
-        result = overGenerators(ast, argSize, engine);
+        result = overGenerators(ast, argSize, true, engine);
         if (result.isPresent()) {
           return result;
         }
