@@ -1,5 +1,6 @@
 package org.matheclipse.core.expression;
 
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.external.apfloat.HypergeometricUWorkaround;
 import java.util.function.Function;
 import org.apfloat.Apcomplex;
@@ -19,7 +20,6 @@ import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatExceptions;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.PrecisionLoss;
 import org.matheclipse.core.eval.EvalEngine;
@@ -1897,12 +1897,10 @@ public class ComplexNum implements IComplexNum {
       Apcomplex logGamma = EvalEngine.getApfloatDouble().logGamma(apcomplexValue());
       return machine(logGamma);
     } catch (ApfloatArithmeticException aaex) {
-      String localizationKey = aaex.getLocalizationKey();
-      if ("logGamma.ofZero".equals(localizationKey)
-          || "logGamma.ofNegativeInteger".equals(localizationKey)) {
-        return F.CInfinity;
+      IExpr pole = NumberUtil.logGammaAtPole(aaex);
+      if (pole.isPresent()) {
+        return pole;
       }
-      aaex.printStackTrace();
     }
     return IComplexNum.super.logGamma();
   }

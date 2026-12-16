@@ -1245,7 +1245,7 @@ public class CompareUtil {
     }
     IAST ast = (IAST) expr;
     IExpr head = ast.head();
-    if (head.isBuiltInSymbol() && ((ISymbol) head).isNumericFunctionAttribute()) {
+    if (head.isBuiltInSymbol() && ((ISymbol) head).hasNumericFunctionAttribute()) {
       IASTMutable result = F.NIL;
       for (int i = 1; i < ast.size(); i++) {
         IExpr arg = inertCallsAsVariables(ast.get(i), variables);
@@ -1544,7 +1544,7 @@ public class CompareUtil {
         } else {
           // left of the origin, above and below the real axis
           IRational im = F.QQ(point == INERT_SAMPLES ? 17 + 3 * i : -(19 + 2 * i), 11 + i);
-          rules.append(F.Rule(vars.get(i), F.complex(re.negate(), im)));
+          rules.append(F.Rule(vars.get(i), F.CC(re.negate(), im)));
         }
       }
       double value;

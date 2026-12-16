@@ -220,7 +220,7 @@ public final class GeometricRegionFunctions {
     IASTAppendable b = F.ListAlloc(n);
     for (int i = 1; i <= n; i++) {
       IAST row = (IAST) m.get(i);
-      a.append(row.copyFrom(1, n + 1));
+      a.append(row.subList(1, n + 1));
       b.append(row.get(n + 1));
     }
     return new Affine(a, b, n);

@@ -100,23 +100,29 @@ import org.matheclipse.parser.client.ParserConfig;
 public class Derivative extends AbstractFunctionEvaluator {
 
   /**
-   * The rules of this symbol as they were installed. <code>Derivative</code> isn't protected, so
-   * <code>Sin' = Tan</code> changes its rules; <code>D</code> goes on with these ones, and they
-   * bring back what <code>Sin' =.</code> or <code>Clear(Derivative)</code> took away.
+   * The state of the definitions of the symbol <code>Derivative</code>, which all engines share,
+   * like the definitions themselves.
    */
-  private static volatile RulesData builtinRules = null;
+  private static final class BuiltinRules {
+    /**
+     * The rules of this symbol as they were installed. <code>Derivative</code> isn't protected, so
+     * <code>Sin' = Tan</code> changes its rules; <code>D</code> goes on with these ones, and they
+     * bring back what <code>Sin' =.</code> or <code>Clear(Derivative)</code> took away.
+     */
+    static volatile RulesData installed = null;
 
-  /** Was a definition made which isn't one for a function of the user? */
-  private static volatile boolean builtinRulesChanged = false;
+    /** Was a definition made which isn't one for a function of the user? */
+    static volatile boolean changed = false;
+  }
 
   /** Keep the built-in <code>rules</code> of this symbol, when they were just installed. */
   public static void rulesInstalled(RulesData rules) {
-    builtinRules = rules.copy();
+    BuiltinRules.installed = rules.copy();
   }
 
   /** Note that a definition may hide the built-in rules from now on. */
   public static void setBuiltinRulesChanged() {
-    builtinRulesChanged = true;
+    BuiltinRules.changed = true;
   }
 
   /**
@@ -127,8 +133,8 @@ public class Derivative extends AbstractFunctionEvaluator {
    *         <code>derivative</code> itself
    */
   public static IAST withBuiltinRule(IAST derivative) {
-    final RulesData rules = builtinRules;
-    if (!builtinRulesChanged || rules == null || !derivative.head().first().isBuiltInSymbol()) {
+    final RulesData rules = BuiltinRules.installed;
+    if (!BuiltinRules.changed || rules == null || !derivative.head().first().isBuiltInSymbol()) {
       return derivative;
     }
     IExpr function = rules.evalDownRule(derivative.head(), EvalEngine.get());
@@ -142,7 +148,7 @@ public class Derivative extends AbstractFunctionEvaluator {
    * @return <code>false</code> if <code>lhs</code> isn't the left side of a built-in rule
    */
   public static boolean restoreBuiltinRule(IExpr lhs) {
-    final RulesData rules = builtinRules;
+    final RulesData rules = BuiltinRules.installed;
     if (rules == null) {
       return false;
     }
@@ -156,10 +162,10 @@ public class Derivative extends AbstractFunctionEvaluator {
 
   /** <code>Clear(Derivative)</code> removes the definitions, not the built-in rules. */
   public static void restoreBuiltinRules() {
-    final RulesData rules = builtinRules;
+    final RulesData rules = BuiltinRules.installed;
     if (rules != null) {
       S.Derivative.setRulesData(rules.copy());
-      builtinRulesChanged = false;
+      BuiltinRules.changed = false;
     }
   }
 

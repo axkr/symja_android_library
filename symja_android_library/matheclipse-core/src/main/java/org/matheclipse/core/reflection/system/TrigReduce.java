@@ -54,9 +54,9 @@ import org.matheclipse.core.visit.VisitorExpr;
  */
 public class TrigReduce extends AbstractEvaluator {
   // don't use HashedOrderlessMatcherTimes - powers of trig functions are handled separately
-  private static HashedOrderlessMatcher TIMES_MATCHER = new HashedOrderlessMatcher();
+  private static final HashedOrderlessMatcher TIMES_MATCHER = new HashedOrderlessMatcher();
 
-  private static HashedOrderlessMatcher PLUS_MATCHER = new HashedOrderlessMatcherPlus();
+  private static final HashedOrderlessMatcher PLUS_MATCHER = new HashedOrderlessMatcherPlus();
 
   public TrigReduce() {}
 

@@ -1052,7 +1052,7 @@ public final class ListFunctions {
     }
 
     if (arg1.isAST() && !arg1.isList() && arg1.head().isSymbol()
-        && ((ISymbol) arg1.head()).isProtected()) {
+        && ((ISymbol) arg1.head()).hasProtectedAttribute()) {
       // a rule, or an expression with a protected head which evaluates to another value, is used
       // with its value, but it can't be assigned to
       IExpr value = engine.evaluate(arg1);
@@ -4347,7 +4347,7 @@ public final class ListFunctions {
         }
         ISymbol symbol = (ISymbol) x;
         if (symbol.isBuiltInSymbol()) {
-          return !symbol.isNumericFunctionAttribute() && !DETERMINISTIC_HEADS.contains(symbol);
+          return !symbol.hasNumericFunctionAttribute() && !DETERMINISTIC_HEADS.contains(symbol);
         }
         return symbol.hasAssignedSymbolValue() || symbol.getRulesData() != null;
       }, true);
@@ -6501,8 +6501,8 @@ public final class ListFunctions {
 
   private static class NearestTo extends AbstractFunctionOptionEvaluator {
 
-    IBuiltInSymbol operatorHead;
-    IBuiltInSymbol comparatorHead;
+    final IBuiltInSymbol operatorHead;
+    final IBuiltInSymbol comparatorHead;
 
     public NearestTo() {
       this.operatorHead = S.NearestTo;

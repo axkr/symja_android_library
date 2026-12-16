@@ -1,5 +1,6 @@
 package org.matheclipse.core.expression;
 
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.external.apfloat.HypergeometricUWorkaround;
 import java.util.function.Function;
 import org.apfloat.Apcomplex;
@@ -22,7 +23,6 @@ import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatExceptions;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.PrecisionLoss;
 import org.matheclipse.core.eval.EvalEngine;
@@ -1022,7 +1022,9 @@ public class Num implements INum {
       // return Underflow? https://github.com/mtommila/apfloat/issues/38
       return F.Overflow();
     } catch (ArithmeticException | NumericComputationException e) {
-      e.printStackTrace();
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
     // Apfloat erf = EvalEngine.getApfloatDouble().erf(apfloatValue());
     // return F.num(erf.doubleValue());
@@ -1042,7 +1044,9 @@ public class Num implements INum {
       // return Underflow? https://github.com/mtommila/apfloat/issues/38
       return F.Overflow();
     } catch (ArithmeticException | NumericComputationException e) {
-      e.printStackTrace();
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
     return INum.super.erfc();
   }
@@ -1059,7 +1063,9 @@ public class Num implements INum {
       // return Underflow? https://github.com/mtommila/apfloat/issues/38
       return F.Overflow();
     } catch (ArithmeticException | NumericComputationException e) {
-      e.printStackTrace();
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
     return INum.super.erfi();
     // Apfloat erfi = EvalEngine.getApfloatDouble().erfi(apfloatValue());
@@ -2346,14 +2352,10 @@ public class Num implements INum {
       Apcomplex logGamma = EvalEngine.getApfloatDouble().logGamma(apcomplexValue());
       return ComplexNum.machine(logGamma);
     } catch (ApfloatArithmeticException aaex) {
-      String localizationKey = aaex.getLocalizationKey();
-      if ("logGamma.ofZero".equals(localizationKey)) {
-        return F.CInfinity;
+      IExpr pole = NumberUtil.logGammaAtPole(aaex);
+      if (pole.isPresent()) {
+        return pole;
       }
-      if ("logGamma.ofNegativeInteger".equals(localizationKey)) {
-        return F.CInfinity;
-      }
-      aaex.printStackTrace();
     }
     return INum.super.logGamma();
   }

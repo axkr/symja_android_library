@@ -3671,8 +3671,8 @@ public final class BooleanFunctions {
   }
 
   private static class CompareOperator extends AbstractFunctionEvaluator {
-    IBuiltInSymbol operatorHead;
-    IBuiltInSymbol comparatorHead;
+    final IBuiltInSymbol operatorHead;
+    final IBuiltInSymbol comparatorHead;
 
     public CompareOperator(IBuiltInSymbol operatorHead, IBuiltInSymbol comparatorHead) {
       this.operatorHead = operatorHead;

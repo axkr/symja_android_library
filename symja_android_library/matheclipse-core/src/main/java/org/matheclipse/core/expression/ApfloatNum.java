@@ -1,6 +1,7 @@
 package org.matheclipse.core.expression;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
 import org.matheclipse.external.apfloat.ApfloatRounding;
 import org.matheclipse.external.apfloat.ApfloatSignificance;
@@ -33,7 +34,6 @@ import org.matheclipse.external.apfloat.ApfloatExceptions;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatTolerance;
-import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.PrecisionLoss;
@@ -1563,7 +1563,9 @@ public class ApfloatNum implements INum {
       }
       return F.Overflow();
     } catch (ArithmeticException | NumericComputationException e) {
-      e.printStackTrace();
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
     // FixedPrecisionApfloatHelper h = h();
     // try {
@@ -2530,14 +2532,10 @@ public class ApfloatNum implements INum {
       Apcomplex logGamma = h().logGamma(apcomplexValue());
       return F.complexNum(logGamma);
     } catch (ApfloatArithmeticException aaex) {
-      String localizationKey = aaex.getLocalizationKey();
-      if ("logGamma.ofZero".equals(localizationKey)) {
-        return F.CInfinity;
+      IExpr pole = NumberUtil.logGammaAtPole(aaex);
+      if (pole.isPresent()) {
+        return pole;
       }
-      if ("logGamma.ofNegativeInteger".equals(localizationKey)) {
-        return F.CInfinity;
-      }
-      aaex.printStackTrace();
     }
     return INum.super.logGamma();
   }

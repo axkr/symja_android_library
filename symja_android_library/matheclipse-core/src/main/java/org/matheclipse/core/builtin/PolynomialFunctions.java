@@ -1790,7 +1790,7 @@ public class PolynomialFunctions {
             F.Times(F.ZZ(-2500L), F.Power(F.a, F.C3), F.b, F.e, F.Power(F.f, F.C3)),
             F.Times(F.ZZ(3125L), F.Power(F.a, F.C4), F.Power(F.f, F.C4)));
 
-    private ISymbol[] vars = {F.a, F.b, F.c, F.d, F.e, F.f};
+    private final ISymbol[] vars = {F.a, F.b, F.c, F.d, F.e, F.f};
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, int argSize, IExpr[] options, EvalEngine engine,

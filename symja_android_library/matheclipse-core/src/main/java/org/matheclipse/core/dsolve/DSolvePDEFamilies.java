@@ -1015,6 +1015,6 @@ final class DSolvePDEFamilies {
       i++;
     }
     IExpr re = engine.evaluate(F.N(F.Re(value)));
-    return re.isReal() && re.evalDouble() < -1.0e-12;
+    return re.isReal() && re.evalf() < -1.0e-12;
   }
 }

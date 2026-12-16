@@ -461,7 +461,7 @@ public final class Arithmetic {
           return result;
         }
         if (leftHandSide.isAST() && !leftHandSide.isList() && head.isSymbol()
-            && ((ISymbol) head).isProtected()) {
+            && ((ISymbol) head).hasProtectedAttribute()) {
           // an expression with a protected head which evaluates to another value, or a rule, is
           // used with its value, but it can't be assigned to; an expression which keeps its form,
           // such as x^2 or Hold(x), has no value to change

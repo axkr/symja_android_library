@@ -255,7 +255,9 @@ public final class NumberTheory {
           }
         }
       } catch (RuntimeException rex) {
-        rex.printStackTrace();
+        if (Config.SHOW_STACKTRACE) {
+          rex.printStackTrace();
+        }
         Errors.rethrowsInterruptException(rex);
         Errors.printMessage(S.BellB, rex, engine);
       }

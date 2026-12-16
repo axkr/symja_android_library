@@ -550,7 +550,7 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
       if (re == null || im == null) {
         return null;
       }
-      return F.complex(F.ZZ(re), F.ZZ(im)).normalize();
+      return F.CC(F.ZZ(re), F.ZZ(im)).normalize();
     }
     return null;
   }

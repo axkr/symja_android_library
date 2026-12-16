@@ -7,6 +7,8 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.HashMap;
 import java.util.Map;
+import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IInteger;
 
@@ -51,8 +53,10 @@ public final class BinomialCache {
       loadedCoefficients = (IInteger[][]) ois.readObject();
 
     } catch (IOException | ClassNotFoundException e) {
-      System.err.println("FATAL: Could not load binomial coefficients file: " + filename);
-      e.printStackTrace();
+      EvalEngine.get().getErrorPrintStream().println("FATAL: Could not load binomial coefficients file: " + filename);
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
 
     COEFFICIENTS = loadedCoefficients;
@@ -133,11 +137,13 @@ public final class BinomialCache {
       // This single line serializes and writes the entire array object
       oos.writeObject(COEFFICIENTS);
 
-      System.out.println("Successfully wrote coefficients to " + filename);
+      EvalEngine.get().getOutPrintStream().println("Successfully wrote coefficients to " + filename);
 
     } catch (IOException e) {
-      System.err.println("Error writing to file: " + e.getMessage());
-      e.printStackTrace();
+      EvalEngine.get().getErrorPrintStream().println("Error writing to file: " + e.getMessage());
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
   }
 

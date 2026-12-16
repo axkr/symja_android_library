@@ -6,6 +6,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.ConstantDefinitions;
@@ -23,10 +25,14 @@ import org.matheclipse.core.reflection.system.InterpolatingFunctionGridProperty;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.AccessTarget;
 import com.tngtech.archunit.core.domain.JavaCall;
+import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaFieldAccess.AccessType;
 import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.JavaStaticInitializer;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTag;
@@ -35,7 +41,6 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
-import com.tngtech.archunit.library.freeze.FreezingArchRule;
 
 /**
  * Rules for the evaluators of the built-in functions. One evaluator instance serves all engines and
@@ -71,16 +76,54 @@ public class EvaluatorArchTest {
       .because("the evaluator of a symbol is looked up by its name");
 
   /**
-   * The frozen violations are lazily built tables, mostly, and fields which are only assigned in
-   * <code>setUp</code>. State of one evaluation belongs into local variables or the
-   * <code>EvalEngine</code>.
+   * A field of an evaluator is final, or written only while the symbols are set up: in a
+   * constructor, a static initializer, a <code>setUp</code> method, an <code>Initializer</code>, or
+   * a method which is called only from these. State of one evaluation belongs into local variables
+   * or the <code>EvalEngine</code>; a table built on first use belongs into a holder class.
    */
   @ArchTest
-  public static final ArchRule evaluatorsHaveNoMutableFields = FreezingArchRule.freeze(fields() //
+  public static final ArchRule evaluatorsHaveNoMutableFields = fields() //
       .that().areDeclaredInClassesThat().areAssignableTo(IEvaluator.class) //
       .and().doNotHaveModifier(JavaModifier.SYNTHETIC) //
-      .should().beFinal() //
-      .because("an evaluator is shared by all engines and threads"));
+      .and().doNotHaveModifier(JavaModifier.FINAL) //
+      .should(new ArchCondition<JavaField>("be written only while the symbols are set up") {
+        @Override
+        public void check(JavaField field, ConditionEvents events) {
+          for (JavaFieldAccess access : field.getAccessesToSelf()) {
+            if (access.getAccessType() == AccessType.SET
+                && !isSetUpPhase(access.getOrigin(), new HashSet<JavaCodeUnit>())) {
+              events.add(SimpleConditionEvent.violated(access, access.getDescription()));
+            }
+          }
+        }
+      }) //
+      .because("an evaluator is shared by all engines and threads");
+
+  /**
+   * Whether a code unit runs only while the symbols are set up, before an evaluation can see the
+   * evaluator.
+   */
+  private static boolean isSetUpPhase(JavaCodeUnit codeUnit, Set<JavaCodeUnit> visiting) {
+    if (codeUnit.isConstructor() || codeUnit instanceof JavaStaticInitializer
+        || codeUnit.getName().equals("setUp")
+        || codeUnit.getOwner().getSimpleName().endsWith("Initializer")) {
+      return true;
+    }
+    if (!visiting.add(codeUnit)) {
+      // a recursive call doesn't decide
+      return true;
+    }
+    Set<? extends JavaAccess<?>> callers = codeUnit.getAccessesToSelf();
+    if (callers.isEmpty() || codeUnit.getModifiers().contains(JavaModifier.PUBLIC)) {
+      return false;
+    }
+    for (JavaAccess<?> caller : callers) {
+      if (!isSetUpPhase(caller.getOrigin(), visiting)) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   @ArchTest
   public static final ArchRule coreDoesNotChangeTheConfiguration = noClasses().that() //

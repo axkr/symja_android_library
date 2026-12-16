@@ -385,13 +385,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       Runtime.getRuntime().addShutdownHook(new Thread(() -> {
         String file = System.getProperty("symja.limit.stats.file");
         if (file == null) {
-          System.out.println(statsDump());
+          EvalEngine.get().getOutPrintStream().println(statsDump());
           return;
         }
         try (java.io.Writer writer = new java.io.FileWriter(file, true)) {
           writer.write(statsDump());
         } catch (java.io.IOException ioe) {
-          System.out.println(statsDump());
+          EvalEngine.get().getOutPrintStream().println(statsDump());
         }
       }));
     }

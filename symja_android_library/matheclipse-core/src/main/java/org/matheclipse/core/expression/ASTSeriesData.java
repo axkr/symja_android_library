@@ -1314,7 +1314,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
     if (result == null && x0.isZero() && n >= 0 && function.isAST()
         && function.head().isBuiltInSymbol()
-        && ((IBuiltInSymbol) function.head()).isNumericFunctionAttribute()) {
+        && ((IBuiltInSymbol) function.head()).hasNumericFunctionAttribute()) {
       result = monomialArgumentSeries((IAST) function, x, n, direction, engine);
     }
 

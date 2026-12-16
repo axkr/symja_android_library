@@ -224,9 +224,9 @@ public class ElementData extends AbstractFunctionEvaluator {
     return result.isAST(S.IsotopeData) ? F.Missing(S.NotAvailable) : result;
   }
 
-  private static java.util.Map<IExpr, IExpr> MAP_NUMBER_NAME = new HashMap<IExpr, IExpr>();
+  private static final java.util.Map<IExpr, IExpr> MAP_NUMBER_NAME = new HashMap<IExpr, IExpr>();
 
-  private static java.util.Map<IExpr, IAST> MAP_NAME_DATA = new HashMap<IExpr, IAST>();
+  private static final java.util.Map<IExpr, IAST> MAP_NAME_DATA = new HashMap<IExpr, IAST>();
 
   /**
    * The unit each property is reported in, and the factor from the number stored in the table to

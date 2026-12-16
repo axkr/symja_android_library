@@ -7292,7 +7292,7 @@ public final class LinearAlgebra {
 
   private static class Orthogonalize extends AbstractEvaluator {
 
-    static IBuiltInSymbol oneStep = F.localBiFunction("oneStep", (vec, vecmat) -> {
+    static final IBuiltInSymbol oneStep = F.localBiFunction("oneStep", (vec, vecmat) -> {
       if (vecmat.isEmptyList()) {
         return vec;
       }
