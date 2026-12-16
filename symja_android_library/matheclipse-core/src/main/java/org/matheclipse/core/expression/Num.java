@@ -18,6 +18,10 @@ import org.hipparchus.util.FastMath;
 import org.hipparchus.util.MathUtils;
 import org.matheclipse.external.apfloat.ApcomplexEllipticMath;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatExceptions;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.PrecisionLoss;
@@ -125,24 +129,6 @@ public class Num implements INum {
    */
   public static boolean isDivisionByZero(RuntimeException ex) {
     return "Division by zero".equals(ex.getMessage());
-  }
-
-  /**
-   * Test if the exception reports a division by zero: by the localization key
-   * <code>divide.byZero</code> of an {@link ApfloatArithmeticException}, otherwise by the message
-   * of {@link #isDivisionByZero(RuntimeException)}.
-   */
-  static boolean isDivisionByZeroAny(RuntimeException ex) {
-    if (ex instanceof ApfloatArithmeticException) {
-      return "divide.byZero".equals(((ApfloatArithmeticException) ex).getLocalizationKey());
-    }
-    return isDivisionByZero(ex);
-  }
-
-  /** Test if the exception is an {@link ApfloatArithmeticException} with the localization key. */
-  static boolean hasApfloatKey(RuntimeException ex, String key) {
-    return ex instanceof ApfloatArithmeticException
-        && key.equals(((ApfloatArithmeticException) ex).getLocalizationKey());
   }
 
   public static double factorial(final double arg) {
@@ -668,7 +654,7 @@ public class Num implements INum {
           }
         }
       } catch (ArithmeticException | NumericComputationException ex) {
-        if (isDivisionByZeroAny(ex)) {
+        if (ApfloatExceptions.isDivisionByZero(ex)) {
           return F.ComplexInfinity;
         }
         // try as computation with complex numbers
@@ -680,7 +666,7 @@ public class Num implements INum {
             ((INumber) a).apcomplexValue(), ((INumber) b).apcomplexValue());
         return ComplexNum.machine(beta);
       } catch (ArithmeticException | NumericComputationException aex) {
-        if (isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.ComplexInfinity;
         }
       }
@@ -706,7 +692,7 @@ public class Num implements INum {
           }
         }
       } catch (ArithmeticException | NumericComputationException ex) {
-        if (isDivisionByZeroAny(ex)) {
+        if (ApfloatExceptions.isDivisionByZero(ex)) {
           return F.ComplexInfinity;
         }
       }
@@ -719,7 +705,7 @@ public class Num implements INum {
         return ComplexNum.machine(beta);
       } catch (NumericComputationException aex) {
       } catch (ArithmeticException aex) {
-        if (isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.ComplexInfinity;
         }
       }
@@ -1348,7 +1334,7 @@ public class Num implements INum {
       x = x.precision(helper.precision() + 20);
     }
     try {
-      Apfloat gamma = ApfloatNum.gammaOfLarge(x, helper);
+      Apfloat gamma = ApfloatFunctions.gammaOfLarge(x, helper);
       if (x.signum() < 0 && ApfloatMath.abs(gamma).compareTo(new Apfloat(1)) < 0) {
         // 0.0 below the machine range, as a machine underflow; a value above the range near a
         // pole is promoted
@@ -1362,24 +1348,6 @@ public class Num implements INum {
     } catch (ArithmeticException | NumericComputationException are) {
       return Errors.printMessage(S.Gamma, are, EvalEngine.get());
     }
-  }
-
-  /**
-   * The upper incomplete gamma function with the precision of the <code>helper</code>.
-   * <code>E^(-z)</code> of a large <code>z</code> loses as many digits as <code>z</code> has before
-   * the decimal point, so these are carried in addition. The arguments are taken as they are
-   * written; pass the numbers of a machine value with all their digits.
-   */
-  static Apcomplex incompleteGamma(Apcomplex a, Apcomplex z,
-      org.apfloat.FixedPrecisionApfloatHelper helper) {
-    final double magnitude =
-        Math.max(Math.abs(z.real().doubleValue()), Math.abs(z.imag().doubleValue()));
-    if (magnitude > 100.0 && Double.isFinite(magnitude)) {
-      final long digits = helper.precision() + 4L + (long) Math.ceil(Math.log10(magnitude));
-      return new org.apfloat.FixedPrecisionApfloatHelper(digits)
-          .gamma(a.precision(digits), z.precision(digits)).precision(helper.precision());
-    }
-    return helper.gamma(a, z);
   }
 
   /** The number with all binary digits of the machine parts of <code>c</code>. */
@@ -1414,7 +1382,7 @@ public class Num implements INum {
       if (x instanceof INumber) {
         final Apcomplex z = ((INumber) x).apcomplexValue();
         Apcomplex gamma = x.isMachineNumber()
-            ? incompleteGamma(exactBinary(evalfc()),
+            ? ApfloatFunctions.incompleteGamma(exactBinary(evalfc()),
                 exactBinary(((INumber) x).evalfc()), EvalEngine.getApfloatDouble())
             : EvalEngine.getApfloatDouble().gamma(apcomplexValue(), z);
         if (x.isReal() && x.isPositive() && gamma.imag().signum() == 0) {
@@ -1640,36 +1608,6 @@ public class Num implements INum {
   /** Largest argument of <code>Hypergeometric1F1</code> given to the arbitrary precision routine. */
   static final double MAX_ARBITRARY_PRECISION_1F1 = 40.0;
 
-  /** The double as an arbitrary precision number with all its binary digits. */
-  static Apfloat exactApfloat(double d, long digits) {
-    return new Apfloat(new java.math.BigDecimal(d), digits);
-  }
-
-  /**
-   * An arbitrary precision evaluation for a machine result whose series cancels: the working
-   * precision is raised by 20 digits until two evaluations agree to the digits of a double (the
-   * cancellation of a value next to a zero isn't known in advance).
-   *
-   * @param evaluation the value at the given number of digits
-   * @param digits the first working precision
-   * @return <code>null</code> if no two evaluations up to 300 digits agree
-   */
-  static Apcomplex agreeingEvaluation(java.util.function.LongFunction<Apcomplex> evaluation,
-      long digits) {
-    Apcomplex previous = evaluation.apply(digits);
-    for (long d = digits + 20; d <= 300; d += 20) {
-      Apcomplex next = evaluation.apply(d);
-      Apfloat size = ApcomplexMath.abs(next);
-      if (size.signum() == 0 ? ApcomplexMath.abs(previous).signum() == 0
-          : ApcomplexMath.abs(next.subtract(previous)).doubleValue() <= 1.0e-17
-              * size.doubleValue()) {
-        return next;
-      }
-      previous = next;
-    }
-    return null;
-  }
-
   @Override
   public IExpr hypergeometric0F1(IExpr arg2) {
     if (arg2 instanceof Num) {
@@ -1690,8 +1628,8 @@ public class Num implements INum {
         long digits = 20 + (z < 0.0 ? (long) (2.0 * Math.sqrt(-z) / Math.log(10.0)) : 0);
         try {
           final double a = value;
-          Apcomplex exact = agreeingEvaluation(d -> new FixedPrecisionApfloatHelper(d)
-              .hypergeometric0F1(exactApfloat(a, d), exactApfloat(z, d)), digits);
+          Apcomplex exact = ApfloatAccuracy.agreeingEvaluation(d -> new FixedPrecisionApfloatHelper(d)
+              .hypergeometric0F1(ApfloatNumbers.exactApfloat(a, d), ApfloatNumbers.exactApfloat(z, d)), digits);
           if (exact != null) {
             return F.num(exact.real().doubleValue());
           }
@@ -1772,9 +1710,9 @@ public class Num implements INum {
         long digits = 20 + (long) (Math.abs(arg3Double) / Math.log(10.0));
         try {
           final double a = value;
-          Apcomplex m = agreeingEvaluation(d -> new FixedPrecisionApfloatHelper(d)
-              .hypergeometric1F1(exactApfloat(a, d), exactApfloat(arg2Double, d),
-                  exactApfloat(arg3Double, d)), digits);
+          Apcomplex m = ApfloatAccuracy.agreeingEvaluation(d -> new FixedPrecisionApfloatHelper(d)
+              .hypergeometric1F1(ApfloatNumbers.exactApfloat(a, d), ApfloatNumbers.exactApfloat(arg2Double, d),
+                  ApfloatNumbers.exactApfloat(arg3Double, d)), digits);
           if (m != null) {
             return m.imag().signum() == 0 ? F.num(m.real().doubleValue())
                 : ComplexNum.machine(m);
@@ -1837,7 +1775,7 @@ public class Num implements INum {
             ((IReal) arg4).apfloatValue());
         return F.num(hypergeometric2f1.doubleValue());
       } catch (ArithmeticException | NumericComputationException ex) {
-        if (isDivisionByZeroAny(ex)) {
+        if (ApfloatExceptions.isDivisionByZero(ex)) {
           return F.ComplexInfinity;
         }
         // try as computation with complex numbers
@@ -1850,7 +1788,7 @@ public class Num implements INum {
             ((INumber) arg4).apcomplexValue());
         return ComplexNum.machine(hypergeometric2f1);
       } catch (ArithmeticException | NumericComputationException aex) {
-        if (isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.ComplexInfinity;
         }
       }
@@ -1885,7 +1823,7 @@ public class Num implements INum {
                 ((IReal) arg3).apfloatValue(), ((IReal) arg4).apfloatValue());
         return F.num(hypergeometric2F1Regularized.doubleValue());
       } catch (ArithmeticException | NumericComputationException ex) {
-        if (isDivisionByZeroAny(ex)) {
+        if (ApfloatExceptions.isDivisionByZero(ex)) {
           return F.ComplexInfinity;
         }
         // try as computation with complex numbers
@@ -1925,7 +1863,7 @@ public class Num implements INum {
       }
       return ComplexNum.machine(hypergeometricU);
     } catch (ArithmeticException aex) {
-      if (isDivisionByZeroAny(aex)) {
+      if (ApfloatExceptions.isDivisionByZero(aex)) {
         return F.ComplexInfinity;
       }
     }
@@ -2624,7 +2562,7 @@ public class Num implements INum {
       Apfloat polygamma = EvalEngine.getApfloatDouble().polygamma(n, apfloatValue());
       return F.num(polygamma.doubleValue());
     } catch (ArithmeticException | NumericComputationException aex) {
-      if (hasApfloatKey(aex, "polygamma.ofNonpositiveInteger")) {
+      if (ApfloatExceptions.hasKey(aex, "polygamma.ofNonpositiveInteger")) {
         return F.ComplexInfinity;
       }
     }
@@ -2632,7 +2570,7 @@ public class Num implements INum {
       Apcomplex polygamma = EvalEngine.getApfloatDouble().polygamma(n, apcomplexValue());
       return ComplexNum.machine(polygamma);
     } catch (ArithmeticException | NumericComputationException aex) {
-      if (hasApfloatKey(aex, "polygamma.ofNonpositiveInteger")) {
+      if (ApfloatExceptions.hasKey(aex, "polygamma.ofNonpositiveInteger")) {
         return F.ComplexInfinity;
       }
     }
@@ -2988,7 +2926,7 @@ public class Num implements INum {
       return ApcomplexNum.machineResult(
           apcomplexNumValue().multiply(((ApcomplexNum) that).apcomplexNumValue()),
           () -> ApcomplexNum.wide(this)
-              .multiply(ApcomplexNum.wide(((ApcomplexNum) that).apcomplexValue())));
+              .multiply(ApfloatNumbers.wide(((ApcomplexNum) that).apcomplexValue())));
     }
     throw new java.lang.ArithmeticException();
   }

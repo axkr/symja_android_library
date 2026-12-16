@@ -35,7 +35,6 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.AbstractIntegerSym;
-import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.DMath;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.F;
@@ -57,6 +56,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.functions.HypergeometricJS;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.external.apfloat.ApcomplexAppellMath;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 
 public class HypergeometricFunctions {
@@ -2925,7 +2925,7 @@ public class HypergeometricFunctions {
       Apcomplex sum;
       try {
         sum = ApcomplexHypergeometricMath.hypergeometricOnesTwos(p,
-            ApcomplexNum.precisionOfParts(zc, targetPrecision));
+            ApfloatNumbers.precisionOfParts(zc, targetPrecision));
       } catch (ArithmeticException ae) {
         // cannot happen for a converging summand sequence - don't return a truncated sum
         return F.NIL;

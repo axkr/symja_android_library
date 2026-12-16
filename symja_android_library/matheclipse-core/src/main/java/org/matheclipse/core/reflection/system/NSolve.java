@@ -31,6 +31,8 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.external.apfloat.ApfloatPolynomials;
 
 /** Try to solve a set of equations (i.e. <code>Equal[...]</code> expressions) numerically. */
 public class NSolve extends AbstractFunctionOptionEvaluator {
@@ -649,7 +651,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
         a[i - 1] = new Apfloat(q.numerator().toBigNumerator(), ROOT_PRECISION)
             .divide(new Apfloat(q.denominator().toBigNumerator(), ROOT_PRECISION));
       }
-      if (isZero(a[degree])) {
+      if (ApfloatNumbers.isZeroValue(a[degree])) {
         return F.NIL;
       }
       // the polynomial is square free here: fewer machine roots than its degree lost some, and
@@ -673,11 +675,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     boolean accurate = z != null;
     for (int i = 0; accurate && i < z.length; i++) {
       final Apcomplex root = z[i];
-      Apcomplex[] value = valueWithDerivative(a, root, h);
-      if (isZero(value[0])) {
+      Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, root, h);
+      if (ApfloatNumbers.isZeroValue(value[0])) {
         continue;
       }
-      if (isZero(value[1]) || !(h.abs(h.divide(value[0], value[1]))
+      if (ApfloatNumbers.isZeroValue(value[1]) || !(h.abs(h.divide(value[0], value[1]))
           .doubleValue() <= ROOT_TOLERANCE * Math.max(1.0, h.abs(root).doubleValue()))) {
         accurate = false;
         break;
@@ -701,52 +703,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     for (int i = 0; i < roots.length; i++) {
       final double re = roots[i].real().doubleValue();
       final double im = roots[i].imag().doubleValue();
-      final IExpr value = isRealRoot(roots, i, h) ? F.num(re) : F.complexNum(re, im);
+      final IExpr value = ApfloatPolynomials.isRealRoot(roots, i, h) ? F.num(re) : F.complexNum(re, im);
       result.append(F.list(F.Rule(variable, value)));
     }
     // refined machine roots keep the order of the machine root finder, like accurate ones
     return fromStart[0] ? result : Solve.sortNumericSolutions(result);
-  }
-
-  /**
-   * Test if <code>roots[i]</code> is a real root of a polynomial with real coefficients: its
-   * imaginary part is tiny, and no other root is close to its conjugate - the roots which aren't
-   * real come in conjugate pairs, while a real root has only the noise of the working precision.
-   */
-  private static boolean isRealRoot(Apcomplex[] roots, int i, FixedPrecisionApfloatHelper h) {
-    final double im = Math.abs(roots[i].imag().doubleValue());
-    if (im == 0.0) {
-      return true;
-    }
-    if (!(im <= 1.0e-20 * Math.max(1.0, h.abs(roots[i]).doubleValue()))) {
-      return false;
-    }
-    final Apcomplex conjugate = roots[i].conj();
-    for (int j = 0; j < roots.length; j++) {
-      if (j != i && h.abs(h.subtract(roots[j], conjugate)).doubleValue() < im) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static boolean isZero(Apcomplex z) {
-    return z.real().signum() == 0 && z.imag().signum() == 0;
-  }
-
-  /**
-   * The value and the derivative of the polynomial <code>a[0] + a[1]*z + ... + a[n]*z^n</code> at
-   * <code>z</code> by Horner's scheme.
-   */
-  private static Apcomplex[] valueWithDerivative(Apcomplex[] a, Apcomplex z,
-      FixedPrecisionApfloatHelper h) {
-    Apcomplex value = a[a.length - 1];
-    Apcomplex derivative = Apcomplex.ZERO;
-    for (int k = a.length - 2; k >= 0; k--) {
-      derivative = h.add(h.multiply(derivative, z), value);
-      value = h.add(h.multiply(value, z), a[k]);
-    }
-    return new Apcomplex[] {value, derivative};
   }
 
   /**
@@ -809,11 +770,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       engine.checkTimeLimit();
       boolean converged = true;
       for (int i = 0; i < degree; i++) {
-        Apcomplex[] value = valueWithDerivative(a, z[i], h);
-        if (isZero(value[0])) {
+        Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, z[i], h);
+        if (ApfloatNumbers.isZeroValue(value[0])) {
           continue;
         }
-        if (isZero(value[1])) {
+        if (ApfloatNumbers.isZeroValue(value[1])) {
           return null;
         }
         Apcomplex ratio = h.divide(value[0], value[1]);
@@ -821,14 +782,14 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
         for (int j = 0; j < degree; j++) {
           if (j != i) {
             Apcomplex difference = h.subtract(z[i], z[j]);
-            if (isZero(difference)) {
+            if (ApfloatNumbers.isZeroValue(difference)) {
               return null;
             }
             sum = h.add(sum, h.divide(Apcomplex.ONE, difference));
           }
         }
         Apcomplex denominator = h.subtract(Apcomplex.ONE, h.multiply(ratio, sum));
-        if (isZero(denominator)) {
+        if (ApfloatNumbers.isZeroValue(denominator)) {
           return null;
         }
         Apcomplex step = h.divide(ratio, denominator);

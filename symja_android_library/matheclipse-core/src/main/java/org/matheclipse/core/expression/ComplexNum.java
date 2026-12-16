@@ -15,6 +15,10 @@ import org.hipparchus.complex.Complex;
 import org.hipparchus.exception.NullArgumentException;
 import org.matheclipse.external.apfloat.ApcomplexEllipticMath;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatExceptions;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.PrecisionLoss;
@@ -693,7 +697,7 @@ public class ComplexNum implements IComplexNum {
             ((INumber) a).apcomplexValue(), ((INumber) b).apcomplexValue());
         return machine(beta);
       } catch (ArithmeticException | NumericComputationException aex) {
-        if (Num.isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.CComplexInfinity;
         }
       }
@@ -712,7 +716,7 @@ public class ComplexNum implements IComplexNum {
       } catch (NumericComputationException e) {
         //
       } catch (ArithmeticException aex) {
-        if (Num.isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.CComplexInfinity;
         }
       }
@@ -1250,7 +1254,7 @@ public class ComplexNum implements IComplexNum {
     if (x instanceof INumber) {
       try {
         Apcomplex gamma = x.isMachineNumber()
-            ? Num.incompleteGamma(Num.exactBinary(evalfc()),
+            ? ApfloatFunctions.incompleteGamma(Num.exactBinary(evalfc()),
                 Num.exactBinary(((INumber) x).evalfc()), EvalEngine.getApfloatDouble())
             : EvalEngine.getApfloatDouble().gamma(apcomplexValue(), ((INumber) x).apcomplexValue());
         return machine(gamma);
@@ -1451,8 +1455,8 @@ public class ComplexNum implements IComplexNum {
 
   /** The complex double as an arbitrary precision number with all its binary digits. */
   private static Apcomplex exactApcomplex(Complex c, long digits) {
-    return new Apcomplex(Num.exactApfloat(c.getReal(), digits),
-        Num.exactApfloat(c.getImaginary(), digits));
+    return new Apcomplex(ApfloatNumbers.exactApfloat(c.getReal(), digits),
+        ApfloatNumbers.exactApfloat(c.getImaginary(), digits));
   }
 
   @Override
@@ -1471,7 +1475,7 @@ public class ComplexNum implements IComplexNum {
         long digits = 20 + (long) (z.norm() / Math.log(10.0));
         try {
           final Complex a = fComplex;
-          Apcomplex exact = Num.agreeingEvaluation(d -> new FixedPrecisionApfloatHelper(d)
+          Apcomplex exact = ApfloatAccuracy.agreeingEvaluation(d -> new FixedPrecisionApfloatHelper(d)
               .hypergeometric1F1(exactApcomplex(a, d), exactApcomplex(b, d), exactApcomplex(z, d)),
               digits);
           if (exact != null) {
@@ -2051,7 +2055,7 @@ public class ComplexNum implements IComplexNum {
       Apcomplex polygamma = EvalEngine.getApfloatDouble().polygamma(n, apcomplexValue());
       return machine(polygamma);
     } catch (ArithmeticException | NumericComputationException aex) {
-      if (Num.hasApfloatKey(aex, "polygamma.ofNonpositiveInteger")) {
+      if (ApfloatExceptions.hasKey(aex, "polygamma.ofNonpositiveInteger")) {
         return F.CComplexInfinity;
       }
     }
@@ -2364,7 +2368,7 @@ public class ComplexNum implements IComplexNum {
       }
       return ApcomplexNum.machineResult(apcomplexNumValue().multiply((ApcomplexNum) that),
           () -> ApcomplexNum.wide(this)
-              .multiply(ApcomplexNum.wide(((ApcomplexNum) that).apcomplexValue())));
+              .multiply(ApfloatNumbers.wide(((ApcomplexNum) that).apcomplexValue())));
     }
     if (that instanceof ApfloatNum) {
       if (((ApfloatNum) that).isSignificanceTracked()) {

@@ -1,0 +1,5 @@
+#
+#Wed Dec 16 18:08:29 CET 2026
+fields\ that\ are\ declared\ in\ classes\ that\ are\ assignable\ to\ org.matheclipse.core.interfaces.IEvaluator\ and\ do\ not\ have\ modifier\ SYNTHETIC\ should\ be\ final,\ because\ an\ evaluator\ is\ shared\ by\ all\ engines\ and\ threads=4011a21f-2131-4ca7-a607-2b4b9e27257d
+no\ classes\ that\ reside\ in\ a\ package\ 'org.matheclipse..'\ should\ access\ target\ where\ a\ deprecated\ Symja\ method\ or\ field\ is\ used=76384840-2298-41d4-8e63-d83739e2f843
+no\ classes\ that\ reside\ in\ a\ package\ 'org.matheclipse.core..'\ should\ access\ standard\ streams,\ because\ output\ belongs\ to\ the\ streams\ of\ the\ EvalEngine,\ and\ errors\ to\ Errors=58b8f8a9-28dc-4a95-96f8-c3482f8736c0

@@ -132,6 +132,8 @@ import org.matheclipse.core.patternmatching.hash.HashedPatternRulesTimes;
 import org.matheclipse.core.patternmatching.hash.HashedPatternRulesTimesPower;
 import org.matheclipse.core.polynomials.QuarticSolver;
 import org.matheclipse.core.units.QuantityOps;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 
 public final class Arithmetic {
@@ -3233,14 +3235,14 @@ public final class Arithmetic {
       // a number of its own precision is a power of the base if it is one to that precision
       final long toleranceDigits = n instanceof ApfloatNum ? ((ApfloatNum) n).precision()
           : MACHINE_WORKING_DIGITS - 5L;
-      final long e = locateExponent(ApfloatMath.abs(x).precision(workingDigits), b,
+      final long e = ApfloatAccuracy.locateExponent(ApfloatMath.abs(x).precision(workingDigits), b,
           toleranceDigits, mantissa);
       if (n instanceof ApfloatNum) {
         Apfloat m = mantissa[0].precision(((ApfloatNum) n).precision());
         return F.list(F.num(x.signum() < 0 ? m.negate() : m), F.ZZ(e));
       }
       if (n instanceof INum) {
-        double m = ApfloatNum.nearestDouble(mantissa[0]);
+        double m = ApfloatNumbers.nearestDouble(mantissa[0]);
         return F.list(F.num(x.signum() < 0 ? -m : m), F.ZZ(e));
       }
       final IInteger exp = F.ZZ(e);
@@ -3259,7 +3261,7 @@ public final class Arithmetic {
       final IAST result = (IAST) exactMantissaExponent(x, b);
       final IRational m = (IRational) result.arg1();
       final double mantissa =
-          ApfloatNum.nearestDouble(new Apfloat(m.toBigNumerator(), MACHINE_WORKING_DIGITS)
+          ApfloatNumbers.nearestDouble(new Apfloat(m.toBigNumerator(), MACHINE_WORKING_DIGITS)
               .divide(new Apfloat(m.toBigDenominator(), MACHINE_WORKING_DIGITS)));
       return F.list(F.num(mantissa), result.arg2());
     }
@@ -3304,40 +3306,6 @@ public final class Arithmetic {
         return ApfloatNum.apfloatOf(((INum) real).getRealPart(), digits);
       }
       return null;
-    }
-
-    /**
-     * The exponent <code>e</code> with <code>b^(e-1) &lt;= x &lt; b^e</code>.
-     *
-     * <p>
-     * A power of the base comes out of the working precision a few units off; a mantissa that
-     * close to <code>1</code> is a power and is taken as <code>1/b</code>.
-     *
-     * @param x a positive number
-     * @param b a base greater than 1
-     * @param toleranceDigits a mantissa closer to <code>1</code> than
-     *        <code>10^(-toleranceDigits)</code> is taken as <code>1</code>
-     * @param mantissa receives <code>x/b^e</code>
-     */
-    private static long locateExponent(Apfloat x, Apfloat b, long toleranceDigits,
-        Apfloat[] mantissa) {
-      long e = ApfloatMath.floor(ApfloatMath.log(x).divide(ApfloatMath.log(b))).longValue() + 1L;
-      Apfloat m = x.divide(ApfloatMath.pow(b, e));
-      final Apfloat almostOne =
-          new Apfloat(1).subtract(ApfloatMath.scale(new Apfloat(1), -Math.max(1L, toleranceDigits)));
-      if (m.compareTo(almostOne) >= 0) {
-        m = m.divide(b);
-        e++;
-      } else if (m.multiply(b).compareTo(almostOne) < 0) {
-        m = m.multiply(b);
-        e--;
-      }
-      if (m.multiply(b).compareTo(almostOne) >= 0 && m.multiply(b).compareTo(new Apfloat(1)) < 0) {
-        // a power of the base just below 1/b
-        m = new Apfloat(1).divide(b);
-      }
-      mantissa[0] = m;
-      return e;
     }
 
     /** <code>{x/b^e, e}</code> with <code>b^(e-1) &lt;= |x| &lt; b^e</code>, exactly. */
@@ -4670,7 +4638,7 @@ public final class Arithmetic {
 
     private static IExpr e2ApcomplexArg(final ApcomplexNum base, final ApcomplexNum exponent) {
       if (exponent.apcomplexValue().imag().scale() > 1 && base.apcomplexValue().imag().signum() == 0
-          && ApfloatNum.isEulerE(base.apcomplexValue().real())) {
+          && ApfloatNumbers.isEulerE(base.apcomplexValue().real())) {
         // E^z as one exponential: Exp(z*Log(e)) multiplies the rounding of Log(e) by a large
         // imaginary part of z
         return exponent.exp();

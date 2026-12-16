@@ -58,7 +58,6 @@ import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApfloatDoubleExponential;
-import org.matheclipse.core.numerics.integral.ApfloatGaussLegendre;
 import org.matheclipse.core.numerics.integral.ClenshawCurtis;
 import org.matheclipse.core.numerics.integral.GaussKronrod;
 import org.matheclipse.core.numerics.integral.GaussLobatto;
@@ -69,6 +68,8 @@ import org.matheclipse.core.numerics.integral.Quadrature.QuadratureResult;
 import org.matheclipse.core.numerics.integral.QuasiMonteCarlo;
 import org.matheclipse.core.numerics.integral.SphericalQuadrature;
 import org.matheclipse.core.numerics.integral.TanhSinh;
+import org.matheclipse.external.apfloat.ApfloatGaussLegendre;
+import org.matheclipse.external.apfloat.ApfloatSeriesAcceleration;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -3859,7 +3860,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       if (n < 3) {
         continue;
       }
-      Apcomplex estimate = apfloatLevinU(partialSums, n, workPrecision);
+      Apcomplex estimate = ApfloatSeriesAcceleration.levinUOfPartialSums(partialSums, n, workPrecision);
       if (estimate == null) {
         continue;
       }
@@ -3933,37 +3934,6 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       previous = estimate;
     }
     return ApfloatDoubleExponential.integrate(f, a, b, precision);
-  }
-
-  /**
-   * The Levin u transformation <code>L(k, 0)</code> of the partial sums
-   * <code>s[0], ..., s[k]</code>, with the remainder estimates <code>(m+1)*(s[m]-s[m-1])</code>.
-   *
-   * @return <code>null</code> if a term is <code>0</code>
-   */
-  private static Apcomplex apfloatLevinU(Apcomplex[] s, int k, long precision) {
-    Apcomplex numerator = Apcomplex.ZERO;
-    Apcomplex denominator = Apcomplex.ZERO;
-    long binomial = 1L;
-    final Apfloat last = new Apfloat(k + 1, precision);
-    for (int j = 0; j <= k; j++) {
-      Apcomplex term = j == 0 ? s[0] : s[j].subtract(s[j - 1]);
-      if (term.real().signum() == 0 && term.imag().signum() == 0) {
-        return null;
-      }
-      Apcomplex omega = term.multiply(new Apfloat(j + 1));
-      Apfloat factor = new Apfloat(binomial)
-          .multiply(ApfloatMath.pow(new Apfloat(j + 1, precision).divide(last), k - 1));
-      Apcomplex weight = new Apcomplex(factor).divide(omega);
-      if ((j & 1) != 0) {
-        weight = weight.negate();
-      }
-      numerator = numerator.add(weight.multiply(s[j]));
-      denominator = denominator.add(weight);
-      // k <= MAX_APFLOAT_PERIODS: Binomial(40, 20)*20 fits a long
-      binomial = binomial * (k - j) / (j + 1);
-    }
-    return numerator.divide(denominator);
   }
 
   /** Abscissas of more digits before the decimal point are sampled with extra digits. */

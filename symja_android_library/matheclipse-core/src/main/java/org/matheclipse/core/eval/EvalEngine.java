@@ -108,6 +108,8 @@ import org.matheclipse.core.patternmatching.PatternMatcherAndEvaluator;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.core.visit.ModuleReplaceAll;
 import org.matheclipse.core.visit.VisitorReplaceEvalf;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.external.apfloat.ApfloatTolerance;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.SyntaxError;
 import org.matheclipse.parser.client.math.MathException;
@@ -1753,47 +1755,14 @@ public class EvalEngine implements Serializable {
 
   /**
    * Compute the default &quot;is zero&quot; tolerance for {@link Apfloat} /
-   * {@link org.apfloat.Apcomplex} values at the given working precision.
-   *
-   * <p>
-   * The precision of an {@link Apfloat} counts <i>significant digits</i>; it says nothing about the
-   * magnitude of the value. The tolerance is therefore anchored at unit scale: it is one unit in
-   * the last place of a number of magnitude <code>1</code>, i.e. {@code 10^-precision}. Widening
-   * the tolerance beyond that would declare every value of small enough magnitude to be zero even
-   * when that value is known to full precision &ndash; a physical constant such as
-   * {@code 8.854187817`21*10^-12} is a perfectly well determined non-zero number, not numerical
-   * noise.
-   *
-   * <p>
-   * The exponent is floored at {@link ParserConfig#MACHINE_PRECISION} so that a low precision
-   * {@link Apfloat} never gets a more permissive tolerance than the corresponding
-   * <code>double</code> test, which uses the fixed {@link Config#DOUBLE_TOLERANCE}. Exact values
-   * (of {@link Apfloat#INFINITE} precision) get a tolerance of <code>0</code>, i.e. the test
-   * degenerates to an exact comparison against zero. The result is computed statelessly &ndash; no
-   * caching is performed.
-   *
-   * @param precision the Apfloat working precision (number of significant digits)
-   * @return the default tolerance used by {@link F#isZero(Apfloat)} and
-   *         {@link F#isZero(org.apfloat.Apcomplex)}
-   */
-  public static Apfloat defaultApfloatZeroEpsilon(long precision) {
-    if (precision >= Apfloat.INFINITE) {
-      return Apfloat.ZERO;
-    }
-    long digits = Math.max(precision, ParserConfig.MACHINE_PRECISION);
-    return new Apfloat("1e-" + digits, digits);
-  }
-
-  /**
-   * Compute the default &quot;is zero&quot; tolerance for {@link Apfloat} /
    * {@link org.apfloat.Apcomplex} values using the working precision of this engine's
    * {@link #apfloatHelper()}.
    *
    * @return the default tolerance at {@code apfloatHelper().precision()}
-   * @see #defaultApfloatZeroEpsilon(long)
+   * @see ApfloatTolerance#defaultZeroEpsilon(long)
    */
   public Apfloat defaultApfloatZeroEpsilon() {
-    return defaultApfloatZeroEpsilon(apfloatHelper().precision());
+    return ApfloatTolerance.defaultZeroEpsilon(apfloatHelper().precision());
   }
 
   /**
@@ -7143,7 +7112,7 @@ public class EvalEngine implements Serializable {
       } else if (result instanceof ApcomplexNum) {
         org.apfloat.Apcomplex value = ((ApcomplexNum) result).apcomplexValue();
         if (Math.abs(value.scale()) <= Integer.MAX_VALUE) {
-          return ApcomplexNum.valueOf(ApcomplexNum.precisionOfParts(value, precision));
+          return ApcomplexNum.valueOf(ApfloatNumbers.precisionOfParts(value, precision));
         }
       }
     } catch (RuntimeException rex) {

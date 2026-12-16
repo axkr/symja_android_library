@@ -46,8 +46,8 @@ import org.hipparchus.optim.univariate.BrentOptimizer;
 import org.hipparchus.optim.univariate.SearchInterval;
 import org.hipparchus.optim.univariate.UnivariateObjectiveFunction;
 import org.hipparchus.optim.univariate.UnivariatePointValuePair;
-import org.hipparchus.random.RandomDataGenerator;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.RandomFunctions;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
@@ -2554,7 +2554,8 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
             true, // Is active CMA?
             10, //
             0, //
-            new RandomDataGenerator(), // Random generator
+            // the engine's generator, so that SeedRandom makes the search reproducible
+            RandomFunctions.randomDataGenerator(engine.getRandom()), //
             true, // Use Boundaries?
             null);
         PopulationSize populationSize = new PopulationSize(5);

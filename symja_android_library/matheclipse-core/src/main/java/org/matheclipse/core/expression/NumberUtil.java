@@ -680,16 +680,6 @@ public class NumberUtil {
     return x;
   }
 
-  /**
-   * Replacement of {@link org.apfloat.ApfloatMath#round(Apfloat, long, RoundingMode)} This is
-   * trivial implementation and poor performance.
-   */
-  public static BigInteger round(Apfloat apfloat, RoundingMode roundingMode) {
-    String s = apfloat.toString(true);
-    BigDecimal bigDecimal = new BigDecimal(s);
-    return bigDecimal.setScale(0, roundingMode).toBigInteger();
-  }
-
 
   public static int intValueExact(BigInteger bigInteger) {
     if (bigInteger.bitLength() <= 31) {

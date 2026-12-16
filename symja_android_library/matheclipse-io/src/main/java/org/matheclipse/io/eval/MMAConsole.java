@@ -112,6 +112,12 @@ public class MMAConsole {
     main(args);
   }
 
+  /** Bind the writers of the console to <code>System.out</code> and <code>System.err</code> again. */
+  /* package private */ static void resetWriters() {
+    stdout = new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8), true);
+    stderr = new PrintWriter(new OutputStreamWriter(System.err, StandardCharsets.UTF_8), true);
+  }
+
   public static void main(final String args[]) {
     Locale.setDefault(Locale.US);
     // distinguish between lower- and uppercase identifiers

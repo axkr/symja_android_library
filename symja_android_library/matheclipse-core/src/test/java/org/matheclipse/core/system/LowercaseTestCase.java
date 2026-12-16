@@ -10471,6 +10471,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFindMinimumSeedRandom() {
+    // CMAES draws from the generator of the engine
+    check("findmin():=FindMinimum({(x-1)^2+(y+2)^2+Sin(3*x*y), -4<=x<=4 && -4<=y<=4}, "
+        + "{{x,0.5},{y,0.5}}, Method->\"CMAES\")", //
+        "");
+    check("(SeedRandom(7); res1=findmin(); SeedRandom(7); res2=findmin(); " //
+        + "{NumberQ(res1[[1]]), res1===res2})", //
+        "{True,True}");
+  }
+
+  @Test
   public void testFindMaximum() {
     // FindMaximum: Failed to converge to the requested accuracy or precision within 2 iterations.
     // WMA answers with the point reached, and the message
@@ -26788,6 +26799,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check("ImportString(\"3,4,6\\na,b,c\", \"Table\")", //
         "{{3,4,6},{a,b,c}}");
+    // cells separated by tabs may contain commas
+    check("ImportString(\"2.5\\t4\\nu\\tg(v,w)\", \"Table\")", //
+        "{{2.5,4},{u,g(v,w)}}");
+    // one column: the comma of a cell is no separator
+    check("ImportString(\"g(v,w)\\n7\", \"Table\")", //
+        "{{g(v,w)},{7}}");
+    check("ImportString(\"h(1,{2,3}),4\\n5,6\", \"Table\")", //
+        "{{h(1,{2,3}),4},{5,6}}");
+    // blank lines are skipped; one stray tab doesn't outweigh the commas
+    check("ImportString(\"1,2\\n\\n3,4\\t\\n5,6\", \"Table\")", //
+        "{{1,2},{3,4},{5,6}}");
     check("ImportString(\"3,4,6\\na,b,c\", \"Text\") // InputForm", //
         "\"3,4,6\\na,b,c\"");
     // "String" is the characters as they are

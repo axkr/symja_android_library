@@ -75,6 +75,8 @@ import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.external.apfloat.ApcomplexMathieuMath;
 import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApcomplexStruveMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
+import org.matheclipse.external.apfloat.ApfloatInverseGammaBetaMath;
 import org.matheclipse.external.apfloat.ApfloatMarcumMath;
 import org.matheclipse.external.apfloat.ApfloatOwenMath;
 import com.google.common.math.DoubleMath;
@@ -1141,14 +1143,14 @@ public class SpecialFunctions {
           if (precision == Apfloat.INFINITE) {
             precision = engine.getNumericPrecision();
           }
-          return F.num(marcumQ(m.apfloatValue(), a.apfloatValue(), b.apfloatValue(),
+          return F.num(ApfloatFunctions.marcumQ(m.apfloatValue(), a.apfloatValue(), b.apfloatValue(),
               b1 == null ? null : b1.apfloatValue(), precision));
         }
         if (isZeroMachineNumber(m, a, b) && (b1 == null || isZeroMachineNumber(m, a, b1))) {
           // far below the smallest machine number, without summing the series
           return F.CD0;
         }
-        return F.num(marcumQ(new Apfloat(m.getRealPart()), new Apfloat(a.getRealPart()),
+        return F.num(ApfloatFunctions.marcumQ(new Apfloat(m.getRealPart()), new Apfloat(a.getRealPart()),
             new Apfloat(b.getRealPart()), b1 == null ? null : new Apfloat(b1.getRealPart()), 20)
                 .doubleValue());
       } catch (ArithmeticException | ApfloatRuntimeException ex) {
@@ -1186,13 +1188,6 @@ public class SpecialFunctions {
     private static boolean isZeroMachineNumber(INum m, INum a, INum b) {
       return ApfloatMarcumMath.logUpperBound(m.getRealPart(), a.getRealPart(),
           b.getRealPart()) < LOG_ZERO_MACHINE_NUMBER;
-    }
-
-    private static Apfloat marcumQ(Apfloat m, Apfloat a, Apfloat b, Apfloat b1, long precision) {
-      if (b1 == null) {
-        return ApfloatMarcumMath.marcumQ(m, a, b, precision);
-      }
-      return ApfloatMarcumMath.marcumQ(m, a, b, b1, precision);
     }
 
     @Override
@@ -2017,7 +2012,7 @@ public class SpecialFunctions {
       try {
         if (engine.isArbitraryMode()) {
           long precision = engine.getNumericPrecision();
-          return F.num(InverseGammaBetaJS.invRegularizedBeta(((IReal) z1).apfloatValue(),
+          return F.num(ApfloatInverseGammaBetaMath.inverseBetaRegularized(((IReal) z1).apfloatValue(),
               ((IReal) z2).apfloatValue(), ((IReal) a).apfloatValue(), ((IReal) b).apfloatValue(),
               precision));
         }
@@ -2131,7 +2126,7 @@ public class SpecialFunctions {
       try {
         if (engine.isArbitraryMode()) {
           long precision = engine.getNumericPrecision();
-          return F.num(InverseGammaBetaJS.invRegularizedGamma(((IReal) a).apfloatValue(),
+          return F.num(ApfloatInverseGammaBetaMath.inverseGammaRegularized(((IReal) a).apfloatValue(),
               ((IReal) z1).apfloatValue(), ((IReal) z2).apfloatValue(), precision));
         }
         return F.num(InverseGammaBetaJS.invRegularizedGamma(((IReal) a).doubleValue(),

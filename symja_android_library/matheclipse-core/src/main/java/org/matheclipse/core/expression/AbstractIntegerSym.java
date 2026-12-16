@@ -39,6 +39,7 @@ import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
 import org.matheclipse.core.visit.IVisitorLong;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import com.google.common.math.BigIntegerMath;
 import com.google.common.math.IntMath;
 import com.google.common.math.LongMath;
@@ -697,7 +698,7 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
   @Override
   public Apcomplex apcomplexValue() {
     return new Apcomplex(
-        ApfloatNum.apfloatOf(toBigNumerator(), EvalEngine.getApfloat().precision()));
+        ApfloatNumbers.apfloatOf(toBigNumerator(), EvalEngine.getApfloat().precision()));
   }
 
   @Override

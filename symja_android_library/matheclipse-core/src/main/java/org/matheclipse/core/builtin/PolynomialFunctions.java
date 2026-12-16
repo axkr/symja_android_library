@@ -55,6 +55,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numbertheory.Primality;
 import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApcomplexOrthogonalPolynomialMath;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.polynomials.GroebnerBasisJAS;
@@ -239,7 +240,7 @@ public class PolynomialFunctions {
    * machine number whose value is beyond the double range.
    */
   private static IExpr guardedRecurrence(int n, INumber z, int first, boolean hermite) {
-    org.apfloat.FixedPrecisionApcomplexHelper h = LaguerreL.guardedArithmetic();
+    org.apfloat.FixedPrecisionApcomplexHelper h = ApfloatAccuracy.guardedArithmetic(LaguerreL.GUARD_DIGITS);
     org.apfloat.Apcomplex twoZ = h.multiply(LaguerreL.guarded(z), new org.apfloat.Apfloat(2));
     org.apfloat.Apcomplex previous = org.apfloat.Apcomplex.ONE;
     org.apfloat.Apcomplex current = first == 1 ? LaguerreL.guarded(z) : twoZ;
@@ -3680,15 +3681,9 @@ public class PolynomialFunctions {
     /** The digits beyond machine precision a recurrence beyond the double range runs with. */
     private static final long GUARD_DIGITS = 20;
 
-    /** Arithmetic with guard digits beyond machine precision, and rounding only. */
-    static org.apfloat.FixedPrecisionApcomplexHelper guardedArithmetic() {
-      return new org.apfloat.FixedPrecisionApcomplexHelper(
-          org.matheclipse.parser.client.ParserConfig.MACHINE_PRECISION + GUARD_DIGITS);
-    }
-
     /**
      * The exact value of a machine number (the binary number it is), or of an exact number, for
-     * {@link #guardedArithmetic()}.
+     * {@link ApfloatAccuracy#guardedArithmetic(long)}.
      */
     static org.apfloat.Apcomplex guarded(INumber number) {
       if (number instanceof org.matheclipse.core.expression.Num) {
@@ -3712,7 +3707,7 @@ public class PolynomialFunctions {
       return number.apcomplexValue();
     }
 
-    /** An exact rational number with the digits of {@link #guardedArithmetic()}. */
+    /** An exact rational number with the digits of {@link ApfloatAccuracy#guardedArithmetic(long)}. */
     private static org.apfloat.Apfloat guardedRational(
         org.matheclipse.core.interfaces.IRational number) {
       final long precision =
@@ -3735,7 +3730,7 @@ public class PolynomialFunctions {
      * beyond the double range.
      */
     private static IExpr guardedLaguerreL(int degree, INumber l, INumber z) {
-      org.apfloat.FixedPrecisionApcomplexHelper h = guardedArithmetic();
+      org.apfloat.FixedPrecisionApcomplexHelper h = ApfloatAccuracy.guardedArithmetic(LaguerreL.GUARD_DIGITS);
       org.apfloat.Apcomplex a = guarded(l);
       org.apfloat.Apcomplex x = guarded(z);
       org.apfloat.Apcomplex aMinusX = h.subtract(a, x);

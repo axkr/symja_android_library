@@ -9,7 +9,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Random;
-import java.util.concurrent.ThreadLocalRandom;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.Predicates;
@@ -280,9 +279,6 @@ public final class SymbolicPolynomialRing implements RingFactory<SymbolicPolynom
 
   /** The constant exponent vector 0 for this ring. */
   public final ExpVectorSymbolic evzero;
-
-  /** A default random sequence generator. */
-  protected static final ThreadLocalRandom random = ThreadLocalRandom.current();
 
   /** Indicator if this ring is a field. */
   protected int isField = -1; // initially unknown

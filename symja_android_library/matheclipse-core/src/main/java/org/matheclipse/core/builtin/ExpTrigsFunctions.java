@@ -40,6 +40,7 @@ import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
 import org.apfloat.FixedPrecisionApfloatHelper;
 import org.matheclipse.external.apfloat.ApcomplexTrigMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
 import org.matheclipse.external.apfloat.ApfloatTrigMath;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.util.FastMath;
@@ -457,7 +458,7 @@ public class ExpTrigsFunctions {
         return F.complexNum(ApcomplexMath.acos(new Apcomplex(arg1)));
       }
       return F.num(
-          ApfloatNum.inverseCircular(arg1, true, EvalEngine.getApfloat(arg1.precision())));
+          ApfloatFunctions.inverseCircular(arg1, true, EvalEngine.getApfloat(arg1.precision())));
     }
 
     @Override
@@ -564,12 +565,6 @@ public class ExpTrigsFunctions {
     return z.add(z.subtract(Complex.ONE).sqrt().multiply(z.add(Complex.ONE).sqrt())).log();
   }
 
-  private static Apcomplex arcCosh(Apcomplex z) {
-    Apcomplex one = new Apfloat(1, z.precision());
-    return ApcomplexMath
-        .log(z.add(ApcomplexMath.sqrt(z.subtract(one)).multiply(ApcomplexMath.sqrt(z.add(one)))));
-  }
-
   /**
    * <code>ArcCosh(x)</code> for real <code>x</code>, split at the branch points so that no signed
    * zero of a complex intermediate decides the side of the cut.
@@ -620,7 +615,7 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ApcomplexArg(Apcomplex arg1) {
-      return F.complexNum(arcCosh(arg1));
+      return F.complexNum(ApfloatFunctions.arcCosh(arg1));
     }
 
     @Override
@@ -1258,7 +1253,7 @@ public class ExpTrigsFunctions {
         return F.complexNum(ApcomplexMath.asin(new Apcomplex(arg1)));
       }
       return F.num(
-          ApfloatNum.inverseCircular(arg1, false, EvalEngine.getApfloat(arg1.precision())));
+          ApfloatFunctions.inverseCircular(arg1, false, EvalEngine.getApfloat(arg1.precision())));
     }
 
     @Override
