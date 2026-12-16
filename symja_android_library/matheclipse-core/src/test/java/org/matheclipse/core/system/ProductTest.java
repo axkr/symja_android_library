@@ -703,4 +703,24 @@ public class ProductTest extends ExprEvaluatorTestCase {
     check("w = 20; NSum(1/(2^k+1), {k, 0, Infinity}, WorkingPrecision -> w + 5)", //
         "1.26449978034844420919132");
   }
+
+  @Test
+  public void testInfiniteProductOfQFactors() {
+    // a product of convergent q-factors is the product of their q-Pochhammer symbols
+    check("Product((1 - y^k)*(1 + y^(3*k)), {k, 1, Infinity})", //
+        "QPochhammer(y,y)*QPochhammer(-y^3,y^3)");
+    check("Product((1 + (1/5)^k)*(1 - (1/7)^k), {k, 2, Infinity})", //
+        "QPochhammer(-1/25,1/5)*QPochhammer(1/49,1/7)");
+    // the factor of k == 0 is 0
+    check("Product((1 + y^k)*(1 - y^(3*k)), {k, 0, Infinity})", //
+        "0");
+    // a symbolic number of factors may be 0, the empty product is 1
+    check("Product((1 - y^k), {k, 0, n})", //
+        "QPochhammer(1,y,1+n)");
+    check("Product((1 - y^k), {k, 0, n}) /. n -> -1", //
+        "1");
+    // a factor which doesn't converge
+    check("Product((1 + y^k)*(1 + 3^k), {k, 1, Infinity})", //
+        "Product((1+3^k)*(1+y^k),{k,1,Infinity})");
+  }
 }

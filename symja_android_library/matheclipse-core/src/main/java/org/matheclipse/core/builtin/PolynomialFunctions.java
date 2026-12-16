@@ -1915,6 +1915,45 @@ public class PolynomialFunctions {
       return term.isExponentialIn(form);
     }
 
+    /**
+     * The degree in the variable <code>x</code> of a product or power of polynomials in
+     * <code>x</code>, computed from the degrees of the factors.
+     *
+     * @return <code>-1</code> if a factor has no non-negative integer degree, for example the zero
+     *         polynomial
+     */
+    private static long productDegree(IExpr expr, IExpr x, EvalEngine engine) {
+      if (expr.equals(x)) {
+        return 1L;
+      }
+      if (expr.isFree(x)) {
+        return expr.isZero() ? -1L : 0L;
+      }
+      if (expr.isTimes()) {
+        long degree = 0L;
+        for (IExpr factor : (IAST) expr) {
+          long factorDegree = productDegree(factor, x, engine);
+          if (factorDegree < 0L || degree > Long.MAX_VALUE - factorDegree) {
+            return -1L;
+          }
+          degree += factorDegree;
+        }
+        return degree;
+      }
+      if (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isPositive()) {
+        long exponent = expr.exponent().toLongDefault();
+        long baseDegree = productDegree(expr.base(), x, engine);
+        if (exponent <= 0L || baseDegree < 0L
+            || (baseDegree > 0L && exponent > Long.MAX_VALUE / baseDegree)) {
+          return -1L;
+        }
+        return baseDegree * exponent;
+      }
+      IExpr degree = engine.evaluate(F.Exponent(expr, x));
+      long value = degree.isInteger() ? degree.toLongDefault() : -1L;
+      return value == Config.INVALID_LONG ? -1L : value;
+    }
+
     private static IExpr powerExponent(IAST powerAST, final IExpr form,
         final IPatternMatcher matcher, EvalEngine engine) {
       if (matcher.test(powerAST.base(), engine)) {
@@ -1969,6 +2008,15 @@ public class PolynomialFunctions {
       if (ast.isAST3()) {
         final IExpr arg3 = engine.evaluate(ast.arg3());
         sym = arg3;
+      }
+      if (sym == S.Max && form.isVariable() && (ast.arg1().isTimes() || ast.arg1().isPower())
+          && ast.arg1().isPolynomial(F.list(form))) {
+        // the degree of a product is the sum of the degrees of its factors, the product isn't
+        // expanded
+        long degree = productDegree(ast.arg1(), form, engine);
+        if (degree >= 0L) {
+          return F.ZZ(degree);
+        }
       }
       Set<IExpr> collector = new TreeSet<IExpr>();
 

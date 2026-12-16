@@ -862,7 +862,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
         // an association evaluates to a copy which isn't equal to it
         if (bound.isNumber() || bound.isListOrAssociation() || bound.isAST(S.Association)
             || (bound.isAtom() && !bound.isSymbol())
-            || !bound.isFree(x -> outerVariables.contains(x), true)) {
+            // exists() compares the arguments only: contains() also matches the head List, so a
+            // bound with a list in it like f({1,1}) looked like it depended on an outer variable
+            || !bound.isFree(x -> outerVariables.exists(v -> v.equals(x)), true)) {
           continue;
         }
         IExpr value = outerVariables.isEmpty() ? engine.evaluate(bound)

@@ -7223,6 +7223,11 @@ public class EvalEngine implements Serializable {
           // the association again: the pre-evaluation would never end
           continue;
         }
+        if (oldSymbol == S.List) {
+          // a list has no side effects, and the parameter list of Function({p}, body) must stay a
+          // list: with a replaced head the function binds nothing and gives its body unchanged
+          continue;
+        }
         ISymbol newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
         variablesMap.put(oldSymbol, newSymbol);
         dummyVariablesMap.put(newSymbol, oldSymbol);

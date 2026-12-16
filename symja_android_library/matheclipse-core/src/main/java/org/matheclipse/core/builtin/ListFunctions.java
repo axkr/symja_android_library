@@ -2282,6 +2282,16 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
+      if (argSize == 1) {
+        if (ast.arg1().isAST() && !ast.arg1().isAssociation()) {
+          // nothing is removed: the sorted elements without duplicates, with the same head
+          final IAST arg1 = (IAST) ast.arg1();
+          final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
+          return complement(arg1.head(), arg1, F.headAST0(arg1.head()),
+              new Comparators.SameTestComparator(test));
+        }
+        return F.NIL;
+      }
       if (ast.arg1().isASTOrAssociation() && ast.arg2().isASTOrAssociation()) {
         final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
         SameTestComparator sameTest = new Comparators.SameTestComparator(test);
@@ -2317,7 +2327,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
+      return ARGS_1_INFINITY;
     }
 
     public static IAST complement(IExpr head, final IAST arg1, IAST arg2,
@@ -10667,6 +10677,10 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
+      if (argSize == 0) {
+        // the union of no lists is empty, Union@@{} is {}
+        return F.CEmptyList;
+      }
       if (argSize > 0) {
         // a Dataset gives a Dataset back - see IASTDataset#onDatasetRows, which takes the rows of
         // every dataset argument so that Union[dataset1, dataset2] works as well as Union[dataset]
@@ -10708,7 +10722,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
 
     @Override

@@ -8945,6 +8945,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testExponent() {
+    // a product of polynomials isn't expanded
+    check("Exponent(Product((2 + x^j)^(30*j), {j, 1, 30}), x)", //
+        "283650");
+    check("Exponent((1 + x^3)^4*(x + b)*c, x)", //
+        "13");
     check("Exponent(1 + x^(-2) + a*x^(-42), x, List)", //
         "{-42,-2,0}");
     check("Exponent(c*x^(-2)+a+b*x,x,-2)", //
@@ -45347,6 +45352,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testUnion() {
+    // the union of no lists
+    check("Union()", //
+        "{}");
+    check("Apply(Union, {})", //
+        "{}");
+    // nothing removed from one list
+    check("Complement({4,2,4,1})", //
+        "{1,2,4}");
+    check("Complement(h(4,2,4,1))", //
+        "h(1,2,4)");
     check("Union({1},{2})", "{1,2}");
     check("Union({1,2,2,4},{2,3,4,5})", "{1,2,3,4,5}");
 

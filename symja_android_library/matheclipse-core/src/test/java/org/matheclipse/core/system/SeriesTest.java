@@ -607,6 +607,14 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSeriesCoefficient() {
+    // the products and powers of a polynomial are truncated at the requested degree
+    check("SeriesCoefficient(Product((1 - x^j)^(25*j), {j, 1, 25}), {x, 0, 9})", //
+        "-13225");
+    check("SeriesCoefficient((1 + a*x)^4*(3 + x^2)^30, {x, 0, 2})", //
+        "2058911320946490+1235346792567894*a^2");
+    // a factor free of x isn't multiplied out
+    check("SeriesCoefficient((c + d)^3*x^2*(1 + x)^7, {x, 0, 3})", //
+        "7*(c+d)^3");
     check("SeriesCoefficient(SeriesData(x, c, Table(i^2, {i, 10}), 7, 17, 3), 14/3)", //
         "64");
     check("SeriesCoefficient(SeriesData(x, c, Table(i^2, {i, 10}), 7, 17, 3), 6/3)", //

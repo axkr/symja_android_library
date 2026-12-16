@@ -3163,6 +3163,35 @@ public class SeriesFunctions {
     }
 
     /**
+     * The coefficient of <code>x^n</code> in the polynomial <code>polynomial</code> in
+     * <code>x</code>, computed with truncated products and powers. A compound subexpression free of
+     * <code>x</code>, like <code>(a+b)^3</code> or <code>Sqrt(2)</code>, is a single coefficient,
+     * which isn't multiplied out.
+     *
+     * @return {@link F#NIL} if the computation takes too long
+     */
+    private static @AllowNIL IExpr truncatedPolynomialCoefficient(IExpr polynomial, IExpr x,
+        long n, EvalEngine engine) {
+      final java.util.Map<IExpr, IExpr> opaque = new HashMap<IExpr, IExpr>();
+      final java.util.Map<IExpr, IExpr> back = new HashMap<IExpr, IExpr>();
+      IExpr replaced = polynomial.replaceAll(e -> {
+        if (e.isAST() && e.isFree(x)) {
+          return opaque.computeIfAbsent(e, key -> {
+            ISymbol dummy = F.Dummy("c" + opaque.size() + "$");
+            back.put(dummy, key);
+            return dummy;
+          });
+        }
+        return F.NIL;
+      }).orElse(polynomial);
+      IExpr coefficient = polynomialCoefficient(replaced, x, n, engine);
+      if (coefficient.isNIL() || back.isEmpty()) {
+        return coefficient;
+      }
+      return engine.evaluate(F.subst(coefficient, back));
+    }
+
+    /**
      * <code>SeriesCoefficient(polynomial, {x1,0,n1}, {x2,0,n2},...)</code> for a polynomial in the
      * distinct variables <code>x1, x2,...</code> and integer orders: the coefficient of
      * <code>x1^n1*x2^n2*...</code>. Products and powers are computed with every term dropped whose
@@ -3581,6 +3610,14 @@ public class SeriesFunctions {
         return F.Piecewise(F.list(F.list(function, F.Equal(n, F.C0))), F.C0);
       }
 
+      if (n.isInteger() && x0.isZero() && function.isPolynomial(x)) {
+        // the products and powers of a polynomial are truncated at the degree n, the expanded
+        // polynomial can be much larger: Product((1-x^k)^(20*k), {k,1,20})
+        IExpr truncatedCoeff = truncatedPolynomialCoefficient(function, x, n.toLongDefault(), engine);
+        if (truncatedCoeff.isPresent()) {
+          return truncatedCoeff;
+        }
+      }
       if (n.isInteger() && x0.isZero()) {
         // one coefficient of a rational function: power series division, no partial fractions
         IExpr divisionCoeff =
