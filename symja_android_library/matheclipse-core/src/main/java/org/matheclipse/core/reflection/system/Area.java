@@ -92,6 +92,98 @@ public class Area extends AbstractFunctionOptionEvaluator {
   }
 
 
+  /**
+   * The area of the union, the difference or the intersection of two regions in the plane: by
+   * inclusion and exclusion from the area of their intersection, and for the intersection of two
+   * disks from the lens they have in common.
+   *
+   * @return {@link F#NIL} if the region has another form or an area stays unevaluated
+   */
+  private static IExpr twoRegionArea(IAST region, EvalEngine engine) {
+    if (!region.isAST(S.BooleanRegion, 3) || !region.second().isList()
+        || region.second().argSize() != 2 || !region.first().isAST(S.Function, 2)) {
+      return F.NIL;
+    }
+    IExpr body = region.first().first();
+    IExpr r1 = region.second().first();
+    IExpr r2 = region.second().second();
+    boolean union = body.equals(F.Or(F.Slot1, F.Slot2));
+    boolean difference = body.equals(F.And(F.Slot1, F.Not(F.Slot2)));
+    if (body.equals(F.And(F.Slot1, F.Slot2))) {
+      return lensArea(r1, r2, engine);
+    }
+    if (!union && !difference) {
+      return F.NIL;
+    }
+    IExpr a1 = engine.evaluate(F.Area(r1));
+    IExpr a2 = union ? engine.evaluate(F.Area(r2)) : F.C0;
+    IExpr common = engine.evaluate(F.Area(F.binaryAST2(S.RegionIntersection, r1, r2)));
+    if (!a1.isFree(S.Area) || !a2.isFree(S.Area) || !common.isFree(S.Area)
+        || a1 == S.Undefined || a2 == S.Undefined || common == S.Undefined) {
+      return F.NIL;
+    }
+    return engine.evaluate(F.Subtract(F.Plus(a1, a2), common));
+  }
+
+  /**
+   * The area of the intersection of two disks with radii <code>r1, r2</code> and centers at the
+   * distance <code>d</code>: <code>0</code> if they don't overlap, the smaller disk if it lies in
+   * the larger one, else the lens
+   * <code>r1^2*ArcCos((d^2+r1^2-r2^2)/(2*d*r1)) + r2^2*ArcCos((d^2+r2^2-r1^2)/(2*d*r2))
+   * - Sqrt((r1+r2-d)*(d+r1-r2)*(d-r1+r2)*(d+r1+r2))/2</code>.
+   *
+   * @return {@link F#NIL} unless both regions are round disks with numeric data in the plane
+   */
+  private static IExpr lensArea(IExpr r1, IExpr r2, EvalEngine engine) {
+    IExpr[] disk1 = roundDisk(r1);
+    IExpr[] disk2 = roundDisk(r2);
+    if (disk1 == null || disk2 == null) {
+      return F.NIL;
+    }
+    IExpr c1 = disk1[0];
+    IExpr c2 = disk2[0];
+    IExpr a = disk1[1];
+    IExpr b = disk2[1];
+    IExpr d = engine.evaluate(F.Sqrt(F.Total(F.Sqr(F.Subtract(c1, c2)))));
+    if (!d.isRealResult() || !a.isRealResult() || !b.isRealResult()) {
+      return F.NIL;
+    }
+    if (engine.evalTrue(F.GreaterEqual(d, F.Plus(a, b)))) {
+      return F.C0;
+    }
+    if (engine.evalTrue(F.LessEqual(d, F.Abs(F.Subtract(a, b))))) {
+      return engine.evaluate(F.Times(S.Pi, F.Sqr(F.Min(a, b))));
+    }
+    IExpr d2 = F.Sqr(d);
+    IExpr lens = F.Plus(
+        F.Times(F.Sqr(a),
+            F.ArcCos(F.Divide(F.Plus(d2, F.Sqr(a), F.Negate(F.Sqr(b))), F.Times(F.C2, d, a)))),
+        F.Times(F.Sqr(b),
+            F.ArcCos(F.Divide(F.Plus(d2, F.Sqr(b), F.Negate(F.Sqr(a))), F.Times(F.C2, d, b)))),
+        F.Times(F.CN1D2, F.Sqrt(F.Times(F.Plus(F.Negate(d), a, b), F.Plus(d, a, F.Negate(b)),
+            F.Plus(d, F.Negate(a), b), F.Plus(d, a, b)))));
+    return engine.evaluate(lens);
+  }
+
+  /**
+   * The center and the radius of a round disk in the plane, <code>Disk(c, r)</code> or a
+   * two dimensional <code>Ball(c, r)</code>.
+   *
+   * @return <code>null</code> for another region
+   */
+  private static IExpr[] roundDisk(IExpr region) {
+    if (!region.isAST(S.Disk) && !region.isAST(S.Ball)) {
+      return null;
+    }
+    IAST disk = (IAST) region;
+    IExpr center = disk.argSize() >= 1 ? disk.arg1() : F.List(F.C0, F.C0);
+    IExpr radius = disk.argSize() >= 2 ? disk.arg2() : F.C1;
+    if (!center.isList2() || radius.isList() || disk.argSize() > 2) {
+      return null;
+    }
+    return new IExpr[] {center, radius};
+  }
+
   /** How close to the plane a corner has to be to count as lying on it. */
   private static final double PLANE_TOLERANCE = 1.0e-12;
 
@@ -543,7 +635,11 @@ public class Area extends AbstractFunctionOptionEvaluator {
     switch (headID) {
       case ID.BooleanRegion: {
         IExpr withHole = BooleanRegions.holeMeasure(geoForm, engine);
-        return withHole.isPresent() ? withHole : booleanRegion(geoForm, engine);
+        if (withHole.isPresent()) {
+          return withHole;
+        }
+        IExpr twoRegions = twoRegionArea(geoForm, engine);
+        return twoRegions.isPresent() ? twoRegions : booleanRegion(geoForm, engine);
       }
       // CPD-OFF per-measure dispatch over region heads
       case ID.Disk:

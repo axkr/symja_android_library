@@ -360,10 +360,13 @@ public class ZTransformTest extends ExprEvaluatorTestCase {
   public void testInverseZTransformIrrationalPoles() {
     // quadratic denominators without rational roots
     check("InverseZTransform(ZTransform(2^n*Cos(n*Pi/3)+n^2,n,z),z,n)", //
-        "(1-I*Sqrt(3))^n/2+(1+I*Sqrt(3))^n/2+n^2");
+        "n^2+2^n*Cos(1/3*n*Pi)");
     check("InverseZTransform(z/(z^2-2),z,n)", //
         "2^(-3/2+n/2)-(-Sqrt(2))^n/(2*Sqrt(2))");
     check("InverseZTransform(3*z/(2*z^2+z+1),z,n)", //
-        "(I*3*(-1/4-I*1/4*Sqrt(7))^n)/Sqrt(7)+(-I*3*(-1/4+I*1/4*Sqrt(7))^n)/Sqrt(7)");
+        "(3*2^(1-n/2)*Sin(n*(Pi-ArcTan(Sqrt(7)))))/Sqrt(7)");
+    // conjugate complex poles in the real form
+    check("InverseZTransform(z/(z^2+1),z,n)", //
+        "Sin(1/2*n*Pi)");
   }
 }

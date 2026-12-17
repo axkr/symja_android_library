@@ -90,7 +90,7 @@ public class SeriesCompositionTest extends ExprEvaluatorTestCase {
   @Test
   public void testPowersOfOrderTerm() {
     check("O(x)^(-2)", //
-        "1/O(x)^2");
+        "O(x)^(-2)");
     check("O(x)^(1/3)", //
         "O(x)^(1/3)");
     check("O(x,Infinity)", //

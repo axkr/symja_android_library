@@ -3962,10 +3962,18 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return x.isAST(S.Gamma) && n <= 0 && -n < MAX_EXPINTEGRAL_ORDER;
   }
 
+  /** <code>Gamma(a, u)</code> with a rational, non-integer <code>a</code>. */
+  private static boolean isFractionalIncompleteGamma(IExpr x) {
+    return x.isAST(S.Gamma, 3) && x.first().isRational() && !x.first().isInteger();
+  }
+
   /**
    * Each exponential integral whose argument <code>u</code> tends to 0 as <code>E_n(u) ==
    * (-u)^(n-1)/(n-1)!*(PolyGamma(0,n) - Log(u)) - Sum((-u)^k/((k-n+1)*k!), k != n-1)</code> with
-   * the powers up to <code>n + terms</code>.
+   * the powers up to <code>n + terms</code>. An incomplete <code>Gamma(a, u)</code> with a rational,
+   * non-integer <code>a</code> is written as
+   * <code>Gamma(a) - Sum((-1)^k*u^(a+k)/(k!*(a+k)))</code>, which holds on the principal branch of
+   * <code>u^a</code>, so on both sides of the point.
    *
    * @return {@link F#NIL} if there is no such exponential integral
    */
@@ -3975,12 +3983,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     final IExpr point = rule.arg2();
     // replaceAll() is NIL if nothing was replaced: the same limit is not asked again
     IExpr result = expr.replaceAll(x -> {
-      if (!isIntegerExpIntegral(x) || x.second().isFree(symbol, true)) {
+      if (!(isIntegerExpIntegral(x) || isFractionalIncompleteGamma(x))
+          || x.second().isFree(symbol, true)) {
         return F.NIL;
       }
       final IExpr u = x.second();
       if (!engine.evalQuiet(F.subst(u, symbol, point)).isZero()) {
         return F.NIL;
+      }
+      if (isFractionalIncompleteGamma(x)) {
+        return org.matheclipse.core.builtin.SeriesFunctions
+            .incompleteGammaSum((IRational) x.first(), u, terms);
       }
       int n = x.isAST(S.ExpIntegralE) ? x.first().toIntDefault() : 1 - x.first().toIntDefault();
       IASTAppendable sum = F.PlusAlloc(n + terms + 2);
@@ -4002,7 +4015,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // Gamma(-m, u) == u^(-m)*E_(m+1)(u)
       return F.Times(F.Power(u, F.ZZ(1 - n)), sum);
     });
-    return result.isPresent() ? engine.evalQuiet(result) : F.NIL;
+    if (result.isNIL()) {
+      return F.NIL;
+    }
+    if (expr.has(Limit::isFractionalIncompleteGamma, true)) {
+      // the powers u^(a+k) multiplied out, so that they cancel against the powers of u around them
+      return engine.evalQuiet(F.Expand(result));
+    }
+    return engine.evalQuiet(result);
   }
 
   private static IExpr powerLimit(final IAST powerAST, LimitData data, EvalEngine engine) {
@@ -6649,8 +6669,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
 
       // ExpIntegralE(n, u) and Gamma(-n, u) with u -> 0: their logarithm and pole written out, the
-      // rest by the power series. The limit is used if two lengths of the series agree
-      if (rule.arg1().isSymbol() && arg1.has(x -> isIntegerExpIntegral(x), true)) {
+      // rest by the power series, and Gamma(a, u) for a non-integer a by its Puiseux series. The
+      // limit is used if two lengths of the series agree
+      if (rule.arg1().isSymbol()
+          && arg1.has(x -> isIntegerExpIntegral(x) || isFractionalIncompleteGamma(x), true)) {
         IExpr shorter = expIntegralsAtZero(arg1, rule, 6, engine);
         if (shorter.isPresent()) {
           IExpr first = engine.evalQuiet(F.Limit(shorter, rule, F.Rule(S.Direction, directionOption)));

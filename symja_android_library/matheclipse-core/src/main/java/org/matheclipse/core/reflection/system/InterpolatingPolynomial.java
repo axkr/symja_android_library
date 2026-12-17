@@ -322,6 +322,10 @@ public class InterpolatingPolynomial extends AbstractEvaluator {
             yv[i] = list.get(i + 1);
           }
         }
+        if (n == 1) {
+          // one node: the constant polynomial
+          return yv[0];
+        }
         try {
           IExpr[] c = new IExpr[n - 1];
           System.arraycopy(xv, 0, c, 0, c.length);

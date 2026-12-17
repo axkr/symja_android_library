@@ -13,6 +13,13 @@ public class RSolveGeneralSolutionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSecondOrderInitialConditionsExact() {
+    // the solution has no free constant left after the initial conditions
+    check("RSolve({a(n+2)==9*a(n)+n^2,a(0)==0,a(1)==-5},a(n),n)", //
+        "{{a(n)->1/64*(-5+53*(-3)^n-16*3^(1+n)-4*n-8*n^2)}}");
+  }
+
+  @Test
   public void testSecondOrderTiedConstants() {
     check("RSolve((n+2)*a(n+2)-(2*n+5)*a(n+1)+(n+3)*a(n)==0,a(n),n)", //
         "{{a(n)->C(1)-2/3*C(2)+1/2*n*C(2)+1/6*n^2*C(2)}}");

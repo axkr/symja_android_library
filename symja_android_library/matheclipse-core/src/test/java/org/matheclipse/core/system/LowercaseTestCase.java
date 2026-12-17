@@ -1390,6 +1390,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArgMax() {
+    // several variables
+    check("ArgMax(-x^2-y^2+6*y,{x,y})", //
+        "{0,3}");
     check("ArgMax(x*10-x^2 , x)", //
         "5");
     check("Maximize(-2*x^2 - 3*x + 5, x)", //
@@ -1400,6 +1403,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArgMin() {
+    // several variables
+    check("ArgMin(x^2+y^2+4*x-2*y,{x,y})", //
+        "{-2,1}");
+    check("ArgMin(x^2-6*x,{x})", //
+        "{3}");
     check("ArgMin(x*10+x^2 , x)", //
         "-5");
     check("Minimize(2*x^2 - 3*x + 5, x)", //
@@ -2837,6 +2845,24 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCases() {
+    // an atom is the expression at level 0
+    check("Cases(42,_Integer,All)", //
+        "{42}");
+    check("Cases(42,_Integer,{0})", //
+        "{42}");
+    check("Cases(42,_Integer)", //
+        "{}");
+    check("Cases(42,_Integer,{1})", //
+        "{}");
+    check("Cases(z,z,{0,Infinity})", //
+        "{z}");
+    check("Cases(42,n_Integer:>n-1,{0})", //
+        "{41}");
+    // no results for the count 0
+    check("Cases({4,5,6},_Integer,All,0)", //
+        "{}");
+    check("Cases(42,_Integer,All,0)", //
+        "{}");
     // check(
     // " t : {__Integer} :> t^2", //
     // "(t:{__Integer}):>t^2");
@@ -5902,6 +5928,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testDeleteCases() {
+    // an atom at level 0 is deleted itself
+    check("g(DeleteCases(42,_Integer,All))", //
+        "g()");
+    check("DeleteCases(42,_String,All)", //
+        "42");
+    check("DeleteCases(42,_Integer)", //
+        "42");
+    check("DeleteCases(42,_Integer,{1})", //
+        "42");
+    check("DeleteCases(42,_Integer,All,0)", //
+        "42");
     // every argument deleted: the head without arguments
     check("DeleteCases(p+q, p|q)", //
         "0");
@@ -9161,6 +9198,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testExtract() {
+    // an atom has only the empty position, the whole expression
+    check("Extract(42, {{}})", //
+        "{42}");
+    check("Extract(42, {})", //
+        "{}");
+    check("Extract(g(x), {})", //
+        "{}");
+    check("Extract(42, {{}, {}}, Hold)", //
+        "{Hold(42),Hold(42)}");
+    check("Extract(42, {{1}})", //
+        "Extract(42,{{1}})");
     // an invalid position leaves Extract unevaluated, with the message of Extract
     check("Extract({1, 2}, {3})", //
         "Extract({1,2},{3})");
@@ -25158,6 +25206,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testExportStringRawJSON() {
+    // fractions beyond the range of machine numbers
+    check("ExportString({10^400/3,-1/10^400},\"RawJSON\")", //
+        "[3.3333333333333333e399,-1e-400]");
     // a machine real keeps all its digits, an empty list is an array
     check("ExportString(<|\"a\"->-793.5139858316926,\"b\"->{},\"c\"-><||>,\"d\"->2.5*^-20|>,\"RawJSON\")", //
         "{\"a\":-793.5139858316926,\"b\":[],\"c\":{},\"d\":2.5e-20}");
@@ -26503,6 +26554,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testHurwitzLerchPhi() {
+    // a negative integer order gives a rational function of z
+    check("HurwitzLerchPhi(z,-1,a)", //
+        "(a+z-a*z)/(1-z)^2");
+    check("HurwitzLerchPhi(1/2,-2,1/3)", //
+        "68/9");
     check("HurwitzLerchPhi(-1,1,1)", //
         "Log(2)");
     check("HurwitzLerchPhi(-1,-1,1)", //
@@ -27461,6 +27517,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testInterpolatingPolynomial() {
+    // one node: the constant polynomial
+    check("InterpolatingPolynomial({{2,5/3}},x)", //
+        "5/3");
+    check("InterpolatingPolynomial({4},x)", //
+        "4");
     check("InterpolatingPolynomial( {{0.1,0.3}, {0.5,0.6},  {1,-0.2},  {2.0,3.0}},x)", //
         "0.3+(0.75+(-2.61111+3.05848*(-1+x))*(-0.5+x))*(-0.1+x)");
     check("InterpolatingPolynomial( {{0.1,0.3}, {0.5,0.6},  {1,-0.2},  {2.0,3.0}},0.75)", //
@@ -28665,6 +28726,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testLevel() {
+    // an atom is the expression at level 0
+    check("Level(42,{0})", //
+        "{42}");
+    check("Level(42,All)", //
+        "{42}");
+    check("Level(42,1)", //
+        "{}");
+    check("Level(42,{0},h)", //
+        "h(42)");
     check("Level(x, -1)", //
         "{}");
     check("Level(x, 0)", //

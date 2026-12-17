@@ -2464,7 +2464,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   private static int productBound(IAST timesAST, java.util.List<ASTSeriesData> factors, int shift,
       IExpr x, IExpr x0, int n, int pDen) {
     IRational q = F.ZZ(shift);
-    IRational restOrder = null;
+    java.util.List<ASTSeriesData> rest = new java.util.ArrayList<>();
     for (int i = 0; i < factors.size(); i++) {
       IExpr factor = timesAST.get(i + 1);
       if (factor.equals(x)) {
@@ -2485,7 +2485,14 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
       q = q.add(F.QQ(lead, series.puiseuxDenominator()));
       // the factor divided by its leading power, which starts with x^0
-      IRational order = truncation(series.shift(-lead), n);
+      rest.add(series.shift(-lead));
+    }
+    // a pole x^q with q < 0 lowers the order of the product: the rest is needed to the order n-q,
+    // as far as its series was computed; the end of x^q below caps the end of the product
+    int restN = q.isNegative() ? n + q.negate().ceilFraction().toIntDefault(0) : n;
+    IRational restOrder = null;
+    for (ASTSeriesData series : rest) {
+      IRational order = truncation(series, restN);
       if (restOrder == null || order.isLT(restOrder)) {
         restOrder = order;
       }

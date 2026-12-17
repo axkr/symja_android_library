@@ -1756,6 +1756,24 @@ public class LimitTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testIncompleteGammaPuiseuxAtZero() {
+    check("Limit((Gamma(3/2)-Gamma(3/2,x))/x^(3/2),x->0)", //
+        "2/3");
+    // the poles cancel, the next term of the Puiseux series is the limit
+    check("Limit((Gamma(3/2)-Gamma(3/2,x))/x^(5/2)-2/(3*x),x->0)", //
+        "-2/5");
+    check("Limit(D(Hypergeometric1F1(1,5/2,x),x),x->0)", //
+        "2/5");
+  }
+
+  @Test
+  public void testNestedLimits() {
+    // the inner limit doesn't change the state of the outer one
+    check("Limit(Limit((Sin(x*y)-x*y)/(x^3*y^3),x->0),y->1)", //
+        "-1/6");
+  }
+
+  @Test
   public void testLimitInfinityBasePowers() {
     check("Limit(Infinity^x, x->0, Direction->\"FromAbove\")", //
         "Infinity");

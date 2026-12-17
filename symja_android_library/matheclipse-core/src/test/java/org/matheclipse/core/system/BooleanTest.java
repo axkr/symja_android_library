@@ -1199,6 +1199,9 @@ public class BooleanTest extends ExprEvaluatorTestCase {
         + "SatisfiabilityCount(!v2||(v1&&v3),{v1,v2,v3,w}),SatisfiabilityCount(True,{a,b}),"
         + "SatisfiabilityCount(False,{a,b}),SatisfiabilityCount(a||b)}", //
         "{2,4,10,4,0,3}");
+    // a variable listed twice counts once
+    check("SatisfiabilityCount(p,{p,q,q})", //
+        "2");
   }
 
   @Test

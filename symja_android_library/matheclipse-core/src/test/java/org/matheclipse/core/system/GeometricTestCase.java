@@ -599,6 +599,68 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testBoundingRegionMinDisk() {
+    // the circumcircle of an acute triangle
+    check("BoundingRegion({{1,1},{5,1},{2,4}},\"MinDisk\")", //
+        "Disk({3,2},Sqrt(5))");
+    // two points on a diameter, the others inside
+    check("BoundingRegion({{-3,0},{3,0},{0,1},{1,-1}},\"MinDisk\")", //
+        "Disk({0,0},3)");
+    // an obtuse triangle: the longest side is a diameter
+    check("BoundingRegion({{0,0},{8,0},{4,1}},\"MinDisk\")", //
+        "Disk({4,0},4)");
+    check("BoundingRegion({{1,2},{1,2},{1,2}},\"MinDisk\")", //
+        "Disk({1,2},0)");
+    check("BoundingRegion({{1,0,0},{-1,0,0},{0,1,0},{0,0,1/2}},\"MinBall\")", //
+        "Ball({0,0,0},1)");
+    check("BoundingRegion({{0.25,0},{2,1}},\"MinDisk\")", //
+        "Disk({1.125,0.5},1.00778)");
+    check("BoundingRegion({{1,2,3}},\"MinDisk\")", //
+        "BoundingRegion({{1,2,3}},MinDisk)");
+    check("BoundingRegion({{a,0},{1,1}},\"MinDisk\")", //
+        "BoundingRegion({{a,0},{1,1}},MinDisk)");
+  }
+
+  @Test
+  public void testRegionEqualMeshes() {
+    // the hull of the corners and of the corners with interior points
+    check("RegionEqual(ConvexHullMesh({{0,0},{4,0},{4,3},{0,3}}),"
+        + "ConvexHullMesh({{0,0},{4,0},{4,3},{0,3},{2,1},{1,2}}))", //
+        "True");
+    check("RegionEqual(ConvexHullMesh({{0,0},{4,0},{4,3},{0,3}}),Rectangle({0,0},{4,3}))", //
+        "True");
+    check("RegionEqual(ConvexHullMesh({{0,0},{4,0},{4,3},{0,3}}),Rectangle({0,0},{4,2}))", //
+        "False");
+    // a corner on a straight side isn't one
+    check("RegionEqual(Polygon({{0,0},{2,0},{4,0},{4,1},{0,1}}),Rectangle({0,0},{4,1}))", //
+        "True");
+    check("RegionEqual(ConvexHullMesh({{0,0,0},{2,0,0},{0,2,0},{0,0,2},{1/4,1/4,1/4}}),"
+        + "ConvexHullMesh({{0,0,0},{2,0,0},{0,2,0},{0,0,2}}))", //
+        "True");
+  }
+
+  @Test
+  public void testAreaOfTwoRegions() {
+    check("Area(RegionUnion(Rectangle({0,0},{3,2}),Rectangle({2,1},{5,4})))", //
+        "14");
+    check("Area(RegionDifference(Rectangle({0,0},{3,2}),Rectangle({2,1},{5,4})))", //
+        "5");
+    check("Area(RegionUnion(Rectangle({0,0},{1,1}),Rectangle({3,3},{4,5})))", //
+        "3");
+    // the lens of two disks
+    check("Area(RegionIntersection(Disk({0,0},2),Disk({2,0},2)))", //
+        "-2*Sqrt(3)+8/3*Pi");
+    check("Area(RegionUnion(Disk({0,0},2),Disk({2,0},2)))", //
+        "2*Sqrt(3)+16/3*Pi");
+    check("Area(RegionDifference(Disk({0,0},2),Disk({2,0},2)))", //
+        "2*Sqrt(3)+4/3*Pi");
+    check("Area(RegionIntersection(Disk({0,0},1),Disk({3,0},1)))", //
+        "0");
+    check("Area(RegionIntersection(Disk({0,0},5),Disk({1,1},2)))", //
+        "4*Pi");
+  }
+
+  @Test
   public void test2DPoints() {
     // 2D points should evaluate to a Rectangle
     check("BoundingRegion({{0, 0}, {1, 1}})", //

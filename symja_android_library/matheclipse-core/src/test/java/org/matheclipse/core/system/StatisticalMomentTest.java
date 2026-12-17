@@ -390,4 +390,16 @@ public class StatisticalMomentTest extends ExprEvaluatorTestCase {
     // super.tearDown();
     Config.SHORTEN_STRING_LENGTH = 80;
   }
+
+  @Test
+  public void testCentralMomentOwnFormulas() {
+    // invalid parameters stay unevaluated
+    check("CentralMoment(NormalDistribution(0,-1),2)", //
+        "CentralMoment(NormalDistribution(0,-1),2)");
+    // the formula with HurwitzLerchPhi of negative order
+    check("{CentralMoment(GeometricDistribution(3/4),2),CentralMoment(GeometricDistribution(3/4),3)}", //
+        "{4/9,20/27}");
+    check("CentralMoment(GeometricDistribution(p),2)", //
+        "(1-p)/p^2");
+  }
 }

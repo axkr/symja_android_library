@@ -160,6 +160,40 @@ public class SeriesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSeriesIncompleteGammaPuiseux() {
+    // Gamma(a,x) == Gamma(a) - Sum((-1)^k*x^(a+k)/(k!*(a+k))) for a non-integer a
+    check("Series(Gamma(5/2,x),{x,0,4})", //
+        "3/4*Sqrt(Pi)-2/5*x^(5/2)+2/7*x^(7/2)+O(x)^(9/2)");
+    check("Series(Gamma(-1/2,x),{x,0,2})", //
+        "2/Sqrt(x)-2*Sqrt(Pi)+2*Sqrt(x)-x^(3/2)/3+O(x)^(5/2)");
+    // divided by a high power: enough terms of the sum for the order
+    check("Series(Gamma(5/2,x)/x^4,{x,0,1})", //
+        "3/4*Sqrt(Pi)/x^4-2/(5*x^(3/2))+2/(7*Sqrt(x))-Sqrt(x)/9+O(x)^(3/2)");
+  }
+
+  @Test
+  public void testSeriesNegativeOrderTerm() {
+    // the O-term of a negative order isn't a reciprocal
+    check("Series((x^3+x^4+O(x)^5)/x^6,{x,0,1})", //
+        "1/x^3+1/x^2+O(x)^(-1)");
+    check("O(y)^(-3/2)", //
+        "O(y)^(-3/2)");
+    check("Series(Cos(x)/x^6,{x,0,-4})", //
+        "1/x^6-1/(2*x^4)+O(x)^(-3)");
+  }
+
+  @Test
+  public void testSeriesPuiseuxTimesPole() {
+    // the factor with the Puiseux powers is needed beyond the order n
+    check("Series((1+x^(5/2))/x^4,{x,0,1})", //
+        "1/x^4+1/x^(3/2)+O(x)^(3/2)");
+    check("Series((2-x^(9/2)+x^(11/2))/x^6,{x,0,0})", //
+        "2/x^6-1/x^(3/2)+1/Sqrt(x)+O(x)^(1/2)");
+    check("Series(Sin(Sqrt(x))/x^2,{x,0,1})", //
+        "1/x^(3/2)-1/(6*Sqrt(x))+Sqrt(x)/120+O(x)^(3/2)");
+  }
+
+  @Test
   public void testSeriesArc() {
     check("Series(ArcTan(x),  {x, I, 3})  // InputForm", //
         "Pi*Floor((Pi/2 - Arg(-I + x))/(2*Pi)) + SeriesData(x,I,{1/4*(Pi+I*2*Log(2)+(-2)*I*Log(-I+x)),1/4,I*1/16,-1/48},0,4,1)");

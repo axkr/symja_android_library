@@ -1669,7 +1669,32 @@ public class SpecialFunctions {
         // the term of the sum with k+a==0
         return F.CComplexInfinity;
       }
+      if (s.isInteger() && s.isNegative() && !z.isOne()) {
+        int m = ((IInteger) s).negate().toIntDefault();
+        if (m > 0 && m <= MAX_POLYLOG_ORDER) {
+          return negativeOrder(z, m, a);
+        }
+      }
       return numericFunction(ast, engine);
+    }
+
+    /** The highest order <code>m</code> of <code>HurwitzLerchPhi(z, -m, a)</code> in closed form. */
+    private static final int MAX_POLYLOG_ORDER = 64;
+
+    /**
+     * <code>HurwitzLerchPhi(z, -m, a)</code>, the sum of <code>z^k*(k+a)^m</code>: the binomial
+     * expansion of <code>(k+a)^m</code> gives
+     * <code>Sum(Binomial(m,j)*a^(m-j)*PolyLog(-j,z), {j,1,m}) + a^m/(1-z)</code>, a rational
+     * function of <code>z</code>.
+     */
+    private static IExpr negativeOrder(IExpr z, int m, IExpr a) {
+      IASTAppendable sum = F.PlusAlloc(m + 1);
+      sum.append(F.Times(F.Power(a, F.ZZ(m)), F.Power(F.Subtract(F.C1, z), F.CN1)));
+      for (int j = 1; j <= m; j++) {
+        sum.append(F.Times(F.Binomial(F.ZZ(m), F.ZZ(j)), F.Power(a, F.ZZ(m - j)),
+            F.PolyLog(F.ZZ(-j), z)));
+      }
+      return F.Together(sum);
     }
 
     /**

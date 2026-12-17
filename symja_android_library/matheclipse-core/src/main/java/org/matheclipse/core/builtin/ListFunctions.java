@@ -1933,7 +1933,8 @@ public final class ListFunctions {
             return IASTDataset.restoreDataset(
                 engine.evaluate(ast.setAtCopy(1, IASTDataset.normalizeDataset(arg1))));
           }
-          if (arg1.isASTOrAssociation()) {
+          if (arg1.isASTOrAssociation() || argSize >= 3) {
+            // an atom is the expression at level 0: Cases(7, _Integer, {0}) is {7}
             // the pattern may be computed, as in Alternatives @@ (HoldPattern[#[___]] & /@ heads);
             // a condition must not be evaluated outside of the pattern matcher
             IExpr pattern = ast.arg2();
@@ -1957,6 +1958,10 @@ public final class ListFunctions {
                   }
                 } else {
                   maximumResults = Validate.checkIntType(ast.setAtCopy(4, arg4), 4);
+                  if (maximumResults == 0) {
+                    // the functors count after the first result
+                    return F.CEmptyList;
+                  }
                 }
               }
               IASTAppendable result = F.ListAlloc(8);
@@ -3072,7 +3077,25 @@ public final class ListFunctions {
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       final IExpr arg1 = engine.evaluate(ast.arg1());
       if (isPlainAtom(arg1)) {
-        // an atom has no parts to delete
+        // an atom has no parts to delete; it is deleted itself if the levels include level 0
+        IAST spliced = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
+        if (spliced.argSize() >= 3 && !spliced.arg3().isRuleAST()
+            && (spliced.argSize() < 4 || !engine.evaluate(spliced.arg4()).isZero())) {
+          try {
+            final IPatternMatcher matcher = engine.evalPatternMatcher(spliced.arg2());
+            boolean[] matched = {false};
+            VisitorLevelSpecification level = new VisitorLevelSpecification(x -> {
+              matched[0] |= matcher.test(x);
+              return F.NIL;
+            }, engine.evaluate(spliced.arg3()), false, engine);
+            arg1.accept(level);
+            if (matched[0]) {
+              return F.Sequence();
+            }
+          } catch (final ValidateException ve) {
+            return Errors.printMessage(S.DeleteCases, ve, engine);
+          }
+        }
         return arg1;
       }
       if (arg1.isASTOrAssociation()) {
@@ -5811,7 +5834,15 @@ public final class ListFunctions {
 
         return resultList;
       }
-      return F.CEmptyList;
+      // an atom is the expression at level 0 and at level -1
+      IExpr head = (argSize == 3) ? ast.arg3() : S.List;
+      IASTAppendable resultList = F.ast(head, 1);
+      final VisitorLevelSpecification level = new VisitorLevelSpecification(x -> {
+        resultList.append(x);
+        return F.NIL;
+      }, ast.arg2(), includeHeads, engine);
+      ast.arg1().accept(level);
+      return resultList;
     }
 
     @Override

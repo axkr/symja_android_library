@@ -1189,6 +1189,9 @@ public class SumTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSumPiecewiseOverTheRange() {
+    // a symbolic range: no Gosper ratio of the Piecewise term
+    check("Sum(Piecewise({{k,k>=0}},0),{k,m,n})", //
+        "Sum(Piecewise({{k,k>=0}},0),{k,m,n})");
     // the condition holds for all k of the range
     check("Sum(PDF(PoissonDistribution(3/2),k),{k,0,Infinity})", //
         "1");

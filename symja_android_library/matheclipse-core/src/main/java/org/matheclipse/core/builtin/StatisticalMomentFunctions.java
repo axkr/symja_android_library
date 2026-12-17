@@ -308,8 +308,9 @@ public class StatisticalMomentFunctions {
             moments = false;
             break;
           }
+          // (-mean)^0 is 1, also for a zero mean
           sum.append(F.Times(F.Binomial(F.ZZ(order), F.ZZ(k)), moment,
-              F.Power(F.Negate(mean), F.ZZ(order - k))));
+              k == order ? F.C1 : F.Power(F.Negate(mean), F.ZZ(order - k))));
         }
         if (moments) {
           return engine.evaluate(F.Together(sum));

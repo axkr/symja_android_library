@@ -2526,6 +2526,14 @@ public class SeriesFunctions {
           }
         }
 
+        if (!isInfinity && currentExpr.has(y -> isIncompleteGammaAtZero(y, x, x0, engine), true)) {
+          // the derivatives of u^a with a non-integer a don't exist at the point
+          final int order = n + poleOrders(currentExpr, x);
+          currentExpr = currentExpr.replaceAll(y -> isIncompleteGammaAtZero(y, x, x0, engine)
+              ? incompleteGammaPuiseux((IAST) y, x, x0, order, direction, engine) : F.NIL)
+              .orElse(currentExpr);
+        }
+
         if (isInfinity && !leadingTermMode) {
           currentExpr = shiftGammaArguments(currentExpr, x, engine);
           if (currentExpr.isFree(x)) {
@@ -2734,6 +2742,74 @@ public class SeriesFunctions {
         }
       }
       return true;
+    }
+
+    /**
+     * <code>Gamma(a, u)</code> with a rational, non-integer <code>a</code> and an argument
+     * <code>u</code> which vanishes at <code>x0</code>.
+     */
+    private static boolean isIncompleteGammaAtZero(IExpr y, IExpr x, IExpr x0, EvalEngine engine) {
+      if (!y.isAST(S.Gamma, 3) || !y.first().isRational() || y.first().isInteger()
+          || y.second().isFree(x)) {
+        return false;
+      }
+      return engine.evaluate(F.subst(y.second(), x, x0)).isZero();
+    }
+
+    /**
+     * The sum of the orders of the poles <code>b^e</code> with a negative rational <code>e</code> in
+     * <code>expr</code>, counting each base as a pole of order one: by so many orders a product or
+     * a quotient may lower the order of the series of a factor.
+     */
+    private static int poleOrders(IExpr expr, IExpr x) {
+      if (!expr.isAST() || expr.isFree(x)) {
+        return 0;
+      }
+      int sum = 0;
+      if (expr.isPower() && expr.exponent().isRational() && expr.exponent().isNegative()) {
+        sum += ((IRational) expr.exponent()).negate().ceilFraction().toIntDefault(0);
+      }
+      for (IExpr arg : (IAST) expr) {
+        sum += poleOrders(arg, x);
+        if (sum >= MAX_ASYMPTOTIC_TERMS) {
+          return MAX_ASYMPTOTIC_TERMS;
+        }
+      }
+      return sum;
+    }
+
+    /**
+     * <code>Gamma(a, u) == Gamma(a) - Sum((-1)^k*u^(a+k)/(k!*(a+k)), {k, 0, m})</code> for a
+     * non-integer <code>a</code>, with the terms up to the order <code>n</code> in
+     * <code>x-x0</code>: <code>u^(a+k)</code> has the order <code>(a+k)*p</code> for the order
+     * <code>p</code> of <code>u</code>.
+     *
+     * @return {@link F#NIL} if the order of <code>u</code> isn't a positive rational number
+     */
+    private static @AllowNIL IExpr incompleteGammaPuiseux(IAST gamma, IExpr x, IExpr x0, int n,
+        int direction, EvalEngine engine) {
+      IRational a = (IRational) gamma.first();
+      IExpr u = gamma.second();
+      ASTSeriesData uSeries = ASTSeriesData.seriesDataRecursive(u, x, x0, 4, direction, engine);
+      if (uSeries == null) {
+        return F.NIL;
+      }
+      IRational p = null;
+      for (int j = uSeries.minExponent(); j < uSeries.truncateOrder(); j++) {
+        if (!uSeries.coefficient(j).isZero()) {
+          p = F.QQ(j, uSeries.puiseuxDenominator());
+          break;
+        }
+      }
+      if (p == null || !p.isPositive()) {
+        return F.NIL;
+      }
+      // (a+k)*p <= n + 1
+      int terms = F.ZZ(n + 1).divideBy(p).subtract(a).ceilFraction().toIntDefault(-1) + 1;
+      if (terms < 0 || terms > MAX_ASYMPTOTIC_TERMS) {
+        return F.NIL;
+      }
+      return incompleteGammaSum(a, u, terms);
     }
 
     /**
@@ -5091,5 +5167,22 @@ public class SeriesFunctions {
   }
 
   private SeriesFunctions() {}
+
+  /**
+   * <code>Gamma(a) - Sum((-1)^k*u^(a+k)/(k!*(a+k)), {k, 0, terms})</code>: the incomplete
+   * <code>Gamma(a, u)</code> for a non-integer <code>a</code>, truncated after the power
+   * <code>u^(a+terms)</code>. The identity holds on the principal branch of <code>u^a</code>.
+   */
+  public static IAST incompleteGammaSum(IRational a, IExpr u, int terms) {
+    IASTAppendable sum = F.PlusAlloc(terms + 2);
+    sum.append(F.Gamma(a));
+    for (int k = 0; k <= terms; k++) {
+      IRational exponent = a.add(F.ZZ(k));
+      IRational coefficient = exponent.multiply(F.ZZ(k).factorial()).inverse();
+      sum.append(F.Times((k & 1) == 0 ? coefficient.negate() : coefficient,
+          F.Power(u, exponent)));
+    }
+    return sum;
+  }
 }
 

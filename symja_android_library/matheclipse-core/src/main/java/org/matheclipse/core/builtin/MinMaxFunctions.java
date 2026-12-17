@@ -110,8 +110,8 @@ public class MinMaxFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr x = ast.arg2();
-      if (ast.arg1().isList()) {
-        // {objective, constraints}: the point of the constrained extremum
+      if (ast.arg1().isList() || x.isList()) {
+        // {objective, constraints} or several variables: the point of the extremum
         return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)), x);
       }
       if (x.isSymbol() || (x.isAST() && !x.isList())) {

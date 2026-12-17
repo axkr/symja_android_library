@@ -452,6 +452,11 @@ public class DistributionTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testCharacteristicFunction() {
+    // the derivative at 0 is I*Mean(d)
+    check("Limit(D(CharacteristicFunction(BetaDistribution(1,5/2),t),t),t->0)", //
+        "I*2/7");
+    check("Limit(D(CharacteristicFunction(BetaDistribution(2,3/2),t),t),t->0)", //
+        "I*4/7");
     check("CharacteristicFunction(NormalDistribution(m,s), t)", //
         "E^(I*m*t-1/2*s^2*t^2)");
     check("CharacteristicFunction(CauchyDistribution(a,b), t)", //
