@@ -9,6 +9,29 @@ import org.matheclipse.core.eval.EvalEngine;
 public class StatisticalMomentTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testCentralMomentByExpectation() {
+    // distributions without their own formula
+    check("{CentralMoment(StudentTDistribution(5),2),CentralMoment(StudentTDistribution(5),3)}", //
+        "{5/3,0}");
+    check("{CentralMoment(UniformDistribution({-2,1}),2),CentralMoment(UniformDistribution({-2,1}),3)}", //
+        "{3/4,0}");
+    check("CentralMoment(PoissonDistribution(3),3)", //
+        "3");
+    check("CentralMoment(NormalDistribution(m,s),4)", //
+        "3*s^4");
+  }
+
+  @Test
+  public void testTransformedDistributionMoments() {
+    check("Mean(TransformedDistribution(-5*x+29/9,Distributed(x,StudentTDistribution(4))))", //
+        "29/9");
+    check("Variance(TransformedDistribution(-5*x+29/9,Distributed(x,StudentTDistribution(4))))", //
+        "50");
+    check("StandardDeviation(TransformedDistribution(x^2,Distributed(x,UniformDistribution({0,1}))))", //
+        "2/(3*Sqrt(5))");
+  }
+
+  @Test
   public void testCentralMoment() {
     check("CentralMoment({a,b,c}, z)", //
         "1/3*((a+1/3*(-a-b-c))^z+(b+1/3*(-a-b-c))^z+(1/3*(-a-b-c)+c)^z)");

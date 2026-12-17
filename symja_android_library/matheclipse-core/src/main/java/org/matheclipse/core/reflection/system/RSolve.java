@@ -596,6 +596,15 @@ public class RSolve extends AbstractFunctionEvaluator {
             return formatResult(arg2, nVar, egfSol);
           }
         }
+
+        // the general solution, with its constants solved from the boundary conditions
+        IExpr general = generalSolutionByGF(lhs, uFunction1Arg, nVar, engine);
+        if (general.isPresent()) {
+          general = applyUnaryBCs(general, uFunction1Arg, nVar, boundaryConditions, engine);
+          if (general.isPresent()) {
+            return formatResult(arg2, nVar, applyFibonacciLucas(general, nVar, engine));
+          }
+        }
       }
 
       if (isConstant && f_n.isZero()) {
@@ -634,15 +643,11 @@ public class RSolve extends AbstractFunctionEvaluator {
       }
 
       if (!hasBCs) {
-        IExpr gfSol = methodGF(F.Equal(lhs, F.C0), uFunction1Arg, nVar, boundaryConditions, engine);
+        IExpr gfSol = generalSolutionByGF(lhs, uFunction1Arg, nVar, engine);
         if (gfSol.isPresent()) {
-          gfSol = replaceUnboundInitialConditions(gfSol, head, engine);
-          gfSol = consistentGeneralSolution(gfSol, lhs, head, nVar, engine);
-          if (gfSol.isPresent()) {
-            gfSol = applyFibonacciLucas(gfSol, nVar, engine);
-            gfSol = absorbArbitraryConstants(gfSol, nVar, engine);
-            return formatResult(arg2, nVar, gfSol);
-          }
+          gfSol = applyFibonacciLucas(gfSol, nVar, engine);
+          gfSol = absorbArbitraryConstants(gfSol, nVar, engine);
+          return formatResult(arg2, nVar, gfSol);
         }
 
         IExpr egfSol =
@@ -659,6 +664,24 @@ public class RSolve extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * The general solution of the recurrence <code>lhs == 0</code> from its generating function, the
+   * initial values replaced by the constants <code>C(k)</code>.
+   *
+   * @return {@link F#NIL} if the generating function method fails or its solution doesn't solve
+   *         the recurrence
+   */
+  private @AllowNIL IExpr generalSolutionByGF(IExpr lhs, IAST uFunction1Arg, IExpr nVar,
+      EvalEngine engine) {
+    IExpr gfSol = methodGF(F.Equal(lhs, F.C0), uFunction1Arg, nVar, F.CEmptyList, engine);
+    if (gfSol.isNIL()) {
+      return F.NIL;
+    }
+    IExpr head = uFunction1Arg.head();
+    gfSol = replaceUnboundInitialConditions(gfSol, head, engine);
+    return consistentGeneralSolution(gfSol, lhs, head, nVar, engine);
   }
 
   /**

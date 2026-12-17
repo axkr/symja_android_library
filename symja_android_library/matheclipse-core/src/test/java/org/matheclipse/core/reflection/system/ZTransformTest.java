@@ -355,4 +355,15 @@ public class ZTransformTest extends ExprEvaluatorTestCase {
     check("ZTransform(2^n*a(n),n,z)", //
         "ZTransform(2^n*a(n),n,z)");
   }
+
+  @Test
+  public void testInverseZTransformIrrationalPoles() {
+    // quadratic denominators without rational roots
+    check("InverseZTransform(ZTransform(2^n*Cos(n*Pi/3)+n^2,n,z),z,n)", //
+        "(1-I*Sqrt(3))^n/2+(1+I*Sqrt(3))^n/2+n^2");
+    check("InverseZTransform(z/(z^2-2),z,n)", //
+        "2^(-3/2+n/2)-(-Sqrt(2))^n/(2*Sqrt(2))");
+    check("InverseZTransform(3*z/(2*z^2+z+1),z,n)", //
+        "(I*3*(-1/4-I*1/4*Sqrt(7))^n)/Sqrt(7)+(-I*3*(-1/4+I*1/4*Sqrt(7))^n)/Sqrt(7)");
+  }
 }

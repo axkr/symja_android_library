@@ -1519,7 +1519,11 @@ public class StatisticsFunctions {
         IExpr rho = dist.argSize() > 0 ? ((IAST) dist).last() : F.C0;
         return F.list(F.list(F.C1, rho), F.list(rho, F.C1));
       }
-      IExpr covariance = engine.evaluate(distributionCovariance(dist, engine));
+      return correlationOfCovariance(engine.evaluate(distributionCovariance(dist, engine)));
+    }
+
+    /** The correlation matrix <code>c(i,j)/Sqrt(c(i,i)*c(j,j))</code> of a covariance matrix. */
+    private static @AllowNIL IExpr correlationOfCovariance(IExpr covariance) {
       if (!covariance.isList()) {
         return F.NIL;
       }
@@ -1546,11 +1550,16 @@ public class StatisticsFunctions {
           }
           int[] dim = ast.arg1().isMatrix();
           if (dim != null && dim[0] > 1 && dim[1] > 1) {
-            RealMatrix matrix = ast.arg1().toRealMatrix();
-            if (matrix != null) {
-              PearsonsCorrelation pc = new PearsonsCorrelation(matrix);
-              return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+            if (engine.isDoubleMode() || ast.arg1().has(IExpr::isInexactNumber, false)) {
+              RealMatrix matrix = ast.arg1().toRealMatrix();
+              if (matrix != null) {
+                PearsonsCorrelation pc = new PearsonsCorrelation(matrix);
+                return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+              }
             }
+            // exact or symbolic data
+            return correlationOfCovariance(
+                engine.evaluate(F.unaryAST1(S.Covariance, ast.arg1())));
           }
           return F.NIL;
         }
@@ -3334,6 +3343,9 @@ public class StatisticsFunctions {
         if (arg1.isDistribution()) {
           return getDistribution(arg1).mean((IAST) arg1);
         }
+        if (arg1.isAST(S.TransformedDistribution, 3)) {
+          return transformedDistributionMoment(arg1, false, engine);
+        }
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (dimensions.size() >= 2) {
@@ -3352,6 +3364,33 @@ public class StatisticsFunctions {
     }
   }
 
+
+  /**
+   * The mean or the variance of <code>TransformedDistribution(expr, x \[Distributed] dist)</code>
+   * of one random variable <code>x</code>, as expectations over <code>dist</code>.
+   *
+   * @return {@link F#NIL} if <code>transformed</code> has another form or an expectation stays
+   *         unevaluated
+   */
+  static @AllowNIL IExpr transformedDistributionMoment(IExpr transformed, boolean variance,
+      EvalEngine engine) {
+    if (!transformed.isAST(S.TransformedDistribution, 3)
+        || !transformed.second().isAST(S.Distributed, 3)
+        || !transformed.second().first().isSymbol()) {
+      return F.NIL;
+    }
+    IExpr expr = transformed.first();
+    IExpr distributed = transformed.second();
+    IExpr mean = engine.evaluate(F.Expectation(expr, distributed));
+    if (!mean.isFree(S.Expectation)) {
+      return F.NIL;
+    }
+    if (!variance) {
+      return mean;
+    }
+    IExpr value = engine.evaluate(F.Expectation(F.Sqr(F.Subtract(expr, mean)), distributed));
+    return value.isFree(S.Expectation) ? value : F.NIL;
+  }
 
   /**
    * The {@link IDistribution} evaluator of the built-in head of <code>arg1</code>, or
@@ -6031,6 +6070,9 @@ public class StatisticsFunctions {
           }
         }
         return standardDeviation(arg1);
+      } else if (arg1.isAST(S.TransformedDistribution, 3)) {
+        IExpr variance = transformedDistributionMoment(arg1, true, engine);
+        return variance.isPresent() ? F.Sqrt(variance) : F.NIL;
       } else if (arg1.isNumber()) {
         // Rectangular array expected at position `1` in `2`.
         return Errors.printMessage(S.StandardDeviation, "rectt", F.List(F.C1, ast));
@@ -6390,6 +6432,8 @@ public class StatisticsFunctions {
             return F.Variance(list);
           });
 
+        } else if (arg1.isAST(S.TransformedDistribution, 3)) {
+          return transformedDistributionMoment(arg1, true, engine);
         } else if (arg1.isAST()) {
           IAST dist = (IAST) arg1;
           IStatistics distribution = dist.headInstanceOf(IStatistics.class);

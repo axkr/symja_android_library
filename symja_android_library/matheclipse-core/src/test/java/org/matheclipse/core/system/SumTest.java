@@ -1186,4 +1186,15 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Block({j = 4}, Sum(1/2^j, {j, 1, j}))", //
         "15/16");
   }
+
+  @Test
+  public void testSumPiecewiseOverTheRange() {
+    // the condition holds for all k of the range
+    check("Sum(PDF(PoissonDistribution(3/2),k),{k,0,Infinity})", //
+        "1");
+    check("Sum(PDF(GeometricDistribution(1/3),k),{k,0,Infinity})", //
+        "1");
+    check("Sum(Piecewise({{k,k<0},{k^2,k>=1}},5),{k,1,n})", //
+        "1/6*n*(1+n)*(1+2*n)");
+  }
 }

@@ -109,6 +109,14 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testCorrelationExactMatrix() {
+    check("Correlation({{8,1},{-2,9},{6,-5}})", //
+        "{{1,-15/2*Sqrt(3/259)},{-15/2*Sqrt(3/259),1}}");
+    check("Correlation({{8.,1},{-2,9},{6,-5}})", //
+        "{{1.0,-0.807183},\n {-0.807183,1.0}}");
+  }
+
+  @Test
   public void testCorrelation() {
     check("Correlation({a,b},{c,d})", //
         "((a-b)*(Conjugate(c)-Conjugate(d)))/(Sqrt((a-b)*(Conjugate(a)-Conjugate(b)))*Sqrt((c-d)*(Conjugate(c)-Conjugate(d))))");

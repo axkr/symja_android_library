@@ -149,10 +149,61 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
           return numeric;
         }
       }
+      IExpr quadratic = inverseIrrationalPoles(fx, z, n, engine);
+      if (quadratic.isPresent()) {
+        return quadratic;
+      }
       return inverseByParts(fx, z, n, engine);
     }
 
     return F.NIL;
+  }
+
+  /**
+   * Inverse Z transform of an <code>F(z)</code> whose <code>F(z)/z</code> is
+   * <code>(A*z+B)/(a*z^2+b*z+c)</code> with rational coefficients and a quadratic without rational
+   * roots, which partial fractions over the rationals don't split. The simple poles
+   * <code>r1, r2</code> give <code>(A*r1+B)/(a*(r1-r2))*r1^n + (A*r2+B)/(a*(r2-r1))*r2^n</code>.
+   *
+   * @return {@link F#NIL} if <code>F(z)</code> has another form
+   */
+  private static @AllowNIL IExpr inverseIrrationalPoles(IExpr fx, IExpr z, IExpr n,
+      EvalEngine engine) {
+    if (fx.isFree(z)) {
+      return F.NIL;
+    }
+    IExpr fxOverZ = engine.evaluate(F.Together(F.Divide(fx, z)));
+    IExpr num = engine.evaluate(F.Expand(F.Numerator(fxOverZ)));
+    IExpr den = engine.evaluate(F.Expand(F.Denominator(fxOverZ)));
+    if (!engine.evaluate(F.PolynomialQ(num, z)).isTrue()
+        || !engine.evaluate(F.PolynomialQ(den, z)).isTrue()
+        || engine.evaluate(F.Exponent(den, z)).toIntDefault() != 2
+        || engine.evaluate(F.Exponent(num, z)).toIntDefault() > 1) {
+      return F.NIL;
+    }
+    IExpr a = engine.evaluate(F.Coefficient(den, z, F.C2));
+    IExpr b = engine.evaluate(F.Coefficient(den, z, F.C1));
+    IExpr c = engine.evaluate(F.Coefficient(den, z, F.C0));
+    IExpr numA = engine.evaluate(F.Coefficient(num, z, F.C1));
+    IExpr numB = engine.evaluate(F.Coefficient(num, z, F.C0));
+    if (!a.isRational() || !b.isRational() || !c.isRational() || c.isZero()
+        || !numA.isRational() || !numB.isRational()) {
+      return F.NIL;
+    }
+    IExpr discriminant = engine.evaluate(F.Subtract(F.Sqr(b), F.Times(F.C4, a, c)));
+    IExpr sqrt = engine.evaluate(F.Sqrt(discriminant));
+    if (discriminant.isZero() || sqrt.isRational()) {
+      // a double or a rational root: partial fractions over the rationals split it
+      return F.NIL;
+    }
+    IExpr r1 = engine.evaluate(F.Expand(F.Divide(F.Plus(F.Negate(b), sqrt), F.Times(F.C2, a))));
+    IExpr r2 =
+        engine.evaluate(F.Expand(F.Divide(F.Subtract(F.Negate(b), sqrt), F.Times(F.C2, a))));
+    // a*(r1-r2) == sqrt
+    IExpr c1 = engine.evaluate(F.Together(F.Divide(F.Plus(F.Times(numA, r1), numB), sqrt)));
+    IExpr c2 =
+        engine.evaluate(F.Together(F.Divide(F.Plus(F.Times(numA, r2), numB), F.Negate(sqrt))));
+    return engine.evaluate(F.Plus(F.Times(c1, F.Power(r1, n)), F.Times(c2, F.Power(r2, n))));
   }
 
   /**

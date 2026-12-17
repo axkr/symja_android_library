@@ -60,9 +60,9 @@ public class LeadTerm {
   private static final ThreadLocal<Boolean> ALLOW_SERIES = ThreadLocal.withInitial(() -> true);
 
   /**
-   * Set when {@link #nseriesLead} was asked for while {@link #ALLOW_SERIES} was off: the structural
-   * rules cancelled to zero and only a series expansion could have found the leading term. Reset
-   * with {@link #resetSeriesDeclined()}, read with {@link #seriesDeclined()}.
+   * Set when the leading terms of a sum cancelled while {@link #ALLOW_SERIES} was off: only a series
+   * expansion could have found the leading term. Reset with {@link #resetSeriesDeclined()}, read
+   * with {@link #seriesDeclined()}.
    */
   private static final ThreadLocal<Boolean> SERIES_DECLINED = ThreadLocal.withInitial(() -> false);
 
@@ -98,13 +98,6 @@ public class LeadTerm {
     }
   }
 
-  /**
-   * Leading term of {@code f} at {@code t -> 0+} using the structural rules only.
-   *
-   * <p>
-   * The series fallback is disabled, so this is cheap and always terminates quickly. Use it where a
-   * fuller (and slower) engine already stands behind the call.
-   */
   /** Forget whether a structural pass declined a series expansion, see {@link #seriesDeclined()}. */
   public static void resetSeriesDeclined() {
     SERIES_DECLINED.set(Boolean.FALSE);
@@ -112,12 +105,19 @@ public class LeadTerm {
 
   /**
    * Whether a {@link #structuralLeadTerm} call since the last {@link #resetSeriesDeclined()} found
-   * its leading terms cancelling and would have needed a series expansion to go on.
+   * the leading terms of a sum cancelling and would have needed a series expansion to go on.
    */
   public static boolean seriesDeclined() {
     return SERIES_DECLINED.get();
   }
 
+  /**
+   * Leading term of {@code f} at {@code t -> 0+} using the structural rules only.
+   *
+   * <p>
+   * The series fallback is disabled, so this is cheap and always terminates quickly. Use it where a
+   * fuller (and slower) engine already stands behind the call.
+   */
   public static Lead structuralLeadTerm(IExpr f, ISymbol t, EvalEngine engine) {
     boolean allowed = ALLOW_SERIES.get();
     ALLOW_SERIES.set(Boolean.FALSE);
@@ -373,6 +373,9 @@ public class LeadTerm {
     if (isProvablyZero(coefficient, engine)) {
       // The minimal-order parts cancelled exactly. The surviving leading term sits at a higher
       // order that only a series expansion reveals (SymPy does the same, add.py 1072-1086).
+      if (!ALLOW_SERIES.get()) {
+        SERIES_DECLINED.set(Boolean.TRUE);
+      }
       return nseriesLead(expanded, t, logx, exponentFloor(minExponent, engine) + 1, engine);
     }
     return new Lead(coefficient, minExponent, logx);
@@ -829,7 +832,6 @@ public class LeadTerm {
    */
   public static Lead nseriesLead(IExpr f, ISymbol t, IExpr logx, int n0, EvalEngine engine) {
     if (!ALLOW_SERIES.get()) {
-      SERIES_DECLINED.set(Boolean.TRUE);
       return null;
     }
     int depth = NSERIES_DEPTH.get();

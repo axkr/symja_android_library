@@ -246,20 +246,48 @@ public class StatisticalMomentFunctions {
                 ICentralMoment centralMoment = (ICentralMoment) evaluator;
                 dist = centralMoment.checkParameters(dist);
                 if (dist.isPresent()) {
-                  return centralMoment.centralMoment(dist, arg2, engine);
+                  IExpr result = centralMoment.centralMoment(dist, arg2, engine);
+                  if (result.isPresent()) {
+                    return result;
+                  }
                 }
               }
             }
           }
         }
+        return centralMomentByExpectation(arg1, arg2, engine);
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         return Errors.printMessage(S.CentralMoment, rex, engine);
       }
-
-      return F.NIL;
     }
     // CPD-ON
+
+    /**
+     * The central moment <code>Expectation((x-Mean(dist))^r, x \[Distributed] dist)</code> of order
+     * <code>r</code>, a nonnegative integer, of a distribution without its own formula.
+     *
+     * @return {@link F#NIL} if <code>r</code> isn't a nonnegative integer, <code>dist</code> no
+     *         distribution or the mean or the expectation stay unevaluated
+     */
+    private static @AllowNIL IExpr centralMomentByExpectation(IExpr dist, IExpr r,
+        EvalEngine engine) {
+      if (!r.isInteger() || r.isNegative()
+          || !(dist.isDistribution() || dist.isAST(S.TransformedDistribution, 3))) {
+        return F.NIL;
+      }
+      if (r.isZero()) {
+        return F.C1;
+      }
+      IExpr mean = engine.evaluate(F.Mean(dist));
+      if (!mean.isFree(S.Mean)) {
+        return F.NIL;
+      }
+      ISymbol x = F.Dummy("x");
+      IExpr value = engine.evaluate(
+          F.Expectation(F.Power(F.Subtract(x, mean), r), F.Distributed(x, (IAST) dist)));
+      return value.isFree(S.Expectation) ? value : F.NIL;
+    }
 
     @Override
     public int status() {

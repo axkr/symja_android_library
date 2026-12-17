@@ -1407,6 +1407,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
           if (iterator.isValidVariable() && !iterator.isNumericFunction()
               && iterator.getLowerLimit() != null && iterator.getUpperLimit() != null
               && iterator.getStep() != null) {
+            if (arg1.isAST(S.Piecewise) && iterator.getStep().isOne()) {
+              IExpr summand = piecewiseInRange((IAST) arg1, iterator.getVariable(),
+                  iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
+              if (summand.isPresent()) {
+                IASTMutable result = preevaledSum.copy();
+                result.set(1, summand);
+                return result;
+              }
+            }
             if (iterator.getStep().isOne()) {
               if (iterator.getUpperLimit().isDirectedInfinity()) {
                 temp = definiteSumInfinity(arg1, iterator, (IAST) lastArg, engine);
@@ -2573,6 +2582,52 @@ public class Sum extends ListFunctions.Table implements SumRules {
    * @param variable the iterator variable
    * @return
    */
+  /**
+   * Drop the cases of the summand <code>Piecewise({{v1, c1}, ...}, default)</code> whose
+   * condition is <code>False</code> for the integers <code>k</code> of the range
+   * <code>from &lt;= k &lt;= to</code>, and stop at the first one whose condition is
+   * <code>True</code> there.
+   *
+   * @return the summand for the range, {@link F#NIL} if no condition is decided
+   */
+  private static @AllowNIL IExpr piecewiseInRange(IAST piecewise, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (!piecewise.arg1().isListOfLists() || piecewise.argSize() > 2) {
+      return F.NIL;
+    }
+    IAST cases = (IAST) piecewise.arg1();
+    IExpr defaultValue = piecewise.isAST2() ? piecewise.arg2() : F.C0;
+    IExpr assumptions = F.And(F.Element(k, S.Integers), F.LessEqual(from, k));
+    if (!to.isInfinity()) {
+      assumptions = F.And(assumptions, F.LessEqual(k, to));
+    }
+    IASTAppendable remaining = F.ListAlloc(cases.argSize());
+    boolean decided = false;
+    for (IExpr c : cases) {
+      if (!c.isList2()) {
+        return F.NIL;
+      }
+      IExpr condition = engine.evalQuiet(F.Refine(c.second(), assumptions));
+      if (condition.isFalse()) {
+        decided = true;
+        continue;
+      }
+      if (condition.isTrue()) {
+        if (remaining.isEmpty()) {
+          return c.first();
+        }
+        decided = true;
+        defaultValue = c.first();
+        break;
+      }
+      remaining.append(c);
+    }
+    if (!decided) {
+      return F.NIL;
+    }
+    return remaining.isEmpty() ? defaultValue : F.Piecewise(remaining, defaultValue);
+  }
+
   private static IExpr indefiniteSum(final IAST ast, IExpr variable) {
     IExpr result = F.Times(ast.arg1(), variable);
     int argSize = ast.argSize();
