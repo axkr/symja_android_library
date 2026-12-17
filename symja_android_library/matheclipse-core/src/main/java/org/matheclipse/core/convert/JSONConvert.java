@@ -10,6 +10,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INum;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -130,7 +131,7 @@ public class JSONConvert {
     }
     if (expr.isList()) {
       IAST list = (IAST) expr;
-      if (list.forAll(x -> x.isRuleAST())) {
+      if (list.argSize() > 0 && list.forAll(x -> x.isRuleAST())) {
         // a list of rules is an object too, the way Import reads one back
         buffer.append('{');
         for (int i = 1; i < list.size(); i++) {
@@ -168,6 +169,32 @@ public class JSONConvert {
     }
     if (expr == S.Null || expr.isAST(S.Missing)) {
       buffer.append("null");
+      return;
+    }
+    if ((expr.isMachineNumber() && expr.isReal()) || expr.isFraction()) {
+      // the shortest decimal which reads back as the same double, not the 6 digits of the
+      // output form; a fraction, which JSON has no notation for, as a machine real
+      buffer.append(Double.toString(expr.evalf()).replace('E', 'e'));
+      return;
+    }
+    if (expr instanceof INum) {
+      // an arbitrary precision real with all the digits of its precision: 2.5`30 is written with
+      // 30 digits, the trailing zeros included
+      Apfloat value = ((INum) expr).apfloatValue();
+      String digits = value.toString(true);
+      long significant = digits.replaceFirst("^-?[0.]*", "").replace(".", "").length();
+      if (value.signum() != 0 && value.precision() != Apfloat.INFINITE
+          && significant < value.precision() && significant > 0) {
+        StringBuilder padded = new StringBuilder(digits);
+        if (digits.indexOf('.') < 0) {
+          padded.append('.');
+        }
+        for (long i = significant; i < value.precision(); i++) {
+          padded.append('0');
+        }
+        digits = padded.toString();
+      }
+      buffer.append(digits);
       return;
     }
     if (expr.isNumber() && expr.isReal()) {

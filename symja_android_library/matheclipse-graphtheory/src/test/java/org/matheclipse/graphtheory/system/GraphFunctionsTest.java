@@ -1476,6 +1476,15 @@ public class GraphFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testRandomGraph() {
+    // no edges, and the empty graph
+    check("SeedRandom(5);g=RandomGraph({4,0});{VertexList(g),EdgeList(g)}", //
+        "{{1,2,3,4},{}}");
+    check("RandomGraph({0,0})", //
+        "Graph({},{})");
+    check("Map(EdgeCount,RandomGraph({6,0},3))", //
+        "{0,0,0}");
+    check("SeedRandom(7);g=RandomGraph({6,9});{VertexCount(g),EdgeCount(g),SimpleGraphQ(g)}", //
+        "{6,9,True}");
     // random result:
     // check("RandomGraph({5,10})", //
     // "Graph({1,2,3,4,5},{5<->3,4<->2,5<->1,2<->3,5<->4,2<->5,2<->1,3<->4,3<->1,1<->4})");

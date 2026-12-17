@@ -553,4 +553,15 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
         "LaplaceTransform(h(t),t,z)/(1+z^2)");
   }
 
+  @Test
+  public void testInverseLaplaceTransformUncombinedRationalFunction() {
+    // a rational function which isn't written as one fraction, the form LaplaceTransform gives
+    // for t^2*Cos(t)
+    check("InverseLaplaceTransform(s*((8*s^2)/(1+s^2)^3-2/(1+s^2)^2),s,t)", //
+        "2*(3/2*t*Sin(t)-4*(-1/8*t^2*Cos(t)+1/8*t*Sin(t)))");
+    check("Simplify(InverseLaplaceTransform(LaplaceTransform(t^2*Cos(t),t,s),s,t))", //
+        "t^2*Cos(t)");
+    check("Simplify(InverseLaplaceTransform(LaplaceTransform(5*t^2*Exp(-3*t)*Cos(t),t,s),s,t))", //
+        "(5*t^2*Cos(t))/E^(3*t)");
+  }
 }

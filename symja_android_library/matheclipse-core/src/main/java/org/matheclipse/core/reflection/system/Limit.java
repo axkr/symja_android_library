@@ -364,7 +364,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     PLUS_POLYNOMIAL, PLUS_MAP, TIMES_LIMIT, POWER_LIMIT, PIECEWISE, DIRECTED_INFINITY, LHOSPITAL,
     RATIONAL_DEGREE, SUBSTITUTE_INFINITY, RECIPROCAL_ZERO, RULE_TABLE, OSC_ENVELOPE, RADICAL_RETRY,
     EI_NEAR_ZERO, ERFC_ASYMPTOTIC, DOMINANT_TERM, TOWER_DIFF, LEADING_LOG_GAMMA, STIRLING,
-    GAMMA_POLE_SHIFT, LEAK_GUARD, NESTED_INFINITY_REJECT, SERIES_RETRY,
+    GAMMA_POLE_SHIFT, LEAK_GUARD, NESTED_INFINITY_REJECT, SERIES_RETRY, SERIES_FIRST,
     // sign tiers, in the order LimitGruntz.signInf tries them
     SIGN_STRUCTURAL, SIGN_LIMIT, SIGN_INTERVAL, SIGN_EXP, SIGN_TIMES, SIGN_POWER,
     SIGN_SAMPLED_SHALLOW, SIGN_SAMPLED_DEEP, SIGN_LEADTERM, SIGN_DERIVATIVE, SIGN_UNDECIDED
@@ -625,9 +625,27 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // at the limit point, and the rewrites above own those cases.
     if (!features.piecewise && !features.stepFunction && (!features.oscillator
         || (features.struve && !limitValue.isDirectedInfinity()))) {
+      LeadTerm.resetSeriesDeclined();
       IExpr leadingTermResult = leadingTermLimit(evaledExpr, data, engine);
       if (leadingTermResult.isPresent()) {
         return hit(Strategy.LEADING_TERM, leadingTermResult);
+      }
+      // The structural leading terms cancelled, as in the remainder f - Normal(Series(f, ...)) of
+      // a Taylor polynomial. Only a series expansion finds the leading term then, and the
+      // heuristics below - L'Hopital on such a difference - can take seconds before the last
+      // resort series retry gets its turn. Expand at once at a finite limit point.
+      if (LeadTerm.seriesDeclined() && !SERIES_LIMIT_RETRY.get()
+          && data.direction() != Direction.TWO_SIDED && limitValue.isNumericFunction()
+          && !limitValue.isDirectedInfinity()) {
+        SERIES_LIMIT_RETRY.set(Boolean.TRUE);
+        try {
+          IExpr seriesResult = seriesLeadingTermLimit(evaledExpr, data, engine);
+          if (seriesResult.isPresent()) {
+            return hit(Strategy.SERIES_FIRST, seriesResult);
+          }
+        } finally {
+          SERIES_LIMIT_RETRY.set(Boolean.FALSE);
+        }
       }
     }
 

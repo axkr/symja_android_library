@@ -1771,4 +1771,19 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit(E^(Infinity*(x-2)), x->3)", //
         "Infinity");
   }
+
+  @Test
+  public void testTaylorRemainder() {
+    // the leading terms cancel, the series expansion runs before the heuristics (took 12 s)
+    check("Limit((ArcTan(x)*Exp(-2*x)-Normal(Series(ArcTan(x)*Exp(-2*x),{x,0,6})))/x^6,x->0)", //
+        "0");
+    // the next series coefficient
+    check("Limit((ArcTan(x)*Exp(-2*x)-Normal(Series(ArcTan(x)*Exp(-2*x),{x,0,5})))/x^6,x->0)", //
+        "-2/9");
+    check("Limit((Sin(2*x)*Exp(x)-Normal(Series(Sin(2*x)*Exp(x),{x,0,3})))/x^4,x->0,"
+        + "Direction->\"FromAbove\")", //
+        "-1");
+    check("Limit((Sin(2*x)*Exp(x)-Normal(Series(Sin(2*x)*Exp(x),{x,0,3})))/x^4,x->0)", //
+        "-1");
+  }
 }

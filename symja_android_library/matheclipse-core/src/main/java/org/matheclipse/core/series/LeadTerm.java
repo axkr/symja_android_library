@@ -59,6 +59,13 @@ public class LeadTerm {
    */
   private static final ThreadLocal<Boolean> ALLOW_SERIES = ThreadLocal.withInitial(() -> true);
 
+  /**
+   * Set when {@link #nseriesLead} was asked for while {@link #ALLOW_SERIES} was off: the structural
+   * rules cancelled to zero and only a series expansion could have found the leading term. Reset
+   * with {@link #resetSeriesDeclined()}, read with {@link #seriesDeclined()}.
+   */
+  private static final ThreadLocal<Boolean> SERIES_DECLINED = ThreadLocal.withInitial(() -> false);
+
   private LeadTerm() {}
 
   // ---------------------------------------------------------------- public API
@@ -98,6 +105,19 @@ public class LeadTerm {
    * The series fallback is disabled, so this is cheap and always terminates quickly. Use it where a
    * fuller (and slower) engine already stands behind the call.
    */
+  /** Forget whether a structural pass declined a series expansion, see {@link #seriesDeclined()}. */
+  public static void resetSeriesDeclined() {
+    SERIES_DECLINED.set(Boolean.FALSE);
+  }
+
+  /**
+   * Whether a {@link #structuralLeadTerm} call since the last {@link #resetSeriesDeclined()} found
+   * its leading terms cancelling and would have needed a series expansion to go on.
+   */
+  public static boolean seriesDeclined() {
+    return SERIES_DECLINED.get();
+  }
+
   public static Lead structuralLeadTerm(IExpr f, ISymbol t, EvalEngine engine) {
     boolean allowed = ALLOW_SERIES.get();
     ALLOW_SERIES.set(Boolean.FALSE);
@@ -809,6 +829,7 @@ public class LeadTerm {
    */
   public static Lead nseriesLead(IExpr f, ISymbol t, IExpr logx, int n0, EvalEngine engine) {
     if (!ALLOW_SERIES.get()) {
+      SERIES_DECLINED.set(Boolean.TRUE);
       return null;
     }
     int depth = NSERIES_DEPTH.get();

@@ -25157,6 +25157,32 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testExportStringRawJSON() {
+    // a machine real keeps all its digits, an empty list is an array
+    check("ExportString(<|\"a\"->-793.5139858316926,\"b\"->{},\"c\"-><||>,\"d\"->2.5*^-20|>,\"RawJSON\")", //
+        "{\"a\":-793.5139858316926,\"b\":[],\"c\":{},\"d\":2.5e-20}");
+    check("ExportString({},\"RawJSON\")", //
+        "[]");
+    // a fraction as a machine real, an arbitrary precision real with the digits of its precision
+    check("ExportString(<|\"a\"->1/3,\"b\"->2.5`30,\"c\"->1.5*^300|>,\"RawJSON\")", //
+        "{\"a\":0.3333333333333333,\"b\":2.50000000000000000000000000000,\"c\":1.5e300}");
+    check("With({a=<|\"x\"->-0.1234567890123456,\"y\"->{1,{},True}|>},"
+        + "ImportString(ExportString(a,\"RawJSON\"),\"RawJSON\")===a)", //
+        "True");
+  }
+
+  @Test
+  public void testFactorIntegerNegativeBelowTwoTo32() {
+    // the factor -1 of a negative number between 2^31 and 2^32
+    check("FactorInteger(-3000000021)", //
+        "{{-1,1},{3,1},{1000000007,1}}");
+    check("FactorInteger(-2233722551)", //
+        "{{-1,1},{71,3},{79,2}}");
+    check("FactorInteger(-4294967291)", //
+        "{{-1,1},{4294967291,1}}");
+  }
+
+  @Test
   public void testExportStringTable() {
     // cells separated by a tab, rows by a newline
     check("ExportString({{1,2},{3,4}}, \"Table\") == \"1\\t2\\n3\\t4\"", //
@@ -34027,6 +34053,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1");
     check("Clear(x)", //
         "");
+  }
+
+  @Test
+  public void testPiecewiseExpandNested() {
+    // Min inside an argument or a value, nested Piecewise: one Piecewise
+    check("PiecewiseExpand(f(Min(1-x,3+2*x)))", //
+        "f(Piecewise({{1-x,x>=-2/3}},3+2*x))");
+    check("PiecewiseExpand(Piecewise({{Min(1-x,3+2*x),x<-1/2}},7))", //
+        "Piecewise({{1-x,-2/3<=x<-1/2},{3+2*x,x<-2/3}},7)");
+    check("PiecewiseExpand(Piecewise({{-3*x+3,-2*x-1>0}},1)+Min(-x+1,2*x+3))", //
+        "Piecewise({{4-4*x,-2/3<=x<-1/2},{2-x,x>=-1/2},{6-x,x<-2/3}},4+2*x)");
+    check("PiecewiseExpand(Max(x-1,2-x)+Min(2*x,1)+UnitStep(x-3))", //
+        "Piecewise({{3-x,1/2<=x<=3/2},{x,3/2<x<3},{1+x,x>=3},{2+x,x<1/2}},-1+3*x)");
   }
 
   @Test
@@ -44421,6 +44460,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testToExpressionMachineBacktick() {
+    // x` is a machine number, also while an 18 digit literal in the same input sets the engine to
+    // arbitrary precision
+    check("{MachineNumberQ(ToExpression(\"0.4027748458089999`\")), Precision(1.23456789012345678)}", //
+        "{True,18}");
+    check("{MachineNumberQ(ToExpression(\"2.5`*x\")/x), Precision(1.23456789012345678)}", //
+        "{True,18}");
+  }
+
+  @Test
   public void testToExpression() {
     // the boxes of a 3D graphics of primitives
     check("ToExpression(Graphics3DBox({Green, CuboidBox({1, 1, 1}), SphereBox({0, 0, 0}, 1/2)}, "
@@ -44942,6 +44991,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "4*Cos(x)*(1+Cos(4*x))*Sin(x)");
     check("TrigFactor(Sin(2*x) + Sin(4*x) + Sin(6*x))", //
         "4*Cos(x)*(1+Cos(2*x)+Cos(4*x))*Sin(x)");
+  }
+
+  @Test
+  public void testTrigReduceQuotient() {
+    // the sum in the denominator is expanded and reduced again, multiples of sums are expanded
+    check("TrigReduce(TrigExpand(Sin(4*x)))", //
+        "Sin(4*x)");
+    check("TrigReduce(TrigExpand(Tan(2*x)))", //
+        "Tan(2*x)");
+    check("TrigReduce(TrigExpand(Tan(4*x)))", //
+        "Tan(4*x)");
+    check("TrigReduce(TrigExpand(Cot(3*x)))", //
+        "Cot(3*x)");
+    check("TrigReduce(TrigExpand(Tanh(2*x)))", //
+        "Tanh(2*x)");
   }
 
   @Test
