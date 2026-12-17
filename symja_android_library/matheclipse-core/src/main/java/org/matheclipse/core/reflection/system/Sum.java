@@ -2575,14 +2575,6 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
-   * Create a new Sum() by removing last iterator or return result of indefinite sum case for Sum(a,
-   * x)
-   *
-   * @param ast
-   * @param variable the iterator variable
-   * @return
-   */
-  /**
    * Drop the cases of the summand <code>Piecewise({{v1, c1}, ...}, default)</code> whose
    * condition is <code>False</code> for the integers <code>k</code> of the range
    * <code>from &lt;= k &lt;= to</code>, and stop at the first one whose condition is
@@ -2597,7 +2589,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
     }
     IAST cases = (IAST) piecewise.arg1();
     IExpr defaultValue = piecewise.isAST2() ? piecewise.arg2() : F.C0;
-    IExpr assumptions = F.And(F.Element(k, S.Integers), F.LessEqual(from, k));
+    // k runs through from, from+1, ...: an integer only for an integer start
+    IExpr assumptions = from.isInteger() ? F.And(F.Element(k, S.Integers), F.LessEqual(from, k))
+        : F.LessEqual(from, k);
     if (!to.isInfinity()) {
       assumptions = F.And(assumptions, F.LessEqual(k, to));
     }
@@ -2628,6 +2622,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return remaining.isEmpty() ? defaultValue : F.Piecewise(remaining, defaultValue);
   }
 
+  /**
+   * Create a new Sum() by removing last iterator or return result of indefinite sum case for Sum(a,
+   * x)
+   *
+   * @param ast
+   * @param variable the iterator variable
+   * @return
+   */
   private static IExpr indefiniteSum(final IAST ast, IExpr variable) {
     IExpr result = F.Times(ast.arg1(), variable);
     int argSize = ast.argSize();
@@ -4815,7 +4817,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr fShift = F.xreplace(f, var, F.Plus(var, F.C1));
       return engine.evaluate(F.Divide(fShift, f));
     }
-    if (!isPeriodicShift(f, var, engine)) {
+    if (!isPeriodicShift(f, var, engine) || !f.isFree(S.Piecewise, true)) {
+      // a Piecewise term isn't hypergeometric: its ratio is a Piecewise, and a region where it
+      // vanishes would divide by zero
       return F.NIL;
     }
     // generic fallback for other hypergeometric factors

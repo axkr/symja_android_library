@@ -598,6 +598,7 @@ public class RSolve extends AbstractFunctionEvaluator {
         }
 
         // the general solution, with its constants solved from the boundary conditions
+        int constantCounter = engine.getConstantCounter();
         IExpr general = generalSolutionByGF(lhs, uFunction1Arg, nVar, engine);
         if (general.isPresent()) {
           general = applyUnaryBCs(general, uFunction1Arg, nVar, boundaryConditions, engine);
@@ -605,6 +606,8 @@ public class RSolve extends AbstractFunctionEvaluator {
             return formatResult(arg2, nVar, applyFibonacciLucas(general, nVar, engine));
           }
         }
+        // the methods below number their constants from the same counter
+        engine.setConstantCounter(constantCounter);
       }
 
       if (isConstant && f_n.isZero()) {

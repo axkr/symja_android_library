@@ -10,6 +10,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.INum;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonMappingException;
@@ -174,7 +175,16 @@ public class JSONConvert {
     if ((expr.isMachineNumber() && expr.isReal()) || expr.isFraction()) {
       // the shortest decimal which reads back as the same double, not the 6 digits of the
       // output form; a fraction, which JSON has no notation for, as a machine real
-      buffer.append(Double.toString(expr.evalf()).replace('E', 'e'));
+      double value = expr.evalf();
+      if (expr.isFraction() && (!Double.isFinite(value) || value == 0.0)) {
+        // beyond the range of a double: 17 digits with a decimal exponent
+        IFraction fraction = (IFraction) expr;
+        Apfloat quotient = new Apfloat(fraction.toBigNumerator(), 17)
+            .divide(new Apfloat(fraction.toBigDenominator(), 17));
+        buffer.append(quotient.toString(false));
+        return;
+      }
+      buffer.append(Double.toString(value).replace('E', 'e'));
       return;
     }
     if (expr instanceof INum) {

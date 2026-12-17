@@ -551,11 +551,16 @@ public class TrigReduce extends AbstractEvaluator {
    * level, a reduced denominator like <code>1/2*(-1+Cos(2*x))+1/2*(1+Cos(2*x))</code> of
    * <code>Tan(2*x)</code> collapses only when expanded.
    */
+  /** Whether <code>expr</code> contains a trigonometric or hyperbolic function. */
+  private static boolean hasTrig(IExpr expr) {
+    return expr.has(x -> x.isTrigFunction() || x.isHyperbolicFunction(), true);
+  }
+
   private static IExpr expandDenominator(IExpr expr, EvalEngine engine) {
     if (expr.isPlus()) {
       // multiples of reduced sums, like 1/2*(-Sin(2*x)+Sin(4*x))+1/2*(Sin(2*x)+Sin(4*x))
       if (((IAST) expr).exists(t -> t.isTimes() && t.first().isNumber() && t.argSize() == 2
-          && t.second().isPlus())) {
+          && t.second().isPlus() && hasTrig(t.second()))) {
         return F.evalExpand(expr);
       }
       return expr;
@@ -564,7 +569,7 @@ public class TrigReduce extends AbstractEvaluator {
       return expr;
     }
     IExpr denominator = engine.evaluate(F.Denominator(expr));
-    if (!denominator.isPlus()) {
+    if (!denominator.isPlus() || !hasTrig(denominator)) {
       return expr;
     }
     IExpr expanded = F.evalExpand(denominator);

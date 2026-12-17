@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -4941,10 +4942,7 @@ public final class BooleanFunctions {
       SortedSet<Variable> occurring = formula.variables();
       List<Variable> inFormula = new ArrayList<>(vars.length);
       int absent = 0;
-      for (Variable v : vars) {
-        if (inFormula.contains(v)) {
-          continue;
-        }
+      for (Variable v : new LinkedHashSet<>(Arrays.asList(vars))) {
         if (occurring.contains(v)) {
           inFormula.add(v);
         } else {

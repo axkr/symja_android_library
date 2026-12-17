@@ -205,7 +205,11 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     if (!isRationalFunction(f, s, engine)) {
       IExpr together = engine.evaluate(F.Together(f));
       if (!together.equals(f) && isRationalFunction(together, s, engine)) {
-        return engine.evaluate(F.InverseLaplaceTransform(together, s, t));
+        IExpr result = engine.evaluate(F.InverseLaplaceTransform(together, s, t));
+        // an unevaluated transform keeps the input as it was written
+        if (result.isFree(S.InverseLaplaceTransform)) {
+          return result;
+        }
       }
     }
 

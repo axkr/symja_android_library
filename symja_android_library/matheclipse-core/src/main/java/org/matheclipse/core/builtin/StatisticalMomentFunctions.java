@@ -20,6 +20,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.statistics.ICentralMoment;
+import org.matheclipse.core.interfaces.statistics.IDistribution;
 import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
 import org.matheclipse.core.interfaces.statistics.IGeneratingFunction;
 import org.matheclipse.core.interfaces.statistics.IStatistics;
@@ -245,11 +246,13 @@ public class StatisticalMomentFunctions {
               if (evaluator instanceof ICentralMoment) {
                 ICentralMoment centralMoment = (ICentralMoment) evaluator;
                 dist = centralMoment.checkParameters(dist);
-                if (dist.isPresent()) {
-                  IExpr result = centralMoment.centralMoment(dist, arg2, engine);
-                  if (result.isPresent()) {
-                    return result;
-                  }
+                if (dist.isNIL()) {
+                  // invalid parameters
+                  return F.NIL;
+                }
+                IExpr result = centralMoment.centralMoment(dist, arg2, engine);
+                if (result.isPresent()) {
+                  return result;
                 }
               }
             }
@@ -263,9 +266,13 @@ public class StatisticalMomentFunctions {
     }
     // CPD-ON
 
+    /** The highest order of a central moment computed from the moments. */
+    private static final int MAX_MOMENT_ORDER = 32;
+
     /**
      * The central moment <code>Expectation((x-Mean(dist))^r, x \[Distributed] dist)</code> of order
-     * <code>r</code>, a nonnegative integer, of a distribution without its own formula.
+     * <code>r</code>, a nonnegative integer, of a distribution without its own formula: from the
+     * moments when they are known, else as an expectation.
      *
      * @return {@link F#NIL} if <code>r</code> isn't a nonnegative integer, <code>dist</code> no
      *         distribution or the mean or the expectation stay unevaluated
@@ -276,12 +283,37 @@ public class StatisticalMomentFunctions {
           || !(dist.isDistribution() || dist.isAST(S.TransformedDistribution, 3))) {
         return F.NIL;
       }
+      if (dist.isDistribution()) {
+        IDistribution distribution = ((IAST) dist).headInstanceOf(IDistribution.class);
+        if (distribution == null || distribution.checkParameters((IAST) dist).isNIL()) {
+          // invalid parameters
+          return F.NIL;
+        }
+      }
       if (r.isZero()) {
         return F.C1;
       }
       IExpr mean = engine.evaluate(F.Mean(dist));
       if (!mean.isFree(S.Mean)) {
         return F.NIL;
+      }
+      // from the moments: Sum(Binomial(r,k)*Moment(dist,k)*(-mean)^(r-k), {k,0,r})
+      int order = r.toIntDefault();
+      if (order > 0 && order <= MAX_MOMENT_ORDER) {
+        IASTAppendable sum = F.PlusAlloc(order + 1);
+        boolean moments = true;
+        for (int k = 0; k <= order; k++) {
+          IExpr moment = k == 0 ? F.C1 : engine.evaluate(F.Moment(dist, F.ZZ(k)));
+          if (!moment.isFree(S.Moment)) {
+            moments = false;
+            break;
+          }
+          sum.append(F.Times(F.Binomial(F.ZZ(order), F.ZZ(k)), moment,
+              F.Power(F.Negate(mean), F.ZZ(order - k))));
+        }
+        if (moments) {
+          return engine.evaluate(F.Together(sum));
+        }
       }
       ISymbol x = F.Dummy("x");
       IExpr value = engine.evaluate(

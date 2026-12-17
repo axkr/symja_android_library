@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -243,6 +244,7 @@ public class ZTransform extends AbstractFunctionEvaluator {
      * <code>ZTransform(constant*ratio^n*rest(n)) = constant*G(z/ratio)</code>, where
      * <code>G</code> is the transform of <code>rest</code>.
      */
+    @AllowNIL
     IExpr transform(IExpr n, IExpr z, EvalEngine engine) {
       IExpr g = engine.evaluate(F.ZTransform(rest, n, z));
       if (!g.isFree(x -> x.isAST(S.ZTransform) || x.isAST(S.Sum), true)) {

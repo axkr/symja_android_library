@@ -104,6 +104,14 @@ public class LeadTerm {
   }
 
   /**
+   * Set the state {@link #seriesDeclined()} had before a nested pass: a caller saves it, resets it
+   * and restores it, so the passes of nested limits don't change its own state.
+   */
+  public static void restoreSeriesDeclined(boolean declined) {
+    SERIES_DECLINED.set(declined);
+  }
+
+  /**
    * Whether a {@link #structuralLeadTerm} call since the last {@link #resetSeriesDeclined()} found
    * the leading terms of a sum cancelling and would have needed a series expansion to go on.
    */

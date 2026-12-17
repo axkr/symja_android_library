@@ -625,8 +625,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // at the limit point, and the rewrites above own those cases.
     if (!features.piecewise && !features.stepFunction && (!features.oscillator
         || (features.struve && !limitValue.isDirectedInfinity()))) {
+      // the flag belongs to this limit: nested limits save and restore it around their own pass
+      boolean outerDeclined = LeadTerm.seriesDeclined();
       LeadTerm.resetSeriesDeclined();
-      IExpr leadingTermResult = leadingTermLimit(evaledExpr, data, engine);
+      IExpr leadingTermResult;
+      boolean seriesDeclined;
+      try {
+        leadingTermResult = leadingTermLimit(evaledExpr, data, engine);
+        seriesDeclined = LeadTerm.seriesDeclined();
+      } finally {
+        LeadTerm.restoreSeriesDeclined(outerDeclined);
+      }
       if (leadingTermResult.isPresent()) {
         return hit(Strategy.LEADING_TERM, leadingTermResult);
       }
@@ -634,7 +643,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // a Taylor polynomial. Only a series expansion finds the leading term then, and the
       // heuristics below - L'Hopital on such a difference - can take seconds before the last
       // resort series retry gets its turn. Expand at once at a finite limit point.
-      if (LeadTerm.seriesDeclined() && !SERIES_LIMIT_RETRY.get()
+      if (seriesDeclined && !SERIES_LIMIT_RETRY.get()
           && data.direction() != Direction.TWO_SIDED && limitValue.isNumericFunction()
           && !limitValue.isDirectedInfinity()) {
         SERIES_LIMIT_RETRY.set(Boolean.TRUE);

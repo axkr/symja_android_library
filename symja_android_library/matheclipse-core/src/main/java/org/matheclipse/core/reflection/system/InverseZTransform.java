@@ -163,7 +163,8 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
    * Inverse Z transform of an <code>F(z)</code> whose <code>F(z)/z</code> is
    * <code>(A*z+B)/(a*z^2+b*z+c)</code> with rational coefficients and a quadratic without rational
    * roots, which partial fractions over the rationals don't split. The simple poles
-   * <code>r1, r2</code> give <code>(A*r1+B)/(a*(r1-r2))*r1^n + (A*r2+B)/(a*(r2-r1))*r2^n</code>.
+   * <code>r1, r2</code> give <code>(A*r1+B)/(a*(r1-r2))*r1^n + (A*r2+B)/(a*(r2-r1))*r2^n</code>,
+   * for complex conjugate poles in the real form with <code>Cos</code> and <code>Sin</code>.
    *
    * @return {@link F#NIL} if <code>F(z)</code> has another form
    */
@@ -201,6 +202,18 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
         engine.evaluate(F.Expand(F.Divide(F.Subtract(F.Negate(b), sqrt), F.Times(F.C2, a))));
     // a*(r1-r2) == sqrt
     IExpr c1 = engine.evaluate(F.Together(F.Divide(F.Plus(F.Times(numA, r1), numB), sqrt)));
+    if (discriminant.isNegative()) {
+      // conjugate poles r1 = rho*E^(I*theta) and r2: c1*r1^n + Conjugate(c1*r1^n) is
+      // 2*rho^n*(Re(c1)*Cos(n*theta) - Im(c1)*Sin(n*theta))
+      IExpr p = engine.evaluate(F.unaryAST1(S.Re, r1));
+      IExpr q = engine.evaluate(F.unaryAST1(S.Im, r1));
+      IExpr rho = engine.evaluate(F.Sqrt(F.Divide(c, a)));
+      IExpr theta = engine.evaluate(F.ArcTan(p, q));
+      IExpr u = engine.evaluate(F.unaryAST1(S.Re, c1));
+      IExpr v = engine.evaluate(F.unaryAST1(S.Im, c1));
+      return engine.evaluate(F.Times(F.C2, F.Power(rho, n), F.Subtract(
+          F.Times(u, F.Cos(F.Times(n, theta))), F.Times(v, F.Sin(F.Times(n, theta))))));
+    }
     IExpr c2 =
         engine.evaluate(F.Together(F.Divide(F.Plus(F.Times(numA, r2), numB), F.Negate(sqrt))));
     return engine.evaluate(F.Plus(F.Times(c1, F.Power(r1, n)), F.Times(c2, F.Power(r2, n))));
