@@ -34133,6 +34133,15 @@ public class S {
   public final static IBuiltInSymbol Unset = S.initFinalSymbol("Unset", ID.Unset);
 
   /**
+   * Until(x) - TODO describe `Until`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Until.md">Until
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol Until = S.initFinalSymbol("Until", ID.Until);
+
+  /**
    * UntrackedVariables(x) - TODO describe `UntrackedVariables`.
    * 
    * @see <a href=
