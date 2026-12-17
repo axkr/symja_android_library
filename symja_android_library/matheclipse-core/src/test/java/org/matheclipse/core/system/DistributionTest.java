@@ -2564,4 +2564,60 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("{Quantile(NormalDistribution(3, 4), 1.25), Quantile(NormalDistribution(3, 4), -0.5)}", //
         "{Undefined,Undefined}");
   }
+
+  @Test
+  public void testDiscretePDFManyTrials() {
+    // m^k*(1-m)^(n-k) underflows, the probability doesn't
+    check("PDF(BinomialDistribution(5000, 0.25), 1250)", //
+        "0.0130285");
+    check("PDF(PoissonDistribution(2500.0), 2500)", //
+        "0.00797858");
+    check("{PDF(BinomialDistribution(6, 0.25), 7), PDF(PoissonDistribution(1.5), -2)}", //
+        "{0.0,0.0}");
+  }
+
+  @Test
+  public void testExactBinomialQuantileAtCDFValue() {
+    // CDF(3) of BinomialDistribution(6, 1/2) is 21/32
+    check("{Quantile(BinomialDistribution(6, 1/2), 21/32), Quantile(BinomialDistribution(6, 1/2), 43/64)}", //
+        "{3,4}");
+  }
+
+  @Test
+  public void testDiscreteQuantileTiesAndExactProbabilities() {
+    // 0.65625 is CDF(3) of BinomialDistribution(6, 0.5) up to rounding
+    check("{Quantile(BinomialDistribution(6, 0.5), 0.65625), Quantile(BinomialDistribution(6, 0.5), 0.6562500000000001)}", //
+        "{3,3}");
+    // CDF(1) == 3/E^2 of PoissonDistribution(2) is below 1-3/E^2, CDF(2) == 5/E^2 above it
+    check("Quantile(PoissonDistribution(2), 1-3/E^2)", //
+        "2");
+    check("Quantile(PoissonDistribution(2), 5/E^2)", //
+        "2");
+  }
+
+  @Test
+  public void testChiSquareQuantileArbitraryPrecision() {
+    check("Quantile(ChiSquareDistribution(6`30), 1/4`30)", //
+        "3.45459883572103878612488303836");
+  }
+
+  @Test
+  public void testExponentialQuantileSmallProbability() {
+    check("Quantile(ExponentialDistribution(0.5), 2.0*10^-20)", //
+        "4.*10^-20");
+    check("Quantile(ExponentialDistribution(1/2`25), 2/10^20`25)", //
+        "0.0000000000000000000400000000000000000004");
+    check("{Quantile(ChiSquareDistribution(2), 1/4), InverseGammaRegularized(1, 0, 3/4)}", //
+        "{2*Log(4/3),Log(4)}");
+  }
+
+  @Test
+  public void testDiscreteQuantileExactProbabilityNearOne() {
+    // the tail 1-q is searched with the survival function
+    check("{Quantile(PoissonDistribution(3), 1-1/10^18), Quantile(PoissonDistribution(2), 1-E^-50), Quantile(BinomialDistribution(80, 1/2), 1-1/10^15)}", //
+        "{28,27,73}");
+    // no exact CDF sums of many terms where the machine CDF isn't a tie
+    check("{Quantile(BinomialDistribution(60000, 1/4), 1/3), Quantile(PoissonDistribution(30000), 2/3)}", //
+        "{14954,30074}");
+  }
 }

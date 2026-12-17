@@ -4472,4 +4472,11 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Check(NRoots(x^2+y==0, x), msg)", //
         "msg");
   }
+
+  @Test
+  public void testSolveIntervalOfComplexCandidates() {
+    // the complex cube roots of 7 have no order: no message
+    check("Check(Solve(x^3==7 && x>1, x), msg)", //
+        "{{x->7^(1/3)}}");
+  }
 }

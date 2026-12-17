@@ -2071,6 +2071,11 @@ public class SpecialFunctions {
           // (a,Infinity,z2) => InverseGammaRegularized(a, -z2))
           return F.InverseGammaRegularized(a, z2.negate());
         }
+        if (a.isOne() && z1.isZero() && z2.isRational() && ((IReal) z2).isGT(F.C0)
+            && ((IReal) z2).isLT(F.C1)) {
+          // GammaRegularized(1, 0, x) == 1 - E^(-x)
+          return F.Negate(F.Log(F.Subtract(F.C1, z2)));
+        }
         return numericInverseGamma(engine, a, z1, z2);
       }
 
@@ -2099,14 +2104,35 @@ public class SpecialFunctions {
       return numericInverseGamma(engine, a, z);
     }
 
+    /**
+     * The working precision of the arguments: the precision of the engine in arbitrary mode, else
+     * the smallest precision of the arguments of higher than machine precision, or <code>0</code>
+     * for machine numbers.
+     */
+    private static long arbitraryPrecision(EvalEngine engine, IExpr... args) {
+      if (engine.isArbitraryMode()) {
+        return engine.getNumericPrecision();
+      }
+      long precision = Long.MAX_VALUE;
+      for (IExpr arg : args) {
+        if (arg instanceof org.matheclipse.core.expression.ApfloatNum) {
+          precision = Math.min(precision,
+              ((org.matheclipse.core.expression.ApfloatNum) arg).precision());
+        } else if (arg.isMachineNumber()) {
+          return 0;
+        }
+      }
+      return precision == Long.MAX_VALUE ? 0 : precision;
+    }
+
     /** <code>InverseGammaRegularized(a, z)</code> - the upper tail - for real numbers. */
     private static @AllowNIL IExpr numericInverseGamma(EvalEngine engine, IExpr a, IExpr z) {
       if (!engine.isNumericMode() || !a.isReal() || !z.isReal()) {
         return F.NIL;
       }
       try {
-        if (engine.isArbitraryMode()) {
-          long precision = engine.getNumericPrecision();
+        long precision = arbitraryPrecision(engine, a, z);
+        if (precision > 0) {
           return F.num(InverseGammaBetaJS.invRegularizedGammaQ(((IReal) a).apfloatValue(),
               ((IReal) z).apfloatValue(), precision));
         }
@@ -2124,8 +2150,8 @@ public class SpecialFunctions {
         return F.NIL;
       }
       try {
-        if (engine.isArbitraryMode()) {
-          long precision = engine.getNumericPrecision();
+        long precision = arbitraryPrecision(engine, a, z1, z2);
+        if (precision > 0) {
           return F.num(ApfloatInverseGammaBetaMath.inverseGammaRegularized(((IReal) a).apfloatValue(),
               ((IReal) z1).apfloatValue(), ((IReal) z2).apfloatValue(), precision));
         }

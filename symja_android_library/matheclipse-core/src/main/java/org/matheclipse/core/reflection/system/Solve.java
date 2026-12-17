@@ -2509,7 +2509,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       } else {
         IExpr val = rule.arg2();
         if (!val.isConditionalExpression()) {
-          IExpr eval = engine.evaluate(F.IntervalMemberQ(intervalData, val));
+          // a complex candidate of the polynomial, like (-1)^(2/3)*5^(1/3), has no order
+          IExpr eval = engine.evalQuiet(F.IntervalMemberQ(intervalData, val));
           if (eval.isTrue()) {
             subResultList.append(rule);
             return filterSingleSolutionRecursive(oldResultList, oldIndex + 1, subResultList,

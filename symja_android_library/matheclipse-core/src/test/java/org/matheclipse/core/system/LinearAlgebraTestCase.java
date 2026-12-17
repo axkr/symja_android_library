@@ -4418,4 +4418,28 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("Head(Check(Norm({{a, b}, {c, d}, {e, f}}), failed))", //
         "Norm");
   }
+
+  @Test
+  public void testNumericDefectiveEigenvectors() {
+    // a Jordan block of 3 and the simple eigenvalue -2: the second vector of 3 depends on the first
+    check("Eigensystem(N({{3,1,0},{0,3,0},{0,0,-2}}))", //
+        "{{3.0,3.0,-2.0},{{1.0,0.0,0.0},{0.0,0.0,0.0},{0.0,0.0,1.0}}}");
+    check("Eigenvectors(N({{3,1,0},{0,3,0},{0,0,-2}}))", //
+        "{{1.0,0.0,0.0},{0.0,0.0,0.0},{0.0,0.0,1.0}}");
+    check("Eigenvalues(N({{3,1,0},{0,3,0},{0,0,-5}}))", //
+        "{-5.0,3.0,3.0}");
+    // distinct eigenvalues 1+-2*10^-4 with nearly parallel vectors keep both
+    check("Eigenvectors({{1.0, 2.0}, {2.0*10^-8, 1.0}})", //
+        "{{1.0,0.0001},{1.0,-0.0001}}");
+  }
+
+  @Test
+  public void testNumericEigenvectorsCloseSimpleEigenvalues() {
+    // distinct eigenvalues 2 and 2.000001 with nearly parallel eigenvectors
+    check("Eigenvectors({{2.0, 4.0}, {0.0, 2.000001}})", //
+        "{{1.0,2.5*10^-7},{1.0,0.0}}");
+    // the number of vectors of a defective matrix
+    check("Eigenvectors({{4.0, 1.0, 0.0}, {0.0, 4.0, 0.0}, {0.0, 0.0, -3.0}}, 2)", //
+        "{{1.0,0.0,0.0},{0.0,0.0,0.0}}");
+  }
 }

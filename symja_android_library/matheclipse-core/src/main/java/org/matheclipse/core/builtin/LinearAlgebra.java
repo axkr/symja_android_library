@@ -2267,6 +2267,154 @@ public final class LinearAlgebra {
   /** The imaginary part of a real eigenvalue relative to its norm, for a defective matrix. */
   private static final double DEFECTIVE_SCATTER = 1.0e-6;
 
+  /**
+   * The indices of <code>values</code> by descending norm; values of the same norm keep their
+   * order.
+   */
+  private static int[] descendingNormOrder(Complex[] values) {
+    // an insertion sort: the tolerance of equal norms isn't a total order for a library sort
+    int[] order = new int[values.length];
+    for (int i = 0; i < order.length; i++) {
+      int j = i;
+      final double norm = values[i].norm();
+      while (j > 0 && norm - values[order[j - 1]].norm() > EIGENVALUE_CLUSTER
+          * Math.max(1.0, norm)) {
+        order[j] = order[j - 1];
+        j--;
+      }
+      order[j] = i;
+    }
+    return order;
+  }
+
+  /**
+   * Test if one of the first <code>count</code> eigenvectors of the decomposition is a zero vector
+   * of a simple eigenvalue: the decomposition misses the eigenvector of an eigenvalue close to
+   * another one, which the non-symmetric decomposition finds. A zero vector of a repeated
+   * eigenvalue stands for the missing eigenvector of a defective eigenvalue.
+   */
+  private static boolean hasZeroEigenvector(ComplexEigenDecomposition ced, int count) {
+    Complex[] values = ced.getEigenvalues();
+    double scale = 1.0;
+    for (Complex value : values) {
+      scale = Math.max(scale, value.norm());
+    }
+    for (int j = 0; j < count; j++) {
+      FieldVector<Complex> vector = ced.getEigenvector(j);
+      boolean zero = true;
+      for (int i = 0; i < vector.getDimension(); i++) {
+        if (!vector.getEntry(i).isZero()) {
+          zero = false;
+          break;
+        }
+      }
+      if (zero) {
+        boolean repeated = false;
+        for (int i = 0; i < values.length; i++) {
+          if (i != j && values[i].subtract(values[j]).norm() <= DUPLICATE_EIGENVALUE * scale) {
+            repeated = true;
+            break;
+          }
+        }
+        if (!repeated) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The <code>values</code> in the order of the indices <code>order</code>. */
+  private static Complex[] reordered(Complex[] values, int[] order) {
+    Complex[] result = new Complex[order.length];
+    for (int i = 0; i < order.length; i++) {
+      result[i] = values[order[i]];
+    }
+    return result;
+  }
+
+  /**
+   * A unit eigenvector whose distance from the span of the earlier eigenvectors of the same
+   * eigenvalue is below this size depends on them.
+   */
+  private static final double DEPENDENT_EIGENVECTOR = 1.0e-7;
+
+  /**
+   * Eigenvalues within this distance relative to the largest one are one defective eigenvalue for
+   * {@link #zeroDependentEigenvectors}: rounding splits a double eigenvalue by about the square
+   * root of the machine precision, while distinct eigenvalues of a non-normal matrix may be closer
+   * than {@link #DEFECTIVE_SCATTER} and still have independent, nearly parallel eigenvectors.
+   */
+  private static final double DUPLICATE_EIGENVALUE = 1.0e-7;
+
+  /**
+   * The machine eigenvectors <code>vectors</code> of the eigenvalues <code>values</code>, with a
+   * vector replaced by a zero vector where it depends on the earlier vectors of the same
+   * eigenvalue: a defective eigenvalue has fewer independent eigenvectors than its multiplicity,
+   * and the decomposition fills the missing ones with copies of the others.
+   */
+  private static IAST zeroDependentEigenvectors(IAST values, IAST vectors) {
+    final int count = Math.min(values.argSize(), vectors.argSize());
+    double scale = 1.0;
+    Complex[] eigenvalues = new Complex[count];
+    Complex[][] components = new Complex[count][];
+    for (int i = 0; i < count; i++) {
+      IExpr vector = vectors.get(i + 1);
+      try {
+        eigenvalues[i] = values.get(i + 1).evalfc();
+        if (!vector.isList()) {
+          return vectors;
+        }
+        IAST list = (IAST) vector;
+        components[i] = new Complex[list.argSize()];
+        for (int j = 0; j < list.argSize(); j++) {
+          components[i][j] = list.get(j + 1).evalfc();
+        }
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return vectors;
+      }
+      scale = Math.max(scale, eigenvalues[i].norm());
+    }
+    IASTMutable result = vectors.copy();
+    boolean[] zero = new boolean[count];
+    for (int k = 1; k < count; k++) {
+      List<Complex[]> basis = new ArrayList<Complex[]>();
+      for (int i = 0; i < k; i++) {
+        if (!zero[i] && components[i].length == components[k].length
+            && eigenvalues[i].subtract(eigenvalues[k]).norm() <= DUPLICATE_EIGENVALUE * scale) {
+          Complex[] u = components[i].clone();
+          projectOut(u, basis);
+          double norm = 0.0;
+          for (Complex c : u) {
+            norm = Math.hypot(norm, c.norm());
+          }
+          if (norm > DEPENDENT_EIGENVECTOR) {
+            basis.add(normalizeComplexVector(u));
+          }
+        }
+      }
+      if (basis.isEmpty()) {
+        continue;
+      }
+      Complex[] rest = components[k].clone();
+      double length = 0.0;
+      for (Complex c : rest) {
+        length = Math.hypot(length, c.norm());
+      }
+      projectOut(rest, basis);
+      double distance = 0.0;
+      for (Complex c : rest) {
+        distance = Math.hypot(distance, c.norm());
+      }
+      if (distance <= DEPENDENT_EIGENVECTOR * length) {
+        zero[k] = true;
+        result.set(k + 1, F.constantArray(F.CD0, components[k].length));
+      }
+    }
+    return result;
+  }
+
   /** A part of a component of a unit eigenvector below this size is rounding noise. */
   private static final double EIGENVECTOR_CHOP = 1.0e-14;
 
@@ -2475,19 +2623,22 @@ public final class LinearAlgebra {
         // CPD-ON
         IAST values = complexToList(ced.getEigenvalues(), maxValues);
         IAST vectors = nonRealEigenvectors(matrix, ced.getEigenvalues(), values.argSize());
-        if (vectors.isNIL()) {
-          vectors = F.mapRange(0, values.argSize(),
-              j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j))));
+        if (vectors.isNIL() && !hasZeroEigenvector(ced, values.argSize())) {
+          vectors = zeroDependentEigenvectors(values, F.mapRange(0, values.argSize(),
+              j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j)))));
         }
-        return F.List(values, vectors);
+        if (vectors.isPresent()) {
+          return F.List(values, vectors);
+        }
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
 
       }
       EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
-      IAST values = complexToList(edns.getEigenvalues(), maxValues);
-      IAST vectors = F.mapRange(0, values.argSize(),
-          j -> S.Normalize.of(engine, Convert.complexVector2List(edns.getEigenvector(j))));
+      int[] order = descendingNormOrder(edns.getEigenvalues());
+      IAST values = complexToList(reordered(edns.getEigenvalues(), order), maxValues);
+      IAST vectors = zeroDependentEigenvectors(values, F.mapRange(0, values.argSize(), j -> S.Normalize
+          .of(engine, Convert.complexVector2List(edns.getEigenvector(order[j])))));
       return F.List(values, vectors);
     }
 
@@ -2755,7 +2906,8 @@ public final class LinearAlgebra {
         Errors.rethrowsInterruptException(rex);
       }
       EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
-      return complexToList(edns.getEigenvalues(), maxValues);
+      int[] order = descendingNormOrder(edns.getEigenvalues());
+      return complexToList(reordered(edns.getEigenvalues(), order), maxValues);
     }
 
     @Override
@@ -3014,30 +3166,36 @@ public final class LinearAlgebra {
 
     @Override
     public IAST realMatrixEval(RealMatrix matrix, EvalEngine engine, IAST ast) {
+      int maxValues = eigenvalueCount(ast, engine);
+      if (F.isNotPresent(maxValues)) {
+        return F.NIL;
+      }
+      int vectorSize = matrix.getColumnDimension();
+      if (maxValues >= 0 && maxValues < vectorSize) {
+        vectorSize = maxValues;
+      }
       try {
-        int maxValues = eigenvalueCount(ast, engine);
-        if (F.isNotPresent(maxValues)) {
-          return F.NIL;
-        }
         // TODO https://github.com/Hipparchus-Math/hipparchus/issues/174
         ComplexEigenDecomposition ced = orderedEigenDecomposition(matrix);
-        int vectorSize = matrix.getColumnDimension();
-        if (maxValues >= 0 && maxValues < vectorSize) {
-          vectorSize = maxValues;
-        }
         IAST nonReal = nonRealEigenvectors(matrix, ced.getEigenvalues(), vectorSize);
         if (nonReal.isPresent()) {
           return nonReal;
         }
-        return F.mapRange(0, vectorSize,
-            j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j))));
+        if (!hasZeroEigenvector(ced, vectorSize)) {
+          return zeroDependentEigenvectors(complexToList(ced.getEigenvalues(), vectorSize),
+              F.mapRange(0, vectorSize,
+                  j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j)))));
+        }
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
 
       }
       EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
-      return F.mapRange(0, matrix.getColumnDimension(),
-          j -> S.Normalize.of(engine, Convert.complexVector2List(edns.getEigenvector(j))));
+      int[] order = descendingNormOrder(edns.getEigenvalues());
+      return zeroDependentEigenvectors(
+          complexToList(reordered(edns.getEigenvalues(), order), vectorSize),
+          F.mapRange(0, vectorSize, j -> S.Normalize.of(engine,
+              Convert.complexVector2List(edns.getEigenvector(order[j])))));
     }
 
     @Override

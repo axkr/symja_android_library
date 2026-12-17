@@ -308,8 +308,12 @@ public class D extends AbstractFunctionOptionEvaluator {
     if (isFunctionHead(head, x)) {
       IASTAppendable plus = F.PlusAlloc(size);
       ast.forEach(size, (expr, i) -> {
-        IAST derivative = Derivative.withBuiltinRule(createDerivative(i, head, ast));
-        plus.append(F.Times(F.D(expr, x), derivative));
+        if (!expr.isFree(x)) {
+          // a constant argument adds nothing; its partial derivative may be infinite there, like
+          // the one of GammaRegularized(a, 0, z) at 0
+          IAST derivative = Derivative.withBuiltinRule(createDerivative(i, head, ast));
+          plus.append(F.Times(F.D(expr, x), derivative));
+        }
       });
       return engine.addTraceStep(ast, plus, "ChainRule");
     }

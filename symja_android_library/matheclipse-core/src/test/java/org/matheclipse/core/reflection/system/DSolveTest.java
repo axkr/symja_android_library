@@ -2906,4 +2906,17 @@ public class DSolveTest extends ExprEvaluatorTestCase {
         "{{y(x)->C(1)-6*x*C(1)+9/2*x^2*C(1)+3/2*E^(3*x)*C(2)-3/2*E^(3*x)*x*C(2)+C(2)*ExpIntegralEi(\n"
             + "3*x)-6*x*C(2)*ExpIntegralEi(3*x)+9/2*x^2*C(2)*ExpIntegralEi(3*x)}}");
   }
+
+  @Test
+  public void testDSolveMachineNumberCoefficients() {
+    // the characteristic roots 0.25 and -1.75 are inexact; the forcing resonates with 0.25
+    check("DSolve(y''(x)+1.5*y'(x)-0.4375*y(x)==Exp(0.25*x), y(x), x)", //
+        "{{y(x)->0.5*E^(0.25*x)*x+C(1)/E^(1.75*x)+E^(0.25*x)*C(2)}}");
+    check("DSolve(y''(x)+0.75*y(x)==0, y(x), x)", //
+        "{{y(x)->C(1)*Cos(0.866025*x)+C(2)*Sin(0.866025*x)}}");
+    check("DSolve(y''(x)+1.5*y'(x)-0.4375*y(x)==Cos(2.0*x), y(x), x)", //
+        "{{y(x)->C(1)/E^(1.75*x)+E^(0.25*x)*C(2)-0.154663*Cos(2.0*x)+0.104561*Sin(2.0*x)}}");
+    check("DSolve({y''(x)+1.5*y'(x)-0.4375*y(x)==0, y(0)==2.0, y'(0)==0.5}, y(x), x)", //
+        "{{y(x)->2.0*E^(0.25*x)}}");
+  }
 }

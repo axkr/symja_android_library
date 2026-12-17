@@ -3054,4 +3054,29 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "1/2*(-2*EulerGamma+2*Log(2)-2*Log(z^3))+1/8*(2-2*EulerGamma+2*Log(2)-2*Log(z^3))*z^\n"
             + "6+O(z)^7");
   }
+
+  @Test
+  public void testResidueInexactRationalFunction() {
+    // the point is a machine approximation of the pole I*Sqrt(3.5)
+    check("Residue(1/(x^2+3.5), {x, I*Sqrt(3.5)})", //
+        "I*(-0.267261)");
+    check("Residue((2.0*x+1)/((x-0.5)*(x+1.5)), {x, 0.5})", //
+        "1.0");
+    // no pole near the point
+    check("Residue(1/(x^2+3.5), {x, 2.0})", //
+        "0");
+  }
+
+  @Test
+  public void testResidueInexactPointNearPole() {
+    // a pole close to the point, but not at it
+    check("{Residue(1/(x-1.0000005), {x, 1}), Residue(1/(x-2.0*10^-7), {x, 0}), Residue(1/((x-2)*(x-2.000003)), {x, 2.000001})}", //
+        "{0,0,0}");
+    // a small residue keeps its digits
+    check("{Residue(3.0*10^-12/(x-2), {x, 2.0}), Residue((3.0*10^-12+5*I)/(x-2), {x, 2})}", //
+        "{3.*10^-12,3.*10^-12+I*5.0}");
+    // a multiple root of an expanded denominator with machine coefficients
+    check("{Residue(1/Expand((x-0.5)^2*(x+1.5)), {x, 0.5}), Residue(1/Expand((x-2.5)^3*(x+0.5)), {x, 2.5}), Residue(x/Expand((x-0.5)^2*(x+1.5)), {x, 0.52})}", //
+        "{-0.25,0.037037,0}");
+  }
 }

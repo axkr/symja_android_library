@@ -1148,6 +1148,15 @@ public class BooleanTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testLogicalExpandNestedXor() {
+    // the expansion of a Xor with compound arguments is expanded again
+    check("LogicalExpand(Xor(v1,Or(v2,!v3),!v2))", //
+        "(v2&&!v1)||(v3&&!v1)||(v1&&!v2&&!v3)");
+    check("LogicalExpand(Xor(Xor(v2,v1,!v1),Equivalent(v1,v2),Xor(v2,v1,v2)))", //
+        "False");
+  }
+
+  @Test
   public void testLogicalExpand() {
 
     check(
@@ -1181,6 +1190,15 @@ public class BooleanTest extends ExprEvaluatorTestCase {
         "(p&&q&&r&&!s)||(p&&q&&s&&!r)||(p&&r&&s&&!q)||(p&&!q&&!r&&!s)||(q&&r&&s&&!p)||(q&&!p&&!r&&!s)||(r&&!p&&!q&&!s)||(s&&!p&&!q&&!r)");
     check("LogicalExpand(Xor(p, q, r, s, t))", //
         "(p&&q&&r&&s&&t)||(p&&q&&r&&!s&&!t)||(p&&q&&s&&!r&&!t)||(p&&q&&t&&!r&&!s)||(p&&r&&s&&!q&&!t)||(p&&r&&t&&!q&&!s)||(p&&s&&t&&!q&&!r)||(p&&!q&&!r&&!s&&!t)||(q&&r&&s&&!p&&!t)||(q&&r&&t&&!p&&!s)||(q&&s&&t&&!p&&!r)||(q&&!p&&!r&&!s&&!t)||(r&&s&&t&&!p&&!q)||(r&&!p&&!q&&!s&&!t)||(s&&!p&&!q&&!r&&!t)||(t&&!p&&!q&&!r&&!s)");
+  }
+
+  @Test
+  public void testSatisfiabilityCountAbsentVariables() {
+    // each variable which doesn't occur in the formula doubles the count
+    check("{SatisfiabilityCount(v2,{v1,v2}),SatisfiabilityCount(v2,{v1,v2,w}),"
+        + "SatisfiabilityCount(!v2||(v1&&v3),{v1,v2,v3,w}),SatisfiabilityCount(True,{a,b}),"
+        + "SatisfiabilityCount(False,{a,b}),SatisfiabilityCount(a||b)}", //
+        "{2,4,10,4,0,3}");
   }
 
   @Test

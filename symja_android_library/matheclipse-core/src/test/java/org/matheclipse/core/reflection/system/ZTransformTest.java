@@ -338,4 +338,21 @@ public class ZTransformTest extends ExprEvaluatorTestCase {
     check("InverseZTransform(E^(1/z^2)/z, z, n)", //
         "(1+(-1)^(-1+n))/(2*Gamma(1+1/2*(-1+n)))");
   }
+
+  @Test
+  public void testZTransformExponentialScaling() {
+    // c^(a*n+b) factors, like 3*3^n == 3^(1+n): ZTransform(r^n*g(n)) == G(z/r)
+    check("ZTransform(3^(n+1),n,z)", //
+        "(3*z)/(-3+z)");
+    check("ZTransform(3^(n+1)*n,n,z)", //
+        "(9*z)/(3-z)^2");
+    check("InverseZTransform(ZTransform(3*3^n*n,n,z),z,n)", //
+        "3^(1+n)*n");
+    check("ZTransform(2*(3/2)^n*n,n,z)", //
+        "(12*z)/(3-2*z)^2");
+    check("ZTransform(2^n*Cos(n*Pi/3),n,z)", //
+        "((-1+z)*z)/(4-2*z+z^2)");
+    check("ZTransform(2^n*a(n),n,z)", //
+        "ZTransform(2^n*a(n),n,z)");
+  }
 }

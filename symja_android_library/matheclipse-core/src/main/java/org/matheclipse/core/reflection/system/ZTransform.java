@@ -56,6 +56,15 @@ public class ZTransform extends AbstractFunctionEvaluator {
       return mapped;
     }
 
+    ExponentialFactors exponentials = ExponentialFactors.split(expr, n, engine);
+    if (exponentials != null && (exponentials.count > 1 || exponentials.offset)) {
+      // like 3^(1+n) or 2^(1-n)*3^n, the forms of 3*3^n and 2*(3/2)^n
+      IExpr scaled = exponentials.transform(n, z, engine);
+      if (scaled.isPresent()) {
+        return scaled;
+      }
+    }
+
     if (expr.isTimes()) {
       IExpr temp = times(engine, (IAST) expr, n, z);
       if (temp.isPresent()) {
@@ -149,6 +158,13 @@ public class ZTransform extends AbstractFunctionEvaluator {
       return false;
     }, false);
 
+    if (exponentials != null) {
+      IExpr scaled = exponentials.transform(n, z, engine);
+      if (scaled.isPresent()) {
+        return scaled;
+      }
+    }
+
     if (!containsUnknownSequence) {
       // Fallback to definition: ZTransform(expr, n, z) = Sum(expr * z^(-n), {n, 0, Infinity})
       IExpr sumTerm = F.Times(expr, F.Power(z, F.Negate(n)));
@@ -161,6 +177,80 @@ public class ZTransform extends AbstractFunctionEvaluator {
     }
 
     return F.NIL;
+  }
+
+  /**
+   * The factors <code>c^(a*n+b)</code> of a product, with <code>c, a, b</code> free of
+   * <code>n</code>: <code>expr == constant * ratio^n * rest</code>.
+   */
+  private static final class ExponentialFactors {
+    final IExpr constant;
+    final IExpr ratio;
+    final IExpr rest;
+    /** The number of exponential factors. */
+    final int count;
+    /** Whether an exponent has a constant part <code>b != 0</code>. */
+    final boolean offset;
+
+    private ExponentialFactors(IExpr constant, IExpr ratio, IExpr rest, int count,
+        boolean offset) {
+      this.constant = constant;
+      this.ratio = ratio;
+      this.rest = rest;
+      this.count = count;
+      this.offset = offset;
+    }
+
+    /** {@code null} if <code>expr</code> has no exponential factor. */
+    static ExponentialFactors split(IExpr expr, IExpr n, EvalEngine engine) {
+      if (!expr.isTimes() && !expr.isPower()) {
+        return null;
+      }
+      IAST factors = expr.isTimes() ? (IAST) expr : F.Times(expr);
+      IASTAppendable constant = F.TimesAlloc(factors.size());
+      IASTAppendable ratio = F.TimesAlloc(factors.size());
+      IASTAppendable rest = F.TimesAlloc(factors.size());
+      int count = 0;
+      boolean offset = false;
+      for (int i = 1; i < factors.size(); i++) {
+        IExpr factor = factors.get(i);
+        if (factor.isFree(n)) {
+          constant.append(factor);
+          continue;
+        }
+        if (factor.isPower() && factor.base().isFree(n) && !factor.base().isZero()) {
+          IExpr exponent = factor.exponent();
+          IExpr a = engine.evaluate(F.D(exponent, n));
+          if (a.isFree(n) && !a.isZero()) {
+            IExpr b = engine.evaluate(F.subst(exponent, n, F.C0));
+            count++;
+            offset |= !b.isZero();
+            constant.append(F.Power(factor.base(), b));
+            ratio.append(F.Power(factor.base(), a));
+            continue;
+          }
+        }
+        rest.append(factor);
+      }
+      if (count == 0) {
+        return null;
+      }
+      return new ExponentialFactors(engine.evaluate(constant.oneIdentity1()),
+          engine.evaluate(ratio.oneIdentity1()), rest.oneIdentity1(), count, offset);
+    }
+
+    /**
+     * <code>ZTransform(constant*ratio^n*rest(n)) = constant*G(z/ratio)</code>, where
+     * <code>G</code> is the transform of <code>rest</code>.
+     */
+    IExpr transform(IExpr n, IExpr z, EvalEngine engine) {
+      IExpr g = engine.evaluate(F.ZTransform(rest, n, z));
+      if (!g.isFree(x -> x.isAST(S.ZTransform) || x.isAST(S.Sum), true)) {
+        return F.NIL;
+      }
+      return engine.evaluate(
+          F.Together(F.Times(constant, F.subst(g, z, F.Divide(z, ratio)))));
+    }
   }
 
   private IExpr times(EvalEngine engine, IAST timesAST, IExpr n, IExpr z) {

@@ -4937,8 +4937,23 @@ public final class BooleanFunctions {
       final SATSolver miniSat = MiniSat.miniSat(lf.getFactory());
       miniSat.add(formula);
       Variable[] vars = lf.ast2Variable(variables);
-      List<Assignment> assignments = miniSat.enumerateAllModels(vars);
-      return F.ZZ(assignments.size());
+      // the solver enumerates only variables of the formula: each other variable doubles the count
+      SortedSet<Variable> occurring = formula.variables();
+      List<Variable> inFormula = new ArrayList<>(vars.length);
+      int absent = 0;
+      for (Variable v : vars) {
+        if (inFormula.contains(v)) {
+          continue;
+        }
+        if (occurring.contains(v)) {
+          inFormula.add(v);
+        } else {
+          absent++;
+        }
+      }
+      List<Assignment> assignments =
+          miniSat.enumerateAllModels(inFormula.toArray(new Variable[inFormula.size()]));
+      return F.ZZ(BigInteger.valueOf(assignments.size()).shiftLeft(absent));
     }
   }
 

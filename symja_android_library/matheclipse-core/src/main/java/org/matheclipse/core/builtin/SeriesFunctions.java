@@ -32,6 +32,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.hipparchus.complex.Complex;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -560,6 +561,11 @@ public class SeriesFunctions {
           return engine.evaluate(F.Residue(newFunc, F.List(x, F.C0)));
         }
 
+        IExpr inexact = inexactRationalResidue(function, x, x0, engine);
+        if (inexact.isPresent()) {
+          return inexact;
+        }
+
         // w^j*Exp(c + a*w + b/w) terms with w = x-x0: a closed form in BesselI; the series code
         // can't expand such an essential singularity
         IExpr exponential = exponentialLaurentResidue(function, x, x0, engine);
@@ -595,6 +601,188 @@ public class SeriesFunctions {
       }
       return F.NIL;
     }
+
+    /**
+     * The residue of a rational function at a numeric point, where the function or the point has
+     * inexact numbers: the point is only near a root of the denominator, so the residue at the
+     * nearest root is taken. A simple pole <code>r</code> has the residue
+     * <code>numerator(r)/denominator'(r)</code>, and a point which is no root has the residue 0.
+     *
+     * A multiple root, which a machine root finder splits into nearby roots, is taken as one root.
+     *
+     * @return {@link F#NIL} if the function isn't a rational function with numeric coefficients or
+     *         the roots aren't found
+     */
+    private static @AllowNIL IExpr inexactRationalResidue(IExpr function, IExpr x, IExpr x0,
+        EvalEngine engine) {
+      if (!x0.isNumericFunction(true) || (function.isFree(IExpr::isInexactNumber, false)
+          && x0.isFree(IExpr::isInexactNumber, false))) {
+        return F.NIL;
+      }
+      IExpr together = engine.evalQuiet(F.Together(function));
+      IExpr numerator = engine.evalQuiet(F.Numerator(together));
+      IExpr denominator = engine.evalQuiet(F.Denominator(together));
+      IAST variables = F.list(x);
+      if (!numerator.isPolynomial(variables) || !denominator.isPolynomial(variables)
+          || !engine.evalQuiet(F.Variables(together)).equals(variables)) {
+        return F.NIL;
+      }
+      Complex point;
+      try {
+        point = x0.evalfc();
+      } catch (RuntimeException rex) {
+        Errors.rethrowsInterruptException(rex);
+        return F.NIL;
+      }
+      IExpr roots = engine.evalQuiet(F.binaryAST2(S.NSolve, F.Equal(denominator, F.C0), x));
+      if (!roots.isListOfLists()) {
+        return F.NIL;
+      }
+      java.util.List<IExpr> rootList = new java.util.ArrayList<IExpr>();
+      java.util.List<Complex> rootValues = new java.util.ArrayList<Complex>();
+      for (IExpr solution : (IAST) roots) {
+        IExpr root = solution.isList1() && solution.first().isRuleAST()
+            ? solution.first().second() : F.NIL;
+        if (!root.isNumber()) {
+          return F.NIL;
+        }
+        rootList.add(root);
+        rootValues.add(((INumber) root).evalfc());
+      }
+      int nearestIndex = -1;
+      double distance = Double.MAX_VALUE;
+      double rootScale = 1.0;
+      for (int i = 0; i < rootValues.size(); i++) {
+        double d = rootValues.get(i).subtract(point).norm();
+        rootScale = Math.max(rootScale, rootValues.get(i).norm());
+        if (d < distance) {
+          distance = d;
+          nearestIndex = i;
+        }
+      }
+      if (nearestIndex < 0) {
+        return F.NIL;
+      }
+      IExpr nearest = rootList.get(nearestIndex);
+      Complex nearestValue = rootValues.get(nearestIndex);
+      double duplicate =
+          DUPLICATE_ROOT * Math.max(nearestValue.norm(), DUPLICATE_ROOT_FLOOR * rootScale);
+      // the roots of a multiple root, which the root finder may have split
+      java.util.List<Complex> cluster = new java.util.ArrayList<Complex>();
+      for (int i = 0; i < rootValues.size(); i++) {
+        if (rootValues.get(i).subtract(nearestValue).norm() <= duplicate) {
+          cluster.add(rootValues.get(i));
+        }
+      }
+      if (cluster.size() > 1) {
+        return multiplePoleResidue(numerator, denominator, x, point, cluster, rootScale, engine);
+      }
+      // a point which is a rounded root: relative to the point, with a floor for a root at 0
+      double tolerance = INEXACT_POLE_DISTANCE * Math.max(point.norm(), nearestValue.norm())
+          + ROOT_FLOOR * rootScale;
+      if (distance > tolerance) {
+        // no pole at the point
+        return F.C0;
+      }
+      IExpr derivative = engine.evalQuiet(F.D(denominator, x));
+      IExpr slope = engine.evalQuiet(F.N(F.subst(derivative, x, nearest)));
+      IExpr value = engine.evalQuiet(F.N(F.subst(numerator, x, nearest)));
+      if (!slope.isNumber() || !value.isNumber()) {
+        return F.NIL;
+      }
+      double scale =
+          engine.evalQuiet(F.N(F.Abs(F.subst(derivative, x, F.Plus(nearest, F.C1))))).evalfNaN();
+      if (!(((INumber) slope).abs().evalfNaN() > MULTIPLE_POLE * Math.max(1.0, scale))) {
+        // a multiple root: the series has the residue
+        return F.NIL;
+      }
+      IExpr residue = engine.evalQuiet(F.Divide(value, slope));
+      return residue.isNumber() ? dropRoundingPart((INumber) residue, engine) : residue;
+    }
+
+    /**
+     * The residue of <code>numerator/denominator</code> at a multiple root of the denominator,
+     * given by the roots <code>cluster</code> of a machine root finder: the root is their mean,
+     * and the residue at a root <code>r</code> of multiplicity <code>m</code> is the derivative of
+     * order <code>m-1</code> of <code>numerator/q</code> at <code>r</code> divided by
+     * <code>(m-1)!</code>, where <code>denominator == (x-r)^m*q</code>.
+     *
+     * @return <code>0</code> if the point isn't the root, {@link F#NIL} if the quotient isn't found
+     */
+    private static @AllowNIL IExpr multiplePoleResidue(IExpr numerator, IExpr denominator,
+        IExpr x, Complex point, java.util.List<Complex> cluster, double rootScale,
+        EvalEngine engine) {
+      final int m = cluster.size();
+      Complex center = Complex.ZERO;
+      for (Complex c : cluster) {
+        center = center.add(c);
+      }
+      center = center.divide(m);
+      double spread = 0.0;
+      for (Complex c : cluster) {
+        spread = Math.max(spread, c.subtract(center).norm());
+      }
+      double tolerance = Math.max(2.0 * spread,
+          INEXACT_POLE_DISTANCE * Math.max(point.norm(), center.norm()) + ROOT_FLOOR * rootScale);
+      if (center.subtract(point).norm() > tolerance) {
+        // no pole at the point
+        return F.C0;
+      }
+      IExpr root = Math.abs(center.getImaginary()) <= ROUNDING_PART * center.norm()
+          ? F.num(center.getReal())
+          : F.complexNum(center.getReal(), center.getImaginary());
+      IExpr quotient = engine.evalQuiet(F.PolynomialQuotient(denominator,
+          F.Expand(F.Power(F.Subtract(x, root), F.ZZ(m))), x));
+      if (!quotient.isPolynomial(F.list(x))) {
+        return F.NIL;
+      }
+      IExpr derivative = engine.evalQuiet(F.D(F.Divide(numerator, quotient), F.list(x, F.ZZ(m - 1))));
+      IExpr residue = engine.evalQuiet(
+          F.N(F.Divide(F.subst(derivative, x, root), F.Factorial(F.ZZ(m - 1)))));
+      return residue.isNumber() ? dropRoundingPart((INumber) residue, engine) : F.NIL;
+    }
+
+    /**
+     * The complex number <code>z</code> without a real or imaginary part which is rounding noise
+     * relative to the absolute value of <code>z</code>.
+     */
+    private static IExpr dropRoundingPart(INumber z, EvalEngine engine) {
+      if (z.isReal()) {
+        return z;
+      }
+      double abs = z.abs().evalfNaN();
+      if (!(abs > 0.0)) {
+        return z;
+      }
+      if (z.im().abs().evalfNaN() <= ROUNDING_PART * abs) {
+        return z.re();
+      }
+      if (z.re().abs().evalfNaN() <= ROUNDING_PART * abs) {
+        return engine.evaluate(F.Times(F.CI, z.im()));
+      }
+      return z;
+    }
+
+    /** The relative distance of a point and a root of the denominator for an inexact residue. */
+    private static final double INEXACT_POLE_DISTANCE = 1.0e-9;
+
+    /** The distance of a point and a root, relative to the largest root, below which they agree. */
+    private static final double ROOT_FLOOR = 1.0e-14;
+
+    /**
+     * The relative distance of two roots of the denominator below which they are one multiple root
+     * which the root finder split: a double root splits by about the square root of the precision.
+     */
+    private static final double DUPLICATE_ROOT = 1.0e-6;
+
+    /** The scale of {@link #DUPLICATE_ROOT} at a root near 0, relative to the largest root. */
+    private static final double DUPLICATE_ROOT_FLOOR = 1.0e-8;
+
+    /** A part of a complex residue below this size relative to its absolute value is rounding. */
+    private static final double ROUNDING_PART = 1.0e-14;
+
+    /** A derivative of the denominator at its root below this relative size is a multiple root. */
+    private static final double MULTIPLE_POLE = 1.0e-8;
 
     /**
      * The shortest of <code>Together</code>, <code>Simplify</code> and the

@@ -17,6 +17,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -158,7 +159,28 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
         arg1 = (IAST) applyArguments(arg1, arg2, arg3, engine);
       }
     }
-    IExpr result = solve(ast, arg1, arg2, arg3, engine);
+    IExpr result = F.NIL;
+    if (!arg1.isFree(x -> x.isInexactNumber(), false)) {
+      // Machine numbers are solved as the nearby rationals and the solution is converted back: the
+      // roots of a characteristic polynomial and a resonance with the forcing are exact there,
+      // while in machine numbers 0.4 and 0.39999999999999997 are different roots.
+      IExpr exact = engine.evalQuiet(F.Rationalize(arg1));
+      if (exact.isList() && exact.isFree(x -> x.isInexactNumber(), false)) {
+        final int counter = engine.getConstantCounter();
+        result = solve(ast, (IAST) exact, arg2, arg3, engine);
+        if (result.isNIL()) {
+          engine.setConstantCounter(counter);
+          if (!isLinearInUnknowns((IAST) exact, arg2, engine)) {
+            // only the roots of a characteristic polynomial, which may be Root objects in exact
+            // numbers, make the machine numbers solvable where the rationals aren't
+            return F.NIL;
+          }
+        }
+      }
+    }
+    if (result.isNIL()) {
+      result = solve(ast, arg1, arg2, arg3, engine);
+    }
     if (result.isNIL()) {
       return F.NIL;
     }
@@ -547,6 +569,46 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
       }
     }
     return engine.evaluate(result);
+  }
+
+  /**
+   * Test if the equations are polynomials of degree at most 1 in the unknown functions and their
+   * derivatives.
+   *
+   * @param unknowns an unknown <code>y(x)</code> or <code>y</code>, or a list of them
+   */
+  private static boolean isLinearInUnknowns(IAST equations, IExpr unknowns, EvalEngine engine) {
+    java.util.Set<IExpr> heads = new java.util.HashSet<IExpr>();
+    IAST list = unknowns.isList() ? (IAST) unknowns : F.list(unknowns);
+    for (IExpr unknown : list) {
+      heads.add(unknown.isAST() ? unknown.head() : unknown);
+    }
+    // every application of an unknown or of its derivative scaled by t: degree 1 in t
+    final ISymbol t = F.Dummy("t");
+    IExpr scaled = equations.replaceAll(e -> {
+      if (!e.isAST()) {
+        return F.NIL;
+      }
+      IExpr head = e.head();
+      if (heads.contains(head) || (head.isAST1() && heads.contains(head.first())
+          && head.head().isAST(S.Derivative))) {
+        return F.Times(t, e);
+      }
+      return F.NIL;
+    }).orElse(equations);
+    for (IExpr equation : (IAST) scaled) {
+      IExpr difference =
+          equation.isEqual() ? F.Subtract(equation.first(), equation.second()) : equation;
+      IExpr expanded = engine.evalQuiet(F.Expand(difference));
+      if (!expanded.isPolynomial(F.list(t))) {
+        return false;
+      }
+      IExpr degree = engine.evalQuiet(F.Exponent(expanded, t));
+      if (!degree.isInteger() || ((IInteger) degree).isGT(F.C1)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
