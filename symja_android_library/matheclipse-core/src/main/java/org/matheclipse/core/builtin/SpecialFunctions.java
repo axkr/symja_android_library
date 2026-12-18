@@ -3534,8 +3534,9 @@ public class SpecialFunctions {
       if (temp.isPresent()) {
         return temp;
       }
-      if (o.equals(F.C0) || o.equals(F.CD0)) {
-        return F.C0;
+      if (o.isZero()) {
+        // an inexact zero gives the same inexact zero
+        return o;
       }
       return F.NIL;
     }

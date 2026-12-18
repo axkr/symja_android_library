@@ -1358,33 +1358,28 @@ public class ApcomplexNum implements IComplexNum {
     long precision = fApcomplex.precision();
     // the last digits rounded with the digits stored beyond the precision, not cut off
     Apcomplex rounded = ApfloatRounding.roundToPrecision(fApcomplex);
-    String str = rounded.real().toString();
-    if (!ParserConfig.EXPLICIT_TIMES_OPERATOR) {
-      int indx = str.indexOf("e");
-      if (indx > 0) {
-        str = str.substring(0, indx) + "`" + precision + "*^" + str.substring(indx + 1);
-      } else {
-        str = str + "`" + precision;
-      }
-    }
-    buf.append(str);
+    buf.append(fullFormPart(rounded.real(), precision));
     buf.append(',');
-    str = rounded.imag().toString();
-    if (!ParserConfig.EXPLICIT_TIMES_OPERATOR) {
-      int indx = str.indexOf("e");
-      if (indx > 0) {
-        str = str.substring(0, indx) + "`" + precision + "*^" + str.substring(indx + 1);
-      } else {
-        str = str + "`" + precision;
-      }
-    }
-    buf.append(str);
+    buf.append(fullFormPart(rounded.imag(), precision));
     if (ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS) {
       buf.append(')');
     } else {
       buf.append(']');
     }
     return buf.toString();
+  }
+
+  /** A part of {@link #fullFormString()}: the digits with the precision mark <code>`precision</code>. */
+  private static String fullFormPart(Apfloat part, long precision) {
+    String str = part.toString();
+    if (!ParserConfig.EXPLICIT_TIMES_OPERATOR) {
+      int indx = str.indexOf("e");
+      if (indx > 0) {
+        return str.substring(0, indx) + "`" + precision + "*^" + str.substring(indx + 1);
+      }
+      return str + "`" + precision;
+    }
+    return str;
   }
 
   @Override
