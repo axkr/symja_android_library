@@ -2515,7 +2515,8 @@ public class SpecialFunctions {
           // on the branch cut from 1 to infinity
           real = false;
         }
-        final int digits = WorkingPrecision.digits(arbitrary, engine);
+        final int digits = WorkingPrecision.digits(arbitrary, engine, ast.arg1(),
+            ast.arg2(), ast.arg3());
         try {
           // the sum of z^k/((k+a)^2)^(s/2): the terms with a negative k+a have the base -(k+a)
           Apcomplex value = ApcomplexZetaMath.lerchPhiOfSquares(

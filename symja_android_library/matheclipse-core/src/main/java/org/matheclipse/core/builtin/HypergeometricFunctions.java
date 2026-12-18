@@ -2951,8 +2951,10 @@ public class HypergeometricFunctions {
           || !((IAST) b).forAll(x -> x.isNumber())) {
         return F.NIL;
       }
-      final boolean arbitrary = engine.isArbitraryMode();
-      final int digits = WorkingPrecision.digits(arbitrary, engine);
+      final boolean arbitrary = engine.isArbitraryMode() || c.isArbitraryPrecisionNumber()
+          || ((IAST) a).exists(x -> x.isArbitraryPrecisionNumber())
+          || ((IAST) b).exists(x -> x.isArbitraryPrecisionNumber());
+      final int digits = WorkingPrecision.digits(arbitrary, engine, a, b, c);
       try {
         IAST aList = (IAST) a;
         IAST bList = (IAST) b;

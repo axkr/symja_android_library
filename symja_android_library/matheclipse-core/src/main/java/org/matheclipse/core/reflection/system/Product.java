@@ -247,6 +247,14 @@ public class Product extends ListFunctions.Table implements ProductRules {
             final IExpr to = iterator.getUpperLimit();
 
             if (to.isInfinity() && preevaledProduct.isAST2()) {
+              if (from.isInteger()) {
+                // an Euler product of a rational function of Prime(k)
+                IExpr zetaForm = org.matheclipse.core.numerics.series.EulerProduct
+                    .zetaProduct(arg1, var, from.toLongDefault(), engine);
+                if (zetaForm.isPresent()) {
+                  return zetaForm;
+                }
+              }
               IExpr qForm = qPochhammerProduct(arg1, var, from, F.NIL, engine);
               if (qForm.isPresent()) {
                 return qForm;

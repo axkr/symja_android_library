@@ -22,8 +22,11 @@ public class DivergenceAndSingularPointsTest extends ExprEvaluatorTestCase {
     check("NProduct(1+3*I/k,{k,1,Infinity})", //
         "NProduct(1+3*I/k,{k,1,Infinity})");
     // an arithmetic function without a majorant is not extrapolated
+    check("NProduct(1+1/Prime(Prime(k))^3,{k,1,Infinity})", //
+        "NProduct(1+1/Prime(Prime(k))^3,{k,1,Infinity})");
+    // a rational function of the primes is an Euler product: Zeta(3)/Zeta(6)
     check("NProduct(1+1/Prime(k)^3,{k,1,Infinity})", //
-        "NProduct(1+1/Prime(k)^3,{k,1,Infinity})");
+        "1.18156");
     check("NProduct(1+MoebiusMu(k)/3^k,{k,1,Infinity})", //
         "1.13764");
     check("NProduct(1+4/k^2,{k,1,Infinity})", //

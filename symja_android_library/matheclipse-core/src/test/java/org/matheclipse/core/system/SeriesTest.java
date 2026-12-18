@@ -256,6 +256,44 @@ public class SeriesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSeriesExponentialOfSeries() {
+    // b^g(x) by the recurrence of f'==g'*f instead of the derivatives of the whole expression
+    check("SeriesCoefficient(Exp(Exp(x)-1),{x,0,32})*32!-BellB(32)", //
+        "0");
+    check("SeriesCoefficient(Exp(2*x/(1-x-x^2)),{x,0,36})", //
+        "68726859141997946582151755924988602910748/1665604725219941632947523828125");
+    check("Series(3^(x/(1-x)),{x,0,2})", //
+        "1+Log(3)*x+1/2*(2*Log(3)+Log(3)^2)*x^2+O(x)^3");
+    check("Series(Exp(a*x/(1-x)),{x,0,3})", //
+        "1+a*x+1/2*(2*a+a^2)*x^2+1/6*(6*a+6*a^2+a^3)*x^3+O(x)^4");
+    check("Series(Exp((Cosh(x)-1)/x^2),{x,0,6})", //
+        "Sqrt(E)+1/24*Sqrt(E)*x^2+13/5760*Sqrt(E)*x^4+55/580608*Sqrt(E)*x^6+O(x)^7");
+    // base and exponent depend on x: Exp(exponent*Log(base))
+    check("Series((1+2*x)^(1/x),{x,0,3})", //
+        "E^2-2*E^2*x+14/3*E^2*x^2-32/3*E^2*x^3+O(x)^4");
+    check("Series((1+Sinh(x))^(1/x),{x,0,4})", //
+        "E-1/2*E*x+5/8*E*x^2-11/16*E*x^3+99/128*E*x^4+O(x)^5");
+    // an exponent with a pole: an essential singularity, the Taylor coefficients of the flat
+    // function on the real line don't describe it
+    // the rational content of a coefficient in front of the parentheses
+    check("Series(I^Sin(x),{x,0,3})", //
+        "1+I*1/2*Pi*x-1/8*Pi^2*x^2-I*1/48*(4*Pi+Pi^3)*x^3+O(x)^4");
+    check("Series((2+x)^(x^2),{x,0,4})", //
+        "1+Log(2)*x^2+x^3/2+1/8*(-1+4*Log(2)^2)*x^4+O(x)^5");
+    // base and exponent depend on x: E^(g*Log(f)) with a pole in the exponent
+    check("Series((1+x^2)^(1/x^3),{x,0,2})", //
+        "E^(1/x-x/2+O(x)^3)");
+    check("Series((2+x)^(1/x),{x,0,1})", //
+        "E^(Log(2)/x+1/2-x/8+O(x)^2)");
+    check("Series(Exp(-1/x^2),{x,0,4})", //
+        "E^(-1/x^2+O(x)^5)");
+    check("Series(x*Exp(-2/x^2),{x,0,3})", //
+        "(x+O(x)^4)*E^(-2/x^2+O(x)^4)");
+    check("Series(Exp(-1/x^4)+Cos(x),{x,0,4})", //
+        "1-x^2/2+x^4/24+O(x)^5+E^(-1/x^4+O(x)^5)");
+  }
+
+  @Test
   public void testSeries() {
     check("Series(Log(x) * x, {x, 0, 3}) // InputForm", //
         "SeriesData(x,0,{Log(x)},1,4,1)");
@@ -425,7 +463,7 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(Exp(x),{x,0,2})", //
         "1+x+x^2/2+O(x)^3");
     check("Series(Exp(f(x)),{x,0,2})",
-        "E^f(0)+E^f(0)*f'(0)*x+1/2*(E^f(0)*f'(0)^2+E^f(0)*f''(0))*x^2+O(x)^3");
+        "E^f(0)+E^f(0)*f'(0)*x+1/2*E^f(0)*(f'(0)^2+f''(0))*x^2+O(x)^3");
     check("Series(Exp(x),{x,0,5})", //
         "1+x+x^2/2+x^3/6+x^4/24+x^5/120+O(x)^6");
     check("Series(100,{x,a,5})", //

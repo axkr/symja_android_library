@@ -14,8 +14,10 @@ import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInexactNumber;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
@@ -65,6 +67,51 @@ public final class WorkingPrecision {
   public static int digits(boolean arbitrary, EvalEngine engine) {
     return arbitrary ? (int) engine.getNumericPrecision()
         : (int) ParserConfig.MACHINE_PRECISION + 1;
+  }
+
+  /**
+   * The digits of an apfloat computation with the arguments <code>args</code>: like
+   * {@link #digits(boolean, EvalEngine)}, but outside of an arbitrary precision evaluation the
+   * lowest precision of the arbitrary precision arguments - a 45 digit argument is answered with 45
+   * digits also where the engine works at machine precision, as in a function called by a numeric
+   * search.
+   */
+  public static int digits(boolean arbitrary, EvalEngine engine, IExpr... args) {
+    if (!arbitrary || engine.isArbitraryMode()) {
+      return digits(arbitrary, engine);
+    }
+    long lowest = Long.MAX_VALUE;
+    for (IExpr arg : args) {
+      lowest = Math.min(lowest, argumentPrecision(arg));
+    }
+    if (lowest == Long.MAX_VALUE) {
+      return digits(arbitrary, engine);
+    }
+    return (int) Math.max(lowest, ParserConfig.MACHINE_PRECISION + 1);
+  }
+
+  /**
+   * The precision of an arbitrary precision number, or of the lowest one in a list;
+   * <code>Long.MAX_VALUE</code> for other expressions.
+   */
+  private static long argumentPrecision(IExpr arg) {
+    if (arg.isList()) {
+      long lowest = Long.MAX_VALUE;
+      for (IExpr element : (IAST) arg) {
+        lowest = Math.min(lowest, argumentPrecision(element));
+      }
+      return lowest;
+    }
+    if (!arg.isArbitraryPrecisionNumber() || arg.isZero()) {
+      return Long.MAX_VALUE;
+    }
+    try {
+      long precision = arg instanceof IComplexNum ? ((IComplexNum) arg).precision()
+          : arg instanceof INum ? ((INum) arg).precision() : Long.MAX_VALUE;
+      return precision >= Integer.MAX_VALUE ? Long.MAX_VALUE : precision;
+    } catch (RuntimeException rex) {
+      return Long.MAX_VALUE;
+    }
   }
 
   /**

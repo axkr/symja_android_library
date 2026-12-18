@@ -3421,7 +3421,7 @@ public class EllipticIntegrals {
    */
   private static @AllowNIL IExpr weierstrassArbitrary(IExpr u, IExpr g2, IExpr g3, boolean derivative,
       EvalEngine engine) {
-    final int digits = (int) engine.getNumericPrecision();
+    final int digits = WorkingPrecision.digits(true, engine, u, g2, g3);
     try {
       Apcomplex[] e = weierstrassRoots(g2, g3, digits);
       if (e == null) {

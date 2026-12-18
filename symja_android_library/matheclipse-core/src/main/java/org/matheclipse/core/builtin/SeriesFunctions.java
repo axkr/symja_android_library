@@ -1722,6 +1722,15 @@ public class SeriesFunctions {
         // the series of the summand x^k or 1/(1-x^k) depends on the value of the index k
         return F.NIL;
       }
+      if (currentExpr.isPower() && !currentExpr.base().isFree(x)
+          && !currentExpr.exponent().isFree(x)) {
+        // f^g == E^(g*Log(f)): an exponent g*Log(f) with a pole is an essential singularity
+        IExpr logSeries = engine.evaluate(
+            F.Series(F.Times(currentExpr.exponent(), F.Log(currentExpr.base())), iterator));
+        if (logSeries instanceof ASTSeriesData) {
+          return engine.evaluate(F.Power(S.E, logSeries));
+        }
+      }
       IAST astFunc = (IAST) currentExpr;
       IASTAppendable resultAST = F.ast(astFunc.head(), astFunc.argSize());
       boolean changed = false;
