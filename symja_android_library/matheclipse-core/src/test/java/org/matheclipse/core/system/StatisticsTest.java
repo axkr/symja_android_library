@@ -165,6 +165,19 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testMean() {
+    // the weighted mean Total(w*x)/Total(w), also of vectors and with symbolic weights
+    check("Mean(WeightedData({1,2,4},{1,1,2}))", //
+        "11/4");
+    check("Mean(WeightedData({{1,2},{3,5}},{1,3}))", //
+        "{5/2,17/4}");
+    check("Mean(WeightedData({x,y},{a,b}))", //
+        "(a*x+b*y)/(a+b)");
+    // equal weights give the mean of the data
+    check("Mean(WeightedData({-3,7/2,5},{2/3,2/3,2/3}))", //
+        "11/6");
+    // data and weights of different lengths
+    check("Mean(WeightedData({1,2},{1}))", //
+        "Mean(WeightedData({1,2},{1}))");
     // the column means of a sparse array, as of its normal form
     check("{Mean(SparseArray({{1,2},{3,5}})), Mean(SparseArray({{1,0,2},{0,0,6}}))}", //
         "{{2,7/2},{1/2,0,4}}");
@@ -961,6 +974,11 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testStandardDeviation() {
+    // the square root of the weighted variance
+    check("StandardDeviation(WeightedData({-2,5,3},{3,1,4}))", //
+        "Sqrt(463)/8");
+    check("StandardDeviation(WeightedData({0,1/2},{1,1}))", //
+        "1/4");
     // 2,2,2 tensor
     check("StandardDeviation({{{a,b},{c,d}},{{e,f},{g,h}}})", //
         "{{Sqrt((a-e)*(Conjugate(a)-Conjugate(e)))/Sqrt(2),Sqrt((b-f)*(Conjugate(b)-Conjugate(f)))/Sqrt(\n" //
@@ -1012,6 +1030,21 @@ public class StatisticsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testVariance() {
+    // the weighted variance Total(w*(x-m)^2)/Total(w); weights scaled by one factor give the same
+    check("Variance(WeightedData({-2,5,3},{3,1,4}))", //
+        "463/64");
+    check("Variance(WeightedData({-2,5,3},{3/7,1/7,4/7}))", //
+        "463/64");
+    check("Variance(WeightedData({u,v},{p,q}))", //
+        "(p*q*u^2-2*p*q*u*v+p*q*v^2)/(p+q)^2");
+    // columnwise for vectors, with the absolute value of a complex deviation
+    check("Variance(WeightedData({{3,-1},{1,4}},{1,2}))", //
+        "{8/9,50/9}");
+    check("Variance(WeightedData({2*I,1},{1,1}))", //
+        "5/4");
+    // weights of another length
+    check("Variance(WeightedData({6,7,8},{1,2}))", //
+        "Variance(WeightedData({6,7,8},{1,2}))");
     check("Variance({a,b})", //
         "1/2*(a-b)*(Conjugate(a)-Conjugate(b))");
     // 2,2,2 tensor

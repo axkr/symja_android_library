@@ -2596,7 +2596,10 @@ public class OutputFormFactory {
                   append(buf, "ComplexInfinity");
                   return;
                 }
-                if (list.isAST1()) {
+                // InputForm writes Infinity, -Infinity, I*Infinity and -I*Infinity only for an exact
+                // direction: they read back as DirectedInfinity(1), ... and an inexact direction such
+                // as 1.0+2.4*10^-73*I is only close to these
+                if (list.isAST1() && !(fInputForm && list.arg1().isInexactNumber())) {
                   IExpr arg1 = list.arg1();
                   if (arg1.isOne()) {
                     append(buf, "Infinity");

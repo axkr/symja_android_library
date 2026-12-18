@@ -1099,6 +1099,7 @@ public class Errors {
       "The value of the option WorkingPrecision -> `1` is not a positive machine-sized real or integer.", //
       "write", "Tag `1` in `2` is Protected.", //
       "wrsym", "Symbol `1` is Protected.", //
+      "wtmsg", "The argument `1` is not a valid weight specification.", //
       "spsym", "Special symbol `1` cannot be cleared.", //
       "wtspec",
       "The weight specification at position `1` of rule specification `2` should be `3` or an array of non-negative machine integers with dimensions `4`.", //

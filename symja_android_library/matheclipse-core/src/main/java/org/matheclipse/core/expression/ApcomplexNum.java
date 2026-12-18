@@ -1353,7 +1353,8 @@ public class ApcomplexNum implements IComplexNum {
   /** {@inheritDoc} */
   @Override
   public String fullFormString() {
-    StringBuilder buf = new StringBuilder();
+    StringBuilder buf = new StringBuilder("Complex");
+    buf.append(ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS ? '(' : '[');
     long precision = fApcomplex.precision();
     // the last digits rounded with the digits stored beyond the precision, not cut off
     Apcomplex rounded = ApfloatRounding.roundToPrecision(fApcomplex);
@@ -1372,7 +1373,7 @@ public class ApcomplexNum implements IComplexNum {
     if (!ParserConfig.EXPLICIT_TIMES_OPERATOR) {
       int indx = str.indexOf("e");
       if (indx > 0) {
-        str = str.substring(0, indx) + "``" + precision + "*^" + str.substring(indx + 1);
+        str = str.substring(0, indx) + "`" + precision + "*^" + str.substring(indx + 1);
       } else {
         str = str + "`" + precision;
       }

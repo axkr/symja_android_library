@@ -4215,8 +4215,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * The real solutions of one polynomial equation with rational coefficients, if the solutions
    * in radicals do not show all of them: a root which is real but written with roots of complex
    * numbers is not recognized as real and was dropped. The number of real roots is known from
-   * their isolation; if fewer solutions are left, the real roots are returned as
-   * <code>Root</code> objects.
+   * their isolation; if fewer solutions are left, the missing real roots are appended as
+   * <code>Root</code> objects in increasing order, after the solutions found.
    */
   private static IExpr withAllRealRoots(IExpr solutions, IExpr polynomial, IExpr variable,
       int maxRoots, EvalEngine engine) {
@@ -4224,16 +4224,50 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         || !polynomial.isPolynomial(F.list(variable))) {
       return solutions;
     }
-    double[] real = RootsFunctions.isolatedRealRoots(polynomial, (ISymbol) variable, engine);
-    if (real == null || real.length <= solutions.argSize()) {
+    // the distinct roots are the roots of the square-free part; a repeated root may already be
+    // listed more than once in the solutions, and is repeated by its multiplicity afterwards
+    final IExpr squareFree = engine.evalQuiet(F.Together(F.Expand(F.PolynomialQuotient(polynomial,
+        F.PolynomialGCD(polynomial, F.D(polynomial, variable)), variable))));
+    if (!squareFree.isPolynomial(F.list(variable))) {
       return solutions;
     }
-    IAST roots = RootsFunctions.realRootsExact(polynomial, variable, engine);
+    double[] real = RootsFunctions.isolatedRealRoots(squareFree, (ISymbol) variable, engine);
+    Set<IExpr> distinct = new HashSet<IExpr>();
+    ((IAST) solutions).forEach(solution -> distinct.add(solution));
+    if (real == null || real.length <= distinct.size()) {
+      return solutions;
+    }
+    IAST roots = RootsFunctions.realRootsExact(squareFree, variable, engine);
     if (roots.isNIL() || roots.argSize() != real.length) {
       return solutions;
     }
-    return F.mapRange(1, (int) Math.min((long) roots.size(), (long) maxRoots + 1),
-        i -> F.list(F.Rule(variable, roots.get(i))));
+    // a solution found stands for the isolated root nearest to its value
+    boolean[] found = new boolean[real.length];
+    for (IExpr solution : (IAST) solutions) {
+      if (!solution.isList1() || !solution.first().isRuleAST()) {
+        return solutions;
+      }
+      IExpr value = engine.evalN(solution.first().second());
+      if (!value.isReal()) {
+        return solutions;
+      }
+      double x = value.evalf();
+      int nearest = 0;
+      for (int i = 1; i < real.length; i++) {
+        if (Math.abs(real[i] - x) < Math.abs(real[nearest] - x)) {
+          nearest = i;
+        }
+      }
+      found[nearest] = true;
+    }
+    IASTAppendable result = F.ListAlloc(real.length);
+    result.appendArgs((IAST) solutions);
+    for (int i = 0; i < real.length && result.argSize() < maxRoots; i++) {
+      if (!found[i]) {
+        result.append(F.list(F.Rule(variable, roots.get(i + 1))));
+      }
+    }
+    return result;
   }
 
   /**

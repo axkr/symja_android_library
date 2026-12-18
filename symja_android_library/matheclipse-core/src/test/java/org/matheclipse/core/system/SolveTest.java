@@ -17,6 +17,20 @@ public class SolveTest extends ExprEvaluatorTestCase {
    * An underdetermined system is solved for its last variables, the earlier ones staying free
    * parameters, and svars says so when the variables were asked for. NSolve keeps the first ones.
    */
+  /**
+   * The real root of a cubic factor whose radicals are written with roots of complex numbers is
+   * kept over the reals also when another factor has a multiple root.
+   */
+  @Test
+  public void testRealRootsBesideAMultipleRoot() {
+    check("Solve(Expand((x-1)^2*(-5*x^3-3*x^2+9*x-8))==0,x,Reals)", //
+        "{{x->1},{x->1},{x->Root(8-9*#1+3*#1^2+5*#1^3&,1,0)}}");
+    check("Solve((x+4)*(x-4)^3*(x-1)^2*(-7*x^3-8*x^2+x-4)==0,x,Reals)", //
+        "{{x->-4},{x->1},{x->1},{x->4},{x->4},{x->4},{x->Root(4-#1+8*#1^2+7*#1^3&,1,0)}}");
+    check("Solve((x-2)^3*(x^2-2)==0,x,Reals)", //
+        "{{x->2},{x->2},{x->2},{x->-Sqrt(2)},{x->Sqrt(2)}}");
+  }
+
   @Test
   public void testUnderdeterminedSolvesForTheLastVariables() {
     check("Solve(x + y == 3)", //

@@ -3233,6 +3233,58 @@ public class StatisticsFunctions {
   }
 
 
+  /** <code>WeightedData(data, weights)</code> with two lists. */
+  private static boolean isWeightedDataOfLists(IExpr arg) {
+    return arg.isAST(S.WeightedData, 3) && arg.first().isList() && arg.second().isList();
+  }
+
+  /**
+   * The data and the weights of <code>WeightedData(data, weights)</code>, two lists of the same
+   * length with at least one element.
+   *
+   * @return <code>null</code> if the lists differ in length (with the message
+   *         <code>WeightedData::wtmsg</code>) or are empty
+   */
+  private static IAST[] weightedDataLists(IExpr weightedData, EvalEngine engine) {
+    final IAST data = (IAST) weightedData.first();
+    final IAST weights = (IAST) weightedData.second();
+    if (data.argSize() != weights.argSize()) {
+      // The argument `1` is not a valid weight specification.
+      Errors.printMessage(S.WeightedData, "wtmsg", F.list(weights), engine);
+      return null;
+    }
+    return data.argSize() > 0 ? new IAST[] {data, weights} : null;
+  }
+
+  /** The weighted mean <code>Total(w*x)/Total(w)</code>; the data points may be vectors. */
+  private static IExpr weightedMean(IAST data, IAST weights) {
+    IASTAppendable sum = F.PlusAlloc(data.argSize());
+    data.forEach((x, i) -> sum.append(F.Times(weights.get(i), x)));
+    return F.Divide(sum, weights.apply(S.Plus));
+  }
+
+  /**
+   * The weighted variance <code>Total(w*(x-m)^2)/Total(w)</code> with the weighted mean
+   * <code>m</code>. It doesn't change if all weights are multiplied by the same factor; a
+   * deviation which is a complex number counts with its absolute value.
+   *
+   * @return {@link F#NIL} for fewer than two data points
+   */
+  private static @AllowNIL IExpr weightedVariance(IAST data, IAST weights, EvalEngine engine) {
+    if (data.argSize() < 2) {
+      return F.NIL;
+    }
+    final IExpr mean = engine.evaluate(weightedMean(data, weights));
+    final boolean complex = !data.isFree(x -> x.isNumber() && !x.isReal(), false);
+    IASTAppendable sum = F.PlusAlloc(data.argSize());
+    data.forEach((x, i) -> {
+      IExpr deviation = F.Subtract(x, mean);
+      sum.append(F.Times(weights.get(i),
+          complex ? F.Times(deviation, F.Conjugate(deviation)) : F.Sqr(deviation)));
+    });
+    return F.Together(F.Divide(sum, weights.apply(S.Plus)));
+  }
+
   /**
    *
    *
@@ -3316,6 +3368,10 @@ public class StatisticsFunctions {
       }
       // the mean of a dataset is the mean of its rows - see IASTDataset#normalizeDataset
       final IExpr arg1 = IASTDataset.normalizeDataset(argument);
+      if (isWeightedDataOfLists(arg1)) {
+        final IAST[] weighted = weightedDataLists(arg1, engine);
+        return weighted == null ? F.NIL : weightedMean(weighted[0], weighted[1]);
+      }
       try {
         if (arg1.isRealVector()) {
           double[] values = arg1.toDoubleVector();
@@ -6000,6 +6056,14 @@ public class StatisticsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (isWeightedDataOfLists(arg1)) {
+        final IAST[] weighted = weightedDataLists(arg1, engine);
+        if (weighted == null) {
+          return F.NIL;
+        }
+        final IExpr variance = weightedVariance(weighted[0], weighted[1], engine);
+        return variance.isPresent() ? F.Sqrt(variance) : F.NIL;
+      }
       if (arg1.isSparseArray()) {
         arg1 = arg1.normal(false);
       }
@@ -6356,6 +6420,10 @@ public class StatisticsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (isWeightedDataOfLists(arg1)) {
+        final IAST[] weighted = weightedDataLists(arg1, engine);
+        return weighted == null ? F.NIL : weightedVariance(weighted[0], weighted[1], engine);
+      }
       if (arg1.isSparseArray()) {
         // FieldVector<IExpr> vector = ((ISparseArray) arg1).toFieldVector(false);
         // if (vector != null) {

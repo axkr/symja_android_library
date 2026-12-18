@@ -25038,6 +25038,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testFullForm() {
+    check("N(3-5*I, 25)//FullForm", //
+        "Complex(3`25,-5`25)");
+    check("N(7*10^40+3*10^38*I, 25)//FullForm", //
+        "Complex(7`25*^40,3`25*^38)");
+    check("c=N(3-5*I, 25); ToExpression(ToString(FullForm(c))) === c", //
+        "True");
     check("N( 1/2+8 ,12)//FullForm", //
         "8.5`");
     check("N( Pi/13^101 ,30)//FullForm", //
@@ -27100,6 +27106,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testInputForm() {
+    // an inexact direction keeps its value, an exact one uses the short form
+    check("ToString(DirectedInfinity(Complex(1.0,3.5*10^-61)), InputForm)", //
+        "DirectedInfinity(1.0` + 3.5`*^-61*I)");
+    check("ToString(N(-I*Infinity), InputForm)", //
+        "DirectedInfinity(0.0` - 1.0`*I)");
+    check("e=DirectedInfinity(Complex(-1.0,7.0*10^-30)); ToExpression(ToString(e, InputForm)) === e", //
+        "True");
+    check("ToString({DirectedInfinity(-1.0), I*Infinity, -I*Infinity}, InputForm)", //
+        "{-Infinity,I*Infinity,-I*Infinity}");
+    check("N(-I*Infinity)", //
+        "-I*Infinity");
     check("N(Pi+I, 30) // InputForm", //
         "3.14159265358979323846264338328`30+I*1`30");
     // 5.3408273300251974704470847225860673...*10^51 -
