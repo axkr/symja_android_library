@@ -685,6 +685,11 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testTogether() {
+    // radicals of reciprocal rational numbers are not merged into one fraction again and again
+    check("Together(Sqrt(7/3)*a+Sqrt(3/7)*b)", //
+        "Sqrt(7/3)*a+Sqrt(3/7)*b");
+    check("Together(Sqrt(5/3)*Cos(1/3)+Sqrt(3/5)*Sin(1/3))", //
+        "Sqrt(5/3)*Cos(1/3)+Sqrt(3/5)*Sin(1/3)");
     // regression: JAS' GenPolynomial.divide asserts its dividend is in descending leading-exponent
     // order and threw an AssertionError (an Error, so it escaped the RuntimeException guard and
     // aborted the whole evaluation) while cancelling the gcd of this multivariate combination

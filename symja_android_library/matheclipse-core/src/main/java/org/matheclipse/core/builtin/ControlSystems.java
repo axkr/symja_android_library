@@ -59,6 +59,10 @@ public class ControlSystems {
       S.RootLocusPlot.setEvaluator(new RootLocusPlot());
       S.ButterworthFilterModel.setEvaluator(new FilterDesign.ButterworthFilterModel());
       S.RecurrenceFilter.setEvaluator(new FilterDesign.RecurrenceFilter());
+      S.SystemsModelSeriesConnect.setEvaluator(new Connect(SERIES));
+      S.SystemsModelParallelConnect.setEvaluator(new Connect(PARALLEL));
+      S.SystemsModelFeedbackConnect.setEvaluator(new Connect(FEEDBACK));
+      S.SystemsModelSimplify.setEvaluator(new SystemsModelSimplify());
     }
   }
 
@@ -1579,6 +1583,375 @@ public class ControlSystems {
       low = Math.min(low, nyquist / 1000);
     }
     return new double[] {low, high};
+  }
+
+  // ------------------------------------------------------------ connections of models
+
+  private static final int SERIES = 0;
+  private static final int PARALLEL = 1;
+  private static final int FEEDBACK = 2;
+
+  /** The value of the <code>SamplingPeriod</code> option of a model, <code>None</code> if not given. */
+  private static IExpr samplingPeriodOf(IAST model) {
+    for (int i = 2; i < model.size(); i++) {
+      IExpr option = model.get(i);
+      if (option.isRuleAST() && option.first().equals(S.SamplingPeriod)) {
+        return option.second();
+      }
+    }
+    return S.None;
+  }
+
+  /** A matrix with its dimensions; a matrix with no rows still knows its number of columns. */
+  private static final class Block {
+    final int rows;
+    final int cols;
+    final IExpr[][] e;
+
+    Block(int rows, int cols, IExpr[][] e) {
+      this.rows = rows;
+      this.cols = cols;
+      this.e = e;
+    }
+
+    static Block zero(int rows, int cols) {
+      return new Block(rows, cols, zeros(rows, cols));
+    }
+
+    static Block identity(int n) {
+      Block result = zero(n, n);
+      for (int i = 0; i < n; i++) {
+        result.e[i][i] = F.C1;
+      }
+      return result;
+    }
+
+    /** The block of a matrix <code>m</code> with the given dimensions (<code>{}</code> if empty). */
+    static Block of(IAST m, int rows, int cols) {
+      Block result = zero(rows, cols);
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+          result.e[i][j] = m.getAST(i + 1).get(j + 1);
+        }
+      }
+      return result;
+    }
+
+    Block times(Block other, EvalEngine engine) {
+      Block result = zero(rows, other.cols);
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < other.cols; j++) {
+          IASTAppendable sum = F.PlusAlloc(cols);
+          for (int k = 0; k < cols; k++) {
+            sum.append(F.Times(e[i][k], other.e[k][j]));
+          }
+          result.e[i][j] = engine.evaluate(sum.oneIdentity0());
+        }
+      }
+      return result;
+    }
+
+    Block plus(Block other, EvalEngine engine) {
+      Block result = zero(rows, cols);
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+          result.e[i][j] = engine.evaluate(F.Plus(e[i][j], other.e[i][j]));
+        }
+      }
+      return result;
+    }
+
+    Block negate(EvalEngine engine) {
+      Block result = zero(rows, cols);
+      for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+          result.e[i][j] = engine.evaluate(F.Negate(e[i][j]));
+        }
+      }
+      return result;
+    }
+
+    /** The matrix of the blocks <code>{{b11, b12}, {b21, b22}}</code>. */
+    static Block join(Block b11, Block b12, Block b21, Block b22) {
+      Block result = zero(b11.rows + b21.rows, b11.cols + b12.cols);
+      copy(b11, result, 0, 0);
+      copy(b12, result, 0, b11.cols);
+      copy(b21, result, b11.rows, 0);
+      copy(b22, result, b11.rows, b11.cols);
+      return result;
+    }
+
+    private static void copy(Block from, Block to, int row, int col) {
+      for (int i = 0; i < from.rows; i++) {
+        for (int j = 0; j < from.cols; j++) {
+          to.e[row + i][col + j] = from.e[i][j];
+        }
+      }
+    }
+
+    IAST toList() {
+      return matrix(e, cols);
+    }
+  }
+
+  /** The four blocks <code>a, b, c, d</code> of a state-space model without a descriptor. */
+  private static Block[] blocks(StateSpace ss) {
+    int[] dd = ss.d.isMatrix(false);
+    if (dd == null || ss.e != null) {
+      return null;
+    }
+    int p = dd[0];
+    int m = dd[1];
+    int n = ss.n;
+    return new Block[] {Block.of(ss.a, n, n), Block.of(ss.b, n, m), Block.of(ss.c, p, n),
+        Block.of(ss.d, p, m)};
+  }
+
+  /**
+   * <code>SystemsModelSeriesConnect(sys1, sys2)</code> - the outputs of <code>sys1</code> drive the
+   * inputs of <code>sys2</code>; <code>SystemsModelParallelConnect(sys1, sys2)</code> - both get the
+   * same inputs and their outputs are added; <code>SystemsModelFeedbackConnect(sys1, sys2)</code> -
+   * the outputs of <code>sys1</code> go through <code>sys2</code> and are subtracted from its inputs,
+   * <code>SystemsModelFeedbackConnect(sys)</code> with unity feedback. Two transfer-function models
+   * give a transfer-function model, a state-space model among them gives a state-space model.
+   */
+  private static final class Connect extends AbstractFunctionEvaluator {
+    private final int kind;
+
+    Connect(int kind) {
+      this.kind = kind;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IExpr sys1 = ast.arg1();
+      IExpr sys2 = ast.isAST2() ? ast.arg2() : null;
+      if (sys2 == null && kind != FEEDBACK) {
+        return F.NIL;
+      }
+      if (!isModel(sys1) || (sys2 != null && !isModel(sys2))) {
+        return F.NIL;
+      }
+      if (sys2 != null && !samplingPeriodOf((IAST) sys1).equals(samplingPeriodOf((IAST) sys2))) {
+        // a continuous-time and a discrete-time model, or two different sampling periods
+        return F.NIL;
+      }
+      if (sys1.isAST(S.StateSpaceModel) || (sys2 != null && sys2.isAST(S.StateSpaceModel))) {
+        return stateSpaceConnect((IAST) sys1, sys2, engine);
+      }
+      return transferFunctionConnect(sys1, sys2, engine);
+    }
+
+    private static boolean isModel(IExpr sys) {
+      return StateSpace.of(sys) != null || sys.isAST(S.TransferFunctionModel);
+    }
+
+    private @AllowNIL IExpr transferFunctionConnect(IExpr sys1, IExpr sys2, EvalEngine engine) {
+      Model m1 = Model.of(sys1, engine);
+      Model m2 = sys2 == null ? null : Model.of(sys2, engine);
+      if (m1 == null || (sys2 != null && m2 == null)) {
+        return F.NIL;
+      }
+      IExpr var = m1.var;
+      IExpr g1 = m1.valueAt(var, engine);
+      IExpr g2 = m2 == null ? identity(m1.rows()) : m2.valueAt(var, engine);
+      int[] d1 = g1.isMatrix(false);
+      int[] d2 = g2.isMatrix(false);
+      if (d1 == null || d2 == null) {
+        return F.NIL;
+      }
+      IExpr result;
+      switch (kind) {
+        case SERIES:
+          if (d2[1] != d1[0]) {
+            return F.NIL;
+          }
+          result = F.Dot(g2, g1);
+          break;
+        case PARALLEL:
+          if (d1[0] != d2[0] || d1[1] != d2[1]) {
+            return F.NIL;
+          }
+          result = F.Plus(g1, g2);
+          break;
+        default:
+          // y == g1.(r - g2.y), so y == Inverse(1 + g1.g2).g1.r
+          if (d2[0] != d1[1] || d2[1] != d1[0]) {
+            return F.NIL;
+          }
+          IExpr inverse =
+              engine.evaluate(F.Inverse(F.Plus(identity(d1[0]), F.Dot(g1, g2))));
+          if (inverse.isMatrix(false) == null) {
+            return F.NIL;
+          }
+          result = F.Dot(inverse, g1);
+          break;
+      }
+      IExpr matrix = engine.evaluate(result);
+      if (matrix.isMatrix(false) == null) {
+        return F.NIL;
+      }
+      matrix = ((IAST) matrix)
+          .map(row -> ((IAST) row).map(e -> engine.evaluate(F.Together(e))));
+      Model model = modelOf(matrix, var, m1.template, engine);
+      return model == null ? F.NIL : model.toExpr(engine);
+    }
+
+    private @AllowNIL IExpr stateSpaceConnect(IAST sys1, IExpr sys2, EvalEngine engine) {
+      StateSpace ss1 = toStateSpace(sys1, engine);
+      if (ss1 == null) {
+        return F.NIL;
+      }
+      Block[] s1 = blocks(ss1);
+      Block[] s2;
+      if (sys2 == null) {
+        // unity feedback: a static gain without states
+        if (s1 == null || s1[3].rows != s1[3].cols) {
+          return F.NIL;
+        }
+        int p = s1[3].rows;
+        s2 = new Block[] {Block.zero(0, 0), Block.zero(0, p), Block.zero(p, 0),
+            Block.identity(p)};
+      } else {
+        StateSpace ss2 = toStateSpace(sys2, engine);
+        s2 = ss2 == null ? null : blocks(ss2);
+      }
+      if (s1 == null || s2 == null) {
+        return F.NIL;
+      }
+      Block a1 = s1[0], b1 = s1[1], c1 = s1[2], d1 = s1[3];
+      Block a2 = s2[0], b2 = s2[1], c2 = s2[2], d2 = s2[3];
+      int n1 = a1.rows;
+      int n2 = a2.rows;
+      Block a, b, c, d;
+      switch (kind) {
+        case SERIES:
+          if (d2.cols != d1.rows) {
+            return F.NIL;
+          }
+          a = Block.join(a1, Block.zero(n1, n2), b2.times(c1, engine), a2);
+          b = Block.join(b1, Block.zero(n1, 0), b2.times(d1, engine), Block.zero(n2, 0));
+          c = Block.join(d2.times(c1, engine), c2, Block.zero(0, n1), Block.zero(0, n2));
+          d = d2.times(d1, engine);
+          break;
+        case PARALLEL:
+          if (d1.rows != d2.rows || d1.cols != d2.cols) {
+            return F.NIL;
+          }
+          a = Block.join(a1, Block.zero(n1, n2), Block.zero(n2, n1), a2);
+          b = Block.join(b1, Block.zero(n1, 0), b2, Block.zero(n2, 0));
+          c = Block.join(c1, c2, Block.zero(0, n1), Block.zero(0, n2));
+          d = d1.plus(d2, engine);
+          break;
+        default: {
+          // u1 == r - y2, y2 == c2.x2 + d2.y1 and y1 == c1.x1 + d1.u1
+          if (d2.cols != d1.rows || d2.rows != d1.cols) {
+            return F.NIL;
+          }
+          int p1 = d1.rows;
+          int m1 = d1.cols;
+          IExpr inverse = engine.evaluate(
+              F.Inverse(Block.identity(p1).plus(d1.times(d2, engine), engine).toList()));
+          if (inverse.isMatrix(false) == null) {
+            return F.NIL;
+          }
+          Block f = Block.of((IAST) inverse, p1, p1);
+          Block y1x1 = f.times(c1, engine);
+          Block y1x2 = f.times(d1, engine).times(c2, engine).negate(engine);
+          Block y1r = f.times(d1, engine);
+          Block u1x1 = d2.times(y1x1, engine).negate(engine);
+          Block u1x2 = c2.plus(d2.times(y1x2, engine), engine).negate(engine);
+          Block u1r = Block.identity(m1).plus(d2.times(y1r, engine).negate(engine), engine);
+          a = Block.join(a1.plus(b1.times(u1x1, engine), engine), b1.times(u1x2, engine),
+              b2.times(y1x1, engine), a2.plus(b2.times(y1x2, engine), engine));
+          b = Block.join(b1.times(u1r, engine), Block.zero(n1, 0), b2.times(y1r, engine),
+              Block.zero(n2, 0));
+          c = Block.join(y1x1, y1x2, Block.zero(0, n1), Block.zero(0, n2));
+          d = y1r;
+          break;
+        }
+      }
+      IASTAppendable result = F.ast(S.StateSpaceModel);
+      if (a.rows == 0) {
+        result.append(F.List(F.CEmptyList, F.CEmptyList, F.CEmptyList, d.toList()));
+      } else {
+        result.append(F.List(a.toList(), b.toList(), c.toList(), d.toList()));
+      }
+      // the options of the first model
+      IAST first = sys1.isAST(S.StateSpaceModel) ? sys1
+          : (IAST) engine.evaluate(F.unaryAST1(S.StateSpaceModel, sys1));
+      for (int i = 2; i < first.size(); i++) {
+        result.append(first.get(i));
+      }
+      return result;
+    }
+
+    /** The state-space model of <code>sys</code>, converted from a transfer-function model. */
+    private static StateSpace toStateSpace(IExpr sys, EvalEngine engine) {
+      StateSpace ss = StateSpace.of(sys);
+      if (ss != null) {
+        return ss;
+      }
+      return StateSpace.of(engine.evaluate(F.unaryAST1(S.StateSpaceModel, sys)));
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return kind == FEEDBACK ? ARGS_1_2 : ARGS_2_2;
+    }
+  }
+
+  /**
+   * <code>SystemsModelSimplify(sys)</code> - cancel the common factors of the numerators and
+   * denominators of a transfer-function model; a state-space model gets the realization of its
+   * simplified transfer function.
+   */
+  private static final class SystemsModelSimplify extends AbstractFunctionEvaluator {
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IExpr sys = ast.arg1();
+      StateSpace ss = StateSpace.of(sys);
+      if (ss != null) {
+        if (ss.e != null) {
+          return F.NIL;
+        }
+        IExpr tf = engine.evaluate(F.unaryAST1(S.TransferFunctionModel, sys));
+        IExpr simplified = simplify(tf, engine);
+        return simplified.isNIL() ? F.NIL
+            : engine.evaluate(F.unaryAST1(S.StateSpaceModel, simplified));
+      }
+      return simplify(sys, engine);
+    }
+
+    private static @AllowNIL IExpr simplify(IExpr sys, EvalEngine engine) {
+      Model model = Model.of(sys, engine);
+      if (model == null) {
+        return F.NIL;
+      }
+      IExpr g = model.valueAt(model.var, engine);
+      if (g.isMatrix(false) == null) {
+        return F.NIL;
+      }
+      g = ((IAST) g)
+          .map(row -> ((IAST) row).map(e -> engine.evaluate(F.Cancel(F.Together(e)))));
+      Model simplified = modelOf(g, model.var, model.template, engine);
+      return simplified == null ? F.NIL : simplified.toExpr(engine);
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_1;
+    }
   }
 
   public static void initialize() {

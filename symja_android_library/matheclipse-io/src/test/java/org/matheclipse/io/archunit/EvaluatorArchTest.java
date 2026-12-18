@@ -158,6 +158,8 @@ public class EvaluatorArchTest {
           CompareUtil.class, //
           // start values of a factorization, the factors don't depend on them
           Primality.class, //
+          // keys, salts and initialization vectors must not follow SeedRandom
+          org.matheclipse.core.builtin.CryptographyFunctions.class, //
           // matheclipse-parser has no EvalEngine
           org.matheclipse.parser.client.eval.DoubleEvaluator.class,
           org.matheclipse.parser.trie.SuggestTree.class))) //

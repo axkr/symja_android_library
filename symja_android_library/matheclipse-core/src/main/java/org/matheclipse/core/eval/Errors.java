@@ -296,6 +296,7 @@ public class Errors {
       "The line search decreased the step size to within the tolerance but was unable to find a sufficient decrease in the residual.", //
       "date", "Expression `1` cannot be interpreted as a date specification.", //
       "datum", "No direct transformation between datums `1` and `2` is available.", //
+      "decfail", "The key does not decrypt the encrypted object.", //
       "delaysm",
       "The system contains time delays. An exact simulation is not possible; try simulating over a time span.", //
       "depth",

@@ -152,4 +152,60 @@ public class ControlSystemsTest extends ExprEvaluatorTestCase {
     check("BodePlot(x, y)", //
         "BodePlot(x,y)");
   }
+
+  @Test
+  public void testSystemsModelSeriesConnect() {
+    check("SystemsModelSeriesConnect(TransferFunctionModel((s+1)/(s^2+2*s+3), s), TransferFunctionModel(2/(s+4), s))", //
+        "TransferFunctionModel({{{2*(1+s)}},(4+s)*(3+2*s+s^2)},s)");
+    // a state-space model among them gives a state-space model
+    check("SystemsModelSeriesConnect(StateSpaceModel({{{0,1},{-2,-3}},{{0},{1}},{{1,0}},{{0}}}), TransferFunctionModel(1/(s+1), s))", //
+        "StateSpaceModel({{{0,1,0},{-2,-3,0},{1,0,-1}},{{0},{1},{0}},{{0,0,1}},{{0}}})");
+    check("TransferFunctionModel(SystemsModelSeriesConnect(StateSpaceModel({{{0,1},{-2,-3}},{{0},{1}},{{1,0}},{{0}}}), TransferFunctionModel(1/(s+1), s)), s)", //
+        "TransferFunctionModel({{{1}},2+5*s+4*s^2+s^3},s)");
+    // the outputs of the first model are the inputs of the second one: tm2.tm1
+    check("SystemsModelSeriesConnect(TransferFunctionModel({{1/(s+1)},{2/s}}, s), TransferFunctionModel({{1, 1/(s+3)}}, s))", //
+        "TransferFunctionModel({{{2+5*s+s^2}},s*(1+s)*(3+s)},s)");
+    // the dimensions don't fit
+    check("SystemsModelSeriesConnect(TransferFunctionModel({{1/(s+1)},{2/s}}, s), TransferFunctionModel(1/(s+3), s))", //
+        "SystemsModelSeriesConnect(TransferFunctionModel({{{1},{2}},{{1+s},{s}}},s),TransferFunctionModel({{{\n1}},3+s},s))");
+    // a continuous-time and a discrete-time model
+    check("SystemsModelSeriesConnect(TransferFunctionModel(1/(z-1/2), z, SamplingPeriod->1), TransferFunctionModel(1/s, s))", //
+        "SystemsModelSeriesConnect(TransferFunctionModel({{{1}},-1/2+z},z,SamplingPeriod->\n1),TransferFunctionModel({{{1}},s},s))");
+  }
+
+  @Test
+  public void testSystemsModelParallelConnect() {
+    check("SystemsModelParallelConnect(TransferFunctionModel((s+1)/(s^2+2*s+3), s), TransferFunctionModel(2/(s+4), s))", //
+        "TransferFunctionModel({{{10+9*s+3*s^2}},(4+s)*(3+2*s+s^2)},s)");
+    check("SystemsModelParallelConnect(StateSpaceModel({{{-1}},{{1}},{{2}},{{0}}}), StateSpaceModel({{{-3}},{{1}},{{1}},{{1}}}))", //
+        "StateSpaceModel({{{-1,0},{0,-3}},{{1},{1}},{{2,1}},{{1}}})");
+  }
+
+  @Test
+  public void testSystemsModelFeedbackConnect() {
+    // negative feedback g/(1+g*h)
+    check("SystemsModelFeedbackConnect(TransferFunctionModel((s+1)/(s^2+2*s+3), s), TransferFunctionModel(2/(s+4), s))", //
+        "TransferFunctionModel({{{4+5*s+s^2}},14+13*s+6*s^2+s^3},s)");
+    // unity feedback
+    check("SystemsModelFeedbackConnect(TransferFunctionModel((s+1)/(s^2+2*s+3), s))", //
+        "TransferFunctionModel({{{1+s}},4+3*s+s^2},s)");
+    check("SystemsModelFeedbackConnect(StateSpaceModel({{{-1}},{{1}},{{2}},{{0}}}), StateSpaceModel({{{-3}},{{1}},{{1}},{{1}}}))", //
+        "StateSpaceModel({{{-3,-1},{2,-3}},{{1},{0}},{{2,0}},{{0}}})");
+    // a direct term in the loop
+    check("ssm = SystemsModelFeedbackConnect(StateSpaceModel({{{0,1},{-2,-3}},{{0},{1}},{{1,0}},{{1}}}))", //
+        "StateSpaceModel({{{0,1},{-5/2,-3}},{{0},{1/2}},{{1/2,0}},{{1/2}}})");
+    check("TransferFunctionModel(ssm, s)", //
+        "TransferFunctionModel({{{3/2+3/2*s+s^2/2}},5/2+3*s+s^2},s)");
+  }
+
+  @Test
+  public void testSystemsModelSimplify() {
+    check("SystemsModelSimplify(TransferFunctionModel((s+1)/((s+1)*(s+2)), s))", //
+        "TransferFunctionModel({{{1}},2+s},s)");
+    // the second state is not controllable
+    check("SystemsModelSimplify(StateSpaceModel({{{-1,0},{0,-2}},{{1},{0}},{{1,1}},{{0}}}))", //
+        "StateSpaceModel({{{-1}},{{1}},{{1}},{{0}}})");
+    check("SystemsModelSimplify(x)", //
+        "SystemsModelSimplify(x)");
+  }
 }

@@ -5087,76 +5087,63 @@ public class SeriesFunctions {
               coefficientPlus.append(F.Piecewise(rules, F.C0));
             }
           } else {
-            IExpr defaultValue = F.C0;
-            IASTAppendable rules = F.ListAlloc(2);
+            // the coefficient of (x-x0)^n of c*x^k is c*Binomial(k,n)*x0^(k-n), also for k < 0
             IASTAppendable plus = F.PlusAlloc(coefficientMap.size());
-            IAST comparator = F.GreaterEqual(n, F.C0);
-
+            IASTAppendable valueAtX0 = F.PlusAlloc(coefficientMap.size());
+            boolean hasConstant = false;
+            boolean integerExponents = true;
+            boolean negativeExponent = false;
+            int maxDegree = 0;
             for (Map.Entry<IExpr, IExpr> entry : coefficientMap.entrySet()) {
               final IExpr exp = entry.getKey();
-              if (exp.isZero()) {
-                continue;
-              }
-
-              IExpr coefficient = entry.getValue();
+              final IExpr coefficient = entry.getValue();
               if (coefficient.isZero()) {
                 continue;
               }
-
-              IAST powerPart = F.Power(x0, exp);
-              comparator = F.Greater(n, F.C0);
-              IAST bin;
-              int k = exp.toIntDefault();
-
-              if (F.isPresent(k)) {
-                if (k < 0) {
-                  x0 = x0.negate();
-                  int nk = -k;
-                  IASTAppendable binomial = F.TimesAlloc(nk + 1);
-                  for (int i = 1; i < nk; i++) {
-                    binomial.append(F.Plus(n, F.ZZ(i)));
-                  }
-                  binomial.append(F.Power(F.Factorial(F.ZZ(nk - 1)), -1));
-                  bin = binomial;
-                  comparator = F.GreaterEqual(n, F.C0);
-                } else {
-                  comparator = F.LessEqual(F.C0, n, exp);
-                  bin = F.Binomial(exp, n);
+              valueAtX0.append(F.Times(coefficient, F.Power(x0, exp)));
+              if (exp.isZero()) {
+                hasConstant = true;
+                continue;
+              }
+              final int k = exp.toIntDefault();
+              final IExpr bin;
+              if (F.isPresent(k) && k < 0) {
+                // Binomial(-m, n) == (-1)^n*(n+1)*(n+2)*...*(n+m-1)/(m-1)!
+                negativeExponent = true;
+                final int m = -k;
+                IASTAppendable binomial = F.TimesAlloc(m + 1);
+                binomial.append(F.Power(F.CN1, n));
+                for (int i = 1; i < m; i++) {
+                  binomial.append(F.Plus(n, F.ZZ(i)));
                 }
+                binomial.append(F.Power(F.Factorial(F.ZZ(m - 1)), F.CN1));
+                bin = binomial;
               } else {
+                if (F.isPresent(k)) {
+                  maxDegree = Math.max(maxDegree, k);
+                } else {
+                  integerExponents = false;
+                }
                 bin = F.Binomial(exp, n);
               }
-
-              if (coefficient.isOne()) {
-                plus.append(F.Times(powerPart, bin));
-              } else {
-                plus.append(F.Times(coefficient, powerPart, bin));
-              }
+              plus.append(F.Times(coefficient, F.Power(x0, exp), bin));
             }
 
-            IExpr temp = engine.evaluate(plus);
-            if (!temp.isZero()) {
+            IASTAppendable rules = F.ListAlloc(2);
+            if (hasConstant || !integerExponents) {
+              // the constant term only contributes to the coefficient of (x-x0)^0
+              if (!engine.evaluate(plus).isZero()) {
+                rules.append(F.list(engine.evaluate(F.Times(F.Power(x0, n.negate()), plus)),
+                    F.Greater(n, F.C0)));
+              }
+              rules.append(F.list(engine.evaluate(valueAtX0), F.Equal(n, F.C0)));
+            } else {
+              IAST condition = negativeExponent ? F.GreaterEqual(n, F.C0)
+                  : F.LessEqual(F.C0, n, F.ZZ(maxDegree));
               rules.append(
-                  F.list(engine.evaluate(F.Times(F.Power(x0, n.negate()), plus)), comparator));
+                  F.list(engine.evaluate(F.Times(F.Power(x0, n.negate()), plus)), condition));
             }
-
-            if (comparator.isAST(S.Greater)) {
-              plus = F.PlusAlloc(coefficientMap.size());
-              for (Map.Entry<IExpr, IExpr> entry : coefficientMap.entrySet()) {
-                IExpr exp = entry.getKey();
-                IExpr coefficient = entry.getValue();
-                if (coefficient.isZero()) {
-                  continue;
-                }
-                if (coefficient.isOne()) {
-                  plus.append(F.Times(F.Power(x0, exp)));
-                } else {
-                  plus.append(F.Times(coefficient, F.Power(x0, exp)));
-                }
-              }
-              rules.append(F.list(engine.evaluate(plus), F.Equal(n, F.C0)));
-            }
-            coefficientPlus.append(F.Piecewise(rules, defaultValue));
+            coefficientPlus.append(F.Piecewise(rules, F.C0));
           }
         } else {
           if (!univariatePolynomial.isPlus()) {

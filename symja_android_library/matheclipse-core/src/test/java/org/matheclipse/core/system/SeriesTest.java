@@ -642,6 +642,16 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSeriesCoefficient() {
+    // the constant term of a polynomial at a point other than 0
+    check("{SeriesCoefficient(2+x,{x,1,0}), SeriesCoefficient(5+x^2,{x,1,0}), "
+        + "SeriesCoefficient(2+Sin(-x),{x,-1/3,0}), SeriesCoefficient(x+1/x,{x,2,3})}", //
+        "{3,6,2+Sin(1/3),-1/16}");
+    check("SeriesCoefficient(3+x^2,{x,a,n})", //
+        "Piecewise({{a^(2-n)*Binomial(2,n),n>0},{3+a^2,n==0}},0)");
+    check("SeriesCoefficient(x+1/x^2,{x,a,n})", //
+        "Piecewise({{(((-1)^n*(1+n))/a^2+a*Binomial(1,n))/a^n,n>=0}},0)");
+    check("SeriesCoefficient(Sqrt(2+x)*Sin(x),{x,1/3,1})", //
+        "1/6*(2*Sqrt(21)*Cos(1/3)+3*Sqrt(3/7)*Sin(1/3))");
     // powers with exponents beyond the int range, truncated at the requested degree
     check("SeriesCoefficient((1 + t)^(10^12)*(1 - t^3)^(10^9), {t, 0, 4})", //
         "41666666666416666666667123999999999750000000000");

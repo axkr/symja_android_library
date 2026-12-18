@@ -5934,6 +5934,11 @@ public class AlgebraUtil {
         // Ensure the fractional powers match
         if (!p.equals(q))
           continue;
+        if (x.isNumber()) {
+          // a merged numeric radical evaluates back: (7/3*a+b)/Sqrt(7/3) is Sqrt(3/7)*(7/3*a+b),
+          // which expands to the sum again
+          continue;
+        }
 
         // Check if X and Y are reciprocals (X * Y == 1)
         IExpr product = engine.evaluate(F.Cancel(F.Times(x, y)));

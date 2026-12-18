@@ -842,6 +842,7 @@ public final class FunctionDefinitions {
     MeshFunctions.initialize();
     ComputationalGeometryFunctions.initialize();
     ControlSystems.initialize();
+    CryptographyFunctions.initialize();
     PiecewiseFunctions.initialize();
     QuantumPhysicsFunctions.initialize();
     ConstantPhysicsDefinitions.initialize();
