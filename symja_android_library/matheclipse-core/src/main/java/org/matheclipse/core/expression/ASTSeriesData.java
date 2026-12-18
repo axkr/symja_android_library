@@ -864,7 +864,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         if (lastPart.isNegative()) {
           content = content.negate();
         }
-        IExpr scale = imaginary ? F.complex(F.C0, content) : content;
+        IExpr scale = imaginary ? F.CC(F.C0, content) : content;
         if (!scale.isOne()) {
           IExpr reduced = engine.evaluate(F.Expand(F.Times(scale.inverse(), sum)));
           return engine.evaluate(F.Times(factor, scale, reduced));
