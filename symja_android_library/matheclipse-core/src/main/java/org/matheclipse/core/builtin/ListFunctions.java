@@ -8458,7 +8458,8 @@ public final class ListFunctions {
         }
         return result;
       }
-      if (arg2.isASTOrAssociation()) {
+      if (arg2.isList()) {
+        // only the elements of a list are inserted cyclically; f(a, b) is a single element
         return riffleAST(list, (IAST) arg2);
       } else {
         return riffleAtom(list, arg2);

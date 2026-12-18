@@ -40111,6 +40111,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testRiffle() {
+    // a separator which is not a list is inserted as a whole
+    check("Riffle({3, 7, 7}, g(u))", //
+        "{3,g(u),7,g(u),7}");
+    check("Riffle({3, 7, 7, 1}, g(u, w))", //
+        "{3,g(u,w),7,g(u,w),7,g(u,w),1}");
+    check("Riffle({p, q}, {{u}, {w}})", //
+        "{p,{u},q,{w}}");
     check("Riffle({a, b, c, d, e, f}, {x, y, z})", //
         "{a,x,b,y,c,z,d,x,e,y,f}");
     // both lists have the same length, so the last element of the second list is appended too

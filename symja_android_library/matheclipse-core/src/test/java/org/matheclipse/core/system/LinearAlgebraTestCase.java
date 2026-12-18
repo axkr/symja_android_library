@@ -1314,6 +1314,18 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testEigenvalues() {
+    // a symmetric machine matrix on which the Schur form doesn't converge: the symmetric
+    // decomposition takes over
+    check(
+        "m=N(Normal(SparseArray(Flatten(Map({#->1,Reverse(#)->1}&,{{1,11},{1,12},{3,13},{4,11},{4,15},{7,9},{9,15},{10,14}})),{15,15})));"
+            + "Eigenvalues(m)", //
+        "{-1.84776,1.84776,-1.41421,1.41421,-1.0,1.0,1.0,-1.0,0.765367,-0.765367,0.0,0.0,0.0,0.0,0.0}");
+    check("Eigenvalues(m, 3)", //
+        "{-1.84776,1.84776,-1.41421}");
+    check("{vals,vecs}=Eigensystem(m);Chop(Max(Table(Norm(m.vecs[[k]]-vals[[k]]*vecs[[k]]),{k,15})))", //
+        "0");
+    check("Chop(Eigenvectors(m).Transpose(Eigenvectors(m))-IdentityMatrix(15))==ConstantArray(0,{15,15})", //
+        "True");
     check("Eigenvalues({{-2,-2,4}, {-1,-3,7}, {2,4,6}})", //
         "{1+Sqrt(61),1-Sqrt(61),-1}");
 

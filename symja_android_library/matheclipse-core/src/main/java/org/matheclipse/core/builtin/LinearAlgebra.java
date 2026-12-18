@@ -28,6 +28,7 @@ import org.hipparchus.linear.ComplexSchurTransformer;
 import org.hipparchus.linear.DecompositionSolver;
 import org.hipparchus.linear.DependentVectorsHandler;
 import org.hipparchus.linear.EigenDecompositionNonSymmetric;
+import org.hipparchus.linear.EigenDecompositionSymmetric;
 import org.hipparchus.linear.FieldDecompositionSolver;
 import org.hipparchus.linear.FieldLUDecomposition;
 import org.hipparchus.linear.FieldMatrix;
@@ -2572,6 +2573,12 @@ public final class LinearAlgebra {
       Errors.rethrowsInterruptException(rex);
       values = null;
     }
+    if (values == null) {
+      IAST[] symmetric = symmetricMachineEigensystem(matrix, maxValues, true, engine);
+      if (symmetric != null) {
+        return symmetric;
+      }
+    }
     EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
     Complex[] ednsValues = edns.getEigenvalues();
     if (values != null && identicalPairs(ednsValues) > identicalPairs(values)) {
@@ -2584,6 +2591,43 @@ public final class LinearAlgebra {
     return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
         F.mapRange(0, valueList.argSize(), j -> S.Normalize.of(engine,
             Convert.complexVector2List(edns.getEigenvector(order[j])))))};
+  }
+
+  /**
+   * The first <code>maxValues</code> (all for a negative number) eigenvalues, and if requested the
+   * eigenvectors, of a real symmetric machine matrix from the symmetric decomposition, ordered as
+   * the other decompositions order them. The Schur form behind the complex and the non-symmetric
+   * decompositions doesn't converge for some symmetric matrices, for example the adjacency matrix
+   * of a graph made of a few small components.
+   *
+   * @return <code>null</code> if the matrix isn't symmetric
+   */
+  private static IAST[] symmetricMachineEigensystem(RealMatrix matrix, int maxValues,
+      boolean withVectors, EvalEngine engine) {
+    final int n = matrix.getRowDimension();
+    if (n != matrix.getColumnDimension()) {
+      return null;
+    }
+    for (int i = 0; i < n; i++) {
+      for (int j = i + 1; j < n; j++) {
+        if (matrix.getEntry(i, j) != matrix.getEntry(j, i)) {
+          return null;
+        }
+      }
+    }
+    EigenDecompositionSymmetric eds = new EigenDecompositionSymmetric(matrix);
+    double[] realValues = eds.getEigenvalues();
+    Complex[] values = new Complex[realValues.length];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = new Complex(realValues[i]);
+    }
+    int[] order = descendingNormOrder(values);
+    IAST valueList = complexToList(reordered(values, order), maxValues);
+    if (!withVectors) {
+      return new IAST[] {valueList};
+    }
+    return new IAST[] {valueList, F.mapRange(0, valueList.argSize(),
+        j -> S.Normalize.of(engine, Convert.vector2List(eds.getEigenvector(order[j]))))};
   }
 
   /** The entries of <code>matrix</code> as complex numbers. */
@@ -3306,6 +3350,10 @@ public final class LinearAlgebra {
         return complexToList(ced.getEigenvalues(), maxValues);
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
+      }
+      IAST[] symmetric = symmetricMachineEigensystem(matrix, maxValues, false, engine);
+      if (symmetric != null) {
+        return symmetric[0];
       }
       EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
       int[] order = descendingNormOrder(edns.getEigenvalues());
