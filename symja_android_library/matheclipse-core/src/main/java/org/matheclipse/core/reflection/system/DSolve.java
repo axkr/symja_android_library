@@ -10,6 +10,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.FormalSymbol;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -613,8 +614,8 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
 
   /**
    * Replace the exact numbers of the right-hand sides of the solution rules by machine numbers.
-   * Integer exponents and the indices of the constants <code>C(n)</code> stay exact, and the
-   * exponential keeps its base <code>E</code>.
+   * Integer exponents, the indices of the constants <code>C(n)</code> and of the integration
+   * variables <code>K(n)</code> stay exact, and the exponential keeps its base <code>E</code>.
    */
   private static IExpr numericSolution(IExpr expr) {
     if (expr.isRuleAST()) {
@@ -634,7 +635,8 @@ public class DSolve extends AbstractFunctionOptionEvaluator {
     if (expr.equals(S.Pi)) {
       return EvalEngine.get().evalN(expr);
     }
-    if (!expr.isAST() || expr.isAST(S.C, 2)) {
+    if (!expr.isAST() || expr.isAST(S.C, 2)
+        || (expr.argSize() == 1 && expr.head() instanceof FormalSymbol)) {
       return expr;
     }
     IAST ast = (IAST) expr;

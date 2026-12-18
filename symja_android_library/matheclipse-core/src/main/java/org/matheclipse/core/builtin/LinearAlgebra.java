@@ -2124,8 +2124,18 @@ public final class LinearAlgebra {
 
     /** The result of one of the forms in the description of the class, or {@link F#NIL}. */
     private @AllowNIL IExpr evaluateForms(final IAST ast, EvalEngine engine) {
-      if (hasMethodOption(ast)) {
-        return engine.evaluate(ast.most());
+      int method = optionPosition(ast, S.Method);
+      if (method > 0) {
+        return engine.evaluate(ast.removeAtClone(method));
+      }
+      int zeroTest = optionPosition(ast, S.ZeroTest);
+      if (zeroTest > 0) {
+        IExpr test = ast.get(zeroTest).second();
+        IAST call = ast.removeAtClone(zeroTest);
+        if (test == S.Automatic) {
+          return engine.evaluate(call);
+        }
+        return zeroTestGroups(call, test, engine);
       }
       IExpr arg1 = ast.arg1();
       if (arg1.isList1() && isSquareMatrix(arg1.first())) {
@@ -2158,19 +2168,147 @@ public final class LinearAlgebra {
       return singularPencil(pencil, engine);
     }
 
-    /** The last argument is an option <code>Method -&gt; ...</code> behind the first argument. */
-    private static boolean hasMethodOption(IAST ast) {
-      return ast.argSize() >= 2 && ast.last().isRuleAST() && ast.last().first() == S.Method;
+    /**
+     * The eigensystem of a square matrix with the eigenvalues <code>l1, l2</code> in one group
+     * when <code>test(l1-l2)</code> is <code>True</code>, and with groups linked by a common
+     * eigenvalue merged. The vectors of a group of <code>m</code> eigenvalues are the null space
+     * of <code>matrix - l*IdentityMatrix(n)</code> under the test, <code>l</code> the group's first
+     * eigenvalue, not normalized (numeric for an inexact matrix) and padded with zero vectors to
+     * <code>m</code>. A single eigenvalue, or a group whose null space is empty, keeps the vectors
+     * of the decomposition. A second argument is applied after the grouping.
+     */
+    private @AllowNIL IExpr zeroTestGroups(IAST call, IExpr test, EvalEngine engine) {
+      IExpr matrix = call.arg1();
+      int[] dim = matrix.isMatrix(false);
+      if (dim == null || dim[0] != dim[1]) {
+        return engine.evaluate(call);
+      }
+      final boolean inexact = !matrix.isFree(x -> x.isInexactNumber(), false);
+      IExpr system = engine.evaluate(F.Eigensystem(matrix));
+      if (!system.isList2() || !system.first().isList() || !system.second().isList()
+          || system.first().argSize() != system.second().argSize()) {
+        return F.NIL;
+      }
+      IAST values = (IAST) system.first();
+      IASTMutable vectors = ((IAST) system.second()).copy();
+      int n = values.argSize();
+      int[] parent = new int[n];
+      for (int i = 0; i < n; i++) {
+        parent[i] = i;
+      }
+      for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+          engine.checkTimeLimit();
+          if (engine.evalTrue(F.unaryAST1(test, F.Subtract(values.get(i + 1), values.get(j + 1))))) {
+            int ri = root(parent, i);
+            int rj = root(parent, j);
+            if (ri != rj) {
+              parent[Math.max(ri, rj)] = Math.min(ri, rj);
+            }
+          }
+        }
+      }
+      for (int first = 0; first < n; first++) {
+        if (root(parent, first) != first) {
+          continue;
+        }
+        List<Integer> members = new ArrayList<Integer>();
+        for (int i = first; i < n; i++) {
+          if (root(parent, i) == first) {
+            members.add(i);
+          }
+        }
+        if (members.size() < 2) {
+          continue;
+        }
+        IExpr nullSpace = engine.evaluate(F.binaryAST2(S.NullSpace,
+            F.Subtract(matrix, F.Times(values.get(first + 1), F.IdentityMatrix(dim[0]))),
+            F.Rule(S.ZeroTest, test)));
+        if (!nullSpace.isList() || nullSpace.argSize() == 0) {
+          continue;
+        }
+        for (int t = 0; t < members.size(); t++) {
+          IExpr vector = t >= nullSpace.argSize() ? F.constantArray(inexact ? F.CD0 : F.C0, dim[0])
+              : inexact ? engine.evaluate(F.N(nullSpace.getAt(t + 1))) : nullSpace.getAt(t + 1);
+          vectors.set(members.get(t) + 1, vector);
+        }
+      }
+      IExpr result = select(values, vectors);
+      if (call.argSize() < 2 || call.arg2().isRuleAST()) {
+        return result;
+      }
+      int[] spec = sequenceSpec(call.arg2());
+      if (spec == null) {
+        // Sequence specification (+n,-n,{+n},{-n},{m,n}) or {m,n,s} expected at position `2` in
+        // `1`.
+        return Errors.printMessage(call.topHead(), "seqs", F.List(call, F.C2), engine);
+      }
+      return take(result, call, spec, engine);
+    }
+
+    private static int root(int[] parent, int i) {
+      while (parent[i] != i) {
+        i = parent[i];
+      }
+      return i;
+    }
+
+    /**
+     * The position of the option <code>name -&gt; ...</code> among the options behind the first
+     * argument (and the second one, if it isn't an option).
+     *
+     * @return <code>-1</code> if there is no such option
+     */
+    private static int optionPosition(IAST ast, ISymbol name) {
+      for (int i = ast.argSize(); i >= 2 && ast.get(i).isRuleAST(); i--) {
+        if (ast.get(i).first() == name) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    /** The number of options <code>Method</code> and <code>ZeroTest</code> behind the arguments. */
+    private static int optionCount(IAST ast) {
+      int count = 0;
+      for (int i = ast.argSize(); i >= 2 && ast.get(i).isRuleAST(); i--) {
+        IExpr name = ast.get(i).first();
+        if (name == S.Method || name == S.ZeroTest) {
+          count++;
+        }
+      }
+      return count;
+    }
+
+    /**
+     * <code>Eigenvalues</code> has no option <code>ZeroTest</code>: print the message for one.
+     *
+     * @return <code>true</code> if the call stays unevaluated
+     */
+    private static boolean rejectsZeroTest(IAST ast, EvalEngine engine) {
+      int zeroTest = ast.topHead() == S.Eigenvalues ? optionPosition(ast, S.ZeroTest) : -1;
+      if (zeroTest > 0) {
+        // Unknown option `1` in `2`.
+        Errors.printUnknownOption(S.Eigenvalues, ast.get(zeroTest), ast, engine);
+        return true;
+      }
+      return false;
     }
 
     @Override
     public final IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (rejectsZeroTest(ast, engine)) {
+        return F.NIL;
+      }
       IExpr result = evaluateForms(ast, engine);
       return result.isPresent() ? result : evaluateMatrix(ast, engine);
     }
 
     @Override
     public final @AllowNIL IExpr numericEval(final IAST ast, EvalEngine engine) {
+      if (rejectsZeroTest(ast, engine)) {
+        return F.NIL;
+      }
       IExpr result = evaluateForms(ast, engine);
       if (result.isPresent()) {
         return result;
@@ -2203,13 +2341,16 @@ public final class LinearAlgebra {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return hasMethodOption(ast) ? ARGS_1_3 : ARGS_1_2;
+      int options = optionCount(ast);
+      return options == 0 ? ARGS_1_2 : new int[] {1, 2 + options};
     }
 
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.putMessage(IPatternMatcher.SET, "take",
           F.stringx("Cannot take `1` `2` through `3` out of the total of `4` `1`."));
+      setOptions(newSymbol, newSymbol == S.Eigenvalues ? F.list(F.Rule(S.Method, S.Automatic))
+          : F.list(F.Rule(S.Method, S.Automatic), F.Rule(S.ZeroTest, S.Automatic)));
     }
   }
 
@@ -2230,6 +2371,15 @@ public final class LinearAlgebra {
     if (real) {
       return F.NIL;
     }
+    return inverseIterationEigenvectors(matrix, values, count);
+  }
+
+  /**
+   * The first <code>count</code> eigenvectors of a real machine matrix for its eigenvalues by
+   * inverse iteration, with the rounding noise of the components removed.
+   */
+  private static IAST inverseIterationEigenvectors(RealMatrix matrix, Complex[] values,
+      int count) {
     final int n = matrix.getRowDimension();
     FieldMatrix<Complex> complexMatrix =
         MatrixUtils.createFieldMatrix(ComplexField.getInstance(), n, n);
@@ -2318,17 +2468,16 @@ public final class LinearAlgebra {
   private static final double DEFECTIVE_SCATTER = 1.0e-6;
 
   /**
-   * The indices of <code>values</code> by descending norm; values of the same norm keep their
-   * order.
+   * The indices of <code>values</code> in the order of the eigenvalues: by descending norm, among
+   * equal norms a non-real value before a real one, then the smaller real part and then the larger
+   * imaginary part first. Equal values keep their order.
    */
   private static int[] descendingNormOrder(Complex[] values) {
-    // an insertion sort: the tolerance of equal norms isn't a total order for a library sort
+    // a stable insertion sort
     int[] order = new int[values.length];
     for (int i = 0; i < order.length; i++) {
       int j = i;
-      final double norm = values[i].norm();
-      while (j > 0 && norm - values[order[j - 1]].norm() > EIGENVALUE_CLUSTER
-          * Math.max(1.0, norm)) {
+      while (j > 0 && precedes(values[i], values[order[j - 1]])) {
         order[j] = order[j - 1];
         j--;
       }
@@ -2337,18 +2486,33 @@ public final class LinearAlgebra {
     return order;
   }
 
+  /** Whether the eigenvalue <code>a</code> comes before <code>b</code>. */
+  private static boolean precedes(Complex a, Complex b) {
+    final double normA = a.norm();
+    final double normB = b.norm();
+    if (normA != normB) {
+      return normA > normB;
+    }
+    final boolean realA = a.getImaginary() == 0.0;
+    final boolean realB = b.getImaginary() == 0.0;
+    if (realA != realB) {
+      return realB;
+    }
+    if (a.getReal() != b.getReal()) {
+      return a.getReal() < b.getReal();
+    }
+    return a.getImaginary() > b.getImaginary();
+  }
+
   /**
    * Test if one of the first <code>count</code> eigenvectors of the decomposition is a zero vector
    * of a simple eigenvalue: the decomposition misses the eigenvector of an eigenvalue close to
-   * another one, which the non-symmetric decomposition finds. A zero vector of a repeated
-   * eigenvalue stands for the missing eigenvector of a defective eigenvalue.
+   * another one, which inverse iteration finds. A zero vector of a repeated
+   * eigenvalue - identical to another one as a machine number - stands for the missing
+   * eigenvector of a defective eigenvalue.
    */
   private static boolean hasZeroEigenvector(ComplexEigenDecomposition ced, int count) {
     Complex[] values = ced.getEigenvalues();
-    double scale = 1.0;
-    for (Complex value : values) {
-      scale = Math.max(scale, value.norm());
-    }
     for (int j = 0; j < count; j++) {
       FieldVector<Complex> vector = ced.getEigenvector(j);
       boolean zero = true;
@@ -2361,7 +2525,7 @@ public final class LinearAlgebra {
       if (zero) {
         boolean repeated = false;
         for (int i = 0; i < values.length; i++) {
-          if (i != j && values[i].subtract(values[j]).norm() <= DUPLICATE_EIGENVALUE * scale) {
+          if (i != j && isSameMachineNumber(values[i], values[j])) {
             repeated = true;
             break;
           }
@@ -2372,6 +2536,197 @@ public final class LinearAlgebra {
       }
     }
     return false;
+  }
+
+  /**
+   * The first <code>maxValues</code> (all for a negative number) eigenvalues and eigenvectors of a
+   * real machine matrix, a vector which depends on the earlier ones of an identical eigenvalue
+   * replaced by a zero vector.
+   *
+   * <p>
+   * The complex decomposition gives a zero vector for an eigenvalue close to another one. The
+   * non-symmetric decomposition finds that vector, unless it rounds the close eigenvalues to one
+   * number; then inverse iteration with the eigenvalues of the complex decomposition does.
+   */
+  private static IAST[] machineEigensystem(RealMatrix matrix, int maxValues, EvalEngine engine) {
+    Complex[][] entries = complexEntries(matrix);
+    int[] positions = triangularDiagonalOrder(entries);
+    if (positions != null) {
+      return triangularEigensystem(entries, positions, maxValues, true);
+    }
+    Complex[] values = null;
+    try {
+      ComplexEigenDecomposition ced = orderedEigenDecomposition(matrix);
+      values = ced.getEigenvalues();
+      IAST valueList = complexToList(values, maxValues);
+      int count = valueList.argSize();
+      IAST vectors = nonRealEigenvectors(matrix, values, count);
+      if (vectors.isPresent()) {
+        return new IAST[] {valueList, vectors};
+      }
+      if (!hasZeroEigenvector(ced, count)) {
+        return new IAST[] {valueList, zeroDependentEigenvectors(valueList, F.mapRange(0, count,
+            j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j)))))};
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      values = null;
+    }
+    EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
+    Complex[] ednsValues = edns.getEigenvalues();
+    if (values != null && identicalPairs(ednsValues) > identicalPairs(values)) {
+      IAST valueList = complexToList(values, maxValues);
+      return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
+          inverseIterationEigenvectors(matrix, values, valueList.argSize()))};
+    }
+    int[] order = descendingNormOrder(ednsValues);
+    IAST valueList = complexToList(reordered(ednsValues, order), maxValues);
+    return new IAST[] {valueList, zeroDependentEigenvectors(valueList,
+        F.mapRange(0, valueList.argSize(), j -> S.Normalize.of(engine,
+            Convert.complexVector2List(edns.getEigenvector(order[j])))))};
+  }
+
+  /** The entries of <code>matrix</code> as complex numbers. */
+  private static Complex[][] complexEntries(RealMatrix matrix) {
+    int rows = matrix.getRowDimension();
+    int columns = matrix.getColumnDimension();
+    Complex[][] entries = new Complex[rows][columns];
+    for (int i = 0; i < rows; i++) {
+      for (int j = 0; j < columns; j++) {
+        entries[i][j] = new Complex(matrix.getEntry(i, j));
+      }
+    }
+    return entries;
+  }
+
+  /**
+   * The positions of the diagonal elements of a square triangular matrix in the order of the
+   * eigenvalues: the eigenvalues of the matrix are exactly its diagonal elements, while the
+   * decomposition splits a repeated eigenvalue by rounding.
+   *
+   * @return <code>null</code> if the matrix isn't triangular
+   */
+  private static int[] triangularDiagonalOrder(Complex[][] matrix) {
+    int n = matrix.length;
+    if (n == 0 || n != matrix[0].length || triangularShape(matrix) == 0) {
+      return null;
+    }
+    Complex[] diagonal = new Complex[n];
+    for (int i = 0; i < n; i++) {
+      diagonal[i] = matrix[i][i];
+    }
+    return descendingNormOrder(diagonal);
+  }
+
+  private static Complex[] zeroVector(int n) {
+    Complex[] vector = new Complex[n];
+    Arrays.fill(vector, Complex.ZERO);
+    return vector;
+  }
+
+  private static boolean isZero(Complex c) {
+    return c.getReal() == 0.0 && c.getImaginary() == 0.0;
+  }
+
+  /**
+   * <code>1</code> for an upper, <code>-1</code> for a lower triangular matrix (a diagonal matrix
+   * is upper triangular), <code>0</code> otherwise.
+   */
+  private static int triangularShape(Complex[][] matrix) {
+    int n = matrix.length;
+    boolean upper = true;
+    boolean lower = true;
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        if (!isZero(matrix[i][j])) {
+          upper &= j >= i;
+          lower &= j <= i;
+        }
+      }
+    }
+    return upper ? 1 : lower ? -1 : 0;
+  }
+
+  /**
+   * The eigensystem of a triangular machine matrix with the eigenvalues at the diagonal positions
+   * <code>positions</code>. The eigenvector of the diagonal element at position <code>k</code> has
+   * the component <code>1</code> at <code>k</code>, the components on the other side of the
+   * diagonal <code>0</code>, and the rest by substitution. A substitution which divides a non-zero
+   * value by <code>0</code> - a diagonal element equal to the eigenvalue - fails: the eigenvalue
+   * is defective there, and the vector is a zero vector, placed after the vectors of the same
+   * eigenvalue.
+   *
+   * @param real the matrix is real: the components are real numbers
+   */
+  private static IAST[] triangularEigensystem(Complex[][] matrix, int[] positions, int maxValues,
+      boolean real) {
+    int n = positions.length;
+    boolean upper = triangularShape(matrix) > 0;
+    Complex[][] vectors = new Complex[n][];
+    for (int t = 0; t < n; t++) {
+      int k = positions[t];
+      Complex lambda = matrix[k][k];
+      Complex[] x = zeroVector(n);
+      x[k] = Complex.ONE;
+      boolean defective = false;
+      for (int step = 1; step < n && !defective; step++) {
+        int i = upper ? k - step : k + step;
+        if (i < 0 || i >= n) {
+          break;
+        }
+        Complex sum = Complex.ZERO;
+        for (int j = upper ? i + 1 : k; upper ? j <= k : j < i; j++) {
+          sum = sum.add(matrix[i][j].multiply(x[j]));
+        }
+        Complex pivot = matrix[i][i].subtract(lambda);
+        if (isZero(pivot)) {
+          defective = !isZero(sum);
+        } else {
+          x[i] = sum.negate().divide(pivot);
+        }
+      }
+      vectors[t] = defective ? null : normalizeComplexVector(x);
+    }
+    // the eigenvectors of each eigenvalue before its zero vectors
+    int[] order = new int[n];
+    int filled = 0;
+    for (int t = 0; t < n; t++) {
+      Complex lambda = matrix[positions[t]][positions[t]];
+      if (t > 0 && isSameMachineNumber(lambda, matrix[positions[t - 1]][positions[t - 1]])) {
+        continue;
+      }
+      for (int pass = 0; pass < 2; pass++) {
+        for (int u = t; u < n
+            && isSameMachineNumber(matrix[positions[u]][positions[u]], lambda); u++) {
+          if ((vectors[u] != null) == (pass == 0)) {
+            order[filled++] = u;
+          }
+        }
+      }
+    }
+    int count = maxValues >= 0 && maxValues < n ? maxValues : n;
+    Complex[] values = new Complex[count];
+    IASTAppendable result = F.ListAlloc(count);
+    for (int t = 0; t < count; t++) {
+      values[t] = matrix[positions[order[t]]][positions[order[t]]];
+      final Complex[] x = vectors[order[t]] == null ? zeroVector(n) : vectors[order[t]];
+      result.append(real ? F.mapRange(0, n, j -> F.num(x[j].getReal()))
+          : Convert.complexValues2List(x));
+    }
+    return new IAST[] {complexToList(values, -1), result};
+  }
+
+  /** The number of pairs of identical machine numbers in <code>values</code>. */
+  private static int identicalPairs(Complex[] values) {
+    int pairs = 0;
+    for (int i = 0; i < values.length; i++) {
+      for (int j = i + 1; j < values.length; j++) {
+        if (isSameMachineNumber(values[i], values[j])) {
+          pairs++;
+        }
+      }
+    }
+    return pairs;
   }
 
   /** The <code>values</code> in the order of the indices <code>order</code>. */
@@ -2390,12 +2745,14 @@ public final class LinearAlgebra {
   private static final double DEPENDENT_EIGENVECTOR = 1.0e-7;
 
   /**
-   * Eigenvalues within this distance relative to the largest one are one defective eigenvalue for
-   * {@link #zeroDependentEigenvectors}: rounding splits a double eigenvalue by about the square
-   * root of the machine precision, while distinct eigenvalues of a non-normal matrix may be closer
-   * than {@link #DEFECTIVE_SCATTER} and still have independent, nearly parallel eigenvectors.
+   * Whether two machine eigenvalues are the same number. Computed eigenvalues which differ, by
+   * however little, keep an eigenvector each: rounding splits a defective eigenvalue into nearly
+   * equal ones, and distinct eigenvalues of a non-normal matrix may be as close. The option
+   * <code>ZeroTest</code> groups such eigenvalues.
    */
-  private static final double DUPLICATE_EIGENVALUE = 1.0e-7;
+  private static boolean isSameMachineNumber(Complex a, Complex b) {
+    return a.getReal() == b.getReal() && a.getImaginary() == b.getImaginary();
+  }
 
   /**
    * The machine eigenvectors <code>vectors</code> of the eigenvalues <code>values</code>, with a
@@ -2405,7 +2762,6 @@ public final class LinearAlgebra {
    */
   private static IAST zeroDependentEigenvectors(IAST values, IAST vectors) {
     final int count = Math.min(values.argSize(), vectors.argSize());
-    double scale = 1.0;
     Complex[] eigenvalues = new Complex[count];
     Complex[][] components = new Complex[count][];
     for (int i = 0; i < count; i++) {
@@ -2424,7 +2780,6 @@ public final class LinearAlgebra {
         Errors.rethrowsInterruptException(rex);
         return vectors;
       }
-      scale = Math.max(scale, eigenvalues[i].norm());
     }
     IASTMutable result = vectors.copy();
     boolean[] zero = new boolean[count];
@@ -2432,7 +2787,7 @@ public final class LinearAlgebra {
       List<Complex[]> basis = new ArrayList<Complex[]>();
       for (int i = 0; i < k; i++) {
         if (!zero[i] && components[i].length == components[k].length
-            && eigenvalues[i].subtract(eigenvalues[k]).norm() <= DUPLICATE_EIGENVALUE * scale) {
+            && isSameMachineNumber(eigenvalues[i], eigenvalues[k])) {
           Complex[] u = components[i].clone();
           projectOut(u, basis);
           double norm = 0.0;
@@ -2657,6 +3012,12 @@ public final class LinearAlgebra {
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
       }
+      Complex[][] entries = matrix.getData();
+      int[] positions = triangularDiagonalOrder(entries);
+      if (positions != null) {
+        IAST[] system = triangularEigensystem(entries, positions, maxValues, false);
+        return F.List(system[0], system[1]);
+      }
       Complex[] values = sortedComplexEigenvalues(matrix);
       return F.List(complexToList(values, maxValues),
           complexEigenvectorList(matrix, values, maxValues));
@@ -2668,28 +3029,9 @@ public final class LinearAlgebra {
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
       }
-      try {
-        ComplexEigenDecomposition ced = orderedEigenDecomposition(matrix);
-        // CPD-ON
-        IAST values = complexToList(ced.getEigenvalues(), maxValues);
-        IAST vectors = nonRealEigenvectors(matrix, ced.getEigenvalues(), values.argSize());
-        if (vectors.isNIL() && !hasZeroEigenvector(ced, values.argSize())) {
-          vectors = zeroDependentEigenvectors(values, F.mapRange(0, values.argSize(),
-              j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j)))));
-        }
-        if (vectors.isPresent()) {
-          return F.List(values, vectors);
-        }
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
-
-      }
-      EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
-      int[] order = descendingNormOrder(edns.getEigenvalues());
-      IAST values = complexToList(reordered(edns.getEigenvalues(), order), maxValues);
-      IAST vectors = zeroDependentEigenvectors(values, F.mapRange(0, values.argSize(), j -> S.Normalize
-          .of(engine, Convert.complexVector2List(edns.getEigenvector(order[j])))));
-      return F.List(values, vectors);
+      // CPD-ON
+      IAST[] system = machineEigensystem(matrix, maxValues, engine);
+      return F.List(system[0], system[1]);
     }
 
     @Override
@@ -2907,6 +3249,11 @@ public final class LinearAlgebra {
 
     @Override
     public IExpr matrixComplexEval(FieldMatrix<Complex> matrix, IAST ast) {
+      Complex[][] entries = matrix.getData();
+      int[] positions = triangularDiagonalOrder(entries);
+      if (positions != null && !isHermitian(matrix)) {
+        return triangularEigensystem(entries, positions, -1, false)[0];
+      }
       Complex[] complexEigenvalues = sortedComplexEigenvalues(matrix);
       if (isHermitian(matrix)) {
         return complexToList(complexEigenvalues, -1);
@@ -2945,6 +3292,11 @@ public final class LinearAlgebra {
       int maxValues = eigenvalueCount(ast, engine);
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
+      }
+      Complex[][] entries = complexEntries(matrix);
+      int[] positions = triangularDiagonalOrder(entries);
+      if (positions != null) {
+        return triangularEigensystem(entries, positions, maxValues, true)[0];
       }
       try {
         // https://github.com/Hipparchus-Math/hipparchus/issues/337
@@ -3211,6 +3563,11 @@ public final class LinearAlgebra {
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
       }
+      Complex[][] entries = matrix.getData();
+      int[] positions = triangularDiagonalOrder(entries);
+      if (positions != null) {
+        return triangularEigensystem(entries, positions, maxValues, false)[1];
+      }
       return complexEigenvectorList(matrix, sortedComplexEigenvalues(matrix), maxValues);
     }
 
@@ -3220,32 +3577,8 @@ public final class LinearAlgebra {
       if (F.isNotPresent(maxValues)) {
         return F.NIL;
       }
-      int vectorSize = matrix.getColumnDimension();
-      if (maxValues >= 0 && maxValues < vectorSize) {
-        vectorSize = maxValues;
-      }
-      try {
-        // TODO https://github.com/Hipparchus-Math/hipparchus/issues/174
-        ComplexEigenDecomposition ced = orderedEigenDecomposition(matrix);
-        IAST nonReal = nonRealEigenvectors(matrix, ced.getEigenvalues(), vectorSize);
-        if (nonReal.isPresent()) {
-          return nonReal;
-        }
-        if (!hasZeroEigenvector(ced, vectorSize)) {
-          return zeroDependentEigenvectors(complexToList(ced.getEigenvalues(), vectorSize),
-              F.mapRange(0, vectorSize,
-                  j -> S.Normalize.of(engine, Convert.complexVector2List(ced.getEigenvector(j)))));
-        }
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
-
-      }
-      EigenDecompositionNonSymmetric edns = new EigenDecompositionNonSymmetric(matrix);
-      int[] order = descendingNormOrder(edns.getEigenvalues());
-      return zeroDependentEigenvectors(
-          complexToList(reordered(edns.getEigenvalues(), order), vectorSize),
-          F.mapRange(0, vectorSize, j -> S.Normalize.of(engine,
-              Convert.complexVector2List(edns.getEigenvector(order[j])))));
+      // TODO https://github.com/Hipparchus-Math/hipparchus/issues/174
+      return machineEigensystem(matrix, maxValues, engine)[1];
     }
 
     @Override
@@ -3578,12 +3911,45 @@ public final class LinearAlgebra {
       }
     }
 
+    /** Whether the zero test is a function of the option <code>ZeroTest</code>. */
+    private boolean hasGivenZeroTest() {
+      return !(zeroChecker instanceof AbstractMatrix1Expr.PossibleZeroQTest
+          || zeroChecker instanceof AbstractMatrix1Expr.ToleranceTest);
+    }
+
+    /** Whether an entry of the matrix is a machine number. */
+    private boolean isMachineMatrix() {
+      for (int i = 0; i < numRows; i++) {
+        for (int j = 0; j < numCols; j++) {
+          if (originalMatrix.getEntry(i, j).isMachineNumber()) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
     /** Whether the matrix was reduced with scaled columns, and its zeros are set already. */
     public boolean isScaled() {
       return scaling != null;
     }
 
+    /**
+     * Set the inexact numbers in the column of <code>a</code> from the row of <code>a</code> on,
+     * which the zero test finds zero, to zero: a number which no pivot can be is zero in the
+     * result. A symbolic entry stays.
+     */
+    private void setZerosFromRow(RowColIndex a) {
+      for (int i = a.row; i < numRows; i++) {
+        IExpr entry = rowReducedMatrix.getEntry(i, a.col);
+        if (entry.isInexactNumber() && !entry.isZero() && isZero(entry)) {
+          rowReducedMatrix.setEntry(i, a.col, F.CD0);
+        }
+      }
+    }
+
     private RowColIndex findPivot(RowColIndex a) {
+      setZerosFromRow(a);
       int first_row = a.row;
       RowColIndex pivot = new RowColIndex(a.row, a.col);
       RowColIndex current = new RowColIndex(a.row, a.col);
@@ -3707,11 +4073,13 @@ public final class LinearAlgebra {
       // Step 4: Multiply the pivot-column entries by minusOneFactor (typically -1)
       nullSpaceCache = nullSpaceCache.scalarMultiply(minusOneFactor);
 
-      // Step 5: Set the free-variable positions to 1
+      // Step 5: Set the free-variable positions to 1, a machine number for a machine matrix with
+      // a given zero test
+      final IExpr one = hasGivenZeroTest() && isMachineMatrix() ? F.CD1 : F.C1;
       row = 0;
       for (int freeCol = numCols - 1; freeCol >= 0; freeCol--) {
         if (!isPivotCol[freeCol]) {
-          nullSpaceCache.setEntry(row, freeCol, F.C1);
+          nullSpaceCache.setEntry(row, freeCol, one);
           if (scaling != null) {
             scaling.nullVector(nullSpaceCache, row, freeCol);
           }
@@ -3904,6 +4272,7 @@ public final class LinearAlgebra {
           if (isColumnZeroFromRow(pivot) == false) {
             break;
           } else {
+            setZerosFromRow(pivot);
             pivot.col = i;
           }
         }

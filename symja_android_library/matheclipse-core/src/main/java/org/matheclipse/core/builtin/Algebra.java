@@ -2699,7 +2699,8 @@ public class Algebra {
 
     /**
      * The numerator and the denominator of <code>together</code> factored over one field, the one
-     * which the extension and the algebraic coefficients of both parts generate: with
+     * which the extension and the algebraic coefficients of both parts generate, or without an
+     * extension the algebraic numbers in the coefficients each on its own: with
      * <code>Extension-&gt;Automatic</code> the numerator of <code>(x^2-3)/(x+Sqrt(3))</code> is
      * factored over <code>Q(Sqrt(3))</code> as well.
      *
@@ -2746,12 +2747,29 @@ public class Algebra {
         if (atoms.isEmpty() || (onlyGaussian && (atoms.size() != 1 || atoms.first() != F.CI))) {
           return null;
         }
+        // both parts are factored over the field of the extension and of all coefficients;
+        // without an extension (Automatic) each algebraic number in the coefficients generates
+        // the field on its own: I*Sqrt(2) gives Q(I, Sqrt(2))
+        IASTAppendable generators = F.ListAlloc(extension.argSize() + atoms.size() + 8);
+        generators.appendArgs(extension);
+        if (extension.isEmpty()) {
+          generators.appendAll(atoms);
+        }
+        for (GenPolynomial<IExpr> p : polynomials) {
+          if (p != null && !extension.isEmpty()) {
+            for (IExpr c : p.getMap().values()) {
+              if (!c.isRational()) {
+                generators.append(c);
+              }
+            }
+          }
+        }
         for (int k = 0; k < 2; k++) {
           if (result[k] != null) {
             continue;
           }
           NumberFieldFactor.Factorization factorization =
-              NumberFieldFactor.factor(polynomials.get(k), atoms, engine);
+              NumberFieldFactor.factor(polynomials.get(k), atoms, generators, engine);
           if (factorization == null) {
             return null;
           }

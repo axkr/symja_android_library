@@ -2919,4 +2919,11 @@ public class DSolveTest extends ExprEvaluatorTestCase {
     check("DSolve({y''(x)+1.5*y'(x)-0.4375*y(x)==0, y(0)==2.0, y'(0)==0.5}, y(x), x)", //
         "{{y(x)->2.0*E^(0.25*x)}}");
   }
+
+  @Test
+  public void testDecimalSolutionKeepsIntegrationVariable() {
+    // the index of the integration variable stays an integer
+    check("DSolve({y'(t)==Exp(Sin(t))-0.25, y(0)==3}, y(t), t)", //
+        "{{y(t)->3.0+0.25*Inactive(Integrate)[-1.0+4.0*E^Sin(K(1)),{K(1),0.0,t}]}}");
+  }
 }
