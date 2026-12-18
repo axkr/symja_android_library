@@ -1201,6 +1201,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       if (ast.isPlus()) {
         return plusLimit(ast, data, engine);
       } else if (ast.isTimes()) {
+        if (limitValue.isInfinity() || limitValue.isNegativeInfinity()) {
+          IExpr perturbed = boundedPerturbationLimit(ast, data, engine);
+          if (perturbed.isPresent()) {
+            return hit(Strategy.TIMES_LIMIT, perturbed);
+          }
+        }
         return hit(Strategy.TIMES_LIMIT, timesLimit(ast, data, engine));
       } else if (ast.isPower()) {
         return hit(Strategy.POWER_LIMIT, powerLimit(ast, data, engine));
@@ -2709,12 +2715,18 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
               }
             }
           } else if (function.isPlus()) {
+            // an oscillating term which is small beside a divergent one, like Sin(x) in
+            // x^4+Sin(x) or x*Sin(x) in x^2+x*Sin(x), doesn't keep the sum from diverging
+            boolean indeterminate = false;
             for (int i = 1; i < function.size(); i++) {
-              IExpr term = function.get(i);
-              IExpr termLimit = evalLimitQuiet(term, data);
+              IExpr termLimit = evalLimitQuiet(function.get(i), data);
               if (termLimit.isIndeterminate()) {
-                return true;
+                indeterminate = true;
+                break;
               }
+            }
+            if (indeterminate && dominantPart((IAST) function, data).isNIL()) {
+              return true;
             }
           }
         }
@@ -3315,18 +3327,22 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           return hit(Strategy.PLUS_LEADING_GROWTH, growth);
         }
       }
-      try {
-        ExprPolynomialRing ring = new ExprPolynomialRing(symbol);
-        ExprPolynomial poly = ring.create(plusAST);
-        IExpr coeff = poly.leadingBaseCoefficient();
-        long oddDegree = poly.degree() % 2;
-        if (oddDegree == 1) {
-          return hit(Strategy.PLUS_POLYNOMIAL, evalLimitQuiet(F.Times(coeff, limit), data));
+      // the ring takes any subexpression it doesn't know as a coefficient, also ArcTan(x) or
+      // E^(-x) in ArcTan(x)+x^3/E^x; the sign of the leading term decides only for a polynomial
+      if (plusAST.isPolynomial(F.list(symbol))) {
+        try {
+          ExprPolynomialRing ring = new ExprPolynomialRing(symbol);
+          ExprPolynomial poly = ring.create(plusAST);
+          IExpr coeff = poly.leadingBaseCoefficient();
+          long oddDegree = poly.degree() % 2;
+          if (oddDegree == 1) {
+            return hit(Strategy.PLUS_POLYNOMIAL, evalLimitQuiet(F.Times(coeff, limit), data));
+          }
+          return hit(Strategy.PLUS_POLYNOMIAL,
+              evalLimitQuiet(F.Times(coeff, F.CInfinity), data));
+        } catch (RuntimeException rex) {
+          Errors.rethrowsInterruptException(rex);
         }
-        return hit(Strategy.PLUS_POLYNOMIAL,
-            evalLimitQuiet(F.Times(coeff, F.CInfinity), data));
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
       }
       IExpr dominant = polynomialPartLimit(plusAST, symbol, data);
       if (dominant.isPresent()) {
@@ -3336,6 +3352,114 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     IExpr mapLimit = data.mapLimit(plusAST);
     if (mapLimit.isPresent() && !mapLimit.isIndeterminate()) {
       return hit(Strategy.PLUS_MAP, mapLimit);
+    }
+    if (limit.isInfinity() || limit.isNegativeInfinity()) {
+      IExpr divergent = boundedSummandsLimit(plusAST, data);
+      if (divergent.isPresent()) {
+        return hit(Strategy.PLUS_MAP, divergent);
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * At <code>+/-Infinity</code>: a factor <code>P+B</code> of a product, or the base of a factor
+   * <code>(P+B)^e</code> with a constant exponent, with a {@link #dominantPart(IAST, LimitData)}
+   * <code>P</code>, is <code>P*(1+B/P)</code> with
+   * <code>(1+B/P)^e -> 1</code>. The limit is the limit of the product with <code>P</code> in place
+   * of <code>P+B</code>, like <code>1</code> for <code>x^4/(x^4+Sin(x))</code>.
+   *
+   * @return {@link F#NIL} if there is no such factor or the limit of the product with
+   *         <code>P</code> isn't found
+   */
+  private static IExpr boundedPerturbationLimit(IAST times, LimitData data, EvalEngine engine) {
+    final ISymbol x = data.variable();
+    if (!containsBoundedHead(times)) {
+      return F.NIL;
+    }
+    boolean changed = false;
+    IASTMutable dominant = times.copy();
+    for (int i = 1; i < times.size(); i++) {
+      IExpr factor = times.get(i);
+      IExpr base = factor;
+      IExpr exponent = F.NIL;
+      if (factor.isPower() && factor.exponent().isFree(x)) {
+        base = factor.base();
+        exponent = factor.exponent();
+      }
+      if (!base.isPlus()) {
+        continue;
+      }
+      IExpr p = dominantPart((IAST) base, data);
+      if (p.isNIL()) {
+        continue;
+      }
+      dominant.set(i, exponent.isPresent() ? F.Power(p, exponent) : p);
+      changed = true;
+    }
+    if (!changed) {
+      return F.NIL;
+    }
+    IExpr result = evalLimitQuiet(engine.evalQuiet(dominant), data);
+    if (result.isPresent() && result.isFree(S.Limit) && result.isIndeterminateFree()
+        && result.isFree(x)) {
+      return result;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * At <code>+/-Infinity</code>: the limit <code>+/-Infinity</code> of a sum with a
+   * {@link #dominantPart(IAST, LimitData)}, like <code>Infinity</code> for
+   * <code>x^2+x*Sin(x)</code>.
+   *
+   * @return {@link F#NIL} if the sum has no dominant part
+   */
+  private static IExpr boundedSummandsLimit(IAST plusAST, LimitData data) {
+    IExpr p = dominantPart(plusAST, data);
+    if (p.isNIL()) {
+      return F.NIL;
+    }
+    return evalLimitQuiet(p, data);
+  }
+
+  /**
+   * At <code>+/-Infinity</code>: split the sum into the summands <code>B</code> with an oscillating
+   * bounded function of the limit variable, like <code>Sin(x)</code> or <code>x*Sin(x)</code>,
+   * and the other summands <code>P</code>. When <code>P</code> goes to <code>Infinity</code> or
+   * <code>-Infinity</code> and <code>B/P</code> to <code>0</code>, the sum is
+   * <code>P*(1+B/P)</code> and has the limit of <code>P</code>.
+   *
+   * @return <code>P</code>, or {@link F#NIL} if there are no such summands, <code>P</code> doesn't
+   *         diverge or <code>B</code> isn't small beside <code>P</code>
+   */
+  @org.matheclipse.core.annotation.AllowNIL
+  private static IExpr dominantPart(IAST plusAST, LimitData data) {
+    final ISymbol x = data.variable();
+    final IExpr point = data.limitValue();
+    if (!point.isInfinity() && !point.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    IASTAppendable oscillating = F.PlusAlloc(plusAST.argSize());
+    IASTAppendable rest = F.PlusAlloc(plusAST.argSize());
+    for (IExpr summand : plusAST) {
+      if (!summand.isFree(x) && containsBoundedHead(summand)) {
+        oscillating.append(summand);
+      } else {
+        rest.append(summand);
+      }
+    }
+    if (oscillating.argSize() == 0 || rest.argSize() == 0) {
+      return F.NIL;
+    }
+    IExpr p = rest.oneIdentity0();
+    IExpr pLimit = evalLimitQuiet(p, data);
+    if (!pLimit.isInfinity() && !pLimit.isNegativeInfinity()) {
+      return F.NIL;
+    }
+    IExpr ratio = evalLimitQuiet(F.Times(oscillating.oneIdentity0(), F.Power(p, F.CN1)), data);
+    if (ratio.isPresent() && ratio.isZero()) {
+      return p;
     }
     return F.NIL;
   }
@@ -3816,13 +3940,53 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
-    if (!b.isFree(data.variable())) {
-      IExpr limBound = evalLimitQuiet(b, data);
+    final ISymbol x = data.variable();
+    if (b.isPlus() && ((IAST) b).exists(t -> t.isFree(x) && !t.isZero())) {
+      // a sum of magnitudes with a constant one doesn't go to 0, like Pi/2+Abs(x)^3/E^Re(x) of
+      // ArcTan(x)+x^3/E^x
+      return F.NIL;
+    }
+    if (!b.isFree(x)) {
+      IExpr limBound = evalLimitQuiet(realAlongTheApproach(b, data), data);
       if (limBound.isZero()) {
         return F.C0;
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>Re(x)</code>, <code>Im(x)</code> and, at <code>+/-Infinity</code>, <code>Abs(x)</code>
+   * of the limit variable <code>x</code> replaced by their values for real <code>x</code>, when
+   * <code>x</code> approaches a real point or <code>+/-Infinity</code>.
+   */
+  private static IExpr realAlongTheApproach(IExpr expr, LimitData data) {
+    final ISymbol x = data.variable();
+    final IExpr point = data.limitValue();
+    final boolean positiveInfinity = point.isInfinity();
+    final boolean negativeInfinity = point.isNegativeInfinity();
+    if (!positiveInfinity && !negativeInfinity && !point.isRealResult()) {
+      return expr;
+    }
+    return F.subst(expr, e -> {
+      if (e.isAST1() && e.first().equals(x)) {
+        if (e.isAST(S.Re, 2)) {
+          return x;
+        }
+        if (e.isAST(S.Im, 2)) {
+          return F.C0;
+        }
+        if (e.isAbs()) {
+          if (positiveInfinity) {
+            return x;
+          }
+          if (negativeInfinity) {
+            return F.Negate(x);
+          }
+        }
+      }
+      return F.NIL;
+    });
   }
 
   /**
@@ -4156,7 +4320,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           }
         } else {
           if (temp.isFree(data.variable())) {
-            return F.Power(temp, exponent);
+            // evaluated, so that callers which test the value see 0 and not 1/Infinity
+            return engine.evalQuiet(F.Power(temp, exponent));
           }
         }
       }

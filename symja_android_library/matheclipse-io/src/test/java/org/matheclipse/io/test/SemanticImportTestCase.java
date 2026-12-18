@@ -918,6 +918,24 @@ public class SemanticImportTestCase extends AbstractTestCase {
   }
 
   /**
+   * A key which isn't a string stays the key it was: <code>2</code> and <code>"2"</code> are
+   * different columns, and <code>Normal</code> gives the integer and the symbol back.
+   */
+  @Test
+  public void testKeysWhichAreNotStrings() {
+    check("Normal(Dataset({<|2 -> -5, \"a\" -> 18|>, <|2 -> 20, \"a\" -> 19|>})) // InputForm", //
+        "{<|2->-5,\"a\"->18|>,<|2->20,\"a\"->19|>}");
+    check("Normal(Dataset({<|2 -> 1, \"2\" -> 3|>, <|2 -> 4, \"2\" -> 5|>})) // InputForm", //
+        "{<|2->1,\"2\"->3|>,<|2->4,\"2\"->5|>}");
+    check("Normal(Dataset({<|x -> 1, u(1) -> 2|>, <|x -> 3, u(1) -> 4|>})) // InputForm", //
+        "{<|x->1,u(1)->2|>,<|x->3,u(1)->4|>}");
+    check("Normal(Dataset({<|x -> 1, -1 -> 2|>, <|x -> 3, -1 -> 4|>})[All, {x}]) // InputForm", //
+        "{1,3}");
+    check("Normal(Keys(Dataset({<|x -> 1, -1 -> 2|>, <|x -> 3, -1 -> 4|>}))) // InputForm", //
+        "{{x,-1},{x,-1}}");
+  }
+
+  /**
    * <code>Keys</code> and <code>Values</code> answer for <b>each row</b>, and answer with a dataset
    * - verified against a real Mathematica, which gives <code>Keys[ds]</code> as
    * <code>Dataset[{{"a","b"}, {"a","b"}, {"a","b"}}]</code> and <code>Values[ds]</code> as

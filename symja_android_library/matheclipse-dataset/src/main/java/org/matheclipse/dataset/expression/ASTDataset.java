@@ -179,6 +179,35 @@ public class ASTDataset extends AbstractAST
     return IASTDataset.restoreDataset(Object2Expr.convertString(table.get(0, 0)));
   }
 
+  /**
+   * The name of the column of a key. A string is its own name; any other key is written in
+   * {@link #KEY_MARKER} and its <code>FullForm</code>, so that <code>2</code> and <code>"2"</code>
+   * are different columns and {@link #columnKey(String)} gives the key back.
+   */
+  public static String columnName(IExpr key) {
+    return key.isString() ? key.toString() : KEY_MARKER + key.fullFormString();
+  }
+
+  /** The key of a column name, see {@link #columnName(IExpr)}. */
+  public static IExpr columnKey(String name) {
+    if (name.startsWith(KEY_MARKER)) {
+      try {
+        IExpr key = new org.matheclipse.core.parser.ExprParser(EvalEngine.get(),
+            org.matheclipse.parser.client.ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS)
+            .parse(name.substring(KEY_MARKER.length()));
+        if (key != null && key.isPresent()) {
+          return key;
+        }
+      } catch (RuntimeException rex) {
+        // not written by columnName: the name is a string key
+      }
+    }
+    return F.stringx(name);
+  }
+
+  /** Marks a column name which holds a key other than a string, see {@link #columnName(IExpr)}. */
+  private static final String KEY_MARKER = "\u2060";
+
   private ASTDataset derive(Table table) {
     ASTDataset result = new ASTDataset(table);
     result.fOptions = fOptions;
@@ -206,7 +235,7 @@ public class ASTDataset extends AbstractAST
       IAssociation assoc = (IAssociation) listOfAssociations.get(i);
       for (int j = 1; j < assoc.size(); j++) {
         IAST rule = assoc.getRule(j);
-        String columnName = rule.first().toString();
+        String columnName = columnName(rule.first());
         if (!colNamesSet.contains(columnName)) {
           colNamesSet.add(columnName);
           colNames.add(columnName);
@@ -222,7 +251,7 @@ public class ASTDataset extends AbstractAST
         IAssociation assoc = (IAssociation) listOfAssociations.get(i);
         for (int j = 1; j < assoc.size(); j++) {
           IAST rule = assoc.getRule(j);
-          int column = colNames.indexOf(rule.first().toString());
+          int column = colNames.indexOf(columnName(rule.first()));
           if (column >= 0) {
             columns.get(column).set(i - 1, rule.second());
           }
@@ -254,7 +283,7 @@ public class ASTDataset extends AbstractAST
       IAssociation assoc = (IAssociation) assocOfAssociations.get(i);
       for (int j = 1; j < assoc.size(); j++) {
         IAST rule = assoc.getRule(j);
-        String columnName = rule.first().toString();
+        String columnName = columnName(rule.first());
         if (!colNamesSet.contains(columnName)) {
           colNamesSet.add(columnName);
           colNames.add(columnName);
@@ -271,7 +300,7 @@ public class ASTDataset extends AbstractAST
         columns.get(0).set(i - 1, rule.first());
         for (int j = 1; j < assoc.size(); j++) {
           rule = assoc.getRule(j);
-          int column = colNames.indexOf(rule.first().toString());
+          int column = colNames.indexOf(columnName(rule.first()));
           if (column >= 0) {
             columns.get(column).set(i - 1, rule.second());
           }
@@ -680,7 +709,7 @@ public class ASTDataset extends AbstractAST
       }
       return defaultValue.get();
     }
-    final String keyName = key.toString();
+    final String keyName = columnName(key);
     if (fTable.rowCount() == 1) {
       int columnIndex = fTable.columnIndex(keyName);
       if (columnIndex < 0) {
@@ -754,7 +783,7 @@ public class ASTDataset extends AbstractAST
     final List<String> names = fTable.columnNames();
     IASTAppendable list = F.ListAlloc(names.size());
     for (int i = 0; i < names.size(); i++) {
-      list.append(names.get(i));
+      list.append(columnKey(names.get(i)));
     }
     return list;
   }
@@ -772,9 +801,9 @@ public class ASTDataset extends AbstractAST
     }
     Cache<IAST, IAST> cache = CacheBuilder.newBuilder().maximumSize(500).build();
     final List<String> names = fTable.columnNames();
-    List<IStringX> namesStr = new ArrayList<IStringX>(names.size());
+    List<IExpr> namesStr = new ArrayList<IExpr>(names.size());
     for (int i = 0; i < names.size(); i++) {
-      namesStr.add(F.stringx(names.get(i)));
+      namesStr.add(columnKey(names.get(i)));
     }
     if (names.size() == 1) {
       Column<?> column = fTable.column(names.get(0));
@@ -799,7 +828,7 @@ public class ASTDataset extends AbstractAST
       IAssociation assoc = F.assoc();
       for (int j = 0; j < row.columnCount(); j++) {
         String columnName = names.get(j);
-        IStringX colName = namesStr.get(j);
+        IExpr colName = namesStr.get(j);
         ColumnType t = row.getColumnType(columnName);
         if (fTable.column(j).isMissing(k)) {
           // as above: a cell the source never filled in reads as missing and not as the sentinel
@@ -1045,7 +1074,7 @@ public class ASTDataset extends AbstractAST
       int[] vector = list.toIntVector();
       if (vector == null) {
         for (int i = 0; i < strList.length; i++) {
-          strList[i] = list.get(i + 1).toString();
+          strList[i] = columnName(list.get(i + 1));
         }
       } else {
         List<String> columnNames = table.columnNames();
@@ -1126,7 +1155,7 @@ public class ASTDataset extends AbstractAST
     Table table = fTable;
     if (vector == null) {
       for (int i = 0; i < strList.length; i++) {
-        strList[i] = list.get(i + 1).toString();
+        strList[i] = columnName(list.get(i + 1));
       }
       return derive(table.selectColumns(strList));
     }

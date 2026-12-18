@@ -7952,6 +7952,51 @@ public final class LinearAlgebra {
     }
 
     /**
+     * Modified Gram-Schmidt orthonormalization of the rows with the Hermitian inner product
+     * <code>u.Conjugate(v)</code>, the inner product of the exact path. A row which depends on the
+     * rows before it gives a zero vector.
+     */
+    private static Complex[][] complexOrthonormalize(Complex[][] rows) {
+      final List<Complex[]> basis = new ArrayList<Complex[]>(rows.length);
+      final Complex[][] result = new Complex[rows.length][];
+      for (int k = 0; k < rows.length; k++) {
+        Complex[] w = rows[k].clone();
+        final double originalNorm = complexNorm(w);
+        for (Complex[] q : basis) {
+          // the coefficient w.Conjugate(q), q is normalized
+          Complex coefficient = Complex.ZERO;
+          for (int i = 0; i < w.length; i++) {
+            coefficient = coefficient.add(w[i].multiply(q[i].conjugate()));
+          }
+          for (int i = 0; i < w.length; i++) {
+            w[i] = w[i].subtract(coefficient.multiply(q[i]));
+          }
+        }
+        final double norm = complexNorm(w);
+        if (norm <= Config.DOUBLE_TOLERANCE * Math.max(1.0, originalNorm)) {
+          java.util.Arrays.fill(w, Complex.ZERO);
+          result[k] = w;
+          continue;
+        }
+        for (int i = 0; i < w.length; i++) {
+          w[i] = w[i].divide(norm);
+        }
+        basis.add(w);
+        result[k] = w;
+      }
+      return result;
+    }
+
+    /** The Euclidean norm <code>Sqrt(Sum(Abs(z_i)^2))</code>. */
+    private static double complexNorm(Complex[] vector) {
+      double sum = 0.0;
+      for (Complex z : vector) {
+        sum += z.getReal() * z.getReal() + z.getImaginary() * z.getImaginary();
+      }
+      return Math.sqrt(sum);
+    }
+
+    /**
      * Reflect the elements starting at <code>offset</code> at the plane normal to <code>v</code>.
      */
     private static void reflect(double[] v, double[] vector, int offset) {
@@ -8036,23 +8081,10 @@ public final class LinearAlgebra {
           } else {
             FieldMatrix<Complex> list2ComplexMatrix = Convert.list2ComplexMatrix(arg1);
             if (list2ComplexMatrix != null) {
-              org.hipparchus.complex.ComplexField field = ComplexField.getInstance();
-              final int length = list2ComplexMatrix.getRowDimension();
-              ArrayList<FieldVector<Complex>> arrayList =
-                  new ArrayList<FieldVector<Complex>>(length);
-              for (int i = 0; i < length; i++) {
-                arrayList.add(list2ComplexMatrix.getRowVector(i));
-              }
-              try {
-                final List<FieldVector<Complex>> basis = MatrixUtils.orthonormalize(field,
-                    arrayList, new Complex(Config.DOUBLE_TOLERANCE, Config.DOUBLE_TOLERANCE),
-                    DependentVectorsHandler.ADD_ZERO_VECTOR);
-                if (basis != null) {
-                  return F.mapRange(0, length, i -> Convert.complexVector2List(basis.get(i)));
-                }
-              } catch (MathIllegalArgumentException mex) {
-                return Errors.printMessage(ast.topHead(), mex, engine);
-              }
+              final Complex[][] basis = complexOrthonormalize(list2ComplexMatrix.getData());
+              return F.mapRange(0, basis.length, i -> Convert
+                  .complexVector2List(new org.hipparchus.linear.ArrayFieldVector<Complex>(basis[i],
+                      false)));
             }
             return F.NIL;
           }
