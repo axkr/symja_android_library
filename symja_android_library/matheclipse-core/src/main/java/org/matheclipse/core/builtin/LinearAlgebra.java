@@ -8786,6 +8786,14 @@ public final class LinearAlgebra {
                 if (R != null) {
                   RiccatiEquationSolver solver = new RiccatiEquationSolverImpl(A, B, Q, R);
                   RealMatrix result = solver.getP();
+                  if (A.getRowDimension() <= EXACT_RICCATI_MAX_STATES
+                      && ast.isFree(x -> x.isInexactNumber(), false)) {
+                    IExpr exact = TimeLimits.callOrNil(engine,
+                        () -> exactRiccati(list1, list2, result, engine), EXACT_RICCATI_MILLIS);
+                    if (exact.isPresent()) {
+                      return exact;
+                    }
+                  }
                   return new ASTRealMatrix(result, false);
                 }
               }
@@ -8796,6 +8804,84 @@ public final class LinearAlgebra {
         }
       }
       return F.NIL;
+    }
+
+    /** The largest number of states for which the exact solution is tried. */
+    private static final int EXACT_RICCATI_MAX_STATES = 3;
+
+    private static final long EXACT_RICCATI_MILLIS = 5000;
+
+    /**
+     * The exact stabilizing solution <code>X = V2.Inverse(V1)</code> of the Riccati equation, where
+     * the columns of <code>{{V1}, {V2}}</code> are the eigenvectors of the Hamiltonian matrix
+     * <code>{{a, -b.Inverse(r).b^T}, {-q, -a^T}}</code> to the eigenvalues with negative real part.
+     *
+     * @param numeric the numeric solution; the exact one must agree with it
+     * @return <code>null</code> if there is no exact solution which agrees with
+     *         <code>numeric</code>
+     */
+    private static IExpr exactRiccati(IAST list1, IAST list2, RealMatrix numeric,
+        EvalEngine engine) {
+      int n = numeric.getRowDimension();
+      IExpr a = list1.arg1();
+      IExpr g = engine.evaluate(F.Dot(list1.arg2(), F.Inverse(list2.arg2()),
+          F.Transpose(list1.arg2())));
+      IExpr h = engine.evaluate(F.unaryAST1(S.ArrayFlatten, F.list(F.list(a, F.Negate(g)),
+          F.list(F.Negate(list2.arg1()), F.Negate(F.Transpose(a))))));
+      IExpr eigen = engine.evaluate(F.Eigensystem(h));
+      if (!eigen.isList2() || !eigen.first().isList() || !eigen.second().isList()) {
+        return null;
+      }
+      IAST values = (IAST) eigen.first();
+      IAST vectors = (IAST) eigen.second();
+      IExpr[][] v1 = new IExpr[n][n];
+      IExpr[][] v2 = new IExpr[n][n];
+      int k = 0;
+      for (int i = 1; i < values.size(); i++) {
+        double re = engine.evalN(F.Re(values.get(i))).evalf();
+        if (re < 0.0) {
+          if (k == n || !vectors.get(i).isList() || vectors.get(i).argSize() != 2 * n) {
+            return null;
+          }
+          IAST vector = (IAST) vectors.get(i);
+          for (int r = 0; r < n; r++) {
+            v1[r][k] = vector.get(r + 1);
+            v2[r][k] = vector.get(n + r + 1);
+          }
+          k++;
+        }
+      }
+      if (k != n) {
+        return null;
+      }
+      IExpr x = engine.evaluate(F.Dot(toList(v2), F.Inverse(toList(v1))));
+      if (x.isMatrix(false) == null) {
+        return null;
+      }
+      IAST result = ((IAST) x)
+          .map(row -> ((IAST) row).map(e -> engine.evaluate(F.unaryAST1(S.RootReduce, e))));
+      for (int r = 0; r < n; r++) {
+        for (int c = 0; c < n; c++) {
+          IExpr entry = result.getAST(r + 1).get(c + 1);
+          IExpr value = engine.evalN(entry);
+          if (!value.isReal()) {
+            return null;
+          }
+          double expected = numeric.getEntry(r, c);
+          if (Math.abs(value.evalf() - expected) > 1.0e-8 * (1.0 + Math.abs(expected))) {
+            return null;
+          }
+        }
+      }
+      return result;
+    }
+
+    private static IAST toList(IExpr[][] entries) {
+      IASTAppendable result = F.ListAlloc(entries.length);
+      for (IExpr[] row : entries) {
+        result.append(F.List(row));
+      }
+      return result;
     }
 
     @Override

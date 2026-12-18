@@ -646,8 +646,13 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("{SeriesCoefficient(2+x,{x,1,0}), SeriesCoefficient(5+x^2,{x,1,0}), "
         + "SeriesCoefficient(2+Sin(-x),{x,-1/3,0}), SeriesCoefficient(x+1/x,{x,2,3})}", //
         "{3,6,2+Sin(1/3),-1/16}");
+    // a polynomial: every coefficient of (x-a)^k on its own
     check("SeriesCoefficient(3+x^2,{x,a,n})", //
-        "Piecewise({{a^(2-n)*Binomial(2,n),n>0},{3+a^2,n==0}},0)");
+        "Piecewise({{1,n==2},{2*a,n==1},{3+a^2,n==0}},0)");
+    check("SeriesCoefficient(x^3+x,{x,2,n})", //
+        "Piecewise({{1,n==3},{6,n==2},{13,n==1},{10,n==0}},0)");
+    check("SeriesCoefficient(x^2+Sqrt(x),{x,1,n})", //
+        "Piecewise({{Binomial(1/2,n)+Binomial(2,n),n>0},{2,n==0}},0)");
     check("SeriesCoefficient(x+1/x^2,{x,a,n})", //
         "Piecewise({{(((-1)^n*(1+n))/a^2+a*Binomial(1,n))/a^n,n>=0}},0)");
     check("SeriesCoefficient(Sqrt(2+x)*Sin(x),{x,1/3,1})", //

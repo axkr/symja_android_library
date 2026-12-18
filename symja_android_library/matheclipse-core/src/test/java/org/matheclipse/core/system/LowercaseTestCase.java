@@ -27947,6 +27947,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "2/3");
     check("JaccardDissimilarity({1, 1, 1, 1}, {1, 1, 1, 1})", //
         "0");
+    // no True entry in either vector
+    check("JaccardDissimilarity({False, False}, {False, False})", //
+        "0");
+    check("DiceDissimilarity({0, 0, 0}, {0, 0, 0})", //
+        "0");
     check("JaccardDissimilarity({0, 0, 0, 0}, {1, 1, 1, 1})", //
         "1");
   }

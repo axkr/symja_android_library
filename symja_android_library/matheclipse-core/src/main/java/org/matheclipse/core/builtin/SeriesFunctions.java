@@ -5065,6 +5065,9 @@ public class SeriesFunctions {
       return F.NIL;
     }
 
+    /** Up to this degree the coefficients of a polynomial at a point are listed one by one. */
+    private static final int MAX_EXPLICIT_DEGREE = 32;
+
     public static @AllowNIL IExpr polynomialSeriesCoefficient(IExpr univariatePolynomial, IExpr x, IExpr x0,
         IExpr n, final IAST seriesTemplate, EvalEngine engine) {
       try {
@@ -5130,7 +5133,24 @@ public class SeriesFunctions {
             }
 
             IASTAppendable rules = F.ListAlloc(2);
-            if (hasConstant || !integerExponents) {
+            if (integerExponents && !negativeExponent && !n.isNumber()
+                && maxDegree <= MAX_EXPLICIT_DEGREE) {
+              // a polynomial: one case for every power of (x-x0), the highest first
+              for (int j = maxDegree; j >= 0; j--) {
+                IASTAppendable cj = F.PlusAlloc(coefficientMap.size());
+                for (Map.Entry<IExpr, IExpr> entry : coefficientMap.entrySet()) {
+                  final int k = entry.getKey().toIntDefault();
+                  if (k >= j) {
+                    cj.append(F.Times(entry.getValue(), F.Binomial(F.ZZ(k), F.ZZ(j)),
+                        F.Power(x0, F.ZZ(k - j))));
+                  }
+                }
+                IExpr value = engine.evaluate(F.Expand(cj.oneIdentity0()));
+                if (!value.isZero()) {
+                  rules.append(F.list(value, F.Equal(n, F.ZZ(j))));
+                }
+              }
+            } else if (hasConstant || !integerExponents) {
               // the constant term only contributes to the coefficient of (x-x0)^0
               if (!engine.evaluate(plus).isZero()) {
                 rules.append(F.list(engine.evaluate(F.Times(F.Power(x0, n.negate()), plus)),

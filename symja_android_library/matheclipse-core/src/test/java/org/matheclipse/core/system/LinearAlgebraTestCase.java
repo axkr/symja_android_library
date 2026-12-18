@@ -3205,6 +3205,13 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         + "{{3}}})", //
         "{{0.589517,1.82157},\n" + //
             " {1.82157,8.81884}}");
+    // exact input gives the exact solution
+    check("RiccatiSolve({{{0,1},{0,0}}, {{0},{1}}}, {{{1,0},{0,1}}, {{1}}})", //
+        "{{Sqrt(3),1},{1,Sqrt(3)}}");
+    check("RiccatiSolve({{{-1}}, {{1}}}, {{{2}}, {{3}}})", //
+        "{{-3+Sqrt(15)}}");
+    check("RiccatiSolve({{{0,1},{-2,-3}}, {{0},{1}}}, {{{4,0},{0,1}}, {{2}}})", //
+        "{{-6+4*Sqrt(6),-4+2*Sqrt(6)},{-4+2*Sqrt(6),-2+Sqrt(6)}}");
   }
 
   @Test

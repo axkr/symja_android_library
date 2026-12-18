@@ -167,6 +167,15 @@ public class RootReduce extends AbstractFunctionEvaluator {
       if (rootsList.isNIL()) {
         return F.NIL;
       }
+      // the machine roots of a polynomial of a high degree with large coefficients can be off
+      // by more than the tolerance; the polynomial is a minimal polynomial and square free
+      IExpr coefficients = engine.evaluate(F.CoefficientList(polyInX, x));
+      if (coefficients.isList() && ((IAST) coefficients).forAll(IExpr::isRational)) {
+        IAST refined = NSolve.refinedRootValues((IAST) coefficients, rootsList, engine);
+        if (refined.isPresent()) {
+          rootsList = refined;
+        }
+      }
 
       // Step 4b: reorder roots to match WMA's k-indexing used by Root[f, k, 0]:
       // real roots first (ascending), then complex roots (Re ascending, Im ascending).

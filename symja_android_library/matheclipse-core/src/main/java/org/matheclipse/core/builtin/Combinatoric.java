@@ -339,6 +339,10 @@ public final class Combinatoric {
       int n01 = counts[1];
       int n10 = counts[2];
       int n11 = counts[3];
+      if (n10 == 0 && n01 == 0) {
+        // equal vectors, also when neither has a True entry
+        return F.C0;
+      }
       return F.Divide(F.ZZ((long) n10 + (long) n01), F.ZZ(2L * n11 + n10 + n01));
       // CPD-ON
     }
@@ -536,6 +540,10 @@ public final class Combinatoric {
       int n01 = counts[1];
       int n10 = counts[2];
       int n11 = counts[3];
+      if (n10 == 0 && n01 == 0) {
+        // equal vectors, also when neither has a True entry
+        return F.C0;
+      }
       return F.Divide(F.ZZ((long) n10 + (long) n01), F.ZZ((long) n11 + (long) n10 + n01));
       // CPD-ON
     }
