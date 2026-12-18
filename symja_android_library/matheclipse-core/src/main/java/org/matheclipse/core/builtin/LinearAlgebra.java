@@ -2296,7 +2296,7 @@ public final class LinearAlgebra {
     }
 
     @Override
-    public final IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public final @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       if (rejectsZeroTest(ast, engine)) {
         return F.NIL;
       }
