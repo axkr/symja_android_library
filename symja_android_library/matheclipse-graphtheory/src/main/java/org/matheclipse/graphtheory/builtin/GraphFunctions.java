@@ -4919,6 +4919,15 @@ public class GraphFunctions {
     if (GraphExpr.isMixedGraph(g1) || GraphExpr.isMixedGraph(g2)) {
       return null;
     }
+    if (g1.edgeSet().isEmpty() && g2.edgeSet().isEmpty()
+        && g1.getType().isDirected() != g2.getType().isDirected()) {
+      // a graph without edges has no direction: compare the vertices in a graph of g1's type
+      Graph<IExpr, ExprEdge> edgeless = g1.getType().isDirected()
+          ? new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class)
+          : new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
+      g2.vertexSet().forEach(edgeless::addVertex);
+      g2 = edgeless;
+    }
     if (g1.getType().isDirected() != g2.getType().isDirected()
         || g1.vertexSet().size() != g2.vertexSet().size()
         || g1.edgeSet().size() != g2.edgeSet().size()) {

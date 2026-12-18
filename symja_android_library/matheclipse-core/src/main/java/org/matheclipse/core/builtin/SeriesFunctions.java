@@ -108,6 +108,16 @@ public class SeriesFunctions {
         if (F.isNotPresent(m) || F.isNotPresent(n) || m < 0 || n < 0) {
           return F.NIL;
         }
+        if (function.isZero()) {
+          return F.C0;
+        }
+        int zeroOrder = zeroOrder(function, x, x0, m, engine);
+        if (zeroOrder > m) {
+          // The function `1` has a zero of order `2` at `3` that is greater than the requested
+          // degree of the numerator.
+          return Errors.printMessage(S.PadeApproximant, "degnum",
+              F.List(function, F.ZZ(zeroOrder), x0), engine);
+        }
 
         try {
           // Exact fast path with rational arithmetic for polynomials and rational functions.
@@ -124,14 +134,57 @@ public class SeriesFunctions {
           }
 
           return taylorFunction(function, x, x0, m, n, engine);
-        } catch (JASConversionException | ArithmeticException ex) {
-          // `function` isn't a rational function with rational coefficients, or it has a pole at
-          // `x0`. Fall back to the series expansion, which also copes with symbolic coefficients.
-          return seriesPade(function, x, x0, m, n, engine).orElse(function);
+        } catch (JASConversionException | ArithmeticException | IllegalArgumentException ex) {
+          // `function` isn't a rational function with rational coefficients, it has a pole at
+          // `x0`, or its Taylor polynomial of degree m+n is 0. Fall back to the series expansion,
+          // which also copes with symbolic coefficients.
+          return seriesPade(function, x, x0, m, n, engine);
         }
       }
       return F.NIL;
     }
+
+    /** How far beyond <code>m</code> the order of a zero is searched. */
+    private static final int ZERO_ORDER_SEARCH = 8;
+
+    /**
+     * The order of the zero of <code>function</code> at <code>x0</code>, if it is greater than
+     * <code>m</code>: then no numerator of degree <code>m</code> can match it.
+     *
+     * @return the order, or <code>-1</code> if the function isn't 0 at <code>x0</code>, the
+     *         order is at most <code>m</code> or it can't be determined
+     */
+    private static int zeroOrder(IExpr function, IExpr x, IExpr x0, int m, EvalEngine engine) {
+      IExpr value = engine.evalQuiet(F.ReplaceAll(function, F.Rule(x, x0)));
+      if (value.isNumericFunction(true)) {
+        IExpr numericValue = engine.evalQuiet(F.N(value));
+        if (numericValue.isNumber() && !numericValue.isZero()) {
+          return -1;
+        }
+      }
+      // search up to m+8 first; while the expansion is 0, double the order
+      for (int order = m + ZERO_ORDER_SEARCH; order <= MAX_ZERO_ORDER; order *= 2) {
+        engine.checkTimeLimit();
+        IExpr seriesExpr = engine.evaluate(F.Series(function, F.List(x, x0, F.ZZ(order))));
+        if (!(seriesExpr instanceof ASTSeriesData)) {
+          return -1;
+        }
+        ASTSeriesData series = (ASTSeriesData) seriesExpr;
+        if (series.puiseuxDenominator() != 1) {
+          return -1;
+        }
+        for (int k = series.minExponent(); k <= order; k++) {
+          if (!series.coefficient(k).isZero()) {
+            return k;
+          }
+        }
+      }
+      // the expansion is 0 up to MAX_ZERO_ORDER: an expression of 0 which isn't simplified
+      return -1;
+    }
+
+    /** The largest order of the expansion which searches the order of a zero. */
+    private static final int MAX_ZERO_ORDER = 256;
 
     /**
      * Compute the Pade approximant of order <code>{m, n}</code> from the series expansion of
@@ -184,11 +237,22 @@ public class SeriesFunctions {
         a[k] = series.coefficient(k - poleOrder);
       }
 
+      IExpr t = x0.isZero() ? x : F.Subtract(x, x0);
       IExpr[] q = padeDenominatorCoefficients(a, m, denominatorDegree, engine);
       if (q == null) {
-        return F.NIL;
+        // q[0] == 1 has no solution: a nonzero solution of the homogeneous system with a
+        // denominator which vanishes at x0, cancelled against the numerator
+        IExpr reduced = degeneratePade(a, m, denominatorDegree, t, engine);
+        if (reduced.isNIL()) {
+          return F.NIL;
+        }
+        IExpr num = engine.evaluate(F.Numerator(reduced));
+        IExpr den = engine.evaluate(F.Denominator(reduced));
+        if (poleOrder > 0) {
+          den = engine.evaluate(F.Times(F.Power(t, F.ZZ(poleOrder)), den));
+        }
+        return normalizePade(num, den, x, x0, engine);
       }
-      IExpr t = x0.isZero() ? x : F.Subtract(x, x0);
 
       // numerator: Sum(p[k]*t^k, {k, 0, m}) with p[k] = Sum(a[k-j]*q[j], {j, 0, Min(k, n)})
       IASTAppendable numerator = F.PlusAlloc(m + 1);
@@ -270,6 +334,52 @@ public class SeriesFunctions {
     }
 
     /**
+     * The Pade approximant of order <code>{m, n}</code> when the system for
+     * <code>q[0] == 1</code> has no solution: a nonzero vector <code>q[0], ..., q[n]</code> of the
+     * null space of
+     *
+     * <pre>
+     * Sum(a[k-j]*q[j], {j, 0, n}) == 0   for k = m+1, ..., m+n
+     * </pre>
+     *
+     * always exists. With <code>p[k] = Sum(a[k-j]*q[j], {j, 0, Min(k, n)})</code>, the quotient
+     * <code>P/Q</code> after cancelling the common powers of <code>t</code> is the same rational
+     * function for every such vector: <code>Cos(x)</code> of order <code>{1, 1}</code> is
+     * <code>1</code>.
+     *
+     * @param t the expansion variable <code>x-x0</code>
+     * @return the cancelled quotient, or {@link F#NIL} if no null space vector was found
+     */
+    private static @AllowNIL IExpr degeneratePade(IExpr[] a, int m, int n, IExpr t,
+        EvalEngine engine) {
+      IASTAppendable matrix = F.ListAlloc(n);
+      for (int k = m + 1; k <= m + n; k++) {
+        IASTAppendable row = F.ListAlloc(n + 1);
+        for (int j = 0; j <= n; j++) {
+          row.append(coefficient(a, k - j));
+        }
+        matrix.append(row);
+      }
+      IExpr nullSpace = engine.evaluate(F.NullSpace(matrix));
+      if (!nullSpace.isList() || nullSpace.argSize() == 0 || !nullSpace.first().isList()
+          || nullSpace.first().argSize() != n + 1) {
+        return F.NIL;
+      }
+      IAST q = (IAST) nullSpace.first();
+      IASTAppendable numerator = F.PlusAlloc(m + 1);
+      for (int k = 0; k <= m; k++) {
+        for (int j = 0; j <= Math.min(k, n); j++) {
+          numerator.append(F.Times(coefficient(a, k - j), q.get(j + 1), F.Power(t, F.ZZ(k))));
+        }
+      }
+      IASTAppendable denominator = F.PlusAlloc(n + 1);
+      for (int j = 0; j <= n; j++) {
+        denominator.append(F.Times(q.get(j + 1), F.Power(t, F.ZZ(j))));
+      }
+      return engine.evaluate(F.Cancel(F.Divide(numerator, denominator)));
+    }
+
+    /**
      * Return the Taylor coefficient <code>a[k]</code>, or <code>0</code> if <code>k</code> is
      * outside the computed range.
      */
@@ -307,6 +417,20 @@ public class SeriesFunctions {
     }
 
     /**
+     * In a degenerate case the approximant of the rational arithmetic can exceed the degrees
+     * <code>{m, n}</code> (<code>5*x^3</code> of order <code>{1, 2}</code>); the series path
+     * computes it from the null space then.
+     *
+     * @throws JASConversionException if a degree is too large
+     */
+    private static void checkPadeDegrees(Quotient<BigRational> approximant, int m, int n)
+        throws JASConversionException {
+      if (approximant.num.degree() > m || approximant.den.degree() > n) {
+        throw JASConversionException.FAILED;
+      }
+    }
+
+    /**
      * Pade approximant of the rational function
      * <code>numeratorDenominatorParts[0]/numeratorDenominatorParts[1]</code>, computed with exact
      * rational arithmetic.
@@ -334,6 +458,7 @@ public class SeriesFunctions {
           new QuotientTaylorFunction<>(new Quotient<>(qr, numerator, denominator));
 
       Quotient<BigRational> approximant = PolyUfdUtil.approximantOfPade(fac, TF, bf, m, n);
+      checkPadeDegrees(approximant, m, n);
       IExpr numExpr = jas.rationalPoly2Expr(approximant.num, false);
       IExpr denExpr = jas.rationalPoly2Expr(approximant.den, false);
 
@@ -364,6 +489,7 @@ public class SeriesFunctions {
 
       Quotient<BigRational> approximant =
           PolyUfdUtil.approximantOfPade(fac, TF, expansionPoint, m, n);
+      checkPadeDegrees(approximant, m, n);
       IExpr numExpr = jas.rationalPoly2Expr(approximant.num, false);
       IExpr denExpr = jas.rationalPoly2Expr(approximant.den, false);
 

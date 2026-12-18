@@ -944,6 +944,10 @@ public final class LinearAlgebra {
                 }
               }
             }
+            if (arg1.isList() && dimension[0] <= MAX_EXACT_CHOLESKY
+                && arg1.isFree(IExpr::isInexactNumber, false) && arg1.isNumericFunction(true)) {
+              return exactCholesky((IAST) arg1, dimension[0], ast, engine);
+            }
             RealMatrix matrix = arg1.toRealMatrix();
             if (matrix != null) {
               final org.hipparchus.linear.CholeskyDecomposition dcomposition =
@@ -964,6 +968,52 @@ public final class LinearAlgebra {
         return Errors.printMessage(ast.topHead(), e, engine);
       }
       return F.NIL;
+    }
+
+    /** The largest exact matrix which is decomposed exactly. */
+    private static final int MAX_EXACT_CHOLESKY = 8;
+
+    /**
+     * The upper triangular <code>U</code> with <code>ConjugateTranspose(U).U == matrix</code> of an
+     * exact Hermitian matrix, computed row by row:
+     * <code>U[i,i] = Sqrt(a[i,i] - Sum(|U[k,i]|^2, k&lt;i))</code> and
+     * <code>U[i,j] = (a[i,j] - Sum(Conjugate(U[k,i]) U[k,j], k&lt;i))/U[i,i]</code>.
+     *
+     * @return the decomposition, or the message <code>npdef</code> if a pivot is not positive
+     */
+    private static IExpr exactCholesky(IAST matrix, int n, IAST ast, EvalEngine engine) {
+      IExpr[][] u = new IExpr[n][n];
+      for (int i = 0; i < n; i++) {
+        engine.checkTimeLimit();
+        IASTAppendable pivot = F.PlusAlloc(i + 1);
+        pivot.append(matrix.getPart(i + 1, i + 1));
+        for (int k = 0; k < i; k++) {
+          pivot.append(F.Times(F.CN1, u[k][i], F.Conjugate(u[k][i])));
+        }
+        IExpr square = engine.evaluate(F.Together(pivot));
+        if (!square.isPositiveResult()) {
+          // The matrix `1` is not positive definite.
+          return Errors.printMessage(ast.topHead(), "npdef", F.List(matrix), engine);
+        }
+        u[i][i] = engine.evaluate(F.Sqrt(square));
+        for (int j = i + 1; j < n; j++) {
+          IASTAppendable sum = F.PlusAlloc(i + 1);
+          sum.append(matrix.getPart(i + 1, j + 1));
+          for (int k = 0; k < i; k++) {
+            sum.append(F.Times(F.CN1, F.Conjugate(u[k][i]), u[k][j]));
+          }
+          u[i][j] = engine.evaluate(F.Together(F.Divide(sum, u[i][i])));
+        }
+        for (int j = 0; j < i; j++) {
+          u[i][j] = F.C0;
+        }
+      }
+      IASTAppendable result = F.ListAlloc(n);
+      for (int i = 0; i < n; i++) {
+        result.append(F.List(u[i]));
+      }
+      result.addFlag(Flag.IS_MATRIX);
+      return result;
     }
 
     /**

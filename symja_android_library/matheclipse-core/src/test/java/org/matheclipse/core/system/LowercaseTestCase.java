@@ -3889,6 +3889,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCollect() {
+    // the rest of a term besides the product x*y is a product, not a sum
+    check("Collect(a*x*y+3*b*x*y*z+x,x*y,Factor)", //
+        "x+x*y*(a+3*b*z)");
     check("Collect((1 + a + x)^4, x)", //
         "1+4*a+6*a^2+4*a^3+a^4+(4+12*a+12*a^2+4*a^3)*x+(6+12*a+6*a^2)*x^2+(4+4*a)*x^3+x^4");
     check("Collect((1 + a + x)^4, x, Factor)", //
@@ -5575,6 +5578,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCubeRoot() {
+    // an exact base stays exact in an input with N(x, p)
+    check("{CubeRoot(5),N(1/3,30)}", //
+        "{5^(1/3),0.333333333333333333333333333333}");
     check("N(CubeRoot(18), 100)", //
         "2.620741394208896607141661280441996270239427645723631725102773805728699819196042108828455825989073598");
     check("CubeRoot(-64)", //
@@ -23088,8 +23094,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testSparseArrayLevelOneParts() {
     check("s = SparseArray({{5, 0}, {0, 6}}); Head /@ {First(s), MapIndexed(g, s)[[2, 1]]}", //
         "{SparseArray,SparseArray}");
-    check("Map(g, SparseArray({{5, 0}, {0, 6}}), {2})", //
-        "{{g(5),g(0)},{g(0),g(6)}}");
+    check("Map(g, SparseArray({{5, 0}, {0, 6}}), {2}) // InputForm", //
+        "SparseArray(Automatic,{2,2},g(0),{1,{{0,1,2},{{1},{2}}},{g(5),g(6)}})");
+    // the parts of a sparse matrix are its rows
+    check("Total /@ SparseArray({{1, 0, 2}, {0, 0, 3}})", //
+        "{3,3}");
+    check("Head /@ Map(g, SparseArray({{1, 0, 2}, {0, 0, 3}}))", //
+        "{g,g}");
+    check("Map(g, SparseArray({{1, 0, 2}, {0, 0, 3}}), {1}) // Normal", //
+        "{g({1,0,2}),g({0,0,3})}");
+    // a sparse array compares with a list by its elements
+    check("{SparseArray({3,0,1})=={3,0,1}, SparseArray({3,0,1})=={3,0,2}, "
+        + "SparseArray({{1,0},{0,2}})=={{1,0},{0,2}}, SparseArray({3,0,1})!={3,0,1}, "
+        + "SparseArray({3,0,1})==={3,0,1}}", //
+        "{True,False,True,False,False}");
     check("Select(SparseArray({0, 4, 0, 9}), #1 > 5 &)", //
         "{9}");
     check("MapIndexed(g, SparseArray({0, 4}))", //
@@ -27911,6 +27929,18 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testJacobiSymbol() {
+    // (a/1) is 1 for every a
+    check("JacobiSymbol(0, 1)", //
+        "1");
+    check("JacobiSymbol(6, 1)", //
+        "1");
+    // a negative numerator with a composite modulus
+    check("JacobiSymbol(-4856, 111)", //
+        "1");
+    check("JacobiSymbol(-711, 5083)", //
+        "-1");
+    check("JacobiSymbol(10^40+7, 10^41+1)", //
+        "1");
     check("JacobiSymbol(2,4)", //
         "0");
     check("JacobiSymbol(12345, 331)", //
@@ -30646,6 +30676,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMinimalPolynomial() {
+    // the internal variables aren't the global symbols r1, r2
+    check("Block({r1=7,r2=5},{MinimalPolynomial(Sqrt(2)+Sqrt(3)),RootReduce(Sqrt(2)+Sqrt(3))})", //
+        "{1-10*#1^2+#1^4&,Root(1-10*#1^2+#1^4&,4,0)}");
+    check("{RootReduce(3*CubeRoot(5)),N(1/3,30)}", //
+        "{Root(-135+#1^3&,1,0),0.333333333333333333333333333333}");
     check("MinimalPolynomial(3, x)", //
         "-3+x");
     check("MinimalPolynomial(7, x)", //

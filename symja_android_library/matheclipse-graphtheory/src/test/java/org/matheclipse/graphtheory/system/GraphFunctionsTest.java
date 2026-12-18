@@ -1049,6 +1049,13 @@ public class GraphFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testIsomorphicGraphQ() {
+    // a graph without edges has no direction
+    check("IsomorphicGraphQ(GraphComplement(Graph({1,2},{UndirectedEdge(1,2)})),Graph({1,2},{}))", //
+        "True");
+    check("IsomorphicGraphQ(GraphComplement(Graph({1},{})),Graph({1},{}))", //
+        "True");
+    check("IsomorphicGraphQ(Graph({1,2},{DirectedEdge(1,2)}),Graph({1,2},{UndirectedEdge(1,2)}))", //
+        "False");
     check(
         "IsomorphicGraphQ(Graph({1,2,3,4},{1<->2,1<->4,2<->3,3<->4}), Graph({1,2,3,4},{1<->3,1<->4,2<->3,2<->4}))", //
         "True");
@@ -3315,6 +3322,13 @@ public class GraphFunctionsTest extends AbstractTestCase {
     check(
         "{FindMinimumCut(g1),FindMinimumCut(w1),FindMinimumCut(d1),FindMinimumCut(CycleGraph(5))}", //
         "{{1,{{5},{1,2,3,4}}},{1,{{4},{1,2,3}}},{1,{{5},{1,2,3,4}}},{2,{{5},{1,2,3,4}}}}");
+    // the EdgeWeight option and a list of rules
+    check("FindMinimumCut({1<->2,2<->3,3<->1,3<->4},EdgeWeight->{5,4,3,9})", //
+        "{7,{{3,4},{1,2}}}");
+    check("FindMinimumCut(Graph({1<->2,2<->3,3<->1,3<->4}),EdgeWeight->Automatic)", //
+        "{1,{{4},{1,2,3}}}");
+    check("FindMinimumCut(Graph({1<->2,2<->3,3<->1,3<->4}),EdgeWeight->{1,2})", //
+        "FindMinimumCut(Graph({1,2,3,4},{1<->2,2<->3,3<->1,3<->4}),EdgeWeight->{1,2})");
     check("{EdgeConnectivity(g1),EdgeConnectivity(CompleteGraph(5)),EdgeConnectivity(d1)," //
         + "EdgeConnectivity(w1),EdgeConnectivity(g1,1,5),EdgeConnectivity(CompleteGraph(5),1,2)}", //
         "{1,4,1,1,1,4}");

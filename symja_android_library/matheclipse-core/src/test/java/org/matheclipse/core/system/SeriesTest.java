@@ -1011,6 +1011,27 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testPadeApproximant() {
+    // a zero of high order at x0 is found beyond the first search window
+    check("PadeApproximant(x^17,{x,0,{1,1}})", //
+        "PadeApproximant(x^17,{x,0,{1,1}})");
+    check("PadeApproximant(Sin(x)^25,{x,0,{2,2}})", //
+        "PadeApproximant(Sin(x)^25,{x,0,{2,2}})");
+    // degenerate orders: the cancelled quotient of a null space solution
+    check("PadeApproximant(Cos(x),{x,0,{1,1}})", //
+        "1");
+    check("PadeApproximant(0,{x,0,{1,1}})", //
+        "0");
+    // a zero of an order greater than the numerator degree: message degnum
+    check("PadeApproximant(4*x^3,{x,0,{0,0}})", //
+        "PadeApproximant(4*x^3,{x,0,{0,0}})");
+    check("PadeApproximant(5*x^3,{x,0,{1,2}})", //
+        "PadeApproximant(5*x^3,{x,0,{1,2}})");
+    check("PadeApproximant(ArcTan(x)*Cos(x),{x,0,{0,2}})", //
+        "PadeApproximant(ArcTan(x)*Cos(x),{x,0,{0,2}})");
+    check("PadeApproximant(Sin(x),{x,0,{1,2}})", //
+        "x/(1+x^2/6)");
+    check("PadeApproximant(Sin(Cos(x)),{x,0,{1,2}})", //
+        "Sin(1)/(1+1/2*x^2*Cot(1))");
     // a symbolic function with a pole of order 1 at the expansion point: the {2,2} approximant of
     // f(x)/x is the {2,1} approximant of f(x), divided by x
     check("PadeApproximant(f(x)/x, {x, 0, 2})", //

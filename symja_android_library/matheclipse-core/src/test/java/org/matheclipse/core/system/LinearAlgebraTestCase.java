@@ -497,6 +497,18 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCholeskyDecomposition() {
+    // exact matrices of size 1 and from 4 on are decomposed exactly
+    check("CholeskyDecomposition({{1}})", //
+        "{{1}}");
+    check("CholeskyDecomposition({{2}})", //
+        "{{Sqrt(2)}}");
+    check("CholeskyDecomposition({{9,3,0,3},{3,5,2,1},{0,2,6,0},{3,1,0,7}})", //
+        "{{3,1,0,1},\n" //
+            + " {0,2,1,0},\n" //
+            + " {0,0,Sqrt(5),0},\n" //
+            + " {0,0,0,Sqrt(6)}}");
+    check("CholeskyDecomposition({{1,2,0,0},{2,1,0,0},{0,0,1,0},{0,0,0,1}})", //
+        "CholeskyDecomposition({{1,2,0,0},{2,1,0,0},{0,0,1,0},{0,0,0,1}})");
     check("matG=CholeskyDecomposition({{11.0,3.0},{3.0, 5.0}})", //
         "{{3.31662,0.904534},\n" + //
             " {0,2.04495}}");
@@ -2218,6 +2230,16 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMatrixPower() {
+    // a power <= 0 of a singular matrix needs the inverse
+    check("MatrixPower({{0,-2,-2},{4,-2,-4},{4,0,-2}},0)", //
+        "MatrixPower(\n" //
+            + "{{0,-2,-2},\n" //
+            + " {4,-2,-4},\n" //
+            + " {4,0,-2}},0)");
+    check("MatrixPower({{1,2},{2,4}},-1)", //
+        "MatrixPower(\n" //
+            + "{{1,2},\n" //
+            + " {2,4}},-1)");
     check("MatrixPower({{a,2},{3,4}},3)", "{{24+12*a+a^3,44+8*a+2*a^2},\n" //
         + " {66+12*a+3*a^2,112+6*a}}");
 

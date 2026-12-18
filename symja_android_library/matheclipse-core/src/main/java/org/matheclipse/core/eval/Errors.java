@@ -304,6 +304,9 @@ public class Errors {
       "fracspec", "The fraction specification `1` should be a number between 0 and 1.", //
       "depthdiff", "Requested differences `1` exceeds the array depth, `2`, of the input.", //
       "deqn", "Equation or list of equations expected instead of `1` in the first argument `2`.", //
+      "degnum",
+      "The function `1` has a zero of order `2` at `3` that is greater than the requested degree "
+          + "of the numerator.", //
       "dimb", "Dimension specification `1` should be a positive integer.", //
       "dimm",
       "A map between `1` and `2` requires a dimension specification or an evaluation point.", //

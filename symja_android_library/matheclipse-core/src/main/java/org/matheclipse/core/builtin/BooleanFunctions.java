@@ -55,6 +55,7 @@ import org.matheclipse.core.eval.util.AbstractAssumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.core.expression.CenteredIntervalSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.IntervalDataSym;
@@ -1064,8 +1065,8 @@ public final class BooleanFunctions {
       IExpr arg2 = ast.arg2();
       if (arg1.isAST(S.CenteredInterval, 3) || arg2.isAST(S.CenteredInterval, 3)) {
         // a real centered interval is the interval {c - r, c + r}
-        IAST interval1 = IntervalSym.centeredToInterval(arg1, true, engine);
-        IAST interval2 = IntervalSym.centeredToInterval(arg2, true, engine);
+        IAST interval1 = CenteredIntervalSym.centeredToInterval(arg1, true, engine);
+        IAST interval2 = CenteredIntervalSym.centeredToInterval(arg2, true, engine);
         if (interval1.isPresent() || interval2.isPresent()) {
           return F.binaryAST2(S.Between, interval1.orElse(arg1), interval2.orElse(arg2));
         }
@@ -2124,8 +2125,9 @@ public final class BooleanFunctions {
   private static class Equal extends AbstractFunctionEvaluator implements IComparatorFunction {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.exists(x -> x == S.Undefined)) {
-        return S.Undefined;
+      IExpr special = undefinedOrSparse(ast, engine);
+      if (special.isPresent()) {
+        return special;
       }
 
       if (ast.size() > 2) {
@@ -2164,6 +2166,29 @@ public final class BooleanFunctions {
 
     @Override
     public void setUp(final ISymbol newSymbol) {}
+
+    /**
+     * <code>Undefined</code> if an argument is <code>Undefined</code>; the comparison of a sparse
+     * array and a list, or of two sparse arrays, by their elements.
+     *
+     * @param ast an <code>Equal(...)</code> or <code>Unequal(...)</code> call
+     * @return {@link F#NIL} if the arguments are neither
+     */
+    static @AllowNIL IExpr undefinedOrSparse(final IAST ast, EvalEngine engine) {
+      if (ast.exists(x -> x == S.Undefined)) {
+        return S.Undefined;
+      }
+      if (!ast.isAST2()) {
+        return F.NIL;
+      }
+      IExpr a1 = ast.arg1();
+      IExpr a2 = ast.arg2();
+      if ((a1.isSparseArray() && (a2.isList() || a2.isSparseArray()))
+          || (a2.isSparseArray() && a1.isList())) {
+        return engine.evaluate(F.binaryAST2(ast.head(), a1.normal(false), a2.normal(false)));
+      }
+      return F.NIL;
+    }
 
     private static IExpr equalNIL(final IExpr a1, final IExpr a2, EvalEngine engine) {
       IExpr[] expanded = new IExpr[2];
@@ -5255,8 +5280,9 @@ public final class BooleanFunctions {
   private static final class Unequal extends Equal {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.exists(x -> x == S.Undefined)) {
-        return S.Undefined;
+      IExpr special = undefinedOrSparse(ast, engine);
+      if (special.isPresent()) {
+        return special;
       }
       if (ast.size() > 2) {
         IExpr.COMPARE_TERNARY b = IExpr.COMPARE_TERNARY.UNDECIDABLE;

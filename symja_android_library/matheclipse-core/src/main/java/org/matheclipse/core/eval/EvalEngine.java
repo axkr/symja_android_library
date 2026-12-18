@@ -70,6 +70,7 @@ import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
 import org.matheclipse.core.expression.ASTSeriesData;
+import org.matheclipse.core.expression.CenteredIntervalSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.Num;
@@ -2697,6 +2698,12 @@ public class EvalEngine implements Serializable {
     }
 
     if (Attribute.NUMERICFUNCTION.isSetIn(attributes)) {
+      if (arg1.isAST(S.CenteredInterval, 3) && !Attribute.HOLDALL.isSetIn(attributes)) {
+        IExpr temp = CenteredIntervalSym.centeredIntervalFunction(ast, this);
+        if (temp.isPresent()) {
+          return temp;
+        }
+      }
       if (arg1.isInexactNumber()) {
         if (fNumericMode //
             && ast.isBuiltInFunction()) {
@@ -3000,6 +3007,12 @@ public class EvalEngine implements Serializable {
           }
           if (mutableAST.exists(x -> x.isUndefined())) {
             return S.Undefined;
+          }
+          if (mutableAST.exists(x -> x.isAST(S.CenteredInterval, 3))) {
+            IExpr temp = CenteredIntervalSym.centeredIntervalFunction(mutableAST, this);
+            if (temp.isPresent()) {
+              return temp;
+            }
           }
         }
       }

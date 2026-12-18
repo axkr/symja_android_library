@@ -1261,7 +1261,8 @@ public final class Arithmetic {
           return Errors.printMessage(ast.topHead(), "preal", F.list(base), engine);
         }
         if (base.isPositiveResult()) {
-          if (engine.isArbitraryMode() && base.isReal()) {
+          // only an inexact base: an exact one stays exact also in an input with N(x, p)
+          if (engine.isArbitraryMode() && base.isReal() && base.isInexactNumber()) {
             FixedPrecisionApfloatHelper h = EvalEngine.getApfloat(engine);
             try {
               return F.num(h.cbrt(((IReal) base).apfloatValue()));

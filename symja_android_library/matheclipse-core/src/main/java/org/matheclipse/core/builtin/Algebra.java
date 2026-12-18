@@ -1149,6 +1149,10 @@ public class Algebra {
         IExpr defaultValue) {
       IExpr rest = matcher.getPatternMap().getValue(blankNullRest);
       if (rest != null) {
+        if (rest.isSequence()) {
+          // the factors besides the pattern: 3*x*y*z for x*y gives Sequence(3,z), the product 3*z
+          return ((IAST) rest).apply(S.Times).oneIdentity1();
+        }
         return rest;
       }
       return defaultValue;
