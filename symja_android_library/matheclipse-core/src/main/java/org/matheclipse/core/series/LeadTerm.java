@@ -420,6 +420,10 @@ public class LeadTerm {
       return expLead(exp, t, logx, engine, depth);
     }
     if (!exp.isFree(t)) {
+      if (base.isZero()) {
+        // 0^g is 0 or ComplexInfinity depending on the sign of Re(g): no leading term
+        return null;
+      }
       // b^g with a t-dependent exponent is Exp(g*Log(b)) - SymPy power.py 1664-1666
       return expLead(F.Times(exp, F.Log(base)), t, logx, engine, depth);
     }

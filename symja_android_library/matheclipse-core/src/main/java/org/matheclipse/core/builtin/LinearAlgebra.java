@@ -8057,7 +8057,9 @@ public final class LinearAlgebra {
           return F.NIL;
         }
         boolean isNumeric = arg1.isNumericMode();
-        if (isNumeric) {
+        // numbers of a higher precision keep it in the Gram-Schmidt steps below
+        final boolean arbitraryPrecision = arg1.has(IExpr::isArbitraryPrecisionNumber, false);
+        if (isNumeric && !arbitraryPrecision) {
           RealMatrix realMatrix = arg1.toRealMatrix();
           if (realMatrix != null) {
             if (method.equals("Householder")) {
@@ -8090,7 +8092,7 @@ public final class LinearAlgebra {
           }
         }
 
-        if (!method.isEmpty() && !method.equals("GramSchmidt")) {
+        if (!method.isEmpty() && !method.equals("GramSchmidt") && !arbitraryPrecision) {
           // The option Method -> `1` cannot be used with exact precision vectors. It is replaced
           // with Method -> GramSchmidt.
           Errors.printMessage(S.Orthogonalize, "ornex", F.list(F.$str(method)), engine);
@@ -9014,6 +9016,9 @@ public final class LinearAlgebra {
                 }
               }
             }
+            if (AbstractMatrix1Expr.hasArbitraryPrecisionNumber(ast.arg1())) {
+              exactPivotsAndZeros(result, zeroChecker);
+            }
             return Convert.matrix2List(result);
           }
         }
@@ -9023,6 +9028,33 @@ public final class LinearAlgebra {
         engine.setTogetherMode(togetherMode);
       }
       return F.NIL;
+    }
+
+    /**
+     * The reduced form of a matrix of numbers with more than machine precision has exact pivots 1
+     * and exact zeros: the elimination makes them so, whatever digits the arithmetic leaves. The
+     * other entries keep their precision.
+     */
+    private static void exactPivotsAndZeros(FieldMatrix<IExpr> matrix,
+        Predicate<IExpr> zeroChecker) {
+      final int rows = matrix.getRowDimension();
+      final int cols = matrix.getColumnDimension();
+      for (int i = 0; i < rows; i++) {
+        boolean pivotFound = false;
+        for (int j = 0; j < cols; j++) {
+          IExpr entry = matrix.getEntry(i, j);
+          if (!entry.isNumber()) {
+            pivotFound = true;
+          } else if (entry.isZero() || zeroChecker.test(entry)) {
+            matrix.setEntry(i, j, F.C0);
+          } else if (!pivotFound) {
+            pivotFound = true;
+            if (zeroChecker.test(entry.subtract(F.C1))) {
+              matrix.setEntry(i, j, F.C1);
+            }
+          }
+        }
+      }
     }
 
     /** Set the entries which aren't numbers but which <code>zeroChecker</code> finds zero to 0. */

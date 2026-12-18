@@ -582,8 +582,8 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
       IExpr transformed = engine.evaluate(F.LaplaceTransform(rest, t, s));
       return transformed.has(S.LaplaceTransform) ? F.NIL : transformed;
     }
-    if (!engine.evaluate(F.Greater(a, F.C0)).isTrue()) {
-      // The sign of where it switches on is not known, and the two cases have different answers.
+    boolean positive = engine.evaluate(F.Greater(a, F.C0)).isTrue();
+    if (!positive && (!a.isFree(s) || hasUnspecifiedFunction(rest, t))) {
       return F.NIL;
     }
     IExpr shifted = engine.evaluate(F.subst(rest, t, F.Plus(t, a)));
@@ -591,7 +591,16 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     if (transformed.has(S.LaplaceTransform) && !hasUnspecifiedFunction(rest, t)) {
       return F.NIL;
     }
-    return engine.evaluate(F.Times(F.Exp(F.Times(F.CN1, a, s)), transformed));
+    IExpr delayed = engine.evaluate(F.Times(F.Exp(F.Times(F.CN1, a, s)), transformed));
+    if (positive) {
+      return delayed;
+    }
+    // The sign of where it switches on is not known: the two cases have different answers.
+    IExpr on = engine.evaluate(F.LaplaceTransform(rest, t, s));
+    if (on.has(S.LaplaceTransform)) {
+      return F.NIL;
+    }
+    return F.Piecewise(F.list(F.list(on, F.LessEqual(a, F.C0))), delayed);
   }
 
   /**

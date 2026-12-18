@@ -11,6 +11,7 @@ import org.matheclipse.core.integrate.ResidueIntegration.Context;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -207,6 +208,9 @@ final class IntegralRepresentations {
     if (halfLine || wholeLine) {
       Shape shape = Shape.of(ctx, f);
       Answer answer = gaussianCosine(ctx, shape, wholeLine);
+      if (answer == null) {
+        answer = gammaPower(ctx, shape, wholeLine);
+      }
       if (answer != null || wholeLine) {
         return answer;
       }
@@ -642,6 +646,40 @@ final class IntegralRepresentations {
   }
 
   /**
+   * <code>Integrate(x^(s-1)*E^(-p*x^m), {x,0,Infinity}) == Gamma(s/m)/(Abs(m)*p^(s/m))</code> for
+   * <code>Re(p) &gt; 0</code> and <code>Re(s/m) &gt; 0</code>, by the substitution
+   * <code>u == x^m</code>. Over the whole line an even <code>m</code> and an integer power of
+   * <code>x</code> make the integrand even, with twice the value, or odd, with the value 0.
+   */
+  private static Answer gammaPower(Context ctx, Shape shape, boolean wholeLine) {
+    if (!shape.others.isEmpty() || !shape.exponentRest.isEmpty() || shape.exponent.size() != 1) {
+      return null;
+    }
+    final IExpr m = shape.exponent.keySet().iterator().next();
+    if (!m.isRational() || m.isZero()) {
+      return null;
+    }
+    final IExpr power = shape.power;
+    IExpr symmetry = F.C1;
+    if (wholeLine) {
+      if (!m.isInteger() || !((IInteger) m).isEven() || !power.isInteger()) {
+        return null;
+      }
+      symmetry = ((IInteger) power).isEven() ? F.C2 : F.C0;
+    }
+    final IExpr p = shape.rate(ctx, m);
+    final IExpr q = ctx.eval(F.Divide(F.Plus(power, F.C1), m));
+    IExpr value = F.Times(shape.constant(), symmetry, F.Gamma(q), F.Power(p, F.Negate(q)),
+        F.Power(F.Abs(m), F.CN1));
+    Answer answer = new Answer(value, positive(F.Re(p)),
+        m.isPositive() ? F.Greater(F.Re(power), F.CN1) : F.Less(F.Re(power), F.CN1));
+    // the principal power of a complex rate
+    answer.complexParameters = true;
+    answer.tabulated = true;
+    return answer;
+  }
+
+  /**
    * <code>Integrate(E^(-a*x^2)*Cos(b*x), {x,0,Infinity}) ==
    * Sqrt(Pi/a)/2*E^(-b^2/(4*a))</code> for <code>a &gt; 0</code>; twice the value over the whole
    * line.
@@ -1017,10 +1055,20 @@ final class IntegralRepresentations {
       return null;
     }
     IExpr a = shape.rate(ctx, F.C1);
-    IExpr angle = F.Times(s, F.ArcTan(F.Divide(b, a)));
-    IExpr value = F.Times(shape.constant(), F.Gamma(s),
-        F.Power(F.Plus(F.Sqr(a), F.Sqr(b)), F.Times(F.CN1D2, s)),
-        f.isSin() ? F.Sin(angle) : F.Cos(angle));
+    IExpr value;
+    if (s.isInteger() && s.isPositive()) {
+      // the real or imaginary part of Gamma(s)/(a-I*b)^s, a rational function of a and b
+      IExpr minus = F.Power(F.Subtract(a, F.Times(F.CI, b)), F.Negate(s));
+      IExpr plus = F.Power(F.Plus(a, F.Times(F.CI, b)), F.Negate(s));
+      IExpr part = f.isSin() ? F.Times(F.CN1D2, F.CI, F.Subtract(minus, plus))
+          : F.Times(F.C1D2, F.Plus(minus, plus));
+      value = F.Times(shape.constant(), F.Gamma(s), ctx.eval(F.Together(F.ComplexExpand(part))));
+    } else {
+      IExpr angle = F.Times(s, F.ArcTan(F.Divide(b, a)));
+      value = F.Times(shape.constant(), F.Gamma(s),
+          F.Power(F.Plus(F.Sqr(a), F.Sqr(b)), F.Times(F.CN1D2, s)),
+          f.isSin() ? F.Sin(angle) : F.Cos(angle));
+    }
     return new Answer(value, positive(a), f.isSin() ? F.Greater(s, F.CN1) : positive(s));
   }
 

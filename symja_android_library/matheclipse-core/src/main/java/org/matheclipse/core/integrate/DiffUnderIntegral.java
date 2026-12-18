@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -523,11 +524,27 @@ public final class DiffUnderIntegral {
     return F.NIL;
   }
 
+  /**
+   * Test if <code>f</code> has a function with jumps, like <code>UnitStep(x-a)</code>, whose
+   * argument depends on the integration variable and the parameter: the jump moves with the
+   * parameter.
+   */
+  private static boolean hasJumpIn(IExpr f, IExpr x, IExpr parameter) {
+    return f.has(e -> e.isAST() && e.isFunctionID(ID.UnitStep, ID.HeavisideTheta, ID.Piecewise,
+        ID.Sign, ID.RealSign, ID.Floor, ID.Ceiling, ID.Round, ID.IntegerPart, ID.FractionalPart,
+        ID.Boole, ID.DiracDelta, ID.KroneckerDelta) && !e.isFree(x, true)
+        && !e.isFree(parameter, true), true);
+  }
+
   /** One pass of the rule, differentiating by the given parameter. */
   private static IExpr byParameter(IExpr f, IExpr x, IExpr lower, IExpr upper, IExpr parameter,
       IAST parameters, EvalEngine engine) {
+    if (hasJumpIn(f, x, parameter)) {
+      // the derivative of UnitStep(x-a) by a is a point mass, which no integrand stands for
+      return F.NIL;
+    }
     IExpr derivative = engine.evaluate(F.D(f, parameter));
-    if (derivative.isZero()) {
+    if (derivative.isZero() || !derivative.isFree(S.Indeterminate)) {
       return F.NIL;
     }
     IASTAppendable conditions = F.ListAlloc();

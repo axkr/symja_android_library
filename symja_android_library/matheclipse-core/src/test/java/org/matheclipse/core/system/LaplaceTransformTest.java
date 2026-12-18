@@ -30,9 +30,9 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     check("Simplify(LaplaceTransform(Piecewise({{t, 0 <= t < 1}, {2 - t, 1 <= t < 2}}, 0), t, s)"
         + " - (1/s^2 - 2/(E^s*s^2) + 1/(E^(2*s)*s^2)))", //
         "0");
-    // where the step switches on is not known, and the two cases differ
+    // where the step switches on is not known: the two cases differ
     check("LaplaceTransform(UnitStep(t - a), t, s)", //
-        "LaplaceTransform(UnitStep(-a+t),t,s)");
+        "Piecewise({{1/s,a<=0}},1/(E^(a*s)*s))");
   }
 
   @Test

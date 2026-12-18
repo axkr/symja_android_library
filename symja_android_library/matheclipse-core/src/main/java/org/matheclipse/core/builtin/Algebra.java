@@ -56,6 +56,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPatternSequence;
@@ -2093,14 +2094,25 @@ public class Algebra {
       if (expr.isAST()) {
         if (expr.isTimes()) {
           IASTAppendable result = F.ListAlloc();
-          ((IAST) expr).forEach(x -> {
-            if (x.isPlus()) {
-              IExpr subList = factorExprSolve(ast, x, variable, solveData, engine);
-              if (subList.isList()) {
-                result.appendArgs((IAST) subList);
-              }
+          for (IExpr x : (IAST) expr) {
+            if (x.isFree(variable)) {
+              continue;
             }
-          });
+            if (x.isPower() && x.exponent().isInteger() && x.exponent().isPositive()) {
+              x = x.base();
+            }
+            if (x.equals(variable)) {
+              result.append(F.C0);
+              continue;
+            }
+            IExpr subList =
+                x.isPlus() ? factorExprSolve(ast, x, variable, solveData, engine) : F.NIL;
+            if (!subList.isList()) {
+              // the roots of a factor are not found: the roots of the others are not all roots
+              return F.NIL;
+            }
+            result.appendArgs((IAST) subList);
+          }
           if (result.size() > 1) {
             return result;
           }
@@ -2417,6 +2429,40 @@ public class Algebra {
       return F.NIL;
     }
 
+    /**
+     * Test if the polynomial <code>factor</code> in <code>t == x^(1/k)</code> has no root which is
+     * a principal root: <code>x^(1/k)</code> has an argument in <code>(-Pi/k, Pi/k]</code>, so a
+     * root <code>t</code> of the factor outside of this sector is no value of
+     * <code>x^(1/k)</code>, and its factor adds no solution.
+     */
+    private static boolean hasNoPrincipalRoot(IExpr factor, ISymbol t, IExpr x,
+        PolynomialHomogenization substitutions, EvalEngine engine) {
+      IExpr kernel = substitutions.replaceBackward(t);
+      if (!kernel.isPower() || !kernel.base().equals(x) || !kernel.exponent().isFraction()
+          || !((IFraction) kernel.exponent()).numerator().isOne()) {
+        return false;
+      }
+      final double k = ((IFraction) kernel.exponent()).denominator().doubleValue();
+      IExpr roots = engine.evalQuiet(F.binaryAST2(S.NSolve, F.Equal(factor, F.C0), t));
+      if (!roots.isListOfLists() || roots.argSize() == 0) {
+        return false;
+      }
+      // a root on the boundary of the sector or near it counts as a principal root
+      final double bound = Math.PI / k + 1.0e-8;
+      for (IExpr root : (IAST) roots) {
+        IExpr value = root.first().second();
+        if (!value.isNumber()) {
+          return false;
+        }
+        final INumber number = (INumber) value;
+        double arg = Math.abs(Math.atan2(number.imDoubleValue(), number.reDoubleValue()));
+        if (number.complexNumValue().dabs() < 1.0e-12 || arg <= bound) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     private static IAST solveEquationTrigRecursive(IExpr factorization,
         IASTAppendable originalVarList, PolynomialHomogenization substitutions, Set<ISymbol> varSet,
         SolveData solveData, EvalEngine engine) {
@@ -2427,7 +2473,6 @@ public class Algebra {
         IAST timesAST =
             factorization.isTimes() ? (IAST) factorization : F.unaryAST1(S.Times, factorization);
         resultList = F.ListAlloc(timesAST.size());
-        boolean unsolvedFactor = false;
         for (int i = 1; i < timesAST.size(); i++) {
           IExpr factor = timesAST.get(i);
           if (factor.isPower() && factor.exponent().isInteger() && factor.exponent().isPositive()) {
@@ -2435,8 +2480,13 @@ public class Algebra {
             factor = factor.base();
           }
           IAST subList = RootsFunctions.rootsOfExprPolynomial(factor, varList, true, true);
-          if (subList.isNIL()) {
-            unsolvedFactor = true;
+          if (subList.isNIL() && !factor.isFree(varList.arg1())) {
+            if (hasNoPrincipalRoot(factor, (ISymbol) varList.arg1(), originalVarList.arg1(),
+                substitutions, engine)) {
+              continue;
+            }
+            // the roots of the other factors are not all roots
+            return F.NIL;
           }
           if (subList.isPresent()) {
             for (int j = 1; j < subList.size(); j++) {
@@ -2458,10 +2508,7 @@ public class Algebra {
 
           }
         }
-        if (unsolvedFactor && resultList.isEmpty()) {
-          // no roots found for a factor; an empty list would claim that there's no solution
-          return F.NIL;
-        }
+
       }
       return resultList;
     }

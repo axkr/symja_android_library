@@ -1132,9 +1132,12 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve(2*Log(2)* x^2 - Log(4)*x^2 + x - 1 == 0, x)", //
         "{{x->1}}");
     // message - Solve: Maximum AST dimension 9223372036854775807 exceeded
-    // x == 0 is the root of the repeated factor t^30 with t = x^(1/210)
+    // with t = x^(1/210) a factor of degree 74 has the positive root t = 0.979047..., which gives
+    // a third real solution x = t^210 = 0.0117...: {{x->0},{x->1}} would lose it
     check("Solve(x^(1/7)-x^(1/5)==x^(1/3)-x^(1/2),x)", //
-        "{{x->0},{x->1}}");
+        "Solve(x^(1/7)-x^(1/5)==x^(1/3)-Sqrt(x),x)");
+    check("x^(1/7)-x^(1/5)-x^(1/3)+x^(1/2) /. x -> 0.979047^210 // Abs // # < 10^(-5) &", //
+        "True");
     check("Solve(Log(2,x)+4*Log(x,2)-5==0,x)", //
         "{{x->2},{x->16}}");
     // TODO
@@ -2170,8 +2173,8 @@ public class SolveTest extends ExprEvaluatorTestCase {
     // check("Eliminate(-x-y+x*y==27,x)", //
     // "True");
     check("Solve({-x+x^2-y+y^2==814,-x-y+x*y==27},{x,y})", //
-        "{{x->29,y->2},{x->2,y->29},{x->-14+Sqrt(197),y->-14-Sqrt(197)},{x->-14-Sqrt(197),y->-\n"
-            + "14+Sqrt(197)}}");
+        "{{x->2,y->29},{x->29,y->2},{x->-14-Sqrt(197),y->-14+Sqrt(197)},{x->-14+Sqrt(197),y->-\n"
+            + "14-Sqrt(197)}}");
   }
 
   @Test

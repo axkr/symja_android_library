@@ -1639,7 +1639,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * <code>&plusmn;Infinity</code> and {@link #signViaApproach} at a finite point (which returns
    * <code>0</code> for an infinite limit value by construction and cannot be used there).
    *
-   * @return <code>1</code>, <code>-1</code>, or <code>0</code> when the sign is not decidable
+   * @return <code>1</code>, <code>-1</code>, <code>0</code> or {@link Integer#MIN_VALUE} when the
+   *         sign is not decidable (see {@link #decidedSign(int)})
    */
   private static int signAtLimitPoint(IExpr expr, LimitData data, EvalEngine engine) {
     IExpr limitValue = data.limitValue();
@@ -1980,6 +1981,23 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return jumpsAtLimitPoint(expr, variable, data.limitValue(), engine);
   }
 
+  /**
+   * Test if a power in <code>substituted</code> has an infinite exponent whose direction is not a
+   * number, like <code>E^(s*Infinity)</code>. It is <code>0</code> or infinite depending on the
+   * sign of <code>s</code>, but a factor <code>1/Infinity</code> next to it evaluates the product
+   * to <code>0</code>.
+   */
+  private static boolean hasPowerOfUndecidedInfinity(IExpr substituted, EvalEngine engine) {
+    return substituted.has(y -> {
+      if (!y.isPower() || y.exponent().isFree(z -> z.isDirectedInfinity(), true)) {
+        return false;
+      }
+      IExpr power = engine.evalQuiet(y);
+      return power.has(z -> z.isDirectedInfinity() && z.argSize() == 1 && !z.first().isNumber(),
+          true) || (power.isPower() && power.exponent().isDirectedInfinity());
+    }, true);
+  }
+
   private static IExpr evalReplaceAll(IExpr expression, LimitData data, EvalEngine engine) {
     // Direct substitution assumes continuity at the limit point. For an UNKNOWN function
     // f(...) whose arguments contain the limit variable, continuity is not justified -
@@ -2001,7 +2019,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     IExpr result = expression.replaceAll(data.rule());
     if (result.isPresent() && data.limitValue().isDirectedInfinity()
-        && (hasUnresolvedInfiniteCall(result, engine) || hasInfiniteSummands(result, engine))) {
+        && (hasUnresolvedInfiniteCall(result, engine) || hasInfiniteSummands(result, engine)
+            || hasPowerOfUndecidedInfinity(result, engine))) {
       // f(Infinity) - f(Infinity) cancels to 0 although nothing about f at infinity is known
       return F.NIL;
     }
@@ -2703,7 +2722,17 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
               }
               IExpr factorLim = evalLimitQuiet(factor,
                   new LimitData(symbol, limitValue, data.rule(), data.direction()));
-              return factorLim.isZero();
+              if (factorLim.isZero()) {
+                return true;
+              }
+              // a co-factor with a parameter whose limit is not decided, like E^(-s*x) with an
+              // unknown sign of s, may damp the oscillation as well
+              return !factor.isFree(z -> z.isSymbol() && !z.equals(symbol)
+                  && !z.isConstantAttribute() && !z.isBuiltInSymbol(), true)
+                  && (factorLim.isNIL() || !factorLim.isFree(S.Limit)
+                      || factorLim.isConditionalExpression()
+                      || !factorLim.isFree(z -> z.isSymbol() && !z.isConstantAttribute()
+                          && !z.isBuiltInSymbol(), true));
             });
             if (!hasDampingFactor) {
               IAST ast = (IAST) expr;
@@ -2904,6 +2933,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         : Direction.FROM_ABOVE;
     Direction dataDirection = data.direction();
     if (dataDirection == Direction.TWO_SIDED || dataDirection == direction) {
+      EvalEngine engine = EvalEngine.get();
       int variableArgPosition = -1;
       for (int i = 1; i < ast.size(); i++) {
         if (!ast.get(i).isFree(data.variable())) {
@@ -2918,9 +2948,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       if (variableArgPosition > 0) {
         IExpr arg1 = evalLimitQuiet(ast.get(variableArgPosition), data);
         if (arg1.isZero()) {
-
-          LimitData tempData =
-              new LimitData(data.variable(), F.C0, F.Rule(data.variable(), F.C0), direction);
+          // the argument approaches 0 from the side of its sign, not from the side the variable
+          // approaches infinity from: -E^(-x) runs to 0 from below as x -> Infinity
+          int side = decidedSign(signAtLimitPoint(ast.get(variableArgPosition), data, engine));
+          if (side == 0) {
+            return F.NIL;
+          }
+          LimitData tempData = new LimitData(data.variable(), F.C0,
+              F.Rule(data.variable(), F.C0), side > 0 ? Direction.FROM_ABOVE : Direction.FROM_BELOW);
           return evalLimitQuiet(ast.setAtCopy(variableArgPosition, data.variable()), tempData);
         }
       }
@@ -4189,6 +4224,105 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return engine.evalQuiet(result);
   }
 
+  /**
+   * The limit of <code>0^e</code>. Next to the limit point <code>0^e</code> is <code>0</code> where
+   * <code>Re(e) &gt; 0</code> and <code>ComplexInfinity</code> where <code>Re(e) &lt; 0</code>, so
+   * the sign of the real part of the exponent on the approached side decides; where the two sides
+   * of a two sided limit disagree the limit is <code>Indeterminate</code>.
+   *
+   * @return {@link F#NIL} if the sign of the real part is not decided
+   */
+  private static @AllowNIL IExpr zeroPowerLimit(IExpr exponent, LimitData data,
+      EvalEngine engine) {
+    IExpr limitExp = evalLimitQuiet(exponent, data);
+    if (limitExp.isInfinity()) {
+      return F.C0;
+    }
+    if (limitExp.isNegativeInfinity()) {
+      return F.CComplexInfinity;
+    }
+    if (limitExp.isNIL() || !limitExp.isFree(S.Limit) || !limitExp.isIndeterminateFree()) {
+      return F.NIL;
+    }
+    if (!data.limitValue().isRealResult() && !data.limitValue().isDirectedInfinity()) {
+      // at a complex point the exponent approaches its limit from every direction: only the real
+      // part of the limit itself decides
+      IExpr re = engine.evalQuiet(F.Re(limitExp));
+      if (re.isPositiveResult()) {
+        return F.C0;
+      }
+      if (re.isNegativeResult()) {
+        return F.CComplexInfinity;
+      }
+      return re.isZero() ? S.Indeterminate : F.NIL;
+    }
+    // the variable approaches the limit point along the real axis; parameters not known to be
+    // real keep their real part
+    IAST parameters = new VariablesSet(exponent).getVarList();
+    IASTAppendable complexParameters = F.ListAlloc();
+    for (int i = 1; i < parameters.size(); i++) {
+      if (!parameters.get(i).equals(data.variable()) && !parameters.get(i).isRealResult()) {
+        complexParameters.append(parameters.get(i));
+      }
+    }
+    IExpr realPart =
+        engine.evalQuiet(F.binaryAST2(S.ComplexExpand, F.Re(exponent), complexParameters));
+    if (realPart.isNIL() || !realPart.isFree(y -> (y.isAST(S.Re, 2) || y.isAST(S.Im, 2))
+        && !y.first().isFree(data.variable(), true), true)) {
+      return F.NIL;
+    }
+    IExpr realLimit = evalLimitQuiet(realPart, data);
+    if (realLimit.isNIL() || !realLimit.isFree(S.Limit) || !realLimit.isIndeterminateFree()) {
+      return F.NIL;
+    }
+    if (realLimit.isPositiveResult() || realLimit.isInfinity()
+        || AbstractAssumptions.assumePositive(realLimit)) {
+      return F.C0;
+    }
+    if (realLimit.isNegativeResult() || realLimit.isNegativeInfinity()
+        || AbstractAssumptions.assumeNegative(realLimit)) {
+      return F.CComplexInfinity;
+    }
+    if (!realLimit.isZero()) {
+      if (realLimit.isNumericFunction(true) || !realLimit.isFree(data.variable(), true)) {
+        return F.NIL;
+      }
+      // 0 where the real part of the limit of the exponent is positive; a real part of
+      // parameters known to be real is the condition itself
+      IExpr value =
+          realLimit.has(S.Re, true) ? engine.evaluate(F.Power(F.C0, limitExp)) : F.C0;
+      return F.ConditionalExpression(value, F.Greater(realLimit, F.C0));
+    }
+    if (data.direction() == Direction.TWO_SIDED && !data.limitValue().isInfinity()
+        && !data.limitValue().isNegativeInfinity()) {
+      int above = decidedSign(signAtLimitPoint(realPart,
+          new LimitData(data.variable(), data.limitValue(), data.rule(), Direction.FROM_ABOVE),
+          engine));
+      int below = decidedSign(signAtLimitPoint(realPart,
+          new LimitData(data.variable(), data.limitValue(), data.rule(), Direction.FROM_BELOW),
+          engine));
+      if (above == 0 && below == 0 && realPart.isFree(data.variable())) {
+        // Re(e) is 0 on both sides: 0^(I*t) has no limit
+        return S.Indeterminate;
+      }
+      if (above == 0 || below == 0) {
+        return F.NIL;
+      }
+      if (above != below) {
+        return S.Indeterminate;
+      }
+      return above > 0 ? F.C0 : F.CComplexInfinity;
+    }
+    int side = decidedSign(signAtLimitPoint(realPart, data, engine));
+    if (side > 0) {
+      return F.C0;
+    }
+    if (side < 0) {
+      return F.CComplexInfinity;
+    }
+    return realPart.isZero() ? S.Indeterminate : F.NIL;
+  }
+
   private static IExpr powerLimit(final IAST powerAST, LimitData data, EvalEngine engine) {
     IExpr base = powerAST.arg1();
     IExpr exponent = powerAST.arg2();
@@ -4223,16 +4357,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // Safely processes a^f(x) by evaluating Limit(f(x)) first.
     if (base.isFree(data.variable())) {
       if (base.isZero()) {
-        IExpr limitExp = evalLimitQuiet(exponent, data);
-        if (limitExp.isPositiveResult() || limitExp.isInfinity()) {
-          return F.C0;
-        }
-        if (limitExp.isNegativeResult() || limitExp.isNegativeInfinity()) {
-          return F.CComplexInfinity;
-        }
-        if (limitExp.isZero()) {
-          return S.Indeterminate;
-        }
+        return zeroPowerLimit(exponent, data, engine);
       } else {
         IExpr limitExp = evalLimitQuiet(exponent, data);
         if (limitExp.isPresent() && !limitExp.isNIL() && limitExp.isFree(S.Indeterminate)
@@ -5637,6 +5762,32 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Write <code>Abs(c*u)</code> with a factor <code>c</code> free of the limit variable as
+   * <code>Abs(c)*Abs(u)</code>, which holds for complex factors too. The sign of <code>u</code> at
+   * the limit point may then be decided where the one of <code>c*u</code> is not.
+   *
+   * @return {@link F#NIL} if no <code>Abs</code> has such a factor
+   */
+  private static @AllowNIL IExpr splitConstantAbsFactors(IExpr expr, IExpr variable,
+      EvalEngine engine) {
+    IExpr split = F.subst(expr, y -> {
+      if (!y.isAST(S.Abs, 2) || !y.first().isTimes() || y.first().isFree(variable, true)) {
+        return F.NIL;
+      }
+      IAST times = (IAST) y.first();
+      IAST[] parts = times.filter(t -> t.isFree(variable, true));
+      if (parts[0].argSize() == 0) {
+        return F.NIL;
+      }
+      return F.Times(F.Abs(parts[0].oneIdentity1()), F.Abs(parts[1].oneIdentity1()));
+    });
+    if (split.equals(expr)) {
+      return F.NIL;
+    }
+    return engine.evaluate(split);
+  }
+
+  /**
    * Replace Abs(variable) with the variable or its negation based on the approach direction.
    * 
    * @param expr the expression
@@ -5649,6 +5800,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       IExpr limitValue, EvalEngine engine) {
     if (!variable.isSymbol()) {
       return F.NIL;
+    }
+    IExpr split = splitConstantAbsFactors(expr, variable, engine);
+    if (split.isPresent()) {
+      IExpr rewritten = rewriteAbsForDirection(split, variable, direction, limitValue, engine);
+      return rewritten.orElse(split);
     }
     if (direction == Direction.TWO_SIDED) {
       // A two sided limit has to keep the kink: it is exactly the disagreement of the two sides
@@ -6097,6 +6253,16 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     IExpr substituted = engine.evaluate(F.subst(baseExpr, variable, approach));
     return LimitGruntz.signInf(substituted, w, engine);
+  }
+
+  /**
+   * Map the undecided sign {@link Integer#MIN_VALUE} of {@link #signAtLimitPoint} to
+   * <code>0</code>. A caller which branches on <code>sign &lt; 0</code> would take the undecided
+   * value for negative: the sign of <code>a*x</code> with an unknown parameter <code>a</code> must
+   * not count as negative.
+   */
+  private static int decidedSign(int sign) {
+    return F.isPresent(sign) ? sign : 0;
   }
 
   /**
@@ -7130,6 +7296,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             && temp.isFree(t -> t.isConditionalExpression() && t.first().isIndeterminate(), true)
             // 0*ExpIntegralE(n, 0) with an unknown order is the 0 which is refused here
             && !(temp.isZero() && hasUndecidedPole(arg1, rule, true, engine))) {
+          if (assumptionExpr.isPresent() && assumptionExpr.isAST()
+              && temp.has(t -> t.isAST(S.Sign, 2) || t.isAST(S.Abs, 2), true)) {
+            // the direction Sign(a)/Sign(b) of an infinite limit, decided by the assumptions
+            IExpr refined = engine.evalQuiet(F.Refine(temp, assumptionExpr));
+            if (refined.isPresent() && refined.isFree(S.Refine, true)) {
+              temp = refined;
+            }
+          }
           return IntervalSym.toAccumBoundsIndeterminate(temp);
         }
       }
