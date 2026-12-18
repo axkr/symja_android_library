@@ -2798,6 +2798,49 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return F.NIL;
   }
 
+  /**
+   * The summand with every factor <code>b^(e0 + e1*k)</code>, whose base is free of the index
+   * <code>k</code> and whose exponent is linear in <code>k</code> but not <code>k</code> itself,
+   * written as <code>b^e0*(b^e1)^k</code>. For an integer <code>k</code> both are the same.
+   *
+   * @return {@link F#NIL} if no factor changes
+   */
+  private static @AllowNIL IExpr indexPowers(IExpr summand, ISymbol k, EvalEngine engine) {
+    IASTAppendable result = F.TimesAlloc(4);
+    boolean changed = false;
+    for (IExpr factor : summand.isTimes() ? (IAST) summand : F.List(summand)) {
+      if (factor.isPower() && factor.base().isFree(k) && !factor.exponent().isFree(k)
+          && !factor.exponent().equals(k)) {
+        IExpr[] linear = factor.exponent().linear(k);
+        if (linear != null && !linear[1].isZero()) {
+          IExpr ratio = engine.evaluate(F.Power(factor.base(), linear[1]));
+          IExpr power = engine.evaluate(F.Power(ratio, k));
+          if (power.isPower() && power.exponent().equals(k) && power.base().isFree(k)) {
+            if (!linear[0].isZero()) {
+              result.append(F.Power(factor.base(), linear[0]));
+            }
+            result.append(power);
+            changed = true;
+            continue;
+          }
+        }
+      }
+      result.append(factor);
+    }
+    if (!changed) {
+      return F.NIL;
+    }
+    IExpr powers = engine.evaluate(result.oneIdentity1());
+    // the evaluation may join the powers again: 3*9^k is 3^(1+2*k)
+    for (IExpr factor : powers.isTimes() ? (IAST) powers : F.List(powers)) {
+      if (factor.isPower() && factor.base().isFree(k) && !factor.exponent().isFree(k)
+          && !factor.exponent().equals(k)) {
+        return F.NIL;
+      }
+    }
+    return powers;
+  }
+
   /** The highest degree of the polynomial in {@link #polynomialTimesPowerSum}. */
   private static final int MAX_ARITHMETIC_GEOMETRIC_DEGREE = 12;
 
@@ -2814,7 +2857,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr r = F.NIL;
     IASTAppendable rest = F.TimesAlloc(2);
     for (IExpr factor : expr.isTimes() ? (IAST) expr : F.List(expr)) {
-      if (factor.isExponentialIn(k) && r.isNIL()) {
+      if (factor.isExponentialIn(k)) {
         // b^(e0 + e1*k) == b^e0*(b^e1)^k
         IExpr exponent = factor.exponent();
         if (!exponent.isPolynomial(F.list(k))
@@ -2823,14 +2866,19 @@ public class Sum extends ListFunctions.Table implements SumRules {
         }
         IExpr e1 = engine.evaluate(F.Coefficient(exponent, k, F.C1));
         IExpr e0 = engine.evaluate(F.subst(exponent, k, F.C0));
-        r = engine.evaluate(F.Power(factor.base(), e1));
+        IExpr ratio = F.Power(factor.base(), e1);
+        r = engine.evaluate(r.isNIL() ? ratio : F.Times(r, ratio));
         rest.append(F.Power(factor.base(), e0));
       } else {
         rest.append(factor);
       }
     }
-    if (r.isNIL() || !r.isNumericFunction(true) || !r.isFree(x -> x.isInexactNumber(), false)
-        || !engine.evalTrue(F.Less(F.Abs(r), F.C1))) {
+    if (r.isNIL() || !r.isFree(k) || r.isOne() || !r.isFree(x -> x.isInexactNumber(), false)) {
+      return F.NIL;
+    }
+    // a symbolic ratio gives the closed form of the formal series, a number has to be inside the
+    // unit disk
+    if (r.isNumericFunction(true) && !engine.evalTrue(F.Less(F.Abs(r), F.C1))) {
       return F.NIL;
     }
     IExpr p = rest.oneIdentity1();
@@ -2855,7 +2903,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
     }
     // not over one denominator: 1-2*E^(1/10^5)+E^(2/10^5) loses ten digits of a machine number
     // which (1-E^(1/10^5))^2 keeps
-    return engine.evaluate(F.Times(F.Power(r, a), sum));
+    IExpr result = engine.evaluate(F.Times(F.Power(r, a), sum));
+    if (!r.isNumericFunction(true)) {
+      // one denominator with its factors: E^t/(-1+E^t)^2
+      IExpr together = engine.evaluate(F.Factor(F.Together(result)));
+      if (together.leafCount() < result.leafCount()) {
+        return together;
+      }
+    }
+    return result;
   }
 
   /** The largest degree of the polynomial in {@link #polynomialExponentialSeries}. */
@@ -3252,6 +3308,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
         return TimeLimits.callOrNil(engine,
             () -> partialFractionRangeSum(expr, var, (IInteger) from, F.CInfinity, engine),
             org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_BOUND_MILLIS));
+      }
+    }
+    if (to.isInfinity()) {
+      // b^(e0 + e1*k) == b^e0*(b^e1)^k for the integer index k
+      IExpr powers = indexPowers(expr, var, engine);
+      if (powers.isPresent()) {
+        IExpr sum = engine.evaluateNIL(F.Sum(powers, F.list(var, from, to)));
+        if (sum.isPresent() && sum.isFreeAST(S.Sum)) {
+          return sum;
+        }
       }
     }
     // a message nobody hears isn't worth the test: in quiet mode no Check sees it. In numeric mode

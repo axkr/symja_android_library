@@ -40,8 +40,9 @@ public class SeriesCompositionTest extends ExprEvaluatorTestCase {
     // only about the point 0
     check("Series(Exp(x),{x,2,2}) /. x->3", //
         "Indeterminate");
-    check("Series(Exp(x),{x,Pi,2}) /. x->1+Pi", //
-        "Indeterminate");
+    // 1+Pi is no number, but no variable either: the series stays
+    check("Head(Series(Exp(x),{x,Pi,2}) /. x->1+Pi)", //
+        "SeriesData");
     check("Series(Cos(x),{x,0,4}) /. x->1.0", //
         "0.541667");
   }

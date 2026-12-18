@@ -926,6 +926,13 @@ public class D extends AbstractFunctionOptionEvaluator {
             }
             break;
 
+          case ID.Product:
+            if (function.argSize() >= 2 && isIterationIndex(function, x)) {
+              // the product doesn't depend on its own index
+              return F.C0;
+            }
+            break;
+
           case ID.Boole:
             if (function.argSize() == 1) {
               return F.C0;
@@ -1117,9 +1124,14 @@ public class D extends AbstractFunctionOptionEvaluator {
    * @param sum a <code>Sum(...)</code> expression
    * @param x the differentiation variable
    * @param engine the evaluation engine
-   * @return {@link F#NIL} if an iterator depends on <code>x</code>
+   * @return <code>0</code> if <code>x</code> is a summation index, {@link F#NIL} if an iterator
+   *         depends on <code>x</code>
    */
-  private static IExpr sum(final IAST sum, final IExpr x, EvalEngine engine) {
+  private static @AllowNIL IExpr sum(final IAST sum, final IExpr x, EvalEngine engine) {
+    if (isIterationIndex(sum, x)) {
+      // x is the index of an iterator: the sum doesn't depend on it
+      return F.C0;
+    }
     for (int i = 2; i < sum.size(); i++) {
       if (!sum.get(i).isFree(x, true)) {
         return F.NIL;
@@ -1127,6 +1139,22 @@ public class D extends AbstractFunctionOptionEvaluator {
     }
     // Sum holds its arguments, so the summand is evaluated here
     return sum.setAtCopy(1, engine.evaluate(F.D(sum.arg1(), x)));
+  }
+
+  /**
+   * Whether <code>x</code> is the index of an iterator of <code>Sum(f, iterators...)</code> or
+   * <code>Product(f, iterators...)</code> whose limits, and the iterators before it, are free of
+   * <code>x</code>.
+   */
+  private static boolean isIterationIndex(final IAST sumOrProduct, final IExpr x) {
+    for (int i = 2; i < sumOrProduct.size(); i++) {
+      IExpr iterator = sumOrProduct.get(i);
+      if (!iterator.isFree(x, true)) {
+        return iterator.isList() && iterator.argSize() >= 2 && iterator.first().equals(x)
+            && ((IAST) iterator).rest().isFree(x, true);
+      }
+    }
+    return false;
   }
 
   /**

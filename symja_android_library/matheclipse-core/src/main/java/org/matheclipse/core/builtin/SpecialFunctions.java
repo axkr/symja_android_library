@@ -868,6 +868,22 @@ public class SpecialFunctions {
         if (z0.isNegativeInfinity() && z1.isInfinity()) {
           return F.C2;
         }
+        if (z0.isInfinity() && z1.isNegativeInfinity()) {
+          return F.CN2;
+        }
+        // one infinite limit: the complementary error function keeps the digits of a small tail
+        if (z1.isInfinity()) {
+          return F.Erfc(z0);
+        }
+        if (z0.isNegativeInfinity()) {
+          return F.Erfc(F.Negate(z1));
+        }
+        if (z0.isInfinity()) {
+          return F.Negate(F.Erfc(z1));
+        }
+        if (z1.isNegativeInfinity()) {
+          return F.Negate(F.Erfc(F.Negate(z0)));
+        }
         return F.NIL;
       }
 
@@ -909,6 +925,9 @@ public class SpecialFunctions {
       } else if (ast.argSize() == 2) {
         IInexactNumber z1 = (IInexactNumber) ast.arg1();
         IInexactNumber z2 = (IInexactNumber) ast.arg2();
+        if (z1 instanceof Num && z2 instanceof Num) {
+          return F.num(DMath.erf(((Num) z1).doubleValue(), ((Num) z2).doubleValue()));
+        }
         if (z1.isReal() && z2.isReal()) {
           // on one side of the origin the difference of the two Erf() cancels: Erfc() doesn't
           if (z1.isPositive() && z2.isPositive()) {

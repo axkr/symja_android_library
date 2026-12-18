@@ -46,10 +46,11 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "(-1+x)-(1-x)^2/2+(-1+x)^3/3-(1-x)^4/4+(-1+x)^5/5+O(-1+x)^6");
     check("SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1)", //
         "1+3*x+O(x)^5");
+    // the remainder O(-1+x)^2 of the logarithm bounds the composition
     check("ComposeSeries(Series(Log(x), {x, 1, 1}), SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1))", //
-        "3*x+O(x)^5");
+        "3*x+O(x)^2");
     check("ComposeSeries(Series(Log(x), {x, 1, 2}), SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1))", //
-        "3*x-9/2*x^2+O(x)^5");
+        "3*x-9/2*x^2+O(x)^3");
     check("ComposeSeries(Series(Log(x), {x, 1, 5}), SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1))", //
         "3*x-9/2*x^2+9*x^3-81/4*x^4+O(x)^5");
 

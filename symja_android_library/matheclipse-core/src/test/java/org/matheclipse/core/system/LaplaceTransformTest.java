@@ -161,7 +161,7 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     // the transforms of Sin(b*t) and E^(b*t) are known, and the constant part of an argument is
     // split off first; the second shift theorem writes such an argument
     check("LaplaceTransform(Sin(2*t+1), t, s)", //
-        "(2*Cos(1))/(4+s^2)+(s*Sin(1))/(4+s^2)");
+        "(2*Cos(1)+s*Sin(1))/(4+s^2)");
     check("LaplaceTransform(E^(2*(t+1)), t, s)", //
         "E^2/(-2+s)");
     check("LaplaceTransform(Sin(2*t)*UnitStep(t-Pi/2), t, s)", //

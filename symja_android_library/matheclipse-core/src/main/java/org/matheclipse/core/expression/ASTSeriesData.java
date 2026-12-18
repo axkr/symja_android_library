@@ -3002,6 +3002,14 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   }
 
   public ASTSeriesData compose(ASTSeriesData series2) {
+    return compose(series2, series2.truncateOrder);
+  }
+
+  /**
+   * The composition of this series with <code>series2</code>, whose sum starts with the order
+   * <code>truncate</code>: every term <code>c*(series2-x0)^p</code> lowers it to its own order.
+   */
+  private ASTSeriesData compose(ASTSeriesData series2, int truncate) {
     EvalEngine engine = EvalEngine.get();
     IExpr coeff0 = series2.coefficient(0);
     if (!coeff0.equals(expansionPoint)) {
@@ -3010,7 +3018,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return null;
     }
     ASTSeriesData series = new ASTSeriesData(series2.expansionVariable, series2.expansionPoint, 0,
-        series2.truncateOrder, series2.puiseuxDenominator);
+        truncate, series2.puiseuxDenominator);
     ASTSeriesData x0Term;
     if (expansionPoint.isZero()) {
       x0Term = series2;
@@ -3029,7 +3037,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           series = series.plusPS(s);
         } else if (sExpr.isPresent()) {
           ASTSeriesData constSeries = new ASTSeriesData(series2.expansionVariable,
-              series2.expansionPoint, 0, series2.truncateOrder, series2.puiseuxDenominator);
+              series2.expansionPoint, 0, truncate, series2.puiseuxDenominator);
           constSeries.setCoeff(0, engine.evaluate(F.Times(sExpr, temp)));
           series = series.plusPS(constSeries);
         }
@@ -3048,7 +3056,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    * series has a leading exponent {@code v > 1}, the substitution {@code y -> g} stretches the
    * outer remainder {@code O(y^outerTruncate)} to a lower effective order than straightforward
    * arithmetic keeps. Truncates the composed series at order {@code outerTruncate + (v - 1)} in the
-   * inner series' (integer) exponent units. For {@code v == 1} the result is left unchanged.
+   * inner series' (integer) exponent units, for {@code v == 1} at {@code outerTruncate}; Puiseux
+   * series at the order of the outer remainder.
    *
    * <p>
    * This is intended for the user-facing {@code ComposeSeries} built-in only, where the outer
@@ -3061,22 +3070,26 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (series == null) {
       return null;
     }
-    // Only the pure integer power series case is handled; Puiseux series keep the (more precise)
-    // straightforward truncation.
-    if (puiseuxDenominator != 1 || series2.puiseuxDenominator != 1
-        || series.puiseuxDenominator != 1) {
-      return series;
-    }
     ASTSeriesData x0Term = expansionPoint.isZero() ? series2 : series2.subtract(expansionPoint);
     int v = x0Term.minExponent;
     while (v < x0Term.truncateOrder && x0Term.coefficient(v).isZero()) {
       v++;
     }
-    if (v > 1) {
-      int newTruncate = truncateOrder + (v - 1);
-      if (newTruncate < series.truncateOrder) {
-        return series.cappedAt(newTruncate);
-      }
+    if (v >= x0Term.truncateOrder || v < 1) {
+      return series;
+    }
+    if (puiseuxDenominator != 1 || series2.puiseuxDenominator != 1
+        || series.puiseuxDenominator != 1) {
+      // the remainder O(x)^(truncateOrder/d1) of this series with x ~ y^(v/d2)
+      long bound = Math.floorDiv((long) truncateOrder * v * series.puiseuxDenominator,
+          (long) puiseuxDenominator * series2.puiseuxDenominator);
+      return bound < series.truncateOrder ? series.cappedAt((int) bound) : series;
+    }
+    // the remainder of this series: O(x)^n is O(y)^(n+v-1), for v == 1 O(y)^n; never beyond the
+    // exact O(y)^(n*v), which is lower for a Laurent series with n < 1
+    int newTruncate = (int) Math.min((long) truncateOrder + (v - 1), (long) truncateOrder * v);
+    if (newTruncate < series.truncateOrder) {
+      return series.cappedAt(newTruncate);
     }
     return series;
   }
@@ -3100,9 +3113,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
 
   /**
    * The series <code>f(g)</code> of this series <code>f</code> in which the expansion variable is
-   * replaced by the series <code>g</code>, as in <code>f /. x -> g</code>. The remainder
-   * <code>O(x)^n</code> of <code>f</code> becomes <code>O(y)^(n*v)</code> for the valuation
-   * <code>v</code> of <code>g - x0</code>, so the result is truncated there too.
+   * replaced by the series <code>g</code>, as in <code>f /. x -> g</code>. For the valuation
+   * <code>v</code> of <code>g - x0</code> the remainder <code>O(x)^n</code> of <code>f</code> is
+   * taken as <code>O(y)^(n+v-1)</code>, the order of {@link #composeCapped(ASTSeriesData)}, and as
+   * <code>O(y)^(n*v)</code> for Puiseux series.
    *
    * @param inner the series <code>g</code>; it must tend to the expansion point of this series
    * @return <code>null</code> if <code>g</code> doesn't tend to the expansion point of this series
@@ -3120,14 +3134,26 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (v >= inner.truncateOrder) {
       return null;
     }
-    ASTSeriesData series = compose(inner);
+    // the remainder O(x)^(truncateOrder/d1) of this series in the units 1/d2 of the inner series:
+    // a power (x-x0)^p keeps the relative order of the inner series, which may reach further than
+    // the inner series itself, x^2 with x == t+t^2+O(t)^5 is t^2+2*t^3+t^4+O(t)^6
+    long outer = Math.floorDiv((long) truncateOrder * v, puiseuxDenominator);
+    int truncate = (int) Math.max(inner.truncateOrder, Math.min(outer, Integer.MAX_VALUE / 2));
+    ASTSeriesData series = compose(inner, truncate);
     if (series == null) {
       return null;
     }
-    // O(x)^(truncateOrder/d1) of this series with x ~ y^(v/d2)
-    long numerator = (long) truncateOrder * v * series.puiseuxDenominator;
-    long denominator = (long) puiseuxDenominator * inner.puiseuxDenominator;
-    long bound = Math.floorDiv(numerator, denominator);
+    long bound;
+    if (puiseuxDenominator == 1 && inner.puiseuxDenominator == 1
+        && series.puiseuxDenominator == 1) {
+      // O(x)^n is O(y)^(n+v-1), as in ComposeSeries, but never beyond the exact O(y)^(n*v)
+      bound = Math.min((long) truncateOrder + v - 1, (long) truncateOrder * v);
+    } else {
+      // O(x)^(truncateOrder/d1) of this series with x ~ y^(v/d2)
+      long numerator = (long) truncateOrder * v * series.puiseuxDenominator;
+      long denominator = (long) puiseuxDenominator * inner.puiseuxDenominator;
+      bound = Math.floorDiv(numerator, denominator);
+    }
     if (bound < series.truncateOrder) {
       return series.cappedAt((int) bound);
     }
@@ -3498,12 +3524,13 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           new OpenIntToIExprHashMap<IExpr>(coefficientMap));
       return outer.composeOrMessage((ASTSeriesData) expansionVariable, this, engine);
     }
-    if (expansionVariable.isNumber() || expansionVariable.isNumericFunction(true)) {
-      // a numeric value like 2, 1.5 or Pi
+    if (expansionVariable.isNumber()) {
+      // a number like 2 or 1.5
       return valueAtNumber(expansionVariable, engine);
     }
-    if (expansionVariable.isPlus() || expansionVariable.isTimes()) {
-      // f /. x -> 3*y
+    if (expansionVariable.isPlus() || expansionVariable.isTimes() || expansionVariable.isList()
+        || expansionVariable.isNumericFunction(true)) {
+      // f /. x -> 3*y, a list or a constant like Pi or Sqrt(2)
       // First argument `1` is not a valid variable.
       Errors.printMessage(S.SeriesData, "sdatv", F.list(expansionVariable), engine);
     }

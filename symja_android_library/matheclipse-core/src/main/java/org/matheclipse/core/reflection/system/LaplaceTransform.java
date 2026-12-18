@@ -108,6 +108,14 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
         if (floor.isPresent()) {
           return floor;
         }
+        IExpr geometric = laplaceTransformOfGeometricStaircase(a1, t, s, engine);
+        if (geometric.isPresent()) {
+          return geometric;
+        }
+        IExpr impulse = laplaceTransformOfDiracDeltaDerivative(a1, t, s, engine);
+        if (impulse.isPresent()) {
+          return impulse;
+        }
         IExpr staircase = laplaceTransformOfStaircase(a1, t, s, engine);
         if (staircase.isPresent()) {
           return staircase;
@@ -124,7 +132,7 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
         if (split.isPresent()) {
           IExpr transformed = engine.evaluate(F.LaplaceTransform(F.Expand(split), t, s));
           if (!transformed.has(S.LaplaceTransform)) {
-            return transformed;
+            return overCommonDenominator(transformed, engine);
           }
         }
         IExpr stepped = laplaceTransformOfSteps(engine, a1, t, s);
@@ -174,12 +182,14 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
           // Try expanding expressions like (Sin(t) + Cos(t))^2 into a Plus
           IExpr expanded = engine.evaluate(F.Expand(arg1));
           if (expanded.isPlus()) {
-            return expanded.mapThread(F.LaplaceTransform(F.Slot1, t, s), 1);
+            return overCommonDenominator(
+                engine.evaluate(expanded.mapThread(F.LaplaceTransform(F.Slot1, t, s), 1)), engine);
           }
         } else if (arg1.isPlus()) {
           // LaplaceTransform(a_+b_+c_,t_,s_) ->
           // LaplaceTransform(a,t,s)+LaplaceTransform(b,t,s)+LaplaceTransform(c,t,s)
-          return arg1.mapThread(F.LaplaceTransform(F.Slot1, t, s), 1);
+          return overCommonDenominator(
+              engine.evaluate(arg1.mapThread(F.LaplaceTransform(F.Slot1, t, s), 1)), engine);
         }
       }
 
@@ -245,9 +255,7 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     for (IExpr factor : factors) {
       (factor.isFree(t) ? fPart : gPart).append(factor);
     }
-    if (gPart.isEmpty()) {
-      return F.NIL;
-    }
+    // Integrate(f(u), {u, 0, t}) is the convolution with g == 1
     IExpr g = engine.evaluate(F.subst(gPart.oneIdentity1(), t, F.Plus(t, u)));
     if (!g.isFree(u)) {
       return F.NIL;
@@ -267,6 +275,14 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
    */
   @AllowNIL
   private static IExpr laplaceTransformOfFloor(IExpr a1, IExpr t, IExpr s, EvalEngine engine) {
+    if (a1.isAST(S.Floor, 2)) {
+      IExpr c = engine.evaluate(F.D(a1.first(), t));
+      if (!c.isNumber() && c.isFree(t) && !c.isZero()
+          && engine.evaluate(F.Expand(F.Subtract(a1.first(), F.Times(c, t)))).isZero()) {
+        // Floor(c*t) is 1/(s*(E^(s/c)-1)) for a real c of either sign
+        return F.Power(F.Times(s, F.Plus(F.CN1, F.Exp(F.Divide(s, c)))), F.CN1);
+      }
+    }
     final IExpr floor = F.Floor(t);
     if (!a1.has(floor::equals, true)) {
       return F.NIL;
@@ -293,6 +309,203 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     }
     return engine.evaluate(
         F.Together(F.Divide(integral, F.Subtract(F.C1, F.Exp(F.Negate(s))))));
+  }
+
+  /**
+   * A sum of fractions with one and the same denominator as a single fraction, like
+   * <code>(3*s+10)/(s^2+25)</code> for the transform of <code>3*Cos(5*t)+2*Sin(5*t)</code>.
+   *
+   * @param sum the transformed terms
+   * @return <code>sum</code> if it isn't a sum or the denominators differ
+   */
+  private static IExpr overCommonDenominator(IExpr sum, EvalEngine engine) {
+    if (!sum.isPlus()) {
+      return sum;
+    }
+    IExpr denominator = null;
+    IASTAppendable numerators = F.PlusAlloc(sum.argSize());
+    for (IExpr term : (IAST) sum) {
+      IExpr[] parts =
+          org.matheclipse.core.eval.AlgebraUtil.fractionalParts(term, false).orElse(null);
+      if (parts == null || parts[1].isOne()
+          || (denominator != null && !parts[1].equals(denominator))) {
+        return sum;
+      }
+      denominator = parts[1];
+      numerators.append(parts[0]);
+    }
+    return engine.evaluate(F.Divide(numerators, denominator));
+  }
+
+  /**
+   * <code>{c0, f}</code> for <code>c0*f</code> with a single factor <code>f</code> which depends on
+   * <code>t</code>, or <code>null</code>.
+   */
+  private static IExpr[] constantAndFactor(IExpr a1, IExpr t) {
+    if (!a1.isTimes()) {
+      return new IExpr[] {F.C1, a1};
+    }
+    IAST times = (IAST) a1;
+    int index = times.indexOf(x -> !x.isFree(t), 1);
+    if (index < 0 || !times.removeAtCopy(index).isFree(t)) {
+      return null;
+    }
+    return new IExpr[] {times.removeAtCopy(index).oneIdentity1(), times.get(index)};
+  }
+
+  /**
+   * The transform of <code>c0*b^Floor(c*t)</code> for a real <code>c != 0</code>, the staircase
+   * whose value is <code>b^k</code> on <code>k/c &lt;= t &lt; (k+1)/c</code> for <code>c &gt;
+   * 0</code>: <code>c0*(E^(s/c)-1)/(s*(E^(s/c)-b))</code>, for <code>c &lt; 0</code> as well. An
+   * exponent <code>e0+e1*Floor(c*t)</code> is the staircase of <code>b^e1</code> times
+   * <code>b^e0</code>.
+   *
+   * @return {@link F#NIL} if <code>a1</code> is no such function
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfGeometricStaircase(IExpr a1, IExpr t, IExpr s,
+      EvalEngine engine) {
+    IExpr[] split = constantAndFactor(a1, t);
+    if (split == null) {
+      return F.NIL;
+    }
+    IExpr constant = split[0];
+    IExpr power = split[1];
+    if (!power.isPower() || !power.base().isFree(t)) {
+      return F.NIL;
+    }
+    IExpr exponent = power.exponent();
+    IExpr floor = floorFactor(exponent, t);
+    if (floor.isNIL()) {
+      return F.NIL;
+    }
+    // exponent == e0 + e1*Floor(c*t)
+    IExpr e0 = engine.evaluate(F.subst(exponent, floor, F.C0));
+    IExpr e1 = engine.evaluate(F.Subtract(F.subst(exponent, floor, F.C1), e0));
+    if (!e0.isFree(t) || !e1.isFree(t) || e1.isZero() || !engine
+        .evaluate(F.Expand(F.Subtract(exponent, F.Plus(e0, F.Times(e1, floor))))).isZero()) {
+      return F.NIL;
+    }
+    IExpr u = floor.first();
+    IExpr c = engine.evaluate(F.D(u, t));
+    if (!c.isFree(t) || !engine.evaluate(F.Expand(F.Subtract(u, F.Times(c, t)))).isZero()
+        || !(c.isPositiveResult() || c.isNegativeResult())) {
+      return F.NIL;
+    }
+    IExpr b = power.base();
+    IExpr e = F.Exp(F.Divide(s, c));
+    return engine.evaluate(F.Times(constant, F.Power(b, e0),
+        F.Divide(F.Plus(F.CN1, e), F.Times(s, F.Subtract(e, F.Power(b, e1))))));
+  }
+
+  /**
+   * The factor <code>Floor(u)</code> with <code>u</code> depending on <code>t</code> of
+   * <code>Floor(u)</code>, <code>e1*Floor(u)</code> or a sum with such a term.
+   *
+   * @return {@link F#NIL} if there is no such factor
+   */
+  @AllowNIL
+  private static IExpr floorFactor(IExpr exponent, IExpr t) {
+    IExpr terms = exponent.isPlus() ? exponent : F.list(exponent);
+    for (IExpr term : (IAST) terms) {
+      if (term.isAST(S.Floor, 2) && !term.isFree(t)) {
+        return term;
+      }
+      if (term.isTimes()) {
+        for (IExpr factor : (IAST) term) {
+          if (factor.isAST(S.Floor, 2) && !factor.isFree(t)) {
+            return factor;
+          }
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The transform of <code>g(t)*Derivative(n)[DiracDelta](c*t-d)</code>, the <code>n</code>-th
+   * derivative of an impulse at <code>p == d/c</code> times a smooth function <code>g</code>. With
+   * <code>Derivative(n)[DiracDelta](c*t-d) == Derivative(n)[DiracDelta](t-p)/(Abs(c)*c^n)</code>
+   * it is <code>(-1)^n*D(g(t)*E^(-s*t), {t, n})/(Abs(c)*c^n)</code> at <code>t == p</code>, for a
+   * constant <code>g == c0</code> <code>c0*s^n*E^(-p*s)/(Abs(c)*c^n)</code>. This holds for
+   * <code>p &gt;= 0</code>, where the integral from the origin takes all of an impulse at
+   * <code>0</code>; for <code>p &lt; 0</code> the transform is <code>0</code>, for an unknown sign
+   * of <code>p</code> it gets the factor <code>HeavisideTheta(p)</code>.
+   *
+   * @return {@link F#NIL} if <code>a1</code> is no such function
+   */
+  @AllowNIL
+  private static IExpr laplaceTransformOfDiracDeltaDerivative(IExpr a1, IExpr t, IExpr s,
+      EvalEngine engine) {
+    IExpr factor = F.C1;
+    IExpr impulse = a1;
+    if (a1.isTimes()) {
+      int index = ((IAST) a1).indexOf(LaplaceTransform::isDiracDeltaDerivative);
+      if (index < 0) {
+        return F.NIL;
+      }
+      impulse = a1.getAt(index);
+      factor = ((IAST) a1).removeAtCopy(index).oneIdentity1();
+      if (!factor.isFree(t)
+          && !factor.isFree(x -> x.isBuiltInSymbol() && NON_SMOOTH_HEADS.contains(x), true)) {
+        return F.NIL;
+      }
+    }
+    if (!isDiracDeltaDerivative(impulse)) {
+      return F.NIL;
+    }
+    int n = impulse.head().head().first().toIntDefault();
+    if (n < 1) {
+      return F.NIL;
+    }
+    IExpr u = impulse.first();
+    IExpr c = engine.evaluate(F.D(u, t));
+    if (!c.isFree(t) || c.isZero()) {
+      return F.NIL;
+    }
+    IExpr p = engine.evaluate(F.Divide(F.Negate(F.subst(u, t, F.C0)), c));
+    if (!engine.evaluate(F.Expand(F.Subtract(u, F.Times(c, F.Subtract(t, p))))).isZero()) {
+      return F.NIL;
+    }
+    if (p.isNegativeResult()) {
+      return F.C0;
+    }
+    if (p.isNumericFunction(true) && !p.isRealResult()) {
+      // an impulse off the real line
+      return F.NIL;
+    }
+    IExpr value;
+    if (factor.isFree(t)) {
+      value = F.Times(factor, F.Power(s, F.ZZ(n)), F.Exp(F.Times(F.CN1, p, s)));
+    } else {
+      // (-1)^n*D(g(t)*E^(-s*t), {t, n}) at t == p
+      IExpr derivative = engine.evaluate(
+          F.D(F.Times(factor, F.Exp(F.Times(F.CN1, s, t))), F.list(t, F.ZZ(n))));
+      if (derivative.has(S.D, true)) {
+        return F.NIL;
+      }
+      // a factor with a pole, a root or a logarithm at the impulse has no transform here
+      IExpr atImpulse = engine.evalQuiet(F.subst(derivative, t, p));
+      if (!atImpulse.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity(), true)) {
+        return F.NIL;
+      }
+      value = engine.evaluate(F.Expand(F.Times(F.Power(F.CN1, F.ZZ(n)), atImpulse)));
+    }
+    IExpr sign = p.isNonNegativeResult() ? F.C1 : F.HeavisideTheta(p);
+    return engine.evaluate(
+        F.Times(value, sign, F.Power(F.Times(F.Abs(c), F.Power(c, F.ZZ(n))), F.CN1)));
+  }
+
+  /** The heads of functions with a jump or a kink, no smooth factor of an impulse derivative. */
+  private static final java.util.Set<IExpr> NON_SMOOTH_HEADS =
+      java.util.Set.<IExpr>of(S.DiracDelta, S.HeavisideTheta, S.UnitStep, S.Piecewise, S.Floor,
+          S.Ceiling, S.Round, S.IntegerPart, S.FractionalPart, S.Sign, S.Abs, S.Derivative,
+          S.Mod, S.Clip, S.UnitBox, S.UnitTriangle, S.SquareWave, S.TriangleWave, S.SawtoothWave);
+
+  /** Whether <code>expr</code> is <code>Derivative(n)[DiracDelta](u)</code>. */
+  private static boolean isDiracDeltaDerivative(IExpr expr) {
+    return expr.isAST1() && expr.head().isAST1() && expr.head().first().equals(S.DiracDelta)
+        && expr.head().head().isAST(S.Derivative, 2);
   }
 
   /**

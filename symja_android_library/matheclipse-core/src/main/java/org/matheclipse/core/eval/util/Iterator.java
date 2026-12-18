@@ -165,6 +165,16 @@ public class Iterator {
     /** The upper limit is infinite in the direction of the step: the iteration never ends. */
     boolean unbounded = false;
 
+    /**
+     * For limits which depend on the variable, like <code>{j, 1, j}</code>: the number of steps
+     * <code>(max-min)/step</code> from the limits taken before the variable gets a local value,
+     * otherwise <code>null</code>.
+     */
+    private IExpr stepsToLimit;
+
+    /** The number of steps taken since {@link #setUp()}. */
+    private int stepsTaken;
+
     public ExprIterator(final ISymbol symbol, final IExpr originalStart,
         final IExpr originalMaxCount, final IExpr originalStep, boolean numericMode,
         final EvalEngine engine) {
@@ -229,6 +239,18 @@ public class Iterator {
       } else {
         if (step.isZero()) {
           throw NoEvalException.CONST;
+        }
+        if (stepsToLimit != null) {
+          // the limits must not be compared or evaluated with the local value of the variable:
+          // only a number of steps from the limits outside decides the iteration
+          if (!stepsToLimit.isReal()) {
+            throw NoEvalException.CONST;
+          }
+          IExpr stepsLeft = stepsToLimit.subtract(F.ZZ(stepsTaken));
+          if (stepsLeft.isRational()) {
+            return !stepsLeft.isNegative();
+          }
+          return reachesLimit(stepsLeft, stepsLeft.evalf());
         }
         if (step.isReal()) {
           if (step.isNegative()) {
@@ -318,6 +340,7 @@ public class Iterator {
         count = ((IAST) maxCounterOrList).get(maxCounterOrListIndex++);
       } else {
         count = evalEngine.evaluate(count.plus(step));
+        stepsTaken++;
       }
       return temp;
     }
@@ -359,6 +382,8 @@ public class Iterator {
           }
         }
       }
+      stepsTaken = 0;
+      stepsToLimit = null;
       if (maxCounterOrList.isList()) {
         if (maxCounterOrListIndex < maxCounterOrList.size()) {
           count = maxCounterOrList.getAt(maxCounterOrListIndex++);
@@ -367,6 +392,18 @@ public class Iterator {
         }
       } else {
         count = lowerLimit;
+        if (variable != null && !(lowerLimit.isFree(variable) && maxCounterOrList.isFree(variable)
+            && step.isFree(variable))) {
+          // {x, x, x} has one step; {j, 1, j} an unknown number of them
+          stepsToLimit = evalEngine
+              .evaluate(Divide(Subtract(maxCounterOrList, lowerLimit), step));
+          if (!lowerLimit.isFree(variable)
+              && !(lowerLimit.equals(variable) && stepsToLimit.isZero())) {
+            // {x, x, x+2} or {x, x+1, x+1} would give x a value with x in it, which never ends;
+            // only {x, x, x} keeps x as it is
+            stepsToLimit = S.Indeterminate;
+          }
+        }
       }
       if (variable != null) {
         local.start(variable != count ? count : null);
