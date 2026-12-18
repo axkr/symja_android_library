@@ -7883,6 +7883,15 @@ public class S {
   public final static IBuiltInSymbol Decrement = S.initFinalSymbol("Decrement", ID.Decrement);
 
   /**
+   * Decrypt(x) - TODO describe `Decrypt`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Decrypt.md">Decrypt
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol Decrypt = S.initFinalSymbol("Decrypt", ID.Decrypt);
+
+  /**
    * DedekindEta(x) - TODO describe `DedekindEta`.
    * 
    * @see <a href=
@@ -8512,6 +8521,16 @@ public class S {
    */
   public final static IBuiltInSymbol DiffusionPDETerm =
       S.initFinalSymbol("DiffusionPDETerm", ID.DiffusionPDETerm);
+
+  /**
+   * DigitalSignature(x) - TODO describe `DigitalSignature`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/DigitalSignature.md">DigitalSignature
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol DigitalSignature =
+      S.initFinalSymbol("DigitalSignature", ID.DigitalSignature);
 
   /**
    * DigitBlock(x) - TODO describe `DigitBlock`.
@@ -10222,6 +10241,25 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol Enclose = S.initFinalSymbol("Enclose", ID.Enclose);
+
+  /**
+   * Encrypt(x) - TODO describe `Encrypt`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/Encrypt.md">Encrypt
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol Encrypt = S.initFinalSymbol("Encrypt", ID.Encrypt);
+
+  /**
+   * EncryptedObject(x) - TODO describe `EncryptedObject`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/EncryptedObject.md">EncryptedObject
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol EncryptedObject =
+      S.initFinalSymbol("EncryptedObject", ID.EncryptedObject);
 
   /**
    * End( ) - end a context definition started with `Begin`
@@ -13355,6 +13393,16 @@ public class S {
   public final static IBuiltInSymbol GeneralizedLinearModelFit =
       S.initFinalSymbol("GeneralizedLinearModelFit", ID.GeneralizedLinearModelFit);
 
+  /**
+   * GenerateAsymmetricKeyPair(x) - TODO describe `GenerateAsymmetricKeyPair`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GenerateAsymmetricKeyPair.md">GenerateAsymmetricKeyPair
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol GenerateAsymmetricKeyPair =
+      S.initFinalSymbol("GenerateAsymmetricKeyPair", ID.GenerateAsymmetricKeyPair);
+
   public final static IBuiltInSymbol GenerateConditions =
       S.initFinalSymbol("GenerateConditions", ID.GenerateConditions);
 
@@ -13378,6 +13426,16 @@ public class S {
   public final static IBuiltInSymbol GeneratedAssetLocation =
       S.initFinalSymbol("GeneratedAssetLocation", ID.GeneratedAssetLocation);
 
+  /**
+   * GenerateDigitalSignature(x) - TODO describe `GenerateDigitalSignature`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GenerateDigitalSignature.md">GenerateDigitalSignature
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol GenerateDigitalSignature =
+      S.initFinalSymbol("GenerateDigitalSignature", ID.GenerateDigitalSignature);
+
   public final static IBuiltInSymbol GeneratedParameters =
       S.initFinalSymbol("GeneratedParameters", ID.GeneratedParameters);
 
@@ -13390,6 +13448,16 @@ public class S {
    */
   public final static IBuiltInSymbol GeneratedQuantityMagnitudes =
       S.initFinalSymbol("GeneratedQuantityMagnitudes", ID.GeneratedQuantityMagnitudes);
+
+  /**
+   * GenerateSymmetricKey(x) - TODO describe `GenerateSymmetricKey`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GenerateSymmetricKey.md">GenerateSymmetricKey
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol GenerateSymmetricKey =
+      S.initFinalSymbol("GenerateSymmetricKey", ID.GenerateSymmetricKey);
 
   public final static IBuiltInSymbol GeneratingFunction =
       S.initFinalSymbol("GeneratingFunction", ID.GeneratingFunction);
@@ -26004,6 +26072,15 @@ public class S {
   public final static IBuiltInSymbol Prism = S.initFinalSymbol("Prism", ID.Prism);
 
   /**
+   * PrivateKey(x) - TODO describe `PrivateKey`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PrivateKey.md">PrivateKey
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PrivateKey = S.initFinalSymbol("PrivateKey", ID.PrivateKey);
+
+  /**
    * Probability(pure-function, data-set) - returns the probability of the `pure-function` for the
    * given `data-set`.
    * 
@@ -26250,6 +26327,15 @@ public class S {
    */
   public final static IBuiltInSymbol PseudoInverse =
       S.initFinalSymbol("PseudoInverse", ID.PseudoInverse);
+
+  /**
+   * PublicKey(x) - TODO describe `PublicKey`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/PublicKey.md">PublicKey
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol PublicKey = S.initFinalSymbol("PublicKey", ID.PublicKey);
 
   /**
    * PunctuationCharacter(x) - TODO describe `PunctuationCharacter`.
@@ -31671,6 +31757,16 @@ public class S {
       S.initFinalSymbol("SymmetricGroup", ID.SymmetricGroup);
 
   /**
+   * SymmetricKey(x) - TODO describe `SymmetricKey`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SymmetricKey.md">SymmetricKey
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SymmetricKey =
+      S.initFinalSymbol("SymmetricKey", ID.SymmetricKey);
+
+  /**
    * SymmetricMatrixQ(m) - returns `True` if `m` is a symmetric matrix.
    * 
    * @see <a href=
@@ -31789,6 +31885,46 @@ public class S {
    */
   public final static IBuiltInSymbol SystemsModelDelay =
       S.initFinalSymbol("SystemsModelDelay", ID.SystemsModelDelay);
+
+  /**
+   * SystemsModelFeedbackConnect(x) - TODO describe `SystemsModelFeedbackConnect`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelFeedbackConnect.md">SystemsModelFeedbackConnect
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelFeedbackConnect =
+      S.initFinalSymbol("SystemsModelFeedbackConnect", ID.SystemsModelFeedbackConnect);
+
+  /**
+   * SystemsModelParallelConnect(x) - TODO describe `SystemsModelParallelConnect`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelParallelConnect.md">SystemsModelParallelConnect
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelParallelConnect =
+      S.initFinalSymbol("SystemsModelParallelConnect", ID.SystemsModelParallelConnect);
+
+  /**
+   * SystemsModelSeriesConnect(x) - TODO describe `SystemsModelSeriesConnect`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelSeriesConnect.md">SystemsModelSeriesConnect
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelSeriesConnect =
+      S.initFinalSymbol("SystemsModelSeriesConnect", ID.SystemsModelSeriesConnect);
+
+  /**
+   * SystemsModelSimplify(x) - TODO describe `SystemsModelSimplify`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SystemsModelSimplify.md">SystemsModelSimplify
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SystemsModelSimplify =
+      S.initFinalSymbol("SystemsModelSimplify", ID.SystemsModelSimplify);
 
   /**
    * Table(expr, {i, n}) - evaluates `expr` with `i` ranging from `1` to `n`, returning a list of
@@ -34704,6 +34840,16 @@ public class S {
    */
   public final static IBuiltInSymbol VerificationTest =
       S.initFinalSymbol("VerificationTest", ID.VerificationTest);
+
+  /**
+   * VerifyDigitalSignature(x) - TODO describe `VerifyDigitalSignature`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/VerifyDigitalSignature.md">VerifyDigitalSignature
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol VerifyDigitalSignature =
+      S.initFinalSymbol("VerifyDigitalSignature", ID.VerifyDigitalSignature);
 
   /**
    * VerifySolutions(x) - TODO describe `VerifySolutions`.
