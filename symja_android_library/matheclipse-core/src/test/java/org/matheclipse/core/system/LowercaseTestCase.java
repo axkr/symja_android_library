@@ -81,6 +81,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testAbs() {
+    // the absolute value keeps the 30 digits of a WorkingPrecision result, also in an input with a
+    // machine number
+    check("Abs(x /. FindRoot(x^2 + 3*x - 1, {x, -3.0}, WorkingPrecision -> 30))", //
+        "3.30277563773199464655961063374");
+    check("Length(First(RealDigits(x /. FindRoot(x^2 + 3*x - 1, {x, -3.0}, WorkingPrecision -> 30))))", //
+        "30");
     check("Abs((0.5)^z)", //
         "0.5^Re(z)");
     check("Abs(2^z*Log(2*z))", //
@@ -3719,6 +3725,24 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCoefficientList() {
+    // padded with zeros or truncated to the dimensions
+    check("CoefficientList(3 - y + 4*y^3, y, 6)", //
+        "{3,-1,0,4,0,0}");
+    check("CoefficientList(3 - y + 4*y^3, y, {2})", //
+        "{3,-1}");
+    check("CoefficientList(1 + 5*y + 7*y*z^2, {y, z}, {2, 4})", //
+        "{{1,0,0,0},{5,0,7,0}}");
+    // one number for all variables
+    check("CoefficientList(2 + y*z, {y, z}, 3)", //
+        "{{2,0,0},{0,1,0},{0,0,0}}");
+    check("CoefficientList(1 + y, y, -2)", //
+        "CoefficientList(1+y,y,-2)");
+    check("CoefficientList(1 + y, {y, z}, {2})", //
+        "CoefficientList(1+y,{y,z},{2})");
+    check("CoefficientList(1 + y, y, 2.0)", //
+        "CoefficientList(1+y,y,2.0)");
+    check("CoefficientList(1 + y, {y, z}, {300, 300})", //
+        "CoefficientList(1+y,{y,z},{300,300})");
     check("CoefficientList(Series(0, {x, 0, 9}), x)", //
         "{}");
     check("CoefficientList(Series(2*x, {x, 0, 9}), x)", //
@@ -46246,6 +46270,27 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Indeterminate");
     check("$x=3;Which($x < 0, -1, $x > 0, 1, True, Indeterminate)", //
         "1");
+  }
+
+  @Test
+  public void testUntil() {
+    // the body comes first, then the test
+    check("i = 0; Until(i > 3, i++); i", //
+        "4");
+    check("i = 10; Until(i > 3, i++); i", //
+        "11");
+    check("i = 0; Until(i >= 2, i++)", //
+        "");
+    check("m = 0; Until(m > 5, m++; If(m == 3, Break())); m", //
+        "3");
+    check("m = 0; s = {}; Until(m > 4, m++; If(OddQ(m), Continue()); AppendTo(s, m)); s", //
+        "{2,4}");
+    check("g() := (Until(False, Return(7)); 8); g()", //
+        "7");
+    check("k = 0; Until((k++) >= 3); k", //
+        "4");
+    check("Until()", //
+        "Until()");
   }
 
   @Test

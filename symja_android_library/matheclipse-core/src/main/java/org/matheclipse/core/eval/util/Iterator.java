@@ -1614,6 +1614,62 @@ public class Iterator {
   }
 
   /**
+   * Test if an iterator <code>{h, {v1, v2, ...}}</code> of <code>ast</code>, behind its first
+   * argument, takes a list or an association as a value. A function of such an iterator variable
+   * can't be evaluated with a symbol for the variable: <code>{5,7} - h</code> threads over the list
+   * <code>{5,7}</code>, and a list value of <code>h</code> substituted afterwards gives a nested
+   * list.
+   *
+   * @param ast a call like <code>Sum(f, iter1, iter2, ...)</code>
+   */
+  public static boolean hasListValues(final IAST ast) {
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr spec = ast.get(i);
+      if (spec.isList2() && spec.second().isList()
+          && ((IAST) spec.second()).exists(v -> v.isList() || v.isAssociation())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * <code>ast</code> with the evaluated values of its iterators <code>{h, values}</code> whose
+   * <code>values</code> isn't written as a list but evaluates to one, like <code>{h, vals}</code>
+   * with <code>vals = {{1,0}, {0,1}}</code>, so that {@link #hasListValues(IAST)} sees them. A
+   * value which depends on another iterator variable is left alone.
+   *
+   * @return <code>ast</code> if no value was evaluated to a list
+   */
+  public static IAST withEvaluatedValueLists(final IAST ast, EvalEngine engine) {
+    IASTMutable result = F.NIL;
+    IAST variables = null;
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr spec = ast.get(i);
+      if (!spec.isList2() || spec.second().isList() || spec.second().isNumber()
+          || !spec.first().isVariable()) {
+        continue;
+      }
+      if (variables == null) {
+        variables = iteratorVariables(ast, ast.size());
+      }
+      final IAST iteratorVariables = variables;
+      // exists() compares the arguments only, contains() also matches the head List
+      if (!spec.second().isFree(x -> iteratorVariables.exists(v -> v.equals(x)), true)) {
+        continue;
+      }
+      IExpr values = engine.evaluate(spec.second());
+      if (values.isList()) {
+        if (result.isNIL()) {
+          result = ast.copy();
+        }
+        result.set(i, F.list(spec.first(), values));
+      }
+    }
+    return result.orElse(ast);
+  }
+
+  /**
    * The variables of the iterator specifications <code>ast.get(2), ..., ast.get(end - 1)</code>.
    *
    * @param ast <code>head(body, spec1, spec2, ...)</code>

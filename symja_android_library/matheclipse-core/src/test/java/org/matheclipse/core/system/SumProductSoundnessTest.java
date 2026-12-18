@@ -143,6 +143,25 @@ public class SumProductSoundnessTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testListValuedIterator() {
+    // a list value of the iterator variable isn't substituted into a summand evaluated with a
+    // symbol: {3,4}-v would thread into {3-v,4-v}
+    check("Sum(g({3, 4} - v), {v, {{1, 2}, {2, 1}}})", //
+        "g({1,3})+g({2,2})");
+    check("Sum(Total({3, 4} * v), {v, {{1, 2}, {2, 1}}})", //
+        "21");
+    check("Sum({j, 2*j} - v, {j, 1, 3}, {v, {{1, 0}, {0, 1}}})", //
+        "{9,21}");
+    check("Product(h({2, 5} - v), {v, {{1, 1}, {0, 2}}})", //
+        "h({1,4})*h({2,3})");
+    // the values held by a symbol or computed by a function
+    check("vs = {{1, 2}, {2, 1}}; Product(h({2, 5} - v), {v, vs})", //
+        "h({0,4})*h({1,3})");
+    check("Product(h({2, 5} - v), {v, Table({k, 1}, {k, 2})})", //
+        "h({0,4})*h({1,4})");
+  }
+
+  @Test
   public void testFunctionListParameterInSummand() {
     // the parameter list {p} of a pure function in the summand stays a list while the summand is
     // evaluated with renamed symbols

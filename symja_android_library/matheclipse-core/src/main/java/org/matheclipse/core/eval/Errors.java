@@ -354,6 +354,7 @@ public class Errors {
       "fdup", "Duplicate parameter `1` found in `2`.", //
       "fdguess", "Form of start specification `1` supports only one start value for a variable.",
       "fdss", "Search specification `1` should be a list with 1 to 3 elements.", //
+      "fdssnv", "Search specification `1` without variables should be a list with 1 to 5 elements.", //
       "femdmval", "Input value `1` lies outside the range of data in the interpolating function.", //
       "fftl", "Argument `1` is not a non-empty list or rectangular array of numeric quantities.", //
       "filetype",
@@ -839,6 +840,7 @@ public class Errors {
       "munfl",
       "`1` is too small to represent as a normalized machine number; precision may be lost.", //
       "ovls", "Value of option `1` must be True, False or All.", //
+      "pad1", "Padding `1` for `2` is not a non-negative machine integer.", //
       "padlevel",
       "The padding specification `1` involves `2` levels; the list `3` has only `4` level.", //
       "pair", "Argument `1` is expected to be a pair, a list of pairs or an Interval object.", //

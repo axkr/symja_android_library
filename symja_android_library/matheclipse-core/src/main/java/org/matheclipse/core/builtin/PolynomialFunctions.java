@@ -1196,6 +1196,18 @@ public class PolynomialFunctions {
       if (ast.arg1().isList()) {
         return arg1.mapThread(ast, 1);
       }
+      if (ast.argSize() == 3 && !ast.arg3().isRuleAST()) {
+        // CoefficientList(poly, vars, dims) padded with zeros or truncated to the dimensions
+        int[] dims = dimensions(ast, engine);
+        if (dims == null) {
+          return F.NIL;
+        }
+        IExpr coefficients = engine.evaluate(F.CoefficientList(arg1, ast.arg2()));
+        if (!coefficients.isList()) {
+          return F.NIL;
+        }
+        return fitDimensions(coefficients, dims, 0);
+      }
       IExpr modulusResult = evaluateModulus(ast, engine);
       if (modulusResult != null) {
         return modulusResult;
@@ -1234,6 +1246,59 @@ public class PolynomialFunctions {
         Errors.printMessage(S.CoefficientList, "poly", F.list(arg1), engine);
       }
       return ASTSeriesData.coefficientList(expr, list);
+    }
+
+    /**
+     * The dimensions of <code>CoefficientList(poly, vars, dims)</code>: a non-negative integer
+     * <code>n</code> for each variable, or one <code>{n1, n2, ...}</code> for each.
+     *
+     * @return <code>null</code> if <code>dims</code> doesn't give them; a message is printed
+     */
+    private static int[] dimensions(IAST ast, EvalEngine engine) {
+      final IAST variables = ast.arg2().makeList();
+      final IExpr spec = ast.arg3();
+      final int count = variables.argSize();
+      if (spec.isList() && spec.argSize() != count) {
+        // `1` and `2` must have the same length.
+        Errors.printMessage(S.CoefficientList, "idim", F.list(spec, ast.arg2()), engine);
+        return null;
+      }
+      int[] dims = new int[count];
+      long entries = 1L;
+      for (int i = 0; i < count; i++) {
+        IExpr dim = spec.isList() ? spec.getAt(i + 1) : spec;
+        int n = dim.isInteger() ? dim.toIntDefault() : -1;
+        if (n < 0) {
+          // Padding `1` for `2` is not a non-negative machine integer.
+          Errors.printMessage(S.CoefficientList, "pad1", F.list(dim, S.CoefficientList), engine);
+          return null;
+        }
+        dims[i] = n;
+        entries = n == 0 ? 0L : Math.min(entries * n, Integer.MAX_VALUE + 1L);
+      }
+      if (entries > Config.MAX_AST_SIZE) {
+        // the padded array would have more entries than an expression may have
+        ASTElementLimitExceeded.throwIt(entries);
+      }
+      return dims;
+    }
+
+    /**
+     * The nested coefficient list <code>coefficients</code> from <code>level</code> on, padded with
+     * zeros or truncated to the dimensions <code>dims</code>.
+     */
+    private static IExpr fitDimensions(IExpr coefficients, int[] dims, int level) {
+      if (level == dims.length) {
+        return coefficients;
+      }
+      final IAST list = coefficients.isList() ? (IAST) coefficients : F.CEmptyList;
+      final boolean last = level + 1 == dims.length;
+      IASTAppendable result = F.ListAlloc(dims[level]);
+      for (int i = 1; i <= dims[level]; i++) {
+        IExpr element = i < list.size() ? list.get(i) : (last ? F.C0 : F.CEmptyList);
+        result.append(fitDimensions(element, dims, level + 1));
+      }
+      return result;
     }
 
     /**

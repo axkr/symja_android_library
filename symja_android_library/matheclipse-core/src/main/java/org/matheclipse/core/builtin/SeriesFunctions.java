@@ -3968,23 +3968,28 @@ public class SeriesFunctions {
       }
       if (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isPositive()
           && !expr.base().isNumber()) {
-        int exponent = expr.exponent().toIntDefault();
-        if (exponent > 0) {
-          // repeated squaring
-          GenPolynomial<BigRational> base =
-              truncatedPolynomial(expr.base(), jas, orders, size, engine);
+        // repeated squaring over the bits of the exponent, also of one beyond the long range:
+        // (1-x)^(10^10) truncated at x^3 has four terms
+        final java.math.BigInteger exponent = ((IInteger) expr.exponent()).toBigNumerator();
+        GenPolynomial<BigRational> base =
+            truncatedPolynomial(expr.base(), jas, orders, size, engine);
+        final BigRational constant = base.coefficient(base.ring.evzero);
+        // the constant term c^e has at least e bits unless c is 0 or a unit: beyond the bit limit
+        // the expansion below reports the overflow without squaring numbers of that size first
+        if (constant.isZERO() || constant.abs().isONE()
+            || exponent.compareTo(java.math.BigInteger.valueOf(Config.MAX_BIT_LENGTH)) <= 0) {
           GenPolynomial<BigRational> result = null;
-          while (true) {
-            if ((exponent & 1) != 0) {
+          final int bits = exponent.bitLength();
+          for (int bit = 0; bit < bits; bit++) {
+            if (exponent.testBit(bit)) {
               result = result == null ? base : truncate(result.multiply(base), orders, size);
             }
-            exponent >>= 1;
-            if (exponent == 0) {
-              return result;
+            if (bit + 1 < bits) {
+              base = truncate(base.multiply(base), orders, size);
             }
-            base = truncate(base.multiply(base), orders, size);
             engine.checkTimeLimit();
           }
+          return result;
         }
       }
       GenPolynomial<BigRational> poly = jas.expr2JAS(expr, false);

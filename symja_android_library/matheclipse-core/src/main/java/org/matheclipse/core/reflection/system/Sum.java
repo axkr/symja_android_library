@@ -943,6 +943,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
     if (ast.size() <= 2 || !hasNumericIterators(ast)) {
       return false;
     }
+    if (Iterator.hasListValues(ast)) {
+      // {5,7} - h with a symbol h isn't {5,7} - {1,0} with h = {1,0}
+      return true;
+    }
     final IExpr summand = ast.arg1();
     if (!summand.isFree(Sum::isStructuralCall, false)) {
       // evaluated with symbolic iterator variables the result is wrong, a long range is slow

@@ -8,6 +8,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 
@@ -214,24 +215,11 @@ public final class TruncatedPowerSeries {
       return result;
     }
     if (poly.isPower() && poly.exponent().isInteger() && poly.exponent().isPositive()) {
-      int e = poly.exponent().toIntDefault();
-      if (e > 0) {
-        IRational[] base = truncatedCoefficients(poly.base(), x, top, engine);
-        if (base == null) {
-          return null;
-        }
-        IRational[] result = null;
-        while (true) {
-          if ((e & 1) == 1) {
-            result = result == null ? base : multiplyTruncated(result, base, top, engine);
-          }
-          e >>= 1;
-          if (e == 0) {
-            return result;
-          }
-          base = multiplyTruncated(base, base, top, engine);
-        }
+      IRational[] base = truncatedCoefficients(poly.base(), x, top, engine);
+      if (base == null) {
+        return null;
       }
+      return powerTruncated(base, ((IInteger) poly.exponent()).toBigNumerator(), top, engine);
     }
     if (termEstimate(poly, x) > MAX_DIVISION_TERMS) {
       return null;
@@ -327,37 +315,46 @@ public final class TruncatedPowerSeries {
       return result;
     }
     if (f.isPower() && f.exponent().isInteger() && !f.base().isFree(x)) {
-      int e = f.exponent().toIntDefault();
-      if (e == Integer.MIN_VALUE || e == 0) {
+      final java.math.BigInteger e = ((IInteger) f.exponent()).toBigNumerator();
+      if (e.signum() == 0) {
         return null;
       }
       IRational[] base = truncatedSeries(f.base(), x, top, engine);
       if (base == null) {
         return null;
       }
-      if (e < 0) {
+      if (e.signum() < 0) {
         base = inverseTruncated(base, top, engine);
         if (base == null) {
           return null;
         }
-        e = -e;
       }
-      IRational[] result = null;
-      while (true) {
-        if ((e & 1) == 1) {
-          result = result == null ? base : multiplyTruncated(result, base, top, engine);
-        }
-        e >>= 1;
-        if (e == 0) {
-          return result;
-        }
-        base = multiplyTruncated(base, base, top, engine);
-      }
+      return powerTruncated(base, e.abs(), top, engine);
     }
     if (f.isFree(x) || f.equals(x)) {
       return truncatedCoefficients(f, x, top, engine);
     }
     return null;
+  }
+
+  /**
+   * The coefficients of <code>a^e</code> up to the degree <code>top</code> for a positive
+   * exponent <code>e</code> of any size, by repeated squaring over its bits.
+   */
+  private static IRational[] powerTruncated(IRational[] a, java.math.BigInteger e, int top,
+      EvalEngine engine) {
+    IRational[] base = a;
+    IRational[] result = null;
+    final int bits = e.bitLength();
+    for (int bit = 0; bit < bits; bit++) {
+      if (e.testBit(bit)) {
+        result = result == null ? base : multiplyTruncated(result, base, top, engine);
+      }
+      if (bit + 1 < bits) {
+        base = multiplyTruncated(base, base, top, engine);
+      }
+    }
+    return result;
   }
 
   /**
@@ -479,16 +476,29 @@ public final class TruncatedPowerSeries {
       }
       return min;
     }
-    if (poly.isPower() && poly.exponent().isInteger()) {
-      int e = poly.exponent().toIntDefault();
+    if (poly.isPower() && poly.exponent().isInteger() && !poly.exponent().isNegative()) {
       int order = lowerOrder(poly.base(), x);
-      if (e < 0 || order < 0) {
-        return -1;
-      }
-      long product = (long) e * order;
-      return product > Integer.MAX_VALUE ? -1 : (int) product;
+      return powerOrder(order, (IInteger) poly.exponent());
     }
     return -1;
+  }
+
+  /**
+   * The order <code>e*order</code> of a power with the non-negative exponent <code>e</code> of a
+   * base of the order <code>order</code>; <code>-1</code> if the base order is unknown or the
+   * product is beyond the int range. A base of order <code>0</code> gives <code>0</code> for an
+   * exponent of any size.
+   */
+  private static int powerOrder(int order, IInteger e) {
+    if (order <= 0) {
+      return order;
+    }
+    long exponent = e.toLongDefault();
+    if (exponent < 0L || exponent > Integer.MAX_VALUE) {
+      return -1;
+    }
+    long product = exponent * order;
+    return product > Integer.MAX_VALUE ? -1 : (int) product;
   }
 
   /**
@@ -512,13 +522,8 @@ public final class TruncatedPowerSeries {
       return sum > Integer.MAX_VALUE ? -1 : (int) sum;
     }
     if (poly.isPower() && poly.exponent().isInteger() && poly.exponent().isPositive()) {
-      int e = poly.exponent().toIntDefault();
       int order = exactOrder(poly.base(), x, engine);
-      if (e < 0 || order < 0) {
-        return -1;
-      }
-      long product = (long) e * order;
-      return product > Integer.MAX_VALUE ? -1 : (int) product;
+      return powerOrder(order, (IInteger) poly.exponent());
     }
     IExpr atZero = engine.evaluate(F.subst(poly, x, F.C0));
     return atZero.isNumber() && !atZero.isZero() ? 0 : -1;

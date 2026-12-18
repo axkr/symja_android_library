@@ -642,6 +642,11 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSeriesCoefficient() {
+    // powers with exponents beyond the int range, truncated at the requested degree
+    check("SeriesCoefficient((1 + t)^(10^12)*(1 - t^3)^(10^9), {t, 0, 4})", //
+        "41666666666416666666667123999999999750000000000");
+    check("SeriesCoefficient(1/((1 - t)^(10^12)*(1 + t^2)^(10^9)), {t, 0, 3})", //
+        "166666666667165666666667000000000000");
     // the products and powers of a polynomial are truncated at the requested degree
     check("SeriesCoefficient(Product((1 - x^j)^(25*j), {j, 1, 25}), {x, 0, 9})", //
         "-13225");

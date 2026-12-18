@@ -7241,18 +7241,26 @@ public class EvalEngine implements Serializable {
   }
 
   /**
-   * Pre-evaluate each argument of the <code>ast</code>, see
+   * Pre-evaluate each argument of the <code>held</code> call, see
    * {@link #preevalForwardBackwardAST(IAST, int)}.
    *
-   * @param ast the abstract syntax tree (AST) for which the pre-evaluation should be done
+   * @param held the abstract syntax tree (AST) for which the pre-evaluation should be done
    * @param offset number of the argument, there the pre-evaluation should start
    * @param iteratorVariablesOnly if <code>true</code> only the variables of the iterators
    *        <code>ast.get(2), ast.get(3),...</code> are substituted with dummy variables, and the
    *        arguments are evaluated completely - the summand of a symbolic sum is evaluated with the
    *        values of the other symbols
    */
-  public @AllowNIL IAST preevalForwardBackwardAST(final IAST ast, int offset,
+  public @AllowNIL IAST preevalForwardBackwardAST(final IAST held, int offset,
       boolean iteratorVariablesOnly) {
+    // the value lists of the iterators first: whether they hold lists decides how the summand is
+    // evaluated
+    final IAST ast = org.matheclipse.core.eval.util.Iterator.withEvaluatedValueLists(held, this);
+    if (org.matheclipse.core.eval.util.Iterator.hasListValues(ast)) {
+      // a symbolic iterator variable stands for a scalar: {5,7}-h threads into {5-h,7-h}, which
+      // is wrong for the values of {h, {{1,0}, {0,1}}}, so the terms are evaluated one by one
+      return ast;
+    }
     IASTMutable preevaled = F.NIL;
     IASTAppendable iteratorVariables = null;
     if (iteratorVariablesOnly) {

@@ -733,7 +733,9 @@ public class ApfloatNum implements INum {
   @Override
   public ApfloatNum abs() {
     // CPD-OFF numeric special-function dispatch per number type
-    return sameSignificance(h().abs(fApfloat), ApfloatMath::abs);
+    // not through h(), as for negate(): the absolute value keeps the digits, a helper of a lower
+    // engine precision - a machine literal in the input sets one - cut 40 digits to 16
+    return sameSignificance(ApfloatMath.abs(fApfloat), ApfloatMath::abs);
   }
 
   /** {@inheritDoc} */

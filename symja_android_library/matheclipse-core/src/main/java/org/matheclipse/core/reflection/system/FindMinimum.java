@@ -1766,6 +1766,11 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         Errors.printMessage(head, "fdss", F.List(entry), engine);
         return null;
       }
+      if (!entry.isList() && entry.isNumericFunction(true)) {
+        // Search specification `1` without variables should be a list with 1 to 5 elements.
+        Errors.printMessage(head, "fdssnv", F.List(entry), engine);
+        return null;
+      }
       if (!variable.isVariable() || variable.isBuiltInSymbol()) {
         // `1` is not a valid variable.
         Errors.printMessage(head, "ivar", F.List(variable), engine);
@@ -1807,6 +1812,13 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
             || ((spec.argSize() == 3 || spec.argSize() == 5) && Double.isNaN(secondStart))) {
           // Search specification `1` should be a list with 1 to 3 elements.
           Errors.printMessage(head, "fdss", F.List(entry), engine);
+          return null;
+        }
+      }
+      for (VariableSpec previous : specs) {
+        if (previous.variable.equals(variable)) {
+          // Duplicate parameter `1` found in `2`.
+          Errors.printMessage(head, "fdup", F.List(variable, entries), engine);
           return null;
         }
       }
@@ -2921,6 +2933,21 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   @Override
   public int[] expectedArgSize(IAST ast) {
     return IFunctionEvaluator.ARGS_2_INFINITY;
+  }
+
+  /**
+   * The variables of the start specifications are local to the call, also for the refinement with
+   * <code>WorkingPrecision</code>: <code>x = 7; FindMinimum(f, {x, 1.0})</code> searches in
+   * <code>x</code> and not in its value.
+   */
+  @Override
+  public boolean localIterators() {
+    return true;
+  }
+
+  @Override
+  protected IAST localVariables(IAST held) {
+    return FindRoot.startVariables(held);
   }
 
   @Override
