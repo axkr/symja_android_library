@@ -136,6 +136,10 @@ public class XlsxReader implements DataReader<XlsxReadOptions> {
     }
   }
 
+  /**
+   * Whether the cell holds nothing, <code>null</code> if that is undecided. The number 0 and the
+   * boolean false are values: taken for blank they would cut off the table.
+   */
   private Boolean isBlank(Cell cell) {
     switch (cell.getCellType()) {
       case STRING:
@@ -144,17 +148,12 @@ public class XlsxReader implements DataReader<XlsxReadOptions> {
         }
         break;
       case NUMERIC:
-        if (DateUtil.isCellDateFormatted(cell)
-            ? cell.getDateCellValue() != null
-            : cell.getNumericCellValue() != 0) {
+        if (!DateUtil.isCellDateFormatted(cell) || cell.getDateCellValue() != null) {
           return false;
         }
         break;
       case BOOLEAN:
-        if (cell.getBooleanCellValue()) {
-          return false;
-        }
-        break;
+        return false;
       case BLANK:
         return true;
       default:
@@ -215,11 +214,25 @@ public class XlsxReader implements DataReader<XlsxReadOptions> {
   private TableRange findRowArea(Row row) {
     int col1 = -1;
     int col2 = -1;
+    // first of the undecided cells directly before the current one: the empty name above a column of
+    // row names belongs to the table
+    int undecided = -1;
+    int lastColumn = -1;
     for (Cell cell : row) {
       Boolean blank = isBlank(cell);
+      if (cell.getColumnIndex() != lastColumn + 1) {
+        undecided = -1;
+      }
+      lastColumn = cell.getColumnIndex();
       if (col1 < 0 && Boolean.FALSE.equals(blank)) {
-        col1 = cell.getColumnIndex();
-        col2 = col1;
+        col2 = cell.getColumnIndex();
+        col1 = undecided >= 0 ? undecided : col2;
+      } else if (col1 < 0) {
+        if (blank != null) {
+          undecided = -1;
+        } else if (undecided < 0) {
+          undecided = lastColumn;
+        }
       } else if (col1 >= 0 && col2 >= col1) {
         if (Boolean.FALSE.equals(blank)) {
           col2 = cell.getColumnIndex();
@@ -253,7 +266,9 @@ public class XlsxReader implements DataReader<XlsxReadOptions> {
       Row row = sheet.getRow(rowNum);
       for (int colNum = 0; colNum < headerNames.size(); colNum++) {
         int excelColNum = colNum + tableArea.startColumn;
-        Cell cell = row.getCell(excelColNum, MissingCellPolicy.RETURN_BLANK_AS_NULL);
+        // a row without any cell needs not exist in the sheet
+        Cell cell =
+            row == null ? null : row.getCell(excelColNum, MissingCellPolicy.RETURN_BLANK_AS_NULL);
         Column<?> column = columns.get(colNum);
         String columnName = headerNames.get(colNum);
         if (cell != null) {

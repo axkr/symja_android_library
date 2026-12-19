@@ -168,8 +168,7 @@ public class ArchiveFunctions {
     }
 
     /**
-     * Read a binary format from the bytes of the file: a picture with the reader of
-     * <code>matheclipse-image</code>, a workbook with the one of <code>matheclipse-dataset</code>.
+     * Read a binary format from the bytes of the file.
      *
      * @return <code>$Failed</code> with a message if there is no reader for the format or the file
      *         isn't of this format
@@ -179,26 +178,35 @@ public class ArchiveFunctions {
       if (format == Extension.WXF) {
         return importWXF(Files.readAllBytes(file), S.Import, engine);
       }
-      IExpr result = F.NIL;
-      try (InputStream inputStream = Files.newInputStream(file)) {
-        if (format == Extension.XLSX) {
-          TableFormatIO tableFormatIO = TableFormatIO.get();
-          if (tableFormatIO != null && tableFormatIO.canImport(format)) {
-            result = tableFormatIO.importTable(inputStream, format, F.NIL);
-          }
-        } else {
-          ImageFormatIO imageFormatIO = ImageFormatIO.get();
-          if (imageFormatIO != null && imageFormatIO.canImport(format)) {
-            result = imageFormatIO.importImage(inputStream, format);
-          }
-        }
-      }
+      IExpr result = readPictureOrWorkbook(file, format);
       if (result.isPresent()) {
         return result;
       }
       // Cannot import data as `1` format.
       Errors.printMessage(S.Import, "fmterr", F.list(F.stringx(format.toString())), engine);
       return S.$Failed;
+    }
+
+    /**
+     * Read a picture with the reader of <code>matheclipse-image</code> and a workbook with the one
+     * of <code>matheclipse-dataset</code>.
+     *
+     * @return {@link F#NIL} if the reader isn't installed or can't read the file
+     */
+    private static @AllowNIL IExpr readPictureOrWorkbook(Path file, Extension format)
+        throws IOException {
+      try (InputStream inputStream = Files.newInputStream(file)) {
+        if (format == Extension.XLSX) {
+          TableFormatIO tableFormatIO = TableFormatIO.get();
+          return tableFormatIO != null && tableFormatIO.canImport(format)
+              ? tableFormatIO.importTable(inputStream, format, F.NIL)
+              : F.NIL;
+        }
+        ImageFormatIO imageFormatIO = ImageFormatIO.get();
+        return imageFormatIO != null && imageFormatIO.canImport(format)
+            ? imageFormatIO.importImage(inputStream, format)
+            : F.NIL;
+      }
     }
 
     /**

@@ -1,6 +1,8 @@
 package org.matheclipse.dataset.io;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.Writer;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.expression.F;
@@ -35,7 +37,7 @@ public class TablesawFormatIO implements TableFormatIO {
 
   @Override
   public boolean canExport(Extension format) {
-    // XLSX is import only: the fork has an XlsxReader and no XlsxWriter
+    // the text formats; XLSX is binary and written by exportTable(OutputStream, ...)
     return format == Extension.CSV || format == Extension.TSV;
   }
 
@@ -95,6 +97,26 @@ public class TablesawFormatIO implements TableFormatIO {
       Errors.printMessage(S.Export, rex, org.matheclipse.core.eval.EvalEngine.get());
       return false;
     }
+  }
+
+  @Override
+  public boolean exportTable(OutputStream out, IExpr expr, Extension format) throws IOException {
+    if (format != Extension.XLSX) {
+      return false;
+    }
+    if (expr.isList() && expr.argSize() > 0 && ((IAST) expr).forAll(x -> x.isAssociation())) {
+      // the rows of a table with named columns, as Normal gives them for a Dataset
+      expr = ASTDataset.newListOfAssociations((IAST) expr);
+    }
+    if (expr instanceof ASTDataset) {
+      XlsxTableWriter.write(((ASTDataset) expr).toData(), out);
+      return true;
+    }
+    if (expr.isList()) {
+      XlsxTableWriter.write((IAST) expr, out);
+      return true;
+    }
+    return false;
   }
 
   private static IExpr newDataset(Table table) {

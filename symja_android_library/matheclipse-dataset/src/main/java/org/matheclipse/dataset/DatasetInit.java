@@ -25,8 +25,8 @@ import org.matheclipse.dataset.geo.CountryData;
  * <p>
  * Also installs {@link TableFormatIO}, through which <code>Import</code>,
  * <code>ImportString</code>, <code>Export</code> and <code>ExportString</code> in
- * <code>matheclipse-core</code> reach the CSV, TSV and XLSX readers and the CSV/TSV writer without
- * depending on this module.
+ * <code>matheclipse-core</code> reach the CSV, TSV and XLSX readers and writers without depending
+ * on this module.
  *
  * <p>
  * The <i>built-in symbols</i> registered here need the file system, so they stay behind the
@@ -42,7 +42,7 @@ import org.matheclipse.dataset.geo.CountryData;
 public class DatasetInit {
 
   public static void init() {
-    // the CSV, TSV and XLSX readers and the CSV/TSV writer that Import, ImportString, Export and
+    // the CSV, TSV and XLSX readers and writers that Import, ImportString, Export and
     // ExportString reach through the interface in matheclipse-core. Installed unconditionally:
     // ImportString and ExportString work on strings and need no file system.
     TableFormatIO.install(new TablesawFormatIO());

@@ -1,6 +1,8 @@
 package org.matheclipse.core.io;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.Writer;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTDataset;
@@ -63,14 +65,26 @@ public interface TableFormatIO {
    * Write <code>expr</code> - a <code>Dataset</code> - as <code>format</code>.
    *
    * <p>
-   * A {@link Writer} rather than an <code>OutputStream</code>, unlike {@link ImageFormatIO}: every
-   * table format that can be written is text, and both call sites - <code>Export</code> with a
+   * A {@link Writer} rather than an <code>OutputStream</code>, unlike {@link ImageFormatIO}: the
+   * formats {@link #canExport(Extension)} names are text, and both call sites - <code>Export</code> with a
    * <code>FileWriter</code> and <code>ExportString</code> with a string writer - already have one.
    *
    * @return <code>false</code> if <code>expr</code> is not a <code>Dataset</code>, or writing
    *         failed
    */
   boolean exportTable(Writer writer, IExpr expr, Extension format, IAST options);
+
+  /**
+   * Write <code>expr</code> - a <code>Dataset</code> or a list of rows - as a binary
+   * <code>format</code>, which is <code>XLSX</code>. {@link #canExport(Extension)} is
+   * <code>false</code> for such a format.
+   *
+   * @return <code>false</code> if <code>expr</code> or <code>format</code> can't be written;
+   *         nothing has been written to <code>out</code> then
+   */
+  default boolean exportTable(OutputStream out, IExpr expr, Extension format) throws IOException {
+    return false;
+  }
 
   /** Install the reader/writer. Called from <code>org.matheclipse.dataset.DatasetInit</code>. */
   static void install(TableFormatIO tableFormatIO) {

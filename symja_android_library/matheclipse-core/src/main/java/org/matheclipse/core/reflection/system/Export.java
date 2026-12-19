@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -37,6 +38,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.ImageFormatIO;
 import org.matheclipse.core.io.ImageFormat;
+import org.matheclipse.core.io.TableFormatIO;
 
 /** Export some data from file system. */
 public class Export extends AbstractEvaluator {
@@ -96,6 +98,12 @@ public class Export extends AbstractEvaluator {
         } catch (IOException ioe) {
           return Errors.printMessage(S.Export, ioe, engine);
         }
+      }
+
+      if (format.equals(Extension.XLSX)) {
+        String formatName =
+            ast.size() == 4 ? ast.arg3().toString() : Extension.ofFilename(arg1.toString());
+        return exportWorkbook(arg1, Path.of(filename), arg2, formatName, engine);
       }
 
       ImageFormatIO imageFormatIO = ImageFormatIO.get();
@@ -186,6 +194,35 @@ public class Export extends AbstractEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * Write an XLSX workbook with the writer <code>matheclipse-dataset</code> installs. The file is
+   * written once the workbook is complete, so a failure leaves an existing file as it is.
+   *
+   * @param formatName the format as it was asked for; the older binary format <code>"XLS"</code> has
+   *        no writer
+   * @return <code>name</code>, or <code>$Failed</code> with a message
+   */
+  private static IExpr exportWorkbook(IExpr name, Path file, IExpr data, String formatName,
+      EvalEngine engine) {
+    try {
+      TableFormatIO tableFormatIO = TableFormatIO.get();
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      if (tableFormatIO != null && !formatName.equalsIgnoreCase("XLS")
+          && tableFormatIO.exportTable(out, data, Extension.XLSX)) {
+        Files.write(file, out.toByteArray());
+        return name;
+      }
+      // Cannot export data as `1` format.
+      Errors.printMessage(S.Export, "expfmt", F.list(F.stringx(formatName)), engine);
+    } catch (IOException ex) {
+      Errors.printMessage(S.Export, ex, engine);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      Errors.printMessage(S.Export, rex, engine);
+    }
+    return S.$Failed;
   }
 
   /**
