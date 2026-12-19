@@ -177,4 +177,22 @@ public class TimeSeriesTest extends ExprEvaluatorTestCase {
         + "Quantity(3,\"Days\")))", //
         "{{DateObject({2026,7,23},Day),p}}");
   }
+
+  @Test
+  public void testListPlotsOfTimeSeries() {
+    check("ser=TimeSeries({4,1,3},{{2,5,6}});Cases(ListLinePlot(ser),_Line,Infinity)", //
+        "{Line({{2,4},{5,1},{6,3}})}");
+    check("Head /@ {ListPlot(ser),ListStepPlot(ser),ListLogPlot(ser),DateListPlot(ser)}", //
+        "{Graphics,Graphics,Graphics,Graphics}");
+    // a data set for each path
+    check(
+        "Count(ListLinePlot(TemporalData({{4,1,3},{2,2,5}},{{2,5,6}})),_Line,Infinity)", //
+        "2");
+    check("Count(ListLinePlot({ser,TemporalData({{4,1,3},{2,2,5}},{{2,5,6}})}),_Line,Infinity)", //
+        "3");
+    // dates need a date axis
+    check("days=TimeSeries({4,1,3},{{{2021,3,1},{2021,4,1},{2021,5,1}}});"
+        + "Head /@ {ListLinePlot(days),DateListPlot(days),DateListPlot({days,days})}", //
+        "{ListLinePlot,Graphics,Graphics}");
+  }
 }

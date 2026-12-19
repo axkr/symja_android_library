@@ -81,6 +81,34 @@ public class ExportImportFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testExportRows() {
+    String csv = file("rows.csv");
+    check("Export(\"" + csv + "\", {{7, 8}, {9, \"u,v\"}})", //
+        csv);
+    check("Import(\"" + csv + "\", \"Text\") // InputForm", //
+        "\"\\\"7\\\",\\\"8\\\"\\n\\\"9\\\",\\\"u,v\\\"\\n\"");
+    // an expression which is no table leaves the file as it is
+    check("Head(Export(\"" + csv + "\", u+v))", //
+        "Export");
+    check("FileByteCount(\"" + csv + "\") > 0", //
+        "True");
+    check("Export(\"" + file("rows.tsv") + "\", {{7, 8}, {9, 6}}); "
+        + "StringCount(Import(\"" + file("rows.tsv") + "\", \"Text\"), \"\\t\")", //
+        "2");
+  }
+
+  @Test
+  public void testExportPictureWithoutWriter() {
+    // Export: Cannot export data as pdf format.
+    check("Export(\"" + file("curve.pdf") + "\", Plot(x^2, {x, 0, 1}))", //
+        "$Failed");
+    check("FileExistsQ(\"" + file("curve.pdf") + "\")", //
+        "False");
+    check("Export(\"" + file("curve.xyz") + "\", u+v) === \"" + file("curve.xyz") + "\"", //
+        "True");
+  }
+
+  @Test
   public void testExportStringList() {
     check("ExportString[{1, 2, 3}, \"ExpressionJSON\"]", //
         "[\"List\",1,2,3]");

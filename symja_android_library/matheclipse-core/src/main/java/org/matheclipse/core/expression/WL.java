@@ -20,11 +20,14 @@ import org.matheclipse.core.eval.exception.AbortException;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
+import org.matheclipse.core.expression.data.DateObjectExpr;
 import org.matheclipse.core.expression.data.NumericArrayExpr;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
+import org.matheclipse.core.expression.data.TimeObjectExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IGraphExpr;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplex;
@@ -713,6 +716,15 @@ public class WL {
           return;
         case IExpr.SPARSEARRAYID:
           writeSparseArray((SparseArrayExpr) arg1);
+          return;
+        case IExpr.DATASETID:
+          writeAST(((IASTDataset) arg1).dataForm());
+          return;
+        case IExpr.DATEOBJECTEXPRID:
+          writeAST(((DateObjectExpr) arg1).fullForm());
+          return;
+        case IExpr.TIMEOBJECTEXPRID:
+          writeAST(((TimeObjectExpr) arg1).fullForm());
           return;
 
         case IExpr.STRINGID:

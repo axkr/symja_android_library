@@ -225,6 +225,34 @@ public enum Extension {
     }
   }
 
+  /** The extension of a file name without the dot, <code>""</code> if it has none. */
+  public static String ofFilename(String filename) {
+    int pos = filename.lastIndexOf('.');
+    return pos >= 1 && filename.indexOf('/', pos) < 0 && filename.indexOf('\\', pos) < 0
+        ? filename.substring(pos + 1)
+        : "";
+  }
+
+  /**
+   * Whether the format argument of <code>Import</code> asks for the <code>Dataset</code> of a file:
+   * <code>"Dataset"</code> or <code>{"format", "Dataset"}</code>.
+   */
+  public static boolean isDatasetElement(IExpr formatArg) {
+    IExpr element = formatArg.isList2() ? formatArg.second() : formatArg;
+    return element.isString() && element.toString().equals("Dataset");
+  }
+
+  /**
+   * The format to read a file with, if a format argument with {@link #isDatasetElement(IExpr)} is
+   * given: the format named there or else the one of the file name.
+   */
+  public static Extension importDatasetFormat(IExpr formatArg, String filename) {
+    Extension format = formatArg.isList2() ? importExtension(formatArg.first().toString())
+        : importFilename(filename);
+    // the rows of a dataset are associations, which the RawJSON reader gives
+    return format == JSON ? RAWJSON : format;
+  }
+
   /** A format argument of <code>Import</code> or <code>ImportString</code>. */
   public static final class ImportSpec {
     public final Extension format;

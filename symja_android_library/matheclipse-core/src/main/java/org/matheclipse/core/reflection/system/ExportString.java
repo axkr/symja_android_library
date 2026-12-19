@@ -141,8 +141,8 @@ public class ExportString extends AbstractEvaluator {
           ((IASTDataset) arg1).csv(writer);
           return F.stringx(writer.toString());
         }
-        if (format.equals(Extension.CSV) && arg1.isList()) {
-          writeCSV(writer, (IAST) arg1);
+        if (arg1.isList()) {
+          writeCSV(writer, (IAST) arg1, format.equals(Extension.CSV) ? ',' : '\t');
           return F.stringx(writer.toString());
         }
       } else if (format.equals(Extension.TABLE)) {
@@ -191,17 +191,17 @@ public class ExportString extends AbstractEvaluator {
 
 
   /**
-   * Write the rows of <code>list</code> as lines of cells separated by a comma, each line with a
-   * newline after it. Every cell is written in double quotes - a number too - with a quote inside
-   * it written twice. An element which is no list is a row of one cell.
+   * Write the rows of <code>list</code> as lines of cells separated by <code>separator</code>, each
+   * line with a newline after it. Every cell is written in double quotes - a number too - with a
+   * quote inside it written twice. An element which is no list is a row of one cell.
    */
-  private static void writeCSV(Writer writer, IAST list) throws IOException {
+  private static void writeCSV(Writer writer, IAST list, char separator) throws IOException {
     for (int j = 1; j < list.size(); j++) {
       IExpr row = list.get(j);
       IAST cells = row.isList() ? (IAST) row : F.list(row);
       for (int i = 1; i < cells.size(); i++) {
         if (i > 1) {
-          writer.append(',');
+          writer.append(separator);
         }
         String cell = cells.get(i).toString();
         writer.append('"').append(cell.replace("\"", "\"\"")).append('"');

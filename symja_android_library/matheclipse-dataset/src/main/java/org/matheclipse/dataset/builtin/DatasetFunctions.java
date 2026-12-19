@@ -124,6 +124,10 @@ public class DatasetFunctions {
               && ((IAST) rowFunction).forAll(DatasetFunctions::isApplicable)) {
             // dataset[All, {f, g}] is {f(row), g(row)} for each row
             rowFunction = F.Function(((IAST) rowFunction).map(f -> F.unaryAST1(f, F.Slot1)));
+          } else if (rowFunction.isAssociation()) {
+            // dataset[All, <|key -> op, ...|>] is a row <|key -> op(row), ...|> for each row, where
+            // an op may also name a column
+            rowFunction = F.unaryAST1(S.Query, rowFunction);
           }
           if (arg1 == S.All && ast.isAST2() && isApplicable(rowFunction)) {
             // dataset[All, f] applies f to each row - the chapter's dataset[All, Total] and
@@ -150,7 +154,9 @@ public class DatasetFunctions {
               // which is what SortBy(f) needs and what left dataset[SortBy(f)] unevaluated before.
               IExpr expr = engine.evaluate(F.unaryAST1(arg1, dataSet));
               if (expr.isDataset()) {
-                return ((IASTDataset) expr).select(S.All, arg2);
+                IExpr selected = ((IASTDataset) expr).select(S.All, arg2);
+                return selected.isPresent() ? selected
+                    : engine.evaluate(F.binaryAST2(expr, S.All, arg2));
               }
               if (ast.isAST1() && !expr.isAST(arg1)) {
                 // The operator form answered with something that is not a dataset - a count, a

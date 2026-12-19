@@ -99,6 +99,12 @@ public class TimeObjectExpr extends DataExpr<LocalTime> implements Externalizabl
     return F.ZZ(fData.getSecond());
   }
 
+  /** A time object is its own normal form, so there is nothing to convert. */
+  @Override
+  public IAST normal(boolean nilIfUnevaluated) {
+    return nilIfUnevaluated ? F.NIL : fullForm();
+  }
+
   @Override
   public IAST fullForm() {
     IASTAppendable result = F.ast(S.TimeObject, 3);

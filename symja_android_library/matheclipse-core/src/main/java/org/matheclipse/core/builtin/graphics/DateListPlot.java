@@ -56,7 +56,7 @@ public class DateListPlot extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
-    IExpr data = engine.evaluate(ast.arg1());
+    IExpr data = ListPlot.withTemporalPaths(engine.evaluate(ast.arg1()), true, engine);
     if (!data.isList()) {
       return F.NIL;
     }

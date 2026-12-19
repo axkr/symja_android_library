@@ -1935,4 +1935,46 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("dset[2,3]", //
         "7.5");
   }
+
+  @Test
+  public void testAssociationOfOperators() {
+    check("pets=Dataset({<|\"pet\"->\"Rex\",\"kg\"->30|>,<|\"pet\"->\"Tom\",\"kg\"->5|>});"
+        + "Normal(pets[All, <|\"id\"->\"pet\",\"g\"->(1000*#kg &)|>])", //
+        "{<|id->Rex,g->30000|>,<|id->Tom,g->5000|>}");
+    check("Normal(pets[Select(#kg > 10 &), <|\"id\"->\"pet\"|>])", //
+        "{<|id->Rex|>}");
+  }
+
+  @Test
+  public void testSerializedDataset() {
+    check("crew=Dataset({<|\"who\"->\"Eva\",\"n\"->3|>,<|\"who\"->\"Max\",\"n\"->8|>});"
+        + "ExportString(crew, \"ExpressionJSON\")", //
+        "[\"Dataset\",[\"List\",[\"Association\",[\"Rule\",\"'who'\",\"'Eva'\"],[\"Rule\",\"'n'\",3]],"
+            + "[\"Association\",[\"Rule\",\"'who'\",\"'Max'\"],[\"Rule\",\"'n'\",8]]]]");
+    check("Normal(Uncompress(Compress(crew)))", //
+        "{<|who->Eva,n->3|>,<|who->Max,n->8|>}");
+    check("Normal(BinaryDeserialize(BinarySerialize(crew)))", //
+        "{<|who->Eva,n->3|>,<|who->Max,n->8|>}");
+    // a column on its own, and a dataset inside of another expression
+    check("Normal(BinaryDeserialize(BinarySerialize(crew[All, \"who\"])))", //
+        "{Eva,Max}");
+    check("Normal(Last(Uncompress(Compress({5, crew}))))", //
+        "{<|who->Eva,n->3|>,<|who->Max,n->8|>}");
+  }
+
+  @Test
+  public void testImportDatasetElement(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)
+      throws java.io.IOException {
+    java.nio.file.Files.writeString(directory.resolve("pets.csv"), "pet,kg\nRex,30\nTom,5\n");
+    String csv = directory.resolve("pets.csv").toString().replace('\\', '/');
+    check("Normal(Import(\"" + csv + "\", \"Dataset\"))", //
+        "{<|pet->Rex,kg->30|>,<|pet->Tom,kg->5|>}");
+    check("Normal(Import(\"" + csv + "\", {\"CSV\", \"Dataset\"}))", //
+        "{<|pet->Rex,kg->30|>,<|pet->Tom,kg->5|>}");
+    java.nio.file.Files.writeString(directory.resolve("pets.json"),
+        "[{\"pet\":\"Rex\",\"kg\":30},{\"pet\":\"Tom\",\"kg\":5}]");
+    String json = directory.resolve("pets.json").toString().replace('\\', '/');
+    check("Normal(Import(\"" + json + "\", \"Dataset\"))", //
+        "{<|pet->Rex,kg->30|>,<|pet->Tom,kg->5|>}");
+  }
 }

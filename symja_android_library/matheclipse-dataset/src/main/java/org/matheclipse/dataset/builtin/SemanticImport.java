@@ -57,7 +57,7 @@ public class SemanticImport extends AbstractFunctionOptionEvaluator {
         return readURL(fileName, format, readOptions, engine);
       }
 
-      if (format.equals(Extension.CSV) || format.equals(Extension.TSV)) {
+      if (FORMAT_IO.canImport(format)) {
         return readFile(fileName, format, readOptions, engine);
       }
     }
@@ -87,7 +87,7 @@ public class SemanticImport extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * Read CSV or TSV data from a URL.
+   * Read CSV, TSV or XLSX data from a URL.
    *
    * <p>
    * Example <code>urlName</code>:
@@ -97,14 +97,14 @@ public class SemanticImport extends AbstractFunctionOptionEvaluator {
    * </pre>
    *
    * @param urlName
-   * @param format CSV or TSV format
+   * @param format CSV, TSV or XLSX format
    * @param engine
    * @return
    */
   private static IExpr readURL(String urlName, Extension format, IAST readOptions,
       EvalEngine engine) {
     try {
-      if (format.equals(Extension.CSV) || format.equals(Extension.TSV)) {
+      if (FORMAT_IO.canImport(format)) {
         try (InputStream inputStream =
             org.matheclipse.core.io.WebFetch.open(urlName, engine)) {
           return FORMAT_IO.importTable(inputStream, format, readOptions);

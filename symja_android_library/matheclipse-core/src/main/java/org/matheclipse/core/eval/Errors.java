@@ -374,6 +374,7 @@ public class Errors {
       "nvintv", "First argument `1` is not a valid specification of a time interval.", //
       "nfprserr", "The XML text cannot be parsed: `1`", //
       "fmterr", "Cannot import data as `1` format.", //
+      "expfmt", "Cannot export data as `1` format.", //
       "fsandbox", "Cannot open `1`: the path is outside this session's directory.", //
       "cdir", "Cannot set current directory to `1`.", //
       "dtop", "Directory stack is empty.", //

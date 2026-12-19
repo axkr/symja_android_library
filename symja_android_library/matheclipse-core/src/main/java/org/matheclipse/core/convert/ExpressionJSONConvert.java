@@ -10,8 +10,11 @@ import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.DateObjectExpr;
+import org.matheclipse.core.expression.data.TimeObjectExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
@@ -134,6 +137,15 @@ public class ExpressionJSONConvert {
       INumericArray array = (INumericArray) expr;
       return structure("NumericArray", exportExpressionJSON(expr.normal(false)),
           exportExpressionJSON(F.stringx(array.getStringType())));
+    }
+    if (expr.isDataset()) {
+      return exportExpressionJSON(((IASTDataset) expr).dataForm());
+    }
+    if (expr instanceof DateObjectExpr) {
+      return exportExpressionJSON(((DateObjectExpr) expr).fullForm());
+    }
+    if (expr instanceof TimeObjectExpr) {
+      return exportExpressionJSON(((TimeObjectExpr) expr).fullForm());
     }
     if (expr.isASTOrAssociation()) {
       IAST ast = (IAST) expr;

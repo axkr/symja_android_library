@@ -370,6 +370,12 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
     return F.NIL;
   }
 
+  /** A date object is its own normal form, so there is nothing to convert. */
+  @Override
+  public IAST normal(boolean nilIfUnevaluated) {
+    return nilIfUnevaluated ? F.NIL : fullForm();
+  }
+
   /**
    * The <code>DateObject(...)</code> expression which represents this data object. Trailing
    * components which are at their default value are omitted.

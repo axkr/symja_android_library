@@ -1703,6 +1703,26 @@ public class AssociationFunctions {
           return F.NIL;
         }
       }
+      if (levelSpec.isAssociation() || levelSpec.isList()) {
+        // <|key1 -> op1, ...|> and {op1, ...} apply each operator to the same data
+        IAST operators = (IAST) levelSpec;
+        IASTAppendable values = operators.copyAppendable();
+        for (int i = 1; i < operators.size(); i++) {
+          IExpr operator = levelSpec.isAssociation() ? ((IAssociation) operators).getValue(i)
+              : operators.get(i);
+          IExpr value =
+              query(F.unaryAST1(S.Query, operator), 1, result, ignoreMissing, engine);
+          if (value.isNIL()) {
+            return F.NIL;
+          }
+          if (levelSpec.isAssociation()) {
+            ((IAssociation) values).setValue(i, value);
+          } else {
+            values.set(i, value);
+          }
+        }
+        return values;
+      }
       if (ignoreMissing && ignoresMissing(levelSpec)) {
         result = withoutMissing(result);
         if (isMissing(result)) {

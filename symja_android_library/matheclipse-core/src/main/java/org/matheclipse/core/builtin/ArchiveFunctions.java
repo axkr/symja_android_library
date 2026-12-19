@@ -2,6 +2,7 @@ package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,12 +15,15 @@ import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.FileSandbox;
+import org.matheclipse.core.io.ImageFormatIO;
+import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.ZipArchive;
 
 /**
@@ -27,11 +31,10 @@ import org.matheclipse.core.io.ZipArchive;
  *
  * <p>
  * <code>Import</code> here is the part of it that needs nothing but the core: it reads the file and
- * hands the text to <code>ImportString</code>, which already knows the text formats. When
- * <code>matheclipse-io</code> is on the classpath it replaces this with its own, which also does
- * images, graphs, spreadsheets and biological sequence formats. A console built on the core alone -
- * <code>symjascript</code> - has the text formats either way, which is what a script that reads its
- * own configuration needs.
+ * hands the text to <code>ImportString</code>, which already knows the text formats. Pictures and
+ * workbooks are read from their bytes by the readers <code>matheclipse-image</code> and
+ * <code>matheclipse-dataset</code> install. When <code>matheclipse-io</code> is on the classpath it
+ * replaces this with its own, which also does graphs and biological sequence formats.
  *
  * <p>
  * An archive is how a paclet is shipped, so a package manager downloads one and unpacks it:
@@ -68,6 +71,12 @@ public class ArchiveFunctions {
       String fileName = ast.arg1().toString();
       Extension format = Extension.importFilename(fileName);
       IExpr element = F.NIL;
+      if (ast.size() > 2 && Extension.isDatasetElement(ast.arg2())) {
+        format = Extension.importDatasetFormat(ast.arg2(), fileName);
+        IExpr data = engine.evaluate(
+            F.binaryAST2(S.Import, ast.arg1(), F.stringx(formatName(format, fileName))));
+        return IASTDataset.restoreDataset(data);
+      }
       if (ast.size() > 2) {
         IExpr arg2 = ast.arg2();
         if (arg2.isList() && arg2.size() > 1) {
@@ -117,6 +126,9 @@ public class ArchiveFunctions {
         if (format == Extension.M) {
           return engine.evaluate(F.Get(F.stringx(file.toString())));
         }
+        if (isBinary(format)) {
+          return importBinary(file, format, engine);
+        }
         String content = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
         if (format == Extension.STRING || format == Extension.TXT || format == Extension.DAT) {
           // "String" and "Text" are the file as it stands. ImportString reads "String" as Symja
@@ -132,6 +144,61 @@ public class ArchiveFunctions {
         Errors.printMessage(S.Import, ex, engine);
         return S.$Failed;
       }
+    }
+
+    /** Formats whose bytes are no text: decoding them as characters would destroy the content. */
+    private static boolean isBinary(Extension format) {
+      switch (format) {
+        case BMP:
+        case GIF:
+        case ICO:
+        case JPEG:
+        case PNG:
+        case PNM:
+        case PSD:
+        case TGA:
+        case TIFF:
+        case WEBP:
+        case WXF:
+        case XLSX:
+          return true;
+        default:
+          return false;
+      }
+    }
+
+    /**
+     * Read a binary format from the bytes of the file: a picture with the reader of
+     * <code>matheclipse-image</code>, a workbook with the one of <code>matheclipse-dataset</code>.
+     *
+     * @return <code>$Failed</code> with a message if there is no reader for the format or the file
+     *         isn't of this format
+     */
+    private static IExpr importBinary(Path file, Extension format, EvalEngine engine)
+        throws IOException {
+      if (format == Extension.WXF) {
+        return importWXF(Files.readAllBytes(file), S.Import, engine);
+      }
+      IExpr result = F.NIL;
+      try (InputStream inputStream = Files.newInputStream(file)) {
+        if (format == Extension.XLSX) {
+          TableFormatIO tableFormatIO = TableFormatIO.get();
+          if (tableFormatIO != null && tableFormatIO.canImport(format)) {
+            result = tableFormatIO.importTable(inputStream, format, F.NIL);
+          }
+        } else {
+          ImageFormatIO imageFormatIO = ImageFormatIO.get();
+          if (imageFormatIO != null && imageFormatIO.canImport(format)) {
+            result = imageFormatIO.importImage(inputStream, format);
+          }
+        }
+      }
+      if (result.isPresent()) {
+        return result;
+      }
+      // Cannot import data as `1` format.
+      Errors.printMessage(S.Import, "fmterr", F.list(F.stringx(format.toString())), engine);
+      return S.$Failed;
     }
 
     /**
@@ -235,14 +302,16 @@ public class ArchiveFunctions {
    * The expression the WXF <code>bytes</code> encode, or <code>$Failed</code> with a message if
    * they don't start with the <code>8:</code> or <code>8C:</code> (compressed) header or can't be
    * decoded.
+   *
+   * @param symbol the function the message is printed for
    */
-  private static IExpr importWXF(byte[] bytes, EvalEngine engine) {
+  private static IExpr importWXF(byte[] bytes, ISymbol symbol, EvalEngine engine) {
     IExpr result = org.matheclipse.core.expression.WL.deserialize(bytes);
     if (result.isPresent()) {
       return result;
     }
     // Cannot import data as `1` format.
-    Errors.printMessage(S.ImportByteArray, "fmterr", F.list(F.stringx("WXF")), engine);
+    Errors.printMessage(symbol, "fmterr", F.list(F.stringx("WXF")), engine);
     return S.$Failed;
   }
 
@@ -269,7 +338,7 @@ public class ArchiveFunctions {
         if (!(arg1 instanceof org.matheclipse.core.expression.data.ByteArrayExpr)) {
           return F.NIL;
         }
-        return importWXF(bytes, engine);
+        return importWXF(bytes, S.ImportByteArray, engine);
       }
       return engine.evaluate(F.binaryAST2(S.ImportString,
           org.matheclipse.core.reflection.system.ImportString.argument(new String(bytes, StandardCharsets.UTF_8), format), format));

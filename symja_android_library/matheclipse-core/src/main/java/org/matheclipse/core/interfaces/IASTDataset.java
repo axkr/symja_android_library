@@ -95,6 +95,16 @@ public interface IASTDataset extends IASTMutable {
     return dataset.isPresent() ? dataset : result;
   }
 
+  /**
+   * The unevaluated expression <code>Dataset(data)</code> a dataset is written as, where
+   * <code>data</code> holds its rows with the column names. The elements of the dataset itself are
+   * datasets of one row each, which don't name their columns.
+   */
+  default IAST dataForm() {
+    return org.matheclipse.core.expression.F.unaryAST1(
+        org.matheclipse.core.expression.S.Dataset, normal(false));
+  }
+
   static IExpr normalizeDataset(IExpr expr) {
     return expr.isDataset() ? ((IASTDataset) expr).normal(false) : expr;
   }

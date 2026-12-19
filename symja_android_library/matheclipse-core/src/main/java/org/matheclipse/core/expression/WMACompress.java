@@ -14,6 +14,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
@@ -164,6 +165,9 @@ public class WMACompress {
   // --- writing ---------------------------------------------------------------------------------
 
   private static boolean write(IExpr expr, ByteArrayOutputStream out) {
+    if (expr.isDataset()) {
+      return writeAST(((IASTDataset) expr).dataForm(), out);
+    }
     if (expr instanceof IStringX) {
       out.write('S');
       writeText(expr.toString(), out);

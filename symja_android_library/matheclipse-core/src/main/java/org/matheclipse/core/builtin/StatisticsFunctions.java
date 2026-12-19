@@ -6290,6 +6290,15 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // the mean, or the difference of the two means, of the null hypothesis
+      double mu = 0.0;
+      if (ast.isAST2() && ast.arg2() != S.Automatic) {
+        IReal hypothesis = ast.arg2().evalReal();
+        if (hypothesis == null) {
+          return F.NIL;
+        }
+        mu = hypothesis.doubleValue();
+      }
       IExpr arg1 = ast.arg1();
       if (arg1.isList2()) {
         IAST list = (IAST) arg1;
@@ -6310,6 +6319,12 @@ public class StatisticsFunctions {
                 }
                 org.hipparchus.stat.inference.TTest tTest =
                     new org.hipparchus.stat.inference.TTest();
+                if (mu != 0.0) {
+                  vector1 = vector1.clone();
+                  for (int i = 0; i < vector1.length; i++) {
+                    vector1[i] -= mu;
+                  }
+                }
                 double value = tTest.homoscedasticTTest(vector1, vector2);
                 return F.num(value);
               }
@@ -6330,7 +6345,7 @@ public class StatisticsFunctions {
           }
 
           org.hipparchus.stat.inference.TTest tTest = new org.hipparchus.stat.inference.TTest();
-          double value = tTest.tTest(0.0, vector);
+          double value = tTest.tTest(mu, vector);
           return F.num(value);
         }
       }

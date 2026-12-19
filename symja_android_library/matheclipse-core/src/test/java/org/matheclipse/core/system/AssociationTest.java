@@ -1741,6 +1741,13 @@ public class AssociationTest extends ExprEvaluatorTestCase {
         "Query(a)[{1,2}]");
     check("Query(Mean,All,\"a\")[{<|\"a\"->{1,3}|>,<|\"a\"->{5,7}|>}]", //
         "Query(Mean,All,a)[{<|a->{1,3}|>,<|a->{5,7}|>}]");
+    // an association or a list of operators applies each of them to the same data
+    check("Query(All,<|\"id\"->\"a\",\"twice\"->(2*#b &)|>)[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->3,\"b\"->4|>}]", //
+        "{<|id->1,twice->4|>,<|id->3,twice->8|>}");
+    check("Query({Max,Length})[{7,9,8}]", //
+        "{9,3}");
+    check("Query(<|\"sum\"->Total,\"n\"->Length|>,\"b\")[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->3,\"b\"->4|>}]", //
+        "<|sum->6,n->2|>");
     // without an argument Query(...) is an inert operator
     check("Query(All,\"a\")", //
         "Query(All,a)");

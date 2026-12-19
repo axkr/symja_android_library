@@ -381,7 +381,11 @@ public class Parser extends Scanner {
         } else if (fToken == TT_DIGIT) {
           slot.add(fFactory.createInteger(getJavaInt()));
         } else if (fToken == TT_IDENTIFIER) {
-          slot.add(getSymbol());
+          // #name is Slot["name"]: the name is a key and no symbol, so a value assigned to a
+          // symbol of that name doesn't matter
+          scanIdentifier();
+          slot.add(fFactory.createString(new StringBuilder(fIdentifier)));
+          getNextToken();
         } else if (fToken == TT_STRING) {
           slot.add(getString());
         } else {

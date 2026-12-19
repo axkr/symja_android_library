@@ -1089,4 +1089,25 @@ public class DateTimeTest extends ExprEvaluatorTestCase {
     check("{DateString({7,1,1},{\"Year\"}), DateString({7,1,1},\"ISODate\")}", //
         "{7,0007-01-01}");
   }
+
+  @Test
+  public void testNormalOfDate() {
+    // a date is its own normal form, without a message
+    check("Check(Normal(DateObject({2023,5,17})) === DateObject({2023,5,17}), failed)", //
+        "True");
+    check("Check(Normal(TimeObject({7,8,9})) === TimeObject({7,8,9}), failed)", //
+        "True");
+  }
+
+  @Test
+  public void testSerializedDate() {
+    check("BinaryDeserialize(BinarySerialize({DateObject({2023,5,17}),TimeObject({7,8,9})}))" //
+        + " === {DateObject({2023,5,17}),TimeObject({7,8,9})}", //
+        "True");
+    check("ExportString(DateObject({2023,5,17}), \"ExpressionJSON\", \"Compact\"->True)", //
+        "[\"DateObject\",[\"List\",2023,5,17],\"'Day'\"]");
+    check("ImportString(ExportString(DateObject({2023,5,17}), \"ExpressionJSON\"), \"ExpressionJSON\")" //
+        + " === DateObject({2023,5,17})", //
+        "True");
+  }
 }

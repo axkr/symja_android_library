@@ -331,6 +331,15 @@ class ParserTestCase {
   }
 
   @Test
+  void testSlotNameIsString() {
+    // #name is Slot["name"], the key of an association and no symbol
+    ASTNode obj = PARSE_UNRELAXED.parse("#height");
+    assertEquals(org.matheclipse.parser.client.ast.StringNode.class,
+        ((org.matheclipse.parser.client.ast.FunctionNode) obj).get(1).getClass());
+    assertEquals("Greater(Slot(height), 3)", PARSE_UNRELAXED.parse("#height > 3").toString());
+  }
+
+  @Test
   void testSlotSpaceBeforeName() {
     // a slot number or name follows the # directly; after a space it is a factor
     ASTNode obj = PARSE_UNRELAXED.parse("# Transpose[m] + #b + ## 4 + #7");

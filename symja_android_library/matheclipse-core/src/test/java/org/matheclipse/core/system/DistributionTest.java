@@ -2178,6 +2178,18 @@ public class DistributionTest extends ExprEvaluatorTestCase {
         "0.396998");
     check("TTest({0.5,1.3,-0,7})", //
         "0.268096");
+    // the mean of the null hypothesis
+    check("TTest({4.1,5.3,4.7,5.9,5.0}, 5)", //
+        "1.0");
+    check("TTest({4.1,5.3,4.7,5.9,5.0}, 4) - TTest({4.1,5.3,4.7,5.9,5.0}-4) // Chop", //
+        "0");
+    check("TTest({4.1,5.3,4.7,5.9,5.0}, Automatic) - TTest({4.1,5.3,4.7,5.9,5.0})", //
+        "0.0");
+    // the difference of the two means
+    check("TTest({{6.1,7.3,6.7,7.9,7.0},{4.1,5.3,4.7,5.9,5.0}}, 2)", //
+        "1.0");
+    check("TTest({4.1,5.3,4.7,5.9,5.0}, mu)", //
+        "TTest({4.1,5.3,4.7,5.9,5.0},mu)");
   }
 
   @Test

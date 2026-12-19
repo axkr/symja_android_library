@@ -23,8 +23,6 @@ import static tech.tablesaw.selection.Selection.selectNRowsAtRandom;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.*;
 import com.google.common.primitives.Ints;
-import io.github.classgraph.ClassGraph;
-import io.github.classgraph.ScanResult;
 import it.unimi.dsi.fastutil.ints.*;
 import java.util.*;
 import java.util.function.Consumer;
@@ -41,10 +39,17 @@ import tech.tablesaw.aggregate.Summarizer;
 import tech.tablesaw.columns.Column;
 import tech.tablesaw.io.DataFrameReader;
 import tech.tablesaw.io.DataFrameWriter;
-import tech.tablesaw.io.DataReader;
-import tech.tablesaw.io.DataWriter;
 import tech.tablesaw.io.ReaderRegistry;
 import tech.tablesaw.io.WriterRegistry;
+import tech.tablesaw.io.csv.CsvReader;
+import tech.tablesaw.io.csv.CsvWriter;
+import tech.tablesaw.io.fixed.FixedWidthReader;
+import tech.tablesaw.io.fixed.FixedWidthWriter;
+import tech.tablesaw.io.html.HtmlReader;
+import tech.tablesaw.io.html.HtmlWriter;
+import tech.tablesaw.io.json.JsonReader;
+import tech.tablesaw.io.json.JsonWriter;
+import tech.tablesaw.io.xlsx.XlsxReader;
 import tech.tablesaw.joining.DataFrameJoiner;
 import tech.tablesaw.selection.BitmapBackedSelection;
 import tech.tablesaw.selection.Selection;
@@ -66,7 +71,7 @@ public class Table extends Relation implements Iterable<Row> {
   public static final WriterRegistry defaultWriterRegistry = new WriterRegistry();
 
   static {
-    autoRegisterReadersAndWriters();
+    registerReadersAndWriters();
   }
 
   /** The columns that hold the data in this table */
@@ -112,23 +117,22 @@ public class Table extends Relation implements Iterable<Row> {
     }
   }
 
-  /** TODO: Add documentation */
-  private static void autoRegisterReadersAndWriters() {
-    // ClassGraph 4.8: version 6 needs Java 25, and it renames getClassesImplementing and scans no
-    // class source unless enableClasspath() is called
-    try (ScanResult scanResult =
-        new ClassGraph().enableClassInfo().acceptPackages("tech.tablesaw.io").scan()) {
-      List<String> classes = new ArrayList<>();
-      classes.addAll(scanResult.getClassesImplementing(DataWriter.class.getName()).getNames());
-      classes.addAll(scanResult.getClassesImplementing(DataReader.class.getName()).getNames());
-      for (String clazz : classes) {
-        try {
-          Class.forName(clazz);
-        } catch (ClassNotFoundException e) {
-          throw new IllegalStateException(e);
-        }
-      }
-    }
+  /**
+   * Register the readers and writers of <code>tech.tablesaw.io</code>. They are named here instead of
+   * being found by a scan of the classpath, because a native image has no classpath to scan. A new
+   * reader or writer must be added to this list.
+   */
+  private static void registerReadersAndWriters() {
+    CsvReader.register(defaultReaderRegistry);
+    FixedWidthReader.register(defaultReaderRegistry);
+    HtmlReader.register(defaultReaderRegistry);
+    JsonReader.register(defaultReaderRegistry);
+    XlsxReader.register(defaultReaderRegistry);
+
+    CsvWriter.register(defaultWriterRegistry);
+    FixedWidthWriter.register(defaultWriterRegistry);
+    HtmlWriter.register(defaultWriterRegistry);
+    JsonWriter.register(defaultWriterRegistry);
   }
 
   /** Returns a new, empty table (without rows or columns) */

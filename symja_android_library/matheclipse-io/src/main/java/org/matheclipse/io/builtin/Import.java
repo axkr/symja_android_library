@@ -28,6 +28,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.WL;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.io.Extension;
@@ -58,6 +59,11 @@ public class Import extends AbstractEvaluator {
       IStringX arg1 = (IStringX) ast.arg1();
       Extension format = Extension.importFilename(arg1.toString());
       String element = "";
+
+      if (ast.size() > 2 && Extension.isDatasetElement(ast.arg2())) {
+        format = Extension.importDatasetFormat(ast.arg2(), arg1.toString());
+        return IASTDataset.restoreDataset(importFromPath(arg1, format, element, null, engine));
+      }
 
       if (ast.size() > 2) {
         if (ast.arg2().isString() && Extension.hasElement(format, ast.arg2().toString())) {

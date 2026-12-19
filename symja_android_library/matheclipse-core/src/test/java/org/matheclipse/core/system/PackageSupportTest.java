@@ -562,6 +562,16 @@ public class PackageSupportTest extends ExprEvaluatorTestCase {
 
   /** Null is the empty box. */
   @Test
+  public void testNamedSlotInStatements() {
+    // a text of several statements is read like a package file; the name of a slot is a key, also
+    // if a symbol of that name has a value
+    check("ToExpression(\"width=4; (#width+1 &)[<|\\\"width\\\"->10|>]\")", //
+        "11");
+    check("ToExpression(\"q=0; Select[{<|\\\"w\\\"->2|>,<|\\\"w\\\"->5|>}, #w>3 &]\")", //
+        "{<|w->5|>}");
+  }
+
+  @Test
   public void testToExpressionNull() {
     check("ToExpression(Null) === Null", //
         "True");

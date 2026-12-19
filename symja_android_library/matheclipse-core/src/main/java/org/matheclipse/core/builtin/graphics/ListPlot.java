@@ -26,6 +26,7 @@ import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reflection.system.TemporalData;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
 
 /** Plot a list of Points */
@@ -46,8 +47,8 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
   public ListPlot() {}
 
   /**
-   * The call with a <code>Dataset</code> first argument replaced by its rows, and the call itself
-   * otherwise.
+   * The call with a <code>Dataset</code> first argument replaced by its rows and with a
+   * <code>TemporalData</code> one by its paths, and the call itself otherwise.
    *
    * <p>
    * For the one-column dataset these plots are usually handed - <code>planets[All, "radius"]</code>
@@ -61,7 +62,58 @@ public class ListPlot extends AbstractFunctionOptionEvaluator {
       // a packed numeric array is plotted as the array it holds
       rows = rows.normal(false);
     }
+    rows = withTemporalPaths(rows, false, EvalEngine.get());
     return rows == ast.arg1() ? ast : ast.setAtCopy(1, rows);
+  }
+
+  /**
+   * Replace a time series, an event series or another <code>TemporalData</code> object by the
+   * points <code>{time, value}</code> of its paths. In a list of data sets each of these objects is
+   * replaced by one data set per path.
+   *
+   * @param dates <code>true</code> if the times may be dates, <code>false</code> if an object whose
+   *        times are no real numbers stays as it is
+   * @return <code>data</code> itself if there is nothing to replace
+   */
+  static IExpr withTemporalPaths(IExpr data, boolean dates, EvalEngine engine) {
+    if (data.isAST(S.TemporalData)) {
+      return temporalPaths(data, dates, engine).orElse(data);
+    }
+    if (!data.isList() || !((IAST) data).exists(x -> x.isAST(S.TemporalData))) {
+      return data;
+    }
+    IAST list = (IAST) data;
+    IASTAppendable dataSets = F.ListAlloc(list.argSize());
+    for (int i = 1; i < list.size(); i++) {
+      IExpr element = list.get(i);
+      IExpr paths =
+          element.isAST(S.TemporalData) ? temporalPaths(element, dates, engine) : F.NIL;
+      if (paths.isPresent() && !isSinglePath(element, engine)) {
+        dataSets.appendArgs((IAST) paths);
+      } else {
+        dataSets.append(paths.orElse(element));
+      }
+    }
+    return dataSets;
+  }
+
+  /** Whether the paths of a <code>TemporalData</code> object are given as one list of points. */
+  private static boolean isSinglePath(IExpr temporalData, EvalEngine engine) {
+    IExpr type = temporalData.first();
+    return (type == S.TimeSeries || type == S.EventSeries)
+        && TemporalData.pathLength(temporalData, engine) >= 0;
+  }
+
+  private static @AllowNIL IExpr temporalPaths(IExpr temporalData, boolean dates,
+      EvalEngine engine) {
+    IExpr normal = TemporalData.normal(temporalData, engine);
+    if (normal.isPresent() && !dates) {
+      IAST paths = isSinglePath(temporalData, engine) ? F.List(normal) : (IAST) normal;
+      if (paths.exists(path -> ((IAST) path).exists(point -> !point.first().isReal()))) {
+        return F.NIL;
+      }
+    }
+    return normal;
   }
 
   /**

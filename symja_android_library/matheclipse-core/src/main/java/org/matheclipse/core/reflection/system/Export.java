@@ -7,12 +7,14 @@ import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import javax.imageio.ImageIO;
@@ -29,12 +31,11 @@ import org.matheclipse.core.expression.WL;
 import org.matheclipse.core.io.FileSandbox;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IGraphExpr;
-import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
+import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.ImageFormatIO;
-import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.ImageFormat;
 
 /** Export some data from file system. */
@@ -65,9 +66,22 @@ public class Export extends AbstractEvaluator {
 
       IExpr arg2 = ast.arg2();
 
+      if (format.equals(Extension.DAT)) {
+        String formatName =
+            ast.size() == 4 ? ast.arg3().toString() : Extension.ofFilename(arg1.toString());
+        if (!isTextData(formatName, arg2)) {
+          // DAT stands for every name without a format of its own. The text of an expression is no
+          // file of the format asked for here, so nothing is written.
+          // Cannot export data as `1` format.
+          Errors.printMessage(S.Export, "expfmt", F.list(F.stringx(formatName)), engine);
+          return S.$Failed;
+        }
+      }
+
       if (format.equals(Extension.STRING) || format.equals(Extension.TXT)
           || format.equals(Extension.JSON) || format.equals(Extension.RAWJSON)
-          || format.equals(Extension.EXPRESSIONJSON)) {
+          || format.equals(Extension.EXPRESSIONJSON) || format.equals(Extension.CSV)
+          || format.equals(Extension.TSV) || format.equals(Extension.TABLE)) {
         // The text formats go through ExportString, which knows them, and the file is written only
         // once there is something to write: the writer below opens the file first and would leave
         // an empty one behind for a format it then finds no handler for.
@@ -132,42 +146,24 @@ public class Export extends AbstractEvaluator {
         }
       }
 
-      try (FileWriter writer = new FileWriter(filename)) {
+      try {
+        // each branch opens the file only when it has something to write: an expression which can't
+        // be written in the format must not empty a file which exists already
         if (arg2 instanceof IGraphExpr) {
+          StringWriter writer = new StringWriter();
           ((IGraphExpr) arg2).graphExport(writer, format);
+          Files.writeString(Path.of(filename), writer.toString(), Charset.defaultCharset());
           return arg1;
         }
 
-        if (format.equals(Extension.CSV) || format.equals(Extension.TSV)) {
-          if (arg2.isDataset()) {
-            // matheclipse-dataset writes the format's own separator - a tab for TSV - where the
-            // IASTDataset fallback below always writes commas
-            TableFormatIO tableFormatIO = TableFormatIO.get();
-            if (tableFormatIO != null && tableFormatIO.canExport(format)) {
-              if (tableFormatIO.exportTable(writer, arg2, format, F.NIL)) {
-                return arg1;
-              }
-            }
-            ((IASTDataset) arg2).csv(writer);
-            return arg1;
-          }
-        } else if (format.equals(Extension.TABLE)) {
-          int[] dims = arg2.isMatrix();
-          if (dims != null) {
-            writeTable(writer, arg2, dims);
-            return arg1;
-          } else {
-            if (arg2.isList()) {
-            }
-          }
-        } else if (format.equals(Extension.FASTA)) {
+        if (format.equals(Extension.FASTA)) {
           org.matheclipse.core.io.BioSequenceFormat bio =
               org.matheclipse.core.io.BioSequenceFormat.get();
           if (bio != null) {
-            try (java.io.OutputStream out = new java.io.FileOutputStream(filename)) {
-              if (bio.exportFASTA(out, arg2)) {
-                return arg1;
-              }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            if (bio.exportFASTA(out, arg2)) {
+              Files.write(Path.of(filename), out.toByteArray());
+              return arg1;
             }
           }
         } else if (format.equals(Extension.DAT)) {
@@ -190,6 +186,22 @@ public class Export extends AbstractEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /**
+   * Whether the text of <code>data</code> can stand for a file of a format Symja has no writer for.
+   * It can't for a picture, unless the file is a plain data file, and never for <code>"PDF"</code>.
+   */
+  private static boolean isTextData(String formatName, IExpr data) {
+    String name = formatName.toUpperCase(Locale.US);
+    if (name.equals("PDF")) {
+      return false;
+    }
+    if (name.isEmpty() || name.equals("DAT") || name.equals("DATA")) {
+      return true;
+    }
+    ISymbol head = data.topHead();
+    return head != S.Graphics && head != S.Graphics3D && head != S.Image && head != S.Legended;
   }
 
   /**
