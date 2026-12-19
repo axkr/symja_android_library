@@ -5378,6 +5378,7 @@ public class Algebra {
       try {
         boolean evaled = false;
         IExpr lcm = F.C1;
+        boolean negative = false;
         // CPD-OFF PolynomialGCD and PolynomialLCM fold their arguments with different operations
         ArrayList<GenPolynomial<edu.jas.arith.BigInteger>> polyList = new ArrayList<>();
         IASTAppendable exprList = F.TimesAlloc(4);
@@ -5396,6 +5397,8 @@ public class Algebra {
             if (!intGCD.equals(java.math.BigInteger.ONE)
                 || !intLCM.equals(java.math.BigInteger.ONE)) {
               lcm = lcm.lcm(F.QQ(intGCD, intLCM));
+              // the sign of the LCM is the product of the signs
+              negative ^= intGCD.signum() < 0;
               evaled = true;
             }
             polyList.add(intPoly);
@@ -5431,6 +5434,9 @@ public class Algebra {
             polyExpr = jas.integerPoly2Expr(poly);
           }
 
+          if (negative) {
+            lcm = lcm.negate();
+          }
           if (!lcm.isOne()) {
             polyExpr = F.Times(lcm, polyExpr);
           }
@@ -5824,6 +5830,10 @@ public class Algebra {
   }
 
   private static class PolynomialMod extends AbstractFunctionOptionEvaluator {
+
+    private static boolean isNonIntegerModulus(IExpr m) {
+      return m.isReal() && !m.isInteger();
+    }
 
     /**
      * <code>a/b</code> as the integer <code>a * b^-1 mod m</code>, or {@link F#NIL} if
@@ -6237,6 +6247,13 @@ public class Algebra {
       if (poly.isList()) {
         // each polynomial of a list separately
         return ((IAST) poly).map(p -> originalAST.setAtCopy(1, p));
+      }
+
+      IExpr number = m.isList() ? ((IAST) m).findFirst(x -> isNonIntegerModulus(x) ? x : F.NIL)
+          : isNonIntegerModulus(m) ? m : F.NIL;
+      if (number.isPresent()) {
+        // Modulus `1` is not a positive integer.
+        return Errors.printMessage(S.PolynomialMod, "polym", F.List(number), engine);
       }
 
       // PolynomialMod[poly, {m1, m2, ...}] -> apply sequentially.

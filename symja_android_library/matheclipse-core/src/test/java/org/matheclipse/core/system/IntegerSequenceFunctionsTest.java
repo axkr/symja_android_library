@@ -153,6 +153,37 @@ public class IntegerSequenceFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testQAnalogExpansion() {
+    // products of cyclotomic polynomials
+    check("FunctionExpand(QFactorial(4, q))", //
+        "(1+q)^2*(1+q^2)*(1+q+q^2)");
+    check("FunctionExpand({QFactorial(1, q), QFactorial(2, x+1)})", //
+        "{1,2+x}");
+    check("FunctionExpand(QBinomial(5, 2, q))", //
+        "(1+q^2)*(1+q+q^2+q^3+q^4)");
+    check("FunctionExpand({QBinomial(4, 5, q), QBinomial(4, 4, q), QBinomial(3, 1, q)})", //
+        "{0,1,1+q+q^2}");
+    check("Expand(FunctionExpand(QBinomial(6, 3, q))) /. q->2", //
+        "1395");
+    // a pole, and 0/0
+    check("FunctionExpand({QFactorial(-2, q), QBinomial(-3, 2, q), QBinomial(n, -1, q)})", //
+        "{ComplexInfinity,Indeterminate,0}");
+    check("FunctionExpand({QFactorial(-3, y^2), QBinomial(4, 10^20, q)})", //
+        "{ComplexInfinity,0}");
+  }
+
+  @Test
+  public void testQAnalogExpansionOfExpression() {
+    // each cyclotomic polynomial is built in a variable
+    check("Cyclotomic(15, x+1)", //
+        "-x+(1+x)^3-(1+x)^4+(1+x)^5-(1+x)^7+(1+x)^8");
+    check("FunctionExpand(QFactorial(40, E^(I*x))) /. x->0", //
+        "815915283247897734345611269596115894272000000000");
+    check("FunctionExpand(QBinomial(60, 30, x+y)) /. {x->1, y->0}", //
+        "118264581564861424");
+  }
+
+  @Test
   public void testDirichletConvolve() {
     check("DirichletConvolve(1, 1, n, 12)", //
         "6");

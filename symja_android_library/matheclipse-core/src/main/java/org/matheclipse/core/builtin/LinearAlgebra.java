@@ -699,10 +699,14 @@ public final class LinearAlgebra {
               continue;
             }
             if (rowDimensions[i - 1] != 0 && rowDimensions[i - 1] != dimensions.getInt(0)) {
+              Errors.printMessage(S.ArrayFlatten, "match",
+                  F.List(F.unaryAST1(S.ArrayFlatten, list), F.ZZ(i), F.C1), engine);
               return false;
             }
             rowDimensions[i - 1] = dimensions.getInt(0);
             if (columnDimensions[j - 1] != 0 && columnDimensions[j - 1] != dimensions.getInt(1)) {
+              Errors.printMessage(S.ArrayFlatten, "match",
+                  F.List(F.unaryAST1(S.ArrayFlatten, list), F.ZZ(j), F.C2), engine);
               return false;
             }
             columnDimensions[j - 1] = dimensions.getInt(1);

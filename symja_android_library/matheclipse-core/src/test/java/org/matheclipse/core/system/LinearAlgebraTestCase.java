@@ -2858,6 +2858,11 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testOuterSparseArray() {
+    // the default values of both arrays count
+    check("Outer(Times,SparseArray({1->5},{2},7),{2,3},SparseArray({2->1},{2},x)) // Normal", //
+        "{{{10*x,10},{15*x,15}},{{14*x,14},{21*x,21}}}");
+    check("Outer(Times,SparseArray({1,0}),{{1},{2,3}})", //
+        "{{{1},{2,3}},{{0},{0,0}}}");
     check("Outer(f, {{0, a}, {b, 0}}, {c, d})", //
         "{{{f(0,c),f(0,d)},{f(a,c),f(a,d)}},{{f(b,c),f(b,d)},{f(0,c),f(0,d)}}}");
     check("Outer(f, SparseArray({{1, 2} -> a, {2, 1} -> b}), {c, d})", //

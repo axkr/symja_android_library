@@ -134,6 +134,7 @@ import org.matheclipse.core.polynomials.QuarticSolver;
 import org.matheclipse.core.units.QuantityOps;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.external.apfloat.ApfloatSignificance;
 import org.matheclipse.parser.client.ParserConfig;
 
 public final class Arithmetic {
@@ -4751,7 +4752,8 @@ public final class Arithmetic {
         return base.inverse();
       }
       if (!exponent.isNumIntValue() && base.isNegative()) {
-        return F.complexNum(base.doubleValue()).pow(F.complexNum(exponent.doubleValue()));
+        return e2DblComArg(F.complexNum(base.doubleValue()),
+            F.complexNum(exponent.doubleValue()));
       }
       INum pow = base.pow(exponent);
       if (pow.isInfinite()) {
@@ -4885,7 +4887,85 @@ public final class Arithmetic {
     }
 
     private static IExpr e2DblComArg(final IComplexNum base, final IComplexNum exponent) {
-      return base.pow(exponent);
+      IComplexNum pow = base.pow(exponent);
+      if (base.isZero() || !isFinite(base) || !isFinite(exponent)) {
+        return pow;
+      }
+      if (isFinite(pow)) {
+        return checkUnderflow(pow, base, exponent);
+      }
+      // a power beyond the double range is an arbitrary precision number of machine precision
+      final long precision = ParserConfig.MACHINE_PRECISION;
+      try {
+        org.apfloat.Apcomplex z = extended(base);
+        double n = exponent.reDoubleValue();
+        // the products of an integer power keep the digits of a part much smaller than the other
+        org.apfloat.Apcomplex result =
+            exponent.imDoubleValue() == 0.0 && Math.rint(n) == n && Math.abs(n) <= 1 << 30
+                ? org.apfloat.ApcomplexMath.pow(z, (long) n)
+                : org.apfloat.ApcomplexMath.pow(z, extended(exponent));
+        if (Math.abs(result.scale()) > Integer.MAX_VALUE) {
+          return F.Overflow();
+        }
+        IComplexNum machine = ComplexNum.machine(result);
+        if (isFinite(machine)) {
+          return checkUnderflow(machine, base, exponent);
+        }
+        return ApcomplexNum.valueOf(ApfloatNumbers.precisionOfParts(result, precision));
+      } catch (OverflowException oex) {
+        return F.Overflow();
+      } catch (LossOfPrecisionException lope) {
+        // no digit of the phase is left
+        double logAbs = exponent.reDoubleValue() * Math.log(base.abs().evalf())
+            - exponent.imDoubleValue() * base.complexArg().evalf();
+        return logAbs > MAX_POWER_LOG ? F.Overflow() : F.CComplexInfinity;
+      }
+    }
+
+    /**
+     * A machine complex number to an exact integer power beyond the double range, with the bits
+     * {@link #integerPowerBits(double, long)} if it takes more than one squaring out there.
+     *
+     * @return {@link F#NIL} for every other power, which keeps machine precision
+     */
+    public static @AllowNIL IExpr machineIntegerPower(final ComplexNum base,
+        final IInteger exponent) {
+      final int n = exponent.toIntDefault();
+      if (n == Integer.MIN_VALUE || base.isZero() || !isFinite(base)) {
+        return F.NIL;
+      }
+      final int bits = integerPowerBits(base.dabs(), n);
+      if (bits >= ApfloatNum.MACHINE_BITS - 1) {
+        return F.NIL;
+      }
+      IExpr power = e2DblComArg(base, F.complexNum(n));
+      if (power instanceof ApcomplexNum) {
+        org.apfloat.Apcomplex value = ((ApcomplexNum) power).apcomplexValue();
+        return ApcomplexNum.valueOf(value,
+            ApfloatNum.bitsToDigits(bits) - ApfloatSignificance.log10Abs(value));
+      }
+      return power;
+    }
+
+    /** Report a <code>power</code> of a number other than zero which is a machine underflow. */
+    private static IExpr checkUnderflow(IComplexNum power, IComplexNum base,
+        IComplexNum exponent) {
+      double size = Math.max(Math.abs(power.reDoubleValue()), Math.abs(power.imDoubleValue()));
+      if (MachineUnderflow.isBelowNormal(size)) {
+        EvalEngine.get().machineUnderflow().report(F.Power(base, exponent), size == 0.0);
+      }
+      return power;
+    }
+
+    private static boolean isFinite(IComplexNum z) {
+      return Double.isFinite(z.reDoubleValue()) && Double.isFinite(z.imDoubleValue());
+    }
+
+    /** The binary value of a machine number with the digits of a wide calculation. */
+    private static org.apfloat.Apcomplex extended(IComplexNum z) {
+      return new org.apfloat.Apcomplex(
+          ApfloatNum.apfloatOf(z.reDoubleValue(), ApfloatNumbers.MACHINE_ROUNDING_DIGITS),
+          ApfloatNum.apfloatOf(z.imDoubleValue(), ApfloatNumbers.MACHINE_ROUNDING_DIGITS));
     }
 
     /**

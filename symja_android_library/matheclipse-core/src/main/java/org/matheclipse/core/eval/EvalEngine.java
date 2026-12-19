@@ -2219,6 +2219,10 @@ public class EvalEngine implements Serializable {
           temp = Arithmetic.Power.machineIntegerPower((Num) base, (IInteger) exponent);
         }
       }
+    } else if (base instanceof ComplexNum) {
+      if (isNumericArgument && exponent.isInteger()) {
+        temp = Arithmetic.Power.machineIntegerPower((ComplexNum) base, (IInteger) exponent);
+      }
     } else if (fNumericMode) {
       temp = ApfloatNum.intPowerFractionNumeric(power, this);
     }
@@ -2394,7 +2398,7 @@ public class EvalEngine implements Serializable {
       final IExpr arg = ast.get(i);
       if (hasOwnPrecision(arg)) {
         // a number of a precision of its own; a numerical algorithm returns its digits untracked
-        precision = Math.max(precision, arg.determinePrecision(false));
+        precision = Math.max(precision, ownPrecision(arg));
       } else if (arg.isList()) {
         // a listable function threads over the list: its numbers keep their precision
         precision = Math.max(precision, listPrecision((IAST) arg, 0));
@@ -2466,7 +2470,27 @@ public class EvalEngine implements Serializable {
     if (digits == Apfloat.INFINITE) {
       return false;
     }
-    return tracked || digits > ParserConfig.MACHINE_PRECISION;
+    return tracked || digits > ParserConfig.MACHINE_PRECISION || isBeyondMachineRange(number);
+  }
+
+  /**
+   * Test if a part of an arbitrary-precision <code>number</code> has no machine number: next to it
+   * an exact number like <code>10^-400</code> must not become the machine number <code>0.0</code>.
+   */
+  private static boolean isBeyondMachineRange(IExpr number) {
+    final org.apfloat.Apcomplex value = ((INumber) number).apcomplexValue();
+    final long scale = value.scale();
+    return !value.equals(org.apfloat.Apcomplex.ZERO)
+        && (scale > 308 || scale < -306);
+  }
+
+  /**
+   * The precision of a number with a {@link #hasOwnPrecision(IExpr) precision of its own} for the
+   * numbers next to it: always one of arbitrary-precision numbers, as a calculation with a lower
+   * one would stay one of machine numbers.
+   */
+  private static long ownPrecision(IExpr number) {
+    return Math.max(number.determinePrecision(false), ParserConfig.MACHINE_PRECISION + 1L);
   }
 
   /**
@@ -2493,7 +2517,7 @@ public class EvalEngine implements Serializable {
       final IExpr element = list.get(i);
       if (element.isArbitraryPrecisionNumber()) {
         if (hasOwnPrecision(element)) {
-          precision = Math.max(precision, element.determinePrecision(false));
+          precision = Math.max(precision, ownPrecision(element));
         }
       } else if (element.isMachineNumber()) {
         // the machine number decides the precision of the result

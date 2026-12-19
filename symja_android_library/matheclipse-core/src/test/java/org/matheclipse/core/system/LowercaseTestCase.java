@@ -34839,6 +34839,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testPolynomialLCM() {
+    // the sign is the product of the signs
+    check("PolynomialLCM(-7*x-7, 21*x+21)", //
+        "-21-21*x");
+    check("PolynomialLCM(2*x, -4*x^2)", //
+        "-4*x^2");
     check("PolynomialLCM(1/2,2)", //
         "2");
     check("PolynomialLCM(a+b*x,c+d*x)", //
@@ -34928,7 +34933,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("PolynomialLCM(x - 2, Sqrt(2)*(x^2 - 4))", //
         "(-2+x)*(2*Sqrt(2)+Sqrt(2)*x)");
     check("PolynomialLCM(Sqrt(2)*x^2 - Sqrt(2)*y^2, x - y)", //
-        "(-x+y)*(Sqrt(2)*x+Sqrt(2)*y)");
+        "(x-y)*(Sqrt(2)*x+Sqrt(2)*y)");
     check("PolynomialLCM(Pi*(x^2 - y^2), x^2 - 2*x*y + y^2)", //
         "(Pi*x+Pi*y)*(x^2-2*x*y+y^2)");
     check("Expand(PolynomialLCM(Pi*(x^2 - y^2), x^2 - 2*x*y + y^2))", //

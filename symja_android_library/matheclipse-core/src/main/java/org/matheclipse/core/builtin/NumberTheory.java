@@ -3723,7 +3723,14 @@ public final class NumberTheory {
     @Override
     public @AllowNIL IExpr numericFunction(IAST ast, EvalEngine engine) {
       if (ast.isAST1()) {
-        return functionExpand(ast, engine);
+        IExpr n = ast.arg1();
+        // 2^(n/2)*(2/Pi)^(1/4*(1-Cos(n*Pi)))*Gamma(1+n/2)
+        // Cos(n*Pi) is large for a complex n, so the powers of 2 and Pi alone over- and underflow
+        IExpr halfN = F.Times(F.C1D2, n);
+        return F.Times(F.Power(F.C2, halfN),
+            F.Power(F.Divide(F.C2, S.Pi),
+                F.Times(F.C1D4, F.Subtract(F.C1, F.Cos(F.Times(n, S.Pi))))),
+            F.Gamma(F.Plus(F.C1, halfN)));
       }
       return F.NIL;
     }

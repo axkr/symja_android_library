@@ -348,10 +348,11 @@ public class RootApproximant extends AbstractFunctionEvaluator {
 
   /**
    * The excess which the shortest vector of a lattice reaches by coincidence. It grows by about 2.5
-   * bits per degree for a real and by 2.9 bits for a complex number.
+   * bits per degree for a real and by 2.9 bits for a complex number. The last term is chosen so that
+   * about one of 200 random machine numbers has a significant candidate.
    */
   private static double threshold(int degree, boolean real) {
-    return (real ? 3.0 : 3.5) * degree + 2.0 * Math.sqrt(degree + 1.0) + 7.0;
+    return (real ? 3.0 : 3.5) * degree + 2.0 * Math.sqrt(degree + 1.0) + 8.0;
   }
 
   /**

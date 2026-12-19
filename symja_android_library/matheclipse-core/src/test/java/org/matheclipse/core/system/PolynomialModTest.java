@@ -77,6 +77,9 @@ public class PolynomialModTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testPolynomialMod() {
+    // message: Modulus 4/3 is not a positive integer.
+    check("PolynomialMod(-4/3, 4/3)", //
+        "PolynomialMod(-4/3,4/3)");
     // x^2 + 3 x + 5 = (x + 1)(x + 2) + 3 -> remainder 3
     check("PolynomialMod(x^2 + 3*x + 5, x + 1)", //
         "3");

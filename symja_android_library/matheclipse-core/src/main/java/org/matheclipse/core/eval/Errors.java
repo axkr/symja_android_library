@@ -869,6 +869,13 @@ public class Errors {
       "patop", "Pattern `1` contains inappropriate optional object.", //
       "patvar", "First element in `1` is not a valid pattern name.", //
       "pcontr", "Contraction level `1` must be positive. ", //
+      "ctdims", "Contraction levels `1` have different dimensions `2`.", //
+      "lvrep", "Contraction `1` contains repeated levels.", //
+      "lvreps", "Contractions `1` contain repeated levels.", //
+      "lvrank", "Cannot contract level `1` because rank is `2`.", //
+      "polym", "Modulus `1` is not a positive integer.", //
+      "match",
+      "`1` fails the matching condition for ArrayFlatten: the blocks at the same position `2` must have the same size in dimension `3`.", //
       "perm", "`1` is not a valid permutation.", //
       "perm2", "Entry `1` in `2` is out of bounds for a permutation of length `3`.", //
       "permlist", "Invalid permutation list `1`.", //

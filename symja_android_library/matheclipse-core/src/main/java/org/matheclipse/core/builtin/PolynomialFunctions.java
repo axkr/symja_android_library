@@ -1705,7 +1705,13 @@ public class PolynomialFunctions {
         if (n / 100 > Config.MAX_POLYNOMIAL_DEGREE) {
           PolynomialDegreeLimitExceeded.throwIt(n);
         }
-        return cyclotomic(n, ast.arg2());
+        IExpr x = ast.arg2();
+        if (n > 3 && !x.isNumber() && !x.isVariable()) {
+          // Together of the quotient of powers of an expression may take very long
+          ISymbol dummy = F.Dummy("x");
+          return F.subst(engine.evaluate(cyclotomic(n, dummy)), dummy, x);
+        }
+        return cyclotomic(n, x);
       }
       if (ast.arg1().isNumber()) {
         // Non-negative machine-sized integer expected at position `2` in `1`.

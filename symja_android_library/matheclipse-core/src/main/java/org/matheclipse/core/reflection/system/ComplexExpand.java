@@ -280,10 +280,10 @@ public class ComplexExpand extends AbstractFunctionOptionEvaluator {
             return F.Plus(parts[0], F.Times(F.CC(0L, 1L, -1L, 2L), parts[1]));
           }
           case ID.ArcTan: {
-            // -Arg(1-I*x-y)/2+Arg(1+I*x-y)/2+I*(-Log(x^2+(1-y)^2)/4+Log(x^2+(1+y)^2)/4)
+            // -Arg(1-I*x+y)/2+Arg(1+I*x-y)/2+I*(-Log(x^2+(1-y)^2)/4+Log(x^2+(1+y)^2)/4)
             IExpr v1 = F.Negate(y);
             IExpr v2 = F.Sqr(x);
-            return F.Plus(F.Times(F.CN1D2, F.Arg(F.Plus(F.C1, v1, F.Times(F.CNI, x)))),
+            return F.Plus(F.Times(F.CN1D2, F.Arg(F.Plus(F.C1, y, F.Times(F.CNI, x)))),
                 F.Times(F.C1D2, F.Arg(F.Plus(F.C1, v1, F.Times(F.CI, x)))),
                 F.Times(F.CI, F.Plus(F.Times(F.CN1D4, F.Log(F.Plus(F.Sqr(F.Plus(F.C1, v1)), v2))),
                     F.Times(F.C1D4, F.Log(F.Plus(v2, F.Sqr(F.Plus(F.C1, y))))))));
@@ -400,6 +400,10 @@ public class ComplexExpand extends AbstractFunctionOptionEvaluator {
                 && !x.isNumericFunction(true)) {
               // a real x of unknown sign: Log(Abs(x)) == Log(x^2)/2
               logPart = fEngine.evaluate(F.Times(F.C1D2, F.Log(F.Sqr(x))));
+            } else if (x.isPossibleZero(false, Config.SPECIAL_FUNCTIONS_TOLERANCE)
+                && !y.isNumericFunction(true)) {
+              // an imaginary I*y with y of unknown sign: PowerExpand would give Log(y)
+              logPart = fEngine.evaluate(F.Times(F.C1D2, F.Log(F.Sqr(y))));
             } else {
               IExpr logPlusReImSquared =
                   F.PowerExpand(F.Log(F.FactorTerms(F.Plus(F.Sqr(x), F.Sqr(y)))));

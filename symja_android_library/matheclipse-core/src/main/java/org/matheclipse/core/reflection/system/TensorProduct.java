@@ -16,6 +16,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.fastutil.ints.IntList;
 
@@ -30,6 +31,11 @@ public class TensorProduct extends AbstractEvaluator {
       return F.C1;
     } else if (argSize == 1) {
       return ast.arg1();
+    }
+
+    if (ast.exists(x -> x.isSparseArray()) && ast.forAll(x -> x.isSparseArray() || x.isList())) {
+      return explicitProduct(ast.arg1(),
+          argSize == 2 ? ast.arg2() : engine.evaluate(ast.splice(1)), engine);
     }
 
     // Explicit List Evaluation (Matrices/Arrays)
@@ -201,6 +207,33 @@ public class TensorProduct extends AbstractEvaluator {
       return rankExpr.toIntDefault();
     }
     return -1; // Unknown rank -> treat as Tensor
+  }
+
+  /**
+   * The product of explicit arrays, one of which is sparse. A sparse <code>first</code> array gives
+   * a sparse array; a list keeps its structure and every element of it is multiplied by
+   * <code>rest</code>, so that a list times a sparse array is a list of sparse arrays.
+   */
+  private static IExpr explicitProduct(IExpr first, IExpr rest, EvalEngine engine) {
+    if (first.isSparseArray()) {
+      return engine.evaluate(F.ternaryAST3(S.Outer, S.Times, first, rest));
+    }
+    if (first.isList()) {
+      engine.checkTimeLimit();
+      return ((IAST) first).map(x -> explicitProduct(x, rest, engine));
+    }
+    return scale(first, rest, engine);
+  }
+
+  /** Multiply every element of <code>array</code> by <code>factor</code>. */
+  private static IExpr scale(IExpr factor, IExpr array, EvalEngine engine) {
+    if (array.isSparseArray()) {
+      return ((ISparseArray) array).map(x -> engine.evaluate(F.Times(factor, x)));
+    }
+    if (array.isList()) {
+      return ((IAST) array).map(x -> scale(factor, x, engine));
+    }
+    return engine.evaluate(F.Times(factor, array));
   }
 
   /**

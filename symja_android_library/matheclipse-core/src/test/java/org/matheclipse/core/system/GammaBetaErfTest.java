@@ -803,9 +803,13 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
 
     check("Factorial2(2 + 3*I) // FunctionExpand", //
         "2^(1+I*3/2+1/4*(1-Cosh(3*Pi)))*Pi^(1/4*(-1+Cosh(3*Pi)))*Gamma(2+I*3/2)");
-    // TODO
-    check("Factorial2(2.0 + 4*I)", //
-        "Indeterminate");
+    // far beyond the range of a machine number, in both directions
+    check("Abs(Factorial2(2.0 + 4*I)/10^7029 - (-2.6887415159+1.5341316923*I)) < 10^-8", //
+        "True");
+    check("Abs(Factorial2(1.0 + 3*I)) < 10^-303", //
+        "True");
+    check("Abs(Factorial2(3.0 + 3*I)/((3.0 + 3*I)*Factorial2(1.0 + 3*I)) - 1) < 10^-12", //
+        "True");
     checkNumeric("Factorial2(2.0 + I)", //
         "5.154733394663547+I*3.2761849896882738");
 

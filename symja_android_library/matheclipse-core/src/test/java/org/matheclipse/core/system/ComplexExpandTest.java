@@ -82,7 +82,7 @@ public class ComplexExpandTest extends ExprEvaluatorTestCase {
         "(x^2)^(y/2)*Cos(y*Arg(x))+I*(x^2)^(y/2)*Sin(y*Arg(x))");
 
     check("ComplexExpand(ArcTan(x+I*y))", //
-        "-Arg(1-I*x-y)/2+Arg(1+I*x-y)/2-I*1/4*Log(x^2+(1-y)^2)+I*1/4*Log(x^2+(1+y)^2)");
+        "Arg(1+I*x-y)/2-Arg(1-I*x+y)/2-I*1/4*Log(x^2+(1-y)^2)+I*1/4*Log(x^2+(1+y)^2)");
 
     check("ComplexExpand(ProductLog(x+I*y))", //
         "I*Im(ProductLog(x+I*y))+Re(ProductLog(x+I*y))");
@@ -188,6 +188,19 @@ public class ComplexExpandTest extends ExprEvaluatorTestCase {
             + "4");
     check("ComplexExpand(Re(ArcCot(x+I*y))+Im(ArcSinh(x-I*y)))", //
         "-Arg(1-I/(x+I*y))/2+Arg(1+I/(x+I*y))/2+Arg(x+Sqrt(1+(x-I*y)^2)-I*y)");
+  }
+
+  @Test
+  public void testComplexExpandArcTanAndLog() {
+    check("ComplexExpand(ArcTan(3+I))-ArcTan(3+I) // N // Chop", //
+        "0");
+    // the sign of a real variable is unknown, the real part is Log(Abs(x))
+    check("ComplexExpand(Log(I*x))", //
+        "I*Arg(I*x)+Log(x^2)/2");
+    check("ComplexExpand({Re(Log(I*x)), Im(Log(I*x))})", //
+        "{Log(x^2)/2,Arg(I*x)}");
+    check("ComplexExpand(Log(2*I))", //
+        "I*1/2*Pi+Log(2)");
   }
 
   @Test

@@ -106,6 +106,14 @@ public class RootApproximantTest extends ExprEvaluatorTestCase {
         "40");
   }
 
+  /** The last bit of a logarithm depends on the platform, the answer must not. */
+  @Test
+  public void testNoAlgebraicNumberInTheLastBits() {
+    check("Union(Head/@RootApproximant(Flatten(Table({N(Pi)+2*k,N(E)+2*k,N(Log(3))+k}, "
+        + "{k,-2.^-51,2.^-51,2.^-52}))))", //
+        "{Real}");
+  }
+
   @Tag(TestTags.SLOW)
   @Test
   public void testRandomAlgebraicNumbers() {

@@ -1425,6 +1425,58 @@ public class SpecialFunctionsNumericTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testComplexPowerBeyondMachineRange() {
+    check("0.5^(-20000.0 + 2*I)", //
+        "7.302095477692309*10^6019+I*(-3.912722548568636*10^6020)");
+    check("(0.5*I)^(-20000.0)", //
+        "3.980276840337967*10^6020");
+    // the small imaginary part keeps its digits
+    check("Im((1.0*10^200 + I)^2)/10^200 - 2 // Chop", //
+        "0");
+    check("(1.0*10^200 + 10^200*I)^2", //
+        "I*2.000000000000000*10^400");
+    check("Abs((-0.5)^(-20000.5)/0.5^(-20000.5)) - 1 < 10^-10", //
+        "True");
+  }
+
+  @Test
+  public void testComplexPowerOutOfRange() {
+    // no digit of the phase is left
+    check("(2.0-I)^(10.0^35)", //
+        "Overflow()");
+    check("0.5^(-2000.0+10.0^40*I)", //
+        "ComplexInfinity");
+    // an underflow is 0.0 and reported
+    check("Check((1.0+I)^(-2999), underflow)", //
+        "Underflow");
+    check("Check((0.5*I)^(2000.5), underflow)", //
+        "Underflow");
+    // the error grows with each squaring beyond the machine range
+    check("Precision((2.0+I)^20000)", //
+        "14.44944");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testNIntegrateComplexPowerBeyondMachineRange() {
+    check("Abs(NIntegrate((x+I)^200.5, {x,0,50})/((50+I)^201.5-I^201.5)*201.5-1) < 10^-6", //
+        "True");
+  }
+
+  @Test
+  public void testComplexBeyondMachineRangeTimesExact() {
+    // an exact factor takes part with the precision of the number, not as a machine number
+    check("(10.0^400*I)*(1/3)", //
+        "I*3.33333333333333*10^399");
+    check("Chop((10.0^400*(1+I))*(1/10^399+I/10^399)-20*I, 10^-10)", //
+        "0");
+    check("Chop(Exp(2000.0+I)/10^868-(2.0970106084616+3.2659005203014*I), 10^-10)", //
+        "0");
+    check("Chop(0.5^(-20000.0+2*I)/10^6020-(0.7302095477692-3.9127225485686*I), 10^-10)", //
+        "0");
+  }
+
+  @Test
   public void testPowersOfOverflow() {
     check("{Overflow()^2,Overflow()^(1/2),Overflow()^(-3),Overflow()^2.5}", //
         "{Overflow(),Overflow(),Underflow(),Overflow()}");

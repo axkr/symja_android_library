@@ -1,7 +1,10 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
@@ -15,7 +18,9 @@ import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.parser.trie.TrieNode;
 
 public class TensorContract extends AbstractEvaluator {
 
@@ -47,9 +52,9 @@ public class TensorContract extends AbstractEvaluator {
       return F.NIL;
     }
 
-    // Handle Explicit Lists (Calculation)
-    if (tensor.isList()) {
-      return contractList(ast, (IAST) tensor, slots, engine);
+    // Handle explicit arrays (Calculation)
+    if (tensor.isList() || tensor.isSparseArray()) {
+      return contractArray(ast, tensor, slots, engine);
     }
 
     return F.NIL;
@@ -117,77 +122,111 @@ public class TensorContract extends AbstractEvaluator {
   }
 
   /**
-   * Performs contraction on an explicit nested list.
+   * Contracts the pairs of slots of a nested list or a sparse array. The contracted slots must be
+   * different from each other, and the two slots of a pair must have the same dimension.
    */
-  private IExpr contractList(final IAST ast, IAST tensor, IExpr slots, EvalEngine engine) {
+  @AllowNIL
+  private static IExpr contractArray(final IAST ast, IExpr tensor, IExpr slots,
+      EvalEngine engine) {
     List<int[]> contractions = parseSlots(slots);
     if (contractions == null) {
       return F.NIL;
     }
-
-    IExpr currentTensor = tensor;
-
+    int[] dimension = tensor.isSparseArray() ? ((ISparseArray) tensor).getDimension()
+        : LinearAlgebraUtil.dimensions((IAST) tensor, S.List).toIntArray();
+    int rank = dimension.length;
+    boolean[] used = new boolean[rank + 1];
     for (int[] pair : contractions) {
       if (nonPositiveSlot(ast, pair, engine)) {
         return F.NIL;
       }
-      int u = pair[0];
-      int v = pair[1];
-
-      int rank = getRank(currentTensor);
-      if (u > rank || v > rank || u == v) {
-        return F.NIL;
+      if (pair[0] == pair[1]) {
+        // Contraction `1` contains repeated levels.
+        return Errors.printMessage(S.TensorContract, "lvrep", F.List(F.List(pair)), engine);
       }
-
-      if (u > v) {
-        int swap = u;
-        u = v;
-        v = swap;
-      }
-
-      IASTAppendable permutation = F.ListAlloc(rank);
-      permutation.append(u);
-      permutation.append(v);
-      for (int k = 1; k <= rank; k++) {
-        if (k != u && k != v) {
-          permutation.append(k);
+      for (int slot : pair) {
+        if (slot > rank) {
+          // Cannot contract level `1` because rank is `2`.
+          return Errors.printMessage(S.TensorContract, "lvrank", F.List(F.ZZ(slot), F.ZZ(rank)),
+              engine);
         }
+        if (used[slot]) {
+          // Contractions `1` contain repeated levels.
+          return Errors.printMessage(S.TensorContract, "lvreps", F.List(slots), engine);
+        }
+        used[slot] = true;
       }
+      int dimension1 = dimension[pair[0] - 1];
+      int dimension2 = dimension[pair[1] - 1];
+      if (dimension1 != dimension2) {
+        // Contraction levels `1` have different dimensions `2`.
+        return Errors.printMessage(S.TensorContract, "ctdims",
+            F.List(F.List(pair), F.List(dimension1, dimension2)), engine);
+      }
+    }
+    if (contractions.isEmpty()) {
+      return tensor;
+    }
+    if (tensor.isSparseArray()) {
+      ISparseArray array = (ISparseArray) tensor;
+      if (array.getDefaultValue().isZero()) {
+        return contractSparse(array, contractions, used);
+      }
+      tensor = array.normal(false);
+    }
 
-      IExpr transposed = engine.evaluate(F.Transpose(currentTensor, permutation));
-      if (!transposed.isList()) {
+    // move the pairs to the front; the k-th slot becomes the slot permutation[k]
+    int[] permutation = new int[rank];
+    int position = 1;
+    for (int[] pair : contractions) {
+      permutation[pair[0] - 1] = position++;
+      permutation[pair[1] - 1] = position++;
+    }
+    for (int k = 0; k < rank; k++) {
+      if (!used[k + 1]) {
+        permutation[k] = position++;
+      }
+    }
+    IExpr result = engine.evaluate(F.Transpose(tensor, F.List(permutation)));
+    for (int i = 0; i < contractions.size(); i++) {
+      if (!result.isList()) {
         return F.NIL;
       }
-
-      // Construct Tr[transposed, Plus, 2] to trace exactly the two contracted dimensions.
-      IASTAppendable trAst = F.ast(S.Tr);
-      trAst.append(transposed);
-      trAst.append(S.Plus);
-      trAst.append(F.C2);
-
-      currentTensor = engine.evaluate(trAst);
-
-      updateRemainingIndices(contractions, u, v);
+      result = engine.evaluate(F.ternaryAST3(S.Tr, result, S.Plus, F.C2));
     }
-
-    return currentTensor;
+    return result;
   }
 
-  private void updateRemainingIndices(List<int[]> pairs, int removedU, int removedV) {
-    for (int[] pair : pairs) {
-      if (pair[0] > removedV)
-        pair[0] -= 2;
-      else if (pair[0] > removedU)
-        pair[0] -= 1;
-
-      if (pair[1] > removedV)
-        pair[1] -= 2;
-      else if (pair[1] > removedU)
-        pair[1] -= 1;
+  /** Contracts a sparse array with the default value 0, using only the stored elements. */
+  private static IExpr contractSparse(ISparseArray array, List<int[]> contractions,
+      boolean[] used) {
+    int[] dimension = array.getDimension();
+    int restRank = dimension.length - 2 * contractions.size();
+    int[] rest = new int[restRank];
+    int[] restDimension = new int[restRank];
+    for (int k = 0, j = 0; k < dimension.length; k++) {
+      if (!used[k + 1]) {
+        rest[j] = k;
+        restDimension[j++] = dimension[k];
+      }
     }
+    Map<IAST, IASTAppendable> sums = new LinkedHashMap<>();
+    for (TrieNode<int[], IExpr> entry : array.toData().nodeSet()) {
+      int[] key = entry.getKey();
+      if (contractions.stream().allMatch(pair -> key[pair[0] - 1] == key[pair[1] - 1])) {
+        IAST index = F.mapRange(0, restRank, j -> F.ZZ(key[rest[j]]));
+        sums.computeIfAbsent(index, k -> F.PlusAlloc(8)).append(entry.getValue());
+      }
+    }
+    if (restRank == 0) {
+      return sums.isEmpty() ? F.C0 : sums.values().iterator().next();
+    }
+    IASTAppendable rules = F.ListAlloc(sums.size());
+    sums.forEach((index, sum) -> rules.append(F.Rule(index, sum)));
+    return F.binaryAST2(S.SparseArray, rules, F.List(restDimension));
   }
 
-  private List<int[]> parseSlots(IExpr slots) {
+  private static List<int[]> parseSlots(IExpr slots) {
     List<int[]> list = new ArrayList<>();
     if (!slots.isList())
       return null;
@@ -214,13 +253,6 @@ public class TensorContract extends AbstractEvaluator {
       }
     }
     return list;
-  }
-
-  private int getRank(IExpr tensor) {
-    if (tensor.isList()) {
-      return LinearAlgebraUtil.arrayDepth(tensor);
-    }
-    return 0;
   }
 
   private boolean isTraceContraction(IExpr slots) {

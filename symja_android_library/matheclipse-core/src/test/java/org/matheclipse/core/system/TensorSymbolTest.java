@@ -104,6 +104,66 @@ public class TensorSymbolTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTensorContractPairs() {
+    // Tr(a.a) and Total(a^2, 2): the pairs {1,4},{2,3} and {1,3},{2,4} are different
+    check("With({a={{1,2},{3,4}}}, {TensorContract(TensorProduct(a,a), {{1,4},{2,3}}), Tr(a.a)})", //
+        "{29,29}");
+    check("TensorContract(TensorProduct({{1,2},{3,4}},{{1,2},{3,4}}), {{1,3},{2,4}})", //
+        "30");
+    // the pair in the middle of three slots is a matrix product
+    check("TensorContract(TensorProduct({{1,2},{3,4}},{{5,6},{7,8}}), {{3,2}})", //
+        "{{19,22},{43,50}}");
+    check("TensorContract({{{a,b,c}},{{d,e,f}},{{g,h,i}}}, {{1,3}})", //
+        "{a+e+i}");
+    // a slot used twice, and slots of different dimensions
+    check("TensorContract({{1,2},{4,5}}, {{1,2},{2,1}})", //
+        "TensorContract({{1,2},{4,5}},{{1,2},{2,1}})");
+    check("TensorContract({{1,2,3},{4,5,6}}, {{1,2}})", //
+        "TensorContract({{1,2,3},{4,5,6}},{{1,2}})");
+  }
+
+  @Test
+  public void testTensorSparseArray() {
+    check("TensorContract(SparseArray({{5,1},{2,3}}), {{1,2}})", //
+        "8");
+    check("TensorContract(SparseArray({{0,1},{2,0}}), {{1,2}})", //
+        "0");
+    check("TensorContract(SparseArray({{{1,2},{3,4}},{{5,0},{7,x}}}), {{1,3}}) // {Head(#),Normal(#)}&", //
+        "{SparseArray,{1,3+x}}");
+    // a default value other than 0 counts on the diagonal
+    check("TensorContract(SparseArray({{1,2}->5},{2,2},7), {{1,2}})", //
+        "14");
+    check("TensorProduct(SparseArray({7,0,6}),{2,1}) // {Head(#),Normal(#)}&", //
+        "{SparseArray,{{14,7},{0,0},{12,6}}}");
+    check("TensorProduct({1,2},{3},SparseArray({0,1})) // Normal", //
+        "{{{0,3}},{{0,6}}}");
+  }
+
+  @Test
+  public void testTensorProductSparseDefaultValue() {
+    check("Normal(TensorProduct(SparseArray({1->5},{2},7),{2,3}))", //
+        "{{10,15},{14,21}}");
+    check("Normal(TensorProduct(SparseArray({1->5},{2},7),SparseArray({1->1},{2},3)))", //
+        "{{5,15},{7,21}}");
+    // a list keeps its structure, its elements are sparse arrays
+    check("TensorProduct({1,2},SparseArray({0,1},2,4)) // InputForm", //
+        "{SparseArray(Automatic,{2},4,{1,{{0,2},{{1},{2}}},{0,1}}),"
+            + "SparseArray(Automatic,{2},8,{1,{{0,2},{{1},{2}}},{0,2}})}");
+    check("TensorProduct({SparseArray({1,0}),SparseArray({1,2})},SparseArray({3,4})) // Normal", //
+        "{{{3,4},{0,0}},{{3,4},{6,8}}}");
+  }
+
+  @Test
+  public void testTensorProductSparseRagged() {
+    check("Normal(TensorProduct(SparseArray({1,0,2}),{{1},{2,3}}))", //
+        "{{{1},{2,3}},{{0},{0,0}},{{2},{4,6}}}");
+    check("TensorProduct(SparseArray({1,0,2}),{})", //
+        "{{},{},{}}");
+    check("TensorProduct({{1},{2,3}},SparseArray({5,0})) // Normal", //
+        "{{{5,0}},{{10,0},{15,0}}}");
+  }
+
+  @Test
   public void testTensorProduct() {
     check("TensorProduct(I)", //
         "I");

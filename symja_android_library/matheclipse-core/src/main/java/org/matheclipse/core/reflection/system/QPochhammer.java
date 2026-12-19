@@ -64,6 +64,31 @@ public class QPochhammer extends AbstractFunctionEvaluator implements IFunctionE
         from, to);
   }
 
+  /**
+   * Test if a factor <code>1 - a*q^k</code> of the infinite product is zero, because <code>a</code>
+   * is <code>1</code> or the power <code>q^(-k)</code> of the symbolic <code>q</code>. The function
+   * itself stays unevaluated for such arguments.
+   */
+  public static boolean hasZeroFactor(IExpr a, IExpr q) {
+    if (a.isOne()) {
+      return true;
+    }
+    if (!a.isPower() || !a.exponent().isInteger()) {
+      return false;
+    }
+    IExpr base = q;
+    IInteger step = F.C1;
+    if (q.isPower() && q.exponent().isInteger()) {
+      base = q.base();
+      step = (IInteger) q.exponent();
+    }
+    if (!a.base().equals(base)) {
+      return false;
+    }
+    IRational k = F.QQ(((IInteger) a.exponent()).negate(), step).normalize();
+    return k.isInteger() && k.isPositive();
+  }
+
   public QPochhammer() {}
 
   @Override

@@ -1,8 +1,11 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.Arrays;
+import java.util.function.Consumer;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -156,7 +159,7 @@ public class Outer extends AbstractFunctionEvaluator {
     int[] levels = new int[listCount];
     // a list without a level of its own is taken apart completely, levels without a list are
     // ignored
-    java.util.Arrays.fill(levels, Integer.MAX_VALUE);
+    Arrays.fill(levels, Integer.MAX_VALUE);
     boolean limited = false;
     for (int i = end; i < ast.size(); i++) {
       IExpr level = ast.get(i);
@@ -168,62 +171,129 @@ public class Outer extends AbstractFunctionEvaluator {
       }
       limited |= n != Integer.MAX_VALUE;
       if (levelCount == 1) {
-        java.util.Arrays.fill(levels, n);
+        Arrays.fill(levels, n);
       } else if (i - end < listCount) {
         levels[i - end] = n;
       }
     }
-    if (head != S.SparseArray || f != S.Times || limited) {
-      OuterAlgorithm algorithm =
-          new OuterAlgorithm(ast, head == S.SparseArray ? S.List : head, end, levels);
-      return algorithm.outer(3, arg2.normal(false), F.ListAlloc(ast.argSize()), 0);
-    } else {
-      // At least one argument is a SparseArray — handle sparse outer product
-      // Only support f=Times with default value 0 for now
+    if (head == S.SparseArray && f == S.Times && !limited) {
+      SparseArrayExpr[] arrays = sparseArrays(ast, end);
+      if (arrays != null) {
+        SparseArrayExpr result = arrays[0];
+        for (int i = 1; i < arrays.length; i++) {
+          result = sparseProduct(result, arrays[i], engine);
+        }
+        return result;
+      }
+    }
+    OuterAlgorithm algorithm =
+        new OuterAlgorithm(ast, head == S.SparseArray ? S.List : head, end, levels);
+    return algorithm.outer(3, arg2.normal(false), F.ListAlloc(ast.argSize()), 0);
+  }
 
-      // Collect all arguments as SparseArrayExpr (converting dense lists if needed)
-      int argCount = end - 1; // number of tensor arguments (ast args 2..end-1)
-      SparseArrayExpr[] sparseArgs = new SparseArrayExpr[argCount - 1];
-      for (int i = 2; i <= argCount; i++) {
-        IExpr arg = ast.get(i);
-        if (arg instanceof SparseArrayExpr) {
-          sparseArgs[i - 2] = (SparseArrayExpr) arg;
-        } else if (arg.isList()) {
-          sparseArgs[i - 2] = SparseArrayExpr.newDenseList((IAST) arg, F.C0);
-          if (sparseArgs[i - 2] == null)
-            return F.NIL;
-        } else {
-          return F.NIL;
+  /**
+   * The arrays from position 2 up to <code>end</code> (exclusive) as sparse arrays.
+   *
+   * @return <code>null</code> if an argument isn't a full array, like a ragged or an empty list
+   */
+  private static SparseArrayExpr[] sparseArrays(IAST ast, int end) {
+    SparseArrayExpr[] result = new SparseArrayExpr[end - 2];
+    for (int i = 2; i < end; i++) {
+      IExpr arg = ast.get(i);
+      if (!(arg instanceof SparseArrayExpr)) {
+        IExpr list = arg.normal(false);
+        if (!list.isList()) {
+          return null;
+        }
+        int[] dimension = LinearAlgebraUtil.dimensions((IAST) list, S.List).toIntArray();
+        if (!isFullArray(list, dimension, 0)) {
+          return null;
+        }
+        arg = SparseArrayExpr.newDenseList((IAST) list, F.C0);
+        if (arg == null) {
+          return null;
         }
       }
+      result[i - 2] = (SparseArrayExpr) arg;
+    }
+    return result;
+  }
 
-      // Compute result dimension = concatenation of all argument dimensions
-      int totalDimLen = 0;
-      for (SparseArrayExpr sa : sparseArgs)
-        totalDimLen += sa.getDimension().length;
-      int[] resultDim = new int[totalDimLen];
-      int offset = 0;
-      for (SparseArrayExpr sa : sparseArgs) {
-        System.arraycopy(sa.getDimension(), 0, resultDim, offset, sa.getDimension().length);
-        offset += sa.getDimension().length;
+  /** Test if <code>expr</code> is an array of the <code>dimension</code>, without a list inside. */
+  private static boolean isFullArray(IExpr expr, int[] dimension, int level) {
+    if (level == dimension.length) {
+      return level > 0 && !expr.isList();
+    }
+    return expr.isList() && expr.argSize() == dimension[level] && dimension[level] > 0
+        && ((IAST) expr).forAll(x -> isFullArray(x, dimension, level + 1));
+  }
+
+  /**
+   * The outer product of two sparse arrays. Its default value is the product of the default values;
+   * an element which is not stored in one of the arrays counts with the default value there.
+   */
+  private static SparseArrayExpr sparseProduct(SparseArrayExpr a, SparseArrayExpr b,
+      EvalEngine engine) {
+    final IExpr defaultA = a.getDefaultValue();
+    final IExpr defaultB = b.getDefaultValue();
+    final IExpr defaultValue = engine.evaluate(F.Times(defaultA, defaultB));
+    final Trie<int[], IExpr> result = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (TrieNode<int[], IExpr> entry : a.toData().nodeSet()) {
+      for (TrieNode<int[], IExpr> other : b.toData().nodeSet()) {
+        putProduct(result, entry.getKey(), entry.getValue(), other.getKey(), other.getValue(),
+            defaultValue, engine);
       }
+      engine.checkTimeLimit();
+    }
+    if (!defaultA.isZero()) {
+      forEachNotStored(a, key -> {
+        for (TrieNode<int[], IExpr> other : b.toData().nodeSet()) {
+          putProduct(result, key, defaultA, other.getKey(), other.getValue(), defaultValue,
+              engine);
+        }
+        engine.checkTimeLimit();
+      });
+    }
+    if (!defaultB.isZero()) {
+      forEachNotStored(b, key -> {
+        for (TrieNode<int[], IExpr> entry : a.toData().nodeSet()) {
+          putProduct(result, entry.getKey(), entry.getValue(), key, defaultB, defaultValue, engine);
+        }
+        engine.checkTimeLimit();
+      });
+    }
+    return new SparseArrayExpr(result, concat(a.getDimension(), b.getDimension()), defaultValue,
+        false);
+  }
 
-      // Compute default value: f(d1, d2, ...)
-      IExpr[] defaults = new IExpr[argCount - 1];
-      for (int i = 0; i < argCount - 1; i++) {
-        defaults[i] = sparseArgs[i].getDefaultValue();
+  private static void putProduct(Trie<int[], IExpr> result, int[] keyA, IExpr valueA, int[] keyB,
+      IExpr valueB, IExpr defaultValue, EvalEngine engine) {
+    IExpr value = engine.evaluate(F.Times(valueA, valueB));
+    if (!value.equals(defaultValue)) {
+      result.put(concat(keyA, keyB), value);
+    }
+  }
+
+  private static int[] concat(int[] a, int[] b) {
+    int[] result = Arrays.copyOf(a, a.length + b.length);
+    System.arraycopy(b, 0, result, a.length, b.length);
+    return result;
+  }
+
+  /** Call <code>consumer</code> with every position of <code>array</code> which isn't stored. */
+  private static void forEachNotStored(SparseArrayExpr array, Consumer<int[]> consumer) {
+    final int[] dimension = array.getDimension();
+    final int[] key = new int[dimension.length];
+    Arrays.fill(key, 1);
+    int k = 0;
+    while (k >= 0) {
+      if (array.toData().get(key) == null) {
+        consumer.accept(key.clone());
       }
-      IExpr resultDefault = engine.evaluate(F.ast(defaults, f));
-
-      // Build result trie by iterating over non-default entries of each sparse array
-      // For Times with default=0, we only need non-zero × non-zero pairs
-      // General approach: iterate Cartesian product of each array's nodeSet()
-      final Trie<int[], IExpr> resultTrie = Config.TRIE_INT2EXPR_BUILDER.build();
-
-      // Recursive Cartesian iteration
-      outerSparse(f, sparseArgs, 0, new int[0], F.NIL, resultDefault, resultTrie, engine);
-
-      return new SparseArrayExpr(resultTrie, resultDim, resultDefault, false);
+      k = dimension.length - 1;
+      while (k >= 0 && ++key[k] > dimension[k]) {
+        key[k--] = 1;
+      }
     }
   }
 
@@ -231,37 +301,6 @@ public class Outer extends AbstractFunctionEvaluator {
   private static boolean isList(IExpr arg) {
     return arg.isSparseArray() || (arg.isAST() && !arg.isInfinity());
   }
-
-  private static void outerSparse(IExpr f, SparseArrayExpr[] args, int argIdx, int[] keyPrefix,
-      IExpr valuePrefix, IExpr resultDefault, Trie<int[], IExpr> resultTrie, EvalEngine engine) {
-
-    SparseArrayExpr current = args[argIdx];
-    boolean isLast = (argIdx == args.length - 1);
-
-    for (TrieNode<int[], IExpr> entry : current.toData().nodeSet()) {
-      int[] key = entry.getKey();
-      IExpr val = entry.getValue();
-
-      // Combined value so far
-      IExpr combinedVal =
-          valuePrefix.isNIL() ? val : engine.evaluate(F.binaryAST2(f, valuePrefix, val));
-
-      // Combined key so far
-      int[] combinedKey = new int[keyPrefix.length + key.length];
-      System.arraycopy(keyPrefix, 0, combinedKey, 0, keyPrefix.length);
-      System.arraycopy(key, 0, combinedKey, keyPrefix.length, key.length);
-
-      if (isLast) {
-        if (!combinedVal.equals(resultDefault)) {
-          resultTrie.put(combinedKey, combinedVal);
-        }
-      } else {
-        outerSparse(f, args, argIdx + 1, combinedKey, combinedVal, resultDefault, resultTrie,
-            engine);
-      }
-    }
-  }
-
 
   @Override
   public int status() {

@@ -2899,13 +2899,15 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     double reMax = 0.0;
     double imMax = 0.0;
     for (IExpr value : samples) {
-      if (value.isNumber()) {
-        reMax = Math.max(reMax, Math.abs(((INumber) value).reDoubleValue()));
-        imMax = Math.max(imMax, Math.abs(((INumber) value).imDoubleValue()));
-      } else {
+      double re = value.isNumber() ? ((INumber) value).reDoubleValue() : Double.NaN;
+      double im = value.isNumber() ? ((INumber) value).imDoubleValue() : Double.NaN;
+      if (!Double.isFinite(re) || !Double.isFinite(im)) {
+        // also a number beyond the double range: the sizes of the parts can't be compared
         reMax = imMax = Double.NaN;
         break;
       }
+      reMax = Math.max(reMax, Math.abs(re));
+      imMax = Math.max(imMax, Math.abs(im));
     }
     final double noise = 64.0 * Math.ulp(1.0) * Math.max(reMax, imMax);
     IExpr re = integratePart(ast, function, F.Re(function), reMax <= noise, x, min, max, engine);

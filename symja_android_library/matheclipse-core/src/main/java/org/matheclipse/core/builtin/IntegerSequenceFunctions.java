@@ -6,6 +6,7 @@ import java.math.MathContext;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
+import java.util.function.IntUnaryOperator;
 import org.apfloat.Apfloat;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
@@ -37,6 +38,9 @@ public final class IntegerSequenceFunctions {
 
   /** Largest <code>n</code> of an explicit <code>QFactorial</code> or <code>QBinomial</code>. */
   private static final int Q_MAX = 2000;
+
+  /** Largest <code>n</code> for which the factors of the q-analogs are written out. */
+  private static final int Q_EXPAND_MAX = 200;
 
   /**
    * Message <code>nnintprm</code> for a number argument which is not an integer; a symbolic
@@ -602,13 +606,21 @@ public final class IntegerSequenceFunctions {
       return F.NIL;
     }
 
-    /** <code>(1-q)^(-n)*QPochhammer(q, q)/QPochhammer(q^(n+1), q)</code> */
+    /**
+     * <code>(1-q)^(-n)*QPochhammer(q, q)/QPochhammer(q^(n+1), q)</code>, or the product of
+     * cyclotomic polynomials for a non-negative integer <code>n</code>.
+     */
     @Override
     public @AllowNIL IExpr functionExpand(final IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
       IExpr q = ast.arg2();
-      return F.Times(F.Power(F.Subtract(F.C1, q), F.Negate(n)), F.binaryAST2(S.QPochhammer, q, q),
-          F.Power(qPochhammerTail(n, q), F.CN1));
+      int k = n.isInteger() ? n.toIntDefault() : -1;
+      if (k >= 0 && k <= Q_EXPAND_MAX) {
+        return cyclotomicProduct(k, q, d -> k / d, engine);
+      }
+      // quiet: a negative integer n is a pole
+      return engine.evalQuiet(F.Times(F.Power(F.Subtract(F.C1, q), F.Negate(n)),
+          F.binaryAST2(S.QPochhammer, q, q), F.Power(qPochhammerTail(n, q, engine), F.CN1)));
     }
 
     @Override
@@ -636,9 +648,29 @@ public final class IntegerSequenceFunctions {
     return product.oneIdentity1();
   }
 
-  /** <code>QPochhammer(q^(n+1), q)</code> */
-  private static IExpr qPochhammerTail(IExpr n, IExpr q) {
-    return F.binaryAST2(S.QPochhammer, F.Power(q, F.Plus(F.C1, n)), q);
+  /**
+   * The product of <code>Cyclotomic(d, q)^exponent(d)</code> for <code>2 &lt;= d &lt;= n</code>. The
+   * q-integer <code>[k]_q</code> is the product for all divisors <code>d &gt; 1</code> of
+   * <code>k</code>.
+   */
+  private static IExpr cyclotomicProduct(int n, IExpr q, IntUnaryOperator exponent,
+      EvalEngine engine) {
+    IASTAppendable product = F.TimesAlloc(n);
+    for (int d = 2; d <= n; d++) {
+      int e = exponent.applyAsInt(d);
+      if (e > 0) {
+        product.append(F.Power(F.binaryAST2(S.Cyclotomic, F.ZZ(d), q), F.ZZ(e)));
+      }
+      engine.checkTimeLimit();
+    }
+    return product.oneIdentity1();
+  }
+
+  /** <code>QPochhammer(q^(n+1), q)</code>, which is 0 for a negative integer <code>n</code>. */
+  private static IExpr qPochhammerTail(IExpr n, IExpr q, EvalEngine engine) {
+    IExpr a = engine.evaluate(F.Power(q, F.Plus(F.C1, n)));
+    return org.matheclipse.core.reflection.system.QPochhammer.hasZeroFactor(a, q) ? F.C0
+        : F.binaryAST2(S.QPochhammer, a, q);
   }
 
   private static IExpr qInteger(int k, IExpr q) {
@@ -698,15 +730,24 @@ public final class IntegerSequenceFunctions {
 
     /**
      * <code>QPochhammer(q^(m+1), q)*QPochhammer(q^(n-m+1), q)/(QPochhammer(q, q)*
-     * QPochhammer(q^(n+1), q))</code>
+     * QPochhammer(q^(n+1), q))</code>, or the product of cyclotomic polynomials for integers
+     * <code>n &gt;= 0</code> and <code>m</code>.
      */
     @Override
     public @AllowNIL IExpr functionExpand(final IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
       IExpr m = ast.arg2();
       IExpr q = ast.arg3();
-      return F.Times(qPochhammerTail(m, q), qPochhammerTail(F.Subtract(n, m), q),
-          F.Power(F.Times(F.binaryAST2(S.QPochhammer, q, q), qPochhammerTail(n, q)), F.CN1));
+      int k = n.isInteger() ? n.toIntDefault() : -1;
+      int j = m.toIntDefault();
+      if (k >= 0 && k <= Q_EXPAND_MAX && m.isInteger() && j != Integer.MIN_VALUE) {
+        return j < 0 || j > k ? F.C0
+            : cyclotomicProduct(k, q, d -> k / d - j / d - (k - j) / d, engine);
+      }
+      // quiet: the quotient is 0/0 for a negative integer n and an integer m
+      return engine.evalQuiet(F.Times(qPochhammerTail(m, q, engine),
+          qPochhammerTail(F.Subtract(n, m), q, engine), F.Power(
+              F.Times(F.binaryAST2(S.QPochhammer, q, q), qPochhammerTail(n, q, engine)), F.CN1)));
     }
 
     @Override
