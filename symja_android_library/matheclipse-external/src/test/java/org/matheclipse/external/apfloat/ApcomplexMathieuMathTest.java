@@ -7,6 +7,7 @@ import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.Apint;
 import org.apfloat.Aprational;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -52,6 +53,7 @@ public class ApcomplexMathieuMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testLargeParameter()
     {
         // the largest coefficient of the series is far from the index of the reduced exponent

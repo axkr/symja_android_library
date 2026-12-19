@@ -46,6 +46,7 @@ public class NestedNIntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testEmptyRangeAtWorkingPrecision() {
     check("NIntegrate(b^2, {b, 3, 3}, WorkingPrecision -> 25) // InputForm", //
         "0``25");
@@ -79,6 +80,7 @@ public class NestedNIntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testQuasiMonteCarloAutomaticFromFiveDimensions() {
     // no separable or polynomial integrand: from 5 dimensions on quasi-Monte Carlo points instead
     // of nested rules; Integrate(Exp(x1*...*xn), unit cube) is Sum(1/(k!*(k+1)^n), {k, 0, Infinity})

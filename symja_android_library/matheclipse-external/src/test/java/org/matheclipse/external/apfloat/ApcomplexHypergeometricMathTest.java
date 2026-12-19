@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -53,6 +54,7 @@ public class ApcomplexHypergeometricMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testHypergeometricPFQ()
     {
         Apcomplex[] a2 = { r(1, 3), r(5, 2) },

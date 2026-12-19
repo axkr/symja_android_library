@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -61,6 +62,7 @@ public class NumericRangeEdgesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLogarithmOfNegativeMultipleInIntegrand() {
     // Log(-2*x) is no Log(2)+I*Pi+Log(x) for x<0
     check("Integrate(Log(-2*x)*Log(5*x)/x,x)", //

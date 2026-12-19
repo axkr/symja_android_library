@@ -44,6 +44,7 @@ public class HypergeometricUWorkaroundTest
     }
 
     @Test
+    @Tag("slow")
     public void testDirectEvaluation()
     {
         // the evaluation where apfloat succeeds, and the one of the workaround itself

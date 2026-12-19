@@ -96,6 +96,7 @@ public class ApfloatInverseGammaBetaMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testGeneralized()
     {
         assertClose("I^-1(1/10, 1/3; 9/10, 2)", new Apfloat("0.307180638435827269409397025587"),

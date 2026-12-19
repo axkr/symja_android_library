@@ -6,6 +6,7 @@ import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.Apint;
 import org.apfloat.Aprational;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -173,6 +174,7 @@ public class ApcomplexThetaMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testJacobiAmplitudeComplex()
     {
         // Re(m) > 1 keeps the branch of the real parameter: about 2 pi - 1

@@ -23,6 +23,7 @@ public class ApfloatZetaZeroMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testZ()
     {
         assertClose("Z(20)", "1.1478424121851972776350340871796641", ApfloatZetaZeroMath.z(new Apfloat(20, 40), 40), 30);

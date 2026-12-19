@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -15,6 +16,7 @@ public class IntegrateSpecialFunctionByPartsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLogarithmicIntegral() {
     check("Integrate(x^2*Log(x)*LogIntegral(x),x)", //
         "-x^4/12+ExpIntegralEi(4*Log(x))/9+(-x^3/9+1/3*x^3*Log(x))*LogIntegral(x)");
@@ -22,6 +24,7 @@ public class IntegrateSpecialFunctionByPartsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testErrorFunctions() {
     checkByParts("E^(2*x)*x*Erf(x)");
     checkByParts("(2+x)*E^(-3*x)*Erfi(x)");

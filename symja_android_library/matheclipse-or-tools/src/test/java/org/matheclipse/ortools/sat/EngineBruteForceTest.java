@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.ortools.sat.BruteForceTestSupport.Aff;
 import org.matheclipse.ortools.sat.BruteForceTestSupport.Checker;
@@ -454,6 +455,7 @@ public class EngineBruteForceTest {
   }
 
   @Test
+  @Tag("slow")
   public void testNoOverlap2D() {
     noOverlap2D(new Random(9), 100);
   }
@@ -491,6 +493,7 @@ public class EngineBruteForceTest {
   }
 
   @Test
+  @Tag("slow")
   public void testCumulative() {
     cumulative(new Random(10), 60);
   }

@@ -454,6 +454,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testIntegrateRubiCorrectedRules() {
     // rules 5388/5389 integrated x^m*(a+b*ArcTan(c*x))^p in place of x^m*(a+b*ArcTan(c*x^n))^p
     check("Integrate(Sqrt(d*x)*ArcTan(2*x^(3/2)), x)", //
@@ -858,6 +859,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testIntegrateExponentialOverPeriod() {
     // z == E^(I*t) on the unit circle: 2*Pi*I times the residue at 0 of an integrand which is
     // analytic off the origin, where the antiderivative of ExpIntegralEi jumps across its cut
@@ -1344,6 +1346,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testNIntegratePeriodicEnvelope() {
     // a periodic factor which is no sine or cosine: whole periods summed with the Levin
     // transformation
@@ -1427,6 +1430,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testNumericIntegralWithSymbolicLimit() {
     // the numeric integral stays and evaluates once the limit is a number
     check("N(Integrate(E^Cos(x),{x,0,b}))", //
@@ -2095,6 +2099,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
    * integral over the right half doesn't converge.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testNIntegrateOddIntegrandSymmetricRange() {
     check("Check(NIntegrate(x^5*Exp(-x^2), {x, -Infinity, Infinity}), failed)", //
         "0.0");
@@ -2124,6 +2129,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testIntegrateRationalPoleWithRadicalFactor() {
     // 2*x^4-5 vanishes inside [1,2], the radical factor doesn't: a pole of order 1, found before
     // the search for an antiderivative

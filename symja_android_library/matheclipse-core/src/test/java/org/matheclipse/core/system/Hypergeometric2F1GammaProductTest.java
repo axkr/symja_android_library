@@ -21,6 +21,7 @@ public class Hypergeometric2F1GammaProductTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testTable1() {
     check("FunctionExpand(Hypergeometric2F1(-w/2+3/4, -w/2+5/4, w, -1/3))", //
         "(3^(3-2*w)*Gamma(4/3)*Gamma(w))/(2^(7/2-3*w)*Sqrt(Pi)*Gamma(-1/6+w))");

@@ -22,6 +22,7 @@ public class LaplaceStaircaseTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testPeriodicFunctions() {
     check("LaplaceTransform(Mod(t,3),t,s)", //
         "(-1+E^(3*s)-3*s)/((-1+E^s)*(1+E^s+E^(2*s))*s^2)");
@@ -38,6 +39,7 @@ public class LaplaceStaircaseTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testOffsetsAndScales() {
     // an offset below the first jump, evaluated to a Ceiling of negative slope
     check("LaplaceTransform(Floor(t-1/2),t,s)", //

@@ -2558,6 +2558,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
 
   /** The normal quantile of a small machine probability keeps its digits. */
   @Test
+  @Tag(TestTags.SLOW)
   public void testNormalQuantileSmallProbability() {
     check("Abs(Quantile(NormalDistribution(), 3.0*10^-17)/N(-Sqrt(2)*InverseErfc(6/10^17), 30) - 1) < 10^-14", //
         "True");

@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -226,6 +227,7 @@ public class FactorNumberFieldTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testCompositeGeneratorField() {
     // Sqrt(-7) evaluates to I*Sqrt(7), but Q(Sqrt(-7)) contains neither I nor Sqrt(7)
     check("Factor(x^2-7, Extension->Sqrt(-7))", //

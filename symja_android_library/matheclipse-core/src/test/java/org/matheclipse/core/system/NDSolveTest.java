@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -585,6 +586,7 @@ public class NDSolveTest extends ExprEvaluatorTestCase {
    * solutions: the one whose value starts at the given initial value is followed.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testAlgebraicFunctionFollowsInitialBranch() {
     check("s = NDSolve({y(a)*q'(a) == D(q(a)*x(a), a), -y(a)*q'(a) == 4*x(a) - y(a),"
         + " -(1 - y(a))*q'(a) == (4*(1 - x(a)) - (1 - y(a)))/3, x(0) == 0.4, y(0) == 0.6,"

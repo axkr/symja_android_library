@@ -58,6 +58,7 @@ public class TimeConstrainedTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testCheckAbortSpendsTheLimit() {
     // the end of the limit is caught and not passed on: the limit is spent, the evaluation goes on
     check(

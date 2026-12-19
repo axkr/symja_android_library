@@ -2454,6 +2454,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testHomogenizationFractionalKernel() {
     // t = Sqrt(Sin(x)) gives t == 1/2; the kernel has to be inverted as Sin(x) == (1/2)^2
     check("Solve(Sin(x)+Sqrt(Sin(x))-3/4==0,x)", //
@@ -4376,6 +4377,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
    * polynomial itself is then solved by Root objects, which keep all roots and their digits.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testSolveDecomposableWithoutRadicals() {
     check("s = Solve(Expand(Product(x - k, {k, 1, 12})) + 3 == 0, x); {Length(s), Union(Head /@ (x /. s))}", //
         "{12,{Root}}");
@@ -4432,6 +4434,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testSolveRootsOfATinyCoefficient() {
     // the coefficient 0.1+0.2-0.3 of x^2*y^2 is about 5.6*10^-17; its four roots near infinity
     // satisfy the equations, with y computed from x - not as 0.0, which isn't a root

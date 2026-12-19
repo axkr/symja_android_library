@@ -180,6 +180,7 @@ public class NIntegrateMethodsRegionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testManyDimensions() {
     // separable: a product of seven one-dimensional integrals
     check("Abs(NIntegrate(Exp(-(a + b + c + d + e + f + g)), {a, 0, 2}, {b, 0, 2}, {c, 0, 2}, "

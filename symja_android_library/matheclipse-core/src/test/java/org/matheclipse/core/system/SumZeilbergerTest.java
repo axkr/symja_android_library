@@ -146,6 +146,7 @@ public class SumZeilbergerTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testFoldedDenominators() {
     // 8+16*Sqrt(a)+8*a == 8*(1+Sqrt(a))^2 is merged into the power (1+Sqrt(a))^n
     String sum = "Sum(k^2*Binomial(n,2*k)*a^k,{k,0,n})";
@@ -225,6 +226,7 @@ public class SumZeilbergerTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testRegularizedParameter() {
     // Gosper gives m*Binomial(0,m)/(m-n), 0/0 at m == n; its ratios in n and m give a form with
     // Gamma functions of decreasing argument

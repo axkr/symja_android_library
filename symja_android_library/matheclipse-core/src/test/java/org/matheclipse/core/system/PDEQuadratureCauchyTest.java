@@ -107,6 +107,7 @@ public class PDEQuadratureCauchyTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testRiccatiConstantWithSymbolicExponent() {
     // the constant of the particular solution k*x^(-1-m) has no trace of a sample point
     check("FreeQ(DSolve(y'(x) == 2*x^m*y(x)^2 + 3*x^(-m - 2), y(x), x), 7^_)", //

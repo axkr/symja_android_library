@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Tests for NProduct function */
@@ -20,6 +21,7 @@ public class NProductTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testNProductOverPrimes() {
     // Euler products of rational functions of Prime(k): products of powers of zeta functions
     // without the factors of the small primes. 6/Pi^2:
@@ -115,6 +117,7 @@ public class NProductTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testOuterValueOfIndex() {
     // the convergence tests evaluate the factor at a symbolic index, not at the outer value:
     // no message

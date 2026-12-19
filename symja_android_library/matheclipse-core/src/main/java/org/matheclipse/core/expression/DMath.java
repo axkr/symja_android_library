@@ -1263,20 +1263,44 @@ public class DMath {
     return org.hipparchus.special.Erf.erfInv(value);
   }
 
+  /** The value below which the steps of {@link #inverseErfcTail} would run into subnormal numbers. */
+  private static final double INVERSE_ERFC_TAIL_LIMIT = 1.0e-290;
+
   /**
    * The inverse of <code>Erfc</code> for <code>0 &lt; value &lt; 2</code>. Near the ends the
-   * argument is handed to an arbitrary precision evaluation, since <code>erfInv(1 - value)</code>
-   * would lose the digits of a small <code>value</code>.
+   * equation is solved for <code>Erfc</code> itself, since <code>erfInv(1 - value)</code> would lose
+   * the digits of a small <code>value</code>.
    */
   public static double inverseErfc(double value) {
     if (value > 1.5 && value < 2.0) {
       // 2 - value is exact here
       return -inverseErfc(2.0 - value);
     }
-    if (value > 0.0 && value < 0.5) {
+    if (value >= INVERSE_ERFC_TAIL_LIMIT && value < 0.5) {
+      return inverseErfcTail(value);
+    }
+    if (value > 0.0 && value < INVERSE_ERFC_TAIL_LIMIT) {
       return EvalEngine.getApfloatDouble().inverseErfc(new Apfloat(value)).doubleValue();
     }
     return org.hipparchus.special.Erf.erfcInv(value);
+  }
+
+  /**
+   * The solution <code>y</code> of <code>Erfc(y) == value</code> for a <code>value</code> below
+   * <code>1/2</code>: a rational approximation of the normal quantile (Abramowitz and Stegun,
+   * 26.2.23, absolute error below <code>4.5*10^-4</code>), improved by Halley's method. A step cubes
+   * the error, so three of them reach the machine precision everywhere.
+   */
+  private static double inverseErfcTail(double value) {
+    double t = Math.sqrt(-2.0 * Math.log(0.5 * value));
+    double y = (t - (2.515517 + t * (0.802853 + t * 0.010328))
+        / (1.0 + t * (1.432788 + t * (0.189269 + t * 0.001308)))) / Math.sqrt(2.0);
+    for (int i = 0; i < 3; i++) {
+      // the Newton step (Erfc(y)-value)/Erfc'(y), with Erfc''(y)/Erfc'(y) == -2*y
+      double step = (erfc(y) - value) / (-1.1283791670955126 * Math.exp(-y * y));
+      y -= step / (1.0 + y * step);
+    }
+    return y;
   }
 
   public static double jacobiP(double n, double a, double b, double x) {

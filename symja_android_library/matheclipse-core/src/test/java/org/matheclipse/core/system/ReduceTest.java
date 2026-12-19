@@ -1978,6 +1978,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
    * polynomial.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testReduceGroebnerTriangularSets() {
     check("Reduce(x^2 + y*z == 1 && y^2 + x*z == 1 && z^2 + x*y == 1, {x, y, z})", //
         "(x==1&&y==0&&z==1)||(x==1&&y==1&&z==0)||(x==0&&y==-1&&z==-1)||(x==0&&y==1&&z==1)||(x==-\n"
@@ -2032,6 +2033,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
    * on each line l==d the equation is univariate.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testReduceIntegerBinaryForms() {
     check("Reduce(x^3 + y^3 == 9 && x > 0, {x, y}, Integers)", //
         "(x==1&&y==2)||(x==2&&y==1)");
@@ -2140,6 +2142,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
 
   /** A substituted or split system is reduced only if its rest is solved too. */
   @Test
+  @Tag(TestTags.SLOW)
   public void testReduceUnsolvedRest() {
     check("Reduce(x^2 + y^2 == 1 && E^x + y == 3, {x, y}, Reals)", //
         "Reduce(x^2+y^2==1&&E^x+y==3,{x,y},Reals)");
@@ -2215,6 +2218,7 @@ public class ReduceTest extends ExprEvaluatorTestCase {
 
   /** Polynomials in Sin(u) and Cos(u), reduced on the unit circle s^2+c^2==1. */
   @Test
+  @Tag(TestTags.SLOW)
   public void testReduceSinCosPolynomial() {
     // the four points of the circle repeat after Pi
     check("Reduce(Sin(x)*Cos(x)==1/4, x, Reals)", //

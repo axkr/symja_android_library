@@ -71,6 +71,7 @@ public class ApcomplexZetaMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testGeneralizedZeta()
     {
         assertClose("Zeta[1/2, -3/2]", new Apfloat("1.62581149987919071128685083488"),
@@ -173,6 +174,7 @@ public class ApcomplexZetaMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testZetaDerivative()
     {
         assertClose("zeta'(2)", new Apfloat("-0.937548254315843753702574094567864977897860289"),

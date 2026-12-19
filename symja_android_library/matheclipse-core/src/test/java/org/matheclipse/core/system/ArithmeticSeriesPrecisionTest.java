@@ -78,6 +78,7 @@ public class ArithmeticSeriesPrecisionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testConstrainedExtremumAtWorkingPrecision() {
     // an active disc constraint: Newton on the Lagrange conditions at 30 digits
     check("FindMinimum({3*x - y, x^2 + y^2 <= 4}, {{x, 0}, {y, 0}}, WorkingPrecision -> 30)", //

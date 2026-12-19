@@ -26,6 +26,7 @@ public class IntegrateReciprocalTangentTowerTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testTermsWithDifferentExponentials() {
     checkAntiderivative("E^Tanh(2*x)*x^2*Log(1+Tanh(2*x)/x)+Log(x)*Tanh(2*x)/x^2");
     checkAntiderivative("E^(x+Tan(x)/x)/(2+Tan(x))+Log(x+Tan(x))*Tan(x)^2/x");

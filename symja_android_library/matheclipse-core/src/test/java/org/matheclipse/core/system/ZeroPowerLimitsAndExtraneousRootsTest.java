@@ -61,6 +61,7 @@ public class ZeroPowerLimitsAndExtraneousRootsTest extends ExprEvaluatorTestCase
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testSolveFactoredSystemKeepsAllRoots() {
     check("Length(Solve({u^4*v == 1, u*v^4 == 1}, {u, v}))", //
         "15");
@@ -102,6 +103,7 @@ public class ZeroPowerLimitsAndExtraneousRootsTest extends ExprEvaluatorTestCase
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testNMinimizeIntegerStrictConstraint() {
     check("NMinimize({(z - 3.6)^2, z < 3 || z > 7, Element(z, Integers)}, z)", //
         "{2.56,{z->2}}");

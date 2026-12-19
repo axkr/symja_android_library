@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -251,6 +252,7 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testHoytDistribution() {
     // q == 1 is the Rayleigh distribution with sigma == 1
     check("Mean(HoytDistribution(1, 2)) == Sqrt(Pi/2)", //
@@ -385,6 +387,7 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testSkellamDistribution() {
     check("{PDF(SkellamDistribution(3, 2), 1), PDF(SkellamDistribution(3, 2), x)}", //
         "{(Sqrt(3/2)*BesselI(1,2*Sqrt(6)))/E^5,((3/2)^(x/2)*BesselI(x,2*Sqrt(6)))/E^5}");

@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -64,6 +65,7 @@ public class ExactDecisionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testSolveAlwaysTranscendental() {
     check("SolveAlways(a*Cos(x)+b*x==0, x)", //
         "{{a->0,b->0}}");

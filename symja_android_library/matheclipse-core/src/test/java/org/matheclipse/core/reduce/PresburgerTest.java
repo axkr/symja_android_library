@@ -14,11 +14,13 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.system.TestTags;
 
 /**
  * Cooper elimination.
@@ -245,6 +247,7 @@ public class PresburgerTest {
   @Test
   @SuppressFBWarnings(value = "DMI_RANDOM_USED_ONLY_ONCE",
       justification = "fixed seed for a reproducible fuzz loop")
+  @Tag(TestTags.SLOW)
   public void testGeneratedFormulasAgreeWithExhaustiveEvaluation() {
     final int cases = Integer.getInteger("symja.presburger.cases",
         Config.EXPENSIVE_JUNIT_TESTS ? 25000 : 2000).intValue();

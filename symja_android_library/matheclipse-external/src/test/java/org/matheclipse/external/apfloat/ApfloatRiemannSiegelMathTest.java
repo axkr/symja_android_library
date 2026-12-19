@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apfloat.Apfloat;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -19,6 +20,7 @@ public class ApfloatRiemannSiegelMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testRiemannSiegelZ()
     {
         assertClose("Z(74920.8)", "0.58217817840796375595231879913830331237701588007966",

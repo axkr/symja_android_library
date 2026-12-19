@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -193,6 +194,7 @@ public class ScaleShapeAndGrowthTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testGrowthOfSequences() {
     check("Limit(Fibonacci(n)/GoldenRatio^n, n->Infinity)", //
         "1/Sqrt(5)");

@@ -140,6 +140,7 @@ public class SumHypergeometricTheoremTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testNoTheorem() {
     // the recurrences of order 2 which Zeilberger's algorithm finds have no hypergeometric
     // solutions

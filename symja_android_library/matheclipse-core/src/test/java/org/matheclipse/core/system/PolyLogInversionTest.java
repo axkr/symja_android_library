@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -30,6 +31,7 @@ public class PolyLogInversionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testImaginaryPartJustAboveTheBranchPoint() {
     // Im(PolyLog(s,x)) == -Pi*Log(x)^(s-1)/Gamma(s) for x > 1, far below the real part near x == 1
     check("InputForm(N(PolyLog(4,1+10^-20),30))", //

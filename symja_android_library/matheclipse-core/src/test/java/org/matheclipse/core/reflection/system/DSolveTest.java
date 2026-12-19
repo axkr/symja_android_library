@@ -1505,6 +1505,7 @@ public class DSolveTest extends ExprEvaluatorTestCase {
    * <code>y' == -phi'/c + g(x)*(phi(x) + c*y)^p</code> under <code>u == phi + c*y</code>.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testDSolvePolynomialShift() {
     check("DSolve(y'(x) == -1 + x*Sqrt(x + y(x)), y(x), x)", //
         "{{y(x)->-x+x^4/16+1/4*x^2*C(1)+C(1)^2/4}}");
@@ -2923,6 +2924,7 @@ public class DSolveTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testDecimalSolutionKeepsIntegrationVariable() {
     // the index of the integration variable stays an integer
     check("DSolve({y'(t)==Exp(Sin(t))-0.25, y(0)==3}, y(t), t)", //

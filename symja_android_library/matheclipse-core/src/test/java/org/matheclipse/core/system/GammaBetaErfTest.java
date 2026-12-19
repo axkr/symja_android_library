@@ -1450,6 +1450,16 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testInverseErfcMachineAccuracy() {
+    // the machine values agree with 30 digits, far out in the tail and next to 3/2 too
+    check("Max(Abs(InverseErfc(N(#))/N(InverseErfc(#), 30) - 1)& /@ "
+        + "{1/10^100, 1/7, 151/100}) < 10^-15", //
+        "True");
+    check("Max(Table(Abs(Erfc(InverseErfc(k/300.0))*300/k - 1), {k, 1, 599})) < 10^-14", //
+        "True");
+  }
+
+  @Test
   public void testInverseGammaRegularized() {
     check("InverseGammaRegularized(1,11)", //
         "0");

@@ -29,6 +29,7 @@ public class IncompleteGammaLimitTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLimitAtZero() {
     check("Limit(Gamma(1/4, 3*x), x->0)", //
         "Gamma(1/4)");

@@ -30,6 +30,7 @@ public class ModularSystemSolverTest extends ExprEvaluatorTestCase {
       21, 30, 35};
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testRandomSystemsTwoVariables() {
     checkRandomSystems(new Random(20261212L), F.list(F.x, F.y), 150, 0.8);
   }

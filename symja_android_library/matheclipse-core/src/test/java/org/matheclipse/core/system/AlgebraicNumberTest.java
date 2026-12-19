@@ -1,6 +1,7 @@
 package org.matheclipse.core.system;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** AlgebraicNumber objects, ToNumberField and the functions of number fields built on them. */
@@ -146,6 +147,7 @@ public class AlgebraicNumberTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testToNumberField() {
     // a field of degree 36: the machine roots of its minimal polynomial are refined
     check("N(ToNumberField(2^(2/3)+3^(1/3)+Sqrt(2)+Sqrt(7)),20)", //

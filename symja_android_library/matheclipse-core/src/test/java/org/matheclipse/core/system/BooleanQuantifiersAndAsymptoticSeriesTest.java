@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -78,6 +79,7 @@ public class BooleanQuantifiersAndAsymptoticSeriesTest extends ExprEvaluatorTest
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLerchPhiOutsideTheUnitDiskNonPositiveOrder() {
     // the order is lowered under the integral instead of summing in arbitrary precision
     // the series in arbitrary precision took about 20 seconds for so large a |z|

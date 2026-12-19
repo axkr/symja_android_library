@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -106,6 +107,7 @@ public class InterpolatingFunctionGridTest extends ExprEvaluatorTestCase {
 
   @Test
   @DisabledOnOs(OS.WINDOWS)
+  @Tag(TestTags.SLOW)
   public void testRunThrough() {
     boolean osAccess = Config.OS_ACCESS_ENABLED;
     int maxAstSize = Config.MAX_AST_SIZE;

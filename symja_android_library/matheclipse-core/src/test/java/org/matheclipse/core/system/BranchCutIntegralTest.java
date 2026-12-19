@@ -38,6 +38,7 @@ public class BranchCutIntegralTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLaplaceTransformOfLorentzian() {
     check("Integrate(E^(-3*x)/(1 + x^2), {x, 0, Infinity})", //
         "CosIntegral(3)*Sin(3)+Cos(3)*(Pi/2-SinIntegral(3))");

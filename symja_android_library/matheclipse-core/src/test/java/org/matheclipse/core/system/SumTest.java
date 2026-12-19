@@ -693,6 +693,7 @@ public class SumTest extends ExprEvaluatorTestCase {
 
   /** The iterator variable is local: a global value of it does not reach the sum. */
   @Test
+  @Tag(TestTags.SLOW)
   public void testNSumLocalIterator() {
     check("k = 5; {NSum(Exp(I*k/9.0), {k, 1, 12}) - Sum(Exp(I*j/9.0), {j, 1, 12}), k}", //
         "{0.0,5}");

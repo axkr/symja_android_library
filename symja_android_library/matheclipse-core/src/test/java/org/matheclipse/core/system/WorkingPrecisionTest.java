@@ -185,6 +185,7 @@ public class WorkingPrecisionTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testArgumentPrecisionAtMachineEngine() {
     // a 45 digit argument gives 45 digits, also where the engine works at machine precision
     check("x = SetPrecision(7/5, 45); "

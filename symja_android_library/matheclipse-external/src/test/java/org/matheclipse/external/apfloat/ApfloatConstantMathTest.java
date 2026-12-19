@@ -49,6 +49,7 @@ public class ApfloatConstantMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testZetaOfInteger()
     {
         Apfloat pi = ApfloatMath.pi(90);

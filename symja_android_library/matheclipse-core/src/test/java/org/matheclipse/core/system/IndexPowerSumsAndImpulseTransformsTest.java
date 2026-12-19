@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -100,6 +101,7 @@ public class IndexPowerSumsAndImpulseTransformsTest extends ExprEvaluatorTestCas
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLaplaceTransformOfImpulseDerivatives() {
     check("LaplaceTransform(Derivative(1)[DiracDelta][u - 5], u, s)", //
         "s/E^(5*s)");

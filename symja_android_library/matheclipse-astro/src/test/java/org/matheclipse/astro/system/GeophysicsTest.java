@@ -2,6 +2,7 @@ package org.matheclipse.astro.system;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.astro.convert.AstroConvert;
 import org.matheclipse.core.numerics.geodesy.ReferenceEllipsoid;
@@ -48,6 +49,7 @@ public class GeophysicsTest extends AbstractTestCase {
   }
 
   @Test
+  @Tag("slow")
   public void testGeomagneticModels() {
     // reference value 19.823745 degrees
     check("Abs(First(GeomagneticModelData(GeoPosition({-0.18, -78.47, 2800}), "

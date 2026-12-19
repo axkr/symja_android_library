@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -65,6 +66,7 @@ public class QuadraticRadicalPolynomialTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testDefiniteValue() {
     // the antiderivative is continuous: its difference equals the numerical integral
     check("f=(x^2+2)^(41/2); r=Integrate(f, x); "

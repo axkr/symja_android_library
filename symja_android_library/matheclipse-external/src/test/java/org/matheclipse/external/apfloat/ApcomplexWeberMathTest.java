@@ -51,6 +51,7 @@ public class ApcomplexWeberMathTest
     }
 
     @Test
+    @Tag("slow")
     public void testLargeArgument()
     {
         assertClose("E(1/2, 1500)", new Apfloat("-0.0024839280776082072151195633224014"),

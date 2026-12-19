@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -83,6 +84,7 @@ public class ExponentialSolveDomainTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testDivergentSeries() {
     // the ratio 4/E > 1
     check("Check(Sum(k!*4^k/k^k, {k, 1, Infinity}), failed)", //

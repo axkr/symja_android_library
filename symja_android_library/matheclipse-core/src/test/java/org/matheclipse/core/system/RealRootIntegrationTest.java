@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 public class RealRootIntegrationTest extends ExprEvaluatorTestCase {
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testIndefinite() {
     check("Integrate(1/(x*Surd(x^3-2,3)),x)", //
         "-ArcTan((1-2^(2/3)*Surd(-2+x^3,3))/Sqrt(3))/(2^(1/3)*Sqrt(3))-Log(2^(1/3)+Surd(-\n"

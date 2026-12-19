@@ -82,6 +82,7 @@ public class ContinuousWaveletsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  @Tag(TestTags.SLOW)
   public void testLongDataAndHalfSampleRate() {
     // a length which is no power of two
     check(

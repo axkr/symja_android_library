@@ -756,6 +756,7 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
    * arguments are inside the unit circle.
    */
   @Test
+  @Tag(TestTags.SLOW)
   public void testPossibleZeroQAppellF1() {
     // the symmetry in the two pairs of arguments
     check("PossibleZeroQ(AppellF1(2/3, 1/5, 1/2, 7/4, u, v) - AppellF1(2/3, 1/2, 1/5, 7/4, v, u))", //
