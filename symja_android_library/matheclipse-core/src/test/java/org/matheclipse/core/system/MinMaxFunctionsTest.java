@@ -691,8 +691,10 @@ public class MinMaxFunctionsTest extends ExprEvaluatorTestCase {
   @Test
   public void testUnconstrainedInSeveralVariables() {
     // grows in every direction: the best stationary point
+    // two stationary points share the minimum -8: the first one of the 9 solutions of the
+    // gradient system
     check("Minimize(u^4 + v^4 - 8*u*v, {u, v})", //
-        "{-8,{u->Sqrt(2),v->Sqrt(2)}}");
+        "{-8,{u->-Sqrt(2),v->-Sqrt(2)}}");
     // a sum of functions of one variable each
     check("Minimize((u^4 - 2*u^2) + (v^2 - 6*v), {u, v})", //
         "{-10,{u->-1,v->3}}");

@@ -183,4 +183,16 @@ public class WorkingPrecisionTest extends ExprEvaluatorTestCase {
         + "{x, 1/10}, WorkingPrecision -> 30))", //
         "True");
   }
+
+  @Test
+  public void testArgumentPrecisionAtMachineEngine() {
+    // a 45 digit argument gives 45 digits, also where the engine works at machine precision
+    check("x = SetPrecision(7/5, 45); "
+        + "Precision /@ {PrimeZetaP(x), LerchPhi(x/3, 2, x), "
+        + "HypergeometricPFQ({1/3, 1/4, 1/5}, {1/2, 1/7}, x/10), WeierstrassP(x, {1, 2})}", //
+        "{45,45,45,45}");
+    // a root of a function evaluated with the digits of the search
+    check("x /. FindRoot(Zeta(x) + PrimeZetaP(x) == 4, {x, 3/2}, WorkingPrecision -> 30)", //
+        "1.41363922114748807599484413039");
+  }
 }

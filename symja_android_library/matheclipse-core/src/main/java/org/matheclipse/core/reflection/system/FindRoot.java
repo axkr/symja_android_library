@@ -2794,6 +2794,16 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
    */
   @Override
   protected IAST localVariables(IAST held) {
+    return startVariables(held);
+  }
+
+  /**
+   * The variables of the start specifications <code>{x, x0, ...}</code> and
+   * <code>{{x, x0, ...}, {y, y0, ...}}</code> behind the first argument of <code>held</code>. A
+   * symbol given alone isn't local: <code>y = 3; FindMinimum(f, y)</code> gets the specification
+   * <code>3</code>, which has no variable, and stays unevaluated with a message.
+   */
+  static IAST startVariables(IAST held) {
     IASTAppendable variables = F.ListAlloc();
     for (int i = 2; i < held.size(); i++) {
       IExpr arg = held.get(i);

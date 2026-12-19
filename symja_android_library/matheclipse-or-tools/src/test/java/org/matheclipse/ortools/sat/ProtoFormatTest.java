@@ -112,6 +112,67 @@ public class ProtoFormatTest {
         .clearLpBranchingHalvingMinDomainSize().clearMipMaxObjectiveActivityExponent().build());
   }
 
+  /** The primal simplex LP worker flag of tag 387. */
+  @Test
+  public void testPrimalLpWorkerParameter() throws Exception {
+    SatParameters defaults = SatParameters.getDefaultInstance();
+    assertFalse(defaults.getIsPrimalLpWorker());
+    assertFalse(defaults.hasIsPrimalLpWorker());
+
+    // written after tag 386, also when set to its default value
+    SatParameters params = SatParameters.newBuilder().setIsPrimalLpWorker(true)
+        .setMipMaxObjectiveActivityExponent(41).build();
+    byte[] encoded = bytes(0x90, 0x18, 0x29, 0x98, 0x18, 0x01);
+    assertArrayEquals(encoded, params.toByteArray());
+    assertArrayEquals(bytes(0x98, 0x18, 0x00),
+        SatParameters.newBuilder().setIsPrimalLpWorker(false).build().toByteArray());
+
+    // any field order is read
+    SatParameters parsed = SatParameters.parseFrom(bytes(0x98, 0x18, 0x01, 0x90, 0x18, 0x29));
+    assertEquals(params, parsed);
+    assertTrue(parsed.getIsPrimalLpWorker());
+
+    SatParameters.Builder text = SatParameters.newBuilder();
+    TextFormat.merge("is_primal_lp_worker: true", text);
+    SatParameters fromText = text.build();
+    assertTrue(fromText.getIsPrimalLpWorker());
+    assertTrue(fromText.toString().contains("is_primal_lp_worker: true"));
+    SatParameters.Builder again = SatParameters.newBuilder();
+    TextFormat.merge(fromText.toString(), again);
+    assertEquals(fromText, again.build());
+    assertEquals(defaults, text.clearIsPrimalLpWorker().build());
+  }
+
+  /** Fields with a later tag than their neighbours in the proto file are written and printed by number. */
+  @Test
+  public void testLateTagsInFieldNumberOrder() throws Exception {
+    SatParameters params = SatParameters.newBuilder().setIsPrimalLpWorker(true)
+        .setShareGlueClauses(true).setAddFlowPathCuts(true).setExpandAlldiffConstraints(true)
+        .setViolationLsCompoundMoveProbability(0.5).setFeasibilityJumpEnableRestarts(true)
+        .build();
+    // 170, 250, 259 (double), 285, 380, 387
+    byte[] encoded = bytes(0xD0, 0x0A, 0x01, 0xD0, 0x0F, 0x01, 0x99, 0x10, 0, 0, 0, 0, 0, 0, 0xE0,
+        0x3F, 0xE8, 0x11, 0x01, 0xE0, 0x17, 0x01, 0x98, 0x18, 0x01);
+    assertArrayEquals(encoded, params.toByteArray());
+    assertEquals(params, SatParameters.parseFrom(encoded));
+    assertEquals("expand_alldiff_constraints: true\n"
+        + "feasibility_jump_enable_restarts: true\n"
+        + "violation_ls_compound_move_probability: 0.5\n"
+        + "share_glue_clauses: true\n"
+        + "add_flow_path_cuts: true\n"
+        + "is_primal_lp_worker: true\n", params.toString());
+
+    // 154 before 377 before 384..387
+    SatParameters cuts = SatParameters.newBuilder().setMipMaxObjectiveActivityExponent(44)
+        .setSharedTreeWorkerMinDtimeBeforeSync(2.0).setMinCutRoundsAtLevelZero(2)
+        .setMaxCutRoundsAtLevelZero(7).setIsPrimalLpWorker(false).build();
+    assertEquals("max_cut_rounds_at_level_zero: 7\n"
+        + "shared_tree_worker_min_dtime_before_sync: 2\n"
+        + "min_cut_rounds_at_level_zero: 2\n"
+        + "mip_max_objective_activity_exponent: 44\n"
+        + "is_primal_lp_worker: false\n", cuts.toString());
+  }
+
   @Test
   public void testParseAcceptsPackedAndUnpacked() {
     // unpacked encoding of literals = [3, -1]

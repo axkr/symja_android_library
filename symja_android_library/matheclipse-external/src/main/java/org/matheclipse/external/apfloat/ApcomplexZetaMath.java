@@ -1322,6 +1322,8 @@ public class ApcomplexZetaMath
         }
         // Terms until 23^(-k Re(s)) is below the last digit
         long terms = (long) Math.ceil(workingPrecision * Math.log(radix) / (real * Math.log(23.0))) + 1;
+        // for a real argument all zeta(k s) come from one alternating series
+        Apfloat[] zetas = (s.imag().signum() == 0 ? zetaOfMultiples(sw.real(), (int) terms, workingPrecision) : null);
         for (long k = 1; k <= terms; k++)
         {
             int mu = moebius(k);
@@ -1330,7 +1332,7 @@ public class ApcomplexZetaMath
                 continue;
             }
             Apfloat index = new Apfloat(k, workingPrecision, radix);
-            Apcomplex rest = h.zeta(h.multiply(sw, index));
+            Apcomplex rest = (zetas != null ? zetas[(int) k] : h.zeta(h.multiply(sw, index)));
             for (Apcomplex power : primePower)
             {
                 rest = h.multiply(rest, h.subtract(one, h.pow(power, k)));
@@ -1339,6 +1341,145 @@ public class ApcomplexZetaMath
             sum = (mu > 0 ? h.add(sum, term) : h.subtract(sum, term));
         }
         return ApfloatHelperShim.limitPrecision(sum, precision);
+    }
+
+    /**
+     * Riemann zeta function &zeta;(<i>k</i> &sigma;) for <i>k</i> = 1, ..., <i>m</i> and a real
+     * &sigma; &gt; 1, from the alternating series of Borwein. The powers
+     * <i>j</i><sup>-k &sigma;</sup> are products of the powers <i>j</i><sup>-&sigma;</sup>, so
+     * that all values take one logarithm and one exponential for each term of the series.<p>
+     *
+     * @param σ The real argument, above 1.
+     * @param m The number of multiples.
+     * @param precision The precision of the results.
+     *
+     * @return The array of the values, &zeta;(<i>k</i> &sigma;) at the index <i>k</i>.
+     */
+
+    static Apfloat[] zetaOfMultiples(Apfloat σ, int m, long precision)
+        throws ApfloatRuntimeException
+    {
+        int radix = σ.radix();
+        Apfloat one = new Apfloat(1, precision, radix);
+        // 1 - 2^(1 - σ) is about (σ - 1) log(2): the digits which the quotient loses near 1
+        double lost = Math.max(0.0, -Math.log(σ.doubleValue() - 1.0) / Math.log(radix));
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision) + (long) Math.ceil(lost) + (long) Math.ceil(Math.log(m + 1.0) / Math.log(radix));
+        // the error of n terms is below 3 (3 + sqrt(8))^-n
+        long n = (long) Math.ceil(workingPrecision * Math.log(radix) / Math.log(3 + Math.sqrt(8))) + 2;
+        Apfloat sw = σ.precision(workingPrecision);
+        boolean integer = sw.isInteger() && sw.compareTo(new Apfloat(Long.MAX_VALUE, workingPrecision, radix)) < 0;
+        Apfloat[] base = new Apfloat[(int) n + 1],
+                  power = new Apfloat[(int) n + 1];
+        for (int j = 1; j <= n; j++)
+        {
+            ApfloatHelperShim.checkInterrupted();
+            Apfloat jw = new Apfloat(j, workingPrecision, radix);
+            base[j] = (integer ? ApfloatMath.pow(jw, -sw.longValue()) : ApfloatMath.exp(ApfloatMath.log(jw).multiply(sw).negate()));
+            power[j] = base[j];
+        }
+        Apfloat two = new Apfloat(2, workingPrecision, radix),
+                powerOfTwo = (integer ? ApfloatMath.pow(two, -sw.longValue()) : ApfloatMath.exp(ApfloatMath.log(two).multiply(sw).negate())),
+                twoPower = powerOfTwo;
+        Apfloat[] result = new Apfloat[m + 1];
+        for (int k = 1; k <= m; k++)
+        {
+            Apfloat[] current = power;
+            Apcomplex[] sumAndD = borweinSum(n, workingPrecision, radix, j -> current[(int) j]);
+            // 1 - 2^(1 - k σ) == 1 - 2 2^(-k σ)
+            Apfloat factor = one.precision(workingPrecision).subtract(two.multiply(twoPower));
+            result[k] = sumAndD[0].real().divide(sumAndD[1].real().multiply(factor)).precision(precision);
+            for (int j = 1; j <= n; j++)
+            {
+                power[j] = power[j].multiply(base[j]);
+            }
+            twoPower = twoPower.multiply(powerOfTwo);
+        }
+        return result;
+    }
+
+    /**
+     * The sum &sum; <i>e</i><sub><i>n</i></sub> log &zeta;<sub><i>P</i></sub>(<i>n</i>) over
+     * <i>n</i> &ge; 2, where &zeta;<sub><i>P</i></sub>(<i>n</i>) =
+     * &zeta;(<i>n</i>) &prod;<sub><i>p</i></sub> (1 - <i>p</i><sup>-<i>n</i></sup>) is the
+     * zeta function without the factors of the removed primes <i>p</i>. Its exponential is the
+     * Euler product &prod; (1 - <i>q</i><sup>-<i>n</i></sup>)<sup>-<i>e</i><sub><i>n</i></sub></sup>
+     * over the other primes <i>q</i>, and with the weights
+     * &sum;<sub><i>k</i>|<i>n</i></sub> &mu;(<i>k</i>) <i>c</i><sub><i>n</i>/<i>k</i></sub> / <i>k</i>
+     * it is the sum &sum; <i>c</i><sub><i>n</i></sub> <i>q</i><sup>-<i>n</i></sup> over these
+     * primes.<p>
+     *
+     * When the removed primes are all the primes below <i>P</i>,
+     * &zeta;<sub><i>P</i></sub>(<i>n</i>) - 1 is the sum of <i>m</i><sup>-<i>n</i></sup> over the
+     * integers <i>m</i> &gt; 1 without a prime factor below <i>P</i>, which is summed as it is when
+     * its terms fall below the last digit after a few thousand <i>m</i>.<p>
+     *
+     * @param e The weights, <i>e</i><sub><i>n</i></sub> at the index <i>n</i>; the entries at 0
+     *          and 1 and <code>null</code> entries are ignored.
+     * @param removedPrimes All the primes below <i>P</i>, in increasing order.
+     * @param precision The working precision; the result is accurate to the last digit of 1.
+     * @param radix The radix.
+     *
+     * @return The sum.
+     */
+
+    public static Apfloat zetaLogSum(Apfloat[] e, long[] removedPrimes, long precision, int radix)
+        throws ApfloatRuntimeException
+    {
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+        Apfloat one = new Apfloat(1, workingPrecision, radix),
+                logSum = Apfloat.ZERO;
+        double digits = workingPrecision * Math.log(radix);
+        for (int n = 2; n < e.length; n++)
+        {
+            if (e[n] == null || e[n].signum() == 0)
+            {
+                continue;
+            }
+            ApfloatHelperShim.checkInterrupted();
+            Apfloat zeta;
+            // m^-n is below the last digit from m = exp(digits / n) on
+            double last = Math.exp(digits / n);
+            if (last <= 4000.0)
+            {
+                zeta = one;
+                long end = (long) Math.ceil(last);
+                for (long m = (removedPrimes.length == 0 ? 2 : removedPrimes[removedPrimes.length - 1] + 1); m <= end; m++)
+                {
+                    if (isRough(m, removedPrimes))
+                    {
+                        zeta = zeta.add(ApfloatMath.pow(new Apfloat(m, workingPrecision, radix), -n));
+                    }
+                }
+            }
+            else
+            {
+                zeta = zetaOfInteger(n, workingPrecision, radix);
+                for (long p : removedPrimes)
+                {
+                    zeta = zeta.multiply(one.subtract(ApfloatMath.pow(new Apfloat(p, workingPrecision, radix), -n)));
+                }
+            }
+            logSum = logSum.add(e[n].precision(workingPrecision).multiply(ApfloatMath.log(zeta)));
+        }
+        return logSum;
+    }
+
+    // m has no factor among the primes, which are all the primes below a bound
+    private static boolean isRough(long m, long[] primes)
+    {
+        for (long p : primes)
+        {
+            if (p * p > m)
+            {
+                // the smallest prime factor of a composite m is at most sqrt(m)
+                return true;
+            }
+            if (m % p == 0)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static int moebius(long k)

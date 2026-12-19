@@ -255,7 +255,9 @@ public final class NumberTheory {
           }
         }
       } catch (RuntimeException rex) {
-        rex.printStackTrace();
+        if (Config.SHOW_STACKTRACE) {
+          rex.printStackTrace();
+        }
         Errors.rethrowsInterruptException(rex);
         Errors.printMessage(S.BellB, rex, engine);
       }
@@ -301,6 +303,36 @@ public final class NumberTheory {
    */
   private static class BernoulliB extends AbstractFunctionEvaluator {
 
+    /**
+     * The digits to compute with for a precision: an exact number turned into an arbitrary
+     * precision number has an infinite precision, and is computed with the precision of the engine.
+     *
+     * @param precision the precision of a number
+     * @return the number of digits
+     */
+    private static long digitsOf(long precision) {
+      if (precision == Apfloat.INFINITE) {
+        return EvalEngine.get().getNumericPrecision();
+      }
+      return Math.max(1L, precision);
+    }
+
+    /**
+     * The number <code>1</code> with the precision of an inexact number.
+     *
+     * @param n a machine or arbitrary precision number
+     * @return <code>1.0</code> or <code>N(1, precision)</code>
+     */
+    private static IExpr oneOfPrecision(IExpr n) {
+      if (n instanceof ApfloatNum) {
+        return F.N(F.C1, digitsOf(((ApfloatNum) n).precision()));
+      }
+      if (n instanceof ApcomplexNum) {
+        return F.N(F.C1, digitsOf(((ApcomplexNum) n).precision()));
+      }
+      return F.CD1;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
@@ -310,7 +342,8 @@ public final class NumberTheory {
       }
       if (ast.isAST1()) {
         if (n.isZero()) {
-          return F.C1;
+          // an inexact zero gives 1 with the precision of the zero
+          return n.isInexactNumber() ? oneOfPrecision(n) : F.C1;
         }
         // only in numeric mode: the exact evaluation of N(expr, precision) has the precision too,
         // and the Bernoulli polynomials and power sums it builds keep their exact coefficients
@@ -351,7 +384,8 @@ public final class NumberTheory {
       } else if (ast.isAST2()) {
         IExpr x = ast.arg2();
         if (n.isZero()) {
-          return F.C1;
+          // an inexact zero gives 1 with the precision of the zero
+          return n.isInexactNumber() ? oneOfPrecision(n) : F.C1;
         }
         if ((engine.isNumericMode() || x.isInexactNumber()) && n.isPositive() && x.isNumber()) {
           INumber z = (INumber) x;

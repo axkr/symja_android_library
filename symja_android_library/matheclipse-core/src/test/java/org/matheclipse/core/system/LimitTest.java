@@ -1756,6 +1756,24 @@ public class LimitTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testIncompleteGammaPuiseuxAtZero() {
+    check("Limit((Gamma(3/2)-Gamma(3/2,x))/x^(3/2),x->0)", //
+        "2/3");
+    // the poles cancel, the next term of the Puiseux series is the limit
+    check("Limit((Gamma(3/2)-Gamma(3/2,x))/x^(5/2)-2/(3*x),x->0)", //
+        "-2/5");
+    check("Limit(D(Hypergeometric1F1(1,5/2,x),x),x->0)", //
+        "2/5");
+  }
+
+  @Test
+  public void testNestedLimits() {
+    // the inner limit doesn't change the state of the outer one
+    check("Limit(Limit((Sin(x*y)-x*y)/(x^3*y^3),x->0),y->1)", //
+        "-1/6");
+  }
+
+  @Test
   public void testLimitInfinityBasePowers() {
     check("Limit(Infinity^x, x->0, Direction->\"FromAbove\")", //
         "Infinity");
@@ -1770,5 +1788,20 @@ public class LimitTest extends ExprEvaluatorTestCase {
         "Infinity");
     check("Limit(E^(Infinity*(x-2)), x->3)", //
         "Infinity");
+  }
+
+  @Test
+  public void testTaylorRemainder() {
+    // the leading terms cancel, the series expansion runs before the heuristics (took 12 s)
+    check("Limit((ArcTan(x)*Exp(-2*x)-Normal(Series(ArcTan(x)*Exp(-2*x),{x,0,6})))/x^6,x->0)", //
+        "0");
+    // the next series coefficient
+    check("Limit((ArcTan(x)*Exp(-2*x)-Normal(Series(ArcTan(x)*Exp(-2*x),{x,0,5})))/x^6,x->0)", //
+        "-2/9");
+    check("Limit((Sin(2*x)*Exp(x)-Normal(Series(Sin(2*x)*Exp(x),{x,0,3})))/x^4,x->0,"
+        + "Direction->\"FromAbove\")", //
+        "-1");
+    check("Limit((Sin(2*x)*Exp(x)-Normal(Series(Sin(2*x)*Exp(x),{x,0,3})))/x^4,x->0)", //
+        "-1");
   }
 }

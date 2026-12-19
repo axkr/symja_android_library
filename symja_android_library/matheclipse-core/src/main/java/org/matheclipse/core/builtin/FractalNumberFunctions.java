@@ -148,7 +148,7 @@ public final class FractalNumberFunctions {
     BigInteger periodValue = new BigInteger(period, 2);
     BigInteger periodScale = BigInteger.ONE.shiftLeft(period.length()).subtract(BigInteger.ONE);
     // 0.(period) = period / (2^L - 1), shifted behind the prefix
-    return result.add(F.QQ(periodValue, periodScale.multiply(prefixScale)));
+    return result.plus(F.QQ(periodValue, periodScale.multiply(prefixScale)));
   }
 
   /**

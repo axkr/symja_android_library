@@ -13,6 +13,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numerics.series.EulerProduct;
 import org.matheclipse.core.numerics.series.dp.complex.DirectComplex;
 import org.matheclipse.core.numerics.series.dp.complex.EnsembleComplex;
 import org.matheclipse.core.numerics.series.dp.complex.SeriesAlgorithmComplex;
@@ -167,9 +168,16 @@ public class NSum extends Sum {
     IASTMutable result = null;
     for (int i = 2; i <= last; i++) {
       if (ast.get(i).isList()) {
+        IExpr normalized = fromOne(ast.get(i));
+        if (normalized != ast.get(i)) {
+          if (result == null) {
+            result = ast.copy();
+          }
+          result.set(i, normalized);
+        }
         continue;
       }
-      final IExpr iterator = engine.evaluate(ast.get(i));
+      final IExpr iterator = fromOne(engine.evaluate(ast.get(i)));
       if (!iterator.isList()) {
         if (iterator.isNumber()) {
           // Raw object `1` cannot be used as an iterator.
@@ -184,6 +192,17 @@ public class NSum extends Sum {
       result.set(i, iterator);
     }
     return result == null ? ast : result;
+  }
+
+  /**
+   * The iterator <code>{i, max}</code> as <code>{i, 1, max}</code>; other iterators are returned
+   * as they are.
+   */
+  static IExpr fromOne(IExpr iterator) {
+    if (iterator.isList2() && iterator.first().isVariable()) {
+      return F.list(iterator.first(), F.C1, iterator.second());
+    }
+    return iterator;
   }
 
   /** A limit of summation is a number, a numeric constant or an infinity. */
@@ -350,6 +369,15 @@ public class NSum extends Sum {
         // no closed form: any extrapolation would only give a wrong number. Terms bounded by a
         // geometrically decreasing majorant are added one by one
         IExpr summandValue = engine.evalQuiet(summand);
+        if (variable.isSymbol() && F.isPresent(start)) {
+          // a rational function of Prime(k): a sum of logarithms of zeta functions
+          org.apfloat.Apfloat primeSum = EulerProduct.sum(summandValue, (ISymbol) variable,
+              start, Math.max(digits, ParserConfig.MACHINE_PRECISION + 4), engine);
+          if (primeSum != null) {
+            return digits > ParserConfig.MACHINE_PRECISION ? F.num(primeSum)
+                : F.num(primeSum.doubleValue());
+          }
+        }
         IExpr dominated = dominatedSum(summandValue, variable, lowerLimit, digits, engine);
         if (dominated.isPresent()) {
           return dominated;

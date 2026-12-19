@@ -59,6 +59,13 @@ public class LeadTerm {
    */
   private static final ThreadLocal<Boolean> ALLOW_SERIES = ThreadLocal.withInitial(() -> true);
 
+  /**
+   * Set when the leading terms of a sum cancelled while {@link #ALLOW_SERIES} was off: only a series
+   * expansion could have found the leading term. Reset with {@link #resetSeriesDeclined()}, read
+   * with {@link #seriesDeclined()}.
+   */
+  private static final ThreadLocal<Boolean> SERIES_DECLINED = ThreadLocal.withInitial(() -> false);
+
   private LeadTerm() {}
 
   // ---------------------------------------------------------------- public API
@@ -89,6 +96,27 @@ public class LeadTerm {
       // timeouts are NOT LimitExceptions and still propagate.
       return null;
     }
+  }
+
+  /** Forget whether a structural pass declined a series expansion, see {@link #seriesDeclined()}. */
+  public static void resetSeriesDeclined() {
+    SERIES_DECLINED.set(Boolean.FALSE);
+  }
+
+  /**
+   * Set the state {@link #seriesDeclined()} had before a nested pass: a caller saves it, resets it
+   * and restores it, so the passes of nested limits don't change its own state.
+   */
+  public static void restoreSeriesDeclined(boolean declined) {
+    SERIES_DECLINED.set(declined);
+  }
+
+  /**
+   * Whether a {@link #structuralLeadTerm} call since the last {@link #resetSeriesDeclined()} found
+   * the leading terms of a sum cancelling and would have needed a series expansion to go on.
+   */
+  public static boolean seriesDeclined() {
+    return SERIES_DECLINED.get();
   }
 
   /**
@@ -353,6 +381,9 @@ public class LeadTerm {
     if (isProvablyZero(coefficient, engine)) {
       // The minimal-order parts cancelled exactly. The surviving leading term sits at a higher
       // order that only a series expansion reveals (SymPy does the same, add.py 1072-1086).
+      if (!ALLOW_SERIES.get()) {
+        SERIES_DECLINED.set(Boolean.TRUE);
+      }
       return nseriesLead(expanded, t, logx, exponentFloor(minExponent, engine) + 1, engine);
     }
     return new Lead(coefficient, minExponent, logx);
@@ -389,6 +420,10 @@ public class LeadTerm {
       return expLead(exp, t, logx, engine, depth);
     }
     if (!exp.isFree(t)) {
+      if (base.isZero()) {
+        // 0^g is 0 or ComplexInfinity depending on the sign of Re(g): no leading term
+        return null;
+      }
       // b^g with a t-dependent exponent is Exp(g*Log(b)) - SymPy power.py 1664-1666
       return expLead(F.Times(exp, F.Log(base)), t, logx, engine, depth);
     }

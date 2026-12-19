@@ -32,7 +32,7 @@ public class LaplaceStaircaseTest extends ExprEvaluatorTestCase {
     check("LaplaceTransform(FractionalPart(3*t),t,s)", //
         "(-3+3*E^(s/3)-s)/((-1+E^(s/3))*s^2)");
     check("LaplaceTransform(SawtoothWave(t),t,s)", //
-        "-(1-E^s+s)/((-1+E^s)*s^2)");
+        "(-1+E^s-s)/((-1+E^s)*s^2)");
     check("LaplaceTransform(Mod(t,c),t,s)", //
         "LaplaceTransform(Mod(t,c),t,s)");
   }

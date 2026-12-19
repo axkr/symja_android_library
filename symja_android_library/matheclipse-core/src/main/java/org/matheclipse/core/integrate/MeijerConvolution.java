@@ -122,11 +122,28 @@ final class MeijerConvolution {
       } else if (power.isPresent()) {
         alpha = F.Plus(alpha, power);
       } else if (factor.isPower() && factor.base().isE()) {
+        // the terms of the same power of x make one kernel: E^(-s*x-I*w*x) is E^(-(s+I*w)*x)
         IAST terms = IntegralRepresentations.exponentTerms(ctx, factor);
+        IASTAppendable linear = F.PlusAlloc(terms.argSize());
+        IASTAppendable quadratic = F.PlusAlloc(terms.argSize());
         for (int j = 1; j <= terms.argSize(); j++) {
           IExpr term = terms.get(j);
           if (term.isFree(x)) {
             constant.append(F.Exp(term));
+          } else if (ctx.eval(F.Divide(term, x)).isFree(x)) {
+            linear.append(term);
+          } else if (ctx.eval(F.Divide(term, F.Sqr(x))).isFree(x)) {
+            quadratic.append(term);
+          } else {
+            return null;
+          }
+        }
+        for (IASTAppendable sum : List.of(linear, quadratic)) {
+          if (sum.argSize() == 0) {
+            continue;
+          }
+          IExpr term = ctx.eval(F.Factor(sum.oneIdentity0()));
+          if (term.isZero()) {
             continue;
           }
           Kernel k = exponential(ctx, term);
@@ -161,7 +178,10 @@ final class MeijerConvolution {
     boolean exponential = false;
     for (Kernel k : kernels) {
       if (k.frequency.isPresent()) {
-        gates.add(F.Greater(k.frequency, F.C0));
+        // a decaying kernel is the one of the rate with the positive real part; an oscillating
+        // one is even or odd in its frequency
+        gates.add(k.type == EXPONENTIAL ? F.Greater(F.Re(k.frequency), F.C0)
+            : F.Greater(k.frequency, F.C0));
       }
       gates.addAll(k.side);
       exponential |= k.type == EXPONENTIAL;

@@ -15,6 +15,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -125,7 +126,7 @@ public final class MachineFallback {
         final double im = z.imag().doubleValue();
         if (Double.isInfinite(re) || Double.isInfinite(im)) {
           return ApcomplexNum
-              .valueOf(ApcomplexNum.precisionOfParts(z, ParserConfig.MACHINE_PRECISION));
+              .valueOf(ApfloatNumbers.precisionOfParts(z, ParserConfig.MACHINE_PRECISION));
         }
         return F.complexNum(re, im);
       }

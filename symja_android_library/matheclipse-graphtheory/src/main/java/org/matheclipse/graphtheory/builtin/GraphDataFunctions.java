@@ -1062,12 +1062,17 @@ public class GraphDataFunctions {
       IExpr spec = ast.arg1();
       Random random = engine.getRandom();
       if (spec.isList2() || spec.isAST(S.UniformGraphDistribution, 3)) {
+        if (spec.isList() && spec.first().isZero() && spec.second().isZero()) {
+          // {0, 0} is the empty graph
+          return () -> uniformGraph(0, 0, random);
+        }
         int vertices = vertexCount(spec, ast, engine);
         if (vertices <= 0) {
           return null;
         }
         int edges = spec.second().toMachineInt();
-        if (edges < 0 || (edges == 0 && spec.isList())) {
+        // {n, 0} is the graph of n vertices without edges
+        if (edges < 0) {
           // Positive machine-sized integer expected at position `2` in `1`
           Errors.printPositionMessage(ast.topHead(), "intpm", spec, 2, engine);
           return null;
@@ -1184,6 +1189,9 @@ public class GraphDataFunctions {
 
     /** A graph drawn uniformly from the simple graphs with the given numbers of vertices and edges. */
     private static Graph<IExpr, ExprEdge> uniformGraph(int vertices, int edges, Random random) {
+      if (edges == 0) {
+        return simpleGraph(vertices);
+      }
       GnmRandomGraphGenerator<IExpr, ExprEdge> gen =
           new GnmRandomGraphGenerator<IExpr, ExprEdge>(vertices, edges, random, false, false);
       Graph<IExpr, ExprEdge> target = GraphTypeBuilder //

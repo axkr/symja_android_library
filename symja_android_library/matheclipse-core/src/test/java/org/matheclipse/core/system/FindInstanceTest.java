@@ -130,11 +130,14 @@ public class FindInstanceTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testFindInstanceRealConstrained() {
-    // compact ellipsoid / disk region: a feasible boundary point is derived from Maximize/Minimize
+    // compact ellipsoid / disk region: a point of a cell of the cylindrical decomposition, where
+    // x ranges over an interval
     check("FindInstance({x^2 + y^2 <= 1}, {x, y}, Reals)", //
-        "{{x->1,y->0}}");
+        "{{x->0,y->0}}");
     check("FindInstance(9*x^2 + 4*y^2 <= 36, {x, y}, Reals)", //
-        "{{x->2,y->0}}");
+        "{{x->0,y->0}}");
+    check("FindInstance(x^2 + y^2 <= 1, {x, y}, 3)", //
+        "{{x->-1/2,y->0},{x->0,y->0},{x->1/2,y->0}}");
 
     // bounded linear polytope with an equality and inequalities -> a feasible vertex
     check("FindInstance({x + y == 10, x >= 0, y >= 0, x <= 7}, {x, y}, Reals)", //
@@ -185,5 +188,19 @@ public class FindInstanceTest extends ExprEvaluatorTestCase {
         "{{x->0,y->-1}}");
     check("FindInstance(x>y && y>10^9, {x,y}, Integers)", //
         "FindInstance(x>y&&y>1000000000,{x,y},Integers)");
+  }
+
+  @Test
+  public void testFindInstancePolynomialWithInequalities() {
+    // a nonlinear equation in several variables together with inequalities
+    check("FindInstance(x^2-9==0&&y>1&&y<3,{x,y})", //
+        "{{x->-3,y->2}}");
+    check("FindInstance(x^2+y^2==10&&x>0&&y<0,{x,y},Reals)", //
+        "{{x->Sqrt(5/2),y->-Sqrt(15/2)}}");
+    // the reduced form x<0&&x!=0 leaves out the point 0
+    check("FindInstance(x*y==6&&x+y<-4,{x,y},2)", //
+        "{{x->-1,y->-6},{x->-2,y->-3}}");
+    check("FindInstance(x>0&&x<1&&x!=1/2,x)", //
+        "{{x->1/4}}");
   }
 }

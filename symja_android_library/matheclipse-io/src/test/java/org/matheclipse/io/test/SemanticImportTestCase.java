@@ -284,12 +284,12 @@ public class SemanticImportTestCase extends AbstractTestCase {
             "-----------------------------\r\n" + //
             "        a  |             4  |\r\n" + //
             "        b  |             3  |");
-    // a select that matches one row leaves a record, which reads down the page
+    // a select that matches one row leaves a table of one row
     check("ds(Select(#Products == \"a\" &), {\"Products\", \"Market_Share\"})", //
-        "               |     |\r\n" + //
-            "----------------------\r\n" + //
-            "     Products  |  a  |\r\n" + //
-            " Market_Share  |  4  |");
+        "                             \r\n" + //
+            " Products  |  Market_Share  |\r\n" + //
+            "-----------------------------\r\n" + //
+            "        a  |             4  |");
     // print: "Dataset: Column Invalid is not present in table"
     check("ds(Select(#Invalid < 13000 &) ,All)", //
         "                                                                   \r\n"//
@@ -626,7 +626,7 @@ public class SemanticImportTestCase extends AbstractTestCase {
         "{Bob,Bob}");
     // and the columns are still narrowed alongside
     check("Normal(u[{3,1}, {\"name\"}])", //
-        "{Cid,Ann}");
+        "{<|name->Cid|>,<|name->Ann|>}");
   }
 
   /**
@@ -649,9 +649,12 @@ public class SemanticImportTestCase extends AbstractTestCase {
         "{Bob,Ann}");
     check("Normal(Part(v, {2,2}))[[All, \"name\"]]", //
         "{Bob,Bob}");
-    // negative positions count from the end, as they do everywhere else in Part. One row normalizes
-    // to one association rather than to a list of one - see ASTDataset#normal
+    // negative positions count from the end, as they do everywhere else in Part. A list of one
+    // position is a dataset of one row, a list of one association
     check("Normal(Part(v, {-1}))", //
+        "{<|name->Cid,n->3|>}");
+    // a single position is the row itself
+    check("Normal(Part(v, -1))", //
         "<|name->Cid,n->3|>");
     // an empty specification is an empty dataset, not a Dataset() complaining about its arguments
     check("Head(Part(v, {}))", //
@@ -662,12 +665,14 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("Head(Part(v, {9}))", //
         "Part");
 
-    // a dataset of one row is indexed by column - Length is its column count - so a selection of
-    // several columns is a list of values
+    // a table of one row is a list of one row; the row itself is indexed by column - Length is its
+    // column count
     check("Length(w)", //
+        "1");
+    check("Length(w[[1]])", //
         "2");
-    check("Part(w, {1,2})", //
-        "{Ann,1}");
+    check("Normal(w[[1]])", //
+        "<|name->Ann,n->1|>");
 
     // and an ordinary expression is untouched by any of this
     check("f(a,b,c)[[{3,1}]]", //
@@ -700,23 +705,22 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("MemberQ(Normal(Summary(s))[[All, \"Summary\"]], \"Mean\")", //
         "True");
 
-    // One column normalizes to a bare list of its values - see ASTDataset#normal - so these read
-    // the values directly. Integers stay integers: Normal gives back what was put in.
+    // Normal gives back the associations which were put in, also with one column or one row.
+    // Integers stay integers.
     check("Normal(Dataset({<|\"n\" -> 1|>, <|\"n\" -> 2|>})) // InputForm", //
-        "{1,2}");
+        "{<|\"n\"->1|>,<|\"n\"->2|>}");
     // a column no other type can hold without changing it stays symbolic
-    check("Normal(Dataset({<|\"e\" -> x^2|>, <|\"e\" -> Sin(y)|>})) // InputForm", //
+    check("Normal(Dataset({<|\"e\" -> x^2|>, <|\"e\" -> Sin(y)|>})[All, \"e\"]) // InputForm", //
         "{x^2,Sin(y)}");
     // a fraction is not silently turned into a double
-    check("Normal(Dataset({<|\"r\" -> 1/2|>, <|\"r\" -> 3/4|>})) // InputForm", //
+    check("Normal(Dataset({<|\"r\" -> 1/2|>, <|\"r\" -> 3/4|>})[All, \"r\"]) // InputForm", //
         "{1/2,3/4}");
-    check("Normal(Dataset({<|\"b\" -> True|>, <|\"b\" -> False|>})) // InputForm", //
+    check("Normal(Dataset({<|\"b\" -> True|>, <|\"b\" -> False|>})[All, \"b\"]) // InputForm", //
         "{True,False}");
-    check("Normal(Dataset({<|\"s\" -> \"x\"|>, <|\"s\" -> \"y\"|>})) // InputForm", //
+    check("Normal(Dataset({<|\"s\" -> \"x\"|>, <|\"s\" -> \"y\"|>})[All, \"s\"]) // InputForm", //
         "{\"x\",\"y\"}");
-    // and with two columns the associations are kept, types and all
     check("Normal(Dataset({<|\"n\" -> 1, \"s\" -> \"x\"|>})) // InputForm", //
-        "<|\"n\"->1,\"s\"->\"x\"|>");
+        "{<|\"n\"->1,\"s\"->\"x\"|>}");
   }
 
   /**
@@ -727,12 +731,11 @@ public class SemanticImportTestCase extends AbstractTestCase {
   @Test
   public void testExprCellsKeepTheirCommas() {
     Config.FILESYSTEM_ENABLED = true;
-    // a list-valued cell survives a round trip through the dataset. One column, so Normal is the
-    // list of the cells and the cell itself is the single element.
+    // a list-valued cell survives a round trip through the dataset
     check("Normal(Dataset({<|\"c\" -> {1, 2, 3}|>})) // InputForm", //
-        "{{1,2,3}}");
+        "{<|\"c\"->{1,2,3}|>}");
     check("Normal(Dataset({<|\"c\" -> f(a, b)|>})) // InputForm", //
-        "{f(a,b)}");
+        "{<|\"c\"->f(a,b)|>}");
   }
 
   /**
@@ -896,12 +899,10 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("Normal(TakeLargest(col, 2)) === TakeLargest(Normal(col), 2)", //
         "True");
 
-    // a one column table normalizes to its values, so it answers like the column itself does -
-    // the same rule that makes Normal of a one column dataset a bare list
+    // the rows of a table are associations, also with one column, and those can't be ordered
+    // by size
     check("Head(TakeLargest(tl, 2))", //
-        "Dataset");
-    check("Normal(TakeLargest(tl, 2)) // InputForm", //
-        "{3,2}");
+        "TakeLargest");
 
     // rows of more than one field cannot be ordered by size, so that is reported - which is the
     // behaviour of the rows on their own, and no longer an abort
@@ -915,6 +916,29 @@ public class SemanticImportTestCase extends AbstractTestCase {
     // the operator form through the query path was always fine and stays so
     check("Head(tl[TakeLargest(2), \"a\"])", //
         "Dataset");
+  }
+
+  /**
+   * A key which isn't a string stays the key it was: <code>2</code> and <code>"2"</code> are
+   * different columns, and <code>Normal</code> gives the integer and the symbol back.
+   */
+  @Test
+  public void testKeysWhichAreNotStrings() {
+    check("Normal(Dataset({<|2 -> -5, \"a\" -> 18|>, <|2 -> 20, \"a\" -> 19|>})) // InputForm", //
+        "{<|2->-5,\"a\"->18|>,<|2->20,\"a\"->19|>}");
+    check("Normal(Dataset({<|2 -> 1, \"2\" -> 3|>, <|2 -> 4, \"2\" -> 5|>})) // InputForm", //
+        "{<|2->1,\"2\"->3|>,<|2->4,\"2\"->5|>}");
+    check("Normal(Dataset({<|x -> 1, u(1) -> 2|>, <|x -> 3, u(1) -> 4|>})) // InputForm", //
+        "{<|x->1,u(1)->2|>,<|x->3,u(1)->4|>}");
+    // Key(x) names the column x; a bare x in the column slot is an operator applied to the row
+    check("Normal(Dataset({<|x -> 1, -1 -> 2|>, <|x -> 3, -1 -> 4|>})[All, {Key(x)}]) // InputForm", //
+        "{<|x->1|>,<|x->3|>}");
+    check("Normal(Dataset({<|x -> 1, -1 -> 2|>, <|x -> 3, -1 -> 4|>})[All, {x}]) // InputForm", //
+        "{{x(<|x->1,-1->2|>)},{x(<|x->3,-1->4|>)}}");
+    check("Normal(Dataset({<|x -> 1, -1 -> 2|>, <|x -> 3, -1 -> 4|>})[All, x]) // InputForm", //
+        "{x(<|x->1,-1->2|>),x(<|x->3,-1->4|>)}");
+    check("Normal(Keys(Dataset({<|x -> 1, -1 -> 2|>, <|x -> 3, -1 -> 4|>}))) // InputForm", //
+        "{{x,-1},{x,-1}}");
   }
 
   /**
@@ -972,8 +996,8 @@ public class SemanticImportTestCase extends AbstractTestCase {
     // through the query syntax too
     check("Head(mc[Multicolumn])", //
         "Grid");
-    // a one column dataset normalizes to its values, so those are what get laid out
-    check("Multicolumn(Dataset({<|\"a\" -> 1|>, <|\"a\" -> 2|>}), 1) // InputForm", //
+    // a column of a dataset lays out its values
+    check("Multicolumn(Dataset({<|\"a\" -> 1|>, <|\"a\" -> 2|>})[All, \"a\"], 1) // InputForm", //
         "Grid({{1},{2}})");
   }
 
@@ -1068,7 +1092,7 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("Normal(PositionIndex(qs[All, \"b\"])) // InputForm", //
         "<|\"x\"->{1,3},\"y\"->{2}|>");
     check(
-        "Normal(DeleteMissing(Dataset({<|\"a\" -> 1|>, <|\"a\" -> Missing()|>, <|\"a\" -> 3|>})))"
+        "Normal(DeleteMissing(Dataset({<|\"a\" -> 1|>, <|\"a\" -> Missing()|>, <|\"a\" -> 3|>})[All, \"a\"]))"
             + " // InputForm", //
         "{1,3}");
 
@@ -1873,7 +1897,7 @@ public class SemanticImportTestCase extends AbstractTestCase {
     check("Normal(SemanticImportString(\"a,b\n1,2\n\", HeaderLines -> 0))", //
         "{<|C0->a,C1->b|>,<|C0->1,C1->2|>}");
     check("Normal(SemanticImportString(\"x;y\n1;2\n\", Delimiters -> \";\"))", //
-        "<|x->1,y->2|>");
+        "{<|x->1,y->2|>}");
     // the positional arguments still work with options after them
     check(
         "SemanticImportString(\"1 2, 3 ; 4, 5 6\", \"String\", \"List\", Delimiters -> \",\") // InputForm", //

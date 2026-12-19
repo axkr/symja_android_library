@@ -111,6 +111,30 @@ public class ColorFunctionsTest extends AbstractTestCase {
         "RGBColor(0.4761882949861423`,0.3328868533629956`,0.30860589692215257`,0.25`)");
   }
 
+  /**
+   * Hue, saturation and brightness are computed from the channels in machine doubles, not from
+   * bytes, so the round trip through HSB keeps the colour. LUVColor is relative to the same D50
+   * white point as LABColor.
+   */
+  @Test
+  public void testColorConvertHsbLuv() {
+    check("InputForm({ColorConvert(RGBColor(0.3,0.6,0.9),\"HSB\"), "
+        + "ColorConvert(Hue(0.6,0.5,0.8),\"RGB\")})", //
+        "{Hue(0.5833333333333334`,0.6666666666666667`,0.9`),"
+            + "RGBColor(0.4`,0.5600000000000002`,0.8`)}");
+    check("InputForm(ColorConvert(RGBColor(0.3,0.6,0.9,0.5),\"HSB\"))", //
+        "Hue(0.5833333333333334`,0.6666666666666667`,0.9`,0.5`)");
+    check("Chop(List @@ ColorConvert(ColorConvert(RGBColor(0.15,0.85,0.4),\"HSB\"),\"RGB\") "
+        + "- {0.15,0.85,0.4}, 10^-15)", //
+        "{0,0,0}");
+    check("InputForm({ColorConvert(RGBColor(0.3,0.6,0.9),\"LUV\"), ColorConvert(White,\"LUV\")})", //
+        "{LUVColor(0.6099230306671278`,-0.34133627493091345`,-0.6279725268131134`),"
+            + "LUVColor(1.0`,0.0`,0.0`)}");
+    check("Chop(List @@ ColorConvert(ColorConvert(RGBColor(0.3,0.6,0.9),\"LUVColor\"),\"RGB\") "
+        + "- {0.3,0.6,0.9}, 10^-14)", //
+        "{0,0,0}");
+  }
+
   @Test
   public void colorConvertOfAnImage() {
     check("ImageChannels(ColorConvert(Image({{{1.0,0.0,0.0}}}),\"Grayscale\"))", "1");

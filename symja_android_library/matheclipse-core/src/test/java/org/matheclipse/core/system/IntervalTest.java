@@ -1024,6 +1024,55 @@ public class IntervalTest extends ExprEvaluatorTestCase {
   // }
 
   /**
+   * Tests for the arithmetic of real centered intervals through their <code>Interval</code>.
+   */
+  @Test
+  public void testCenteredIntervalArithmetic() {
+    // arbitrary precision ends keep their precision
+    check("Precision(First(CenteredInterval(N(3,30), N(1/2,30)) + CenteredInterval(N(1,30), N(1/4,30))))", //
+        "30");
+    check("IntervalMemberQ(Sin(CenteredInterval(N(3/2,30), N(1/5,30))), Sin(N(13/10,30)))", //
+        "True");
+    // non-rational exact ends become machine reals instead of nesting
+    check("LeafCount(Nest(Exp(#)-#&, CenteredInterval(1/3,1/7), 6))<30", //
+        "True");
+    check("IntervalMemberQ(Exp(CenteredInterval(1/2, 1/4)), Exp(3/4))", //
+        "True");
+    check("CenteredInterval(5, 1/3) + CenteredInterval(-2, 1/6)", //
+        "CenteredInterval(3,1/2)");
+    check("CenteredInterval(2, 1/2) * CenteredInterval(-3, 1)", //
+        "CenteredInterval(-13/2,7/2)");
+    check("3 * CenteredInterval(1/3, 1/9)", //
+        "CenteredInterval(1,1/3)");
+    check("CenteredInterval(1/2, 1/4)^2", //
+        "CenteredInterval(5/16,1/4)");
+    check("CenteredInterval(4, 1) - CenteredInterval(4, 1)", //
+        "CenteredInterval(0,2)");
+    check("1/CenteredInterval(3, 1)", //
+        "CenteredInterval(3/8,1/8)");
+    check("Cos(CenteredInterval(0., 0.5))", //
+        "CenteredInterval(0.938791,0.0612087)");
+    check("IntervalMemberQ(Exp(CenteredInterval(1/2, 1/4)), Exp(0.7))", //
+        "True");
+    check("IntervalMemberQ(CenteredInterval(2.5, 0.25) * CenteredInterval(-1, 1/2), -2.75*1.5)", //
+        "True");
+    // a pole inside or a complex centered interval stays unevaluated
+    check("1/CenteredInterval(0, 1)", //
+        "1/CenteredInterval(0,1)");
+    check("CenteredInterval(2+I, 1/2) + 1", //
+        "1+CenteredInterval(2+I,1/2)");
+    check("CenteredInterval(4, 1) + y", //
+        "y+CenteredInterval(4,1)");
+    // conversions
+    check("Interval(CenteredInterval(4, 3/2))", //
+        "Interval({5/2,11/2})");
+    check("CenteredInterval(Interval({-1, 7}))", //
+        "CenteredInterval(3,4)");
+    check("CenteredInterval(Interval({0, 1}, {3, 6}))", //
+        "CenteredInterval(3,3)");
+  }
+
+  /**
    * Tests for sign predicates, Abs, Floor, Ceiling, Round.
    */
   @Test

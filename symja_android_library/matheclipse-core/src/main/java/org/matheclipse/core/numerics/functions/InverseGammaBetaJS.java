@@ -428,25 +428,6 @@ public final class InverseGammaBetaJS {
     return ApfloatInverseGammaBetaMath.inverseGammaRegularized(a, q, true, precision, seed);
   }
 
-  /**
-   * Arbitrary precision version of {@link #invRegularizedBeta(double, double, double, double)}.
-   *
-   * @return the <code>x</code> with <code>I_x(a,b) == I_z1(a,b) + z2</code>
-   */
-  public static Apfloat invRegularizedBeta(Apfloat z1, Apfloat z2, Apfloat a, Apfloat b,
-      long precision) {
-    return ApfloatInverseGammaBetaMath.inverseBetaRegularized(z1, z2, a, b, precision);
-  }
-
-  /**
-   * Arbitrary precision version of {@link #invRegularizedGamma(double, double, double)}.
-   *
-   * @return the <code>x</code> with <code>Q(a,x) == Q(a,z1) - z2</code>
-   */
-  public static Apfloat invRegularizedGamma(Apfloat a, Apfloat z1, Apfloat z2, long precision) {
-    return ApfloatInverseGammaBetaMath.inverseGammaRegularized(a, z1, z2, precision);
-  }
-
   private static double cube(double x) {
     return x * x * x;
   }

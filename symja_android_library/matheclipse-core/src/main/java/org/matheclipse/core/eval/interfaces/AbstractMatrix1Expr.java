@@ -69,7 +69,7 @@ public abstract class AbstractMatrix1Expr extends AbstractFunctionEvaluator {
 
   /**
    * The zero tolerance for a matrix with arbitrary-precision numbers: the largest absolute entry
-   * times <code>10^(5-p)</code> for the least precision <code>p</code> of the numbers.
+   * times <code>10^(3-p)</code> for the least precision <code>p</code> of the numbers.
    *
    * @return <code>0.0</code> if the matrix has no arbitrary-precision number, or a machine number
    */
@@ -99,7 +99,7 @@ public abstract class AbstractMatrix1Expr extends AbstractFunctionEvaluator {
     if (precision[0] == Long.MAX_VALUE || precision[0] <= 16 || scale[0] == 0.0) {
       return 0.0;
     }
-    return Math.max(scale[0] * Math.pow(10.0, 5 - precision[0]), Double.MIN_NORMAL);
+    return Math.max(scale[0] * Math.pow(10.0, 3 - precision[0]), Double.MIN_NORMAL);
   }
 
   public AbstractMatrix1Expr() {}

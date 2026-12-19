@@ -17,6 +17,7 @@ import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.polynomials.longexponent.ExprRingFactory;
+import org.matheclipse.external.apfloat.ApfloatPolynomials;
 
 /**
  * The real roots of a sparse polynomial: a few terms of a high degree, such as
@@ -244,7 +245,7 @@ public final class SparseRealRoots {
     if (critical == null) {
       return null;
     }
-    Apfloat bound = cauchyBound(c, precision);
+    Apfloat bound = ApfloatPolynomials.cauchyBound(c, precision);
     List<Apfloat> points = new ArrayList<>(critical.size() + 2);
     points.add(Apfloat.ZERO);
     for (Apfloat point : critical) {
@@ -257,72 +258,17 @@ public final class SparseRealRoots {
     for (int i = 1; i < points.size(); i++) {
       engine.checkTimeLimit();
       Apfloat b = points.get(i);
-      int sign = sign(e, c, b, i < points.size() - 1, precision);
+      int sign = ApfloatPolynomials.sign(e, c, b, i < points.size() - 1, precision);
       if (sign == 2) {
         // a value at a critical point which is zero within the working precision: a multiple root
         return null;
       }
       if (previousSign * sign < 0) {
-        roots.add(bisect(e, c, points.get(i - 1), b, previousSign, precision));
+        roots.add(ApfloatPolynomials.bisect(e, c, points.get(i - 1), b, previousSign, precision, GUARD_DIGITS));
       }
       previousSign = sign;
     }
     return roots;
   }
 
-  /** <code>1 + max|c_i/c_m|</code>, above every root. */
-  private static Apfloat cauchyBound(BigInteger[] c, long precision) {
-    Apfloat lead = new Apfloat(c[c.length - 1].abs(), precision);
-    Apfloat max = Apfloat.ZERO;
-    for (int i = 0; i < c.length - 1; i++) {
-      Apfloat q = new Apfloat(c[i].abs(), precision).divide(lead);
-      if (q.compareTo(max) > 0) {
-        max = q;
-      }
-    }
-    return max.add(new Apfloat(1, precision));
-  }
-
-  /**
-   * The sign of the polynomial at <code>x &gt; 0</code>, or <code>2</code> at a critical point
-   * where it vanishes within the working precision.
-   */
-  private static int sign(long[] e, BigInteger[] c, Apfloat x, boolean critical,
-      long precision) {
-    Apfloat sum = Apfloat.ZERO;
-    Apfloat scale = Apfloat.ZERO;
-    for (int i = 0; i < e.length; i++) {
-      Apfloat term = new Apfloat(c[i], precision).multiply(ApfloatMath.pow(x, e[i]));
-      sum = sum.add(term);
-      scale = scale.add(ApfloatMath.abs(term));
-    }
-    if (critical && ApfloatMath.abs(sum)
-        .compareTo(scale.multiply(ApfloatMath.pow(new Apfloat(10, precision), -(precision - 15))))
-        <= 0) {
-      return 2;
-    }
-    return sum.signum();
-  }
-
-  private static Apfloat bisect(long[] e, BigInteger[] c, Apfloat a, Apfloat b, int signA,
-      long precision) {
-    Apfloat two = new Apfloat(2, precision);
-    Apfloat tolerance = ApfloatMath.pow(new Apfloat(10, precision), -(precision - GUARD_DIGITS));
-    for (int i = 0; i < 4 * precision; i++) {
-      Apfloat mid = a.add(b).divide(two);
-      if (b.subtract(a).compareTo(tolerance.multiply(ApfloatMath.abs(mid))) <= 0) {
-        return mid;
-      }
-      int s = sign(e, c, mid, false, precision);
-      if (s == 0) {
-        return mid;
-      }
-      if (s == signA) {
-        a = mid;
-      } else {
-        b = mid;
-      }
-    }
-    return a.add(b).divide(two);
-  }
 }

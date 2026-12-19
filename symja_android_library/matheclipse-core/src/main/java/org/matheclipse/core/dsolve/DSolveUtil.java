@@ -133,11 +133,15 @@ final class DSolveUtil {
 
   /**
    * Whether the conditions, after the solution has been substituted into them, hold: every
-   * <code>Equal</code> evaluates to <code>True</code> and every other entry is zero.
+   * <code>Equal</code> evaluates to <code>True</code> and every other entry is zero. A condition
+   * which was evaluated already is <code>True</code>.
    */
   static boolean conditionsHold(IAST evaluatedBCs, EvalEngine engine) {
     for (int k = 1; k <= evaluatedBCs.argSize(); k++) {
       IExpr bc = evaluatedBCs.get(k);
+      if (bc.isTrue()) {
+        continue;
+      }
       if (bc.isEqual()) {
         if (!engine.evaluate(bc).isTrue()) {
           return false;

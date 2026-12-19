@@ -281,6 +281,7 @@ public class ColorFunctions {
     private static final String XYZ = "XYZ";
     private static final String LAB = "LAB";
     private static final String LCH = "LCH";
+    private static final String LUV = "LUV";
 
     /**
      * The colour space a name stands for: a space may be named as the directive whose colours are
@@ -311,6 +312,9 @@ public class ColorFunctions {
       if ("LCH".equalsIgnoreCase(space) || "LCHColor".equalsIgnoreCase(space)) {
         return LCH;
       }
+      if ("LUV".equalsIgnoreCase(space) || "LUVColor".equalsIgnoreCase(space)) {
+        return LUV;
+      }
       return space;
     }
 
@@ -318,7 +322,7 @@ public class ColorFunctions {
     private static boolean isColorDirective(IExpr expr) {
       return expr.isAST(S.RGBColor) || expr.isAST(S.GrayLevel) || expr.isAST(S.Hue)
           || expr.isAST(S.CMYKColor) || expr.isAST(S.XYZColor) || expr.isAST(S.LABColor)
-          || expr.isAST(S.LCHColor);
+          || expr.isAST(S.LCHColor) || expr.isAST(S.LUVColor);
     }
 
     /**
@@ -455,7 +459,7 @@ public class ColorFunctions {
     /** The red, green and blue of the samples of one pixel in the space <code>from</code>. */
     static double[] toRgb(double[] values, String from) {
       if (HSB.equals(from)) {
-        return hsbToRgb(values[0], values[1], values[2]);
+        return Colors.hsbToRgb(values[0], values[1], values[2]);
       }
       if (CMYK.equals(from)) {
         double scale = 1.0 - values[3];
@@ -474,7 +478,7 @@ public class ColorFunctions {
         return new double[] {Colors.grayLevel(rgb[0], rgb[1], rgb[2])};
       }
       if (HSB.equals(space)) {
-        return rgbToHsb(rgb[0], rgb[1], rgb[2]);
+        return Colors.rgbToHsb(rgb[0], rgb[1], rgb[2]);
       }
       if (CMYK.equals(space)) {
         double black = 1.0 - Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
@@ -486,53 +490,6 @@ public class ColorFunctions {
             (1.0 - rgb[2] - black) / scale, black};
       }
       return rgb;
-    }
-
-    /** Hue, saturation and brightness of a colour, each in <code>0.0 ... 1.0</code>. */
-    private static double[] rgbToHsb(double r, double g, double b) {
-      double max = Math.max(r, Math.max(g, b));
-      double min = Math.min(r, Math.min(g, b));
-      double range = max - min;
-      double saturation = max > 0.0 ? range / max : 0.0;
-      double hue = 0.0;
-      if (range > 0.0) {
-        if (r == max) {
-          hue = (g - b) / range;
-        } else if (g == max) {
-          hue = 2.0 + (b - r) / range;
-        } else {
-          hue = 4.0 + (r - g) / range;
-        }
-        hue /= 6.0;
-        if (hue < 0.0) {
-          hue += 1.0;
-        }
-      }
-      return new double[] {hue, saturation, max};
-    }
-
-    /** The red, green and blue of a hue, saturation and brightness. */
-    private static double[] hsbToRgb(double hue, double saturation, double brightness) {
-      double h6 = (hue - Math.floor(hue)) * 6.0;
-      int sector = (int) Math.floor(h6);
-      double f = h6 - sector;
-      double p = brightness * (1.0 - saturation);
-      double q = brightness * (1.0 - saturation * f);
-      double t = brightness * (1.0 - saturation * (1.0 - f));
-      switch (sector % 6) {
-        case 0:
-          return new double[] {brightness, t, p};
-        case 1:
-          return new double[] {q, brightness, p};
-        case 2:
-          return new double[] {p, brightness, t};
-        case 3:
-          return new double[] {p, q, brightness};
-        case 4:
-          return new double[] {t, p, brightness};
-        default:
-          return new double[] {brightness, p, q};
-      }
     }
 
     private static IExpr convertImage(BufferedImage image, String space) {
@@ -557,8 +514,9 @@ public class ColorFunctions {
     }
 
     /**
-     * One colour directive in another space. The grey level, the RGB channels and the XYZ and LAB
-     * coordinates are computed from the channels in machine doubles, so
+     * One colour directive in another space. The grey level, the RGB channels, hue, saturation and
+     * brightness and the XYZ, LAB, LCH and LUV coordinates are computed from the channels in
+     * machine doubles, so
      * <code>RGBColor(1, 0, 0)</code> has the grey level <code>0.299</code> exactly.
      *
      * @return {@link F#NIL} if <code>color</code> is no colour or <code>space</code> is no space
@@ -580,7 +538,7 @@ public class ColorFunctions {
         IExpr b = F.num(rgbaDouble[2]);
         return alpha < 1.0 ? F.RGBColor(r, g, b, F.num(alpha)) : F.RGBColor(r, g, b);
       }
-      if (XYZ.equals(space) || LAB.equals(space) || LCH.equals(space)) {
+      if (XYZ.equals(space) || LAB.equals(space) || LCH.equals(space) || LUV.equals(space)) {
         // from the XYZ coordinates themselves, which an RGB colour would have clipped
         double[] xyz = Colors.toXyzaDouble(color);
         IBuiltInSymbol head = S.XYZColor;
@@ -591,6 +549,9 @@ public class ColorFunctions {
           double[] lab = ColorUtil.xyzToLab(xyz[0], xyz[1], xyz[2]);
           xyz = ColorUtil.labToLch(lab[0], lab[1], lab[2]);
           head = S.LCHColor;
+        } else if (LUV.equals(space)) {
+          xyz = Colors.xyzToLuv(xyz[0], xyz[1], xyz[2]);
+          head = S.LUVColor;
         }
         IASTAppendable result = F.ast(head, 4);
         for (int i = 0; i < 3; i++) {
@@ -601,13 +562,16 @@ public class ColorFunctions {
         }
         return result;
       }
+      if (HSB.equals(space)) {
+        // from the channels in machine doubles, not rounded to bytes
+        double[] hsb = Colors.rgbToHsb(rgbaDouble[0], rgbaDouble[1], rgbaDouble[2]);
+        return alpha < 1.0
+            ? F.quaternary(S.Hue, F.num(hsb[0]), F.num(hsb[1]), F.num(hsb[2]), F.num(alpha))
+            : F.Hue(F.num(hsb[0]), F.num(hsb[1]), F.num(hsb[2]));
+      }
       float[] rgba = Colors.toRgba(color);
       if (rgba == null) {
         return F.NIL;
-      }
-      if (HSB.equals(space)) {
-        float[] hsb = Colors.rgbToHsb(rgba);
-        return F.Hue(F.num(hsb[0]), F.num(hsb[1]), F.num(hsb[2]));
       }
       if (CMYK.equals(space)) {
         float[] cmyk = Colors.rgbToCmyk(rgba);

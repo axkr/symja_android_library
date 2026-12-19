@@ -22,6 +22,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatSignificance;
 import org.matheclipse.parser.client.ParserConfig;
 
@@ -211,7 +212,7 @@ public class SetPrecision extends AbstractFunctionEvaluator {
         return x;
       }
       // the binary value of the machine number
-      value = exact(d);
+      value = ApfloatNumbers.exactBinaryValue(d);
     } else {
       return x;
     }
@@ -344,8 +345,8 @@ public class SetPrecision extends AbstractFunctionEvaluator {
       Apcomplex c = x.apcomplexValue();
       IComplexNum cn = (IComplexNum) x;
       boolean machine = !(x instanceof ApcomplexNum);
-      IExpr re = real(null, machine ? exact(cn.reDoubleValue()) : c.real(), precisionOf);
-      IExpr im = real(null, machine ? exact(cn.imDoubleValue()) : c.imag(), precisionOf);
+      IExpr re = real(null, machine ? ApfloatNumbers.exactBinaryValue(cn.reDoubleValue()) : c.real(), precisionOf);
+      IExpr im = real(null, machine ? ApfloatNumbers.exactBinaryValue(cn.imDoubleValue()) : c.imag(), precisionOf);
       return complex(re, im);
     }
     if (x instanceof IRational) {
@@ -359,14 +360,9 @@ public class SetPrecision extends AbstractFunctionEvaluator {
       if (!Double.isFinite(d)) {
         return x;
       }
-      return real(null, exact(d), precisionOf);
+      return real(null, ApfloatNumbers.exactBinaryValue(d), precisionOf);
     }
     return x;
-  }
-
-  /** The binary value of a machine number, which <code>SetPrecision</code> fills up with zeros. */
-  private static Apfloat exact(double d) {
-    return Double.isFinite(d) ? new Apfloat(new BigDecimal(d)) : new Apfloat(d);
   }
 
   private static IExpr complex(IExpr re, IExpr im) {

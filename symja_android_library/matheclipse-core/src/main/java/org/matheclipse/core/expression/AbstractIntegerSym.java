@@ -39,6 +39,7 @@ import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
 import org.matheclipse.core.visit.IVisitorLong;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import com.google.common.math.BigIntegerMath;
 import com.google.common.math.IntMath;
 import com.google.common.math.LongMath;
@@ -697,7 +698,7 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
   @Override
   public Apcomplex apcomplexValue() {
     return new Apcomplex(
-        ApfloatNum.apfloatOf(toBigNumerator(), EvalEngine.getApfloat().precision()));
+        ApfloatNumbers.apfloatOf(toBigNumerator(), EvalEngine.getApfloat().precision()));
   }
 
   @Override
@@ -1214,8 +1215,12 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
    */
   @Override
   public IInteger jacobiSymbol(IInteger b) {
-    if (isOne()) {
+    if (isOne() || b.isOne()) {
+      // (a/1) is 1 for every a, also for a == 0
       return F.C1;
+    }
+    if (b.isPositive() && b.isOdd()) {
+      return F.ZZ(jacobiSymbolOdd(toBigNumerator(), b.toBigNumerator()));
     }
     if (isZero()) {
       return F.C0;
@@ -1248,6 +1253,33 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
       return aDIV2.jacobiSymbol(b).multiply(F.C2.jacobiSymbol(b));
     }
     return b.mod(this).jacobiSymbol(this).multiply(jacobiSymbolG(b));
+  }
+
+  /**
+   * The Jacobi symbol <code>(a/n)</code> for an odd <code>n &gt; 0</code> and any integer
+   * <code>a</code>, by quadratic reciprocity on <code>a mod n</code>: a factor 2 of <code>a</code>
+   * changes the sign if <code>n mod 8</code> is 3 or 5, swapping <code>a</code> and <code>n</code>
+   * if both are 3 mod 4.
+   */
+  private static int jacobiSymbolOdd(java.math.BigInteger a, java.math.BigInteger n) {
+    a = a.mod(n);
+    int t = 1;
+    while (a.signum() != 0) {
+      int shift = a.getLowestSetBit();
+      a = a.shiftRight(shift);
+      int r = n.intValue() & 7;
+      if ((shift & 1) == 1 && (r == 3 || r == 5)) {
+        t = -t;
+      }
+      java.math.BigInteger temp = a;
+      a = n;
+      n = temp;
+      if ((a.intValue() & 3) == 3 && (n.intValue() & 3) == 3) {
+        t = -t;
+      }
+      a = a.mod(n);
+    }
+    return n.equals(java.math.BigInteger.ONE) ? t : 0;
   }
 
   @Override

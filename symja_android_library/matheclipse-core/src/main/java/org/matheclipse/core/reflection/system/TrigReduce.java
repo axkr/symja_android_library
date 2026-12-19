@@ -54,9 +54,9 @@ import org.matheclipse.core.visit.VisitorExpr;
  */
 public class TrigReduce extends AbstractEvaluator {
   // don't use HashedOrderlessMatcherTimes - powers of trig functions are handled separately
-  private static HashedOrderlessMatcher TIMES_MATCHER = new HashedOrderlessMatcher();
+  private static final HashedOrderlessMatcher TIMES_MATCHER = new HashedOrderlessMatcher();
 
-  private static HashedOrderlessMatcher PLUS_MATCHER = new HashedOrderlessMatcherPlus();
+  private static final HashedOrderlessMatcher PLUS_MATCHER = new HashedOrderlessMatcherPlus();
 
   public TrigReduce() {}
 
@@ -541,9 +541,44 @@ public class TrigReduce extends AbstractEvaluator {
       final ISymbol finalHead = trigReduceVisitor.fFinal;
       lastResult = lastResult
           .replaceAll(x -> x.isAST(finalHead, 2) ? x.first() : F.NIL).orElse(lastResult);
-      return engine.evaluate(lastResult);
+      return expandDenominator(engine.evaluate(lastResult), engine);
     }
     return result;
+  }
+
+  /**
+   * Expand multiples of sums in a sum and a sum in the denominator: the loop expands only the top
+   * level, a reduced denominator like <code>1/2*(-1+Cos(2*x))+1/2*(1+Cos(2*x))</code> of
+   * <code>Tan(2*x)</code> collapses only when expanded.
+   */
+  /** Whether <code>expr</code> contains a trigonometric or hyperbolic function. */
+  private static boolean hasTrig(IExpr expr) {
+    return expr.has(x -> x.isTrigFunction() || x.isHyperbolicFunction(), true);
+  }
+
+  private static IExpr expandDenominator(IExpr expr, EvalEngine engine) {
+    if (expr.isPlus()) {
+      // multiples of reduced sums, like 1/2*(-Sin(2*x)+Sin(4*x))+1/2*(Sin(2*x)+Sin(4*x))
+      if (((IAST) expr).exists(t -> t.isTimes() && t.first().isNumber() && t.argSize() == 2
+          && t.second().isPlus() && hasTrig(t.second()))) {
+        return F.evalExpand(expr);
+      }
+      return expr;
+    }
+    if (!expr.isTimes() && !expr.isPower()) {
+      return expr;
+    }
+    IExpr denominator = engine.evaluate(F.Denominator(expr));
+    if (!denominator.isPlus() || !hasTrig(denominator)) {
+      return expr;
+    }
+    IExpr expanded = F.evalExpand(denominator);
+    if (expanded.equals(denominator)) {
+      return expr;
+    }
+    // the expanded products, like Cos(2*x)^2, reduce further
+    expanded = trigReduce(expanded, engine);
+    return engine.evaluate(F.Divide(F.Numerator(expr), expanded));
   }
 
   /**

@@ -685,6 +685,40 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testTogether() {
+    // products in the terms of a sum are multiplied out, so that terms cancel
+    check("Together(a-(b+c)*d+b*d+c*d)", //
+        "a");
+    check("Together(a-(b+c)*(d+e)+b*d+b*e+c*d+c*e)", //
+        "a");
+    check("Together(a+2*(x-1)*(y+1)*(x-y+1)/(2*x-2*y+2))", //
+        "-1+a+x-y+x*y");
+    // a numeric content doesn't hide terms which cancel
+    check("Together(a+2*(b+c)*d-2*b*d-2*c*d)", //
+        "a");
+    // the sign goes into a numerator which is one sum
+    check("Together((x^2+1)/(2-x))", //
+        "(-1-x^2)/(-2+x)");
+    check("{Together(2*x-2), Together(-2*x-2), Together(2*x-2+4*y)}", //
+        "{2*(-1+x),-2*(1+x),2*(-1+x+2*y)}");
+    // Apart keeps a sum it can not decompose
+    check("Apart(1/Sqrt(x)+1/(x+1), x)", //
+        "1/Sqrt(x)+1/(1+x)");
+    check("Apart(0.5/(x-1)+1/(x+1), x)", //
+        "0.5/(-1+x)+1/(1+x)");
+    check("Apart(x/(x^2-1)-1/(2*(x-1)), x)", //
+        "1/(2*(1+x))");
+    // Together is idempotent
+    check("Together((x^2+1)/((2-x)*(2*x-1)^2))", //
+        "(-1-x^2)/((1-2*x)^2*(-2+x))");
+    check("t=Together((x^2+1)/((2-x)*(2*x-1)^2));Together(t)===t", //
+        "True");
+    check("t=Together((x^2+1)/(2-x));Together(t)===t", //
+        "True");
+    // radicals of reciprocal rational numbers are not merged into one fraction again and again
+    check("Together(Sqrt(7/3)*a+Sqrt(3/7)*b)", //
+        "Sqrt(7/3)*a+Sqrt(3/7)*b");
+    check("Together(Sqrt(5/3)*Cos(1/3)+Sqrt(3/5)*Sin(1/3))", //
+        "Sqrt(5/3)*Cos(1/3)+Sqrt(3/5)*Sin(1/3)");
     // regression: JAS' GenPolynomial.divide asserts its dividend is in descending leading-exponent
     // order and threw an AssertionError (an Error, so it escaped the RuntimeException guard and
     // aborted the whole evaluation) while cancelling the gcd of this multivariate combination
@@ -757,6 +791,13 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testApart() {
+    // Apart is idempotent; a sum of fractions gets one decomposition
+    check("Apart(1/(2*(-1+x))-1/(2*(1+x)),x)", //
+        "1/(2*(-1+x))-1/(2*(1+x))");
+    check("Apart(x/(x^2-1)+1/(x+1),x)", //
+        "1/(2*(-1+x))+3/(2*(1+x))");
+    check("Apart(1/(x-1)+(x+2)^2,x)", //
+        "4+1/(-1+x)+4*x+x^2");
     check("Apart(1/(x^2 - 1))", //
         "1/(2*(-1+x))-1/(2*(1+x))");
     check("Apart((x^2 + 1)/(x^3 - x))", //
