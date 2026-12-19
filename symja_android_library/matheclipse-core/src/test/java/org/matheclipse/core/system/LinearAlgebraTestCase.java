@@ -4450,6 +4450,34 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   /** The largest singular value of a symbolic 2x2 matrix in closed form. */
   @Test
+  public void testNormComplexMatrix() {
+    check("{Norm({{1+I,2},{3,4}},\"Frobenius\"), Norm({{3+4*I,1},{2,5*I}},1), Norm({{3+4*I,1},{2,5*I}},Infinity)}", //
+        "{Sqrt(31),7,7}");
+    check("{Norm({{1.0+I,2},{3,4}},\"Frobenius\"), Norm({{3.0+4*I,1},{2,5*I}},1), Norm({{1.0+I,2},{3,4}},Infinity)}", //
+        "{5.56776,7.0,7.0}");
+    check("Norm({{a,b},{c,d}},\"Frobenius\")", //
+        "Sqrt(Abs(a)^2+Abs(b)^2+Abs(c)^2+Abs(d)^2)");
+    // symbolic entries keep their exact numbers
+    check("Norm({{1.0,a^2},{Pi*b,c}},1)", //
+        "Max(1.0+Pi*Abs(b),Abs(a)^2+Abs(c))");
+    check("{Norm({{1.0+I,0},{0,2}},1), Norm({{1.0*I,Sqrt(2)},{0,Pi}},Infinity)}", //
+        "{2.0,3.14159}");
+  }
+
+  /** The squares of the machine numbers are outside the range of machine numbers. */
+  @Test
+  public void testNormMachineAndExactEntries() {
+    check("{Norm({{3.0*^200*I,4*10^200},{0,0}},\"Frobenius\"), Norm({{1.0*^-200*I,0},{0,0}},\"Frobenius\")}", //
+        "{5.*10^200,1.*10^-200}");
+    check("{Norm({{3.0*^200,0},{0,4*10^200}},\"Frobenius\"), Norm({{3.0*^-200,0},{0,4*10^(-200)}},\"Frobenius\")}", //
+        "{5.*10^200,5.*10^-200}");
+    check("{Norm({3.0*^200,4*10^200}), Norm({1.0,2,Sqrt(11)}), Norm({1.0,x})}", //
+        "{5.*10^200,4.0,Sqrt(1.0+Abs(x)^2)}");
+    check("Norm(SparseArray({{1,1}->3.0*^200*I,{2,2}->4*10^200}),\"Frobenius\")", //
+        "5.*10^200");
+  }
+
+  @Test
   public void testNormSymbolic2x2() {
     check("Head(Norm({{a, b}, {c, d}}))", //
         "Max");

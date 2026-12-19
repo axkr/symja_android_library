@@ -4846,6 +4846,10 @@ public final class NumberTheory {
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
+      if (!arg1.isIntegerResult()) {
+        // the symbol is defined for integers only
+        return F.NIL;
+      }
       if (arg2.isZero()) {
         if (arg1.isNumber()) {
           if (arg1.abs().isOne()) {
@@ -4861,7 +4865,7 @@ public final class NumberTheory {
       if (arg2.isMinusOne()) {
         if (arg1.isNegativeResult()) {
           return F.CN1;
-        } else if (arg1.isPositiveResult()) {
+        } else if (arg1.isNonNegativeResult()) {
           return F.C1;
         }
         return F.NIL;
@@ -4882,14 +4886,23 @@ public final class NumberTheory {
       }
       if (arg1.isInteger() && arg2.isInteger()) {
         IInteger a = (IInteger) arg1;
-        IInteger n = (IInteger) arg2;
-        if (n.isPositive() && n.isOdd()) {
-          return jacobiSymbol(a, n);
+        BigInteger n = ((IInteger) arg2).toBigNumerator();
+        // the symbol is multiplicative in n == sign * 2^twos * odd
+        boolean negate = n.signum() < 0 && a.isNegative();
+        n = n.abs();
+        int twos = n.getLowestSetBit();
+        if (twos > 0) {
+          if (a.isEven()) {
+            return F.C0;
+          }
+          if ((twos & 1) == 1) {
+            int mod8 = a.mod(F.C8).toIntDefault();
+            negate ^= mod8 == 3 || mod8 == 5;
+          }
+          n = n.shiftRight(twos);
         }
-
-        // Times@@MapApply(KroneckerSymbol(a,#1)^#2&,FactorInteger(n))
-        return F.Apply(F.Times, F.MapApply(
-            F.Function(F.Power(F.KroneckerSymbol(a, F.Slot1), F.Slot2)), F.FactorInteger(n)));
+        IExpr symbol = n.equals(BigInteger.ONE) ? F.C1 : jacobiSymbol(a, F.ZZ(n));
+        return negate && symbol.isPresent() ? symbol.negate() : symbol;
 
       }
       return F.NIL;

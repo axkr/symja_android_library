@@ -28319,6 +28319,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testKroneckerSymbolSignAndEven() {
+    check("{KroneckerSymbol(0,-1), KroneckerSymbol(-7,-1), KroneckerSymbol(-3,-20), KroneckerSymbol(5,24)}", //
+        "{1,-1,1,1}");
+    // defined for integers only
+    check("{KroneckerSymbol(b,1), KroneckerSymbol(5/3,1), KroneckerSymbol(Pi,-1), KroneckerSymbol(5/2,0)}", //
+        "{KroneckerSymbol(b,1),KroneckerSymbol(5/3,1),KroneckerSymbol(Pi,-1),KroneckerSymbol(\n" //
+            + "5/2,0)}");
+    // no factorization of the second argument
+    check("KroneckerSymbol({3,5,-7}, -8*(10^120+7)*(10^150+9))", //
+        "{-1,1,1}");
+  }
+
+  @Test
   public void testKronekerSymbol() {
 
     check("KroneckerSymbol(2,3)", //
@@ -33297,8 +33310,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check("Ordering({2, 6, 1, 9, 1, 2, 3}, -1)", //
         "{4}");
+    // the last positions in the order of Ordering(list)
     check("Ordering({2, 6, 1, 9, 1, 2, 3}, -3)", //
-        "{4,2,7}");
+        "{7,2,4}");
+    check("Ordering({3,1,2,5}, -2, Greater)", //
+        "{3,2}");
 
     check("Ordering({c,a,b})", //
         "{2,3,1}");
@@ -33314,10 +33330,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("l[[ Ordering(l) ]]", //
         "{1,1,2,2,3,6,9}");
 
+    // Take: Cannot take positions -20 through -1 in {3,5,1,6,7,2,4}.
     check("Ordering({2, 6, 1, 9, 1, 2, 3}, -20)", //
-        "{4,2,7,6,1,5,3}");
+        "Ordering({2,6,1,9,1,2,3},-20)");
     check("Ordering({2, 6, 1, 9, 1, 2, 3}, 20)", //
-        "{3,5,1,6,7,2,4}");
+        "Ordering({2,6,1,9,1,2,3},20)");
   }
 
   @Test

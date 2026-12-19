@@ -854,9 +854,14 @@ public class TensorTest extends ExprEvaluatorTestCase {
         "Ordering({3,1,2},2.5)");
     check("Ordering({3,1,2}, All)", //
         "{2,3,1}");
-    // |n| larger than the list is clamped, as in WMA
+    // Take: Cannot take positions 1 through 20 in {2,3,1}.
     check("Ordering({3,1,2}, 20)", //
-        "{2,3,1}");
+        "Ordering({3,1,2},20)");
+    // Take: Cannot take positions -4 through -1 in {2,3,1}.
+    check("Ordering({3,1,2}, -4)", //
+        "Ordering({3,1,2},-4)");
+    check("{Ordering({3,1,2}, 3), Ordering({3,1,2}, -3), Ordering({3,1,2}, 0)}", //
+        "{{2,3,1},{2,3,1},{}}");
   }
 
   @Test

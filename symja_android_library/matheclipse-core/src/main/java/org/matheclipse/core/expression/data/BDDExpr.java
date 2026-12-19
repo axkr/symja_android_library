@@ -35,6 +35,9 @@ public class BDDExpr extends DataExpr<BDD> implements Externalizable {
 
   IInteger cachedFunctionIndex = F.CN1;
 
+  /** The index of a function of 8 variables has up to 78 digits. */
+  private static final int MAX_INDEX_VARIABLES = 8;
+
   /**
    * Create a new {@code BDDExpr} instance wrapping the given {@link BDD}. This is used in the
    * function {@link S#BooleanFunction}.
@@ -151,9 +154,10 @@ public class BDDExpr extends DataExpr<BDD> implements Externalizable {
   }
 
   /**
-   * Provide a readable string representation for debugging. If the underlying data is a
-   * {@link BDD}, the representation includes the BDD index and number of variables according to its
-   * variable order.
+   * Provide a readable string representation. If the underlying data is a {@link BDD}, the
+   * representation includes the index <code>k</code> of <code>BooleanFunction(k, n)</code>, unless
+   * the function has more than {@link #MAX_INDEX_VARIABLES} variables, and the number of variables
+   * <code>n</code>.
    *
    * @return a string describing this boolean function expression
    */
@@ -161,8 +165,9 @@ public class BDDExpr extends DataExpr<BDD> implements Externalizable {
   public String toString() {
     if (fData instanceof BDD) {
       List<Variable> variableOrder = fData.getVariableOrder();
-      return "BooleanFunction(Index: " + fData.index() + " Number of variables: "
-          + variableOrder.size() + ")";
+      IInteger index = variableOrder.size() <= MAX_INDEX_VARIABLES ? functionIndex() : F.CN1;
+      return "BooleanFunction(" + (index.isNegative() ? "" : "Index: " + index + " ")
+          + "Number of variables: " + variableOrder.size() + ")";
     }
 
     return fHead + "[" + fData.toString() + "]";
@@ -389,8 +394,9 @@ public class BDDExpr extends DataExpr<BDD> implements Externalizable {
 
   /**
    * Calculates the integer "Function index" of this boolean function. The function index is the
-   * decimal value of the full truth table output. * @return the function index as an IInteger, or
-   * F.NIL if calculation fails.
+   * decimal value of the full truth table output.
+   *
+   * @return the function index, or <code>-1</code> if the calculation fails
    */
   private IInteger functionIndex() {
     if (fData == null) {

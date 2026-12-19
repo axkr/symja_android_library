@@ -1929,8 +1929,15 @@ public class TensorFunctions {
             }
           }
         }
-        // n outside -Length(list) .. Length(list) is clamped by F.tensorList, as in WMA
-        return F.tensorList(n, indexes);
+        if (Math.abs((long) n) > indexes.length) {
+          // Cannot take positions `1` through `2` in `3`.
+          return Errors.printMessage(S.Take, "take", F.List(n < 0 ? F.ZZ(n) : F.C1,
+              n < 0 ? F.CN1 : F.ZZ(n), F.tensorList(indexes.length, indexes)), engine);
+        }
+        // a negative n gives the last positions, in the same order
+        int from = n < 0 ? indexes.length + n : 0;
+        int to = n < 0 ? indexes.length : n;
+        return F.mapRange(from, to, i -> F.ZZ(indexes[i]));
       }
       return F.NIL;
     }

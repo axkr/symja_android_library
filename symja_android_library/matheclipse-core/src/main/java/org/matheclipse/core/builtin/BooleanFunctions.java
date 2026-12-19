@@ -1174,6 +1174,12 @@ public final class BooleanFunctions {
     }
   }
 
+  /** Print that <code>ast</code> is no valid specification of a boolean function. */
+  private static @AllowNIL IExpr printInvalidSpecification(IAST ast, EvalEngine engine) {
+    // `1` is not a valid `2` specification.
+    return Errors.printMessage(ast.topHead(), "bspec", F.List(ast, ast.topHead()), engine);
+  }
+
   private static class BooleanFunction extends AbstractFunctionEvaluator {
 
     @Override
@@ -1242,12 +1248,26 @@ public final class BooleanFunctions {
         }
         // ---------------------------------------------------------------------------
 
-        if (arg1.isListOfRules(false) && arg1.argSize() > 0) {
-          IInteger index = ruleListIndex((IAST) arg1);
-          if (index == null) {
-            return F.NIL;
+        boolean rules = arg1.isListOfRules(false) && arg1.argSize() > 0;
+        if (arg1.isList() && !rules && arg1.argSize() <= 1 << MAX_RULE_VARIABLES) {
+          IInteger values = truthTableIndex(arg1);
+          if (values == null || ast.isAST2() && !(ast.arg2().isList()
+              && ast.arg2().argSize() == Integer.numberOfTrailingZeros(arg1.argSize()))) {
+            return printInvalidSpecification(ast, engine);
           }
-          final int argSize = ((IAST) arg1).arg1().first().argSize();
+          if (arg1.argSize() == 1) {
+            // a function without arguments
+            IExpr value = values.isZero() ? S.False : S.True;
+            return ast.isAST2() ? value : F.Function(value);
+          }
+        }
+        IInteger index = rules ? ruleListIndex((IAST) arg1) : truthTableIndex(arg1);
+        if (rules && index == null) {
+          return F.NIL;
+        }
+        if (index != null) {
+          final int argSize = rules ? ((IAST) arg1).arg1().first().argSize()
+              : Integer.numberOfTrailingZeros(arg1.argSize());
           FormulaFactory factory = new FormulaFactory();
           Variable[] variables = new Variable[argSize];
           for (int i = 0; i < argSize; i++) {
@@ -1322,8 +1342,34 @@ public final class BooleanFunctions {
       return org.logicng.knowledgecompilation.bdds.BDDFactory.build(formula, kernel);
     }
 
-    /** The most variables of a function given by a list of rules. */
+    /** The most variables of a function given by a list of rules or values. */
     private static final int MAX_RULE_VARIABLES = 12;
+
+    /**
+     * The index <code>k</code> of <code>BooleanFunction(k, n)</code> of the function with the
+     * <code>2^n</code> values <code>{v1, v2, ...}</code>, each <code>True</code>,
+     * <code>False</code>, <code>1</code> or <code>0</code>, in the order of
+     * <code>BooleanTable</code>: the first value belongs to the arguments which are all
+     * <code>True</code>.
+     *
+     * @return <code>null</code> if <code>values</code> is no such list
+     */
+    private static IInteger truthTableIndex(IExpr values) {
+      final int size = values.isList() ? values.argSize() : 0;
+      if (size < 1 || size > 1 << MAX_RULE_VARIABLES || Integer.bitCount(size) != 1) {
+        return null;
+      }
+      BigInteger index = BigInteger.ZERO;
+      for (int i = 1; i <= size; i++) {
+        IExpr value = ((IAST) values).get(i);
+        if (value.isTrue() || value.isOne()) {
+          index = index.setBit(size - i);
+        } else if (!value.isFalse() && !value.isZero()) {
+          return null;
+        }
+      }
+      return F.ZZ(index);
+    }
 
     /**
      * The index <code>k</code> of <code>BooleanFunction(k, n)</code> of the function given by the
@@ -1782,7 +1828,7 @@ public final class BooleanFunctions {
           }
           vars = varsAppendable;
         } else {
-          return Errors.printMessage(ast.topHead(), "bspec", F.List(ast), engine);
+          return printInvalidSpecification(ast, engine);
         }
       }
 
@@ -1796,7 +1842,7 @@ public final class BooleanFunctions {
           if (rowExpr.isList()) {
             IAST row = (IAST) rowExpr;
             if (row.argSize() != n) {
-              return Errors.printMessage(ast.topHead(), "bspec", F.List(ast), engine);
+              return printInvalidSpecification(ast, engine);
             }
             long k = 0L;
             for (int j = 1; j <= row.argSize(); j++) {
@@ -1804,12 +1850,12 @@ public final class BooleanFunctions {
               if (row.get(j).isTrue() || row.get(j).equals(F.C1)) {
                 k |= 1L;
               } else if (!row.get(j).isFalse() && !row.get(j).equals(F.C0)) {
-                return Errors.printMessage(ast.topHead(), "bspec", F.List(ast), engine);
+                return printInvalidSpecification(ast, engine);
               }
             }
             kValues.add(k);
           } else {
-            return Errors.printMessage(ast.topHead(), "bspec", F.List(ast), engine);
+            return printInvalidSpecification(ast, engine);
           }
         }
       } else if (arg1.isInteger()) {
@@ -1831,12 +1877,12 @@ public final class BooleanFunctions {
             }
             kValues.add(k);
           } else {
-            return Errors.printMessage(ast.topHead(), "bspec", F.List(ast), engine);
+            return printInvalidSpecification(ast, engine);
           }
         }
       } else {
         // Invalid specification (e.g. Boolean Formula)
-        return Errors.printMessage(ast.topHead(), "bspec", F.List(ast), engine);
+        return printInvalidSpecification(ast, engine);
       }
 
       // Build logic formula trees utilizing LogicNG
@@ -2016,6 +2062,15 @@ public final class BooleanFunctions {
         BooleanTableBDD btp = new BooleanTableBDD(n, engine);
         return btp.booleanTableBDDRecursive(bddExpr, 1);
       }
+      if (ast.isAST1() && ast.arg1().isAST(S.Function, 2)) {
+        // a pure function: the slots are its variables
+        IExpr body = ast.arg1().first();
+        int n = BooleanVariables.numberOfSlots(body);
+        if (n >= 0) {
+          IAST slots = F.mapRange(1, n + 1, i -> F.Slot(i));
+          return substitutionTable(body, F.list(slots), 1, F.CEmptyList, engine);
+        }
+      }
       final IAST variables;
       if (ast.argSize() >= 2) {
         variables = ast.arg2().makeList();
@@ -2089,13 +2144,9 @@ public final class BooleanFunctions {
       if (result.isEmptyList()) {
         arg1 = engine.evaluate(arg1);
         if (arg1.isPureFunction() && arg1.size() > 1) {
-          try {
-            IExpr booleanValuedExpression = arg1.first();
-            int highestSlotNumber = VariablesSet.highestSlotNumber(booleanValuedExpression);
-            if (highestSlotNumber > 0) {
-              return F.ZZ(highestSlotNumber);
-            }
-          } catch (NoEvalException nee) {
+          int n = numberOfSlots(arg1.first());
+          if (n >= 0) {
+            return F.ZZ(n);
           }
           return Errors.printMessage(S.BooleanVariables, "bfun", F.List(ast), engine);
         }
@@ -2110,6 +2161,23 @@ public final class BooleanFunctions {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_1;
+    }
+
+    /**
+     * The number of arguments of the pure function with the boolean expression <code>body</code>:
+     * the highest slot number, or 0 if the body is <code>True</code> or <code>False</code>.
+     *
+     * @return <code>-1</code> if <code>body</code> is no boolean expression in slots
+     */
+    private static int numberOfSlots(IExpr body) {
+      if (body.isTrue() || body.isFalse()) {
+        return 0;
+      }
+      try {
+        return VariablesSet.highestSlotNumber(body);
+      } catch (NoEvalException nee) {
+        return -1;
+      }
     }
 
     private static IAST booleanVariables(final IExpr expr) {
@@ -5824,7 +5892,7 @@ public final class BooleanFunctions {
         LogicFormula lf = new LogicFormula();
         Formula formula = lf.expr2LogicNGFormula(arg1, true);
         if (isFunction) {
-          return F.Function(BDDExpr.newInstance(formula.bdd(), false));
+          return F.Function(BDDExpr.newInstance(slotOrderedBDD(lf, formula, arg1), false));
         }
         // the function object applied to the variables in the order they appear in the expression
         IAST variables = variablesInOrder(lf, formula, arg1);
@@ -5908,6 +5976,39 @@ public final class BooleanFunctions {
         new org.logicng.knowledgecompilation.bdds.jbuddy.BDDKernel(lf.getFactory(), ordering, 1000,
             1000);
     return org.logicng.knowledgecompilation.bdds.BDDFactory.build(formula, kernel);
+  }
+
+  /** The most arguments of a function whose decision diagram includes the unused slots. */
+  private static final int MAX_SLOTS = 64;
+
+  /**
+   * The decision diagram of the body of a pure function. It tests the slots <code>#1, #2, ...</code>
+   * in this order, and then the other variables. Slots which don't appear are included, unless the
+   * highest slot number is larger than {@link #MAX_SLOTS}.
+   */
+  private static BDD slotOrderedBDD(LogicFormula lf, Formula formula, IExpr body) {
+    IAST variables = variablesInOrder(lf, formula, body);
+    int slots = 0;
+    for (int i = 1; i < variables.size(); i++) {
+      slots = Math.max(slots, variables.get(i).intSlot().toInt());
+    }
+    if (slots == 0) {
+      return formula.bdd();
+    }
+    IASTAppendable ordering = F.ListAlloc(variables.argSize());
+    if (slots <= MAX_SLOTS) {
+      for (int i = 1; i <= slots; i++) {
+        IExpr slot = F.Slot(i);
+        // an unused slot isn't known to the formula
+        lf.expr2LogicNGFormula(slot, true);
+        ordering.append(slot);
+      }
+    } else {
+      ordering.appendArgs(variables.select(x -> x.isSlot()));
+      EvalAttributes.sort(ordering);
+    }
+    ordering.appendArgs(variables.select(x -> !x.isSlot()));
+    return orderedBDD(lf, formula, ordering);
   }
 
   /**

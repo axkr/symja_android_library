@@ -7282,12 +7282,16 @@ public final class LinearAlgebra {
 
     /**
      * The 2-norm of a vector of machine numbers, scaled by the largest absolute value so that
-     * tiny or huge entries neither underflow nor overflow when they are squared.
+     * tiny or huge entries neither underflow nor overflow when they are squared. Exact numeric
+     * entries next to a machine number are converted.
      *
-     * @return <code>F.NIL</code> if an entry isn't a finite machine number or the norm is too
-     *         large for a machine number
+     * @return <code>F.NIL</code> if {@link #isMachineVector(IAST)} is false, an entry isn't finite
+     *         or the norm is too large for a machine number
      */
     private static @AllowNIL IExpr machineVectorNorm(IAST vector) {
+      if (!isMachineVector(vector)) {
+        return F.NIL;
+      }
       final int n = vector.argSize();
       double[] absValues = new double[n];
       double scale = 0.0;
@@ -7299,7 +7303,7 @@ public final class LinearAlgebra {
         } else if (x instanceof ComplexNum) {
           d = ((ComplexNum) x).dabs();
         } else {
-          return F.NIL;
+          d = x.evalfcNaN().norm();
         }
         if (!Double.isFinite(d)) {
           return F.NIL;
@@ -7317,6 +7321,44 @@ public final class LinearAlgebra {
       }
       double norm = scale * Math.sqrt(sum);
       return Double.isFinite(norm) ? F.num(norm) : F.NIL;
+    }
+
+    /**
+     * The Frobenius norm of a matrix. If the sum of the squares leaves the range of machine numbers,
+     * the entries are scaled by the largest absolute value.
+     */
+    private static double frobeniusNorm(RealMatrix matrix) {
+      final double norm = matrix.getFrobeniusNorm();
+      if (norm > 1.0e-140 && norm < Double.POSITIVE_INFINITY) {
+        return norm;
+      }
+      double max = 0.0;
+      for (double[] row : matrix.getData()) {
+        for (double x : row) {
+          max = Math.max(max, Math.abs(x));
+        }
+      }
+      if (max == 0.0 || !Double.isFinite(max)) {
+        return norm;
+      }
+      double sum = 0.0;
+      for (double[] row : matrix.getData()) {
+        for (double x : row) {
+          final double scaled = x / max;
+          sum += scaled * scaled;
+        }
+      }
+      return max * Math.sqrt(sum);
+    }
+
+    /**
+     * Test if <code>vector</code> has an entry which is a machine number, and otherwise only exact
+     * numeric entries. Numbers of arbitrary precision keep their precision.
+     */
+    private static boolean isMachineVector(IAST vector) {
+      return vector.exists(x -> x instanceof Num || x instanceof ComplexNum)
+          && vector.forAll(x -> x instanceof Num || x instanceof ComplexNum
+              || (!x.isInexactNumber() && !x.isList() && x.isNumericFunction(true)));
     }
 
     @Override
@@ -7359,6 +7401,15 @@ public final class LinearAlgebra {
               // equal 1 for p-norms, or \"Frobenius\" for matrix norms.
               return Errors.printMessage(S.Norm, "ptype", F.List(p), engine);
             }
+            if (vector.getDefaultValue().isZero()) {
+              // the stored entries; the last rule gives the default value
+              IAST rules = vector.arrayRules();
+              IExpr machineNorm =
+                  machineVectorNorm(F.mapRange(1, rules.argSize(), i -> rules.get(i).second()));
+              if (machineNorm.isPresent()) {
+                return machineNorm;
+              }
+            }
             ISparseArray sparseMap = vector.map(x -> x.abs().sqr());
             IExpr total = sparseMap.total(S.Plus);
             return F.Sqrt(total);
@@ -7388,7 +7439,7 @@ public final class LinearAlgebra {
           if (machineNorm.isPresent()) {
             return machineNorm;
           }
-          if (vector.forAll(x -> x.isDoubleNumber())) {
+          if (isMachineVector(vector)) {
             // too large for a machine number: Power carries the squares over to arbitrary
             // precision
             return F.Sqrt(vector.map(S.Plus, x -> F.Power(x.abs(), F.C2)));
@@ -7458,21 +7509,7 @@ public final class LinearAlgebra {
         }
         if ((matrixNorm == F.C1 || matrixNorm == F.CInfinity) && (arbitraryPrecision
             || (!engine.isNumericMode() && arg1.isFree(x -> x.isInexactNumber(), false)))) {
-          // exact or symbolic entries: the largest column sum (1-norm) or row sum (infinity-norm)
-          // of the absolute values
-          IAST m = (IAST) arg1.normal(false);
-          boolean columns = matrixNorm == F.C1;
-          int outer = columns ? dims[1] : dims[0];
-          int inner = columns ? dims[0] : dims[1];
-          IASTAppendable max = F.ast(S.Max, outer);
-          for (int k = 1; k <= outer; k++) {
-            IASTAppendable sum = F.PlusAlloc(inner);
-            for (int l = 1; l <= inner; l++) {
-              sum.append(F.Abs(columns ? m.getPart(l, k) : m.getPart(k, l)));
-            }
-            max.append(sum.oneIdentity0());
-          }
-          return max;
+          return largestAbsoluteSum((IAST) arg1.normal(false), dims, matrixNorm == F.C1);
         }
         RealMatrix matrix;
         try {
@@ -7487,7 +7524,7 @@ public final class LinearAlgebra {
             if (engine.isNumericMode() || arg1.isNumericArgument(true)) {
               if (matrixNorm.isString("Frobenius")) {
                 // Frobenius or Hilbert–Schmidt norm
-                return F.num(matrix.getFrobeniusNorm());
+                return F.num(frobeniusNorm(matrix));
               } else if (matrixNorm == F.C1) {
                 return F.num(matrix.getNorm1());
               } else if (matrixNorm == F.CInfinity) {
@@ -7507,6 +7544,17 @@ public final class LinearAlgebra {
                 return F.Norm(F.Flatten(arg1));
               }
             }
+          } else if (matrixNorm.isString("Frobenius")) {
+            // complex or symbolic entries
+            return F.Norm(F.Flatten(arg1));
+          } else if (matrixNorm == F.C1 || matrixNorm == F.CInfinity) {
+            final IAST m = (IAST) arg1.normal(false);
+            IExpr norm = largestAbsoluteSum(m, dims, matrixNorm == F.C1);
+            // one inexact entry makes the norm of a numeric matrix inexact; symbolic entries keep
+            // their exact numbers
+            return arg1.isNumericArgument(true)
+                && m.forAll(row -> ((IAST) row).forAll(x -> x.isNumericFunction(true))) ? F.N(norm)
+                    : norm;
           }
           if (ast.isAST1()) {
             // a symbolic matrix may have no singular values; that is no error of Norm
@@ -7558,6 +7606,24 @@ public final class LinearAlgebra {
         return true;
       }
       return p.isReal() && !p.isZero() && !p.lessThan(F.C1).isTrue();
+    }
+
+    /**
+     * The largest column sum (the 1-norm) or row sum (the infinity-norm) of the absolute values of
+     * the entries.
+     */
+    private static IExpr largestAbsoluteSum(IAST m, int[] dims, boolean columns) {
+      int outer = columns ? dims[1] : dims[0];
+      int inner = columns ? dims[0] : dims[1];
+      IASTAppendable max = F.ast(S.Max, outer);
+      for (int k = 1; k <= outer; k++) {
+        IASTAppendable sum = F.PlusAlloc(inner);
+        for (int l = 1; l <= inner; l++) {
+          sum.append(F.Abs(columns ? m.getPart(l, k) : m.getPart(k, l)));
+        }
+        max.append(sum.oneIdentity0());
+      }
+      return max;
     }
 
     /** The time for the closed form of the norm of a symbolic 2x2 matrix. */

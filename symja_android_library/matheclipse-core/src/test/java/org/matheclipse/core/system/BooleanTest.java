@@ -352,7 +352,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
   @Test
   public void testBooleanFunction001() {
     check("b=BooleanFunction(\"BDD\" -> {-3, 0, 1, -2, 1, 3, -1, 2, 1, -1})", //
-        "BooleanFunction(Index: 10 Number of variables: 3)");
+        "BooleanFunction(Index: 8 Number of variables: 3)");
     check("b // FullForm", //
         "BooleanFunction(Rule(\"BDD\", List(-3, 0, 1, -2, 1, 3, -1, 2, 1, -1)))");
     check("BooleanConvert(b)", //
@@ -366,11 +366,11 @@ public class BooleanTest extends ExprEvaluatorTestCase {
 
 
     check("f=BooleanFunction(42,3)", //
-        "BooleanFunction(Index: 17 Number of variables: 3)");
+        "BooleanFunction(Index: 42 Number of variables: 3)");
     // message BooleanFunction: BooleanFunction(Index: 42 Number of variables: 3) called with 2
     // arguments; 3 arguments are expected.
     check("f(True,False)", //
-        "BooleanFunction(Index: 17 Number of variables: 3)[True,False]");
+        "BooleanFunction(Index: 42 Number of variables: 3)[True,False]");
     check("BooleanConvert(f(True,False,x), \"DNF\")", //
         "x");
     check("f(True,False,False)", //
@@ -412,13 +412,13 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     // "#1||!#2&");
 
     check("f=BooleanConvert(!#1&&!#2 &, \"BFF\")", // BoolenFunctionForm
-        "BooleanFunction(Index: 6 Number of variables: 2)&");
+        "BooleanFunction(Index: 1 Number of variables: 2)&");
     check("BooleanConvert(f)", //
         "!#1&&!#2&");
 
     // the function object applied to the variables
     check("f=BooleanConvert(Xor(x,y,z), \"BFF\")", //
-        "BooleanFunction(Index: 24 Number of variables: 3)[x,y,z]");
+        "BooleanFunction(Index: 150 Number of variables: 3)[x,y,z]");
     check("Head(f)[True,True,False]", //
         "False");
     check("f /. {x->False, y->True, z->False}", //
@@ -431,10 +431,66 @@ public class BooleanTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testBooleanFunctionTruthValues() {
+    // the values in the order of BooleanTable
+    check("BooleanFunction({True,False,False,True})", //
+        "BooleanFunction(Index: 9 Number of variables: 2)");
+    check("BooleanTable(BooleanFunction({0,1,1,0,1,0,0,0}))", //
+        "{False,True,True,False,True,False,False,False}");
+    check("BooleanFunction({True,False,True,True}, {x,y})", //
+        "!x||y");
+    // a constant function keeps its number of variables
+    check("BooleanTable(BooleanFunction({False,False,False,False}))", //
+        "{False,False,False,False}");
+    // a function without arguments
+    check("{BooleanFunction({True}), BooleanFunction({0}), BooleanFunction({False}, {})}", //
+        "{True&,False&,False}");
+    // BooleanFunction: BooleanFunction({True,False,False}) is not a valid BooleanFunction
+    // specification.
+    check("BooleanFunction({True,False,False})", //
+        "BooleanFunction({True,False,False})");
+    check("BooleanFunction({True,False,True,True}, 2)", //
+        "BooleanFunction({True,False,True,True},2)");
+    check("BooleanFunction({True,False,True,True}, {x})", //
+        "BooleanFunction({True,False,True,True},{x})");
+    check("Check(BooleanFunction({True,False,False}), $Failed, BooleanFunction::bspec)", //
+        "$Failed");
+    check("BooleanFunction({True,a})", //
+        "BooleanFunction({True,a})");
+    check("{BooleanTable(BooleanFunction({True})), BooleanTable(BooleanFunction({0})), "
+        + "BooleanVariables(BooleanFunction({False}))}", //
+        "{{True},{False},0}");
+    // 32 and 33 variables are too many for 1 and 2 values
+    check("Check(BooleanFunction({True}, Array(x,32)), $Failed, BooleanFunction::bspec)", //
+        "$Failed");
+    check("Check(BooleanFunction({True,False}, Array(x,33)), $Failed, BooleanFunction::bspec)", //
+        "$Failed");
+  }
+
+  @Test
+  public void testBooleanTablePureFunction() {
+    check("{BooleanTable(#1&&!#2&), BooleanTable(!#2&&#1&), BooleanTable(#2&)}", //
+        "{{False,True,False,False},{False,True,False,False},{True,False,True,False}}");
+  }
+
+  /** The slots are the arguments of the function in their order, wherever they appear. */
+  @Test
+  public void testBooleanConvertSlotOrder() {
+    check("BooleanConvert(!#2&&#1&, \"BFF\")", //
+        "BooleanFunction(Index: 4 Number of variables: 2)&");
+    check("BooleanConvert(!#1&&#2&, \"BFF\")", //
+        "BooleanFunction(Index: 2 Number of variables: 2)&");
+    check("f=BooleanConvert(#3||#1&, \"BFF\")", //
+        "BooleanFunction(Index: 250 Number of variables: 3)&");
+    check("BooleanConvert(f)", //
+        "#1||#3&");
+  }
+
+  @Test
   public void testBooleanFunction002() {
 
     check("f = BooleanFunction(30, 3)", //
-        "BooleanFunction(Index: 23 Number of variables: 3)");
+        "BooleanFunction(Index: 30 Number of variables: 3)");
     check("f(True, False, True)", //
         "False");
     check("BooleanConvert(f(x, y, z), \"DNF\")", //
@@ -447,14 +503,14 @@ public class BooleanTest extends ExprEvaluatorTestCase {
         "x||!y");
 
     check("f=BooleanConvert(Xor(x,y,z), \"BFF\")", //
-        "BooleanFunction(Index: 24 Number of variables: 3)[x,y,z]");
+        "BooleanFunction(Index: 150 Number of variables: 3)[x,y,z]");
     check("BooleanConvert(f)", //
         "(x&&y&&z)||(x&&!y&&!z)||(!x&&y&&!z)||(!x&&!y&&z)");
     check("BooleanTable({f, Xor(x, y, z)}, {x, y, z})", //
         "{{True,True},{False,False},{False,False},{True,True},{False,False},{True,True},{True,True},{False,False}}");
 
     check("f=BooleanFunction(11,2)", //
-        "BooleanFunction(Index: 9 Number of variables: 2)");
+        "BooleanFunction(Index: 11 Number of variables: 2)");
     check("f(False,False)", //
         "True");
     check("f(False,True)", //
@@ -464,7 +520,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     check("f(True,True)", //
         "True");
     check("f(x,y)", //
-        "BooleanFunction(Index: 9 Number of variables: 2)[x,y]");
+        "BooleanFunction(Index: 11 Number of variables: 2)[x,y]");
 
   }
 
@@ -888,7 +944,7 @@ public class BooleanTest extends ExprEvaluatorTestCase {
   @Test
   public void testBooleanFunctionSatisfiabilityInstances() {
     check("f = BooleanFunction(11,2)", //
-        "BooleanFunction(Index: 9 Number of variables: 2)");
+        "BooleanFunction(Index: 11 Number of variables: 2)");
     check("SatisfiabilityInstances(f(x, y), {x, y},All)", //
         "{{True,True},{False,True},{False,False}}");
   }
