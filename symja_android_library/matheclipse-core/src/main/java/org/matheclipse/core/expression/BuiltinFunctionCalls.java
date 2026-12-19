@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Set;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.interfaces.ISymbol;
 
 public class BuiltinFunctionCalls {
@@ -27,7 +28,7 @@ public class BuiltinFunctionCalls {
     Arrays.sort(array, BuiltinFunctionCalls.NANO_COMPARATOR);
     for (int i = 0; i < array.length; i++) {
       BuiltinFunctionCalls key = array[i];
-      System.out.println(key.symbol.toString() //
+      EvalEngine.get().getOutPrintStream().println(key.symbol.toString() //
           + " - nano seconds: " + key.nanoseconds //
           + " - number of calls: " + key.numberOfCalls);
     }

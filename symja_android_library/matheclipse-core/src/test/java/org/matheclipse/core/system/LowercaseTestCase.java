@@ -81,6 +81,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testAbs() {
+    // the absolute value keeps the 30 digits of a WorkingPrecision result, also in an input with a
+    // machine number
+    check("Abs(x /. FindRoot(x^2 + 3*x - 1, {x, -3.0}, WorkingPrecision -> 30))", //
+        "3.30277563773199464655961063374");
+    check("Length(First(RealDigits(x /. FindRoot(x^2 + 3*x - 1, {x, -3.0}, WorkingPrecision -> 30))))", //
+        "30");
     check("Abs((0.5)^z)", //
         "0.5^Re(z)");
     check("Abs(2^z*Log(2*z))", //
@@ -1390,6 +1396,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArgMax() {
+    // several variables
+    check("ArgMax(-x^2-y^2+6*y,{x,y})", //
+        "{0,3}");
     check("ArgMax(x*10-x^2 , x)", //
         "5");
     check("Maximize(-2*x^2 - 3*x + 5, x)", //
@@ -1400,6 +1409,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testArgMin() {
+    // several variables
+    check("ArgMin(x^2+y^2+4*x-2*y,{x,y})", //
+        "{-2,1}");
+    check("ArgMin(x^2-6*x,{x})", //
+        "{3}");
     check("ArgMin(x*10+x^2 , x)", //
         "-5");
     check("Minimize(2*x^2 - 3*x + 5, x)", //
@@ -2837,6 +2851,24 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCases() {
+    // an atom is the expression at level 0
+    check("Cases(42,_Integer,All)", //
+        "{42}");
+    check("Cases(42,_Integer,{0})", //
+        "{42}");
+    check("Cases(42,_Integer)", //
+        "{}");
+    check("Cases(42,_Integer,{1})", //
+        "{}");
+    check("Cases(z,z,{0,Infinity})", //
+        "{z}");
+    check("Cases(42,n_Integer:>n-1,{0})", //
+        "{41}");
+    // no results for the count 0
+    check("Cases({4,5,6},_Integer,All,0)", //
+        "{}");
+    check("Cases(42,_Integer,All,0)", //
+        "{}");
     // check(
     // " t : {__Integer} :> t^2", //
     // "(t:{__Integer}):>t^2");
@@ -3693,6 +3725,24 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCoefficientList() {
+    // padded with zeros or truncated to the dimensions
+    check("CoefficientList(3 - y + 4*y^3, y, 6)", //
+        "{3,-1,0,4,0,0}");
+    check("CoefficientList(3 - y + 4*y^3, y, {2})", //
+        "{3,-1}");
+    check("CoefficientList(1 + 5*y + 7*y*z^2, {y, z}, {2, 4})", //
+        "{{1,0,0,0},{5,0,7,0}}");
+    // one number for all variables
+    check("CoefficientList(2 + y*z, {y, z}, 3)", //
+        "{{2,0,0},{0,1,0},{0,0,0}}");
+    check("CoefficientList(1 + y, y, -2)", //
+        "CoefficientList(1+y,y,-2)");
+    check("CoefficientList(1 + y, {y, z}, {2})", //
+        "CoefficientList(1+y,{y,z},{2})");
+    check("CoefficientList(1 + y, y, 2.0)", //
+        "CoefficientList(1+y,y,2.0)");
+    check("CoefficientList(1 + y, {y, z}, {300, 300})", //
+        "CoefficientList(1+y,{y,z},{300,300})");
     check("CoefficientList(Series(0, {x, 0, 9}), x)", //
         "{}");
     check("CoefficientList(Series(2*x, {x, 0, 9}), x)", //
@@ -3863,6 +3913,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCollect() {
+    // the rest of a term besides the product x*y is a product, not a sum
+    check("Collect(a*x*y+3*b*x*y*z+x,x*y,Factor)", //
+        "x+x*y*(a+3*b*z)");
     check("Collect((1 + a + x)^4, x)", //
         "1+4*a+6*a^2+4*a^3+a^4+(4+12*a+12*a^2+4*a^3)*x+(6+12*a+6*a^2)*x^2+(4+4*a)*x^3+x^4");
     check("Collect((1 + a + x)^4, x, Factor)", //
@@ -5549,6 +5602,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCubeRoot() {
+    // an exact base stays exact in an input with N(x, p)
+    check("{CubeRoot(5),N(1/3,30)}", //
+        "{5^(1/3),0.333333333333333333333333333333}");
     check("N(CubeRoot(18), 100)", //
         "2.620741394208896607141661280441996270239427645723631725102773805728699819196042108828455825989073598");
     check("CubeRoot(-64)", //
@@ -5902,6 +5958,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testDeleteCases() {
+    // an atom at level 0 is deleted itself
+    check("g(DeleteCases(42,_Integer,All))", //
+        "g()");
+    check("DeleteCases(42,_String,All)", //
+        "42");
+    check("DeleteCases(42,_Integer)", //
+        "42");
+    check("DeleteCases(42,_Integer,{1})", //
+        "42");
+    check("DeleteCases(42,_Integer,All,0)", //
+        "42");
     // every argument deleted: the head without arguments
     check("DeleteCases(p+q, p|q)", //
         "0");
@@ -8945,6 +9012,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testExponent() {
+    // a product of polynomials isn't expanded
+    check("Exponent(Product((2 + x^j)^(30*j), {j, 1, 30}), x)", //
+        "283650");
+    check("Exponent((1 + x^3)^4*(x + b)*c, x)", //
+        "13");
     check("Exponent(1 + x^(-2) + a*x^(-42), x, List)", //
         "{-42,-2,0}");
     check("Exponent(c*x^(-2)+a+b*x,x,-2)", //
@@ -9156,6 +9228,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testExtract() {
+    // an atom has only the empty position, the whole expression
+    check("Extract(42, {{}})", //
+        "{42}");
+    check("Extract(42, {})", //
+        "{}");
+    check("Extract(g(x), {})", //
+        "{}");
+    check("Extract(42, {{}, {}}, Hold)", //
+        "{Hold(42),Hold(42)}");
+    check("Extract(42, {{1}})", //
+        "Extract(42,{{1}})");
     // an invalid position leaves Extract unevaluated, with the message of Extract
     check("Extract({1, 2}, {3})", //
         "Extract({1,2},{3})");
@@ -10463,6 +10546,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("FindLinearRecurrence({1, 1, 2, 3, 5, 8, 14, 22})", //
         "FindLinearRecurrence({1,1,2,3,5,8,14,22})");
 
+  }
+
+  @Test
+  public void testFindMinimumSeedRandom() {
+    // CMAES draws from the generator of the engine
+    check("findmin():=FindMinimum({(x-1)^2+(y+2)^2+Sin(3*x*y), -4<=x<=4 && -4<=y<=4}, "
+        + "{{x,0.5},{y,0.5}}, Method->\"CMAES\")", //
+        "");
+    check("(SeedRandom(7); res1=findmin(); SeedRandom(7); res2=findmin(); " //
+        + "{NumberQ(res1[[1]]), res1===res2})", //
+        "{True,True}");
   }
 
   @Test
@@ -14986,6 +15080,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testRandomPoint() {
+    check("reg=Ellipsoid({1,2,3},{{2,1,0},{1,3,0},{0,0,1}});AllTrue(RandomPoint(reg,20), RegionMember(reg))", //
+        "True");
+    check("reg=Tetrahedron({{-1,-1,4},{0,2,4},{-3,3,1},{4,-4,2}});"
+        + "AllTrue(RandomPoint(reg,20), RegionMember(ConvexHullMesh(reg[[1]])))", //
+        "True");
     // shapes of the result
     check("RandomPoint(Point({-3, 5}))", //
         "{-3.0,5.0}");
@@ -21575,7 +21674,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testRegionMemberSegmentAndRegularPolygon() {
     check("RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {{1, 2}, {1, 0}, {1, 4}})", //
-        "RegionMember(DiskSegment({1,1},2,{0,Pi}),{{1,2},{1,0},{1,4}})");
+        "{True,False,False}");
     check("{RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {1, 2}),"
         + " RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {1, 0}),"
         + " RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {1, 3.5}),"
@@ -23024,8 +23123,20 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testSparseArrayLevelOneParts() {
     check("s = SparseArray({{5, 0}, {0, 6}}); Head /@ {First(s), MapIndexed(g, s)[[2, 1]]}", //
         "{SparseArray,SparseArray}");
-    check("Map(g, SparseArray({{5, 0}, {0, 6}}), {2})", //
-        "{{g(5),g(0)},{g(0),g(6)}}");
+    check("Map(g, SparseArray({{5, 0}, {0, 6}}), {2}) // InputForm", //
+        "SparseArray(Automatic,{2,2},g(0),{1,{{0,1,2},{{1},{2}}},{g(5),g(6)}})");
+    // the parts of a sparse matrix are its rows
+    check("Total /@ SparseArray({{1, 0, 2}, {0, 0, 3}})", //
+        "{3,3}");
+    check("Head /@ Map(g, SparseArray({{1, 0, 2}, {0, 0, 3}}))", //
+        "{g,g}");
+    check("Map(g, SparseArray({{1, 0, 2}, {0, 0, 3}}), {1}) // Normal", //
+        "{g({1,0,2}),g({0,0,3})}");
+    // a sparse array compares with a list by its elements
+    check("{SparseArray({3,0,1})=={3,0,1}, SparseArray({3,0,1})=={3,0,2}, "
+        + "SparseArray({{1,0},{0,2}})=={{1,0},{0,2}}, SparseArray({3,0,1})!={3,0,1}, "
+        + "SparseArray({3,0,1})==={3,0,1}}", //
+        "{True,False,True,False,False}");
     check("Select(SparseArray({0, 4, 0, 9}), #1 > 5 &)", //
         "{9}");
     check("MapIndexed(g, SparseArray({0, 4}))", //
@@ -24932,6 +25043,12 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testFullForm() {
+    check("N(3-5*I, 25)//FullForm", //
+        "Complex(3`25,-5`25)");
+    check("N(7*10^40+3*10^38*I, 25)//FullForm", //
+        "Complex(7`25*^40,3`25*^38)");
+    check("c=N(3-5*I, 25); ToExpression(ToString(FullForm(c))) === c", //
+        "True");
     check("N( 1/2+8 ,12)//FullForm", //
         "8.5`");
     check("N( Pi/13^101 ,30)//FullForm", //
@@ -25138,6 +25255,35 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1/2+z/Pi∉Integers");
     check("FunctionDomain(ArcCoth(z),z,Complexes)", //
         "z!=1&&z!=-1");
+  }
+
+  @Test
+  public void testExportStringRawJSON() {
+    // fractions beyond the range of machine numbers
+    check("ExportString({10^400/3,-1/10^400},\"RawJSON\")", //
+        "[3.3333333333333333e399,-1e-400]");
+    // a machine real keeps all its digits, an empty list is an array
+    check("ExportString(<|\"a\"->-793.5139858316926,\"b\"->{},\"c\"-><||>,\"d\"->2.5*^-20|>,\"RawJSON\")", //
+        "{\"a\":-793.5139858316926,\"b\":[],\"c\":{},\"d\":2.5e-20}");
+    check("ExportString({},\"RawJSON\")", //
+        "[]");
+    // a fraction as a machine real, an arbitrary precision real with the digits of its precision
+    check("ExportString(<|\"a\"->1/3,\"b\"->2.5`30,\"c\"->1.5*^300|>,\"RawJSON\")", //
+        "{\"a\":0.3333333333333333,\"b\":2.50000000000000000000000000000,\"c\":1.5e300}");
+    check("With({a=<|\"x\"->-0.1234567890123456,\"y\"->{1,{},True}|>},"
+        + "ImportString(ExportString(a,\"RawJSON\"),\"RawJSON\")===a)", //
+        "True");
+  }
+
+  @Test
+  public void testFactorIntegerNegativeBelowTwoTo32() {
+    // the factor -1 of a negative number between 2^31 and 2^32
+    check("FactorInteger(-3000000021)", //
+        "{{-1,1},{3,1},{1000000007,1}}");
+    check("FactorInteger(-2233722551)", //
+        "{{-1,1},{71,3},{79,2}}");
+    check("FactorInteger(-4294967291)", //
+        "{{-1,1},{4294967291,1}}");
   }
 
   @Test
@@ -26461,6 +26607,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testHurwitzLerchPhi() {
+    // a negative integer order gives a rational function of z
+    check("HurwitzLerchPhi(z,-1,a)", //
+        "(a+z-a*z)/(1-z)^2");
+    check("HurwitzLerchPhi(1/2,-2,1/3)", //
+        "68/9");
     check("HurwitzLerchPhi(-1,1,1)", //
         "Log(2)");
     check("HurwitzLerchPhi(-1,-1,1)", //
@@ -26783,6 +26934,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check("ImportString(\"3,4,6\\na,b,c\", \"Table\")", //
         "{{3,4,6},{a,b,c}}");
+    // cells separated by tabs may contain commas
+    check("ImportString(\"2.5\\t4\\nu\\tg(v,w)\", \"Table\")", //
+        "{{2.5,4},{u,g(v,w)}}");
+    // one column: the comma of a cell is no separator
+    check("ImportString(\"g(v,w)\\n7\", \"Table\")", //
+        "{{g(v,w)},{7}}");
+    check("ImportString(\"h(1,{2,3}),4\\n5,6\", \"Table\")", //
+        "{{h(1,{2,3}),4},{5,6}}");
+    // blank lines are skipped; one stray tab doesn't outweigh the commas
+    check("ImportString(\"1,2\\n\\n3,4\\t\\n5,6\", \"Table\")", //
+        "{{1,2},{3,4},{5,6}}");
     check("ImportString(\"3,4,6\\na,b,c\", \"Text\") // InputForm", //
         "\"3,4,6\\na,b,c\"");
     // "String" is the characters as they are
@@ -26949,6 +27111,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testInputForm() {
+    // an inexact direction keeps its value, an exact one uses the short form
+    check("ToString(DirectedInfinity(Complex(1.0,3.5*10^-61)), InputForm)", //
+        "DirectedInfinity(1.0` + 3.5`*^-61*I)");
+    check("ToString(N(-I*Infinity), InputForm)", //
+        "DirectedInfinity(0.0` - 1.0`*I)");
+    check("e=DirectedInfinity(Complex(-1.0,7.0*10^-30)); ToExpression(ToString(e, InputForm)) === e", //
+        "True");
+    check("ToString({DirectedInfinity(-1.0), I*Infinity, -I*Infinity}, InputForm)", //
+        "{-Infinity,I*Infinity,-I*Infinity}");
+    check("N(-I*Infinity)", //
+        "-I*Infinity");
     check("N(Pi+I, 30) // InputForm", //
         "3.14159265358979323846264338328`30+I*1`30");
     // 5.3408273300251974704470847225860673...*10^51 -
@@ -27408,6 +27581,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testInterpolatingPolynomial() {
+    // one node: the constant polynomial
+    check("InterpolatingPolynomial({{2,5/3}},x)", //
+        "5/3");
+    check("InterpolatingPolynomial({4},x)", //
+        "4");
     check("InterpolatingPolynomial( {{0.1,0.3}, {0.5,0.6},  {1,-0.2},  {2.0,3.0}},x)", //
         "0.3+(0.75+(-2.61111+3.05848*(-1+x))*(-0.5+x))*(-0.1+x)");
     check("InterpolatingPolynomial( {{0.1,0.3}, {0.5,0.6},  {1,-0.2},  {2.0,3.0}},0.75)", //
@@ -27791,12 +27969,29 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "2/3");
     check("JaccardDissimilarity({1, 1, 1, 1}, {1, 1, 1, 1})", //
         "0");
+    // no True entry in either vector
+    check("JaccardDissimilarity({False, False}, {False, False})", //
+        "0");
+    check("DiceDissimilarity({0, 0, 0}, {0, 0, 0})", //
+        "0");
     check("JaccardDissimilarity({0, 0, 0, 0}, {1, 1, 1, 1})", //
         "1");
   }
 
   @Test
   public void testJacobiSymbol() {
+    // (a/1) is 1 for every a
+    check("JacobiSymbol(0, 1)", //
+        "1");
+    check("JacobiSymbol(6, 1)", //
+        "1");
+    // a negative numerator with a composite modulus
+    check("JacobiSymbol(-4856, 111)", //
+        "1");
+    check("JacobiSymbol(-711, 5083)", //
+        "-1");
+    check("JacobiSymbol(10^40+7, 10^41+1)", //
+        "1");
     check("JacobiSymbol(2,4)", //
         "0");
     check("JacobiSymbol(12345, 331)", //
@@ -28612,6 +28807,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testLevel() {
+    // an atom is the expression at level 0
+    check("Level(42,{0})", //
+        "{42}");
+    check("Level(42,All)", //
+        "{42}");
+    check("Level(42,1)", //
+        "{}");
+    check("Level(42,{0},h)", //
+        "h(42)");
     check("Level(x, -1)", //
         "{}");
     check("Level(x, 0)", //
@@ -30523,6 +30727,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMinimalPolynomial() {
+    // the internal variables aren't the global symbols r1, r2
+    check("Block({r1=7,r2=5},{MinimalPolynomial(Sqrt(2)+Sqrt(3)),RootReduce(Sqrt(2)+Sqrt(3))})", //
+        "{1-10*#1^2+#1^4&,Root(1-10*#1^2+#1^4&,4,0)}");
+    check("{RootReduce(3*CubeRoot(5)),N(1/3,30)}", //
+        "{Root(-135+#1^3&,1,0),0.333333333333333333333333333333}");
     check("MinimalPolynomial(3, x)", //
         "-3+x");
     check("MinimalPolynomial(7, x)", //
@@ -34000,6 +34209,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1");
     check("Clear(x)", //
         "");
+  }
+
+  @Test
+  public void testPiecewiseExpandNested() {
+    // Min inside an argument or a value, nested Piecewise: one Piecewise
+    check("PiecewiseExpand(f(Min(1-x,3+2*x)))", //
+        "f(Piecewise({{1-x,x>=-2/3}},3+2*x))");
+    check("PiecewiseExpand(Piecewise({{Min(1-x,3+2*x),x<-1/2}},7))", //
+        "Piecewise({{1-x,-2/3<=x<-1/2},{3+2*x,x<-2/3}},7)");
+    check("PiecewiseExpand(Piecewise({{-3*x+3,-2*x-1>0}},1)+Min(-x+1,2*x+3))", //
+        "Piecewise({{4-4*x,-2/3<=x<-1/2},{2-x,x>=-1/2},{6-x,x<-2/3}},4+2*x)");
+    check("PiecewiseExpand(Max(x-1,2-x)+Min(2*x,1)+UnitStep(x-3))", //
+        "Piecewise({{3-x,1/2<=x<=3/2},{x,3/2<x<3},{1+x,x>=3},{2+x,x<1/2}},-1+3*x)");
   }
 
   @Test
@@ -39894,6 +40116,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testRiffle() {
+    // a separator which is not a list is inserted as a whole
+    check("Riffle({3, 7, 7}, g(u))", //
+        "{3,g(u),7,g(u),7}");
+    check("Riffle({3, 7, 7, 1}, g(u, w))", //
+        "{3,g(u,w),7,g(u,w),7,g(u,w),1}");
+    check("Riffle({p, q}, {{u}, {w}})", //
+        "{p,{u},q,{w}}");
     check("Riffle({a, b, c, d, e, f}, {x, y, z})", //
         "{a,x,b,y,c,z,d,x,e,y,f}");
     // both lists have the same length, so the last element of the second list is appended too
@@ -44394,6 +44623,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testToExpressionMachineBacktick() {
+    // x` is a machine number, also while an 18 digit literal in the same input sets the engine to
+    // arbitrary precision
+    check("{MachineNumberQ(ToExpression(\"0.4027748458089999`\")), Precision(1.23456789012345678)}", //
+        "{True,18}");
+    check("{MachineNumberQ(ToExpression(\"2.5`*x\")/x), Precision(1.23456789012345678)}", //
+        "{True,18}");
+  }
+
+  @Test
   public void testToExpression() {
     // the boxes of a 3D graphics of primitives
     check("ToExpression(Graphics3DBox({Green, CuboidBox({1, 1, 1}), SphereBox({0, 0, 0}, 1/2)}, "
@@ -44918,6 +45157,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTrigReduceQuotient() {
+    // the sum in the denominator is expanded and reduced again, multiples of sums are expanded
+    check("TrigReduce(TrigExpand(Sin(4*x)))", //
+        "Sin(4*x)");
+    check("TrigReduce(TrigExpand(Tan(2*x)))", //
+        "Tan(2*x)");
+    check("TrigReduce(TrigExpand(Tan(4*x)))", //
+        "Tan(4*x)");
+    check("TrigReduce(TrigExpand(Cot(3*x)))", //
+        "Cot(3*x)");
+    check("TrigReduce(TrigExpand(Tanh(2*x)))", //
+        "Tanh(2*x)");
+  }
+
+  @Test
   public void testTrigReduce() {
     check("TrigReduce(Cos(x)*Sinh(y))", //
         "I*1/2*(Sin(x-I*y)-Sin(x+I*y))");
@@ -45347,6 +45601,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testUnion() {
+    // the union of no lists
+    check("Union()", //
+        "{}");
+    check("Apply(Union, {})", //
+        "{}");
+    // nothing removed from one list
+    check("Complement({4,2,4,1})", //
+        "{1,2,4}");
+    check("Complement(h(4,2,4,1))", //
+        "h(1,2,4)");
     check("Union({1},{2})", "{1,2}");
     check("Union({1,2,2,4},{2,3,4,5})", "{1,2,3,4,5}");
 
@@ -46040,6 +46304,27 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "Indeterminate");
     check("$x=3;Which($x < 0, -1, $x > 0, 1, True, Indeterminate)", //
         "1");
+  }
+
+  @Test
+  public void testUntil() {
+    // the body comes first, then the test
+    check("i = 0; Until(i > 3, i++); i", //
+        "4");
+    check("i = 10; Until(i > 3, i++); i", //
+        "11");
+    check("i = 0; Until(i >= 2, i++)", //
+        "");
+    check("m = 0; Until(m > 5, m++; If(m == 3, Break())); m", //
+        "3");
+    check("m = 0; s = {}; Until(m > 4, m++; If(OddQ(m), Continue()); AppendTo(s, m)); s", //
+        "{2,4}");
+    check("g() := (Until(False, Return(7)); 8); g()", //
+        "7");
+    check("k = 0; Until((k++) >= 3); k", //
+        "4");
+    check("Until()", //
+        "Until()");
   }
 
   @Test

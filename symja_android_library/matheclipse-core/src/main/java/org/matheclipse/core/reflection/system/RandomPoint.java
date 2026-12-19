@@ -157,6 +157,10 @@ public class RandomPoint extends AbstractFunctionEvaluator {
       case ID.Triangle:
       case ID.Simplex:
         return simplexSampler(region, engine);
+      case ID.Tetrahedron:
+        // the corner points form; the edge length form is a regular tetrahedron
+        return RegionPrimitives.isCornerPointsForm(region) ? simplexSampler(region, engine)
+            : null;
       case ID.Polygon:
         return polygonSampler(region, engine);
       case ID.Rectangle:
@@ -166,6 +170,9 @@ public class RandomPoint extends AbstractFunctionEvaluator {
       case ID.Ball:
         return ballSampler(region, engine, false);
       case ID.Ellipsoid:
+        if (region.argSize() == 2 && region.arg2().isMatrix(false) != null) {
+          return matrixEllipsoidSampler(region, engine);
+        }
         // an axis aligned ellipsoid is a ball with one radius per axis
         return region.argSize() == 2 && region.arg2().isList()
             ? ballSampler(region, engine, false)
@@ -461,6 +468,52 @@ public class RandomPoint extends AbstractFunctionEvaluator {
       upper[i] = Math.max(a[i], b[i]);
     }
     return random -> uniformInBox(lower, upper, random);
+  }
+
+  /**
+   * <code>Ellipsoid(c, m)</code> with a positive definite matrix <code>m == L.L^T</code>: the
+   * points <code>c + L.y</code> for uniform points <code>y</code> of the unit ball.
+   */
+  private static Sampler matrixEllipsoidSampler(IAST region, EvalEngine engine) {
+    double[] center = realVector(region.arg1(), engine);
+    double[][] m = realMatrix(region.arg2(), engine);
+    if (center == null || m == null || m.length != center.length) {
+      return null;
+    }
+    final int n = center.length;
+    // the Cholesky factor L, lower triangular
+    final double[][] l = new double[n][n];
+    for (int i = 0; i < n; i++) {
+      if (m[i].length != n) {
+        return null;
+      }
+      for (int j = 0; j <= i; j++) {
+        double s = m[i][j];
+        for (int k = 0; k < j; k++) {
+          s -= l[i][k] * l[j][k];
+        }
+        if (i == j) {
+          if (!(s > 0.0)) {
+            // not positive definite
+            return null;
+          }
+          l[i][i] = Math.sqrt(s);
+        } else {
+          l[i][j] = s / l[j][j];
+        }
+      }
+    }
+    return random -> {
+      double[] direction = gaussianDirection(n, random);
+      double scale = Math.pow(random.nextDouble(), 1.0 / n);
+      double[] point = center.clone();
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j <= i; j++) {
+          point[i] += l[i][j] * scale * direction[j];
+        }
+      }
+      return point;
+    };
   }
 
   /**

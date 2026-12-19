@@ -1,6 +1,7 @@
 package org.matheclipse.core.patternmatching.ruleindex;
 
 import java.util.concurrent.atomic.AtomicLong;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.patternmatching.hash.AbstractHashedPatternRules;
@@ -44,7 +45,7 @@ public final class OrderlessIndexValidation {
       if (firstMiss == null) {
         firstMiss = "expression: " + orderlessAST + "\n  arguments: " + arg1 + ", " + arg2
             + "\n  rule: " + hashRule;
-        System.err.println("OrderlessPairIndex dropped a pair which fired!\n  " + firstMiss);
+        EvalEngine.get().getErrorPrintStream().println("OrderlessPairIndex dropped a pair which fired!\n  " + firstMiss);
       }
     }
   }

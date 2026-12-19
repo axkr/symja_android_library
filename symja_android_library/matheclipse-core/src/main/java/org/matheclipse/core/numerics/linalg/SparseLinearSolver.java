@@ -11,6 +11,7 @@ import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.external.apfloat.ApfloatArrays;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.trie.TrieNode;
 
@@ -148,7 +149,7 @@ public final class SparseLinearSolver {
     }
     // sort the columns of each row
     for (int i = 0; i < n; i++) {
-      sortRow(columns, values, precise, rowStart[i], rowStart[i + 1]);
+      ApfloatArrays.sortRow(columns, values, precise, rowStart[i], rowStart[i + 1]);
     }
     return new SparseLinearSolver(n, rowStart, columns, values, precise, engine);
   }
@@ -165,29 +166,6 @@ public final class SparseLinearSolver {
       return null;
     }
     return ((IReal) number).apfloatValue().precision(digits);
-  }
-
-  private static void sortRow(int[] columns, double[] values, Apfloat[] precise, int from,
-      int to) {
-    for (int a = from + 1; a < to; a++) {
-      int c = columns[a];
-      double v = values[a];
-      Apfloat p = precise != null ? precise[a] : null;
-      int b = a - 1;
-      while (b >= from && columns[b] > c) {
-        columns[b + 1] = columns[b];
-        values[b + 1] = values[b];
-        if (precise != null) {
-          precise[b + 1] = precise[b];
-        }
-        b--;
-      }
-      columns[b + 1] = c;
-      values[b + 1] = v;
-      if (precise != null) {
-        precise[b + 1] = p;
-      }
-    }
   }
 
   private boolean isSymmetric() {
@@ -254,7 +232,7 @@ public final class SparseLinearSolver {
       if (bp[i] == null) {
         return F.NIL;
       }
-      bNorm = maxAbs(bNorm, bp[i]);
+      bNorm = ApfloatArrays.maxAbs(bNorm, bp[i]);
     }
     Apfloat[] x = new Apfloat[n];
     for (int i = 0; i < n; i++) {
@@ -282,7 +260,7 @@ public final class SparseLinearSolver {
           sum = h.subtract(sum, h.multiply(precise[k], x[columns[k]]));
         }
         residual[i] = sum;
-        norm = maxAbs(norm, sum);
+        norm = ApfloatArrays.maxAbs(norm, sum);
       }
       if (norm.signum() == 0 || norm.compareTo(tolerance) <= 0) {
         break;
@@ -292,7 +270,7 @@ public final class SparseLinearSolver {
         // is at the rounding level of A . x, else the machine solver doesn't solve the system
         Apfloat xNorm = Apfloat.ZERO;
         for (Apfloat v : x) {
-          xNorm = maxAbs(xNorm, v);
+          xNorm = ApfloatArrays.maxAbs(xNorm, v);
         }
         Apfloat attainable = h.multiply(h.multiply(matrixNorm, xNorm),
             h.pow(new Apfloat(10, work), -precision));
@@ -319,11 +297,6 @@ public final class SparseLinearSolver {
     }
     final Apfloat[] solution = x;
     return F.mapRange(0, n, i -> ApfloatNum.valueOf(solution[i].precision(precision)));
-  }
-
-  private static Apfloat maxAbs(Apfloat max, Apfloat value) {
-    Apfloat abs = value.signum() < 0 ? value.negate() : value;
-    return abs.compareTo(max) > 0 ? abs : max;
   }
 
   /** The machine solution, or <code>null</code>. */

@@ -40,6 +40,7 @@ import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
 import org.apfloat.FixedPrecisionApfloatHelper;
 import org.matheclipse.external.apfloat.ApcomplexTrigMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
 import org.matheclipse.external.apfloat.ApfloatTrigMath;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.util.FastMath;
@@ -457,7 +458,7 @@ public class ExpTrigsFunctions {
         return F.complexNum(ApcomplexMath.acos(new Apcomplex(arg1)));
       }
       return F.num(
-          ApfloatNum.inverseCircular(arg1, true, EvalEngine.getApfloat(arg1.precision())));
+          ApfloatFunctions.inverseCircular(arg1, true, EvalEngine.getApfloat(arg1.precision())));
     }
 
     @Override
@@ -564,12 +565,6 @@ public class ExpTrigsFunctions {
     return z.add(z.subtract(Complex.ONE).sqrt().multiply(z.add(Complex.ONE).sqrt())).log();
   }
 
-  private static Apcomplex arcCosh(Apcomplex z) {
-    Apcomplex one = new Apfloat(1, z.precision());
-    return ApcomplexMath
-        .log(z.add(ApcomplexMath.sqrt(z.subtract(one)).multiply(ApcomplexMath.sqrt(z.add(one)))));
-  }
-
   /**
    * <code>ArcCosh(x)</code> for real <code>x</code>, split at the branch points so that no signed
    * zero of a complex intermediate decides the side of the cut.
@@ -620,7 +615,7 @@ public class ExpTrigsFunctions {
 
     @Override
     public IExpr e1ApcomplexArg(Apcomplex arg1) {
-      return F.complexNum(arcCosh(arg1));
+      return F.complexNum(ApfloatFunctions.arcCosh(arg1));
     }
 
     @Override
@@ -752,9 +747,12 @@ public class ExpTrigsFunctions {
       if (imPart.isPresent()) {
         return F.Times(F.CNI, F.ArcCoth(imPart));
       }
-      if (arg1.isAST(S.Cot, 2) && arg1.first().isPositive()) {
-        // ArcCot(Cot(z))
-        return arcTanArcCotInverse(arg1);
+      if (arg1.isAST(S.Cot, 2)) {
+        // ArcCot(Cot(z)) == ArcTan(Tan(z))
+        IExpr temp = arcTanArcCotOfTrig(arg1);
+        if (temp.isPresent()) {
+          return temp;
+        }
       }
 
       if (arg1.isInterval()) {
@@ -1258,7 +1256,7 @@ public class ExpTrigsFunctions {
         return F.complexNum(ApcomplexMath.asin(new Apcomplex(arg1)));
       }
       return F.num(
-          ApfloatNum.inverseCircular(arg1, false, EvalEngine.getApfloat(arg1.precision())));
+          ApfloatFunctions.inverseCircular(arg1, false, EvalEngine.getApfloat(arg1.precision())));
     }
 
     @Override
@@ -1488,20 +1486,9 @@ public class ExpTrigsFunctions {
       // }
       if (arg1.isTan()) {
         // ArcTan(Tan(z))
-        if (arg1.first().isPositive()) {
-          IExpr temp = arcTanArcCotInverse(arg1);
-          if (temp.isPresent()) {
-            return temp;
-          }
-        }
-        // ArcTan(Tan(z)) == z /; -Pi/2 < Re(z) < Pi/2
-        // arcTanArcCotInverse() determines the branch from a numeric Re(z), here the interval is
-        // taken from the assumptions instead
-        final IExpr z = arg1.first();
-        final IExpr zRe = S.Re.of(z);
-        if (AbstractAssumptions.assumeGreaterThan(zRe, F.CNPiHalf)
-            && AbstractAssumptions.assumeLessThan(zRe, F.CPiHalf)) {
-          return z;
+        IExpr temp = arcTanArcCotOfTrig(arg1);
+        if (temp.isPresent()) {
+          return temp;
         }
       }
 
@@ -4752,6 +4739,37 @@ public class ExpTrigsFunctions {
               F.Power(F.Times(F.Exp(arg1), F.Plus(F.Exp(F.Negate(arg1)), F.Exp(arg1))), F.CN1)),
           F.Times(F.Exp(arg1), F.Power(F.Plus(F.Exp(F.Negate(arg1)), F.Exp(arg1)), F.CN1))); // $$;
     }
+  }
+
+  /**
+   * <code>ArcTan(Tan(z))</code> or <code>ArcCot(Cot(z))</code>: the branch from a numeric
+   * <code>Re(z)</code>, or <code>z</code> if the assumptions give <code>-Pi/2 &lt; Re(z) &lt;
+   * Pi/2</code>; for <code>ArcCot</code> also <code>Re(z) == Pi/2</code> with <code>Im(z) &gt;=
+   * 0</code>.
+   *
+   * @param arg1 <code>Tan(z)</code> or <code>Cot(z)</code>
+   * @return {@link F#NIL} if neither decides
+   */
+  private static @AllowNIL IExpr arcTanArcCotOfTrig(final IExpr arg1) {
+    if (arg1.first().isPositive()) {
+      IExpr temp = arcTanArcCotInverse(arg1);
+      if (temp.isPresent()) {
+        return temp;
+      }
+    }
+    final IExpr z = arg1.first();
+    final IExpr zRe = S.Re.of(z);
+    if (AbstractAssumptions.assumeGreaterThan(zRe, F.CNPiHalf)) {
+      if (AbstractAssumptions.assumeLessThan(zRe, F.CPiHalf)) {
+        return z;
+      }
+      // ArcCot(Cot(z)) == z also on the upper half of the line Re(z) == Pi/2: ArcCot(0) == Pi/2
+      if (arg1.isAST(S.Cot, 2) && AbstractAssumptions.assumeLessEqual(zRe, F.CPiHalf)
+          && AbstractAssumptions.assumeNonNegative(S.Im.of(z))) {
+        return z;
+      }
+    }
+    return F.NIL;
   }
 
   /**

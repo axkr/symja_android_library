@@ -147,6 +147,9 @@ public class AlgebraicNumberTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testToNumberField() {
+    // a field of degree 36: the machine roots of its minimal polynomial are refined
+    check("N(ToNumberField(2^(2/3)+3^(1/3)+Sqrt(2)+Sqrt(7)),20)", //
+        "7.0896154957132934964");
     check("ToNumberField(Sqrt(2),2^(1/4))", //
         "AlgebraicNumber(Root(-2+#1^4&,2,0),{0,0,1,0})");
     check("ToNumberField(2,1/2)", //

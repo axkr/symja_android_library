@@ -42,6 +42,7 @@ import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
 import org.matheclipse.core.visit.IVisitorLong;
 import org.matheclipse.core.visit.RationalizeNumericsVisitor;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.fastutil.ints.Int2IntMap;
 import org.matheclipse.external.fastutil.ints.Int2IntRBTreeMap;
 
@@ -836,8 +837,8 @@ public abstract class AbstractFractionSym implements IFraction {
   @Override
   public Apcomplex apcomplexValue() {
     FixedPrecisionApfloatHelper h = EvalEngine.getApfloat();
-    Apfloat real = h.divide(ApfloatNum.apfloatOf(toBigNumerator(), h.precision()),
-        ApfloatNum.apfloatOf(toBigDenominator(), h.precision()));
+    Apfloat real = h.divide(ApfloatNumbers.apfloatOf(toBigNumerator(), h.precision()),
+        ApfloatNumbers.apfloatOf(toBigDenominator(), h.precision()));
     return new Apcomplex(real);
   }
 
@@ -849,8 +850,8 @@ public abstract class AbstractFractionSym implements IFraction {
   @Override
   public Apfloat apfloatValue() {
     long precision = EvalEngine.getApfloat().precision();
-    Apfloat n = ApfloatNum.apfloatOf(toBigNumerator(), precision);
-    Apfloat d = ApfloatNum.apfloatOf(toBigDenominator(), precision);
+    Apfloat n = ApfloatNumbers.apfloatOf(toBigNumerator(), precision);
+    Apfloat d = ApfloatNumbers.apfloatOf(toBigDenominator(), precision);
     return n.divide(d);
   }
 

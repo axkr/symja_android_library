@@ -26,6 +26,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.reflection.system.TrigSimplifyFu;
@@ -621,7 +622,14 @@ public class SimplifyFunctions {
         default:
           return F.NIL;
       }
-      if (relation.size() != 3 || relation.arg2().isZero()) {
+      if (relation.size() != 3) {
+        return F.NIL;
+      }
+      IExpr cancelled = cancelConstantContent(relation, engine);
+      if (cancelled.isPresent()) {
+        return engine.evaluate(ast.setAtCopy(1, cancelled));
+      }
+      if (relation.arg2().isZero()) {
         return F.NIL;
       }
       IExpr difference =
@@ -633,6 +641,111 @@ public class SimplifyFunctions {
       return complexityFunction.apply(rewritten) < complexityFunction.apply(relation) //
           ? rewritten
           : F.NIL;
+    }
+
+    /**
+     * Divide both sides of a relation by the positive constant content of <code>lhs-rhs</code>:
+     * the greatest common divisor of its rational coefficients times the powers of positive
+     * constants like <code>Pi</code> which every term has. <code>4*x+8 == 12*y</code> is
+     * <code>2+x == 3*y</code>, <code>x/2 == y</code> is <code>x == 2*y</code> and
+     * <code>Pi*x == Pi^2</code> is <code>x == Pi</code>.
+     *
+     * @return {@link F#NIL} if the content is <code>1</code>
+     */
+    private static @AllowNIL IExpr cancelConstantContent(IAST relation, EvalEngine engine) {
+      IExpr difference = engine.evaluate(F.Expand(F.Subtract(relation.arg1(), relation.arg2())));
+      if (difference.isZero() || difference.isNumber()) {
+        return F.NIL;
+      }
+      IAST terms = difference.isPlus() ? (IAST) difference : F.list(difference);
+      IRational rational = null;
+      Map<IExpr, IInteger> constants = null;
+      for (IExpr term : terms) {
+        IRational coefficient = F.C1;
+        Map<IExpr, IInteger> powers = new HashMap<IExpr, IInteger>();
+        IAST factors = term.isTimes() ? (IAST) term : F.list(term);
+        for (IExpr factor : factors) {
+          if (factor.isRational()) {
+            coefficient = coefficient.multiply((IRational) factor);
+          } else if (factor.isInexactNumber()) {
+            return F.NIL;
+          } else {
+            IExpr base = factor.isPower() ? factor.base() : factor;
+            IExpr exponent = factor.isPower() ? factor.exponent() : F.C1;
+            if (base.isSymbol() && base.isNumericFunction(true) && exponent.isInteger()
+                && exponent.isPositive() && base.isPositiveResult()) {
+              powers.put(base, (IInteger) exponent);
+            }
+          }
+        }
+        if (rational == null) {
+          rational = coefficient.abs();
+          constants = powers;
+        } else {
+          rational = F.QQ(rational.numerator().gcd(coefficient.numerator()),
+              rational.denominator().lcm(coefficient.denominator()));
+          constants.keySet().retainAll(powers.keySet());
+          for (Map.Entry<IExpr, IInteger> entry : constants.entrySet()) {
+            IInteger other = powers.get(entry.getKey());
+            if (other.isLT(entry.getValue())) {
+              entry.setValue(other);
+            }
+          }
+        }
+      }
+      IASTAppendable content = F.TimesAlloc(1 + constants.size());
+      content.append(rational);
+      for (Map.Entry<IExpr, IInteger> entry : constants.entrySet()) {
+        content.append(F.Power(entry.getKey(), entry.getValue()));
+      }
+      IExpr divisor = engine.evaluate(content.oneIdentity1());
+      if (divisor.isOne() || divisor.isZero()) {
+        return F.NIL;
+      }
+      IExpr lhs = divideTerms(relation.arg1(), divisor, engine);
+      IExpr rhs = divideTerms(relation.arg2(), divisor, engine);
+      IExpr reversed = reversedHead(relation.head());
+      if (lhs.isNegativeSigned() && reversed.isPresent()) {
+        if (rhs.isNegativeSigned()) {
+          // -x == -2*y is x == 2*y and -x < -2*y is x > 2*y
+          return F.binaryAST2(reversed, engine.evaluate(F.Negate(lhs)),
+              engine.evaluate(F.Negate(rhs)));
+        }
+        // -x == 2*y is x+2*y == 0 and -x < 2*y is x+2*y > 0
+        return F.binaryAST2(reversed, engine.evaluate(F.Subtract(rhs, lhs)), F.C0);
+      }
+      return F.binaryAST2(relation.head(), lhs, rhs);
+    }
+
+    /**
+     * @return the head of the relation with its sides swapped, like <code>Greater</code> for
+     *         <code>Less</code>, or {@link F#NIL}
+     */
+    private static @AllowNIL IExpr reversedHead(IExpr head) {
+      if (head == S.Equal || head == S.Unequal) {
+        return head;
+      }
+      if (head == S.Less) {
+        return S.Greater;
+      }
+      if (head == S.Greater) {
+        return S.Less;
+      }
+      if (head == S.LessEqual) {
+        return S.GreaterEqual;
+      }
+      if (head == S.GreaterEqual) {
+        return S.LessEqual;
+      }
+      return F.NIL;
+    }
+
+    /** Divide each term of a sum, or the expression itself, by <code>divisor</code>. */
+    private static IExpr divideTerms(IExpr expr, IExpr divisor, EvalEngine engine) {
+      if (expr.isPlus()) {
+        return engine.evaluate(((IAST) expr).map(term -> F.Divide(term, divisor)));
+      }
+      return engine.evaluate(F.Divide(expr, divisor));
     }
 
     /**

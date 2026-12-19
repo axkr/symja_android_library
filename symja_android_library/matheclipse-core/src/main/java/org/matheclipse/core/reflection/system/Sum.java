@@ -862,7 +862,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
         // an association evaluates to a copy which isn't equal to it
         if (bound.isNumber() || bound.isListOrAssociation() || bound.isAST(S.Association)
             || (bound.isAtom() && !bound.isSymbol())
-            || !bound.isFree(x -> outerVariables.contains(x), true)) {
+            // exists() compares the arguments only: contains() also matches the head List, so a
+            // bound with a list in it like f({1,1}) looked like it depended on an outer variable
+            || !bound.isFree(x -> outerVariables.exists(v -> v.equals(x)), true)) {
           continue;
         }
         IExpr value = outerVariables.isEmpty() ? engine.evaluate(bound)
@@ -940,6 +942,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
   static boolean isTermByTerm(IAST ast, EvalEngine engine) {
     if (ast.size() <= 2 || !hasNumericIterators(ast)) {
       return false;
+    }
+    if (Iterator.hasListValues(ast)) {
+      // {5,7} - h with a symbol h isn't {5,7} - {1,0} with h = {1,0}
+      return true;
     }
     final IExpr summand = ast.arg1();
     if (!summand.isFree(Sum::isStructuralCall, false)) {
@@ -1405,6 +1411,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
           if (iterator.isValidVariable() && !iterator.isNumericFunction()
               && iterator.getLowerLimit() != null && iterator.getUpperLimit() != null
               && iterator.getStep() != null) {
+            if (arg1.isAST(S.Piecewise) && iterator.getStep().isOne()) {
+              IExpr summand = piecewiseInRange((IAST) arg1, iterator.getVariable(),
+                  iterator.getLowerLimit(), iterator.getUpperLimit(), engine);
+              if (summand.isPresent()) {
+                IASTMutable result = preevaledSum.copy();
+                result.set(1, summand);
+                return result;
+              }
+            }
             if (iterator.getStep().isOne()) {
               if (iterator.getUpperLimit().isDirectedInfinity()) {
                 temp = definiteSumInfinity(arg1, iterator, (IAST) lastArg, engine);
@@ -2564,6 +2579,54 @@ public class Sum extends ListFunctions.Table implements SumRules {
   }
 
   /**
+   * Drop the cases of the summand <code>Piecewise({{v1, c1}, ...}, default)</code> whose
+   * condition is <code>False</code> for the integers <code>k</code> of the range
+   * <code>from &lt;= k &lt;= to</code>, and stop at the first one whose condition is
+   * <code>True</code> there.
+   *
+   * @return the summand for the range, {@link F#NIL} if no condition is decided
+   */
+  private static @AllowNIL IExpr piecewiseInRange(IAST piecewise, ISymbol k, IExpr from, IExpr to,
+      EvalEngine engine) {
+    if (!piecewise.arg1().isListOfLists() || piecewise.argSize() > 2) {
+      return F.NIL;
+    }
+    IAST cases = (IAST) piecewise.arg1();
+    IExpr defaultValue = piecewise.isAST2() ? piecewise.arg2() : F.C0;
+    // k runs through from, from+1, ...: an integer only for an integer start
+    IExpr assumptions = from.isInteger() ? F.And(F.Element(k, S.Integers), F.LessEqual(from, k))
+        : F.LessEqual(from, k);
+    if (!to.isInfinity()) {
+      assumptions = F.And(assumptions, F.LessEqual(k, to));
+    }
+    IASTAppendable remaining = F.ListAlloc(cases.argSize());
+    boolean decided = false;
+    for (IExpr c : cases) {
+      if (!c.isList2()) {
+        return F.NIL;
+      }
+      IExpr condition = engine.evalQuiet(F.Refine(c.second(), assumptions));
+      if (condition.isFalse()) {
+        decided = true;
+        continue;
+      }
+      if (condition.isTrue()) {
+        if (remaining.isEmpty()) {
+          return c.first();
+        }
+        decided = true;
+        defaultValue = c.first();
+        break;
+      }
+      remaining.append(c);
+    }
+    if (!decided) {
+      return F.NIL;
+    }
+    return remaining.isEmpty() ? defaultValue : F.Piecewise(remaining, defaultValue);
+  }
+
+  /**
    * Create a new Sum() by removing last iterator or return result of indefinite sum case for Sum(a,
    * x)
    *
@@ -2739,6 +2802,49 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return F.NIL;
   }
 
+  /**
+   * The summand with every factor <code>b^(e0 + e1*k)</code>, whose base is free of the index
+   * <code>k</code> and whose exponent is linear in <code>k</code> but not <code>k</code> itself,
+   * written as <code>b^e0*(b^e1)^k</code>. For an integer <code>k</code> both are the same.
+   *
+   * @return {@link F#NIL} if no factor changes
+   */
+  private static @AllowNIL IExpr indexPowers(IExpr summand, ISymbol k, EvalEngine engine) {
+    IASTAppendable result = F.TimesAlloc(4);
+    boolean changed = false;
+    for (IExpr factor : summand.isTimes() ? (IAST) summand : F.List(summand)) {
+      if (factor.isPower() && factor.base().isFree(k) && !factor.exponent().isFree(k)
+          && !factor.exponent().equals(k)) {
+        IExpr[] linear = factor.exponent().linear(k);
+        if (linear != null && !linear[1].isZero()) {
+          IExpr ratio = engine.evaluate(F.Power(factor.base(), linear[1]));
+          IExpr power = engine.evaluate(F.Power(ratio, k));
+          if (power.isPower() && power.exponent().equals(k) && power.base().isFree(k)) {
+            if (!linear[0].isZero()) {
+              result.append(F.Power(factor.base(), linear[0]));
+            }
+            result.append(power);
+            changed = true;
+            continue;
+          }
+        }
+      }
+      result.append(factor);
+    }
+    if (!changed) {
+      return F.NIL;
+    }
+    IExpr powers = engine.evaluate(result.oneIdentity1());
+    // the evaluation may join the powers again: 3*9^k is 3^(1+2*k)
+    for (IExpr factor : powers.isTimes() ? (IAST) powers : F.List(powers)) {
+      if (factor.isPower() && factor.base().isFree(k) && !factor.exponent().isFree(k)
+          && !factor.exponent().equals(k)) {
+        return F.NIL;
+      }
+    }
+    return powers;
+  }
+
   /** The highest degree of the polynomial in {@link #polynomialTimesPowerSum}. */
   private static final int MAX_ARITHMETIC_GEOMETRIC_DEGREE = 12;
 
@@ -2755,7 +2861,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
     IExpr r = F.NIL;
     IASTAppendable rest = F.TimesAlloc(2);
     for (IExpr factor : expr.isTimes() ? (IAST) expr : F.List(expr)) {
-      if (factor.isExponentialIn(k) && r.isNIL()) {
+      if (factor.isExponentialIn(k)) {
         // b^(e0 + e1*k) == b^e0*(b^e1)^k
         IExpr exponent = factor.exponent();
         if (!exponent.isPolynomial(F.list(k))
@@ -2764,14 +2870,19 @@ public class Sum extends ListFunctions.Table implements SumRules {
         }
         IExpr e1 = engine.evaluate(F.Coefficient(exponent, k, F.C1));
         IExpr e0 = engine.evaluate(F.subst(exponent, k, F.C0));
-        r = engine.evaluate(F.Power(factor.base(), e1));
+        IExpr ratio = F.Power(factor.base(), e1);
+        r = engine.evaluate(r.isNIL() ? ratio : F.Times(r, ratio));
         rest.append(F.Power(factor.base(), e0));
       } else {
         rest.append(factor);
       }
     }
-    if (r.isNIL() || !r.isNumericFunction(true) || !r.isFree(x -> x.isInexactNumber(), false)
-        || !engine.evalTrue(F.Less(F.Abs(r), F.C1))) {
+    if (r.isNIL() || !r.isFree(k) || r.isOne() || !r.isFree(x -> x.isInexactNumber(), false)) {
+      return F.NIL;
+    }
+    // a symbolic ratio gives the closed form of the formal series, a number has to be inside the
+    // unit disk
+    if (r.isNumericFunction(true) && !engine.evalTrue(F.Less(F.Abs(r), F.C1))) {
       return F.NIL;
     }
     IExpr p = rest.oneIdentity1();
@@ -2796,7 +2907,15 @@ public class Sum extends ListFunctions.Table implements SumRules {
     }
     // not over one denominator: 1-2*E^(1/10^5)+E^(2/10^5) loses ten digits of a machine number
     // which (1-E^(1/10^5))^2 keeps
-    return engine.evaluate(F.Times(F.Power(r, a), sum));
+    IExpr result = engine.evaluate(F.Times(F.Power(r, a), sum));
+    if (!r.isNumericFunction(true)) {
+      // one denominator with its factors: E^t/(-1+E^t)^2
+      IExpr together = engine.evaluate(F.Factor(F.Together(result)));
+      if (together.leafCount() < result.leafCount()) {
+        return together;
+      }
+    }
+    return result;
   }
 
   /** The largest degree of the polynomial in {@link #polynomialExponentialSeries}. */
@@ -3193,6 +3312,16 @@ public class Sum extends ListFunctions.Table implements SumRules {
         return TimeLimits.callOrNil(engine,
             () -> partialFractionRangeSum(expr, var, (IInteger) from, F.CInfinity, engine),
             org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_BOUND_MILLIS));
+      }
+    }
+    if (to.isInfinity()) {
+      // b^(e0 + e1*k) == b^e0*(b^e1)^k for the integer index k
+      IExpr powers = indexPowers(expr, var, engine);
+      if (powers.isPresent()) {
+        IExpr sum = engine.evaluateNIL(F.Sum(powers, F.list(var, from, to)));
+        if (sum.isPresent() && sum.isFreeAST(S.Sum)) {
+          return sum;
+        }
       }
     }
     // a message nobody hears isn't worth the test: in quiet mode no Check sees it. In numeric mode
@@ -4758,7 +4887,9 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr fShift = F.xreplace(f, var, F.Plus(var, F.C1));
       return engine.evaluate(F.Divide(fShift, f));
     }
-    if (!isPeriodicShift(f, var, engine)) {
+    if (!isPeriodicShift(f, var, engine) || !f.isFree(S.Piecewise, true)) {
+      // a Piecewise term isn't hypergeometric: its ratio is a Piecewise, and a region where it
+      // vanishes would divide by zero
       return F.NIL;
     }
     // generic fallback for other hypergeometric factors

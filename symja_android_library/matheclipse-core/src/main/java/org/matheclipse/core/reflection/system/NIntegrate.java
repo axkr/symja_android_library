@@ -37,6 +37,7 @@ import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
+import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -57,8 +58,8 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatDoubleExponential;
-import org.matheclipse.core.numerics.integral.ApfloatGaussLegendre;
 import org.matheclipse.core.numerics.integral.ClenshawCurtis;
 import org.matheclipse.core.numerics.integral.GaussKronrod;
 import org.matheclipse.core.numerics.integral.GaussLobatto;
@@ -69,6 +70,8 @@ import org.matheclipse.core.numerics.integral.Quadrature.QuadratureResult;
 import org.matheclipse.core.numerics.integral.QuasiMonteCarlo;
 import org.matheclipse.core.numerics.integral.SphericalQuadrature;
 import org.matheclipse.core.numerics.integral.TanhSinh;
+import org.matheclipse.external.apfloat.ApfloatGaussLegendre;
+import org.matheclipse.external.apfloat.ApfloatSeriesAcceleration;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -1980,6 +1983,16 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
             return box;
           }
         }
+        if (explicitMethod.isEmpty() && boxPrecision > 0L && option[6].isNone()
+            && option[8].isNone()) {
+          // a smooth integrand in a higher working precision: product Gauss-Legendre rules
+          // evaluate it far less often than the nested double exponential rules
+          IExpr gauss = apfloatIteratedGauss(ast, argSize, integrand,
+              Math.min(boxPrecision, Config.MAX_PRECISION_APFLOAT), engine);
+          if (gauss.isPresent()) {
+            return gauss;
+          }
+        }
         if (methodName.isEmpty() && argSize - 1 >= QUASI_MONTE_CARLO_DIMENSION
             && boxPrecision == 0L && option[6].isNone() && option[8].isNone()
             && quasiMonteCarloReaches(option[3])) {
@@ -3859,7 +3872,7 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       if (n < 3) {
         continue;
       }
-      Apcomplex estimate = apfloatLevinU(partialSums, n, workPrecision);
+      Apcomplex estimate = ApfloatSeriesAcceleration.levinUOfPartialSums(partialSums, n, workPrecision);
       if (estimate == null) {
         continue;
       }
@@ -3935,35 +3948,130 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     return ApfloatDoubleExponential.integrate(f, a, b, precision);
   }
 
+  /** The nodes per dimension of the first product Gauss-Legendre rule of an iterated integral. */
+  private static final int ITERATED_NODES = 12;
+
+  /** The most nodes per dimension of the product rules of a 2- and of a 3-dimensional integral. */
+  private static final int[] MAX_ITERATED_NODES = {48, 24};
+
   /**
-   * The Levin u transformation <code>L(k, 0)</code> of the partial sums
-   * <code>s[0], ..., s[k]</code>, with the remainder estimates <code>(m+1)*(s[m]-s[m-1])</code>.
+   * An iterated integral of 2 or 3 dimensions with finite ends in arbitrary precision: product
+   * Gauss-Legendre rules of {@link #ITERATED_NODES}, twice as many, ... nodes per dimension, until
+   * two of them agree to the precision. The rules converge fast for an integrand which is smooth
+   * in the whole region and ends which are smooth functions of the outer variables; otherwise
+   * they don't agree, and the nested rules are left to integrate.
    *
-   * @return <code>null</code> if a term is <code>0</code>
+   * @param ast <code>NIntegrate(f, {x, x0, x1}, {y, y0, y1}, ..., options)</code>
+   * @param argSize the position of the last iterator in <code>ast</code>
+   * @param integrand the evaluated integrand
+   * @return {@link F#NIL} if an end is not finite or real, a sample is no number, or the rules
+   *         don't agree
    */
-  private static Apcomplex apfloatLevinU(Apcomplex[] s, int k, long precision) {
-    Apcomplex numerator = Apcomplex.ZERO;
-    Apcomplex denominator = Apcomplex.ZERO;
-    long binomial = 1L;
-    final Apfloat last = new Apfloat(k + 1, precision);
-    for (int j = 0; j <= k; j++) {
-      Apcomplex term = j == 0 ? s[0] : s[j].subtract(s[j - 1]);
-      if (term.real().signum() == 0 && term.imag().signum() == 0) {
+  private static @AllowNIL IExpr apfloatIteratedGauss(IAST ast, int argSize, IExpr integrand,
+      long precision, EvalEngine engine) {
+    final int dimensions = argSize - 1;
+    if (dimensions < 2 || dimensions > 3) {
+      return F.NIL;
+    }
+    final ISymbol[] variables = new ISymbol[dimensions];
+    final IExpr[] lower = new IExpr[dimensions];
+    final IExpr[] upper = new IExpr[dimensions];
+    for (int i = 0; i < dimensions; i++) {
+      IAST iterator = (IAST) ast.get(i + 2);
+      variables[i] = (ISymbol) iterator.arg1();
+      lower[i] = iterator.arg2();
+      upper[i] = iterator.arg3();
+      if (!lower[i].isFree(S.DirectedInfinity, true) || !upper[i].isFree(S.DirectedInfinity, true)) {
+        return F.NIL;
+      }
+    }
+    final boolean oldNumericMode = engine.isNumericMode();
+    final long oldPrecision = engine.getNumericPrecision();
+    final int oldSignificantFigures = engine.getSignificantFigures();
+    final boolean quietMode = engine.isQuietMode();
+    try {
+      final long work = precision + 10L;
+      engine.setNumericMode(true, work, oldSignificantFigures);
+      engine.setQuietMode(true);
+      final Apfloat goal = ApfloatMath.pow(new Apfloat(10, work), -precision);
+      Apcomplex previous = null;
+      for (int m = ITERATED_NODES; m <= MAX_ITERATED_NODES[dimensions - 2]; m *= 2) {
+        Apfloat[][] rule = ApfloatGaussLegendre.rule(m, work);
+        Apcomplex estimate = iteratedGaussSum(0, variables, lower, upper, integrand,
+            new Apfloat[dimensions], rule, work, engine);
+        if (estimate == null) {
+          return F.NIL;
+        }
+        if (previous != null) {
+          Apfloat size = ApcomplexMath.abs(estimate);
+          Apfloat change = ApcomplexMath.abs(estimate.subtract(previous));
+          if (change.signum() == 0
+              || (size.signum() != 0 && change.compareTo(goal.multiply(size)) <= 0)) {
+            if (estimate.imag().signum() == 0) {
+              Apfloat real = estimate.real();
+              return real.signum() == 0 ? F.num(real) : ApfloatNum.valueOf(real, precision);
+            }
+            // both parts with the error of the requested precision at the size of the value
+            return ApcomplexNum.valueOf(estimate,
+                precision - ApfloatAccuracy.log10AbsOfLeadingDigits(estimate));
+          }
+        }
+        previous = estimate;
+      }
+      return F.NIL;
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return F.NIL;
+    } finally {
+      engine.setQuietMode(quietMode);
+      engine.setNumericMode(oldNumericMode, oldPrecision, oldSignificantFigures);
+    }
+  }
+
+  /**
+   * The Gauss-Legendre sum over the variable of <code>level</code> and the ones inside it, with the
+   * values of the outer variables in <code>point</code>.
+   *
+   * @return <code>null</code> if an end or a sample is no number
+   */
+  private static Apcomplex iteratedGaussSum(int level, ISymbol[] variables, IExpr[] lower,
+      IExpr[] upper, IExpr integrand, Apfloat[] point, Apfloat[][] rule, long work,
+      EvalEngine engine) {
+    engine.checkTimeLimit();
+    IASTAppendable outer = F.ListAlloc(level);
+    for (int j = 0; j < level; j++) {
+      outer.append(F.Rule(variables[j], F.num(point[j])));
+    }
+    Apfloat a = apfloatEnd(lower[level].replaceAll(outer).orElse(lower[level]), work, engine);
+    Apfloat b = apfloatEnd(upper[level].replaceAll(outer).orElse(upper[level]), work, engine);
+    if (a == null || b == null) {
+      return null;
+    }
+    final Apfloat half = b.subtract(a).divide(new Apfloat(2, work));
+    final Apfloat middle = a.add(half);
+    final boolean innermost = level == variables.length - 1;
+    Apcomplex sum = Apcomplex.ZERO;
+    for (int i = 0; i < rule[0].length; i++) {
+      point[level] = middle.add(half.multiply(rule[0][i]));
+      Apcomplex value;
+      if (innermost) {
+        IASTAppendable all = F.ListAlloc(variables.length);
+        for (int j = 0; j < variables.length; j++) {
+          all.append(F.Rule(variables[j], F.num(point[j])));
+        }
+        IExpr sample =
+            engine.evalNumericFunction(integrand.replaceAll(all).orElse(integrand), false);
+        value = sample.isNumber() ? ((INumber) sample).apcomplexValue() : null;
+      } else {
+        value = iteratedGaussSum(level + 1, variables, lower, upper, integrand, point, rule, work,
+            engine);
+      }
+      if (value == null) {
         return null;
       }
-      Apcomplex omega = term.multiply(new Apfloat(j + 1));
-      Apfloat factor = new Apfloat(binomial)
-          .multiply(ApfloatMath.pow(new Apfloat(j + 1, precision).divide(last), k - 1));
-      Apcomplex weight = new Apcomplex(factor).divide(omega);
-      if ((j & 1) != 0) {
-        weight = weight.negate();
-      }
-      numerator = numerator.add(weight.multiply(s[j]));
-      denominator = denominator.add(weight);
-      // k <= MAX_APFLOAT_PERIODS: Binomial(40, 20)*20 fits a long
-      binomial = binomial * (k - j) / (j + 1);
+      sum = sum.add(value.multiply(rule[1][i]));
     }
-    return numerator.divide(denominator);
+    return sum.multiply(half);
   }
 
   /** Abscissas of more digits before the decimal point are sampled with extra digits. */

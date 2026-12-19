@@ -1504,18 +1504,87 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return false;
     }
 
+    /**
+     * Put a polynomial equation in which one of the variables has degree 1 first. The elimination
+     * below takes the first equation, and a variable of a higher degree is eliminated by its
+     * principal root only: <code>x -&gt; (1/y)^(1/3)</code> from <code>x^3*y == 1</code> drops two
+     * of the three branches, while <code>x -&gt; 1/y^3</code> from <code>x*y^3 == 1</code> drops
+     * none.
+     */
+    private static IASTMutable linearEquationFirst(IASTMutable termsEqualZeroList, IAST vars) {
+      if (termsEqualZeroList.argSize() < 2 || !termsEqualZeroList.arg1().isPolynomial(vars)
+          || hasVariableOfDegreeOne(termsEqualZeroList.arg1(), vars)) {
+        // the principal root is the trouble of polynomial systems only
+        return termsEqualZeroList;
+      }
+      for (int i = 2; i < termsEqualZeroList.size(); i++) {
+        if (hasVariableOfDegreeOne(termsEqualZeroList.get(i), vars)) {
+          IASTMutable reordered = termsEqualZeroList.copy();
+          reordered.set(1, termsEqualZeroList.get(i));
+          reordered.set(i, termsEqualZeroList.arg1());
+          return reordered;
+        }
+      }
+      return termsEqualZeroList;
+    }
+
+    /** Test if <code>term</code> is a polynomial in which one of the variables has degree 1. */
+    private static boolean hasVariableOfDegreeOne(IExpr term, IAST vars) {
+      if (!term.isPolynomial(vars)) {
+        return false;
+      }
+      for (int i = 1; i < vars.size(); i++) {
+        if (hasDegreeOne(term, vars.get(i))) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static boolean hasDegreeOne(IExpr polynomial, IExpr variable) {
+      return !polynomial.isFree(variable) && EvalEngine.get()
+          .evalQuiet(F.Exponent(F.Expand(polynomial), variable)).toIntDefault() == 1;
+    }
+
+    /**
+     * The indices of <code>vars</code>, those of the variables which have degree 1 in the
+     * polynomial <code>equation</code> first: they are eliminated without dropping a branch.
+     */
+    private static int[] degreeOneVariablesFirst(IExpr equation, IAST vars) {
+      int[] order = new int[vars.size()];
+      int k = 1;
+      boolean polynomial = equation.isPolynomial(vars);
+      if (polynomial) {
+        // a later variable first: the earlier ones stay free in an underdetermined system
+        for (int i = vars.size() - 1; i >= 1; i--) {
+          if (hasDegreeOne(equation, vars.get(i))) {
+            order[k++] = i;
+          }
+        }
+      }
+      for (int i = 1; i < vars.size(); i++) {
+        if (!polynomial || !hasDegreeOne(equation, vars.get(i))) {
+          order[k++] = i;
+        }
+      }
+      return order;
+    }
+
     private IExpr solveMultiVariableSystem(IASTMutable termsEqualZeroList, IAST inequationsList,
         boolean numericFlag, final IAST vars, EvalEngine engine) {
+      termsEqualZeroList = linearEquationFirst(termsEqualZeroList, vars);
       // expensive recursion try
       IExpr firstEquation = termsEqualZeroList.arg1();
 
       // the other equations, which every attempt below starts from: an attempt that fails must
       // not take an equation away from the next one
       final IASTMutable reducedEqualZeroList = termsEqualZeroList.removeAtCopy(1);
-      // the first elimination with several branches, for the last resort below
+      // the last elimination with several branches, for the last resort below
       IAST branchRules = null;
       int branchIndex = -1;
-      for (int i = 1; i < vars.size(); i++) {
+      final int[] order = degreeOneVariablesFirst(firstEquation, vars);
+      for (int k = 1; k < vars.size(); k++) {
+        final int i = order[k];
         IExpr variable = vars.get(i);
 
         IAST[] reduced = Eliminate.eliminateOneVariable(F.list(F.Equal(firstEquation, F.C0)),
@@ -1523,8 +1592,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         if (reduced != null) {
           // oneVariableRule = ( firstVariable -> reducedExpression )
           final IAST oneVariableRule = reduced[1];
-          if (branchRules == null && oneVariableRule != null
-              && oneVariableRule.isListOfRules(false)) {
+          if (oneVariableRule != null && oneVariableRule.isListOfRules(false)) {
+            // the last variable with several branches: the earlier ones stay free
             branchRules = oneVariableRule;
             branchIndex = i;
           }
@@ -1556,9 +1625,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                 IExpr replaceAllExpr = value.replaceAll(listOfRules);
                 if (replaceAllExpr.isPresent()) {
                   replaceAllExpr = S.Simplify.of(engine, replaceAllExpr);
+                  if (numericFlag) {
+                    // the substituted value of NSolve has numeric coefficients like the others
+                    replaceAllExpr = engine.evalN(replaceAllExpr);
+                  }
                   return listOfRules.appendClone(F.Rule(variable, replaceAllExpr));
                 }
-                if (value.isFree(f -> vars.contains(f), true)) {
+                if (value.isFree(f -> vars.contains(f), true)
+                    || isFreeOfBoundVariables(value, variable, listOfRules)) {
                   return listOfRules.appendClone(F.Rule(variable, value));
                 }
                 return F.NIL;
@@ -1590,6 +1664,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             branchRules, engine);
       }
       return F.NIL;
+    }
+
+    /**
+     * Test if <code>value</code> of the eliminated <code>variable</code> depends only on variables
+     * which the <code>rules</code> leave free: in an underdetermined system they are parameters,
+     * like <code>d</code> in <code>b -&gt; d</code> with <code>{c -&gt; Sqrt(1-d^2)}</code>.
+     */
+    private static boolean isFreeOfBoundVariables(IExpr value, IExpr variable, IAST rules) {
+      return value.isFree(variable, true)
+          && !rules.exists(rule -> rule.isRuleAST() && !value.isFree(rule.first(), true));
     }
 
     /** Whether one of the expressions which have to be zero evaluates to a nonzero number. */
@@ -1630,6 +1714,12 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           // no solution in this branch
           continue;
         }
+        if (((IAST) replaced).forAll(term -> engine.evaluate(F.Expand(term)).isZero())) {
+          // the other equations hold for every value of the remaining variables, like a second
+          // copy of c^2+d^2==1 for c -> Sqrt(1-d^2): the branch itself is the solution
+          solutions.append(F.list(branch));
+          continue;
+        }
         IExpr subResult =
             solveRecursive((IASTMutable) replaced, inequationsList, numericFlag, variables, engine);
         if (subResult.isList() && subResult.argSize() == 0) {
@@ -1645,7 +1735,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           IExpr branchValue = value.replaceAll(listOfRules);
           if (branchValue.isPresent()) {
             branchValue = S.Simplify.of(engine, branchValue);
-          } else if (value.isFree(f -> vars.contains(f), true)) {
+          } else if (value.isFree(f -> vars.contains(f), true)
+              || isFreeOfBoundVariables(value, variable, listOfRules)) {
             branchValue = value;
           } else {
             return F.NIL;
@@ -2509,7 +2600,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       } else {
         IExpr val = rule.arg2();
         if (!val.isConditionalExpression()) {
-          IExpr eval = engine.evaluate(F.IntervalMemberQ(intervalData, val));
+          // a complex candidate of the polynomial, like (-1)^(2/3)*5^(1/3), has no order
+          IExpr eval = engine.evalQuiet(F.IntervalMemberQ(intervalData, val));
           if (eval.isTrue()) {
             subResultList.append(rule);
             return filterSingleSolutionRecursive(oldResultList, oldIndex + 1, subResultList,
@@ -3396,6 +3488,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           IExpr inDomain = checkDomain(result, domain, maxRoots);
           if (variables.argSize() == 1 && ast.arg1().isEqual()) {
             inDomain = withoutSingularMembers(inDomain, ast.arg1(), variables.arg1(), engine);
+            inDomain = withoutExtraneousRoots(inDomain, ast.arg1(), variables.arg1(), engine);
           }
           if (!numericFlag && domain == S.Reals && termsEqualZeroList.argSize() == 1
               && variables.argSize() == 1 && inequationsList.isEmpty()
@@ -4122,8 +4215,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * The real solutions of one polynomial equation with rational coefficients, if the solutions
    * in radicals do not show all of them: a root which is real but written with roots of complex
    * numbers is not recognized as real and was dropped. The number of real roots is known from
-   * their isolation; if fewer solutions are left, the real roots are returned as
-   * <code>Root</code> objects.
+   * their isolation; if fewer solutions are left, the missing real roots are appended as
+   * <code>Root</code> objects in increasing order, after the solutions found.
    */
   private static IExpr withAllRealRoots(IExpr solutions, IExpr polynomial, IExpr variable,
       int maxRoots, EvalEngine engine) {
@@ -4131,16 +4224,50 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         || !polynomial.isPolynomial(F.list(variable))) {
       return solutions;
     }
-    double[] real = RootsFunctions.isolatedRealRoots(polynomial, (ISymbol) variable, engine);
-    if (real == null || real.length <= solutions.argSize()) {
+    // the distinct roots are the roots of the square-free part; a repeated root may already be
+    // listed more than once in the solutions, and is repeated by its multiplicity afterwards
+    final IExpr squareFree = engine.evalQuiet(F.Together(F.Expand(F.PolynomialQuotient(polynomial,
+        F.PolynomialGCD(polynomial, F.D(polynomial, variable)), variable))));
+    if (!squareFree.isPolynomial(F.list(variable))) {
       return solutions;
     }
-    IAST roots = RootsFunctions.realRootsExact(polynomial, variable, engine);
+    double[] real = RootsFunctions.isolatedRealRoots(squareFree, (ISymbol) variable, engine);
+    Set<IExpr> distinct = new HashSet<IExpr>();
+    ((IAST) solutions).forEach(solution -> distinct.add(solution));
+    if (real == null || real.length <= distinct.size()) {
+      return solutions;
+    }
+    IAST roots = RootsFunctions.realRootsExact(squareFree, variable, engine);
     if (roots.isNIL() || roots.argSize() != real.length) {
       return solutions;
     }
-    return F.mapRange(1, (int) Math.min((long) roots.size(), (long) maxRoots + 1),
-        i -> F.list(F.Rule(variable, roots.get(i))));
+    // a solution found stands for the isolated root nearest to its value
+    boolean[] found = new boolean[real.length];
+    for (IExpr solution : (IAST) solutions) {
+      if (!solution.isList1() || !solution.first().isRuleAST()) {
+        return solutions;
+      }
+      IExpr value = engine.evalN(solution.first().second());
+      if (!value.isReal()) {
+        return solutions;
+      }
+      double x = value.evalf();
+      int nearest = 0;
+      for (int i = 1; i < real.length; i++) {
+        if (Math.abs(real[i] - x) < Math.abs(real[nearest] - x)) {
+          nearest = i;
+        }
+      }
+      found[nearest] = true;
+    }
+    IASTAppendable result = F.ListAlloc(real.length);
+    result.appendArgs((IAST) solutions);
+    for (int i = 0; i < real.length && result.argSize() < maxRoots; i++) {
+      if (!found[i]) {
+        result.append(F.list(F.Rule(variable, roots.get(i + 1))));
+      }
+    }
+    return result;
   }
 
   /**
@@ -4677,6 +4804,88 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Remove the numeric solutions which do not solve the equation as it was given. Squaring out a
+   * root of the variable, as in <code>2*x == Sqrt(1+x^2)</code>, adds the roots of
+   * <code>-2*x == Sqrt(1+x^2)</code>; such a root leaves a residual far from 0 in the original
+   * equation.
+   */
+  private static IExpr withoutExtraneousRoots(IExpr solutions, IExpr equation, IExpr x,
+      EvalEngine engine) {
+    if (!solutions.isListOfLists() || !equation.isEqual() || !equation.isAST2()) {
+      return solutions;
+    }
+    IExpr difference = F.Subtract(equation.first(), equation.second());
+    if (difference.isFree(e -> ((e.isPower() && !e.exponent().isInteger())
+        || isInverseFunctionWithRange(e)) && !e.isFree(x, true), true)) {
+      return solutions;
+    }
+    IASTAppendable result = F.ListAlloc(solutions.size());
+    for (IExpr solution : (IAST) solutions) {
+      if (solution.isList1() && solution.first().isRuleAST()
+          && solution.first().first().equals(x) && isExtraneousRoot(equation, difference, x,
+              solution.first().second(), engine)) {
+        continue;
+      }
+      result.append(solution);
+    }
+    return result;
+  }
+
+  /**
+   * Test if <code>expr</code> is a call of an inverse function whose values cover a strip of the
+   * complex plane only: <code>ArcCosh(z) == -2</code> has no solution, although the inverse
+   * <code>Cosh(-2)</code> exists.
+   */
+  private static boolean isInverseFunctionWithRange(IExpr expr) {
+    return expr.isAST1() && expr.isFunctionID(ID.ArcSin, ID.ArcCos, ID.ArcTan, ID.ArcCot,
+        ID.ArcSec, ID.ArcCsc, ID.ArcSinh, ID.ArcCosh, ID.ArcTanh, ID.ArcCoth, ID.ArcSech,
+        ID.ArcCsch, ID.Log);
+  }
+
+  /** Test if the numeric <code>value</code> leaves a residual clearly not 0 in the equation. */
+  private static boolean isExtraneousRoot(IExpr equation, IExpr difference, IExpr x, IExpr value,
+      EvalEngine engine) {
+    if (!value.isNumericFunction(true)) {
+      return false;
+    }
+    // N with 30 digits sets the digits printed
+    final int figures = engine.getSignificantFigures();
+    try {
+      IExpr residual = engine.evalQuiet(F.N(F.subst(difference, x, value), F.ZZ(30)));
+      IExpr scale = engine.evalQuiet(F.N(F.Plus(F.C1, F.Abs(F.subst(equation.first(), x, value)),
+          F.Abs(F.subst(equation.second(), x, value))), F.ZZ(30)));
+      if (!residual.isNumber() || !scale.isReal()) {
+        return false;
+      }
+      double size = ((INumber) residual).complexNumValue().dabs();
+      return Double.isFinite(size) && size > residualTolerance(difference, x, value, engine)
+          * scale.evalf();
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return false;
+    } finally {
+      engine.setSignificantFigures(figures);
+    }
+  }
+
+  /**
+   * The relative residual which an exact root is allowed to leave: an exact equation and value are
+   * evaluated with 30 digits, an inexact one has the accuracy of half of its precision.
+   */
+  private static double residualTolerance(IExpr difference, IExpr x, IExpr value,
+      EvalEngine engine) {
+    IExpr precision = engine.evalQuiet(F.unaryAST1(S.Precision, F.List(difference, value)));
+    if (precision.isInfinity()) {
+      return 1.0e-20;
+    }
+    if (precision.isReal()) {
+      return Math.max(1.0e-20, Math.pow(10.0, -precision.evalf() / 2.0));
+    }
+    // machine precision
+    return 1.0e-6;
+  }
+
+  /**
    * The families <code>ConditionalExpression(a+b*C(k), C(k)&isin;Integers)</code> of solutions of
    * <code>equation</code> without the members at which a denominator of the equation vanishes:
    * <code>(x-3)*Sin(x)/x==0</code> has the family <code>2*Pi*C(1)</code> with
@@ -4690,14 +4899,18 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     IExpr denominator = engine.evalQuiet(
         F.Denominator(F.Together(F.Subtract(equation.first(), equation.second()))));
-    if (denominator.isFree(x) || !denominator.isPolynomial(x)) {
+    if (denominator.isFree(x)) {
       return solutions;
     }
-    IExpr singular = engine.evalQuiet(F.Solve(F.Equal(denominator, F.C0), x));
+    // the poles of a periodic denominator, like 1+Cos(y), come as families
+    IExpr singular = denominator.isPolynomial(x)
+        ? engine.evalQuiet(F.Solve(F.Equal(denominator, F.C0), x))
+        : TimeLimits.callOrNil(engine,
+            () -> engine.evalQuiet(F.Solve(F.Equal(denominator, F.C0), x)), 2000L);
     if (!singular.isListOfLists()) {
       return solutions;
     }
-    IASTMutable result = ((IAST) solutions).copy();
+    IASTAppendable result = ((IAST) solutions).copyAppendable();
     for (int i = 1; i < result.size(); i++) {
       IExpr solution = result.get(i);
       if (!solution.isList1() || !solution.first().isRuleAST()
@@ -4713,12 +4926,28 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       IExpr parameter = family.second().first();
       IASTAppendable condition = F.And();
       condition.append(family.second());
+      boolean singularFamily = false;
       for (IExpr point : (IAST) singular) {
         IExpr x0 = point.first().second();
+        if (x0.isConditionalExpression()) {
+          // a family of poles: a solution family with the same period and an offset by a multiple
+          // of it is singular as a whole, like Pi+2*Pi*C(1) for Sin(y)/(1+Cos(y)) == 1
+          IExpr[] pole = familyCoefficients(x0, engine);
+          if (pole != null && engine.evalQuiet(F.Subtract(pole[1], ab[1])).isZero()
+              && engine.evalQuiet(F.Divide(F.Subtract(pole[0], ab[0]), ab[1])).isInteger()) {
+            singularFamily = true;
+            break;
+          }
+          continue;
+        }
         IExpr m = engine.evalQuiet(F.Divide(F.Subtract(x0, ab[0]), ab[1]));
         if (m.isInteger()) {
           condition.append(F.Unequal(parameter, m));
         }
+      }
+      if (singularFamily) {
+        result.remove(i--);
+        continue;
       }
       if (condition.argSize() > 1) {
         result.set(i, F.list(

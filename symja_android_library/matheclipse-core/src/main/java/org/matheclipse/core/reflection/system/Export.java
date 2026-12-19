@@ -109,7 +109,9 @@ public class Export extends AbstractEvaluator {
           }
         } catch (RuntimeException rex) {
           Errors.rethrowsInterruptException(rex);
-          rex.printStackTrace();
+          if (Config.SHOW_STACKTRACE) {
+            rex.printStackTrace();
+          }
         }
       }
 

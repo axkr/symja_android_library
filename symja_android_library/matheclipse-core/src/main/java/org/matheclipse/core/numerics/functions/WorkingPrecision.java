@@ -1,10 +1,8 @@
 package org.matheclipse.core.numerics.functions;
 
-import java.math.RoundingMode;
 import java.util.function.Function;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.matheclipse.core.eval.Errors;
@@ -16,10 +14,13 @@ import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInexactNumber;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -69,6 +70,51 @@ public final class WorkingPrecision {
   }
 
   /**
+   * The digits of an apfloat computation with the arguments <code>args</code>: like
+   * {@link #digits(boolean, EvalEngine)}, but outside of an arbitrary precision evaluation the
+   * lowest precision of the arbitrary precision arguments - a 45 digit argument is answered with 45
+   * digits also where the engine works at machine precision, as in a function called by a numeric
+   * search.
+   */
+  public static int digits(boolean arbitrary, EvalEngine engine, IExpr... args) {
+    if (!arbitrary || engine.isArbitraryMode()) {
+      return digits(arbitrary, engine);
+    }
+    long lowest = Long.MAX_VALUE;
+    for (IExpr arg : args) {
+      lowest = Math.min(lowest, argumentPrecision(arg));
+    }
+    if (lowest == Long.MAX_VALUE) {
+      return digits(arbitrary, engine);
+    }
+    return (int) Math.max(lowest, ParserConfig.MACHINE_PRECISION + 1);
+  }
+
+  /**
+   * The precision of an arbitrary precision number, or of the lowest one in a list;
+   * <code>Long.MAX_VALUE</code> for other expressions.
+   */
+  private static long argumentPrecision(IExpr arg) {
+    if (arg.isList()) {
+      long lowest = Long.MAX_VALUE;
+      for (IExpr element : (IAST) arg) {
+        lowest = Math.min(lowest, argumentPrecision(element));
+      }
+      return lowest;
+    }
+    if (!arg.isArbitraryPrecisionNumber() || arg.isZero()) {
+      return Long.MAX_VALUE;
+    }
+    try {
+      long precision = arg instanceof IComplexNum ? ((IComplexNum) arg).precision()
+          : arg instanceof INum ? ((INum) arg).precision() : Long.MAX_VALUE;
+      return precision >= Integer.MAX_VALUE ? Long.MAX_VALUE : precision;
+    } catch (RuntimeException rex) {
+      return Long.MAX_VALUE;
+    }
+  }
+
+  /**
    * The number as apfloat takes it: a nonzero part with <code>digits</code> digits. A machine number
    * is the binary number it is, see {@link ApfloatNum#apfloatOf(double, long)}.
    */
@@ -82,11 +128,7 @@ public final class WorkingPrecision {
           ApfloatNum.apfloatOf(c.getImaginaryPart(), digits));
     }
     Apcomplex value = ((INumber) z).apcomplexValue();
-    return new Apcomplex(precision(value.real(), digits), precision(value.imag(), digits));
-  }
-
-  private static Apfloat precision(Apfloat x, int digits) {
-    return x.signum() == 0 ? x : x.precision(digits);
+    return new Apcomplex(ApfloatNumbers.withPrecision(value.real(), digits), ApfloatNumbers.withPrecision(value.imag(), digits));
   }
 
   /**
@@ -96,16 +138,11 @@ public final class WorkingPrecision {
    */
   public static IExpr round(Apcomplex value, long precision) {
     precision = Math.min(value.precision(), precision);
-    Apfloat re = round(value.real(), precision);
+    Apfloat re = ApfloatNumbers.roundHalfEven(value.real(), precision);
     if (value.imag().signum() == 0) {
       return F.num(re);
     }
-    return F.complexNum(new Apcomplex(re, round(value.imag(), precision)));
-  }
-
-  private static Apfloat round(Apfloat x, long precision) {
-    return x.signum() == 0 || x.precision() <= precision ? x
-        : ApfloatMath.roundToPrecision(x, precision, RoundingMode.HALF_EVEN);
+    return F.complexNum(new Apcomplex(re, ApfloatNumbers.roundHalfEven(value.imag(), precision)));
   }
 
   /**

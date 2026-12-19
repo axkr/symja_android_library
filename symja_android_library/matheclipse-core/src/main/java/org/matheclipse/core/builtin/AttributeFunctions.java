@@ -88,20 +88,40 @@ public class AttributeFunctions {
           Errors.printMessage(builtinSymbol, "setps", F.list(leftHandSide.first()), engine);
           return rightHandSide;
         }
-        if (rightHandSide.isEmptyList() && leftHandSide.first().isSymbol()) {
-          ISymbol sym = (ISymbol) leftHandSide.first();
-          if (sym.hasProtectedAttribute()) {
-            // Tag `1` in `2` is Protected.
-            Errors.printMessage(S.ClearAttributes, "write", F.list(sym, leftHandSide),
-                EvalEngine.get());
-            throw new FailedException();
-          }
-          sym.clearAttributes(ISymbol.ALL_ATTRIBUTES);
+        ISymbol sym = (ISymbol) leftHandSide.first();
+        if ((sym.getAttributes() & ISymbol.LOCKED) == ISymbol.LOCKED) {
+          // Symbol `1` is locked.
+          Errors.printMessage(S.Attributes, "locked", F.list(sym), engine);
+          return rightHandSide;
         }
-        IExpr temp = engine.evaluate(F.SetAttributes(leftHandSide.first(), rightHandSide));
+        if (sym.hasProtectedAttribute() && !(Config.UNPROTECT_ALLOWED && !Config.SHARED_JVM)) {
+          // where Unprotect is not allowed the attributes of a protected symbol stay
+          // Tag `1` in `2` is Protected.
+          Errors.printMessage(S.ClearAttributes, "write", F.list(sym, leftHandSide), engine);
+          throw new FailedException();
+        }
+        IAST attributeList = rightHandSide.makeList();
+        for (IExpr attribute : attributeList) {
+          if (attribute.isSymbol() && Attribute.of((ISymbol) attribute) == null) {
+            // `1` is not a known attribute.
+            Errors.printMessage(S.Attributes, "attnf", F.List(attribute), engine);
+            return rightHandSide;
+          }
+        }
+        // the new list replaces all attributes, Protected included
+        final int oldAttributes = sym.getAttributes();
+        sym.clearAttributes(ISymbol.ALL_ATTRIBUTES);
+        IExpr temp;
+        try {
+          temp = engine.evaluate(F.SetAttributes(sym, rightHandSide));
+        } catch (RuntimeException rex) {
+          sym.setAttributes(oldAttributes);
+          throw rex;
+        }
         if (temp == S.Null) {
           return rightHandSide;
         }
+        sym.setAttributes(oldAttributes);
       }
       return F.NIL;
     }
@@ -445,11 +465,8 @@ public class AttributeFunctions {
      * @param attribute
      */
     private static boolean addAttributes(final ISymbol sym, ISymbol attribute) {
-      if (sym.hasProtectedAttribute()) {
-        Errors.printMessage(S.SetAttributes, "write", F.list(sym, F.Attributes(sym)),
-            EvalEngine.get());
-        throw new FailedException();
-      }
+      // the caller tested the symbol for Protected before the first attribute: Protected in the
+      // list doesn't block the attributes after it
       Attribute known = Attribute.of(attribute);
       if (known == null) {
         // the caller reports "attnf"

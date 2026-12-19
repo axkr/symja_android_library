@@ -791,7 +791,8 @@ public class ResidueNTheory {
    */
   private static BigInteger discreteLogPollardRho(BigInteger n, BigInteger a, BigInteger b,
       BigInteger order, int retries) {
-    java.util.Random random = java.util.concurrent.ThreadLocalRandom.current();
+    // seeded with the operands: the same input takes the same walk and the same time
+    java.util.Random random = new java.util.Random(31L * n.hashCode() + a.hashCode());
     final long maxSteps = order.bitLength() < 63 ? order.longValue() : Long.MAX_VALUE;
     for (int i = 0; i < retries; i++) {
       // state: {x, exponent of b, exponent of a}

@@ -14,7 +14,15 @@ import org.matheclipse.parser.client.Parser;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.ast.ASTNode;
 
-public class GetTestSingleRunJUnit {
+/**
+ * Loads a package in the syntax with square brackets. The symbol table is built once per JVM, so this
+ * class runs in a JVM of its own, see the <code>pom.xml</code> of this module.
+ */
+public class GetPackageMathematicaSyntaxTest {
+
+  static {
+    ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS = false;
+  }
 
   private static final String VECTOR_ANALYSIS = "(* ::Package:: *)\n" + "\n"
       + "(* :Title: Three-Dimensional Vector Analysis *)\n" + "\n" + "(* :Summary:\n"

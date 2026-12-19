@@ -204,7 +204,7 @@ public class Import extends AbstractEvaluator {
           }
         case TABLE:
           reader = new FileReader(file);
-          return Convert.fromCSV(reader);
+          return Convert.fromTable(reader);
         case RAWJSON:
           return jsonImport(jsonSource(fileName, file, dataFile, engine), true);
         case XML:

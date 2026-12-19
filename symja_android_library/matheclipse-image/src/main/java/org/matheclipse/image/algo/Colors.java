@@ -55,7 +55,8 @@ public final class Colors {
         return rgba == null ? null
             : new float[] {(float) rgba[0], (float) rgba[1], (float) rgba[2], (float) rgba[3]};
       }
-      if (head == S.XYZColor || head == S.LABColor || head == S.LCHColor) {
+      if (head == S.XYZColor || head == S.LABColor || head == S.LCHColor
+          || head == S.LUVColor) {
         double[] rgba = toRgbaDouble(ast);
         return rgba == null ? null
             : new float[] {(float) rgba[0], (float) rgba[1], (float) rgba[2], (float) rgba[3]};
@@ -117,6 +118,19 @@ public final class Colors {
       }
       return result;
     }
+    if (expr.isAST(S.Hue) && expr.argSize() != 2 && expr.argSize() <= 4) {
+      // Hue(h) or Hue(h, s, b) with an optional alpha
+      IAST ast = (IAST) expr;
+      double[] hsba = {0.0, 1.0, 1.0, 1.0};
+      for (int i = 1; i <= ast.argSize(); i++) {
+        hsba[i - 1] = ast.get(i).evalfNaN();
+        if (Double.isNaN(hsba[i - 1])) {
+          return null;
+        }
+      }
+      double[] rgb = hsbToRgb(hsba[0], hsba[1], hsba[2]);
+      return new double[] {rgb[0], rgb[1], rgb[2], hsba[3]};
+    }
     if (expr.isAST(S.CMYKColor)) {
       // CMYKColor(c, m, y) has no black; a fifth channel is the alpha
       IAST ast = (IAST) expr;
@@ -135,7 +149,8 @@ public final class Colors {
       return new double[] {(1.0 - cmyka[0]) * (1.0 - k), (1.0 - cmyka[1]) * (1.0 - k),
           (1.0 - cmyka[2]) * (1.0 - k), cmyka[4]};
     }
-    if (expr.isAST(S.XYZColor) || expr.isAST(S.LABColor) || expr.isAST(S.LCHColor)) {
+    if (expr.isAST(S.XYZColor) || expr.isAST(S.LABColor) || expr.isAST(S.LCHColor)
+        || expr.isAST(S.LUVColor)) {
       double[] xyza = toXyzaDouble(expr);
       if (xyza == null) {
         return null;
@@ -174,7 +189,8 @@ public final class Colors {
    *         colour
    */
   public static double[] toXyzaDouble(IExpr expr) {
-    if (expr.isAST(S.XYZColor) || expr.isAST(S.LABColor) || expr.isAST(S.LCHColor)) {
+    if (expr.isAST(S.XYZColor) || expr.isAST(S.LABColor) || expr.isAST(S.LCHColor)
+        || expr.isAST(S.LUVColor)) {
       double[] channels = channelsWithAlpha((IAST) expr);
       if (channels == null) {
         return null;
@@ -185,6 +201,8 @@ public final class Colors {
         xyz = ColorUtil.labToXyz(lab[0], lab[1], lab[2]);
       } else if (expr.isAST(S.LABColor)) {
         xyz = ColorUtil.labToXyz(channels[0], channels[1], channels[2]);
+      } else if (expr.isAST(S.LUVColor)) {
+        xyz = luvToXyz(channels[0], channels[1], channels[2]);
       }
       return new double[] {xyz[0], xyz[1], xyz[2], channels[3]};
     }
@@ -238,28 +256,99 @@ public final class Colors {
 
   /** Hue, saturation, brightness to RGB. */
   public static float[] hsbToRgb(float[] hsb) {
-    // the channels as they are, not rounded to bytes first: Hue(0.75) is RGBColor(0.5, 0, 1)
-    double h6 = (hsb[0] - Math.floor(hsb[0])) * 6.0;
+    double[] rgb = hsbToRgb(hsb[0], hsb[1], hsb[2]);
+    return new float[] {(float) rgb[0], (float) rgb[1], (float) rgb[2]};
+  }
+
+  /**
+   * Hue, saturation and brightness of a colour, each in <code>0.0 ... 1.0</code>, from the
+   * channels in machine doubles, not rounded to bytes.
+   */
+  public static double[] rgbToHsb(double r, double g, double b) {
+    double max = Math.max(r, Math.max(g, b));
+    double min = Math.min(r, Math.min(g, b));
+    double range = max - min;
+    double saturation = max > 0.0 ? range / max : 0.0;
+    double hue = 0.0;
+    if (range > 0.0) {
+      if (r == max) {
+        hue = (g - b) / range;
+      } else if (g == max) {
+        hue = 2.0 + (b - r) / range;
+      } else {
+        hue = 4.0 + (r - g) / range;
+      }
+      hue /= 6.0;
+      if (hue < 0.0) {
+        hue += 1.0;
+      }
+    }
+    return new double[] {hue, saturation, max};
+  }
+
+  /**
+   * The red, green and blue of a hue, saturation and brightness, the channels as they are, not
+   * rounded to bytes: <code>Hue(0.75)</code> is <code>RGBColor(0.5, 0, 1)</code>.
+   */
+  public static double[] hsbToRgb(double hue, double saturation, double brightness) {
+    double h6 = (hue - Math.floor(hue)) * 6.0;
     int sector = (int) Math.floor(h6);
     double f = h6 - sector;
-    double bri = hsb[2];
-    double p = bri * (1.0 - hsb[1]);
-    double q = bri * (1.0 - hsb[1] * f);
-    double t = bri * (1.0 - hsb[1] * (1.0 - f));
+    double p = brightness * (1.0 - saturation);
+    double q = brightness * (1.0 - saturation * f);
+    double t = brightness * (1.0 - saturation * (1.0 - f));
     switch (sector % 6) {
       case 0:
-        return new float[] {(float) bri, (float) t, (float) p};
+        return new double[] {brightness, t, p};
       case 1:
-        return new float[] {(float) q, (float) bri, (float) p};
+        return new double[] {q, brightness, p};
       case 2:
-        return new float[] {(float) p, (float) bri, (float) t};
+        return new double[] {p, brightness, t};
       case 3:
-        return new float[] {(float) p, (float) q, (float) bri};
+        return new double[] {p, q, brightness};
       case 4:
-        return new float[] {(float) t, (float) p, (float) bri};
+        return new double[] {t, p, brightness};
       default:
-        return new float[] {(float) bri, (float) p, (float) q};
+        return new double[] {brightness, p, q};
     }
+  }
+
+  /** The white point of the XYZ coordinates: the XYZ coordinates of RGB white, D50. */
+  private static final double[] WHITE = ColorUtil.rgbToXyz(1.0, 1.0, 1.0);
+
+  /**
+   * CIE XYZ to CIE L*u*v*, both relative to the white point D50, with the lightness in
+   * <code>0.0 ... 1.0</code> and u*, v* divided by 100 alike, as for <code>LABColor</code>.
+   */
+  public static double[] xyzToLuv(double x, double y, double z) {
+    double yr = y / WHITE[1];
+    double l = yr > 216.0 / 24389.0 ? 116.0 * Math.cbrt(yr) - 16.0 : 24389.0 / 27.0 * yr;
+    double d = x + 15.0 * y + 3.0 * z;
+    if (d == 0.0 || l == 0.0) {
+      return new double[] {l / 100.0, 0.0, 0.0};
+    }
+    double dw = WHITE[0] + 15.0 * WHITE[1] + 3.0 * WHITE[2];
+    double u = 13.0 * l * (4.0 * x / d - 4.0 * WHITE[0] / dw);
+    double v = 13.0 * l * (9.0 * y / d - 9.0 * WHITE[1] / dw);
+    return new double[] {l / 100.0, u / 100.0, v / 100.0};
+  }
+
+  /** The inverse of {@link #xyzToLuv(double, double, double)}. */
+  public static double[] luvToXyz(double l, double u, double v) {
+    double lightness = 100.0 * l;
+    if (lightness <= 0.0) {
+      return new double[] {0.0, 0.0, 0.0};
+    }
+    double dw = WHITE[0] + 15.0 * WHITE[1] + 3.0 * WHITE[2];
+    double up = 100.0 * u / (13.0 * lightness) + 4.0 * WHITE[0] / dw;
+    double vp = 100.0 * v / (13.0 * lightness) + 9.0 * WHITE[1] / dw;
+    double y = WHITE[1] * (lightness > 8.0 //
+        ? Math.pow((lightness + 16.0) / 116.0, 3) : lightness * 27.0 / 24389.0);
+    if (vp == 0.0) {
+      return new double[] {0.0, y, 0.0};
+    }
+    return new double[] {y * 9.0 * up / (4.0 * vp), y,
+        y * (12.0 - 3.0 * up - 20.0 * vp) / (4.0 * vp)};
   }
 
   /** RGB to cyan, magenta, yellow, black. */

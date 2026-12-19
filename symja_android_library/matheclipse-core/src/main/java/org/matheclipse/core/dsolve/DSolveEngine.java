@@ -163,7 +163,7 @@ public final class DSolveEngine {
 
   /**
    * Whether the conditions, with a solution substituted into them, hold: every <code>Equal</code>
-   * evaluates to <code>True</code> and every other entry is zero.
+   * evaluates to <code>True</code>, every other entry is zero or <code>True</code>.
    */
   public static boolean conditionsHold(IAST evaluatedBCs, EvalEngine engine) {
     return DSolveUtil.conditionsHold(evaluatedBCs, engine);

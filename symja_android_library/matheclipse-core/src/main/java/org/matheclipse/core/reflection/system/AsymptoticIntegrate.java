@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -12,6 +14,9 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 
 public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
+
+  /** The time for the exact integral and its series. */
+  private static final long EXACT_INTEGRAL_MILLIS = 5000;
 
   public AsymptoticIntegrate() {}
 
@@ -75,14 +80,20 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
     // Try computing the exact integral first. The order is applied strictly to the
     // resulting expression based on the boundary rule above.
     // ==============================================================================
-    IExpr exactIntegral = engine.evaluate(F.Integrate(integrand, integrateSpec));
-
-    if (exactIntegral.isPresent() && !exactIntegral.isAST(S.Integrate)) {
-      IExpr seriesRes = engine.evaluate(F.Series(exactIntegral, seriesSpec));
-
-      if (seriesRes.isPresent() && !seriesRes.isAST(S.Series)) {
-        return engine.evaluate(seriesRes.normal(false));
+    // The exact integral may be too large to expand, like the one of ArcTan(3*x)*Sqrt(2+x); then
+    // the strategy below takes over
+    IExpr exactSeries = TimeLimits.callOrNil(engine, () -> {
+      IExpr exactIntegral = engine.evaluate(F.Integrate(integrand, integrateSpec));
+      if (exactIntegral.isPresent() && !exactIntegral.isAST(S.Integrate)) {
+        IExpr seriesRes = engine.evaluate(F.Series(exactIntegral, seriesSpec));
+        if (seriesRes.isPresent() && !seriesRes.isAST(S.Series)) {
+          return engine.evaluate(seriesRes.normal(false));
+        }
       }
+      return F.NIL;
+    }, EXACT_INTEGRAL_MILLIS);
+    if (exactSeries.isPresent()) {
+      return exactSeries;
     }
 
     // ==============================================================================
@@ -90,8 +101,20 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
     // Invoked if Exact Integration fails. We compute the asymptotic expansion of
     // the integrand first, integrate, and then enforce the target order limit.
     // ==============================================================================
-    IExpr integrandExpansionVar = asympVar;
-    IAST integrandSeriesSpec = F.List(integrandExpansionVar, asympPoint, F.ZZ(order));
+    return termByTermIntegral(integrand, integrateSpec, asympVar, asympPoint, order, seriesSpec,
+        engine);
+  }
+
+  /**
+   * The integral of the series of the <code>integrand</code> to the given <code>order</code>,
+   * truncated by <code>seriesSpec</code>.
+   *
+   * @return {@link F#NIL} if the series or its integral isn't found
+   */
+  @AllowNIL
+  private static IExpr termByTermIntegral(IExpr integrand, IExpr integrateSpec, IExpr asympVar,
+      IExpr asympPoint, int order, IAST seriesSpec, EvalEngine engine) {
+    IAST integrandSeriesSpec = F.List(asympVar, asympPoint, F.ZZ(order));
     IExpr expandedIntegrand = engine.evaluate(F.Series(integrand, integrandSeriesSpec));
 
     if (expandedIntegrand.isPresent() && !expandedIntegrand.isAST(S.Series)) {
@@ -106,7 +129,6 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
         }
       }
     }
-
     return F.NIL;
   }
 

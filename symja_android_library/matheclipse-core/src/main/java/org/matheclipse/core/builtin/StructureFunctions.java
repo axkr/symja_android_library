@@ -1257,9 +1257,26 @@ public class StructureFunctions {
         // The function `1` does not currently support traversal of NumericArray objects.
         return Errors.printMessage(S.Map, "bnadis", F.list(S.Map), engine);
       }
-      if (argSize == 2 && !includeHeads) {
-        if (arg2.isSparseArray()) {
-          return ((ISparseArray) arg2).map(x -> F.unaryAST1(arg1, x));
+      if (arg2.isSparseArray() && !includeHeads) {
+        ISparseArray sparse = (ISparseArray) arg2;
+        int rank = sparse.getDimension().length;
+        if (argSize == 2) {
+          if (rank == 1) {
+            return sparse.map(x -> F.unaryAST1(arg1, x));
+          }
+          // the parts of a sparse array of a higher rank are its rows
+          return sparse.parts().map(x -> F.unaryAST1(arg1, x));
+        }
+        IExpr levelSpec = ast.get(argSize);
+        if (levelSpec.isList1()) {
+          int level = levelSpec.first().toIntDefault();
+          if (level == rank) {
+            // the level of the elements keeps the sparse structure
+            return sparse.map(x -> F.unaryAST1(arg1, x));
+          }
+          if (level == 1) {
+            return sparse.parts().map(x -> F.unaryAST1(arg1, x));
+          }
         }
       }
       VisitorLevelSpecification level;
