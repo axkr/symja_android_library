@@ -82,7 +82,7 @@ public final class EntityStoreData {
     for (int i = 1; i < declared.size(); i++) {
       names.append(declared.getRule(i).first());
     }
-    IAST added = appendEntityProperties(data, names).copyFrom(declared.argSize() + 1);
+    IAST added = appendEntityProperties(data, names).subList(declared.argSize() + 1);
     if (added.argSize() == 0) {
       return data;
     }

@@ -48,7 +48,7 @@ public class PrimeZetaP extends AbstractFunctionEvaluator {
       final boolean arbitrary = arg.isArbitraryPrecisionNumber();
       Complex c = arg.evalfc();
       if (c.getReal() > 1.0 && (arbitrary || (c.getReal() >= 3.0 && Math.abs(c.getImaginary()) <= 5.0))) {
-        final int digits = WorkingPrecision.digits(arbitrary, engine);
+        final int digits = WorkingPrecision.digits(arbitrary, engine, arg);
         try {
           Apcomplex value = ApcomplexZetaMath
               .primeZeta(WorkingPrecision.apcomplex(arg, digits));

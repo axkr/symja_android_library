@@ -369,7 +369,8 @@ public interface ISymbol extends IExpr {
     }
     IExpr head = rightHandSide.head();
     if (head == S.CompoundExpression || head == S.Module || head == S.Block || head == S.With
-        || head == S.If || head == S.While || head == S.For || head == S.Return) {
+        || head == S.If || head == S.While || head == S.Until || head == S.For
+        || head == S.Return) {
       return !rightHandSide.isFree(S.Return, true);
     }
     return false;

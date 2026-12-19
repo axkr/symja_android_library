@@ -687,6 +687,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           if (temp.isFreeAST(S.NIntegrate)) {
             return temp;
           }
+          if (temp.isAST(S.NIntegrate)
+              && !(xList.arg2().isNumericFunction(true) && xList.arg3().isNumericFunction(true))) {
+            // a limit which isn't a number (NIntegrate reported it): the numeric integral stays,
+            // it evaluates once the limits are numbers
+            return temp;
+          }
           // NIntegrate left the integral unevaluated (and already reported why); the limits
           // themselves are a valid {x,a,b} list here, so an "ilim" message would be misleading.
           return F.NIL;

@@ -6,6 +6,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.expression.CenteredIntervalSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.IntervalSym;
@@ -27,6 +28,7 @@ public class IntervalFunctions {
   private static class Initializer {
 
     private static void init() {
+      S.CenteredInterval.setEvaluator(new CenteredInterval());
       S.Interval.setEvaluator(new Interval());
       S.IntervalComplement.setEvaluator(new IntervalComplement());
       S.ToIntervalData.setEvaluator(new ToIntervalData());
@@ -88,10 +90,29 @@ public class IntervalFunctions {
    * <a href="IntervalIntersection.md">IntervalIntersection</a>,
    * <a href="IntervalUnion.md">IntervalUnion</a>
    */
+  private static final class CenteredInterval extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST1() && ast.arg1().isInterval()) {
+        // the centered interval which covers a real interval
+        return CenteredIntervalSym.intervalToCentered(ast.arg1(), engine);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {}
+  }
+
   private static final class Interval extends AbstractEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST1() && ast.arg1().isAST(S.CenteredInterval, 3)) {
+        // the real part of a centered interval
+        return CenteredIntervalSym.centeredToInterval(ast.arg1(), true, engine);
+      }
       if (ast.hasNoFlag(Flag.BUILT_IN_EVALED)) {
         try {
           IAST result = IntervalSym.normalize(ast, engine);
@@ -229,31 +250,6 @@ public class IntervalFunctions {
    * <a href="Interval.md">Interval</a>, <a href="IntervalIntersection.md">IntervalIntersection</a>,
    * <a href="IntervalUnion.md">IntervalUnion</a>
    */
-  /**
-   * Replace the <code>CenteredInterval(c, r)</code> arguments of <code>ast</code> by their part on
-   * the real axis.
-   *
-   * @param ast the function call
-   * @param realOnly if <code>true</code> only centered intervals without imaginary extent are
-   *        converted
-   * @param engine the evaluation engine
-   * @return {@link F#NIL} if no argument was replaced
-   */
-  private static IAST centeredArgsToIntervals(final IAST ast, boolean realOnly,
-      EvalEngine engine) {
-    IASTAppendable result = F.NIL;
-    for (int i = 1; i < ast.size(); i++) {
-      IAST interval = IntervalSym.centeredToInterval(ast.get(i), realOnly, engine);
-      if (interval.isPresent()) {
-        if (result.isNIL()) {
-          result = ast.copyAppendable();
-        }
-        result.set(i, interval);
-      }
-    }
-    return result;
-  }
-
   private static final class IntervalMemberQ extends AbstractEvaluator {
 
     @Override
@@ -264,12 +260,12 @@ public class IntervalFunctions {
       if (ast.arg1().isAST(S.CenteredInterval, 3)
           || ast.arg2().isAST(S.CenteredInterval, 3)) {
         // a centered interval covers a rectangle in the complex plane
-        IExpr[] outer = IntervalSym.rectangle(ast.arg1(), engine);
-        IExpr[] inner = IntervalSym.rectangle(ast.arg2(), engine);
+        IExpr[] outer = CenteredIntervalSym.rectangle(ast.arg1(), engine);
+        IExpr[] inner = CenteredIntervalSym.rectangle(ast.arg2(), engine);
         if (outer == null || inner == null) {
           return F.NIL;
         }
-        return F.booleSymbol(IntervalSym.rectangleContains(outer, inner, engine));
+        return F.booleSymbol(CenteredIntervalSym.rectangleContains(outer, inner, engine));
       }
       if (ast.arg1().isInterval()) {
         IAST interval1 = IntervalSym.normalize((IAST) ast.arg1());
@@ -435,7 +431,7 @@ public class IntervalFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IAST centered = centeredArgsToIntervals(ast, false, engine);
+      IAST centered = CenteredIntervalSym.argsToIntervals(ast, false, engine);
       if (centered.isPresent()) {
         return centered;
       }
@@ -545,7 +541,7 @@ public class IntervalFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IAST centered = centeredArgsToIntervals(ast, true, engine);
+      IAST centered = CenteredIntervalSym.argsToIntervals(ast, true, engine);
       if (centered.isPresent()) {
         return centered;
       }

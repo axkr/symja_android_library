@@ -2,6 +2,7 @@ package org.matheclipse.core.numerics.series.dp;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.numerics.series.dp.Levin.RemainderSequence;
 import org.matheclipse.core.numerics.series.dp.SeriesAlgorithm.SeriesSolution;
 import org.matheclipse.core.numerics.series.dp.WynnEpsilon.ShanksMethod;
@@ -118,7 +119,7 @@ public final class Ensemble extends SeriesAlgorithm {
           if (!myForSequence.get(m)) {
             myExcept[m] = true;
             if (myPrint > 0) {
-              System.out.println("Disabling method " + myMethods.get(m).getName()
+              EvalEngine.get().getOutPrintStream().println("Disabling method " + myMethods.get(m).getName()
                   + " that is invalid for sequences");
             }
           }
@@ -143,7 +144,7 @@ public final class Ensemble extends SeriesAlgorithm {
         for (final SeriesAlgorithm method : myMethods) {
           line += "\t" + pad(method.getName(), PRINT_DIGITS + 5);
         }
-        System.out.println(line);
+        EvalEngine.get().getOutPrintStream().println(line);
       }
 
       // print values
@@ -161,7 +162,7 @@ public final class Ensemble extends SeriesAlgorithm {
     // test for invalid value of series or sequence
     if (!Double.isFinite(term) || !Double.isFinite(e)) {
       if (myPrint > 0) {
-        System.out.println("Aborting due to NaN at iteration " + myIndex);
+        EvalEngine.get().getOutPrintStream().println("Aborting due to NaN at iteration " + myIndex);
       }
       ++myIndex;
       return Double.NaN;
@@ -181,7 +182,7 @@ public final class Ensemble extends SeriesAlgorithm {
         if (!myExcept[m] && myForAlternating.get(m)) {
           myExcept[m] = true;
           if (myPrint > 0) {
-            System.out.println("Disabling method " + myMethods.get(m).getName()
+            EvalEngine.get().getOutPrintStream().println("Disabling method " + myMethods.get(m).getName()
                 + " because series is not alternating at iteration " + myIndex);
           }
         }
@@ -207,7 +208,7 @@ public final class Ensemble extends SeriesAlgorithm {
       // if a method produces an invalid estimate it is excluded
       if (!Double.isFinite(myEst[m])) {
         if (myPrint > 0) {
-          System.out.println("Disabling method " + method.getName()
+          EvalEngine.get().getOutPrintStream().println("Disabling method " + method.getName()
               + " due to instability at iteration " + myIndex);
         }
         myExcept[m] = true;
@@ -245,7 +246,7 @@ public final class Ensemble extends SeriesAlgorithm {
     myCheckForSequenceOnly = !series;
     final SeriesSolution result = super.limit(seq, series, extrapolateStart);
     if (myPrint > 0 && myBestMethod >= 0 && result.converged) {
-      System.out.println("Converged at iteration " + myIndex + " with method "
+      EvalEngine.get().getOutPrintStream().println("Converged at iteration " + myIndex + " with method "
           + myMethods.get(myBestMethod).getName());
     }
     return result;
@@ -267,7 +268,7 @@ public final class Ensemble extends SeriesAlgorithm {
       }
       line += "\t" + pad(str, PRINT_DIGITS);
     }
-    System.out.println(line);
+    EvalEngine.get().getOutPrintStream().println(line);
   }
 
   private static final String pad(final String str, final int len) {

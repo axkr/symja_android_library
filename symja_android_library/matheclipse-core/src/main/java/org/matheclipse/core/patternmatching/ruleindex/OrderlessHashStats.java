@@ -2,6 +2,7 @@ package org.matheclipse.core.patternmatching.ruleindex;
 
 import java.util.concurrent.atomic.LongAdder;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
 
@@ -45,8 +46,8 @@ public final class OrderlessHashStats {
   static {
     if (Config.ORDERLESS_HASH_STATISTICS) {
       Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-        System.out.println("=== OrderlessHashStats ===");
-        System.out.println(summary());
+        EvalEngine.get().getOutPrintStream().println("=== OrderlessHashStats ===");
+        EvalEngine.get().getOutPrintStream().println(summary());
       }));
     }
   }

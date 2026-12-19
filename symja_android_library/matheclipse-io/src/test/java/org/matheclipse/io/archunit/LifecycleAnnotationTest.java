@@ -25,7 +25,7 @@ import com.tngtech.archunit.lang.ArchRule;
  *
  * over a <code>&#64;BeforeEach</code> method silently gets no setup at all - neither its own method
  * nor the one it overrides. Nothing fails at that point; the tests fail later, on whatever the setup
- * would have created, which is how <code>ExportImportFunctionsJUnit</code> spent a long time
+ * would have created, which is how <code>ExportImportFunctionsTest</code> spent a long time
  * throwing <code>NullPointerException</code> on a null script engine.
  *
  * <p>

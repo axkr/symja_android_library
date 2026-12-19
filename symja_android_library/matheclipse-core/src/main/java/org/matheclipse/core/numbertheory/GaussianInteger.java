@@ -337,7 +337,7 @@ public final class GaussianInteger {
         }
       }
     }
-    return factorList(F.complex(realPart, imaginaryPart), exponents);
+    return factorList(F.CC(realPart, imaginaryPart), exponents);
   }
 
   /**

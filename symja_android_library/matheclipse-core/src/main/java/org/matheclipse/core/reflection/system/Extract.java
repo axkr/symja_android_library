@@ -53,6 +53,15 @@ public final class Extract extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(IAST ast, EvalEngine engine) {
+    if (!ast.arg1().isASTOrAssociation() && ast.arg2().isList()) {
+      // an atom has only the empty position {}, the whole expression
+      IAST positions = (IAST) ast.arg2();
+      if (positions.forAll(p -> p.isEmptyList())) {
+        IExpr atom = ast.arg1();
+        return positions.map(p -> ast.isAST3() ? F.unaryAST1(ast.arg3(), atom) : atom, 1);
+      }
+      return F.NIL;
+    }
     if (ast.arg1().isASTOrAssociation()) {
       IAST list = (IAST) ast.arg1();
       IExpr arg3 = F.NIL;

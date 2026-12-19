@@ -4,6 +4,7 @@ import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.external.apfloat.ApfloatArrays;
 
 /**
  * Newton steps for the stabilizing solution of the discrete-time algebraic Riccati equation in
@@ -104,7 +105,7 @@ public final class DiscreteRiccatiRefinement {
         for (int j = 0; j < n; j++) {
           Apcomplex c = correction[i * n + j][0];
           next[i][j] = h.add(x[i][j], c);
-          correctionNorm = max(correctionNorm, h.abs(c));
+          correctionNorm = ApfloatArrays.max(correctionNorm, h.abs(c));
         }
       }
       x = next;
@@ -133,15 +134,11 @@ public final class DiscreteRiccatiRefinement {
     return new Result(x, digits);
   }
 
-  private static Apfloat max(Apfloat u, Apfloat v) {
-    return u.compareTo(v) >= 0 ? u : v;
-  }
-
   private Apfloat maxNorm(Apcomplex[][] m) {
     Apfloat norm = Apfloat.ZERO;
     for (Apcomplex[] row : m) {
       for (Apcomplex entry : row) {
-        norm = max(norm, h.abs(entry));
+        norm = ApfloatArrays.max(norm, h.abs(entry));
       }
     }
     return norm;

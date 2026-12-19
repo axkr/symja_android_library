@@ -138,7 +138,7 @@ public class BuiltInSymbol extends Symbol implements IBuiltInSymbol {
 
   private static final class PredicateEvaluator extends AbstractPredicateEvaluator
       implements IPredicate {
-    Predicate<IExpr> predicate;
+    final Predicate<IExpr> predicate;
 
     public PredicateEvaluator(Predicate<IExpr> predicate) {
       this.predicate = predicate;

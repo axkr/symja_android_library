@@ -7,6 +7,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.AbortException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.BuiltInDummy;
@@ -1204,7 +1205,7 @@ class TeXSegmentParser {
     } catch (Exception e) {
       Errors.rethrowsInterruptException(e);
       if (Config.SHOW_STACKTRACE) {
-        System.out.println(texStr);
+        EvalEngine.get().getOutPrintStream().println(texStr);
         e.printStackTrace();
       }
       // `1`.

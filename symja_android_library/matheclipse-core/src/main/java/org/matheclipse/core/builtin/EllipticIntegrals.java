@@ -1,11 +1,7 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
-import org.matheclipse.external.apfloat.ZetaWorkaround;
-import org.matheclipse.external.apfloat.ApcomplexZetaMath;
-import org.matheclipse.external.apfloat.ApfloatRiemannSiegelMath;
 import org.apfloat.ApcomplexMath;
-import org.apfloat.ApfloatMath;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.parser.client.ParserConfig;
@@ -43,6 +39,7 @@ import org.matheclipse.core.numerics.functions.EllipticFunctionsJS;
 import org.matheclipse.core.numerics.functions.EllipticIntegralsJS;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.external.apfloat.ApcomplexEllipticMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
 
 public class EllipticIntegrals {
 
@@ -100,7 +97,7 @@ public class EllipticIntegrals {
       S.DedekindEta.setEvaluator(new NumericFunction1(ApcomplexThetaMath::dedekindEta, false));
       S.EllipticNomeQ.setEvaluator(new NumericFunction1(ApcomplexThetaMath::ellipticNomeQ, true));
       S.ModularLambda.setEvaluator(new NumericFunction1(ApcomplexThetaMath::modularLambda, false));
-      S.RiemannSiegelZ.setEvaluator(new NumericFunction1(EllipticIntegrals::riemannSiegelZ, true));
+      S.RiemannSiegelZ.setEvaluator(new NumericFunction1(ApfloatFunctions::riemannSiegelZ, true));
 
       S.WeierstrassHalfPeriods.setEvaluator(new WeierstrassHalfPeriods());
       S.WeierstrassInvariants.setEvaluator(new WeierstrassInvariants());
@@ -2299,27 +2296,6 @@ public class EllipticIntegrals {
    * </pre>
    */
   /**
-   * The Riemann-Siegel function <code>Z(t) == E^(I*RiemannSiegelTheta(t))*Zeta(1/2+I*t)</code>,
-   * with the Riemann-Siegel formula for a large real <code>t</code>.
-   */
-  private static Apcomplex riemannSiegelZ(Apcomplex t) {
-    if (t.imag().signum() == 0 && ApfloatMath.abs(t.real()).compareTo(new Apfloat(500)) > 0) {
-      try {
-        return ApfloatRiemannSiegelMath.riemannSiegelZ(t.real());
-      } catch (ArithmeticException ae) {
-        // the asymptotic formula does not reach the precision at this argument
-      }
-    }
-    final long precision = t.precision();
-    Apcomplex tw = t.precision(precision + 20);
-    Apcomplex i = new Apcomplex(Apfloat.ZERO, new Apfloat(1, precision + 20));
-    Apcomplex s = new Apfloat("0.5", precision + 20).add(i.multiply(tw));
-    Apcomplex value = ApcomplexMath.exp(i.multiply(ApcomplexZetaMath.riemannSiegelTheta(tw)))
-        .multiply(ZetaWorkaround.zeta(s));
-    return (t.imag().signum() == 0 ? new Apcomplex(value.real()) : value).precision(precision);
-  }
-
-  /**
    * A function of one number which has no symbolic evaluation: its value at machine precision or
    * at the precision of the engine by one routine.
    */
@@ -2639,8 +2615,8 @@ public class EllipticIntegrals {
       Apcomplex[] functions =
           ApcomplexThetaMath.jacobi(WorkingPrecision.apcomplex(z, digits),
               WorkingPrecision.apcomplex(m, digits));
-      Apcomplex value = jacobiPart(kind.charAt(0), functions)
-          .divide(jacobiPart(kind.charAt(1), functions));
+      Apcomplex value = ApfloatFunctions.jacobiPart(kind.charAt(0), functions)
+          .divide(ApfloatFunctions.jacobiPart(kind.charAt(1), functions));
       // real for a real argument and a real parameter
       if (value.imag().signum() == 0 || (z.isReal() && m.isReal())) {
         return F.num(value.real());
@@ -2649,19 +2625,6 @@ public class EllipticIntegrals {
     } catch (ArithmeticException | ApfloatRuntimeException ex) {
       Errors.rethrowsInterruptException(ex);
       return F.NIL;
-    }
-  }
-
-  private static Apcomplex jacobiPart(char letter, Apcomplex[] functions) {
-    switch (letter) {
-      case 'S':
-        return functions[0];
-      case 'C':
-        return functions[1];
-      case 'D':
-        return functions[2];
-      default:
-        return new Apfloat(1, functions[0].precision());
     }
   }
 
@@ -3458,7 +3421,7 @@ public class EllipticIntegrals {
    */
   private static @AllowNIL IExpr weierstrassArbitrary(IExpr u, IExpr g2, IExpr g3, boolean derivative,
       EvalEngine engine) {
-    final int digits = (int) engine.getNumericPrecision();
+    final int digits = WorkingPrecision.digits(true, engine, u, g2, g3);
     try {
       Apcomplex[] e = weierstrassRoots(g2, g3, digits);
       if (e == null) {

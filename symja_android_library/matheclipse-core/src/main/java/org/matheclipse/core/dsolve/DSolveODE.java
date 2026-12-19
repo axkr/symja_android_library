@@ -4590,7 +4590,8 @@ final class DSolveODE {
       IExpr divisor = engine.evaluate(F.Subtract(r, roots.get(i)));
       while (total < n) {
         IExpr rest = engine.evaluate(F.PolynomialRemainder(remaining, divisor, r));
-        if (!isVanishing(rest, engine)) {
+        if (!isVanishing(rest, engine)
+            && !isRoundingResidual(rest, remaining, roots.get(i), r, engine)) {
           break;
         }
         remaining = engine.evaluate(F.PolynomialQuotient(remaining, divisor, r));
@@ -5459,6 +5460,31 @@ final class DSolveODE {
     }
     return result;
   }
+
+  /**
+   * Test if the inexact remainder <code>rest</code> of a division by <code>r - root</code> is a
+   * rounding error: it is below <code>1.0e-9</code> times the sum of the absolute values of the
+   * terms of the divided <code>polynomial</code> at <code>root</code>. The roots of a polynomial
+   * with machine number coefficients are approximations, so the remainder of their linear factor
+   * is rarely exactly zero.
+   */
+  private static boolean isRoundingResidual(IExpr rest, IExpr polynomial, IExpr root, IExpr r,
+      EvalEngine engine) {
+    if (!rest.isNumber() || !rest.isInexactNumber()) {
+      return false;
+    }
+    double bound = 0.0;
+    IAST terms = polynomial.isPlus() ? (IAST) polynomial : F.list(polynomial);
+    for (IExpr term : terms) {
+      bound += engine.evalQuiet(F.Abs(F.subst(term, r, root))).evalfNaN();
+    }
+    double residual = engine.evalQuiet(F.Abs(rest)).evalfNaN();
+    return Double.isFinite(bound) && Double.isFinite(residual)
+        && residual <= ROUNDING_RESIDUAL * Math.max(bound, Double.MIN_NORMAL);
+  }
+
+  /** The relative size of a remainder which {@link #isRoundingResidual} takes for a rounding error. */
+  private static final double ROUNDING_RESIDUAL = 1.0e-9;
 
   /** Whether the expression is zero, allowing for a form which needs simplification first. */
   static boolean isVanishing(IExpr expr, EvalEngine engine) {

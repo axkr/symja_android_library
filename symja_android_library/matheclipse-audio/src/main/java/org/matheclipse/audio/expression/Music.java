@@ -472,7 +472,7 @@ public final class Music {
   static IRational namedDuration(String name) {
     for (int i = 0; i < DURATION_NAMES.length; i++) {
       if (DURATION_NAMES[i].equals(name)) {
-        return F.fraction(1, 1L << i);
+        return F.QQ(1, 1L << i);
       }
     }
     return null;
@@ -1029,8 +1029,8 @@ public final class Music {
   /** <code>{beat duration, beats per measure}</code> of a time signature. */
   private static IRational[] meter(int[] ts) {
     boolean compound = ts[0] % 3 == 0 && (ts[0] >= 6 || ts[1] >= 8);
-    return compound ? new IRational[] {F.fraction(3, ts[1]), F.fraction(ts[0], 3)}
-        : new IRational[] {F.fraction(1, ts[1]), F.ZZ(ts[0])};
+    return compound ? new IRational[] {F.QQ(3, ts[1]), F.QQ(ts[0], 3)}
+        : new IRational[] {F.QQ(1, ts[1]), F.ZZ(ts[0])};
   }
 
   private static IRational nominalBeats(Event event, IRational beat) {

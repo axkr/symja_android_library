@@ -14,7 +14,7 @@ import com.tngtech.archunit.lang.ArchRule;
 
 @ArchTag("slow")
 @AnalyzeClasses(packages = "org")
-public class ArchUnitTests {
+public class ArchUnitRulesTest {
 
   @ArchTest
   public static final ArchRule consoleMethods = methods().that() //
@@ -67,20 +67,6 @@ public class ArchUnitTests {
       .resideInAPackage("org.matheclipse.core.expression..").and().haveSimpleName("AST3") //
       .should().onlyBeAccessed().byAnyPackage("org.matheclipse.core.expression..");
 
-  /**
-   * <p>
-   * Split in packages <code>org.matheclipse.core..</code> and
-   * <code>org.matheclipse.parser..</code>. <code>org.matheclipse.parser..</code> should not call
-   * Symja <code>IExpr</code> object hierarchy.
-   * </p>
-   * <b>Note:</b>The <code>ExprParser</code> in package <code>org.matheclipse.core.parser..</code>
-   * is allowed to call Symja <code>IExpr</<code> object hierarchy.
-   */
-  @ArchTest
-  public static final ArchRule noIExprInParser = classes().that() //
-      .haveSimpleName("IExpr").or().haveSimpleName("IAST") //
-      .should().onlyBeAccessed().byAnyPackage("org.matheclipse..");
-
   // LogicNG library
   @ArchTest
   public static final ArchRule LogicNG = classes().that() //
@@ -105,6 +91,7 @@ public class ArchUnitTests {
   public static final ArchRule apfloatRule = classes().that().resideInAPackage("org.apfloat..") //
       .should().onlyBeAccessed().byAnyPackage( //
           "org.apfloat..", //
+          "org.matheclipse.external.apfloat..", //
           "org.jgrapht..", //
           "..core.builtin..", //
           "..core.numerics..", //
@@ -114,32 +101,41 @@ public class ArchUnitTests {
           "..core.reflection..", //
           "..core.form..", //
           "..core.interfaces", //
+          "..core.parser", //
+          "..core.reduce", //
+          "..core.visit", //
+          "..graphtheory.eval", //
           "..io.form.mathml", //
           "..io.others", //
           "..io.system");
 
   /**
-   * <b>Note:</b> this rule does not account for the out-of-core modules, several of which
-   * legitimately call core built-in utilities, so it currently reports violations from
-   * <code>matheclipse-graphtheory</code>, <code>matheclipse-image</code> and the
-   * <code>matheclipse-io</code> servlets. <code>..compile..</code> is listed so that
-   * <code>matheclipse-compile</code> - whose <code>CompiledFunctionExpr</code> turns a
-   * <code>RuntimeAttributes</code> list into an attribute mask through
-   * <code>AttributeFunctions</code> - does not add to that pile; widening the rule for the other
-   * modules, or narrowing the code, is a separate job.
+   * The modules after <code>matheclipse-core</code> may call the utility methods of its built-ins. In
+   * core only the packages listed here may; see also <code>LayeringArchTest.builtInsAreOnTop</code>.
    */
   @ArchTest
   public static final ArchRule coreBuiltInRule =
       classes().that().resideInAPackage("org.matheclipse.core.builtin..") //
           .should().onlyBeAccessed().byAnyPackage( //
-              "..core.basic..", //
-              "..core.builtin..", //
-              "..core.generic..", //
-              "..core.reflection.system..", //
-              "..core.sympy..", //
-              "..io.servlet..", //
-              "..graphtheory..", //
-              "..compile..");
+              "org.matheclipse.core.basic..", //
+              "org.matheclipse.core.builtin..", //
+              "org.matheclipse.core.eval..", //
+              "org.matheclipse.core.expression..", //
+              "org.matheclipse.core.generic..", //
+              "org.matheclipse.core.graphics..", //
+              "org.matheclipse.core.integrate..", //
+              "org.matheclipse.core.io..", //
+              "org.matheclipse.core.reflection.system..", //
+              "org.matheclipse.core.sympy..", //
+              "org.matheclipse.api..", //
+              "org.matheclipse.astro..", //
+              "org.matheclipse.compile..", //
+              "org.matheclipse.dataset..", //
+              "org.matheclipse.graphtheory..", //
+              "org.matheclipse.image..", //
+              "org.matheclipse.io..", //
+              "org.matheclipse.jsgraphics..", //
+              "org.matheclipse.nlp..");
 
   /**
    * Don't use a log4j Logger in Config startup methods

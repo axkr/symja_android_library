@@ -75,6 +75,8 @@ import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.external.apfloat.ApcomplexMathieuMath;
 import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApcomplexStruveMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
+import org.matheclipse.external.apfloat.ApfloatInverseGammaBetaMath;
 import org.matheclipse.external.apfloat.ApfloatMarcumMath;
 import org.matheclipse.external.apfloat.ApfloatOwenMath;
 import com.google.common.math.DoubleMath;
@@ -866,6 +868,22 @@ public class SpecialFunctions {
         if (z0.isNegativeInfinity() && z1.isInfinity()) {
           return F.C2;
         }
+        if (z0.isInfinity() && z1.isNegativeInfinity()) {
+          return F.CN2;
+        }
+        // one infinite limit: the complementary error function keeps the digits of a small tail
+        if (z1.isInfinity()) {
+          return F.Erfc(z0);
+        }
+        if (z0.isNegativeInfinity()) {
+          return F.Erfc(F.Negate(z1));
+        }
+        if (z0.isInfinity()) {
+          return F.Negate(F.Erfc(z1));
+        }
+        if (z1.isNegativeInfinity()) {
+          return F.Negate(F.Erfc(F.Negate(z0)));
+        }
         return F.NIL;
       }
 
@@ -907,6 +925,9 @@ public class SpecialFunctions {
       } else if (ast.argSize() == 2) {
         IInexactNumber z1 = (IInexactNumber) ast.arg1();
         IInexactNumber z2 = (IInexactNumber) ast.arg2();
+        if (z1 instanceof Num && z2 instanceof Num) {
+          return F.num(DMath.erf(((Num) z1).doubleValue(), ((Num) z2).doubleValue()));
+        }
         if (z1.isReal() && z2.isReal()) {
           // on one side of the origin the difference of the two Erf() cancels: Erfc() doesn't
           if (z1.isPositive() && z2.isPositive()) {
@@ -1141,14 +1162,14 @@ public class SpecialFunctions {
           if (precision == Apfloat.INFINITE) {
             precision = engine.getNumericPrecision();
           }
-          return F.num(marcumQ(m.apfloatValue(), a.apfloatValue(), b.apfloatValue(),
+          return F.num(ApfloatFunctions.marcumQ(m.apfloatValue(), a.apfloatValue(), b.apfloatValue(),
               b1 == null ? null : b1.apfloatValue(), precision));
         }
         if (isZeroMachineNumber(m, a, b) && (b1 == null || isZeroMachineNumber(m, a, b1))) {
           // far below the smallest machine number, without summing the series
           return F.CD0;
         }
-        return F.num(marcumQ(new Apfloat(m.getRealPart()), new Apfloat(a.getRealPart()),
+        return F.num(ApfloatFunctions.marcumQ(new Apfloat(m.getRealPart()), new Apfloat(a.getRealPart()),
             new Apfloat(b.getRealPart()), b1 == null ? null : new Apfloat(b1.getRealPart()), 20)
                 .doubleValue());
       } catch (ArithmeticException | ApfloatRuntimeException ex) {
@@ -1186,13 +1207,6 @@ public class SpecialFunctions {
     private static boolean isZeroMachineNumber(INum m, INum a, INum b) {
       return ApfloatMarcumMath.logUpperBound(m.getRealPart(), a.getRealPart(),
           b.getRealPart()) < LOG_ZERO_MACHINE_NUMBER;
-    }
-
-    private static Apfloat marcumQ(Apfloat m, Apfloat a, Apfloat b, Apfloat b1, long precision) {
-      if (b1 == null) {
-        return ApfloatMarcumMath.marcumQ(m, a, b, precision);
-      }
-      return ApfloatMarcumMath.marcumQ(m, a, b, b1, precision);
     }
 
     @Override
@@ -1674,7 +1688,32 @@ public class SpecialFunctions {
         // the term of the sum with k+a==0
         return F.CComplexInfinity;
       }
+      if (s.isInteger() && s.isNegative() && !z.isOne()) {
+        int m = ((IInteger) s).negate().toIntDefault();
+        if (m > 0 && m <= MAX_POLYLOG_ORDER) {
+          return negativeOrder(z, m, a);
+        }
+      }
       return numericFunction(ast, engine);
+    }
+
+    /** The highest order <code>m</code> of <code>HurwitzLerchPhi(z, -m, a)</code> in closed form. */
+    private static final int MAX_POLYLOG_ORDER = 64;
+
+    /**
+     * <code>HurwitzLerchPhi(z, -m, a)</code>, the sum of <code>z^k*(k+a)^m</code>: the binomial
+     * expansion of <code>(k+a)^m</code> gives
+     * <code>Sum(Binomial(m,j)*a^(m-j)*PolyLog(-j,z), {j,1,m}) + a^m/(1-z)</code>, a rational
+     * function of <code>z</code>.
+     */
+    private static IExpr negativeOrder(IExpr z, int m, IExpr a) {
+      IASTAppendable sum = F.PlusAlloc(m + 1);
+      sum.append(F.Times(F.Power(a, F.ZZ(m)), F.Power(F.Subtract(F.C1, z), F.CN1)));
+      for (int j = 1; j <= m; j++) {
+        sum.append(F.Times(F.Binomial(F.ZZ(m), F.ZZ(j)), F.Power(a, F.ZZ(m - j)),
+            F.PolyLog(F.ZZ(-j), z)));
+      }
+      return F.Together(sum);
     }
 
     /**
@@ -2017,7 +2056,7 @@ public class SpecialFunctions {
       try {
         if (engine.isArbitraryMode()) {
           long precision = engine.getNumericPrecision();
-          return F.num(InverseGammaBetaJS.invRegularizedBeta(((IReal) z1).apfloatValue(),
+          return F.num(ApfloatInverseGammaBetaMath.inverseBetaRegularized(((IReal) z1).apfloatValue(),
               ((IReal) z2).apfloatValue(), ((IReal) a).apfloatValue(), ((IReal) b).apfloatValue(),
               precision));
         }
@@ -2076,6 +2115,11 @@ public class SpecialFunctions {
           // (a,Infinity,z2) => InverseGammaRegularized(a, -z2))
           return F.InverseGammaRegularized(a, z2.negate());
         }
+        if (a.isOne() && z1.isZero() && z2.isRational() && ((IReal) z2).isGT(F.C0)
+            && ((IReal) z2).isLT(F.C1)) {
+          // GammaRegularized(1, 0, x) == 1 - E^(-x)
+          return F.Negate(F.Log(F.Subtract(F.C1, z2)));
+        }
         return numericInverseGamma(engine, a, z1, z2);
       }
 
@@ -2104,14 +2148,35 @@ public class SpecialFunctions {
       return numericInverseGamma(engine, a, z);
     }
 
+    /**
+     * The working precision of the arguments: the precision of the engine in arbitrary mode, else
+     * the smallest precision of the arguments of higher than machine precision, or <code>0</code>
+     * for machine numbers.
+     */
+    private static long arbitraryPrecision(EvalEngine engine, IExpr... args) {
+      if (engine.isArbitraryMode()) {
+        return engine.getNumericPrecision();
+      }
+      long precision = Long.MAX_VALUE;
+      for (IExpr arg : args) {
+        if (arg instanceof org.matheclipse.core.expression.ApfloatNum) {
+          precision = Math.min(precision,
+              ((org.matheclipse.core.expression.ApfloatNum) arg).precision());
+        } else if (arg.isMachineNumber()) {
+          return 0;
+        }
+      }
+      return precision == Long.MAX_VALUE ? 0 : precision;
+    }
+
     /** <code>InverseGammaRegularized(a, z)</code> - the upper tail - for real numbers. */
     private static @AllowNIL IExpr numericInverseGamma(EvalEngine engine, IExpr a, IExpr z) {
       if (!engine.isNumericMode() || !a.isReal() || !z.isReal()) {
         return F.NIL;
       }
       try {
-        if (engine.isArbitraryMode()) {
-          long precision = engine.getNumericPrecision();
+        long precision = arbitraryPrecision(engine, a, z);
+        if (precision > 0) {
           return F.num(InverseGammaBetaJS.invRegularizedGammaQ(((IReal) a).apfloatValue(),
               ((IReal) z).apfloatValue(), precision));
         }
@@ -2129,9 +2194,9 @@ public class SpecialFunctions {
         return F.NIL;
       }
       try {
-        if (engine.isArbitraryMode()) {
-          long precision = engine.getNumericPrecision();
-          return F.num(InverseGammaBetaJS.invRegularizedGamma(((IReal) a).apfloatValue(),
+        long precision = arbitraryPrecision(engine, a, z1, z2);
+        if (precision > 0) {
+          return F.num(ApfloatInverseGammaBetaMath.inverseGammaRegularized(((IReal) a).apfloatValue(),
               ((IReal) z1).apfloatValue(), ((IReal) z2).apfloatValue(), precision));
         }
         return F.num(InverseGammaBetaJS.invRegularizedGamma(((IReal) a).doubleValue(),
@@ -2450,7 +2515,8 @@ public class SpecialFunctions {
           // on the branch cut from 1 to infinity
           real = false;
         }
-        final int digits = WorkingPrecision.digits(arbitrary, engine);
+        final int digits = WorkingPrecision.digits(arbitrary, engine, ast.arg1(),
+            ast.arg2(), ast.arg3());
         try {
           // the sum of z^k/((k+a)^2)^(s/2): the terms with a negative k+a have the base -(k+a)
           Apcomplex value = ApcomplexZetaMath.lerchPhiOfSquares(
@@ -3468,8 +3534,9 @@ public class SpecialFunctions {
       if (temp.isPresent()) {
         return temp;
       }
-      if (o.equals(F.C0) || o.equals(F.CD0)) {
-        return F.C0;
+      if (o.isZero()) {
+        // an inexact zero gives the same inexact zero
+        return o;
       }
       return F.NIL;
     }

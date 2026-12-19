@@ -115,14 +115,28 @@ public class QuarticSolver {
           parameters[QUADRATIC_INTERVAL_DATA] = betweenRoots(roots, relation == S.LessEqual);
         } else if (relation == S.Greater || relation == S.GreaterEqual) {
           parameters[QUADRATIC_INTERVAL_DATA] = outsideRoots(roots, relation == S.GreaterEqual);
+        } else if (relation == S.Equal) {
+          parameters[QUADRATIC_INTERVAL_DATA] = F.IntervalData(
+              F.List(roots.first(), S.LessEqual, S.LessEqual, roots.first()),
+              F.List(roots.second(), S.LessEqual, S.LessEqual, roots.second()));
+        } else if (relation == S.Unequal) {
+          parameters[QUADRATIC_INTERVAL_DATA] = F.IntervalData(
+              F.List(F.CNInfinity, S.Less, S.Less, roots.first()),
+              F.List(roots.first(), S.Less, S.Less, roots.second()),
+              F.List(roots.second(), S.Less, S.Less, F.CInfinity));
+        } else {
+          return null;
         }
       } else if (discriminant.less(F.C0).isTrue()) {
         // discriminant < 0 - there are no real roots. The parabola does not intersect the x-axis
         // The entire parabola is above the x-axis.
-        if (relation == S.Less || relation == S.LessEqual) {
+        if (relation == S.Less || relation == S.LessEqual || relation == S.Equal) {
           parameters[QUADRATIC_INTERVAL_DATA] = F.CEmptyIntervalData;
-        } else if (relation == S.Greater || relation == S.GreaterEqual) {
+        } else if (relation == S.Greater || relation == S.GreaterEqual
+            || relation == S.Unequal) {
           parameters[QUADRATIC_INTERVAL_DATA] = F.CRealsIntervalData;
+        } else {
+          return null;
         }
       } else if (discriminant.isPossibleZero(true)) {
         // discriminant == 0 - exactly one real root. The parabola touches the x-axis at one point
@@ -136,6 +150,12 @@ public class QuarticSolver {
           parameters[QUADRATIC_INTERVAL_DATA] = outsideRoots(F.List(root, root), false);
         } else if (relation == S.GreaterEqual) {
           parameters[QUADRATIC_INTERVAL_DATA] = F.CRealsIntervalData;
+        } else if (relation == S.Equal) {
+          parameters[QUADRATIC_INTERVAL_DATA] = betweenRoots(F.List(root, root), true);
+        } else if (relation == S.Unequal) {
+          parameters[QUADRATIC_INTERVAL_DATA] = outsideRoots(F.List(root, root), false);
+        } else {
+          return null;
         }
       } else {
         return null;

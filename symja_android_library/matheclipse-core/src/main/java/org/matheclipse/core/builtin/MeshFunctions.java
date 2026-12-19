@@ -1,6 +1,7 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -1929,50 +1930,52 @@ public class MeshFunctions {
     }
 
     /**
-     * Bowyer-Watson: start from a triangle which contains all points, then insert the points one
-     * after the other and re-triangulate the hole of all triangles whose circumcircle contains the
-     * new point.
+     * Bowyer-Watson: start from three points which are not collinear, then insert the other points
+     * one after the other and re-triangulate the hole of all triangles whose circumcircle contains
+     * the new point.
+     *
+     * <p>
+     * The vertex <code>n</code> is a point at infinity. Every edge of the convex hull forms a
+     * triangle with it, whose circumcircle is the half-plane outside of that edge. The tests are
+     * exact for the machine numbers, so that the hole is always star shaped and the triangles never
+     * overlap.
      *
      * @return the corner indices of the triangles, or <code>null</code> if all points are collinear
      */
-    private static List<int[]> triangulate(double[] x, double[] y) {
-      int n = x.length;
-      double minX = x[0], maxX = x[0], minY = y[0], maxY = y[0];
-      for (int i = 1; i < n; i++) {
-        minX = Math.min(minX, x[i]);
-        maxX = Math.max(maxX, x[i]);
-        minY = Math.min(minY, y[i]);
-        maxY = Math.max(maxY, y[i]);
+    private static List<int[]> triangulate(double[] px, double[] py) {
+      final int n = px.length;
+      int second = 1;
+      while (second < n && px[second] == px[0] && py[second] == py[0]) {
+        second++;
       }
-      double dx = maxX - minX;
-      double dy = maxY - minY;
-      double delta = Math.max(dx, dy);
-      if (delta <= 0.0) {
+      int third = second + 1;
+      while (third < n && orientationSign(px, py, 0, second, third) == 0) {
+        third++;
+      }
+      if (third >= n) {
         return null;
       }
-      double midX = (minX + maxX) / 2.0;
-      double midY = (minY + maxY) / 2.0;
+      final boolean counterclockwise = orientationSign(px, py, 0, second, third) > 0;
+      final int next = counterclockwise ? second : third;
+      final int last = counterclockwise ? third : second;
 
-      // three additional points forming a triangle around all input points
-      double[] px = new double[n + 3];
-      double[] py = new double[n + 3];
-      System.arraycopy(x, 0, px, 0, n);
-      System.arraycopy(y, 0, py, 0, n);
-      px[n] = midX - 20.0 * delta;
-      py[n] = midY - delta;
-      px[n + 1] = midX;
-      py[n + 1] = midY + 20.0 * delta;
-      px[n + 2] = midX + 20.0 * delta;
-      py[n + 2] = midY - delta;
-
+      // all triangles run counterclockwise; {v, u, n} stands for the hull edge from u to v
       List<int[]> triangles = new ArrayList<int[]>();
-      triangles.add(new int[] {n, n + 1, n + 2});
+      triangles.add(new int[] {0, next, last});
+      triangles.add(new int[] {next, 0, n});
+      triangles.add(new int[] {last, next, n});
+      triangles.add(new int[] {0, last, n});
 
-      for (int i = 0; i < n; i++) {
+      final EvalEngine engine = EvalEngine.get();
+      for (int i = 1; i < n; i++) {
+        if (i == second || i == third) {
+          continue;
+        }
+        engine.checkTimeLimit();
         List<int[]> bad = new ArrayList<int[]>();
         for (int t = triangles.size() - 1; t >= 0; t--) {
           int[] triangle = triangles.get(t);
-          if (inCircumcircle(px, py, triangle, px[i], py[i])) {
+          if (inCircumcircle(px, py, triangle, i)) {
             bad.add(triangle);
             triangles.remove(t);
           }
@@ -1996,29 +1999,25 @@ public class MeshFunctions {
           }
         }
         for (int[] edge : boundary) {
-          triangles.add(new int[] {edge[0], edge[1], i});
+          // keep the point at infinity in the last position
+          triangles.add(edge[0] == n ? new int[] {edge[1], i, n}
+              : edge[1] == n ? new int[] {i, edge[0], n} : new int[] {edge[0], edge[1], i});
         }
       }
+      triangles.removeIf(triangle -> triangle[2] == n);
+      removeFlatHullTriangles(triangles, px, py);
 
       List<int[]> result = new ArrayList<int[]>();
       for (int[] triangle : triangles) {
-        if (triangle[0] < n && triangle[1] < n && triangle[2] < n) {
-          // orient the triangle counterclockwise
-          if (orientation(triangle, px, py) < 0.0) {
-            int swap = triangle[1];
-            triangle[1] = triangle[2];
-            triangle[2] = swap;
+        // rotate the counterclockwise corners so that the smallest index comes first
+        int smallest = 0;
+        for (int e = 1; e < 3; e++) {
+          if (triangle[e] < triangle[smallest]) {
+            smallest = e;
           }
-          // rotate the counterclockwise corners so that the smallest index comes first
-          int smallest = 0;
-          for (int e = 1; e < 3; e++) {
-            if (triangle[e] < triangle[smallest]) {
-              smallest = e;
-            }
-          }
-          result.add(new int[] {triangle[smallest], triangle[(smallest + 1) % 3],
-              triangle[(smallest + 2) % 3]});
         }
+        result.add(new int[] {triangle[smallest], triangle[(smallest + 1) % 3],
+            triangle[(smallest + 2) % 3]});
       }
       // a deterministic order, independent of the insertion sequence
       result.sort((a, b) -> {
@@ -2047,18 +2046,149 @@ public class MeshFunctions {
       return false;
     }
 
-    private static boolean inCircumcircle(double[] px, double[] py, int[] triangle, double x,
-        double y) {
-      double ax = px[triangle[0]] - x;
-      double ay = py[triangle[0]] - y;
-      double bx = px[triangle[1]] - x;
-      double by = py[triangle[1]] - y;
-      double cx = px[triangle[2]] - x;
-      double cy = py[triangle[2]] - y;
-      double determinant = (ax * ax + ay * ay) * (bx * cy - by * cx) //
-          - (bx * bx + by * by) * (ax * cy - ay * cx) //
-          + (cx * cx + cy * cy) * (ax * by - ay * bx);
-      return orientation(triangle, px, py) > 0.0 ? determinant > 0.0 : determinant < 0.0;
+    /**
+     * Remove the triangles at the hull which are flat within the rounding errors of their
+     * coordinates: the points on one side of a rotated grid are not exactly collinear as machine
+     * numbers.
+     */
+    private static void removeFlatHullTriangles(List<int[]> triangles, double[] px, double[] py) {
+      boolean removed = true;
+      while (removed) {
+        removed = false;
+        for (int t = triangles.size() - 1; t >= 0; t--) {
+          int[] triangle = triangles.get(t);
+          if (!isFlat(triangle, px, py)) {
+            continue;
+          }
+          // the longest edge: the third corner lies between its end points
+          int longest = 0;
+          double length = -1.0;
+          for (int e = 0; e < 3; e++) {
+            int from = triangle[e];
+            int to = triangle[(e + 1) % 3];
+            double edge = Math.hypot(px[to] - px[from], py[to] - py[from]);
+            if (edge > length) {
+              length = edge;
+              longest = e;
+            }
+          }
+          int from = triangle[longest];
+          int to = triangle[(longest + 1) % 3];
+          boolean atHull = true;
+          for (int[] other : triangles) {
+            if (other != triangle && hasEdge(other, from, to)) {
+              atHull = false;
+              break;
+            }
+          }
+          if (atHull) {
+            triangles.remove(t);
+            removed = true;
+          }
+        }
+      }
+    }
+
+    /** Whether rounding errors of the coordinates can account for the area of the triangle. */
+    private static boolean isFlat(int[] t, double[] px, double[] py) {
+      double maxX = 0.0;
+      double maxY = 0.0;
+      double sumX = 0.0;
+      double sumY = 0.0;
+      for (int e = 0; e < 3; e++) {
+        int from = t[e];
+        int to = t[(e + 1) % 3];
+        maxX = Math.max(maxX, Math.abs(px[from]));
+        maxY = Math.max(maxY, Math.abs(py[from]));
+        sumX += Math.abs(px[to] - px[from]);
+        sumY += Math.abs(py[to] - py[from]);
+      }
+      return Math.abs(orientation(t, px, py)) <= 0x1p-49 * (maxX * sumY + maxY * sumX);
+    }
+
+    /**
+     * The exact sign of the area of the triangle <code>a, b, c</code>, positive if the corners run
+     * counterclockwise.
+     */
+    private static int orientationSign(double[] px, double[] py, int a, int b, int c) {
+      double left = (px[a] - px[c]) * (py[b] - py[c]);
+      double right = (py[a] - py[c]) * (px[b] - px[c]);
+      double determinant = left - right;
+      // a bound of the rounding errors, (3+16*eps)*eps with eps == 2^-53
+      double bound = 3.3306690738754716e-16 * (Math.abs(left) + Math.abs(right));
+      if (determinant > bound || -determinant > bound) {
+        return determinant > 0.0 ? 1 : -1;
+      }
+      BigDecimal cx = new BigDecimal(px[c]);
+      BigDecimal cy = new BigDecimal(py[c]);
+      BigDecimal exactLeft =
+          new BigDecimal(px[a]).subtract(cx).multiply(new BigDecimal(py[b]).subtract(cy));
+      BigDecimal exactRight =
+          new BigDecimal(py[a]).subtract(cy).multiply(new BigDecimal(px[b]).subtract(cx));
+      return exactLeft.compareTo(exactRight);
+    }
+
+    /**
+     * Test if the point <code>i</code> is inside the circumcircle of the counterclockwise triangle.
+     * For a triangle <code>{u, v, n}</code> with the point at infinity this is the open half-plane
+     * on the left of the edge from <code>u</code> to <code>v</code>, and the edge itself without
+     * its end points.
+     */
+    private static boolean inCircumcircle(double[] px, double[] py, int[] triangle, int i) {
+      final int u = triangle[0];
+      final int v = triangle[1];
+      final int w = triangle[2];
+      final double x = px[i];
+      final double y = py[i];
+      if (w == px.length) {
+        int side = orientationSign(px, py, u, v, i);
+        if (side != 0) {
+          return side > 0;
+        }
+        return px[u] != px[v] //
+            ? Math.min(px[u], px[v]) < x && x < Math.max(px[u], px[v])
+            : Math.min(py[u], py[v]) < y && y < Math.max(py[u], py[v]);
+      }
+      double ax = px[u] - x;
+      double ay = py[u] - y;
+      double bx = px[v] - x;
+      double by = py[v] - y;
+      double cx = px[w] - x;
+      double cy = py[w] - y;
+      double a2 = ax * ax + ay * ay;
+      double b2 = bx * bx + by * by;
+      double c2 = cx * cx + cy * cy;
+      double determinant =
+          a2 * (bx * cy - by * cx) - b2 * (ax * cy - ay * cx) + c2 * (ax * by - ay * bx);
+      // a bound of the rounding errors, (10+96*eps)*eps with eps == 2^-53
+      double bound = 1.1102230246251577e-15 * (a2 * (Math.abs(bx * cy) + Math.abs(by * cx))
+          + b2 * (Math.abs(ax * cy) + Math.abs(ay * cx))
+          + c2 * (Math.abs(ax * by) + Math.abs(ay * bx)));
+      if (determinant > bound || -determinant > bound) {
+        return determinant > 0.0;
+      }
+      return exactInCircle(px, py, triangle, i) > 0;
+    }
+
+    /** The exact sign of the determinant of {@link #inCircumcircle}. */
+    private static int exactInCircle(double[] px, double[] py, int[] triangle, int i) {
+      BigDecimal x = new BigDecimal(px[i]);
+      BigDecimal y = new BigDecimal(py[i]);
+      BigDecimal[] dx = new BigDecimal[3];
+      BigDecimal[] dy = new BigDecimal[3];
+      for (int e = 0; e < 3; e++) {
+        dx[e] = new BigDecimal(px[triangle[e]]).subtract(x);
+        dy[e] = new BigDecimal(py[triangle[e]]).subtract(y);
+      }
+      BigDecimal determinant = BigDecimal.ZERO;
+      for (int e = 0; e < 3; e++) {
+        int f = (e + 1) % 3;
+        int g = (e + 2) % 3;
+        BigDecimal square = dx[e].multiply(dx[e]).add(dy[e].multiply(dy[e]));
+        BigDecimal minor = dx[f].multiply(dy[g]).subtract(dy[f].multiply(dx[g]));
+        determinant = determinant.add(square.multiply(minor));
+      }
+      return determinant.signum();
     }
 
     @Override

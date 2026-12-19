@@ -276,7 +276,7 @@ public final class LabelText {
     IExpr head = ast.head();
     String name;
     if (head.isBuiltInSymbol()) {
-      if (!((ISymbol) head).isNumericFunctionAttribute()) {
+      if (!((ISymbol) head).hasNumericFunctionAttribute()) {
         // a builtin which is no mathematical function keeps its written form
         return null;
       }

@@ -1,4 +1,4 @@
-package org.matheclipse.core.numerics.integral;
+package org.matheclipse.external.apfloat;
 
 import org.apfloat.Apfloat;
 import org.apfloat.FixedPrecisionApfloatHelper;

@@ -10,7 +10,7 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.io.system.AbstractTestCase;
 
 /** Tests for string functions */
-public class ExportImportFunctionsJUnit extends AbstractTestCase {
+public class ExportImportFunctionsTest extends AbstractTestCase {
 
 
   /**
@@ -53,8 +53,11 @@ public class ExportImportFunctionsJUnit extends AbstractTestCase {
     String data = file("data.txt");
     check("Export(\"" + data + "\", Integrate(sin(x)^10,x), \"Data\")", //
         data);
-    check("Import(\"" + data + "\", \"String\") // InputForm", //
-        "63/256*x - 63/256*Cos(x)*Sin(x) - 21/128*Cos(x)*Sin(x)^3 - 21/160*Cos(x)*Sin(x)^5 - 9/80*Cos(x)*Sin(x)^7 - 1/10*Cos(x)*Sin(x)^9");
+    check("Import(\"" + data + "\", \"String\") - Integrate(sin(x)^10,x)", //
+        "0");
+    // the file holds the expression in input form, not in full form
+    check("StringContainsQ(Import(\"" + data + "\", \"Text\"), \"Plus\")", //
+        "False");
   }
 
   @Test
@@ -80,7 +83,7 @@ public class ExportImportFunctionsJUnit extends AbstractTestCase {
   @Test
   public void testExportStringList() {
     check("ExportString[{1, 2, 3}, \"ExpressionJSON\"]", //
-        "[\"List\",\"1\",\"2\",\"3\"]");
+        "[\"List\",1,2,3]");
   }
 
   @Test
@@ -108,7 +111,7 @@ public class ExportImportFunctionsJUnit extends AbstractTestCase {
         "ExportString(<|\"PlanckConstant\" -> 6.626070040*10^-34, \"AvogadroConstant\" -> 6.02214*10^23, \"Pi\" -> N[Pi, 20]|>, \"ExpressionJSON\")", //
         "[\"Association\",[\"Rule\",\"'PlanckConstant'\",6.626070040000001E-34],[\"Rule\",\"'AvogadroConstant'\",6.02214E23],[\"Rule\",\"'Pi'\",3.141592653589793]]");
     check("ExportString(<|\"x\" -> 1, \"y\" -> 2, \"z\" -> 3|>, \"ExpressionJSON\")", //
-        "[\"Association\",[\"Rule\",\"'x'\",\"1\"],[\"Rule\",\"'y'\",\"2\"],[\"Rule\",\"'z'\",\"3\"]]");
+        "[\"Association\",[\"Rule\",\"'x'\",1],[\"Rule\",\"'y'\",2],[\"Rule\",\"'z'\",3]]");
   }
 
   @Test
@@ -118,7 +121,7 @@ public class ExportImportFunctionsJUnit extends AbstractTestCase {
         "Graphics3D(Line({{1,1,-1},{2,2,1},{3,3,-1},{4,4,1}}))");
 
     check("ExportString(l//N, \"ExpressionJSON\")", //
-        "[\"Graphics3D\",[\"Line\",[\"List\",[\"List\",\"1\",\"1\",\"-1\"],[\"List\",\"2\",\"2\",\"1\"],[\"List\",\"3\",\"3\",\"-1\"],[\"List\",\"4\",\"4\",\"1\"]]]]");
+        "[\"Graphics3D\",[\"Line\",[\"List\",[\"List\",1.0,1.0,-1.0],[\"List\",2.0,2.0,1.0],[\"List\",3.0,3.0,-1.0],[\"List\",4.0,4.0,1.0]]]]");
   }
 
   @Test
@@ -144,5 +147,6 @@ public class ExportImportFunctionsJUnit extends AbstractTestCase {
   @AfterEach
   public void tearDown() throws Exception {
     Config.SHORTEN_STRING_LENGTH = 80;
+    Config.FILESYSTEM_ENABLED = false;
   }
 }

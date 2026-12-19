@@ -1,6 +1,8 @@
 package org.matheclipse.core.eval.util;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Function;
 import org.matheclipse.core.builtin.GeometricRegionFunctions;
 import org.matheclipse.core.builtin.MeshFunctions;
@@ -863,8 +865,208 @@ public class RegionPrimitives {
         return triangleRegionMoment(reg, exponents, engine);
       case ID.Polygon:
         return polygonMoment(reg, exponents, engine);
+      case ID.Tetrahedron:
+        return tetrahedronRegionMoment(reg, exponents, engine);
+      case ID.BoundaryMeshRegion:
+        return boundaryMeshMoment(reg, exponents, engine);
     }
     return F.NIL;
+  }
+
+  private static @AllowNIL IExpr tetrahedronRegionMoment(IAST reg, int[] exponents, EvalEngine engine) {
+    if (exponents.length != 3 || reg.argSize() != 1 || !reg.arg1().isListOfLists()
+        || reg.arg1().argSize() != 4) {
+      return F.NIL;
+    }
+    IAST p = (IAST) reg.arg1();
+    IExpr moment = tetrahedronMoment(p.arg1(), p.arg2(), p.arg3(), p.arg4(), exponents, engine);
+    if (moment.isNIL()) {
+      return F.NIL;
+    }
+    // a single tetrahedron has no orientation, so the unsigned volume is used
+    IExpr det = tetrahedronDet(p.arg1(), p.arg2(), p.arg3(), p.arg4(), engine);
+    return engine.evaluate(F.Times(F.Abs(det), moment));
+  }
+
+  /**
+   * A <code>BoundaryMeshRegion</code> with outward oriented boundary cells, <code>Line</code>
+   * segments in the plane or <code>Polygon</code> faces in space: every boundary cell spans a signed
+   * triangle or a fan of signed tetrahedra with the first coordinate. The parts outside of the
+   * region cancel out, as for a polygon.
+   */
+  private static @AllowNIL IExpr boundaryMeshMoment(IAST reg, int[] exponents, EvalEngine engine) {
+    int n = exponents.length;
+    if (reg.argSize() < 2 || !reg.arg1().isListOfLists() || (n != 2 && n != 3)) {
+      return F.NIL;
+    }
+    // a list of cell specifications, or one of them
+    IAST cellSpecs = reg.arg2().isList() ? (IAST) reg.arg2() : F.list(reg.arg2());
+    IAST coordinates = (IAST) reg.arg1();
+    if (coordinates.argSize() < n + 1 || coordinates.arg1().argSize() != n) {
+      return F.NIL;
+    }
+    IExpr p0 = coordinates.arg1();
+    IASTAppendable sum = F.PlusAlloc(16);
+    IASTAppendable measure = F.PlusAlloc(16);
+    for (IExpr cell : cellSpecs) {
+      if (!cell.isAST(n == 2 ? S.Line : S.Polygon, 2)) {
+        return F.NIL;
+      }
+      IExpr indices = cell.first();
+      IAST cells = indices.isListOfLists() ? (IAST) indices : F.list(indices);
+      for (IExpr c : cells) {
+        if (!c.isList() || c.argSize() < n) {
+          return F.NIL;
+        }
+        IAST index = (IAST) c;
+        int first = index.arg1().toIntDefault();
+        if (first < 1 || first > coordinates.argSize()) {
+          return F.NIL;
+        }
+        // a segment, or the fan of triangles of a face
+        for (int i = 2; i + n - 2 <= index.argSize(); i++) {
+          int b = index.get(i).toIntDefault();
+          int c2 = n == 3 ? index.get(i + 1).toIntDefault() : 0;
+          if (b < 1 || b > coordinates.argSize()
+              || (n == 3 && (c2 < 1 || c2 > coordinates.argSize()))) {
+            return F.NIL;
+          }
+          IExpr pa = coordinates.get(first);
+          IExpr pb = coordinates.get(b);
+          IExpr moment;
+          IExpr det;
+          if (n == 2) {
+            moment = triangleMoment(p0, pa, pb, exponents, engine);
+            det = triangleDet(p0, pa, pb, engine);
+          } else {
+            IExpr pc = coordinates.get(c2);
+            moment = tetrahedronMoment(p0, pa, pb, pc, exponents, engine);
+            det = tetrahedronDet(p0, pa, pb, pc, engine);
+          }
+          if (moment.isNIL()) {
+            return F.NIL;
+          }
+          if (!det.isZero()) {
+            sum.append(F.Times(det, moment));
+            measure.append(det);
+          }
+          if (n == 2) {
+            break;
+          }
+        }
+      }
+    }
+    IExpr result = engine.evaluate(sum);
+    // inward oriented cells give a negative measure
+    if (engine.evaluate(measure).isNegativeResult()) {
+      result = engine.evaluate(F.Negate(result));
+    }
+    return result;
+  }
+
+  /**
+   * The product of the semi-axes of <code>Ellipsoid(c, r)</code> of dimension <code>dim</code>:
+   * the product of the radii <code>{r1, ..., rn}</code>, or <code>Sqrt(Det(r))</code> for a
+   * positive definite matrix <code>r</code> (the region <code>(x-c).Inverse(r).(x-c) &lt;= 1</code>).
+   *
+   * @return {@link F#NIL} if <code>r</code> is neither
+   */
+  public static @AllowNIL IExpr ellipsoidAxesProduct(IExpr r, int dim, EvalEngine engine) {
+    if (r.isVector() == dim) {
+      return engine.evaluate(((IAST) r.normal(false)).setAtCopy(0, S.Times));
+    }
+    IExpr matrix = ellipsoidMatrix(r, dim, engine);
+    return matrix.isPresent() ? engine.evaluate(F.Sqrt(F.Det(matrix))) : F.NIL;
+  }
+
+  /**
+   * The <code>dim x dim</code> matrix <code>r</code> of <code>Ellipsoid(c, r)</code> as a list of
+   * rows.
+   *
+   * @return {@link F#NIL} if <code>r</code> is no such matrix, if it isn't symmetric, or if it is
+   *         numeric and not positive definite: then it describes no ellipsoid
+   */
+  public static @AllowNIL IExpr ellipsoidMatrix(IExpr r, int dim, EvalEngine engine) {
+    int[] dims = r.isMatrix(false);
+    if (dims == null || dims[0] != dim || dims[1] != dim) {
+      return F.NIL;
+    }
+    IExpr matrix = r.normal(false);
+    if (!engine.evaluate(F.SymmetricMatrixQ(matrix)).isTrue()) {
+      return F.NIL;
+    }
+    boolean numeric = ((IAST) matrix)
+        .forAll(row -> row.isAST() && ((IAST) row).forAll(x -> x.isNumericFunction(true)));
+    if (numeric
+        && !engine.evaluate(F.unaryAST1(S.PositiveDefiniteMatrixQ, matrix)).isTrue()) {
+      return F.NIL;
+    }
+    return matrix;
+  }
+
+  /** <code>Det({p2-p1, p3-p1, p4-p1})</code>, six times the signed volume. */
+  private static IExpr tetrahedronDet(IExpr p1, IExpr p2, IExpr p3, IExpr p4, EvalEngine engine) {
+    return engine.evaluate(
+        F.Det(F.List(F.Subtract(p2, p1), F.Subtract(p3, p1), F.Subtract(p4, p1))));
+  }
+
+  /**
+   * <code>Integrate(x^p * y^q * z^r)</code> over the tetrahedron <code>p1, ..., p4</code>, divided
+   * by the determinant {@link #tetrahedronDet}. Substituting
+   * <code>x -> x1 + u*(x2-x1) + v*(x3-x1) + w*(x4-x1)</code> maps it onto the unit tetrahedron,
+   * where <code>Integrate(u^a * v^b * w^c) == a! * b! * c! / (a+b+c+3)!</code>.
+   */
+  private static @AllowNIL IExpr tetrahedronMoment(IExpr p1, IExpr p2, IExpr p3, IExpr p4,
+      int[] exponents, EvalEngine engine) {
+    IExpr[] points = {p1, p2, p3, p4};
+    for (IExpr p : points) {
+      if (!p.isList3()) {
+        return F.NIL;
+      }
+    }
+    if (exponents[0] + exponents[1] + exponents[2] > 12) {
+      return F.NIL;
+    }
+    // per coordinate the terms of (x1 + u*ax + v*bx + w*cx)^p: coefficient and {a, b, c}
+    List<List<Object[]>> expansions = new ArrayList<>(3);
+    for (int k = 1; k <= 3; k++) {
+      IExpr origin = ((IAST) p1).get(k);
+      IExpr[] edge = new IExpr[3];
+      for (int j = 0; j < 3; j++) {
+        edge[j] = F.Subtract(((IAST) points[j + 1]).get(k), origin);
+      }
+      int p = exponents[k - 1];
+      List<Object[]> terms = new ArrayList<>();
+      for (int a = 0; a <= p; a++) {
+        for (int b = 0; a + b <= p; b++) {
+          for (int c = 0; a + b + c <= p; c++) {
+            int rest = p - a - b - c;
+            long multinomial =
+                factorial(p) / (factorial(rest) * factorial(a) * factorial(b) * factorial(c));
+            IExpr coefficient = F.Times(F.ZZ(multinomial), intPower(origin, rest),
+                intPower(edge[0], a), intPower(edge[1], b), intPower(edge[2], c));
+            terms.add(new Object[] {coefficient, new int[] {a, b, c}});
+          }
+        }
+      }
+      expansions.add(terms);
+    }
+    IASTAppendable sum = F.PlusAlloc(64);
+    for (Object[] tx : expansions.get(0)) {
+      for (Object[] ty : expansions.get(1)) {
+        for (Object[] tz : expansions.get(2)) {
+          int[] ex = (int[]) tx[1];
+          int[] ey = (int[]) ty[1];
+          int[] ez = (int[]) tz[1];
+          int a = ex[0] + ey[0] + ez[0];
+          int b = ex[1] + ey[1] + ez[1];
+          int c = ex[2] + ey[2] + ez[2];
+          sum.append(F.Times((IExpr) tx[0], (IExpr) ty[0], (IExpr) tz[0],
+              F.QQ(factorial(a) * factorial(b) * factorial(c), factorial(a + b + c + 3))));
+        }
+      }
+    }
+    return engine.evaluate(sum);
   }
 
   /**
