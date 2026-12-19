@@ -2611,6 +2611,16 @@ public class S {
       S.initFinalSymbol("AudioCapture", ID.AudioCapture);
 
   /**
+   * AudioChannelCombine(x) - TODO describe `AudioChannelCombine`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/AudioChannelCombine.md">AudioChannelCombine
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol AudioChannelCombine =
+      S.initFinalSymbol("AudioChannelCombine", ID.AudioChannelCombine);
+
+  /**
    * AudioChannels(x) - TODO describe `AudioChannels`.
    * 
    * @see <a href=
@@ -2619,6 +2629,16 @@ public class S {
    */
   public final static IBuiltInSymbol AudioChannels =
       S.initFinalSymbol("AudioChannels", ID.AudioChannels);
+
+  /**
+   * AudioChannelSeparate(x) - TODO describe `AudioChannelSeparate`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/AudioChannelSeparate.md">AudioChannelSeparate
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol AudioChannelSeparate =
+      S.initFinalSymbol("AudioChannelSeparate", ID.AudioChannelSeparate);
 
   /**
    * AudioData(x) - TODO describe `AudioData`.
@@ -11647,6 +11667,16 @@ public class S {
   public final static IBuiltInSymbol FilterRules = S.initFinalSymbol("FilterRules", ID.FilterRules);
 
   /**
+   * FinancialBond(x) - TODO describe `FinancialBond`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/FinancialBond.md">FinancialBond
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol FinancialBond =
+      S.initFinalSymbol("FinancialBond", ID.FinancialBond);
+
+  /**
    * FinancialDerivative(x) - TODO describe `FinancialDerivative`.
    * 
    * @see <a href=
@@ -16964,6 +16994,16 @@ public class S {
    */
   public final static IBuiltInSymbol InverseSeries =
       S.initFinalSymbol("InverseSeries", ID.InverseSeries);
+
+  /**
+   * InverseShortTimeFourier(x) - TODO describe `InverseShortTimeFourier`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/InverseShortTimeFourier.md">InverseShortTimeFourier
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol InverseShortTimeFourier =
+      S.initFinalSymbol("InverseShortTimeFourier", ID.InverseShortTimeFourier);
 
   /**
    * InverseSurvivalFunction(x) - TODO describe `InverseSurvivalFunction`.
