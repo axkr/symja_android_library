@@ -37,6 +37,18 @@ public class CryptographyFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testDecryptStringOfMalformedBytes() {
+    // a wrong key can pass the check of the padding: bytes which are no UTF-8 are no string
+    String reread = "k=GenerateSymmetricKey();a=Encrypt(k,ByteArray(%s))[[1]];"
+        + "Decrypt(k,EncryptedObject(<|\"Data\"->a[\"Data\"],"
+        + "\"InitializationVector\"->a[\"InitializationVector\"],\"OriginalForm\"->String|>))";
+    check(String.format(reread, "{200,0,255}"), //
+        "$Failed");
+    check(String.format(reread, "{97,195,164}"), //
+        "a\u00e4");
+  }
+
+  @Test
   public void testEncryptDecryptAsymmetric() {
     check("p=GenerateAsymmetricKeyPair(Method-><|\"KeySize\"->1024|>);"
         + "{Keys(p),Head(p[\"PublicKey\"]),Keys(p[\"PrivateKey\"][[1]])}", //

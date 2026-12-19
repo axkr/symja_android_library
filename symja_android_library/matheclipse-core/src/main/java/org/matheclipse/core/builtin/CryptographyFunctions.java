@@ -2,6 +2,8 @@ package org.matheclipse.core.builtin;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Key;
@@ -102,10 +104,17 @@ public class CryptographyFunctions {
     return S.Expression;
   }
 
-  /** The expression of the bytes; {@link F#NIL} if they are no binary serialization. */
-  private static @AllowNIL IExpr fromBytes(byte[] bytes, IExpr form) {
+  /**
+   * The expression of the bytes; {@link F#NIL} if they are no binary serialization.
+   *
+   * @throws CharacterCodingException if the bytes of a string are no UTF-8. A wrong key passes the
+   *         check of the padding for one in 256 cipher texts, and gives random bytes then.
+   */
+  private static @AllowNIL IExpr fromBytes(byte[] bytes, IExpr form)
+      throws CharacterCodingException {
     if (form.equals(S.String)) {
-      return F.stringx(new String(bytes, StandardCharsets.UTF_8));
+      // a new decoder reports malformed input, new String(...) would replace it
+      return F.stringx(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
     }
     if (form.equals(S.ByteArray)) {
       return ByteArrayExpr.newInstance(bytes);
@@ -431,7 +440,7 @@ public class CryptographyFunctions {
         if (result.isPresent()) {
           return result;
         }
-      } catch (GeneralSecurityException | RuntimeException ex) {
+      } catch (GeneralSecurityException | CharacterCodingException | RuntimeException ex) {
         // a wrong key or changed data
       }
       // the key itself isn't printed
