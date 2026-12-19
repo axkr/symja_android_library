@@ -1,15 +1,15 @@
 package org.matheclipse.io.others;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.io.system.AbstractTestCase;
 
 /**
- * Tests for the Java port of the <a href="http://www.apmaths.uwo.ca/~arich/">Rubi - rule-based
- * integrator</a>.
+ * Tests for <code>VerificationTest</code> and <code>TestReport</code>.
  */
-public class UnitTestingJUnit extends AbstractTestCase {
+public class UnitTestingTest extends AbstractTestCase {
 
   @Test
   public void testVerificationTest() {
@@ -42,5 +42,10 @@ public class UnitTestingJUnit extends AbstractTestCase {
   public void setUp() {
     super.setUp();
     Config.FILESYSTEM_ENABLED = true;
+  }
+
+  @AfterEach
+  public void tearDown() {
+    Config.FILESYSTEM_ENABLED = false;
   }
 }

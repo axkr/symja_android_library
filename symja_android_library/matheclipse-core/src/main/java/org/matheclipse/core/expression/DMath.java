@@ -1002,7 +1002,67 @@ public class DMath {
       // is below the range of a double from 10^-162 on, and the result was 0
       return 1.1283791670955126 * value;
     }
-    return org.hipparchus.special.Erf.erf(value);
+    double x = Math.abs(value);
+    if (x >= ERFC_UNDERFLOW || Double.isNaN(value)) {
+      return org.hipparchus.special.Erf.erf(value);
+    }
+    if (x <= ERFC_SERIES_LIMIT) {
+      double[] erf = erfSeries(value);
+      return erf[0] + erf[1];
+    }
+    // 1-Erfc(x) with Erfc(x) < 2*10^-8: the subtraction keeps all digits
+    double erf = 1.0 - erfcContinuedFraction(x);
+    return value > 0.0 ? erf : -erf;
+  }
+
+  /**
+   * The generalized error function <code>Erf(x1)-Erf(x0)</code>: the difference is taken from
+   * double-double values of <code>Erfc()</code> on one side of the origin and of <code>Erf()</code>
+   * across it. It is correctly rounded up to rare halfway cases for <code>|x0|, |x1| &lt;= 4</code>;
+   * beyond, the tails have double precision and close arguments cancel digits.
+   */
+  public static double erf(double x0, double x1) {
+    if (Double.isNaN(x0) || Double.isNaN(x1)) {
+      return Double.NaN;
+    }
+    double[] difference;
+    if (x0 >= 0.0 && x1 >= 0.0) {
+      double[] erfc0 = erfcDoubleDouble(x0);
+      double[] erfc1 = erfcDoubleDouble(x1);
+      difference = add(erfc0[0], erfc0[1], -erfc1[0], -erfc1[1]);
+    } else if (x0 <= 0.0 && x1 <= 0.0) {
+      double[] erfc0 = erfcDoubleDouble(-x0);
+      double[] erfc1 = erfcDoubleDouble(-x1);
+      difference = add(erfc1[0], erfc1[1], -erfc0[0], -erfc0[1]);
+    } else {
+      double[] erf0 = erfDoubleDouble(x0);
+      double[] erf1 = erfDoubleDouble(x1);
+      difference = add(erf1[0], erf1[1], -erf0[0], -erf0[1]);
+    }
+    return difference[0] + difference[1];
+  }
+
+  /** <code>Erfc(x)</code> for <code>x &gt;= 0</code> as a double-double number. */
+  private static double[] erfcDoubleDouble(double x) {
+    if (x <= ERFC_SERIES_LIMIT) {
+      double[] erf = erfSeries(x);
+      return add(1.0, 0.0, -erf[0], -erf[1]);
+    }
+    if (x >= ERFC_UNDERFLOW) {
+      return new double[] {0.0, 0.0};
+    }
+    return new double[] {erfcContinuedFraction(x), 0.0};
+  }
+
+  /** <code>Erf(x)</code> as a double-double number. */
+  private static double[] erfDoubleDouble(double value) {
+    double x = Math.abs(value);
+    if (x <= ERFC_SERIES_LIMIT) {
+      return erfSeries(value);
+    }
+    double[] erfc = erfcDoubleDouble(x);
+    double[] erf = add(1.0, 0.0, -erfc[0], -erfc[1]);
+    return value > 0.0 ? erf : new double[] {-erf[0], -erf[1]};
   }
 
   /** The absolute value below which the error function is summed in double-double arithmetic. */
@@ -1041,11 +1101,20 @@ public class DMath {
   }
 
   /**
-   * <code>1-2/Sqrt(Pi)*Sum((-1)^n*x^(2n+1)/(n!*(2n+1)))</code> with about 32 digits: the terms of
-   * at most <code>|x|=4</code> and the cancellation against the small result cost less than 15 of
-   * them.
+   * <code>1-Erf(x)</code> with about 32 digits for the error function of {@link #erfSeries}: the
+   * cancellation against the small result costs less than 15 of them.
    */
   private static double erfcSeries(double x) {
+    double[] erf = erfSeries(x);
+    double[] result = add(1.0, 0.0, -erf[0], -erf[1]);
+    return result[0] + result[1];
+  }
+
+  /**
+   * <code>2/Sqrt(Pi)*Sum((-1)^n*x^(2n+1)/(n!*(2n+1)))</code> as a double-double number with about
+   * 32 digits: the terms of at most <code>|x|=4</code> cost less than 15 of them.
+   */
+  private static double[] erfSeries(double x) {
     // twoOverSqrtPi = 2/Sqrt(Pi) as a double-double number
     final double twoOverSqrtPiHigh = 1.1283791670955126;
     final double twoOverSqrtPiLow = 1.533545961316588E-17;
@@ -1075,8 +1144,7 @@ public class DMath {
     double high = sumHigh * twoOverSqrtPiHigh;
     double low = Math.fma(sumHigh, twoOverSqrtPiHigh, -high) + sumHigh * twoOverSqrtPiLow
         + sumLow * twoOverSqrtPiHigh;
-    double[] result = add(1.0, 0.0, -high, -low);
-    return result[0] + result[1];
+    return add(high, low, 0.0, 0.0);
   }
 
   /** The double-double number <code>(aHigh+aLow)/b</code>. */

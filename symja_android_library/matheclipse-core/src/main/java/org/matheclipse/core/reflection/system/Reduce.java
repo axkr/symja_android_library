@@ -6812,6 +6812,25 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
           // "no root" and doesn't wrongly falsify the whole conjunction.
           if (arg.isEqual() && arg.isAST2() && !arg.isFree(variable, true)) {
             IExpr difference = engine.evaluate(F.Subtract(arg.first(), arg.second()));
+            if (!difference.isFree(variable, true)) {
+              IExpr together = engine.evalQuiet(F.Together(F.Expand(difference)));
+              if (together.isPresent() && together.isFree(variable, true)) {
+                // the variable cancels over a common denominator
+                difference = engine.evaluate(F.Numerator(together));
+              }
+            }
+            if (difference.isFree(variable, true)) {
+              // the variable cancels: x+y==x is a condition y==0 on the parameters, which Roots
+              // would report as an equation without roots
+              // the condition is reduced over the requested domain of the parameters
+              IExpr equation = F.Equal(difference, F.C0);
+              IExpr condition = engine.evaluate(domain == S.Complexes
+                  ? F.unaryAST1(S.Reduce, equation)
+                  : F.ternaryAST3(S.Reduce, equation, new VariablesSet(difference).getVarList(),
+                      domain));
+              andResult.set(i, condition.isAST(S.Reduce) ? F.Equal(difference, F.C0) : condition);
+              continue;
+            }
             if (difference.isPolynomial(variable)) {
               if (domainMap.get(variable) == S.Reals) {
                 IExpr realRootsOnly = realRootsOfHighDegree(difference, variable, engine);

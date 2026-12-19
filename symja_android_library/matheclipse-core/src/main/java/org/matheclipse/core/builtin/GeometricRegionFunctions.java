@@ -9,11 +9,13 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
@@ -220,7 +222,7 @@ public final class GeometricRegionFunctions {
     IASTAppendable b = F.ListAlloc(n);
     for (int i = 1; i <= n; i++) {
       IAST row = (IAST) m.get(i);
-      a.append(row.copyFrom(1, n + 1));
+      a.append(row.subList(1, n + 1));
       b.append(row.get(n + 1));
     }
     return new Affine(a, b, n);
@@ -327,13 +329,87 @@ public final class GeometricRegionFunctions {
               engine.evaluate(F.mapRange(1, n + 1,
                   i -> F.Times(F.Abs(t.a.getPart(i, i)), radii.get(i)))));
         }
+        if (reg.argSize() == 2 && reg.arg1().isVector() == n) {
+          IExpr sigma = ellipsoidMatrix(reg.arg2(), n, engine);
+          return sigma.isPresent() ? transformedEllipsoid(reg.arg1(), sigma, t, engine) : F.NIL;
+        }
         return F.NIL;
       case ID.HalfSpace:
       case ID.Hyperplane:
         return transformHalfSpace(reg, t, engine);
+      case ID.MeshRegion:
+      case ID.BoundaryMeshRegion:
+        return transformMesh(reg, t, engine);
       default:
         return F.NIL;
     }
+  }
+
+  /**
+   * <code>MeshRegion</code> and <code>BoundaryMeshRegion</code>: the coordinates are mapped and the
+   * cells kept. An orientation reversing map reverses every cell, so that the boundary of a
+   * <code>BoundaryMeshRegion</code> keeps its outward orientation.
+   */
+  private static @AllowNIL IExpr transformMesh(IAST reg, Affine t, EvalEngine engine) {
+    if (reg.argSize() < 2 || !reg.arg1().isListOfLists()) {
+      return F.NIL;
+    }
+    IExpr det = t.det(engine);
+    if (!det.isReal() || det.isZero()) {
+      return F.NIL;
+    }
+    IExpr coordinates = mapPoints(reg.arg1(), t, engine);
+    if (coordinates.isNIL()) {
+      return F.NIL;
+    }
+    IASTMutable result = reg.setAtCopy(1, coordinates);
+    if (det.isNegative()) {
+      // a list of cell specifications, or one of them
+      boolean list = reg.arg2().isList();
+      IAST cells = list ? (IAST) reg.arg2() : F.list(reg.arg2());
+      IASTAppendable reversed = F.ListAlloc(cells.argSize());
+      for (IExpr cell : cells) {
+        if (!cell.isAST() || cell.argSize() < 1) {
+          return F.NIL;
+        }
+        reversed.append(((IAST) cell).setAtCopy(1, reverseIndices(cell.head(), cell.first())));
+      }
+      result.set(2, list ? reversed : reversed.arg1());
+    }
+    return result;
+  }
+
+  /**
+   * Reverse the orientation of the cell <code>head({i, j, k, ...})</code>, or of every index list
+   * of a list of them: a line or a polygon runs backwards, a solid cell gets the corners of its
+   * base (and top) face in the reverse order.
+   */
+  private static IExpr reverseIndices(IExpr head, IExpr indices) {
+    if (indices.isListOfLists()) {
+      return ((IAST) indices).map(list -> reverseIndices(head, list));
+    }
+    if (!indices.isList()) {
+      return indices;
+    }
+    IAST list = (IAST) indices;
+    int[] order = null;
+    if (head == S.Tetrahedron || (head == S.Simplex && list.argSize() == 4)) {
+      order = new int[] {1, 3, 2, 4};
+    } else if (head == S.Pyramid) {
+      order = new int[] {4, 3, 2, 1, 5};
+    } else if (head == S.Prism) {
+      order = new int[] {3, 2, 1, 6, 5, 4};
+    } else if (head == S.Hexahedron) {
+      order = new int[] {4, 3, 2, 1, 8, 7, 6, 5};
+    }
+    if (order == null || order.length != list.argSize()) {
+      return list.reverse(F.ListAlloc(list.argSize()));
+    }
+    IASTAppendable result = F.ListAlloc(order.length);
+    for (int position : order) {
+      result.append(list.get(position));
+    }
+    return result;
   }
 
   /**
@@ -399,6 +475,10 @@ public final class GeometricRegionFunctions {
         return F.binaryAST2(reg.head(), c, engine.evaluate(
             F.mapRange(1, n + 1, i -> F.Times(F.Abs(t.a.getPart(i, i)), radii.get(i)))));
       }
+      if (reg.isAST(S.Disk) && radius.isVector() == n) {
+        return transformedEllipsoid(center.normal(false), ellipsoidMatrix(radius, n, engine), t,
+            engine);
+      }
       return F.NIL;
     }
     IExpr scale = similarityScale(t, engine);
@@ -410,7 +490,43 @@ public final class GeometricRegionFunctions {
           .evaluate(F.mapRange(1, n + 1, i -> F.Times(F.Abs(t.a.getPart(i, i)), radius)));
       return F.binaryAST2(planar ? reg.head() : S.Ellipsoid, c, radii);
     }
+    if (reg.isAST(S.Disk) || reg.isAST(S.Ball)) {
+      // the image of a solid ball under any invertible map is an ellipsoid
+      IExpr sigma = engine.evaluate(F.Times(F.Sqr(radius), F.IdentityMatrix(n)));
+      return transformedEllipsoid(center.normal(false), sigma, t, engine);
+    }
     return F.NIL;
+  }
+
+  /**
+   * The matrix <code>m</code> of <code>Ellipsoid(c, m)</code> for the radii <code>{r1, ...}</code>
+   * (<code>DiagonalMatrix({r1^2, ...})</code>) or for a matrix.
+   */
+  private static @AllowNIL IExpr ellipsoidMatrix(IExpr radii, int n, EvalEngine engine) {
+    if (radii.isVector() == n) {
+      return engine.evaluate(F.DiagonalMatrix(F.Map(F.Function(F.Sqr(F.Slot1)), radii)));
+    }
+    return RegionPrimitives.ellipsoidMatrix(radii, n, engine);
+  }
+
+  /**
+   * The image of <code>Ellipsoid(c, sigma)</code>, the points <code>c + L.y</code> with
+   * <code>|y| &lt;= 1</code> and <code>L.L^T == sigma</code>, under <code>x -> a.x + b</code>:
+   * <code>Ellipsoid(a.c + b, a.sigma.a^T)</code>.
+   *
+   * @return {@link F#NIL} if the map isn't invertible or <code>sigma</code> isn't numeric. The
+   *         measure of a region with symbolic radii is the one of the preimage times the
+   *         determinant, <code>Pi*r^2</code> and not <code>Pi*Sqrt(r^4)</code>.
+   */
+  private static @AllowNIL IExpr transformedEllipsoid(IExpr center, IExpr sigma, Affine t,
+      EvalEngine engine) {
+    IExpr det = t.det(engine);
+    if (det.isZero() || !det.isNumericFunction(true) || !sigma.isList() || !((IAST) sigma)
+        .forAll(row -> row.isAST() && ((IAST) row).forAll(x -> x.isNumericFunction(true)))) {
+      return F.NIL;
+    }
+    IExpr image = engine.evaluate(F.Dot(t.a, sigma, F.Transpose(t.a)));
+    return F.binaryAST2(S.Ellipsoid, t.apply(center, engine), image);
   }
 
   /**

@@ -296,14 +296,19 @@ public class Errors {
       "The line search decreased the step size to within the tolerance but was unable to find a sufficient decrease in the residual.", //
       "date", "Expression `1` cannot be interpreted as a date specification.", //
       "datum", "No direct transformation between datums `1` and `2` is available.", //
+      "decfail", "The key does not decrypt the encrypted object.", //
       "delaysm",
       "The system contains time delays. An exact simulation is not possible; try simulating over a time span.", //
+      "der", "The derivative of `1` with respect to the variable `2` is zero.", //
       "depth",
       "The array depth of the expression at position `1` of `2` must be at least equal to the specified rank `3`.", //
       "depthratios", "Requested ratios `1` exceeds the array depth `2`, of the input.", //
       "fracspec", "The fraction specification `1` should be a number between 0 and 1.", //
       "depthdiff", "Requested differences `1` exceeds the array depth, `2`, of the input.", //
       "deqn", "Equation or list of equations expected instead of `1` in the first argument `2`.", //
+      "degnum",
+      "The function `1` has a zero of order `2` at `3` that is greater than the requested degree "
+          + "of the numerator.", //
       "dimb", "Dimension specification `1` should be a positive integer.", //
       "dimm",
       "A map between `1` and `2` requires a dimension specification or an evaluation point.", //
@@ -351,6 +356,7 @@ public class Errors {
       "fdup", "Duplicate parameter `1` found in `2`.", //
       "fdguess", "Form of start specification `1` supports only one start value for a variable.",
       "fdss", "Search specification `1` should be a list with 1 to 3 elements.", //
+      "fdssnv", "Search specification `1` without variables should be a list with 1 to 5 elements.", //
       "femdmval", "Input value `1` lies outside the range of data in the interpolating function.", //
       "fftl", "Argument `1` is not a non-empty list or rectangular array of numeric quantities.", //
       "filetype",
@@ -510,6 +516,7 @@ public class Errors {
       "The integrand `1` has evaluated to non-numerical values for all sampling points in the region with boundaries `2`.", //
       "inv", "The argument `2`  in  `1`  is not a valid parameter.", //
       "nplanar", "`1` is not a planar graph.", //
+      "ngen", "The generalized `1` is not implemented.", //
       "invvtx", "The argument `2` in `1` is not a valid vertex.", //
       "invcpts",
       "`1` should be a rectangular array of machine-sized real numbers of any depth, whose dimensions are greater than 1.", //
@@ -835,6 +842,7 @@ public class Errors {
       "munfl",
       "`1` is too small to represent as a normalized machine number; precision may be lost.", //
       "ovls", "Value of option `1` must be True, False or All.", //
+      "pad1", "Padding `1` for `2` is not a non-negative machine integer.", //
       "padlevel",
       "The padding specification `1` involves `2` levels; the list `3` has only `4` level.", //
       "pair", "Argument `1` is expected to be a pair, a list of pairs or an Interval object.", //
@@ -1092,6 +1100,7 @@ public class Errors {
       "The value of the option WorkingPrecision -> `1` is not a positive machine-sized real or integer.", //
       "write", "Tag `1` in `2` is Protected.", //
       "wrsym", "Symbol `1` is Protected.", //
+      "wtmsg", "The argument `1` is not a valid weight specification.", //
       "spsym", "Special symbol `1` cannot be cleared.", //
       "wtspec",
       "The weight specification at position `1` of rule specification `2` should be `3` or an array of non-negative machine integers with dimensions `4`.", //

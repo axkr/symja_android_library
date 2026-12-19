@@ -1656,6 +1656,18 @@ public class Maximize extends AbstractFunctionEvaluator {
         if (intervalData.argSize() == 0) {
           return infeasible(head, objective, constraint, F.list(x), isMax, engine);
         }
+        if (hasKinkFunction(objective, x)
+            && engine.evalQuiet(F.Denominator(F.Together(objective))).isFree(x)) {
+          // smooth between the kinks and without poles: decided piece by piece
+          IExpr unbounded = unboundedUnivariateExtremum(objective, x, intervalData, isMax, engine);
+          if (unbounded.isPresent()) {
+            return unbounded;
+          }
+          IExpr pieces = univariateIntervalExtremum(objective, x, intervalData, isMax, engine);
+          if (pieces.isPresent()) {
+            return pieces;
+          }
+        }
         if (isPoleAwareQuotient(objective, x, engine)) {
           // a rational objective (or one with only polynomial poles) is decided with its poles
           IAST domain = quotientDomain(objective, x, engine);
@@ -1713,44 +1725,12 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   private static IExpr univariateIntervalExtremum(IExpr objective, IExpr x, IAST intervalData,
       boolean isMax, EvalEngine engine) {
-    IExpr derivative = S.D.of(engine, objective, x);
-    IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(derivative, F.C0), x, S.Reals));
-    if (!solution.isList() || !solution.isFree(S.Solve)) {
+    boolean kinked = hasKinkFunction(objective, x);
+    List<IExpr> kinks = new ArrayList<IExpr>();
+    List<IExpr[]> kinkFamilies = new ArrayList<IExpr[]>();
+    if (kinked && !kinkPoints(objective, x, kinks, kinkFamilies, engine)) {
       return F.NIL;
     }
-    List<IExpr> stationary = new ArrayList<IExpr>();
-    List<IExpr[]> families = new ArrayList<IExpr[]>();
-    ISymbol k = F.Dummy("k");
-    for (IExpr rules : (IAST) solution) {
-      if (!rules.isList1() || !rules.first().isRule()) {
-        return F.NIL;
-      }
-      IExpr point = rules.first().second();
-      if (point.isConditionalExpression()) {
-        IExpr condition = point.second();
-        if (!condition.isAST(S.Element, 3) || !condition.first().isAST(S.C, 2)
-            || condition.second() != S.Integers) {
-          return F.NIL;
-        }
-        IExpr c = condition.first();
-        IExpr member = F.subst(point.first(), x2 -> x2.equals(c) ? k : F.NIL);
-        if (!member.isFree(S.C, true)) {
-          return F.NIL;
-        }
-        IExpr offset = engine.evaluate(F.subst(member, k, F.C0));
-        IExpr step = engine.evaluate(F.D(member, k));
-        if (!offset.isRealResult() || !step.isRealResult() || step.isZero()
-            || !engine.evaluate(F.D(step, k)).isZero()) {
-          return F.NIL;
-        }
-        families.add(new IExpr[] {offset, step});
-      } else if (point.isRealResult()) {
-        stationary.add(point);
-      } else {
-        return F.NIL;
-      }
-    }
-
     Extremum best = new Extremum(isMax);
     for (int i = 1; i < intervalData.size(); i++) {
       IAST interval = intervalEntry(intervalData, i);
@@ -1761,31 +1741,358 @@ public class Maximize extends AbstractFunctionEvaluator {
       IExpr hi = interval.arg4();
       boolean loClosed = interval.arg2() == S.LessEqual;
       boolean hiClosed = interval.arg3() == S.LessEqual;
-      for (IExpr point : stationary) {
-        if (isInside(point, lo, loClosed, hi, hiClosed, engine)
-            && !best.consider(engine.evaluate(F.xreplace(objective, x, point)), point, true,
-                engine)) {
+      if (!kinked) {
+        if (!pieceCandidates(objective, x, lo, loClosed, hi, hiClosed, best, engine)) {
           return F.NIL;
         }
+        continue;
       }
-      // on an unbounded interval every family is constant valued (else it declines), so its
-      // members bound the values which a non existing limit at infinity leaves open
-      boolean periodic = !families.isEmpty();
-      for (IExpr[] family : families) {
-        if (!familyCandidates(objective, x, family[0], family[1], lo, loClosed, hi, hiClosed,
-            best, engine)) {
-          return F.NIL;
-        }
-      }
-      if (!endCandidate(objective, x, lo, loClosed, F.CNInfinity, periodic, best, engine)
-          || !endCandidate(objective, x, hi, hiClosed, F.CInfinity, periodic, best, engine)) {
+      // split the interval at the kinks: on every piece the objective is a smooth branch
+      List<IExpr> breaks = kinksInside(kinks, kinkFamilies, lo, hi, engine);
+      if (breaks == null) {
         return F.NIL;
+      }
+      IExpr pieceLo = lo;
+      boolean pieceLoClosed = loClosed;
+      for (int j = 0; j <= breaks.size(); j++) {
+        IExpr pieceHi = j < breaks.size() ? breaks.get(j) : hi;
+        boolean pieceHiClosed = j < breaks.size() || hiClosed;
+        IExpr branch = pieceBranch(objective, x, pieceLo, pieceHi, engine);
+        if (branch.isNIL() || !pieceCandidates(branch, x, pieceLo, pieceLoClosed, pieceHi,
+            pieceHiClosed, best, engine)) {
+          return F.NIL;
+        }
+        pieceLo = pieceHi;
+        pieceLoClosed = true;
       }
     }
     if (best.value.isNIL()) {
       return F.NIL;
     }
     return F.list(best.value, F.list(F.Rule(x, best.point)));
+  }
+
+  /**
+   * Add the candidates of a smooth objective on one interval: the real stationary points inside
+   * it, the members of a periodic family of stationary points which lie in it, the closed
+   * endpoints and the limits at the open or infinite ends.
+   *
+   * @return <code>false</code> if a candidate cannot be determined
+   */
+  private static boolean pieceCandidates(IExpr objective, IExpr x, IExpr lo, boolean loClosed,
+      IExpr hi, boolean hiClosed, Extremum best, EvalEngine engine) {
+    IExpr derivative = S.D.of(engine, objective, x);
+    List<IExpr> stationary = new ArrayList<IExpr>();
+    List<IExpr[]> families = new ArrayList<IExpr[]>();
+    if (!engine.evalQuiet(F.Together(derivative)).isZero()) {
+      IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(derivative, F.C0), x, S.Reals));
+      if (!solution.isList() || !solution.isFree(S.Solve)
+          || !realPointsAndFamilies((IAST) solution, stationary, families, engine)) {
+        return false;
+      }
+    }
+    // a constant objective takes its value at the ends of the interval
+    for (IExpr point : stationary) {
+      if (isInside(point, lo, loClosed, hi, hiClosed, engine)
+          && !best.consider(engine.evaluate(F.xreplace(objective, x, point)), point, true,
+              engine)) {
+        return false;
+      }
+    }
+    // on an unbounded interval every family is constant valued (else it declines), so its
+    // members bound the values which a non existing limit at infinity leaves open
+    boolean periodic = !families.isEmpty();
+    for (IExpr[] family : families) {
+      if (!familyCandidates(objective, x, family[0], family[1], lo, loClosed, hi, hiClosed, best,
+          engine)) {
+        return false;
+      }
+    }
+    return endCandidate(objective, x, lo, loClosed, F.CNInfinity, periodic, best, engine)
+        && endCandidate(objective, x, hi, hiClosed, F.CInfinity, periodic, best, engine);
+  }
+
+  /**
+   * Split the solutions <code>{{x-&gt;p1}, ...}</code> of a univariate equation into real points
+   * and periodic families <code>{offset, step}</code> of the form
+   * <code>ConditionalExpression(offset+step*C(1), C(1) &isin; Integers)</code>.
+   *
+   * @return <code>false</code> if a solution is of another form
+   */
+  private static boolean realPointsAndFamilies(IAST solution, List<IExpr> points,
+      List<IExpr[]> families, EvalEngine engine) {
+    ISymbol k = F.Dummy("k");
+    for (IExpr rules : solution) {
+      if (!rules.isList1() || !rules.first().isRule()) {
+        return false;
+      }
+      IExpr point = rules.first().second();
+      if (point.isConditionalExpression()) {
+        IExpr condition = point.second();
+        if (!condition.isAST(S.Element, 3) || !condition.first().isAST(S.C, 2)
+            || condition.second() != S.Integers) {
+          return false;
+        }
+        IExpr c = condition.first();
+        IExpr member = F.subst(point.first(), x2 -> x2.equals(c) ? k : F.NIL);
+        if (!member.isFree(S.C, true)) {
+          return false;
+        }
+        IExpr offset = engine.evaluate(F.subst(member, k, F.C0));
+        IExpr step = engine.evaluate(F.D(member, k));
+        if (!offset.isRealResult() || !step.isRealResult() || step.isZero()
+            || !engine.evaluate(F.D(step, k)).isZero()) {
+          return false;
+        }
+        families.add(new IExpr[] {offset, step});
+      } else if (point.isRealResult()) {
+        if (!points.contains(point)) {
+          points.add(point);
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether <code>Abs</code>, <code>Max</code> or <code>Min</code> of <code>x</code> occurs. */
+  private static boolean hasKinkFunction(IExpr objective, IExpr x) {
+    return !objective.isFree(
+        e -> (e.isAbs() || e.isAST(S.Max) || e.isAST(S.Min)) && !e.isFree(x), false);
+  }
+
+  /**
+   * The real kinks of the objective and the periodic families of kinks.
+   *
+   * @return <code>false</code> if the kinks cannot be determined
+   */
+  private static boolean kinkPoints(IExpr objective, IExpr x, List<IExpr> kinks,
+      List<IExpr[]> families, EvalEngine engine) {
+    List<IExpr> equations = new ArrayList<IExpr>();
+    if (!collectKinkEquations(objective, x, equations)) {
+      return false;
+    }
+    for (IExpr equation : equations) {
+      IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(equation, F.C0), x, S.Reals));
+      if (!solution.isList() || !solution.isFree(S.Solve)
+          || !realPointsAndFamilies((IAST) solution, kinks, families, engine)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The kinks strictly inside the interval, in increasing order, including the members of the
+   * periodic families of kinks.
+   *
+   * @return <code>null</code> if they cannot be ordered, or a family meets an unbounded interval
+   */
+  private static List<IExpr> kinksInside(List<IExpr> kinks, List<IExpr[]> families, IExpr lo,
+      IExpr hi, EvalEngine engine) {
+    double loD = endValue(lo, engine);
+    double hiD = endValue(hi, engine);
+    if (Double.isNaN(loD) || Double.isNaN(hiD)) {
+      return null;
+    }
+    List<IExpr> points = new ArrayList<IExpr>(kinks);
+    for (IExpr[] family : families) {
+      double a = engine.evalQuiet(F.N(family[0])).evalfNaN();
+      double b = Math.abs(engine.evalQuiet(F.N(family[1])).evalfNaN());
+      if (Double.isNaN(a) || Double.isNaN(b) || b == 0.0 || Double.isInfinite(loD)
+          || Double.isInfinite(hiD)) {
+        return null;
+      }
+      long first = (long) Math.floor((loD - a) / b);
+      long last = (long) Math.ceil((hiD - a) / b);
+      if (last - first > FAMILY_ENUMERATION_LIMIT) {
+        return null;
+      }
+      IExpr step = engine.evaluate(F.Abs(family[1]));
+      for (long m = first; m <= last; m++) {
+        points.add(engine.evaluate(F.Plus(family[0], F.Times(F.ZZ(m), step))));
+      }
+    }
+    List<IExpr> inside = new ArrayList<IExpr>();
+    List<Double> values = new ArrayList<Double>();
+    for (IExpr point : points) {
+      double d = engine.evalQuiet(F.N(point)).evalfNaN();
+      if (Double.isNaN(d)) {
+        return null;
+      }
+      if (d <= loD || d >= hiD || !engine.evalTrue(F.Less(lo, point))
+          || !engine.evalTrue(F.Less(point, hi))) {
+        continue;
+      }
+      int position = 0;
+      while (position < values.size() && values.get(position) < d) {
+        position++;
+      }
+      if (position < values.size() && values.get(position) == d) {
+        continue;
+      }
+      values.add(position, d);
+      inside.add(position, point);
+    }
+    return inside;
+  }
+
+  /**
+   * The smooth branch of the objective between two neighboured kinks: every <code>Abs(u)</code>
+   * becomes <code>u</code> or <code>-u</code>, and every <code>Max</code> or <code>Min</code> the
+   * argument which wins, as decided at three inner points of the piece.
+   *
+   * @return {@link F#NIL} if the branch changes inside the piece or cannot be decided
+   */
+  @AllowNIL
+  private static IExpr pieceBranch(IExpr objective, IExpr x, IExpr lo, IExpr hi,
+      EvalEngine engine) {
+    IExpr[] samples;
+    if (lo.isNegativeInfinity() && hi.isInfinity()) {
+      samples = new IExpr[] {F.CN1, F.C0, F.C1};
+    } else if (lo.isNegativeInfinity()) {
+      samples = new IExpr[] {F.Subtract(hi, F.C3), F.Subtract(hi, F.C2), F.Subtract(hi, F.C1)};
+    } else if (hi.isInfinity()) {
+      samples = new IExpr[] {F.Plus(lo, F.C1), F.Plus(lo, F.C2), F.Plus(lo, F.C3)};
+    } else {
+      IExpr width = F.Subtract(hi, lo);
+      samples = new IExpr[] {F.Plus(lo, F.Times(F.C1D4, width)),
+          F.Plus(lo, F.Times(F.C1D2, width)), F.Plus(lo, F.Times(F.QQ(3, 4), width))};
+    }
+    IExpr branch = F.NIL;
+    for (IExpr sample : samples) {
+      IExpr at = engine.evaluate(sample);
+      IExpr candidate = branchAt(objective, x, at, engine);
+      if (candidate.isNIL() || (branch.isPresent() && !branch.equals(candidate))) {
+        return F.NIL;
+      }
+      branch = candidate;
+    }
+    return engine.evaluate(branch);
+  }
+
+  /** The branch of <code>expr</code> which holds near the point <code>x==at</code>. */
+  @AllowNIL
+  private static IExpr branchAt(IExpr expr, IExpr x, IExpr at, EvalEngine engine) {
+    if (!expr.isAST() || expr.isFree(x)) {
+      return expr;
+    }
+    IAST ast = (IAST) expr;
+    IASTMutable result = ast.copy();
+    for (int i = 1; i < ast.size(); i++) {
+      IExpr arg = branchAt(ast.get(i), x, at, engine);
+      if (arg.isNIL()) {
+        return F.NIL;
+      }
+      result.set(i, arg);
+    }
+    if (ast.isAbs()) {
+      double sign = valueAt(ast.arg1(), x, at, engine);
+      if (Double.isNaN(sign) || sign == 0.0) {
+        return F.NIL;
+      }
+      return sign > 0 ? result.arg1() : F.Negate(result.arg1());
+    }
+    if (ast.isAST(S.Max) || ast.isAST(S.Min)) {
+      boolean max = ast.isAST(S.Max);
+      int winner = 0;
+      double winnerValue = Double.NaN;
+      for (int i = 1; i < ast.size(); i++) {
+        double d = valueAt(ast.get(i), x, at, engine);
+        if (Double.isNaN(d)) {
+          return F.NIL;
+        }
+        if (winner == 0 || (max ? d > winnerValue : d < winnerValue)) {
+          winner = i;
+          winnerValue = d;
+        } else if (d == winnerValue) {
+          return F.NIL;
+        }
+      }
+      return winner == 0 ? F.NIL : result.get(winner);
+    }
+    return result;
+  }
+
+  /** The numeric value of an end of an interval; <code>NaN</code> if it is no real number. */
+  private static double endValue(IExpr end, EvalEngine engine) {
+    if (end.isNegativeInfinity()) {
+      return Double.NEGATIVE_INFINITY;
+    }
+    if (end.isInfinity()) {
+      return Double.POSITIVE_INFINITY;
+    }
+    return engine.evalQuiet(F.N(end)).evalfNaN();
+  }
+
+  private static double valueAt(IExpr expr, IExpr x, IExpr at, EvalEngine engine) {
+    return engine.evalQuiet(F.N(F.xreplace(expr, x, at))).evalfNaN();
+  }
+
+  /**
+   * Add the real points where the objective has no derivative to the candidates: the zeros of the
+   * argument of an <code>Abs(u)</code> and the points where the two arguments of
+   * <code>Max(a, b)</code> or <code>Min(a, b)</code> are equal. <code>Abs(x^2-2)</code> has its
+   * minimum at <code>Sqrt(2)</code>, where the equation of the derivative has no root.
+   *
+   * @return <code>false</code> if the points cannot be determined
+   */
+  private static boolean addKinks(IExpr objective, IExpr x, List<IExpr> candidates,
+      EvalEngine engine) {
+    List<IExpr> kinks = new ArrayList<IExpr>();
+    if (!collectKinkEquations(objective, x, kinks)) {
+      return false;
+    }
+    for (IExpr kink : kinks) {
+      IExpr solution = engine.evalQuiet(F.SolveDistinct(F.Equal(kink, F.C0), x, S.Reals));
+      if (!solution.isList() || !solution.isFree(S.Solve)) {
+        return false;
+      }
+      for (IExpr rules : (IAST) solution) {
+        if (!rules.isList1() || !rules.first().isRule()) {
+          return false;
+        }
+        IExpr point = rules.first().second();
+        if (!point.isRealResult()) {
+          // a family of kinks of a periodic argument
+          return false;
+        }
+        if (!candidates.contains(point)) {
+          candidates.add(point);
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Collect the expressions whose zeros are the kinks of the subexpressions of <code>expr</code>. */
+  private static boolean collectKinkEquations(IExpr expr, IExpr x, List<IExpr> kinks) {
+    if (!expr.isAST() || expr.isFree(x)) {
+      return true;
+    }
+    IAST ast = (IAST) expr;
+    if (ast.isAbs()) {
+      kinks.add(ast.arg1());
+    } else if (ast.isAST(S.Max) || ast.isAST(S.Min)) {
+      if (ast.argSize() > 8) {
+        return false;
+      }
+      for (int i = 1; i < ast.size(); i++) {
+        if (ast.get(i).isList()) {
+          return false;
+        }
+        for (int j = i + 1; j < ast.size(); j++) {
+          kinks.add(F.Subtract(ast.get(i), ast.get(j)));
+        }
+      }
+    }
+    for (IExpr arg : ast) {
+      if (!collectKinkEquations(arg, x, kinks)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Test if the objective is a rational function of <code>x</code>. */
@@ -1989,10 +2296,8 @@ public class Maximize extends AbstractFunctionEvaluator {
       return false;
     }
     boolean constant = sameValue == 1;
-    double loD = lo.isNegativeInfinity() ? Double.NEGATIVE_INFINITY
-        : engine.evalQuiet(F.N(lo)).evalfNaN();
-    double hiD = hi.isInfinity() ? Double.POSITIVE_INFINITY
-        : engine.evalQuiet(F.N(hi)).evalfNaN();
+    double loD = endValue(lo, engine);
+    double hiD = endValue(hi, engine);
     if (Double.isNaN(loD) || Double.isNaN(hiD)) {
       return false;
     }
@@ -4310,6 +4615,10 @@ public class Maximize extends AbstractFunctionEvaluator {
           return null;
         }
       }
+    }
+    critical = new ArrayList<IExpr>(critical);
+    if (!addKinks(function, x, critical, engine)) {
+      return null;
     }
     IExpr bestValue = F.NIL;
     IExpr bestPoint = F.NIL;

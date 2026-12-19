@@ -30,9 +30,9 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     check("Simplify(LaplaceTransform(Piecewise({{t, 0 <= t < 1}, {2 - t, 1 <= t < 2}}, 0), t, s)"
         + " - (1/s^2 - 2/(E^s*s^2) + 1/(E^(2*s)*s^2)))", //
         "0");
-    // where the step switches on is not known, and the two cases differ
+    // where the step switches on is not known: the two cases differ
     check("LaplaceTransform(UnitStep(t - a), t, s)", //
-        "LaplaceTransform(UnitStep(-a+t),t,s)");
+        "Piecewise({{1/s,a<=0}},1/(E^(a*s)*s))");
   }
 
   @Test
@@ -161,7 +161,7 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
     // the transforms of Sin(b*t) and E^(b*t) are known, and the constant part of an argument is
     // split off first; the second shift theorem writes such an argument
     check("LaplaceTransform(Sin(2*t+1), t, s)", //
-        "(2*Cos(1))/(4+s^2)+(s*Sin(1))/(4+s^2)");
+        "(2*Cos(1)+s*Sin(1))/(4+s^2)");
     check("LaplaceTransform(E^(2*(t+1)), t, s)", //
         "E^2/(-2+s)");
     check("LaplaceTransform(Sin(2*t)*UnitStep(t-Pi/2), t, s)", //
@@ -553,4 +553,15 @@ public class LaplaceTransformTest extends ExprEvaluatorTestCase {
         "LaplaceTransform(h(t),t,z)/(1+z^2)");
   }
 
+  @Test
+  public void testInverseLaplaceTransformUncombinedRationalFunction() {
+    // a rational function which isn't written as one fraction, the form LaplaceTransform gives
+    // for t^2*Cos(t)
+    check("InverseLaplaceTransform(s*((8*s^2)/(1+s^2)^3-2/(1+s^2)^2),s,t)", //
+        "2*(3/2*t*Sin(t)-4*(-1/8*t^2*Cos(t)+1/8*t*Sin(t)))");
+    check("Simplify(InverseLaplaceTransform(LaplaceTransform(t^2*Cos(t),t,s),s,t))", //
+        "t^2*Cos(t)");
+    check("Simplify(InverseLaplaceTransform(LaplaceTransform(5*t^2*Exp(-3*t)*Cos(t),t,s),s,t))", //
+        "(5*t^2*Cos(t))/E^(3*t)");
+  }
 }

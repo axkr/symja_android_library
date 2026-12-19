@@ -89,7 +89,7 @@ public final class MatrixConstructionFunctions {
     int n = dims[0] - 1;
     IASTAppendable result = F.ListAlloc(n);
     for (int i = 1; i <= n; i++) {
-      result.append(((IAST) m.get(i)).copyFrom(1, n + 1));
+      result.append(((IAST) m.get(i)).subList(1, n + 1));
     }
     return result;
   }

@@ -1682,7 +1682,33 @@ public final class ClosedFormDistributions {
 
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      return rawMoment(dist, 1, EvalEngine.get());
+      IExpr normal = normalMean(dist);
+      return normal.isPresent() ? normal : rawMoment(dist, 1, EvalEngine.get());
+    }
+
+    /**
+     * The mean of an order statistic of up to 3 normal values: <code>mu + c*sigma</code> with
+     * <code>c == 1/Sqrt(Pi)</code> for the larger of two and <code>3/(2*Sqrt(Pi))</code> for the
+     * largest of three values; <code>-c</code> for the smallest one and <code>0</code> in the
+     * middle.
+     */
+    private static @AllowNIL IExpr normalMean(IAST dist) {
+      IExpr[] p = parts(dist);
+      if (p == null || !p[0].isAST(S.NormalDistribution)) {
+        return F.NIL;
+      }
+      int n = p[1].toIntDefault();
+      int k = p[2].toIntDefault();
+      if (n < 1 || n > 3 || k < 1) {
+        return F.NIL;
+      }
+      IAST normal = (IAST) p[0];
+      IExpr mu = normal.argSize() == 2 ? normal.arg1() : F.C0;
+      IExpr sigma = normal.argSize() == 2 ? normal.arg2() : F.C1;
+      int side = Integer.signum(2 * k - n - 1);
+      IExpr c = n == 3 ? F.QQ(3 * side, 2) : F.ZZ(side);
+      return EvalEngine.get()
+          .evaluate(F.Plus(mu, F.Times(c, sigma, F.Power(S.Pi, F.CN1D2))));
     }
 
     @Override

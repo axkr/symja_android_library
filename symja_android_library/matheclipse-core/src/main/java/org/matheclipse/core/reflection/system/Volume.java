@@ -158,9 +158,9 @@ public class Volume extends AbstractFunctionEvaluator {
       IExpr c = reg.arg1();
       IExpr radii = reg.arg2();
       if (c.isList() && radii.isList()) {
-        if (c.argSize() == 3 && radii.argSize() == 3) {
-          return engine.evaluate(F.Times(F.QQ(4, 3), S.Pi, ((IAST) radii).arg1(),
-              ((IAST) radii).arg2(), ((IAST) radii).arg3()));
+        if (c.argSize() == 3 && (radii.isListOfLists() || radii.argSize() == 3)) {
+          IExpr axes = RegionPrimitives.ellipsoidAxesProduct(radii, 3, engine);
+          return axes.isPresent() ? engine.evaluate(F.Times(F.QQ(4, 3), S.Pi, axes)) : F.NIL;
         }
         return S.Undefined;
       }

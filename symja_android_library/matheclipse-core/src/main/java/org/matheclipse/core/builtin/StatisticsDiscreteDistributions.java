@@ -13,6 +13,7 @@ import org.hipparchus.random.RandomDataGenerator;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.TimeoutException;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.util.CompensatedSum;
@@ -37,6 +38,97 @@ import org.matheclipse.core.interfaces.statistics.IStatistics;
 
 public class StatisticsDiscreteDistributions {
 
+  /** The tolerance of {@link #discreteQuantile} in units in the last place of the probability. */
+  private static final double QUANTILE_TIE_ULPS = 64.0;
+
+  /**
+   * The smallest <code>k</code> with <code>cdf(k) >= q</code> by exact comparisons, starting from
+   * the quantile <code>k</code> of the machine CDF, which is at most a step off.
+   *
+   * @param cdf the exact cumulative distribution function
+   */
+  private static long exactQuantile(long k, long lo, long hi, IExpr q,
+      java.util.function.LongFunction<IExpr> cdf, EvalEngine engine) {
+    for (int step = 0; step < 4 && k > lo; step++) {
+      IExpr below = cdf.apply(k - 1);
+      if (below.isNIL() || !engine.evalTrue(F.GreaterEqual(below, q))) {
+        break;
+      }
+      k--;
+    }
+    for (int step = 0; step < 4 && k < hi; step++) {
+      IExpr at = cdf.apply(k);
+      if (at.isNIL() || !engine.evalTrue(F.Less(at, q))) {
+        break;
+      }
+      k++;
+    }
+    return k;
+  }
+
+  /** The relative distance of a machine CDF value and the probability where it may be a tie. */
+  private static final double EXACT_TIE = 1.0e-9;
+
+  /** The time limit of the exact comparisons of {@link #exactProbabilityQuantile}. */
+  private static final long EXACT_QUANTILE_MILLIS = 1000L;
+
+  /**
+   * The quantile of a discrete distribution at an exact probability <code>k</code> strictly
+   * between 0 and 1. A probability above <code>1/2</code> is searched with the survival function
+   * and <code>1-k</code>, which keeps the digits of a probability like <code>1-1/10^20</code>.
+   * Where the machine function at the result is a tie with the probability, the neighbours are
+   * compared with the exact CDF under a time limit.
+   *
+   * @param guess a start of the search for a machine probability
+   * @param cdf the machine CDF
+   * @param survival the machine survival function <code>1-cdf</code>
+   * @param exactCdf the exact CDF, or <code>null</code> if the parameters are inexact
+   * @return {@link F#NIL} if the probability isn't representable
+   */
+  private static @AllowNIL IExpr exactProbabilityQuantile(IExpr k, long lo, long hi,
+      java.util.function.DoubleToLongFunction guess, LongToDoubleFunction cdf,
+      LongToDoubleFunction survival, java.util.function.LongFunction<IExpr> exactCdf,
+      EvalEngine engine) {
+    final double q = k.evalfNaN();
+    final double t = engine.evalQuiet(F.Subtract(F.C1, k)).evalfNaN();
+    if (!(q >= 0.0) || !(t >= 0.0)) {
+      return F.NIL;
+    }
+    final long quantile;
+    final boolean tie;
+    if (q <= 0.5) {
+      if (q == 0.0) {
+        // a probability below the machine range: the CDF at the lowest value is above it
+        return cdf.applyAsDouble(lo) > 0.0 ? F.ZZ(lo) : F.NIL;
+      }
+      quantile = discreteQuantile(q, guess.applyAsLong(q), lo, hi, cdf);
+      tie = isTie(cdf.applyAsDouble(quantile), q)
+          || (quantile > lo && isTie(cdf.applyAsDouble(quantile - 1), q));
+    } else {
+      if (t == 0.0) {
+        return F.NIL;
+      }
+      // the smallest j with survival(j) <= 1-k
+      quantile = discreteQuantile(-t, guess.applyAsLong(Math.min(q, 1.0 - 1.0e-16)), lo, hi,
+          j -> -survival.applyAsDouble(j));
+      tie = isTie(survival.applyAsDouble(quantile), t)
+          || (quantile > lo && isTie(survival.applyAsDouble(quantile - 1), t));
+    }
+    if (tie && exactCdf != null) {
+      IExpr exact = TimeLimits.callOrNil(engine,
+          () -> F.ZZ(exactQuantile(quantile, lo, hi, k, exactCdf, engine)), EXACT_QUANTILE_MILLIS);
+      if (exact.isPresent()) {
+        return exact;
+      }
+    }
+    return F.ZZ(quantile);
+  }
+
+  /** Test if the machine probability <code>value</code> may be a tie with <code>p</code>. */
+  private static boolean isTie(double value, double p) {
+    return Math.abs(value - p) <= EXACT_TIE * p;
+  }
+
   /**
    * The quantile of a discrete distribution: the smallest integer <code>k</code> in
    * <code>[lo, hi]</code> whose cumulative distribution function reaches <code>q</code>.
@@ -49,15 +141,24 @@ public class StatisticsDiscreteDistributions {
    * <code>Quantile(BinomialDistribution(10, 1/2), 1/2)</code> come out as <code>5</code>.
    * </p>
    *
-   * @param q the probability, strictly between <code>0</code> and <code>1</code>
+   * <p>
+   * A probability within {@link #QUANTILE_TIE_ULPS} units in the last place above a CDF value is
+   * taken for that value: the machine CDF rounds a tie to either side.
+   * </p>
+   *
+   * @param probability the probability, strictly between <code>0</code> and <code>1</code>, or for
+   *        a negated survival function <code>cdf</code> the negated probability of the tail
    * @param guess a starting point, not required to be inside <code>[lo, hi]</code>
    * @param lo the lowest value of the support
    * @param hi the highest value of the support
    * @param cdf the cumulative distribution function of the distribution
    * @return the smallest <code>k</code> with <code>cdf(k) >= q</code>
    */
-  private static long discreteQuantile(double q, long guess, long lo, long hi,
+  private static long discreteQuantile(double probability, long guess, long lo, long hi,
       LongToDoubleFunction cdf) {
+    // a machine probability which is a CDF value up to rounding, like 0.65625 of
+    // BinomialDistribution(6, 0.5) at 3, belongs to that value
+    final double q = probability - QUANTILE_TIE_ULPS * Math.ulp(probability);
     // invariant: cdf(lower) < q <= cdf(upper), with lo-1 and hi as the virtual end points
     long lower = lo - 1;
     long upper = hi;
@@ -930,25 +1031,35 @@ public class StatisticsDiscreteDistributions {
         IExpr n = dist.arg1();
         IExpr m = dist.arg2();
         // CPD-ON
-        if (!n.isReal() || !m.isReal() || !k.isReal()) {
+        boolean exactProbability =
+            !k.isInexactNumber() && (k.isReal() || (k.isNumericFunction(true) && !k.isNumber()));
+        if (!n.isReal() || !m.isReal() || !(k.isReal() || exactProbability)) {
           return F.NIL;
         }
         double trials = ((IReal) n).doubleValue();
         double p = ((IReal) m).doubleValue();
-        double q = ((IReal) k).doubleValue();
+        double q = k.evalfNaN();
         if (!(trials >= 0.0) || trials != Math.rint(trials) || !(p >= 0.0) || !(p <= 1.0)
             || !(q >= 0.0) || !(q <= 1.0)) {
           return F.NIL;
         }
         long count = (long) trials;
-        if (q == 0.0) {
+        if (exactProbability ? k.isZero() : q == 0.0) {
           return F.C0;
         }
-        if (q == 1.0) {
+        if (exactProbability ? k.isOne() : q == 1.0) {
           return F.ZZ(count);
         }
         double sd = Math.sqrt(trials * p * (1.0 - p));
         double skewness = sd > 0.0 ? (1.0 - 2.0 * p) / sd : 0.0;
+        if (exactProbability) {
+          // the machine CDF may round across an exact probability like CDF(5) == 319/512 of
+          // BinomialDistribution(10, 1/2): the neighbours are compared exactly
+          return exactProbabilityQuantile(k, 0L, count,
+              x -> cornishFisherGuess(x, trials * p, sd, skewness),
+              j -> binomialCDF(j, trials, p), j -> binomialSurvival(j, trials, p),
+              m.isRational() ? j -> cdf(dist, F.ZZ(j), engine) : null, engine);
+        }
         long guess = cornishFisherGuess(q, trials * p, sd, skewness);
         return F.ZZ(discreteQuantile(q, guess, 0L, count, //
             j -> binomialCDF(j, trials, p)));
@@ -965,6 +1076,17 @@ public class StatisticsDiscreteDistributions {
         return 1.0;
       }
       return org.hipparchus.special.Beta.regularizedBeta(1.0 - p, trials - j, 1.0 + j);
+    }
+
+    /** <code>BetaRegularized(p, 1+j, n-j)</code>, the probability of a value above <code>j</code>. */
+    private static double binomialSurvival(long j, double trials, double p) {
+      if (j < 0) {
+        return 1.0;
+      }
+      if (j >= trials) {
+        return 0.0;
+      }
+      return org.hipparchus.special.Beta.regularizedBeta(p, 1.0 + j, trials - j);
     }
 
     @Override
@@ -1000,6 +1122,17 @@ public class StatisticsDiscreteDistributions {
       if (dist.isAST2()) {
         IExpr n = dist.arg1();
         IExpr m = dist.arg2();
+        if (m.isMachineNumber() && m.isReal() && n.isInteger() && k.isInteger()) {
+          // the saddle point form has no underflow of m^k*(1-m)^(n-k) for many trials
+          int trials = ((IInteger) n).toIntDefault();
+          int count = ((IInteger) k).toIntDefault();
+          double p = ((IReal) m).doubleValue();
+          if (trials >= 0 && count != Integer.MIN_VALUE && p >= 0.0 && p <= 1.0) {
+            return F.num(count < 0 || count > trials ? 0.0
+                : new org.hipparchus.distribution.discrete.BinomialDistribution(trials, p)
+                    .probability(count));
+          }
+        }
         //
         IExpr function =
             // [$ Piecewise({{(1 - m)^(-# + n)*m^#*Binomial(n, #), 0 <= # <= n}}, 0) & $]
@@ -2080,21 +2213,28 @@ public class StatisticsDiscreteDistributions {
         if (isNonPositiveParameter(p, dist)) {
           return F.NIL;
         }
-        if (!p.isReal() || !k.isReal()) {
+        // an exact probability like 1-13/E^3 is compared exactly at the end
+        if (!p.isReal() || !(k.isReal() || (k.isNumericFunction(true) && !k.isNumber()))) {
           return F.NIL;
         }
         double lambda = ((IReal) p).doubleValue();
-        double q = ((IReal) k).doubleValue();
+        double q = k.evalfNaN();
         if (!(lambda > 0.0) || !(q >= 0.0) || !(q <= 1.0)) {
           return F.NIL;
         }
-        if (q == 0.0) {
+        if (k.isZero()) {
           return F.C0;
         }
-        if (q == 1.0) {
+        if (k.isOne() || (q == 1.0 && k.isInexactNumber())) {
           return F.CInfinity;
         }
         double sd = Math.sqrt(lambda);
+        if (!k.isInexactNumber()) {
+          return exactProbabilityQuantile(k, 0L, POISSON_QUANTILE_LIMIT,
+              x -> cornishFisherGuess(x, lambda, sd, 1.0 / sd), j -> poissonCDF(j, lambda),
+              j -> poissonSurvival(j, lambda),
+              p.isRational() ? j -> cdf(dist, F.ZZ(j), engine) : null, engine);
+        }
         long guess = cornishFisherGuess(q, lambda, sd, 1.0 / sd);
         return F.ZZ(discreteQuantile(q, guess, 0L, POISSON_QUANTILE_LIMIT, //
             j -> poissonCDF(j, lambda)));
@@ -2108,6 +2248,14 @@ public class StatisticsDiscreteDistributions {
         return 0.0;
       }
       return org.hipparchus.special.Gamma.regularizedGammaQ(1.0 + j, lambda);
+    }
+
+    /** <code>1-GammaRegularized(1+j, lambda)</code>, the probability of a value above j. */
+    private static double poissonSurvival(long j, double lambda) {
+      if (j < 0) {
+        return 1.0;
+      }
+      return org.hipparchus.special.Gamma.regularizedGammaP(1.0 + j, lambda);
     }
 
     @Override
@@ -2139,6 +2287,16 @@ public class StatisticsDiscreteDistributions {
         IExpr p = dist.arg1();
         if (isNonPositiveParameter(p, dist)) {
           return F.NIL;
+        }
+        if (p.isMachineNumber() && p.isReal() && k.isInteger()) {
+          // the saddle point form has no overflow of p^k and k! for a large mean
+          int count = ((IInteger) k).toIntDefault();
+          double mean = ((IReal) p).doubleValue();
+          if (count != Integer.MIN_VALUE && mean > 0.0) {
+            return F.num(count < 0 ? 0.0
+                : new org.hipparchus.distribution.discrete.PoissonDistribution(mean)
+                    .probability(count));
+          }
         }
         //
         IExpr function =

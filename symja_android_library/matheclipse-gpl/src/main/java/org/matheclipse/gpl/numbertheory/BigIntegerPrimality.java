@@ -113,7 +113,8 @@ public class BigIntegerPrimality extends Primality {
         // Android doesn't know method longValueExact
         long longValue = big.longValue();
         if (longValue < PrimeInteger.BETA) {
-          return AbstractIntegerSym.factorizeLong(longValue);
+          // b was negated above; factorizeLong puts the factor -1 first for a negative value
+          return AbstractIntegerSym.factorizeLong(negative ? -longValue : longValue);
         }
       }
     } catch (ArithmeticException aex) {

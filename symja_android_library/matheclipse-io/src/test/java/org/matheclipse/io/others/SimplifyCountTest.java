@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.io.system.AbstractTestCase;
 
-public class SimplifyCountJUnit extends AbstractTestCase {
+public class SimplifyCountTest extends AbstractTestCase {
 
 
   @Override

@@ -706,6 +706,7 @@ public class BuiltinUsage {
     USAGE[ID.Unprotect] = "remove protection against redefinitions";
     USAGE[ID.UnsameQ] = "not literal symbolic identity";
     USAGE[ID.Unset] = "unset a value of the LHS";
+    USAGE[ID.Until] = "evaluate an expression until a criterion is true";
     USAGE[ID.UpSet] = "set value and associate the assignment with symbols that occur at level one";
     USAGE[ID.UpSetDelayed] =
         "set a delayed value and associate the assignment with symbols that occur at level one";

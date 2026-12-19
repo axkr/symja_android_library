@@ -25,6 +25,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
+import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
@@ -543,6 +544,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           throw new ArithmeticException("Denominator too large for series expansion");
         }
       }
+      if (!exponent.isFree(x) && !base.isZero()) {
+        ASTSeriesData exp = exponentialSeries(base, exponent, x, x0, n, direction, engine);
+        if (exp != null) {
+          return exp;
+        }
+      }
     } else if (!(base instanceof ASTSeriesData)) {
       if (x0.isZero()) {
         Map<IExpr, IExpr> coefficientMap = new HashMap<IExpr, IExpr>();
@@ -704,9 +711,231 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         // the binomial series needs only its series; a base with a value at x0 is expanded faster
         // by the Taylor coefficients
         return onePlusSeriesPower(series, exponent, n, engine);
+      } else if (!exponent.isFree(x) && n >= 0) {
+        return variableExponentPower(series, base, exponent, currentN, n, direction, engine);
       }
     }
     return null;
+  }
+
+  /**
+   * The series of <code>base^exponent</code> for a base and an exponent which both depend on the
+   * variable, as <code>Exp(exponent*Log(base))</code>, see
+   * {@link #powerOfSeries(IExpr, EvalEngine)}. A pole of the exponent lowers the order of the
+   * product with <code>Log(base)</code>: the base is expanded further once.
+   *
+   * @param series the series of the base to the order <code>baseN</code>
+   * @return <code>null</code> if the product has a pole (an essential singularity) or one of the
+   *         series can't be computed
+   */
+  private static ASTSeriesData variableExponentPower(ASTSeriesData series, IExpr base,
+      IExpr exponent, int baseN, final int n, final int direction, EvalEngine engine) {
+    final IExpr x = series.expansionVariable;
+    final IExpr x0 = series.expansionPoint;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      ASTSeriesData product = series.exponentTimesLog(exponent, engine);
+      if (product == null) {
+        return null;
+      }
+      final int den = product.puiseuxDenominator();
+      final int needed = (n + 1) * den;
+      if (product.truncateOrder() >= needed) {
+        return product.expOfSeries(F.C1, F.Exp(product.coefficient(0)), needed, engine);
+      }
+      baseN += (needed - product.truncateOrder() + den - 1) / den + 1;
+      series = seriesDataRecursive(base, x, x0, baseN, direction, engine);
+      if (series == null) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Test if <code>expr</code> or one of its factors is a power with an essential singularity at
+   * <code>x0</code>, see {@link #hasEssentialExponent(IExpr, IExpr, IExpr, int, int, EvalEngine)}.
+   */
+  private static boolean hasEssentialFactor(IExpr expr, IExpr x, IExpr x0, final int n,
+      final int direction, EvalEngine engine) {
+    if (expr.isTimes()) {
+      return ((IAST) expr).exists(
+          factor -> factor.isPower() && hasEssentialExponent(factor, x, x0, n, direction, engine));
+    }
+    return expr.isPower() && hasEssentialExponent(expr, x, x0, n, direction, engine);
+  }
+
+  /**
+   * Test if <code>power</code> is <code>base^g</code> with a constant base and an exponent
+   * <code>g</code> with a pole at <code>x0</code>: an essential singularity, which has no power
+   * series.
+   */
+  private static boolean hasEssentialExponent(IExpr power, IExpr x, IExpr x0, final int n,
+      final int direction, EvalEngine engine) {
+    IExpr base = power.base();
+    IExpr exponent = power.exponent();
+    if (!base.isFree(x) || base.isZero() || base.isOne() || exponent.isFree(x) || n < 0) {
+      return false;
+    }
+    ASTSeriesData g = seriesDataRecursive(exponent, x, x0, n, direction, engine);
+    if (g == null || !g.isFreeOfCoefficients(x)) {
+      return false;
+    }
+    for (int i = g.minExponent(); i < 0 && i < g.truncateOrder(); i++) {
+      if (!g.coefficient(i).isZero()) {
+        return g.coefficient(i).isSpecialsFree();
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The series of <code>base^exponent == Exp(exponent*Log(base))</code> for a constant
+   * <code>base</code> and an exponent with a power series <code>g</code> at <code>x0</code>, by
+   * {@link #expOfSeries(IExpr, IExpr, int, EvalEngine)} instead of the derivatives of the whole
+   * expression.
+   *
+   * @return <code>null</code> if the exponent has no power series at <code>x0</code> with
+   *         constant coefficients
+   */
+  private static ASTSeriesData exponentialSeries(IExpr base, IExpr exponent, IExpr x, IExpr x0,
+      final int n, final int direction, EvalEngine engine) {
+    if (n < 0) {
+      return null;
+    }
+    ASTSeriesData g = seriesDataRecursive(exponent, x, x0, n, direction, engine);
+    if (g == null || g.isOrder()) {
+      return null;
+    }
+    final int den = g.puiseuxDenominator();
+    if (g.truncateOrder() < (n + 1) * den) {
+      // the exponent lost orders, e.g. by cancellation: expand it further once
+      g = seriesDataRecursive(exponent, x, x0, 2 * n + 2 - g.truncateOrder() / den, direction,
+          engine);
+      if (g == null || g.isOrder() || g.puiseuxDenominator() != den) {
+        return null;
+      }
+    }
+    if (!g.isFreeOfCoefficients(x)) {
+      return null;
+    }
+    final IExpr logBase = base.equals(S.E) ? F.C1 : F.Log(base);
+    return g.expOfSeries(logBase, F.Power(base, g.coefficient(0)), (n + 1) * den, engine);
+  }
+
+  /**
+   * <code>factor*sum</code> with the rational content of the sum moved into the factor: the
+   * greatest common divisor of the rational coefficients of its terms, or <code>I</code> times the
+   * one of the imaginary coefficients, with the sign of the last term.
+   */
+  private static IExpr withContent(IExpr factor, IExpr sum, EvalEngine engine) {
+    if (sum.isPlus()) {
+      IAST plus = (IAST) sum;
+      boolean imaginary = false;
+      IInteger numeratorGCD = F.C0;
+      IInteger denominatorLCM = F.C1;
+      for (int i = 1; i < plus.size(); i++) {
+        IExpr term = plus.get(i);
+        IExpr c = term.isNumber() ? term
+            : term.isTimes() && term.first().isNumber() ? term.first() : F.C1;
+        IRational r;
+        if (c.isRational()) {
+          r = (IRational) c;
+        } else if (c instanceof IComplex && ((IComplex) c).reRational().isZero()) {
+          r = ((IComplex) c).imRational();
+          if (i == 1) {
+            imaginary = true;
+          }
+        } else {
+          return engine.evaluate(F.Times(factor, sum));
+        }
+        if ((c instanceof IComplex) != imaginary) {
+          return engine.evaluate(F.Times(factor, sum));
+        }
+        numeratorGCD = numeratorGCD.gcd(r.numerator());
+        denominatorLCM = denominatorLCM.lcm(r.denominator());
+      }
+      if (!numeratorGCD.isZero()) {
+        IExpr last = plus.last();
+        IExpr lastCoefficient = last.isNumber() ? last
+            : last.isTimes() && last.first().isNumber() ? last.first() : F.C1;
+        IRational lastPart = imaginary ? ((IComplex) lastCoefficient).imRational()
+            : (IRational) lastCoefficient;
+        IRational content = F.QQ(numeratorGCD, denominatorLCM);
+        if (lastPart.isNegative()) {
+          content = content.negate();
+        }
+        IExpr scale = imaginary ? F.CC(F.C0, content) : content;
+        if (!scale.isOne()) {
+          IExpr reduced = engine.evaluate(F.Expand(F.Times(scale.inverse(), sum)));
+          return engine.evaluate(F.Times(factor, scale, reduced));
+        }
+      }
+    }
+    return engine.evaluate(F.Times(factor, sum));
+  }
+
+  /**
+   * The series of <code>value0*Exp(factor*(this-c0))</code>, where <code>c0</code> is the
+   * constant term of this series. The coefficients of <code>f = Exp(h)</code> follow from
+   * <code>f' == h'*f</code>; scaled by factorials, <code>H(j) == j!*h(j)</code> and
+   * <code>F(k) == k!*f(k)</code>, the recurrence is
+   * <code>F(k) == Sum(Binomial(k-1,j-1)*H(j)*F(k-j), {j,1,k})</code>: a quadratic number of
+   * coefficient operations, with each <code>F(k)</code> an expanded polynomial in the parameters.
+   *
+   * @param factor the factor of the exponent, <code>1</code> for <code>Exp(this)</code>
+   * @param value0 the value of the result at the expansion point, unevaluated
+   * @param maxTruncate the result is truncated at this order or the order of this series
+   * @return <code>null</code> if this series has a pole or a coefficient which is infinite,
+   *         indeterminate or a series
+   */
+  private ASTSeriesData expOfSeries(IExpr factor, IExpr value0, int maxTruncate,
+      EvalEngine engine) {
+    final int truncate = Math.min(truncateOrder, maxTruncate);
+    if (truncate <= 0) {
+      return null;
+    }
+    for (int i = minExponent; i < truncate; i++) {
+      IExpr c = coefficient(i);
+      if (i < 0 && !c.isZero() || !c.isSpecialsFree() || c instanceof ASTSeriesData) {
+        return null;
+      }
+    }
+    final IExpr[] scaledH = new IExpr[truncate];
+    IInteger factorial = F.C1;
+    for (int j = 1; j < truncate; j++) {
+      factorial = factorial.multiply(j);
+      IExpr c = coefficient(j);
+      scaledH[j] = c.isZero() ? F.C0 : engine.evaluate(F.Times(factorial, factor, c));
+    }
+    final IExpr[] scaledF = new IExpr[truncate];
+    scaledF[0] = F.C1;
+    for (int k = 1; k < truncate; k++) {
+      engine.checkTimeLimit();
+      IASTAppendable sum = F.PlusAlloc(k);
+      IInteger binomial = F.C1;
+      for (int j = 1; j <= k; j++) {
+        if (!scaledH[j].isZero() && !scaledF[k - j].isZero()) {
+          sum.append(F.Times(binomial, scaledH[j], scaledF[k - j]));
+        }
+        // Binomial(k-1,j) from Binomial(k-1,j-1)
+        binomial = binomial.multiply(k - j).div(j);
+      }
+      IExpr value = engine.evaluate(sum.oneIdentity0());
+      scaledF[k] = value.isNumber() ? value : engine.evaluate(F.Expand(value));
+    }
+    final IExpr f0 = engine.evaluate(value0);
+    ASTSeriesData result =
+        new ASTSeriesData(expansionVariable, expansionPoint, 0, truncate, puiseuxDenominator);
+    factorial = F.C1;
+    for (int k = 0; k < truncate; k++) {
+      if (k > 0) {
+        factorial = factorial.multiply(k);
+      }
+      if (!scaledF[k].isZero()) {
+        result.setCoeff(k, withContent(F.Times(f0, factorial.inverse()), scaledF[k], engine));
+      }
+    }
+    return result;
   }
 
   /**
@@ -1206,6 +1435,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     } else if (function.isPlus()) {
       result = plusSeriesDataRecursive((IAST) function, x, x0, n, direction, engine);
+      if (result == null && ((IAST) function)
+          .exists(term -> hasEssentialFactor(term, x, x0, n, direction, engine))) {
+        return null;
+      }
     } else if (function.isTimes()) {
       Optional<IExpr[]> numeratorDenominatorParts = AlgebraUtil.fractionalParts(function, false);
       if (numeratorDenominatorParts.isPresent()) {
@@ -1239,9 +1472,18 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       if (result == null) {
         result = timesSeriesDataRecursive((IAST) function, x, x0, n, direction, engine,
             productBound);
+        if (result == null && hasEssentialFactor(function, x, x0, n, direction, engine)) {
+          // a factor like Exp(-1/x^2) has an essential singularity
+          return null;
+        }
       }
     } else if (function.isPower()) {
       result = powerSeriesDataRecursive(function, x, x0, n, direction, engine);
+      if (result == null && hasEssentialFactor(function, x, x0, n, direction, engine)) {
+        // the Taylor coefficients of a flat function like Exp(-1/x^2) are limits which don't
+        // describe it in the complex plane
+        return null;
+      }
     } else if (function.isAST(S.Gamma, 2)) {
       IExpr arg = function.first();
       IExpr limit = engine.evalQuiet(F.subst(arg, x, x0));
@@ -1314,7 +1556,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     }
     if (result == null && x0.isZero() && n >= 0 && function.isAST()
         && function.head().isBuiltInSymbol()
-        && ((IBuiltInSymbol) function.head()).isNumericFunctionAttribute()) {
+        && ((IBuiltInSymbol) function.head()).hasNumericFunctionAttribute()) {
       result = monomialArgumentSeries((IAST) function, x, n, direction, engine);
     }
 
@@ -2464,7 +2706,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
   private static int productBound(IAST timesAST, java.util.List<ASTSeriesData> factors, int shift,
       IExpr x, IExpr x0, int n, int pDen) {
     IRational q = F.ZZ(shift);
-    IRational restOrder = null;
+    java.util.List<ASTSeriesData> rest = new java.util.ArrayList<>();
     for (int i = 0; i < factors.size(); i++) {
       IExpr factor = timesAST.get(i + 1);
       if (factor.equals(x)) {
@@ -2485,7 +2727,14 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
       q = q.add(F.QQ(lead, series.puiseuxDenominator()));
       // the factor divided by its leading power, which starts with x^0
-      IRational order = truncation(series.shift(-lead), n);
+      rest.add(series.shift(-lead));
+    }
+    // a pole x^q with q < 0 lowers the order of the product: the rest is needed to the order n-q,
+    // as far as its series was computed; the end of x^q below caps the end of the product
+    int restN = q.isNegative() ? n + q.negate().ceilFraction().toIntDefault(0) : n;
+    IRational restOrder = null;
+    for (ASTSeriesData series : rest) {
+      IRational order = truncation(series, restN);
       if (restOrder == null || order.isLT(restOrder)) {
         restOrder = order;
       }
@@ -2911,73 +3160,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    *         doesn't, or the series can't be computed
    */
   public @AllowNIL IExpr powerOfSeries(IExpr exponent, EvalEngine engine) {
-    int lead = minExponent;
-    while (lead < truncateOrder && coefficient(lead).isZero()) {
-      lead++;
-    }
-    if (lead >= truncateOrder || lead < 0 || lead > 0 && (exponent.isFree(expansionVariable)
-        || expansionPoint.isInfinity() || expansionPoint.isNegativeInfinity())) {
-      // a power of the variable with a constant exponent isn't a series in integer powers
-      return F.NIL;
-    }
-    ASTSeriesData exponentSeries;
-    if (exponent instanceof ASTSeriesData) {
-      exponentSeries = (ASTSeriesData) exponent;
-      if (!exponentSeries.expansionVariable.equals(expansionVariable)
-          || !exponentSeries.expansionPoint.equals(expansionPoint)) {
-        return F.NIL;
-      }
-    } else if (exponent.isFree(expansionVariable)) {
-      exponentSeries = new ASTSeriesData(expansionVariable, expansionPoint, 0, truncateOrder,
-          puiseuxDenominator);
-      exponentSeries.setCoeff(0, exponent);
-    } else {
-      final int order = (truncateOrder + puiseuxDenominator - 1) / puiseuxDenominator;
-      exponentSeries =
-          seriesDataRecursive(exponent, expansionVariable, expansionPoint, order, 0, engine);
-      if (exponentSeries == null) {
-        return F.NIL;
-      }
-    }
-    for (int i = exponentSeries.minExponent; i < exponentSeries.truncateOrder; i++) {
-      if (!exponentSeries.coefficient(i).isSpecialsFree()) {
-        // an infinite or indeterminate exponent has no power series
-        return F.NIL;
-      }
-    }
-    final ASTSeriesData log;
-    if (lead > 0) {
-      // Log(c*t^q*(1+...)) == q*Log(t) + Log(c) + Log(1+...) for t = x-x0; the exponent has to
-      // vanish at the point, so that its product with Log(t) does
-      if (!exponentSeries.coefficient(0).isZero()) {
-        return F.NIL;
-      }
-      for (int i = exponentSeries.minExponent; i < 0; i++) {
-        if (!exponentSeries.coefficient(i).isZero()) {
-          return F.NIL;
-        }
-      }
-      IExpr c = coefficient(lead);
-      ASTSeriesData unit = shift(-lead, engine.evaluate(F.Power(c, F.CN1)), truncateOrder - lead);
-      log = unit.functionOfSeries(F::Log, engine);
-      if (log == null) {
-        return F.NIL;
-      }
-      IExpr t = expansionPoint.isZero() ? expansionVariable
-          : F.Subtract(expansionVariable, expansionPoint);
-      log.setCoeff(0, engine.evaluate(F.Plus(log.coefficient(0),
-          F.Times(F.QQ(lead, puiseuxDenominator), F.Log(t)), F.Log(c))));
-    } else {
-      log = functionOfSeries(F::Log, engine);
-      if (log == null) {
-        return F.NIL;
-      }
-    }
-    ASTSeriesData product = exponentSeries.timesPS(log);
+    ASTSeriesData product = exponentTimesLog(exponent, engine);
     if (product == null) {
       return F.NIL;
     }
-    ASTSeriesData result = product.functionOfSeries(F::Exp, engine);
+    ASTSeriesData result =
+        product.expOfSeries(F.C1, F.Exp(product.coefficient(0)), product.truncateOrder, engine);
     if (result == null) {
       return F.NIL;
     }
@@ -2994,7 +3182,87 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return result.togetherRationalCoefficients(engine);
   }
 
+  /**
+   * The series of <code>exponent*Log(this)</code>, see {@link #powerOfSeries(IExpr, EvalEngine)}.
+   *
+   * @return <code>null</code> if this series has a pole, vanishes at the point with an exponent
+   *         which doesn't, or the series can't be computed
+   */
+  private ASTSeriesData exponentTimesLog(IExpr exponent, EvalEngine engine) {
+    int lead = minExponent;
+    while (lead < truncateOrder && coefficient(lead).isZero()) {
+      lead++;
+    }
+    if (lead >= truncateOrder || lead < 0 || lead > 0 && (exponent.isFree(expansionVariable)
+        || expansionPoint.isInfinity() || expansionPoint.isNegativeInfinity())) {
+      // a power of the variable with a constant exponent isn't a series in integer powers
+      return null;
+    }
+    ASTSeriesData exponentSeries;
+    if (exponent instanceof ASTSeriesData) {
+      exponentSeries = (ASTSeriesData) exponent;
+      if (!exponentSeries.expansionVariable.equals(expansionVariable)
+          || !exponentSeries.expansionPoint.equals(expansionPoint)) {
+        return null;
+      }
+    } else if (exponent.isFree(expansionVariable)) {
+      exponentSeries = new ASTSeriesData(expansionVariable, expansionPoint, 0, truncateOrder,
+          puiseuxDenominator);
+      exponentSeries.setCoeff(0, exponent);
+    } else {
+      final int order = (truncateOrder + puiseuxDenominator - 1) / puiseuxDenominator;
+      exponentSeries =
+          seriesDataRecursive(exponent, expansionVariable, expansionPoint, order, 0, engine);
+      if (exponentSeries == null) {
+        return null;
+      }
+    }
+    for (int i = exponentSeries.minExponent; i < exponentSeries.truncateOrder; i++) {
+      if (!exponentSeries.coefficient(i).isSpecialsFree()) {
+        // an infinite or indeterminate exponent has no power series
+        return null;
+      }
+    }
+    final ASTSeriesData log;
+    if (lead > 0) {
+      // Log(c*t^q*(1+...)) == q*Log(t) + Log(c) + Log(1+...) for t = x-x0; the exponent has to
+      // vanish at the point, so that its product with Log(t) does
+      if (!exponentSeries.coefficient(0).isZero()) {
+        return null;
+      }
+      for (int i = exponentSeries.minExponent; i < 0; i++) {
+        if (!exponentSeries.coefficient(i).isZero()) {
+          return null;
+        }
+      }
+      IExpr c = coefficient(lead);
+      ASTSeriesData unit = shift(-lead, engine.evaluate(F.Power(c, F.CN1)), truncateOrder - lead);
+      log = unit.functionOfSeries(F::Log, engine);
+      if (log == null) {
+        return null;
+      }
+      IExpr t = expansionPoint.isZero() ? expansionVariable
+          : F.Subtract(expansionVariable, expansionPoint);
+      log.setCoeff(0, engine.evaluate(F.Plus(log.coefficient(0),
+          F.Times(F.QQ(lead, puiseuxDenominator), F.Log(t)), F.Log(c))));
+    } else {
+      log = functionOfSeries(F::Log, engine);
+      if (log == null) {
+        return null;
+      }
+    }
+    return exponentSeries.timesPS(log);
+  }
+
   public ASTSeriesData compose(ASTSeriesData series2) {
+    return compose(series2, series2.truncateOrder);
+  }
+
+  /**
+   * The composition of this series with <code>series2</code>, whose sum starts with the order
+   * <code>truncate</code>: every term <code>c*(series2-x0)^p</code> lowers it to its own order.
+   */
+  private ASTSeriesData compose(ASTSeriesData series2, int truncate) {
     EvalEngine engine = EvalEngine.get();
     IExpr coeff0 = series2.coefficient(0);
     if (!coeff0.equals(expansionPoint)) {
@@ -3003,7 +3271,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       return null;
     }
     ASTSeriesData series = new ASTSeriesData(series2.expansionVariable, series2.expansionPoint, 0,
-        series2.truncateOrder, series2.puiseuxDenominator);
+        truncate, series2.puiseuxDenominator);
     ASTSeriesData x0Term;
     if (expansionPoint.isZero()) {
       x0Term = series2;
@@ -3022,7 +3290,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           series = series.plusPS(s);
         } else if (sExpr.isPresent()) {
           ASTSeriesData constSeries = new ASTSeriesData(series2.expansionVariable,
-              series2.expansionPoint, 0, series2.truncateOrder, series2.puiseuxDenominator);
+              series2.expansionPoint, 0, truncate, series2.puiseuxDenominator);
           constSeries.setCoeff(0, engine.evaluate(F.Times(sExpr, temp)));
           series = series.plusPS(constSeries);
         }
@@ -3041,7 +3309,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
    * series has a leading exponent {@code v > 1}, the substitution {@code y -> g} stretches the
    * outer remainder {@code O(y^outerTruncate)} to a lower effective order than straightforward
    * arithmetic keeps. Truncates the composed series at order {@code outerTruncate + (v - 1)} in the
-   * inner series' (integer) exponent units. For {@code v == 1} the result is left unchanged.
+   * inner series' (integer) exponent units, for {@code v == 1} at {@code outerTruncate}; Puiseux
+   * series at the order of the outer remainder.
    *
    * <p>
    * This is intended for the user-facing {@code ComposeSeries} built-in only, where the outer
@@ -3054,22 +3323,26 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (series == null) {
       return null;
     }
-    // Only the pure integer power series case is handled; Puiseux series keep the (more precise)
-    // straightforward truncation.
-    if (puiseuxDenominator != 1 || series2.puiseuxDenominator != 1
-        || series.puiseuxDenominator != 1) {
-      return series;
-    }
     ASTSeriesData x0Term = expansionPoint.isZero() ? series2 : series2.subtract(expansionPoint);
     int v = x0Term.minExponent;
     while (v < x0Term.truncateOrder && x0Term.coefficient(v).isZero()) {
       v++;
     }
-    if (v > 1) {
-      int newTruncate = truncateOrder + (v - 1);
-      if (newTruncate < series.truncateOrder) {
-        return series.cappedAt(newTruncate);
-      }
+    if (v >= x0Term.truncateOrder || v < 1) {
+      return series;
+    }
+    if (puiseuxDenominator != 1 || series2.puiseuxDenominator != 1
+        || series.puiseuxDenominator != 1) {
+      // the remainder O(x)^(truncateOrder/d1) of this series with x ~ y^(v/d2)
+      long bound = Math.floorDiv((long) truncateOrder * v * series.puiseuxDenominator,
+          (long) puiseuxDenominator * series2.puiseuxDenominator);
+      return bound < series.truncateOrder ? series.cappedAt((int) bound) : series;
+    }
+    // the remainder of this series: O(x)^n is O(y)^(n+v-1), for v == 1 O(y)^n; never beyond the
+    // exact O(y)^(n*v), which is lower for a Laurent series with n < 1
+    int newTruncate = (int) Math.min((long) truncateOrder + (v - 1), (long) truncateOrder * v);
+    if (newTruncate < series.truncateOrder) {
+      return series.cappedAt(newTruncate);
     }
     return series;
   }
@@ -3093,9 +3366,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
 
   /**
    * The series <code>f(g)</code> of this series <code>f</code> in which the expansion variable is
-   * replaced by the series <code>g</code>, as in <code>f /. x -> g</code>. The remainder
-   * <code>O(x)^n</code> of <code>f</code> becomes <code>O(y)^(n*v)</code> for the valuation
-   * <code>v</code> of <code>g - x0</code>, so the result is truncated there too.
+   * replaced by the series <code>g</code>, as in <code>f /. x -> g</code>. For the valuation
+   * <code>v</code> of <code>g - x0</code> the remainder <code>O(x)^n</code> of <code>f</code> is
+   * taken as <code>O(y)^(n+v-1)</code>, the order of {@link #composeCapped(ASTSeriesData)}, and as
+   * <code>O(y)^(n*v)</code> for Puiseux series.
    *
    * @param inner the series <code>g</code>; it must tend to the expansion point of this series
    * @return <code>null</code> if <code>g</code> doesn't tend to the expansion point of this series
@@ -3113,14 +3387,26 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     if (v >= inner.truncateOrder) {
       return null;
     }
-    ASTSeriesData series = compose(inner);
+    // the remainder O(x)^(truncateOrder/d1) of this series in the units 1/d2 of the inner series:
+    // a power (x-x0)^p keeps the relative order of the inner series, which may reach further than
+    // the inner series itself, x^2 with x == t+t^2+O(t)^5 is t^2+2*t^3+t^4+O(t)^6
+    long outer = Math.floorDiv((long) truncateOrder * v, puiseuxDenominator);
+    int truncate = (int) Math.max(inner.truncateOrder, Math.min(outer, Integer.MAX_VALUE / 2));
+    ASTSeriesData series = compose(inner, truncate);
     if (series == null) {
       return null;
     }
-    // O(x)^(truncateOrder/d1) of this series with x ~ y^(v/d2)
-    long numerator = (long) truncateOrder * v * series.puiseuxDenominator;
-    long denominator = (long) puiseuxDenominator * inner.puiseuxDenominator;
-    long bound = Math.floorDiv(numerator, denominator);
+    long bound;
+    if (puiseuxDenominator == 1 && inner.puiseuxDenominator == 1
+        && series.puiseuxDenominator == 1) {
+      // O(x)^n is O(y)^(n+v-1), as in ComposeSeries, but never beyond the exact O(y)^(n*v)
+      bound = Math.min((long) truncateOrder + v - 1, (long) truncateOrder * v);
+    } else {
+      // O(x)^(truncateOrder/d1) of this series with x ~ y^(v/d2)
+      long numerator = (long) truncateOrder * v * series.puiseuxDenominator;
+      long denominator = (long) puiseuxDenominator * inner.puiseuxDenominator;
+      bound = Math.floorDiv(numerator, denominator);
+    }
     if (bound < series.truncateOrder) {
       return series.cappedAt((int) bound);
     }
@@ -3491,12 +3777,13 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           new OpenIntToIExprHashMap<IExpr>(coefficientMap));
       return outer.composeOrMessage((ASTSeriesData) expansionVariable, this, engine);
     }
-    if (expansionVariable.isNumber() || expansionVariable.isNumericFunction(true)) {
-      // a numeric value like 2, 1.5 or Pi
+    if (expansionVariable.isNumber()) {
+      // a number like 2 or 1.5
       return valueAtNumber(expansionVariable, engine);
     }
-    if (expansionVariable.isPlus() || expansionVariable.isTimes()) {
-      // f /. x -> 3*y
+    if (expansionVariable.isPlus() || expansionVariable.isTimes() || expansionVariable.isList()
+        || expansionVariable.isNumericFunction(true)) {
+      // f /. x -> 3*y, a list or a constant like Pi or Sqrt(2)
       // First argument `1` is not a valid variable.
       Errors.printMessage(S.SeriesData, "sdatv", F.list(expansionVariable), engine);
     }

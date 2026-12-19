@@ -75,10 +75,10 @@ public class QuantumPhysicsFunctions {
             // NIL when the quantum numbers are too large to evaluate
             return value.isNIL() ? F.NIL : numericIfInexact(value, values, engine);
           } catch (Wigner.TriangularException e) {
-            Errors.printMessage(head, "tri", F.List(ast), engine);
+            Errors.printMessage(head, "tri", F.List(reported(ast)), engine);
             return F.C0;
           } catch (Wigner.NotPhysicalException e) {
-            Errors.printMessage(head, "phy", F.List(ast), engine);
+            Errors.printMessage(head, "phy", F.List(reported(ast)), engine);
             return F.C0;
           }
         }
@@ -89,6 +89,19 @@ public class QuantumPhysicsFunctions {
             F.ThreeJSymbol(F.list(j1, m1), F.list(j2, m2), F.list(j3, F.Negate(m3))));
       }
       return F.NIL;
+    }
+
+    /**
+     * The call a message names: a Clebsch-Gordan coefficient names the 3j symbol
+     * <code>ThreeJSymbol({j1,m1},{j2,m2},{j3,-m3})</code> it is a multiple of.
+     */
+    private IAST reported(IAST ast) {
+      if (!clebschGordan) {
+        return ast;
+      }
+      IExpr arg3 = ast.arg3();
+      return F.ThreeJSymbol(ast.arg1(), ast.arg2(),
+          F.list(arg3.first(), arg3.second().negate()));
     }
 
     /**
@@ -163,7 +176,7 @@ public class QuantumPhysicsFunctions {
         value = value(values);
       } catch (Wigner.TriangularException e) {
         // independent of the projection
-        Errors.printMessage(head, "tri", F.List(ast), engine);
+        Errors.printMessage(head, "tri", F.List(reported(ast)), engine);
         return F.C0;
       } catch (Wigner.NotPhysicalException e) {
         // the forced value violates |m| <= j or the parity of j-m: identically 0

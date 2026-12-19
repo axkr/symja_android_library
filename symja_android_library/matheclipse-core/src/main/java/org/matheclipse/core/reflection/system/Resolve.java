@@ -160,7 +160,7 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
         // continuum and would answer `Exists(x, 2*x == 1)` with True
         return IntegerReduceEngine.resolve(formula, engine);
       }
-      if (arg2 != S.Reals && arg2 != S.Complexes) {
+      if (arg2 != S.Reals && arg2 != S.Complexes && arg2 != S.Booleans) {
         return F.NIL;
       }
       domain = (ISymbol) arg2;
@@ -255,6 +255,73 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /** The logical connectives, whose arguments are truth values. */
+  private static boolean isTruthConnective(IExpr head) {
+    if (!head.isBuiltInSymbol()) {
+      return false;
+    }
+    switch (((ISymbol) head).ordinal()) {
+      case ID.And:
+      case ID.Or:
+      case ID.Not:
+      case ID.Xor:
+      case ID.Xnor:
+      case ID.Nand:
+      case ID.Nor:
+      case ID.Implies:
+      case ID.Equivalent:
+      case ID.Majority:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Test if the variables occur in <code>formula</code> as truth values only: as the formula itself
+   * or as arguments of logical connectives, as in <code>Xor(p, q)</code>, not in
+   * <code>p &gt; 0</code>.
+   */
+  private static boolean isBooleanFormula(IExpr formula, IAST vars) {
+    if (formula.isSymbol() || isFreeOfVariables(formula, vars)) {
+      return true;
+    }
+    if (formula.isAST() && isTruthConnective(formula.head())) {
+      return ((IAST) formula).forAll(arg -> isBooleanFormula(arg, vars));
+    }
+    return false;
+  }
+
+  /**
+   * Eliminate the quantifier of truth-valued variables: <code>Exists(p, f)</code> is
+   * <code>f(True) || f(False)</code>, <code>ForAll(p, f)</code> is
+   * <code>f(True) &amp;&amp; f(False)</code>.
+   *
+   * @param minimize if the result is a formula of connectives which is minimized
+   */
+  private static @AllowNIL IExpr eliminateTruthValues(boolean forAll, IAST vars, IExpr condition,
+      boolean minimize, EvalEngine engine) {
+    IExpr result = condition;
+    for (int i = 1; i < vars.size(); i++) {
+      engine.checkTimeLimit();
+      final IExpr variable = vars.get(i);
+      final IExpr whenTrue = engine.evaluate(F.subst(result, variable, S.True));
+      final IExpr whenFalse = engine.evaluate(F.subst(result, variable, S.False));
+      result = engine.evaluate(forAll ? F.And(whenTrue, whenFalse) : F.Or(whenTrue, whenFalse));
+      if (result.isTrue() || result.isFalse()) {
+        return result;
+      }
+      if (result.leafCount() > MAX_TRUTH_VALUE_LEAVES) {
+        // each variable may double the formula
+        return F.NIL;
+      }
+    }
+    return minimize ? engine.evaluate(F.BooleanMinimize(result)) : result;
+  }
+
+  /** The largest formula which the elimination of truth-valued variables goes on with. */
+  private static final long MAX_TRUTH_VALUE_LEAVES = 4096L;
+
   /**
    * Eliminate a single {@link S#ForAll} or {@link S#Exists} quantifier. <code>ForAll</code> is
    * reduced to <code>Not(Exists(vars, Not(condition)))</code>.
@@ -306,6 +373,12 @@ public class Resolve extends AbstractFunctionOptionEvaluator {
     if (isFreeOfVariables(condition, boundVars)) {
       // quantifying an unrestricted, non empty domain doesn't change the condition
       return condition;
+    }
+    final boolean booleanFormula = isBooleanFormula(condition, boundVars);
+    if ((domain == null && booleanFormula) || domain == S.Booleans) {
+      // the variables occur as truth values only, or the domain makes them truth values: each one
+      // is True or False
+      return eliminateTruthValues(forAll, boundVars, condition, booleanFormula, engine);
     }
 
     ISymbol quantifierDomain = domain;

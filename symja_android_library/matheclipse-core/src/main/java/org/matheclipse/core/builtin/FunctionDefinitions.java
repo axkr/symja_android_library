@@ -129,6 +129,7 @@ public final class FunctionDefinitions {
           .setEvaluator(new org.matheclipse.core.reflection.system.CylindricalDecomposition());
       S.D.setEvaluator(new org.matheclipse.core.reflection.system.D());
       S.Dt.setEvaluator(new org.matheclipse.core.reflection.system.Dt());
+      S.ImplicitD.setEvaluator(new org.matheclipse.core.reflection.system.ImplicitD());
       S.DeBruijnSequence
           .setEvaluator(new org.matheclipse.core.reflection.system.DeBruijnSequence());
       S.Decompose.setEvaluator(new org.matheclipse.core.reflection.system.Decompose());
@@ -842,6 +843,7 @@ public final class FunctionDefinitions {
     MeshFunctions.initialize();
     ComputationalGeometryFunctions.initialize();
     ControlSystems.initialize();
+    CryptographyFunctions.initialize();
     PiecewiseFunctions.initialize();
     QuantumPhysicsFunctions.initialize();
     ConstantPhysicsDefinitions.initialize();

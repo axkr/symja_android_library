@@ -20,6 +20,24 @@ public class ImageArithmeticTest extends AbstractTestCase {
     check("ImageData(ImageSubtract(Image({{0.5,0.0}}),0.75),\"Byte\")", "{{0,0}}");
   }
 
+  /** The arithmetic of two black and white images stays black and white, clipped into 0 ... 1. */
+  @Test
+  public void bitImagesKeepTheirType() {
+    check("With({p=Image({{1, 0, 1}}, \"Bit\"), q=Image({{1, 1, 0}}, \"Bit\")}, "
+        + "{ImageType(ImageAdd(p, q)), ImageData(ImageAdd(p, q)), ImageData(ImageSubtract(p, q)), "
+        + "ImageData(ImageMultiply(p, q)), ImageData(ImageDifference(p, q))})", //
+        "{Bit,{{1,1,1}},{{0,0,1}},{{1,0,0}},{{0,1,1}}}");
+  }
+
+  /** A number makes a black and white image a real one, which isn't clipped. */
+  @Test
+  public void bitImageWithANumberIsReal() {
+    check("With({p=Image({{1, 0}}, \"Bit\"), q=Image({{1, 0, 1}}, \"Bit\")}, "
+        + "{ImageType(ImageAdd(p, 0.25)), Flatten(ImageData(ImageAdd(p, 0.25))), "
+        + "ImageType(ImageMultiply(q, 3)), Flatten(ImageData(ImageMultiply(q, 3)))})", //
+        "{Real32,{1.25,0.25},Real32,{3.0,0.0,3.0}}");
+  }
+
   @Test
   public void multiplyingScalesTheSamples() {
     check("ImageData(ImageMultiply(Image({{0.0,0.8}}),0.5),\"Byte\")", "{{0,102}}");

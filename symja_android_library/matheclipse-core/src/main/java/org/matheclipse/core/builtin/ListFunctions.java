@@ -1052,7 +1052,7 @@ public final class ListFunctions {
     }
 
     if (arg1.isAST() && !arg1.isList() && arg1.head().isSymbol()
-        && ((ISymbol) arg1.head()).isProtected()) {
+        && ((ISymbol) arg1.head()).hasProtectedAttribute()) {
       // a rule, or an expression with a protected head which evaluates to another value, is used
       // with its value, but it can't be assigned to
       IExpr value = engine.evaluate(arg1);
@@ -1933,7 +1933,8 @@ public final class ListFunctions {
             return IASTDataset.restoreDataset(
                 engine.evaluate(ast.setAtCopy(1, IASTDataset.normalizeDataset(arg1))));
           }
-          if (arg1.isASTOrAssociation()) {
+          if (arg1.isASTOrAssociation() || argSize >= 3) {
+            // an atom is the expression at level 0: Cases(7, _Integer, {0}) is {7}
             // the pattern may be computed, as in Alternatives @@ (HoldPattern[#[___]] & /@ heads);
             // a condition must not be evaluated outside of the pattern matcher
             IExpr pattern = ast.arg2();
@@ -1957,6 +1958,10 @@ public final class ListFunctions {
                   }
                 } else {
                   maximumResults = Validate.checkIntType(ast.setAtCopy(4, arg4), 4);
+                  if (maximumResults == 0) {
+                    // the functors count after the first result
+                    return F.CEmptyList;
+                  }
                 }
               }
               IASTAppendable result = F.ListAlloc(8);
@@ -2282,6 +2287,16 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
+      if (argSize == 1) {
+        if (ast.arg1().isAST() && !ast.arg1().isAssociation()) {
+          // nothing is removed: the sorted elements without duplicates, with the same head
+          final IAST arg1 = (IAST) ast.arg1();
+          final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
+          return complement(arg1.head(), arg1, F.headAST0(arg1.head()),
+              new Comparators.SameTestComparator(test));
+        }
+        return F.NIL;
+      }
       if (ast.arg1().isASTOrAssociation() && ast.arg2().isASTOrAssociation()) {
         final BiPredicate<IExpr, IExpr> test = Predicates.identicalTest(option[0], engine);
         SameTestComparator sameTest = new Comparators.SameTestComparator(test);
@@ -2317,7 +2332,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
+      return ARGS_1_INFINITY;
     }
 
     public static IAST complement(IExpr head, final IAST arg1, IAST arg2,
@@ -3062,7 +3077,25 @@ public final class ListFunctions {
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       final IExpr arg1 = engine.evaluate(ast.arg1());
       if (isPlainAtom(arg1)) {
-        // an atom has no parts to delete
+        // an atom has no parts to delete; it is deleted itself if the levels include level 0
+        IAST spliced = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
+        if (spliced.argSize() >= 3 && !spliced.arg3().isRuleAST()
+            && (spliced.argSize() < 4 || !engine.evaluate(spliced.arg4()).isZero())) {
+          try {
+            final IPatternMatcher matcher = engine.evalPatternMatcher(spliced.arg2());
+            boolean[] matched = {false};
+            VisitorLevelSpecification level = new VisitorLevelSpecification(x -> {
+              matched[0] |= matcher.test(x);
+              return F.NIL;
+            }, engine.evaluate(spliced.arg3()), false, engine);
+            arg1.accept(level);
+            if (matched[0]) {
+              return F.Sequence();
+            }
+          } catch (final ValidateException ve) {
+            return Errors.printMessage(S.DeleteCases, ve, engine);
+          }
+        }
         return arg1;
       }
       if (arg1.isASTOrAssociation()) {
@@ -4337,7 +4370,7 @@ public final class ListFunctions {
         }
         ISymbol symbol = (ISymbol) x;
         if (symbol.isBuiltInSymbol()) {
-          return !symbol.isNumericFunctionAttribute() && !DETERMINISTIC_HEADS.contains(symbol);
+          return !symbol.hasNumericFunctionAttribute() && !DETERMINISTIC_HEADS.contains(symbol);
         }
         return symbol.hasAssignedSymbolValue() || symbol.getRulesData() != null;
       }, true);
@@ -5801,7 +5834,15 @@ public final class ListFunctions {
 
         return resultList;
       }
-      return F.CEmptyList;
+      // an atom is the expression at level 0 and at level -1
+      IExpr head = (argSize == 3) ? ast.arg3() : S.List;
+      IASTAppendable resultList = F.ast(head, 1);
+      final VisitorLevelSpecification level = new VisitorLevelSpecification(x -> {
+        resultList.append(x);
+        return F.NIL;
+      }, ast.arg2(), includeHeads, engine);
+      ast.arg1().accept(level);
+      return resultList;
     }
 
     @Override
@@ -6491,8 +6532,8 @@ public final class ListFunctions {
 
   private static class NearestTo extends AbstractFunctionOptionEvaluator {
 
-    IBuiltInSymbol operatorHead;
-    IBuiltInSymbol comparatorHead;
+    final IBuiltInSymbol operatorHead;
+    final IBuiltInSymbol comparatorHead;
 
     public NearestTo() {
       this.operatorHead = S.NearestTo;
@@ -8417,7 +8458,8 @@ public final class ListFunctions {
         }
         return result;
       }
-      if (arg2.isASTOrAssociation()) {
+      if (arg2.isList()) {
+        // only the elements of a list are inserted cyclically; f(a, b) is a single element
         return riffleAST(list, (IAST) arg2);
       } else {
         return riffleAtom(list, arg2);
@@ -10667,6 +10709,10 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
+      if (argSize == 0) {
+        // the union of no lists is empty, Union@@{} is {}
+        return F.CEmptyList;
+      }
       if (argSize > 0) {
         // a Dataset gives a Dataset back - see IASTDataset#onDatasetRows, which takes the rows of
         // every dataset argument so that Union[dataset1, dataset2] works as well as Union[dataset]
@@ -10708,7 +10754,7 @@ public final class ListFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
+      return ARGS_0_INFINITY;
     }
 
     @Override

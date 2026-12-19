@@ -20,6 +20,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.matheclipse.core.eval.EvalEngine;
@@ -39,7 +40,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
  * marks the candidates to implement.
  *
  * <pre>
- * mvn -o -pl matheclipse-io -am test -Dtest=IExprRefactoringScanTest -Diexpr.scan=true \
+ * mvn -o -pl matheclipse-io -am test -Pslow-tests -Dtest=IExprRefactoringScanTest -Diexpr.scan=true \
  *     -Diexpr.scan.out=/path/to/iexpr-candidates.md -Dsurefire.failIfNoSpecifiedTests=false
  * </pre>
  *
@@ -53,6 +54,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
  * ArchUnit attributes calls and {@code instanceof} checks inside lambda bodies to the enclosing
  * method, so a helper which does its work in a lambda is counted completely.
  */
+@Tag("slow")
 @EnabledIfSystemProperty(named = "iexpr.scan", matches = "true")
 public class IExprRefactoringScanTest {
 

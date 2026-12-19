@@ -614,4 +614,111 @@ public final class ApfloatSignificance {
     final Apfloat fraction = new Apfloat(Math.pow(10.0, whole - exponent), precision);
     return ApfloatMath.scale(fraction, -(long) whole);
   }
+
+  /**
+   * The largest <code>Log10(Abs(x))</code> at which the leading term of the change is read off
+   * within small absolute steps.
+   */
+  private static final double MAX_LEADING_DIGITS = 1000.0;
+
+  /**
+   * How much a function of several arguments changes within the errors of its arguments: the
+   * change within the error of each argument of a precision of its own, the other arguments held
+   * fixed, added up. <code>Log(2, 1.`20)</code> is <code>0``19.84</code>, since <code>Log(2, x)</code>
+   * changes by <code>10^-20/Log(2)</code> at <code>x=1</code>, and <code>Log(b, 1)</code> not at all.
+   *
+   * @return <code>null</code> if no argument changes the function
+   */
+  public static Apfloat changeWithinArguments(final Function function, final Apfloat[] args,
+      final double[] precisions) {
+    Apfloat total = null;
+    for (int k = 0; k < args.length; k++) {
+      if (Double.isInfinite(precisions[k])) {
+        continue;
+      }
+      final int position = k;
+      final ArgumentFunction partial = (t, precision) -> {
+        final Apfloat[] values = new Apfloat[args.length];
+        for (int i = 0; i < values.length; i++) {
+          values[i] = i == position ? t : args[i];
+        }
+        return evaluate(function, values, precision);
+      };
+      final Apfloat x = args[k];
+      // the precision of a zero of a given accuracy is the negated accuracy
+      final double accuracy = x.signum() == 0 ? -precisions[k]
+          : precisions[k] - log10Abs(x);
+      final Apcomplex[] change = leadingChange(partial, x, accuracy);
+      if (change == null) {
+        // the function doesn't change with this argument, like x^0 with x
+        continue;
+      }
+      final Apfloat size = ApcomplexMath.abs(change[1]);
+      total = total == null ? size : total.add(size);
+    }
+    return total == null || total.signum() == 0 ? null : total;
+  }
+
+  /**
+   * The value of a function at <code>x</code> and how much it changes within the error
+   * <code>10^-accuracy</code> of <code>x</code>: the leading term <code>c*delta^p</code>. Below
+   * the accuracy <code>1</code> the error is too wide to calculate the function within; the
+   * leading term is read off at two small errors and taken to the error of <code>x</code>.
+   *
+   * @return <code>{value, change}</code>, or <code>null</code> if the change cannot be calculated
+   */
+  public static Apcomplex[] leadingChange(final ArgumentFunction function,
+      final Apfloat x, final double accuracy) {
+    if (accuracy >= 1.0) {
+      return changeWithin(function, x,
+          tenToTheMinus(accuracy, 20L), accuracy);
+    }
+    final double size = x.signum() == 0 ? 0.0 : Math.max(0.0, log10Abs(x));
+    if (size > MAX_LEADING_DIGITS) {
+      // the small steps next to a huge argument would need as many digits as the argument has
+      return null;
+    }
+    final double reference = 20.0 + size;
+    final Apcomplex[] near = changeWithin(function, x,
+        tenToTheMinus(reference, 20L), reference);
+    final Apcomplex[] nearer = changeWithin(function, x,
+        tenToTheMinus(reference + 1.0, 20L), reference + 1.0);
+    if (near == null || nearer == null || ApcomplexMath.abs(near[1]).signum() == 0
+        || ApcomplexMath.abs(nearer[1]).signum() == 0) {
+      return null;
+    }
+    final double nearLog10 = log10Abs(ApcomplexMath.abs(near[1]));
+    double power = nearLog10 - log10Abs(ApcomplexMath.abs(nearer[1]));
+    final double twice = 2.0 * power;
+    if (Math.abs(twice - Math.rint(twice)) < 0.01) {
+      // a power like 1, 2 or 1/2 is taken as exact
+      power = Math.rint(twice) / 2.0;
+    }
+    if (!(power > 0.0)) {
+      return null;
+    }
+    final double errorLog10 = nearLog10 + power * (reference - accuracy);
+    return new Apcomplex[] {near[0], tenToTheMinus(-errorLog10, 20L)};
+  }
+
+  /** The real values of a function of one argument. */
+  public static ArgumentFunction realFunction(final Function function) {
+    return (t, precision) -> evaluate(function, new Apfloat[] {t}, precision);
+  }
+
+  /** <code>Log10(Abs(z))</code> of a nonzero number. */
+  public static double log10Abs(final Apcomplex z) {
+    if (z.imag().signum() == 0) {
+      return log10Abs(z.real());
+    }
+    if (z.real().signum() == 0) {
+      return log10Abs(z.imag());
+    }
+    final double re = log10Abs(z.real());
+    final double im = log10Abs(z.imag());
+    final double larger = Math.max(re, im);
+    // Log10(Sqrt(re^2+im^2)) relative to the larger part, also beyond the double range
+    return larger + 0.5 * Math.log10(
+        Math.pow(10.0, 2.0 * (re - larger)) + Math.pow(10.0, 2.0 * (im - larger)));
+  }
 }

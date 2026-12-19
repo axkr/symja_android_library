@@ -1191,11 +1191,13 @@ public class Config {
       }
     }
     // consume the accumulated value, so that the work cannot be compiled away as unused
-    if (sink == Long.MIN_VALUE) {
-      System.err.println("Config.measureCalibrationWorkload: " + sink);
-    }
+    calibrationSink = sink;
     return fastest;
   }
+
+  /** The result of the last calibration workload, kept so that the work isn't optimized away. */
+  @SuppressWarnings("unused")
+  private static volatile long calibrationSink;
 
   /**
    * A fixed amount of the kind of work Symja does, whose duration says how fast this machine is.

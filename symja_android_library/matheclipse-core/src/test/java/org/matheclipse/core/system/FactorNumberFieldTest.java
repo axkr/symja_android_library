@@ -224,4 +224,39 @@ public class FactorNumberFieldTest extends ExprEvaluatorTestCase {
     check("Apart(x^2/(b*(x+2)),x)", //
         "-2/b+x/b+4/(b*(2+x))");
   }
+
+  @Test
+  public void testCompositeGeneratorField() {
+    // Sqrt(-7) evaluates to I*Sqrt(7), but Q(Sqrt(-7)) contains neither I nor Sqrt(7)
+    check("Factor(x^2-7, Extension->Sqrt(-7))", //
+        "-7+x^2");
+    check("Factor(x^2+7*y^2, Extension->Sqrt(-7))", //
+        "(x-I*Sqrt(7)*y)*(x+I*Sqrt(7)*y)");
+    // Q(Sqrt(-8)) is Q(Sqrt(-2))
+    check("Factor(x^4+16, Extension->Sqrt(-8))", //
+        "-(4+I*2*Sqrt(2)*x-x^2)*(-4+I*2*Sqrt(2)*x+x^2)");
+    check("FactorList(x^4+16, Extension->Sqrt(-8))", //
+        "{{-1,1},{4+I*2*Sqrt(2)*x-x^2,1},{-4+I*2*Sqrt(2)*x+x^2,1}}");
+    // Q(I*3^(1/4)) contains Sqrt(3), but not 3^(1/4)
+    check("Factor(x^4-3, Extension->3^(1/4)*I)", //
+        "(I*3^(1/4)-x)*(I*3^(1/4)+x)*(Sqrt(3)-x^2)");
+    // Q(Sqrt(-3),Sqrt(5)) contains Sqrt(-15), not Sqrt(15)
+    check("Factor(x^2-15, Extension->{Sqrt(-3),Sqrt(5)})", //
+        "-15+x^2");
+    check("Factor(x^2+15, Extension->{Sqrt(-3),Sqrt(5)})", //
+        "(-I*Sqrt(15)+x)*(I*Sqrt(15)+x)");
+    // with Automatic each algebraic number generates the field on its own: I*Sqrt(5) gives
+    // Q(I, Sqrt(5))
+    check("Factor(x^2+2*Sqrt(-5)*x+1, Extension->Automatic)", //
+        "1+I*2*Sqrt(5)*x+x^2");
+    check("Factor((x^2-5)/(x-I*Sqrt(5)), Extension->Automatic)", //
+        "((-I*Sqrt(5)+I*x)*(Sqrt(5)+x))/(Sqrt(5)+I*x)");
+    check("Factor(x^2+2*Sqrt(-3)*x+1, Extension->Automatic)", //
+        "(2+Sqrt(3)-I*x)*(2-Sqrt(3)+I*x)");
+    check("Factor(x^2+2*Sqrt(-3)*x+1, Extension->Sqrt(-3))", //
+        "1+I*2*Sqrt(3)*x+x^2");
+    // a field with I keeps splitting over Q(I, Sqrt(7))
+    check("Factor(x^2-7, Extension->{Sqrt(-7),I})", //
+        "(-Sqrt(7)+x)*(Sqrt(7)+x)");
+  }
 }

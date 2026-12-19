@@ -13,8 +13,10 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
-import org.matheclipse.core.numerics.integral.ApfloatGaussLegendre;
 import org.matheclipse.core.patternmatching.RulesData;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatGaussLegendre;
+import org.matheclipse.external.apfloat.ApfloatSeriesAcceleration;
 
 /**
  * The value of an infinite series <code>Sum(f(n), {n, a, Infinity})</code> whose terms are only
@@ -213,7 +215,7 @@ public final class IntegerSeriesSum {
       if (signs[i] == 0) {
         throw DECLINE;
       }
-      logs[i] = log(t);
+      logs[i] = ApfloatAccuracy.logAbs(t);
     }
     Classifier classifier = new Classifier(lower, logs, signs);
     if (classifier.smoothFrom(0, HEAD)) {
@@ -224,14 +226,6 @@ public final class IntegerSeriesSum {
       throw DECLINE;
     }
     return blocked(lower, blocks[0], blocks[1]);
-  }
-
-  /** <code>Log(Abs(x))</code> as a double, also beyond the range of a double. */
-  private static double log(Apfloat x) {
-    Apfloat a = ApfloatMath.abs(x);
-    long scale = a.scale();
-    Apfloat mantissa = a.divide(ApfloatMath.pow(new Apfloat(10, a.precision()), scale));
-    return Math.log(mantissa.doubleValue()) + scale * Math.log(10.0);
   }
 
   /**
@@ -348,13 +342,6 @@ public final class IntegerSeriesSum {
     return levinTail(index -> fine.term(BigInteger.valueOf(from + index)), beta, Apfloat.ZERO);
   }
 
-  /** {@link PrecisionSum#levinU} of real terms. */
-  private static Apfloat levinU(Apfloat[] terms, int k, double beta,
-      FixedPrecisionApfloatHelper h) {
-    org.apfloat.Apcomplex value = PrecisionSum.levinU(terms, k, beta, h, h.precision());
-    return value == null ? null : value.real();
-  }
-
   /** The order of the Levin u-transform. */
   private int levinOrder() {
     return (int) Math.min(80L, (digits <= 16L ? 14L : digits) + 14L);
@@ -406,8 +393,8 @@ public final class IntegerSeriesSum {
     }
     final long levinPrecision = Math.max(2L * work, values[0].precision()) + order;
     final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(levinPrecision);
-    Apfloat first = levinU(values, order, beta, h);
-    Apfloat second = levinU(values, order - 4, beta, h);
+    Apfloat first = ApfloatSeriesAcceleration.levinU(values, order, beta, h);
+    Apfloat second = ApfloatSeriesAcceleration.levinU(values, order - 4, beta, h);
     if (first == null || second == null) {
       throw DECLINE;
     }
@@ -509,7 +496,7 @@ public final class IntegerSeriesSum {
       if (signs[i] == 0) {
         throw DECLINE;
       }
-      logs[i] = log(sj);
+      logs[i] = ApfloatAccuracy.logAbs(sj);
     }
     Classifier smoothness = new Classifier(from, logs, signs);
     if (!smoothness.smoothFrom(0, count)) {
@@ -574,7 +561,7 @@ public final class IntegerSeriesSum {
    */
   private Apfloat gregory(BigInteger a, BigInteger z) {
     // the differences Delta^k f(a) ~ f(a) k!/a^k
-    double logA = log(new Apfloat(a, 30)) / Math.log(10.0);
+    double logA = ApfloatAccuracy.logAbs(new Apfloat(a, 30)) / Math.log(10.0);
     int differences = 1;
     double logFactorial = 0.0;
     while (differences < MAX_DIFFERENCES) {
@@ -641,7 +628,7 @@ public final class IntegerSeriesSum {
     int panels = Math.max(1, (int) Math.ceil(referenceWidth.doubleValue()));
     Apfloat width = helper.add(referenceWidth, shift);
     // the stencil of the interpolation: N!/a^N below the digits
-    double log10A = log(new Apfloat(a, 30)) / Math.log(10.0);
+    double log10A = ApfloatAccuracy.logAbs(new Apfloat(a, 30)) / Math.log(10.0);
     int stencil = 4;
     double logFactorial = Math.log10(24.0);
     while (stencil < 80 && logFactorial - stencil * log10A > -(work + 2.0)) {

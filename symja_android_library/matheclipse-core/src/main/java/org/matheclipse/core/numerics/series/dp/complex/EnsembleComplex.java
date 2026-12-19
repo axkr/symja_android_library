@@ -3,6 +3,7 @@ package org.matheclipse.core.numerics.series.dp.complex;
 import java.util.ArrayList;
 import java.util.List;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.numerics.series.dp.complex.LevinComplex.RemainderSequence;
 import org.matheclipse.core.numerics.series.dp.complex.WynnEpsilonComplex.ShanksMethod;
 
@@ -118,7 +119,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
           if (!myForSequence.get(m)) {
             myExcept[m] = true;
             if (myPrint > 0) {
-              System.out.println("Disabling method " + myMethods.get(m).getName()
+              EvalEngine.get().getOutPrintStream().println("Disabling method " + myMethods.get(m).getName()
                   + " that is invalid for sequences");
             }
           }
@@ -143,7 +144,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
         for (final SeriesAlgorithmComplex method : myMethods) {
           line += "\t" + pad(method.getName(), PRINT_DIGITS + 5);
         }
-        System.out.println(line);
+        EvalEngine.get().getOutPrintStream().println(line);
       }
 
       // print values
@@ -161,7 +162,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
     // test for invalid value of series or sequence
     if (!term.isFinite() || !e.isFinite()) {
       if (myPrint > 0) {
-        System.out.println("Aborting due to NaN at iteration " + myIndex);
+        EvalEngine.get().getOutPrintStream().println("Aborting due to NaN at iteration " + myIndex);
       }
       ++myIndex;
       return Complex.NaN;
@@ -181,7 +182,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
         if (!myExcept[m] && myForAlternating.get(m)) {
           myExcept[m] = true;
           if (myPrint > 0) {
-            System.out.println("Disabling method " + myMethods.get(m).getName()
+            EvalEngine.get().getOutPrintStream().println("Disabling method " + myMethods.get(m).getName()
                 + " because series is not alternating at iteration " + myIndex);
           }
         }
@@ -207,7 +208,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
       // if a method produces an invalid estimate it is excluded
       if (!myEst[m].isFinite()) {
         if (myPrint > 0) {
-          System.out.println("Disabling method " + method.getName()
+          EvalEngine.get().getOutPrintStream().println("Disabling method " + method.getName()
               + " due to instability at iteration " + myIndex);
         }
         myExcept[m] = true;
@@ -246,7 +247,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
     myCheckForSequenceOnly = !series;
     final SeriesSolutionComplex result = super.limit(seq, series, extrapolateStart);
     if (myPrint > 0 && myBestMethod >= 0 && result.converged) {
-      System.out.println("Converged at iteration " + myIndex + " with method "
+      EvalEngine.get().getOutPrintStream().println("Converged at iteration " + myIndex + " with method "
           + myMethods.get(myBestMethod).getName());
     }
     return result;
@@ -268,7 +269,7 @@ public final class EnsembleComplex extends SeriesAlgorithmComplex {
       }
       line += "\t" + pad(str, PRINT_DIGITS);
     }
-    System.out.println(line);
+    EvalEngine.get().getOutPrintStream().println(line);
   }
 
   private static final String pad(final String str, final int len) {

@@ -5,7 +5,10 @@ import java.math.MathContext;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatArithmeticException;
 import org.hipparchus.fraction.BigFraction;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.exception.SymjaMathException;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
@@ -18,6 +21,26 @@ import com.google.common.math.DoubleMath;
  *
  */
 public class NumberUtil {
+
+  /**
+   * The value of <code>LogGamma</code> at a pole, where the apfloat library throws an exception.
+   *
+   * @param aaex the exception of the <code>logGamma</code> function of the apfloat library
+   * @return <code>ComplexInfinity</code> at zero and the negative integers, otherwise
+   *         {@link F#NIL}
+   */
+  @AllowNIL
+  static IExpr logGammaAtPole(ApfloatArithmeticException aaex) {
+    String localizationKey = aaex.getLocalizationKey();
+    if ("logGamma.ofZero".equals(localizationKey)
+        || "logGamma.ofNegativeInteger".equals(localizationKey)) {
+      return F.CInfinity;
+    }
+    if (Config.SHOW_STACKTRACE) {
+      aaex.printStackTrace();
+    }
+    return F.NIL;
+  }
   public static final BigInteger MINUS_ONE = BigInteger.valueOf(-1);
 
   /**
@@ -678,16 +701,6 @@ public class NumberUtil {
       throw new IllegalArgumentException(role + " (" + x + ") must be >= 0");
     }
     return x;
-  }
-
-  /**
-   * Replacement of {@link org.apfloat.ApfloatMath#round(Apfloat, long, RoundingMode)} This is
-   * trivial implementation and poor performance.
-   */
-  public static BigInteger round(Apfloat apfloat, RoundingMode roundingMode) {
-    String s = apfloat.toString(true);
-    BigDecimal bigDecimal = new BigDecimal(s);
-    return bigDecimal.setScale(0, roundingMode).toBigInteger();
   }
 
 

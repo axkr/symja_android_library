@@ -4800,11 +4800,27 @@ public final class StringFunctions {
     /** The precedence of an expression which isn't a symbol. */
     private static final double NOT_A_SYMBOL = 1000.0;
 
-    /** The precedence of each operator head, by the head's name. */
-    private static volatile Map<String, Integer> headPrecedences;
+    /** The precedences of the operator heads, built on first use. */
+    private static final class HeadPrecedences {
+      /** The precedence of each operator head, by the head's name. */
+      static final Map<String, Integer> BY_NAME = new HashMap<String, Integer>();
 
-    /** The same, by the lowercased name: a built-in symbol is lowercased in the relaxed syntax. */
-    private static volatile Map<String, Integer> lowerCaseHeadPrecedences;
+      /**
+       * The same, by the lowercased name: a built-in symbol is lowercased in the relaxed syntax.
+       */
+      static final Map<String, Integer> BY_LOWER_CASE_NAME = new HashMap<String, Integer>();
+
+      static {
+        for (OperatorTable.Row row : OperatorTable.ROWS) {
+          BY_NAME.merge(row.head, row.precedence, Math::min);
+          BY_LOWER_CASE_NAME.merge(row.head.toLowerCase(Locale.US), row.precedence, Math::min);
+        }
+        for (String[] reported : REPORTED) {
+          BY_LOWER_CASE_NAME.put(reported[0].toLowerCase(Locale.US),
+              Integer.valueOf(reported[1]));
+        }
+      }
+    }
 
     /**
      * Built-in heads whose reported precedence isn't the parser's: the logical operators share one
@@ -4820,33 +4836,16 @@ public final class StringFunctions {
         {"TagSet", "670"}, {"Sum", "320"}, {"Limit", "320"}, {"D", "550"},
         {"TensorProduct", "495"}, {"RightComposition", "648"}, {"Composition", "650"}};
 
-    private static void initPrecedences() {
-      Map<String, Integer> precedences = new HashMap<String, Integer>();
-      Map<String, Integer> lowerCase = new HashMap<String, Integer>();
-      for (OperatorTable.Row row : OperatorTable.ROWS) {
-        precedences.merge(row.head, row.precedence, Math::min);
-        lowerCase.merge(row.head.toLowerCase(Locale.US), row.precedence, Math::min);
-      }
-      for (String[] reported : REPORTED) {
-        lowerCase.put(reported[0].toLowerCase(Locale.US), Integer.valueOf(reported[1]));
-      }
-      lowerCaseHeadPrecedences = lowerCase;
-      headPrecedences = precedences;
-    }
-
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
       if (!arg1.isSymbol()) {
         return F.num(NOT_A_SYMBOL);
       }
-      if (headPrecedences == null) {
-        initPrecedences();
-      }
       String name = ((ISymbol) arg1).getSymbolName();
       Integer precedence = arg1.isBuiltInSymbol()
-          ? lowerCaseHeadPrecedences.get(name.toLowerCase(Locale.US))
-          : headPrecedences.get(name);
+          ? HeadPrecedences.BY_LOWER_CASE_NAME.get(name.toLowerCase(Locale.US))
+          : HeadPrecedences.BY_NAME.get(name);
       return F.num(precedence == null ? FUNCTION_CALL : precedence.doubleValue());
     }
 
