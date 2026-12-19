@@ -13,6 +13,7 @@ import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
+import org.matheclipse.external.apfloat.ApfloatArrays;
 import org.matheclipse.external.apfloat.ApfloatMatrixMath;
 import org.matheclipse.external.apfloat.ApfloatSVD;
 import org.matheclipse.external.apfloat.ApfloatSchur;
@@ -221,21 +222,10 @@ public final class ApfloatMatrices {
     }
     if (real) {
       // the imaginary parts of the factors of a real matrix are exact zeros
-      return F.list(toList(realParts(usv[0]), precision), toList(s, precision),
-          toList(realParts(usv[2]), precision));
+      return F.list(toList(ApfloatArrays.realParts(usv[0]), precision), toList(s, precision),
+          toList(ApfloatArrays.realParts(usv[2]), precision));
     }
     return F.list(toList(usv[0], precision), toList(s, precision), toList(usv[2], precision));
-  }
-
-  private static Apfloat[][] realParts(Apcomplex[][] a) {
-    final Apfloat[][] result = new Apfloat[a.length][];
-    for (int i = 0; i < a.length; i++) {
-      result[i] = new Apfloat[a[i].length];
-      for (int j = 0; j < a[i].length; j++) {
-        result[i][j] = a[i][j].real();
-      }
-    }
-    return result;
   }
 
   /**

@@ -34,7 +34,9 @@ public final class AndroidLoggerFix {
           jdk_7U25_offset.set(null, magicNumber);
         }
       } catch (Exception e) {
-        e.printStackTrace();
+        if (Config.SHOW_STACKTRACE) {
+          e.printStackTrace();
+        }
       }
     }
   }

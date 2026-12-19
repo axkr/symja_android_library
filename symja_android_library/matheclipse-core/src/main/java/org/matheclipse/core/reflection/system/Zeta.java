@@ -1,6 +1,9 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.external.apfloat.ApcomplexZetaMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.interfaces.INumber;
 import org.apfloat.ApfloatRuntimeException;
 import org.matheclipse.core.basic.Config;
@@ -60,6 +63,12 @@ public class Zeta extends AbstractArg12 {
   private static final int MAX_EVEN_CLOSED_FORM = 1000;
 
   /**
+   * The largest absolute value of an integer-valued inexact second argument for which
+   * <code>Zeta(s, a)</code> is reduced to <code>Zeta(s)</code> and a sum of that many terms.
+   */
+  private static final int MAX_REDUCED_INTEGER = 1000;
+
+  /**
    * <code>Zeta(s)</code> for an <code>s</code> next to the pole at <code>1</code>. The value is
    * <code>1/(s-1)+EulerGamma+...</code>, so it has only as many digits as <code>s-1</code> has,
    * which are fewer than those of <code>s</code> by the number of zeros after the <code>1</code>.
@@ -104,7 +113,12 @@ public class Zeta extends AbstractArg12 {
         // integer powers in the alternating series
         return F.num(ApcomplexZetaMath.zetaOfInteger(arg1.longValue(), h.precision(), arg1.radix()));
       }
-      return F.num(h.zeta(arg1));
+      Apfloat value = h.zeta(arg1);
+      if (value.signum() == 0) {
+        // a trivial zero at a negative even integer is the exact 0
+        return F.C0;
+      }
+      return F.num(value);
     } catch (Exception ce) {
       Errors.rethrowsInterruptException(ce);
 
@@ -123,12 +137,12 @@ public class Zeta extends AbstractArg12 {
       }
       final long precision = h.precision();
       Apcomplex large =
-          ApcomplexZetaMath.zetaOfLargeRealPart(ApcomplexNum.precisionOfParts(arg1, precision));
+          ApcomplexZetaMath.zetaOfLargeRealPart(ApfloatNumbers.precisionOfParts(arg1, precision));
       if (large != null) {
         return F.complexNum(large);
       }
       if (arg1.real().compareTo(REFLECTION_BOUND) < 0) {
-        final Apcomplex reflected = reflectedZeta(arg1, precision);
+        final Apcomplex reflected = ApfloatFunctions.reflectedZeta(arg1, precision);
         if (reflected != null) {
           return F.complexNum(reflected);
         }
@@ -142,33 +156,6 @@ public class Zeta extends AbstractArg12 {
 
   /** Below this real part the functional equation gives the value. */
   private static final Apfloat REFLECTION_BOUND = new Apfloat(-1000);
-
-  /**
-   * <code>Zeta(s) = 2^s*Pi^(s-1)*Sin(Pi*s/2)*Gamma(1-s)*Zeta(1-s)</code> for a large negative real
-   * part, where the series of the library doesn't return a value. The sine of a large argument
-   * needs as many extra digits as the argument has in front of the decimal point.
-   *
-   * @return the value with <code>precision</code> digits, or <code>null</code>
-   */
-  private static Apcomplex reflectedZeta(Apcomplex s, long precision) {
-    final double size = Math.max(1.0, Math.abs(s.real().doubleValue()) + Math.abs(s.imag().doubleValue()));
-    final long workingPrecision = precision + (long) Math.ceil(Math.log10(size)) + 10;
-    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
-    // the digits of s are exact: a shorter s would cost Sin(Pi*s/2) the digits in front of the
-    // decimal point
-    final Apcomplex sw = s.precision(workingPrecision);
-    final Apcomplex oneMinus = h.subtract(Apcomplex.ONE, sw);
-    Apcomplex zetaOneMinus = ApcomplexZetaMath.zetaOfLargeRealPart(oneMinus);
-    if (zetaOneMinus == null) {
-      zetaOneMinus = h.zeta(oneMinus);
-    }
-    final Apfloat pi = h.pi();
-    final Apcomplex factor = h.multiply(h.pow(new Apfloat(2, workingPrecision), sw),
-        h.pow(pi, h.subtract(sw, Apcomplex.ONE)));
-    final Apcomplex sine = h.sin(h.divide(h.multiply(pi, sw), new Apfloat(2, workingPrecision)));
-    final Apcomplex value = h.multiply(h.multiply(factor, sine), h.multiply(h.gamma(oneMinus), zetaOneMinus));
-    return value.precision(precision);
-  }
 
   @Override
   public IExpr e1DblArg(INum num) {
@@ -215,7 +202,7 @@ public class Zeta extends AbstractArg12 {
         // the digits of the double as they are
         final Apcomplex exact = new Apcomplex(ApfloatNum.apfloatOf(cNum.reDoubleValue(), h.precision()),
             ApfloatNum.apfloatOf(cNum.imDoubleValue(), h.precision()));
-        final Apcomplex reflected = reflectedZeta(exact, h.precision());
+        final Apcomplex reflected = ApfloatFunctions.reflectedZeta(exact, h.precision());
         if (reflected != null) {
           final double re = reflected.real().doubleValue();
           final double im = reflected.imag().doubleValue();
@@ -248,7 +235,8 @@ public class Zeta extends AbstractArg12 {
   public IExpr e1ObjArg(final IExpr arg1) {
     // a regular point with the value -1/2
     if (arg1.isZero()) {
-      return arg1.isInexactNumber() ? F.num(-0.5) : CN1D2;
+      // an inexact zero gives -1/2 with the precision of the zero
+      return arg1.isInexactNumber() ? numberOfPrecision(CN1D2, (INumber) arg1) : CN1D2;
     }
     if (arg1.isInexactNumber() && ((INumber) arg1).isFuzzyZero()) {
       // a number next to 0, which the series do not reach: -1/2-Log(2*Pi)/2*s
@@ -257,7 +245,7 @@ public class Zeta extends AbstractArg12 {
     if (arg1.isOne()) {
       return CComplexInfinity;
     }
-    if (arg1.isMinusOne()) {
+    if (arg1.isMinusOne() && arg1.isInteger()) {
       // -1/12
       return QQ(-1, 12);
     }
@@ -292,10 +280,76 @@ public class Zeta extends AbstractArg12 {
 
   @Override
   public IExpr e2ObjArg(IExpr s, IExpr a) {
-    if (s.isOne() && a.isRational()) {
+    if (s.isOne() && a.isNumber()) {
       // the pole of the Hurwitz zeta function at s == 1 is there for every a
       return CComplexInfinity;
     }
+    if (a.isInexactNumber()) {
+      return inexactHurwitzZeta(s, (INumber) a);
+    }
+    IExpr reduced = reducedHurwitzZeta(s, a);
+    if (reduced.isPresent()) {
+      return reduced;
+    }
+    return numericHurwitzZeta(s, a);
+  }
+
+  /**
+   * <code>Zeta(s, a)</code> for an inexact <code>a</code>. For an integer value of <code>a</code>
+   * the value is reduced to <code>Zeta(s)</code> like for the exact integer, which keeps the
+   * treatment of <code>Zeta(s)</code> next to the pole and at the trivial zeros; the result is a
+   * number of the precision of <code>a</code> then.
+   *
+   * @param s the first argument
+   * @param a the inexact second argument
+   * @return <code>F.NIL</code> if no value is computed
+   */
+  @AllowNIL
+  private IExpr inexactHurwitzZeta(IExpr s, INumber a) {
+    if (!s.isNumber()) {
+      return F.NIL;
+    }
+    if (a.isNumIntValue()) {
+      int aInt = a.re().toIntDefault();
+      if (F.isPresent(aInt) && Math.abs(aInt) <= MAX_REDUCED_INTEGER) {
+        if (s.isZero() && s.isInexactNumber()) {
+          // Zeta(0, a) is 1/2 - a, and -1/2 - a for an integer a <= 0, where the term with
+          // k + a == 0 is left out; a zero of given accuracy has no digits to compute with
+          IInteger m = F.ZZ(aInt);
+          IExpr value = aInt > 0 ? F.C1D2.subtract(m) : F.CN1D2.subtract(m);
+          return numberOfPrecision(value, (INumber) s);
+        }
+        IExpr reduced = reducedHurwitzZeta(s, F.ZZ(aInt));
+        if (reduced.isPresent()) {
+          if (!s.isInexactNumber()) {
+            return numberOfPrecision(reduced, a);
+          }
+          // the inexact s gives the precision; an exact value is made a number of it, except the
+          // exact 0 of a trivial zero
+          IExpr value = EvalEngine.get().evaluate(reduced);
+          if (value.isZero()) {
+            return F.C0;
+          }
+          if (value.isNumber() && !value.isInexactNumber()) {
+            return numberOfPrecision(value, (INumber) s);
+          }
+          return value;
+        }
+      }
+    }
+    return numericHurwitzZeta(s, a);
+  }
+
+  /**
+   * The reductions of <code>Zeta(s, a)</code> to <code>Zeta(s)</code> for a rational
+   * <code>a</code>.
+   *
+   * @param s the first argument
+   * @param a an exact second argument
+   * @return <code>F.NIL</code> if no reduction applies
+   */
+  @AllowNIL
+  private static IExpr reducedHurwitzZeta(IExpr s, IExpr a) {
     // Zeta(s, 0) and Zeta(s, 1) evaluate to Zeta(s)
     if (a.isZero() || a.isOne()) {
       return Zeta(s);
@@ -343,7 +397,21 @@ public class Zeta extends AbstractArg12 {
     if (a.isNumEqualRational(C1D2)) {
       return Times(Plus(CN1, F.Power(F.C2, s)), Zeta(s));
     }
+    return F.NIL;
+  }
 
+  /**
+   * The numeric value of <code>Zeta(s, a)</code> in machine or arbitrary precision mode.
+   *
+   * @param s the first argument
+   * @param a the second argument
+   * @return <code>F.NIL</code> outside a numeric mode or for arguments which are not numbers
+   */
+  @AllowNIL
+  private IExpr numericHurwitzZeta(IExpr s, IExpr a) {
+    if (!s.isNumber() || !a.isNumber()) {
+      return F.NIL;
+    }
     EvalEngine engine = EvalEngine.get();
     if (engine.isDoubleMode()) {
       try {
@@ -419,10 +487,10 @@ public class Zeta extends AbstractArg12 {
     if (engine.isArbitraryMode()) {
       if (a.re().isPositive()) {
         if (s instanceof ApfloatNum && a instanceof ApfloatNum) {
-          return e2ApfloatArg(((ApfloatNum) s), ((ApfloatNum) a));
+          return exactZero(e2ApfloatArg(((ApfloatNum) s), ((ApfloatNum) a)));
         }
         if (s instanceof ApcomplexNum && a instanceof ApcomplexNum) {
-          return e2ApcomplexArg((ApcomplexNum) s, (ApcomplexNum) a);
+          return exactZero(e2ApcomplexArg((ApcomplexNum) s, (ApcomplexNum) a));
         }
       }
       if (s instanceof INumber && a instanceof INumber) {
@@ -432,7 +500,10 @@ public class Zeta extends AbstractArg12 {
           // CPD-OFF parallel apfloat Zeta kernels
           Apcomplex value = ApcomplexZetaMath.generalizedZeta(((INumber) s).apcomplexValue(),
               ((INumber) a).apcomplexValue());
-          return value.imag().signum() == 0 ? F.num(value.real()) : F.complexNum(value);
+          if (value.imag().signum() == 0) {
+            return value.real().signum() == 0 ? F.C0 : F.num(value.real());
+          }
+          return F.complexNum(value);
         } catch (ArithmeticException | ApfloatRuntimeException ex) {
           Errors.rethrowsInterruptException(ex);
         }
@@ -440,6 +511,48 @@ public class Zeta extends AbstractArg12 {
       // CPD-ON
     }
     return F.NIL;
+  }
+
+  /**
+   * The digits to compute with for a precision: an exact number turned into an arbitrary
+   * precision number has an infinite precision, and is computed with the precision of the engine.
+   *
+   * @param precision the precision of a number
+   * @return the number of digits
+   */
+  private static long digitsOf(long precision) {
+    if (precision == Apfloat.INFINITE) {
+      return EvalEngine.get().getNumericPrecision();
+    }
+    return Math.max(1L, precision);
+  }
+
+  /**
+   * The numeric value of an exact expression with the precision of an inexact number.
+   *
+   * @param value an exact expression
+   * @param like a machine or arbitrary precision number
+   * @return <code>N(value)</code> or <code>N(value, precision)</code>
+   */
+  private static IExpr numberOfPrecision(IExpr value, INumber like) {
+    if (like instanceof ApfloatNum) {
+      return F.N(value, digitsOf(((ApfloatNum) like).precision()));
+    }
+    if (like instanceof ApcomplexNum) {
+      return F.N(value, digitsOf(((ApcomplexNum) like).precision()));
+    }
+    return F.N(value);
+  }
+
+  /**
+   * An arbitrary precision zero computed at a zero of the function is the exact 0: it has an
+   * infinite precision.
+   *
+   * @param value a computed value
+   * @return the exact <code>0</code> for a zero, otherwise <code>value</code>
+   */
+  private static IExpr exactZero(IExpr value) {
+    return value.isZero() ? F.C0 : value;
   }
 
   @Override

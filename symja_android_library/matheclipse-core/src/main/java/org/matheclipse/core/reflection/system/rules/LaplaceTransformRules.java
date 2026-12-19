@@ -68,11 +68,11 @@ public class LaplaceTransformRules {
     // LaplaceTransform(UnitStep(a_.*t_),t_,s_):=Which(Sign(a)==1,1/s,Sign(a)==-1,0,True,0)/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(UnitStep(Times(a_DEFAULT,t_)),t_,s_),
       Condition(Which(Equal(Sign(a),C1),Power(s,CN1),Equal(Sign(a),CN1),C0,True,C0),FreeQ(list(a,s),t))),
-    // LaplaceTransform(Derivative(1)[f_][t_],t_,s_):=s*LaplaceTransform(f(t),t,s)-f(0)/;FreeQ(f,t)
+    // LaplaceTransform(Derivative(1)[f_][t_],t_,s_):=s*LaplaceTransform(f(t),t,s)-f(0)/;FreeQ(f,t)&&f=!=DiracDelta
     ISetDelayed(LaplaceTransform($($(CDerivative1,f_),t_),t_,s_),
-      Condition(Subtract(Times(s,LaplaceTransform($(f,t),t,s)),$(f,C0)),FreeQ(f,t))),
-    // LaplaceTransform(Derivative(2)[f_][t_],t_,s_):=s^2*LaplaceTransform(f(t),t,s)-s*f(0)-f'(0)/;FreeQ({f,s},t)
+      Condition(Subtract(Times(s,LaplaceTransform($(f,t),t,s)),$(f,C0)),And(FreeQ(f,t),UnsameQ(f,DiracDelta)))),
+    // LaplaceTransform(Derivative(2)[f_][t_],t_,s_):=s^2*LaplaceTransform(f(t),t,s)-s*f(0)-f'(0)/;FreeQ({f,s},t)&&f=!=DiracDelta
     ISetDelayed(LaplaceTransform($($(Derivative(C2),f_),t_),t_,s_),
-      Condition(Plus(Times(Sqr(s),LaplaceTransform($(f,t),t,s)),Times(CN1,s,$(f,C0)),Negate($($(CDerivative1,f),C0))),FreeQ(list(f,s),t)))
+      Condition(Plus(Times(Sqr(s),LaplaceTransform($(f,t),t,s)),Times(CN1,s,$(f,C0)),Negate($($(CDerivative1,f),C0))),And(FreeQ(list(f,s),t),UnsameQ(f,DiracDelta))))
   );
 }

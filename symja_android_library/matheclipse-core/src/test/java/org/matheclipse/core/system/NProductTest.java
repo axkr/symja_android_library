@@ -20,6 +20,87 @@ public class NProductTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNProductOverPrimes() {
+    // Euler products of rational functions of Prime(k): products of powers of zeta functions
+    // without the factors of the small primes. 6/Pi^2:
+    check("NProduct(1-1/Prime(k)^2, {k, 1, Infinity}, WorkingPrecision->30)", //
+        "0.607927101854026628663276779258");
+    check("NProduct(1-1/Prime(k)^2, {k, Infinity})", //
+        "0.607927");
+    // Zeta(4)/Zeta(2)^2 == 2/5
+    check("NProduct((1-1/Prime(k)^2)/(1+1/Prime(k)^2), {k, Infinity}, WorkingPrecision->30)", //
+        "0.4");
+    // Artin's constant
+    check("NProduct(1-1/(Prime(k)*(Prime(k)-1)), {k, Infinity}, WorkingPrecision->50)", //
+        "0.37395581361920228805472805434641641511162924860615");
+    // twin prime constant, from the second prime on
+    check("NProduct(Prime(k)*(Prime(k)-2)/(Prime(k)-1)^2, {k, 2, Infinity}, WorkingPrecision->30)", //
+        "0.660161815846869573927812110015");
+    // 6/Pi^2/Product(1-1/Prime(k)^2, {k, 1, 9})
+    check("NProduct(1-1/Prime(k)^2, {k, 10, Infinity}, WorkingPrecision->30)", //
+        "0.991607325499100030015201867784");
+    // the factor of 2 is 0
+    check("NProduct(1-4/Prime(k)^2, {k, Infinity})", //
+        "0.0");
+    // the sum over the primes with the prime zeta functions
+    check("NSum(1/Prime(k)^2, {k, Infinity}, WorkingPrecision->30)", //
+        "0.452247420041065498506543364832");
+    // 2*PrimeZetaP(3)+PrimeZetaP(4)
+    check("NSum((2*Prime(k)+1)/Prime(k)^4, {k, Infinity}, WorkingPrecision->25)", //
+        "0.4265184183631339177888459");
+    check("NSum(1/(Prime(k)*(Prime(k)-1)), {k, Infinity}, WorkingPrecision->30)", //
+        "0.773156669049795127864367459856");
+    // the prime zeta function of a real argument: the zeta functions of its multiples from one
+    // alternating series
+    check("N(PrimeZetaP(7/2), 40)", //
+        "0.1149312183361208934730777675544173337622");
+    check("N(PrimeZetaP(1+1/100), 30)", //
+        "4.30265148593217653676426583897");
+    check("N(PrimeZetaP(2), 60)", //
+        "0.452247420041065498506543364832247934173231343239892421736419");
+    // a factor 1+c/p with c != 0, or a limit other than 1, makes the product diverge
+    check("NProduct(1-1/Prime(k), {k, Infinity})", //
+        "0.0");
+    check("NProduct(1+1/Prime(k), {k, Infinity})", //
+        "ComplexInfinity");
+    check("NProduct(1/2+1/Prime(k), {k, Infinity})", //
+        "0.0");
+    check("NProduct(Prime(k)/(Prime(k)-2), {k, 2, Infinity})", //
+        "ComplexInfinity");
+    // a pole at the first prime
+    check("NProduct(Prime(k)/(Prime(k)-2), {k, 1, Infinity})", //
+        "NProduct(Prime(k)/(Prime(k)-2),{k,1,Infinity})");
+    // an iterator {k, max} starts at 1
+    check("NSum(1/k^2, {k, Infinity})", //
+        "1.64493");
+    check("NProduct(1+1/k^2, {k, Infinity})", //
+        "3.67608");
+  }
+
+  @Test
+  public void testProductOverPrimesExact() {
+    // finitely many factors 1-1/p^n: a product of powers of Zeta(n)
+    check("Product(1-1/Prime(k)^2, {k, Infinity})", //
+        "6/Pi^2");
+    check("Product((1-1/Prime(k)^2)/(1+1/Prime(k)^2), {k, Infinity})", //
+        "2/5");
+    check("Product(1+1/Prime(k)^2+1/Prime(k)^4, {k, Infinity})", //
+        "315/(2*Pi^4)");
+    check("Product((Prime(k)^4+Prime(k)^2+1)/(Prime(k)^4-1), {k, 1, Infinity})", //
+        "7/4");
+    check("Product((1+1/Prime(k)^3)/(1-1/Prime(k)^3), {k, Infinity})", //
+        "(945*Zeta(3)^2)/Pi^6");
+    // without the factors of 2 and 3
+    check("Product(1-1/Prime(k)^2, {k, 3, Infinity})", //
+        "9/Pi^2");
+    // infinitely many zeta factors
+    check("Product(1-1/(Prime(k)*(Prime(k)-1)), {k, Infinity})", //
+        "Product(1-1/((-1+Prime(k))*Prime(k)),{k,Infinity})");
+    check("Product(1-2/Prime(k)^2, {k, Infinity})", //
+        "Product(1-2/Prime(k)^2,{k,Infinity})");
+  }
+
+  @Test
   public void testNProductInfinite() {
     // Sinh(Pi)/Pi
     check("NProduct(1+1/k^2, {k, 1, Infinity})", //

@@ -179,6 +179,49 @@ public class ASTDataset extends AbstractAST
     return IASTDataset.restoreDataset(Object2Expr.convertString(table.get(0, 0)));
   }
 
+  /**
+   * The name of the column of a key. A string is its own name; any other key is written in
+   * {@link #KEY_MARKER} and its <code>FullForm</code>, so that <code>2</code> and <code>"2"</code>
+   * are different columns and {@link #columnKey(String)} gives the key back.
+   */
+  public static String columnName(IExpr key) {
+    return key.isString() ? key.toString() : KEY_MARKER + key.fullFormString();
+  }
+
+  /** The key of a column name, see {@link #columnName(IExpr)}. */
+  public static IExpr columnKey(String name) {
+    if (name.startsWith(KEY_MARKER)) {
+      try {
+        IExpr key = new org.matheclipse.core.parser.ExprParser(EvalEngine.get(),
+            org.matheclipse.parser.client.ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS)
+            .parse(name.substring(KEY_MARKER.length()));
+        if (key != null && key.isPresent()) {
+          return key;
+        }
+      } catch (RuntimeException rex) {
+        // not written by columnName: the name is a string key
+      }
+    }
+    return F.stringx(name);
+  }
+
+  /** Marks a column name which holds a key other than a string, see {@link #columnName(IExpr)}. */
+  private static final String KEY_MARKER = "\u2060";
+
+  /** One row selected by its position: a record, see {@link Shape#ROW}. */
+  private ASTDataset deriveRow(Table table) {
+    if (fShape != Shape.TABLE) {
+      return derive(table);
+    }
+    if (hasRowKeys()) {
+      // the name of the row is not one of its fields
+      table = table.removeColumns(KEY_COLUMN);
+    }
+    ASTDataset result = derive(table);
+    result.fShape = Shape.ROW;
+    return result;
+  }
+
   private ASTDataset derive(Table table) {
     ASTDataset result = new ASTDataset(table);
     result.fOptions = fOptions;
@@ -206,7 +249,7 @@ public class ASTDataset extends AbstractAST
       IAssociation assoc = (IAssociation) listOfAssociations.get(i);
       for (int j = 1; j < assoc.size(); j++) {
         IAST rule = assoc.getRule(j);
-        String columnName = rule.first().toString();
+        String columnName = columnName(rule.first());
         if (!colNamesSet.contains(columnName)) {
           colNamesSet.add(columnName);
           colNames.add(columnName);
@@ -222,7 +265,7 @@ public class ASTDataset extends AbstractAST
         IAssociation assoc = (IAssociation) listOfAssociations.get(i);
         for (int j = 1; j < assoc.size(); j++) {
           IAST rule = assoc.getRule(j);
-          int column = colNames.indexOf(rule.first().toString());
+          int column = colNames.indexOf(columnName(rule.first()));
           if (column >= 0) {
             columns.get(column).set(i - 1, rule.second());
           }
@@ -254,7 +297,7 @@ public class ASTDataset extends AbstractAST
       IAssociation assoc = (IAssociation) assocOfAssociations.get(i);
       for (int j = 1; j < assoc.size(); j++) {
         IAST rule = assoc.getRule(j);
-        String columnName = rule.first().toString();
+        String columnName = columnName(rule.first());
         if (!colNamesSet.contains(columnName)) {
           colNamesSet.add(columnName);
           colNames.add(columnName);
@@ -271,7 +314,7 @@ public class ASTDataset extends AbstractAST
         columns.get(0).set(i - 1, rule.first());
         for (int j = 1; j < assoc.size(); j++) {
           rule = assoc.getRule(j);
-          int column = colNames.indexOf(rule.first().toString());
+          int column = colNames.indexOf(columnName(rule.first()));
           if (column >= 0) {
             columns.get(column).set(i - 1, rule.second());
           }
@@ -443,7 +486,13 @@ public class ASTDataset extends AbstractAST
     /** A bare list of values, held in one column. */
     VECTOR,
     /** A bare association, held as a key column and a value column. */
-    ASSOCIATION
+    ASSOCIATION,
+    /**
+     * One row of a table, selected by its position: a record whose fields are its columns. A table
+     * which merely has one row is a {@link #TABLE}, and <code>Normal</code> of it is a list of one
+     * association.
+     */
+    ROW
   }
 
   protected transient Table fTable;
@@ -575,10 +624,10 @@ public class ASTDataset extends AbstractAST
       // ... and a position into an association gives the value at it
       return getColumnValue(location - 1, 1);
     }
-    if (fTable.rowCount() == 1) {
+    if (fShape == Shape.ROW) {
       return getColumnValue(0, location - 1);
     }
-    return derive(fTable.rows(location - 1));
+    return deriveRow(fTable.rows(location - 1));
   }
 
   private IExpr getColumnValue(int rowPosition, int columnPosition) {
@@ -628,7 +677,7 @@ public class ASTDataset extends AbstractAST
 
   @Override
   public IAST getItems(int[] items, int length, int offset) {
-    if (fTable.rowCount() == 1) {
+    if (fShape == Shape.ROW) {
       // One row indexes by column - Length is the column count and get(i) is a value - so a
       // selection of several is a list of values, the same thing get(i) would give one at a time.
       // See size() and get(int).
@@ -680,8 +729,8 @@ public class ASTDataset extends AbstractAST
       }
       return defaultValue.get();
     }
-    final String keyName = key.toString();
-    if (fTable.rowCount() == 1) {
+    final String keyName = columnName(key);
+    if (fShape == Shape.ROW) {
       int columnIndex = fTable.columnIndex(keyName);
       if (columnIndex < 0) {
         return defaultValue.get();
@@ -754,7 +803,7 @@ public class ASTDataset extends AbstractAST
     final List<String> names = fTable.columnNames();
     IASTAppendable list = F.ListAlloc(names.size());
     for (int i = 0; i < names.size(); i++) {
-      list.append(names.get(i));
+      list.append(columnKey(names.get(i)));
     }
     return list;
   }
@@ -772,11 +821,11 @@ public class ASTDataset extends AbstractAST
     }
     Cache<IAST, IAST> cache = CacheBuilder.newBuilder().maximumSize(500).build();
     final List<String> names = fTable.columnNames();
-    List<IStringX> namesStr = new ArrayList<IStringX>(names.size());
+    List<IExpr> namesStr = new ArrayList<IExpr>(names.size());
     for (int i = 0; i < names.size(); i++) {
-      namesStr.add(F.stringx(names.get(i)));
+      namesStr.add(columnKey(names.get(i)));
     }
-    if (names.size() == 1) {
+    if (fShape == Shape.VECTOR) {
       Column<?> column = fTable.column(names.get(0));
       ColumnType t = column.type();
       IASTAppendable resultList = F.ListAlloc(column.size());
@@ -799,7 +848,7 @@ public class ASTDataset extends AbstractAST
       IAssociation assoc = F.assoc();
       for (int j = 0; j < row.columnCount(); j++) {
         String columnName = names.get(j);
-        IStringX colName = namesStr.get(j);
+        IExpr colName = namesStr.get(j);
         ColumnType t = row.getColumnType(columnName);
         if (fTable.column(j).isMissing(k)) {
           // as above: a cell the source never filled in reads as missing and not as the sentinel
@@ -853,7 +902,7 @@ public class ASTDataset extends AbstractAST
           ruleCache(cache, assoc, F.Rule(colName, valueStr));
         }
       }
-      if (size == 1) {
+      if (fShape == Shape.ROW) {
         return assoc;
       }
       list.append(assoc);
@@ -1045,7 +1094,15 @@ public class ASTDataset extends AbstractAST
       int[] vector = list.toIntVector();
       if (vector == null) {
         for (int i = 0; i < strList.length; i++) {
-          strList[i] = list.get(i + 1).toString();
+          IExpr name = list.get(i + 1);
+          if (name.isAST(S.Key, 2)) {
+            // Key(k) names the column k whatever k is
+            name = name.first();
+          } else if (!name.isString()) {
+            // any other element is an operator applied to the row, not a column name
+            return F.NIL;
+          }
+          strList[i] = columnName(name);
         }
       } else {
         List<String> columnNames = table.columnNames();
@@ -1102,7 +1159,7 @@ public class ASTDataset extends AbstractAST
         if (table.columnCount() == 1) {
           return cell(table);
         }
-        return derive(table);
+        return deriveRow(table);
       }
     }
     return F.NIL;
@@ -1126,7 +1183,7 @@ public class ASTDataset extends AbstractAST
     Table table = fTable;
     if (vector == null) {
       for (int i = 0; i < strList.length; i++) {
-        strList[i] = list.get(i + 1).toString();
+        strList[i] = columnName(list.get(i + 1));
       }
       return derive(table.selectColumns(strList));
     }
@@ -1191,8 +1248,8 @@ public class ASTDataset extends AbstractAST
     }
     // MaxItems, HiddenItems and the two display functions change the table itself, so a console
     // sees them too. The colours and sizes do not: there is nowhere to put CSS in a printed table.
-    Table table = fOptions.isDefault() ? fTable : fOptions.apply(fTable);
-    if (table.rowCount() == 1 && !hasRowKeys()) {
+    Table table = shownNames(fOptions.isDefault() ? fTable : fOptions.apply(fTable));
+    if (fShape == Shape.ROW) {
       // a row of a table reads down the page here too, its field names in the first column
       return transposed(table).printAll();
     }
@@ -1206,7 +1263,7 @@ public class ASTDataset extends AbstractAST
 
   @Override
   public int size() {
-    if (fTable.rowCount() == 1) {
+    if (fShape == Shape.ROW) {
       return fTable.columnCount() + 1;
     }
     return fTable.rowCount() + 1;
@@ -1341,6 +1398,26 @@ public class ASTDataset extends AbstractAST
    * column can therefore end up unnamed - which {@link Table#addColumns} rejects as a duplicate, so
    * the display table is filled without that check. Nothing reads this table back.
    */
+  /**
+   * The table to print: a column whose key is not a string shows that key, without the marker of
+   * {@link #columnName(IExpr)}.
+   */
+  private static Table shownNames(Table table) {
+    if (table.columnNames().stream().noneMatch(name -> name.startsWith(KEY_MARKER))) {
+      return table;
+    }
+    Table shown = Table.create(table.name());
+    for (Column<?> column : table.columns()) {
+      String name = column.name();
+      if (name.startsWith(KEY_MARKER)) {
+        // a key which is not a string is shown as the key itself, without the marker
+        name = columnKey(name).toString();
+      }
+      shown.internalAddWithoutValidation(column.copy().setName(name));
+    }
+    return shown;
+  }
+
   private static Table displayTable(Column<?>... columns) {
     Table shown = Table.create();
     for (Column<?> column : columns) {
@@ -1366,8 +1443,8 @@ public class ASTDataset extends AbstractAST
           .usingOptions(options.showHeader(false).headerColumns(1).build());
       return out.toString();
     }
-    Table table = fOptions.apply(fTable);
-    if (table.rowCount() == 1 && !hasRowKeys()) {
+    Table table = shownNames(fOptions.apply(fTable));
+    if (fShape == Shape.ROW) {
       // A lone record reads down the page, its field names in the header column: this is the shape
       // a row of a table has, and every other part of this class already treats it as one - size()
       // is the field count, get(i) is a field, getValue(name) looks one up. Only the drawing said

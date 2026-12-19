@@ -2596,7 +2596,10 @@ public class OutputFormFactory {
                   append(buf, "ComplexInfinity");
                   return;
                 }
-                if (list.isAST1()) {
+                // InputForm writes Infinity, -Infinity, I*Infinity and -I*Infinity only for an exact
+                // direction: they read back as DirectedInfinity(1), ... and an inexact direction such
+                // as 1.0+2.4*10^-73*I is only close to these
+                if (list.isAST1() && !(fInputForm && list.arg1().isInexactNumber())) {
                   IExpr arg1 = list.arg1();
                   if (arg1.isOne()) {
                     append(buf, "Infinity");
@@ -3149,7 +3152,21 @@ public class OutputFormFactory {
           call = convertSeriesDataArg(tempBuffer, seriesData.coefficient(i), pow, call);
         }
       }
-      plusArg = F.Power(F.O(base), F.QQ(truncateOrder, puiseuxDenominator).normalize());
+      INumber order = F.QQ(truncateOrder, puiseuxDenominator).normalize();
+      if (order.isNegative() || !order.isInteger()) {
+        // O(x)^(-2) and O(x)^(1/2), not 1/O(x)^2 and Sqrt(O(x)) as the powers print
+        if (call == PLUS_CALL) {
+          append(tempBuffer, "+");
+        }
+        convert(tempBuffer, F.O(base), Precedence.POWER, false);
+        append(tempBuffer, "^(");
+        convert(tempBuffer, order, Precedence.NO_PRECEDENCE, false);
+        append(tempBuffer, ")");
+        call = PLUS_CALL;
+        plusArg = F.C0;
+      } else {
+        plusArg = F.Power(F.O(base), order);
+      }
       if (!plusArg.isZero()) {
         convertPlusArgument(tempBuffer, plusArg, call);
         call = PLUS_CALL;

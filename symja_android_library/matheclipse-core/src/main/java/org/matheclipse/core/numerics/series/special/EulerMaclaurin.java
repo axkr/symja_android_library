@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.util.CompensatedSum;
 import org.matheclipse.core.numerics.integral.Quadrature;
 import org.matheclipse.core.numerics.series.dp.SeriesAlgorithm;
@@ -200,7 +201,7 @@ public final class EulerMaclaurin {
       n = a;
     }
     if (myVerbose) {
-      System.out.println("Lower bound of integral = " + n + " with error = " + error + ".");
+      EvalEngine.get().getOutPrintStream().println("Lower bound of integral = " + n + " with error = " + error + ".");
     }
     return n;
   }

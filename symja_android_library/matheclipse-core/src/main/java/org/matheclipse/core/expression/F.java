@@ -97,6 +97,7 @@ import org.matheclipse.core.parser.ExprParserFactory;
 import org.matheclipse.core.patternmatching.IPatternMap;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.visit.VisitorLevelSpecification;
+import org.matheclipse.external.apfloat.ApfloatTolerance;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.SyntaxError;
 import org.matheclipse.parser.trie.TrieMatch;
@@ -2904,7 +2905,7 @@ public class F extends S {
   public static INumber chopNumber(INumber arg, double delta) {
     if (arg instanceof INum) {
       if (arg instanceof ApfloatNum) {
-        if (isZero(((ApfloatNum) arg).apfloatValue(), delta)) {
+        if (ApfloatTolerance.isZero(((ApfloatNum) arg).apfloatValue(), delta)) {
           return C0;
         }
       } else {
@@ -6707,25 +6708,9 @@ public class F extends S {
 
   /**
    * Returns {@code true} if the Euclidean distance between the real Apfloat numbers {@code x} and
-   * {@code y} is less than or equal to {@code tolerance}, i.e. {@code |x - y| <= tolerance}.
-   *
-   * @param x first value
-   * @param y second value
-   * @param tolerance the (non-negative) tolerance
-   */
-  public static boolean isFuzzyEquals(Apfloat x, Apfloat y, Apfloat tolerance) {
-    return isZero(x.subtract(y), tolerance);
-  }
-
-  public static boolean isFuzzyEquals(Apfloat x, Apfloat y, double tolerance) {
-    return isFuzzyEquals(x, y, new Apfloat(tolerance, x.precision()));
-  }
-
-  /**
-   * Returns {@code true} if the Euclidean distance between the real Apfloat numbers {@code x} and
    * {@code y} is less than or equal to the default Apfloat zero tolerance derived from the current
    * {@link EvalEngine}'s working precision (see
-   * {@link EvalEngine#defaultApfloatZeroEpsilon(long)}).
+   * {@link ApfloatTolerance#defaultZeroEpsilon(long)}).
    *
    * <p>
    * Because the default tolerance depends on the current engine configuration, the result of this
@@ -6737,41 +6722,10 @@ public class F extends S {
       return true;
     }
     // if (diff.compareTo(Apfloat.ONE) < 0) {
-    // return isZero(diff, EvalEngine.defaultApfloatZeroEpsilon(diff.precision()));
+    // return isZero(diff, ApfloatTolerance.defaultZeroEpsilon(diff.precision()));
     // }
     long precision = Math.min(x.precision(), y.precision());
     return x.equalDigits(y) >= precision - Config.APFLOAT_ZERO_GUARD_DIGITS;
-  }
-
-  /**
-   * Returns {@code true} if the Euclidean distance between the complex Apfloat numbers {@code x}
-   * and {@code y} is less than or equal to {@code tolerance}, i.e. {@code |x - y| <= tolerance}.
-   *
-   * <p>
-   * Implemented via {@code re*re + im*im <= tolerance*tolerance} on the difference, to avoid an
-   * Apfloat square root.
-   */
-  public static boolean isFuzzyEquals(Apcomplex x, Apcomplex y, Apfloat tolerance) {
-    return isZero(x.subtract(y), tolerance);
-  }
-
-  public static boolean isFuzzyEquals(Apcomplex x, Apcomplex y, double tolerance) {
-    return isFuzzyEquals(x, y, new Apfloat(tolerance, x.precision()));
-  }
-
-  /**
-   * Returns {@code true} if the Euclidean distance between the complex Apfloat numbers {@code x}
-   * and {@code y} is less than or equal to the default Apfloat zero tolerance derived from the
-   * current {@link EvalEngine}'s working precision (see
-   * {@link EvalEngine#defaultApfloatZeroEpsilon(long)}).
-   *
-   * <p>
-   * Because the default tolerance depends on the current engine configuration, the result of this
-   * method may vary between engines with different precisions.
-   */
-  public static boolean isFuzzyEquals(Apcomplex x, Apcomplex y) {
-    Apcomplex diff = x.subtract(y);
-    return isZero(diff, EvalEngine.defaultApfloatZeroEpsilon(diff.precision()));
   }
 
   /**
@@ -6865,81 +6819,6 @@ public class F extends S {
 
   public static boolean isSystemInitialized() {
     return systemInitialized;
-  }
-
-  /**
-   * Test if the Euclidean distance of the complex number <code>x</code> to <code>0</code> is less
-   * than or equal to <code>epsilon</code>, i.e. {@code |x| <= epsilon}.
-   *
-   * <p>
-   * Implemented as {@code re*re + im*im <= epsilon*epsilon} to avoid an Apfloat square root.
-   *
-   * @param x the complex value to test
-   * @param epsilon the (non-negative) tolerance
-   */
-  public static boolean isZero(Apcomplex x, Apfloat epsilon) {
-    if (x.isZero()) {
-      return true;
-    }
-    Apfloat re = x.real();
-    Apfloat im = x.imag();
-    Apfloat sqrRePlusSqrIm = re.multiply(re).add(im.multiply(im));
-    Apfloat sqrEpsilon = epsilon.multiply(epsilon);
-    return sqrRePlusSqrIm.compareTo(sqrEpsilon) <= 0;
-  }
-
-  public static boolean isZero(Apcomplex x, double epsilon) {
-    return isZero(x, new Apfloat(epsilon, x.precision()));
-  }
-
-  /**
-   * Test if the Euclidean distance of the complex number <code>x</code> to <code>0</code> is less
-   * than or equal to the default Apfloat zero tolerance derived from the current
-   * {@link EvalEngine}'s working precision (see
-   * {@link EvalEngine#defaultApfloatZeroEpsilon(long)}).
-   *
-   * <p>
-   * Because the default tolerance depends on the current engine configuration, the result of this
-   * method may vary between engines with different precisions.
-   *
-   * @param x the complex value to test
-   */
-  public static boolean isZero(Apcomplex x) {
-    return isZero(x, EvalEngine.defaultApfloatZeroEpsilon(x.precision()));
-  }
-
-  /**
-   * Test if the absolute value of the real number <code>x</code> is less than or equal to
-   * <code>epsilon</code>, i.e. {@code |x| <= epsilon} (Euclidean distance to <code>0</code>).
-   *
-   * @param x the real value to test
-   * @param epsilon the (non-negative) tolerance
-   */
-  public static boolean isZero(Apfloat x, Apfloat epsilon) {
-    if (x.isZero()) {
-      return true;
-    }
-    Apfloat abs = x.signum() < 0 ? x.negate() : x;
-    return abs.compareTo(epsilon) <= 0;
-  }
-
-  public static boolean isZero(Apfloat x, double epsilon) {
-    return isZero(x, new Apfloat(epsilon, x.precision()));
-  }
-
-  /**
-   * Test if the absolute value of the real number <code>x</code> is less than or equal to the
-   * default Apfloat zero tolerance derived from the current {@link EvalEngine}'s working precision
-   * (see {@link EvalEngine#defaultApfloatZeroEpsilon(long)}).
-   *
-   * <p>
-   * Because the default tolerance depends on the current engine configuration, the result of this
-   * method may vary between engines with different precisions.
-   *
-   * @param x the real value to test
-   */
-  public static boolean isZero(Apfloat x) {
-    return isZero(x, EvalEngine.defaultApfloatZeroEpsilon(x.precision()));
   }
 
   /**

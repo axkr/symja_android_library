@@ -137,4 +137,40 @@ public class HypergeometricTerminatingTest extends ExprEvaluatorTestCase {
     check("HypergeometricPFQ({1},{3},Pi)", //
         "(2*(-1+E^Pi-Pi))/Pi^2");
   }
+
+  @Test
+  public void testTerminatingWithOtherParameterSymbolic() {
+    // a negative integer a or b ends the series also when the other parameters are symbolic or
+    // fractions
+    check("Hypergeometric2F1(-2, s, t, z)", //
+        "(t+t^2-2*s*z-2*s*t*z+s*z^2+s^2*z^2)/(t*(1+t))");
+    check("Hypergeometric2F1(s, -1, t, z)", //
+        "(t-s*z)/t");
+    check("Hypergeometric2F1(-5/2, -1, 3, z)", //
+        "1/6*(6+5*z)");
+    check("Hypergeometric2F1(-7/3, -2, 2, -3)", //
+        "-4/3");
+    // both negative integers: the shorter series
+    check("Hypergeometric2F1(-4, -1, t, z)", //
+        "(t+4*z)/t");
+    // a symbolic or inexact parameter with a series which ends before the pole of c
+    check("Hypergeometric2F1(-2, s, -5, z)", //
+        "1/20*(20+8*s*z+s*z^2+s^2*z^2)");
+    check("Hypergeometric2F1(-2, 0.5, -5, z)", //
+        "1+0.2*z+0.0375*z^2");
+    // the term of z^2 has a pole of Pochhammer(-1, 2)
+    check("Hypergeometric2F1(-2, s, -1, z)", //
+        "ComplexInfinity");
+    // the series ends before the pole of c: no ComplexInfinity
+    check("Hypergeometric2F1(-520, s, -540, z) // Head", //
+        "Hypergeometric2F1");
+    check("Hypergeometric2F1(-2.0, s, -5, z) // Head", //
+        "Hypergeometric2F1");
+    // a long series with symbolic parameters stays a sum, its combined form is much larger
+    check("LeafCount(Hypergeometric2F1(-40, s, t, z)) < 10000", //
+        "True");
+    // a positive integer c: also a series of a degree above 500 is expanded
+    check("PolynomialQ(Hypergeometric2F1(-520, 2, 3, z), z)", //
+        "True");
+  }
 }

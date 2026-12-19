@@ -141,4 +141,48 @@ public class SumProductSoundnessTest extends ExprEvaluatorTestCase {
     check("Abs(N((Sum(1/(k^2 + 3), {k, 1, n}) /. n -> 2) - 11/28, 30)) < 10^-25", //
         "True");
   }
+
+  @Test
+  public void testListValuedIterator() {
+    // a list value of the iterator variable isn't substituted into a summand evaluated with a
+    // symbol: {3,4}-v would thread into {3-v,4-v}
+    check("Sum(g({3, 4} - v), {v, {{1, 2}, {2, 1}}})", //
+        "g({1,3})+g({2,2})");
+    check("Sum(Total({3, 4} * v), {v, {{1, 2}, {2, 1}}})", //
+        "21");
+    check("Sum({j, 2*j} - v, {j, 1, 3}, {v, {{1, 0}, {0, 1}}})", //
+        "{9,21}");
+    check("Product(h({2, 5} - v), {v, {{1, 1}, {0, 2}}})", //
+        "h({1,4})*h({2,3})");
+    // the values held by a symbol or computed by a function
+    check("vs = {{1, 2}, {2, 1}}; Product(h({2, 5} - v), {v, vs})", //
+        "h({0,4})*h({1,3})");
+    check("Product(h({2, 5} - v), {v, Table({k, 1}, {k, 2})})", //
+        "h({0,4})*h({1,4})");
+  }
+
+  @Test
+  public void testFunctionListParameterInSummand() {
+    // the parameter list {p} of a pure function in the summand stays a list while the summand is
+    // evaluated with renamed symbols
+    check("Sum(g(Function({p}, {p, 3})[y]), {i, 1, 2})", //
+        "2*g({y,3})");
+    check("Sum(Function({p}, {i, p})[2 + z], {i, 1, 3})", //
+        "{6,6+3*z}");
+    check("Sum(Function({p}, If(i < 3, Sum(p*h, {h, 0, 1}), 0))[1 + w], {i, 1, 4})", //
+        "2+2*w");
+    check("Product(g(Function({p}, {p, 5})[v]), {i, 1, 3})", //
+        "g({v,5})^3");
+  }
+
+  @Test
+  public void testBoundWithListArgument() {
+    // a bound which contains a list doesn't depend on an outer iterator variable: the summand is
+    // evaluated term by term and not with a symbolic iterator, where Coefficient(1, x, h) is 0
+    check("q(l_List) := 2; Sum(Coefficient(1 + x^2, x, h), {h, 0, q({4, 4})})", //
+        "2");
+    check("r(m_, l_List) := 3*x; "
+        + "Sum(Sum(Coefficient(r(j, {5, 5}), x, h), {h, 0, Exponent(r(j, {5, 5}), x)}), {j, 1, 2})", //
+        "6");
+  }
 }

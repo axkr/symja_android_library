@@ -29,6 +29,8 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.RulesData;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 
 
@@ -571,7 +573,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
       if (result instanceof ApcomplexNum) {
         org.hipparchus.complex.Complex c = result.evalfc();
         if (Double.isInfinite(c.getReal()) || Double.isInfinite(c.getImaginary())) {
-          return F.complexNum(ApcomplexNum.precisionOfParts(
+          return F.complexNum(ApfloatNumbers.precisionOfParts(
               ((ApcomplexNum) result).apcomplexValue(), ParserConfig.MACHINE_PRECISION));
         }
         return F.complexNum(c);
@@ -995,7 +997,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
       if (z.real().signum() == 0 && z.imag().signum() == 0) {
         return F.NIL;
       }
-      return ApfloatNum.zero(-ApfloatNum.roundedLog10Abs(ApcomplexMath.abs(z)));
+      return ApfloatNum.zero(-ApfloatAccuracy.roundedLog10Abs(ApcomplexMath.abs(z)));
     }
     return F.NIL;
   }
@@ -1284,13 +1286,13 @@ public final class N extends AbstractCoreFunctionEvaluator {
         // a machine number of the expression, N(N(x) + y, p) for example: it stays one
         return result;
       }
-      return ApfloatNum.valueOf(round(((ApfloatNum) result).apfloatValue(), precision));
+      return ApfloatNum.valueOf(ApfloatNumbers.cutToPrecision(((ApfloatNum) result).apfloatValue(), precision));
     }
     if (result instanceof ApcomplexNum) {
       final Apcomplex z = ((ApcomplexNum) result).apcomplexValue();
       // each part has the digits of the precision
       return ApcomplexNum
-          .valueOf(new Apcomplex(round(z.real(), precision), round(z.imag(), precision)));
+          .valueOf(new Apcomplex(ApfloatNumbers.cutToPrecision(z.real(), precision), ApfloatNumbers.cutToPrecision(z.imag(), precision)));
     }
     if (result.isAST()) {
       return result.replaceAll(x -> x.isArbitraryPrecisionNumber()
@@ -1298,16 +1300,6 @@ public final class N extends AbstractCoreFunctionEvaluator {
           : F.NIL).orElse(result);
     }
     return result;
-  }
-
-  private static Apfloat round(Apfloat x, long precision) {
-    if (x.signum() == 0 || precision <= 0) {
-      return precision <= 0 ? Apfloat.ZERO : x;
-    }
-    if (x.precision() <= precision) {
-      return x;
-    }
-    return x.precision(precision);
   }
 
   /**
@@ -1352,15 +1344,15 @@ public final class N extends AbstractCoreFunctionEvaluator {
    */
   private static IExpr toAccuracy(INumber result, final double accuracy, final long precision) {
     final Apcomplex y = result.apcomplexValue();
-    if (accuracy + log10Abs(y) < 1.0) {
+    if (accuracy + ApfloatAccuracy.log10AbsOfLeadingDigits(y) < 1.0) {
       return ApfloatNum.zero(accuracy);
     }
     if (y.imag().signum() == 0) {
-      final long digits = (long) Math.floor(accuracy + log10Abs(y));
+      final long digits = (long) Math.floor(accuracy + ApfloatAccuracy.log10AbsOfLeadingDigits(y));
       return digits >= precision ? result : ApfloatNum.valueOf(y.real().precision(digits));
     }
-    return ApcomplexNum.valueOf(new Apcomplex(agreedPart(y.real(), accuracy, precision),
-        agreedPart(y.imag(), accuracy, precision)));
+    return ApcomplexNum.valueOf(new Apcomplex(ApfloatAccuracy.agreedPart(y.real(), accuracy, precision),
+        ApfloatAccuracy.agreedPart(y.imag(), accuracy, precision)));
   }
 
   /** A zero of the size of a number of which no digit is known; below 1 for a bounded function. */
@@ -1379,62 +1371,20 @@ public final class N extends AbstractCoreFunctionEvaluator {
     if (difference.isZero()) {
       return result;
     }
-    final double accuracy = Math.floor(-log10Abs(difference));
-    if (accuracy + log10Abs(y) <= 0.0) {
+    final double accuracy = Math.floor(-ApfloatAccuracy.log10AbsOfLeadingDigits(difference));
+    if (accuracy + ApfloatAccuracy.log10AbsOfLeadingDigits(y) <= 0.0) {
       return zeroOfSize(y);
     }
     if (y.imag().signum() == 0) {
-      final long agreed = (long) Math.floor(accuracy + log10Abs(y));
+      final long agreed = (long) Math.floor(accuracy + ApfloatAccuracy.log10AbsOfLeadingDigits(y));
       return agreed >= precision ? result : ApfloatNum.valueOf(y.real().precision(agreed));
     }
-    if (agreedPart(y.real(), accuracy, precision) == y.real()
-        && agreedPart(y.imag(), accuracy, precision) == y.imag()) {
+    if (ApfloatAccuracy.agreedPart(y.real(), accuracy, precision) == y.real()
+        && ApfloatAccuracy.agreedPart(y.imag(), accuracy, precision) == y.imag()) {
       return result;
     }
-    return ApcomplexNum.valueOf(new Apcomplex(agreedPart(y.real(), accuracy, precision),
-        agreedPart(y.imag(), accuracy, precision)));
-  }
-
-  /**
-   * A part with the digits it has to an accuracy, at most the precision; the part itself if it
-   * has all of them, zero if none.
-   */
-  private static Apfloat agreedPart(Apfloat part, double accuracy, long precision) {
-    if (part.signum() == 0) {
-      return part;
-    }
-    final long digits = (long) Math.floor(accuracy + log10Abs(part));
-    if (digits >= precision) {
-      return part;
-    }
-    return digits <= 0 ? Apfloat.ZERO : part.precision(digits);
-  }
-
-  /** The decimal logarithm of the absolute value of a number other than zero. */
-  private static double log10Abs(Apcomplex z) {
-    final Apfloat size = ApcomplexMath.abs(z.precision(Math.min(z.precision(), 20L)));
-    // log10 of size = scale + log10 of the mantissa in [0.1, 1)
-    return size.scale() + Math.log10(ApfloatMath.scale(size, -size.scale()).doubleValue());
-  }
-
-  /** Test if a difference is less than two units of the digit at <code>10^last</code>. */
-  private static boolean withinUnits(Apfloat size, long last) {
-    return size.signum() == 0 || size.scale() < last + 1
-        || (size.scale() == last + 1 && ApfloatMath.scale(size, -last).doubleValue() <= 2.0);
-  }
-
-  /**
-   * Test if a part of two complex results agrees in the digits of the precision at its own size,
-   * or both are below the last digit of the larger number.
-   */
-  private static boolean partAgrees(Apfloat a, Apfloat b, Apfloat difference, long last,
-      long precision) {
-    final long scale = Math.max(a.signum() == 0 ? Long.MIN_VALUE : a.scale(),
-        b.signum() == 0 ? Long.MIN_VALUE : b.scale());
-    if (scale <= last) {
-      return true;
-    }
-    return withinUnits(ApfloatMath.abs(difference.precision(10)), scale - precision);
+    return ApcomplexNum.valueOf(new Apcomplex(ApfloatAccuracy.agreedPart(y.real(), accuracy, precision),
+        ApfloatAccuracy.agreedPart(y.imag(), accuracy, precision)));
   }
 
   /**
@@ -1454,13 +1404,13 @@ public final class N extends AbstractCoreFunctionEvaluator {
       }
       // less than two units of the last digit of the larger number
       final long last = Math.max(x.scale(), y.scale()) - precision;
-      if (!withinUnits(ApcomplexMath.abs(difference.precision(10)), last)) {
+      if (!ApfloatAccuracy.withinUnits(ApcomplexMath.abs(difference.precision(10)), last)) {
         return false;
       }
       // a part which is not noise below that digit has the digits of the precision itself: an
       // imaginary part 0.6 next to a real part 10^10
-      return partAgrees(x.real(), y.real(), difference.real(), last, precision)
-          && partAgrees(x.imag(), y.imag(), difference.imag(), last, precision);
+      return ApfloatAccuracy.partAgrees(x.real(), y.real(), difference.real(), last, precision)
+          && ApfloatAccuracy.partAgrees(x.imag(), y.imag(), difference.imag(), last, precision);
     }
     if (a.isAST() && b.isAST()) {
       final IAST x = (IAST) a;

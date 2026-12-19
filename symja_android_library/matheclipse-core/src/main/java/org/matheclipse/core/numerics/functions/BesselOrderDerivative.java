@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -175,8 +176,8 @@ public final class BesselOrderDerivative {
       Apcomplex term = h.multiply(t, psi);
       sum = h.add(sum, t);
       weighted = h.add(weighted, term);
-      if (k > 2.0 * ApcomplexMath.abs(half).doubleValue() && negligible(t, sum, h)
-          && negligible(term, weighted, h)) {
+      if (k > 2.0 * ApcomplexMath.abs(half).doubleValue() && ApfloatAccuracy.negligible(t, sum, h)
+          && ApfloatAccuracy.negligible(term, weighted, h)) {
         Apcomplex power = h.pow(half, nu);
         Apcomplex value = h.multiply(power, sum);
         Apcomplex derivative =
@@ -185,16 +186,6 @@ public final class BesselOrderDerivative {
       }
     }
     return null;
-  }
-
-  private static boolean negligible(Apcomplex term, Apcomplex sum,
-      FixedPrecisionApfloatHelper h) {
-    Apfloat size = ApcomplexMath.abs(term);
-    if (size.signum() == 0) {
-      return true;
-    }
-    Apfloat total = ApcomplexMath.abs(sum);
-    return total.signum() != 0 && size.scale() < total.scale() - h.precision();
   }
 
   /**

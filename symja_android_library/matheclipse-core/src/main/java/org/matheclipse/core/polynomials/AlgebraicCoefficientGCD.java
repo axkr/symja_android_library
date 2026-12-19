@@ -682,7 +682,7 @@ public final class AlgebraicCoefficientGCD {
    *
    * @return <code>true</code> if <code>vector</code> was independent of the rows
    */
-  private static boolean reduce(BigRational[] vector, List<BigRational[]> echelon,
+  static boolean reduce(BigRational[] vector, List<BigRational[]> echelon,
       List<Integer> pivots) {
     for (int r = 0; r < echelon.size(); r++) {
       int p = pivots.get(r);
@@ -768,7 +768,7 @@ public final class AlgebraicCoefficientGCD {
     return result;
   }
 
-  private static AlgebraicNumber<BigRational> toField(IExpr c, CoefficientField coefficients) {
+  static AlgebraicNumber<BigRational> toField(IExpr c, CoefficientField coefficients) {
     AlgebraicNumberField field = coefficients.field;
     if (c.isRational()) {
       return field.fromRational((IRational) c);

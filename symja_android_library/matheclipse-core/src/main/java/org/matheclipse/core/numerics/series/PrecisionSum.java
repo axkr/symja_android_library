@@ -13,6 +13,8 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatSeriesAcceleration;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -166,7 +168,7 @@ public final class PrecisionSum {
       // the Euler-Maclaurin formula holds for a smooth complex function too
       return withLevinFallback(eulerMaclaurin(lower), lower);
     }
-    int signs = signPattern(probe);
+    int signs = ApfloatSeriesAcceleration.signPattern(probe);
     if (signs == 0) {
       return alternating(lower);
     }
@@ -189,7 +191,7 @@ public final class PrecisionSum {
         continue;
       }
       if (previous != null) {
-        if (size.doubleValue() > 0.9 * previous.doubleValue() && !tiny(size, previous)) {
+        if (size.doubleValue() > 0.9 * previous.doubleValue() && !ApfloatAccuracy.tiny(size, previous)) {
           return false;
         }
         ratios++;
@@ -226,7 +228,7 @@ public final class PrecisionSum {
     if (sizeA.signum() == 0) {
       return false;
     }
-    return tiny(sizeB, sizeA) || sizeB.doubleValue() <= 0.9 * sizeA.doubleValue();
+    return ApfloatAccuracy.tiny(sizeB, sizeA) || sizeB.doubleValue() <= 0.9 * sizeA.doubleValue();
   }
 
   /**
@@ -275,30 +277,6 @@ public final class PrecisionSum {
 
   /** The leading digits in which two evaluations of a term agree when it has settled. */
   private static final long SETTLED_DIGITS = 8L;
-
-  /** Test if the ratio of two magnitudes is below the range of a double. */
-  private static boolean tiny(Apfloat size, Apfloat previous) {
-    return size.scale() - previous.scale() < -300L;
-  }
-
-  /**
-   * <code>0</code> if the real terms of the probe alternate in sign, <code>1</code> if they all
-   * have the same sign, <code>-1</code> otherwise. A zero term is neither.
-   */
-  private static int signPattern(Apcomplex[] probe) {
-    boolean alternating = true;
-    boolean same = true;
-    for (int i = 1; i < PROBE; i++) {
-      int a = probe[i - 1].real().signum();
-      int b = probe[i].real().signum();
-      if (a == 0 || b == 0) {
-        return -1;
-      }
-      alternating &= a == -b;
-      same &= a == b;
-    }
-    return alternating ? 0 : same ? 1 : -1;
-  }
 
   /** The terms added until three in a row don't change the sum. */
   private Apcomplex direct(long lower) {
@@ -596,8 +574,8 @@ public final class PrecisionSum {
         return null;
       }
     }
-    Apcomplex first = levinU(terms, order, 1.0, h, precision);
-    Apcomplex second = levinU(terms, order - 4, 1.0, h, precision);
+    Apcomplex first = ApfloatSeriesAcceleration.levinU(terms, order, 1.0, h, precision);
+    Apcomplex second = ApfloatSeriesAcceleration.levinU(terms, order - 4, 1.0, h, precision);
     if (first == null || second == null) {
       return null;
     }
@@ -608,42 +586,6 @@ public final class PrecisionSum {
       return null;
     }
     return helper.valueOf(first);
-  }
-
-  /**
-   * The Levin u-transform of order <code>k</code> of the partial sums of <code>terms</code>; the
-   * remainder estimate of the term with index <code>j</code> is <code>(start + j) a(j)</code>, with
-   * the index <code>start</code> of the first term.
-   *
-   * @return <code>null</code> if the transform has no value
-   */
-  static Apcomplex levinU(Apcomplex[] terms, int k, double start,
-      FixedPrecisionApcomplexHelper h, long precision) {
-    Apcomplex partial = Apcomplex.ZERO;
-    Apcomplex numerator = Apcomplex.ZERO;
-    Apcomplex denominator = Apcomplex.ZERO;
-    Apfloat binomial = new Apfloat(1, precision);
-    final Apfloat first = new Apfloat(start, precision);
-    final Apfloat last = h.add(first, new Apfloat(k, precision)).real();
-    for (int j = 0; j <= k; j++) {
-      partial = h.add(partial, terms[j]);
-      Apfloat beta = h.add(first, new Apfloat(j, precision)).real();
-      // (-1)^j C(k, j) ((start + j)/(start + k))^(k - 1) / ((start + j) a_j)
-      Apcomplex weight = h.divide(
-          h.multiply(binomial, h.pow(h.divide(beta, last), (long) k - 1L)),
-          h.multiply(beta, terms[j]));
-      if ((j & 1) == 1) {
-        weight = h.negate(weight);
-      }
-      numerator = h.add(numerator, h.multiply(weight, partial));
-      denominator = h.add(denominator, weight);
-      binomial = h.divide(h.multiply(binomial, new Apfloat(k - j, precision)),
-          new Apfloat(j + 1, precision)).real();
-    }
-    if (denominator.real().signum() == 0 && denominator.imag().signum() == 0) {
-      return null;
-    }
-    return h.divide(numerator, denominator);
   }
 
   /**

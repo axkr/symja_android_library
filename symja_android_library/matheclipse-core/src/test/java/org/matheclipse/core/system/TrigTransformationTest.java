@@ -180,4 +180,11 @@ public class TrigTransformationTest extends ExprEvaluatorTestCase {
     check("TrigExpand(Sin(y)^2+Cos(y)^2+Tan(y))", //
         "1+Tan(y)");
   }
+
+  @Test
+  public void testTrigReduceDenominatorWithoutTrig() {
+    // a denominator without trigonometric functions is not expanded
+    check("TrigReduce(1/(1+(x+1)^2))", //
+        "1/(1+(1+x)^2)");
+  }
 }

@@ -168,17 +168,6 @@ public class AstroFindEventFunctions {
 
   private static final class FindAstroEvent extends AbstractFunctionOptionEvaluator {
 
-    /** Set when a message was printed for an unusable event specification. */
-    private boolean rejected;
-
-    /** Report an unusable specification and remember that the expression stays unevaluated. */
-    private AbsoluteDate reject(String messageShortcut, IExpr argument, IAST ast,
-        EvalEngine engine) {
-      rejected = true;
-      Errors.printMessage(S.FindAstroEvent, messageShortcut, F.List(argument, ast), engine);
-      return null;
-    }
-
     @Override
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -186,7 +175,6 @@ public class AstroFindEventFunctions {
         return F.NIL;
       }
       IExpr eventSpec = ast.arg1();
-      rejected = false;
       AbsoluteDate date = null;
       GeodeticPoint point = null;
       for (int i = 2; i <= argSize; i++) {
@@ -213,17 +201,55 @@ public class AstroFindEventFunctions {
       int direction = options[0] != null && options[0].isReal() && options[0].evalf() < 0 ? -1 : 1;
 
       try {
-        AbsoluteDate found = dispatch(eventSpec, date, point, direction, ast, engine);
+        EventSearch search = new EventSearch();
+        AbsoluteDate found = search.dispatch(eventSpec, date, point, direction, ast, engine);
         if (found == null) {
           // a rejected specification has already been reported and leaves the expression
           // unevaluated; a legal event which simply does not occur gives Missing
-          return rejected ? F.NIL : S.Missing;
+          return search.rejected ? F.NIL : S.Missing;
         }
         return AstroConvert.toDateObject(found);
       } catch (OrekitException oex) {
         return Errors.printMessage(S.FindAstroEvent, "orekitdata",
             F.List(F.stringx(oex.getMessage())), engine);
       }
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_3;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, //
+          new IBuiltInSymbol[] {S.TimeDirection, S.TimeZone, S.CalendarType, S.DateGranularity}, //
+          new IExpr[] {F.C1, S.Automatic, S.Automatic, S.Automatic});
+    }
+
+    @Override
+    public int status() {
+      // the conditional {"Distance",...} and {"Separation",...} forms are not implemented, and
+      // the results are always returned in UTC regardless of TimeZone
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * The search for the event of one <code>FindAstroEvent</code> call. The evaluator is shared by all
+   * threads, so whether a specification was rejected is kept here.
+   */
+  private static final class EventSearch {
+
+    /** Set when a message was printed for an unusable event specification. */
+    private boolean rejected;
+
+    /** Report an unusable specification and remember that the expression stays unevaluated. */
+    private AbsoluteDate reject(String messageShortcut, IExpr argument, IAST ast,
+        EvalEngine engine) {
+      rejected = true;
+      Errors.printMessage(S.FindAstroEvent, messageShortcut, F.List(argument, ast), engine);
+      return null;
     }
 
     /**
@@ -528,25 +554,6 @@ public class AstroFindEventFunctions {
         from = found.shiftedBy(direction < 0 ? -step : step);
       }
       return null;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_3;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      setOptions(newSymbol, //
-          new IBuiltInSymbol[] {S.TimeDirection, S.TimeZone, S.CalendarType, S.DateGranularity}, //
-          new IExpr[] {F.C1, S.Automatic, S.Automatic, S.Automatic});
-    }
-
-    @Override
-    public int status() {
-      // the conditional {"Distance",...} and {"Separation",...} forms are not implemented, and
-      // the results are always returned in UTC regardless of TimeZone
-      return ImplementationStatus.PARTIAL_SUPPORT;
     }
   }
 

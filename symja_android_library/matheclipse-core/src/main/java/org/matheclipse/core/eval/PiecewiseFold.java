@@ -26,6 +26,9 @@ public final class PiecewiseFold {
   /** The largest number of bounds which are searched. */
   private static final int MAX_BOUNDS = 64;
 
+  /** The deepest nesting of Piecewise in values which is folded. */
+  private static final int MAX_NESTING = 16;
+
   private PiecewiseFold() {}
 
   /** One stretch of the real line: the point {@link #lower}, or the interval between its ends. */
@@ -102,6 +105,16 @@ public final class PiecewiseFold {
     if (expr.isAST(S.Piecewise)) {
       if (!parts.contains(expr)) {
         parts.add((IAST) expr);
+        // a Piecewise in the values or the default value: nested Piecewise fold too
+        IAST piecewise = (IAST) expr;
+        if (piecewise.arg1().isListOfLists()) {
+          for (IExpr piece : (IAST) piecewise.arg1()) {
+            if (piece.argSize() == 2) {
+              collectPiecewise(piece.first(), parts);
+            }
+          }
+        }
+        collectPiecewise(defaultValue(piecewise), parts);
       }
     } else if (expr.isPlus() || expr.isTimes() || expr.isPower()) {
       for (IExpr arg : (IAST) expr) {
@@ -153,7 +166,12 @@ public final class PiecewiseFold {
    *         arithmetic or a condition isn't a comparison of one variable with numbers
    */
   public static @AllowNIL IExpr fold(IExpr expr, boolean simplify, EvalEngine engine) {
-    if (!(expr.isPlus() || expr.isTimes() || expr.isPower()) || expr.isFree(S.Piecewise, true)) {
+    if (expr.isAST(S.Piecewise)) {
+      if (!isNested((IAST) expr)) {
+        return F.NIL;
+      }
+    } else if (!(expr.isPlus() || expr.isTimes() || expr.isPower())
+        || expr.isFree(S.Piecewise, true)) {
       return F.NIL;
     }
     List<IAST> parts = new ArrayList<IAST>();
@@ -181,22 +199,18 @@ public final class PiecewiseFold {
     for (int i = 0; i < values.length; i++) {
       engine.checkTimeLimit();
       IExpr at = engine.evaluate(regions.get(i).sample());
-      IExpr value = expr;
-      for (IAST piecewise : parts) {
-        IExpr selected = select(piecewise, x, at, engine);
-        if (selected.isNIL()) {
-          return F.NIL;
-        }
-        value = F.subst(value, piecewise, selected);
+      IExpr value = replacePiecewise(expr, p -> select(p, x, at, engine));
+      if (value.isNIL()) {
+        return F.NIL;
       }
       values[i] = evaluateValue(value, simplify, engine);
       if (!values[i].isFree(S.Piecewise, true)) {
         return F.NIL;
       }
     }
-    IExpr defaults = expr;
-    for (IAST piecewise : parts) {
-      defaults = F.subst(defaults, piecewise, defaultValue(piecewise));
+    IExpr defaults = replacePiecewise(expr, p -> defaultValue(p));
+    if (defaults.isNIL()) {
+      return F.NIL;
     }
     final IExpr defaultValue = evaluateValue(defaults, simplify, engine);
 
@@ -219,6 +233,49 @@ public final class PiecewiseFold {
     IASTAppendable list = F.ListAlloc(cases.size());
     cases.forEach(list::append);
     return engine.evaluate(F.Piecewise(list, defaultValue));
+  }
+
+  /** Whether a value or the default value of <code>piecewise</code> contains a Piecewise. */
+  private static boolean isNested(IAST piecewise) {
+    if (piecewise.argSize() > 2 || !piecewise.arg1().isListOfLists()) {
+      return false;
+    }
+    for (IExpr piece : (IAST) piecewise.arg1()) {
+      if (piece.argSize() == 2 && !piece.first().isFree(S.Piecewise, true)) {
+        return true;
+      }
+    }
+    return !defaultValue(piecewise).isFree(S.Piecewise, true);
+  }
+
+  /**
+   * Replace the outermost <code>Piecewise</code> parts by the value <code>choice</code> gives,
+   * until no <code>Piecewise</code> is left: a selected value may be a <code>Piecewise</code>
+   * itself.
+   *
+   * @return {@link F#NIL} if a choice is unknown
+   */
+  private static @AllowNIL IExpr replacePiecewise(IExpr expr,
+      java.util.function.Function<IAST, IExpr> choice) {
+    IExpr value = expr;
+    for (int depth = 0; depth < MAX_NESTING && !value.isFree(S.Piecewise, true); depth++) {
+      boolean[] unknown = {false};
+      value = value.replaceAll(y -> {
+        if (y.isAST(S.Piecewise)) {
+          IExpr selected = choice.apply((IAST) y);
+          if (selected.isNIL()) {
+            unknown[0] = true;
+            return y;
+          }
+          return selected;
+        }
+        return F.NIL;
+      }).orElse(value);
+      if (unknown[0]) {
+        return F.NIL;
+      }
+    }
+    return value.isFree(S.Piecewise, true) ? value : F.NIL;
   }
 
   private static IExpr evaluateValue(IExpr value, boolean simplify, EvalEngine engine) {

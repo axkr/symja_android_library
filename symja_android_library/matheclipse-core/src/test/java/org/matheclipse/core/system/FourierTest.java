@@ -137,6 +137,11 @@ public class FourierTest extends ExprEvaluatorTestCase {
   public void testFourierCosTransform() {
     check("FourierCosTransform(Exp(-t^2),t,w)", //
         "1/(Sqrt(2)*E^(w^2/4))");
+    // linear in the function
+    check("FourierCosTransform(3*Exp(-t^2)-5*Exp(-2*t^2),t,w)", //
+        "3/(Sqrt(2)*E^(w^2/4))-5/(2*E^(w^2/8))");
+    check("FourierSinTransform(2*t*Exp(-3*t^2)+5*Exp(-t),t,w)", //
+        "w/(3*Sqrt(6)*E^(w^2/12))+(5*Sqrt(2/Pi)*w)/(1+w^2)");
     check("FourierCosTransform(1/Sqrt(t),t,w)", //
         "1/Sqrt(w)");
     check("FourierCosTransform(Sin(t)/t,t,w)", //

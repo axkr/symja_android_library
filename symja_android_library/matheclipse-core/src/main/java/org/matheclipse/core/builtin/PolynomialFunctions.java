@@ -55,6 +55,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numbertheory.Primality;
 import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApcomplexOrthogonalPolynomialMath;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.polynomials.GroebnerBasisJAS;
@@ -239,7 +240,7 @@ public class PolynomialFunctions {
    * machine number whose value is beyond the double range.
    */
   private static IExpr guardedRecurrence(int n, INumber z, int first, boolean hermite) {
-    org.apfloat.FixedPrecisionApcomplexHelper h = LaguerreL.guardedArithmetic();
+    org.apfloat.FixedPrecisionApcomplexHelper h = ApfloatAccuracy.guardedArithmetic(LaguerreL.GUARD_DIGITS);
     org.apfloat.Apcomplex twoZ = h.multiply(LaguerreL.guarded(z), new org.apfloat.Apfloat(2));
     org.apfloat.Apcomplex previous = org.apfloat.Apcomplex.ONE;
     org.apfloat.Apcomplex current = first == 1 ? LaguerreL.guarded(z) : twoZ;
@@ -1195,6 +1196,18 @@ public class PolynomialFunctions {
       if (ast.arg1().isList()) {
         return arg1.mapThread(ast, 1);
       }
+      if (ast.argSize() == 3 && !ast.arg3().isRuleAST()) {
+        // CoefficientList(poly, vars, dims) padded with zeros or truncated to the dimensions
+        int[] dims = dimensions(ast, engine);
+        if (dims == null) {
+          return F.NIL;
+        }
+        IExpr coefficients = engine.evaluate(F.CoefficientList(arg1, ast.arg2()));
+        if (!coefficients.isList()) {
+          return F.NIL;
+        }
+        return fitDimensions(coefficients, dims, 0);
+      }
       IExpr modulusResult = evaluateModulus(ast, engine);
       if (modulusResult != null) {
         return modulusResult;
@@ -1233,6 +1246,59 @@ public class PolynomialFunctions {
         Errors.printMessage(S.CoefficientList, "poly", F.list(arg1), engine);
       }
       return ASTSeriesData.coefficientList(expr, list);
+    }
+
+    /**
+     * The dimensions of <code>CoefficientList(poly, vars, dims)</code>: a non-negative integer
+     * <code>n</code> for each variable, or one <code>{n1, n2, ...}</code> for each.
+     *
+     * @return <code>null</code> if <code>dims</code> doesn't give them; a message is printed
+     */
+    private static int[] dimensions(IAST ast, EvalEngine engine) {
+      final IAST variables = ast.arg2().makeList();
+      final IExpr spec = ast.arg3();
+      final int count = variables.argSize();
+      if (spec.isList() && spec.argSize() != count) {
+        // `1` and `2` must have the same length.
+        Errors.printMessage(S.CoefficientList, "idim", F.list(spec, ast.arg2()), engine);
+        return null;
+      }
+      int[] dims = new int[count];
+      long entries = 1L;
+      for (int i = 0; i < count; i++) {
+        IExpr dim = spec.isList() ? spec.getAt(i + 1) : spec;
+        int n = dim.isInteger() ? dim.toIntDefault() : -1;
+        if (n < 0) {
+          // Padding `1` for `2` is not a non-negative machine integer.
+          Errors.printMessage(S.CoefficientList, "pad1", F.list(dim, S.CoefficientList), engine);
+          return null;
+        }
+        dims[i] = n;
+        entries = n == 0 ? 0L : Math.min(entries * n, Integer.MAX_VALUE + 1L);
+      }
+      if (entries > Config.MAX_AST_SIZE) {
+        // the padded array would have more entries than an expression may have
+        ASTElementLimitExceeded.throwIt(entries);
+      }
+      return dims;
+    }
+
+    /**
+     * The nested coefficient list <code>coefficients</code> from <code>level</code> on, padded with
+     * zeros or truncated to the dimensions <code>dims</code>.
+     */
+    private static IExpr fitDimensions(IExpr coefficients, int[] dims, int level) {
+      if (level == dims.length) {
+        return coefficients;
+      }
+      final IAST list = coefficients.isList() ? (IAST) coefficients : F.CEmptyList;
+      final boolean last = level + 1 == dims.length;
+      IASTAppendable result = F.ListAlloc(dims[level]);
+      for (int i = 1; i <= dims[level]; i++) {
+        IExpr element = i < list.size() ? list.get(i) : (last ? F.C0 : F.CEmptyList);
+        result.append(fitDimensions(element, dims, level + 1));
+      }
+      return result;
     }
 
     /**
@@ -1789,7 +1855,7 @@ public class PolynomialFunctions {
             F.Times(F.ZZ(-2500L), F.Power(F.a, F.C3), F.b, F.e, F.Power(F.f, F.C3)),
             F.Times(F.ZZ(3125L), F.Power(F.a, F.C4), F.Power(F.f, F.C4)));
 
-    private ISymbol[] vars = {F.a, F.b, F.c, F.d, F.e, F.f};
+    private final ISymbol[] vars = {F.a, F.b, F.c, F.d, F.e, F.f};
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, int argSize, IExpr[] options, EvalEngine engine,
@@ -1915,6 +1981,45 @@ public class PolynomialFunctions {
       return term.isExponentialIn(form);
     }
 
+    /**
+     * The degree in the variable <code>x</code> of a product or power of polynomials in
+     * <code>x</code>, computed from the degrees of the factors.
+     *
+     * @return <code>-1</code> if a factor has no non-negative integer degree, for example the zero
+     *         polynomial
+     */
+    private static long productDegree(IExpr expr, IExpr x, EvalEngine engine) {
+      if (expr.equals(x)) {
+        return 1L;
+      }
+      if (expr.isFree(x)) {
+        return expr.isZero() ? -1L : 0L;
+      }
+      if (expr.isTimes()) {
+        long degree = 0L;
+        for (IExpr factor : (IAST) expr) {
+          long factorDegree = productDegree(factor, x, engine);
+          if (factorDegree < 0L || degree > Long.MAX_VALUE - factorDegree) {
+            return -1L;
+          }
+          degree += factorDegree;
+        }
+        return degree;
+      }
+      if (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isPositive()) {
+        long exponent = expr.exponent().toLongDefault();
+        long baseDegree = productDegree(expr.base(), x, engine);
+        if (exponent <= 0L || baseDegree < 0L
+            || (baseDegree > 0L && exponent > Long.MAX_VALUE / baseDegree)) {
+          return -1L;
+        }
+        return baseDegree * exponent;
+      }
+      IExpr degree = engine.evaluate(F.Exponent(expr, x));
+      long value = degree.isInteger() ? degree.toLongDefault() : -1L;
+      return value == Config.INVALID_LONG ? -1L : value;
+    }
+
     private static IExpr powerExponent(IAST powerAST, final IExpr form,
         final IPatternMatcher matcher, EvalEngine engine) {
       if (matcher.test(powerAST.base(), engine)) {
@@ -1969,6 +2074,15 @@ public class PolynomialFunctions {
       if (ast.isAST3()) {
         final IExpr arg3 = engine.evaluate(ast.arg3());
         sym = arg3;
+      }
+      if (sym == S.Max && form.isVariable() && (ast.arg1().isTimes() || ast.arg1().isPower())
+          && ast.arg1().isPolynomial(F.list(form))) {
+        // the degree of a product is the sum of the degrees of its factors, the product isn't
+        // expanded
+        long degree = productDegree(ast.arg1(), form, engine);
+        if (degree >= 0L) {
+          return F.ZZ(degree);
+        }
       }
       Set<IExpr> collector = new TreeSet<IExpr>();
 
@@ -3632,15 +3746,9 @@ public class PolynomialFunctions {
     /** The digits beyond machine precision a recurrence beyond the double range runs with. */
     private static final long GUARD_DIGITS = 20;
 
-    /** Arithmetic with guard digits beyond machine precision, and rounding only. */
-    static org.apfloat.FixedPrecisionApcomplexHelper guardedArithmetic() {
-      return new org.apfloat.FixedPrecisionApcomplexHelper(
-          org.matheclipse.parser.client.ParserConfig.MACHINE_PRECISION + GUARD_DIGITS);
-    }
-
     /**
      * The exact value of a machine number (the binary number it is), or of an exact number, for
-     * {@link #guardedArithmetic()}.
+     * {@link ApfloatAccuracy#guardedArithmetic(long)}.
      */
     static org.apfloat.Apcomplex guarded(INumber number) {
       if (number instanceof org.matheclipse.core.expression.Num) {
@@ -3664,7 +3772,7 @@ public class PolynomialFunctions {
       return number.apcomplexValue();
     }
 
-    /** An exact rational number with the digits of {@link #guardedArithmetic()}. */
+    /** An exact rational number with the digits of {@link ApfloatAccuracy#guardedArithmetic(long)}. */
     private static org.apfloat.Apfloat guardedRational(
         org.matheclipse.core.interfaces.IRational number) {
       final long precision =
@@ -3687,7 +3795,7 @@ public class PolynomialFunctions {
      * beyond the double range.
      */
     private static IExpr guardedLaguerreL(int degree, INumber l, INumber z) {
-      org.apfloat.FixedPrecisionApcomplexHelper h = guardedArithmetic();
+      org.apfloat.FixedPrecisionApcomplexHelper h = ApfloatAccuracy.guardedArithmetic(LaguerreL.GUARD_DIGITS);
       org.apfloat.Apcomplex a = guarded(l);
       org.apfloat.Apcomplex x = guarded(z);
       org.apfloat.Apcomplex aMinusX = h.subtract(a, x);

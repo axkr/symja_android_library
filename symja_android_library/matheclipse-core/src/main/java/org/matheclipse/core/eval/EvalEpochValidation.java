@@ -43,7 +43,7 @@ public final class EvalEpochValidation {
         if (firstStale == null) {
           firstStale = message;
         }
-        System.err.println("Stale fixed point stamp!\n  " + message);
+        EvalEngine.get().getErrorPrintStream().println("Stale fixed point stamp!\n  " + message);
       }
     }
   }

@@ -48,5 +48,5 @@ Rules for maintaining these classes:
    against the original fastutil implementation (test-scope dependency) and compare results,
    iteration order and `toString()`.
 
-An ArchUnit rule (`ArchUnitTests.noFastutilOutsideTablesaw` in `matheclipse-io`) keeps
+An ArchUnit rule (`FastutilDependencyTest.noFastutilOutsideTablesaw` in `matheclipse-io`) keeps
 `it.unimi.dsi..` out of `matheclipse-core`, `matheclipse-gpl` and `matheclipse-image`.

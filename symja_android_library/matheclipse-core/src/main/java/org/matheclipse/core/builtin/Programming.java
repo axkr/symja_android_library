@@ -126,6 +126,7 @@ public final class Programming {
       S.Unevaluated.setEvaluator(new Unevaluated());
       S.Which.setEvaluator(new Which());
       S.While.setEvaluator(new While());
+      S.Until.setEvaluator(new Until());
       S.With.setEvaluator(new With());
 
       if (!Config.FUZZY_PARSER) {
@@ -4195,6 +4196,47 @@ public final class Programming {
   }
 
   /**
+   * The loop of <code>While(test, body)</code> and <code>Until(test, body)</code>.
+   *
+   * @param testAfterBody <code>true</code> for <code>Until</code>: the body is evaluated first and
+   *        the loop ends when the test gives <code>True</code>; else it runs while the test gives
+   *        <code>True</code>
+   */
+  private static @AllowNIL IExpr conditionalLoop(final IAST ast, boolean testAfterBody,
+      AbstractCoreFunctionEvaluator evaluator, EvalEngine engine) {
+    if (ast.argSize() < 1 || ast.argSize() > 2) {
+      // the fast path of EvalEngine#evalLoop() doesn't run checkBuiltinArguments(), so the
+      // declared `expectedArgSize` has to be enforced here before the arguments are read
+      return engine.checkBuiltinArgsSize(ast, evaluator);
+    }
+    final IExpr test = ast.arg1();
+    final IExpr body = ast.isAST2() ? ast.arg2() : F.NIL;
+    long iterationCounter = 0;
+    while (testAfterBody || engine.evalTrue(test)) {
+      try {
+        engine.evaluateNIL(body);
+      } catch (final BreakException e) {
+        if (!e.isFor(ast.head())) {
+          throw e;
+        }
+        return e.getValue();
+      } catch (final ContinueException e) {
+        // Return is deliberately not caught here: it leaves the loop *and* the function the
+        // loop is written in, which is what it is for - `f[] := (While[…, Return[x]]; $Failed)`
+        // answers x. Catching it here made the loop answer x and the next statement run anyway.
+      }
+      if (testAfterBody && engine.evalTrue(test)) {
+        return S.Null;
+      }
+      engine.checkTimeLimit();
+      if (Config.MAX_LOOP_COUNT <= ++iterationCounter) {
+        IterationLimitExceeded.throwIt(iterationCounter, ast);
+      }
+    }
+    return S.Null;
+  }
+
+  /**
    *
    *
    * <pre>
@@ -4239,35 +4281,54 @@ public final class Programming {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.argSize() < 1 || ast.argSize() > 2) {
-        // the fast path of EvalEngine#evalLoop() doesn't run checkBuiltinArguments(), so the
-        // declared `expectedArgSize` has to be enforced here before the arguments are read
-        return engine.checkBuiltinArgsSize(ast, this);
-      }
       // While(test, body)
-      final IExpr test = ast.arg1();
-      final IExpr body = ast.isAST2() ? ast.arg2() : F.NIL;
-      long iterationCounter = 0;
-      while (engine.evalTrue(test)) {
-        try {
-          engine.evaluateNIL(body);
-          engine.checkTimeLimit();
-          if (Config.MAX_LOOP_COUNT <= ++iterationCounter) {
-            IterationLimitExceeded.throwIt(iterationCounter, ast);
-          }
-        } catch (final BreakException e) {
-          if (!e.isFor(S.While)) {
-            throw e;
-          }
-          return e.getValue();
-        } catch (final ContinueException e) {
-          // Return is deliberately not caught here: it leaves the loop *and* the function the
-          // loop is written in, which is what it is for - `f[] := (While[…, Return[x]]; $Failed)`
-          // answers x. Catching it here made the loop answer x and the next statement run anyway.
-        }
-      }
+      return conditionalLoop(ast, false, this, engine);
+    }
 
-      return S.Null;
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      newSymbol.setAttributes(Attribute.HOLDALL);
+    }
+  }
+
+  /**
+   *
+   *
+   * <pre>
+   * Until(test, body)
+   * </pre>
+   *
+   * <blockquote>
+   *
+   * <p>
+   * evaluates <code>body</code> and then <code>test</code>, repeatedly, until <code>test</code>
+   * gives <code>True</code>: <code>body</code> is evaluated at least once.
+   *
+   * </blockquote>
+   *
+   * <pre>
+   * Until(test)
+   * </pre>
+   *
+   * <blockquote>
+   *
+   * <p>
+   * evaluates <code>test</code> until it gives <code>True</code>.
+   *
+   * </blockquote>
+   */
+  private static final class Until extends AbstractCoreFunctionEvaluator
+      implements IFastFunctionEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      // Until(test, body)
+      return conditionalLoop(ast, true, this, engine);
     }
 
     @Override

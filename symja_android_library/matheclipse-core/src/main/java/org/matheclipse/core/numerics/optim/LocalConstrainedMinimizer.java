@@ -121,6 +121,11 @@ public final class LocalConstrainedMinimizer {
   private int[] search;
   /** the values of the dependent variables at the last accepted point */
   private double[] anchor;
+  /**
+   * how often the search may start again with the dependent variables chosen anew at the point
+   * found
+   */
+  private int restarts = 3;
 
   /**
    * @param n the number of variables
@@ -189,6 +194,19 @@ public final class LocalConstrainedMinimizer {
     for (double g : gradient) {
       stationary &= Math.abs(g) <= 1e-6 * Math.max(1.0, Math.abs(value));
     }
+    if (!stationary && dependent.length > 0 && restarts > 0) {
+      // the search may have stopped at a fold of the equations, where a dependent variable is no
+      // function of the variables of the search any more: x^2+y^2 == 2 at y == 0 for the dependent
+      // variable y. At the point found the equations are solved for other variables.
+      LocalConstrainedMinimizer again = new LocalConstrainedMinimizer(n, objective, linearRows,
+          equations, inequalities, bounded, maxIterations, timeCheck);
+      again.restarts = restarts - 1;
+      Result other = again.minimize(x);
+      if (other != null && other.value < value - 1e-12 * Math.max(1.0, Math.abs(value))) {
+        steps.addAll(other.steps);
+        return new Result(other.point, other.value, other.stationary, other.converged, steps);
+      }
+    }
     if (!stationary) {
       // the search stopped at an inequality which keeps the objective from decreasing further
       Result active = activeSet(x, value);
@@ -246,8 +264,10 @@ public final class LocalConstrainedMinimizer {
     } else {
       otherEquations.add(inequality.function);
     }
-    Result result = new LocalConstrainedMinimizer(n, objective, rows, otherEquations,
-        otherInequalities, bounded, maxIterations, timeCheck).minimize(x);
+    LocalConstrainedMinimizer reduced = new LocalConstrainedMinimizer(n, objective, rows,
+        otherEquations, otherInequalities, bounded, maxIterations, timeCheck);
+    reduced.restarts = restarts;
+    Result result = reduced.minimize(x);
     if (result == null
         || !(result.value <= value + 1e-9 * Math.max(1.0, Math.abs(value)))) {
       return null;

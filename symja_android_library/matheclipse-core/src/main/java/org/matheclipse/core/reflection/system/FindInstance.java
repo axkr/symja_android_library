@@ -1,9 +1,11 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.BooleanFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -158,8 +160,8 @@ public class FindInstance extends Solve {
   }
 
   /**
-   * Instances of a condition with inequalities in a single variable or of a linear system with
-   * inequalities. The condition is reduced to a cylindrical form, the first variable takes a value
+   * Instances of a condition with inequalities in a single variable or of a polynomial system
+   * with inequalities. The condition is reduced to a cylindrical form, the first variable takes a value
    * of its solution set, the condition with this value substituted is reduced for the remaining
    * variables, and so on. A value of a bounded interval is <code>0</code> if the interval contains
    * it, else its midpoint; several values are spread over the interval. A closed bound with an
@@ -189,14 +191,17 @@ public class FindInstance extends Solve {
     }
     final IExpr condition =
         conditions.argSize() == 1 ? conditions.arg1() : conditions.setAtCopy(0, S.And);
-    IExpr reduced = engine.evalQuiet(F.Reduce(condition, vars, S.Reals));
+    IExpr reduced = reduceOrNil(condition, vars, engine);
     IExpr exactCondition = condition;
     boolean inexact = false;
     if (reduced.isAST(S.Reduce) && condition.has(IExpr::isInexactNumber, false)) {
       // solve the system with rationalized coefficients
       exactCondition = engine.evalQuiet(F.Rationalize(condition, F.C0));
-      reduced = engine.evalQuiet(F.Reduce(exactCondition, vars, S.Reals));
+      reduced = reduceOrNil(exactCondition, vars, engine);
       inexact = true;
+    }
+    if (reduced.isNIL()) {
+      return F.NIL;
     }
     if (reduced.isFalse()) {
       return F.CEmptyList;
@@ -213,10 +218,24 @@ public class FindInstance extends Solve {
     return instances;
   }
 
+  /** The time limit of the cylindrical decomposition of a polynomial system, in milliseconds. */
+  private static final long REDUCE_MILLIS = 10_000L;
+
+  /**
+   * <code>Reduce(condition, vars, Reals)</code>; a nonlinear system with several variables may
+   * need a cylindrical decomposition of high cost, so the step runs under a time limit.
+   *
+   * @return {@link F#NIL} if the time limit runs out
+   */
+  private static @AllowNIL IExpr reduceOrNil(IExpr condition, IAST vars, EvalEngine engine) {
+    return TimeLimits.callOrNil(engine,
+        () -> engine.evalQuiet(F.Reduce(condition, vars, S.Reals)), REDUCE_MILLIS);
+  }
+
   /**
    * Whether <code>formula</code> combines comparisons of the variables with <code>And</code>,
    * <code>Or</code> and <code>Not</code>; with several variables every compared expression has to
-   * be linear in them.
+   * be a polynomial in them.
    *
    * @param hasInequality set to <code>true</code> if a comparison is an inequality
    */
@@ -236,9 +255,9 @@ public class FindInstance extends Solve {
     } else if (formula.isAST(S.Inequality) && (formula.argSize() & 1) != 0) {
       hasInequality[0] = true;
       if (vars.argSize() > 1) {
-        // a chain a < b <= c: every compared expression is linear
+        // a chain a < b <= c: every compared expression is a polynomial
         for (int i = 1; i < formula.size(); i += 2) {
-          if (!Solve.isAffine(engine.evalQuiet(((IAST) formula).get(i)), vars)) {
+          if (!engine.evalQuiet(((IAST) formula).get(i)).isPolynomial(vars)) {
             return false;
           }
         }
@@ -249,13 +268,14 @@ public class FindInstance extends Solve {
     if (!VariablesSet.getVariables(formula).forAll(v -> vars.indexOf(v) > 0)) {
       return false;
     }
-    return vars.argSize() == 1 || formula.isAST(S.Inequality) || isLinear(formula, vars, engine);
+    return vars.argSize() == 1 || formula.isAST(S.Inequality)
+        || isPolynomial(formula, vars, engine);
   }
 
-  /** Test if the sides of the comparison are polynomials of degree &lt;= 1 in the variables. */
-  private static boolean isLinear(IExpr comparison, IAST vars, EvalEngine engine) {
-    return Solve.isAffine(engine.evalQuiet(F.Subtract(comparison.first(), comparison.second())),
-        vars);
+  /** Test if the sides of the comparison are polynomials in the variables. */
+  private static boolean isPolynomial(IExpr comparison, IAST vars, EvalEngine engine) {
+    return engine.evalQuiet(F.Subtract(comparison.first(), comparison.second()))
+        .isPolynomial(vars);
   }
 
   /**
@@ -285,7 +305,13 @@ public class FindInstance extends Solve {
     }
     final IExpr x = vars.get(k);
     final IAST laterVars = vars.subList(k + 1);
-    IAST branches = reduced.isOr() ? (IAST) reduced : F.list(reduced);
+    IAST cells = reduced.isOr() ? (IAST) reduced : F.list(reduced);
+    // cells where x ranges over an interval first, the single points of the boundary last
+    java.util.List<IExpr> branches = new java.util.ArrayList<IExpr>();
+    for (IExpr cell : cells) {
+      branches.add(cell);
+    }
+    branches.sort(java.util.Comparator.comparing(branch -> isPointCell(branch, x)));
     for (IExpr branch : branches) {
       if (branch.isFalse()) {
         continue;
@@ -333,11 +359,18 @@ public class FindInstance extends Solve {
     return true;
   }
 
+  /** Whether the cell of a cylindrical form fixes <code>x</code> to a single value. */
+  private static boolean isPointCell(IExpr cell, IExpr x) {
+    IAST parts = cell.isAnd() ? (IAST) cell : F.list(cell);
+    return parts.exists(part -> part.isAST(S.Equal, 3) && part.first().equals(x));
+  }
+
   /**
    * The values to try for the variable <code>x</code> restricted by the conditions
    * <code>xParts</code> (comparisons of <code>x</code> with numbers). The first <code>need</code>
    * values are distinct points of the solution set, if it isn't a single point; further values
-   * are alternatives if a value fails the verification.
+   * are alternatives if a value fails the verification. Points excluded by <code>x != c</code>
+   * are left out.
    *
    * @return <code>null</code> if a condition isn't a comparison of <code>x</code> with a number
    */
@@ -347,14 +380,58 @@ public class FindInstance extends Solve {
     IExpr upper = F.NIL;
     boolean lowerClosed = false;
     boolean upperClosed = false;
+    // points x != c taken out of the solution set
+    java.util.List<IExpr> excluded = new java.util.ArrayList<IExpr>();
+    for (IExpr part : xParts) {
+      if (part.isAST(S.Unequal, 3) && part.first().equals(x)) {
+        IExpr value = engine.evalQuiet(part.second());
+        if (!value.isRealResult()) {
+          return null;
+        }
+        excluded.add(value);
+      }
+    }
+    java.util.List<IExpr> values = candidates(xParts, x, need + excluded.size(), engine);
+    if (values != null && !excluded.isEmpty()) {
+      values.removeIf(
+          v -> excluded.stream().anyMatch(c -> engine.evalTrue(F.Equal(v, c))));
+    }
+    return values;
+  }
+
+  /**
+   * The values to try for the variable <code>x</code> restricted by the bounds and equations in
+   * <code>xParts</code>, see {@link #values(IAST, IExpr, int, EvalEngine)}; conditions
+   * <code>x != c</code> are skipped here.
+   */
+  private static java.util.List<IExpr> candidates(IAST xParts, IExpr x, int need,
+      EvalEngine engine) {
+    IExpr lower = F.NIL;
+    IExpr upper = F.NIL;
+    boolean lowerClosed = false;
+    boolean upperClosed = false;
     java.util.List<IExpr> values = new java.util.ArrayList<IExpr>();
     for (IExpr part : xParts) {
+      if (part.isAST(S.Unequal, 3) && part.first().equals(x)) {
+        continue;
+      }
       if (part.isAST(S.Inequality, 6) && ((IAST) part).arg3().equals(x)) {
         IAST inequality = (IAST) part;
         lower = inequality.arg1();
         lowerClosed = inequality.arg2() == S.LessEqual;
         upper = inequality.arg5();
         upperClosed = inequality.arg4() == S.LessEqual;
+      } else if ((part.isAST(S.Less, 4) || part.isAST(S.LessEqual, 4)) && part.second().equals(x)) {
+        // the chain a < x < b
+        lower = part.first();
+        upper = ((IAST) part).arg3();
+        lowerClosed = upperClosed = part.isAST(S.LessEqual);
+      } else if ((part.isAST(S.Greater, 4) || part.isAST(S.GreaterEqual, 4))
+          && part.second().equals(x)) {
+        // the chain b > x > a
+        lower = ((IAST) part).arg3();
+        upper = part.first();
+        lowerClosed = upperClosed = part.isAST(S.GreaterEqual);
       } else if (part.isAST(S.Equal, 3) && part.first().equals(x)) {
         IExpr value = engine.evalQuiet(part.second());
         if (!value.isRealResult()) {

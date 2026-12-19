@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.stream.Collectors;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
 
 /**
  * Counters for how argument lists are allocated and how often they outgrow their initial capacity.
@@ -397,14 +398,14 @@ public final class AstAllocationStats {
     String report = report(25);
     String file = System.getProperty("symja.astAlloc.stats.file");
     if (file == null) {
-      System.out.println(report);
+      EvalEngine.get().getOutPrintStream().println(report);
       return;
     }
     try {
       Files.write(Paths.get(file), report.getBytes(StandardCharsets.UTF_8),
           StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     } catch (IOException e) {
-      System.out.println(report);
+      EvalEngine.get().getOutPrintStream().println(report);
     }
   }
 }

@@ -36,7 +36,7 @@ public class IncompleteGammaLimitTest extends ExprEvaluatorTestCase {
     check("Limit((Gamma(1/4) - Gamma(1/4, x))/x^(1/4), x->0, Direction->-1)", //
         "4");
     check("Limit(x*Gamma(1/4, I*x^4)/(I*x^4)^(1/4), x->0, Direction->-1)", //
-        "Cos(Pi/8)*Gamma(1/4)-I*Gamma(1/4)*Sin(Pi/8)");
+        "Gamma(1/4)/I^(1/4)");
     // 0*(c+DirectedInfinity(z)) is not 0
     check("Limit(x*(-4 + 5/(I*x^4)^(1/4)), x->0, Direction->-1)", //
         "5/I^(1/4)");

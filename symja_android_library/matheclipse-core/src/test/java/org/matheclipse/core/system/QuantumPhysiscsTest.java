@@ -37,10 +37,10 @@ public class QuantumPhysiscsTest extends ExprEvaluatorTestCase {
             + " {0,0,0,9,0},\n" //
             + " {0,0,0,0,11}}");
     // the three angular momenta must couple: j1+j2+j3 has to be an integer
-    // ClebschGordan: ClebschGordan({1/2,1/2},{1/2,-1/2},{1/2,0}) is not triangular.
+    // ClebschGordan: ThreeJSymbol({1/2,1/2},{1/2,-1/2},{1/2,0}) is not triangular.
     check("ClebschGordan({1/2, 1/2}, {1/2, -1/2}, {1/2, 0})", //
         "0");
-    // ClebschGordan: ClebschGordan({1/2,1/2},{1,0},{1,1/2}) is not triangular.
+    // ClebschGordan: ThreeJSymbol({1/2,1/2},{1,0},{1,-1/2}) is not triangular.
     check("ClebschGordan({1/2, 1/2}, {1, 0}, {1, 1/2})", //
         "0");
 

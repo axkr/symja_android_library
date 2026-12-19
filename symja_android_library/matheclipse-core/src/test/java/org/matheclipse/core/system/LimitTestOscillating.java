@@ -307,6 +307,48 @@ public class LimitTestOscillating extends ExprEvaluatorTestCase {
     assertEquals("1", limit("x^x", "x", "0", "-1"));
   }
 
+  /** A bounded summand beside a divergent one: x^4+Sin(x) → +∞, not Indeterminate. */
+  @Test
+  public void testBoundedSummandBesideDivergentOne() {
+    assertEquals("Infinity", limit("x^4+Sin(x)", "x", "Infinity"));
+    assertEquals("-Infinity", limit("-x^3+5*Cos(x)+ArcTan(x)", "x", "Infinity"));
+    // an unbounded oscillation still has no limit
+    assertEquals("Indeterminate", limit("x+Tan(x)", "x", "Infinity"));
+  }
+
+  /** An oscillating term which is small beside a divergent one: x^2+x*Sin(x) → +∞. */
+  @Test
+  public void testOscillatingTermSmallBesideDivergentOne() {
+    assertEquals("Infinity", limit("x*Sin(x)+x^2", "x", "Infinity"));
+    assertEquals("Infinity", limit("x*Sin(x)+x^2", "x", "-Infinity"));
+    assertEquals("-Infinity", limit("-x^3+x^2*Cos(x)", "x", "Infinity"));
+    assertEquals("Infinity", limit("Sqrt(x)*Cos(x)+x", "x", "Infinity"));
+    assertEquals("Infinity", limit("Log(x)+Sin(x)", "x", "Infinity"));
+    assertEquals("1", limit("x^2/(x^2+x*Sin(x))", "x", "Infinity"));
+    // the oscillation is as large as the divergent part
+    assertEquals("Indeterminate", limit("x*Sin(x)+x", "x", "Infinity"));
+    assertEquals("Indeterminate", limit("x^2*Sin(x)+x^2", "x", "Infinity"));
+  }
+
+  /** A bounded perturbation of a divergent factor doesn't change the limit of a quotient. */
+  @Test
+  public void testBoundedPerturbationOfAQuotient() {
+    assertEquals("1", limit("x^4/(x^4+Sin(x))", "x", "Infinity"));
+    assertEquals("1", limit("(x^4+x)/(x^4+Cos(x))", "x", "Infinity"));
+    assertEquals("1", limit("(-x^4*(1+1/x))/(-x^4+Sin(x))", "x", "Infinity"));
+    assertEquals("1", limit("x^2/(x^2+Sin(x))", "x", "-Infinity"));
+    assertEquals("1", limit("Sqrt(x^2+Sin(x))/(x+1)", "x", "Infinity"));
+    assertEquals("0", limit("x*(1+Cos(x))/(x^2+Sin(x))", "x", "Infinity"));
+  }
+
+  /** The limits of the summands, when one of them is a bounded function like ArcTan(x). */
+  @Test
+  public void testSumWithBoundedSummand() {
+    assertEquals("Pi/2", limit("ArcTan(x)+Exp(-x)*x^3", "x", "Infinity"));
+    assertEquals("-Pi/2", limit("-ArcTan(x)-5*Exp(-x)*x^3", "x", "Infinity"));
+    assertEquals("0", limit("Exp(-x)*x^3+Sin(x)/x", "x", "Infinity"));
+  }
+
   /** ∞^0 form: x^(1/Log(x)) → E as x → +∞. */
   @Test
   public void testXtoOneOverLogX() {

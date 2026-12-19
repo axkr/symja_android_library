@@ -119,7 +119,12 @@ public class DatasetFunctions {
             arg2 = ast.arg2();
           }
 
-          final IExpr rowFunction = arg2;
+          IExpr rowFunction = arg2;
+          if (rowFunction.isList() && rowFunction.argSize() > 0
+              && ((IAST) rowFunction).forAll(DatasetFunctions::isApplicable)) {
+            // dataset[All, {f, g}] is {f(row), g(row)} for each row
+            rowFunction = F.Function(((IAST) rowFunction).map(f -> F.unaryAST1(f, F.Slot1)));
+          }
           if (arg1 == S.All && ast.isAST2() && isApplicable(rowFunction)) {
             // dataset[All, f] applies f to each row - the chapter's dataset[All, Total] and
             // dataset[All, PieChart]. Reached only when the second slot was not a column
@@ -535,8 +540,9 @@ public class DatasetFunctions {
    */
   private static IExpr selectByRowKey(IASTDataset dataSet, IExpr key) {
     if (dataSet instanceof ASTDataset
-        && ((ASTDataset) dataSet).getShape() == ASTDataset.Shape.ASSOCIATION) {
-      // a bare association: the key names a value, and it comes back bare
+        && (((ASTDataset) dataSet).getShape() == ASTDataset.Shape.ASSOCIATION
+            || ((ASTDataset) dataSet).getShape() == ASTDataset.Shape.ROW)) {
+      // a bare association or a row: the key names a value, and it comes back bare
       return dataSet.getValue(key, () -> F.NIL);
     }
     IASTAppendable names = dataSet.columnNames();

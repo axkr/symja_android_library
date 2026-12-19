@@ -72,6 +72,15 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testRegionMeasure() {
+    // an ellipsoid given by a positive definite matrix
+    check("RegionMeasure(Ellipsoid({1,2},{{2,1},{1,3}}))", //
+        "Sqrt(5)*Pi");
+    check("Area(Ellipsoid({1,2},{{2,1},{1,3}}))", //
+        "Sqrt(5)*Pi");
+    check("Volume(Ellipsoid({1,2,3},{{2,1,0},{1,3,0},{0,0,1}}))", //
+        "4/3*Sqrt(5)*Pi");
+    check("RegionMeasure(Ellipsoid({1,2,3},{{2,1,0},{1,3,0},{0,0,1}}))", //
+        "4/3*Sqrt(5)*Pi");
     check("RegionMeasure(Hyperplane({1,1}, 0))", //
         "Infinity");
     check("RegionMeasure(TransformedRegion(Disk({0,0},1), ShearingTransform(Pi/4,{1,0},{0,1})))", //
@@ -254,6 +263,37 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testTransformedRegion() {
+    // a general invertible map takes a ball to an ellipsoid with a matrix
+    check("Flatten(List@@TransformedRegion(Disk({1,1},2), AffineTransform({{{1,2},{0,1}},{0,0}})))", //
+        "{3,1,20,8,8,4}");
+    check("RegionMember(Ellipsoid({1,2},{{2,1},{1,3}}), {{2,3},{3,2}})", //
+        "{True,False}");
+    check("RegionMember(Disk(), {{0,0},{x,y}})", //
+        "{True,x^2+y^2<=1}");
+    check("RegionBounds(Ellipsoid({1,2},{{2,1},{1,3}}))", //
+        "{{1-Sqrt(2),1+Sqrt(2)},{2-Sqrt(3),2+Sqrt(3)}}");
+    check("RegionBounds(Ellipsoid({0,0,1},{2,3,1}))", //
+        "{{-2,2},{-3,3},{0,2}}");
+    // the larger semi-axis first or last
+    check("{Perimeter(Ellipsoid({0,0},{{4,0},{0,9}})), Perimeter(Ellipsoid({0,0},{{9,0},{0,4}}))}", //
+        "{12*EllipticE(5/9),12*EllipticE(5/9)}");
+    check("RegionMember(Ellipsoid({1,2},{{2,1},{1,3}}), {2,3})", //
+        "True");
+    check("RegionMember(Ellipsoid({1,2},{{2,1},{1,3}}), {3,2})", //
+        "False");
+    check("Area(TransformedRegion(Disk({1,1},{2,3}), AffineTransform({{{1,2},{0,1}},{0,0}})))", //
+        "6*Pi");
+    check("Flatten(List@@TransformedRegion(Ellipsoid({0,0,0},{1,2,3}), AffineTransform({{{1,1,0},{0,1,0},{0,0,1}},{0,0,0}})))", //
+        "{0,0,0,5,4,0,4,4,0,0,0,9}");
+    check("Volume(TransformedRegion(Ball({2,0,2},1), AffineTransform({{{0,-4,-7},{0,1,2},{1,5,9}},{-2,2,-2}})))", //
+        "4/3*Pi");
+    // a mesh: its coordinates are mapped, a reflection reverses the orientation of its cells
+    check("Volume(TransformedRegion(BoundaryMeshRegion({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}, "
+        + "Polygon({{1,3,2},{1,2,4},{1,4,3},{2,3,4}})), ScalingTransform({-2,2,2})))", //
+        "4/3");
+    check("RegionCentroid(TransformedRegion(BoundaryMeshRegion({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}, "
+        + "Polygon({{1,3,2},{1,2,4},{1,4,3},{2,3,4}})), TranslationTransform({1,1,1})))", //
+        "{5/4,5/4,5/4}");
     check("TransformedRegion(Disk({1,1},2), TranslationTransform({3,-1}))", //
         "Disk({4,0},2)");
     check("TransformedRegion(Disk({0,0},1), ScalingTransform({3,2}))", //
@@ -274,8 +314,8 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
         "HalfSpace({1,0},{5,0})");
     check("TransformedRegion(TransformedRegion(Point({1,2}), TranslationTransform({1,1})), ScalingTransform({2,2}))", //
         "Point({4,6})");
-    check("TransformedRegion(Disk({0,0},1), ShearingTransform(Pi/4,{1,0},{0,1}))", //
-        "TransformedRegion(Disk({0,0},1),TransformationFunction({{1,1,0},{0,1,0},{0,0,1}}))");
+    check("Flatten(List@@TransformedRegion(Disk({0,0},1), ShearingTransform(Pi/4,{1,0},{0,1})))", //
+        "{0,0,2,1,1,1}");
     check("TransformedRegion(Disk(), f)", //
         "TransformedRegion(Disk({0,0}),f)");
     check("TransformedRegion(TransformedRegion(Point({1,2,3}), TranslationTransform({1,1,1})), ScalingTransform({2,2}))", //
@@ -368,5 +408,53 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
         "{0,r,h}");
     check("TransformedField(\"Spherical\" -> \"Cartesian\", {r, 0, 0}, {r, t, p} -> {x, y, z})", //
         "{x,y,z}");
+  }
+
+  @Test
+  public void testMomentOfInertia() {
+    // about the centroid
+    check("MomentOfInertia(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}))", //
+        "{{1/80,1/480,1/480},{1/480,1/80,1/480},{1/480,1/480,1/80}}");
+    // the same solid as a boundary mesh, with the cells oriented either way
+    check("MomentOfInertia(BoundaryMeshRegion({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}, "
+        + "Polygon({{1,3,2},{1,2,4},{1,4,3},{2,3,4}})))", //
+        "{{1/80,1/480,1/480},{1/480,1/80,1/480},{1/480,1/480,1/80}}");
+    check("MomentOfInertia(BoundaryMeshRegion({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}, "
+        + "Polygon({{1,2,3},{1,4,2},{1,3,4},{2,4,3}})))", //
+        "{{1/80,1/480,1/480},{1/480,1/80,1/480},{1/480,1/480,1/80}}");
+    check("MomentOfInertia(BoundaryMeshRegion({{0,0},{1,0},{0,1}}, Line({{1,2},{2,3},{3,1}})))", //
+        "{{1/36,1/72},{1/72,1/36}}");
+    check("MomentOfInertia(Triangle({{0,0},{1,0},{0,1}}))", //
+        "{{1/36,1/72},{1/72,1/36}}");
+  }
+
+  @Test
+  public void testEllipsoidArguments() {
+    // a matrix which isn't symmetric and positive definite describes no ellipsoid
+    check("Area(Ellipsoid({0,0},{{1,2},{2,1}}))", //
+        "Area(Ellipsoid({0,0},{{1,2},{2,1}}))");
+    check("Perimeter(Ellipsoid({0,0},{{1,2},{2,1}}))", //
+        "Perimeter(Ellipsoid({0,0},{{1,2},{2,1}}))");
+    check("RegionMember(Ellipsoid({0,0},{{-1,0},{0,-1}}),{5,5})", //
+        "RegionMember(Ellipsoid({0,0},{{-1,0},{0,-1}}),{5,5})");
+    check("RegionMeasure(Ellipsoid({0,0},{{2,1},{0,2}}))", //
+        "RegionMeasure(Ellipsoid({0,0},{{2,1},{0,2}}))");
+    check("RegionBounds(Ellipsoid({0,0},{{1,2},{2,1}}))", //
+        "RegionBounds(Ellipsoid({0,0},{{1,2},{2,1}}))");
+    check("Area(Ellipsoid({0,0},{{a,b},{b,c}}))", //
+        "Sqrt(-b^2+a*c)*Pi");
+    // sparse arrays
+    check("{RegionMember(Ellipsoid({1,2},SparseArray({3,4})),{1,1}), Perimeter(Ellipsoid({1,2},SparseArray({3,4})))}", //
+        "{True,16*EllipticE(7/16)}");
+    check("Volume(Ellipsoid({0,0,0},{1,2}))", //
+        "Undefined");
+    // symbolic radii keep their simple measure
+    check("shear=ShearingTransform(Pi/4,{1,0},{0,1}); {RegionMeasure(TransformedRegion(Disk({0,0},r),shear)), RegionMeasure(TransformedRegion(Disk({0,0},{a,b}),shear))}", //
+        "{Pi*r^2,a*b*Pi}");
+    check("RegionMeasure(TransformedRegion(Ellipsoid({0,0,0},{a,b,c}),ShearingTransform(Pi/4,{1,0,0},{0,1,0})))", //
+        "4/3*a*b*c*Pi");
+    // a reflection reverses the orientation of a solid cell
+    check("Last(TransformedRegion(MeshRegion({{0,0,0},{1,0,0},{0,1,0},{0,0,1}},Tetrahedron({1,2,3,4})),ReflectionTransform({1,0,0})))", //
+        "Tetrahedron({1,3,2,4})");
   }
 }

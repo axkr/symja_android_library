@@ -3,6 +3,8 @@ package org.matheclipse.core.convert;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.Reader;
+import java.io.StringWriter;
+import java.io.StringReader;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -426,6 +428,100 @@ public class Convert {
         .get();
     // CSVFormat.RFC4180.withDelimiter(',');
     return csvRecords2List(csvFormat.parse(reader), parser, ast2Expr);
+  }
+
+  /**
+   * Read a text in the format <code>"Table"</code> as a list of rows. The cells are separated by tabs,
+   * as <code>Export</code> writes them, or by commas if more lines separate cells by commas than by
+   * tabs. A separator inside the brackets or the string of a cell, like the comma of
+   * <code>f(a,b)</code>, doesn't separate cells. Blank lines are skipped.
+   *
+   * @param reader the text
+   * @return the list of rows
+   */
+  public static IAST fromTable(Reader reader) throws IOException {
+    StringWriter buffer = new StringWriter();
+    reader.transferTo(buffer);
+    String text = buffer.toString();
+    int tabLines = 0;
+    int commaLines = 0;
+    for (String line : text.split("\\R")) {
+      if (hasSeparatorOutside(line, '\t')) {
+        tabLines++;
+      }
+      if (hasSeparatorOutside(line, ',')) {
+        commaLines++;
+      }
+    }
+    final char delimiter = tabLines > 0 && tabLines >= commaLines ? '\t' : ',';
+    CSVFormat format = CSVFormat.RFC4180.builder().setDelimiter(delimiter) //
+        .setIgnoreEmptyLines(true) //
+        .get();
+    EvalEngine engine = EvalEngine.get();
+    final Parser parser = new Parser(engine.isRelaxedSyntax(), true);
+    final AST2Expr ast2Expr = new AST2Expr(engine.isRelaxedSyntax(), engine);
+    IASTAppendable rowList = F.ListAlloc(256);
+    for (CSVRecord record : format.parse(new StringReader(text))) {
+      IASTAppendable columnList = F.ListAlloc(record.size());
+      StringBuilder cell = null;
+      for (String field : record) {
+        if (cell == null) {
+          cell = new StringBuilder(field);
+        } else {
+          // the field continues a cell whose brackets are still open
+          cell.append(delimiter).append(field);
+        }
+        if (bracketDepth(cell) <= 0) {
+          columnList.append(ast2Expr.convert(parser.parse(cell.toString())));
+          cell = null;
+        }
+      }
+      if (cell != null) {
+        columnList.append(ast2Expr.convert(parser.parse(cell.toString())));
+      }
+      rowList.append(columnList);
+    }
+    return rowList;
+  }
+
+  /** Test if <code>line</code> has the separator outside of brackets and strings. */
+  private static boolean hasSeparatorOutside(String line, char separator) {
+    int depth = 0;
+    boolean inString = false;
+    for (int i = 0; i < line.length(); i++) {
+      char ch = line.charAt(i);
+      if (ch == '"') {
+        inString = !inString;
+      } else if (!inString) {
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          depth--;
+        } else if (ch == separator && depth <= 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The number of brackets which are open at the end of <code>text</code>, outside of strings. */
+  private static int bracketDepth(CharSequence text) {
+    int depth = 0;
+    boolean inString = false;
+    for (int i = 0; i < text.length(); i++) {
+      char ch = text.charAt(i);
+      if (ch == '"') {
+        inString = !inString;
+      } else if (!inString) {
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          depth--;
+        }
+      }
+    }
+    return depth;
   }
 
   /**

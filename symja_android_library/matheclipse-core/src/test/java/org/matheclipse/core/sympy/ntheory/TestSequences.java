@@ -97,4 +97,18 @@ public class TestSequences extends ExprEvaluatorTestCase {
     // .find_linear_recurrence(6, F.NIL, F.x).toString(), //
     // "{{1,1},-x/(-1+x+x^2)}");
   }
+
+  @Test
+  public void testMulKeepsOperands() {
+    // the product runs over the common interval; the operands keep theirs
+    Sequences.SeqBase left = Sequences.SeqFormula(F.Sqr(F.k), F.List(F.k, F.C2, F.ZZ(9)));
+    Sequences.SeqBase right = Sequences.SeqFormula(F.Plus(F.k, F.C1), F.List(F.k, F.C5, F.ZZ(14)));
+    Sequences.SeqBase product = left._mul(right);
+    assertEquals("5", product.start().toString());
+    assertEquals("9", product.stop().toString());
+    assertEquals("2", left.start().toString());
+    assertEquals("9", left.stop().toString());
+    assertEquals("5", right.start().toString());
+    assertEquals("14", right.stop().toString());
+  }
 }

@@ -1,6 +1,7 @@
 package org.matheclipse.core.patternmatching.ruleindex;
 
 import java.util.concurrent.atomic.AtomicLong;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 
@@ -36,7 +37,7 @@ public final class RuleIndexValidation {
       if (firstMiss == null) {
         firstMiss = "subject: " + subject + "\n  rule: " + (matcher == null ? "?" : matcher.getLHS())
             + "\n  priority: " + (matcher == null ? -1 : matcher.getLHSPriority());
-        System.err.println("RuleFeatureIndex dropped a matching rule!\n  " + firstMiss);
+        EvalEngine.get().getErrorPrintStream().println("RuleFeatureIndex dropped a matching rule!\n  " + firstMiss);
       }
     }
   }
