@@ -99,7 +99,7 @@ public class IsotopeDataFunctions {
    */
   private static final String[] ISOTOPE_PROPERTIES = {"AtomicMass", "AtomicNumber", "BindingEnergy",
       "BranchingRatios", "DaughterNuclides", "DecayModes", "HalfLife", "IsotopeAbundance",
-      "Lifetime", "MassNumber", "NeutronNumber", "StandardName", "Symbol"};
+      "Lifetime", "MassNumber", "Name", "NeutronNumber", "StandardName", "Symbol"};
 
   /**
    * The stable isotopes of each element, by mass number, indexed by atomic number.
@@ -644,6 +644,28 @@ public class IsotopeDataFunctions {
     return elementName(engine, atomicNumber) + massNumber;
   }
 
+  /**
+   * The English name of a nuclide: the lowercase element name and the mass number, as in
+   * <code>"carbon-14"</code>; the hydrogen isotopes of mass 1, 2 and 3 are
+   * <code>"protium"</code>, <code>"deuterium"</code> and <code>"tritium"</code>.
+   */
+  private static String commonName(EvalEngine engine, int atomicNumber, int massNumber) {
+    if (atomicNumber == 1) {
+      switch (massNumber) {
+        case 1:
+          return "protium";
+        case 2:
+          return "deuterium";
+        case 3:
+          return "tritium";
+        default:
+          break;
+      }
+    }
+    return elementName(engine, atomicNumber).toLowerCase(java.util.Locale.ROOT) + "-"
+        + massNumber;
+  }
+
   private static IAST entityOf(EvalEngine engine, int atomicNumber, int massNumber) {
     return Entities.entity(ISOTOPE, F.stringx(standardName(engine, atomicNumber, massNumber)));
   }
@@ -912,6 +934,8 @@ public class IsotopeDataFunctions {
         return halfLife(nuclide, true);
       case "MassNumber":
         return F.ZZ(a);
+      case "Name":
+        return F.stringx(commonName(engine, z, a));
       case "NeutronNumber":
         return F.ZZ(a - z);
       case "StandardName":

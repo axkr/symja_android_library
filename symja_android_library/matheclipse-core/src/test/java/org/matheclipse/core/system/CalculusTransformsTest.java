@@ -60,6 +60,36 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testImplicitD() {
+    check("ImplicitD(x*y^3+x^2==5, y, x)", //
+        "(-2*x-y^3)/(3*x*y^2)");
+    check("ImplicitD(x^2+y^2==4, y, x)", //
+        "-x/y");
+    check("ImplicitD(x^2+y^2==4, y, {x,2})", //
+        "(-x^2-y^2)/y^3");
+    // a positive order and an equation are needed
+    check("ImplicitD(x^2+y^2==4, y, {x,0})", //
+        "ImplicitD(x^2+y^2==4,y,{x,0})");
+    check("ImplicitD(y^2-x^3, y, x)", //
+        "ImplicitD(-x^3+y^2,y,x)");
+    // a system: the derivatives of y and z along x + y*z == 1, x*z - y == 2
+    check("ImplicitD({x+y*z==1, x*z-y==2}, {y,z}, x)", //
+        "{(-x+y*z)/(y+x*z),(-1-z^2)/(y+x*z)}");
+    // a list of one equation
+    check("{ImplicitD({x*y==1}, {y}, x), ImplicitD({x*y==1}, {y}, {x,2})}", //
+        "{{-y/x},{(2*y)/x^2}}");
+    // neither a chained equation nor an inequality
+    check("ImplicitD(x^2==y^2==4, y, x)", //
+        "ImplicitD(x^2==y^2==4,y,x)");
+    check("ImplicitD(x*y>1, y, x)", //
+        "ImplicitD(x*y>1,y,x)");
+    // no y in the equation: message ImplicitD: The derivative of 3+x with respect to the variable y
+    // is zero.
+    check("ImplicitD(3+x==0, y, x)", //
+        "ImplicitD(3+x==0,y,x)");
+  }
+
+  @Test
   public void testMellinTransform() {
     check("MellinTransform(Exp(-x), x, s)", //
         "Gamma(s)");
@@ -81,8 +111,26 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testInverseMellinTransform() {
+    // a scale which is not positive has no transform
+    check("InverseMellinTransform((-1)^s*Gamma(s),s,x)", //
+        "InverseMellinTransform((-1)^s*Gamma(s),s,x)");
+    check("{InverseMellinTransform(c^s*Gamma(s),s,x), InverseMellinTransform(3^(1-2*s)*Gamma(s),s,x)}", //
+        "{E^(-x/c),3/E^(9*x)}");
     check("InverseMellinTransform(Gamma(s), s, x)", //
         "E^(-x)");
+    // a reflected and a scaled argument
+    check("InverseMellinTransform(Gamma(-s), s, x)", //
+        "E^(-1/x)");
+    check("MellinTransform(Exp(-1/x), x, s)", //
+        "Gamma(-s)");
+    check("InverseMellinTransform(Gamma(s/2)/2^(1+s), s, x)", //
+        "E^(-4*x^2)");
+    check("InverseMellinTransform(MellinTransform(x^2*Exp(-3*x), x, s), s, x)", //
+        "x^2/E^(3*x)");
+    check("InverseMellinTransform(MellinTransform(x^3/(1+x^2), x, s), s, x)", //
+        "x^3/(1+x^2)");
+    check("InverseMellinTransform(MellinTransform(Sqrt(x)/(1+x^3), x, s), s, x)", //
+        "Sqrt(x)/(1+x^3)");
     check("InverseMellinTransform(Gamma(s)/2^s, s, x)", //
         "E^(-2*x)");
     check("InverseMellinTransform(Gamma(s + 2), s, x)", //

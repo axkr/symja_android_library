@@ -18,6 +18,9 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.visit.VisitorExpr;
 
 public final class PiecewiseExpand extends AbstractFunctionOptionEvaluator {
+  /** The most rounds of folding and expanding. */
+  private static final int MAX_ROUNDS = 8;
+
   private static class PiecewiseExpandVisitor extends VisitorExpr {
     private final IBuiltInSymbol domain;
 
@@ -35,7 +38,8 @@ public final class PiecewiseExpand extends AbstractFunctionOptionEvaluator {
         if (expansion.isPresent()) {
           return expansion;
         }
-        return visitAST((IAST) expr).orElse(F.NIL);
+        // keep the expanded arguments, like the Piecewise of Min in f(Min(x,1))
+        return expr == ast ? F.NIL : expr;
       }
       return F.NIL;
     }
@@ -78,11 +82,23 @@ public final class PiecewiseExpand extends AbstractFunctionOptionEvaluator {
         if (assumptions != null) {
           engine.setAssumptions(assumptions);
         }
-        IExpr folded = PiecewiseFold.fold(arg1, false, engine);
-        if (folded.isPresent()) {
-          return folded;
+        // the fold keeps functions like Min in the values of the folded Piecewise and the
+        // expansion leaves nested Piecewise: alternate both until nothing changes
+        IExpr result = arg1;
+        for (int i = 0; i < MAX_ROUNDS; i++) {
+          engine.checkTimeLimit();
+          IExpr next = PiecewiseFold.fold(result, false, engine);
+          if (next.isNIL()) {
+            next = result.accept(visitor).evaluateOrElse(engine, result);
+          } else {
+            next = next.accept(visitor).evaluateOrElse(engine, next);
+          }
+          if (next.equals(result)) {
+            break;
+          }
+          result = next;
         }
-        return arg1.accept(visitor).evaluateOrElse(engine, arg1);
+        return result;
       } finally {
         engine.setAssumptions(oldAssumptions);
       }

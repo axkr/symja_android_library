@@ -1519,7 +1519,11 @@ public class StatisticsFunctions {
         IExpr rho = dist.argSize() > 0 ? ((IAST) dist).last() : F.C0;
         return F.list(F.list(F.C1, rho), F.list(rho, F.C1));
       }
-      IExpr covariance = engine.evaluate(distributionCovariance(dist, engine));
+      return correlationOfCovariance(engine.evaluate(distributionCovariance(dist, engine)));
+    }
+
+    /** The correlation matrix <code>c(i,j)/Sqrt(c(i,i)*c(j,j))</code> of a covariance matrix. */
+    private static @AllowNIL IExpr correlationOfCovariance(IExpr covariance) {
       if (!covariance.isList()) {
         return F.NIL;
       }
@@ -1546,11 +1550,16 @@ public class StatisticsFunctions {
           }
           int[] dim = ast.arg1().isMatrix();
           if (dim != null && dim[0] > 1 && dim[1] > 1) {
-            RealMatrix matrix = ast.arg1().toRealMatrix();
-            if (matrix != null) {
-              PearsonsCorrelation pc = new PearsonsCorrelation(matrix);
-              return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+            if (engine.isDoubleMode() || ast.arg1().has(IExpr::isInexactNumber, false)) {
+              RealMatrix matrix = ast.arg1().toRealMatrix();
+              if (matrix != null) {
+                PearsonsCorrelation pc = new PearsonsCorrelation(matrix);
+                return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
+              }
             }
+            // exact or symbolic data
+            return correlationOfCovariance(
+                engine.evaluate(F.unaryAST1(S.Covariance, ast.arg1())));
           }
           return F.NIL;
         }
@@ -3224,6 +3233,58 @@ public class StatisticsFunctions {
   }
 
 
+  /** <code>WeightedData(data, weights)</code> with two lists. */
+  private static boolean isWeightedDataOfLists(IExpr arg) {
+    return arg.isAST(S.WeightedData, 3) && arg.first().isList() && arg.second().isList();
+  }
+
+  /**
+   * The data and the weights of <code>WeightedData(data, weights)</code>, two lists of the same
+   * length with at least one element.
+   *
+   * @return <code>null</code> if the lists differ in length (with the message
+   *         <code>WeightedData::wtmsg</code>) or are empty
+   */
+  private static IAST[] weightedDataLists(IExpr weightedData, EvalEngine engine) {
+    final IAST data = (IAST) weightedData.first();
+    final IAST weights = (IAST) weightedData.second();
+    if (data.argSize() != weights.argSize()) {
+      // The argument `1` is not a valid weight specification.
+      Errors.printMessage(S.WeightedData, "wtmsg", F.list(weights), engine);
+      return null;
+    }
+    return data.argSize() > 0 ? new IAST[] {data, weights} : null;
+  }
+
+  /** The weighted mean <code>Total(w*x)/Total(w)</code>; the data points may be vectors. */
+  private static IExpr weightedMean(IAST data, IAST weights) {
+    IASTAppendable sum = F.PlusAlloc(data.argSize());
+    data.forEach((x, i) -> sum.append(F.Times(weights.get(i), x)));
+    return F.Divide(sum, weights.apply(S.Plus));
+  }
+
+  /**
+   * The weighted variance <code>Total(w*(x-m)^2)/Total(w)</code> with the weighted mean
+   * <code>m</code>. It doesn't change if all weights are multiplied by the same factor; a
+   * deviation which is a complex number counts with its absolute value.
+   *
+   * @return {@link F#NIL} for fewer than two data points
+   */
+  private static @AllowNIL IExpr weightedVariance(IAST data, IAST weights, EvalEngine engine) {
+    if (data.argSize() < 2) {
+      return F.NIL;
+    }
+    final IExpr mean = engine.evaluate(weightedMean(data, weights));
+    final boolean complex = !data.isFree(x -> x.isNumber() && !x.isReal(), false);
+    IASTAppendable sum = F.PlusAlloc(data.argSize());
+    data.forEach((x, i) -> {
+      IExpr deviation = F.Subtract(x, mean);
+      sum.append(F.Times(weights.get(i),
+          complex ? F.Times(deviation, F.Conjugate(deviation)) : F.Sqr(deviation)));
+    });
+    return F.Together(F.Divide(sum, weights.apply(S.Plus)));
+  }
+
   /**
    *
    *
@@ -3307,6 +3368,10 @@ public class StatisticsFunctions {
       }
       // the mean of a dataset is the mean of its rows - see IASTDataset#normalizeDataset
       final IExpr arg1 = IASTDataset.normalizeDataset(argument);
+      if (isWeightedDataOfLists(arg1)) {
+        final IAST[] weighted = weightedDataLists(arg1, engine);
+        return weighted == null ? F.NIL : weightedMean(weighted[0], weighted[1]);
+      }
       try {
         if (arg1.isRealVector()) {
           double[] values = arg1.toDoubleVector();
@@ -3334,6 +3399,9 @@ public class StatisticsFunctions {
         if (arg1.isDistribution()) {
           return getDistribution(arg1).mean((IAST) arg1);
         }
+        if (arg1.isAST(S.TransformedDistribution, 3)) {
+          return transformedDistributionMoment(arg1, false, engine);
+        }
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (dimensions.size() >= 2) {
@@ -3352,6 +3420,33 @@ public class StatisticsFunctions {
     }
   }
 
+
+  /**
+   * The mean or the variance of <code>TransformedDistribution(expr, x \[Distributed] dist)</code>
+   * of one random variable <code>x</code>, as expectations over <code>dist</code>.
+   *
+   * @return {@link F#NIL} if <code>transformed</code> has another form or an expectation stays
+   *         unevaluated
+   */
+  static @AllowNIL IExpr transformedDistributionMoment(IExpr transformed, boolean variance,
+      EvalEngine engine) {
+    if (!transformed.isAST(S.TransformedDistribution, 3)
+        || !transformed.second().isAST(S.Distributed, 3)
+        || !transformed.second().first().isSymbol()) {
+      return F.NIL;
+    }
+    IExpr expr = transformed.first();
+    IExpr distributed = transformed.second();
+    IExpr mean = engine.evaluate(F.Expectation(expr, distributed));
+    if (!mean.isFree(S.Expectation)) {
+      return F.NIL;
+    }
+    if (!variance) {
+      return mean;
+    }
+    IExpr value = engine.evaluate(F.Expectation(F.Sqr(F.Subtract(expr, mean)), distributed));
+    return value.isFree(S.Expectation) ? value : F.NIL;
+  }
 
   /**
    * The {@link IDistribution} evaluator of the built-in head of <code>arg1</code>, or
@@ -5961,6 +6056,14 @@ public class StatisticsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (isWeightedDataOfLists(arg1)) {
+        final IAST[] weighted = weightedDataLists(arg1, engine);
+        if (weighted == null) {
+          return F.NIL;
+        }
+        final IExpr variance = weightedVariance(weighted[0], weighted[1], engine);
+        return variance.isPresent() ? F.Sqrt(variance) : F.NIL;
+      }
       if (arg1.isSparseArray()) {
         arg1 = arg1.normal(false);
       }
@@ -6031,6 +6134,9 @@ public class StatisticsFunctions {
           }
         }
         return standardDeviation(arg1);
+      } else if (arg1.isAST(S.TransformedDistribution, 3)) {
+        IExpr variance = transformedDistributionMoment(arg1, true, engine);
+        return variance.isPresent() ? F.Sqrt(variance) : F.NIL;
       } else if (arg1.isNumber()) {
         // Rectangular array expected at position `1` in `2`.
         return Errors.printMessage(S.StandardDeviation, "rectt", F.List(F.C1, ast));
@@ -6314,6 +6420,10 @@ public class StatisticsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (isWeightedDataOfLists(arg1)) {
+        final IAST[] weighted = weightedDataLists(arg1, engine);
+        return weighted == null ? F.NIL : weightedVariance(weighted[0], weighted[1], engine);
+      }
       if (arg1.isSparseArray()) {
         // FieldVector<IExpr> vector = ((ISparseArray) arg1).toFieldVector(false);
         // if (vector != null) {
@@ -6390,6 +6500,8 @@ public class StatisticsFunctions {
             return F.Variance(list);
           });
 
+        } else if (arg1.isAST(S.TransformedDistribution, 3)) {
+          return transformedDistributionMoment(arg1, true, engine);
         } else if (arg1.isAST()) {
           IAST dist = (IAST) arg1;
           IStatistics distribution = dist.headInstanceOf(IStatistics.class);

@@ -385,13 +385,14 @@ public final class IntegralTransformFunctions {
         return F.NIL;
       }
       if (f.isExp()) {
-        // E^(-c x^p): Gamma(s/p)/(p c^(s/p))
+        // E^(-c x^p): Gamma(s/p)/(|p| c^(s/p))
         IExpr[] parts = splitConstant(f.exponent(), x);
         IExpr p = power(parts[1], x);
         if (p.isPresent()) {
           IExpr c = F.Negate(parts[0]);
           IExpr sp = F.Times(s, F.Power(p, F.CN1));
-          return F.Times(F.Gamma(sp), F.Power(F.Times(p, F.Power(c, sp)), F.CN1));
+          IExpr absP = p.isNegative() ? p.negate() : p;
+          return F.Times(F.Gamma(sp), F.Power(F.Times(absP, F.Power(c, sp)), F.CN1));
         }
         return F.NIL;
       }
@@ -482,16 +483,22 @@ public final class IntegralTransformFunctions {
         IExpr f = inverse(split[1], s, x, engine, depth + 1);
         return f.isNIL() ? F.NIL : F.Times(split[0], f);
       }
-      // the factors of the remaining product, without the factor c^-s
+      // the factors of the remaining product; a factor c^(a + b s) is c^a (c^-b)^-s
       IAST factors = g.isTimes() ? (IAST) g : F.list(g);
       IExpr scale = F.C1;
+      IExpr constant = F.C1;
       IASTAppendable rest = F.TimesAlloc(factors.argSize());
       for (IExpr factor : factors) {
-        if (factor.isPower() && factor.base().isFree(s)) {
+        if (scale.isOne() && factor.isPower() && factor.base().isFree(s)) {
           IAST c = coefficients(factor.exponent(), s, engine);
-          if (c != null && c.argSize() == 2 && c.arg1().isZero() && c.arg2().isMinusOne()) {
-            scale = factor.base();
-            continue;
+          if (c != null && c.argSize() == 2 && !c.arg2().isZero()) {
+            IExpr base = engine.evaluate(F.Power(factor.base(), F.Negate(c.arg2())));
+            // f(c x) has a transform for a positive c only; a symbolic c is taken as positive
+            if (!base.isNumericFunction(true) || base.isPositiveResult()) {
+              constant = F.Power(factor.base(), c.arg1());
+              scale = base;
+              continue;
+            }
           }
         }
         rest.append(factor);
@@ -499,20 +506,102 @@ public final class IntegralTransformFunctions {
       IExpr h = rest.oneIdentity1();
       IExpr f = table(h, s, x, engine);
       if (f.isNIL()) {
-        return F.NIL;
+        f = linearArgument(h, s, x, engine, depth);
+        if (f.isNIL()) {
+          return F.NIL;
+        }
       }
       // c^-s M(s) is the transform of f(c x)
-      return scale.isOne() ? f : F.subst(f, x, F.Times(scale, x));
+      f = scale.isOne() ? f : F.subst(f, x, F.Times(scale, x));
+      return constant.isOne() ? f : F.Times(constant, f);
+    }
+
+    /**
+     * <code>H(b s + a)</code> where <code>H(t)</code> is the transform of <code>h(x)</code> is the
+     * transform of <code>x^(a/b) h(x^(1/b))/|b|</code>. The linear form is taken from the first
+     * argument of a <code>Gamma</code>, <code>Beta</code> or trigonometric function which isn't
+     * <code>s</code> itself.
+     */
+    private static @AllowNIL IExpr linearArgument(IExpr h, IExpr s, IExpr x, EvalEngine engine,
+        int depth) {
+      IAST form = linearForm(h, s, engine);
+      if (form == null) {
+        return F.NIL;
+      }
+      IExpr a = form.arg1();
+      IExpr b = form.arg2();
+      if (!b.isRational() || (a.isZero() && b.isOne())) {
+        return F.NIL;
+      }
+      ISymbol t = F.Dummy("t");
+      // s == (t - a)/b, the arguments expanded so that the table sees t
+      IExpr ht = F.subst(h, s, F.Divide(F.Subtract(t, a), b));
+      ht = engine.evaluate(ht.replaceAll(e -> e.isAST() && e.argSize() > 0 && e.head().isBuiltInSymbol()
+          && !e.isPlus() && !e.isTimes() && !e.isPower() && !e.first().isFree(t)
+              ? ((IAST) e).setAtCopy(1, F.Expand(e.first()))
+              : F.NIL));
+      IExpr inner = inverse(ht, t, x, engine, depth + 1);
+      if (inner.isNIL()) {
+        return F.NIL;
+      }
+      IExpr f = F.Times(F.Power(F.Abs(b), F.CN1), F.Power(x, F.Divide(a, b)),
+          F.subst(inner, x, F.Power(x, F.Power(b, F.CN1))));
+      f = engine.evaluate(f);
+      if (b.isInteger() && !b.isOne()) {
+        // x^(1/b) leaves nested fractions such as (1 + 1/x)^-3/x
+        IExpr r = engine.evaluate(F.Together(f));
+        if (engine.evaluate(F.Numerator(r)).isPolynomial(F.list(x))
+            && engine.evaluate(F.Denominator(r)).isPolynomial(F.list(x))) {
+          return engine.evaluate(F.Factor(r));
+        }
+        return r;
+      }
+      return f;
+    }
+
+    /** The coefficients <code>{a, b}</code> of the first argument <code>b s + a</code>. */
+    private static IAST linearForm(IExpr h, IExpr s, EvalEngine engine) {
+      if (!h.isAST()) {
+        return null;
+      }
+      IAST ast = (IAST) h;
+      if (ast.isAST(S.Gamma, 2) || ast.isAST(S.Beta, 3) || ast.isAST(S.Csc, 2)
+          || ast.isAST(S.Sec, 2) || ast.isAST(S.Sin, 2) || ast.isAST(S.Cos, 2)) {
+        IExpr argument = ast.first();
+        if (!argument.equals(s) && !argument.isFree(s)) {
+          IAST c = coefficients(argument, s, engine);
+          if (c != null && c.argSize() == 2 && !c.arg2().isZero()) {
+            if (ast.isAST(S.Gamma, 2) || ast.isAST(S.Beta, 3)) {
+              return c;
+            }
+            // Csc(Pi (b s + a)) and friends: the form inside the factor Pi
+            IExpr a = engine.evaluate(F.Divide(c.arg1(), S.Pi));
+            IExpr b = engine.evaluate(F.Divide(c.arg2(), S.Pi));
+            return b.isRational() ? F.list(a, b) : null;
+          }
+        }
+        return null;
+      }
+      if (ast.isTimes() || ast.isPlus()) {
+        for (IExpr arg : ast) {
+          IAST c = linearForm(arg, s, engine);
+          if (c != null) {
+            return c;
+          }
+        }
+      }
+      return null;
     }
 
     private static @AllowNIL IExpr table(IExpr h, IExpr s, IExpr x, EvalEngine engine) {
       if (h.isAST(S.Gamma, 2)) {
         IAST c = coefficients(h.first(), s, engine);
         if (c != null && c.argSize() == 2) {
-          // Gamma(s/p + a): p x^(a p) E^(-x^p)
-          IExpr p = F.Power(c.arg2(), F.CN1);
+          // Gamma(s/p + a): |p| x^(a p) E^(-x^p)
+          IExpr p = engine.evaluate(F.Power(c.arg2(), F.CN1));
           IExpr a = c.arg1();
-          return F.Times(p, F.Power(x, F.Times(a, p)), F.Exp(F.Negate(F.Power(x, p))));
+          return F.Times(p.isNegative() ? p.negate() : p, F.Power(x, F.Times(a, p)),
+              F.Exp(F.Negate(F.Power(x, p))));
         }
         return F.NIL;
       }

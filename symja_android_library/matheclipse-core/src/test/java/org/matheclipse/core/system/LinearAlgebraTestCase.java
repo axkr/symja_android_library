@@ -497,6 +497,18 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testCholeskyDecomposition() {
+    // exact matrices of size 1 and from 4 on are decomposed exactly
+    check("CholeskyDecomposition({{1}})", //
+        "{{1}}");
+    check("CholeskyDecomposition({{2}})", //
+        "{{Sqrt(2)}}");
+    check("CholeskyDecomposition({{9,3,0,3},{3,5,2,1},{0,2,6,0},{3,1,0,7}})", //
+        "{{3,1,0,1},\n" //
+            + " {0,2,1,0},\n" //
+            + " {0,0,Sqrt(5),0},\n" //
+            + " {0,0,0,Sqrt(6)}}");
+    check("CholeskyDecomposition({{1,2,0,0},{2,1,0,0},{0,0,1,0},{0,0,0,1}})", //
+        "CholeskyDecomposition({{1,2,0,0},{2,1,0,0},{0,0,1,0},{0,0,0,1}})");
     check("matG=CholeskyDecomposition({{11.0,3.0},{3.0, 5.0}})", //
         "{{3.31662,0.904534},\n" + //
             " {0,2.04495}}");
@@ -1302,6 +1314,18 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testEigenvalues() {
+    // a symmetric machine matrix on which the Schur form doesn't converge: the symmetric
+    // decomposition takes over
+    check(
+        "m=N(Normal(SparseArray(Flatten(Map({#->1,Reverse(#)->1}&,{{1,11},{1,12},{3,13},{4,11},{4,15},{7,9},{9,15},{10,14}})),{15,15})));"
+            + "Eigenvalues(m)", //
+        "{-1.84776,1.84776,-1.41421,1.41421,-1.0,1.0,1.0,-1.0,0.765367,-0.765367,0.0,0.0,0.0,0.0,0.0}");
+    check("Eigenvalues(m, 3)", //
+        "{-1.84776,1.84776,-1.41421}");
+    check("{vals,vecs}=Eigensystem(m);Chop(Max(Table(Norm(m.vecs[[k]]-vals[[k]]*vecs[[k]]),{k,15})))", //
+        "0");
+    check("Chop(Eigenvectors(m).Transpose(Eigenvectors(m))-IdentityMatrix(15))==ConstantArray(0,{15,15})", //
+        "True");
     check("Eigenvalues({{-2,-2,4}, {-1,-3,7}, {2,4,6}})", //
         "{1+Sqrt(61),1-Sqrt(61),-1}");
 
@@ -2218,6 +2242,16 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testMatrixPower() {
+    // a power <= 0 of a singular matrix needs the inverse
+    check("MatrixPower({{0,-2,-2},{4,-2,-4},{4,0,-2}},0)", //
+        "MatrixPower(\n" //
+            + "{{0,-2,-2},\n" //
+            + " {4,-2,-4},\n" //
+            + " {4,0,-2}},0)");
+    check("MatrixPower({{1,2},{2,4}},-1)", //
+        "MatrixPower(\n" //
+            + "{{1,2},\n" //
+            + " {2,4}},-1)");
     check("MatrixPower({{a,2},{3,4}},3)", "{{24+12*a+a^3,44+8*a+2*a^2},\n" //
         + " {66+12*a+3*a^2,112+6*a}}");
 
@@ -2698,13 +2732,18 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     // }
     check(
         "Orthogonalize({{1. + I, 2., 3. - 2. I}, {0, 4., 5. I}, {1. + I, 6., 3. + 3. I}}) // MatrixForm", //
-        "{{0.138133+I*0.359969,0.498103+I*0.221836,0.96899+I*(-0.165348)},\n" //
-            + " {0.395836+I*(-0.108194),0.853462+I*(-0.151916),-0.512711+I*(-0.336411)},\n" //
+        "{{0.229416+I*0.229416,0.458831,0.688247+I*(-0.458831)},\n" //
+            + " {0.166299+I*(-0.12717),0.782586+I*(-0.29347),-0.234776+I*0.449987},\n" //
             + " {0.0,0.0,0.0}}");
     check("Orthogonalize({{2.0-3.3*I,3}, {2,7}, {4.0+I,5}}) // MatrixForm", //
-        "{{1.0019+I*(-0.331784),0.624317+I*0.532447},\n" //
-            + " {-0.624317+I*(-0.532447),1.0019+I*(-0.331784)},\n" //
+        "{{0.409187+I*(-0.675159),0.613781},\n" //
+            + " {-0.20086+I*0.579984,0.77189+I*(-0.16571)},\n" //
             + " {0.0,0.0}}");
+    // orthonormal with respect to the inner product u.Conjugate(v)
+    check("q=Orthogonalize({{2.0-3.3*I,3}, {2,7}, {4.0+I,5}});Chop(q.ConjugateTranspose(q))", //
+        "{{1.0,0,0},{0,1.0,0},{0,0,0}}");
+    check("q=Orthogonalize({{4.0+1.0*I,1+3*I}});Chop(q.ConjugateTranspose(q))", //
+        "{{1.0}}");
 
     check("Orthogonalize({{1, I}, {2, I}})", //
         "{{1/Sqrt(2),I/Sqrt(2)},{1/Sqrt(2),-I/Sqrt(2)}}");
@@ -3183,6 +3222,13 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         + "{{3}}})", //
         "{{0.589517,1.82157},\n" + //
             " {1.82157,8.81884}}");
+    // exact input gives the exact solution
+    check("RiccatiSolve({{{0,1},{0,0}}, {{0},{1}}}, {{{1,0},{0,1}}, {{1}}})", //
+        "{{Sqrt(3),1},{1,Sqrt(3)}}");
+    check("RiccatiSolve({{{-1}}, {{1}}}, {{{2}}, {{3}}})", //
+        "{{-3+Sqrt(15)}}");
+    check("RiccatiSolve({{{0,1},{-2,-3}}, {{0},{1}}}, {{{4,0},{0,1}}, {{2}}})", //
+        "{{-6+4*Sqrt(6),-4+2*Sqrt(6)},{-4+2*Sqrt(6),-2+Sqrt(6)}}");
   }
 
   @Test
@@ -4417,5 +4463,133 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     // larger symbolic matrices stay unevaluated without a message
     check("Head(Check(Norm({{a, b}, {c, d}, {e, f}}), failed))", //
         "Norm");
+  }
+
+  @Test
+  public void testNumericDefectiveEigenvectors() {
+    // a Jordan block of 3 and the simple eigenvalue -2: the second vector of 3 depends on the first
+    check("Eigensystem(N({{3,1,0},{0,3,0},{0,0,-2}}))", //
+        "{{3.0,3.0,-2.0},{{1.0,0.0,0.0},{0.0,0.0,0.0},{0.0,0.0,1.0}}}");
+    check("Eigenvectors(N({{3,1,0},{0,3,0},{0,0,-2}}))", //
+        "{{1.0,0.0,0.0},{0.0,0.0,0.0},{0.0,0.0,1.0}}");
+    check("Eigenvalues(N({{3,1,0},{0,3,0},{0,0,-5}}))", //
+        "{-5.0,3.0,3.0}");
+    // distinct eigenvalues 1+-2*10^-4 with nearly parallel vectors keep both
+    check("Eigenvectors({{1.0, 2.0}, {2.0*10^-8, 1.0}})", //
+        "{{1.0,0.0001},{1.0,-0.0001}}");
+  }
+
+  @Test
+  public void testNumericEigenvectorsCloseSimpleEigenvalues() {
+    // distinct eigenvalues 2 and 2.000001 with nearly parallel eigenvectors
+    check("Eigenvectors({{2.0, 4.0}, {0.0, 2.000001}})", //
+        "{{1.0,2.5*10^-7},{1.0,0.0}}");
+    // the number of vectors of a defective matrix
+    check("Eigenvectors({{4.0, 1.0, 0.0}, {0.0, 4.0, 0.0}, {0.0, 0.0, -3.0}}, 2)", //
+        "{{1.0,0.0,0.0},{0.0,0.0,0.0}}");
+  }
+
+  @Test
+  public void testEigenvectorsCloseMachineEigenvalues() {
+    // computed eigenvalues which differ keep a vector each
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}})", //
+        "{{1.0,1.*10^-8},{1.0,0.0}}");
+    check("Eigensystem({{3.0, 2.0}, {0.0, 3.00000002}})", //
+        "{{3.0,3.0},{{1.0,1.*10^-8},{1.0,0.0}}}");
+    check("Table(Eigenvectors({{5.0, 1.0}, {0.0, 5.0+10.0^(-k)}})[[2]], {k, {3, 9, 13, 16}})", //
+        "{{1.0,0.0},{1.0,0.0},{1.0,0.0},{0.0,0.0}}");
+    // the complex decomposition misses both vectors here
+    check("Eigensystem({{2.0, 1.0}, {10.0^(-14), 2.0}})", //
+        "{{2.0,2.0},{{1.0,1.*10^-7},{1.0,-1.*10^-7}}}");
+  }
+
+  @Test
+  public void testEigenvectorsTriangularRepeatedDiagonal() {
+    // the eigenvalues of a triangular matrix are its diagonal, not split by rounding
+    check("Eigensystem({{3.0,0.0,0.0,0.0},{2.0,3.0,0.0,0.0},{0.0,1.0,5.0,0.0},{0.0,0.0,2.0,5.0}})", //
+        "{{5.0,5.0,3.0,3.0},{{0.0,0.0,0.0,1.0},{0.0,0.0,0.0,0.0},{0.0,0.816497,-0.408248,0.408248},{0.0,0.0,0.0,0.0}}}");
+    check("Eigenvalues({{3.0,0.0,0.0,0.0},{2.0,3.0,0.0,0.0},{0.0,1.0,5.0,0.0},{0.0,0.0,2.0,5.0}})", //
+        "{5.0,5.0,3.0,3.0}");
+    check("Eigensystem({{4.0,0.0,0.0},{1.0,4.0,0.0},{2.0,3.0,-2.0}})", //
+        "{{4.0,4.0,-2.0},{{0.0,0.894427,0.447214},{0.0,0.0,0.0},{0.0,0.0,1.0}}}");
+    check("Eigensystem({{3.0,0.0,2.0},{0.0,3.0,1.0},{0.0,0.0,3.0}})", //
+        "{{3.0,3.0,3.0},{{1.0,0.0,0.0},{0.0,1.0,0.0},{0.0,0.0,0.0}}}");
+    check("Eigenvectors({{3.0,0.0,0.0},{0.0,3.0,0.0},{0.0,0.0,3.0}})", //
+        "{{1.0,0.0,0.0},{0.0,1.0,0.0},{0.0,0.0,1.0}}");
+  }
+
+  @Test
+  public void testEigenvectorsZeroTestOption() {
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{1.0,0.0},{0.0,0.0}}");
+    check("Eigensystem({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{3.0,3.0},{{1.0,0.0},{0.0,0.0}}}");
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, 1, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{1.0,0.0}}");
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, -1, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{0.0,0.0}}");
+    // a test which separates the eigenvalues keeps the vectors
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->(Abs(#)<10^-12&))", //
+        "{{1.0,1.*10^-8},{1.0,0.0}}");
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->Automatic)", //
+        "{{1.0,1.*10^-8},{1.0,0.0}}");
+    // a diagonalizable matrix keeps a basis
+    check("MatrixRank(Eigenvectors({{2.0,0,0},{0,2.0+10.0^(-9),0},{0,0,5.0}}, ZeroTest->(Abs(#)<10^-6&)))", //
+        "3");
+    // Eigenvalues has no option ZeroTest
+    check("Eigenvalues({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "Eigenvalues({{3.0,2.0},{0.0,3.0}},ZeroTest->(Abs(#1)<1/10^6&))");
+    check("Options(Eigenvectors)", //
+        "{Method->Automatic,ZeroTest->Automatic}");
+    check("Options(Eigenvalues)", //
+        "{Method->Automatic}");
+    // the options in either order
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, Method->Automatic, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{1.0,0.0},{0.0,0.0}}");
+    check("Eigenvectors({{3.0, 2.0}, {0.0, 3.00000002}}, ZeroTest->(Abs(#)<10^-6&), Method->Automatic)", //
+        "{{1.0,0.0},{0.0,0.0}}");
+    check("Eigenvectors({{4.0, 1.0, 0.0}, {0.0, 4.0+10.0^(-9), 0.0}, {0.0, 0.0, 4.0+3*10.0^(-9)}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{0.0,0.0,1.0},{1.0,0.0,0.0},{0.0,0.0,0.0}}");
+    check("Eigenvectors({{3, 2}, {0, 3}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{1,0},{0,0}}");
+    check("Module({p={{2.0,1,0,1},{0,1,2,1},{1,0,1,2},{1,1,0,3}}, j}, "
+        + "j=3.0*IdentityMatrix(4)+DiagonalMatrix({1,1,1},1); "
+        + "Map(Norm(#)>0.5&, Eigenvectors(p.j.Inverse(p), ZeroTest->(Abs(#)<10^-2&))))", //
+        "{True,False,False,False}");
+  }
+
+  @Test
+  public void testEigenvaluesOrderAndTriangularMatrices() {
+    // equal norms: the smaller real part first
+    check("Eigensystem({{2.0,0.0,0.0},{0.0,-2.0,0.0},{0.0,0.0,2.0}})", //
+        "{{-2.0,2.0,2.0},{{0.0,1.0,0.0},{1.0,0.0,0.0},{0.0,0.0,1.0}}}");
+    check("Eigenvalues({{-2.0,0.0,0.0},{0.0,2.0,0.0},{0.0,0.0,-2.0}})", //
+        "{-2.0,-2.0,2.0}");
+    // the diagonal of a triangular matrix
+    check("Eigenvalues({{4.0,1.0},{0.0,4.0+10.0^(-14)}})", //
+        "{4.0,4.0}");
+    check("Eigenvectors({{4.0,3.0},{0.0,4.000001}})", //
+        "{{1.0,3.33333*10^-7},{1.0,0.0}}");
+    // a complex triangular matrix
+    check("Eigenvectors({{2.0+I,1.0},{0.0,2.0+I}})", //
+        "{{1.0,0.0},{0.0,0.0}}");
+    check("Eigensystem({{2.0+I,1.0},{0.0,2.0+I+10.0^(-8)}})", //
+        "{{2.0+I*1.0,2.0+I*1.0},{{1.0,1.*10^-8},{1.0,0.0}}}");
+    check("Eigenvalues({{2.0+I,1.0},{0.0,2.0+I+10.0^(-8)}})", //
+        "{2.0+I*1.0,2.0+I*1.0}");
+  }
+
+  @Test
+  public void testNullSpaceZeroTestMachineMatrix() {
+    // a number which no pivot can be is zero
+    check("NullSpace({{-4.0*10^-8, 2.0}, {0.0, 0.0}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{1.0,0.0}}");
+    check("NullSpace({{2.0, -4.0*10^-8}, {0.0, 0.0}}, ZeroTest->(Abs(#)<10^-6&))", //
+        "{{2.*10^-8,1.0}}");
+    check("NullSpace({{3.0, 3.0000003}, {3.0, 3.0}}, ZeroTest->(Abs(#)<10^-3&))", //
+        "{{-1.0,1.0}}");
+    // without the option the free variable stays exact
+    check("NullSpace({{-4.0*10^-8, 2.0}, {0.0, 0.0}})", //
+        "{{5.*10^7,1}}");
   }
 }

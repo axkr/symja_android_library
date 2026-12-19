@@ -31,6 +31,7 @@ import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.operator.ASTNodeFactory;
 import org.matheclipse.parser.client.operator.InfixOperator;
@@ -101,7 +102,7 @@ public abstract class AbstractCodeFormFactory {
     if (d instanceof Num) {
       convertDoubleString(buf, convertDoubleToFormattedString(doubleValue), precedence, isNegative);
     } else {
-      convertDoubleString(buf, convertApfloat(d.apfloatValue()), precedence, isNegative);
+      convertDoubleString(buf, ApfloatNumbers.timesPowerOfTen(d.apfloatValue()), precedence, isNegative);
     }
   }
 
@@ -205,11 +206,11 @@ public abstract class AbstractCodeFormFactory {
     } else {
     // CPD-ON
       if (!realZero) {
-        append(buf, convertApfloat(realPart));
+        append(buf, ApfloatNumbers.timesPowerOfTen(realPart));
         if (!imaginaryZero) {
           append(buf, "+I*");
           final boolean isNegative = imaginaryPart.compareTo(Apcomplex.ZERO) < 0;
-          convertDoubleString(buf, convertApfloat(imaginaryPart), Precedence.TIMES, isNegative);
+          convertDoubleString(buf, ApfloatNumbers.timesPowerOfTen(imaginaryPart), Precedence.TIMES, isNegative);
         }
       } else {
         if (caller == PLUS_CALL) {
@@ -218,23 +219,12 @@ public abstract class AbstractCodeFormFactory {
         }
         append(buf, "I*");
         final boolean isNegative = imaginaryPart.compareTo(Apcomplex.ZERO) < 0;
-        convertDoubleString(buf, convertApfloat(imaginaryPart), Precedence.TIMES, isNegative);
+        convertDoubleString(buf, ApfloatNumbers.timesPowerOfTen(imaginaryPart), Precedence.TIMES, isNegative);
       }
     }
     if (Precedence.PLUS < precedence) {
       append(buf, ")");
     }
-  }
-
-  public static String convertApfloat(Apfloat num) {
-    String str = num.toString();
-    int index = str.indexOf('e');
-    if (index > 0) {
-      String exponentStr = str.substring(index + 1);
-      String result = str.substring(0, index);
-      return result + "*10^" + exponentStr;
-    }
-    return str;
   }
 
   public void convertInteger(final StringBuilder buf, final IInteger i, final int precedence,

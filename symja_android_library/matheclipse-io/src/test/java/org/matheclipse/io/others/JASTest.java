@@ -1,5 +1,7 @@
 package org.matheclipse.io.others;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.SortedMap;
 import org.junit.jupiter.api.Test;
 import edu.jas.arith.BigRational;
@@ -12,7 +14,16 @@ import edu.jas.ufd.FactorComplex;
 import edu.jas.ufd.GCDFactory;
 import edu.jas.ufd.GreatestCommonDivisor;
 
-public class JASJUnit {
+public class JASTest {
+
+  private static void assertProduct(GenPolynomial<Complex<BigRational>> expected,
+      SortedMap<GenPolynomial<Complex<BigRational>>, Long> factors) {
+    GenPolynomial<Complex<BigRational>> product = expected.ring.getONE();
+    for (SortedMap.Entry<GenPolynomial<Complex<BigRational>>, Long> entry : factors.entrySet()) {
+      product = product.multiply(entry.getKey().power(entry.getValue()));
+    }
+    assertEquals(expected, product);
+  }
 
   @Test
   public void testSimplexFactor001() {
@@ -25,12 +36,8 @@ public class JASJUnit {
     FactorComplex<BigRational> factorAbstract = new FactorComplex<BigRational>(cfac);
     SortedMap<GenPolynomial<Complex<BigRational>>, Long> map = factorAbstract.factors(a);
 
-    for (SortedMap.Entry<GenPolynomial<Complex<BigRational>>, Long> entry : map.entrySet()) {
-      if (entry.getKey().isONE() && entry.getValue().equals(1L)) {
-        continue;
-      }
-      System.out.println(" ( " + entry.getKey() + " ) ^ " + entry.getValue());
-    }
+    assertEquals(Long.valueOf(2L), map.get(cpfac.parse("x + 2")));
+    assertProduct(a, map);
   }
 
   @Test
@@ -47,12 +54,9 @@ public class JASJUnit {
     FactorComplex<BigRational> factorAbstract = new FactorComplex<BigRational>(cfac);
     SortedMap<GenPolynomial<Complex<BigRational>>, Long> map = factorAbstract.factors(a);
 
-    for (SortedMap.Entry<GenPolynomial<Complex<BigRational>>, Long> entry : map.entrySet()) {
-      if (entry.getKey().isONE() && entry.getValue().equals(1L)) {
-        continue;
-      }
-      System.out.println(" ( " + entry.getKey() + " ) ^ " + entry.getValue());
-    }
+    // (x1^2 + I*x0^2)*(x1^2 - I*x0^2)
+    assertEquals(2, map.keySet().stream().filter(factor -> !factor.isConstant()).count());
+    assertProduct(a, map);
   }
 
   @Test
@@ -111,6 +115,7 @@ public class JASJUnit {
             + "42-3*a^4*d^21*e^44+12*c^2*d^23*e^44");
     GenPolynomial<Complex<BigRational>> p2 = cpfac.parse("d");
     GenPolynomial<Complex<BigRational>> p3 = engine.gcd(p1, p2);
-    System.out.println(p3.toString());
+    // the term a^48*b has no factor d
+    assertTrue(p3.isConstant());
   }
 }

@@ -1151,6 +1151,17 @@ public class ExprParser extends Scanner {
   }
 
   /**
+   * The number <code>x`</code>: a trailing backtick without a precision marks a machine number,
+   * also when a long literal elsewhere in the input has put the engine into arbitrary precision
+   * mode. <code>InputForm</code> writes every machine real this way, so this is what lets
+   * <code>ToExpression(ToString(e, InputForm))</code> give back the machine numbers of
+   * <code>e</code>.
+   */
+  private static IExpr machineNumber(String numberStr) {
+    return F.num(Double.parseDouble(numberStr));
+  }
+
+  /**
    * Method Declaration.
    *
    * @return
@@ -1195,7 +1206,7 @@ public class ExprParser extends Scanner {
             // branch below does.
             fCurrentPosition--;
             getNextToken();
-            return F.num(numberStr);
+            return machineNumber(numberStr);
           } else if (isValidPosition() && fInputString[fCurrentPosition] == '`') {
             fCurrentPosition += 2;
             // without the token, so that a *^ exponent following the accuracy can still be seen
@@ -1250,7 +1261,7 @@ public class ExprParser extends Scanner {
               // return F.num(numberStr, precision);
             } else {
               getNextToken();
-              return F.num(numberStr);
+              return machineNumber(numberStr);
             }
           }
           // every branch above returns; the "Number format error" thrown here was only reached by

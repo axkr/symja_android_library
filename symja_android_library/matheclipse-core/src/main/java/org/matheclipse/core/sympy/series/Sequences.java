@@ -197,8 +197,9 @@ public class Sequences {
       // Takes intersection over the two intervals.
 
       IExpr interval = S.IntervalIntersection.ofNIL(EvalEngine.get(), interval(), other.interval());
-      if (interval.isInterval()) {
-        return new IExpr[] {interval.first(), interval.second()};
+      // Interval({min, max}) with one span
+      if (interval.isInterval() && interval.argSize() == 1 && interval.first().isList2()) {
+        return new IExpr[] {interval.first().first(), interval.first().second()};
       }
       return new IExpr[] {F.CNInfinity, F.CInfinity};
     }
@@ -587,9 +588,7 @@ public class Sequences {
         IExpr v2 = otherFormula.variables().first();
         IExpr formula = form1.times(form2.subs(v2, v1));
         IExpr[] interval = _intersect_interval(other);
-        start = interval[0];
-        stop = interval[1];
-        return SeqFormula(formula, F.List(v1, start, stop));
+        return SeqFormula(formula, F.List(v1, interval[0], interval[1]));
         // form1, v1 = self.formula, self.variables[0]
         // form2, v2 = other.formula, other.variables[0]
         // formula = form1 * form2.subs(v2, v1)

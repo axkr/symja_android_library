@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.util.RegionPrimitives;
@@ -326,13 +327,26 @@ public class Perimeter extends AbstractFunctionOptionEvaluator {
         list -> RegionPrimitives.polygonPerimeter(list, engine), engine);
   }
 
-  private static IExpr ellipsoid(IAST geoForm, EvalEngine engine) {
+  private static @AllowNIL IExpr ellipsoid(IAST geoForm, EvalEngine engine) {
     if (geoForm.argSize() == 2) {
       IExpr center = geoForm.arg1();
       IExpr radii = geoForm.arg2();
-      if (center.isList() && radii.isList() && center.argSize() == 2 && radii.argSize() == 2) {
-        return RegionPrimitives.ellipsePerimeter(((IAST) radii).arg1(), ((IAST) radii).arg2(),
-            engine);
+      if (center.isVector() == 2 && radii.isVector() == 2) {
+        IAST r = (IAST) radii.normal(false);
+        return RegionPrimitives.ellipsePerimeter(r.arg1(), r.arg2(), engine);
+      }
+      IExpr matrix = RegionPrimitives.ellipsoidMatrix(radii, 2, engine);
+      if (center.isVector() == 2 && matrix.isPresent()) {
+        // the semi-axes are the square roots of the eigenvalues of the matrix
+        IExpr eigenvalues = engine.evaluate(F.Eigenvalues(matrix));
+        if (eigenvalues.isList2()) {
+          IExpr r1 = engine.evaluate(F.Sqrt(eigenvalues.first()));
+          IExpr r2 = engine.evaluate(F.Sqrt(eigenvalues.second()));
+          // the larger semi-axis last: 12*EllipticE(5/9) and not 8*EllipticE(-5/4)
+          return engine.evaluate(F.Greater(r1, r2)).isTrue()
+              ? RegionPrimitives.ellipsePerimeter(r2, r1, engine)
+              : RegionPrimitives.ellipsePerimeter(r1, r2, engine);
+        }
       }
     }
     return F.NIL;

@@ -75,18 +75,19 @@ public class BoxesFunctions {
     // written as they are typed, as the outputs a WLJS notebook saves show them: the front end
     // draws
     // the arrow itself
-    private static StandardFormOperator RULE = new StandardFormOperator(Precedence.RULE, "->");
-    private static StandardFormOperator RULE_DELAYED =
+    private static final StandardFormOperator RULE =
+        new StandardFormOperator(Precedence.RULE, "->");
+    private static final StandardFormOperator RULE_DELAYED =
         new StandardFormOperator(Precedence.RULEDELAYED, ":>");
 
-    private static Map<ISymbol, StandardFormOperator> OPERATOR_MAP =
+    private static final Map<ISymbol, StandardFormOperator> OPERATOR_MAP =
         new IdentityHashMap<ISymbol, StandardFormOperator>();
 
     /**
      * The prefix readings of the heads in {@link #OPERATOR_MAP} which are prefix operators too, for
      * a call with one argument.
      */
-    private static Map<ISymbol, StandardFormOperator> PREFIX_OPERATOR_MAP =
+    private static final Map<ISymbol, StandardFormOperator> PREFIX_OPERATOR_MAP =
         new IdentityHashMap<ISymbol, StandardFormOperator>();
 
     private static class StandardFormOperator {
@@ -1720,8 +1721,19 @@ public class BoxesFunctions {
       return F.binaryAST2(S.InterpretationBox, F.RowBox(row), series.toSeriesData());
     }
 
-    /** Whether {@link #OPERATOR_MAP} has been filled from the parser's operator table yet. */
-    private static volatile boolean operatorsImported = false;
+    /**
+     * Fills {@link #OPERATOR_MAP} from the parser's operator table when it is first used; the class
+     * initialization of the JVM does it once, for all threads.
+     */
+    private static final class ImportedOperators {
+      static {
+        importOperators();
+      }
+
+      static void ensure() {
+        // initializes the class
+      }
+    }
 
     /**
      * The infix operator a head is written with, or <code>null</code> if it is written
@@ -1740,16 +1752,11 @@ public class BoxesFunctions {
      * greater-than.
      */
     private static StandardFormOperator operatorFor(ISymbol head) {
-      if (!operatorsImported) {
-        importOperators();
-      }
+      ImportedOperators.ensure();
       return OPERATOR_MAP.get(head);
     }
 
-    private static synchronized void importOperators() {
-      if (operatorsImported) {
-        return;
-      }
+    private static void importOperators() {
       for (Map.Entry<String, Operator> entry : ASTNodeFactory.MMA_STYLE_FACTORY
           .getIdentifier2OperatorMap().entrySet()) {
         Operator operator = entry.getValue();
@@ -1779,7 +1786,6 @@ public class BoxesFunctions {
         OPERATOR_MAP.put(head,
             new StandardFormOperator(operator.getPrecedence(), operator.getOperatorString()));
       }
-      operatorsImported = true;
     }
 
     /**

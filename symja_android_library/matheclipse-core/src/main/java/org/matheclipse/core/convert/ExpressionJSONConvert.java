@@ -19,6 +19,7 @@ import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumericArray;
 import org.matheclipse.core.interfaces.IStringX;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.Scanner;
 import com.fasterxml.jackson.core.JsonGenerationException;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -43,37 +44,6 @@ public class ExpressionJSONConvert {
    */
   private static final Pattern DECIMAL_NUMBER =
       Pattern.compile("-?(?:[0-9]+\\.[0-9]*(?:e-?[0-9]+)?|[0-9]+e-?[0-9]+)");
-
-  /**
-   * The text of an arbitrary precision real which is read back with the same precision: the
-   * significant digits are padded with zeros to the precision, and the text always has a decimal
-   * point, so <code>N(1/4, 30)</code> is written as <code>2.50000000000000000000000000000e-1</code>.
-   */
-  private static String numberText(Apfloat value) {
-    String text = value.toString();
-    long precision = value.precision();
-    if (value.signum() == 0 || precision == Apfloat.INFINITE) {
-      return text;
-    }
-    int exponentStart = text.indexOf('e');
-    String mantissa = exponentStart < 0 ? text : text.substring(0, exponentStart);
-    String exponent = exponentStart < 0 ? "" : text.substring(exponentStart);
-    long significantDigits = 0;
-    for (int i = 0; i < mantissa.length(); i++) {
-      char ch = mantissa.charAt(i);
-      if (ch >= '1' && ch <= '9' || (ch == '0' && significantDigits > 0)) {
-        significantDigits++;
-      }
-    }
-    StringBuilder buf = new StringBuilder(mantissa);
-    if (mantissa.indexOf('.') < 0) {
-      buf.append('.');
-    }
-    for (long i = significantDigits; i < precision; i++) {
-      buf.append('0');
-    }
-    return buf.append(exponent).toString();
-  }
 
   public static final ObjectMapper JSON_OBJECT_MAPPER = new ObjectMapper();
 
@@ -151,7 +121,7 @@ public class ExpressionJSONConvert {
     if (expr instanceof ApfloatNum) {
       Apfloat apfloatValue = ((ApfloatNum) expr).apfloatValue();
       if (apfloatValue.precision() > 20L) {
-        return TextNode.valueOf(numberText(apfloatValue));
+        return TextNode.valueOf(ApfloatNumbers.numberText(apfloatValue));
       }
       return DoubleNode.valueOf(apfloatValue.doubleValue());
     }

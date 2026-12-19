@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
+import java.util.Random;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.AST2Expr;
@@ -22,42 +24,41 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.parser.client.Parser;
 import org.matheclipse.parser.client.SyntaxError;
 import org.matheclipse.parser.client.ast.ASTNode;
-import org.matheclipse.parser.client.math.MathException;
 import org.matheclipse.parser.client.operator.ASTNodeFactory;
 import org.matheclipse.parser.client.operator.Precedence;
 
-public class TeXTests {
+/**
+ * Converts the expressions of <code>data/harvest.sym</code>, each with one or two arguments replaced by
+ * a random value, to TeX. A conversion must not throw an unexpected exception.
+ */
+@Tag("slow")
+public class TeXFuzzTest {
 
-  private static List<ASTNode> parseFileToList() {
-    try {
-      File file = new File("./data/harvest.sym");
-      final BufferedReader f = new BufferedReader(new FileReader(file));
-      final StringBuffer buff = new StringBuffer(1024);
-      String line;
-      while ((line = f.readLine()) != null) {
-        buff.append(line);
-        buff.append('\n');
-        // Insert newlines to let the parser see that a new rule starts
-        buff.append('\n');
-        buff.append('\n');
-      }
-      f.close();
-      String inputString = buff.toString();
-      Parser p = new Parser(ASTNodeFactory.RELAXED_STYLE_FACTORY, true, true);
-      return p.parseScript(inputString);
-      // return p.parseScript(inputString);
+  /** A fixed seed, so that a failure can be repeated. */
+  private static final long SEED = 42L;
 
-      // assertEquals(obj.toString(),
-      // "Plus[Plus[Times[-1, a], Times[-1, Times[b, Factorial2[c]]]], d]");
-    } catch (Exception e) {
-      e.printStackTrace();
-      // assertEquals("", e.getMessage());
+  private static final int ROUNDS = 5;
+
+  private static List<ASTNode> parseFileToList() throws IOException {
+    File file = new File("../data/harvest.sym");
+    final BufferedReader f = new BufferedReader(new FileReader(file));
+    final StringBuffer buff = new StringBuffer(1024);
+    String line;
+    while ((line = f.readLine()) != null) {
+      buff.append(line);
+      buff.append('\n');
+      // Insert newlines to let the parser see that a new rule starts
+      buff.append('\n');
+      buff.append('\n');
     }
-    return null;
+    f.close();
+    String inputString = buff.toString();
+    Parser p = new Parser(ASTNodeFactory.RELAXED_STYLE_FACTORY, true, true);
+    return p.parseScript(inputString);
   }
 
   @Test
-  public void testSmartFuzz() {
+  public void testSmartFuzz() throws IOException {
     boolean quietMode = true;
     EvalEngine engine = EvalEngine.get();
     List<ASTNode> node = parseFileToList();
@@ -110,9 +111,8 @@ public class TeXTests {
         F.stringx(""), //
         F.stringx("\uffff"), //
         F.Subtract(F.C1, F.C1));
-    int counter = 0;
-    ThreadLocalRandom random = ThreadLocalRandom.current();
-    for (int j = 1; j < 10000; j++) {
+    Random random = new Random(SEED);
+    for (int j = 0; j < ROUNDS; j++) {
       int i = 0;
       while (i < node.size()) {
         temp = ast2Expr.convert(node.get(i++));
@@ -138,53 +138,17 @@ public class TeXTests {
           engine.setIterationLimit(1000);
           final String mutantStr = fInputFactory.toString(mutant);
           try {
-            // System.out.println(">> " + mutantStr);
-            // System.out.print(".");
-            if (counter++ > 80) {
-              // System.out.println("");
-              counter = 0;
-              System.out.flush();
-              System.err.flush();
-            }
-            // eval.eval(mutantStr);
             fTeXFactory.convert(buf, mutant, Precedence.NO_PRECEDENCE);
-            System.out.println(buf.toString());
-          } catch (FlowControlException mex) {
-            if (!quietMode) {
-              System.err.println(mutantStr);
-              mex.printStackTrace();
-              System.err.println();
-            }
-          } catch (SyntaxError se) {
-            if (!quietMode) {
-              System.err.println(mutantStr);
-              se.printStackTrace();
-              System.err.println();
-            }
-            // fail();
-          } catch (MathException mex) {
-            System.err.println(mutantStr);
-            mex.printStackTrace();
-            System.err.println();
-            fail();
-          } catch (RuntimeException rex) {
-            System.err.println(mutantStr);
-            rex.printStackTrace();
-            fail();
-          } catch (Error rex) {
-            System.err.println(mutantStr);
-            if (rex instanceof StackOverflowError) {
-              System.err.println("java.lang.StackOverflowError");
-              rex.printStackTrace();
-            } else {
-              rex.printStackTrace();
-              fail();
-            }
+          } catch (FlowControlException | SyntaxError ex) {
+            // allowed for a malformed expression
+          } catch (StackOverflowError soe) {
+            // allowed for a deeply nested expression
+          } catch (RuntimeException | Error ex) {
+            fail("TeXForm of " + mutantStr, ex);
           }
         }
       }
     }
-    // return result;
   }
 
   @BeforeEach

@@ -23,9 +23,11 @@ import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.external.apfloat.ApcomplexHypergeometricMath;
 import org.matheclipse.external.apfloat.ApcomplexOrthogonalPolynomialMath;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.RecursionLimitExceeded;
 import org.matheclipse.core.eval.exception.ThrowException;
 import org.matheclipse.core.eval.exception.ValidateException;
@@ -33,7 +35,6 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.AbstractIntegerSym;
-import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.DMath;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.F;
@@ -55,6 +56,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.functions.HypergeometricJS;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.external.apfloat.ApcomplexAppellMath;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 
 public class HypergeometricFunctions {
@@ -1876,7 +1878,9 @@ public class HypergeometricFunctions {
         if (terminating.isPresent()) {
           return terminating;
         }
-        if (a.isNumber() && b.isNumber() && !z.isZero()) {
+        if ((a.isNumber() || b.isNumber()) && !z.isZero() && !endsBeforePole(a, b, (IInteger) c)) {
+          // the term of z^(1-c) has the denominator Pochhammer(c, 1-c) == 0 and, for a symbolic
+          // other parameter, a numerator which isn't 0
           return F.CComplexInfinity;
         }
       }
@@ -2051,15 +2055,20 @@ public class HypergeometricFunctions {
             F.Power(F.Subtract(F.C1, z), F.CN1D2));
       }
 
-      int ai = a.toIntDefault();
-      if (ai < 0 && F.isPresent(ai)) {
-        int mi = -ai;
-        if (mi > 0 && c.isInteger() && c.isPositive()) {
-          // https://en.wikipedia.org/wiki/Hypergeometric_function#The_hypergeometric_series
-          IInteger m = F.ZZ(mi);
-          return F.sum(n -> F.Times(F.Power(-1, n), F.Binomial(m, n), F.Pochhammer(b, n),
-              F.Power(F.Pochhammer(c, n), F.CN1), F.Power(z, n)), 0, mi);
+      // a or b is a negative integer -m: the series ends with the term of z^m, also for symbolic
+      // or fractional values of the other parameters; a non-positive integer c was handled above
+      int mi = terminatingDegree(a, b);
+      if (mi > 0 && !(c.isInteger() && !c.isPositive())
+          && (mi <= MAX_TERMINATING_DEGREE || (c.isInteger() && c.isPositive()))) {
+        if (a.isRational() && b.isRational() && c.isRational() && !z.isInexactNumber()) {
+          return hypergeometricPolynomial(a, b, c, z, mi);
         }
+        // https://en.wikipedia.org/wiki/Hypergeometric_function#The_hypergeometric_series
+        final IExpr other = a.isInteger() && a.toIntDefault() == -mi ? b : a;
+        IInteger m = F.ZZ(mi);
+        return combinedPolynomial(F.sum(n -> F.Times(F.Power(-1, n), F.Binomial(m, n),
+            F.Pochhammer(other, n), F.Power(F.Pochhammer(c, n), F.CN1), F.Power(z, n)), 0, mi),
+            mi, engine);
       }
       IExpr result = eulerTerminating(a, b, c, z);
       if (result.isPresent()) {
@@ -2073,6 +2082,75 @@ public class HypergeometricFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /**
+     * Up to this degree a terminating series with symbolic parameters is written over one
+     * denominator; the multiplied out numerator of a longer series is much larger than the sum.
+     */
+    private static final int MAX_COMBINED_DEGREE = 6;
+
+    /** Time budget in milliseconds for writing a terminating series over one denominator. */
+    private static final long COMBINED_MILLIS = 500L;
+
+    /**
+     * A terminating series of degree <code>degree</code> over one denominator with its factors,
+     * like <code>(t - s*z)/t</code>. A series with inexact numbers, a longer series, or one whose
+     * combined form is much larger, stays a sum.
+     */
+    private static IExpr combinedPolynomial(IExpr sum, int degree, EvalEngine engine) {
+      final IExpr polynomial = engine.evaluate(sum);
+      if (degree > MAX_COMBINED_DEGREE || polynomial.isInexactNumber()
+          || polynomial.has(IExpr::isInexactNumber, true)) {
+        return polynomial;
+      }
+      IExpr combined = TimeLimits.callOrNil(engine, () -> {
+        IExpr together = engine.evaluate(F.Together(polynomial));
+        IExpr denominator = engine.evaluate(F.Denominator(together));
+        if (denominator.isNumber()) {
+          return together;
+        }
+        return engine.evaluate(F.Times(engine.evaluate(F.Numerator(together)),
+            F.Power(engine.evaluate(F.Factor(denominator)), F.CN1)));
+      }, MachineProfile.millis(COMBINED_MILLIS));
+      if (combined.isNIL() || combined.leafCount() > 3L * polynomial.leafCount()) {
+        return polynomial;
+      }
+      return combined;
+    }
+
+    /**
+     * Test if <code>a</code> or <code>b</code> is an integer <code>t</code>, or an inexact number
+     * with an integer value, with <code>c &lt;= t &lt;= 0</code>: the series ends before the pole
+     * of its terms at <code>Pochhammer(c, 1-c)</code>.
+     */
+    private static boolean endsBeforePole(IExpr a, IExpr b, IInteger c) {
+      for (IExpr x : new IExpr[] {a, b}) {
+        if (x.isReal() && ((IReal) x).isNumIntValue() && !((IReal) x).isPositive()
+            && !((IReal) x).isLT(c)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * The degree <code>m</code> of the terminating series if <code>a</code> or <code>b</code> is a
+     * negative integer <code>-m</code>, the smaller one if both are.
+     *
+     * @return <code>0</code> if neither is a negative integer
+     */
+    private static int terminatingDegree(IExpr a, IExpr b) {
+      int degree = 0;
+      for (IExpr x : new IExpr[] {a, b}) {
+        if (x.isInteger() && x.isNegative()) {
+          int m = -x.toIntDefault();
+          if (m > 0 && (degree == 0 || m < degree)) {
+            degree = m;
+          }
+        }
+      }
+      return degree;
     }
 
     private static boolean isPositiveInteger(IExpr x) {
@@ -2095,6 +2173,14 @@ public class HypergeometricFunctions {
       }
       if (t == Integer.MIN_VALUE || -t > MAX_TERMINATING_DEGREE) {
         return F.NIL;
+      }
+      if (!a.isRational() || !b.isRational()) {
+        // a symbolic or inexact parameter: the terms up to z^(-t), whose Pochhammer(c, k) are
+        // not 0
+        final int m = -t;
+        return combinedPolynomial(F.sum(k -> F.Times(F.Pochhammer(a, k), F.Pochhammer(b, k),
+            F.Power(F.Times(F.Pochhammer(c, k), F.Factorial(k)), F.CN1), F.Power(z, k)), 0, m),
+            m, EvalEngine.get());
       }
       return hypergeometricPolynomial(a, b, c, z, -t);
     }
@@ -2839,7 +2925,7 @@ public class HypergeometricFunctions {
       Apcomplex sum;
       try {
         sum = ApcomplexHypergeometricMath.hypergeometricOnesTwos(p,
-            ApcomplexNum.precisionOfParts(zc, targetPrecision));
+            ApfloatNumbers.precisionOfParts(zc, targetPrecision));
       } catch (ArithmeticException ae) {
         // cannot happen for a converging summand sequence - don't return a truncated sum
         return F.NIL;
@@ -2865,8 +2951,10 @@ public class HypergeometricFunctions {
           || !((IAST) b).forAll(x -> x.isNumber())) {
         return F.NIL;
       }
-      final boolean arbitrary = engine.isArbitraryMode();
-      final int digits = WorkingPrecision.digits(arbitrary, engine);
+      final boolean arbitrary = engine.isArbitraryMode() || c.isArbitraryPrecisionNumber()
+          || ((IAST) a).exists(x -> x.isArbitraryPrecisionNumber())
+          || ((IAST) b).exists(x -> x.isArbitraryPrecisionNumber());
+      final int digits = WorkingPrecision.digits(arbitrary, engine, a, b, c);
       try {
         IAST aList = (IAST) a;
         IAST bList = (IAST) b;

@@ -669,10 +669,12 @@ public class DSolveTest extends ExprEvaluatorTestCase {
   public void testDSolveParallelLinearCoefficients() {
     // (a*x + b*y + c1) + (k*(a*x + b*y) + c2)*y' == 0 has no point where its two lines meet, but
     // u == a*x + b*y separates it. These declined, while the crossing lines were already answered.
+    // the implicit solution 3/4*x+3/8*Log(1-2*(x-3*y(x)))+3/4*y(x)==C(1) is solved with ProductLog
     check("DSolve(x-3*y(x)==(-x+3*y(x)+2)*y'(x), y(x), x)", //
-        "Solve(3/4*x+3/8*Log(1-2*(x-3*y(x)))+3/4*y(x)==C(1),y(x))");
+        "{{y(x)->-1/6+x/3+ProductLog(E^(1/3-8/3*x+8/3*C(1))/3)/2}}");
+    // the implicit solution x+1/2*(-x+Log(x-y(x))+y(x))==C(1) is solved with ProductLog
     check("DSolve(x-y(x)+1+(-1+x-y(x))*y'(x)==0, y(x), x)", //
-        "Solve(x+1/2*(-x+Log(x-y(x))+y(x))==C(1),y(x))");
+        "{{y(x)->x+ProductLog(E^(-2*x-C(1)))}}");
     // no branch of the explicit solution passes through the point, and the relation does
     check("DSolve({2*x+y(x)+(4*x+2*y(x)+1)*y'(x)==0, y(-1/6)==0}, y(x), x)", //
         "Solve(-x/3+Log(2+3*(2*x+y(x)))/9-2/3*y(x)==1/18,y(x))");
@@ -2905,5 +2907,25 @@ public class DSolveTest extends ExprEvaluatorTestCase {
     check("DSolve(x*y''(x) + (1 - 3*x)*y'(x) + 6*y(x) == 0, y(x), x)", //
         "{{y(x)->C(1)-6*x*C(1)+9/2*x^2*C(1)+3/2*E^(3*x)*C(2)-3/2*E^(3*x)*x*C(2)+C(2)*ExpIntegralEi(\n"
             + "3*x)-6*x*C(2)*ExpIntegralEi(3*x)+9/2*x^2*C(2)*ExpIntegralEi(3*x)}}");
+  }
+
+  @Test
+  public void testDSolveMachineNumberCoefficients() {
+    // the characteristic roots 0.25 and -1.75 are inexact; the forcing resonates with 0.25
+    check("DSolve(y''(x)+1.5*y'(x)-0.4375*y(x)==Exp(0.25*x), y(x), x)", //
+        "{{y(x)->0.5*E^(0.25*x)*x+C(1)/E^(1.75*x)+E^(0.25*x)*C(2)}}");
+    check("DSolve(y''(x)+0.75*y(x)==0, y(x), x)", //
+        "{{y(x)->C(1)*Cos(0.866025*x)+C(2)*Sin(0.866025*x)}}");
+    check("DSolve(y''(x)+1.5*y'(x)-0.4375*y(x)==Cos(2.0*x), y(x), x)", //
+        "{{y(x)->C(1)/E^(1.75*x)+E^(0.25*x)*C(2)-0.154663*Cos(2.0*x)+0.104561*Sin(2.0*x)}}");
+    check("DSolve({y''(x)+1.5*y'(x)-0.4375*y(x)==0, y(0)==2.0, y'(0)==0.5}, y(x), x)", //
+        "{{y(x)->2.0*E^(0.25*x)}}");
+  }
+
+  @Test
+  public void testDecimalSolutionKeepsIntegrationVariable() {
+    // the index of the integration variable stays an integer
+    check("DSolve({y'(t)==Exp(Sin(t))-0.25, y(0)==3}, y(t), t)", //
+        "{{y(t)->3.0+0.25*Inactive(Integrate)[-1.0+4.0*E^Sin(K(1)),{K(1),0.0,t}]}}");
   }
 }

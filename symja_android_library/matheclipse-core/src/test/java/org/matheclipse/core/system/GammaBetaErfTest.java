@@ -1086,6 +1086,17 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testGammaRegularizedDerivativeConstantArgument() {
+    // the constant lower limit 0 adds no term: its partial derivative is infinite there
+    check("D(GammaRegularized(1/2,0,x/2),x)", //
+        "1/(E^(x/2)*Sqrt(2*Pi)*Sqrt(x))");
+    check("D(CDF(ChiSquareDistribution(1),x),x)", //
+        "Piecewise({{1/(E^(x/2)*Sqrt(2*Pi)*Sqrt(x)),x>0},{0,x<0}},Indeterminate)");
+    check("D(f(a,0,x^2),x)", //
+        "2*x*Derivative(0,0,1)[f][a,0,x^2]");
+  }
+
+  @Test
   @Tag(TestTags.SLOW)
   public void testGammaRegularized() {
     check("GammaRegularized(3,7)", //

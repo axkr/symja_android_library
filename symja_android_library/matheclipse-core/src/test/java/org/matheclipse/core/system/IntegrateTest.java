@@ -1427,6 +1427,19 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testNumericIntegralWithSymbolicLimit() {
+    // the numeric integral stays and evaluates once the limit is a number
+    check("N(Integrate(E^Cos(x),{x,0,b}))", //
+        "NIntegrate(E^Cos(x),{x,0,b})");
+    check("N(Integrate(E^Cos(x)+1/5,{x,1,b}))", //
+        "NIntegrate(1/5+E^Cos(x),{x,1,b})");
+    check("N(Integrate(E^Cos(x),{x,0,b}))/.b->2", //
+        "3.45435");
+    check("N(Integrate(E^Cos(x),{x,0,2}))", //
+        "3.45435");
+  }
+
+  @Test
   public void testNIntegrateAbsDivergent() {
     // gives NIntegrate::ncvb for these divergent integrals, the fixed-order LegendreGauss
     // rule used to return a finite number

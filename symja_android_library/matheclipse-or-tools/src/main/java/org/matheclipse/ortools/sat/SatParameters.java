@@ -20,7 +20,7 @@ package org.matheclipse.ortools.sat;
  * Contains the definitions for all the sat algorithm parameters and their
  * default values.
  *
- * NEXT TAG: 387
+ * NEXT TAG: 388
  * </pre>
  *
  * <p>
@@ -1491,6 +1491,8 @@ public class SatParameters implements ProtoMessage {
   boolean hasUseBooleanEquivalencesInLp_;
   boolean useTightUpperImpliedBoundsInCuts_ = true;
   boolean hasUseTightUpperImpliedBoundsInCuts_;
+  boolean isPrimalLpWorker_ = false;
+  boolean hasIsPrimalLpWorker_;
   double sharedTreeWorkerMinDtimeBeforeSync_ = 6.0;
   boolean hasSharedTreeWorkerMinDtimeBeforeSync_;
   double lnsInitialPresolveDeterministicLimit_ = 1.5;
@@ -6662,6 +6664,23 @@ public class SatParameters implements ProtoMessage {
     return useTightUpperImpliedBoundsInCuts_;
   }
 
+  /** Returns true if {@code is_primal_lp_worker} is set. */
+  public boolean hasIsPrimalLpWorker() {
+    return hasIsPrimalLpWorker_;
+  }
+
+  /**
+   * <pre>
+   * If true, solve the LP relaxation with primal simplex instead of dual
+   * simplex and share optimal root-node bases with full dual-LP workers.
+   * </pre>
+   *
+   * <p> The solver of this package stores this parameter but does not read it.
+   */
+  public boolean getIsPrimalLpWorker() {
+    return isPrimalLpWorker_;
+  }
+
   /** Returns true if {@code shared_tree_worker_min_dtime_before_sync} is set. */
   public boolean hasSharedTreeWorkerMinDtimeBeforeSync() {
     return hasSharedTreeWorkerMinDtimeBeforeSync_;
@@ -7597,6 +7616,8 @@ public class SatParameters implements ProtoMessage {
     hasUseBooleanEquivalencesInLp_ = src.hasUseBooleanEquivalencesInLp_;
     useTightUpperImpliedBoundsInCuts_ = src.useTightUpperImpliedBoundsInCuts_;
     hasUseTightUpperImpliedBoundsInCuts_ = src.hasUseTightUpperImpliedBoundsInCuts_;
+    isPrimalLpWorker_ = src.isPrimalLpWorker_;
+    hasIsPrimalLpWorker_ = src.hasIsPrimalLpWorker_;
     sharedTreeWorkerMinDtimeBeforeSync_ = src.sharedTreeWorkerMinDtimeBeforeSync_;
     hasSharedTreeWorkerMinDtimeBeforeSync_ = src.hasSharedTreeWorkerMinDtimeBeforeSync_;
     lnsInitialPresolveDeterministicLimit_ = src.lnsInitialPresolveDeterministicLimit_;
@@ -7900,9 +7921,6 @@ public class SatParameters implements ProtoMessage {
     if (hasSearchRandomVariablePoolSize_) {
       printer.printScalar("search_random_variable_pool_size", searchRandomVariablePoolSize_);
     }
-    if (hasLpBranchingHalvingMinDomainSize_) {
-      printer.printScalar("lp_branching_halving_min_domain_size", lpBranchingHalvingMinDomainSize_);
-    }
     if (hasInstantiateAllVariables_) {
       printer.printScalar("instantiate_all_variables", instantiateAllVariables_);
     }
@@ -7962,9 +7980,6 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasMipMaxActivityExponent_) {
       printer.printScalar("mip_max_activity_exponent", mipMaxActivityExponent_);
-    }
-    if (hasMipMaxObjectiveActivityExponent_) {
-      printer.printScalar("mip_max_objective_activity_exponent", mipMaxObjectiveActivityExponent_);
     }
     if (hasMipCheckPrecision_) {
       printer.printScalar("mip_check_precision", mipCheckPrecision_);
@@ -8026,9 +8041,6 @@ public class SatParameters implements ProtoMessage {
     if (hasHintConflictLimit_) {
       printer.printScalar("hint_conflict_limit", hintConflictLimit_);
     }
-    if (hasMinCutRoundsAtLevelZero_) {
-      printer.printScalar("min_cut_rounds_at_level_zero", minCutRoundsAtLevelZero_);
-    }
     if (hasMaxCutRoundsAtLevelZero_) {
       printer.printScalar("max_cut_rounds_at_level_zero", maxCutRoundsAtLevelZero_);
     }
@@ -8074,9 +8086,6 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasAddZeroHalfCuts_) {
       printer.printScalar("add_zero_half_cuts", addZeroHalfCuts_);
-    }
-    if (hasAddFlowPathCuts_) {
-      printer.printScalar("add_flow_path_cuts", addFlowPathCuts_);
     }
     if (hasExpandAlldiffConstraints_) {
       printer.printScalar("expand_alldiff_constraints", expandAlldiffConstraints_);
@@ -8294,9 +8303,6 @@ public class SatParameters implements ProtoMessage {
     if (hasViolationLsPerturbationPeriod_) {
       printer.printScalar("violation_ls_perturbation_period", violationLsPerturbationPeriod_);
     }
-    if (hasViolationLsCompoundMoveProbability_) {
-      printer.printScalar("violation_ls_compound_move_probability", violationLsCompoundMoveProbability_);
-    }
     if (hasFeasibilityJumpEnableRestarts_) {
       printer.printScalar("feasibility_jump_enable_restarts", feasibilityJumpEnableRestarts_);
     }
@@ -8317,6 +8323,9 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasFeasibilityJumpRestartFactor_) {
       printer.printScalar("feasibility_jump_restart_factor", feasibilityJumpRestartFactor_);
+    }
+    if (hasViolationLsCompoundMoveProbability_) {
+      printer.printScalar("violation_ls_compound_move_probability", violationLsCompoundMoveProbability_);
     }
     if (hasMaxNumIntervalsForTimetableEdgeFinding_) {
       printer.printScalar("max_num_intervals_for_timetable_edge_finding", maxNumIntervalsForTimetableEdgeFinding_);
@@ -8392,15 +8401,6 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasSaveLpBasisInLbTreeSearch_) {
       printer.printScalar("save_lp_basis_in_lb_tree_search", saveLpBasisInLbTreeSearch_);
-    }
-    if (hasLbTreeSearchNumInitialRestarts_) {
-      printer.printScalar("lb_tree_search_num_initial_restarts", lbTreeSearchNumInitialRestarts_);
-    }
-    if (hasLbTreeSearchNumDives_) {
-      printer.printScalar("lb_tree_search_num_dives", lbTreeSearchNumDives_);
-    }
-    if (hasLbTreeSearchUseResolution_) {
-      printer.printScalar("lb_tree_search_use_resolution", lbTreeSearchUseResolution_);
     }
     if (hasShareGlueClauses_) {
       printer.printScalar("share_glue_clauses", shareGlueClauses_);
@@ -8661,6 +8661,30 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasLnsMaxPresolveDeterministicLimit_) {
       printer.printScalar("lns_max_presolve_deterministic_limit", lnsMaxPresolveDeterministicLimit_);
+    }
+    if (hasAddFlowPathCuts_) {
+      printer.printScalar("add_flow_path_cuts", addFlowPathCuts_);
+    }
+    if (hasLbTreeSearchNumInitialRestarts_) {
+      printer.printScalar("lb_tree_search_num_initial_restarts", lbTreeSearchNumInitialRestarts_);
+    }
+    if (hasLbTreeSearchNumDives_) {
+      printer.printScalar("lb_tree_search_num_dives", lbTreeSearchNumDives_);
+    }
+    if (hasLbTreeSearchUseResolution_) {
+      printer.printScalar("lb_tree_search_use_resolution", lbTreeSearchUseResolution_);
+    }
+    if (hasMinCutRoundsAtLevelZero_) {
+      printer.printScalar("min_cut_rounds_at_level_zero", minCutRoundsAtLevelZero_);
+    }
+    if (hasLpBranchingHalvingMinDomainSize_) {
+      printer.printScalar("lp_branching_halving_min_domain_size", lpBranchingHalvingMinDomainSize_);
+    }
+    if (hasMipMaxObjectiveActivityExponent_) {
+      printer.printScalar("mip_max_objective_activity_exponent", mipMaxObjectiveActivityExponent_);
+    }
+    if (hasIsPrimalLpWorker_) {
+      printer.printScalar("is_primal_lp_worker", isPrimalLpWorker_);
     }
     if (hasFeasibilityJumpIgnoreRedundantConstraints_) {
       printer.printScalar("feasibility_jump_ignore_redundant_constraints", feasibilityJumpIgnoreRedundantConstraints_);
@@ -9303,6 +9327,8 @@ public class SatParameters implements ProtoMessage {
         && hasUseBooleanEquivalencesInLp_ == other.hasUseBooleanEquivalencesInLp_
         && useTightUpperImpliedBoundsInCuts_ == other.useTightUpperImpliedBoundsInCuts_
         && hasUseTightUpperImpliedBoundsInCuts_ == other.hasUseTightUpperImpliedBoundsInCuts_
+        && isPrimalLpWorker_ == other.isPrimalLpWorker_
+        && hasIsPrimalLpWorker_ == other.hasIsPrimalLpWorker_
         && Double.compare(sharedTreeWorkerMinDtimeBeforeSync_, other.sharedTreeWorkerMinDtimeBeforeSync_) == 0
         && hasSharedTreeWorkerMinDtimeBeforeSync_ == other.hasSharedTreeWorkerMinDtimeBeforeSync_
         && Double.compare(lnsInitialPresolveDeterministicLimit_, other.lnsInitialPresolveDeterministicLimit_) == 0
@@ -9657,6 +9683,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(mipScaleForPrecision_);
     h = 31 * h + Boolean.hashCode(useBooleanEquivalencesInLp_);
     h = 31 * h + Boolean.hashCode(useTightUpperImpliedBoundsInCuts_);
+    h = 31 * h + Boolean.hashCode(isPrimalLpWorker_);
     h = 31 * h + Double.hashCode(sharedTreeWorkerMinDtimeBeforeSync_);
     h = 31 * h + Double.hashCode(lnsInitialPresolveDeterministicLimit_);
     h = 31 * h + Double.hashCode(lnsMaxPresolveDeterministicLimit_);
@@ -10080,9 +10107,6 @@ public class SatParameters implements ProtoMessage {
     if (hasAddZeroHalfCuts_) {
       w.bool(169, addZeroHalfCuts_);
     }
-    if (hasAddFlowPathCuts_) {
-      w.bool(380, addFlowPathCuts_);
-    }
     if (hasExpandAlldiffConstraints_) {
       w.bool(170, expandAlldiffConstraints_);
     }
@@ -10300,9 +10324,6 @@ public class SatParameters implements ProtoMessage {
     if (hasViolationLsPerturbationPeriod_) {
       w.int32(249, violationLsPerturbationPeriod_);
     }
-    if (hasViolationLsCompoundMoveProbability_) {
-      w.dbl(259, violationLsCompoundMoveProbability_);
-    }
     if (hasFeasibilityJumpEnableRestarts_) {
       w.bool(250, feasibilityJumpEnableRestarts_);
     }
@@ -10323,6 +10344,9 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasFeasibilityJumpRestartFactor_) {
       w.int32(258, feasibilityJumpRestartFactor_);
+    }
+    if (hasViolationLsCompoundMoveProbability_) {
+      w.dbl(259, violationLsCompoundMoveProbability_);
     }
     if (hasMaxNumIntervalsForTimetableEdgeFinding_) {
       w.int32(260, maxNumIntervalsForTimetableEdgeFinding_);
@@ -10398,24 +10422,6 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasSaveLpBasisInLbTreeSearch_) {
       w.bool(284, saveLpBasisInLbTreeSearch_);
-    }
-    if (hasLbTreeSearchNumInitialRestarts_) {
-      w.int32(381, lbTreeSearchNumInitialRestarts_);
-    }
-    if (hasLbTreeSearchNumDives_) {
-      w.int32(382, lbTreeSearchNumDives_);
-    }
-    if (hasLbTreeSearchUseResolution_) {
-      w.bool(383, lbTreeSearchUseResolution_);
-    }
-    if (hasMinCutRoundsAtLevelZero_) {
-      w.int32(384, minCutRoundsAtLevelZero_);
-    }
-    if (hasLpBranchingHalvingMinDomainSize_) {
-      w.int64(385, lpBranchingHalvingMinDomainSize_);
-    }
-    if (hasMipMaxObjectiveActivityExponent_) {
-      w.int32(386, mipMaxObjectiveActivityExponent_);
     }
     if (hasShareGlueClauses_) {
       w.bool(285, shareGlueClauses_);
@@ -10676,6 +10682,30 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasLnsMaxPresolveDeterministicLimit_) {
       w.dbl(379, lnsMaxPresolveDeterministicLimit_);
+    }
+    if (hasAddFlowPathCuts_) {
+      w.bool(380, addFlowPathCuts_);
+    }
+    if (hasLbTreeSearchNumInitialRestarts_) {
+      w.int32(381, lbTreeSearchNumInitialRestarts_);
+    }
+    if (hasLbTreeSearchNumDives_) {
+      w.int32(382, lbTreeSearchNumDives_);
+    }
+    if (hasLbTreeSearchUseResolution_) {
+      w.bool(383, lbTreeSearchUseResolution_);
+    }
+    if (hasMinCutRoundsAtLevelZero_) {
+      w.int32(384, minCutRoundsAtLevelZero_);
+    }
+    if (hasLpBranchingHalvingMinDomainSize_) {
+      w.int64(385, lpBranchingHalvingMinDomainSize_);
+    }
+    if (hasMipMaxObjectiveActivityExponent_) {
+      w.int32(386, mipMaxObjectiveActivityExponent_);
+    }
+    if (hasIsPrimalLpWorker_) {
+      w.bool(387, isPrimalLpWorker_);
     }
     if (hasFeasibilityJumpIgnoreRedundantConstraints_) {
       w.bool(715, feasibilityJumpIgnoreRedundantConstraints_);
@@ -11702,6 +11732,9 @@ public class SatParameters implements ProtoMessage {
       }
       if (other.hasUseTightUpperImpliedBoundsInCuts_) {
         setUseTightUpperImpliedBoundsInCuts(other.useTightUpperImpliedBoundsInCuts_);
+      }
+      if (other.hasIsPrimalLpWorker_) {
+        setIsPrimalLpWorker(other.isPrimalLpWorker_);
       }
       if (other.hasSharedTreeWorkerMinDtimeBeforeSync_) {
         setSharedTreeWorkerMinDtimeBeforeSync(other.sharedTreeWorkerMinDtimeBeforeSync_);
@@ -12800,6 +12833,9 @@ public class SatParameters implements ProtoMessage {
             break;
           case 3008:
             setUseTightUpperImpliedBoundsInCuts(r.varint() != 0);
+            break;
+          case 3096:
+            setIsPrimalLpWorker(r.varint() != 0);
             break;
           case 3017:
             setSharedTreeWorkerMinDtimeBeforeSync(r.dbl());
@@ -15358,6 +15394,14 @@ public class SatParameters implements ProtoMessage {
             }
             t.consume(":");
             setUseTightUpperImpliedBoundsInCuts(t.bool());
+            break;
+          }
+          case "is_primal_lp_worker": {
+            if (strict && hasIsPrimalLpWorker_) {
+              throw ProtoWire.duplicate(t, "is_primal_lp_worker");
+            }
+            t.consume(":");
+            setIsPrimalLpWorker(t.bool());
             break;
           }
           case "shared_tree_worker_min_dtime_before_sync": {
@@ -20193,6 +20237,20 @@ public class SatParameters implements ProtoMessage {
     public Builder clearUseTightUpperImpliedBoundsInCuts() {
       useTightUpperImpliedBoundsInCuts_ = true;
       hasUseTightUpperImpliedBoundsInCuts_ = false;
+      return this;
+    }
+
+    /** Sets {@code is_primal_lp_worker}. */
+    public Builder setIsPrimalLpWorker(boolean value) {
+      isPrimalLpWorker_ = value;
+      hasIsPrimalLpWorker_ = true;
+      return this;
+    }
+
+    /** Resets {@code is_primal_lp_worker} to its default value. */
+    public Builder clearIsPrimalLpWorker() {
+      isPrimalLpWorker_ = false;
+      hasIsPrimalLpWorker_ = false;
       return this;
     }
 

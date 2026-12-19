@@ -31,6 +31,8 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.external.apfloat.ApfloatPolynomials;
 
 /** Try to solve a set of equations (i.e. <code>Equal[...]</code> expressions) numerically. */
 public class NSolve extends AbstractFunctionOptionEvaluator {
@@ -628,72 +630,27 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     final IExpr polynomial = polynomialAndVariable.first();
     final IExpr variable = polynomialAndVariable.second();
-    final Apcomplex[] a;
-    final Apcomplex[] z;
+    final IAST coefficients;
+    final IASTAppendable machineValues = F.ListAlloc(machineRoots.argSize());
     try {
-      IAST list = new org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing(
+      coefficients = new org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing(
           F.list(variable)).create(polynomial).coefficientList();
-      final int degree = list.argSize() - 1;
-      if (degree < 2) {
-        return F.NIL;
-      }
-      a = new Apcomplex[degree + 1];
-      for (int i = 1; i < list.size(); i++) {
-        // the exact rational coefficients, rounded to the working precision without the engine,
-        // whose numeric precision would leak into the rest of the evaluation
-        IExpr coefficient = list.get(i);
-        if (!coefficient.isRational()) {
-          return F.NIL;
-        }
-        IRational q = (IRational) coefficient;
-        a[i - 1] = new Apfloat(q.numerator().toBigNumerator(), ROOT_PRECISION)
-            .divide(new Apfloat(q.denominator().toBigNumerator(), ROOT_PRECISION));
-      }
-      if (isZero(a[degree])) {
-        return F.NIL;
-      }
-      // the polynomial is square free here: fewer machine roots than its degree lost some, and
-      // the iteration starts on a circle instead
-      z = machineRoots.argSize() == degree ? new Apcomplex[degree] : null;
-      for (int i = 0; z != null && i < degree; i++) {
-        IExpr solution = machineRoots.getAt(i + 1);
-        if (!solution.isList1() || !solution.first().isRuleAST()
-            || !solution.first().second().isNumber()) {
-          return F.NIL;
-        }
-        INumber root = (INumber) solution.first().second();
-        z[i] = new Apcomplex(new Apfloat(root.reDoubleValue(), ROOT_PRECISION),
-            new Apfloat(root.imDoubleValue(), ROOT_PRECISION));
-      }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
-    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ROOT_PRECISION);
-    boolean accurate = z != null;
-    for (int i = 0; accurate && i < z.length; i++) {
-      final Apcomplex root = z[i];
-      Apcomplex[] value = valueWithDerivative(a, root, h);
-      if (isZero(value[0])) {
-        continue;
+    for (int i = 1; i < machineRoots.size(); i++) {
+      IExpr solution = machineRoots.get(i);
+      if (!solution.isList1() || !solution.first().isRuleAST()
+          || !solution.first().second().isNumber()) {
+        return F.NIL;
       }
-      if (isZero(value[1]) || !(h.abs(h.divide(value[0], value[1]))
-          .doubleValue() <= ROOT_TOLERANCE * Math.max(1.0, h.abs(root).doubleValue()))) {
-        accurate = false;
-        break;
-      }
+      machineValues.append(solution.first().second());
     }
-    if (accurate) {
-      return F.NIL;
-    }
-    // a polynomial of a high degree whose condition is far beyond the working precision doesn't
-    // converge: the machine roots are kept
-    final Apcomplex[] start = z;
     // fromStart[0]: the roots belong to the machine roots of the same index
     final boolean[] fromStart = new boolean[1];
-    Apcomplex[] roots = TimeLimits.call(engine,
-        () -> aberthRoots(a, start, a.length - 1, h, fromStart, engine), REFINEMENT_MILLIS,
-        () -> null);
+    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ROOT_PRECISION);
+    Apcomplex[] roots = refinedRoots(coefficients, machineValues, fromStart, engine);
     if (roots == null) {
       return F.NIL;
     }
@@ -701,7 +658,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     for (int i = 0; i < roots.length; i++) {
       final double re = roots[i].real().doubleValue();
       final double im = roots[i].imag().doubleValue();
-      final IExpr value = isRealRoot(roots, i, h) ? F.num(re) : F.complexNum(re, im);
+      final IExpr value = ApfloatPolynomials.isRealRoot(roots, i, h) ? F.num(re) : F.complexNum(re, im);
       result.append(F.list(F.Rule(variable, value)));
     }
     // refined machine roots keep the order of the machine root finder, like accurate ones
@@ -709,44 +666,103 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * Test if <code>roots[i]</code> is a real root of a polynomial with real coefficients: its
-   * imaginary part is tiny, and no other root is close to its conjugate - the roots which aren't
-   * real come in conjugate pairs, while a real root has only the noise of the working precision.
+   * The machine roots <code>machineValues</code> of the square free polynomial with the rational
+   * coefficients <code>coefficients</code> (of <code>x^0, x^1, ...</code>), refined if one of
+   * them is off, see {@link #refinedRoots(IAST, IAST, boolean[], EvalEngine)}.
+   *
+   * @return {@link F#NIL} if the machine roots are accurate or can't be refined
    */
-  private static boolean isRealRoot(Apcomplex[] roots, int i, FixedPrecisionApfloatHelper h) {
-    final double im = Math.abs(roots[i].imag().doubleValue());
-    if (im == 0.0) {
-      return true;
+  public static @AllowNIL IAST refinedRootValues(IAST coefficients, IAST machineValues,
+      EvalEngine engine) {
+    Apcomplex[] roots = refinedRoots(coefficients, machineValues, new boolean[1], engine);
+    if (roots == null) {
+      return F.NIL;
     }
-    if (!(im <= 1.0e-20 * Math.max(1.0, h.abs(roots[i]).doubleValue()))) {
-      return false;
+    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ROOT_PRECISION);
+    IASTAppendable result = F.ListAlloc(roots.length);
+    for (int i = 0; i < roots.length; i++) {
+      final double re = roots[i].real().doubleValue();
+      final double im = roots[i].imag().doubleValue();
+      result.append(
+          ApfloatPolynomials.isRealRoot(roots, i, h) ? F.num(re) : F.complexNum(re, im));
     }
-    final Apcomplex conjugate = roots[i].conj();
-    for (int j = 0; j < roots.length; j++) {
-      if (j != i && h.abs(h.subtract(roots[j], conjugate)).doubleValue() < im) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static boolean isZero(Apcomplex z) {
-    return z.real().signum() == 0 && z.imag().signum() == 0;
+    return result;
   }
 
   /**
-   * The value and the derivative of the polynomial <code>a[0] + a[1]*z + ... + a[n]*z^n</code> at
-   * <code>z</code> by Horner's scheme.
+   * The roots of the polynomial with the rational coefficients <code>coefficients</code> (of
+   * <code>x^0, x^1, ...</code>), found again in {@link #ROOT_PRECISION} digits if one of the
+   * machine roots <code>machineValues</code> is off, see
+   * {@link #accurateExactPolynomialRoots(SolveOptions, IAST, IExpr, EvalEngine)}. The polynomial
+   * must be square free.
+   *
+   * @param fromStart receives at index 0 whether the roots belong to the machine roots of the same
+   *        index
+   * @return <code>null</code> if the machine roots are accurate, the coefficients aren't rational or
+   *         the iteration doesn't converge
    */
-  private static Apcomplex[] valueWithDerivative(Apcomplex[] a, Apcomplex z,
-      FixedPrecisionApfloatHelper h) {
-    Apcomplex value = a[a.length - 1];
-    Apcomplex derivative = Apcomplex.ZERO;
-    for (int k = a.length - 2; k >= 0; k--) {
-      derivative = h.add(h.multiply(derivative, z), value);
-      value = h.add(h.multiply(value, z), a[k]);
+  public static Apcomplex[] refinedRoots(IAST coefficients, IAST machineValues,
+      boolean[] fromStart, EvalEngine engine) {
+    final Apcomplex[] a;
+    final Apcomplex[] z;
+    try {
+      final int degree = coefficients.argSize() - 1;
+      if (degree < 2) {
+        return null;
+      }
+      a = new Apcomplex[degree + 1];
+      for (int i = 1; i < coefficients.size(); i++) {
+        // the exact rational coefficients, rounded to the working precision without the engine,
+        // whose numeric precision would leak into the rest of the evaluation
+        IExpr coefficient = coefficients.get(i);
+        if (!coefficient.isRational()) {
+          return null;
+        }
+        IRational q = (IRational) coefficient;
+        a[i - 1] = new Apfloat(q.numerator().toBigNumerator(), ROOT_PRECISION)
+            .divide(new Apfloat(q.denominator().toBigNumerator(), ROOT_PRECISION));
+      }
+      if (ApfloatNumbers.isZeroValue(a[degree])) {
+        return null;
+      }
+      // fewer machine roots than the degree lost some: the iteration starts on a circle instead
+      z = machineValues.argSize() == degree ? new Apcomplex[degree] : null;
+      for (int i = 0; z != null && i < degree; i++) {
+        IExpr value = machineValues.get(i + 1);
+        if (!value.isNumber()) {
+          return null;
+        }
+        INumber root = (INumber) value;
+        z[i] = new Apcomplex(new Apfloat(root.reDoubleValue(), ROOT_PRECISION),
+            new Apfloat(root.imDoubleValue(), ROOT_PRECISION));
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return null;
     }
-    return new Apcomplex[] {value, derivative};
+    final FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ROOT_PRECISION);
+    boolean accurate = z != null;
+    for (int i = 0; accurate && i < z.length; i++) {
+      final Apcomplex root = z[i];
+      Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, root, h);
+      if (ApfloatNumbers.isZeroValue(value[0])) {
+        continue;
+      }
+      if (ApfloatNumbers.isZeroValue(value[1]) || !(h.abs(h.divide(value[0], value[1]))
+          .doubleValue() <= ROOT_TOLERANCE * Math.max(1.0, h.abs(root).doubleValue()))) {
+        accurate = false;
+        break;
+      }
+    }
+    if (accurate) {
+      return null;
+    }
+    // a polynomial of a high degree whose condition is far beyond the working precision doesn't
+    // converge: the machine roots are kept
+    final Apcomplex[] start = z;
+    return TimeLimits.call(engine,
+        () -> aberthRoots(a, start, a.length - 1, h, fromStart, engine), REFINEMENT_MILLIS,
+        () -> null);
   }
 
   /**
@@ -809,11 +825,11 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       engine.checkTimeLimit();
       boolean converged = true;
       for (int i = 0; i < degree; i++) {
-        Apcomplex[] value = valueWithDerivative(a, z[i], h);
-        if (isZero(value[0])) {
+        Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, z[i], h);
+        if (ApfloatNumbers.isZeroValue(value[0])) {
           continue;
         }
-        if (isZero(value[1])) {
+        if (ApfloatNumbers.isZeroValue(value[1])) {
           return null;
         }
         Apcomplex ratio = h.divide(value[0], value[1]);
@@ -821,14 +837,14 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
         for (int j = 0; j < degree; j++) {
           if (j != i) {
             Apcomplex difference = h.subtract(z[i], z[j]);
-            if (isZero(difference)) {
+            if (ApfloatNumbers.isZeroValue(difference)) {
               return null;
             }
             sum = h.add(sum, h.divide(Apcomplex.ONE, difference));
           }
         }
         Apcomplex denominator = h.subtract(Apcomplex.ONE, h.multiply(ratio, sum));
-        if (isZero(denominator)) {
+        if (ApfloatNumbers.isZeroValue(denominator)) {
           return null;
         }
         Apcomplex step = h.divide(ratio, denominator);

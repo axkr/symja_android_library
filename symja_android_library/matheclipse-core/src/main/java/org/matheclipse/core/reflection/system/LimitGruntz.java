@@ -1386,6 +1386,13 @@ public class LimitGruntz {
       return F.NIL;
     }
 
+    // 0^g(x) has no growth class: Exp(g*Log(0)) is Exp(-Infinity*g), whose sign of g decides
+    // between 0 and ComplexInfinity; the power limit decides it from the real part of g
+    if (expr.has(e -> e.isPower() && e.base().isZero() && !e.exponent().isFree(variable, true),
+        true)) {
+      return F.NIL;
+    }
+
     // A piecewise-constant head has to be refused for a related reason: its derivative is zero, so
     // the Taylor expansion collapses to the value AT the point and the algorithm would report a
     // jump's midpoint value as the limit (UnitBox at 1/2 came back as 1 from both sides).

@@ -199,6 +199,20 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       return simpleResult;
     }
 
+    // ---- A rational function which isn't written as one fraction ----
+    // e.g. s*(8*s^2/(1+s^2)^3-2/(1+s^2)^2), the form LaplaceTransform returns for t^2*Cos(t):
+    // Numerator, Denominator and Apart don't combine the inner sum, Together does.
+    if (!isRationalFunction(f, s, engine)) {
+      IExpr together = engine.evaluate(F.Together(f));
+      if (!together.equals(f) && isRationalFunction(together, s, engine)) {
+        IExpr result = engine.evaluate(F.InverseLaplaceTransform(together, s, t));
+        // an unevaluated transform keeps the input as it was written
+        if (result.isFree(S.InverseLaplaceTransform)) {
+          return result;
+        }
+      }
+    }
+
     return F.NIL;
   }
 

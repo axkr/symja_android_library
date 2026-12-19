@@ -67,78 +67,199 @@ public class RootsFunctions {
     }
   }
 
-  /** Determine complex root intervals of a univariate polynomial */
+  /**
+   * The isolating intervals of the roots of univariate polynomials with rational coefficients:
+   * <code>RootIntervals(poly)</code> or <code>RootIntervals({poly1, poly2, ...})</code> gives
+   * <code>{intervals, polynomials}</code>, with an interval <code>{a, b}</code> of rational end
+   * points for every distinct real root and the positions of the polynomials having that root.
+   * Two intervals share at most an end point, which is no root; <code>{r, r}</code> is a rational
+   * root <code>r</code> itself.
+   * <code>RootIntervals(poly, Complexes)</code> gives rectangles
+   * <code>{lowerLeft, upperRight}</code> for all complex roots.
+   */
   private static class RootIntervals extends AbstractFunctionEvaluator {
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
-      return croots(ast.arg1(), false, engine);
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.isAST2() && ast.arg2() != S.Complexes) {
+        return F.NIL;
+      }
+      final IExpr arg1 = ast.arg1();
+      final IAST polynomials = arg1.isList() ? (IAST) arg1 : F.list(arg1);
+      VariablesSet eVar = new VariablesSet(polynomials);
+      if (polynomials.isEmpty() || !eVar.isSize(1) || !eVar.getVarList().arg1().isSymbol()
+          || polynomials.exists(IExpr::isZero)) {
+        // `1` is not a univariate polynomial with rational number coefficients
+        return Errors.printMessage(S.RootIntervals, "nupr", F.List(arg1), engine);
+      }
+      final IAST expanded = polynomials.map(p -> F.evalExpandAll(p, engine), 1);
+      try {
+        IAST result = ast.isAST2() ? complexIntervals(expanded, eVar.getVarList())
+            : realIntervals(expanded, (ISymbol) eVar.getVarList().arg1(), engine);
+        if (result.isPresent()) {
+          return result;
+        }
+      } catch (IllegalArgumentException | InvalidBoundaryException | JASConversionException e) {
+        //
+      }
+      // `1` is not a univariate polynomial with rational number coefficients
+      return Errors.printMessage(S.RootIntervals, "nupr", F.List(arg1), engine);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_1;
+      return ARGS_1_2;
     }
 
     /**
-     * Complex numeric roots intervals.
-     *
-     * @param arg
-     * @param numeric if <code>true</code> create a numerically evaluated result. Otherwise return a
-     *        symbolic result.
+     * The real roots, isolated for the square-free part of the product of the polynomials: an
+     * interval holds exactly one of its roots and no end point is one, so a polynomial has the
+     * root of an interval if its square-free part changes sign between the end points.
      */
-    public static @AllowNIL IAST croots(final IExpr arg, boolean numeric, EvalEngine engine) {
+    private static @AllowNIL IAST realIntervals(IAST polynomials, ISymbol variable,
+        EvalEngine engine) {
+      java.math.BigInteger[][] parts = new java.math.BigInteger[polynomials.argSize()][];
+      for (int j = 0; j < parts.length; j++) {
+        parts[j] = squareFreeIntegerCoefficients(polynomials.get(j + 1), variable, null, engine);
+        if (parts[j] == null) {
+          return F.NIL;
+        }
+      }
+      IExpr product = engine.evaluate(F.Expand(polynomials.setAtCopy(0, S.Times)));
+      java.math.BigInteger[] squareFree =
+          squareFreeIntegerCoefficients(product, variable, null, engine);
+      if (squareFree == null) {
+        return F.NIL;
+      }
+      List<RealRootIsolation.RootInterval> roots = RealRootIsolation.isolate(squareFree);
+      if (roots == null) {
+        return F.NIL;
+      }
+      IASTAppendable intervals = F.ListAlloc(roots.size());
+      IASTAppendable members = F.ListAlloc(roots.size());
+      for (RealRootIsolation.RootInterval root : roots) {
+        final java.math.BigInteger lower = root.lowerNumerator();
+        final java.math.BigInteger upper = root.upperNumerator();
+        final java.math.BigInteger denominator = root.denominator();
+        intervals.append(F.list(F.QQ(lower, denominator), F.QQ(upper, denominator)));
+        IASTAppendable having = F.ListAlloc(parts.length);
+        for (int j = 0; j < parts.length; j++) {
+          int signLower = signAt(parts[j], lower, denominator);
+          if (root.isExact() ? signLower == 0
+              : signLower * signAt(parts[j], upper, denominator) < 0) {
+            having.append(F.ZZ(j + 1));
+          }
+        }
+        members.append(having);
+      }
+      return F.list(intervals, members);
+    }
 
+    /**
+     * The sign of the polynomial with the coefficient of <code>x^i</code> at index <code>i</code>
+     * at <code>numerator/denominator</code>, with a positive <code>denominator</code>.
+     */
+    private static int signAt(java.math.BigInteger[] coefficients, java.math.BigInteger numerator,
+        java.math.BigInteger denominator) {
+      // Horner's scheme for the value times denominator^degree
+      final int degree = coefficients.length - 1;
+      java.math.BigInteger value = coefficients[degree];
+      java.math.BigInteger power = java.math.BigInteger.ONE;
+      for (int i = degree - 1; i >= 0; i--) {
+        power = power.multiply(denominator);
+        value = value.multiply(numerator).add(coefficients[i].multiply(power));
+      }
+      return value.signum();
+    }
+
+    /**
+     * The complex roots, isolated in rectangles for the square-free part of the product of the
+     * polynomials; a polynomial has the root of a rectangle if it has a root in it.
+     */
+    private static @AllowNIL IAST complexIntervals(IAST polynomials, IAST variables)
+        throws InvalidBoundaryException {
+      ComplexRing<BigRational> cfac = new ComplexRing<BigRational>(new BigRational(1));
+      ComplexRootsAbstract<BigRational> cr = new ComplexRootsSturm<BigRational>(cfac);
+      JASConvert<Complex<BigRational>> jas =
+          new JASConvert<Complex<BigRational>>(variables, cfac);
+      Squarefree<Complex<BigRational>> squarefreeEngine =
+          SquarefreeFactory.<Complex<BigRational>>getImplementation(cfac);
+      List<GenPolynomial<Complex<BigRational>>> parts =
+          new java.util.ArrayList<GenPolynomial<Complex<BigRational>>>();
+      GenPolynomial<Complex<BigRational>> product = null;
+      for (IExpr polynomial : polynomials) {
+        GenPolynomial<Complex<BigRational>> poly = jas.numericExpr2JAS(polynomial);
+        if (poly == null) {
+          return F.NIL;
+        }
+        parts.add(squarefreeEngine.squarefreePart(poly));
+        product = product == null ? poly : product.multiply(poly);
+      }
+      product = squarefreeEngine.squarefreePart(product);
+      final BigRational len = new BigRational(1, 100000L);
+      List<IAST[]> roots = new java.util.ArrayList<IAST[]>();
+      List<double[]> centers = new java.util.ArrayList<double[]>();
+      for (Rectangle<BigRational> root : cr.complexRoots(product)) {
+        Rectangle<BigRational> refine = cr.complexRootRefinement(root, product, len);
+        IASTAppendable having = F.ListAlloc(parts.size());
+        for (int j = 0; j < parts.size(); j++) {
+          if (!parts.get(j).isConstant() && cr.complexRootCount(refine, parts.get(j)) > 0) {
+            having.append(F.ZZ(j + 1));
+          }
+        }
+        roots.add(new IAST[] {F.list(JASConvert.jas2Complex(refine.getSW()),
+            JASConvert.jas2Complex(refine.getNE())), having});
+        Complex<BigRational> center = refine.getCenter();
+        centers.add(new double[] {center.getRe().doubleValue(), center.getIm().doubleValue()});
+      }
+      // in increasing order of the real parts, then of the imaginary parts
+      Integer[] order = new Integer[roots.size()];
+      for (int i = 0; i < order.length; i++) {
+        order[i] = i;
+      }
+      java.util.Arrays.sort(order, (a, b) -> {
+        int c = Double.compare(centers.get(a)[0], centers.get(b)[0]);
+        return c != 0 ? c : Double.compare(centers.get(a)[1], centers.get(b)[1]);
+      });
+      IASTAppendable rectangles = F.ListAlloc(order.length);
+      IASTAppendable members = F.ListAlloc(order.length);
+      for (int i : order) {
+        rectangles.append(roots.get(i)[0]);
+        members.append(roots.get(i)[1]);
+      }
+      return F.list(rectangles, members);
+    }
+
+    /**
+     * The complex roots of a univariate polynomial as numbers, the centers of their refined
+     * isolating rectangles.
+     *
+     * @return {@link F#NIL} if <code>arg</code> is no univariate polynomial whose coefficients can
+     *         be converted
+     */
+    public static @AllowNIL IAST croots(final IExpr arg, EvalEngine engine) {
       try {
         VariablesSet eVar = new VariablesSet(arg);
         if (!eVar.isSize(1)) {
-          if (numeric) {
-            // the numeric roots are a step of Solve and NRoots, which try other ways
-            return F.NIL;
-          }
-          // `1` is not a univariate polynomial with rational number coefficients
-          return Errors.printMessage(S.RootIntervals, "nupr", F.List(arg), engine);
+          // the numeric roots are a step of Solve and NRoots, which try other ways
+          return F.NIL;
         }
         IExpr expr = F.evalExpandAll(arg);
-        // ASTRange r = new ASTRange(eVar.getVarList(), 1);
-        // List<IExpr> varList = r;
-        // List<IExpr> varList = eVar.getVarList().copyTo();
-
         ComplexRing<BigRational> cfac = new ComplexRing<BigRational>(new BigRational(1));
         ComplexRootsAbstract<BigRational> cr = new ComplexRootsSturm<BigRational>(cfac);
-
         JASConvert<Complex<BigRational>> jas =
             new JASConvert<Complex<BigRational>>(eVar.getVarList(), cfac);
         GenPolynomial<Complex<BigRational>> poly = jas.numericExpr2JAS(expr);
-
         if (poly != null) {
           Squarefree<Complex<BigRational>> squarefreeEngine =
               SquarefreeFactory.<Complex<BigRational>>getImplementation(cfac);
           poly = squarefreeEngine.squarefreePart(poly);
-
           List<Rectangle<BigRational>> roots = cr.complexRoots(poly);
-
           BigRational len = new BigRational(1, 100000L);
-
           IASTAppendable resultList = F.ListAlloc(roots.size());
-
-          if (numeric) {
-            for (Rectangle<BigRational> root : roots) {
-              Rectangle<BigRational> refine = cr.complexRootRefinement(root, poly, len);
-              resultList.append(chopRoot(JASConvert.jas2Numeric(refine.getCenter(), 0.0)));
-            }
-          } else {
-            IASTAppendable rectangleList;
-            for (Rectangle<BigRational> root : roots) {
-              rectangleList = F.ListAlloc(4);
-
-              Rectangle<BigRational> refine = cr.complexRootRefinement(root, poly, len);
-              rectangleList.append(JASConvert.jas2Complex(refine.getNW()));
-              rectangleList.append(JASConvert.jas2Complex(refine.getSW()));
-              rectangleList.append(JASConvert.jas2Complex(refine.getSE()));
-              rectangleList.append(JASConvert.jas2Complex(refine.getNE()));
-              resultList.append(rectangleList);
-            }
+          for (Rectangle<BigRational> root : roots) {
+            Rectangle<BigRational> refine = cr.complexRootRefinement(root, poly, len);
+            resultList.append(chopRoot(JASConvert.jas2Numeric(refine.getCenter(), 0.0)));
           }
           EvalAttributes.sort(resultList);
           return resultList;
@@ -146,12 +267,8 @@ public class RootsFunctions {
       } catch (IllegalArgumentException | InvalidBoundaryException | JASConversionException e) {
         //
       }
-      if (numeric) {
-        // a variable like f(2) or a coefficient which isn't converted: the callers try other ways
-        return F.NIL;
-      }
-      // Illegal arguments: \"`1`\" in `2`
-      return Errors.printMessage(S.RootIntervals, "argillegal", F.List(arg), engine);
+      // a variable like f(2) or a coefficient which isn't converted: the callers try other ways
+      return F.NIL;
     }
   }
 
@@ -571,7 +688,7 @@ public class RootsFunctions {
 
   private static IAST rootsOfVariable(final IExpr expr, final IExpr denom) {
 
-    IAST resultList = RootIntervals.croots(expr, true, EvalEngine.get());
+    IAST resultList = RootIntervals.croots(expr, EvalEngine.get());
     if (resultList.isPresent()) {
       // IAST result = F.list();
       // if (resultList.size() > 0) {

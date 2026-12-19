@@ -96,6 +96,7 @@ public class IsotopeDataFunctionsTest extends AbstractTestCase {
             + "EntityProperty(Isotope,DaughterNuclides),EntityProperty(Isotope,DecayModes),"
             + "EntityProperty(Isotope,HalfLife),EntityProperty(Isotope,IsotopeAbundance),"
             + "EntityProperty(Isotope,Lifetime),EntityProperty(Isotope,MassNumber),"
+            + "EntityProperty(Isotope,Name),"
             + "EntityProperty(Isotope,NeutronNumber),EntityProperty(Isotope,StandardName),"
             + "EntityProperty(Isotope,Symbol)}");
     check("IsotopeData(Entity(\"Isotope\", \"Carbon12\"), \"AtomicMass\")", //
@@ -108,6 +109,12 @@ public class IsotopeDataFunctionsTest extends AbstractTestCase {
         "6");
     check("IsotopeData(Entity(\"Isotope\", \"Carbon12\"), \"StandardName\")", //
         "Carbon12");
+    check("IsotopeData(Entity(\"Isotope\", \"Oxygen18\"), \"Name\")", //
+        "oxygen-18");
+    check("Map(IsotopeData(#, \"Name\") &, {\"H1\", \"H2\", \"Hydrogen3\", \"He3\"})", //
+        "{protium,deuterium,tritium,helium-3}");
+    check("IsotopeData(\"U235\", \"Name\")", //
+        "uranium-235");
     // a percentage, and zero rather than missing for a nuclide that does not occur in nature
     check("IsotopeData(Entity(\"Isotope\", \"Carbon12\"), \"IsotopeAbundance\")", //
         "Quantity(98.93,\"Percent\")");

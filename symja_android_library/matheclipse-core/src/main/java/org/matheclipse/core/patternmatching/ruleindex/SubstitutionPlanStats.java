@@ -2,6 +2,7 @@ package org.matheclipse.core.patternmatching.ruleindex;
 
 import java.util.concurrent.atomic.AtomicLong;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
@@ -104,7 +105,7 @@ public final class SubstitutionPlanStats {
       MISMATCHED.incrementAndGet();
       if (firstMismatch == null) {
         firstMismatch = "plan:    " + planResult + "\n  generic: " + genericResult;
-        System.err.println("SubstitutionPlan produced a different result!\n  " + firstMismatch);
+        EvalEngine.get().getErrorPrintStream().println("SubstitutionPlan produced a different result!\n  " + firstMismatch);
       }
     }
   }

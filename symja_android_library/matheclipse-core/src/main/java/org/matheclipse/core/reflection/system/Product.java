@@ -247,6 +247,14 @@ public class Product extends ListFunctions.Table implements ProductRules {
             final IExpr to = iterator.getUpperLimit();
 
             if (to.isInfinity() && preevaledProduct.isAST2()) {
+              if (from.isInteger()) {
+                // an Euler product of a rational function of Prime(k)
+                IExpr zetaForm = org.matheclipse.core.numerics.series.EulerProduct
+                    .zetaProduct(arg1, var, from.toLongDefault(), engine);
+                if (zetaForm.isPresent()) {
+                  return zetaForm;
+                }
+              }
               IExpr qForm = qPochhammerProduct(arg1, var, from, F.NIL, engine);
               if (qForm.isPresent()) {
                 return qForm;
@@ -726,6 +734,19 @@ public class Product extends ListFunctions.Table implements ProductRules {
     if (upper.isNIL() ? !from.isInteger() : !from.isFree(k) || !upper.isFree(k)) {
       return F.NIL;
     }
+    if (term.isTimes()) {
+      // a product of such factors is the product of their q-products, each of them converges
+      IAST times = (IAST) term;
+      IASTAppendable result = F.TimesAlloc(times.argSize());
+      for (int i = 1; i <= times.argSize(); i++) {
+        IExpr factor = qPochhammerProduct(times.get(i), k, from, upper, engine);
+        if (factor.isNIL()) {
+          return F.NIL;
+        }
+        result.append(factor);
+      }
+      return engine.evaluate(result);
+    }
     IExpr base = term;
     IExpr exponent = F.C1;
     if (term.isPower() && term.exponent().isInteger()) {
@@ -747,8 +768,16 @@ public class Product extends ListFunctions.Table implements ProductRules {
       return F.NIL;
     }
     IExpr a = engine.evaluate(F.Negate(F.subst(m, k, from)));
+    if (a.isOne() && upper.isNIL()) {
+      // the first factor 1 + m(from) is 0
+      return F.C0;
+    }
     if (upper.isPresent()) {
       IExpr count = engine.evaluate(F.Plus(F.Subtract(upper, from), F.C1));
+      if (a.isOne() && count.isInteger() && count.isPositive()) {
+        // the first factor is 0; a symbolic count may be 0, the empty product is 1
+        return F.C0;
+      }
       return engine.evaluate(F.Power(F.ternaryAST3(S.QPochhammer, a, ratio, count), exponent));
     }
     if (ratio.isNumericFunction(true)

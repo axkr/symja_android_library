@@ -13,10 +13,10 @@
 package org.matheclipse.core.numerics.quickhull;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.PrintStream;
 import java.util.Iterator;
 import java.util.Vector;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -264,18 +264,6 @@ public class ConvexHull3D {
         he = he.next;
       } while (he != face.he0);
       faces.add(face);
-    }
-  }
-
-  private void printQhullErrors(Process proc) throws IOException {
-    boolean wrote = false;
-    InputStream es = proc.getErrorStream();
-    while (es.available() > 0) {
-      System.out.write(es.read());
-      wrote = true;
-    }
-    if (wrote) {
-      System.out.println("");
     }
   }
 
@@ -539,11 +527,11 @@ public class ConvexHull3D {
       throw new IllegalArgumentException("Input points appear to be coplanar");
     }
     if (debug) {
-      System.out.println("initial vertices:");
-      System.out.println(vtx[0].index + ": " + vtx[0].pnt);
-      System.out.println(vtx[1].index + ": " + vtx[1].pnt);
-      System.out.println(vtx[2].index + ": " + vtx[2].pnt);
-      System.out.println(vtx[3].index + ": " + vtx[3].pnt);
+      EvalEngine.get().getOutPrintStream().println("initial vertices:");
+      EvalEngine.get().getOutPrintStream().println(vtx[0].index + ": " + vtx[0].pnt);
+      EvalEngine.get().getOutPrintStream().println(vtx[1].index + ": " + vtx[1].pnt);
+      EvalEngine.get().getOutPrintStream().println(vtx[2].index + ": " + vtx[2].pnt);
+      EvalEngine.get().getOutPrintStream().println(vtx[3].index + ": " + vtx[3].pnt);
     }
     Face[] tris = new Face[4];
     if (vtx[3].pnt.dot(nrml).subtract(d0).isNegative()) {
@@ -803,11 +791,11 @@ public class ConvexHull3D {
       if (maxFace != null) {
         addPointToFace(vtx, maxFace);
         if (debug && vtx.index == findIndex) {
-          System.out.println(findIndex + " CLAIMED BY " + maxFace.getVertexString());
+          EvalEngine.get().getOutPrintStream().println(findIndex + " CLAIMED BY " + maxFace.getVertexString());
         }
       } else {
         if (debug && vtx.index == findIndex) {
-          System.out.println(findIndex + " DISCARDED");
+          EvalEngine.get().getOutPrintStream().println(findIndex + " DISCARDED");
         }
       }
     }
@@ -881,7 +869,7 @@ public class ConvexHull3D {
       }
       if (merge) {
         if (debug) {
-          System.out.println(
+          EvalEngine.get().getOutPrintStream().println(
               "  merging " + face.getVertexString() + "  and  " + oppFace.getVertexString());
         }
         int numd = face.mergeAdjacentFace(hedge, discardedFaces);
@@ -889,7 +877,7 @@ public class ConvexHull3D {
           deleteFacePoints(discardedFaces[i], face);
         }
         if (debug) {
-          System.out.println("  result: " + face.getVertexString());
+          EvalEngine.get().getOutPrintStream().println("  result: " + face.getVertexString());
         }
         return true;
       }
@@ -906,7 +894,7 @@ public class ConvexHull3D {
     deleteFacePoints(face, null);
     face.mark = Face.DELETED;
     if (debug) {
-      System.out.println("  visiting face " + face.getVertexString());
+      EvalEngine.get().getOutPrintStream().println("  visiting face " + face.getVertexString());
     }
     HalfEdge edge;
     if (edge0 == null) {
@@ -924,7 +912,7 @@ public class ConvexHull3D {
         } else {
           horizon.add(edge);
           if (debug) {
-            System.out.println("  adding horizon edge " + edge.getVertexString());
+            EvalEngine.get().getOutPrintStream().println("  adding horizon edge " + edge.getVertexString());
           }
         }
       }
@@ -947,7 +935,7 @@ public class ConvexHull3D {
       HalfEdge horizonHe = (HalfEdge) it.next();
       HalfEdge hedgeSide = addAdjoiningFace(eyeVtx, horizonHe);
       if (debug) {
-        System.out.println("new face: " + hedgeSide.face.getVertexString());
+        EvalEngine.get().getOutPrintStream().println("new face: " + hedgeSide.face.getVertexString());
       }
       if (hedgeSidePrev != null) {
         hedgeSide.next.setOpposite(hedgeSidePrev);
@@ -982,8 +970,8 @@ public class ConvexHull3D {
     horizon.clear();
     unclaimed.clear();
     if (debug) {
-      System.out.println("Adding point: " + eyeVtx.index);
-      System.out.println(" which is " + eyeVtx.face.distanceToPlane(eyeVtx.pnt) + " above face "
+      EvalEngine.get().getOutPrintStream().println("Adding point: " + eyeVtx.index);
+      EvalEngine.get().getOutPrintStream().println(" which is " + eyeVtx.face.distanceToPlane(eyeVtx.pnt) + " above face "
           + eyeVtx.face.getVertexString());
     }
     removePointFromFace(eyeVtx, eyeVtx.face);
@@ -1017,12 +1005,12 @@ public class ConvexHull3D {
       addPointToHull(eyeVtx);
       cnt++;
       if (debug) {
-        System.out.println("iteration " + cnt + " done");
+        EvalEngine.get().getOutPrintStream().println("iteration " + cnt + " done");
       }
     }
     reindexFacesAndVertices();
     if (debug) {
-      System.out.println("hull done");
+      EvalEngine.get().getOutPrintStream().println("hull done");
     }
   }
 
