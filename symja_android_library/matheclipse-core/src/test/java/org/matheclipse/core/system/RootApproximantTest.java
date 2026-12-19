@@ -33,8 +33,13 @@ public class RootApproximantTest extends ExprEvaluatorTestCase {
   public void testQuadratic() {
     check("RootApproximant({N(Sqrt(11)), N(3-Sqrt(6)), N((1+Sqrt(17))/2)})", //
         "{Sqrt(11),3-Sqrt(6),1/2+Sqrt(17)/2}");
-    check("RootApproximant(N((2719+Sqrt(5003))/4001))==(2719+Sqrt(5003))/4001", //
-        "True");
+    check("RootApproximant(N((27+Sqrt(503))/41))", //
+        "27/41+Sqrt(503)/41");
+    // the coefficients of the polynomial have more digits than a machine number
+    check("RootApproximant(N((2719+Sqrt(5003))/4001))", //
+        "0.697259");
+    check("RootApproximant(N((2719+Sqrt(5003))/4001,30))", //
+        "2719/4001+Sqrt(5003)/4001");
   }
 
   @Test
