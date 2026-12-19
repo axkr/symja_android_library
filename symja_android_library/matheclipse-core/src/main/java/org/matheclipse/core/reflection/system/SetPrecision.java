@@ -176,7 +176,8 @@ public class SetPrecision extends AbstractFunctionEvaluator {
         IExpr temp = setNumbers(arg, digits, accuracy, engine);
         if (temp != arg) {
           if (result.isNIL()) {
-            result = ast.copy();
+            // setAtCopy unpacks a packed vector, which holds nothing but machine numbers
+            result = i == 0 ? ast.copy() : ast.setAtCopy(i, temp);
           }
           result.set(i, temp);
         }
@@ -320,7 +321,8 @@ public class SetPrecision extends AbstractFunctionEvaluator {
         IExpr temp = replaceNumbers(arg, precisionOf);
         if (temp != arg) {
           if (result.isNIL()) {
-            result = ast.copy();
+            // setAtCopy unpacks a packed vector, which holds nothing but machine numbers
+            result = i == 0 ? ast.copy() : ast.setAtCopy(i, temp);
           }
           result.set(i, temp);
         }

@@ -766,6 +766,30 @@ public class D extends AbstractFunctionOptionEvaluator {
     return engine.evaluate(F.subst(closedForm, k, n));
   }
 
+  /**
+   * The derivative of <code>r(x) = Root(p(#, x)&amp;, k)</code> by implicit differentiation of
+   * <code>p(r(x), x) == 0</code>: <code>-p_x/p_t</code> at <code>t = r(x)</code>, where the root is
+   * simple.
+   *
+   * @return {@link F#NIL} if the index of the root depends on <code>x</code> or <code>p</code> has
+   *         no root variable
+   */
+  private static @AllowNIL IExpr dRoot(IAST root, IExpr x, EvalEngine engine) {
+    for (int i = 2; i < root.size(); i++) {
+      if (!root.get(i).isFree(x, true)) {
+        return F.NIL;
+      }
+    }
+    final ISymbol t = F.Dummy("t");
+    final IExpr p = engine.evaluate(F.unaryAST1(root.arg1(), t));
+    final IExpr pt = engine.evaluate(F.D(p, t));
+    if (pt.isZero()) {
+      return F.NIL;
+    }
+    final IExpr px = engine.evaluate(F.D(p, x));
+    return engine.evaluate(F.subst(F.Times(F.CN1, px, F.Power(pt, F.CN1)), t, root));
+  }
+
   private static IExpr binaryD(final IExpr functionOfX, IExpr x, final IAST ast,
       EvalEngine engine) {
     int[] dim = functionOfX.isPiecewise();
@@ -936,6 +960,15 @@ public class D extends AbstractFunctionOptionEvaluator {
           case ID.Boole:
             if (function.argSize() == 1) {
               return F.C0;
+            }
+            break;
+
+          case ID.Root:
+            if (function.argSize() >= 2 && function.arg1().isFunction()) {
+              IExpr rootD = dRoot(function, x, engine);
+              if (rootD.isPresent()) {
+                return engine.addEvaluatedTraceStep(ast, rootD, "RootRule");
+              }
             }
             break;
 

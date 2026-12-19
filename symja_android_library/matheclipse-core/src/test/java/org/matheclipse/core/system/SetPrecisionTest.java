@@ -151,4 +151,13 @@ public class SetPrecisionTest extends ExprEvaluatorTestCase {
     // the engine of this test is as it was
     assertFalse(EvalEngine.get().isNumericMode());
   }
+
+  /** A packed vector of machine numbers takes the numbers of a higher precision. */
+  @Test
+  public void testPackedVector() {
+    check("SetPrecision(RandomReal(1,5),20)//Map(Precision)", //
+        "{20,20,20,20,20}");
+    check("SetPrecision(Range(0.5,2.5,0.5),Infinity)", //
+        "{1/2,1,3/2,2,5/2}");
+  }
 }

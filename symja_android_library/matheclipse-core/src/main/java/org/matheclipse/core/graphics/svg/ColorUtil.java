@@ -208,6 +208,81 @@ public final class ColorUtil {
         fclamp(dbl(ast.arg3(), 0)), (float) a);
   }
 
+  /**
+   * The red, green and blue channels of a <code>Hue</code>, <code>CMYKColor</code>,
+   * <code>XYZColor</code>, <code>LABColor</code> or <code>LCHColor</code> with the precision of its
+   * arguments, where a {@link Color} keeps 8 bits. The opacity follows if the colour has one.
+   *
+   * @return <code>null</code> if <code>colour</code> is no such colour with real arguments
+   */
+  public static double[] rgbChannels(IExpr colour) {
+    if (!colour.isAST() || !colour.head().isBuiltInSymbol()) {
+      return null;
+    }
+    final IAST ast = unpackChannels((IAST) colour);
+    final int n = ast.argSize();
+    if (n == 0 || !ast.forAll(x -> x.isReal())) {
+      return null;
+    }
+    final double[] c = new double[n];
+    for (int i = 0; i < n; i++) {
+      c[i] = ast.get(i + 1).evalf();
+    }
+    final double[] rgb;
+    final int alpha;
+    switch (((IBuiltInSymbol) ast.head()).ordinal()) {
+      case ID.Hue:
+        rgb = hsbToRgb(c[0], n > 1 ? clamp01(c[1]) : 1.0, n > 2 ? clamp01(c[2]) : 1.0);
+        alpha = 3;
+        break;
+      case ID.CMYKColor:
+        if (n < 3) {
+          return null;
+        }
+        rgb = cmykToRgb(c[0], c[1], c[2], n > 3 ? c[3] : 0.0);
+        alpha = 4;
+        break;
+      case ID.XYZColor:
+        if (n < 3) {
+          return null;
+        }
+        rgb = xyzToRgb(c[0], c[1], c[2]);
+        alpha = 3;
+        break;
+      case ID.LABColor:
+      case ID.LCHColor:
+        if (n < 3) {
+          return null;
+        }
+        final double[] lab = ast.isAST(S.LCHColor) ? lchToLab(c[0], c[1], c[2]) : c;
+        final double[] xyz = labToXyz(lab[0], lab[1], lab[2]);
+        rgb = xyzToRgb(xyz[0], xyz[1], xyz[2]);
+        alpha = 3;
+        break;
+      default:
+        return null;
+    }
+    return n > alpha ? new double[] {rgb[0], rgb[1], rgb[2], clamp01(c[alpha])} : rgb;
+  }
+
+  /** Hue in turns, saturation and brightness to red, green and blue. */
+  private static double[] hsbToRgb(double h, double s, double b) {
+    final double sector = (h - Math.floor(h)) * 6.0;
+    final double[] rgb = new double[3];
+    for (int i = 0; i < 3; i++) {
+      // red is full around the sector 0, green around 2, blue around 4
+      final double distance = Math.abs(sector - 2.0 * i);
+      final double away = Math.min(distance, 6.0 - distance);
+      rgb[i] = b * (1.0 - s * clamp01(away - 1.0));
+    }
+    return rgb;
+  }
+
+  private static double[] cmykToRgb(double c, double m, double y, double k) {
+    return new double[] {clamp01((1 - c) * (1 - k)), clamp01((1 - m) * (1 - k)),
+        clamp01((1 - y) * (1 - k))};
+  }
+
   private static Color parseHue(IAST ast) {
     if (ast.argSize() < 1) {
       return null;
@@ -239,8 +314,7 @@ public final class ColorUtil {
     // CMYKColor(c, m, y) has no black
     double k = ast.argSize() >= 4 ? dbl(ast.arg4(), 0) : 0.0;
     float a = ast.argSize() >= 5 ? fclamp(dbl(ast.get(5), 1)) : 1.0f;
-    return new Color(fclamp((1 - c) * (1 - k)), fclamp((1 - m) * (1 - k)),
-        fclamp((1 - y) * (1 - k)), a);
+    return rgbColor(cmykToRgb(c, m, y, k), a);
   }
 
   /**

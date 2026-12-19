@@ -18,11 +18,13 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.graphics.GraphicsOptions;
+import org.matheclipse.core.graphics.svg.ColorUtil;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMap;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
@@ -1482,8 +1484,8 @@ public class GraphicsFunctions {
   /**
    * <code>Lighter(colour, f)</code> - the colour blended with white by the fraction
    * <code>f</code>; <code>Darker(colour, f)</code> - blended with black. <code>f</code> is 1/3 if
-   * it is not given. A list of colours gives the list of the results, and a colour which is not
-   * an <code>RGBColor</code> is converted to one.
+   * it is not given and is limited to <code>0...1</code>. A list of colours gives the list of the
+   * results, and a colour which is not an <code>RGBColor</code> is converted to one.
    */
   private static class LighterDarker extends AbstractEvaluator {
     private final boolean lighter;
@@ -1497,6 +1499,11 @@ public class GraphicsFunctions {
       IExpr fraction = ast.isAST2() ? ast.arg2() : F.C1D3;
       if (!fraction.isReal()) {
         return F.NIL;
+      }
+      if (fraction.isNegative()) {
+        fraction = F.C0;
+      } else if (((IReal) fraction).isGT(F.C1)) {
+        fraction = F.C1;
       }
       return blend(ast.arg1(), fraction, engine);
     }
@@ -1514,21 +1521,9 @@ public class GraphicsFunctions {
         }
         return result;
       }
-      IAST rgb = F.NIL;
-      if (colour.isAST(S.RGBColor) && colour.argSize() >= 3 && colour.argSize() <= 4
-          && ((IAST) colour).forAll(x -> x.isReal())) {
-        rgb = (IAST) colour;
-      } else if (colour.isAST(S.GrayLevel) && colour.argSize() >= 1 && colour.first().isReal()) {
-        IExpr gray = colour.first();
-        rgb = colour.argSize() == 2 ? F.RGBColor(gray, gray, gray, colour.second())
-            : F.RGBColor(gray, gray, gray);
-      } else {
-        java.awt.Color parsed = org.matheclipse.core.graphics.svg.ColorUtil.parse(colour);
-        if (parsed == null || !colour.isAST()) {
-          return F.NIL;
-        }
-        rgb = F.RGBColor(F.num(parsed.getRed() / 255.0), F.num(parsed.getGreen() / 255.0),
-            F.num(parsed.getBlue() / 255.0));
+      final IAST rgb = toRGBColor(colour);
+      if (rgb.isNIL()) {
+        return F.NIL;
       }
       IASTAppendable result = F.ast(S.RGBColor, rgb.argSize());
       for (int i = 1; i <= 3; i++) {
@@ -1541,6 +1536,43 @@ public class GraphicsFunctions {
         result.append(rgb.arg4());
       }
       return result;
+    }
+
+    /** The colour as <code>RGBColor(r, g, b)</code> or <code>RGBColor(r, g, b, opacity)</code>. */
+    private static @AllowNIL IAST toRGBColor(IExpr colour) {
+      if (colour.isAST(S.RGBColor) && colour.argSize() >= 3 && colour.argSize() <= 4
+          && ((IAST) colour).forAll(x -> x.isReal())) {
+        return (IAST) colour;
+      }
+      if (colour.isAST(S.GrayLevel) && colour.argSize() >= 1 && colour.first().isReal()) {
+        IExpr gray = colour.first();
+        return colour.argSize() == 2 ? F.RGBColor(gray, gray, gray, colour.second())
+            : F.RGBColor(gray, gray, gray);
+      }
+      if (colour.isAST(S.Opacity, 3) && colour.first().isReal()) {
+        final IAST rgb = toRGBColor(colour.second());
+        return rgb.isNIL() ? F.NIL
+            : F.RGBColor(rgb.arg1(), rgb.arg2(), rgb.arg3(), colour.first());
+      }
+      double[] channels = ColorUtil.rgbChannels(colour);
+      if (channels == null) {
+        java.awt.Color parsed = ColorUtil.parse(colour);
+        if (parsed == null || !colour.isAST()) {
+          return F.NIL;
+        }
+        channels = new double[parsed.getAlpha() == 255 ? 3 : 4];
+        channels[0] = parsed.getRed() / 255.0;
+        channels[1] = parsed.getGreen() / 255.0;
+        channels[2] = parsed.getBlue() / 255.0;
+        if (channels.length == 4) {
+          channels[3] = parsed.getAlpha() / 255.0;
+        }
+      }
+      final IASTAppendable rgb = F.ast(S.RGBColor, channels.length);
+      for (double channel : channels) {
+        rgb.append(F.num(channel));
+      }
+      return rgb;
     }
 
     @Override

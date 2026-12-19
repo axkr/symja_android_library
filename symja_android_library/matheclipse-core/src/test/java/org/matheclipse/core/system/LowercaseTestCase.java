@@ -13361,6 +13361,16 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{0,0,0}");
     check("{Head(Darker(GrayLevel(0.5))), Lighter(Hue(0.5))[[1]] < 0.34}", //
         "{RGBColor,True}");
+    // the channels are not rounded to 8 bits, the opacity is kept
+    check("Round(10^9*List @@ Darker(CMYKColor(0.1, 0.3, 0.5, 0.2, 0.7), 1/2))", //
+        "{360000000,280000000,200000000,700000000}");
+    check("Round(10^9*List @@ Darker(Hue(0.45, 0.6, 0.9, 0.25), 1/2))", //
+        "{180000000,450000000,369000000,250000000}");
+    check("Darker(Opacity(1/4, Blue))", //
+        "RGBColor(0,0,2/3,1/4)");
+    // the fraction is limited to 0...1
+    check("{Lighter(Green, 3), Lighter(Green, -2), Darker(Green, 3), Darker(Green, -2)}", //
+        "{RGBColor(1,1,1),RGBColor(0,1,0),RGBColor(0,0,0),RGBColor(0,1,0)}");
   }
 
   @Test
@@ -37244,9 +37254,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "3.14159");
     check("RootApproximant(N(Pi,30))", //
         "3.14159265358979323846264338328");
-    // a degree which is too small finds nothing
+    // the rational number next to it, if the degree is too small
     check("RootApproximant(N(Sqrt(2)),1)", //
-        "1.41421");
+        "54608393/38613965");
 
     // listable
     check("RootApproximant({0.5,N(Sqrt(3))})", //
@@ -37256,8 +37266,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("RootApproximant(x)", //
         "RootApproximant(x)");
 
-    // RootApproximant: Positive machine-sized integer expected at position 2 in
-    // RootApproximant(1.5,0).
+    // RootApproximant: The degree 0 should be an integer between 1 and $MaxRootDegree.
     check("RootApproximant(1.5,0)", //
         "RootApproximant(1.5,0)");
   }

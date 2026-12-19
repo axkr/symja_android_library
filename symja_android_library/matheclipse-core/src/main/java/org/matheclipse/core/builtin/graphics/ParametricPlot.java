@@ -58,6 +58,12 @@ public class ParametricPlot extends Plot {
 
       if (isRegion) {
         IAST rangeList2 = (IAST) ast.arg3();
+        final IExpr plotPoints =
+            GraphicsOptions.optionValue(originalAST, S.PlotPoints, S.Automatic);
+        if (!isRegionPlotPoints(plotPoints)) {
+          // The value of the option PlotPoints -> `1` is not an integer >= 2.
+          return Errors.printMessage(S.ParametricPlot, "ppts", F.list(plotPoints), engine);
+        }
 
         // Generate GraphicsComplex for the region, and the mesh lines drawn over it. A region's mesh
         // is on unless it is switched off: lines of constant u and of constant v, mapped through
@@ -123,6 +129,18 @@ public class ParametricPlot extends Plot {
     return F.NIL;
   }
 
+  /** Automatic, a number of points, or one number for each of the two parameters. */
+  private static boolean isRegionPlotPoints(IExpr option) {
+    if (option.isList()) {
+      return option.argSize() <= 2 && ((IAST) option).forAll(n -> isPointCount(n));
+    }
+    return isPointCount(option);
+  }
+
+  private static boolean isPointCount(IExpr option) {
+    return !option.isNumber() || option.toIntDefault(0) >= 2;
+  }
+
   /**
    * Appends the region of one parametrisation <code>{fx, fy}</code> over the two parameter
    * ranges, in the plot style of the <code>index</code>-th function, and its mesh.
@@ -138,7 +156,10 @@ public class ParametricPlot extends Plot {
     IExpr graphicsComplex = parametricRegionToGraphicsComplex(function, rangeList1, rangeList2,
         graphicsOptions, engine,
         GraphicsOptions.optionValue(originalAST, S.RegionFunction, S.Automatic), meshOption,
-        meshLines, textured);
+        meshLines, textured,
+        org.matheclipse.core.builtin.graphics3d.Plot3DTools.plotPoints(
+            GraphicsOptions.optionValue(originalAST, S.PlotPoints, S.Automatic),
+            REGION_STEPS + 1));
 
     if (graphicsComplex.isNIL()) {
       return false;
@@ -190,7 +211,8 @@ public class ParametricPlot extends Plot {
    */
   private static IExpr parametricRegionToGraphicsComplex(IExpr functionOrListOfFunctions,
       final IAST rangeU, final IAST rangeV, GraphicsOptions graphicsOptions, EvalEngine engine,
-      IExpr regionFunction, IExpr meshOption, IASTAppendable meshLines, boolean textured) {
+      IExpr regionFunction, IExpr meshOption, IASTAppendable meshLines, boolean textured,
+      int[] plotPoints) {
 
     // 1. Validate Ranges
     if (!rangeU.arg1().isSymbol() || !rangeV.arg1().isSymbol()) {
@@ -234,19 +256,21 @@ public class ParametricPlot extends Plot {
     }
 
     // 3. Generate Vertices and Index Map
-    int steps = REGION_STEPS;
-    double uStep = (uMax - uMin) / steps;
-    double vStep = (vMax - vMin) / steps;
+    // PlotPoints -> n or {n1, n2}: the points along the first and the second parameter
+    final int uSteps = plotPoints[0] - 1;
+    final int vSteps = plotPoints[1] - 1;
+    double uStep = (uMax - uMin) / uSteps;
+    double vStep = (vMax - vMin) / vSteps;
 
     // Store all generated points (including failures as null/NIL to maintain grid)
-    IExpr[] rawGrid = new IExpr[(steps + 1) * (steps + 1)];
-    int gridWidth = steps + 1;
+    IExpr[] rawGrid = new IExpr[(uSteps + 1) * (vSteps + 1)];
+    int gridWidth = vSteps + 1;
 
     final RegionFunctionFilter region = RegionFunctionFilter.of(regionFunction, engine);
     int counter = 0;
-    for (int i = 0; i <= steps; i++) {
+    for (int i = 0; i <= uSteps; i++) {
       double u = uMin + i * uStep;
-      for (int j = 0; j <= steps; j++) {
+      for (int j = 0; j <= vSteps; j++) {
         double v = vMin + j * vStep;
         rawGrid[counter++] = evalPoint(fx, fy, uSym, vSym, u, v, region, graphicsOptions, engine);
       }
@@ -255,12 +279,14 @@ public class ParametricPlot extends Plot {
     // the mesh: every stride-th line of constant u and of constant v through the samples, spaced
     // the way the three dimensional plots space theirs, and broken where the region has no point
     if (org.matheclipse.core.builtin.graphics3d.Plot3DTools.showMesh(meshOption)) {
-      int stride =
-          org.matheclipse.core.builtin.graphics3d.Plot3DTools.meshStride(meshOption, gridWidth);
-      for (int i = stride; i < steps; i += stride) {
+      final int uStride =
+          org.matheclipse.core.builtin.graphics3d.Plot3DTools.meshStride(meshOption, uSteps + 1);
+      final int vStride =
+          org.matheclipse.core.builtin.graphics3d.Plot3DTools.meshStride(meshOption, vSteps + 1);
+      for (int i = uStride; i < uSteps; i += uStride) {
         addIsoline(rawGrid, gridWidth, i, true, meshLines);
       }
-      for (int j = stride; j < steps; j += stride) {
+      for (int j = vStride; j < vSteps; j += vStride) {
         addIsoline(rawGrid, gridWidth, j, false, meshLines);
       }
     }
@@ -271,20 +297,20 @@ public class ParametricPlot extends Plot {
       int[] index = new int[rawGrid.length];
       IASTAppendable points = F.ListAlloc(rawGrid.length);
       IASTAppendable textureCoordinates = F.ListAlloc(rawGrid.length);
-      for (int i = 0; i <= steps; i++) {
-        for (int j = 0; j <= steps; j++) {
+      for (int i = 0; i <= uSteps; i++) {
+        for (int j = 0; j <= vSteps; j++) {
           int k = i * gridWidth + j;
           if (rawGrid[k] != null && rawGrid[k].isPresent()) {
             points.append(rawGrid[k]);
             textureCoordinates
-                .append(F.List(F.num((double) i / steps), F.num((double) j / steps)));
+                .append(F.List(F.num((double) i / uSteps), F.num((double) j / vSteps)));
             index[k] = points.argSize();
           }
         }
       }
-      IASTAppendable cells = F.ListAlloc(steps * steps);
-      for (int i = 0; i < steps; i++) {
-        for (int j = 0; j < steps; j++) {
+      IASTAppendable cells = F.ListAlloc(uSteps * vSteps);
+      for (int i = 0; i < uSteps; i++) {
+        for (int j = 0; j < vSteps; j++) {
           int k1 = i * gridWidth + j;
           int k2 = (i + 1) * gridWidth + j;
           int k3 = (i + 1) * gridWidth + (j + 1);
@@ -309,9 +335,9 @@ public class ParametricPlot extends Plot {
     // coordinates themselves. A GraphicsComplex of indexed vertices is drawn by some front ends
     // through a separate canvas layer (the WLJS notebook's is), placed and clipped independently of
     // the lines drawn over it, so the region did not line up with its own mesh.
-    IASTAppendable quads = F.ListAlloc(steps * steps);
-    for (int i = 0; i < steps; i++) {
-      for (int j = 0; j < steps; j++) {
+    IASTAppendable quads = F.ListAlloc(uSteps * vSteps);
+    for (int i = 0; i < uSteps; i++) {
+      for (int j = 0; j < vSteps; j++) {
         // corners counter-clockwise: (i, j) -> (i+1, j) -> (i+1, j+1) -> (i, j+1)
         IExpr p1 = rawGrid[i * gridWidth + j];
         IExpr p2 = rawGrid[(i + 1) * gridWidth + j];
@@ -335,7 +361,8 @@ public class ParametricPlot extends Plot {
   private static void addIsoline(IExpr[] grid, int width, int fixed, boolean fixedU,
       IASTAppendable out) {
     IASTAppendable segment = F.ListAlloc();
-    for (int k = 0; k < width; k++) {
+    final int samples = fixedU ? width : grid.length / width;
+    for (int k = 0; k < samples; k++) {
       IExpr point = fixedU ? grid[fixed * width + k] : grid[k * width + fixed];
       if (point != null && point.isPresent()) {
         segment.append(point);

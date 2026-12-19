@@ -645,6 +645,18 @@ public class Config {
   public static boolean INTEGRATE_ALGORITHM_SURD_RADICAL = true;
 
   /**
+   * Enable the stage of <code>Integrate()</code> which integrates a sum of rational functions times
+   * powers of one radical as a whole, if the antiderivative is such a sum again.
+   */
+  public static boolean INTEGRATE_ALGORITHM_RADICAL_DERIVATIVE = true;
+
+  /**
+   * Enable the stage of <code>Integrate()</code> for functions of a <code>Root(p(#,x)&amp;, k)</code>
+   * whose polynomial is linear in the integration variable.
+   */
+  public static boolean INTEGRATE_ALGORITHM_ROOT_PARAMETRIZATION = true;
+
+  /**
    * Enable the primitive-monomial (Log tower) Risch stage in <code>Integrate()</code>: partial
    * fractions in the monomial plus the logarithmic-derivative test for its simple poles.
    */

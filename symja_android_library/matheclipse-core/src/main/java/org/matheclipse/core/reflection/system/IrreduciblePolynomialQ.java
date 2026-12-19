@@ -1,13 +1,17 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import org.matheclipse.core.convert.JASConvert;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.function.BiFunction;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.convert.JASIExpr;
 import org.matheclipse.core.convert.JASModular;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
-import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
@@ -19,13 +23,13 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.polynomials.AbsoluteFactors;
 import org.matheclipse.core.polynomials.AlgebraicNumberUtils;
-import edu.jas.application.GBAlgorithmBuilder;
-import edu.jas.arith.BigRational;
-import edu.jas.gb.GroebnerBaseAbstract;
+import org.matheclipse.core.polynomials.NumberFieldFactor;
+import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import edu.jas.poly.GenPolynomial;
-import edu.jas.poly.TermOrderByName;
 
 public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
 
@@ -74,6 +78,18 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
       // Single algebraic number, e.g. Extension -> Sqrt(3); treat as singleton list
       extensionGenerators = F.List(extensionOption);
     }
+    if (extensionOption != S.Automatic) {
+      final IASTAppendable explicit = F.ListAlloc(extensionGenerators.argSize());
+      for (IExpr generator : extensionGenerators) {
+        final IExpr number = explicitAlgebraicNumber(generator, engine);
+        if (number.isNIL()) {
+          // `1` is not an explicit algebraic number.
+          return Errors.printMessage(S.IrreduciblePolynomialQ, "nalg", F.List(generator), engine);
+        }
+        explicit.append(number);
+      }
+      extensionGenerators = explicit;
+    }
     if (extensionGenerators.argSize() > 0) {
       IASTAppendable nonI = F.ListAlloc(extensionGenerators.argSize());
       for (int i = 1; i <= extensionGenerators.argSize(); i++) {
@@ -87,9 +103,46 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
       extensionGenerators = nonI;
     }
 
+    final boolean gaussian = gaussianFromExtension || options[1].isTrue();
+    // the tests for an extension of the rationals don't hold for an extension of GF(p)
+    final boolean characteristic0 = options[2].isZero();
+    if (extensionGenerators.argSize() > 0 && characteristic0) {
+      IASTAppendable generators = F.ListAlloc(extensionGenerators.argSize() + 1);
+      generators.appendArgs(extensionGenerators);
+      if (gaussian) {
+        generators.append(F.CI);
+      }
+      IExpr irreducible = irreducibleOverField(poly, variables, generators, engine);
+      if (irreducible.isPresent()) {
+        return irreducible;
+      }
+      final IExpr explicitPoly = explicitCoefficients(poly, engine);
+      if (!explicitPoly.equals(poly)) {
+        irreducible = irreducibleOverField(explicitPoly, variables, generators, engine);
+        if (irreducible.isPresent()) {
+          return irreducible;
+        }
+      }
+      irreducible = irreducibleWithConstants(explicitPoly, variables, generators, engine);
+      if (irreducible.isPresent()) {
+        return irreducible;
+      }
+      // the field is too large or a generator is of another form
+      irreducible = irreducibleOverSquareRoots(poly, variables, generators, engine);
+      if (irreducible.isPresent()) {
+        return irreducible;
+      }
+    } else if (gaussian && characteristic0) {
+      final IExpr irreducible =
+          irreducibleWithConstants(poly, variables, F.List(F.CI), engine);
+      if (irreducible.isPresent()) {
+        return irreducible;
+      }
+    }
+
     // Root-based reducibility check for non-trivial Extension generators (univariate only). If any
     // root of poly lies in Q(generators [+ I]) then poly is reducible over the extension.
-    if (extensionGenerators.argSize() > 0 && variables.argSize() == 1) {
+    if (extensionGenerators.argSize() > 0 && variables.argSize() == 1 && characteristic0) {
       IAST allGens;
       if (gaussianFromExtension) {
         IASTAppendable tmp = F.ListAlloc(extensionGenerators.argSize() + 1);
@@ -126,13 +179,14 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
     // m(t). For increasing shifts s = 0, 1, ... compute R = Resultant_t(m(t), p[v -> v + s*t], t)
     // over the first variable v, until R is square-free. Then poly is irreducible over Q(alpha)
     // iff R has exactly one (non-constant) irreducible factor over Q.
-    if (extensionGenerators.argSize() > 0 && variables.argSize() >= 2
+    if (extensionGenerators.argSize() > 0 && variables.argSize() >= 2 && characteristic0
         && hasRepeatedFactor(poly, variables, engine)) {
       // the resultant test below needs a square-free polynomial: the norm of
       // (x+Sqrt(3)*y)^2 is never square-free, whatever the shift
       return S.False;
     }
-    if (extensionGenerators.argSize() == 1 && variables.argSize() >= 2) {
+    if (extensionGenerators.argSize() == 1 && variables.argSize() >= 2 && !gaussian
+        && characteristic0) {
       IExpr alpha = extensionGenerators.arg1();
       ISymbol t = F.Dummy("$ipqT");
       IExpr m = engine.evaluate(F.binaryAST2(S.MinimalPolynomial, alpha, t));
@@ -200,7 +254,29 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     // An irreducible polynomial should only have 1 non-constant square-free factor
-    return info[1] == 1 && info[0] == 1 ? S.True : S.False;
+    if (info[1] != 1 || info[0] != 1) {
+      return S.False;
+    }
+    if (extensionOption == S.None && characteristic0) {
+      // without an extension the radicals in the coefficients are independent quantities
+      final IExpr independent = independentRadicals(poly);
+      if (!independent.equals(poly)) {
+        info = analyzeFactored(
+            engine.evaluate(
+                F.binaryAST2(S.Factor, independent, F.Rule(S.GaussianIntegers, options[1]))),
+            variables);
+        return F.booleSymbol(info[0] < 0 || (info[0] == 1 && info[1] == 1));
+      }
+    }
+    if (extensionGenerators.argSize() == 0 && (characteristic0 || !gaussian)) {
+      return S.True;
+    }
+    if (!characteristic0) {
+      return irreducibleOverFiniteField(poly, variables, extensionGenerators, gaussian, options[2],
+          engine);
+    }
+    return staysIrreducible(poly, variables, extensionGenerators, gaussian, engine) ? S.True
+        : F.NIL;
   }
 
   /**
@@ -215,11 +291,13 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
    * homogenized quadratic form has a rank of at most <code>2</code>
    * <li>a polynomial of degree <code>1</code> in one of its variables is irreducible if it is so
    * over the rationals: the content in that variable is the same over every field
+   * <li>otherwise its irreducible factors over the algebraic numbers are counted, see
+   * {@link AbsoluteFactors}
    * </ul>
    *
    * @return {@link S#True}, {@link S#False} or {@link F#NIL} if no rule applies
    */
-  private IExpr absolutelyIrreducible(IExpr poly, IAST variables, EvalEngine engine) {
+  private @AllowNIL IExpr absolutelyIrreducible(IExpr poly, IAST variables, EvalEngine engine) {
     int[] overQ = analyzeFactored(engine.evaluate(F.Factor(poly)), variables);
     if (overQ[0] < 0) {
       return F.NIL;
@@ -295,7 +373,12 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
     if (n == 2 && newtonPolygonIndecomposable(exponents)) {
       return S.True;
     }
-    return smoothProjectiveClosure(monomials, exponents, variables, totalDegree, engine);
+    final IExpr[] coefficients = new IExpr[monomials.argSize()];
+    for (int i = 0; i < coefficients.length; i++) {
+      coefficients[i] = monomials.get(i + 1).second();
+    }
+    final int count = AbsoluteFactors.count(exponents, coefficients, engine);
+    return count == 0 ? F.NIL : F.booleSymbol(count == 1);
   }
 
   /**
@@ -357,68 +440,6 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
 
   private static long gcd(long a, long b) {
     return java.math.BigInteger.valueOf(a).gcd(java.math.BigInteger.valueOf(b)).longValue();
-  }
-
-  /** Most variables and the highest degree of {@link #smoothProjectiveClosure}. */
-  private static final int SMOOTH_TEST_MAX_VARIABLES = 3;
-
-  private static final long SMOOTH_TEST_MAX_DEGREE = 8;
-
-  /**
-   * <code>True</code> if the projective closure of the hypersurface of a polynomial in two or more
-   * variables is smooth: the partial derivatives of the homogenized polynomial vanish together only
-   * at the origin. Two components of a reducible hypersurface would meet in singular points, so it
-   * is absolutely irreducible, like <code>x^4+y^4+1</code>.
-   *
-   * @return {@link F#NIL} if there is a singular point or it can't be decided
-   */
-  private static IExpr smoothProjectiveClosure(IAST monomials, long[][] exponents, IAST variables,
-      long degree, EvalEngine engine) {
-    final int n = variables.argSize();
-    if (n > SMOOTH_TEST_MAX_VARIABLES || degree > SMOOTH_TEST_MAX_DEGREE) {
-      return F.NIL;
-    }
-    ISymbol z = F.Dummy("$ipqZ");
-    IASTAppendable homogeneous = F.PlusAlloc(monomials.argSize());
-    for (int i = 1; i <= monomials.argSize(); i++) {
-      IASTAppendable term = F.TimesAlloc(n + 2);
-      term.append(monomials.get(i).second());
-      long termDegree = 0;
-      for (int j = 0; j < n; j++) {
-        term.append(F.Power(variables.get(j + 1), F.ZZ(exponents[i - 1][j])));
-        termDegree += exponents[i - 1][j];
-      }
-      term.append(F.Power(z, F.ZZ(degree - termDegree)));
-      homogeneous.append(term);
-    }
-    IASTAppendable allVariables = F.ListAlloc(n + 1);
-    allVariables.appendArgs(variables);
-    allVariables.append(z);
-    try {
-      JASConvert<BigRational> jas =
-          new JASConvert<BigRational>(allVariables, BigRational.ZERO, TermOrderByName.IGRLEX);
-      List<GenPolynomial<BigRational>> partials = new ArrayList<>(n + 1);
-      for (int k = 1; k <= n + 1; k++) {
-        IExpr derivative = engine.evaluate(F.Expand(F.D(homogeneous, allVariables.get(k))));
-        GenPolynomial<BigRational> partial = jas.expr2JAS(derivative, false);
-        if (partial == null) {
-          return F.NIL;
-        }
-        partials.add(partial);
-      }
-      GroebnerBaseAbstract<BigRational> gb =
-          GBAlgorithmBuilder.<BigRational>polynomialRing(jas.getPolynomialRingFactory())
-              .fractionFree().syzygyPairlist().build();
-      // dimension 0 of the homogeneous ideal: the origin is the only common zero
-      if (gb.commonZeroTest(gb.GB(partials)) <= 0) {
-        return S.True;
-      }
-    } catch (JASConversionException jce) {
-      // a coefficient which isn't rational
-    } catch (RuntimeException rex) {
-      Errors.rethrowsInterruptException(rex);
-    }
-    return F.NIL;
   }
 
   /**
@@ -493,6 +514,384 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
       }
     }
     return F.C0;
+  }
+
+  /**
+   * Whether a polynomial with rational coefficients, irreducible over the rationals or the Gaussian
+   * rationals, is so over the extension by the <code>generators</code>: the norm of a factor over
+   * the extension is a power of the polynomial, so there is no proper factor if the degree in one
+   * variable is coprime to the degree of the extension. That one is the product of the degrees of
+   * the generators if these are pairwise coprime. Otherwise each further generator multiplies it by
+   * a number not larger than its own degree.
+   */
+  private static boolean staysIrreducible(IExpr poly, IAST variables, IAST generators,
+      boolean gaussian, EvalEngine engine) {
+    if (!poly.isFree(e -> e.isComplex() || e.isComplexNumeric() || e.isAST(S.Root)
+        || (e.isPower() && !e.exponent().isInteger()), false)) {
+      return false;
+    }
+    final ISymbol t = F.Dummy("t");
+    int largest = gaussian ? 2 : 1;
+    // whether the degree of the extension is the product of the degrees
+    boolean exact = true;
+    final List<Integer> degrees = new ArrayList<>();
+    if (gaussian) {
+      degrees.add(2);
+    }
+    for (IExpr generator : generators) {
+      IExpr m = engine.evaluate(F.binaryAST2(S.MinimalPolynomial, generator, t));
+      final int degree =
+          m.isPolynomial(t) ? engine.evaluate(F.Exponent(m, t)).toIntDefault(0) : 0;
+      if (degree <= 0) {
+        return false;
+      }
+      for (int other : degrees) {
+        exact &= gcd(degree, other) == 1L;
+      }
+      degrees.add(degree);
+      largest = Math.max(largest, degree);
+    }
+    for (IExpr variable : variables) {
+      final int degree = engine.evaluate(F.Exponent(poly, variable)).toIntDefault(0);
+      if (degree <= 0) {
+        continue;
+      }
+      boolean coprime = true;
+      if (exact) {
+        for (int other : degrees) {
+          coprime &= gcd(degree, other) == 1L;
+        }
+      }
+      for (int p = 2; !exact && coprime && p <= Math.min(largest, degree); p++) {
+        coprime = degree % p != 0;
+      }
+      if (coprime) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether a polynomial which is irreducible over <code>GF(p)</code> is so over the extension by
+   * the images of the <code>generators</code>, the roots of their minimal polynomials modulo
+   * <code>p</code>. The degree of that extension is the least common multiple of the degrees of one
+   * irreducible factor of each minimal polynomial. A polynomial in one variable stays irreducible
+   * exactly if its degree is coprime to it, one in more variables does so if the degree in one of
+   * them is coprime to it.
+   *
+   * @return {@link F#NIL} if it isn't decided, also if it depends on the choice of the factors
+   */
+  private static @AllowNIL IExpr irreducibleOverFiniteField(IExpr poly, IAST variables,
+      IAST generators, boolean gaussian, IExpr p, EvalEngine engine) {
+    if (!p.isInteger() || !hasRationalCoefficients(poly, variables, engine)) {
+      return F.NIL;
+    }
+    final ISymbol t = F.Dummy("t");
+    final IASTAppendable minimalPolynomials = F.ListAlloc(generators.argSize() + 1);
+    for (IExpr generator : generators) {
+      minimalPolynomials.append(engine.evaluate(F.binaryAST2(S.MinimalPolynomial, generator, t)));
+    }
+    if (gaussian) {
+      minimalPolynomials.append(F.Plus(F.C1, F.Sqr(t)));
+    }
+    // the degrees of the irreducible factors for each generator
+    final List<int[]> degrees = new ArrayList<>();
+    for (IExpr m : minimalPolynomials) {
+      if (!m.isPolynomial(t)) {
+        return F.NIL;
+      }
+      final IExpr image = engine.evaluate(F.PolynomialMod(m, p));
+      if (!engine.evaluate(F.Subtract(F.Exponent(m, t), F.Exponent(image, t))).isZero()) {
+        // the generator is no integer at p
+        return F.NIL;
+      }
+      final IExpr factors =
+          engine.evaluate(F.binaryAST2(S.FactorList, image, F.Rule(S.Modulus, p)));
+      if (!factors.isListOfLists()) {
+        return F.NIL;
+      }
+      degrees.add(((IAST) factors).stream()
+          .mapToInt(pair -> engine.evaluate(F.Exponent(pair.first(), t)).toIntDefault(0))
+          .filter(d -> d > 0).toArray());
+    }
+    final IExpr image = engine.evaluate(F.PolynomialMod(poly, p));
+    for (IExpr variable : variables) {
+      final int degree = engine.evaluate(F.Exponent(image, variable)).toIntDefault(0);
+      if (degree <= 0) {
+        continue;
+      }
+      boolean coprime = true;
+      for (int[] d : degrees) {
+        coprime &= java.util.Arrays.stream(d).allMatch(k -> gcd(degree, k) == 1L);
+        if (variables.argSize() == 1
+            && java.util.Arrays.stream(d).noneMatch(k -> gcd(degree, k) == 1L)) {
+          return S.False;
+        }
+      }
+      if (coprime) {
+        return S.True;
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The number in radicals or as a <code>Root</code> object: <code>GoldenRatio</code> is
+   * <code>(1+Sqrt(5))/2</code>, and <code>Cos(Pi/7)</code> is a <code>Root</code>.
+   *
+   * @return {@link F#NIL} if <code>number</code> isn't known to be an algebraic number
+   */
+  private static @AllowNIL IExpr explicitAlgebraicNumber(IExpr number, EvalEngine engine) {
+    if (AlgebraicNumberUtils.isExplicitAlgebraicNumber(number)) {
+      return number;
+    }
+    IExpr result = engine.evaluate(F.FunctionExpand(number));
+    if (!AlgebraicNumberUtils.isExplicitAlgebraicNumber(result)) {
+      result = engine.evalQuiet(F.RootReduce(number));
+    }
+    return AlgebraicNumberUtils.isExplicitAlgebraicNumber(result) ? result : F.NIL;
+  }
+
+  /** Write <code>GoldenRatio</code> and functions like <code>Cos(Pi/7)</code> explicitly. */
+  private static IExpr explicitCoefficients(IExpr poly, EvalEngine engine) {
+    final IExpr result = poly.replaceAll(x -> {
+      if (x == S.GoldenRatio || (x.isAST1() && x.isTrigFunction() && !x.isFree(S.Pi)
+          && x.isNumericFunction(true))) {
+        return explicitAlgebraicNumber(x, engine);
+      }
+      return F.NIL;
+    });
+    return result.isPresent() ? engine.evaluate(result) : poly;
+  }
+
+  /**
+   * Is <code>poly</code>, whose coefficients contain transcendental constants like <code>Pi</code>,
+   * irreducible over the extension? The constants are independent of all algebraic numbers, so they
+   * take the place of further variables, and a factor without one of the <code>variables</code> is
+   * a unit. Different constant symbols count as independent of each other.
+   *
+   * @return {@link F#NIL} if there is no such constant or it isn't decided
+   */
+  private static @AllowNIL IExpr irreducibleWithConstants(IExpr poly, IAST variables,
+      IAST generators, EvalEngine engine) {
+    // the common denominator of the exponents of each constant
+    final Map<IExpr, Integer> denominators = new HashMap<>();
+    poly.replaceAll(x -> {
+      final boolean isRoot = x.isPower() && x.exponent().isFraction();
+      final IExpr constant = isRoot ? x.base() : x;
+      if (isTranscendental(constant)) {
+        final int q = isRoot ? ((IRational) x.exponent()).denominator().toIntDefault() : 1;
+        if (q > 0) {
+          denominators.merge(constant, q, (a, b) -> (int) (a / gcd(a, b) * b));
+        }
+      }
+      return F.NIL;
+    });
+    if (denominators.isEmpty()
+        || (denominators.size() > 1 && !denominators.keySet().stream().allMatch(IExpr::isSymbol))) {
+      // Log(2) and Log(4) are not independent
+      return F.NIL;
+    }
+    final Map<IExpr, ISymbol> symbols = new HashMap<>();
+    denominators.keySet().forEach(constant -> symbols.put(constant, F.Dummy("$ipqC")));
+    final IExpr replaced = poly.replaceAll(x -> {
+      final boolean isRoot = x.isPower() && x.exponent().isFraction();
+      final IExpr constant = isRoot ? x.base() : x;
+      final ISymbol symbol = symbols.get(constant);
+      if (symbol == null) {
+        return F.NIL;
+      }
+      final IInteger q = F.ZZ(denominators.get(constant));
+      return F.Power(symbol, isRoot ? ((IRational) x.exponent()).multiply(q) : q);
+    }).orElse(poly);
+    IExpr p = engine.evaluate(F.Numerator(F.Together(replaced)));
+    final IASTAppendable all = F.ListAlloc(variables.argSize() + symbols.size());
+    all.appendArgs(variables);
+    symbols.values().forEach(all::append);
+    if (!p.isPolynomial(all)) {
+      return F.NIL;
+    }
+    // the factor without one of the variables
+    final IExpr rules = engine.evaluate(F.CoefficientRules(p, variables));
+    if (!rules.isList()) {
+      return F.NIL;
+    }
+    final IAST coefficients = ((IAST) rules).map(rule -> rule.second(), 1);
+    if (!coefficients.exists(c -> symbols.values().stream().allMatch(c::isFree))) {
+      final IExpr content = engine.evalQuiet(coefficients.apply(S.PolynomialGCD));
+      p = engine.evaluate(F.ExpandAll(F.Cancel(F.Divide(p, content))));
+      if (!p.isPolynomial(all)) {
+        return F.NIL;
+      }
+    }
+    final IExpr primitive = p;
+    final IAST occurring = all.select(v -> !primitive.isFree(v));
+    final IExpr irreducible = irreducibleOverField(primitive, occurring, generators, engine);
+    return irreducible.isPresent() ? irreducible
+        : irreducibleOverSquareRoots(primitive, occurring, generators, engine);
+  }
+
+  /**
+   * Whether <code>x</code> is a symbol of a constant which is taken as transcendental, or the value
+   * of a logarithm, a trigonometric or a hyperbolic function at an algebraic number.
+   */
+  private static boolean isTranscendental(IExpr x) {
+    if (x.isSymbol()) {
+      return x == S.Pi || x == S.E || x == S.EulerGamma || x == S.Catalan || x == S.Glaisher
+          || x == S.Khinchin;
+    }
+    return x.isAST1() && (x.isLog() || x.isTrigFunction() || x.isHyperbolicFunction())
+        && AlgebraicNumberUtils.isExplicitAlgebraicNumber(x.first());
+  }
+
+  /**
+   * Replace the radicals of <code>poly</code> by symbols, a radical of a rational number by a
+   * product with one symbol for each prime number: <code>Sqrt(21)</code> is
+   * <code>r3*r7</code>, if <code>r3</code> stands for <code>Sqrt(3)</code>.
+   */
+  private static IExpr independentRadicals(IExpr poly) {
+    // the common denominator of the exponents of each base
+    final Map<IExpr, Integer> denominators = new HashMap<>();
+    final Map<IExpr, ISymbol> symbols = new HashMap<>();
+    forEachRadical(poly, (base, exponent) -> {
+      final int q = exponent.denominator().toIntDefault();
+      if (q > 0) {
+        denominators.merge(base, q, (a, b) -> (int) (a / gcd(a, b) * b));
+      }
+      return F.NIL;
+    });
+    if (denominators.isEmpty()) {
+      return poly;
+    }
+    return forEachRadical(poly, (base, exponent) -> {
+      final Integer q = denominators.get(base);
+      if (q == null) {
+        return F.NIL;
+      }
+      final ISymbol symbol = symbols.computeIfAbsent(base, b -> F.Dummy("$ipqR"));
+      return F.Power(symbol, exponent.multiply(F.ZZ(q)));
+    });
+  }
+
+  /**
+   * Call <code>replacement</code> for <code>base^exponent</code> of each radical of the prime
+   * numbers of a rational radicand, or of the radicand itself if it isn't a positive rational
+   * number, and put the product of the results in the place of the radical if there is a result for
+   * each of them.
+   */
+  private static IExpr forEachRadical(IExpr poly,
+      BiFunction<IExpr, IRational, IExpr> replacement) {
+    return poly.replaceAll(x -> {
+      if (!x.isPower() || !x.exponent().isFraction() || !x.base().isNumericFunction(true)) {
+        return F.NIL;
+      }
+      final IRational exponent = (IRational) x.exponent();
+      if (!x.base().isRational() || !x.base().isPositive()) {
+        return replacement.apply(x.base(), exponent);
+      }
+      final IAST primes = ((IRational) x.base()).factorInteger();
+      final IASTAppendable product = F.TimesAlloc(primes.argSize());
+      boolean complete = true;
+      for (IExpr pair : primes) {
+        final IRational e = exponent.multiply((IRational) pair.second());
+        final IExpr radical =
+            e.isInteger() ? F.Power(pair.first(), e) : replacement.apply(pair.first(), e);
+        if (radical.isNIL()) {
+          // the other primes are handed over nevertheless
+          complete = false;
+        } else {
+          product.append(radical);
+        }
+      }
+      return complete ? product : F.NIL;
+    }).orElse(poly);
+  }
+
+  /** The most square roots for which the quadratic subfields are tried. */
+  private static final int MAX_SQUARE_ROOTS = 7;
+
+  /**
+   * Is <code>poly</code> with rational coefficients irreducible over an extension by square roots
+   * of rational numbers? The Galois group of that field permutes the factors of a polynomial which
+   * is irreducible over the rationals. It is an elementary abelian 2-group, so the subgroup which
+   * fixes a proper factor lies in a subgroup of index 2: the polynomial is reducible exactly if it
+   * is so over one of the quadratic subfields, which the products of the square roots generate.
+   *
+   * @return {@link F#NIL} if a generator or the polynomial is of another form
+   */
+  private static @AllowNIL IExpr irreducibleOverSquareRoots(IExpr poly, IAST variables,
+      IAST generators, EvalEngine engine) {
+    final int n = generators.argSize();
+    if (n > MAX_SQUARE_ROOTS || !hasRationalCoefficients(poly, variables, engine)) {
+      return F.NIL;
+    }
+    for (IExpr generator : generators) {
+      if (!engine.evaluate(F.Sqr(generator)).isRational()) {
+        return F.NIL;
+      }
+    }
+    boolean decided = true;
+    boolean extended = false;
+    for (int subset = 1; subset < 1 << n; subset++) {
+      engine.checkTimeLimit();
+      final IASTAppendable product = F.TimesAlloc(n);
+      for (int i = 0; i < n; i++) {
+        if ((subset >> i & 1) == 1) {
+          product.append(generators.get(i + 1));
+        }
+      }
+      final IExpr root = engine.evaluate(product);
+      if (root.isRational()) {
+        continue;
+      }
+      extended = true;
+      final IExpr irreducible = irreducibleOverField(poly, variables, F.List(root), engine);
+      if (irreducible.isFalse()) {
+        return S.False;
+      }
+      decided &= irreducible.isTrue();
+    }
+    return extended && decided ? S.True : F.NIL;
+  }
+
+  private static boolean hasRationalCoefficients(IExpr poly, IAST variables, EvalEngine engine) {
+    final IExpr rules = engine.evaluate(F.CoefficientRules(poly, variables));
+    return rules.isList() && ((IAST) rules).forAll(rule -> rule.second().isRational());
+  }
+
+  /**
+   * Is <code>poly</code> irreducible over the field which the <code>generators</code> and its
+   * coefficients generate?
+   *
+   * @return {@link F#NIL} if the polynomial can't be factored over this field
+   */
+  private static @AllowNIL IExpr irreducibleOverField(IExpr poly, IAST variables, IAST generators,
+      EvalEngine engine) {
+    try {
+      final JASIExpr jas = new JASIExpr(variables.asArgsList(), true);
+      final GenPolynomial<IExpr> p = jas.expr2IExprJAS(
+          new ExprPolynomialRing(variables).create(F.evalExpandAll(poly, engine)));
+      final TreeSet<IExpr> atoms = NumberFieldFactor.atoms(p, generators);
+      if (atoms != null && !atoms.isEmpty()) {
+        final IASTAppendable field = F.ListAlloc(generators.argSize() + p.length());
+        field.appendArgs(generators);
+        for (IExpr coefficient : p.getMap().values()) {
+          if (!coefficient.isRational()) {
+            field.append(coefficient);
+          }
+        }
+        final NumberFieldFactor.Factorization factorization =
+            NumberFieldFactor.factor(p, atoms, field, engine);
+        if (factorization != null) {
+          return F.booleSymbol(
+              factorization.factors.size() == 1 && factorization.exponents.get(0) == 1L);
+        }
+      }
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+    }
+    return F.NIL;
   }
 
   /**

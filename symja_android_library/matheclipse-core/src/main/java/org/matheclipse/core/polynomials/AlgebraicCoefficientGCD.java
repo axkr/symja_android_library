@@ -139,8 +139,8 @@ public final class AlgebraicCoefficientGCD {
           a[i] = 1 + (long) (random.nextDouble() * (p - 1));
           b[i] = 1 + (long) (random.nextDouble() * (p - 1));
         }
-        long[] f = ModularImage.onLine(q1, pr, a, b, field.degree);
-        long[] g = ModularImage.onLine(q2, pr, a, b, field.degree);
+        long[] f = ModularImage.onLine(q1, pr, a, b);
+        long[] g = ModularImage.onLine(q2, pr, a, b);
         if (f == null || g == null || ModularImage.degree(f) != q1.totalDegree()
             || ModularImage.degree(g) != q2.totalDegree()) {
           // a denominator divisible by p, or an unlucky line: try the next prime

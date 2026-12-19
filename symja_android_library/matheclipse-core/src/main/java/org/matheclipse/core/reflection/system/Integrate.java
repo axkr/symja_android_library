@@ -55,10 +55,12 @@ import org.matheclipse.core.integrate.PrimitiveTowerIntegration;
 import org.matheclipse.core.integrate.ProductPowerIntegration;
 import org.matheclipse.core.integrate.QuadraticRadicalPolynomial;
 import org.matheclipse.core.integrate.RadicalCoefficients;
+import org.matheclipse.core.integrate.RadicalDerivative;
 import org.matheclipse.core.integrate.RadicalSubstitution;
 import org.matheclipse.core.integrate.RationalIntegration;
 import org.matheclipse.core.integrate.ResidueIntegration;
 import org.matheclipse.core.integrate.RischNorman;
+import org.matheclipse.core.integrate.RootParametrization;
 import org.matheclipse.core.integrate.SquareRootLogIntegration;
 import org.matheclipse.core.integrate.SurdRadical;
 import org.matheclipse.core.integrate.SurdRationalization;
@@ -1040,6 +1042,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               return rescaled;
             }
           }
+          if (RootParametrization.hasRoot(arg1, variable)) {
+            // an antiderivative jumps with the root, and the poles of the integrand show only as
+            // a function of the root
+            return RootParametrization.definite(arg1, variable, xList.arg2(), xList.arg3(), engine);
+          }
           // Integrate(f(x), {x,a,b})
           IAST copy = holdallAST.setAtCopy(2, xList.arg1());
           IExpr temp = engine.evaluate(copy);
@@ -1215,6 +1222,21 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // Q(x)*Sqrt(R) and one integral of 1/Sqrt(R) in steps linear in the degree
           result = quietStage(engine, fx, x, "reducing a polynomial over the root of a quadratic",
               () -> QuadraticRadicalPolynomial.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
+
+          // Stage: an algebraic function Root(p(#,x)&, k) of x with p linear in x, by the
+          // substitution of the root
+          result = quietStage(engine, fx, x, "substituting for the root",
+              () -> RootParametrization.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
+          // Stage: a sum of rational functions times powers of one radical, whose antiderivative is
+          // such a sum. The rules integrate the terms one by one, which have none in general.
+          result = quietStage(engine, fx, x, "a derivative of a function of the radical",
+              () -> RadicalDerivative.integrate(fx, x, engine));
           if (result.isPresent()) {
             return result;
           }
@@ -1877,6 +1899,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       case "SurdRationalization":
       case "ConjugateRationalization":
         return SurdRationalization.integrate(fx, x, engine);
+      case "RadicalDerivative":
+        return RadicalDerivative.integrate(fx, x, engine);
+      case "RootParametrization":
+        return RootParametrization.integrate(fx, x, engine);
       case "SurdRadical":
         return SurdRadical.integrate(fx, x, engine);
       case "ProductPower":

@@ -55,6 +55,43 @@ public final class NumberFieldFactor {
   private static final int[] SHIFTS = {0, 1, -1, 2, -2, 3, -3, 5, -5, 7, -7};
 
   /**
+   * The number of shifts to try for a polynomial of degree <code>m</code> over a field of degree
+   * <code>n</code>. In one variable at most <code>n^2*m*(m-1)/2</code> shifts give a norm with a
+   * factor too many. In <code>v</code> variables the shift vectors which do so lie in that many
+   * affine subspaces, each of which meets the curve <code>(k, k^2, ..., k^v)</code> in at most
+   * <code>v</code> points. One more shift along this curve always splits the polynomial into proven
+   * irreducibles.
+   */
+  private static long shiftCount(GenPolynomial<?> a, long n) {
+    final long m = Math.max(2, a.totalDegree());
+    return SHIFTS.length + a.ring.nvar * (n * n * m * (m - 1) / 2) + 1;
+  }
+
+  /**
+   * The shift number <code>i</code>: <code>k*(1, 2, ..., v)</code> for the <code>k</code> of the
+   * list, then <code>(k, k^2, ..., k^v)</code> for <code>k = 1, -1, 2, -2, ...</code>, or for
+   * <code>k = 8, -8, 9, -9, ...</code> in one variable. A polynomial in a linear form of the
+   * variables may be invariant under all shifts of the list.
+   */
+  private static long[] shiftVector(int nvar, long i) {
+    final long[] shift = new long[nvar];
+    final long j = i - SHIFTS.length;
+    final long k;
+    if (j < 0) {
+      k = SHIFTS[(int) i];
+    } else {
+      final long abs = j / 2 + (nvar == 1 ? 8 : 1);
+      k = (j & 1L) == 0L ? abs : -abs;
+    }
+    long power = 1;
+    for (int v = 0; v < nvar; v++) {
+      power = j < 0 ? v + 1 : Math.multiplyExact(power, k);
+      shift[v] = j < 0 ? k * power : power;
+    }
+    return shift;
+  }
+
+  /**
    * Upper bound for the degree of a norm. Factoring it over the rationals is the expensive step and
    * its cost rises steeply: a norm of degree 64 (the 120th cyclotomic polynomial over
    * <code>Q(I)</code>) takes about 10 seconds.
@@ -346,13 +383,13 @@ public final class NumberFieldFactor {
 
   /**
    * Split the monic polynomial <code>a</code> (to the power <code>exponent</code>) into
-   * irreducible factors over the field and append them. A part which no shift splits into proven
-   * irreducibles is appended as it is.
+   * factors which are proven irreducible over the field and append them.
    *
    * @param rational whether <code>a</code> is irreducible over the rationals: its norm without a
    *        shift is a power of <code>a</code> and tells nothing
    * @param n the degree of the field
-   * @return <code>false</code> if the norm is too large to be factored
+   * @return <code>false</code> if the norm is too large to be factored or a part is left which isn't
+   *         proven irreducible
    */
   private static boolean trager(GenPolynomial<AlgebraicNumber<BigRational>> a, long exponent,
       boolean rational, int n, List<GenPolynomial<AlgebraicNumber<BigRational>>> factors,
@@ -369,15 +406,17 @@ public final class NumberFieldFactor {
       return false;
     }
     GenPolynomial<AlgebraicNumber<BigRational>> rest = a;
-    for (int k : SHIFTS) {
+    final long shifts = shiftCount(a, n);
+    for (long i = 0; i < shifts; i++) {
       if (rest.isConstant()) {
         return true;
       }
-      if (k == 0 && rational) {
+      if (i == 0 && rational) {
+        // no shift
         continue;
       }
       engine.checkTimeLimit();
-      long[] shift = shiftVector(rest.ring.nvar, k);
+      long[] shift = shiftVector(rest.ring.nvar, i);
       GenPolynomial<AlgebraicNumber<BigRational>> shifted = shift(rest, shift, -1);
       GenPolynomial<BigRational> norm = norm(shifted);
       if (norm.isConstant()) {
@@ -419,11 +458,7 @@ public final class NumberFieldFactor {
         shifted = shift(rest, shift, -1);
       }
     }
-    if (!rest.isConstant()) {
-      factors.add(rest);
-      exponents.add(exponent);
-    }
-    return true;
+    return rest.isConstant();
   }
 
   /**
@@ -652,14 +687,6 @@ public final class NumberFieldFactor {
   }
 
   /** The shift of each variable: <code>k, 2*k, 3*k, ...</code> so that it is generic. */
-  private static long[] shiftVector(int nvar, int k) {
-    long[] shift = new long[nvar];
-    for (int i = 0; i < nvar; i++) {
-      shift[i] = (long) k * (i + 1);
-    }
-    return shift;
-  }
-
   /** <code>a(x_1 + sign*s_1*t, ..., x_n + sign*s_n*t)</code> with the primitive element t. */
   private static GenPolynomial<AlgebraicNumber<BigRational>> shift(
       GenPolynomial<AlgebraicNumber<BigRational>> a, long[] shift, int sign) {

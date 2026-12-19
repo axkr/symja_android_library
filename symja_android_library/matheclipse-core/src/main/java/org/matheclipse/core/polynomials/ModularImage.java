@@ -17,7 +17,7 @@ import edu.jas.poly.GenPolynomial;
 final class ModularImage {
 
   /** The first prime tried. Small enough to find roots by search, large enough to be lucky. */
-  private static final long FIRST_PRIME = 32003;
+  static final long FIRST_PRIME = 32003;
 
   /** Primes searched for a simple root before giving up. */
   private static final int MAX_PRIMES_SEARCHED = 64;
@@ -64,24 +64,14 @@ final class ModularImage {
    * <code>p</code>.
    */
   static long[] onLine(GenPolynomial<AlgebraicNumber<BigRational>> q, long[] primeRoot, long[] a,
-      long[] b, int fieldDegree) {
+      long[] b) {
     long p = primeRoot[0];
-    long[] rPowers = new long[fieldDegree];
-    rPowers[0] = 1;
-    for (int i = 1; i < fieldDegree; i++) {
-      rPowers[i] = rPowers[i - 1] * primeRoot[1] % p;
-    }
     int nvar = q.ring.nvar;
     long[] result = new long[(int) q.totalDegree() + 1];
     for (Map.Entry<ExpVector, AlgebraicNumber<BigRational>> term : q.getMap().entrySet()) {
-      long c = 0;
-      GenPolynomial<BigRational> val = term.getValue().val;
-      for (Map.Entry<ExpVector, BigRational> coefficient : val.getMap().entrySet()) {
-        long v = reduce(coefficient.getValue().num, coefficient.getValue().den, p);
-        if (v < 0) {
-          return null;
-        }
-        c = (c + v * rPowers[(int) coefficient.getKey().getVal(0)]) % p;
+      long c = reduce(term.getValue(), primeRoot);
+      if (c < 0) {
+        return null;
       }
       long[] product = {c};
       ExpVector e = term.getKey();
@@ -148,7 +138,7 @@ final class ModularImage {
     return result;
   }
 
-  private static long evaluate(long[] f, long x, long p) {
+  static long evaluate(long[] f, long x, long p) {
     long v = 0;
     for (int i = f.length - 1; i >= 0; i--) {
       v = (v * x + f[i]) % p;
@@ -156,12 +146,41 @@ final class ModularImage {
     return v;
   }
 
-  private static long[] derivative(long[] f, long p) {
+  static long[] derivative(long[] f, long p) {
     long[] result = new long[Math.max(f.length - 1, 1)];
     for (int i = 1; i < f.length; i++) {
       result[i - 1] = f[i] * i % p;
     }
     return result;
+  }
+
+  /** The inverse of <code>a</code> modulo <code>p</code>. */
+  static long inverse(long a, long p) {
+    return BigInteger.valueOf(a).modInverse(BigInteger.valueOf(p)).longValue();
+  }
+
+  /**
+   * The image of <code>number</code> in <code>GF(p)</code> under generator -> <code>r</code>, or
+   * <code>-1</code> if a denominator is divisible by <code>p</code>.
+   */
+  static long reduce(AlgebraicNumber<BigRational> number, long[] primeRoot) {
+    final long p = primeRoot[0];
+    long result = 0;
+    for (Map.Entry<ExpVector, BigRational> coefficient : number.val.getMap().entrySet()) {
+      long value = reduce(coefficient.getValue().num, coefficient.getValue().den, p);
+      if (value < 0) {
+        return -1;
+      }
+      for (long k = coefficient.getKey().getVal(0); k > 0; k--) {
+        value = value * primeRoot[1] % p;
+      }
+      result = (result + value) % p;
+    }
+    return result;
+  }
+
+  static long reduce(IRational q, long p) {
+    return reduce(q.toBigNumerator(), q.toBigDenominator(), p);
   }
 
   /** <code>num/den mod p</code>, or <code>-1</code> if <code>p</code> divides the denominator. */
