@@ -1243,6 +1243,72 @@ public final class ListFunctions {
       }
     }
 
+    /** The elements of a list as an iterator. */
+    private static final class ListIterator implements IIterator<IExpr> {
+      private final IAST fList;
+      private int fCounter;
+
+      ListIterator(IAST list) {
+        fList = list;
+      }
+
+      @Override
+      public boolean setUp() {
+        return true;
+      }
+
+      @Override
+      public void tearDown() {
+        fCounter = 0;
+      }
+
+      @Override
+      public boolean hasNext() {
+        return fCounter < fList.argSize();
+      }
+
+      @Override
+      public IExpr next() {
+        if (!hasNext()) {
+          throw new NoSuchElementException();
+        }
+        return fList.get(++fCounter);
+      }
+
+      @Override
+      public void remove() {
+        throw new UnsupportedOperationException();
+      }
+
+      @Override
+      public int allocHint() {
+        return fList.argSize() + 2;
+      }
+    }
+
+    /** The <code>length</code> indices <code>origin, origin+1, ...</code>. */
+    private static IIterator<IExpr> indexIterator(IExpr origin, int length) {
+      final int intOrigin = origin.toIntDefault();
+      return F.isPresent(intOrigin) ? new ArrayIterator(intOrigin, length)
+          : new ExprArrayIterator(origin, length);
+    }
+
+    /**
+     * The <code>n</code> equally spaced sample points of the interval <code>{from, to}</code>; the
+     * middle of the interval for <code>n == 1</code>.
+     */
+    private static IIterator<IExpr> samplePoints(IAST interval, int n, EvalEngine engine) {
+      final IExpr from = interval.arg1();
+      final IExpr to = interval.arg2();
+      if (n == 1) {
+        return new ListIterator(
+            F.list(engine.evaluate(F.Times(F.C1D2, F.Plus(from, to)))));
+      }
+      final IExpr step = n == 0 ? F.C0 : F.Divide(F.Subtract(to, from), F.ZZ(n - 1));
+      return new ListIterator(
+          F.mapRange(0, n, i -> engine.evaluate(F.Plus(from, F.Times(F.ZZ(i), step)))));
+    }
+
     private static class MultipleArrayFunction implements IVariablesFunction {
       final EvalEngine fEngine;
 
@@ -1284,20 +1350,12 @@ public final class ListFunctions {
               // `2`.
               return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
             }
-            IExpr indexOrigin = arg3;
-
-            int origin = indexOrigin.toIntDefault();
-            if (F.isPresent(origin)) {
-              iterList.add(new ArrayIterator(origin, length));
-            } else {
-              iterList.add(new ExprArrayIterator(indexOrigin, length));
-            }
-          } else if (arg2.isList() && arg3.isInteger()) {
+            iterList.add(indexIterator(arg3, length));
+          } else if (arg2.isList() && !arg3.isList()) {
             final IAST dimIter = (IAST) arg2; // dimensions
-            int indx1 = Validate.checkIntType(ast, 3, Integer.MIN_VALUE + 1);
             for (int i = 1; i < dimIter.size(); i++) {
               int indx2 = Validate.checkIntType(dimIter, i);
-              iterList.add(new ArrayIterator(indx1, indx2));
+              iterList.add(indexIterator(arg3, indx2));
             }
           } else if (arg2.isInteger() && arg3.isList2()) {
             int n = arg2.toIntDefault();
@@ -1336,9 +1394,17 @@ public final class ListFunctions {
                   engine);
             }
             for (int i = 1; i < dimIter.size(); i++) {
-              int indx1 = Validate.checkIntType(originIter, i);
               int indx2 = Validate.checkIntType(dimIter, i);
-              iterList.add(new ArrayIterator(indx1, indx2));
+              if (originIter.get(i).isList2()) {
+                // the sample points of an interval
+                iterList.add(samplePoints((IAST) originIter.get(i), indx2, engine));
+                continue;
+              }
+              if (originIter.get(i).isList()) {
+                // neither an index origin nor an interval
+                return F.NIL;
+              }
+              iterList.add(indexIterator(originIter.get(i), indx2));
             }
           }
         } else if (ast.size() >= 3 && arg2.isInteger()) {

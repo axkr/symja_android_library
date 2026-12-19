@@ -1554,18 +1554,23 @@ public final class BooleanFunctions {
           kValue = list.arg1().toMachineInt();
         } else if (list.argSize() == 2 || list.argSize() == 3) {
           kind = SPEC_MULTI;
-          int kmin = list.arg1().toMachineInt();
-          int kmax = list.arg2().toMachineInt();
-          int step = list.argSize() == 3 ? list.arg3().toMachineInt() : 1;
-          if (kmin == Integer.MIN_VALUE || kmax == Integer.MIN_VALUE || step == Integer.MIN_VALUE
-              || step <= 0) {
+          if (!list.forAll(c -> c.isInteger())
+              || (list.argSize() == 3 && !list.arg3().isPositive())) {
             return F.NIL;
           }
+          IExpr first = list.arg1();
+          if (first.isNegative()) {
+            // the first count of the progression which isn't negative
+            first = list.argSize() == 3 ? F.ZZ(((IInteger) first).toBigNumerator()
+                .mod(((IInteger) list.arg3()).toBigNumerator())) : F.C0;
+          }
+          int kmin = countUpTo(first, n + 1);
+          // no count at all up to a negative number
+          int kmax = countUpTo(list.arg2(), n);
+          int step = list.argSize() == 3 ? countUpTo(list.arg3(), n + 1) : 1;
           allowedCount = new boolean[n + 1];
           for (int c = kmin; c <= kmax; c += step) {
-            if (c >= 0 && c <= n) {
-              allowedCount[c] = true;
-            }
+            allowedCount[c] = true;
           }
         } else {
           return F.NIL;
@@ -1595,6 +1600,12 @@ public final class BooleanFunctions {
       }
 
       if (slotForm && formArg == null) {
+        if (formula.variables().isEmpty()) {
+          // a constant, for which the decision diagram has no variables left
+          return F.Function(formula.isConstantFormula() && formula == factory.verum() //
+              ? S.True
+              : S.False);
+        }
         return BDDExpr.newInstance(formula.bdd(), true);
       }
 
@@ -1610,6 +1621,19 @@ public final class BooleanFunctions {
         return F.NIL;
       }
       return slotForm ? F.Function(converted) : converted;
+    }
+
+    /**
+     * A number of true values, cut at <code>limit</code>: there are no more values than variables.
+     *
+     * @return <code>-1</code> if <code>count</code> is no non-negative integer
+     */
+    private static int countUpTo(IExpr count, int limit) {
+      if (!count.isInteger() || count.isNegative()) {
+        return -1;
+      }
+      final int value = count.toIntDefault();
+      return F.isNotPresent(value) ? limit : Math.min(value, limit);
     }
 
     private static Formula exactlyFormula(int k, Variable[] variables, FormulaFactory factory) {

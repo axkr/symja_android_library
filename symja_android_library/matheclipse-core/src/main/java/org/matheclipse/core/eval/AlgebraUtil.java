@@ -1277,6 +1277,58 @@ public class AlgebraUtil {
   }
 
   /**
+   * Evaluate <code>ast</code> with a symbol in place of every string which is a term, factor or
+   * base in one of its arguments: <code>"a"</code> is a generator of a polynomial like any symbol.
+   * The arguments of other functions keep their strings: <code>f("a")</code> is a generator of its
+   * own.
+   *
+   * @return {@link F#NIL} if no argument has such a string, or if nothing was evaluated
+   */
+  public static @AllowNIL IExpr evaluateWithStringGenerators(IAST ast, EvalEngine engine) {
+    final Map<IExpr, IExpr> generators = new LinkedHashMap<IExpr, IExpr>();
+    for (IExpr arg : ast) {
+      collectStringGenerators(arg, generators);
+    }
+    if (generators.isEmpty()) {
+      return F.NIL;
+    }
+    final Map<IExpr, IExpr> strings = new HashMap<IExpr, IExpr>();
+    generators.forEach((string, symbol) -> strings.put(symbol, string));
+    IExpr result =
+        engine.evaluate(ast.map(arg -> replaceStringGenerators(arg, generators)));
+    result = engine.evaluate(F.subst(result, x -> strings.getOrDefault(x, F.NIL)));
+    return result.equals(ast) || result.head().equals(ast.head()) ? F.NIL : result;
+  }
+
+  private static boolean isPolynomialOperation(IExpr expr) {
+    return expr.isPlus() || expr.isTimes() || expr.isPower();
+  }
+
+  /** Give every string which is an operand of a sum, product or power a symbol. */
+  private static void collectStringGenerators(IExpr expr, Map<IExpr, IExpr> generators) {
+    final boolean operation = isPolynomialOperation(expr);
+    if (operation || expr.isList()) {
+      for (IExpr arg : (IAST) expr) {
+        if (operation && arg.isString()) {
+          generators.computeIfAbsent(arg, s -> F.Dummy("s" + (generators.size() + 1)));
+        } else {
+          collectStringGenerators(arg, generators);
+        }
+      }
+    }
+  }
+
+  /** Replace the strings outside of the arguments of other functions. */
+  private static IExpr replaceStringGenerators(IExpr expr, Map<IExpr, IExpr> generators) {
+    if (expr.isString()) {
+      return generators.getOrDefault(expr, expr);
+    }
+    return isPolynomialOperation(expr) || expr.isList()
+        ? ((IAST) expr).map(arg -> replaceStringGenerators(arg, generators))
+        : expr;
+  }
+
+  /**
    * Cancel common factors in numerator and denominator.
    * 
    * @param numerator

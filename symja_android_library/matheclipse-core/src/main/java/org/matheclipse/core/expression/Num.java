@@ -201,6 +201,9 @@ public class Num implements INum {
     return new Num(d);
   }
 
+  /** The order above which the incomplete gamma function is computed from its regularized form. */
+  private static final double MAX_INCOMPLETE_GAMMA_ORDER = 1.0e5;
+
   protected double value;
 
   protected Num() {
@@ -1369,6 +1372,15 @@ public class Num implements INum {
     }
     if (x instanceof IReal) {
       if (isPositive() && x.isPositive()) {
+        if (value > MAX_INCOMPLETE_GAMMA_ORDER && x.isMachineNumber()) {
+          // the series needs a number of terms which grows with the order
+          final double regularized =
+              GammaJS.gammaRegularized(value, ((IReal) x).doubleValue());
+          if (regularized >= Double.MIN_NORMAL) {
+            return F.Times(F.num(regularized), F.Gamma(this));
+          }
+          // the product with the huge gamma value is no zero although this factor underflows
+        }
         if (!(x.isNegative() && !(isMathematicalIntegerNonNegative() && !isZero()))) {
           try {
             Apfloat gamma =

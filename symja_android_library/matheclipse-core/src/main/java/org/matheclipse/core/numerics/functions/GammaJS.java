@@ -608,14 +608,85 @@ public class GammaJS extends JS {
     return gamma(x, y).divide(gamma(x));
   }
 
+  /**
+   * Above this order the prefactor of the continued fraction loses digits and the fraction needs
+   * many steps.
+   */
+  private static final double LARGE_GAMMA_ORDER = 1.0e4;
+
+  /** The regularized lower incomplete gamma function <code>P(a,z) == 1-Q(a,z)</code>. */
+  public static double gammaRegularizedLower(double a, double z) {
+    if (a > LARGE_GAMMA_ORDER && z >= 0.0 && !Double.isInfinite(a)) {
+      return gammaRegularizedLargeOrder(a, z, true);
+    }
+    return org.hipparchus.special.Gamma.regularizedGammaP(a, z);
+  }
+
+  /**
+   * The uniform asymptotic expansion of the regularized upper incomplete gamma function
+   * <code>Q(a,z)</code> for a large <code>a</code>:
+   *
+   * <pre>
+   * Erfc(eta*Sqrt(a/2))/2 + E^(-a*eta^2/2)/Sqrt(2*Pi*a) * (c0(eta) + c1(eta)/a + ...)
+   * </pre>
+   *
+   * with <code>eta^2/2 == mu-Log(1+mu), mu == z/a-1</code>. See
+   * <a href="https://dlmf.nist.gov/8.12">DLMF 8.12</a>.
+   *
+   * @param lower the lower function <code>P(a,z)</code>, which has the opposite signs of
+   *        <code>eta</code> in <code>Erfc</code> and of the second summand
+   */
+  private static double gammaRegularizedLargeOrder(double a, double z, boolean lower) {
+    final double mu = (z - a) / a;
+    if (mu <= -1.0) {
+      return lower ? 0.0 : 1.0;
+    }
+    if (mu == Double.POSITIVE_INFINITY) {
+      return lower ? 1.0 : 0.0;
+    }
+    final double halfEtaSquare;
+    if (Math.abs(mu) < 0.1) {
+      // mu-Log(1+mu) = mu^2/2-mu^3/3+mu^4/4-...
+      double sum = 0.0;
+      for (int k = 18; k >= 2; k--) {
+        sum = ((k & 1) == 0 ? 1.0 : -1.0) / k + mu * sum;
+      }
+      halfEtaSquare = mu * mu * sum;
+    } else {
+      halfEtaSquare = mu - Math.log1p(mu);
+    }
+    final double exponent = a * halfEtaSquare;
+    if (exponent > 750.0) {
+      return mu > 0.0 == lower ? 1.0 : 0.0;
+    }
+    final double eta = Math.copySign(Math.sqrt(2.0 * halfEtaSquare), mu);
+    final double c0;
+    final double c1;
+    if (Math.abs(eta) < 0.03) {
+      c0 = -1.0 / 3.0 + eta * (1.0 / 12.0 + eta * (-2.0 / 135.0
+          + eta * (1.0 / 864.0 + eta * (1.0 / 2835.0 - eta * 139.0 / 777600.0))));
+      c1 = -1.0 / 540.0 - eta / 288.0;
+    } else {
+      c0 = 1.0 / mu - 1.0 / eta;
+      c1 = 1.0 / (eta * eta * eta) - 1.0 / (mu * mu * mu) - 1.0 / (mu * mu) - 1.0 / (12.0 * mu);
+    }
+    final double sign = lower ? -1.0 : 1.0;
+    final double erfc =
+        org.hipparchus.special.Erf.erfc(sign * Math.copySign(Math.sqrt(exponent), mu));
+    return 0.5 * erfc
+        + sign * Math.exp(-exponent) / Math.sqrt(2.0 * Math.PI * a) * (c0 + c1 / a);
+  }
+
   public static double gammaRegularized(double x, double y, double z) {
-    return org.hipparchus.special.Gamma.regularizedGammaQ(x, y) - //
-        org.hipparchus.special.Gamma.regularizedGammaQ(x, z);
+    return gammaRegularized(x, y) - gammaRegularized(x, z);
     // Complex cx = new Complex(x);
     // return gamma(cx, y, new Complex(z)).divide(gamma(cx));
   }
 
   public static double gammaRegularized(double x, double y) {
+    if (x > LARGE_GAMMA_ORDER && y >= 0.0 && !Double.isInfinite(x)) {
+      return gammaRegularizedLargeOrder(x, y, false);
+    }
     return org.hipparchus.special.Gamma.regularizedGammaQ(x, y);
     // return gamma(x, y) / gamma(x);
   }

@@ -1732,7 +1732,87 @@ public class StatisticsDiscreteDistributions {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
-      return F.NIL;
+      final int[] param = dist.isAST3() ? parameters(dist) : null;
+      if (param == null || param[0] > param[2] || param[1] > param[2] || param[2] == 0) {
+        return F.NIL;
+      }
+      final boolean exactProbability =
+          !k.isInexactNumber() && (k.isReal() || (k.isNumericFunction(true) && !k.isNumber()));
+      if (!k.isReal() && !exactProbability) {
+        return F.NIL;
+      }
+      final double q = k.evalfNaN();
+      if (!(q >= 0.0) || !(q <= 1.0)) {
+        return F.NIL;
+      }
+      final int sample = param[0];
+      final int successes = param[1];
+      final int total = param[2];
+      final long lo = Math.max(0L, (long) sample + successes - total);
+      final long hi = Math.min(sample, successes);
+      if (lo == hi || (exactProbability ? k.isZero() : q == 0.0)) {
+        return F.ZZ(lo);
+      }
+      if (exactProbability ? k.isOne() : q == 1.0) {
+        return F.ZZ(hi);
+      }
+      if (q == 0.5 && (!exactProbability || k.equals(F.C1D2))
+          && (2L * sample == total || 2L * successes == total)) {
+        // the distribution is symmetric
+        return F.ZZ((lo + hi) / 2);
+      }
+      final org.hipparchus.distribution.discrete.HypergeometricDistribution machine =
+          new org.hipparchus.distribution.discrete.HypergeometricDistribution(total, successes,
+              sample);
+      final long mean = Math.round((double) sample * successes / total);
+      // the tail which doesn't contain the mean is summed, the other one is its complement
+      final LongToDoubleFunction cdf = j -> j <= mean ? tail(machine, j, lo, -1, engine)
+          : 1.0 - tail(machine, j + 1, hi, 1, engine);
+      if (!exactProbability) {
+        return F.ZZ(discreteQuantile(q, mean, lo, hi, cdf));
+      }
+      final LongToDoubleFunction survival = j -> j < mean ? 1.0 - tail(machine, j, lo, -1, engine)
+          : tail(machine, j + 1, hi, 1, engine);
+      return exactProbabilityQuantile(k, lo, hi, x -> mean, cdf, survival,
+          total > MAX_EXACT_POPULATION ? null
+              : j -> exactCDF(sample, successes, total, lo, j, engine),
+          engine);
+    }
+
+    /** The largest population for which the CDF is summed with exact binomial coefficients. */
+    private static final int MAX_EXACT_POPULATION = 100000;
+
+    /**
+     * The sum of the probabilities from <code>start</code> to <code>end</code>, which decrease in
+     * this direction: the sum stops at the first one which doesn't change it.
+     *
+     * @param step <code>1</code> or <code>-1</code>
+     */
+    private static double tail(
+        org.hipparchus.distribution.discrete.HypergeometricDistribution machine, long start,
+        long end, int step, EvalEngine engine) {
+      double sum = 0.0;
+      for (long j = start; step > 0 ? j <= end : j >= end; j += step) {
+        engine.checkTimeLimit();
+        final double next = sum + machine.probability((int) j);
+        if (next == sum) {
+          break;
+        }
+        sum = next;
+      }
+      return sum;
+    }
+
+    /** The CDF at <code>k</code> as the exact sum of the probabilities from <code>lo</code> on. */
+    private static IExpr exactCDF(int sample, int successes, int total, long lo, long k,
+        EvalEngine engine) {
+      IASTAppendable sum = F.PlusAlloc((int) (k - lo + 1));
+      for (long j = lo; j <= k; j++) {
+        engine.checkTimeLimit();
+        sum.append(engine.evaluate(F.Times(F.Binomial(F.ZZ(successes), F.ZZ(j)),
+            F.Binomial(F.ZZ(total - successes), F.ZZ(sample - j)))));
+      }
+      return engine.evaluate(F.Divide(sum, F.Binomial(F.ZZ(total), F.ZZ(sample))));
     }
 
     @Override

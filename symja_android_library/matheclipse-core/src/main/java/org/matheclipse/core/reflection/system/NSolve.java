@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import org.apfloat.Apcomplex;
@@ -9,7 +10,9 @@ import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.solvers.AllowedSolution;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.exception.MathRuntimeException;
+import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -29,6 +32,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
@@ -149,6 +153,10 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       if (bounded.isPresent()) {
         return bounded;
       }
+      IExpr sparse = realRootsOfSparsePolynomial(options, ast, engine);
+      if (sparse.isPresent()) {
+        return sparse;
+      }
       SolveData solveData = new SolveData(options);
       IAST radicalSystem = realRadicalSystem(ast, engine);
       IExpr result;
@@ -183,6 +191,12 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       }
       result = Solve.withRationalizedParameters(ast, result, engine);
       result = Solve.dropSolutionsWithLargeResiduals(ast, result, engine);
+      if (result.isEmptyList() && ast.argSize() >= 2
+          && SparsePolynomials.hasExponentOutOfRange(ast.arg1(), ast.arg2().makeList())
+          && !isProvedEmpty(ast, engine)) {
+        // no roots were found for a degree which is too large for the root finders
+        return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+      }
       return distinctSolutions(result,
           ast.argSize() >= 2 ? ast.arg2().makeList() : F.CEmptyList);
     }
@@ -202,6 +216,107 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     return Solve.sortNumericSolutions(Solve.withNumericValues(result,
         value -> engine.evaluate(F.N(value, precision))));
+  }
+
+  /**
+   * The real roots of one polynomial equation with a few terms and a degree of at least
+   * {@link RootsFunctions#SPARSE_DEGREE}, such as <code>x^100000+x==2</code>. They are isolated
+   * term by term, whatever the degree.
+   *
+   * @return {@link F#NIL} if the equation is another one or a root seems to be multiple, or for an
+   *         invalid value of the option <code>MaxRoots</code>
+   */
+  private static @AllowNIL IExpr realRootsOfSparsePolynomial(SolveOptions options,
+      IAST ast, EvalEngine engine) {
+    if (ast.argSize() != 3 || ast.arg3() != S.Reals) {
+      return F.NIL;
+    }
+    final IExpr maxRootsOption = options.maxRoots();
+    final int maxRoots = maxRootsOption.isInfinity() || maxRootsOption.isAutomatic() //
+        ? Integer.MAX_VALUE
+        : maxRootsOption.toIntDefault();
+    if (maxRoots < 1) {
+      return F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    final IExpr equation = ast.arg1().isList1() ? ast.arg1().first() : ast.arg1();
+    if (!variables.isList1() || !variables.arg1().isVariable() || !equation.isEqual()
+        || equation.argSize() != 2) {
+      return F.NIL;
+    }
+    final IExpr x = variables.arg1();
+    final IExpr difference = engine.evaluate(F.Subtract(equation.first(), equation.second()));
+    if (!difference.isPlus() || !((IAST) difference).forAll(term -> !term.isPlus())) {
+      return F.NIL;
+    }
+    final SparseRealRoots.Terms terms = SparseRealRoots.ofLargeDegree(difference, x);
+    if (terms == null || terms.size() < 3 || terms.degree() < RootsFunctions.SPARSE_DEGREE
+        || terms.zeroMultiplicity() > 1) {
+      return F.NIL;
+    }
+    final List<Apfloat> nonzero = SparseRealRoots.nonzeroRealRoots(terms);
+    if (nonzero == null) {
+      return F.NIL;
+    }
+    final TreeSet<Double> roots = new TreeSet<Double>();
+    nonzero.forEach(root -> roots.add(root.doubleValue()));
+    if (terms.zeroMultiplicity() == 1) {
+      roots.add(0.0);
+    }
+    final IASTAppendable result = F.ListAlloc(roots.size());
+    roots.stream().limit(maxRoots)
+        .forEach(root -> result.append(F.list(F.Rule(x, F.num(root.doubleValue())))));
+    return result;
+  }
+
+  /**
+   * Test if a call with an exponent beyond the range of an <code>int</code>, for which no solution
+   * was found, has none: if one of the equations has no real root over {@link S#Reals}, or if the
+   * other equations determine all variables, whose values the solver has tested then.
+   */
+  private static boolean isProvedEmpty(IAST ast, EvalEngine engine) {
+    final IAST variables = ast.arg2().makeList();
+    final IExpr system = ast.arg1();
+    final IAST equations = system.isList() || system.isAnd() ? (IAST) system : F.list(system);
+    if (ast.argSize() == 3 && ast.arg3() == S.Reals && variables.isList1()
+        && equations.exists(eq -> hasNoRealRoot(eq, variables.arg1(), engine))) {
+      return true;
+    }
+    final IAST others =
+        equations.removeIf(eq -> SparsePolynomials.hasExponentOutOfRange(eq, variables));
+    if (others.isEmpty()) {
+      return false;
+    }
+    final IExpr solutions = engine.evalQuiet(ast.setAtCopy(1, others.setAtCopy(0, S.List)));
+    return solutions.isEmptyList() || (solutions.isListOfLists()
+        && ((IAST) solutions).forAll(solution -> solution.argSize() == variables.argSize()
+            && ((IAST) solution).forAll(rule -> rule.isRuleAST() && rule.second().isNumber())));
+  }
+
+  /** Test if a polynomial equation with a few terms and rational coefficients has no real root. */
+  private static boolean hasNoRealRoot(IExpr equation, IExpr x, EvalEngine engine) {
+    if (!equation.isEqual() || equation.argSize() != 2 || !x.isVariable()) {
+      return false;
+    }
+    final IExpr difference = engine.evaluate(F.Subtract(equation.first(), equation.second()));
+    final SparseRealRoots.Terms terms = SparseRealRoots.ofLargeDegree(difference, x);
+    if (terms != null) {
+      final List<Apfloat> nonzero = SparseRealRoots.nonzeroRealRoots(terms);
+      return nonzero != null && nonzero.isEmpty() && terms.zeroMultiplicity() == 0;
+    }
+    if (!difference.isPlus() || !difference.first().isRational()) {
+      return false;
+    }
+    // even powers with the sign of the constant
+    final boolean negative = difference.first().isNegative();
+    return ((IAST) difference).forAll(term -> {
+      final boolean scaled = term.isTimes2() && term.first().isRational();
+      final IExpr power = scaled ? term.second() : term;
+      return term.isRational() ? term.isNegative() == negative
+          : power.isPower() && power.base().equals(x) && power.exponent().isEvenResult()
+              && power.exponent().isPositive()
+              && (scaled && term.first().isNegative()) == negative;
+    });
   }
 
   /**

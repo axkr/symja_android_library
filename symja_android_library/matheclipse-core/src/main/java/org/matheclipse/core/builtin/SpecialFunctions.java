@@ -1398,6 +1398,9 @@ public class SpecialFunctions {
   private static class GammaRegularized extends AbstractFunctionEvaluator
       implements IFunctionExpand {
 
+    /** The largest integer <code>a</code> for which the finite sum is written out. */
+    private static final int MAX_EXPANDED_ORDER = 200;
+
     @Override
     public @AllowNIL IExpr functionExpand(IAST ast, EvalEngine engine) {
       if (ast.isAST2()) {
@@ -1471,6 +1474,14 @@ public class SpecialFunctions {
         return F.Times(S.E, F.Power(F.Gamma(a), -1), F.Subfactorial(F.Plus(F.CN1, a)));
       }
 
+      if (a.isReal() && a.isMachineNumber() && z1.isReal() && z1.isMachineNumber()) {
+        final double aDouble = a.evalf();
+        final double zDouble = z1.evalf();
+        if (aDouble > 100.0 && zDouble >= 0.0) {
+          // both gamma functions are beyond the machine range or lose digits in their quotient
+          return F.num(GammaJS.gammaRegularized(aDouble, zDouble));
+        }
+      }
       if (engine.isNumericMode()) {
         if (a.isNumber() && z1.isNumber()) {
           // Gamma(a,z1)/Gamma(a)
@@ -1479,7 +1490,7 @@ public class SpecialFunctions {
       } else if (a.isInteger()) {
         // https://functions.wolfram.com/GammaBetaErf/GammaRegularized/03/01/02/0007/
         int n = a.toIntDefault();
-        if (n > 0) {
+        if (n > 0 && n <= MAX_EXPANDED_ORDER) {
           IExpr sum = F.sum(k -> F.Times(F.Power(z1, k), F.Power(F.Factorial(k), F.CN1)), 0, n - 1);
           return F.Times(F.Power(S.E, F.Negate(z1)), sum);
         }
@@ -1510,7 +1521,7 @@ public class SpecialFunctions {
           double aDouble = a.evalf();
           double z = z2.evalf();
           if (aDouble > 0.0 && z >= 0.0) {
-            return F.num(org.hipparchus.special.Gamma.regularizedGammaP(aDouble, z));
+            return F.num(GammaJS.gammaRegularizedLower(aDouble, z));
           }
         }
       }

@@ -1939,6 +1939,10 @@ public final class Arithmetic {
         IFraction frac = (IFraction) arg1;
         if (frac.denominator().equals(C2)) {
           IInteger n = frac.numerator();
+          if (F.isNotPresent(n.toIntDefault())) {
+            // the double factorial of such a number isn't computed, only its inexact value
+            return F.NIL;
+          }
           if (arg1.isNegative()) {
             n = n.negate();
             return Times(Power(CN1, Times(C1D2, Plus(C1, n))), Power(C2, n), F.CSqrtPi,

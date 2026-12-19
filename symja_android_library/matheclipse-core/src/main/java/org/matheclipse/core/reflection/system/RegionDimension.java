@@ -85,7 +85,7 @@ public class RegionDimension extends AbstractFunctionEvaluator {
             return 2;
           }
           if (ast.arg1().isInteger()) {
-            return ast.arg1().toIntDefault();
+            return ast.arg1().isPositive() ? ast.arg1().toIntDefault() : -1;
           } else if (ast.arg1().isList()) {
             return ast.arg1().argSize() - 1;
           }

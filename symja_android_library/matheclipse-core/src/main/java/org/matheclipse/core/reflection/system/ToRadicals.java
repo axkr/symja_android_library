@@ -299,6 +299,24 @@ public class ToRadicals extends AbstractFunctionEvaluator {
     return value;
   }
 
+  /**
+   * The body of a function is held: <code>#^(2^3)</code> is a power with an exponent still to be
+   * computed. The rest of the body keeps its form, and the exponents are computed in exact
+   * arithmetic also in a numeric evaluation.
+   */
+  private static IExpr withEvaluatedExponents(IExpr body, EvalEngine engine) {
+    final boolean numericMode = engine.isNumericMode();
+    try {
+      engine.setNumericMode(false);
+      return F.subst(body, x -> x.isPower() && x.base().equals(F.Slot1) && x.exponent().isAST()
+          && x.exponent().isNumericFunction(true)
+              ? F.Power(x.base(), engine.evaluate(x.exponent()))
+              : F.NIL);
+    } finally {
+      engine.setNumericMode(numericMode);
+    }
+  }
+
   /** The least precision of an inexact number in <code>expr</code>. */
   private static long leastPrecision(IExpr expr) {
     if (expr instanceof org.matheclipse.core.interfaces.INum) {
@@ -328,7 +346,7 @@ public class ToRadicals extends AbstractFunctionEvaluator {
     if ((ast.size() == 3 || ast.size() == 4) && ast.arg2().isInteger()) {
       IExpr expr = ast.arg1();
       if (expr.isFunction()) {
-        expr = expr.first();
+        expr = withEvaluatedExponents(expr.first(), engine);
         try {
           int k = ast.arg2().toMachineInt();
           if (k < 1) {

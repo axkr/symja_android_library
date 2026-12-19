@@ -28,6 +28,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.polynomials.AbsoluteFactors;
 import org.matheclipse.core.polynomials.AlgebraicNumberUtils;
 import org.matheclipse.core.polynomials.NumberFieldFactor;
+import org.matheclipse.core.polynomials.UnivariateModularGCD;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import edu.jas.poly.GenPolynomial;
 
@@ -216,6 +217,14 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
       }
     }
 
+    if (variables.argSize() == 1 && !gaussian && extensionGenerators.isEmpty()
+        && options[1].isFalse() && characteristic0) {
+      IExpr binomial = irreducibleBinomial(poly, variables.arg1(), engine);
+      if (binomial.isPresent()) {
+        return binomial;
+      }
+    }
+
     // Build the delegated Factor[...] call. Rewrite Extension -> Automatic / {..., I, ...} so that
     // the I component becomes GaussianIntegers -> True (which Factor supports) and pass through all
     // other options unchanged.
@@ -257,6 +266,12 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
     if (info[1] != 1 || info[0] != 1) {
       return S.False;
     }
+    if (S.Exponent.of(engine, poly, variables).makeList()
+        .exists(degree -> !degree.isInteger()
+            || ((IInteger) degree).isGT(F.ZZ(UnivariateModularGCD.DENSE_DEGREE_LIMIT)))) {
+      // a polynomial of this degree isn't factored, which says nothing about its factors
+      return F.NIL;
+    }
     if (extensionOption == S.None && characteristic0) {
       // without an extension the radicals in the coefficients are independent quantities
       final IExpr independent = independentRadicals(poly);
@@ -277,6 +292,62 @@ public class IrreduciblePolynomialQ extends AbstractFunctionOptionEvaluator {
     }
     return staysIrreducible(poly, variables, extensionGenerators, gaussian, engine) ? S.True
         : F.NIL;
+  }
+
+  /**
+   * Is the binomial <code>a*x^n+b</code> irreducible over the rationals? By the theorem of Vahlen
+   * and Capelli <code>x^n-c</code> is reducible exactly if <code>c</code> is a <code>p</code>-th
+   * power for a prime divisor <code>p</code> of <code>n</code>, or if <code>4</code> divides
+   * <code>n</code> and <code>c == -4*d^4</code>. The degree <code>n</code> can have any size.
+   *
+   * @return {@link F#NIL} if <code>poly</code> is no such binomial
+   */
+  private static @AllowNIL IExpr irreducibleBinomial(IExpr poly, IExpr x, EvalEngine engine) {
+    if (!poly.isPlus2() || !poly.first().isRational()) {
+      return F.NIL;
+    }
+    IExpr power = poly.second();
+    IExpr a = F.C1;
+    if (power.isTimes2() && power.first().isRational()) {
+      a = power.first();
+      power = power.second();
+    }
+    if (!power.isPower() || !power.base().equals(x) || !power.exponent().isInteger()
+        || !power.exponent().isPositive()) {
+      return F.NIL;
+    }
+    final IInteger n = (IInteger) power.exponent();
+    final IRational c = (IRational) engine.evaluate(F.Divide(F.Negate(poly.first()), a));
+    final boolean fourDivides = n.mod(F.C4).isZero();
+    if (c.isOne()) {
+      return F.booleSymbol(n.isOne());
+    }
+    if (c.isMinusOne()) {
+      // -1 is a p-th power for every odd p: irreducible only for a power of 2
+      return F.booleSymbol(n.toBigNumerator().bitCount() == 1);
+    }
+    if (fourDivides && c.isNegative()) {
+      if (isPerfectPower((IRational) engine.evaluate(F.Divide(c, F.CN4)), 4)) {
+        return S.False;
+      }
+    }
+    final long bits = Math.max(c.numerator().bitLength(), c.denominator().bitLength());
+    for (int p = 2; p <= bits; p++) {
+      if (n.mod(F.ZZ(p)).isZero() && isPerfectPower(c, p)) {
+        // p doesn't need to be prime: a p-th power is a q-th power for the prime divisors q of p
+        return S.False;
+      }
+    }
+    return S.True;
+  }
+
+  /** Test if <code>c</code> is the <code>p</code>-th power of a rational number. */
+  private static boolean isPerfectPower(IRational c, int p) {
+    if (c.isNegative() && (p & 1) == 0) {
+      return false;
+    }
+    return c.numerator().nthRoot(p).second().isTrue()
+        && c.denominator().nthRoot(p).second().isTrue();
   }
 
   /**

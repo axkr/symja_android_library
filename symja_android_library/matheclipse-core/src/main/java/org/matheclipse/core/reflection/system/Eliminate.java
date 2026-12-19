@@ -685,6 +685,12 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
             return lambertWEquationResult;
           }
           if (exprWithoutVariable.isZero() && ast.isPlus()) {
+            if (multipleValues) {
+              IExpr roots = rootsOfTwoPowers(ast, predicate, variable, engine);
+              if (roots.isPresent()) {
+                return roots;
+              }
+            }
             IExpr powerExponential =
                 solvePowerExponential(ast, exprWithoutVariable, variable, multipleValues, engine);
             if (powerExponential.isPresent()) {
@@ -1654,6 +1660,42 @@ public class Eliminate extends AbstractFunctionOptionEvaluator implements Elimin
     // stands in the numerator and in the denominator of every term
     IExpr together = engine.evaluate(F.Together(back));
     return together.isPresent() && together.leafCount() < back.leafCount() ? together : back;
+  }
+
+  /**
+   * Solve <code>a*x^n+b*x^m == 0</code> for integers <code>n &gt; m &gt; 0</code> with the root
+   * <code>0</code> and the roots of <code>x^(n-m) == -b/a</code>. Logarithms of both terms would
+   * lose the root <code>0</code>.
+   *
+   * @return {@link F#NIL} if the sum has another form
+   */
+  private static @AllowNIL IExpr rootsOfTwoPowers(IAST plusAST, Predicate<IExpr> predicate,
+      IExpr variable, EvalEngine engine) {
+    if (plusAST.argSize() != 2 || !plusAST.isPolynomial(F.list(variable))) {
+      return F.NIL;
+    }
+    IExpr lowest = engine.evaluate(F.Exponent(plusAST, variable, S.Min));
+    if (!lowest.isInteger() || !lowest.isPositive()) {
+      return F.NIL;
+    }
+    IExpr quotient =
+        engine.evaluate(F.Expand(F.Divide(plusAST, F.Power(variable, lowest))));
+    if (!quotient.isPlus2() || quotient.first().isFree(variable) == quotient.second()
+        .isFree(variable)) {
+      return F.NIL;
+    }
+    IExpr others =
+        extractVariableRecursive(quotient, F.C0, predicate, variable, true, engine);
+    if (others.isNIL()) {
+      return F.NIL;
+    }
+    IASTAppendable roots = F.ListAlloc(F.C0);
+    if (others.isList()) {
+      roots.appendArgs((IAST) others);
+    } else {
+      roots.append(others);
+    }
+    return roots;
   }
 
   /** The equations {@link #tryPowerExpand} is solving on this thread. */

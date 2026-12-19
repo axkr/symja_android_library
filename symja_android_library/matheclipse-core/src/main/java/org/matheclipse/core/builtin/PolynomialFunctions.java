@@ -58,6 +58,7 @@ import org.matheclipse.external.apfloat.ApcomplexOrthogonalPolynomialMath;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
+import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.polynomials.GroebnerBasisJAS;
 import org.matheclipse.core.polynomials.PolynomialsUtils;
 import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
@@ -1546,6 +1547,13 @@ public class PolynomialFunctions {
           return F.NIL;
         }
       }
+      if (exprTermOrder == null) {
+        IExpr rules = SparsePolynomials
+            .evaluateWithExponentRanks(F.CoefficientRules(expr, symbolList), expr, symbolList, engine);
+        if (rules.isPresent()) {
+          return rules;
+        }
+      }
 
       try {
         ExprPolynomialRing ring = new ExprPolynomialRing(symbolList,
@@ -1554,6 +1562,9 @@ public class PolynomialFunctions {
         return poly.coefficientRules();
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
+        if (SparsePolynomials.hasExponentOutOfRange(expr, symbolList)) {
+          return F.NIL;
+        }
         Errors.printMessage(S.CoefficientRules, rex, engine);
         // LOGGER.debug("CoefficientRules.evaluate() failed", rex);
       }
@@ -1982,42 +1993,72 @@ public class PolynomialFunctions {
     }
 
     /**
-     * The degree in the variable <code>x</code> of a product or power of polynomials in
-     * <code>x</code>, computed from the degrees of the factors.
+     * The highest or lowest exponent of the variable <code>x</code> in a product, power or sum of
+     * polynomials in <code>x</code>, computed from its parts without expanding it.
      *
-     * @return <code>-1</code> if a factor has no non-negative integer degree, for example the zero
-     *         polynomial
+     * @param extremum <code>Max</code> for the degree or <code>Min</code> for the lowest exponent
+     * @return <code>null</code> if a part has no non-negative integer exponent, for example the zero
+     *         polynomial, or if the extremal terms of a sum may cancel
      */
-    private static long productDegree(IExpr expr, IExpr x, EvalEngine engine) {
+    private static IInteger structuralDegree(IExpr expr, IExpr x, IExpr extremum,
+        EvalEngine engine) {
       if (expr.equals(x)) {
-        return 1L;
+        return F.C1;
       }
       if (expr.isFree(x)) {
-        return expr.isZero() ? -1L : 0L;
+        return expr.isZero() ? null : F.C0;
       }
       if (expr.isTimes()) {
-        long degree = 0L;
+        IInteger degree = F.C0;
         for (IExpr factor : (IAST) expr) {
-          long factorDegree = productDegree(factor, x, engine);
-          if (factorDegree < 0L || degree > Long.MAX_VALUE - factorDegree) {
-            return -1L;
+          IInteger factorDegree = structuralDegree(factor, x, extremum, engine);
+          if (factorDegree == null) {
+            return null;
           }
-          degree += factorDegree;
+          degree = degree.add(factorDegree);
         }
         return degree;
       }
       if (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isPositive()) {
-        long exponent = expr.exponent().toLongDefault();
-        long baseDegree = productDegree(expr.base(), x, engine);
-        if (exponent <= 0L || baseDegree < 0L
-            || (baseDegree > 0L && exponent > Long.MAX_VALUE / baseDegree)) {
-          return -1L;
-        }
-        return baseDegree * exponent;
+        IInteger baseDegree = structuralDegree(expr.base(), x, extremum, engine);
+        return baseDegree == null ? null : baseDegree.multiply((IInteger) expr.exponent());
       }
-      IExpr degree = engine.evaluate(F.Exponent(expr, x));
-      long value = degree.isInteger() ? degree.toLongDefault() : -1L;
-      return value == Config.INVALID_LONG ? -1L : value;
+      if (expr.isPlus() && hasUnexpandedPower(expr, x)) {
+        IInteger degree = null;
+        boolean unique = false;
+        for (IExpr term : (IAST) expr) {
+          IInteger termDegree = structuralDegree(term, x, extremum, engine);
+          if (termDegree == null) {
+            return null;
+          }
+          final int compared = degree == null ? 1
+              : extremum == S.Min ? degree.compareTo(termDegree) : termDegree.compareTo(degree);
+          if (compared > 0) {
+            degree = termDegree;
+            unique = true;
+          } else if (compared == 0) {
+            unique = false;
+          }
+        }
+        return unique ? degree : null;
+      }
+      IExpr degree = engine.evaluate(F.Exponent(expr, x, extremum));
+      return degree.isInteger() && !degree.isNegative() ? (IInteger) degree : null;
+    }
+
+    /**
+     * Test if <code>expr</code> has a power of a sum in <code>x</code> whose exponent is too large
+     * to be expanded.
+     */
+    private static boolean hasUnexpandedPower(IExpr expr, IExpr x) {
+      return hasPowerOfSum(expr, x, Config.MAX_POLYNOMIAL_DEGREE);
+    }
+
+    /** Test if a sum in <code>x</code> has an integer exponent above <code>limit</code>. */
+    private static boolean hasPowerOfSum(IExpr expr, IExpr x, int limit) {
+      return expr.has(t -> t.isPower() && t.base().isPlus() && t.exponent().isInteger()
+          && t.exponent().isPositive() && !t.base().isFree(x)
+          && ((IInteger) t.exponent()).isGT(F.ZZ(limit)), false);
     }
 
     private static IExpr powerExponent(IAST powerAST, final IExpr form,
@@ -2075,14 +2116,21 @@ public class PolynomialFunctions {
         final IExpr arg3 = engine.evaluate(ast.arg3());
         sym = arg3;
       }
-      if (sym == S.Max && form.isVariable() && (ast.arg1().isTimes() || ast.arg1().isPower())
+      final boolean unexpandedPower =
+          form.isVariable() && hasUnexpandedPower(ast.arg1(), form);
+      if (form.isVariable() && (unexpandedPower ? sym == S.Max || sym == S.Min
+          : sym == S.Max && (ast.arg1().isTimes() || ast.arg1().isPower()))
           && ast.arg1().isPolynomial(F.list(form))) {
         // the degree of a product is the sum of the degrees of its factors, the product isn't
         // expanded
-        long degree = productDegree(ast.arg1(), form, engine);
-        if (degree >= 0L) {
-          return F.ZZ(degree);
+        IInteger degree = structuralDegree(ast.arg1(), form, sym, engine);
+        if (degree != null) {
+          return degree;
         }
+      }
+      if (unexpandedPower && hasPowerOfSum(ast.arg1(), form, Integer.MAX_VALUE)) {
+        // the exponents of the expanded form can't be read off
+        return F.NIL;
       }
       Set<IExpr> collector = new TreeSet<IExpr>();
 
@@ -4636,6 +4684,14 @@ public class PolynomialFunctions {
         }
       }
 
+      if (exprTermOrder == null && options[0].isZero()) {
+        IExpr monomials = SparsePolynomials.evaluateWithExponentRanks(
+            F.binaryAST2(S.MonomialList, expr, symbolList), expr, symbolList, engine);
+        if (monomials.isPresent()) {
+          return monomials;
+        }
+      }
+
       try {
         IExpr option = options[0];// options.getOption(S.Modulus);
         if (option.isInteger() && !option.isZero()) {
@@ -4647,6 +4703,9 @@ public class PolynomialFunctions {
         return poly.monomialList();
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
+        if (SparsePolynomials.hasExponentOutOfRange(expr, symbolList)) {
+          return F.NIL;
+        }
         Errors.printMessage(S.MonomialList, rex, engine);
       }
       // default mapping

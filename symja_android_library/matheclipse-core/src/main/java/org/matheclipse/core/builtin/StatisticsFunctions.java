@@ -3992,7 +3992,21 @@ public class StatisticsFunctions {
       }
 
       if (arg1.isDistribution()) {
-        return getDistribution(arg1).median((IAST) arg1);
+        IExpr median = getDistribution(arg1).median((IAST) arg1);
+        if (median.isNIL()) {
+          // a distribution without a closed form, like the discrete ones with given parameters
+          IExpr quantile = engine.evaluate(F.Quantile(arg1, F.C1D2));
+          if (!quantile.isNumber() && arg1.isDiscreteDistribution()) {
+            // an exact probability may be undecidable where the machine probability is not
+            quantile = engine.evaluate(F.Quantile(arg1, F.num(0.5)));
+          }
+          if (quantile.isNumber() && (!quantile.isInexactNumber()
+              || arg1.has(x -> x.isInexactNumber() && x.isMachineNumber(), false))) {
+            // exact parameters or parameters with more digits get no machine number
+            return quantile;
+          }
+        }
+        return median;
       }
       return F.NIL;
     }

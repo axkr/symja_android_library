@@ -867,8 +867,40 @@ public class RegionPrimitives {
         return polygonMoment(reg, exponents, engine);
       case ID.Tetrahedron:
         return tetrahedronRegionMoment(reg, exponents, engine);
+      case ID.Simplex:
+        return simplexRegionMoment(reg, exponents, engine);
       case ID.BoundaryMeshRegion:
         return boundaryMeshMoment(reg, exponents, engine);
+    }
+    return F.NIL;
+  }
+
+  /** The moment of a point, a triangle in the plane or a tetrahedron in space. */
+  private static @AllowNIL IExpr simplexRegionMoment(IAST reg, int[] exponents,
+      EvalEngine engine) {
+    final IAST vertices = verticesOfSimplex(reg);
+    if (vertices.isNIL() || !vertices.forAll(p -> p.isList() && p.argSize() == exponents.length)) {
+      return F.NIL;
+    }
+    if (vertices.argSize() == 1) {
+      // the measure of a point is 1
+      final IAST point = (IAST) vertices.arg1();
+      IASTAppendable product = F.TimesAlloc(exponents.length);
+      for (int i = 0; i < exponents.length; i++) {
+        if (exponents[i] != 0) {
+          product.append(F.Power(point.get(i + 1), F.ZZ(exponents[i])));
+        }
+      }
+      return engine.evaluate(product.oneIdentity1());
+    }
+    if (vertices.argSize() != exponents.length + 1) {
+      return F.NIL;
+    }
+    switch (exponents.length) {
+      case 2:
+        return triangleRegionMoment(F.unaryAST1(S.Triangle, vertices), exponents, engine);
+      case 3:
+        return tetrahedronRegionMoment(F.unaryAST1(S.Tetrahedron, vertices), exponents, engine);
     }
     return F.NIL;
   }
@@ -2153,7 +2185,21 @@ public class RegionPrimitives {
    * @see MeshFunctions#normalizeRegion(IExpr)
    */
   public static IExpr normalizedRegion(IExpr region) {
-    return MeshFunctions.normalizeRegion(unwrapRegion(region));
+    return withVertices(MeshFunctions.normalizeRegion(unwrapRegion(region)));
+  }
+
+  /** The largest dimension of a standard simplex which is written with its vertices. */
+  private static final int MAX_SIMPLEX_DIMENSION = 100;
+
+  /** The standard simplex <code>Simplex(n)</code> as the simplex of its <code>n+1</code> vertices. */
+  private static IExpr withVertices(IExpr region) {
+    if (region.isAST(S.Simplex, 2) && region.first().isInteger()) {
+      final int n = region.first().toIntDefault();
+      if (n > 0 && n <= MAX_SIMPLEX_DIMENSION) {
+        return F.unaryAST1(S.Simplex, verticesOfSimplex((IAST) region));
+      }
+    }
+    return region;
   }
 
   /**

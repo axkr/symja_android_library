@@ -44,6 +44,17 @@ import com.google.common.math.DoubleMath;
 public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
 
   /**
+   * The largest degree of a sum in the transform variable which is factored.
+   */
+  private static final int MAX_TRANSFORMED_DEGREE = 100;
+
+  /**
+   * The largest degree of a product of powers like <code>(s-1)*s^105</code>, which is split into
+   * partial fractions, and of a polynomial which is split into a list of coefficients.
+   */
+  private static final int MAX_FACTORED_DEGREE = 500;
+
+  /**
    * Numerical inverse Laplace transform using Stehfest's method.
    *
    * @see <a href=
@@ -216,6 +227,35 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * Test if the degree of <code>polynomial</code> in <code>s</code> is too large for a
+   * factorization or for partial fractions. The factors of a product and the base of a power are
+   * looked at on their own: <code>(s-1)^120</code> needs no factorization.
+   */
+  private static boolean isHighDegree(IExpr polynomial, IExpr s, EvalEngine engine) {
+    IInteger total = F.C0;
+    for (IExpr factor : polynomial.isTimes() ? (IAST) polynomial : F.Times(polynomial)) {
+      IExpr base = factor;
+      IInteger multiplicity = F.C1;
+      if (factor.isPower() && factor.exponent().isInteger() && factor.exponent().isPositive()) {
+        base = factor.base();
+        multiplicity = (IInteger) factor.exponent();
+      }
+      IExpr degree = engine.evaluate(F.Exponent(base, s));
+      if (degree.isInteger() && degree.isPositive()) {
+        // a power of s is split off without a factorization
+        IExpr lowest = engine.evaluate(F.Exponent(base, s, S.Min));
+        IInteger span = lowest.isInteger() ? ((IInteger) degree).subtract((IInteger) lowest)
+            : (IInteger) degree;
+        if (span.isGT(F.ZZ(MAX_TRANSFORMED_DEGREE))) {
+          return true;
+        }
+        total = total.add(multiplicity.multiply((IInteger) degree));
+      }
+    }
+    return total.isGT(F.ZZ(MAX_FACTORED_DEGREE));
+  }
+
   // =====================================================================
   // Rational simplification pipeline: cancel exponentials, expand/factor, then Apart
   // This mimics the original lines 163-182 to handle cases like:
@@ -237,6 +277,9 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
 
     // Expand numerator and factor denominator to expose common factors like E^(a*s)
     IExpr expNum = engine.evaluate(F.Expand(num));
+    if (isHighDegree(den, s, engine)) {
+      return f;
+    }
     IExpr facDen = engine.evaluate(F.Factor(den));
     // If numerator is a sum with mixed exponential/non-exponential terms,
     // distribute the fraction to separate them before exponential extraction
@@ -503,6 +546,9 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
   private static IExpr tryRational(IExpr f, IExpr s, IExpr t, EvalEngine engine) {
     // Check that f is a rational function in s
     if (!isRationalFunction(f, s, engine)) {
+      return F.NIL;
+    }
+    if (isHighDegree(engine.evaluate(F.Denominator(f)), s, engine)) {
       return F.NIL;
     }
 
@@ -937,6 +983,9 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
       return null;
     }
     int deg = exponent.toIntDefault();
+    if (F.isNotPresent(deg) || deg > MAX_FACTORED_DEGREE) {
+      return null;
+    }
     IExpr[] coeffs = new IExpr[deg + 1];
     for (int i = deg; i >= 0; i--) {
       coeffs[deg - i] = engine.evaluate(F.Coefficient(poly, s, F.ZZ(i)));

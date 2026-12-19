@@ -479,7 +479,12 @@ public final class ClosedFormDistributions {
     }
     for (int i = 0; i < 200 && hi - lo > 1.0e-15 * Math.max(1.0, Math.abs(lo)); i++) {
       double mid = 0.5 * (lo + hi);
-      if (cdf.applyAsDouble(mid) < probability) {
+      double at = cdf.applyAsDouble(mid);
+      if (Double.isNaN(at)) {
+        // symbolic parameters, which only vanish at the ends of the bracket
+        return Double.NaN;
+      }
+      if (at < probability) {
         lo = mid;
       } else {
         hi = mid;

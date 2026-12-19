@@ -51,6 +51,7 @@ import org.matheclipse.core.integrate.IntegrateTimeBudget;
 import org.matheclipse.core.integrate.MeijerAntiderivative;
 import org.matheclipse.core.integrate.NestedRootEuler;
 import org.matheclipse.core.integrate.PiecewiseIntegration;
+import org.matheclipse.core.integrate.HighDegreeRational;
 import org.matheclipse.core.integrate.PrimitiveTowerIntegration;
 import org.matheclipse.core.integrate.ProductPowerIntegration;
 import org.matheclipse.core.integrate.QuadraticRadicalPolynomial;
@@ -1237,6 +1238,13 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // such a sum. The rules integrate the terms one by one, which have none in general.
           result = quietStage(engine, fx, x, "a derivative of a function of the radical",
               () -> RadicalDerivative.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
+
+          // Stage: x^m/(a+b*x^n) of a large degree n, whose denominator isn't worth factoring
+          result = quietStage(engine, fx, x, "writing a binomial of a high degree as a 2F1",
+              () -> HighDegreeRational.integrate(fx, x, engine));
           if (result.isPresent()) {
             return result;
           }

@@ -412,6 +412,11 @@ public final class ExprPolynomialRing implements RingFactory<ExprPolynomial> {
         ix = ExpVectorLong.indexVar(base, getVars());
         if (ix >= 0) {
           int exponent = ast.exponent().toIntDefault();
+          if (F.isNotPresent(exponent) && ast.exponent().isInteger()
+              && ast.exponent().isPositive()) {
+            // a power of the variable is no coefficient, whatever its exponent is
+            throw JASConversionException.FAILED;
+          }
           if (checkNegativeExponents && exponent < 0) {
             throw new ArithmeticException(
                 "JASConvert:expr2Poly - invalid exponent: " + ast.arg2().toString());
@@ -420,7 +425,8 @@ public final class ExprPolynomialRing implements RingFactory<ExprPolynomial> {
             return new ExprPolynomial(this, ast);
           }
           if (F.isNotPresent(exponent)) {
-            return new ExprPolynomial(this, ast);
+            // x^n with a symbolic n contains the variable: it is no coefficient
+            throw JASConversionException.FAILED;
           }
           ExpVectorLong e = new ExpVectorLong(vars.argSize(), ix, exponent);
           return getOne().multiply(e);

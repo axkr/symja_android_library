@@ -432,14 +432,14 @@ public final class RandomFunctions {
           //
           if (arg2.isList()) {
             // n1 x n2 x n3 ... array
-            int[] dimension = Validate.checkListOfInts(ast, arg2, 1, Integer.MAX_VALUE, engine);
+            int[] dimension = Validate.checkListOfInts(ast, arg2, 0, Integer.MAX_VALUE, engine);
             if (dimension == null) {
               return F.NIL;
             }
             return Tensors.build(() -> items.get(sampler.next() + 1), dimension);
           }
           int n = arg2.toIntDefault();
-          if (n > 0) {
+          if (n >= 0) {
             return F.mapRange(0, n, i -> items.get(sampler.next() + 1));
           }
         }
@@ -460,7 +460,7 @@ public final class RandomFunctions {
           //
           if (arg2.isList()) {
             // n1 x n2 x n3 ... array
-            int[] dimension = Validate.checkListOfInts(ast, arg2, 1, Integer.MAX_VALUE, engine);
+            int[] dimension = Validate.checkListOfInts(ast, arg2, 0, Integer.MAX_VALUE, engine);
             if (dimension == null) {
               return F.NIL;
             }
@@ -471,7 +471,7 @@ public final class RandomFunctions {
             }, dimension);
           }
           int n = arg2.toIntDefault();
-          if (n > 0) {
+          if (n >= 0) {
             IASTAppendable result = F.ListAlloc(n);
             for (int i = 0; i < n; i++) {
               result.append(list.get(randomIndex + 1));
@@ -634,7 +634,7 @@ public final class RandomFunctions {
           }
           if (spec.isList()) {
             IAST list = (IAST) spec;
-            int[] dimension = Validate.checkListOfInts(ast, list, 1, Integer.MAX_VALUE, engine);
+            int[] dimension = Validate.checkListOfInts(ast, list, 0, Integer.MAX_VALUE, engine);
             if (dimension == null) {
               return F.NIL;
             }
@@ -747,7 +747,7 @@ public final class RandomFunctions {
             IExpr arg2 = ast.arg2();
             if (arg2.isList()) {
               // n1 x n2 x n3 ... array
-              int[] dimension = Validate.checkListOfInts(ast, arg2, 1, Integer.MAX_VALUE, engine);
+              int[] dimension = Validate.checkListOfInts(ast, arg2, 0, Integer.MAX_VALUE, engine);
               if (dimension == null || dimension.length == 0) {
                 return F.NIL;
               }
@@ -1087,20 +1087,20 @@ public final class RandomFunctions {
           if (ast.arg2().isList()) {
             if (ast.arg2().argSize() == 1) {
               int n = ast.arg2().first().toIntDefault();
-              if (n <= 0) {
+              if (n < 0) {
                 return F.NIL;
               }
               return randomASTRealVector(arg1, n, engine);
             }
             IAST list = (IAST) ast.arg2();
-            int[] dimension = Validate.checkListOfInts(ast, list, 1, Integer.MAX_VALUE, engine);
+            int[] dimension = Validate.checkListOfInts(ast, list, 0, Integer.MAX_VALUE, engine);
             if (dimension == null) {
               return F.NIL;
             }
             return Tensors.build(() -> randomReal(arg1, engine), dimension);
           }
           int n = ast.arg2().toIntDefault();
-          if (n > 0) {
+          if (n >= 0) {
             return randomASTRealVector(arg1, n, engine);
           }
         }

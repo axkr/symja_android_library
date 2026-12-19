@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.function.Function;
 import org.matheclipse.core.parser.BoxNotation;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.interfaces.ISymbol;
@@ -604,5 +605,17 @@ public class StringX implements IStringX {
   /** @return */
   public String trim() {
     return fString.trim();
+  }
+
+  /** A string is a constant or a generator of its own. */
+  @Override
+  public boolean isPolynomial(IAST variables) {
+    return true;
+  }
+
+  /** {@inheritDoc} */
+  @Override
+  public boolean isPolynomial(IExpr variable) {
+    return true;
   }
 }

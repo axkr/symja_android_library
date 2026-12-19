@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.annotation.AllowNIL;
 import static java.lang.Math.addExact;
 import static java.lang.Math.floorMod;
@@ -3371,6 +3372,35 @@ public final class NumberTheory {
    */
   private static class FactorialPower extends AbstractEvaluator implements IFunctionExpand {
 
+    /**
+     * The product <code>x*(x-h)*...*(x-(n-1)*h)</code> where it is zero, and the reciprocal product
+     * <code>1/((x+h)*(x+2*h)*...*(x+k*h))</code> for <code>n == -k</code>.
+     *
+     * @param h the step, not zero
+     * @return {@link F#NIL} for a product with <code>n &gt;= 0</code> which isn't zero
+     */
+    private static @AllowNIL IExpr steppedFactorialPower(IRational x, IInteger n, IRational h,
+        EvalEngine engine) {
+      final IRational steps = x.divideBy(h);
+      final boolean wholeSteps = steps.denominator().isOne();
+      if (!n.isNegative()) {
+        // the factor x-j*h for j == x/h
+        return wholeSteps && !steps.isNegative() && steps.isLT(n) ? F.C0 : F.NIL;
+      }
+      if (wholeSteps && steps.isNegative() && steps.isGE(n)) {
+        return F.CComplexInfinity;
+      }
+      final int k = n.negate().toIntDefault();
+      final int iterationLimit = engine.getIterationLimit();
+      if (F.isNotPresent(k)) {
+        return F.NIL;
+      }
+      if (iterationLimit >= 0 && iterationLimit <= k) {
+        IterationLimitExceeded.throwIt(k, S.FactorialPower);
+      }
+      return F.productRational(i -> x.add(h.multiply(F.ZZ(i))), 1, k, 1).inverse();
+    }
+
     @Override
     public @AllowNIL IExpr functionExpand(final IAST ast, EvalEngine engine) {
       if (ast.isAST2() && ast.arg2().isInteger() && ast.arg2().isNonNegativeResult()) {
@@ -3395,9 +3425,22 @@ public final class NumberTheory {
           }
         }
       }
-      if (ast.isAST3() && ast.arg3().isOne()) {
-        // a step of 1 is the falling factorial
-        return F.FactorialPower(v, n);
+      if (ast.isAST3()) {
+        if (ast.arg3().isOne()) {
+          // a step of 1 is the falling factorial
+          return F.FactorialPower(v, n);
+        }
+        if (ast.arg3().isZero() && n.isInteger() && n.isNegative()) {
+          // a step of 0 repeats the same factor
+          return F.Power(v, n);
+        }
+        if (n.isInteger() && v.isRational() && ast.arg3().isRational() && !ast.arg3().isZero()) {
+          IExpr stepped =
+              steppedFactorialPower((IRational) v, (IInteger) n, (IRational) ast.arg3(), engine);
+          if (stepped.isPresent()) {
+            return stepped;
+          }
+        }
       }
       int ni = n.toIntDefault();
       if (ni == 0 && n.isInexactNumber() && ast.isAST2()) {
@@ -3424,7 +3467,9 @@ public final class NumberTheory {
             }
             final IExpr base = v;
             if (base.isRational() && n.isInteger()) {
-              return F.productRational(i -> ((IRational) base).add(F.ZZ(i)), 1, k, 1).inverse();
+              IRational product =
+                  F.productRational(i -> ((IRational) base).add(F.ZZ(i)), 1, k, 1);
+              return product.isZero() ? F.CComplexInfinity : product.inverse();
             }
             // an inexact order gives an inexact power
             return F.Power(F.product(i -> F.Plus(base, i), 1, k), n.isInteger() ? F.CN1 : F.CND1);
@@ -7710,6 +7755,9 @@ public final class NumberTheory {
         if (hasOption) {
           return isSquarefreeWithOption(ast, expr, varList, options, engine);
         }
+        if (SparsePolynomials.hasExponentOutOfRange(expr, varList)) {
+          return isSquarefreeOfHighDegree(expr, varList.arg1(), engine);
+        }
         return F.booleSymbol(isSquarefree(expr, varList));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
@@ -7750,6 +7798,26 @@ public final class NumberTheory {
         return F.NIL;
       }
       return F.booleSymbol(gcd.isFree(variable));
+    }
+
+    /**
+     * Test a polynomial with exponents beyond the range of an <code>int</code>. A multiple root
+     * <code>0</code> is seen from the lowest power, and a binomial <code>a*x^n+b*x^m</code> has no
+     * other multiple root.
+     *
+     * @return {@link F#NIL} if the polynomial has more than two terms and no multiple root
+     *         <code>0</code>
+     */
+    private static @AllowNIL IExpr isSquarefreeOfHighDegree(IExpr expr, IExpr variable,
+        EvalEngine engine) {
+      IExpr lowest = engine.evaluate(F.Exponent(expr, variable, S.Min));
+      if (!lowest.isInteger()) {
+        return F.NIL;
+      }
+      if (((IInteger) lowest).isGT(F.C1)) {
+        return S.False;
+      }
+      return expr.isPlus2() ? S.True : F.NIL;
     }
 
     private static boolean isSquarefree(IExpr expr, IAST varList) throws JASConversionException {

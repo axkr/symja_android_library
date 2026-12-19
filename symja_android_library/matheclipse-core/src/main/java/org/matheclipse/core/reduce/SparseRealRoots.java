@@ -12,6 +12,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
@@ -179,6 +180,55 @@ public final class SparseRealRoots {
     } catch (RuntimeException rex) {
       return null;
     }
+  }
+
+  /** The exponents of {@link #ofLargeDegree} stay below this bound. */
+  private static final IInteger MAX_EXPONENT = F.ZZ(1L << 40);
+
+  /**
+   * The terms of a sum of <code>c*x^e</code> with rational <code>c</code> for exponents beyond the
+   * range of the polynomial rings.
+   *
+   * @param expanded an expanded polynomial in <code>x</code>
+   * @return <code>null</code> if it isn't such a sum of at most {@link #MAX_TERMS} terms, or if an
+   *         exponent is too large for the working precision
+   */
+  public static Terms ofLargeDegree(IExpr expanded, IExpr x) {
+    final IAST terms = expanded.isPlus() ? (IAST) expanded : F.Plus(expanded);
+    if (terms.argSize() > MAX_TERMS) {
+      return null;
+    }
+    // the exponents are replaced by their ranks, which a polynomial ring can represent
+    final TreeMap<IInteger, IExpr> coefficients = new TreeMap<>();
+    for (IExpr term : terms) {
+      IExpr coefficient = F.C1;
+      IExpr power = term;
+      if (term.isRational()) {
+        coefficient = term;
+        power = F.C1;
+      } else if (term.isTimes() && term.argSize() == 2 && term.first().isRational()) {
+        coefficient = term.first();
+        power = term.second();
+      }
+      final IExpr exponent = power.isOne() ? F.C0
+          : power.equals(x) ? F.C1
+              : power.isPower() && power.base().equals(x) ? power.exponent() : F.NIL;
+      if (!exponent.isInteger() || exponent.isNegative()
+          || ((IInteger) exponent).isGT(MAX_EXPONENT)
+          || coefficients.put((IInteger) exponent, coefficient) != null) {
+        return null;
+      }
+    }
+    final long[] exponents = new long[coefficients.size()];
+    final IASTAppendable ranked = F.PlusAlloc(exponents.length);
+    for (Map.Entry<IInteger, IExpr> entry : coefficients.entrySet()) {
+      final int rank = ranked.argSize();
+      exponents[rank] = entry.getKey().toLong();
+      ranked.append(F.Times(entry.getValue(), F.Power(F.Slot1, F.ZZ(rank + 1))));
+    }
+    final Terms result = of(EvalEngine.get().evaluate(ranked));
+    return result == null || result.size() != exponents.length ? null
+        : new Terms(exponents, result.coefficients);
   }
 
   /**

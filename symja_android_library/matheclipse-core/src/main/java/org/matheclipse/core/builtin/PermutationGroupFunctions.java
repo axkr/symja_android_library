@@ -3,10 +3,14 @@ package org.matheclipse.core.builtin;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.expression.AbstractIntegerSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
@@ -468,6 +472,12 @@ public class PermutationGroupFunctions {
       if (!cycles && !arg1.isList()) {
         return F.NIL;
       }
+      if (cycles && arg1.first().isList()) {
+        final IExpr largePoints = withLargePoints((IAST) arg1.first(), kind);
+        if (largePoints.isPresent()) {
+          return largePoints;
+        }
+      }
       int[] permutation = toPermutation(arg1, engine);
       if (permutation == null) {
         // `1` is not a valid permutation.
@@ -509,6 +519,59 @@ public class PermutationGroupFunctions {
       }
     }
 
+    /** A permutation of at most this many points is written out as a list. */
+    private static final IInteger MAX_LISTED_POINT = F.ZZ(1 << 20);
+
+    /**
+     * The properties which the disjoint <code>cycles</code> show without the list of all images, if
+     * a point is too large for such a list.
+     *
+     * @return {@link F#NIL} if all points are small, the cycles aren't disjoint cycles of positive
+     *         integers, or for a function which needs the images
+     */
+    private static @AllowNIL IExpr withLargePoints(IAST cycles, int kind) {
+      if (kind == INVERSE || kind == POWER) {
+        return F.NIL;
+      }
+      final Set<IInteger> listed = new HashSet<IInteger>();
+      // the points which are moved
+      final TreeSet<IInteger> points = new TreeSet<IInteger>();
+      IInteger order = F.C1;
+      for (IExpr cycle : cycles) {
+        if (!cycle.isList()) {
+          return F.NIL;
+        }
+        for (IExpr point : (IAST) cycle) {
+          if (!point.isInteger() || !point.isPositive() || !listed.add((IInteger) point)) {
+            return F.NIL;
+          }
+          if (cycle.argSize() > 1) {
+            points.add((IInteger) point);
+          }
+        }
+        if (cycle.argSize() > 1) {
+          order = order.lcm(F.ZZ(cycle.argSize()));
+        }
+      }
+      if (points.isEmpty() || points.last().isLE(MAX_LISTED_POINT)) {
+        return F.NIL;
+      }
+      switch (kind) {
+        case ORDER:
+          return order;
+        case SUPPORT:
+          return F.ListAlloc(points);
+        case LENGTH:
+          return F.ZZ(points.size());
+        case MAX:
+          return points.last();
+        case MIN:
+          return points.first();
+        default:
+          return F.NIL;
+      }
+    }
+
     @Override
     public int status() {
       return ImplementationStatus.EXPERIMENTAL;
@@ -518,6 +581,49 @@ public class PermutationGroupFunctions {
     public int[] expectedArgSize(IAST ast) {
       return kind == POWER ? ARGS_2_2 : ARGS_1_1;
     }
+  }
+
+  /** The largest degree of a symmetric group whose order is written out. */
+  private static final int MAX_FACTORIAL_ORDER = 10000;
+
+  /**
+   * The order of a cyclic, dihedral, abelian, symmetric or alternating group from its parameters,
+   * without its elements or generators.
+   *
+   * @return {@link F#NIL} for any other group
+   */
+  private static @AllowNIL IExpr orderOfNamedGroup(IExpr group) {
+    if (group.isAST(S.AbelianGroup, 2) && group.first().isList()
+        && ((IAST) group.first()).forAll(n -> n.isInteger() && n.isPositive())) {
+      IInteger order = F.C1;
+      for (IExpr n : (IAST) group.first()) {
+        order = order.multiply((IInteger) n);
+      }
+      return order;
+    }
+    if (group.isAST1() && group.first().isZero() && (group.head() == S.SymmetricGroup
+        || group.head() == S.AlternatingGroup || group.head() == S.CyclicGroup)) {
+      // the trivial group
+      return F.C1;
+    }
+    if (group.isAST1() && group.first().isInteger() && group.first().isPositive()) {
+      final IInteger n = (IInteger) group.first();
+      if (group.head() == S.CyclicGroup) {
+        return n;
+      }
+      if (group.head() == S.DihedralGroup) {
+        return n.multiply(2);
+      }
+      final boolean alternating = group.head() == S.AlternatingGroup;
+      if (alternating || group.head() == S.SymmetricGroup) {
+        final int degree = n.toIntDefault();
+        if (degree > 0 && degree <= MAX_FACTORIAL_ORDER) {
+          final IInteger order = AbstractIntegerSym.factorial(degree);
+          return alternating && degree >= 2 ? order.quotient(F.C2) : order;
+        }
+      }
+    }
+    return F.NIL;
   }
 
   private static final class GroupFunction extends AbstractFunctionEvaluator {
@@ -539,6 +645,12 @@ public class PermutationGroupFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (kind == ORDER) {
+        IExpr order = orderOfNamedGroup(ast.arg1());
+        if (order.isPresent()) {
+          return order;
+        }
+      }
       PermGroups group = toGroup(ast.arg1(), engine);
       if (group == null) {
         if (kind != ELEMENTQ

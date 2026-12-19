@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApfloatRuntimeException;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
@@ -18,6 +20,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
@@ -194,6 +197,10 @@ public class Derivative extends AbstractFunctionEvaluator {
     if (functions.arg1().isNumber()) {
       return F.Function(F.C0);
     }
+    IExpr composed = composedDerivative(derivativeHead, functions.arg1(), derivativeAST[2], engine);
+    if (composed.isPresent()) {
+      return composed;
+    }
     if (derivativeAST[2] != null && functions.arg1() == S.Zeta && derivativeHead.isAST1()
         && derivativeHead.arg1().isInteger() && derivativeHead.arg1().isPositive()
         && derivativeAST[2].isAST1()) {
@@ -205,9 +212,14 @@ public class Derivative extends AbstractFunctionEvaluator {
         return value;
       }
     }
+    if (derivativeHead.forAll(n -> n.isInteger())
+        && derivativeHead.exists(n -> n.isNegative())) {
+      return TimeLimits.callOrNil(engine, () -> iteratedIntegral(derivativeHead,
+          functions.arg1(), derivativeAST[2], engine), ITERATED_INTEGRAL_MILLIS);
+    }
     for (int i = 1; i < derivativeHead.size(); i++) {
       if (isInvalidDerivativeOrder(derivativeHead.get(i))) {
-        // like in Mathematica an explicit negative or non-integer order stays unevaluated
+        // any other explicit negative or non-integer order stays unevaluated
         return F.NIL;
       }
     }
@@ -245,6 +257,87 @@ public class Derivative extends AbstractFunctionEvaluator {
       return numericDerivative(derivativeHead, functions.arg1(), derivativeAST[2], engine);
     }
     return result;
+  }
+
+  /** The largest number of integrations for a negative order of a derivative. */
+  private static final int MAX_ITERATED_INTEGRALS = 20;
+
+  /** The time limit of all integrations for a negative order of a derivative. */
+  private static final long ITERATED_INTEGRAL_MILLIS = 5000L;
+
+  /**
+   * <code>Derivative(m1, ...)[Derivative(n1, ...)[f]]</code> with integer orders is the derivative
+   * <code>Derivative(m1+n1, ...)[f]</code>: <code>Derivative(-1)[f']</code> is <code>f</code>.
+   *
+   * @param arguments the arguments of the derivative or <code>null</code>
+   * @return {@link F#NIL} if <code>f</code> isn't such a derivative, or if it has a definition of its
+   *         own which is to be differentiated, like <code>f'[x_]:=x^2</code>
+   */
+  private static @AllowNIL IExpr composedDerivative(IAST orders, IExpr f, IAST arguments,
+      EvalEngine engine) {
+    if (!f.isAST1() || !f.head().isSameHeadSizeGE(S.Derivative, 2)
+        || f.head().size() != orders.size() || !orders.forAll(n -> n.isInteger())
+        || !((IAST) f.head()).forAll(n -> n.isInteger())) {
+      return F.NIL;
+    }
+    if (!orders.exists(n -> n.isNegative())) {
+      final IAST applied = F.mapRange(1, orders.size(), i -> F.Dummy("x" + i)).setAtCopy(0, f);
+      if (!engine.evalQuiet(applied).head().equals(f)) {
+        return F.NIL;
+      }
+    }
+    final IAST inner = (IAST) f.head();
+    final IExpr sum = F.unaryAST1(
+        F.mapRange(S.Derivative, 1, orders.size(),
+            i -> ((IInteger) orders.get(i)).add((IInteger) inner.get(i))),
+        f.first());
+    return arguments == null ? sum : arguments.setAtCopy(0, sum);
+  }
+
+  /**
+   * <code>Derivative(-n)[f]</code> is the <code>n</code>-fold indefinite integral of
+   * <code>f</code>, <code>Derivative(-1, 1)[f]</code> the integral over the first argument of the
+   * derivative with respect to the second one.
+   *
+   * @param orders integers
+   * @param arguments the arguments of the integral or <code>null</code> for a pure function
+   * @return {@link F#NIL} if <code>f</code> is neither a built-in function of numbers nor a pure
+   *         function, or if an integral has no closed form
+   */
+  private static @AllowNIL IExpr iteratedIntegral(IAST orders, IExpr f, IAST arguments,
+      EvalEngine engine) {
+    final int size = orders.argSize();
+    if (!(f.isFunction() || (f.isBuiltInSymbol() && ((ISymbol) f).hasNumericFunctionAttribute()))
+        || !orders.forAll(n -> Math.abs((long) n.toIntDefault()) <= MAX_ITERATED_INTEGRALS)
+        || (arguments != null && arguments.argSize() != size)) {
+      return F.NIL;
+    }
+    final IAST variables = F.mapRange(1, size + 1, i -> F.Dummy("x" + i));
+    IExpr integral = engine.evaluate(variables.setAtCopy(0, f));
+    if (integral.head().equals(f)
+        && !(variables.isAST1() && integral.isNumericFunction(variables.arg1()))) {
+      return F.NIL;
+    }
+    for (int i = 1; i <= size; i++) {
+      final IExpr x = variables.get(i);
+      final int n = orders.get(i).toIntDefault();
+      if (n > 0) {
+        integral = engine.evaluate(F.D(integral, F.list(x, F.ZZ(n))));
+      }
+      for (int j = n; j < 0; j++) {
+        integral = engine.evaluate(F.Integrate(integral, x));
+        if (!integral.isFree(S.Integrate)) {
+          return F.NIL;
+        }
+      }
+    }
+    final IAST values =
+        arguments == null ? F.mapRange(1, size + 1, i -> F.Slot(i)) : arguments;
+    final IExpr result = F.subst(integral, x -> {
+      final int index = variables.indexOf(x);
+      return index > 0 ? values.get(index) : F.NIL;
+    });
+    return arguments == null ? F.Function(result) : result;
   }
 
   /** The largest total order of a derivative which is approximated by finite differences. */

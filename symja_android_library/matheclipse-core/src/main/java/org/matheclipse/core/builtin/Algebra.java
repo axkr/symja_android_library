@@ -63,6 +63,7 @@ import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
+import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.polynomials.AlgebraicCoefficientGCD;
 import org.matheclipse.core.polynomials.NumberFieldFactor;
 import org.matheclipse.core.polynomials.PolynomialHomogenization;
@@ -202,6 +203,11 @@ public class Algebra {
       IAST tempAST = CompareUtil.threadListLogicEquationRuleOperators(arg1, ast, 1);
       if (tempAST.isPresent()) {
         return tempAST;
+      }
+
+      IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(ast, engine);
+      if (withStrings.isPresent()) {
+        return withStrings;
       }
 
       VariablesSet eVar = new VariablesSet(arg1);
@@ -680,8 +686,21 @@ public class Algebra {
             if (temp.isPresent()) {
               if (numerExponent > denominatorExponent) {
                 long exp = numerExponent - denominatorExponent;
-                // result^denomExponent * numer^exp
-                return F.Times(F.Power(temp, denominatorExponent), F.Power(numerator, exp));
+                // numerator/denominator is n/d without common factors, and the greatest common
+                // divisor g is denominator/d:
+                // numerator^a/denominator^b is n^a*g^(a-b)/d^b
+                IExpr n = engine.evaluate(F.Numerator(temp));
+                IExpr d = engine.evaluate(F.Denominator(temp));
+                IExpr g = d.isOne() ? denominator
+                    : engine.evaluate(F.Cancel(F.Divide(denominator, d)));
+                IExpr product = F.Times(F.Power(n, numerExponent), F.Power(g, exp),
+                    F.Power(d, -denominatorExponent));
+                if (!d.isOne()) {
+                  // g and d can still have common factors
+                  product = engine.evaluate(product);
+                  return cancelNIL(product, engine).orElse(product);
+                }
+                return product;
               } else if (numerExponent < denominatorExponent) {
                 long exp = denominatorExponent - numerExponent;
                 // result^numerExponent / denom^exp
@@ -774,20 +793,23 @@ public class Algebra {
       if (polynomial.isPower() && polynomial.base().isPlus() && polynomial.exponent().isInteger()
           && polynomial.exponent().isPositive()) {
         // the content of a power of a sum with the sign of the leading coefficient:
-        // x/(2-2*x)^3 is -x/(8*(-1+x)^3), x/(2-2*x)^2 is x/(4*(-1+x)^2)
+        // x/(2-2*x)^3 is -x/(8*(-1+x)^3), x/(2-2*x)^2 is x/(4*(-1+x)^2), and its common monomial:
+        // x/(a*x+a*y)^2 is x/(a^2*(x+y)^2)
         IAST rules = coefficientRules(polynomial.base(), variables, engine);
         int n = polynomial.exponent().toIntDefault();
         IRational content = signedContent(rules, polynomial);
         if (content != null && n > 1) {
-          if (!content.isOne()) {
-            IExpr primitive =
-                engine.evaluate(F.Expand(F.Times(content.inverse(), polynomial.base())));
+          IExpr monomial = commonMonomial(rules, variables).orElse(F.C1);
+          if (!content.isOne() || !monomial.isOne()) {
+            IExpr primitive = engine.evaluate(F.Expand(
+                F.Times(content.inverse(), F.Power(monomial, F.CN1), polynomial.base())));
             IRational power = content.powerRational(n);
             if (power.isNegative()) {
               power = power.negate();
               numerator = engine.evaluate(F.Times(F.CN1, numerator));
             }
-            denominator = F.Times(numericFactor.multiply(power), F.Power(primitive, n));
+            denominator = F.Times(numericFactor.multiply(power), F.Power(monomial, F.ZZ(n)),
+                F.Power(primitive, n));
             changed = true;
           }
         }
@@ -1038,6 +1060,12 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1.isTimes() || arg1.isPower() || arg1.isPlus()) {
+        IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(ast, engine);
+        if (withStrings.isPresent()) {
+          return withStrings;
+        }
+      }
       if (ast.isAST2()) {
         IExpr byOption = trigOrExtension(S.Cancel, arg1, ast.arg2(), engine);
         if (byOption != null) {
@@ -2956,6 +2984,12 @@ public class Algebra {
     @Override
     public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
         final EvalEngine engine, IAST originalAST) {
+      if (ast.isAST1() && originalAST.isAST1() && ast.head() == S.Factor) {
+        IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(ast, engine);
+        if (withStrings.isPresent()) {
+          return withStrings;
+        }
+      }
       IExpr result = factorArgument(ast, options, engine);
       if (options[3].isTrue() && (result.isNIL() || engine.evaluate(result).isPlus())) {
         return trigFactored(ast.arg1(), engine).orElse(result);
@@ -5088,6 +5122,10 @@ public class Algebra {
       if (argSize == 0) {
         return F.NIL;
       }
+      IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(originalAST, engine);
+      if (withStrings.isPresent()) {
+        return withStrings;
+      }
       if (argSize >= 2 && options[MODULUS_OPTION].isZero() && options[1] == S.None) {
         IExpr result = exposedFactorsGCD(ast, argSize, engine);
         if (result.isPresent()) {
@@ -5707,6 +5745,10 @@ public class Algebra {
       if (argSize == 0) {
         return F.NIL;
       }
+      IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(originalAST, engine);
+      if (withStrings.isPresent()) {
+        return withStrings;
+      }
 
       if (checkPolyStruct(ast, engine)) {
         if (argSize == 1) {
@@ -6290,6 +6332,10 @@ public class Algebra {
               return polynomialModIntegerDomain(expanded, expandedM, var, engine);
             }
 
+            IExpr sparse = SparsePolynomials.remainder(expanded, expandedM, var, engine);
+            if (sparse.isPresent()) {
+              return sparse;
+            }
             // Default (rational coefficient domain): full polynomial remainder over Q.
             Optional<IExpr[]> qr =
                 PolynomialQuotientRemainder.quotientRemainder(expanded, expandedM, var);
@@ -7033,6 +7079,10 @@ public class Algebra {
           }
           return F.NIL;
         }
+        IExpr sparse = SparsePolynomials.remainder(arg1, arg2, variable, engine);
+        if (sparse.isPresent()) {
+          return sparse;
+        }
         Optional<IExpr[]> result = quotientRemainder(arg1, arg2, variable);
         if (result.isPresent()) {
           return result.get()[1];
@@ -7356,6 +7406,10 @@ public class Algebra {
         }
       }
       if (arg1.isAST()) {
+        IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(ast, engine);
+        if (withStrings.isPresent()) {
+          return withStrings;
+        }
         IExpr radicals = withoutRadicalContent(arg1, engine);
         if (radicals.isPresent()) {
           arg1 = engine.evaluate(radicals);

@@ -331,14 +331,26 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
     if (reg.argSize() == 1 && reg.arg1().isList()) {
       IAST pts = (IAST) reg.arg1();
       int n = pts.argSize() - 1;
+      if (n == 0 && pts.arg1().isList()) {
+        // the counting measure of a point
+        return F.C1;
+      }
       if (n > 0) {
         IExpr p0 = pts.arg1();
         IASTAppendable mat = F.ListAlloc(n);
         for (int i = 2; i <= pts.argSize(); i++) {
           mat.append(engine.evaluate(F.Subtract(pts.get(i), p0)));
         }
-        IExpr det = engine.evaluate(F.Det(mat));
         IExpr fact = engine.evaluate(F.Factorial(F.ZZ(n)));
+        if (p0.isList() && p0.argSize() != n) {
+          if (p0.argSize() < n) {
+            return F.NIL;
+          }
+          // a simplex of a lower dimension than its space: the Gram determinant of its edges
+          return engine.evaluate(
+              F.Divide(F.Sqrt(F.Det(F.Dot(mat, F.Transpose(mat)))), fact));
+        }
+        IExpr det = engine.evaluate(F.Det(mat));
         return engine.evaluate(F.Divide(F.Abs(det), fact));
       }
     }

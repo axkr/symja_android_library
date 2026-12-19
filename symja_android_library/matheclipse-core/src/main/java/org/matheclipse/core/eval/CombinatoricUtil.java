@@ -225,6 +225,7 @@ public class CombinatoricUtil {
    * Determine the permutations list length from the Cycles first argument.
    *
    * @param cyclesMainList first arg of Cycles
+   * @return <code>-1</code> if a point is no machine-sized integer
    */
   public static int determineLengthFromCycles(IAST cyclesMainList) {
     int permutationsListLength = -1;
@@ -232,6 +233,9 @@ public class CombinatoricUtil {
       IAST list = (IAST) cyclesMainList.get(j);
       for (int i = 1; i < list.size(); i++) {
         int position = list.get(i).toIntDefault();
+        if (F.isNotPresent(position)) {
+          return -1;
+        }
         if (position > permutationsListLength) {
           permutationsListLength = position;
         }
