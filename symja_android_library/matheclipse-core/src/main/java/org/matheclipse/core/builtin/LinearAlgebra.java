@@ -4957,7 +4957,7 @@ public final class LinearAlgebra {
                 return F.list(m1, m2);
               }
             }
-          } else if (decomposesComplexMatrix() && arg1.isList() && ((IAST) arg1)
+          } else if (arg1.isList() && ((IAST) arg1)
               .forAll(row -> ((IAST) row).forAll(x -> x.isNumericFunction(true)))) {
             if (arg1.isFree(x -> x.isInexactNumber(), false)) {
               // `1` has received a matrix with infinite precision.
@@ -4974,7 +4974,7 @@ public final class LinearAlgebra {
                 }
               }
             }
-          } else if (decomposesComplexMatrix() && arg1.isList()) {
+          } else if (arg1.isList()) {
             // `1` has received a matrix with non-numeric elements.
             return Errors.printMessage(ast.topHead(), "schurn", F.list(ast.topHead()), engine);
           }
@@ -5012,20 +5012,9 @@ public final class LinearAlgebra {
       return new RealMatrix[] {hessenbergTransformer.getP(), hessenbergTransformer.getH()};
     }
 
-    /**
-     * Whether a numeric matrix with complex entries is decomposed by
-     * {@link #decompose(FieldMatrix)}; otherwise it stays unevaluated.
-     */
-    protected boolean decomposesComplexMatrix() {
-      return false;
-    }
-
-    /**
-     * The decomposition of the complex machine matrix <code>matrix</code>, only called if
-     * {@link #decomposesComplexMatrix()} is <code>true</code>.
-     */
+    /** The decomposition of the complex machine matrix <code>matrix</code>. */
     protected FieldMatrix<Complex>[] decompose(FieldMatrix<Complex> matrix) {
-      throw new UnsupportedOperationException();
+      return ApfloatMatrices.machineComplexHessenberg(matrix);
     }
 
     @Override
@@ -5857,7 +5846,7 @@ public final class LinearAlgebra {
         }
       }
       return LinearSolveFunctionExpr.createIExpr(
-          new ModularSolver(ast.arg1(), matrixDims, modulus), engine.getNumericPrecision());
+          new ModularSolver(ast.arg1(), matrixDims, modulus), engine.getNumericPrecision(), true);
     }
 
     /**
@@ -6088,6 +6077,53 @@ public final class LinearAlgebra {
       return true;
     }
 
+    /**
+     * A system with machine numbers and exact numbers gets machine numbers only: one machine number
+     * makes every component of the solution a machine number, also the ones which don't depend on
+     * it. Entries with variables are not changed.
+     *
+     * @return <code>ast</code> if there is no machine number, no exact number or a number of another
+     *         precision
+     */
+    private static IAST machineSystem(IAST ast, int argSize, EvalEngine engine) {
+      boolean machine = false;
+      boolean exact = false;
+      for (int i = 1; i <= argSize; i++) {
+        IExpr arg = ast.get(i);
+        if (!arg.isList()) {
+          return ast;
+        }
+        for (IExpr row : (IAST) arg) {
+          IAST entries = row.isList() ? (IAST) row : F.list(row);
+          for (IExpr entry : entries) {
+            if (entry.isMachineNumber()) {
+              machine = true;
+            } else if (entry.isExactNumber()) {
+              exact = true;
+            } else if (entry.isNumber()) {
+              return ast;
+            } else if (entry.isNumericFunction(true)) {
+              exact = true;
+            }
+          }
+        }
+      }
+      if (!machine || !exact) {
+        return ast;
+      }
+      IASTMutable result = ast.copy();
+      for (int i = 1; i <= argSize; i++) {
+        result.set(i, ((IAST) ast.get(i)).map(row -> row.isList() //
+            ? ((IAST) row).map(entry -> machineNumber(entry, engine))
+            : machineNumber(row, engine)));
+      }
+      return result;
+    }
+
+    private static IExpr machineNumber(IExpr entry, EvalEngine engine) {
+      return entry.isNumericFunction(true) ? engine.evalN(entry) : entry;
+    }
+
     private static @AllowNIL IExpr createLinearSolveFunction(final IAST ast, final int argSize,
         final int[] matrixDims, Predicate<IExpr> zeroChecker, EvalEngine engine) {
       if (matrixDims[0] > matrixDims[1]) {
@@ -6103,7 +6139,8 @@ public final class LinearAlgebra {
         FieldDecompositionSolver<IExpr> solver =
             new FieldLUDecomposition<IExpr>(matrix, zeroChecker, false).getSolver();
         if (solver.isNonSingular()) {
-          return LinearSolveFunctionExpr.createIExpr(solver, engine.getNumericPrecision());
+          return LinearSolveFunctionExpr.createIExpr(solver, engine.getNumericPrecision(),
+              ast.arg1().isFree(x -> x.isInexactNumber(), false));
         }
         if (ast.isAST1()) {
           return Errors.printMessage(ast.topHead(), "sing1", F.list(ast.arg1()), engine);
@@ -6241,6 +6278,9 @@ public final class LinearAlgebra {
         IAST originalAST) {
       if (!options[3].isAutomatic() && !validMethod(ast.arg1(), options[3], engine)) {
         return F.NIL;
+      }
+      if (modulusOption(options[2]) == null) {
+        ast = machineSystem(ast, argSize, engine);
       }
       if (argSize == 2 && ast.arg1() instanceof SparseArrayExpr
           && modulusOption(options[2]) == null) {
@@ -6467,7 +6507,15 @@ public final class LinearAlgebra {
       if (ast.head() instanceof LinearSolveFunctionExpr && ast.isAST1()) {
         LinearSolveFunctionExpr<?> lsf = (LinearSolveFunctionExpr<?>) ast.head();
         IExpr arg1 = ast.arg1();
-        return linearSolve(lsf, arg1, ast, engine);
+        IExpr solution = linearSolve(lsf, arg1, ast, engine);
+        if (solution.isPresent() && lsf.isExact()
+            && !(lsf.toData() instanceof LinearSolve.ModularSolver)
+            && !arg1.isFree(x -> x.isInexactNumber(), false)) {
+          // The factorized exact matrix may generate an incorrect result for an inexact right-hand
+          // side.
+          Errors.printMessage(S.LinearSolve, "exanexb", F.CEmptyList, engine);
+        }
+        return solution;
       }
       return F.NIL;
     }
@@ -9264,11 +9312,6 @@ public final class LinearAlgebra {
       return pt;
     }
 
-    @Override
-    protected boolean decomposesComplexMatrix() {
-      return true;
-    }
-
     /**
      * The unitary matrix <code>p</code> and the upper triangular matrix <code>t</code> with the
      * eigenvalues on its diagonal, <code>matrix == p.t.ConjugateTranspose(p)</code>.
@@ -11441,6 +11484,19 @@ public final class LinearAlgebra {
         engine);
   }
 
+  /**
+   * A solution with a machine number as a component has no exact numbers as components:
+   * <code>0*1.5</code> is the exact <code>0</code>, but not for a system with inexact numbers.
+   */
+  private static @AllowNIL IExpr machineSolution(IAST solution, EvalEngine engine) {
+    if (solution.isNIL() || solution.isFree(x -> x.isMachineNumber(), false)
+        || solution.isFree(x -> x.isExactNumber(), false) || !solution.forAll(
+            x -> x.isNumber() || x.isList() && ((IAST) x).forAll(entry -> entry.isNumber()))) {
+      return solution;
+    }
+    return engine.evalN(solution);
+  }
+
   private static @AllowNIL IExpr linearSolve(LinearSolveFunctionExpr<?> linearSolveFunction,
       IExpr vectorOrMatrix, final IAST ast, EvalEngine engine) {
     if (linearSolveFunction.toData() instanceof LinearSolve.ModularSolver) {
@@ -11492,7 +11548,7 @@ public final class LinearAlgebra {
             }
 
             FieldMatrix<IExpr> resultVector = data.solve(matrix);
-            return Convert.matrix2List(resultVector);
+            return machineSolution(Convert.matrix2List(resultVector), engine);
           }
         } finally {
           engine.setNumericPrecision(oldPrecision);
@@ -11535,7 +11591,7 @@ public final class LinearAlgebra {
             return F.NIL;
           }
           FieldVector<IExpr> resultVector = data.solve(vector);
-          return Convert.vector2List(resultVector);
+          return machineSolution(Convert.vector2List(resultVector), engine);
         }
       } finally {
         engine.setNumericPrecision(oldPrecision);

@@ -5,10 +5,14 @@ import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
 import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Month;
 import java.time.format.TextStyle;
 import java.time.temporal.WeekFields;
 import java.util.Locale;
+import org.matheclipse.core.builtin.DateTimeFunctions;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -25,8 +29,9 @@ import org.matheclipse.core.interfaces.IExpr;
  * </p>
  * <ul>
  * <li>a {@link DateGranularity} - the calendar period the date denotes,</li>
- * <li>a calendar type - {@value #GREGORIAN} or {@value #JULIAN}; the wrapped {@link LocalDateTime}
- * always holds the field values <i>as displayed</i> in that calendar,</li>
+ * <li>a calendar type - {@value #GREGORIAN} or {@value #JULIAN}. The wrapped {@link LocalDateTime}
+ * is the instant in the (proleptic) Gregorian calendar for both of them; only the year, month and
+ * day which are displayed are the ones of the calendar,</li>
  * <li>a time zone - {@link S#None} for date only granularities, otherwise the numerical offset to
  * GMT.</li>
  * </ul>
@@ -76,17 +81,22 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
     if (index < 0) {
       return F.NIL;
     }
-    int quarter = (date.getMonthValue() - 1) / 3 + 1;
+    int[] fields = calendarFields(date.toLocalDate(),
+        dateObject == null ? GREGORIAN : dateObject.fCalendar);
+    final int year = fields[0];
+    final int month = fields[1];
+    final int day = fields[2];
+    int quarter = (month - 1) / 3 + 1;
     switch (name) {
       case "Year":
-        if (asString && date.getYear() <= 0) {
+        if (asString && year <= 0) {
           // a year before year 1 is written 5 BC
-          return F.stringx(-toDisplayYear(date.getYear()) + " BC");
+          return F.stringx(-toDisplayYear(year) + " BC");
         }
         // the digits without leading zeros: the year 1 is "1", only "ISOYear" has four digits
-        return integerOrPadded(toDisplayYear(date.getYear()), 1, asString);
+        return integerOrPadded(toDisplayYear(year), 1, asString);
       case "YearShort":
-        return integerOrPadded(Math.abs(toDisplayYear(date.getYear())) % 100, 2, asString);
+        return integerOrPadded(Math.abs(toDisplayYear(year)) % 100, 2, asString);
       case "Quarter":
         return integerOrPadded(quarter, 1, asString);
       case "QuarterName":
@@ -94,19 +104,19 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
       case "QuarterNameShort":
         return F.stringx("Q" + quarter);
       case "Month":
-        return integerOrPadded(date.getMonthValue(), 2, asString);
+        return integerOrPadded(month, 2, asString);
       case "MonthShort":
-        return integerOrPadded(date.getMonthValue(), 1, asString);
+        return integerOrPadded(month, 1, asString);
       case "MonthName":
-        return F.stringx(date.getMonth().getDisplayName(TextStyle.FULL, Locale.US));
+        return F.stringx(Month.of(month).getDisplayName(TextStyle.FULL, Locale.US));
       case "MonthNameShort":
-        return F.stringx(date.getMonth().getDisplayName(TextStyle.SHORT, Locale.US));
+        return F.stringx(Month.of(month).getDisplayName(TextStyle.SHORT, Locale.US));
       case "MonthNameInitial":
-        return F.stringx(date.getMonth().getDisplayName(TextStyle.NARROW, Locale.US));
+        return F.stringx(Month.of(month).getDisplayName(TextStyle.NARROW, Locale.US));
       case "Day":
-        return integerOrPadded(date.getDayOfMonth(), 2, asString);
+        return integerOrPadded(day, 2, asString);
       case "DayShort":
-        return integerOrPadded(date.getDayOfMonth(), 1, asString);
+        return integerOrPadded(day, 1, asString);
       case "DayName":
         return asString ? F.stringx(date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.US))
             : weekdaySymbol(date.getDayOfWeek());
@@ -170,6 +180,82 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
       default:
         return F.NIL;
     }
+  }
+
+  /** The number of days from the epoch day 0 of {@link LocalDate} to the Julian day number 0. */
+  private static final long JULIAN_DAY_NUMBER_1970 = 2440588L;
+
+  /**
+   * The year, month and day of a proleptic Gregorian date in a calendar.
+   *
+   * @param calendar {@link #GREGORIAN} or {@link #JULIAN}
+   * @return an array <code>{year, month, day}</code>; the year before the year 1 is 0
+   */
+  public static int[] calendarFields(LocalDate date, String calendar) {
+    if (!JULIAN.equals(calendar)) {
+      return new int[] {date.getYear(), date.getMonthValue(), date.getDayOfMonth()};
+    }
+    long c = date.toEpochDay() + JULIAN_DAY_NUMBER_1970 + 32082;
+    long d = Math.floorDiv(4 * c + 3, 1461L);
+    long e = c - Math.floorDiv(1461 * d, 4L);
+    long m = (5 * e + 2) / 153;
+    int day = (int) (e - (153 * m + 2) / 5 + 1);
+    int month = (int) (m + 3 - 12 * (m / 10));
+    int year = (int) (d - 4800 + m / 10);
+    return new int[] {year, month, day};
+  }
+
+  /**
+   * The proleptic Gregorian date of a date in the Julian calendar.
+   *
+   * @param year the year, the year before the year 1 is 0
+   * @param month 1 to 12
+   * @param day the day of the month; a day beyond its end is in one of the next months
+   */
+  public static LocalDate ofJulianCalendar(int year, int month, int day) {
+    long a = (14 - month) / 12;
+    long y = year + 4800L - a;
+    long m = month + 12 * a - 3;
+    long julianDayNumber =
+        day + (153 * m + 2) / 5 + 365 * y + Math.floorDiv(y, 4L) - 32083;
+    return LocalDate.ofEpochDay(julianDayNumber - JULIAN_DAY_NUMBER_1970);
+  }
+
+  /**
+   * Add whole months of a calendar. The day of the month is kept if the month has it, otherwise it
+   * is the last one of the month.
+   */
+  public static LocalDateTime plusMonths(LocalDateTime date, long months, String calendar) {
+    if (!JULIAN.equals(calendar)) {
+      return date.plusMonths(months);
+    }
+    int[] fields = calendarFields(date.toLocalDate(), JULIAN);
+    long index = Math.addExact(fields[0] * 12L + fields[1] - 1, months);
+    int year = Math.toIntExact(Math.floorDiv(index, 12L));
+    int month = (int) Math.floorMod(index, 12L) + 1;
+    LocalDate first = ofJulianCalendar(year, month, 1);
+    LocalDate next = month == 12 ? ofJulianCalendar(year + 1, 1, 1) : ofJulianCalendar(year, month + 1, 1);
+    int day = (int) Math.min(fields[2], next.toEpochDay() - first.toEpochDay());
+    return first.plusDays(day - 1).atTime(date.toLocalTime());
+  }
+
+  /** The first instant of the period which contains <code>date</code> in a calendar. */
+  public static LocalDateTime truncate(LocalDateTime date, DateGranularity granularity,
+      String calendar) {
+    if (JULIAN.equals(calendar)) {
+      int[] fields = calendarFields(date.toLocalDate(), JULIAN);
+      switch (granularity) {
+        case YEAR:
+          return ofJulianCalendar(fields[0], 1, 1).atStartOfDay();
+        case QUARTER:
+          return ofJulianCalendar(fields[0], ((fields[1] - 1) / 3) * 3 + 1, 1).atStartOfDay();
+        case MONTH:
+          return ofJulianCalendar(fields[0], fields[1], 1).atStartOfDay();
+        default:
+          // the other periods are the same ones in both calendars
+      }
+    }
+    return granularity.truncate(date);
   }
 
   public static int dateElementIndex(String name) {
@@ -317,12 +403,13 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
   public IAST dateList() {
     int listSize = fGranularity.getListSize();
     IASTAppendable list = F.ListAlloc(listSize);
-    list.append(F.ZZ(toDisplayYear(fData.getYear())));
+    int[] fields = calendarFields(fData.toLocalDate(), fCalendar);
+    list.append(F.ZZ(toDisplayYear(fields[0])));
     if (listSize >= 2) {
-      list.append(F.ZZ(fData.getMonthValue()));
+      list.append(F.ZZ(fields[1]));
     }
     if (listSize >= 3) {
-      list.append(F.ZZ(fData.getDayOfMonth()));
+      list.append(F.ZZ(fields[2]));
     }
     if (listSize >= 4) {
       list.append(F.ZZ(fData.getHour()));
@@ -341,7 +428,33 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
    * {@link DateGranularity#INSTANT}.
    */
   public LocalDateTime end() {
+    if (!isGregorian()) {
+      switch (fGranularity) {
+        case YEAR:
+          return plusMonths(fData, 12, fCalendar);
+        case QUARTER:
+          return plusMonths(fData, 3, fCalendar);
+        case MONTH:
+          return plusMonths(fData, 1, fCalendar);
+        default:
+          // the other periods are the same ones in both calendars
+      }
+    }
     return fGranularity.next(fData);
+  }
+
+  /**
+   * Two dates of the same granularity are equal if they start at the same instant, whatever their
+   * calendar and time zone are. Dates of different granularity are not decided.
+   */
+  @Override
+  public COMPARE_TERNARY equalTernary(IExpr that, EvalEngine engine) {
+    if (that instanceof DateObjectExpr && this != that) {
+      IExpr comparison = DateTimeFunctions.compareDatePeriods(this, that, S.Equal, engine);
+      return comparison.isNIL() ? COMPARE_TERNARY.UNDECIDABLE
+          : comparison.isZero() ? COMPARE_TERNARY.TRUE : COMPARE_TERNARY.FALSE;
+    }
+    return super.equalTernary(that, engine);
   }
 
   @Override
@@ -362,7 +475,7 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
    * element name.
    */
   @Override
-  public IExpr evaluateHead(IAST ast, org.matheclipse.core.eval.EvalEngine engine) {
+  public IExpr evaluateHead(IAST ast, EvalEngine engine) {
     if (ast.isAST1() && ast.arg1().isString()) {
       return org.matheclipse.core.expression.data.DateObjectExpr.dateElement(ast.arg1().toString(),
           fData, this, false);
@@ -460,9 +573,35 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
     return fullForm().toString();
   }
 
-  /** Return a copy of this date object which denotes another instant. */
+  /**
+   * Return a copy of this date object which denotes the period with another instant in it.
+   *
+   * @param dateTime an instant, which is truncated to the granularity of this date object
+   */
   public DateObjectExpr withDateTime(LocalDateTime dateTime) {
-    return new DateObjectExpr(dateTime, fGranularity, fCalendar, fTimeZone, fRealSeconds);
+    return new DateObjectExpr(truncate(dateTime, fGranularity, fCalendar), fGranularity, fCalendar,
+        fTimeZone, fRealSeconds);
+  }
+
+  /** Return this date in another calendar, {@link #GREGORIAN} or {@link #JULIAN}. */
+  public DateObjectExpr withCalendar(String calendar) {
+    if (!fCalendar.equals(calendar) && (fGranularity == DateGranularity.YEAR
+        || fGranularity == DateGranularity.QUARTER || fGranularity == DateGranularity.MONTH)) {
+      // a month or a year is the one with the same name
+      int[] fields = calendarFields(fData.toLocalDate(), fCalendar);
+      LocalDate first = JULIAN.equals(calendar) ? ofJulianCalendar(fields[0], fields[1], 1)
+          : LocalDate.of(fields[0], fields[1], 1);
+      return new DateObjectExpr(first.atStartOfDay(), fGranularity, calendar, fTimeZone,
+          fRealSeconds);
+    }
+    return new DateObjectExpr(truncate(fData, fGranularity, calendar), fGranularity, calendar,
+        fTimeZone, fRealSeconds);
+  }
+
+  /** The instant at which this date ends, in the same time zone. */
+  public DateObjectExpr withEndAsInstant() {
+    return new DateObjectExpr(fGranularity == DateGranularity.INSTANT ? fData : end(),
+        DateGranularity.INSTANT, fCalendar, fTimeZone, fRealSeconds);
   }
 
   /**
@@ -470,7 +609,7 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
    * new granularity, the time zone is kept.
    */
   public DateObjectExpr withGranularity(DateGranularity granularity) {
-    return new DateObjectExpr(granularity.truncate(fData), granularity, fCalendar, fTimeZone,
+    return new DateObjectExpr(truncate(fData, granularity, fCalendar), granularity, fCalendar, fTimeZone,
         fRealSeconds);
   }
 

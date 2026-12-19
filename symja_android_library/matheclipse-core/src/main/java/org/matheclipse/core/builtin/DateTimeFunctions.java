@@ -893,33 +893,6 @@ public class DateTimeFunctions {
     return F.ZZ(date.toEpochSecond(ZoneOffset.UTC));
   }
 
-  /**
-   * The Julian day number - the count of days at noon - of a proleptic Gregorian date.
-   */
-  static long julianDayNumber(LocalDate date) {
-    long a = (14 - date.getMonthValue()) / 12;
-    long y = date.getYear() + 4800 - a;
-    long m = date.getMonthValue() + 12 * a - 3;
-    return date.getDayOfMonth() + (153 * m + 2) / 5 + 365 * y + Math.floorDiv(y, 4)
-        - Math.floorDiv(y, 100) + Math.floorDiv(y, 400) - 32045;
-  }
-
-  /**
-   * Convert a proleptic Gregorian date to the year, month and day of the Julian calendar.
-   *
-   * @return an array <code>{year, month, day}</code>
-   */
-  static int[] toJulianCalendar(LocalDate date) {
-    long c = julianDayNumber(date) + 32082;
-    long d = (4 * c + 3) / 1461;
-    long e = c - (1461 * d) / 4;
-    long m = (5 * e + 2) / 153;
-    int day = (int) (e - (153 * m + 2) / 5 + 1);
-    int month = (int) (m + 3 - 12 * (m / 10));
-    int year = (int) (d - 4800 + m / 10);
-    return new int[] {year, month, day};
-  }
-
   /** The Julian date of a {@link LocalDateTime}. */
   static double julianDate(LocalDateTime date) {
     long epochDay = date.toLocalDate().toEpochDay();
@@ -1065,14 +1038,15 @@ public class DateTimeFunctions {
    * Add <code>count</code> calendar units to a date. Month and year arithmetic clips to the end of
    * the target month, i.e. the &quot;RollBackward&quot; method.
    */
-  static LocalDateTime plusCalendarUnit(LocalDateTime date, String unit, double count) {
+  static LocalDateTime plusCalendarUnit(LocalDateTime date, String unit, double count,
+      String calendar) {
     switch (unit) {
       case "Year":
-        return plusMonths(date, 12, count);
+        return plusMonths(date, 12, count, calendar);
       case "Quarter":
-        return plusMonths(date, 3, count);
+        return plusMonths(date, 3, count, calendar);
       case "Month":
-        return plusMonths(date, 1, count);
+        return plusMonths(date, 1, count, calendar);
       case "Week":
         return plusSecondsOrNull(date, count * 7 * 86400.0);
       case "Day":
@@ -1085,11 +1059,11 @@ public class DateTimeFunctions {
         return plusSecondsOrNull(date, count);
       // the longer units count in years, so 1.5 decades are 15 years and 0.3 decades exactly 3
       case "Decade":
-        return plusMonths(date, 12, years(count, 10));
+        return plusMonths(date, 12, years(count, 10), calendar);
       case "Century":
-        return plusMonths(date, 12, years(count, 100));
+        return plusMonths(date, 12, years(count, 100), calendar);
       case "Millennium":
-        return plusMonths(date, 12, years(count, 1000));
+        return plusMonths(date, 12, years(count, 1000), calendar);
       default:
         return plusDayKind(date, unit, count);
     }
@@ -1117,14 +1091,15 @@ public class DateTimeFunctions {
    * half of the 366 days of 2020, and from 2021-01-01 half of 365. A whole count moves by whole
    * calendar units as it always did, so the day of the month is kept.
    */
-  private static LocalDateTime plusMonths(LocalDateTime date, int monthsPerUnit, double count) {
+  private static LocalDateTime plusMonths(LocalDateTime date, int monthsPerUnit, double count,
+      String calendar) {
     if (!Double.isFinite(count)) {
       return null;
     }
     double whole = Math.floor(count);
     LocalDateTime base;
     try {
-      base = date.plusMonths((long) whole * monthsPerUnit);
+      base = DateObjectExpr.plusMonths(date, (long) whole * monthsPerUnit, calendar);
     } catch (DateTimeException | ArithmeticException e) {
       return null;
     }
@@ -1132,7 +1107,9 @@ public class DateTimeFunctions {
     if (fraction == 0.0) {
       return base;
     }
-    double unitSeconds = Duration.between(base, base.plusMonths(monthsPerUnit)).toNanos() / 1.0e9;
+    double unitSeconds =
+        Duration.between(base, DateObjectExpr.plusMonths(base, monthsPerUnit, calendar)).toNanos()
+            / 1.0e9;
     return plusSecondsOrNull(base, fraction * unitSeconds);
   }
 
@@ -1203,10 +1180,17 @@ public class DateTimeFunctions {
 
   /** Apply a list of increments in the order they are given. */
   static LocalDateTime applyIncrements(LocalDateTime date, List<Object[]> increments) {
+    return applyIncrements(date, increments, DateObjectExpr.GREGORIAN);
+  }
+
+  /** Apply a list of increments, with the months and years of a calendar. */
+  static LocalDateTime applyIncrements(LocalDateTime date, List<Object[]> increments,
+      String calendar) {
     LocalDateTime result = date;
     for (Object[] increment : increments) {
       result =
-          plusCalendarUnit(result, (String) increment[0], ((Double) increment[1]).doubleValue());
+          plusCalendarUnit(result, (String) increment[0], ((Double) increment[1]).doubleValue(),
+              calendar);
       if (result == null) {
         return null;
       }
@@ -1284,11 +1268,12 @@ public class DateTimeFunctions {
     IExpr shifted;
     if (date instanceof DateObjectExpr) {
       DateObjectExpr dateObject = (DateObjectExpr) date;
-      LocalDateTime result = applyIncrements(dateObject.start(), increments);
+      LocalDateTime result =
+          applyIncrements(dateObject.start(), increments, dateObject.getCalendar());
       if (result == null) {
         return F.NIL;
       }
-      shifted = dateObject.withDateTime(dateObject.getGranularity().truncate(result));
+      shifted = dateObject.withDateTime(result);
     } else {
       TimeObjectExpr timeObject = (TimeObjectExpr) date;
       LocalDateTime result = applyIncrements(
@@ -1308,23 +1293,17 @@ public class DateTimeFunctions {
 
   /** Subtract dates before Plus collects them as symbolic terms. */
   private static @AllowNIL IExpr subtractDateObjects(DateObjectExpr to, DateObjectExpr from) {
-    if (!DateObjectExpr.GREGORIAN.equals(to.getCalendar())
-        || !DateObjectExpr.GREGORIAN.equals(from.getCalendar())) {
-      return F.NIL;
-    }
     DateGranularity granularity = to.getGranularity().ordinal() < from.getGranularity().ordinal()
         ? to.getGranularity() : from.getGranularity();
     LocalDateTime start = from.start();
     LocalDateTime end = to.start();
     if (!granularity.isDateOnly()) {
       // Compare instants on the same clock, including named zones with date-specific offsets.
-      DateSpec fromUTC = DateString.inZone(dateSpec(from), from, F.C0, EvalEngine.get());
-      DateSpec toUTC = DateString.inZone(dateSpec(to), to, F.C0, EvalEngine.get());
-      if (fromUTC == null || toUTC == null) {
+      start = utcInstant(from);
+      end = utcInstant(to);
+      if (start == null || end == null) {
         return F.NIL;
       }
-      start = fromUTC.instant;
-      end = toUTC.instant;
     }
     start = granularity.truncate(start);
     end = granularity.truncate(end);
@@ -1384,18 +1363,78 @@ public class DateTimeFunctions {
 
   /**
    * Compare two {@link DateObjectExpr} or two {@link TimeObjectExpr} expressions by their start
-   * instant.
+   * instant. Dates with a time in different time zones are compared on the same clock.
    *
    * @return {@link F#NIL} if the two expressions are not comparable dates or times
    */
   public static @AllowNIL IExpr compareDateObject(IExpr a0, IExpr a1) {
     if (a0 instanceof DateObjectExpr && a1 instanceof DateObjectExpr) {
-      return F.ZZ(((DateObjectExpr) a0).start().compareTo(((DateObjectExpr) a1).start()));
+      DateObjectExpr date0 = (DateObjectExpr) a0;
+      DateObjectExpr date1 = (DateObjectExpr) a1;
+      LocalDateTime start0 = date0.start();
+      LocalDateTime start1 = date1.start();
+      if (date0.getTimeZone() != S.None && date1.getTimeZone() != S.None
+          && !date0.getTimeZone().equals(date1.getTimeZone())) {
+        start0 = utcInstant(date0);
+        start1 = utcInstant(date1);
+        if (start0 == null || start1 == null) {
+          return F.NIL;
+        }
+      }
+      return F.ZZ(start0.compareTo(start1));
     }
     if (a0 instanceof TimeObjectExpr && a1 instanceof TimeObjectExpr) {
       return F.ZZ(((TimeObjectExpr) a0).toData().compareTo(((TimeObjectExpr) a1).toData()));
     }
     return F.NIL;
+  }
+
+  /**
+   * Compare two dates as periods of time, or two times: a negative number if <code>a0</code> ends
+   * before <code>a1</code> begins, a positive one if it begins after the end of <code>a1</code> and
+   * <code>0</code> for the same period of the same calendar.
+   *
+   * @param head the relation which compares the dates, the owner of the message
+   * @return {@link F#NIL} after the message <code>nordol</code> if different periods overlap, or if
+   *         the two expressions are not comparable dates or times
+   */
+  public static @AllowNIL IExpr compareDatePeriods(IExpr a0, IExpr a1, ISymbol head,
+      EvalEngine engine) {
+    if (a0 instanceof DateObjectExpr && a1 instanceof DateObjectExpr) {
+      DateObjectExpr date0 = (DateObjectExpr) a0;
+      DateObjectExpr date1 = (DateObjectExpr) a1;
+      if (date0.getGranularity() != date1.getGranularity()
+          || date0.getGranularity() != DateGranularity.INSTANT
+              && !date0.getCalendar().equals(date1.getCalendar())) {
+        IExpr starts = compareDateObject(date0, date1);
+        if (starts.isNIL()) {
+          return F.NIL;
+        }
+        boolean isFirst = starts.isNegative();
+        DateObjectExpr first = isFirst ? date0 : date1;
+        DateObjectExpr second = isFirst ? date1 : date0;
+        IExpr gap = compareDateObject(first.withEndAsInstant(), second);
+        if (gap.isNIL()) {
+          return F.NIL;
+        }
+        if (starts.isZero() || gap.isPositive()) {
+          // `1` and `2` cannot be compared because they are overlapping.
+          return Errors.printMessage(head, "nordol", F.list(a0, a1), engine);
+        }
+        return starts;
+      }
+    }
+    return compareDateObject(a0, a1);
+  }
+
+  /**
+   * The start of a date on the clock of UTC.
+   *
+   * @return <code>null</code> if its time zone isn't known
+   */
+  private static LocalDateTime utcInstant(DateObjectExpr date) {
+    DateSpec utc = DateString.inZone(dateSpec(date), date, F.C0, EvalEngine.get());
+    return utc == null ? null : utc.instant;
   }
 
   // ==================================================================================
@@ -1777,13 +1816,18 @@ public class DateTimeFunctions {
         real = true;
       }
       IExpr seconds = absoluteTime(spec.instant, real);
-      if (timeZoneOption) {
-        // the date is read in $TimeZone, and the result counts on the clock of the given zone
-        double hours = zoneHours(ast.arg2().second(), spec.instant, true);
+      boolean hasZone =
+          arg1 instanceof DateObjectExpr && spec.dateObject.getTimeZone().isReal();
+      if (timeZoneOption || hasZone) {
+        // the date is read in its own time zone or in $TimeZone, and the result counts on the clock
+        // of the given zone or of $TimeZone
+        double hours = timeZoneOption ? zoneHours(ast.arg2().second(), spec.instant, true)
+            : timeZoneHours(engine);
         if (Double.isNaN(hours)) {
           return F.NIL;
         }
-        double shift = (hours - timeZoneHours(engine)) * 3600.0;
+        double zone = hasZone ? spec.dateObject.getTimeZone().evalf() : timeZoneHours(engine);
+        double shift = (hours - zone) * 3600.0;
         return seconds.isInteger() && DoubleMath.isMathematicalInteger(shift)
             ? seconds.plus(F.ZZ((long) shift))
             : F.num(seconds.evalf() + shift);
@@ -2024,7 +2068,15 @@ public class DateTimeFunctions {
         // Argument `1` cannot be interpreted as a date or time input.
         return Errors.printMessage(S.JulianDate, "arg", F.List(date), engine);
       }
-      return F.num(julianDate(spec.instant) - epoch);
+      LocalDateTime instant = spec.instant;
+      if (date instanceof DateObjectExpr && spec.dateObject.getTimeZone().isReal()) {
+        // the Julian date counts the days from noon in Greenwich
+        instant = utcInstant(spec.dateObject);
+        if (instant == null) {
+          return F.NIL;
+        }
+      }
+      return F.num(julianDate(instant) - epoch);
     }
 
     @Override
@@ -2213,14 +2265,26 @@ public class DateTimeFunctions {
       // zone as the fourth argument does - the components are then local time in that zone
       int positional = ast.argSize();
       IExpr timeZone = null;
+      IExpr calendarType = S.Automatic;
       while (positional >= 2 && ast.get(positional).isRuleAST()) {
         IAST rule = (IAST) ast.get(positional);
         if (rule.arg1() == S.TimeZone) {
           timeZone = rule.arg2();
-        } else if (rule.arg1() != S.CalendarType) {
+        } else if (rule.arg1() == S.CalendarType) {
+          calendarType = rule.arg2();
+        } else {
           return F.NIL;
         }
         positional--;
+      }
+      if (positional >= 3) {
+        calendarType = ast.arg3();
+      }
+      if (calendarType != S.Automatic
+          && !calendarType.isString(DateObjectExpr.GREGORIAN)
+          && !calendarType.isString(DateObjectExpr.JULIAN)) {
+        // `1` is not a recognized CalendarType specification.
+        return Errors.printMessage(S.DateObject, "nocal", F.list(calendarType), engine);
       }
       if (timeZone == null && positional >= 4) {
         timeZone = ast.get(4);
@@ -2252,7 +2316,54 @@ public class DateTimeFunctions {
       if (spec == null) {
         return F.NIL;
       }
-      return timeZone == null ? spec.dateObject : spec.dateObject.withTimeZone(timeZone);
+      DateObjectExpr dateObject = spec.dateObject;
+      if (calendarType != S.Automatic) {
+        String calendar = calendarType.toString();
+        if (arg1.isList() || arg1.isString()) {
+          if (DateObjectExpr.JULIAN.equals(calendar)) {
+            dateObject = readInJulianCalendar(spec, arg1);
+            if (dateObject == null) {
+              return F.NIL;
+            }
+          }
+        } else {
+          dateObject = dateObject.withCalendar(calendar);
+        }
+      }
+      return timeZone == null ? dateObject : dateObject.withTimeZone(timeZone);
+    }
+
+    /**
+     * The date whose year, month and day are the ones of the Julian calendar.
+     *
+     * @param spec the same date read in the Gregorian calendar
+     * @param date the date list or date string
+     * @return <code>null</code> if it is no date
+     */
+    private static DateObjectExpr readInJulianCalendar(DateSpec spec, IExpr date) {
+      int[] fields = {spec.instant.getYear(), spec.instant.getMonthValue(), 1};
+      LocalDateTime clock = spec.instant;
+      if (date.isList() && spec.listSize > 0) {
+        // the days count from the begin of the month: 29 February 1900 is a date
+        IAST list = (IAST) date;
+        int year = list.arg1().toIntDefault();
+        int month = list.argSize() >= 2 ? list.arg2().toIntDefault() : 1;
+        if (F.isNotPresent(year) || F.isNotPresent(month)) {
+          return null;
+        }
+        long index = DateObjectExpr.toJavaYear(year) * 12L + month - 1L;
+        fields[0] = (int) Math.floorDiv(index, 12L);
+        fields[1] = (int) Math.floorMod(index, 12L) + 1;
+      }
+      LocalDateTime first = LocalDateTime.of(fields[0], fields[1], 1, 0, 0);
+      LocalDateTime julianFirst =
+          DateObjectExpr.ofJulianCalendar(fields[0], fields[1], 1).atStartOfDay();
+      LocalDateTime instant = julianFirst.plus(Duration.between(first, clock));
+      DateObjectExpr dateObject = spec.dateObject;
+      return DateObjectExpr.newInstance(
+          DateObjectExpr.truncate(instant, dateObject.getGranularity(), DateObjectExpr.JULIAN),
+          dateObject.getGranularity(), DateObjectExpr.JULIAN, dateObject.getTimeZone(),
+          dateObject.isRealSeconds());
     }
 
     /** Evaluate <code>DateObject(...)("element")</code>. */
@@ -2492,8 +2603,7 @@ public class DateTimeFunctions {
       if (local == null) {
         return null;
       }
-      DateObjectExpr dateObject = spec.dateObject
-          .withDateTime(spec.dateObject.getGranularity().truncate(local)).withTimeZone(zone);
+      DateObjectExpr dateObject = spec.dateObject.withDateTime(local).withTimeZone(zone);
       return new DateSpec(dateObject, local, spec.listSize, spec.real);
     }
 
@@ -2961,9 +3071,10 @@ public class DateTimeFunctions {
       while (!current.isAfter(end)) {
         result.append(dateLists ? dateListOf(current)
             : dateStrings ? F.stringx(dateRangeString(current))
-            : DateObjectExpr.newInstance(granularity.truncate(current), granularity,
+            : DateObjectExpr.newInstance(
+                DateObjectExpr.truncate(current, granularity, start.getCalendar()), granularity,
                 start.getCalendar(), timeZone, start.isRealSeconds()));
-        LocalDateTime next = applyIncrements(current, increments);
+        LocalDateTime next = applyIncrements(current, increments, start.getCalendar());
         if (next == null || !next.isAfter(current) || ++iterations > 100000) {
           break;
         }
@@ -3137,7 +3248,8 @@ public class DateTimeFunctions {
         // `1` is not a recognized calendar increment specification for DatePlus.
         return Errors.printMessage(S.DatePlus, "inc", F.list(unknown), engine);
       }
-      LocalDateTime result = applyIncrements(spec.instant, increments);
+      LocalDateTime result =
+          applyIncrements(spec.instant, increments, spec.dateObject.getCalendar());
       if (result == null) {
         for (Object[] increment : increments) {
           String unit = String.valueOf(increment[0]);
@@ -3153,7 +3265,7 @@ public class DateTimeFunctions {
       }
       if (arg1 instanceof DateObjectExpr) {
         DateObjectExpr dateObject = (DateObjectExpr) arg1;
-        DateObjectExpr moved = dateObject.withDateTime(dateObject.getGranularity().truncate(result));
+        DateObjectExpr moved = dateObject.withDateTime(result);
         // an inexact number of seconds gives inexact seconds
         return isInexactSecondsIncrement(ast.arg2()) ? moved.withRealSeconds(true) : moved;
       }
@@ -3258,6 +3370,16 @@ public class DateTimeFunctions {
         }
         unit = toCalendarUnit(ast.arg3().toString());
         if (unit == null) {
+          return F.NIL;
+        }
+      }
+      IExpr zone = from.dateObject.getTimeZone();
+      IExpr toZone = to.dateObject.getTimeZone();
+      if (!fromNow && ast.arg1() instanceof DateObjectExpr && ast.arg2() instanceof DateObjectExpr
+          && zone != S.None && toZone != S.None && !zone.equals(toZone)) {
+        // both dates on the clock of the first one
+        to = DateString.inZone(to, ast.arg2(), zone, engine);
+        if (to == null) {
           return F.NIL;
         }
       }
@@ -3564,7 +3686,7 @@ public class DateTimeFunctions {
 
   private static boolean isBetter(DateObjectExpr candidate, DateObjectExpr current,
       boolean maximum) {
-    int comparison = candidate.start().compareTo(current.start());
+    int comparison = compareDateObject(candidate, current).toIntDefault(0);
     if (comparison == 0) {
       comparison = candidate.getGranularity().compareTo(current.getGranularity());
     }
@@ -3964,22 +4086,13 @@ public class DateTimeFunctions {
       }
       DateObjectExpr dateObject = (DateObjectExpr) ast.arg1();
       String calendar = ast.arg2().toString();
-      if (!dateObject.isGregorian()) {
-        // only the conversion from the Gregorian calendar is supported
-        return F.NIL;
-      }
-      if (DateObjectExpr.GREGORIAN.equals(calendar)) {
+      if (dateObject.getCalendar().equals(calendar)) {
         return dateObject;
       }
-      if (!DateObjectExpr.JULIAN.equals(calendar)) {
+      if (!DateObjectExpr.GREGORIAN.equals(calendar) && !DateObjectExpr.JULIAN.equals(calendar)) {
         return F.NIL;
       }
-      LocalDateTime start = dateObject.start();
-      int[] julian = toJulianCalendar(start.toLocalDate());
-      LocalDateTime julianFields = LocalDateTime.of(julian[0], julian[1], julian[2],
-          start.getHour(), start.getMinute(), start.getSecond(), start.getNano());
-      return DateObjectExpr.newInstance(julianFields, dateObject.getGranularity(),
-          DateObjectExpr.JULIAN, dateObject.getTimeZone(), dateObject.isRealSeconds());
+      return dateObject.withCalendar(calendar);
     }
 
     @Override

@@ -462,4 +462,21 @@ public class FourierTest extends ExprEvaluatorTestCase {
     check("PeriodogramArray({0, 1, 0, -1, 0, 1, 1, -1}, 4, 2, HammingWindow)", //
         "{0.84538,0.775841,0.261247,0.775841}");
   }
+
+  /** The windows with machine numbers, inside and outside of their support. */
+  @Test
+  public void testWindowFunctionsNumeric() {
+    check("{LanczosWindow(0), LanczosWindow(0.0), LanczosWindow(1/4)}", //
+        "{1,1.0,2/Pi}");
+    check("Map(#(0.25)&, {BartlettWindow, BlackmanWindow, HammingWindow, ParzenWindow})", //
+        "{0.5,0.34,0.543478,0.25}");
+    check("Map(#(-0.25)&, {BartlettWindow, BlackmanWindow, HammingWindow, ParzenWindow})", //
+        "{0.5,0.34,0.543478,0.25}");
+    check("Map(#(0.75) == 0&, {BartlettWindow, BlackmanHarrisWindow, BlackmanNuttallWindow, "
+        + "BlackmanWindow, DirichletWindow, FlatTopWindow, GaussianWindow, HammingWindow, "
+        + "NuttallWindow, ParzenWindow, TukeyWindow})//Union", //
+        "{True}");
+    check("{DirichletWindow(0.25), HammingWindow(0.75), CosineWindow(0.75)}", //
+        "{1.0,0.0,0.0}");
+  }
 }

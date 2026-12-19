@@ -38,7 +38,8 @@ public class LinearSolveFunctionExpr<T extends FieldElement<T>>
    */
   public static LinearSolveFunctionExpr<Complex> createComplex(
       final FieldDecompositionSolver<Complex> solver) {
-    return new LinearSolveFunctionExpr<Complex>(solver, true, ParserConfig.MACHINE_PRECISION);
+    return new LinearSolveFunctionExpr<Complex>(solver, true, ParserConfig.MACHINE_PRECISION,
+        false);
   }
 
   /**
@@ -46,11 +47,12 @@ public class LinearSolveFunctionExpr<T extends FieldElement<T>>
    *
    * @param solver the Hipparchus {@link FieldDecompositionSolver} for {@link IExpr} elements
    * @param precision numeric precision to associate with this solver (used for {@code IExpr})
+   * @param exact {@code true} if the matrix has no inexact number
    * @return a new {@code LinearSolveFunctionExpr} configured for {@link IExpr} numeric use
    */
   public static LinearSolveFunctionExpr<IExpr> createIExpr(
-      final FieldDecompositionSolver<IExpr> solver, long precision) {
-    return new LinearSolveFunctionExpr<IExpr>(solver, false, precision);
+      final FieldDecompositionSolver<IExpr> solver, long precision, boolean exact) {
+    return new LinearSolveFunctionExpr<IExpr>(solver, false, precision, exact);
   }
 
   /**
@@ -63,18 +65,28 @@ public class LinearSolveFunctionExpr<T extends FieldElement<T>>
    */
   private final long precision;
 
+  /** Flag indicating whether the factorized matrix has no inexact number. */
+  private final boolean exact;
+
   /**
    * Protected constructor storing the underlying solver, numeric mode and precision.
    *
    * @param solver the underlying {@link FieldDecompositionSolver} instance
    * @param complexNumeric {@code true} when the solver uses complex numeric values
    * @param precision numeric precision for {@link IExpr} mode
+   * @param exact {@code true} if the matrix has no inexact number
    */
   protected LinearSolveFunctionExpr(final FieldDecompositionSolver<T> solver,
-      boolean complexNumeric, long precision) {
+      boolean complexNumeric, long precision, boolean exact) {
     super(S.LinearSolveFunction, solver);
     this.complexNumeric = complexNumeric;
     this.precision = precision;
+    this.exact = exact;
+  }
+
+  /** Whether the factorized matrix has no inexact number. */
+  public boolean isExact() {
+    return exact;
   }
 
   /**
@@ -85,7 +97,7 @@ public class LinearSolveFunctionExpr<T extends FieldElement<T>>
    */
   @Override
   public IExpr copy() {
-    return new LinearSolveFunctionExpr(fData, complexNumeric, ParserConfig.MACHINE_PRECISION);
+    return new LinearSolveFunctionExpr(fData, complexNumeric, ParserConfig.MACHINE_PRECISION, exact);
   }
 
   /**

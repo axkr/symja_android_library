@@ -25,6 +25,7 @@ public class FinancialFunctions {
       S.TimeValue.setEvaluator(new TimeValue());
       S.Annuity.setEvaluator(new Annuity());
       S.AnnuityDue.setEvaluator(new AnnuityDue());
+      S.FinancialBond.setEvaluator(new FinancialBond());
       S.FinancialDerivative.setEvaluator(new FinancialDerivative());
     }
   }
@@ -121,6 +122,18 @@ public class FinancialFunctions {
       IExpr a = ast.arg1();
       IExpr b = ast.arg2();
       IExpr c = ast.argSize() >= 3 ? ast.arg3() : F.C0;
+      if (a.isAST(S.Annuity, 3, 4) || a.isAST(S.AnnuityDue, 3, 4)) {
+        IAST annuity = (IAST) a;
+        IExpr payment = annuity.arg1();
+        if (payment.isList()) {
+          return payment.isList2() ? annuityWithEndPayments(annuity, b, c) : F.NIL;
+        }
+        if (b.isZero()) {
+          // without interest the value is the sum of the payments at any time
+          IExpr interval = annuity.argSize() == 3 ? annuity.arg3() : F.C1;
+          return F.Times(payment, annuity.arg2(), F.Power(interval, F.CN1));
+        }
+      }
       // CPD-OFF generated annuity formulas
       if (a.isAST(S.Annuity, 3, 4)) {
         // https://en.wikipedia.org/wiki/Annuity
@@ -225,6 +238,28 @@ public class FinancialFunctions {
   }
 
   /**
+   * The value at the time <code>c</code> of an annuity <code>Annuity({p, {first, last}}, t, q)</code>
+   * with the additional payments <code>first</code> at the time <code>0</code> and
+   * <code>last</code> at the time <code>t</code>, or of <code>Annuity({p, first}, t, q)</code>
+   * without a last payment.
+   *
+   * @param rate the interest rate
+   */
+  private static @AllowNIL IExpr annuityWithEndPayments(IAST annuity, IExpr rate, IExpr c) {
+    IExpr ends = annuity.arg1().second();
+    if (!ends.isList()) {
+      ends = F.list(ends, F.C0);
+    } else if (!ends.isList2()) {
+      return F.NIL;
+    }
+    IExpr growth = F.Plus(F.C1, rate);
+    IAST payments = annuity.setAtCopy(1, annuity.arg1().first());
+    return F.Plus(F.ternaryAST3(S.TimeValue, payments, rate, c),
+        F.Times(ends.first(), F.Power(growth, c)),
+        F.Times(ends.second(), F.Power(growth, F.Subtract(c, annuity.arg2()))));
+  }
+
+  /**
    * The value at the time <code>t</code> of a <code>Cashflow({c0, c1, ...})</code> with the
    * amount <code>c_k</code> at the time <code>k</code>, of <code>Cashflow({c0, c1, ...}, q)</code>
    * at the times <code>k*q</code> or of <code>Cashflow({{t0, c0}, {t1, c1}, ...})</code>, at the
@@ -253,8 +288,22 @@ public class FinancialFunctions {
     return sum.oneIdentity0();
   }
 
+  /** The left hand sides of a list of rules. */
+  static IAST keys(IExpr rules) {
+    if (!rules.isList()) {
+      return F.CEmptyList;
+    }
+    IASTAppendable result = F.ListAlloc(rules.argSize());
+    for (IExpr rule : (IAST) rules) {
+      if (rule.isRuleAST()) {
+        result.append(rule.first());
+      }
+    }
+    return result;
+  }
+
   /** The value of the rule <code>key -&gt; value</code> in a list of rules, or <code>null</code>. */
-  private static IExpr lookup(IExpr rules, String key) {
+  static IExpr lookup(IExpr rules, String key) {
     if (!rules.isList()) {
       return null;
     }
@@ -358,20 +407,6 @@ public class FinancialFunctions {
 
     private static boolean isProperty(String name) {
       return name.equals("Value") || java.util.Arrays.asList(GREEKS).contains(name);
-    }
-
-    /** The left hand sides of a list of rules. */
-    private static IAST keys(IExpr rules) {
-      if (!rules.isList()) {
-        return F.CEmptyList;
-      }
-      IASTAppendable result = F.ListAlloc(rules.argSize());
-      for (IExpr rule : (IAST) rules) {
-        if (rule.isRuleAST()) {
-          result.append(rule.first());
-        }
-      }
-      return result;
     }
 
     @Override

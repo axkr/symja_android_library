@@ -81,6 +81,19 @@ public final class AudioSamples {
     return 0;
   }
 
+  /** The number of Hertz of a sample rate, which may be a quantity. */
+  private static IExpr hertz(IExpr rate) {
+    return rate.isQuantity()
+        ? EvalEngine.get().evaluate(F.QuantityMagnitude(rate, F.stringx("Hertz")))
+        : rate;
+  }
+
+  /** The order of the sample types: a real type is more precise than every integer type. */
+  static int precision(String type) {
+    int bits = bits(type);
+    return bits > 0 ? bits : REAL32.equals(type) ? 100 : 200;
+  }
+
   /**
    * The integer of an integer type for a sample: a positive sample scaled by the largest positive
    * integer, a negative one by <code>2^(bits-1)</code>, rounded half to even and clipped to the
@@ -123,7 +136,7 @@ public final class AudioSamples {
         }
       } else if (arg.isRuleAST()) {
         if (arg.first() == S.SampleRate) {
-          int rate = arg.second().toIntDefault();
+          int rate = hertz(arg.second()).toIntDefault();
           if (rate <= 0) {
             return null;
           }

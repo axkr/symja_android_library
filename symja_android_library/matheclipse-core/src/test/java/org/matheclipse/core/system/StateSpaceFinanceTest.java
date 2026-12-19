@@ -133,6 +133,132 @@ public class StateSpaceFinanceTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFinancialBond() {
+    // a bond at par, 5 years after the issue
+    check("FinancialBond({\"FaceValue\"->1000,\"Coupon\"->6/100,\"Maturity\"->12},"
+        + "{\"InterestRate\"->6/100,\"Settlement\"->5})", //
+        "1000");
+    check("FinancialBond({\"FaceValue\"->p,\"Coupon\"->c,\"Maturity\"->n,\"CouponInterval\"->1/f},"
+        + "{\"InterestRate\"->r,\"Settlement\"->0})", //
+        "p/(1+r/f)^(f*n)+(c*p*(1-1/(1+r/f)^(f*n)))/r");
+    // without the accrued interest, half a coupon interval after a coupon
+    check("FinancialBond({\"FaceValue\"->1000,\"Coupon\"->0.044,\"Maturity\"->8,"
+        + "\"CouponInterval\"->1/2},{\"InterestRate\"->0.05,\"Settlement\"->3/4},"
+        + "{\"Value\",\"FullValue\",\"AccruedInterest\",\"AccruedFactor\",\"RemainingCoupons\"})", //
+        "{963.8173,974.8173,11.0,1/2,15}");
+    // another redemption value, without interest
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->5,"
+        + "\"RedemptionValue\"->110},{\"InterestRate\"->0,\"Settlement\"->0},"
+        + "{\"Value\",\"Duration\"})", //
+        "{160,35/8}");
+    check("FinancialBond({\"FaceValue\"->500,\"Coupon\"->c,\"Maturity\"->Infinity},"
+        + "{\"InterestRate\"->y,\"Settlement\"->0},{\"Value\",\"ModifiedDuration\"})", //
+        "{(500*c)/y,1/y}");
+    // the amounts of the coupons as a function of the time
+    check("FinancialBond({\"FaceValue\"->300,\"Coupon\"->(7+#&),\"Maturity\"->3},"
+        + "{\"InterestRate\"->y,\"Settlement\"->0})", //
+        "310/(1+y)^3+9/(1+y)^2+8/(1+y)");
+    // the constant force of interest of the rate 1/20
+    check("FinancialBond({\"FaceValue\"->1000,\"Coupon\"->1/20,\"Maturity\"->6},"
+        + "{\"InterestRate\"->(Log(21/20)&),\"Settlement\"->0},{\"Value\",\"Convexity\"})", //
+        "{1000,Missing(NotApplicable)}");
+    // only the redemption at the maturity
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->5},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->5},{\"Value\",\"RemainingCoupons\"})", //
+        "{100,0}");
+    // the maturity is no coupon time
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/5,\"Maturity\"->3/2},"
+        + "{\"InterestRate\"->0.2,\"Settlement\"->0},{\"Value\",\"RemainingCoupons\"})", //
+        "{100.0,2}");
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/5,\"Maturity\"->3/2},"
+        + "{\"InterestRate\"->0,\"Settlement\"->0})", //
+        "130");
+  }
+
+  @Test
+  public void testFinancialBondTermStructure() {
+    // the rates of the first and the second year
+    check("FinancialBond({\"FaceValue\"->1100,\"Coupon\"->1/10,\"Maturity\"->2},"
+        + "{\"InterestRate\"->{1/10,1/4},\"Settlement\"->0},{\"Value\",\"ModifiedDuration\"})", //
+        "{980,Missing(NotApplicable)}");
+    check("FinancialBond({\"FaceValue\"->1100,\"Coupon\"->0.1,\"Maturity\"->2},"
+        + "{\"InterestRate\"->{0.1,0.25},\"Settlement\"->0})", //
+        "980.0");
+    // the yields up to the times 1 and 2
+    check("FinancialBond({\"FaceValue\"->1100,\"Coupon\"->1/10,\"Maturity\"->2},"
+        + "{\"InterestRate\"->{1->1/10,2->Sqrt(11/8)-1},\"Settlement\"->0})", //
+        "980");
+    // the rate 1/4 of the second year for each half of it
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->0,\"Maturity\"->2,"
+        + "\"CouponInterval\"->1/2},{\"InterestRate\"->{1->0,2->Sqrt(5/4)-1},"
+        + "\"Settlement\"->0})", //
+        "6400/81");
+    // no rate for the last year; the rate changes between two coupons; no rates
+    check("Table(Head(FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->4,"
+        + "\"CouponInterval\"->2},{\"InterestRate\"->r,\"Settlement\"->0})),"
+        + "{r,{{2->1/10},{1->1/10,4->1/8},{{1,1/10},{4,1/8}}}})", //
+        "{FinancialBond,FinancialBond,FinancialBond}");
+    // the duration and the convexity are derivatives of the full value
+    check("With({v=FinancialBond({\"FaceValue\"->p,\"Coupon\"->1/8,\"Maturity\"->3,"
+        + "\"CouponInterval\"->1/2},{\"InterestRate\"->r,\"Settlement\"->1/3},"
+        + "{\"FullValue\",\"ModifiedDuration\",\"Convexity\"})},"
+        + "Chop(N({-D(v[[1]],r)/v[[1]]-v[[2]],D(v[[1]],{r,2})/v[[1]]-v[[3]]}/.r->1/7),10^-10))", //
+        "{0,0}");
+  }
+
+  @Test
+  public void testFinancialBondDates() {
+    check("FinancialBond({\"FaceValue\"->1000,\"Coupon\"->3/100,\"Maturity\"->{2029,9,15},"
+        + "\"CouponInterval\"->1/2},{\"InterestRate\"->0.04,\"Settlement\"->{2024,5,10}},"
+        + "{\"CouponPeriodDays\",\"CouponToSettlementDays\",\"SettlementToCouponDays\","
+        + "\"NextCouponDate\",\"PreviousCouponDate\",\"RemainingCoupons\",\"AccruedInterest\"})", //
+        "{184,56,128,DateObject({2024,9,15},Day),DateObject({2024,3,15},Day),11,105/23}");
+    // the accrued interest for the conventions which count the days
+    check("Table(FinancialBond({\"FaceValue\"->1000,\"Coupon\"->36/1000,"
+        + "\"Maturity\"->{2027,8,31},\"CouponInterval\"->1/2},{\"InterestRate\"->1/25,"
+        + "\"Settlement\"->{2024,3,31},\"DayCountBasis\"->b},\"AccruedInterest\"),"
+        + "{b,{Automatic,\"30/360\",\"30E/360\",\"30E+/360\",\"Actual/360\",\"Actual/365\","
+        + "\"ActualISDA\",\"ActualAFB\",\"Actual/365L\"}})", //
+        "{279/92,3,31/10,16/5,31/10,1116/365,186/61,186/61,186/61}");
+    // the days of the period by the length of a year
+    check("Table(FinancialBond({\"FaceValue\"->1000,\"Coupon\"->1/20,"
+        + "\"Maturity\"->{2031,10,31},\"CouponInterval\"->1/2},{\"InterestRate\"->1/25,"
+        + "\"Settlement\"->{2025,5,31},\"DayCountBasis\"->b},{\"CouponPeriodDays\","
+        + "\"CouponToSettlementDays\",\"SettlementToCouponDays\"}),"
+        + "{b,{Automatic,\"30/360\",\"30E+/360\",\"Actual/360\",\"Actual/365\"}})", //
+        "{{184,31,153},{180,30,150},{180,31,150},{180,31,153},{365/2,31,153}}");
+    // the maturity is the last day of a month
+    check("FinancialBond({\"FaceValue\"->1000,\"Coupon\"->1/20,\"Maturity\"->{2030,2,28},"
+        + "\"CouponInterval\"->1/4},{\"InterestRate\"->1/25,\"Settlement\"->{2025,6,30}},"
+        + "{\"PreviousCouponDate\",\"NextCouponDate\"})", //
+        "{DateObject({2025,5,31},Day),DateObject({2025,8,31},Day)}");
+    // on a coupon date at par
+    check("FinancialBond({\"FaceValue\"->1000,\"Coupon\"->1/20,\"Maturity\"->{2030,6,30}},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->{2026,6,30}})", //
+        "1000");
+  }
+
+  @Test
+  public void testFinancialBondInvalid() {
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->0})", //
+        "FinancialBond({FaceValue->100,Coupon->1/10},{InterestRate->1/20,Settlement->0})");
+    check("FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->5},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->0},\"NextCouponDate\")", //
+        "Missing(NotApplicable)");
+    // after the maturity; a date and a number; an unknown property
+    check("Head(FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->5},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->6}))", //
+        "FinancialBond");
+    check("Head(FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->{2030,1,1}},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->5}))", //
+        "FinancialBond");
+    check("Head(FinancialBond({\"FaceValue\"->100,\"Coupon\"->1/10,\"Maturity\"->5},"
+        + "{\"InterestRate\"->1/20,\"Settlement\"->0},\"Price\"))", //
+        "FinancialBond");
+  }
+
+  @Test
   public void testCashflow() {
     check("TimeValue(Cashflow({-100,30,40,50}), 0.05)", //
         "8.04449");

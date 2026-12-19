@@ -2970,10 +2970,14 @@ public final class BooleanFunctions {
         return comp > 0 ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
       } else if (a0 instanceof IDataExpr && a1 instanceof IDataExpr) {
         // DateObject(...) and TimeObject(...) are ordered by their start instant
-        IExpr comp = DateTimeFunctions.compareDateObject(a0, a1);
+        IExpr comp = isLessRelation()
+            ? DateTimeFunctions.compareDatePeriods(a1, a0, S.Less, EvalEngine.get())
+            : DateTimeFunctions.compareDatePeriods(a0, a1, S.Greater, EvalEngine.get());
         if (comp.isPresent()) {
-          return comp.toIntDefault() > 0 ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
+          int sign = isLessRelation() ? -comp.toIntDefault() : comp.toIntDefault();
+          return sign > 0 ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
         }
+        return IExpr.COMPARE_TERNARY.UNDECIDABLE;
       }
 
       if (a0.equals(a1) && a0.isRealResult() && a1.isRealResult() && !a0.isList()) {
@@ -3363,12 +3367,14 @@ public final class BooleanFunctions {
         }
         return comp >= 0 ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
       } else if (a0 instanceof IDataExpr && a1 instanceof IDataExpr) {
-        IExpr comp = DateTimeFunctions.compareDateObject(a0, a1);
+        IExpr comp =
+            DateTimeFunctions.compareDatePeriods(a0, a1, S.GreaterEqual, EvalEngine.get());
         if (comp.isPresent()) {
           return comp.toIntDefault() >= 0 ? IExpr.COMPARE_TERNARY.TRUE
           // CPD-ON
               : IExpr.COMPARE_TERNARY.FALSE;
         }
+        return IExpr.COMPARE_TERNARY.UNDECIDABLE;
       }
       return super.compareTernary(a0, a1);
     }
@@ -3763,12 +3769,14 @@ public final class BooleanFunctions {
         }
         return comp <= 0 ? IExpr.COMPARE_TERNARY.TRUE : IExpr.COMPARE_TERNARY.FALSE;
       } else if (a0 instanceof IDataExpr && a1 instanceof IDataExpr) {
-        IExpr comp = DateTimeFunctions.compareDateObject(a0, a1);
+        IExpr comp =
+            DateTimeFunctions.compareDatePeriods(a0, a1, S.LessEqual, EvalEngine.get());
         if (comp.isPresent()) {
           return comp.toIntDefault() <= 0 ? IExpr.COMPARE_TERNARY.TRUE
           // CPD-ON
               : IExpr.COMPARE_TERNARY.FALSE;
         }
+        return IExpr.COMPARE_TERNARY.UNDECIDABLE;
       }
       return super.compareTernary(a1, a0);
     }

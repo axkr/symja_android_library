@@ -1,6 +1,7 @@
 package org.matheclipse.audio.expression;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -336,18 +337,12 @@ public final class SoundSynthesis {
    * missing channels of a part are silent.
    */
   public static AudioSamples join(List<AudioSamples> parts) {
-    int rate = 0;
+    List<AudioSamples> resampled = sameRate(parts);
     int channelCount = 0;
-    for (AudioSamples part : parts) {
-      rate = Math.max(rate, part.sampleRate);
-      channelCount = Math.max(channelCount, part.channelCount());
-    }
-    List<AudioSamples> resampled = new ArrayList<AudioSamples>();
     long length = 0;
-    for (AudioSamples part : parts) {
-      AudioSamples r = part.sampleRate == rate ? part : resample(part, rate, part.duration());
-      resampled.add(r);
-      length += r.length();
+    for (AudioSamples part : resampled) {
+      channelCount = Math.max(channelCount, part.channelCount());
+      length += part.length();
     }
     if (length == 0 || length > MAX_SAMPLES) {
       return null;
@@ -360,7 +355,51 @@ public final class SoundSynthesis {
       }
       offset += part.length();
     }
-    return new AudioSamples(channels, rate, parts.get(0).type);
+    return new AudioSamples(channels, resampled.get(0).sampleRate, parts.get(0).type);
+  }
+
+  /**
+   * The channels of all parts, one after the other, at the highest sample rate and with silence
+   * after the end of the shorter parts; of the most precise sample type.
+   *
+   * @return <code>null</code> if there are too many samples
+   */
+  public static AudioSamples combine(List<AudioSamples> parts) {
+    List<AudioSamples> resampled = sameRate(parts);
+    int channelCount = 0;
+    int length = 0;
+    String type = parts.get(0).type;
+    for (AudioSamples part : resampled) {
+      channelCount += part.channelCount();
+      if (AudioSamples.precision(part.type) > AudioSamples.precision(type)) {
+        type = part.type;
+      }
+      length = Math.max(length, part.length());
+    }
+    if (length == 0 || (long) length * channelCount > MAX_SAMPLES) {
+      return null;
+    }
+    double[][] channels = new double[channelCount][];
+    int offset = 0;
+    for (AudioSamples part : resampled) {
+      for (double[] channel : part.channels) {
+        channels[offset++] = Arrays.copyOf(channel, length);
+      }
+    }
+    return new AudioSamples(channels, resampled.get(0).sampleRate, type);
+  }
+
+  /** The parts at the highest of their sample rates. */
+  private static List<AudioSamples> sameRate(List<AudioSamples> parts) {
+    int rate = 0;
+    for (AudioSamples part : parts) {
+      rate = Math.max(rate, part.sampleRate);
+    }
+    List<AudioSamples> result = new ArrayList<AudioSamples>(parts.size());
+    for (AudioSamples part : parts) {
+      result.add(part.sampleRate == rate ? part : resample(part, rate, part.duration()));
+    }
+    return result;
   }
 
   /** The half width of the Lanczos kernel in samples. */

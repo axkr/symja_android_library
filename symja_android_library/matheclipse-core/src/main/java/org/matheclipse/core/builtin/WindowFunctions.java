@@ -100,8 +100,9 @@ public class WindowFunctions {
               F.Times(F.ZZ(99L), F.Cos(F.Times(F.C4, S.Pi, x))), F.Cos(F.Times(F.C6, S.Pi, x)))),
           null));
       S.LanczosWindow.setEvaluator(new ParametricWindow(
-          (x, a) -> F.Times(F.Power(F.Times(F.C2, S.Pi, x), F.CN1),
-              F.Sin(F.Times(F.C2, S.Pi, x))),
+          // the value at 0 is the limit 1, a machine number for the machine number 0.0
+          (x, a) -> x.isZero() ? F.Plus(F.C1, x)
+              : F.Times(F.Power(F.Times(F.C2, S.Pi, x), F.CN1), F.Sin(F.Times(F.C2, S.Pi, x))),
           null));
       S.NuttallWindow.setEvaluator(NUTTALL);
       S.ParzenWindow.setEvaluator(PARZEN);
@@ -145,11 +146,22 @@ public class WindowFunctions {
       return F.NIL;
     }
 
+    /** The window has no own rule for machine numbers: they are put in its definition. */
+    @Override
+    public @AllowNIL IExpr numericEval(final IAST ast, EvalEngine engine) {
+      return inexact(evaluateArg1(ast.arg1(), engine), ast, engine);
+    }
+
     @Override
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE, Attribute.NUMERICFUNCTION);
       super.setUp(newSymbol);
     }
+  }
+
+  /** The value of a window for a machine number is a machine number, also a constant one. */
+  private static @AllowNIL IExpr inexact(@AllowNIL IExpr value, IAST ast, EvalEngine engine) {
+    return value.isPresent() && ast.exists(x -> x.isMachineNumber()) ? engine.evalN(value) : value;
   }
 
   /**
@@ -189,7 +201,7 @@ public class WindowFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       if (ast.arg1().isRealResult() && (ast.argSize() == 1 || ast.arg2().isRealResult())) {
-        return piecewise(ast);
+        return inexact(piecewise(ast), ast, engine);
       }
       return F.NIL;
     }

@@ -4372,8 +4372,8 @@ public class EvalEngine implements Serializable {
   private void stampFixedPoint(final IAST ast) {
     if (fEvalLHSMode || ast.head() == S.Sequence) {
       // Sequence(...) evaluates differently depending on where it stands: an argument stays as
-      // it is and is spliced by the enclosing expression, the same expression at the top level
-      // becomes Identity(...). No stamp, so both get to evaluate.
+      // it is and is spliced by the enclosing expression, a sequence of one expression at the
+      // top level becomes this expression. No stamp, so both get to evaluate.
       return;
     }
     final long epoch = SYSTEM_EPOCH.get();

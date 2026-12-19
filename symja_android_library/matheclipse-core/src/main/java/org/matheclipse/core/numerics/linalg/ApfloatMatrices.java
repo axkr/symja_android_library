@@ -335,9 +335,25 @@ public final class ApfloatMatrices {
    *
    * @return <code>null</code> if the iteration doesn't converge
    */
-  @SuppressWarnings("unchecked")
   public static org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex>[] machineComplexSchur(
       org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> matrix) {
+    return machineComplexDecomposition(matrix, ApfloatSchur::complexSchur);
+  }
+
+  /**
+   * The Hessenberg decomposition <code>{p, h}</code> of a complex machine matrix, computed with
+   * {@link #MACHINE_FALLBACK_DIGITS} digits and rounded to machine numbers.
+   */
+  public static org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex>[] machineComplexHessenberg(
+      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> matrix) {
+    return machineComplexDecomposition(matrix, ApfloatSchur::complexHessenberg);
+  }
+
+  /** A decomposition of a complex machine matrix with {@link #MACHINE_FALLBACK_DIGITS} digits. */
+  @SuppressWarnings("unchecked")
+  private static org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex>[] machineComplexDecomposition(
+      org.hipparchus.linear.FieldMatrix<org.hipparchus.complex.Complex> matrix,
+      SquareDecomposition<Apcomplex> decomposition) {
     final int n = matrix.getRowDimension();
     final Apcomplex[][] a = new Apcomplex[n][n];
     for (int i = 0; i < n; i++) {
@@ -347,7 +363,7 @@ public final class ApfloatMatrices {
             new Apfloat(z.getImaginary(), MACHINE_FALLBACK_DIGITS));
       }
     }
-    final Apcomplex[][][] pt = ApfloatSchur.complexSchur(a, MACHINE_FALLBACK_DIGITS, CHECKPOINT);
+    final Apcomplex[][][] pt = decomposition.apply(a, MACHINE_FALLBACK_DIGITS, CHECKPOINT);
     if (pt == null) {
       return null;
     }

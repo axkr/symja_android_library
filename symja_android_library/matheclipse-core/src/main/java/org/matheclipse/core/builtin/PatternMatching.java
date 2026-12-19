@@ -2569,17 +2569,10 @@ public final class PatternMatching {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      Deque<IExpr> stack = engine.getStack();
-      if (stack.size() == 1 && ast.head() == S.Sequence) {
-        if (ast.hasFlag(Flag.BUILT_IN_EVALED)) {
-          // e.g. the result of a head deletion `Delete(list, 0)` should be kept as
-          // `Sequence(...)` instead of being rewritten to `Identity(...)`.
-          return F.NIL;
-        }
-        return ast.setAtClone(0, S.Identity);
-      }
-
-      return F.NIL;
+      // a sequence of one expression at the top level is this expression
+      return ast.isAST1() && engine.getStack().size() == 1 && ast.head() == S.Sequence
+          ? ast.arg1()
+          : F.NIL;
     }
   }
 

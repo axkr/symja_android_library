@@ -8775,7 +8775,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Hold(Evaluate(1+1),2+2)", //
         "Hold(2,2+2)");
     check("Evaluate(a,b)", //
-        "Identity(a,b)");
+        "Sequence(a,b)");
     check("x=Plus; {Attributes(x), Attributes(Evaluate(x))}", //
         "{{},{Flat,Listable,NumericFunction,OneIdentity,Orderless,Protected}}");
   }
@@ -21453,6 +21453,23 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTimeValueAnnuity() {
+    // without interest the value is the sum of the payments
+    check("TimeValue(Annuity(p, 3), 0, 0)", //
+        "3*p");
+    check("TimeValue(AnnuityDue(100, 5, 1/2), 0, 7)", //
+        "1000");
+    // additional payments at the begin and at the end: a bond at par
+    check("TimeValue(Annuity({60, {0, 1000}}, 8), 6/100, 0)", //
+        "1000");
+    check("TimeValue(Annuity({60, {-1000, 1000}}, 8), 6/100, 8)", //
+        "0");
+    // only a payment at the begin
+    check("TimeValue(Annuity({11, 7}, 2), 1/10, 0)", //
+        "287/11");
+  }
+
+  @Test
   public void testTimeValueTwoArguments() {
     check("TimeValue(Annuity(50, 4), 0.1) == TimeValue(Annuity(50, 4), 0.1, 0)", //
         "True");
@@ -26484,6 +26501,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testHoldCompleteInput() {
+    // Exp(x) isn't rewritten when it is read inside HoldComplete
+    check("HoldComplete(Exp(x))//FullForm", //
+        "HoldComplete(Exp(x))");
+    check("ReleaseHold(HoldForm(HoldComplete(Exp(x)))) === HoldComplete(Exp(x))", //
+        "True");
+  }
+
+  @Test
   public void testHoldComplete() {
 
     check("HoldComplete(Evaluate(a+a),2+2,Sequence(a,b))", //
@@ -26495,7 +26521,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("HoldComplete(f(1 + 2)) /. f(x_) :> g(x)", //
         "HoldComplete(g(1+2))");
     check("ReleaseHold(HoldComplete(Sequence(1, 2)))", //
-        "Identity(1,2)");
+        "Sequence(1,2)");
 
     check("g /: Hold(g(x_)) := x", //
         "");
@@ -34140,9 +34166,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Pick({a, b, c, d, e}, {1, 0, 1, 0, 0}, Except(1))", //
         "{a,b,c,d,e}");
     check("Pick({1, 2, 3}, False)", //
-        "Identity()");
+        "Sequence()");
     check("Pick(x, {1, 2, 3}, _?NumericQ)", //
-        "Identity()");
+        "Sequence()");
     check("Pick(x, {1, 2, 3}, _List)", //
         "x");
     check("Pick({a, b, c, d, e}, {1, 0, 1, 0, 0}, 1)", //
@@ -39122,7 +39148,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("ReleaseHold(f(HoldComplete(1 + 1, Evaluate(1 + 2), Sequence(3, 4))))", //
         "f(2,3,3,4)");
     check("ReleaseHold(HoldComplete(1 + 1, Evaluate(1 + 2), Sequence(3, 4)))", //
-        "Identity(2,3,3,4)");
+        "Sequence(2,3,3,4)");
     check("x = 3;", //
         "");
     check("Hold(x)", //
@@ -40787,9 +40813,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testSequence() {
     check("Sequence( )", //
-        "Identity()");
+        "Sequence()");
     check("Sequence(a,b,c)", //
-        "Identity(a,b,c)");
+        "Sequence(a,b,c)");
     check("{Sequence( ),a}", //
         "{a}");
     check("f(a, Sequence( ),b,c)", //
@@ -40799,14 +40825,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("f(a, Sequence(b, c), d)", //
         "f(a,b,c,d)");
     check("$u = Sequence(a, b, c)", //
-        "Identity(a,b,c)");
+        "Sequence(a,b,c)");
     check("$u = Sequence(a, b, c);{$u,$u,$u}", //
         "{a,b,c,a,b,c,a,b,c}");
     check("f({{a, b}, {c, d}, {a}}) /. List -> Sequence", //
         "f(a,b,c,d,a)");
-    // message Identity: Identity called with 3 arguments; 1 argument is expected.
     check("f(a, b, c) /. f(x__) -> x", //
-        "Identity(a,b,c)");
+        "Sequence(a,b,c)");
     check("{a, Sequence(b), c, Identity(d)}", //
         "{a,b,c,d}");
     // print message
@@ -40829,7 +40854,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("a = Sequence(b, c);", //
         "");
     check("a", //
-        "Identity(b,c)");
+        "Sequence(b,c)");
     check("lst = {1, 2, 3};", //
         "");
     check("f(Sequence @@ lst)", //
@@ -41790,11 +41815,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("f(##1, X, ##2, Y, ##3, Z, ##4, W, ##5) &[a, b, c, d]", //
         "f(a,b,c,d,X,b,c,d,Y,c,d,Z,d,W)");
     check("(## &)[a, b, c]", //
-        "Identity(a,b,c)");
+        "Sequence(a,b,c)");
     check("(##2 &)[a, b, c]", //
-        "Identity(b,c)");
+        "Sequence(b,c)");
     check("(##4 &)[a, b, c]", //
-        "Identity()");
+        "Sequence()");
     check("(##5 &)[a, b, c]", //
         "##5");
     check("(##-1 &)[a, b, c]", //
@@ -41831,7 +41856,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "ff(SlotSequence(-1))");
     // the spliced form now agrees with the standalone form on the boundary
     check("Function(##3)[a,b]", //
-        "Identity()");
+        "Sequence()");
     check("Function(##4)[a,b]", //
         "##4");
   }

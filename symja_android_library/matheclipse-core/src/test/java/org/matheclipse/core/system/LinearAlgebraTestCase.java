@@ -4620,4 +4620,41 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("NullSpace({{-4.0*10^-8, 2.0}, {0.0, 0.0}})", //
         "{{5.*10^7,1}}");
   }
+
+  /** One machine number makes every component of a solution a machine number. */
+  @Test
+  public void testLinearSolveMixedNumbers() {
+    check("LinearSolve({{1.0, 2}, {3, 4}}, {1, 2})", //
+        "{0.0,0.5}");
+    check("LinearSolve({{1.0, 2}, {3, 4}})[{1, 2}]", //
+        "{0.0,0.5}");
+    check("LinearSolve({{1, 2}, {3, 4}})[{1.0, 2}]", //
+        "{0.0,0.5}");
+    check("LinearSolve({{1, 0}, {0, 2}}, {3, 5.0})", //
+        "{3.0,2.5}");
+    check("LinearSolve({{1, 0}, {0, 2}}, {3.0, x})", //
+        "{3.0,0.5*x}");
+    // exact and symbolic systems stay as they are
+    check("LinearSolve({{1, 2}, {3, 4}}, {1, 2})", //
+        "{0,1/2}");
+    check("LinearSolve({{1, 0}, {0, 2}}, {3, x})", //
+        "{3,x/2}");
+  }
+
+  @Test
+  public void testHessenbergDecompositionComplex() {
+    check("m = {{1.0+I, 2, 3, I}, {4, 5-I, 6, 1}, {7, 8, 9*I, 2}, {2, I, 3, 4}};"
+        + "{p, h} = HessenbergDecomposition(m);"
+        + "{Max(Abs(p.h.ConjugateTranspose(p) - m)) < 10^-12, "
+        + "Max(Abs(p.ConjugateTranspose(p) - IdentityMatrix(4))) < 10^-12, "
+        + "Max(Abs({h[[3, 1]], h[[4, 1]], h[[4, 2]]})) < 10^-12}", //
+        "{True,True,True}");
+    // the subdiagonal is real
+    check("{p, h} = HessenbergDecomposition({{2.0, I, 1}, {3, 1+I, 4}, {4*I, 0, 1-I}});"
+        + "{h[[2, 1]], Im(h[[3, 2]]) == 0, Max(Abs(p.h.ConjugateTranspose(p) - "
+        + "{{2, I, 1}, {3, 1+I, 4}, {4*I, 0, 1-I}})) < 10^-12}", //
+        "{-5.0,True,True}");
+    check("HessenbergDecomposition({{a, I}, {2, 3}})", //
+        "HessenbergDecomposition(\n{{a,I},\n {2,3}})");
+  }
 }

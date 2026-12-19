@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
@@ -20,7 +21,7 @@ import org.matheclipse.core.interfaces.ISymbol;
  * The periodogram plot and the short-time Fourier transform of lists of numbers:
  * <code>Periodogram</code>, <code>ShortTimeFourier</code> with the
  * object <code>ShortTimeFourierData(frames, size, offset, window, sampleRate,
- * fourierParameters)</code>,
+ * fourierParameters)</code>, its inverse <code>InverseShortTimeFourier</code>,
  * <code>Spectrogram</code> and <code>Cepstrogram</code>.
  */
 public final class SpectralFunctions {
@@ -118,6 +119,12 @@ public final class SpectralFunctions {
    */
   private static double[][] fourier(double[] re, double[] im, IExpr parameters,
       EvalEngine engine) {
+    return fourier(S.Fourier, re, im, parameters, engine);
+  }
+
+  /** The same for <code>head</code>, <code>Fourier</code> or <code>InverseFourier</code>. */
+  private static double[][] fourier(ISymbol head, double[] re, double[] im, IExpr parameters,
+      EvalEngine engine) {
     boolean real = true;
     for (double value : im) {
       real &= value == 0.0;
@@ -129,18 +136,22 @@ public final class SpectralFunctions {
       return new double[][] {re.clone(), im.clone()};
     }
     IExpr result =
-        engine.evaluate(F.binaryAST2(S.Fourier, data, F.Rule(S.FourierParameters, parameters)));
+        engine.evaluate(F.binaryAST2(head, data, F.Rule(S.FourierParameters, parameters)));
     return result.isList() && result.argSize() == re.length ? numbers(result, engine) : null;
   }
 
   /**
    * The window <code>w</code> as <code>n</code> weights: a list, or a function sampled on
-   * <code>[-1/2, 1/2]</code>.
+   * <code>[-1/2, 1/2]</code>; <code>None</code> has the weights 1.
    *
    * @return <code>null</code> if there are no <code>n</code> real weights
    */
   private static double[] window(IExpr w, int n, EvalEngine engine) {
     double[] weights = new double[n];
+    if (w == S.None) {
+      Arrays.fill(weights, 1.0);
+      return weights;
+    }
     for (int i = 0; i < n; i++) {
       IExpr value;
       if (w.isList()) {
@@ -183,7 +194,7 @@ public final class SpectralFunctions {
     if (arguments.positional.size() > 1 && arguments.positional.get(1) != S.Automatic) {
       n = arguments.positional.get(1).toIntDefault();
     }
-    int d = n > 0 ? (int) Math.max(1, Math.round(n / 3.0)) : 0;
+    int d = n > 0 ? defaultOffset(n) : 0;
     if (arguments.positional.size() > 2 && arguments.positional.get(2) != S.Automatic) {
       d = arguments.positional.get(2).toIntDefault();
     }
@@ -197,6 +208,11 @@ public final class SpectralFunctions {
     }
     long frames = (length - 1L) / d + 1;
     return frames * n > 2L * MAX_LENGTH ? null : new int[] {n, d};
+  }
+
+  /** The default offset of partitions of the length <code>n</code>. */
+  private static int defaultOffset(int n) {
+    return (int) Math.max(1, Math.round(n / 3.0));
   }
 
   /**
@@ -359,6 +375,138 @@ public final class SpectralFunctions {
         default:
           return F.NIL;
       }
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * <code>InverseShortTimeFourier(stft, n, d, window)</code> - the signal whose weighted partitions
+   * have the transforms <code>stft</code>, a <code>ShortTimeFourierData</code> object or the matrix
+   * of the transforms.
+   *
+   * <p>
+   * The inverse transforms <code>y</code> of the partitions are weighted with the window
+   * <code>w</code> again and added where the partitions overlap. The sum is multiplied by
+   * <code>Total(w)/Total(w^2)</code>, but not divided by the number of partitions which contain an
+   * element: without a window and with half overlapping partitions an inner element is twice the one
+   * of the data. The signal reaches to the end of the last partition.
+   */
+  public static final class InverseShortTimeFourier extends AbstractFunctionEvaluator {
+
+    @Override
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      Arguments arguments = new Arguments(ast, engine);
+      if (arguments.positional.size() > 4 || arguments.invalid
+          || arguments.plotOptions.stream().anyMatch(o -> o.first() != S.MaxIterations)) {
+        return F.NIL;
+      }
+      IExpr data = ast.arg1();
+      IExpr parameters = arguments.transformParameters();
+      IExpr window = S.None;
+      int d = -1;
+      if (data.isAST(S.ShortTimeFourierData, 7)) {
+        IAST transform = (IAST) data;
+        data = transform.arg1();
+        d = transform.arg3().toIntDefault();
+        if (transform.arg4() != S.Automatic) {
+          window = transform.arg4();
+        }
+        if (arguments.fourierParameters == null) {
+          parameters = transform.get(6);
+        }
+      }
+      List<double[][]> frames = frames(data, engine);
+      if (frames == null) {
+        return F.NIL;
+      }
+      int n = frames.get(0)[0].length;
+      if (arguments.positional.size() > 1 && arguments.positional.get(1) != S.Automatic
+          && arguments.positional.get(1).toIntDefault() != n) {
+        // The parameter `1` does not match the value `2` inferred from the input.
+        return Errors.printMessage(S.InverseShortTimeFourier, "wsizei",
+            F.list(arguments.positional.get(1), F.ZZ(n)), engine);
+      }
+      if (arguments.positional.size() > 2 && arguments.positional.get(2) != S.Automatic) {
+        d = arguments.positional.get(2).toIntDefault();
+        if (d < 1) {
+          return F.NIL;
+        }
+      } else if (d < 1) {
+        d = defaultOffset(n);
+      }
+      if (arguments.hasWindow()) {
+        window = arguments.positional.get(3);
+      }
+      double[] weights = window(window, n, engine);
+      if (weights == null || (frames.size() - 1L) * d + n > MAX_LENGTH) {
+        return F.NIL;
+      }
+      return signal(frames, weights, d, parameters, engine);
+    }
+
+    /**
+     * The rows of a matrix of numbers.
+     *
+     * @return <code>null</code> if <code>data</code> is no such matrix
+     */
+    private static List<double[][]> frames(IExpr data, EvalEngine engine) {
+      if (!data.isList() || data.argSize() == 0) {
+        return null;
+      }
+      List<double[][]> result = new ArrayList<>(data.argSize());
+      for (IExpr row : (IAST) data) {
+        double[][] frame = numbers(row, engine);
+        if (frame == null || frame[0].length != data.first().argSize()) {
+          return null;
+        }
+        result.add(frame);
+      }
+      return result;
+    }
+
+    @AllowNIL
+    private static IExpr signal(List<double[][]> frames, double[] weights, int d,
+        IExpr parameters, EvalEngine engine) {
+      int n = weights.length;
+      double[] re = new double[(frames.size() - 1) * d + n];
+      double[] im = new double[re.length];
+      double sum = 0.0;
+      double squares = 0.0;
+      for (double weight : weights) {
+        sum += weight;
+        squares += weight * weight;
+      }
+      double scale = squares == 0.0 ? 0.0 : sum / squares;
+      for (int k = 0; k < frames.size(); k++) {
+        engine.checkTimeLimit();
+        double[][] frame = frames.get(k);
+        double[][] part = fourier(S.InverseFourier, frame[0], frame[1], parameters, engine);
+        if (part == null) {
+          return F.NIL;
+        }
+        for (int i = 0; i < n; i++) {
+          re[k * d + i] += scale * weights[i] * part[0][i];
+          im[k * d + i] += scale * weights[i] * part[1][i];
+        }
+      }
+      double maximum = 0.0;
+      double imaginary = 0.0;
+      for (int i = 0; i < re.length; i++) {
+        maximum = Math.max(maximum, Math.abs(re[i]));
+        imaginary = Math.max(imaginary, Math.abs(im[i]));
+      }
+      // the imaginary parts of a real signal are rounding errors
+      boolean real = imaginary <= 1.0e-10 * maximum;
+      return F.mapRange(0, re.length, i -> real ? F.num(re[i]) : F.complexNum(re[i], im[i]));
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_INFINITY;
     }
 
     @Override

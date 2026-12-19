@@ -1002,6 +1002,74 @@ public class DateTimeTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testJulianCalendar() {
+    // 29 February 1900 is a date of the Julian calendar only
+    check("CalendarConvert(DateObject({1900, 3, 13}), \"Julian\")",
+        "DateObject({1900,2,29},Day,Julian)");
+    check("CalendarConvert(DateObject({1900, 2, 29}, \"Day\", \"Julian\"), \"Gregorian\")",
+        "DateObject({1900,3,13},Day)");
+    check("DateObject({1900, 2, 29}, CalendarType -> \"Julian\")",
+        "DateObject({1900,2,29},Day,Julian)");
+    // the same day of two calendars isn't compared, other days are
+    check("DateObject({1900, 2, 29}, \"Day\", \"Julian\") == DateObject({1900, 3, 13})",
+        "DateObject({1900,2,29},Day,Julian)==DateObject({1900,3,13},Day)");
+    check("DateObject({1900, 2, 29}, \"Day\", \"Julian\") == DateObject({1900, 2, 28})", "False");
+    check("DateObject({1900, 2, 29, 6, 0, 0}, \"Instant\", \"Julian\", 0) == "
+        + "DateObject({1900, 3, 13, 6, 0, 0}, \"Instant\", \"Gregorian\", 0)", "True");
+    check("DateList(DateObject({1900, 2, 29}, \"Day\", \"Julian\"))", "{1900,3,13,0,0,0.0}");
+    check("CalendarConvert(DateObject({2024, 3}), \"Julian\")", "DateObject({2024,3},Month,Julian)");
+    check("DateObject({1900, 2, 28}, \"Day\", \"Julian\") + Quantity(2, \"Days\")",
+        "DateObject({1900,3,1},Day,Julian)");
+    check("DateObject({1900, 1, 31}, \"Day\", \"Julian\") + Quantity(1, \"Months\")",
+        "DateObject({1900,2,29},Day,Julian)");
+    check("DateObject({1900, 2, 29}, \"Day\", \"Julian\") + Quantity(-1, \"Years\")",
+        "DateObject({1899,2,28},Day,Julian)");
+    check("DateObject({2024, 3, 14}, \"Day\", \"Julian\") - DateObject({2024, 3, 14})",
+        "Quantity(13,\"Days\")");
+    check("DateObject({1900, 2, 29}, \"Day\", \"Julian\")[\"DayName\"]", "Tuesday");
+    check("DateObject({1900, 2, 29, 6, 30, 0}, \"Instant\", \"Julian\", 0)[\"Month\"]", "2");
+    check("JulianDate(DateObject({1, 1, 1}, \"Day\", \"Julian\"))//InputForm", "1721423.5`");
+    check("DateObject({-4713, 1, 1}, \"Day\", \"Julian\")", "DateObject({-4713,1,1},Day,Julian)");
+    check("CalendarConvert(DateObject({-4713, 1, 1}, \"Day\", \"Julian\"), \"Gregorian\")",
+        "DateObject({-4714,11,24},Day)");
+    check("DateObject({2024, 3}, \"Month\", \"Julian\") + Quantity(1, \"Months\")",
+        "DateObject({2024,4},Month,Julian)");
+    // an unknown calendar
+    check("DateObject({2024, 3, 14}, \"Day\", \"Roman\")",
+        "DateObject({2024,3,14},Day,Roman)");
+  }
+
+  @Test
+  public void testDateEqual() {
+    check("DateObject({2020, 5, 6}) == DateObject({2020, 5, 7})", "False");
+    check("DateObject({2020, 5, 6}) != DateObject({2020, 5, 7})", "True");
+    check("DateObject({2020, 5, 6}) == DateObject({2020, 5, 6})", "True");
+    check("TimeObject({1, 2}) == TimeObject({1, 3})", "False");
+    // periods of different length are compared if they don't overlap
+    check("{DateObject({2021, 3}) == DateObject({2021, 4, 2}), DateObject({2021, 3}) < "
+        + "DateObject({2021, 4, 2}), DateObject({2021}) >= DateObject({2020, 12}), "
+        + "DateObject({2021, 3}) > DateObject({2021, 4, 2})}", "{False,True,True,False}");
+    check("DateObject({2021, 3}) == DateObject({2021, 3, 1})", //
+        "DateObject({2021,3},Month)==DateObject({2021,3,1},Day)");
+    check("DateObject({2021, 3}) <= DateObject({2021, 3, 9})", //
+        "DateObject({2021,3},Month)<=DateObject({2021,3,9},Day)");
+    check("AbsoluteTime(DateObject({2020, 5, 6, 5, 0, 0}, TimeZone -> 3)) - "
+        + "AbsoluteTime(DateObject({2020, 5, 6, 5, 0, 0}, TimeZone -> 0))", "-10800");
+    // the same instant and different ones on the clocks of two time zones
+    check("DateObject({2020, 5, 6, 5, 0, 0}, TimeZone -> 5) == "
+        + "DateObject({2020, 5, 6, 0, 0, 0}, TimeZone -> 0)", "True");
+    check("DateObject({2020, 5, 6, 1, 0, 0}, TimeZone -> 5) < "
+        + "DateObject({2020, 5, 6, 0, 0, 0}, TimeZone -> 0)", "True");
+    check("JulianDate(DateObject({2020, 5, 6, 5, 0, 0}, TimeZone -> 5)) == "
+        + "JulianDate(DateObject({2020, 5, 6}))", "True");
+    check("DateDifference(DateObject({2020, 5, 6, 5, 0, 0}, TimeZone -> 5), "
+        + "DateObject({2020, 5, 6, 3, 0, 0}, TimeZone -> 0), \"Hour\")", "Quantity(3,\"Hours\")");
+    check("MinDate({DateObject({2020, 5, 6, 0, 0, 0}, TimeZone -> 0), "
+        + "DateObject({2020, 5, 6, 1, 0, 0}, TimeZone -> 5)})",
+        "DateObject({2020,5,6,1,0,0},Instant,Gregorian,5.0)");
+  }
+
+  @Test
   public void testFromDateString() {
     check("FromDateString(\"2026-07-15\")", "DateObject({2026,7,15},Day)");
     check("FromDateString(\"July 4, 1776\")", "DateObject({1776,7,4},Day)");

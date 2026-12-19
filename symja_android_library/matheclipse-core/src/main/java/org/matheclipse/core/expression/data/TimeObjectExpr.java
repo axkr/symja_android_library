@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
 import java.time.LocalTime;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -129,6 +130,19 @@ public class TimeObjectExpr extends DataExpr<LocalTime> implements Externalizabl
     return false;
   }
 
+  /** Two times of the same granularity and time zone are equal if they start at the same time. */
+  @Override
+  public COMPARE_TERNARY equalTernary(IExpr that, EvalEngine engine) {
+    if (that instanceof TimeObjectExpr && this != that) {
+      TimeObjectExpr other = (TimeObjectExpr) that;
+      if (fGranularity != other.fGranularity || !fTimeZone.equals(other.fTimeZone)) {
+        return COMPARE_TERNARY.UNDECIDABLE;
+      }
+      return fData.equals(other.fData) ? COMPARE_TERNARY.TRUE : COMPARE_TERNARY.FALSE;
+    }
+    return super.equalTernary(that, engine);
+  }
+
   @Override
   public int hashCode() {
     int hash = (fData == null) ? 353 : 353 + fData.hashCode();
@@ -153,7 +167,7 @@ public class TimeObjectExpr extends DataExpr<LocalTime> implements Externalizabl
    * element name.
    */
   @Override
-  public IExpr evaluateHead(IAST ast, org.matheclipse.core.eval.EvalEngine engine) {
+  public IExpr evaluateHead(IAST ast, EvalEngine engine) {
     if (ast.isAST1() && ast.arg1().isString()) {
       String name = ast.arg1().toString();
       if ("Granularity".equals(name)) {

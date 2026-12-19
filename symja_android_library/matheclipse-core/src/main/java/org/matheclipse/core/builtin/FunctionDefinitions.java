@@ -219,6 +219,8 @@ public final class FunctionDefinitions {
           new org.matheclipse.core.reflection.system.SpectralFunctions.Periodogram());
       S.ShortTimeFourier.setEvaluator(
           new org.matheclipse.core.reflection.system.SpectralFunctions.ShortTimeFourier());
+      S.InverseShortTimeFourier.setEvaluator(
+          new org.matheclipse.core.reflection.system.SpectralFunctions.InverseShortTimeFourier());
       S.ShortTimeFourierData.setEvaluator(
           new org.matheclipse.core.reflection.system.SpectralFunctions.ShortTimeFourierData());
       S.Spectrogram.setEvaluator(

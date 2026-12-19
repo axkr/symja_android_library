@@ -62,6 +62,32 @@ public class SpectralFunctionsTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testInverseShortTimeFourier() {
+    // the last partition reaches beyond the data; overlapping partitions are added
+    check("InverseShortTimeFourier(ShortTimeFourier({2.,7,1,8},2,1))", //
+        "{2.0,14.0,2.0,16.0,8.0}");
+    check("InverseShortTimeFourier(SpectrogramArray({2.,7,1,8,2},3,2),Automatic,2)", //
+        "{2.0,7.0,2.0,8.0,4.0,2.0,2.0}");
+    check("InverseShortTimeFourier(ShortTimeFourier({1.,2+I,3,4},2,2,FourierParameters->{0,1}))", //
+        "{1.0,2.0+I*1.0,3.0,4.0}");
+    // weighted with the window in both directions
+    check("InverseShortTimeFourier(ShortTimeFourier({8.,8,16,8,24,8},4,2,HannWindow))", //
+        "{0.0,6.0,12.0,6.0,18.0,6.0,6.0,0.0}");
+    // relative to the signal 1 it is the data
+    check("s(x_):=InverseShortTimeFourier(ShortTimeFourier(x,5,2,HammingWindow)[\"Data\"],"
+        + "5,2,HammingWindow)[[;;16]];"
+        + "Max(Abs(s(N(Range(16)))/s(Table(1.0,16))-Range(16)))<10^-12", //
+        "True");
+    // half of the transforms is half of the signal
+    check("InverseShortTimeFourier(ShortTimeFourier({2.,4,6,8},2,2)[\"Data\"]/2,2,2)", //
+        "{1.0,2.0,3.0,4.0}");
+    // the length of the partitions is the one of the transforms
+    check("Table(Head(f),{f,{InverseShortTimeFourier(ShortTimeFourier({1.,2,3,4},2,1),3),"
+        + "InverseShortTimeFourier({{1.,2},{3}}),InverseShortTimeFourier({{1.,2}},2,0)}})", //
+        "{InverseShortTimeFourier,InverseShortTimeFourier,InverseShortTimeFourier}");
+  }
+
+  @Test
   public void testInvalidOptions() {
     String data = "{1.,2,3,4}";
     check("Table(Head(ShortTimeFourier(" + data + ",2,1,o)),{o,{FourierParameters->7,"

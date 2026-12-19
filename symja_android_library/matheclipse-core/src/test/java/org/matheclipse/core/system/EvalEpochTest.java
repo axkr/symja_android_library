@@ -389,7 +389,7 @@ public class EvalEpochTest extends ExprEvaluatorTestCase {
   @Test
   public void testSequenceIsNotStamped() {
     check("Evaluate(epa, epb)", //
-        "Identity(epa,epb)");
+        "Sequence(epa,epb)");
     check("epf1(Evaluate(Sequence(epa, epb)))", //
         "epf1(epa,epb)");
     check("eps = Hold(Sequence(epa, epb)); {ReleaseHold(eps), eps}", //

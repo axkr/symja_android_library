@@ -10,6 +10,7 @@ import org.matheclipse.core.eval.interfaces.ISetEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.ByteArrayExpr;
+import org.matheclipse.core.expression.data.GeoPositionExpr;
 import org.matheclipse.core.expression.data.NumericArrayExpr;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
@@ -521,6 +522,12 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
     }
     if (expr instanceof IPatternObject) {
       return ((IPatternObject) expr).toFullFormAST();
+    }
+    if (expr instanceof GeoPositionExpr) {
+      GeoPositionExpr position = (GeoPositionExpr) expr;
+      IAST coordinates = F.list(F.num(position.latitude()), F.num(position.longitude()));
+      return F.GeoPosition(position.altitude() == 0.0 ? coordinates
+          : coordinates.appendClone(F.num(position.altitude())));
     }
     return F.NIL;
   }

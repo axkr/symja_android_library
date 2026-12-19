@@ -587,70 +587,69 @@ public final class ApfloatSchur {
     return new Apcomplex[][][] {p, t};
   }
 
-  /** Complex Householder reduction of <code>t</code> to upper Hessenberg form. */
+  /**
+   * Reduction of <code>t</code> to upper Hessenberg form with a real subdiagonal. A step multiplies
+   * with the unitary matrix <code>1 - tau*v*ConjugateTranspose(v)</code>, <code>v[0]</code> is 1,
+   * which maps the column below the diagonal to the negative of its norm, times the sign of the
+   * real part of its first element.
+   */
   private static void complexHessenberg(Apcomplex[][] t, Apcomplex[][] p,
       FixedPrecisionApcomplexHelper c, Runnable checkpoint) {
     final int n = t.length;
-    for (int k = 0; k < n - 2; k++) {
+    for (int k = 0; k < n - 1; k++) {
       checkpoint.run();
-      Apfloat normSq = Apfloat.ZERO;
-      for (int i = k + 1; i < n; i++) {
-        normSq = c.add(normSq, c.norm(t[i][k])).real();
-      }
-      if (normSq.signum() == 0) {
-        continue;
-      }
-      final Apfloat normX = c.sqrt(normSq).real();
       final Apcomplex pivot = t[k + 1][k];
-      final Apfloat pivotAbs = c.abs(pivot).real();
-      final Apcomplex alpha = pivotAbs.signum() != 0
-          ? c.multiply(c.divide(pivot, pivotAbs), normX).negate()
-          : normX.negate();
-      final int uLen = n - (k + 1);
-      final Apcomplex[] u = new Apcomplex[uLen];
-      u[0] = c.subtract(pivot, alpha);
-      for (int i = 1; i < uLen; i++) {
-        u[i] = t[k + 1 + i][k];
+      Apfloat rest = Apfloat.ZERO;
+      for (int i = k + 2; i < n; i++) {
+        rest = c.add(rest, c.norm(t[i][k])).real();
       }
-      final Apfloat uNormSq =
-          c.add(c.subtract(normSq, c.norm(pivot)), c.norm(u[0])).real();
-      if (uNormSq.signum() == 0) {
+      if (rest.signum() == 0 && pivot.imag().signum() == 0) {
         continue;
       }
-      final Apfloat beta = c.divide(new Apfloat(2), uNormSq).real();
+      final Apfloat norm = c.sqrt(c.add(rest, c.norm(pivot))).real();
+      final Apfloat beta = pivot.real().signum() < 0 ? norm : norm.negate();
+      final Apcomplex tau = c.divide(c.subtract(beta, pivot), beta);
+      final Apcomplex scale = c.subtract(pivot, beta);
+      final int length = n - (k + 1);
+      final Apcomplex[] v = new Apcomplex[length];
+      v[0] = Apcomplex.ONE;
+      for (int i = 1; i < length; i++) {
+        v[i] = c.divide(t[k + 1 + i][k], scale);
+      }
+      final Apcomplex conjugateTau = c.conj(tau);
       for (int j = k + 1; j < n; j++) {
         Apcomplex dot = Apcomplex.ZERO;
-        for (int i = 0; i < uLen; i++) {
-          dot = c.add(dot, c.multiply(c.conj(u[i]), t[k + 1 + i][j]));
+        for (int i = 0; i < length; i++) {
+          dot = c.add(dot, c.multiply(c.conj(v[i]), t[k + 1 + i][j]));
         }
-        dot = c.multiply(dot, beta);
-        for (int i = 0; i < uLen; i++) {
-          t[k + 1 + i][j] = c.subtract(t[k + 1 + i][j], c.multiply(dot, u[i]));
-        }
-      }
-      for (int i = 0; i < n; i++) {
-        Apcomplex dot = Apcomplex.ZERO;
-        for (int j = 0; j < uLen; j++) {
-          dot = c.add(dot, c.multiply(t[i][k + 1 + j], u[j]));
-        }
-        dot = c.multiply(dot, beta);
-        for (int j = 0; j < uLen; j++) {
-          t[i][k + 1 + j] = c.subtract(t[i][k + 1 + j], c.multiply(dot, c.conj(u[j])));
+        dot = c.multiply(dot, conjugateTau);
+        for (int i = 0; i < length; i++) {
+          t[k + 1 + i][j] = c.subtract(t[k + 1 + i][j], c.multiply(dot, v[i]));
         }
       }
-      for (int i = 0; i < n; i++) {
-        Apcomplex dot = Apcomplex.ZERO;
-        for (int j = 0; j < uLen; j++) {
-          dot = c.add(dot, c.multiply(p[i][k + 1 + j], u[j]));
-        }
-        dot = c.multiply(dot, beta);
-        for (int j = 0; j < uLen; j++) {
-          p[i][k + 1 + j] = c.subtract(p[i][k + 1 + j], c.multiply(dot, c.conj(u[j])));
-        }
-      }
-      t[k + 1][k] = alpha;
+      multiplyRight(t, v, tau, k + 1, c);
+      multiplyRight(p, v, tau, k + 1, c);
+      t[k + 1][k] = beta;
       for (int i = k + 2; i < n; i++) {
         t[i][k] = Apcomplex.ZERO;
+      }
+    }
+  }
+
+  /**
+   * Multiply the columns from <code>first</code> of <code>m</code> by
+   * <code>1 - tau*v*ConjugateTranspose(v)</code> from the right.
+   */
+  private static void multiplyRight(Apcomplex[][] m, Apcomplex[] v, Apcomplex tau, int first,
+      FixedPrecisionApcomplexHelper c) {
+    for (Apcomplex[] row : m) {
+      Apcomplex dot = Apcomplex.ZERO;
+      for (int j = 0; j < v.length; j++) {
+        dot = c.add(dot, c.multiply(row[first + j], v[j]));
+      }
+      dot = c.multiply(dot, tau);
+      for (int j = 0; j < v.length; j++) {
+        row[first + j] = c.subtract(row[first + j], c.multiply(dot, c.conj(v[j])));
       }
     }
   }

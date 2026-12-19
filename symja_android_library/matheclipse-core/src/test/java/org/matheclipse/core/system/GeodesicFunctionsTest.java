@@ -116,4 +116,26 @@ public class GeodesicFunctionsTest extends ExprEvaluatorTestCase {
         + "{51,9},2)", //
         "{c,b}");
   }
+
+  /** The iteration for the inverse problem doesn't converge for nearly antipodal points. */
+  @Test
+  public void testNearlyAntipodalPoints() {
+    // half of the circumference through the poles, whatever the latitude is
+    check("Map(Round(QuantityMagnitude(GeoDistance({#, 20}, {-#, -160}), \"Meters\"), 1/100)&, "
+        + "{0, 10, 45, 89}) == ConstantArray(2000393146/100, 4)", //
+        "True");
+    check("GeoDirection({0, 0}, {0, 180})", //
+        "Quantity(0.0,\"AngularDegrees\")");
+    // the direct problem leads to the second point
+    check("With({p = {30, 0}, q = {-29.9, 179.8}}, QuantityMagnitude(GeoDistance(q, "
+        + "GeoDestination(p, {GeoDistance(p, q), GeoDirection(p, q)})), \"Meters\") < 10^-3)", //
+        "True");
+    check("With({d1 = GeoDistance({0.3, 0}, {-0.2, 179.6}), d2 = GeoDistance({-0.2, 179.6}, {0.3, 0})}, "
+        + "Abs(QuantityMagnitude(d1 - d2, \"Meters\")) < 10^-6)", //
+        "True");
+    // along the equator as far as it is the shortest way
+    check("Abs(QuantityMagnitude(GeoDistance({0, 0}, {0, 179.3}), \"Meters\") "
+        + "- 6378137*179.3*Pi/180) < 10^-6", //
+        "True");
+  }
 }

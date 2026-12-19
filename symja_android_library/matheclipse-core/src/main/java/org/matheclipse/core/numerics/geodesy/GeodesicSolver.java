@@ -1,5 +1,7 @@
 package org.matheclipse.core.numerics.geodesy;
 
+import java.util.function.DoubleUnaryOperator;
+
 /**
  * Thaddeus Vincenty's algorithms for the direct and inverse geodetic problems on an oblate
  * ellipsoid of revolution.
@@ -282,6 +284,14 @@ public final class GeodesicSolver {
       }
     }
 
+    // the longitude difference on the auxiliary sphere for -180 <= omega <= 180
+    double omega180 = Math.IEEEremainder(longitude2 - longitude1, 360.0);
+    if (f >= 0.0 && omega180 != 0.0
+        && (!converged || Math.abs(toRadians(omega180) + (lambda - omega)) > Math.PI)) {
+      // the iteration doesn't converge for nearly antipodal points
+      return nearlyAntipodalCurve(ellipsoid, latitude1, latitude2, omega180);
+    }
+
     // eq. 19
     double s = b * bigA * (sigma - deltasigma);
     double alpha1;
@@ -326,6 +336,140 @@ public final class GeodesicSolver {
     }
 
     return new GeodesicCurve(s, alpha1, alpha2);
+  }
+
+  /** The positive nodes of the Gauss-Legendre quadrature with 16 nodes on [-1, 1]. */
+  private static final double[] GAUSS_NODES = { //
+      0.0950125098376374402, 0.2816035507792589132, 0.4580167776572273863, 0.6178762444026437484,
+      0.7554044083550030339, 0.8656312023878317439, 0.9445750230732325761, 0.9894009349916499326};
+
+  /** The weights which belong to {@link #GAUSS_NODES}. */
+  private static final double[] GAUSS_WEIGHTS = { //
+      0.1894506104550684963, 0.1826034150449235889, 0.1691565193950025382, 0.1495959888165767321,
+      0.1246289712555338721, 0.0951585116824927848, 0.0622535239386478929, 0.0271524594117540949};
+
+  /**
+   * The inverse geodetic problem for points which are nearly antipodal.
+   *
+   * <p>
+   * The points are moved such that the first one is on the southern hemisphere, at least as far from
+   * the equator as the second one, and the longitude increases. Then every azimuth at the first
+   * point gives one geodesic which arrives at the latitude of the second point in a northward
+   * direction, and the longitude it covers increases with the azimuth: bisection finds the azimuth
+   * of the shortest geodesic. The integrals for the longitude and the distance are the ones of C. F.
+   * F. Karney, "Algorithms for geodesics", J. Geodesy 87 (2013), equations 7 and 8.
+   *
+   * @param latitude1 latitude of the starting point in degrees
+   * @param latitude2 latitude of the end point in degrees
+   * @param longitudeDifference the longitude of the end point minus the one of the starting point,
+   *        between -180 and 180 degrees
+   */
+  private static GeodesicCurve nearlyAntipodalCurve(ReferenceEllipsoid ellipsoid, double latitude1,
+      double latitude2, double longitudeDifference) {
+    boolean swapped = Math.abs(latitude1) < Math.abs(latitude2);
+    double latitudeA = swapped ? latitude2 : latitude1;
+    double latitudeB = swapped ? latitude1 : latitude2;
+    boolean westward = swapped ? longitudeDifference > 0.0 : longitudeDifference < 0.0;
+    boolean mirrored = latitudeA >= 0.0;
+    if (mirrored) {
+      latitudeB = -latitudeB;
+    }
+    double f = ellipsoid.flattening();
+    // the minus zero of a point on the equator belongs to the southern hemisphere
+    double betaA = -Math.atan((1.0 - f) * Math.tan(toRadians(Math.abs(latitudeA))));
+    double betaB = Math.atan((1.0 - f) * Math.tan(toRadians(latitudeB)));
+    double target = toRadians(Math.abs(longitudeDifference));
+
+    double low = 0.0;
+    double high = Math.PI;
+    if (Math.abs(longitudeDifference) < 180.0) {
+      // otherwise the way leads over the pole
+      double azimuth = 0.5 * high;
+      while (azimuth != low && azimuth != high) {
+        if (arcToLatitude(f, betaA, betaB, azimuth)[0] < target) {
+          low = azimuth;
+        } else {
+          high = azimuth;
+        }
+        azimuth = 0.5 * (low + high);
+      }
+    }
+    double[] arc = arcToLatitude(f, betaA, betaB, high);
+    double sinAlpha0 = Math.sin(high) * Math.cos(betaA);
+    double k2 = secondEccentricitySquared(f) * (1.0 - sinAlpha0 * sinAlpha0);
+    double distance = ellipsoid.semiMinorAxis()
+        * integrate(sinSigma -> Math.sqrt(1.0 + k2 * sinSigma * sinSigma), arc[1], arc[2]);
+
+    double azimuthAB = toDegrees(high);
+    double azimuthBA = toDegrees(arc[3]) + 180.0;
+    if (mirrored) {
+      azimuthAB = 180.0 - azimuthAB;
+      azimuthBA = 180.0 - azimuthBA;
+    }
+    if (westward) {
+      azimuthAB = -azimuthAB;
+      azimuthBA = -azimuthBA;
+    }
+    azimuthAB = normalizeAzimuth(azimuthAB);
+    azimuthBA = normalizeAzimuth(azimuthBA);
+    return swapped ? new GeodesicCurve(distance, azimuthBA, azimuthAB)
+        : new GeodesicCurve(distance, azimuthAB, azimuthBA);
+  }
+
+  /**
+   * The geodesic with the azimuth <code>alpha1</code> at the reduced latitude <code>beta1 &lt;= 0
+   * </code> to the point with the reduced latitude <code>beta2</code> at which it goes northward.
+   *
+   * @return the longitude it covers, the arc lengths of both points from the crossing of the equator
+   *         and the azimuth at the second point, in radians
+   */
+  private static double[] arcToLatitude(double f, double beta1, double beta2, double alpha1) {
+    double sinBeta1 = Math.sin(beta1);
+    double cosBeta1 = Math.cos(beta1);
+    double sinBeta2 = Math.sin(beta2);
+    double cosBeta2 = Math.cos(beta2);
+    double cosAlpha1 = Math.cos(alpha1);
+    // Clairaut: the azimuth at the crossing of the equator
+    double sinAlpha0 = Math.sin(alpha1) * cosBeta1;
+    double x1 = cosAlpha1 * cosBeta1;
+    // cos(alpha2)*cos(beta2)
+    double x2 =
+        Math.sqrt(Math.max(0.0, x1 * x1 + (sinBeta1 - sinBeta2) * (sinBeta1 + sinBeta2)));
+    double sigma1 = Math.atan2(sinBeta1, x1);
+    double sigma2 = Math.atan2(sinBeta2, x2);
+    double omega1 = Math.atan2(sinAlpha0 * Math.sin(sigma1), Math.cos(sigma1));
+    double omega2 = Math.atan2(sinAlpha0 * Math.sin(sigma2), Math.cos(sigma2));
+    double k2 = secondEccentricitySquared(f) * (1.0 - sinAlpha0 * sinAlpha0);
+    double correction = integrate(sinSigma -> (2.0 - f)
+        / (1.0 + (1.0 - f) * Math.sqrt(1.0 + k2 * sinSigma * sinSigma)), sigma1, sigma2);
+    double alpha2 = Math.atan2(sinAlpha0, x2);
+    return new double[] {omega2 - omega1 - f * sinAlpha0 * correction, sigma1, sigma2, alpha2};
+  }
+
+  private static double secondEccentricitySquared(double f) {
+    return f * (2.0 - f) / ((1.0 - f) * (1.0 - f));
+  }
+
+  /** The integral of <code>function(sin(sigma))</code> over <code>from &lt;= sigma &lt;= to</code>. */
+  private static double integrate(DoubleUnaryOperator function, double from, double to) {
+    double middle = 0.5 * (from + to);
+    double half = 0.5 * (to - from);
+    double sum = 0.0;
+    for (int i = 0; i < GAUSS_NODES.length; i++) {
+      double dx = half * GAUSS_NODES[i];
+      sum += GAUSS_WEIGHTS[i] * (function.applyAsDouble(Math.sin(middle - dx))
+          + function.applyAsDouble(Math.sin(middle + dx)));
+    }
+    return sum * half;
+  }
+
+  /** The azimuth between 0 and 360 degrees, without 360 itself. */
+  private static double normalizeAzimuth(double degrees) {
+    double result = degrees % 360.0;
+    if (result < 0.0) {
+      result += 360.0;
+    }
+    return result >= 360.0 ? 0.0 : result + 0.0;
   }
 
   /**

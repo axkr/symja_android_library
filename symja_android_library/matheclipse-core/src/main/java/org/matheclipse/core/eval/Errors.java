@@ -156,6 +156,8 @@ public class Errors {
       "arg2frac",
       "The second argument `1` is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.", //
       "asm", "The sum of angles `1` and `2` should be less than `3`.", //
+      "achn",
+      "The channel specification should be a machine-sized integer between 1 and `1`, a list of such numbers or All instead of `2`.", //
       "audio", "Expecting an audio object instead of `1`.", //
       "audioin",
       "The specified argument `1` should be an array of rank 1 or 2 with machine-sized numbers, or a Sound or Audio object.", //
@@ -563,6 +565,11 @@ public class Errors {
       "invreq", "`1` is not a valid URL or HTTPRequest object.", //
       "invmeth", "The request method `1` cannot be sent.", //
       "iurl", "Could not connect to `1`.", //
+      "exanexb",
+      "The factorized exact matrix may generate an incorrect result for an inexact right-hand side. Either use the two-argument form of LinearSolve or use an approximate matrix in the one-argument form.", //
+      "nocal", "`1` is not a recognized CalendarType specification.", //
+      "nordol", "`1` and `2` cannot be compared because they are overlapping.", //
+      "wsizei", "The parameter `1` does not match the value `2` inferred from the input.", //
       "checkcp",
       "Contract parameter specification `1` does not match that of the contract `2`.", //
       "checknumeric", "Parameters `1` cannot have non-numeric values.", //

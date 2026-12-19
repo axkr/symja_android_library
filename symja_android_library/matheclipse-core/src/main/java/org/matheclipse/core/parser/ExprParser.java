@@ -214,6 +214,7 @@ public class ExprParser extends Scanner {
           break;
 
         case ID.Hold:
+        case ID.HoldComplete:
         case ID.HoldForm:
           return ast;
 

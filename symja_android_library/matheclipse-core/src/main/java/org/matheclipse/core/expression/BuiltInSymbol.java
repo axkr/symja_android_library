@@ -585,7 +585,7 @@ public class BuiltInSymbol extends Symbol implements IBuiltInSymbol {
   /** {@inheritDoc} */
   @Override
   public final boolean isHoldOrHoldFormOrDefer() {
-    return this == S.Defer || this == S.Hold || this == S.HoldForm;
+    return this == S.Defer || this == S.Hold || this == S.HoldComplete || this == S.HoldForm;
   }
 
   /** {@inheritDoc} */

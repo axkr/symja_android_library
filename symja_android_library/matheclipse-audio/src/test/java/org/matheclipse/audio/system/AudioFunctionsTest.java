@@ -41,6 +41,46 @@ public class AudioFunctionsTest extends AbstractTestCase {
   }
 
   @Test
+  public void testAudioChannelSeparate() {
+    String audio = "Audio({{0.1,0.2},{0.3,0.4},{0.5,0.6}},SampleRate->10)";
+    check("Map(AudioData,AudioChannelSeparate(" + audio + "))", //
+        "{{{0.1,0.2}},{{0.3,0.4}},{{0.5,0.6}}}");
+    check("AudioChannelSeparate(" + audio + ",2)", //
+        "Audio({0.3,0.4},SampleRate->10)");
+    check("AudioChannelSeparate(" + audio + ",{3,1})", //
+        "{Audio({0.5,0.6},SampleRate->10),Audio({0.1,0.2},SampleRate->10)}");
+    check("AudioChannelSeparate(Audio({5,-5},\"SignedInteger8\",SampleRate->10),All)", //
+        "{Audio({5,-5},SignedInteger8,SampleRate->10)}");
+    // there is no such channel
+    check("AudioChannelSeparate(Audio({0.1},SampleRate->10),{1,2})", //
+        "AudioChannelSeparate(Audio({0.1},SampleRate->10),{1,2})");
+    check("AudioChannelSeparate(7)", //
+        "AudioChannelSeparate(7)");
+  }
+
+  @Test
+  public void testAudioChannelCombine() {
+    // the shorter one ends with silence
+    check("AudioChannelCombine({Audio({{0.1,0.2},{0.3,0.4}},SampleRate->10),"
+        + "Audio({0.5,0.6,0.7},SampleRate->10)})", //
+        "Audio({{0.1,0.2,0.0},{0.3,0.4,0.0},{0.5,0.6,0.7}},SampleRate->10)");
+    // the highest sample rate
+    check("AudioChannelCombine({Audio({0.5,0.5},SampleRate->10),Audio({0.5,0.6,0.7},SampleRate->20)})", //
+        "Audio({{0.5,0.5,0.5,0.5},{0.5,0.6,0.7,0.0}},SampleRate->20)");
+    // the most precise sample type
+    check("AudioType(AudioChannelCombine({Audio({1,2},\"SignedInteger8\",SampleRate->10),"
+        + "Audio({0.5,0.6},SampleRate->10)}))", //
+        "Real32");
+    check("AudioSampleRate(Audio({0.5,0.6},SampleRate->Quantity(2,\"Kilohertz\")))", //
+        "Quantity(2000,\"Hertz\")");
+    check("a=Audio({{0.1,0.2},{0.3,0.4}},SampleRate->8);"
+        + "AudioChannelCombine(AudioChannelSeparate(a))===a", //
+        "True");
+    check("{AudioChannelCombine({}),AudioChannelCombine({Audio({0.5},SampleRate->10),x})}", //
+        "{AudioChannelCombine({}),AudioChannelCombine({Audio({0.5},SampleRate->10),x})}");
+  }
+
+  @Test
   public void testAudioProperties() {
     check("AudioData(Audio({0.25,-0.75,1}))", //
         "{{0.25,-0.75,1.0}}");

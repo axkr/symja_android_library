@@ -15,6 +15,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.ISymbol;
 
 /**
  * Audio objects, their properties and their editing: <code>Audio</code>, <code>AudioQ</code>,
@@ -32,6 +33,8 @@ public class AudioFunctions {
       S.AudioQ.setEvaluator(new AudioQ());
       S.AudioData.setEvaluator(new AudioData());
       S.AudioChannels.setEvaluator(new AudioChannels());
+      S.AudioChannelCombine.setEvaluator(new AudioChannelCombine());
+      S.AudioChannelSeparate.setEvaluator(new AudioChannelSeparate());
       S.AudioLength.setEvaluator(new AudioLength());
       S.AudioSampleRate.setEvaluator(new AudioSampleRate());
       S.AudioType.setEvaluator(new AudioType());
@@ -299,6 +302,107 @@ public class AudioFunctions {
   }
 
   /**
+   * The samples of the audio objects and sounds in <code>items</code>.
+   *
+   * @return <code>null</code> after the message <code>audio</code> if one of them is neither
+   */
+  private static List<AudioSamples> parts(IAST items, ISymbol head, EvalEngine engine) {
+    List<AudioSamples> parts = new ArrayList<AudioSamples>(items.argSize());
+    for (IExpr item : items) {
+      AudioSamples part = SoundSynthesis.of(item, engine);
+      if (part == null) {
+        Errors.printMessage(head, "audio", F.list(item), engine);
+        return null;
+      }
+      parts.add(part);
+    }
+    return parts;
+  }
+
+  /**
+   * <code>AudioChannelCombine({audio1, audio2, ...})</code> - one audio object with the channels of
+   * all the audio objects, at the highest sample rate (others are resampled) and of the longest
+   * duration (others end with silence).
+   */
+  private static class AudioChannelCombine extends AbstractEvaluator {
+
+    @Override
+    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!ast.arg1().isList()) {
+        return F.NIL;
+      }
+      List<AudioSamples> parts = parts((IAST) ast.arg1(), S.AudioChannelCombine, engine);
+      if (parts == null || parts.isEmpty()) {
+        return F.NIL;
+      }
+      AudioSamples combined = SoundSynthesis.combine(parts);
+      return combined == null ? F.NIL : combined.toAudio();
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_1;
+    }
+
+    @Override
+    public int status() {
+      return ImplementationStatus.PARTIAL_SUPPORT;
+    }
+  }
+
+  /**
+   * <code>AudioChannelSeparate(audio)</code>, <code>AudioChannelSeparate(audio, All)</code> - the
+   * list of the channels as audio objects with one channel;
+   * <code>AudioChannelSeparate(audio, n)</code> - the channel <code>n</code>;
+   * <code>AudioChannelSeparate(audio, {n1, n2, ...})</code> - the list of these channels.
+   */
+  private static class AudioChannelSeparate extends AudioEvaluator {
+
+    @Override
+    IExpr evaluate(AudioSamples samples, IAST ast, EvalEngine engine) {
+      IExpr spec = ast.argSize() == 2 ? ast.arg2() : S.All;
+      if (spec == S.All) {
+        return F.mapRange(0, samples.channelCount(), c -> channel(samples, c));
+      }
+      if (!spec.isList()) {
+        int n = channelNumber(samples, spec);
+        return n < 0 ? noChannel(samples, spec, engine) : channel(samples, n);
+      }
+      IASTAppendable result = F.ListAlloc(spec.argSize());
+      for (IExpr element : (IAST) spec) {
+        int n = channelNumber(samples, element);
+        if (n < 0) {
+          return noChannel(samples, spec, engine);
+        }
+        result.append(channel(samples, n));
+      }
+      return result;
+    }
+
+    /** The offset of the channel <code>spec</code>, <code>-1</code> if there is none. */
+    private static int channelNumber(AudioSamples samples, IExpr spec) {
+      int n = spec.isInteger() ? spec.toIntDefault() : -1;
+      return n >= 1 && n <= samples.channelCount() ? n - 1 : -1;
+    }
+
+    private static @AllowNIL IExpr noChannel(AudioSamples samples, IExpr spec, EvalEngine engine) {
+      // The channel specification should be a machine-sized integer between 1 and `1`, a list of
+      // such numbers or All instead of `2`.
+      return Errors.printMessage(S.AudioChannelSeparate, "achn",
+          F.list(F.ZZ(samples.channelCount()), spec), engine);
+    }
+
+    private static IExpr channel(AudioSamples samples, int c) {
+      return samples.with(new double[][] {samples.channels[c]}).toAudio();
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_2;
+    }
+  }
+
+  /**
    * <code>AudioJoin(audio1, audio2, ...)</code>, <code>AudioJoin({audio1, audio2, ...})</code> -
    * the audio objects one after the other, at the highest sample rate (others are interpolated
    * linearly) and with the most channels (the missing channels of others are silent).
@@ -308,15 +412,8 @@ public class AudioFunctions {
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IAST items = ast.argSize() == 1 && ast.arg1().isList() ? (IAST) ast.arg1() : ast;
-      List<AudioSamples> parts = new ArrayList<AudioSamples>();
-      for (IExpr item : items) {
-        AudioSamples part = SoundSynthesis.of(item, engine);
-        if (part == null) {
-          return Errors.printMessage(S.AudioJoin, "audio", F.list(item), engine);
-        }
-        parts.add(part);
-      }
-      if (parts.isEmpty()) {
+      List<AudioSamples> parts = parts(items, S.AudioJoin, engine);
+      if (parts == null || parts.isEmpty()) {
         return F.NIL;
       }
       AudioSamples joined = SoundSynthesis.join(parts);
