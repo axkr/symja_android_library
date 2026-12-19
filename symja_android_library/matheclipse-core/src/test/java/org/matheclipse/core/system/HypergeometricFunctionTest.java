@@ -175,9 +175,9 @@ public class HypergeometricFunctionTest extends ExprEvaluatorTestCase {
         "ArcSin(x^5)/x^5");
 
     check("Hypergeometric2F1( 2, -3, 4, x)", //
-        "1-3/2*x+9/10*x^2-x^3/5");
+        "1/10*(10-15*x+9*x^2-2*x^3)");
     check("Hypergeometric2F1(-2, 3, 4, x)", //
-        "1-3/2*x+3/5*x^2");
+        "1/10*(10-15*x+6*x^2)");
     // TODO
     check("Hypergeometric2F1(2, 3, 4, x)", //
         "Hypergeometric2F1(2,3,4,x)");

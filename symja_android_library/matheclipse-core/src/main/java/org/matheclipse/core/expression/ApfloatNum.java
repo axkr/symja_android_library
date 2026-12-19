@@ -1,6 +1,7 @@
 package org.matheclipse.core.expression;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
 import org.matheclipse.external.apfloat.ApfloatRounding;
 import org.matheclipse.external.apfloat.ApfloatSignificance;
@@ -9,7 +10,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.MathContext;
 import java.math.RoundingMode;
-import java.util.Arrays;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.apfloat.Apcomplex;
@@ -26,11 +26,14 @@ import org.apfloat.NumericComputationException;
 import org.apfloat.OverflowException;
 import org.matheclipse.external.apfloat.ApcomplexEllipticMath;
 import org.matheclipse.external.apfloat.ApcomplexBesselMath;
-import org.matheclipse.external.apfloat.ApcomplexBetaMath;
 import org.matheclipse.external.apfloat.ApcomplexTrigMath;
 import org.matheclipse.external.apfloat.ApfloatTrigMath;
 import org.matheclipse.external.apfloat.ApcomplexZetaMath;
-import org.matheclipse.core.basic.Config;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
+import org.matheclipse.external.apfloat.ApfloatExceptions;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.external.apfloat.ApfloatTolerance;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.PrecisionLoss;
@@ -75,15 +78,6 @@ public class ApfloatNum implements INum {
       return Apfloat.ZERO;
     }
     return ApfloatMath.copySign(Apfloat.ONE, fApfloat);
-  }
-
-  public static void checkHypergeometric2F1(Apfloat a, Apfloat b, Apfloat x)
-      throws ArithmeticException {
-    // With real a, b and c the result is real if z <= 1 except if it's a polynomial, in which case
-    // it's always real (nb. additional checks might throw an exception later)
-    if (x.compareTo(Apfloat.ONE) > 0 && maxNonPositiveInteger(a, b) == null) {
-      throw new ApfloatArithmeticException("Result would be complex", "complex");
-    }
   }
 
   public static String fullFormString(Apfloat apfloat) {
@@ -157,33 +151,6 @@ public class ApfloatNum implements INum {
     return F.NIL;
   }
 
-  private static Apfloat maxNonPositiveInteger(Apcomplex... a) {
-    return Arrays.stream(a).filter(Apcomplex::isInteger).map(Apcomplex::real)
-        .filter(x -> x.signum() <= 0).reduce(ApfloatMath::max).orElse(null);
-  }
-
-  /**
-   * <code>radians * (180 / Pi)</code>
-   *
-   * @param radians
-   * @param h
-   * @return
-   */
-  static Apfloat toDegrees(Apfloat radians, FixedPrecisionApfloatHelper h) {
-    return h.divide(h.multiply(radians, new Apfloat(180)), h.pi());
-  }
-
-  /**
-   * <code>degrees * (Pi / 180)</code>
-   *
-   * @param degrees
-   * @param h
-   * @return
-   */
-  static Apfloat toRadians(Apfloat degrees, FixedPrecisionApfloatHelper h) {
-    return h.divide(h.multiply(degrees, h.pi()), new Apfloat(180));
-  }
-
   public static ApfloatNum valueOf(final Apfloat value) {
     return new ApfloatNum(value);
   }
@@ -194,7 +161,7 @@ public class ApfloatNum implements INum {
    * <code>value</code> is too large for a double or too small to be one which isn't zero.
    */
   public static INum machineOrPromoted(final Apfloat value) {
-    final double d = nearestDouble(value);
+    final double d = ApfloatNumbers.nearestDouble(value);
     if (Double.isInfinite(d) || (d == 0.0 && value.signum() != 0)) {
       return valueOf(value.precision(ParserConfig.MACHINE_PRECISION));
     }
@@ -242,9 +209,9 @@ public class ApfloatNum implements INum {
    */
   public static ApfloatNum promoted(final BigInteger numerator, final BigInteger denominator) {
     final long precision = ParserConfig.MACHINE_PRECISION;
-    Apfloat n = apfloatOf(numerator, precision);
+    Apfloat n = ApfloatNumbers.apfloatOf(numerator, precision);
     return valueOf(denominator.equals(BigInteger.ONE) ? n
-        : n.divide(apfloatOf(denominator, precision)));
+        : n.divide(ApfloatNumbers.apfloatOf(denominator, precision)));
   }
 
   /**
@@ -272,37 +239,10 @@ public class ApfloatNum implements INum {
     return result;
   }
 
-  /** From this many bits beyond the precision on, an integer is cut before it is converted. */
-  private static final int LONG_INTEGER_BITS = 4096;
-
-  /**
-   * An integer as an arbitrary precision number of the given precision. A very long integer is cut
-   * to that precision first: apfloat would build all its digits, and beyond its memory limit ask
-   * for file storage, which is disabled - <code>N(3^(10^6), 20)</code>.
-   *
-   * @param value the integer
-   * @param precision the precision of the result
-   */
-  public static Apfloat apfloatOf(final BigInteger value, final long precision) {
-    if (precision == Apfloat.INFINITE || precision > Integer.MAX_VALUE / 8) {
-      return new Apfloat(value, precision);
-    }
-    final long bits = value.bitLength();
-    if (bits <= Math.ceil(precision * 3.3219280948873626) + LONG_INTEGER_BITS) {
-      return new Apfloat(value, precision);
-    }
-    // The leading decimal digits, some more than the precision, are the quotient by a power of
-    // ten: cutting bits instead would turn 10^(10^6)+1 into 9.99...
-    final long digits = (long) (bits * 0.30102999566398120);
-    final int drop = (int) (digits - precision - 20);
-    Apfloat leading = new Apfloat(value.divide(BigInteger.TEN.pow(drop)), precision);
-    return ApfloatMath.scale(leading, drop);
-  }
-
   public static ApfloatNum valueOf(final BigInteger numerator, final BigInteger denominator) {
     FixedPrecisionApfloatHelper h = EvalEngine.getApfloat();
-    Apfloat n = apfloatOf(numerator, h.precision());
-    Apfloat d = apfloatOf(denominator, h.precision());
+    Apfloat n = ApfloatNumbers.apfloatOf(numerator, h.precision());
+    Apfloat d = ApfloatNumbers.apfloatOf(denominator, h.precision());
     // the value of an exact fraction
     return exact(h.divide(n, d));
   }
@@ -719,32 +659,8 @@ public class ApfloatNum implements INum {
     if (fSignificance == ZERO_ACCURACY || fSignificance == MACHINE || fApfloat.signum() == 0) {
       return this;
     }
-    return zero(-roundedLog10Abs(extendedValue()));
+    return zero(-ApfloatAccuracy.roundedLog10Abs(extendedValue()));
   }
-
-  /**
-   * <code>Log10(Abs(x))</code> of a nonzero number rounded once to a double: taken from the stored
-   * digits with guard digits, not from the logarithm of <code>x</code> already rounded to a machine
-   * number, which can be an ulp off.
-   *
-   * @param x a nonzero number
-   */
-  public static double roundedLog10Abs(final Apfloat x) {
-    // more digits than MAX_LOG_DIGITS change the double only for a number within 10^-90 of 1
-    final long precision = x.precision() == Apfloat.INFINITE ? ZERO_PRECISION_LOG_DIGITS
-        : Math.min(Math.max(x.precision(), ZERO_PRECISION_LOG_DIGITS), MAX_LOG_DIGITS);
-    final Apfloat value = ApfloatMath.abs(x).precision(precision);
-    // the integer part of the logarithm needs digits of its own beyond the ones of the fraction
-    final long digits =
-        precision + Math.max(1L, (long) Math.ceil(Math.log10(Math.abs(value.scale()) + 1.0)));
-    return nearestDouble(ApfloatMath.log(value.precision(digits), new Apfloat(10, digits)));
-  }
-
-  /** The working digits of {@link #roundedLog10Abs(Apfloat)}. */
-  private static final long ZERO_PRECISION_LOG_DIGITS = 30;
-
-  /** The most digits of the argument {@link #roundedLog10Abs(Apfloat)} works with. */
-  private static final long MAX_LOG_DIGITS = 110;
 
   /**
    * This number with a precision of at most <code>precision</code>: the value of a numeric function
@@ -806,7 +722,7 @@ public class ApfloatNum implements INum {
   }
 
   private ApfloatNum(final BigInteger value) {
-    fApfloat = apfloatOf(value, h().precision());
+    fApfloat = ApfloatNumbers.apfloatOf(value, h().precision());
   }
 
   private ApfloatNum(final String value, long precision) {
@@ -817,7 +733,9 @@ public class ApfloatNum implements INum {
   @Override
   public ApfloatNum abs() {
     // CPD-OFF numeric special-function dispatch per number type
-    return sameSignificance(h().abs(fApfloat), ApfloatMath::abs);
+    // not through h(), as for negate(): the absolute value keeps the digits, a helper of a lower
+    // engine precision - a machine literal in the input sets one - cut 40 digits to 16
+    return sameSignificance(ApfloatMath.abs(fApfloat), ApfloatMath::abs);
   }
 
   /** {@inheritDoc} */
@@ -850,30 +768,7 @@ public class ApfloatNum implements INum {
         || fApfloat.compareTo(new Apint(-1)) == -1) {
       return F.complexNum(ApcomplexMath.acos(new Apcomplex(fApfloat)));
     }
-    return valueOf(inverseCircular(fApfloat, true, h()));
-  }
-
-  /**
-   * ArcSin or ArcCos of a number between -1 and 1. Next to 1 and -1 the functions behave like the
-   * square root of the distance to them, and apfloat calculates them from that distance with the
-   * digits which the number has left of it: <code>1-10^-30</code> at 48 digits gave 20. The
-   * digits which the distance starts later than the number are added to the working precision,
-   * with the argument as the exact number it reads.
-   *
-   * @param arcCos <code>true</code> for ArcCos, <code>false</code> for ArcSin
-   */
-  public static Apfloat inverseCircular(Apfloat x, boolean arcCos, FixedPrecisionApfloatHelper h) {
-    final long precision = x.precision();
-    if (x.signum() != 0 && precision != Apfloat.INFINITE) {
-      final Apfloat distance = Apfloat.ONE.subtract(ApfloatMath.abs(x));
-      if (distance.signum() > 0 && distance.scale() < 0) {
-        final long working = precision - distance.scale() + 3;
-        final Apfloat extended = x.precision(working);
-        return (arcCos ? ApfloatMath.acos(extended) : ApfloatMath.asin(extended))
-            .precision(precision);
-      }
-    }
-    return arcCos ? h.acos(x) : h.asin(x);
+    return valueOf(ApfloatFunctions.inverseCircular(fApfloat, true, h()));
   }
 
   @Override
@@ -1091,7 +986,7 @@ public class ApfloatNum implements INum {
         || fApfloat.compareTo(new Apint(-1)) == -1) {
       return F.complexNum(ApcomplexMath.asin(new Apcomplex(fApfloat)));
     }
-    return valueOf(inverseCircular(fApfloat, false, h()));
+    return valueOf(ApfloatFunctions.inverseCircular(fApfloat, false, h()));
   }
 
   @Override
@@ -1200,18 +1095,11 @@ public class ApfloatNum implements INum {
    */
   static IExpr guardedBesselFirstKind(Apcomplex nu, Apcomplex z, long precision,
       boolean modified) {
-    nu = ApcomplexNum.precisionOfParts(nu, precision);
-    z = ApcomplexNum.precisionOfParts(z, precision);
+    nu = ApfloatNumbers.precisionOfParts(nu, precision);
+    z = ApfloatNumbers.precisionOfParts(z, precision);
     Apcomplex value =
         modified ? ApcomplexBesselMath.besselI(nu, z) : ApcomplexBesselMath.besselJ(nu, z);
     return value.imag().signum() == 0 ? F.num(value.real()) : F.complexNum(value);
-  }
-
-  /** <code>Pochhammer(a, n)</code> of numbers which are padded to the precision. */
-  static Apcomplex pochhammer(Apcomplex a, Apcomplex n, long precision) {
-    a = ApcomplexNum.precisionOfParts(a, precision);
-    n = ApcomplexNum.precisionOfParts(n, precision);
-    return ApcomplexBetaMath.pochhammer(a, n);
   }
 
   /**
@@ -1223,8 +1111,8 @@ public class ApfloatNum implements INum {
    * @return a real number if the imaginary part of the value is zero
    */
   static IExpr guardedBessel(Apcomplex nu, Apcomplex z, long precision, boolean besselY) {
-    nu = ApcomplexNum.precisionOfParts(nu, precision);
-    z = ApcomplexNum.precisionOfParts(z, precision);
+    nu = ApfloatNumbers.precisionOfParts(nu, precision);
+    z = ApfloatNumbers.precisionOfParts(z, precision);
     Apcomplex value =
         besselY ? ApcomplexBesselMath.besselY(nu, z) : ApcomplexBesselMath.besselK(nu, z);
     return value.imag().signum() == 0 ? F.num(value.real()) : F.complexNum(value);
@@ -1272,7 +1160,7 @@ public class ApfloatNum implements INum {
         try {
           return valueOf(h().beta(fApfloat, af, bf));
         } catch (ArithmeticException | NumericComputationException e) {
-          if (Num.isDivisionByZeroAny(e)) {
+          if (ApfloatExceptions.isDivisionByZero(e)) {
             return F.ComplexInfinity;
           }
         }
@@ -1283,7 +1171,7 @@ public class ApfloatNum implements INum {
         return F.complexNum(
             h().beta(fApfloat, ((INumber) a).apcomplexValue(), ((INumber) b).apcomplexValue()));
       } catch (ArithmeticException | NumericComputationException aex) {
-        if (Num.isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.ComplexInfinity;
         }
       }
@@ -1312,7 +1200,7 @@ public class ApfloatNum implements INum {
             ((INumber) a).apcomplexValue(), ((INumber) b).apcomplexValue()));
       } catch (NumericComputationException aex) {
       } catch (ArithmeticException aex) {
-        if (Num.isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.ComplexInfinity;
         }
       }
@@ -1384,39 +1272,9 @@ public class ApfloatNum implements INum {
     return h().abs(fApfloat).compareTo(Apfloat.ONE);
   }
 
-  /**
-   * The double nearest to <code>value</code>. {@link Apfloat#doubleValue()} drops the digits beyond
-   * the double, so that the exact <code>1*10^50</code> would become
-   * <code>9.999999999999999*10^49</code>.
-   */
-  public static double nearestDouble(final Apfloat value) {
-    if (value.signum() == 0) {
-      return 0.0;
-    }
-    // a number of a lower precision keeps more digits than it shows: they decide too
-    return Double.parseDouble(value.precision(MACHINE_ROUNDING_DIGITS).toString(false));
-  }
-
-  /** The decimal digits from which a machine number is rounded. */
-  static final long MACHINE_ROUNDING_DIGITS = 30;
-
-  /** <code>value</code> with {@link #MACHINE_ROUNDING_DIGITS} digits, its digits taken as exact. */
-  static Apfloat wide(final Apfloat value) {
-    return value.signum() == 0 ? value : value.precision(MACHINE_ROUNDING_DIGITS);
-  }
-
-  /** The machine number <code>d</code> with {@link #MACHINE_ROUNDING_DIGITS} digits. */
+  /** The machine number <code>d</code> with {@link ApfloatNumbers#MACHINE_ROUNDING_DIGITS} digits. */
   static Apfloat wide(final double d) {
-    return wide(apfloatOf(d, MACHINE_ROUNDING_DIGITS));
-  }
-
-  /**
-   * Test if the double <code>d</code> nearest to <code>value</code> is a machine number of it: a
-   * normal double, or a zero of a zero.
-   */
-  public static boolean isMachineValue(final double d, final Apfloat value) {
-    return Double.isFinite(d)
-        && (d == 0.0 ? value.signum() == 0 : Math.abs(d) >= Double.MIN_NORMAL);
+    return ApfloatNumbers.wide(apfloatOf(d, ApfloatNumbers.MACHINE_ROUNDING_DIGITS));
   }
 
   /**
@@ -1430,7 +1288,7 @@ public class ApfloatNum implements INum {
 
   /**
    * See {@link #machineResult(INum)}: the machine number is rounded from <code>wide</code>, the
-   * value of a product with {@link #MACHINE_ROUNDING_DIGITS} digits, not from the result cut to
+   * value of a product with {@link ApfloatNumbers#MACHINE_ROUNDING_DIGITS} digits, not from the result cut to
    * machine precision. Not for sums: the digits of an arbitrary precision number are cut, not
    * exact, and a sum which cancels them would get a wrong sign.
    */
@@ -1439,8 +1297,8 @@ public class ApfloatNum implements INum {
       return result;
     }
     final Apfloat exact = wide.get();
-    final double d = nearestDouble(exact);
-    if (isMachineValue(d, exact)) {
+    final double d = ApfloatNumbers.nearestDouble(exact);
+    if (ApfloatNumbers.isMachineValue(d, exact)) {
       return Num.valueOf(d);
     }
     // beyond the double range: the arbitrary precision number of the 53 bits of a machine number,
@@ -1707,7 +1565,9 @@ public class ApfloatNum implements INum {
       }
       return F.Overflow();
     } catch (ArithmeticException | NumericComputationException e) {
-      e.printStackTrace();
+      if (Config.SHOW_STACKTRACE) {
+        e.printStackTrace();
+      }
     }
     // FixedPrecisionApfloatHelper h = h();
     // try {
@@ -1819,7 +1679,7 @@ public class ApfloatNum implements INum {
   public IExpr factorial() {
     try {
       FixedPrecisionApfloatHelper h = h();
-      return valueOf(gammaOfLarge(h.add(fApfloat, Apfloat.ONE), h));
+      return valueOf(ApfloatFunctions.gammaOfLarge(h.add(fApfloat, Apfloat.ONE), h));
     } catch (ArithmeticException | NumericComputationException e) {
       // try as computation with complex numbers
     }
@@ -1932,21 +1792,6 @@ public class ApfloatNum implements INum {
         .stripTrailingZeros().toPlainString();
   }
 
-  /**
-   * Gamma of a real number. The relative error of a large argument is multiplied by about
-   * <code>x*Log(x)</code>: the digits which the argument has before its radix point are added to
-   * the working precision, with the argument as the exact number it reads -
-   * <code>N(Gamma(10^6), 30)</code> had 24 digits.
-   */
-  static Apfloat gammaOfLarge(Apfloat x, FixedPrecisionApfloatHelper h) {
-    final long scale = x.scale();
-    final long precision = h.precision();
-    if (scale <= 1 || precision >= Apfloat.INFINITE - scale - 5) {
-      return h.gamma(x);
-    }
-    return ApfloatMath.gamma(x.precision(precision + scale + 5)).precision(precision);
-  }
-
   @Override
   public IExpr gamma() {
     // the pole at zero itself, not a number below the tolerance of isZero()
@@ -1955,7 +1800,7 @@ public class ApfloatNum implements INum {
     }
     try {
       // CPD-OFF numeric special-function dispatch per number type
-      return valueOf(gammaOfLarge(fApfloat, h()));
+      return valueOf(ApfloatFunctions.gammaOfLarge(fApfloat, h()));
     } catch (OverflowException of) {
       // Gamma(x) = Pi/(Sin(Pi*x)*Gamma(1-x)): a negative x whose Gamma(1-x) overflows underflows
       return fApfloat.signum() > 0 ? F.Overflow() : F.Underflow();
@@ -1982,7 +1827,7 @@ public class ApfloatNum implements INum {
     }
     if (x instanceof INumber) {
       try {
-        return F.complexNum(Num.incompleteGamma(new Apcomplex(fApfloat),
+        return F.complexNum(ApfloatFunctions.incompleteGamma(new Apcomplex(fApfloat),
             ((INumber) x).apcomplexValue(), h()));
       } catch (OverflowException oe) {
         // an intermediate value beyond the exponent range: no value, no message
@@ -2246,14 +2091,14 @@ public class ApfloatNum implements INum {
     if (arg2 instanceof INumber && arg3 instanceof INumber && arg4 instanceof INumber) {
       try {
         return F.complexNum(h().hypergeometric2F1(fApfloat, ((INumber) arg2).apcomplexValue(),
-        // CPD-ON
             ((INumber) arg3).apcomplexValue(), ((INumber) arg4).apcomplexValue()));
       } catch (ArithmeticException | NumericComputationException aex) {
-        if (Num.isDivisionByZeroAny(aex)) {
+        if (ApfloatExceptions.isDivisionByZero(aex)) {
           return F.ComplexInfinity;
         }
       }
     }
+    // CPD-ON
     return INum.super.hypergeometric2F1(arg2, arg3, arg4);
   }
 
@@ -2452,12 +2297,12 @@ public class ApfloatNum implements INum {
 
   @Override
   public boolean isFuzzyZero() {
-    return F.isZero(fApfloat);
+    return ApfloatTolerance.isZero(fApfloat);
   }
 
   @Override
   public boolean isZero(double tolerance) {
-    return F.isZero(fApfloat, tolerance);
+    return ApfloatTolerance.isZero(fApfloat, tolerance);
   }
 
   @Override
@@ -2689,14 +2534,10 @@ public class ApfloatNum implements INum {
       Apcomplex logGamma = h().logGamma(apcomplexValue());
       return F.complexNum(logGamma);
     } catch (ApfloatArithmeticException aaex) {
-      String localizationKey = aaex.getLocalizationKey();
-      if ("logGamma.ofZero".equals(localizationKey)) {
-        return F.CInfinity;
+      IExpr pole = NumberUtil.logGammaAtPole(aaex);
+      if (pole.isPresent()) {
+        return pole;
       }
-      if ("logGamma.ofNegativeInteger".equals(localizationKey)) {
-        return F.CInfinity;
-      }
-      aaex.printStackTrace();
     }
     return INum.super.logGamma();
   }
@@ -2837,11 +2678,11 @@ public class ApfloatNum implements INum {
   @Override
   public IExpr pochhammer(IExpr arg2) {
     if (arg2 instanceof INumber) {
-      if (ApcomplexNum.isPochhammerPole(apfloatValue(), ((INumber) arg2).apcomplexValue())) {
+      if (ApfloatFunctions.isPochhammerPole(apfloatValue(), ((INumber) arg2).apcomplexValue())) {
         return F.CComplexInfinity;
       }
       // with the digits which a large first argument takes from the gamma functions
-      Apcomplex pochhammer = pochhammer(apfloatValue(), ((INumber) arg2).apcomplexValue(),
+      Apcomplex pochhammer = ApfloatFunctions.pochhammer(apfloatValue(), ((INumber) arg2).apcomplexValue(),
           h().precision());
       return pochhammer.imag().signum() == 0 ? F.num(pochhammer.real()) : F.complexNum(pochhammer);
     }
@@ -2854,7 +2695,7 @@ public class ApfloatNum implements INum {
       Apfloat polygamma = h().polygamma(n, fApfloat);
       return F.num(polygamma);
     } catch (ArithmeticException | NumericComputationException aex) {
-      if (Num.hasApfloatKey(aex, "polygamma.ofNonpositiveInteger")) {
+      if (ApfloatExceptions.hasKey(aex, "polygamma.ofNonpositiveInteger")) {
         return F.ComplexInfinity;
       }
     }
@@ -2862,7 +2703,7 @@ public class ApfloatNum implements INum {
       Apcomplex polygamma = h().polygamma(n, apcomplexValue());
       return F.complexNum(polygamma);
     } catch (ArithmeticException | NumericComputationException aex) {
-      if (Num.hasApfloatKey(aex, "polygamma.ofNonpositiveInteger")) {
+      if (ApfloatExceptions.hasKey(aex, "polygamma.ofNonpositiveInteger")) {
         return F.ComplexInfinity;
       }
     }
@@ -2875,7 +2716,7 @@ public class ApfloatNum implements INum {
       if (fApfloat.isInteger() && fApfloat.signum() > 0 && fApfloat.scale() < 10) {
         // the power series for |z| <= 3/4
         Apcomplex z =
-            ApcomplexNum.precisionOfParts(((INumber) arg2).apcomplexValue(), h().precision());
+            ApfloatNumbers.precisionOfParts(((INumber) arg2).apcomplexValue(), h().precision());
         Apcomplex series = ApcomplexZetaMath.polylogOfSmallArgument(fApfloat.longValue(), z);
         if (series != null) {
           return arg2 instanceof IReal ? valueOf(series.real()) : F.complexNum(series);
@@ -2948,42 +2789,12 @@ public class ApfloatNum implements INum {
 
   @Override
   public INum pow(final INum value) {
-    return valueOf(pow(fApfloat, value.apfloatValue(), h()));
-  }
-
-  /**
-   * A power with a real exponent. An integer exponent - which arrives as an inexact number from
-   * <code>N(10^6, 30)</code> - is a product, not <code>Exp(n*Log(x))</code>, whose last digit is
-   * cut: <code>N(10, 30)^6</code> was <code>999999.999...</code>.
-   */
-  private static Apfloat pow(Apfloat base, Apfloat exponent, FixedPrecisionApfloatHelper h) {
-    if (exponent.scale() <= 18 && exponent.isInteger()) {
-      final long n = exponent.longValue();
-      final long precision = h.precision();
-      if (Math.abs(n) < 1000 || base.precision() == Apfloat.INFINITE) {
-        return h.pow(base, n);
-      }
-      // the relative error of the base is multiplied by n: digits for that, with the base as the
-      // exact number it reads
-      return ApfloatMath.pow(base.precision(precision + exponent.scale() + 3), n)
-          .precision(precision);
-    }
-    return h.pow(base, exponent);
+    return valueOf(ApfloatFunctions.pow(fApfloat, value.apfloatValue(), h()));
   }
 
   /** Whether this number is Euler's number <code>E</code> to its precision. */
   private boolean isEulerE() {
-    return isEulerE(fApfloat);
-  }
-
-  /** Whether <code>x</code> is Euler's number <code>E</code> to its precision. */
-  public static boolean isEulerE(Apfloat x) {
-    final long precision = x.precision();
-    if (precision == Apfloat.INFINITE || x.compareTo(new Apfloat(2)) <= 0
-        || x.compareTo(new Apfloat(3)) >= 0) {
-      return false;
-    }
-    return x.equals(ApfloatMath.exp(new Apfloat(1, precision)));
+    return ApfloatNumbers.isEulerE(fApfloat);
   }
 
   @Override
@@ -3003,7 +2814,7 @@ public class ApfloatNum implements INum {
       if (fApfloat.compareTo(Apfloat.ZERO) < 0 && !(exponent.scale() <= 18 && exponent.isInteger())) {
         return F.complexNum(h().pow(fApfloat, ((INum) that).apcomplexValue()));
       }
-      ApfloatNum result = valueOf(pow(fApfloat, exponent, h()));
+      ApfloatNum result = valueOf(ApfloatFunctions.pow(fApfloat, exponent, h()));
       // a machine exponent makes a machine number, as in Plus and Times
       return that instanceof Num && precision() > ParserConfig.MACHINE_PRECISION
           ? machineResult(result)
@@ -3071,7 +2882,7 @@ public class ApfloatNum implements INum {
 
   @Override
   public IInteger roundExpr() {
-    BigInteger round = NumberUtil.round(fApfloat, Config.ROUNDING_MODE);
+    BigInteger round = ApfloatNumbers.roundToBigInteger(fApfloat, Config.ROUNDING_MODE);
     return F.ZZ(round);
   }
 
@@ -3368,7 +3179,7 @@ public class ApfloatNum implements INum {
         return multiply((ApfloatNum) that);
       }
       final double d = ((Num) that).getRealPart();
-      return machineResult(multiply(ApfloatNum.valueOf(d)), () -> wide(fApfloat).multiply(wide(d)));
+      return machineResult(multiply(ApfloatNum.valueOf(d)), () -> ApfloatNumbers.wide(fApfloat).multiply(wide(d)));
     }
     if (that instanceof IComplexNum) {
       if (that instanceof ApcomplexNum) {
@@ -3378,7 +3189,7 @@ public class ApfloatNum implements INum {
       return ApcomplexNum.machineResult(
           ApcomplexNum.valueOf(this)
               .multiply(ApcomplexNum.valueOf(cn.getRealPart(), cn.getImaginaryPart()).asExact()),
-          () -> new Apcomplex(wide(fApfloat)).multiply(ApcomplexNum.wide(cn)));
+          () -> new Apcomplex(ApfloatNumbers.wide(fApfloat)).multiply(ApcomplexNum.wide(cn)));
     }
     throw new java.lang.ArithmeticException();
   }
@@ -3405,7 +3216,7 @@ public class ApfloatNum implements INum {
   public ApfloatNum toDegrees() {
     FixedPrecisionApfloatHelper h = h();
     // radians * (180 / Pi)
-    return valueOf(toDegrees(fApfloat, h));
+    return valueOf(ApfloatFunctions.toDegrees(fApfloat, h));
   }
 
   /** {@inheritDoc} */
@@ -3448,7 +3259,7 @@ public class ApfloatNum implements INum {
   public ApfloatNum toRadians() {
     FixedPrecisionApfloatHelper h = h();
     // degrees * (Pi / 180)
-    return valueOf(toRadians(fApfloat, h));
+    return valueOf(ApfloatFunctions.toRadians(fApfloat, h));
   }
 
   /** {@inheritDoc} */

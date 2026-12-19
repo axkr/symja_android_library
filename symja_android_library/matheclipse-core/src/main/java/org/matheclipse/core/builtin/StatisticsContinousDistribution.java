@@ -1449,8 +1449,10 @@ public class StatisticsContinousDistribution {
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
       if (dist.isAST1()) {
         IExpr n = dist.arg1();
+        // a number of higher precision is computed with the formula
         if (!engine.isArbitraryMode() && //
-            (n.isNumericArgument(true) || k.isNumericArgument(true))) {
+            (n.isNumericArgument(true) || k.isNumericArgument(true))
+            && !isArbitraryPrecision(n) && !isArbitraryPrecision(k)) {
           double x = k.evalfNaN();
           double nDouble = n.evalfNaN();
           if (!Double.isNaN(x) && !Double.isNaN(nDouble)) {
@@ -1459,7 +1461,8 @@ public class StatisticsContinousDistribution {
               // CPD-ON
                 return F.CInfinity;
               }
-              return F.num(-Math.log(1.0 - x) / nDouble);
+              // log1p keeps the digits of a small probability
+              return F.num(-Math.log1p(-x) / nDouble);
               // return F.num(new
               // org.hipparchus.distribution.continuous.ExponentialDistribution(n.evalDouble()) //
               // .inverseCumulativeProbability(k.evalDouble()));
@@ -11336,6 +11339,12 @@ public class StatisticsContinousDistribution {
 
     @Override
     public void setUp(final ISymbol newSymbol) {}
+  }
+
+
+  /** Test if <code>expr</code> is a number of arbitrary precision, not a machine number. */
+  private static boolean isArbitraryPrecision(IExpr expr) {
+    return expr.isInexactNumber() && !expr.isMachineNumber();
   }
 
 }

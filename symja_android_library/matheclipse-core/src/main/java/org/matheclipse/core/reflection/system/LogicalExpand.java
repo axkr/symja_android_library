@@ -43,6 +43,9 @@ import org.matheclipse.core.interfaces.ISymbol;
  */
 public class LogicalExpand extends AbstractFunctionEvaluator {
 
+  /** The most rounds of the rewrite; each round expands at least one nesting level. */
+  private static final int MAX_EXPANSION_ROUNDS = 16;
+
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
@@ -54,8 +57,18 @@ public class LogicalExpand extends AbstractFunctionEvaluator {
           return arg1;
         }
       }
-      IExpr result = F.subst(arg1, logicalExpand(engine));
-      if (result.isPresent() && !result.equals(arg1)) {
+      // the rewrite works top down: the expansion of a Xor keeps its compound arguments, so it
+      // is repeated until nothing changes
+      IExpr result = arg1;
+      for (int i = 0; i < MAX_EXPANSION_ROUNDS; i++) {
+        engine.checkTimeLimit();
+        IExpr next = F.subst(result, logicalExpand(engine));
+        if (next.isNIL() || next.equals(result)) {
+          break;
+        }
+        result = next;
+      }
+      if (!result.equals(arg1)) {
         return result;
       }
     }

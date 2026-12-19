@@ -3,6 +3,7 @@ package org.matheclipse.core.builtin.graphics;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleUnaryOperator;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.builtin.QuantityFunctions;
 import org.matheclipse.core.eval.EvalEngine;
@@ -169,7 +170,9 @@ public class Plot extends ListPlot {
           }
         } catch (RuntimeException rex) {
           Errors.rethrowsInterruptException(rex);
-          rex.printStackTrace();
+          if (Config.SHOW_STACKTRACE) {
+            rex.printStackTrace();
+          }
         }
       }
     }

@@ -39,6 +39,7 @@ import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
 import org.matheclipse.core.visit.IVisitorLong;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.parser.client.ParserConfig;
 import com.google.common.math.BigIntegerMath;
 import edu.jas.arith.BigComplex;
@@ -222,10 +223,10 @@ public class ComplexSym implements IComplex {
   public Apcomplex apcomplexValue() {
     FixedPrecisionApfloatHelper h = EvalEngine.getApfloat();
     long precision = h.precision();
-    Apfloat real = h.divide(ApfloatNum.apfloatOf(fReal.toBigNumerator(), precision),
-        ApfloatNum.apfloatOf(fReal.toBigDenominator(), precision));
-    Apfloat imag = h.divide(ApfloatNum.apfloatOf(fImaginary.toBigNumerator(), precision),
-        ApfloatNum.apfloatOf(fImaginary.toBigDenominator(), precision));
+    Apfloat real = h.divide(ApfloatNumbers.apfloatOf(fReal.toBigNumerator(), precision),
+        ApfloatNumbers.apfloatOf(fReal.toBigDenominator(), precision));
+    Apfloat imag = h.divide(ApfloatNumbers.apfloatOf(fImaginary.toBigNumerator(), precision),
+        ApfloatNumbers.apfloatOf(fImaginary.toBigDenominator(), precision));
     return new Apcomplex(real, imag);
   }
 

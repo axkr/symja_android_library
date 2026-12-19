@@ -164,17 +164,26 @@ public class WindowFunctions {
     /** the default parameter or <code>null</code> if the window has no parameter */
     private final IExpr defaultParameter;
 
+    /**
+     * The form of <code>FunctionExpand</code>, if it differs from the value inside, or
+     * <code>null</code>.
+     */
+    private final BinaryOperator<IExpr> expansion;
+
     private ParametricWindow(BinaryOperator<IExpr> function, IExpr defaultParameter) {
-      this.function = function;
-      this.defaultParameter = defaultParameter;
+      this(function, defaultParameter, null);
     }
 
-    /** The form of <code>FunctionExpand</code>, if it differs from the value inside. */
-    private BinaryOperator<IExpr> expansion;
+    private ParametricWindow(BinaryOperator<IExpr> function, IExpr defaultParameter,
+        BinaryOperator<IExpr> expansion) {
+      this.function = function;
+      this.defaultParameter = defaultParameter;
+      this.expansion = expansion;
+    }
 
+    /** This window with another form of <code>FunctionExpand</code>. */
     private ParametricWindow expansion(BinaryOperator<IExpr> form) {
-      this.expansion = form;
-      return this;
+      return new ParametricWindow(function, defaultParameter, form);
     }
 
     @Override

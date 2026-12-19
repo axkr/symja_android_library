@@ -14,6 +14,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.numerics.series.EulerProduct;
 import org.matheclipse.core.numerics.series.dp.complex.EnsembleComplex;
 import org.matheclipse.core.numerics.series.dp.complex.SeriesAlgorithmComplex;
 import org.matheclipse.core.numerics.series.dp.complex.SeriesAlgorithmComplex.SeriesSolutionComplex;
@@ -81,6 +82,7 @@ public class NProduct extends AbstractFunctionEvaluator {
    * leak into the iterator.
    */
   private static IExpr evaluateBounds(IExpr limitList, EvalEngine engine) {
+    limitList = NSum.fromOne(limitList);
     if (limitList.isList() && limitList.argSize() >= 2 && limitList.first().isSymbol()) {
       IASTMutable bounds = ((IAST) limitList).copy();
       for (int i = 2; i < bounds.size(); i++) {
@@ -159,6 +161,16 @@ public class NProduct extends AbstractFunctionEvaluator {
           || NSum.hasArithmeticFunction(engine.evalQuiet(function))) {
         // an arithmetic function isn't smooth in the index: no extrapolation of the partial
         // products is reliable
+        org.apfloat.Apfloat euler = EulerProduct.product(function, (ISymbol) variable, start,
+            ParserConfig.MACHINE_PRECISION + 4, engine);
+        if (euler != null) {
+          return F.num(euler.doubleValue());
+        }
+        IExpr divergent =
+            EulerProduct.divergentProduct(function, (ISymbol) variable, start, engine);
+        if (divergent.isPresent()) {
+          return divergent;
+        }
         return dominatedProduct(engine.evalQuiet(function), (ISymbol) variable, start, engine);
       }
       switch (convergence(function, (ISymbol) variable, start, engine)) {
@@ -594,6 +606,16 @@ public class NProduct extends AbstractFunctionEvaluator {
     }
     if (step != 1L || !F.isPresent(start) || !limits.arg3().isInfinity()) {
       return F.NIL;
+    }
+    org.apfloat.Apfloat euler =
+        EulerProduct.product(function, (ISymbol) limits.arg1(), start, precision, engine);
+    if (euler != null) {
+      return F.num(euler);
+    }
+    IExpr divergent =
+        EulerProduct.divergentProduct(function, (ISymbol) limits.arg1(), start, engine);
+    if (divergent.isPresent()) {
+      return divergent;
     }
     IExpr sum = engine.evaluate(F.ternaryAST3(S.NSum, F.Log(function), limits,
         F.Rule(S.WorkingPrecision, F.ZZ(precision))));

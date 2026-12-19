@@ -7,6 +7,26 @@ import org.junit.jupiter.api.Test;
 public class NumericOptimizationTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testFindMinimumVariableWithValue() {
+    // the variable of the start specification is local to the call: the refinement with
+    // WorkingPrecision searches in u and not in its value 5
+    check("u = 5; FindMinimum((u - 1)^2 + Sin(u), {u, 0.5}, WorkingPrecision -> 25)", //
+        "{0.7244196258725679597645993,{5->0.5824379427697452002284571}}");
+    check("w = {1, 2}; Precision(First(FindMaximum(Cos(w) - w^2/3, {w, 0.2}, " //
+        + "WorkingPrecision -> 20)))", //
+        "20");
+    // a symbol whose value is the list of variables keeps it
+    check("vs = {p, q}; FindMinimum({p + 2*q, p + q >= 2, p >= 0, q >= 0}, vs)", //
+        "{2.0,{p->2.0,q->0.0}}");
+    // a symbol given alone isn't local: its value 3 is the specification
+    check("y0 = 3; FindMinimum((y0 - 2)^2 + Cos(y0), y0)", //
+        "FindMinimum((y0-2)^2+Cos(y0),y0)");
+    // the start value names the variable itself: twice the same variable
+    check("w = 7; FindMinimum((w - 1)^2, {w, w})", //
+        "FindMinimum((w-1)^2,{w,w})");
+  }
+
+  @Test
   public void testFindRootStopsAtTheEdgeOfTheRegion() {
     // the root Sqrt(3) lies left of the region [2, 5]: the search ends on its left edge
     check("FindRoot(x^2 - 3, {x, 4, 2, 5})", //

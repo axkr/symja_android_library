@@ -23,7 +23,8 @@ import org.matheclipse.image.expression.data.ImageExpr;
  * Everything works on the intensity scale, where <code>1.0</code> is full intensity, so
  * <code>ImageAdd(image, 0.2)</code> brightens by a fifth of it whatever the storage of the image
  * is. The result has the type of the first image: an image of reals keeps samples outside of
- * <code>0.0 ... 1.0</code>, an integer type clips them, and a <code>"Bit"</code> image becomes a
+ * <code>0.0 ... 1.0</code>, an integer type clips them. <code>"Bit"</code> images combine to a
+ * clipped <code>"Bit"</code> image; a <code>"Bit"</code> image and a number give a
  * <code>"Real32"</code> one.
  *
  * <p>
@@ -137,11 +138,26 @@ public class ImageArithmeticFunctions {
           return F.NIL;
         }
       }
-      // the type of the first image: an image of reals keeps the samples outside of 0 ... 1,
-      // an integer type clips them; a black and white image becomes one of reals
-      String type = Pixels.BIT.equals(image.sampleType()) ? Pixels.REAL32 : image.sampleType();
+      // the type of the first image: an image of reals keeps the samples outside of 0 ... 1, an
+      // integer type clips them; black and white images give a black and white image, a black and
+      // white image combined with a number one of reals
+      String type = image.sampleType();
+      if (Pixels.BIT.equals(type) && !allBitImages(ast)) {
+        type = Pixels.REAL32;
+      }
       ImageExpr combined = ImageExpr.fromRaster(result, image.getOptions(), type);
       return combined == null ? F.NIL : combined;
+    }
+
+    /** Whether every operand is a <code>"Bit"</code> image. */
+    private static boolean allBitImages(IAST ast) {
+      for (int i = 1; i < ast.size(); i++) {
+        if (!(ast.get(i) instanceof ImageExpr)
+            || !Pixels.BIT.equals(((ImageExpr) ast.get(i)).sampleType())) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /** Whether an image operand must have the size of the first image. */

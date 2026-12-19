@@ -19,8 +19,8 @@ public class Beep extends AbstractEvaluator {
       // this should work on Windows using awt:
       java.awt.Toolkit.getDefaultToolkit().beep();
     } else {
-      System.out.print("\007"); // \007 is the ASCII bell
-      System.out.flush();
+      engine.getOutPrintStream().print("\007"); // \007 is the ASCII bell
+      engine.getOutPrintStream().flush();
     }
     return S.Null;
   }

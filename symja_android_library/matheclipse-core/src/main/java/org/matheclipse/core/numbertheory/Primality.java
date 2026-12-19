@@ -1510,7 +1510,8 @@ public class Primality implements IPrimality {
         // Android doesn't know method longValueExact
         long longValue = big.longValue();
         if (longValue < LONG_FACTORIZATION_LIMIT) {
-          return AbstractIntegerSym.factorizeLong(longValue);
+          // b was negated above; factorizeLong puts the factor -1 first for a negative value
+          return AbstractIntegerSym.factorizeLong(negative ? -longValue : longValue);
         }
       }
     } catch (ArithmeticException aex) {

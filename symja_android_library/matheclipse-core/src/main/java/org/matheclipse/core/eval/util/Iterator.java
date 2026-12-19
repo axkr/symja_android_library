@@ -165,6 +165,16 @@ public class Iterator {
     /** The upper limit is infinite in the direction of the step: the iteration never ends. */
     boolean unbounded = false;
 
+    /**
+     * For limits which depend on the variable, like <code>{j, 1, j}</code>: the number of steps
+     * <code>(max-min)/step</code> from the limits taken before the variable gets a local value,
+     * otherwise <code>null</code>.
+     */
+    private IExpr stepsToLimit;
+
+    /** The number of steps taken since {@link #setUp()}. */
+    private int stepsTaken;
+
     public ExprIterator(final ISymbol symbol, final IExpr originalStart,
         final IExpr originalMaxCount, final IExpr originalStep, boolean numericMode,
         final EvalEngine engine) {
@@ -229,6 +239,18 @@ public class Iterator {
       } else {
         if (step.isZero()) {
           throw NoEvalException.CONST;
+        }
+        if (stepsToLimit != null) {
+          // the limits must not be compared or evaluated with the local value of the variable:
+          // only a number of steps from the limits outside decides the iteration
+          if (!stepsToLimit.isReal()) {
+            throw NoEvalException.CONST;
+          }
+          IExpr stepsLeft = stepsToLimit.subtract(F.ZZ(stepsTaken));
+          if (stepsLeft.isRational()) {
+            return !stepsLeft.isNegative();
+          }
+          return reachesLimit(stepsLeft, stepsLeft.evalf());
         }
         if (step.isReal()) {
           if (step.isNegative()) {
@@ -318,6 +340,7 @@ public class Iterator {
         count = ((IAST) maxCounterOrList).get(maxCounterOrListIndex++);
       } else {
         count = evalEngine.evaluate(count.plus(step));
+        stepsTaken++;
       }
       return temp;
     }
@@ -359,6 +382,8 @@ public class Iterator {
           }
         }
       }
+      stepsTaken = 0;
+      stepsToLimit = null;
       if (maxCounterOrList.isList()) {
         if (maxCounterOrListIndex < maxCounterOrList.size()) {
           count = maxCounterOrList.getAt(maxCounterOrListIndex++);
@@ -367,6 +392,18 @@ public class Iterator {
         }
       } else {
         count = lowerLimit;
+        if (variable != null && !(lowerLimit.isFree(variable) && maxCounterOrList.isFree(variable)
+            && step.isFree(variable))) {
+          // {x, x, x} has one step; {j, 1, j} an unknown number of them
+          stepsToLimit = evalEngine
+              .evaluate(Divide(Subtract(maxCounterOrList, lowerLimit), step));
+          if (!lowerLimit.isFree(variable)
+              && !(lowerLimit.equals(variable) && stepsToLimit.isZero())) {
+            // {x, x, x+2} or {x, x+1, x+1} would give x a value with x in it, which never ends;
+            // only {x, x, x} keeps x as it is
+            stepsToLimit = S.Indeterminate;
+          }
+        }
       }
       if (variable != null) {
         local.start(variable != count ? count : null);
@@ -1574,6 +1611,62 @@ public class Iterator {
       }
     });
     return result;
+  }
+
+  /**
+   * Test if an iterator <code>{h, {v1, v2, ...}}</code> of <code>ast</code>, behind its first
+   * argument, takes a list or an association as a value. A function of such an iterator variable
+   * can't be evaluated with a symbol for the variable: <code>{5,7} - h</code> threads over the list
+   * <code>{5,7}</code>, and a list value of <code>h</code> substituted afterwards gives a nested
+   * list.
+   *
+   * @param ast a call like <code>Sum(f, iter1, iter2, ...)</code>
+   */
+  public static boolean hasListValues(final IAST ast) {
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr spec = ast.get(i);
+      if (spec.isList2() && spec.second().isList()
+          && ((IAST) spec.second()).exists(v -> v.isList() || v.isAssociation())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * <code>ast</code> with the evaluated values of its iterators <code>{h, values}</code> whose
+   * <code>values</code> isn't written as a list but evaluates to one, like <code>{h, vals}</code>
+   * with <code>vals = {{1,0}, {0,1}}</code>, so that {@link #hasListValues(IAST)} sees them. A
+   * value which depends on another iterator variable is left alone.
+   *
+   * @return <code>ast</code> if no value was evaluated to a list
+   */
+  public static IAST withEvaluatedValueLists(final IAST ast, EvalEngine engine) {
+    IASTMutable result = F.NIL;
+    IAST variables = null;
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr spec = ast.get(i);
+      if (!spec.isList2() || spec.second().isList() || spec.second().isNumber()
+          || !spec.first().isVariable()) {
+        continue;
+      }
+      if (variables == null) {
+        variables = iteratorVariables(ast, ast.size());
+      }
+      final IAST iteratorVariables = variables;
+      // exists() compares the arguments only, contains() also matches the head List
+      if (!spec.second().isFree(x -> iteratorVariables.exists(v -> v.equals(x)), true)) {
+        continue;
+      }
+      IExpr values = engine.evaluate(spec.second());
+      if (values.isList()) {
+        if (result.isNIL()) {
+          result = ast.copy();
+        }
+        result.set(i, F.list(spec.first(), values));
+      }
+    }
+    return result.orElse(ast);
   }
 
   /**

@@ -1,0 +1,55 @@
+package org.matheclipse.external.apfloat;
+
+import org.apfloat.Apcomplex;
+import org.apfloat.Apfloat;
+
+/**
+ * Operations on arrays of arbitrary precision numbers.
+ */
+public final class ApfloatArrays {
+
+  private ApfloatArrays() {}
+
+  public static Apfloat[][] realParts(Apcomplex[][] a) {
+    final Apfloat[][] result = new Apfloat[a.length][];
+    for (int i = 0; i < a.length; i++) {
+      result[i] = new Apfloat[a[i].length];
+      for (int j = 0; j < a[i].length; j++) {
+        result[i][j] = a[i][j].real();
+      }
+    }
+    return result;
+  }
+
+  public static Apfloat max(Apfloat u, Apfloat v) {
+    return u.compareTo(v) >= 0 ? u : v;
+  }
+
+  public static Apfloat maxAbs(Apfloat max, Apfloat value) {
+    Apfloat abs = value.signum() < 0 ? value.negate() : value;
+    return abs.compareTo(max) > 0 ? abs : max;
+  }
+
+  public static void sortRow(int[] columns, double[] values, Apfloat[] precise, int from,
+      int to) {
+    for (int a = from + 1; a < to; a++) {
+      int c = columns[a];
+      double v = values[a];
+      Apfloat p = precise != null ? precise[a] : null;
+      int b = a - 1;
+      while (b >= from && columns[b] > c) {
+        columns[b + 1] = columns[b];
+        values[b + 1] = values[b];
+        if (precise != null) {
+          precise[b + 1] = precise[b];
+        }
+        b--;
+      }
+      columns[b + 1] = c;
+      values[b + 1] = v;
+      if (precise != null) {
+        precise[b + 1] = p;
+      }
+    }
+  }
+}

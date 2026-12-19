@@ -56,6 +56,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPatternSequence;
@@ -495,6 +496,16 @@ public class Algebra {
           return F.evalExpandAll(arg1, engine);
         }
         return arg1;
+      }
+      if (arg1.isPlus() && hasDenominatorIn(arg1, variable)
+          && arg1.isFree(x -> x.isInexactNumber() || (x.isAST() && !x.isPlus() && !x.isTimes()
+              && !(x.isPower() && x.exponent().isInteger()) && !x.isFree(variable)), true)) {
+        // a sum of rational functions is decomposed as one fraction, so that the decomposition of
+        // a decomposition is the same: 1/(2*(-1+x))-1/(2*(1+x)) keeps its factored denominators
+        IExpr together = engine.evaluate(F.Together(arg1));
+        if (together.isTimes() || together.isPower()) {
+          return apartTerm(together, variable, engine);
+        }
       }
       return F.evalExpandAll(arg1, engine);
     }
@@ -1149,6 +1160,10 @@ public class Algebra {
         IExpr defaultValue) {
       IExpr rest = matcher.getPatternMap().getValue(blankNullRest);
       if (rest != null) {
+        if (rest.isSequence()) {
+          // the factors besides the pattern: 3*x*y*z for x*y gives Sequence(3,z), the product 3*z
+          return ((IAST) rest).apply(S.Times).oneIdentity1();
+        }
         return rest;
       }
       return defaultValue;
@@ -2089,14 +2104,25 @@ public class Algebra {
       if (expr.isAST()) {
         if (expr.isTimes()) {
           IASTAppendable result = F.ListAlloc();
-          ((IAST) expr).forEach(x -> {
-            if (x.isPlus()) {
-              IExpr subList = factorExprSolve(ast, x, variable, solveData, engine);
-              if (subList.isList()) {
-                result.appendArgs((IAST) subList);
-              }
+          for (IExpr x : (IAST) expr) {
+            if (x.isFree(variable)) {
+              continue;
             }
-          });
+            if (x.isPower() && x.exponent().isInteger() && x.exponent().isPositive()) {
+              x = x.base();
+            }
+            if (x.equals(variable)) {
+              result.append(F.C0);
+              continue;
+            }
+            IExpr subList =
+                x.isPlus() ? factorExprSolve(ast, x, variable, solveData, engine) : F.NIL;
+            if (!subList.isList()) {
+              // the roots of a factor are not found: the roots of the others are not all roots
+              return F.NIL;
+            }
+            result.appendArgs((IAST) subList);
+          }
           if (result.size() > 1) {
             return result;
           }
@@ -2413,6 +2439,40 @@ public class Algebra {
       return F.NIL;
     }
 
+    /**
+     * Test if the polynomial <code>factor</code> in <code>t == x^(1/k)</code> has no root which is
+     * a principal root: <code>x^(1/k)</code> has an argument in <code>(-Pi/k, Pi/k]</code>, so a
+     * root <code>t</code> of the factor outside of this sector is no value of
+     * <code>x^(1/k)</code>, and its factor adds no solution.
+     */
+    private static boolean hasNoPrincipalRoot(IExpr factor, ISymbol t, IExpr x,
+        PolynomialHomogenization substitutions, EvalEngine engine) {
+      IExpr kernel = substitutions.replaceBackward(t);
+      if (!kernel.isPower() || !kernel.base().equals(x) || !kernel.exponent().isFraction()
+          || !((IFraction) kernel.exponent()).numerator().isOne()) {
+        return false;
+      }
+      final double k = ((IFraction) kernel.exponent()).denominator().doubleValue();
+      IExpr roots = engine.evalQuiet(F.binaryAST2(S.NSolve, F.Equal(factor, F.C0), t));
+      if (!roots.isListOfLists() || roots.argSize() == 0) {
+        return false;
+      }
+      // a root on the boundary of the sector or near it counts as a principal root
+      final double bound = Math.PI / k + 1.0e-8;
+      for (IExpr root : (IAST) roots) {
+        IExpr value = root.first().second();
+        if (!value.isNumber()) {
+          return false;
+        }
+        final INumber number = (INumber) value;
+        double arg = Math.abs(Math.atan2(number.imDoubleValue(), number.reDoubleValue()));
+        if (number.complexNumValue().dabs() < 1.0e-12 || arg <= bound) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     private static IAST solveEquationTrigRecursive(IExpr factorization,
         IASTAppendable originalVarList, PolynomialHomogenization substitutions, Set<ISymbol> varSet,
         SolveData solveData, EvalEngine engine) {
@@ -2423,7 +2483,6 @@ public class Algebra {
         IAST timesAST =
             factorization.isTimes() ? (IAST) factorization : F.unaryAST1(S.Times, factorization);
         resultList = F.ListAlloc(timesAST.size());
-        boolean unsolvedFactor = false;
         for (int i = 1; i < timesAST.size(); i++) {
           IExpr factor = timesAST.get(i);
           if (factor.isPower() && factor.exponent().isInteger() && factor.exponent().isPositive()) {
@@ -2431,8 +2490,13 @@ public class Algebra {
             factor = factor.base();
           }
           IAST subList = RootsFunctions.rootsOfExprPolynomial(factor, varList, true, true);
-          if (subList.isNIL()) {
-            unsolvedFactor = true;
+          if (subList.isNIL() && !factor.isFree(varList.arg1())) {
+            if (hasNoPrincipalRoot(factor, (ISymbol) varList.arg1(), originalVarList.arg1(),
+                substitutions, engine)) {
+              continue;
+            }
+            // the roots of the other factors are not all roots
+            return F.NIL;
           }
           if (subList.isPresent()) {
             for (int j = 1; j < subList.size(); j++) {
@@ -2454,10 +2518,7 @@ public class Algebra {
 
           }
         }
-        if (unsolvedFactor && resultList.isEmpty()) {
-          // no roots found for a factor; an empty list would claim that there's no solution
-          return F.NIL;
-        }
+
       }
       return resultList;
     }
@@ -2695,7 +2756,8 @@ public class Algebra {
 
     /**
      * The numerator and the denominator of <code>together</code> factored over one field, the one
-     * which the extension and the algebraic coefficients of both parts generate: with
+     * which the extension and the algebraic coefficients of both parts generate, or without an
+     * extension the algebraic numbers in the coefficients each on its own: with
      * <code>Extension-&gt;Automatic</code> the numerator of <code>(x^2-3)/(x+Sqrt(3))</code> is
      * factored over <code>Q(Sqrt(3))</code> as well.
      *
@@ -2742,12 +2804,29 @@ public class Algebra {
         if (atoms.isEmpty() || (onlyGaussian && (atoms.size() != 1 || atoms.first() != F.CI))) {
           return null;
         }
+        // both parts are factored over the field of the extension and of all coefficients;
+        // without an extension (Automatic) each algebraic number in the coefficients generates
+        // the field on its own: I*Sqrt(2) gives Q(I, Sqrt(2))
+        IASTAppendable generators = F.ListAlloc(extension.argSize() + atoms.size() + 8);
+        generators.appendArgs(extension);
+        if (extension.isEmpty()) {
+          generators.appendAll(atoms);
+        }
+        for (GenPolynomial<IExpr> p : polynomials) {
+          if (p != null && !extension.isEmpty()) {
+            for (IExpr c : p.getMap().values()) {
+              if (!c.isRational()) {
+                generators.append(c);
+              }
+            }
+          }
+        }
         for (int k = 0; k < 2; k++) {
           if (result[k] != null) {
             continue;
           }
           NumberFieldFactor.Factorization factorization =
-              NumberFieldFactor.factor(polynomials.get(k), atoms, engine);
+              NumberFieldFactor.factor(polynomials.get(k), atoms, generators, engine);
           if (factorization == null) {
             return null;
           }
@@ -4478,9 +4557,19 @@ public class Algebra {
   }
 
   private static @AllowNIL IExpr overGenerators(IAST ast, int argSize, EvalEngine engine) {
+    return overGenerators(ast, argSize, false, engine);
+  }
+
+  /**
+   * @param constants if constants like <code>Pi</code> are generators, so that the GCD of
+   *        <code>Pi*x</code> and <code>Pi^2</code> is <code>Pi</code>
+   */
+  private static @AllowNIL IExpr overGenerators(IAST ast, int argSize, boolean constants,
+      EvalEngine engine) {
     IAST arguments = ast.copyUntil(argSize + 1).setAtCopy(0, S.List);
     IAST symbols = new VariablesSet(arguments).getVarList();
-    if (arguments.forAll(x -> x.isPolynomial(symbols))
+    if ((arguments.forAll(x -> x.isPolynomial(symbols))
+        && (!constants || arguments.isFree(x -> x.isRealConstant(), false)))
         || !arguments.isFree(x -> x.isInexactNumber(), false)) {
       return F.NIL;
     }
@@ -4489,7 +4578,12 @@ public class Algebra {
       // common factor of Sin(x)^2-Cos(x)^2 and Sin(x)-Cos(x) is lost in 1-2*Sin(x)^2; a call of a
       // function without definitions like f(x) is a generator as well
       java.util.Map<IExpr, IExpr> functions = new java.util.HashMap<IExpr, IExpr>();
+      // a constant like Pi is a generator too, but it doesn't decide the sign of the result
+      java.util.Map<IExpr, IExpr> constantGenerators = new java.util.HashMap<IExpr, IExpr>();
       IExpr withoutFunctions = arguments.replaceAll(x -> {
+        if (constants && x.isRealConstant()) {
+          return constantGenerators.computeIfAbsent(x, key -> F.Dummy());
+        }
         if (x.isTrigFunction() || (x.isAST() && x.head().isSymbol()
             && !x.head().isBuiltInSymbol() && !x.isList())) {
           return functions.computeIfAbsent(x, key -> F.Dummy());
@@ -4498,7 +4592,8 @@ public class Algebra {
       }).orElse(arguments);
       PolynomialHomogenization substitutions = new PolynomialHomogenization(engine);
       IAST forward = substitutions.replaceForwardList((IAST) withoutFunctions);
-      if (forward.isNIL() || (substitutions.size() == 0 && functions.isEmpty())) {
+      if (forward.isNIL() || (substitutions.size() == 0 && functions.isEmpty()
+          && constantGenerators.isEmpty())) {
         return F.NIL;
       }
       IAST generators = new VariablesSet(forward).getVarList();
@@ -4517,12 +4612,27 @@ public class Algebra {
       for (java.util.Map.Entry<IExpr, IExpr> entry : functions.entrySet()) {
         backward = F.subst(backward, entry.getValue(), entry.getKey());
       }
+      for (java.util.Map.Entry<IExpr, IExpr> entry : constantGenerators.entrySet()) {
+        backward = F.subst(backward, entry.getValue(), entry.getKey());
+      }
       backward = engine.evaluate(backward);
       if (backward.isPlus() && ast.isAST(S.PolynomialGCD) && !functions.isEmpty()) {
         // the leading term in the order of the functions is positive: Cos(x)-Sin(x)
         IASTAppendable order = F.ListAlloc(functions.size());
         functions.keySet().forEach(order::append);
         order.sortInplace(org.matheclipse.core.generic.Comparators.CANONICAL_COMPARATOR);
+        if (AlgebraUtil.hasNegativeLeadingTerm((IAST) backward, order, engine)) {
+          return engine.evaluate(F.Negate(backward));
+        }
+      } else if (backward.isPlus() && ast.isAST(S.PolynomialGCD) && !constantGenerators.isEmpty()) {
+        // the leading term in the order of the variables is positive, as without the constants:
+        // -Pi+x
+        IASTAppendable order = F.ListAlloc(symbols.size() + constantGenerators.size());
+        order.appendArgs(symbols);
+        if (order.isEmpty()) {
+          constantGenerators.keySet().forEach(order::append);
+          order.sortInplace(org.matheclipse.core.generic.Comparators.CANONICAL_COMPARATOR);
+        }
         if (AlgebraUtil.hasNegativeLeadingTerm((IAST) backward, order, engine)) {
           return engine.evaluate(F.Negate(backward));
         }
@@ -5008,7 +5118,7 @@ public class Algebra {
             generatorGCD = result;
           }
         }
-        result = overGenerators(ast, argSize, engine);
+        result = overGenerators(ast, argSize, true, engine);
         if (result.isPresent()) {
           return result;
         }
@@ -7290,6 +7400,15 @@ public class Algebra {
           }
         }
         together = commonPowers(together, engine);
+        if (together.isPlus() && together.leafCount() <= Config.MAX_FACTOR_LEAFCOUNT
+            && ((IAST) together).exists(
+                x -> x.isTimes() && x.first().isNumber() && ((IAST) x).exists(IExpr::isPlus))) {
+          // a numeric content kept as a factor hides terms which cancel: 2*(b+c)*d-2*b*d-2*c*d
+          IExpr expanded = F.evalExpand(together);
+          if (expanded.leafCount() < together.leafCount()) {
+            return expanded;
+          }
+        }
         // every other fraction gets the same form as a reduced fraction which is given directly
         if (together.isTimes() || together.isPower()) {
           return AlgebraUtil.reducedFraction(together, engine).orElse(together);

@@ -1,6 +1,8 @@
 package org.matheclipse.core.reflection.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.system.TestTags;
 import org.matheclipse.core.system.ExprEvaluatorTestCase;
 
 /**
@@ -142,6 +144,14 @@ public class AsymptoticTest extends ExprEvaluatorTestCase {
     // Exact integral is Exp(x). Expansion is 1 + x + x^2/2 + x^3/6
     check("AsymptoticIntegrate(Exp(x), x, {x, 0, 3})", //
         "1+x+x^2/2+x^3/6");
+  }
+
+  /** The exact antiderivative is too large to expand: the series is integrated term by term. */
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testIndefiniteIntegrationTermByTerm() {
+    check("AsymptoticIntegrate(ArcTan(3*x)*Sqrt(2+x),x,{x,0,4})", //
+        "(3*x^2)/Sqrt(2)+x^3/(2*Sqrt(2))-291/64*x^4/Sqrt(2)");
   }
 
   @Test

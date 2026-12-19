@@ -3,7 +3,6 @@ package org.matheclipse.core.eval;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
-import org.apfloat.ApcomplexMath;
 import org.apfloat.ApfloatMath;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
@@ -126,7 +125,7 @@ public final class SignificanceArithmetic {
       if (sqrt) {
         return result;
       }
-      final Apfloat error = changeWithinArguments(function, args, precisions);
+      final Apfloat error = ApfloatSignificance.changeWithinArguments(function, args, precisions);
       return error == null ? result : valueWithError(function, value.apfloatValue(), error);
     }
     if (!tracked) {
@@ -145,12 +144,12 @@ public final class SignificanceArithmetic {
         if (!value.isZero()) {
           return result;
         }
-        final Apfloat error = changeWithinArguments(function, args, precisions);
+        final Apfloat error = ApfloatSignificance.changeWithinArguments(function, args, precisions);
         return error == null ? result : valueWithError(function, Apfloat.ZERO, error);
       }
       final Apfloat x = args[0];
       if (precisions[0] < 1.0) {
-        final Apcomplex[] change = leadingChange(realFunction(function), x,
+        final Apcomplex[] change = ApfloatSignificance.leadingChange(ApfloatSignificance.realFunction(function), x,
             precisions[0] - ApfloatSignificance.log10Abs(x));
         return change == null || change[0].imag().signum() != 0 ? result
             : valueWithError(function, change[0].real(), change[1].real());
@@ -249,44 +248,6 @@ public final class SignificanceArithmetic {
     }
     return ApcomplexNum.valueOf(result.apcomplexValue(),
         -ApfloatSignificance.log10Abs(change[1].real()));
-  }
-
-  /**
-   * How much a function of several arguments changes within the errors of its arguments: the
-   * change within the error of each argument of a precision of its own, the other arguments held
-   * fixed, added up. <code>Log(2, 1.`20)</code> is <code>0``19.84</code>, since <code>Log(2, x)</code>
-   * changes by <code>10^-20/Log(2)</code> at <code>x=1</code>, and <code>Log(b, 1)</code> not at all.
-   *
-   * @return <code>null</code> if no argument changes the function
-   */
-  private static Apfloat changeWithinArguments(final Function function, final Apfloat[] args,
-      final double[] precisions) {
-    Apfloat total = null;
-    for (int k = 0; k < args.length; k++) {
-      if (Double.isInfinite(precisions[k])) {
-        continue;
-      }
-      final int position = k;
-      final ApfloatSignificance.ArgumentFunction partial = (t, precision) -> {
-        final Apfloat[] values = new Apfloat[args.length];
-        for (int i = 0; i < values.length; i++) {
-          values[i] = i == position ? t : args[i];
-        }
-        return ApfloatSignificance.evaluate(function, values, precision);
-      };
-      final Apfloat x = args[k];
-      // the precision of a zero of a given accuracy is the negated accuracy
-      final double accuracy = x.signum() == 0 ? -precisions[k]
-          : precisions[k] - ApfloatSignificance.log10Abs(x);
-      final Apcomplex[] change = leadingChange(partial, x, accuracy);
-      if (change == null) {
-        // the function doesn't change with this argument, like x^0 with x
-        continue;
-      }
-      final Apfloat size = ApcomplexMath.abs(change[1]);
-      total = total == null ? size : total.add(size);
-    }
-    return total == null || total.signum() == 0 ? null : total;
   }
 
   /**
@@ -399,69 +360,16 @@ public final class SignificanceArithmetic {
   /**
    * The value of a real function at a zero of an accuracy below <code>1</code>, whose error
    * <code>10^-accuracy</code> is too wide to calculate the function within, see
-   * {@link #leadingChange(ApfloatSignificance.ArgumentFunction, Apfloat, double)}.
+   * {@link ApfloatSignificance#leadingChange(ApfloatSignificance.ArgumentFunction, Apfloat, double)}.
    * <code>Exp(0``0.5)</code> is <code>1`0.5</code>, <code>Exp(0``-3)</code> is <code>0``-3</code>.
    */
   private static IExpr ofLowAccuracyZero(final Function function, final double accuracy,
       final IExpr result) {
-    final Apcomplex[] change = leadingChange(realFunction(function), Apfloat.ZERO, accuracy);
+    final Apcomplex[] change = ApfloatSignificance.leadingChange(ApfloatSignificance.realFunction(function), Apfloat.ZERO, accuracy);
     if (change == null || change[0].imag().signum() != 0) {
       return result;
     }
     return valueWithError(function, change[0].real(), change[1].real());
-  }
-
-  /** The real values of a function of one argument. */
-  private static ApfloatSignificance.ArgumentFunction realFunction(final Function function) {
-    return (t, precision) -> ApfloatSignificance.evaluate(function, new Apfloat[] {t}, precision);
-  }
-
-  /**
-   * The largest <code>Log10(Abs(x))</code> at which the leading term of the change is read off
-   * within small absolute steps.
-   */
-  private static final double MAX_LEADING_DIGITS = 1000.0;
-
-  /**
-   * The value of a function at <code>x</code> and how much it changes within the error
-   * <code>10^-accuracy</code> of <code>x</code>: the leading term <code>c*delta^p</code>. Below
-   * the accuracy <code>1</code> the error is too wide to calculate the function within; the
-   * leading term is read off at two small errors and taken to the error of <code>x</code>.
-   *
-   * @return <code>{value, change}</code>, or <code>null</code> if the change cannot be calculated
-   */
-  private static Apcomplex[] leadingChange(final ApfloatSignificance.ArgumentFunction function,
-      final Apfloat x, final double accuracy) {
-    if (accuracy >= 1.0) {
-      return ApfloatSignificance.changeWithin(function, x,
-          ApfloatSignificance.tenToTheMinus(accuracy, 20L), accuracy);
-    }
-    final double size = x.signum() == 0 ? 0.0 : Math.max(0.0, ApfloatSignificance.log10Abs(x));
-    if (size > MAX_LEADING_DIGITS) {
-      // the small steps next to a huge argument would need as many digits as the argument has
-      return null;
-    }
-    final double reference = 20.0 + size;
-    final Apcomplex[] near = ApfloatSignificance.changeWithin(function, x,
-        ApfloatSignificance.tenToTheMinus(reference, 20L), reference);
-    final Apcomplex[] nearer = ApfloatSignificance.changeWithin(function, x,
-        ApfloatSignificance.tenToTheMinus(reference + 1.0, 20L), reference + 1.0);
-    if (near == null || nearer == null || ApcomplexMath.abs(near[1]).signum() == 0
-        || ApcomplexMath.abs(nearer[1]).signum() == 0) {
-      return null;
-    }
-    final double nearLog10 = ApfloatSignificance.log10Abs(ApcomplexMath.abs(near[1]));
-    double power = nearLog10 - ApfloatSignificance.log10Abs(ApcomplexMath.abs(nearer[1]));
-    final double twice = 2.0 * power;
-    if (Math.abs(twice - Math.rint(twice)) < 0.01) {
-      // a power like 1, 2 or 1/2 is taken as exact
-      power = Math.rint(twice) / 2.0;
-    }
-    if (!(power > 0.0)) {
-      return null;
-    }
-    final double errorLog10 = nearLog10 + power * (reference - accuracy);
-    return new Apcomplex[] {near[0], ApfloatSignificance.tenToTheMinus(-errorLog10, 20L)};
   }
 
   /**

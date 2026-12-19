@@ -297,7 +297,7 @@ public class KryoUtil {
         simplePatternUpRulesField = RulesData.class.getDeclaredField("fSimplePatternUpRules");
         simplePatternUpRulesField.setAccessible(true);
       } catch (Exception e) {
-        System.err.println("Failed to initialize RulesData reflection fields: " + e.getMessage());
+        EvalEngine.get().getErrorPrintStream().println("Failed to initialize RulesData reflection fields: " + e.getMessage());
       }
     }
 

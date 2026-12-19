@@ -3,8 +3,6 @@ package org.matheclipse.core.reflection.system;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.Base64;
-import org.apache.commons.csv.CSVFormat;
-import org.matheclipse.core.convert.AST2Expr;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.ExpressionJSONConvert;
 import org.matheclipse.core.convert.JSONConvert;
@@ -23,7 +21,6 @@ import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.Graph6Format;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
-import org.matheclipse.parser.client.Parser;
 import org.matheclipse.parser.client.SyntaxError;
 
 /** Import some data from a given string. */
@@ -106,12 +103,7 @@ public class ImportString extends AbstractEvaluator {
           }
           return F.NIL;
         case TABLE:
-          AST2Expr ast2Expr = new AST2Expr(engine.isRelaxedSyntax(), engine);
-          final Parser parser = new Parser(engine.isRelaxedSyntax(), true);
-
-          CSVFormat csvFormat = CSVFormat.RFC4180.builder().setDelimiter(',').get();
-          return Convert.csvRecords2List(csvFormat.parse(new StringReader(str1)), parser,
-              ast2Expr);
+          return Convert.fromTable(new StringReader(str1));
         case RAWJSON:
           return JSONConvert.importJSON(str1, true);
         case XML:

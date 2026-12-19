@@ -46,10 +46,11 @@ public class SeriesTest extends ExprEvaluatorTestCase {
         "(-1+x)-(1-x)^2/2+(-1+x)^3/3-(1-x)^4/4+(-1+x)^5/5+O(-1+x)^6");
     check("SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1)", //
         "1+3*x+O(x)^5");
+    // the remainder O(-1+x)^2 of the logarithm bounds the composition
     check("ComposeSeries(Series(Log(x), {x, 1, 1}), SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1))", //
-        "3*x+O(x)^5");
+        "3*x+O(x)^2");
     check("ComposeSeries(Series(Log(x), {x, 1, 2}), SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1))", //
-        "3*x-9/2*x^2+O(x)^5");
+        "3*x-9/2*x^2+O(x)^3");
     check("ComposeSeries(Series(Log(x), {x, 1, 5}), SeriesData(x, 0, {1,3,0,0,0}, 0, 5, 1))", //
         "3*x-9/2*x^2+9*x^3-81/4*x^4+O(x)^5");
 
@@ -160,6 +161,40 @@ public class SeriesTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSeriesIncompleteGammaPuiseux() {
+    // Gamma(a,x) == Gamma(a) - Sum((-1)^k*x^(a+k)/(k!*(a+k))) for a non-integer a
+    check("Series(Gamma(5/2,x),{x,0,4})", //
+        "3/4*Sqrt(Pi)-2/5*x^(5/2)+2/7*x^(7/2)+O(x)^(9/2)");
+    check("Series(Gamma(-1/2,x),{x,0,2})", //
+        "2/Sqrt(x)-2*Sqrt(Pi)+2*Sqrt(x)-x^(3/2)/3+O(x)^(5/2)");
+    // divided by a high power: enough terms of the sum for the order
+    check("Series(Gamma(5/2,x)/x^4,{x,0,1})", //
+        "3/4*Sqrt(Pi)/x^4-2/(5*x^(3/2))+2/(7*Sqrt(x))-Sqrt(x)/9+O(x)^(3/2)");
+  }
+
+  @Test
+  public void testSeriesNegativeOrderTerm() {
+    // the O-term of a negative order isn't a reciprocal
+    check("Series((x^3+x^4+O(x)^5)/x^6,{x,0,1})", //
+        "1/x^3+1/x^2+O(x)^(-1)");
+    check("O(y)^(-3/2)", //
+        "O(y)^(-3/2)");
+    check("Series(Cos(x)/x^6,{x,0,-4})", //
+        "1/x^6-1/(2*x^4)+O(x)^(-3)");
+  }
+
+  @Test
+  public void testSeriesPuiseuxTimesPole() {
+    // the factor with the Puiseux powers is needed beyond the order n
+    check("Series((1+x^(5/2))/x^4,{x,0,1})", //
+        "1/x^4+1/x^(3/2)+O(x)^(3/2)");
+    check("Series((2-x^(9/2)+x^(11/2))/x^6,{x,0,0})", //
+        "2/x^6-1/x^(3/2)+1/Sqrt(x)+O(x)^(1/2)");
+    check("Series(Sin(Sqrt(x))/x^2,{x,0,1})", //
+        "1/x^(3/2)-1/(6*Sqrt(x))+Sqrt(x)/120+O(x)^(3/2)");
+  }
+
+  @Test
   public void testSeriesArc() {
     check("Series(ArcTan(x),  {x, I, 3})  // InputForm", //
         "Pi*Floor((Pi/2 - Arg(-I + x))/(2*Pi)) + SeriesData(x,I,{1/4*(Pi+I*2*Log(2)+(-2)*I*Log(-I+x)),1/4,I*1/16,-1/48},0,4,1)");
@@ -218,6 +253,44 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("CoefficientList(Series(Sin(x), {x, 1, 5}), x)", //
         "{-101/120*Cos(1)+13/24*Sin(1),13/24*Cos(1)+5/6*Sin(1),5/12*Cos(1)-Sin(1)/4,-Cos(\n"//
             + "1)/12-Sin(1)/6,-Cos(1)/24+Sin(1)/24,Cos(1)/120}");
+  }
+
+  @Test
+  public void testSeriesExponentialOfSeries() {
+    // b^g(x) by the recurrence of f'==g'*f instead of the derivatives of the whole expression
+    check("SeriesCoefficient(Exp(Exp(x)-1),{x,0,32})*32!-BellB(32)", //
+        "0");
+    check("SeriesCoefficient(Exp(2*x/(1-x-x^2)),{x,0,36})", //
+        "68726859141997946582151755924988602910748/1665604725219941632947523828125");
+    check("Series(3^(x/(1-x)),{x,0,2})", //
+        "1+Log(3)*x+1/2*(2*Log(3)+Log(3)^2)*x^2+O(x)^3");
+    check("Series(Exp(a*x/(1-x)),{x,0,3})", //
+        "1+a*x+1/2*(2*a+a^2)*x^2+1/6*(6*a+6*a^2+a^3)*x^3+O(x)^4");
+    check("Series(Exp((Cosh(x)-1)/x^2),{x,0,6})", //
+        "Sqrt(E)+1/24*Sqrt(E)*x^2+13/5760*Sqrt(E)*x^4+55/580608*Sqrt(E)*x^6+O(x)^7");
+    // base and exponent depend on x: Exp(exponent*Log(base))
+    check("Series((1+2*x)^(1/x),{x,0,3})", //
+        "E^2-2*E^2*x+14/3*E^2*x^2-32/3*E^2*x^3+O(x)^4");
+    check("Series((1+Sinh(x))^(1/x),{x,0,4})", //
+        "E-1/2*E*x+5/8*E*x^2-11/16*E*x^3+99/128*E*x^4+O(x)^5");
+    // an exponent with a pole: an essential singularity, the Taylor coefficients of the flat
+    // function on the real line don't describe it
+    // the rational content of a coefficient in front of the parentheses
+    check("Series(I^Sin(x),{x,0,3})", //
+        "1+I*1/2*Pi*x-1/8*Pi^2*x^2-I*1/48*(4*Pi+Pi^3)*x^3+O(x)^4");
+    check("Series((2+x)^(x^2),{x,0,4})", //
+        "1+Log(2)*x^2+x^3/2+1/8*(-1+4*Log(2)^2)*x^4+O(x)^5");
+    // base and exponent depend on x: E^(g*Log(f)) with a pole in the exponent
+    check("Series((1+x^2)^(1/x^3),{x,0,2})", //
+        "E^(1/x-x/2+O(x)^3)");
+    check("Series((2+x)^(1/x),{x,0,1})", //
+        "E^(Log(2)/x+1/2-x/8+O(x)^2)");
+    check("Series(Exp(-1/x^2),{x,0,4})", //
+        "E^(-1/x^2+O(x)^5)");
+    check("Series(x*Exp(-2/x^2),{x,0,3})", //
+        "(x+O(x)^4)*E^(-2/x^2+O(x)^4)");
+    check("Series(Exp(-1/x^4)+Cos(x),{x,0,4})", //
+        "1-x^2/2+x^4/24+O(x)^5+E^(-1/x^4+O(x)^5)");
   }
 
   @Test
@@ -390,7 +463,7 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(Exp(x),{x,0,2})", //
         "1+x+x^2/2+O(x)^3");
     check("Series(Exp(f(x)),{x,0,2})",
-        "E^f(0)+E^f(0)*f'(0)*x+1/2*(E^f(0)*f'(0)^2+E^f(0)*f''(0))*x^2+O(x)^3");
+        "E^f(0)+E^f(0)*f'(0)*x+1/2*E^f(0)*(f'(0)^2+f''(0))*x^2+O(x)^3");
     check("Series(Exp(x),{x,0,5})", //
         "1+x+x^2/2+x^3/6+x^4/24+x^5/120+O(x)^6");
     check("Series(100,{x,a,5})", //
@@ -607,6 +680,34 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testSeriesCoefficient() {
+    // the constant term of a polynomial at a point other than 0
+    check("{SeriesCoefficient(2+x,{x,1,0}), SeriesCoefficient(5+x^2,{x,1,0}), "
+        + "SeriesCoefficient(2+Sin(-x),{x,-1/3,0}), SeriesCoefficient(x+1/x,{x,2,3})}", //
+        "{3,6,2+Sin(1/3),-1/16}");
+    // a polynomial: every coefficient of (x-a)^k on its own
+    check("SeriesCoefficient(3+x^2,{x,a,n})", //
+        "Piecewise({{1,n==2},{2*a,n==1},{3+a^2,n==0}},0)");
+    check("SeriesCoefficient(x^3+x,{x,2,n})", //
+        "Piecewise({{1,n==3},{6,n==2},{13,n==1},{10,n==0}},0)");
+    check("SeriesCoefficient(x^2+Sqrt(x),{x,1,n})", //
+        "Piecewise({{Binomial(1/2,n)+Binomial(2,n),n>0},{2,n==0}},0)");
+    check("SeriesCoefficient(x+1/x^2,{x,a,n})", //
+        "Piecewise({{(((-1)^n*(1+n))/a^2+a*Binomial(1,n))/a^n,n>=0}},0)");
+    check("SeriesCoefficient(Sqrt(2+x)*Sin(x),{x,1/3,1})", //
+        "1/6*(2*Sqrt(21)*Cos(1/3)+3*Sqrt(3/7)*Sin(1/3))");
+    // powers with exponents beyond the int range, truncated at the requested degree
+    check("SeriesCoefficient((1 + t)^(10^12)*(1 - t^3)^(10^9), {t, 0, 4})", //
+        "41666666666416666666667123999999999750000000000");
+    check("SeriesCoefficient(1/((1 - t)^(10^12)*(1 + t^2)^(10^9)), {t, 0, 3})", //
+        "166666666667165666666667000000000000");
+    // the products and powers of a polynomial are truncated at the requested degree
+    check("SeriesCoefficient(Product((1 - x^j)^(25*j), {j, 1, 25}), {x, 0, 9})", //
+        "-13225");
+    check("SeriesCoefficient((1 + a*x)^4*(3 + x^2)^30, {x, 0, 2})", //
+        "2058911320946490+1235346792567894*a^2");
+    // a factor free of x isn't multiplied out
+    check("SeriesCoefficient((c + d)^3*x^2*(1 + x)^7, {x, 0, 3})", //
+        "7*(c+d)^3");
     check("SeriesCoefficient(SeriesData(x, c, Table(i^2, {i, 10}), 7, 17, 3), 14/3)", //
         "64");
     check("SeriesCoefficient(SeriesData(x, c, Table(i^2, {i, 10}), 7, 17, 3), 6/3)", //
@@ -969,6 +1070,27 @@ public class SeriesTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testPadeApproximant() {
+    // a zero of high order at x0 is found beyond the first search window
+    check("PadeApproximant(x^17,{x,0,{1,1}})", //
+        "PadeApproximant(x^17,{x,0,{1,1}})");
+    check("PadeApproximant(Sin(x)^25,{x,0,{2,2}})", //
+        "PadeApproximant(Sin(x)^25,{x,0,{2,2}})");
+    // degenerate orders: the cancelled quotient of a null space solution
+    check("PadeApproximant(Cos(x),{x,0,{1,1}})", //
+        "1");
+    check("PadeApproximant(0,{x,0,{1,1}})", //
+        "0");
+    // a zero of an order greater than the numerator degree: message degnum
+    check("PadeApproximant(4*x^3,{x,0,{0,0}})", //
+        "PadeApproximant(4*x^3,{x,0,{0,0}})");
+    check("PadeApproximant(5*x^3,{x,0,{1,2}})", //
+        "PadeApproximant(5*x^3,{x,0,{1,2}})");
+    check("PadeApproximant(ArcTan(x)*Cos(x),{x,0,{0,2}})", //
+        "PadeApproximant(ArcTan(x)*Cos(x),{x,0,{0,2}})");
+    check("PadeApproximant(Sin(x),{x,0,{1,2}})", //
+        "x/(1+x^2/6)");
+    check("PadeApproximant(Sin(Cos(x)),{x,0,{1,2}})", //
+        "Sin(1)/(1+1/2*x^2*Cot(1))");
     // a symbolic function with a pole of order 1 at the expansion point: the {2,2} approximant of
     // f(x)/x is the {2,1} approximant of f(x), divided by x
     check("PadeApproximant(f(x)/x, {x, 0, 2})", //
@@ -3045,5 +3167,30 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     check("Series(BesselK(0, z^3), {z, 0, 6})", //
         "1/2*(-2*EulerGamma+2*Log(2)-2*Log(z^3))+1/8*(2-2*EulerGamma+2*Log(2)-2*Log(z^3))*z^\n"
             + "6+O(z)^7");
+  }
+
+  @Test
+  public void testResidueInexactRationalFunction() {
+    // the point is a machine approximation of the pole I*Sqrt(3.5)
+    check("Residue(1/(x^2+3.5), {x, I*Sqrt(3.5)})", //
+        "I*(-0.267261)");
+    check("Residue((2.0*x+1)/((x-0.5)*(x+1.5)), {x, 0.5})", //
+        "1.0");
+    // no pole near the point
+    check("Residue(1/(x^2+3.5), {x, 2.0})", //
+        "0");
+  }
+
+  @Test
+  public void testResidueInexactPointNearPole() {
+    // a pole close to the point, but not at it
+    check("{Residue(1/(x-1.0000005), {x, 1}), Residue(1/(x-2.0*10^-7), {x, 0}), Residue(1/((x-2)*(x-2.000003)), {x, 2.000001})}", //
+        "{0,0,0}");
+    // a small residue keeps its digits
+    check("{Residue(3.0*10^-12/(x-2), {x, 2.0}), Residue((3.0*10^-12+5*I)/(x-2), {x, 2})}", //
+        "{3.*10^-12,3.*10^-12+I*5.0}");
+    // a multiple root of an expanded denominator with machine coefficients
+    check("{Residue(1/Expand((x-0.5)^2*(x+1.5)), {x, 0.5}), Residue(1/Expand((x-2.5)^3*(x+0.5)), {x, 2.5}), Residue(x/Expand((x-0.5)^2*(x+1.5)), {x, 0.52})}", //
+        "{-0.25,0.037037,0}");
   }
 }

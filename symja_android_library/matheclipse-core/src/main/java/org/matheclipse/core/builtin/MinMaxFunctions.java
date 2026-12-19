@@ -59,6 +59,7 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.optimization.ILinearOptimizer;
@@ -110,8 +111,8 @@ public class MinMaxFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr x = ast.arg2();
-      if (ast.arg1().isList()) {
-        // {objective, constraints}: the point of the constrained extremum
+      if (ast.arg1().isList() || x.isList()) {
+        // {objective, constraints} or several variables: the point of the extremum
         return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)), x);
       }
       if (x.isSymbol() || (x.isAST() && !x.isList())) {
@@ -3061,6 +3062,15 @@ public class MinMaxFunctions {
       return true;
     }
 
+    /** <code>true</code> if a conjunct of <code>constraints</code> is <code>variable == n</code> */
+    private static boolean isFixed(IExpr constraints, IExpr variable) {
+      if (constraints.isAnd()) {
+        return ((IAST) constraints).exists(c -> isFixed(c, variable));
+      }
+      return constraints.isAST(S.Equal, 3) && constraints.first().equals(variable)
+          && constraints.second().isInteger();
+    }
+
     /** <code>constraints && relation</code> as one flat conjunction */
     private static IExpr and(IExpr constraints, IExpr relation) {
       if (constraints.isTrue()) {
@@ -3085,6 +3095,7 @@ public class MinMaxFunctions {
       java.util.ArrayDeque<IExpr> open = new java.util.ArrayDeque<IExpr>();
       open.push(constraints);
       while (!open.isEmpty() && search.nodes < MAX_BRANCH_AND_BOUND_NODES) {
+        search.engine.checkTimeLimit();
         search.nodes++;
         IExpr node = open.pop();
         IExpr relaxed = optimum(function, node, search);
@@ -3126,11 +3137,29 @@ public class MinMaxFunctions {
                 ? F.Rule(variable, F.ZZ(Math.round(rules.get(i).second().evalf())))
                 : rules.get(i));
           }
-          IExpr value = search.engine.evalN(F.subst(function, integerRules));
-          if (value.isReal()) {
-            incumbent = better(incumbent, F.list(value, integerRules));
+          if (search.engine.evalQuiet(F.subst(node, integerRules)).isFalse()) {
+            // the relaxed point is only next to the integer point, which violates a strict
+            // inequality like x < 2: split an integer variable which is not fixed yet into
+            // x <= r-1, x == r and x >= r+1 around its rounded value r. Every branch removes
+            // the value r or fixes the variable, so the search cannot repeat a node.
+            for (int i = 1; i < rules.size(); i++) {
+              IExpr variable = rules.get(i).first();
+              if (integerVariables.contains(variable) && !isFixed(node, variable)) {
+                IInteger r = (IInteger) integerRules.get(i).second();
+                open.push(and(node, F.LessEqual(variable, r.subtract(F.C1))));
+                open.push(and(node, F.GreaterEqual(variable, r.add(F.C1))));
+                open.push(and(node, F.Equal(variable, r)));
+                break;
+              }
+            }
+            continue;
+          } else {
+            IExpr value = search.engine.evalN(F.subst(function, integerRules));
+            if (value.isReal()) {
+              incumbent = better(incumbent, F.list(value, integerRules));
+            }
+            continue;
           }
-          continue;
         }
         IExpr upper = F.LessEqual(fractional, F.ZZ((long) Math.floor(fractionalValue)));
         IExpr lower = F.GreaterEqual(fractional, F.ZZ((long) Math.ceil(fractionalValue)));

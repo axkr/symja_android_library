@@ -268,11 +268,14 @@ public final class HurwitzZetaKernel {
 
   /**
    * <code>LerchPhi(z, s, a)</code> for <code>z</code> outside the unit disk and off the branch cut
-   * <code>[1, Infinity)</code>, real <code>s &gt; 0</code> and real <code>a</code>, by the integral
+   * <code>[1, Infinity)</code>, real <code>s</code> and real <code>a</code>, by the integral
    * <code>1/Gamma(s) * Integrate(t^(s-1)*E^(-a*t)/(1-z*E^(-t)), {t, 0, Infinity})</code>. A real
    * <code>a &lt;= 0</code> is first shifted by <code>m</code>:
    * <code>LerchPhi(z,s,a) = Sum(z^k*((k+a)^2)^(-s/2), {k,0,m-1}) + z^m*LerchPhi(z,s,a+m)</code>,
-   * where a term with <code>k+a == 0</code> is left out.
+   * where a term with <code>k+a == 0</code> is left out. A non-positive <code>s</code> is lowered
+   * from <code>s+m &gt; 0</code> by applying <code>(a + z*D(#, z))</code> <code>m</code> times
+   * under the integral, which turns <code>1/(1-u)</code> with <code>u = z*E^(-t)</code> into
+   * <code>P(u)/(1-u)^(m+1)</code> for a polynomial <code>P</code>.
    *
    * <p>
    * The integral is summed by the trapezoidal rule after <code>t = E^(Pi/2*Sinh(u))</code>, which
@@ -285,9 +288,16 @@ public final class HurwitzZetaKernel {
     final double zr = z.getReal();
     final double zi = z.getImaginary();
     if (!Double.isFinite(zr) || !Double.isFinite(zi) || !Double.isFinite(s) || !Double.isFinite(a)
-        || !(s > 0.0) || zr * zr + zi * zi < 1.0 || (zi == 0.0 && zr >= 1.0)) {
+        || zr * zr + zi * zi < 1.0 || (zi == 0.0 && zr >= 1.0)) {
       return null;
     }
+    // LerchPhi(z, s-1, a) = (a + z*D(#, z)) LerchPhi(z, s, a): a non-positive s is reached from
+    // s + m > 0 by m applications of the operator under the integral
+    final int m = s > 0.0 ? 0 : (int) Math.floor(-s) + 1;
+    if (m > MAX_LERCH_ORDER_STEPS) {
+      return null;
+    }
+    final double order = s + m;
     if (Math.abs(zi) < 1.0e-6 && zr > 0.999) {
       // too close to the branch cut, where the denominator nearly vanishes
       return null;
@@ -306,8 +316,11 @@ public final class HurwitzZetaKernel {
       zPower = zPower.multiply(z);
       shifted += 1.0;
     }
-    Complex integral = lerchIntegral(zr, zi, s, shifted, 1.0 / 64.0);
-    Complex check = lerchIntegral(zr, zi, s, shifted, 1.0 / 128.0);
+    final double[] numerator = lerchNumerator(shifted, m);
+    final double[] absoluteIntegral = new double[1];
+    Complex integral = lerchIntegral(zr, zi, order, shifted, numerator, 1.0 / 64.0, null);
+    Complex check =
+        lerchIntegral(zr, zi, order, shifted, numerator, 1.0 / 128.0, absoluteIntegral);
     if (integral == null || check == null) {
       return null;
     }
@@ -315,7 +328,12 @@ public final class HurwitzZetaKernel {
     if (!(check.subtract(integral).norm() <= 1.0e-14 * size)) {
       return null;
     }
-    double gamma = org.hipparchus.special.Gamma.gamma(s);
+    // the rounded coefficients of P make an error of about one ulp of the integral of
+    // |P(u)|/|1-u|^(m+1) with |P| summed term by term, which the two step sizes share
+    if (m > 0 && !(MACHINE_EPSILON * absoluteIntegral[0] <= 2.0e-14 * size)) {
+      return null;
+    }
+    double gamma = org.hipparchus.special.Gamma.gamma(order);
     if (!Double.isFinite(gamma) || gamma == 0.0) {
       return null;
     }
@@ -328,14 +346,49 @@ public final class HurwitzZetaKernel {
     return value;
   }
 
+  /** The unit roundoff of a double. */
+  private static final double MACHINE_EPSILON = 0x1.0p-53;
+
+  /** The most applications of the order-lowering operator for a non-positive order. */
+  private static final int MAX_LERCH_ORDER_STEPS = 24;
+
   /**
-   * <code>Integrate(t^(s-1)*E^(-a*t)/(1-z*E^(-t)), {t, 0, Infinity})</code> for
-   * <code>a &gt; 0</code> by the trapezoidal rule with step <code>h</code> in <code>u</code>,
+   * The coefficients of the polynomial <code>P(u)</code> in
+   * <code>(a + u*D(#, u))^m (1/(1-u)) = P(u)/(1-u)^(m+1)</code>, from
+   * <code>P(m+1) = (a*P(m) + u*P'(m))*(1-u) + (m+1)*u*P(m)</code>.
+   *
+   * @return the coefficients of <code>u^0, u^1, ...</code>
+   */
+  private static double[] lerchNumerator(double a, int m) {
+    double[] p = {1.0};
+    for (int k = 0; k < m; k++) {
+      // q = a*p + u*p'
+      double[] q = new double[p.length];
+      for (int i = 0; i < p.length; i++) {
+        q[i] = (a + i) * p[i];
+      }
+      double[] next = new double[p.length + 1];
+      for (int i = 0; i < q.length; i++) {
+        next[i] += q[i];
+        next[i + 1] += -q[i] + (k + 1) * p[i];
+      }
+      p = next;
+    }
+    return p;
+  }
+
+  /**
+   * <code>Integrate(t^(s-1)*E^(-a*t)*P(z*E^(-t))/(1-z*E^(-t))^(n+1), {t, 0, Infinity})</code>
+   * for <code>a &gt; 0</code> and the polynomial <code>P</code> of degree <code>n</code> by the
+   * trapezoidal rule with step <code>h</code> in <code>u</code>,
    * <code>t = E^(Pi/2*Sinh(u))</code>.
    */
-  private static Complex lerchIntegral(double zr, double zi, double s, double a, double h) {
+  private static Complex lerchIntegral(double zr, double zi, double s, double a,
+      double[] numerator, double h, double[] absoluteIntegral) {
+    final int degree = numerator.length - 1;
     double sumR = 0.0;
     double sumI = 0.0;
+    double absoluteSum = 0.0;
     double largest = 0.0;
     for (int direction = 0; direction < 2; direction++) {
       int small = 0;
@@ -359,6 +412,41 @@ public final class HurwitzZetaKernel {
         }
         double fr = magnitude * dr / d2;
         double fi = -magnitude * di / d2;
+        if (absoluteIntegral != null) {
+          // magnitude * Sum(|p(i)|*|u|^i) / |1-u|^(degree+1)
+          final double absU = Math.hypot(zr, zi) * et;
+          double absP = 0.0;
+          for (int i = degree; i >= 0; i--) {
+            absP = absP * absU + Math.abs(numerator[i]);
+          }
+          absoluteSum += magnitude * absP / Math.pow(Math.sqrt(d2), degree + 1);
+        }
+        if (degree > 0) {
+          // P(u)/(1-u)^n times the 1/(1-u) above, u = z*E^(-t)
+          final double ur = zr * et;
+          final double ui = zi * et;
+          double pr = numerator[degree];
+          double pi = 0.0;
+          for (int i = degree - 1; i >= 0; i--) {
+            final double tr = pr * ur - pi * ui + numerator[i];
+            pi = pr * ui + pi * ur;
+            pr = tr;
+          }
+          // divide by (1-u)^n
+          double qr = 1.0;
+          double qi = 0.0;
+          for (int i = 0; i < degree; i++) {
+            final double tr = qr * dr - qi * di;
+            qi = qr * di + qi * dr;
+            qr = tr;
+          }
+          final double q2 = qr * qr + qi * qi;
+          final double vr = (pr * qr + pi * qi) / q2;
+          final double vi = (pi * qr - pr * qi) / q2;
+          final double gr = fr * vr - fi * vi;
+          fi = fr * vi + fi * vr;
+          fr = gr;
+        }
         sumR += fr;
         sumI += fi;
         double size = Math.abs(fr) + Math.abs(fi);
@@ -377,6 +465,9 @@ public final class HurwitzZetaKernel {
     }
     if (!Double.isFinite(sumR) || !Double.isFinite(sumI)) {
       return null;
+    }
+    if (absoluteIntegral != null) {
+      absoluteIntegral[0] = absoluteSum * h;
     }
     return new Complex(sumR * h, sumI * h);
   }

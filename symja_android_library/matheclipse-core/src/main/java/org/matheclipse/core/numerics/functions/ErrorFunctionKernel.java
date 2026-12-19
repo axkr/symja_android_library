@@ -1,8 +1,6 @@
 package org.matheclipse.core.numerics.functions;
 
-import java.math.BigDecimal;
-import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
+import org.matheclipse.external.apfloat.ApfloatFunctions;
 
 /**
  * Machine-precision error functions <code>Erf</code>, <code>Erfc</code> and <code>Erfi</code> of a
@@ -27,7 +25,7 @@ import org.apfloat.ApfloatMath;
  * <li>otherwise, for <code>Y &lt;= 26</code>: Salzer's series (Abramowitz &amp; Stegun 7.1.29),
  * exponentially convergent with a relative error of <code>2*Exp(-4*Pi^2)</code>;</li>
  * <li><code>|z| &gt; 10^150</code>: <code>Erfc(z) = Exp(-z^2)/(z*Sqrt(Pi))</code>, with the phase
- * <code>2*X*Y</code> reduced exactly (see {@link #erfcHuge(double, double)}).</li>
+ * <code>2*X*Y</code> reduced exactly (see {@link ApfloatFunctions#erfcHuge(double, double)}).</li>
  * </ul>
  * The squares and products that are exponentiated are formed exactly as double-double values
  * (Dekker's product), because a rounded <code>x^2</code> in <code>Exp(-x^2)</code> alone costs
@@ -809,46 +807,6 @@ public final class ErrorFunctionKernel {
   }
 
   /**
-   * <code>Erfc(x + I*y)</code> for <code>x &gt; 0</code> and <code>|z| &gt; 10^150</code>:
-   * <code>Exp(-z^2)/(z*Sqrt(Pi))</code>, the next term of the asymptotic series is below
-   * <code>10^-300</code>. <code>-z^2 = (y^2 - x^2) - 2*I*x*y</code>: the real part decides the
-   * size, and the phase <code>2*x*y</code>, up to <code>10^616</code>, is reduced modulo
-   * <code>2*Pi</code> from the exact product with as many digits of <code>Pi</code> as it needs.
-   * A double can't hold the phase, and the tiny result lost its imaginary part.
-   *
-   * @return <code>{re, im}</code>, or <code>null</code> if the result under- or overflows or
-   *         <code>x &lt;= 0</code>
-   */
-  private static double[] erfcHuge(double x, double y) {
-    if (!(x > 0.0)) {
-      return null;
-    }
-    final BigDecimal bx = new BigDecimal(x);
-    final BigDecimal by = new BigDecimal(y);
-    final double size = by.multiply(by).subtract(bx.multiply(bx)).doubleValue();
-    if (Math.abs(size) > 745.0) {
-      // Exp(size) is no double (or the result is 0 or 2 next to 1)
-      return null;
-    }
-    final BigDecimal phase = bx.multiply(by).multiply(BigDecimal.valueOf(2));
-    final long digits = phase.precision() - phase.scale() + 40;
-    final Apfloat twoPi = ApfloatMath.pi(Math.max(digits, 40)).multiply(new Apfloat(2));
-    final Apfloat t = new Apfloat(phase, Math.max(digits, 40));
-    final double reduced = t.subtract(twoPi.multiply(t.divide(twoPi).floor())).doubleValue();
-    final double m = Math.exp(size);
-    // Exp(-z^2) = m*(Cos(phase) - I*Sin(phase)), divided by z/s and then by s
-    final double wr = m * Math.cos(reduced);
-    final double wi = -m * Math.sin(reduced);
-    final double s = Math.max(Math.abs(x), Math.abs(y));
-    final double zr = x / s;
-    final double zi = y / s;
-    final double d = zr * zr + zi * zi;
-    final double qr = (wr * zr + wi * zi) / d;
-    final double qi = (wi * zr - wr * zi) / d;
-    return finite(qr / s * SQRTPI_INV, qi / s * SQRTPI_INV);
-  }
-
-  /**
    * <code>Erf(x + I*y)</code>.
    *
    * @return <code>{re, im}</code>, or <code>null</code> if not covered or not a finite double
@@ -860,7 +818,7 @@ public final class ErrorFunctionKernel {
     }
     if (isHuge(x, y)) {
       // Erf(z) = 1 - Erfc(z), and Erf is odd
-      final double[] c = erfcHuge(Math.abs(x), x < 0.0 ? -y : y);
+      final double[] c = ApfloatFunctions.erfcHuge(Math.abs(x), x < 0.0 ? -y : y);
       if (c == null) {
         return null;
       }
@@ -888,7 +846,7 @@ public final class ErrorFunctionKernel {
     }
     if (isHuge(x, y)) {
       // Erfc(z) = 2 - Erfc(-z)
-      final double[] c = erfcHuge(Math.abs(x), x < 0.0 ? -y : y);
+      final double[] c = ApfloatFunctions.erfcHuge(Math.abs(x), x < 0.0 ? -y : y);
       if (c == null) {
         return null;
       }

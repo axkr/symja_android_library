@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -24,13 +25,57 @@ public class FourierCosTransform extends AbstractFunctionEvaluator {
     IExpr t = ast.arg2();
     IExpr omega = ast.arg3();
 
+    IExpr result = linear(f, t, omega, S.FourierCosTransform, engine);
+    if (result.isPresent()) {
+      return result;
+    }
     // Try lookup table before falling back to integration
-    IExpr result = lookupFCT(f, t, omega, engine);
+    result = lookupFCT(f, t, omega, engine);
     if (result.isPresent()) {
       return result;
     }
 
     return halfLineTransform(F.Times(f, F.Cos(F.Times(omega, t))), t, omega, engine);
+  }
+
+  /**
+   * The transform is linear: a sum is transformed term by term and a factor free of
+   * <code>t</code> is pulled out. The sum of the integrals of the terms is much cheaper than the
+   * integral of the sum.
+   *
+   * @param head {@link S#FourierCosTransform} or {@link S#FourierSinTransform}
+   * @return {@link F#NIL} if <code>f</code> is neither a sum nor has a constant factor, or if a term
+   *         has no transform
+   */
+  static @AllowNIL IExpr linear(IExpr f, IExpr t, IExpr omega, IBuiltInSymbol head,
+      EvalEngine engine) {
+    if (f.isPlus()) {
+      IASTAppendable sum = F.PlusAlloc(f.argSize());
+      for (IExpr term : (IAST) f) {
+        IExpr transform = engine.evaluate(F.ternaryAST3(head, term, t, omega));
+        if (!transform.isFree(x -> x == head, true)) {
+          return F.NIL;
+        }
+        sum.append(transform);
+      }
+      return engine.evaluate(sum);
+    }
+    if (f.isTimes()) {
+      IASTAppendable constant = F.TimesAlloc(f.argSize());
+      IASTAppendable rest = F.TimesAlloc(f.argSize());
+      for (IExpr factor : (IAST) f) {
+        (factor.isFree(t) ? constant : rest).append(factor);
+      }
+      if (constant.argSize() > 0 && rest.argSize() > 0) {
+        IExpr transform =
+            engine.evaluate(F.ternaryAST3(head, rest.oneIdentity1(), t, omega));
+        if (!transform.isFree(x -> x == head, true)) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Times(constant.oneIdentity1(), transform));
+      }
+    }
+    return F.NIL;
   }
 
   /**

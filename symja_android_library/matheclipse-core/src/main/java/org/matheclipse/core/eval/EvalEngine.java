@@ -70,6 +70,7 @@ import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
 import org.matheclipse.core.expression.ASTSeriesData;
+import org.matheclipse.core.expression.CenteredIntervalSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.Num;
@@ -108,6 +109,8 @@ import org.matheclipse.core.patternmatching.PatternMatcherAndEvaluator;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.core.visit.ModuleReplaceAll;
 import org.matheclipse.core.visit.VisitorReplaceEvalf;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
+import org.matheclipse.external.apfloat.ApfloatTolerance;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.parser.client.SyntaxError;
 import org.matheclipse.parser.client.math.MathException;
@@ -1753,47 +1756,14 @@ public class EvalEngine implements Serializable {
 
   /**
    * Compute the default &quot;is zero&quot; tolerance for {@link Apfloat} /
-   * {@link org.apfloat.Apcomplex} values at the given working precision.
-   *
-   * <p>
-   * The precision of an {@link Apfloat} counts <i>significant digits</i>; it says nothing about the
-   * magnitude of the value. The tolerance is therefore anchored at unit scale: it is one unit in
-   * the last place of a number of magnitude <code>1</code>, i.e. {@code 10^-precision}. Widening
-   * the tolerance beyond that would declare every value of small enough magnitude to be zero even
-   * when that value is known to full precision &ndash; a physical constant such as
-   * {@code 8.854187817`21*10^-12} is a perfectly well determined non-zero number, not numerical
-   * noise.
-   *
-   * <p>
-   * The exponent is floored at {@link ParserConfig#MACHINE_PRECISION} so that a low precision
-   * {@link Apfloat} never gets a more permissive tolerance than the corresponding
-   * <code>double</code> test, which uses the fixed {@link Config#DOUBLE_TOLERANCE}. Exact values
-   * (of {@link Apfloat#INFINITE} precision) get a tolerance of <code>0</code>, i.e. the test
-   * degenerates to an exact comparison against zero. The result is computed statelessly &ndash; no
-   * caching is performed.
-   *
-   * @param precision the Apfloat working precision (number of significant digits)
-   * @return the default tolerance used by {@link F#isZero(Apfloat)} and
-   *         {@link F#isZero(org.apfloat.Apcomplex)}
-   */
-  public static Apfloat defaultApfloatZeroEpsilon(long precision) {
-    if (precision >= Apfloat.INFINITE) {
-      return Apfloat.ZERO;
-    }
-    long digits = Math.max(precision, ParserConfig.MACHINE_PRECISION);
-    return new Apfloat("1e-" + digits, digits);
-  }
-
-  /**
-   * Compute the default &quot;is zero&quot; tolerance for {@link Apfloat} /
    * {@link org.apfloat.Apcomplex} values using the working precision of this engine's
    * {@link #apfloatHelper()}.
    *
    * @return the default tolerance at {@code apfloatHelper().precision()}
-   * @see #defaultApfloatZeroEpsilon(long)
+   * @see ApfloatTolerance#defaultZeroEpsilon(long)
    */
   public Apfloat defaultApfloatZeroEpsilon() {
-    return defaultApfloatZeroEpsilon(apfloatHelper().precision());
+    return ApfloatTolerance.defaultZeroEpsilon(apfloatHelper().precision());
   }
 
   /**
@@ -2728,6 +2698,12 @@ public class EvalEngine implements Serializable {
     }
 
     if (Attribute.NUMERICFUNCTION.isSetIn(attributes)) {
+      if (arg1.isAST(S.CenteredInterval, 3) && !Attribute.HOLDALL.isSetIn(attributes)) {
+        IExpr temp = CenteredIntervalSym.centeredIntervalFunction(ast, this);
+        if (temp.isPresent()) {
+          return temp;
+        }
+      }
       if (arg1.isInexactNumber()) {
         if (fNumericMode //
             && ast.isBuiltInFunction()) {
@@ -3031,6 +3007,12 @@ public class EvalEngine implements Serializable {
           }
           if (mutableAST.exists(x -> x.isUndefined())) {
             return S.Undefined;
+          }
+          if (mutableAST.exists(x -> x.isAST(S.CenteredInterval, 3))) {
+            IExpr temp = CenteredIntervalSym.centeredIntervalFunction(mutableAST, this);
+            if (temp.isPresent()) {
+              return temp;
+            }
           }
         }
       }
@@ -7143,7 +7125,7 @@ public class EvalEngine implements Serializable {
       } else if (result instanceof ApcomplexNum) {
         org.apfloat.Apcomplex value = ((ApcomplexNum) result).apcomplexValue();
         if (Math.abs(value.scale()) <= Integer.MAX_VALUE) {
-          return ApcomplexNum.valueOf(ApcomplexNum.precisionOfParts(value, precision));
+          return ApcomplexNum.valueOf(ApfloatNumbers.precisionOfParts(value, precision));
         }
       }
     } catch (RuntimeException rex) {
@@ -7223,6 +7205,11 @@ public class EvalEngine implements Serializable {
           // the association again: the pre-evaluation would never end
           continue;
         }
+        if (oldSymbol == S.List) {
+          // a list has no side effects, and the parameter list of Function({p}, body) must stay a
+          // list: with a replaced head the function binds nothing and gives its body unchanged
+          continue;
+        }
         ISymbol newSymbol = F.Dummy(oldSymbol.toString() + varAppend);
         variablesMap.put(oldSymbol, newSymbol);
         dummyVariablesMap.put(newSymbol, oldSymbol);
@@ -7254,18 +7241,26 @@ public class EvalEngine implements Serializable {
   }
 
   /**
-   * Pre-evaluate each argument of the <code>ast</code>, see
+   * Pre-evaluate each argument of the <code>held</code> call, see
    * {@link #preevalForwardBackwardAST(IAST, int)}.
    *
-   * @param ast the abstract syntax tree (AST) for which the pre-evaluation should be done
+   * @param held the abstract syntax tree (AST) for which the pre-evaluation should be done
    * @param offset number of the argument, there the pre-evaluation should start
    * @param iteratorVariablesOnly if <code>true</code> only the variables of the iterators
    *        <code>ast.get(2), ast.get(3),...</code> are substituted with dummy variables, and the
    *        arguments are evaluated completely - the summand of a symbolic sum is evaluated with the
    *        values of the other symbols
    */
-  public @AllowNIL IAST preevalForwardBackwardAST(final IAST ast, int offset,
+  public @AllowNIL IAST preevalForwardBackwardAST(final IAST held, int offset,
       boolean iteratorVariablesOnly) {
+    // the value lists of the iterators first: whether they hold lists decides how the summand is
+    // evaluated
+    final IAST ast = org.matheclipse.core.eval.util.Iterator.withEvaluatedValueLists(held, this);
+    if (org.matheclipse.core.eval.util.Iterator.hasListValues(ast)) {
+      // a symbolic iterator variable stands for a scalar: {5,7}-h threads into {5-h,7-h}, which
+      // is wrong for the values of {h, {{1,0}, {0,1}}}, so the terms are evaluated one by one
+      return ast;
+    }
     IASTMutable preevaled = F.NIL;
     IASTAppendable iteratorVariables = null;
     if (iteratorVariablesOnly) {

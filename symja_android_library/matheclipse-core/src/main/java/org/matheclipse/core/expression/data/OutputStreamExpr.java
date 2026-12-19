@@ -132,28 +132,31 @@ public class OutputStreamExpr extends DataExpr<OutputStream> implements External
     }, streamName);
   }
 
+  /** Writes to whatever <code>System.out</code> is at the moment of the write. */
+  private static final class StandardOutputStream extends OutputStream {
+    @Override
+    public void write(int b) throws IOException {
+      System.out.write(b);
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      System.out.write(b, off, len);
+    }
+
+    @Override
+    public void flush() throws IOException {
+      System.out.flush();
+    }
+
+    @Override
+    public void close() throws IOException {
+      System.out.flush();
+    }
+  }
+
   private static final OutputStreamExpr STANDARD_OUTPUT =
-      new OutputStreamExpr(new OutputStream() {
-        @Override
-        public void write(int b) throws IOException {
-          System.out.write(b);
-        }
-
-        @Override
-        public void write(byte[] b, int off, int len) throws IOException {
-          System.out.write(b, off, len);
-        }
-
-        @Override
-        public void flush() throws IOException {
-          System.out.flush();
-        }
-
-        @Override
-        public void close() throws IOException {
-          System.out.flush();
-        }
-      }, "stdout");
+      new OutputStreamExpr(new StandardOutputStream(), "stdout");
 
   /**
    * Create a new {@link OutputStreamExpr} backed by the channel of a {@link RandomAccessFile}.

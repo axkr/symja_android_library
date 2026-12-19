@@ -234,7 +234,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
     IExpr key = F.Cos(F.Times(r, S.Pi));
     ISymbol var = cache.get(key);
     if (var == null) {
-      var = F.$s("r" + counter[0]++);
+      var = F.Dummy("r" + counter[0]++);
       cache.put(key, var);
       variables.append(var);
       IInteger q = r.denominator();
@@ -398,7 +398,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
       IExpr key = S.I;
       ISymbol var = cache.get(key);
       if (var == null) {
-        var = F.$s("r" + counter[0]++);
+        var = F.Dummy("r" + counter[0]++);
         cache.put(key, var);
         variables.append(var);
         // Introduce relation for I: var^2 + 1 == 0
@@ -425,7 +425,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
               ISymbol var = cache.get(key);
 
               if (var == null) {
-                var = F.$s("r" + counter[0]++);
+                var = F.Dummy("r" + counter[0]++);
                 cache.put(key, var);
                 variables.append(var);
 
@@ -440,7 +440,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
                 IExpr invKey = F.Power(var, num);
                 ISymbol invVar = cache.get(invKey);
                 if (invVar == null) {
-                  invVar = F.$s("r" + counter[0]++);
+                  invVar = F.Dummy("r" + counter[0]++);
                   cache.put(invKey, invVar);
                   variables.append(invVar);
                   // Relation: invVar * var^posNum - 1 == 0
@@ -459,7 +459,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
               IExpr invKey = F.Power(base, exponent);
               ISymbol invVar = cache.get(invKey);
               if (invVar == null) {
-                invVar = F.$s("r" + counter[0]++);
+                invVar = F.Dummy("r" + counter[0]++);
                 cache.put(invKey, invVar);
                 variables.append(invVar);
                 // Relation: invVar * base^posNum - 1 == 0
@@ -515,7 +515,7 @@ public class MinimalPolynomial extends AbstractFunctionEvaluator {
             IExpr invKey = F.Power(denominator, F.CN1);
             ISymbol invVar = cache.get(invKey);
             if (invVar == null) {
-              invVar = F.$s("r" + counter[0]++);
+              invVar = F.Dummy("r" + counter[0]++);
               cache.put(invKey, invVar);
               variables.append(invVar);
               equations.append(engine.evaluate(F.Subtract(F.Times(invVar, denominator), F.C1)));

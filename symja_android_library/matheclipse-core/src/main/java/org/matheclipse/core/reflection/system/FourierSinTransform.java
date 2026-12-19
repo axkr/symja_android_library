@@ -20,8 +20,13 @@ public class FourierSinTransform extends AbstractFunctionEvaluator {
     IExpr t = ast.arg2();
     IExpr omega = ast.arg3();
 
+    IExpr result =
+        FourierCosTransform.linear(expr, t, omega, S.FourierSinTransform, engine);
+    if (result.isPresent()) {
+      return result;
+    }
     // Try lookup table before falling back to integration
-    IExpr result = lookupFST(expr, t, omega, engine);
+    result = lookupFST(expr, t, omega, engine);
     if (result.isPresent()) {
       return result;
     }
