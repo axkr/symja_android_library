@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.external.fastutil.ints.IntArrayList;
@@ -41,6 +42,18 @@ public class RegionMember extends AbstractFunctionEvaluator {
     }
     IExpr arg1 = RegionPrimitives.normalizedRegion(ast.arg1());
     IExpr point = ast.arg2();
+    if (point.isListOfLists()) {
+      // a list of points: one test for each of them
+      IASTAppendable members = F.ListAlloc(point.argSize());
+      for (IExpr p : (IAST) point) {
+        IExpr member = engine.evaluate(F.RegionMember(arg1, p));
+        if (!member.isFree(S.RegionMember)) {
+          return F.NIL;
+        }
+        members.append(member);
+      }
+      return members;
+    }
     if (MeshFunctions.isMeshRegion(arg1)) {
       int embeddingDimension = MeshFunctions.embeddingDimension((IAST) arg1);
       if (embeddingDimension == 3) {
@@ -617,13 +630,29 @@ public class RegionMember extends AbstractFunctionEvaluator {
   }
 
   /** <code>Sum((xi-ci)^2/ri^2) &lt;= 1</code> for an axis aligned ellipsoid. */
-  private static IExpr ellipsoidMember(IAST reg, IExpr point, EvalEngine engine) {
-    if (reg.argSize() != 2 || !reg.arg1().isList() || !reg.arg2().isList()
-        || reg.arg1().argSize() != reg.arg2().argSize()) {
+  private static @AllowNIL IExpr ellipsoidMember(IAST reg, IExpr point, EvalEngine engine) {
+    if (reg.argSize() != 2) {
       return F.NIL;
     }
-    IAST center = (IAST) reg.arg1();
-    IAST radii = (IAST) reg.arg2();
+    int n = reg.arg1().isVector();
+    if (n <= 0) {
+      return F.NIL;
+    }
+    IAST center = (IAST) reg.arg1().normal(false);
+    IExpr matrix = RegionPrimitives.ellipsoidMatrix(reg.arg2(), n, engine);
+    if (matrix.isPresent()) {
+      // (p-c).Inverse(m).(p-c) <= 1 for a positive definite matrix m
+      IAST p = coordinates(point, n);
+      if (p.isNIL()) {
+        return F.NIL;
+      }
+      IExpr d = F.Subtract(p, center);
+      return F.LessEqual(F.Dot(d, F.Inverse(matrix), d), F.C1);
+    }
+    if (reg.arg2().isVector() != n) {
+      return F.NIL;
+    }
+    IAST radii = (IAST) reg.arg2().normal(false);
     IAST p = coordinates(point, center.argSize());
     if (p.isNIL()) {
       return F.NIL;

@@ -309,10 +309,9 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
         int dim = c.argSize();
         IExpr piPow = F.Power(S.Pi, F.QQ(dim, 2));
         IExpr gamma = F.Gamma(F.Plus(F.QQ(dim, 2), F.C1));
-        IExpr prod = F.C1;
-        IAST rList = (IAST) radii;
-        for (int i = 1; i <= rList.argSize(); i++) {
-          prod = F.Times(prod, rList.get(i));
+        IExpr prod = RegionPrimitives.ellipsoidAxesProduct(radii, dim, engine);
+        if (prod.isNIL()) {
+          return F.NIL;
         }
         return engine.evaluate(F.Divide(F.Times(piPow, prod), gamma));
       }

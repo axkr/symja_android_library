@@ -299,6 +299,7 @@ public class Errors {
       "decfail", "The key does not decrypt the encrypted object.", //
       "delaysm",
       "The system contains time delays. An exact simulation is not possible; try simulating over a time span.", //
+      "der", "The derivative of `1` with respect to the variable `2` is zero.", //
       "depth",
       "The array depth of the expression at position `1` of `2` must be at least equal to the specified rank `3`.", //
       "depthratios", "Requested ratios `1` exceeds the array depth `2`, of the input.", //

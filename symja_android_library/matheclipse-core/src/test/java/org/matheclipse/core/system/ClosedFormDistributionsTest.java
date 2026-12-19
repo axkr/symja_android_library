@@ -483,6 +483,10 @@ public class ClosedFormDistributionsTest extends ExprEvaluatorTestCase {
     // the pieces are combined, the moments integrated
     check("PDF(OrderDistribution({UniformDistribution({0, 3}), 3}, 2), x)", //
         "Piecewise({{2/3*(1-x/3)*x,0<=x<=3}},0)");
+    check("Table(Mean(OrderDistribution({NormalDistribution(m, s), 3}, k)), {k, 3})", //
+        "{m-3/2*s/Sqrt(Pi),m,m+3/2*s/Sqrt(Pi)}");
+    check("Mean(OrderDistribution({NormalDistribution(0, 1), 2}, 2))", //
+        "1/Sqrt(Pi)");
     check("{Mean(OrderDistribution({UniformDistribution({0, 3}), 3}, 2)), Variance(OrderDistribution({UniformDistribution({0, 3}), 3}, 2))}", //
         "{3/2,9/20}");
     check("{PDF(OrderDistribution({ExponentialDistribution(2), 5}, 1), x), Mean(OrderDistribution({ExponentialDistribution(2), 5}, 1))}", //

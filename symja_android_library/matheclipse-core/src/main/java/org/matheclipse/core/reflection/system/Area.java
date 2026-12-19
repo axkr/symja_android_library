@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.builtin.MeshFunctions;
@@ -659,7 +660,7 @@ public class Area extends AbstractFunctionOptionEvaluator {
       case ID.Annulus:
         return annulus(geoForm, engine);
       case ID.Ellipsoid:
-        return ellipsoid(geoForm);
+        return ellipsoid(geoForm, engine);
         // CPD-ON
       case ID.RegularPolygon:
         return regularPolygon(geoForm, engine);
@@ -815,13 +816,11 @@ public class Area extends AbstractFunctionOptionEvaluator {
         list -> RegionPrimitives.polygonArea(list, engine), engine);
   }
 
-  private static IExpr ellipsoid(IAST geoForm) {
-    if (geoForm.argSize() == 2) {
-      IExpr center = geoForm.arg1();
-      IExpr radii = geoForm.arg2();
-      if (center.isList() && radii.isList() && center.argSize() == radii.argSize()
-          && center.argSize() == 2) {
-        return F.Times(S.Pi, ((IAST) radii).arg1(), ((IAST) radii).arg2());
+  private static @AllowNIL IExpr ellipsoid(IAST geoForm, EvalEngine engine) {
+    if (geoForm.argSize() == 2 && geoForm.arg1().isVector() == 2) {
+      IExpr axes = RegionPrimitives.ellipsoidAxesProduct(geoForm.arg2(), 2, engine);
+      if (axes.isPresent()) {
+        return F.Times(S.Pi, axes);
       }
     }
     return F.NIL;

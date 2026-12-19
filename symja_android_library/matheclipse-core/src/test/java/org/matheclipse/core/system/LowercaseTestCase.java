@@ -15080,6 +15080,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   @Tag(TestTags.SLOW)
   public void testRandomPoint() {
+    check("reg=Ellipsoid({1,2,3},{{2,1,0},{1,3,0},{0,0,1}});AllTrue(RandomPoint(reg,20), RegionMember(reg))", //
+        "True");
+    check("reg=Tetrahedron({{-1,-1,4},{0,2,4},{-3,3,1},{4,-4,2}});"
+        + "AllTrue(RandomPoint(reg,20), RegionMember(ConvexHullMesh(reg[[1]])))", //
+        "True");
     // shapes of the result
     check("RandomPoint(Point({-3, 5}))", //
         "{-3.0,5.0}");
@@ -21669,7 +21674,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testRegionMemberSegmentAndRegularPolygon() {
     check("RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {{1, 2}, {1, 0}, {1, 4}})", //
-        "RegionMember(DiskSegment({1,1},2,{0,Pi}),{{1,2},{1,0},{1,4}})");
+        "{True,False,False}");
     check("{RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {1, 2}),"
         + " RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {1, 0}),"
         + " RegionMember(DiskSegment({1, 1}, 2, {0, Pi}), {1, 3.5}),"

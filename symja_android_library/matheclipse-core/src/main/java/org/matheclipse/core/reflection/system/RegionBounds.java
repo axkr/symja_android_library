@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -76,6 +77,8 @@ public class RegionBounds extends AbstractFunctionEvaluator {
           case ID.Ball:
           case ID.Sphere:
             return ballBounds(reg, engine);
+          case ID.Ellipsoid:
+            return ellipsoidBounds(reg, engine);
           case ID.Annulus: {
             RegionPrimitives.AnnulusSpec spec = RegionPrimitives.parseAnnulus(reg, engine);
             return spec == null ? F.NIL : ballBounds(F.binaryAST2(S.Disk, spec.center, spec.outerRadius), engine);
@@ -154,6 +157,30 @@ public class RegionBounds extends AbstractFunctionEvaluator {
       return res;
     }
     return F.NIL;
+  }
+
+  /**
+   * <code>Ellipsoid(c, {r1, ..., rn})</code> extends by <code>ri</code> in the i-th coordinate,
+   * <code>Ellipsoid(c, m)</code> with a matrix <code>m</code> by <code>Sqrt(m[[i,i]])</code>.
+   */
+  private static @AllowNIL IExpr ellipsoidBounds(IAST reg, EvalEngine engine) {
+    if (reg.argSize() != 2) {
+      return F.NIL;
+    }
+    int n = reg.arg1().isVector();
+    if (n <= 0) {
+      return F.NIL;
+    }
+    boolean matrix = RegionPrimitives.ellipsoidMatrix(reg.arg2(), n, engine).isPresent();
+    if (!matrix && reg.arg2().isVector() != n) {
+      return F.NIL;
+    }
+    IAST center = (IAST) reg.arg1().normal(false);
+    IAST r = (IAST) reg.arg2().normal(false);
+    return engine.evaluate(F.mapRange(1, n + 1, i -> {
+      IExpr extent = matrix ? F.Sqrt(r.getPart(i, i)) : r.get(i);
+      return F.List(F.Subtract(center.get(i), extent), F.Plus(center.get(i), extent));
+    }));
   }
 
   private IExpr ballBounds(IAST reg, EvalEngine engine) {

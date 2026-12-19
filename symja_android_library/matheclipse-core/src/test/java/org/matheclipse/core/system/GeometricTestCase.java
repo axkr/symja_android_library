@@ -1486,6 +1486,10 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testDelaunayVoronoiPoints() {
     // the triangles are oriented counterclockwise, smallest index first
+    // a thin triangle at the convex hull, (-5,-1), (2,1), (5,2), is part of the triangulation
+    check("pts={{-5,-1},{-5,-2},{-3,-1},{2,1},{0,-5},{-1,-4},{-3,-2},{0,-3},{5,2}};"
+        + "{Area(DelaunayMesh(pts)), Length(MeshCells(DelaunayMesh(pts), 2))}", //
+        "{30,12}");
     check("MeshCells(DelaunayMesh({{0,0},{3,0},{0,2}}), 2)", //
         "{Polygon({1,2,3})}");
     check("MeshCells(DelaunayMesh({{0,0},{0,2},{3,0}}), 2)", //
@@ -2553,5 +2557,18 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
         + "Length(g[[2]]) == Length(g[[1]]) - 1 + PolyhedronData(s, \"FaceCount\")}, "
         + "{s, {\"Octahedron\", \"Icosahedron\"}})", //
         "{{Graph,True,True},{Graph,True,True}}");
+  }
+
+  @Test
+  public void testDelaunayMeshRoundingErrors() {
+    // the points of a tilted grid are collinear and cocircular up to rounding errors only
+    check("m=DelaunayMesh(Flatten(Table({i/10-j/7,i/7+j/10},{i,0,4},{j,0,4}),1)); {Area(m),MeshCellCount(m,2)}", //
+        "{596/1225,32}");
+    check("m=DelaunayMesh(Flatten(Table({i*Cos(0.3)-j*Sin(0.3),i*Sin(0.3)+j*Cos(0.3)},{i,0,9},{j,0,9}),1)); {Area(m),MeshCellCount(m,2)}", //
+        "{81.0,162}");
+    check("m=DelaunayMesh(Table({Cos(2*Pi*k/6.0),Sin(2*Pi*k/6.0)},{k,0,5})); {Area(m),MeshCellCount(m,2)}", //
+        "{2.59808,4}");
+    check("MeshCellCount(DelaunayMesh({{0,0},{1,0},{0,1/10^20}}),2)", //
+        "1");
   }
 }

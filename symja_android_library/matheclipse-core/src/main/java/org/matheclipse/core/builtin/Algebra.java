@@ -497,6 +497,16 @@ public class Algebra {
         }
         return arg1;
       }
+      if (arg1.isPlus() && hasDenominatorIn(arg1, variable)
+          && arg1.isFree(x -> x.isInexactNumber() || (x.isAST() && !x.isPlus() && !x.isTimes()
+              && !(x.isPower() && x.exponent().isInteger()) && !x.isFree(variable)), true)) {
+        // a sum of rational functions is decomposed as one fraction, so that the decomposition of
+        // a decomposition is the same: 1/(2*(-1+x))-1/(2*(1+x)) keeps its factored denominators
+        IExpr together = engine.evaluate(F.Together(arg1));
+        if (together.isTimes() || together.isPower()) {
+          return apartTerm(together, variable, engine);
+        }
+      }
       return F.evalExpandAll(arg1, engine);
     }
 
@@ -7390,6 +7400,15 @@ public class Algebra {
           }
         }
         together = commonPowers(together, engine);
+        if (together.isPlus() && together.leafCount() <= Config.MAX_FACTOR_LEAFCOUNT
+            && ((IAST) together).exists(
+                x -> x.isTimes() && x.first().isNumber() && ((IAST) x).exists(IExpr::isPlus))) {
+          // a numeric content kept as a factor hides terms which cancel: 2*(b+c)*d-2*b*d-2*c*d
+          IExpr expanded = F.evalExpand(together);
+          if (expanded.leafCount() < together.leafCount()) {
+            return expanded;
+          }
+        }
         // every other fraction gets the same form as a reduced fraction which is given directly
         if (together.isTimes() || together.isPower()) {
           return AlgebraUtil.reducedFraction(together, engine).orElse(together);

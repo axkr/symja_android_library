@@ -788,7 +788,9 @@ public class AlgebraUtil {
         return expandPlusTimesPlus((IAST) arg1, ast1).orElseGet(() -> binaryFlatTimes(arg1, arg2));
       }
       if (arg2.isPlus()) {
-        if (factorTerms && arg1.isExactNumber()) {
+        // the content of a sum is kept as a factor; a sign alone isn't: -1*(b+c)*d kept as a
+        // factor doesn't cancel against the terms b*d and c*d of the same sum
+        if (factorTerms && arg1.isExactNumber() && !arg1.isMinusOne() && !arg1.isOne()) {
           IExpr temp = S.FactorTerms.ofNIL(EvalEngine.get(), arg2);
           if (temp.isPresent()) {
             return F.Times(arg1, temp);
@@ -4465,7 +4467,8 @@ public class AlgebraUtil {
       if (cTerms.isList()) {
         // GCD @@ cTerms
         IExpr c = S.Apply.of(engine, S.GCD, cTerms);
-        if (cTerms.first().isNegative()) {
+        if (((IAST) cTerms).forAll(x -> x.isNegative())) {
+          // a sum with a positive term keeps its signs: 2*(-1+x) and not -2*(1-x)
           c = c.negate();
         }
         IExpr gcd;
@@ -4876,6 +4879,13 @@ public class AlgebraUtil {
    * @return {@link F#NIL} if the product is no such fraction
    */
   public static @AllowNIL IExpr reducedFraction(IExpr times, EvalEngine engine) {
+    boolean negative = false;
+    if (times.isTimes() && times.first().isMinusOne()) {
+      // the factor -1 is treated like the sign of a denominator factor: -(1+x)/(-2+x) gets the
+      // form of (1+x)/(2-x)
+      negative = true;
+      times = ((IAST) times).rest().oneIdentity1();
+    }
     Optional<IExpr[]> fraction = fractionalParts(times, false);
     if (!fraction.isPresent()) {
       return F.NIL;
@@ -4889,7 +4899,6 @@ public class AlgebraUtil {
     IASTAppendable result = F.TimesAlloc(8);
     // the numeric contents of all factors, which cancel against each other
     IExpr content = F.C1;
-    boolean negative = false;
     IAST denominatorFactors = denominator.isTimes() ? (IAST) denominator : F.Times(denominator);
     for (int i = 1; i <= denominatorFactors.argSize(); i++) {
       IExpr factor = denominatorFactors.get(i);
@@ -4938,6 +4947,12 @@ public class AlgebraUtil {
     }
     if (negative) {
       content = content.negate();
+    }
+    if (content.isMinusOne() && numeratorFactors.argSize() == 1 && result.last().isPlus()) {
+      // the sign goes into a numerator which is one sum: (1+x^2)/(2-x) is (-1-x^2)/(-2+x)
+      result.set(result.argSize(),
+          engine.evaluate(F.Distribute(F.Times(F.CN1, result.last()))));
+      content = F.C1;
     }
     // a number times a sum is multiplied out by the evaluator: the content of the numerator
     // which is left goes back into one of its sums
@@ -5838,7 +5853,25 @@ public class AlgebraUtil {
     if (ast.isPlus()) {
       IAST result = togetherForEach(ast, engine);
       if (result.isPresent()) {
-        return togetherPlus(result, engine).orElse(result);
+        IExpr together = togetherPlus(result, engine);
+        if (together.isPresent()) {
+          return together;
+        }
+        // a fraction whose denominator cancelled is a product of polynomials now; the sum was
+        // expanded before, so this term is multiplied out too: a+2*(x-1)*(x-y+1)/(2*x-2*y+2) is
+        // -1+a+x and not a+(-1+x)
+        IASTMutable expanded = F.NIL;
+        for (int i = 1; i < result.size(); i++) {
+          IExpr term = result.get(i);
+          if (term.isTimes() && term.exists(IExpr::isPlus)
+              && !term.exists(f -> f.isPower() && f.exponent().isNegative())) {
+            if (expanded.isNIL()) {
+              expanded = result.copy();
+            }
+            expanded.set(i, F.evalExpand(term));
+          }
+        }
+        return expanded.isPresent() ? engine.evaluate(expanded) : result;
       }
       return togetherPlus(ast, engine);
     } else if (ast.isTimes() || ast.isPower()) {
