@@ -36,7 +36,7 @@
    /; FreeQ({a,s}, t),
     
  LaplaceTransform(f_'(t_), t_, s_) := s*LaplaceTransform(f(t),t,s)-f(0)
-   /; FreeQ(f, t), 
+   /; FreeQ(f, t) && f=!=DiracDelta, 
  LaplaceTransform(f_''(t_), t_, s_) := s^2*LaplaceTransform(f(t),t,s)-s*f(0)-f'(0)
-   /; FreeQ({f,s}, t)
+   /; FreeQ({f,s}, t) && f=!=DiracDelta
  }   

@@ -16,7 +16,7 @@ import com.google.common.base.Supplier;
 class IntRules282 { 
   public static IAST RULES = List( 
 IIntegrate(5641,Integrate(Times(Exp(Times(ArcCot(Times(a_DEFAULT,x_)),n_DEFAULT)),Power(x_,m_)),x_Symbol),
-    Condition(Negate(Subst(Integrate(Times(Power(Subtract(C1,Times(CI,x,Power(a,CN1))),Times(C1D2,n)),Power(Times(Power(x,Plus(m,C2)),Power(Plus(C1,Times(CI,x,Power(a,CN1))),Times(C1D2,n))),CN1)),x),x,Power(x,CN1))),And(FreeQ(list(a,m,n),x),Not(IntegerQ(Times(CI,C1D2,n))),Not(IntegerQ(m))))),
+    Condition(Simp(Dist(Times(CN1,Power(x,m),Power(Power(x,CN1),m)),Subst(Integrate(Times(Power(Subtract(C1,Times(CI,x,Power(a,CN1))),Times(CI,C1D2,n)),Power(Times(Power(x,Plus(m,C2)),Power(Plus(C1,Times(CI,x,Power(a,CN1))),Times(CI,C1D2,n))),CN1)),x),x,Power(x,CN1)),x),x),And(FreeQ(list(a,m,n),x),Not(IntegerQ(Times(CI,C1D2,n))),Not(IntegerQ(m))))),
 IIntegrate(5642,Integrate(Times(Exp(Times(ArcCot(Times(a_DEFAULT,x_)),n_DEFAULT)),u_DEFAULT,Power(Plus(c_,Times(d_DEFAULT,x_)),p_DEFAULT)),x_Symbol),
     Condition(Simp(Dist(Power(d,p),Integrate(Times(u,Power(x,p),Power(Plus(C1,Times(c,Power(Times(d,x),CN1))),p),Exp(Times(n,ArcCot(Times(a,x))))),x),x),x),And(FreeQ(List(a,c,d,n),x),EqQ(Plus(Times(Sqr(a),Sqr(c)),Sqr(d)),C0),Not(IntegerQ(Times(CI,C1D2,n))),IntegerQ(p)))),
 IIntegrate(5643,Integrate(Times(Exp(Times(ArcCot(Times(a_DEFAULT,x_)),n_DEFAULT)),u_DEFAULT,Power(Plus(c_,Times(d_DEFAULT,x_)),p_)),x_Symbol),

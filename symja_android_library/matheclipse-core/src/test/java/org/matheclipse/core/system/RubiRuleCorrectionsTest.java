@@ -1,0 +1,112 @@
+package org.matheclipse.core.system;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Integrals which reach Rubi rules whose text was corrected: a wrong letter, sign or exponent in the
+ * right-hand side, a function name which belongs to a neighbouring rule, or a missing condition.
+ * Each antiderivative was checked by differentiating it numerically.
+ */
+public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
+
+  @Test
+  public void testAlgebraicFactors() {
+    // the piecewise constant factor is (f*x)^m/x^m
+    check("Integrate((f*x)^(1/2)*((3-x^(3/2))/(1+2*x^(3/2)))^(1/3), x)", //
+        "-7/2*(Sqrt(f*x)*((3-x^(3/2))/(1+2*x^(3/2)))^(4/3)*Hypergeometric2F1(4/3,2,7/3,(-\n" //
+            + "2*(3-x^(3/2)))/(1+2*x^(3/2))))/Sqrt(x)");
+    // (d+e*x)^m*(a+b*x+c*x^2)^p with a linear factor of the quadratic: d^(m+IntPart(p))
+    check("Integrate((5+x)^(1/3)/(-10+3*x+x^2)^(5/4), x)", //
+        "(-4*(5+x)^(1/4)*Hypergeometric2F1(-1/4,11/12,3/4,1/7*(2-x)))/(7^(11/12)*(-10+3*x+x^\n" //
+            + "2)^(1/4))");
+    // a linear factor without constant term does not reach the rule which divides by a*e+c*d*x
+    check("Integrate(x*(1+2*x+x^3)/(3*x+x^2)^(3/2), x)", //
+        "-445/12*x/Sqrt(3*x+x^2)-15/4*x^2/Sqrt(3*x+x^2)+x^3/(2*Sqrt(3*x+x^2))+151/8*(Log(\n" //
+            + "1+x/Sqrt(x*(3+x)))-Log(1-x/Sqrt(x*(3+x))))");
+    // x^m*(a1+b1*x^n)^p*(a2+b2*x^n)^p with a2*b1+a1*b2==0
+    check("Integrate(x^3/((-2+x^(3/2))^(1/3)*(3+3/2*x^(3/2))^(1/3)), x)", //
+        "(-(2/3)^(1/3)*x^4*Hypergeometric2F1(4/3,2,7/3,-x^3/((2-x^(3/2))*(2+x^(3/2)))))/((-\n" //
+            + "2+x^(3/2))^(4/3)*(2+x^(3/2))^(4/3))");
+  }
+
+  @Test
+  public void testLogarithmOfSquareRoot() {
+    // Log(d+e*x+f*Sqrt(a+c*x^2)) needs a!=0
+    check("Integrate(Log(2*x+Sqrt(4*x^2)), x)", //
+        "-x+x*Log(2*x+2*Sqrt(x^2))");
+    check("Integrate(x^(3/2)*Log(2*x+Sqrt(4*x^2)), x)", //
+        "-4/25*x^(5/2)+2/5*x^(5/2)*Log(2*x+2*Sqrt(x^2))");
+    check("Integrate(Sqrt(2+6*x)*Erf(Log(1+3*x)), x)", //
+        "2/9*Sqrt(2)*(E^(9/16)*Erf(1/4*(3-4*Log(1+3*x)))+(1+3*x)^(3/2)*Erf(Log(1+3*x)))");
+  }
+
+  @Test
+  public void testInverseHyperbolicCotangent() {
+    check("Integrate(x/((4-x^2)*ArcCoth(x/2)^3), x)", //
+        "-x/(4*ArcCoth(x/2)^2)+Integrate(1/ArcCoth(x/2)^2,x)/4");
+    check("Integrate(x*Sqrt(ArcCoth(x/2))/(4-x^2), x)", //
+        "1/3*x*ArcCoth(x/2)^(3/2)-Integrate(ArcCoth(x/2)^(3/2),x)/3");
+    check("Integrate(1/(Sqrt(3+4*x^2)*ArcCoth(2*x/Sqrt(3+4*x^2))), x)", //
+        "Log(ArcCoth((2*x)/Sqrt(3+4*x^2)))/2");
+    check("Integrate(ArcCoth(2*x/Sqrt(3+4*x^2))^3/Sqrt(3+4*x^2), x)", //
+        "ArcCoth((2*x)/Sqrt(3+4*x^2))^4/8");
+  }
+
+  @Test
+  public void testSecantTrinomials() {
+    check("Integrate(Sin(x)^5*(1+3*Sec(x)^2+2*Sec(x)^4)^2, x)", //
+        "-2*Cos(x)-4/3*Cos(x)^3-Cos(x)^5/5+1/105*(60+84*Cos(x)^2-245*Cos(x)^4-840*Cos(x)^\n" //
+            + "6)*Sec(x)^7");
+    check("Integrate(Cos(x)^5*(1+3*Csc(x)^2+2*Csc(x)^4)^2, x)", //
+        "2*Sin(x)+4/3*Sin(x)^3+Sin(x)^5/5+1/105*Csc(x)^7*(-60-84*Sin(x)^2+245*Sin(x)^4+\n" //
+            + "840*Sin(x)^6)");
+    check("Integrate(Tan(x)^5*(1+3*Sec(x)^2+2*Sec(x)^4)^2, x)", //
+        "-Log(Cos(x))+1/120*(40+48*Cos(x)^2-105*Cos(x)^4-160*Cos(x)^6+60*Cos(x)^8+240*Cos(x)^\n" //
+            + "10)*Sec(x)^12");
+  }
+
+  @Test
+  public void testProductLog() {
+    check("Integrate(ProductLog(1+2*x)/(3+3*ProductLog(1+2*x)), x)", //
+        "x/3+(-1-2*x)/(6*ProductLog(1+2*x))");
+  }
+
+  /** The difference between the derivative of the antiderivative and the integrand at x=7/5. */
+  private void checkDerivative(String integrand) {
+    check("Chop(N(D(Integrate(" + integrand + ", x), x)-(" + integrand + ") /. x->7/5, 30), 10^-12)", //
+        "0");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testDerivativeIsTheIntegrand() {
+    // the exponent of ArcCoth must not depend on x
+    check("Integrate(x*ArcCoth(2*x)^x/(1-4*x^2), x)", //
+        "-Integrate(ArcCoth(2*x)^x/(-1+2*x),x)/4-Integrate(ArcCoth(2*x)^x/(1+2*x),x)/4");
+    // substituted powers of f*x
+    checkDerivative("Sqrt(3*x)*(1+2*x^3)^(1/3)/(5+x^6)");
+    checkDerivative("(3*x)^(1/3)*Sqrt(1+2*x^2)/(3+x^2+x^4)");
+    checkDerivative("(3*x)^(1/3)*Sqrt(1+2*x^2)/(3+x^4)");
+    checkDerivative("x^(1/2)*(1+x^3)^(1/3)*(2+x^3)^(1/4)*(5+7*x^3)");
+    checkDerivative("x^(1/2)*(1+x^2)^(1/3)*(2+x^2)^(1/4)*(5+7*x^2)^2");
+    // exponentials of inverse tangents of a + b*x
+    checkDerivative("(-5-4*x-x^2)^(1/3)*E^ArcTan(2+x)");
+    checkDerivative("(-5-4*x-x^2)^(1/3)*E^ArcCot(2+x)");
+    checkDerivative("(-8/9+2/3*x+x^2)^(1/3)*E^ArcTanh(1/3+x)");
+    checkDerivative("(-8/9+2/3*x+x^2)^(1/3)*E^ArcCoth(1/3+x)");
+    // ArcCot and ArcCoth are different functions
+    checkDerivative("x^3*E^ArcCot(3*x)");
+    checkDerivative("x^(1/3)*E^ArcCot(2*x)");
+    checkDerivative("E^(I/3*ArcCoth(2+3*x))/x^2");
+    checkDerivative("(1+x)^(1/2)*E^ArcCoth(1+3*x)");
+    checkDerivative("(2+I/x)^(1/3)*E^(2*I*ArcTan(2*x))");
+    checkDerivative("ArcCot(2*x)^2*Log(1+2*I*x)/(3+12*x^2)");
+    // trigonometric trinomials
+    checkDerivative("Cos(x)^5*(2+Cot(x)^2+3*Tan(x)^4)^2");
+    checkDerivative("Sin(x)^2/(Cos(x)^(1/3)*Sin(2*x)^(2/3))");
+    checkDerivative("Cos(x)^3/(Sin(x)^(1/3)*Sin(2*x)^(2/3))");
+    checkDerivative("(2+3*Csc(x))^2*(5*(3*Csc(x))^(5/2))^(1/3)");
+    checkDerivative("(6+5*x)^2*Erf(2*Log(1+3*x))");
+  }
+}

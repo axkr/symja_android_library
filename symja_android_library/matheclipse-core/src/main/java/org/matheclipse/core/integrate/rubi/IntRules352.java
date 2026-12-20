@@ -54,6 +54,6 @@ IIntegrate(7058,Integrate(Times(Exp(Plus(a_DEFAULT,Times(b_DEFAULT,x_))),ExpInte
 IIntegrate(7059,Integrate(ExpIntegralEi(Times(Plus(a_DEFAULT,Times(Log(Times(c_DEFAULT,Power(x_,n_DEFAULT))),b_DEFAULT)),d_DEFAULT)),x_Symbol),
     Condition(Subtract(Simp(Times(x,ExpIntegralEi(Times(d,Plus(a,Times(b,Log(Times(c,Power(x,n)))))))),x),Simp(Dist(Times(b,n,Exp(Times(a,d))),Integrate(Times(Power(Times(c,Power(x,n)),Times(b,d)),Power(Plus(a,Times(b,Log(Times(c,Power(x,n))))),CN1)),x),x),x)),FreeQ(List(a,b,c,d,n),x))),
 IIntegrate(7060,Integrate(Times(ExpIntegralEi(Times(Plus(a_DEFAULT,Times(Log(Times(c_DEFAULT,Power(x_,n_DEFAULT))),b_DEFAULT)),d_DEFAULT)),Power(x_,CN1)),x_Symbol),
-    Condition(Simp(Dist(Power(n,CN1),Subst(ExpIntegralEi(Times(d,Plus(a,Times(b,x)))),x,Log(Times(c,Power(x,n)))),x),x),FreeQ(List(a,b,c,d,n),x)))
+    Condition(Simp(Dist(Power(n,CN1),Subst(Integrate(ExpIntegralEi(Times(d,Plus(a,Times(b,x)))),x),x,Log(Times(c,Power(x,n)))),x),x),FreeQ(List(a,b,c,d,n),x)))
   );
 }

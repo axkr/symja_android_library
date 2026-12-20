@@ -36,7 +36,7 @@ IIntegrate(7189,Integrate(Times(Power(x_,m_DEFAULT),Power(Times(c_DEFAULT,Produc
 IIntegrate(7190,Integrate(Power(Plus(d_,Times(d_DEFAULT,ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_))))),CN1),x_Symbol),
     Condition(Simp(Times(Plus(a,Times(b,x)),Power(Times(b,d,ProductLog(Plus(a,Times(b,x)))),CN1)),x),FreeQ(list(a,b,d),x))),
 IIntegrate(7191,Integrate(Times(ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_))),Power(Plus(d_,Times(d_DEFAULT,ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_))))),CN1)),x_Symbol),
-    Condition(Subtract(Simp(Times(d,x),x),Integrate(Power(Plus(d,Times(d,ProductLog(Plus(a,Times(b,x))))),CN1),x)),FreeQ(list(a,b,d),x))),
+    Condition(Subtract(Simp(Times(x,Power(d,CN1)),x),Integrate(Power(Plus(d,Times(d,ProductLog(Plus(a,Times(b,x))))),CN1),x)),FreeQ(list(a,b,d),x))),
 IIntegrate(7192,Integrate(Times(Power(Times(c_DEFAULT,ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_)))),p_),Power(Plus(d_,Times(d_DEFAULT,ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_))))),CN1)),x_Symbol),
     Condition(Subtract(Simp(Times(c,Plus(a,Times(b,x)),Power(Times(c,ProductLog(Plus(a,Times(b,x)))),Plus(p,CN1)),Power(Times(b,d),CN1)),x),Simp(Dist(Times(c,p),Integrate(Times(Power(Times(c,ProductLog(Plus(a,Times(b,x)))),Plus(p,CN1)),Power(Plus(d,Times(d,ProductLog(Plus(a,Times(b,x))))),CN1)),x),x),x)),And(FreeQ(List(a,b,c,d),x),GtQ(p,C0)))),
 IIntegrate(7193,Integrate(Times(Power(ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_))),CN1),Power(Plus(d_,Times(d_DEFAULT,ProductLog(Plus(a_DEFAULT,Times(b_DEFAULT,x_))))),CN1)),x_Symbol),
