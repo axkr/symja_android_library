@@ -4432,7 +4432,9 @@ public class AlgebraUtil {
         // reversed order seems to be a bit faster
         for (int i = n; i >= 0; i--) {
           BigRational coefficient = ps.coefficient(i);
-          seriesData.setCoeff(i, F.fraction(coefficient.numerator(), coefficient.denominator()));
+          // an integer as IInteger: the coefficients are compared structurally
+          seriesData.setCoeff(i,
+              F.fraction(coefficient.numerator(), coefficient.denominator()).normalize());
         }
         return seriesData;
       }

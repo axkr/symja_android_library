@@ -4247,6 +4247,13 @@ public class SeriesFunctions {
         }
         return F.Piecewise(F.list(F.list(function, F.Equal(n, F.C0))), F.C0);
       }
+      if (n.isInteger()) {
+        // the derivatives of Binomial(x, 8) are products 0*ComplexInfinity at the integers
+        IExpr product = ASTSeriesData.replaceFactorialPowers(function, x, x0, engine);
+        if (!product.equals(function)) {
+          return functionCoefficient(ast, product, x, x0, n, engine);
+        }
+      }
 
       if (n.isInteger() && x0.isZero() && function.isPolynomial(x)) {
         // the products and powers of a polynomial are truncated at the degree n, the expanded
@@ -4668,7 +4675,7 @@ public class SeriesFunctions {
           && !expr.last().isFree(x)) {
         return engine.evalQuiet(F.subst(expr.last(), x, x0)).isZero();
       }
-      if (expr.isAST(S.Sum, 3) && x0.isZero()) {
+      if ((expr.isAST(S.Sum, 3) || expr.isAST(S.Product, 3)) && x0.isZero()) {
         // a generating function like Sum(x^(k^2)/(1-x)^k, {k, 0, Infinity})
         return IndexedSumSeries.hasIndexedPower((IAST) expr, x, 0, 0, engine);
       }

@@ -2966,6 +2966,9 @@ public class SpecialFunctions {
             return F.Times(Factorial(F.ZZ(n)), F.Subtract(F.Zeta(F.ZZ(n + 1)), head));
           }
         }
+        if (arg2.isZero() && arg1.isMathematicalIntegerNonNegative()) {
+          return F.CComplexInfinity;
+        }
         if (arg2.isMathematicalIntegerNegative()) {
           IExpr nu = arg1.re();
           if (nu.isReal() && ((IReal) nu).isGT(F.CN1)) {

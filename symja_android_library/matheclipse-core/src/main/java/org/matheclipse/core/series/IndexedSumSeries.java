@@ -1,12 +1,20 @@
 package org.matheclipse.core.series;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import jakarta.annotation.Nullable;
@@ -15,13 +23,16 @@ import jakarta.annotation.Nullable;
  * The power series at <code>x = 0</code> of a sum <code>Sum(f(k, x), {k, a, b})</code> whose
  * terms vanish to an order which grows with <code>k</code>, like the generating functions
  * <code>Sum(x^(k^2)/(1-x)^k, {k, 0, Infinity})</code> or
- * <code>Sum(x^k/(1-x^k), {k, 1, Infinity})</code>.
+ * <code>Sum(E^(x^k/(1-x))-1, {k, 1, Infinity})</code>, and of a product
+ * <code>Product(f(k, x), {k, a, b})</code> whose factors are <code>1</code> up to such an order,
+ * like <code>Product((1-x^k)^2/(1-3*x^k+x^(2*k)), {k, 1, Infinity})</code>.
  *
  * <p>
- * A lower bound of the order of the term is derived from its structure as a minimum of
- * polynomials in <code>k</code>: <code>x^p(k)</code> has the order <code>p(k)</code>, a factor free
- * of <code>x</code> the order <code>0</code>, a power of a unit (an expression which doesn't vanish
- * at <code>x = 0</code> for every <code>k</code>) the order <code>0</code>. Once every polynomial
+ * The summand is split into its value at <code>x = 0</code> and a lower bound of the order of the
+ * remaining terms. The bound is derived from the structure of the summand as a minimum of
+ * polynomials in <code>k</code>: <code>x^p(k)</code> has the order <code>p(k)</code>, a function
+ * which is analytic at the value <code>c</code> of its argument <code>c + u</code> differs from its
+ * value at <code>c</code> by a term of at least the order of <code>u</code>. Once every polynomial
  * exceeds the expansion order <code>n</code> for all larger <code>k</code>, the remaining terms are
  * <code>O(x^(n+1))</code>, so only the terms before are expanded and added.
  */
@@ -34,15 +45,79 @@ public final class IndexedSumSeries {
   private static final long MAX_TERMS = 10000L;
 
   /**
-   * The most leading terms which are added one by one because a factor isn't a unit for them,
-   * like <code>QPochhammer(a, q, k)</code> for <code>k &lt; 0</code>.
+   * The most leading terms which are added one by one because the structure of the term only
+   * determines its order for larger indices, like <code>QPochhammer(a, q, k)</code> for
+   * <code>k &lt; 0</code> or <code>E^(x^k)-1</code> for <code>k == 0</code>.
    */
   private static final long MAX_SHIFT = 8L;
 
   /** The largest distance of the first index beyond the order from the lower summation limit. */
   private static final long MAX_SEARCH = 1L << 20;
 
-  private IndexedSumSeries() {}
+  /** The limit in milliseconds for the closed form of a product of constants. */
+  private static final long PRODUCT_LIMIT = 1000L;
+
+  /**
+   * An expression as the sum of its value at <code>x = 0</code> and of terms whose order is at
+   * least the minimum of <code>bounds</code>, for all indices <code>k</code> from the start index.
+   * If <code>constant</code> isn't <code>0</code>, all bounds are at least <code>1</code>. An empty
+   * list of bounds means that there are no further terms.
+   */
+  private static final class Split {
+    final IExpr constant;
+    final List<IExpr> bounds;
+
+    Split(IExpr constant, List<IExpr> bounds) {
+      this.constant = constant;
+      this.bounds = bounds;
+    }
+
+    /** Lower bounds of the order of the whole expression. */
+    List<IExpr> orderBounds() {
+      if (constant.isZero()) {
+        return bounds;
+      }
+      return single(F.C0);
+    }
+  }
+
+  private final IExpr x;
+  private final ISymbol k;
+  private final int n;
+  private final int direction;
+  private final EvalEngine engine;
+
+  /** The analysis for the index of the enclosing sum or product, <code>null</code> if none. */
+  @Nullable
+  private final IndexedSumSeries outer;
+
+  /** Products of constants whose factors are all known to be nonzero. */
+  private final Set<IExpr> nonZeroProducts = new HashSet<IExpr>();
+
+  /** The splits of the subexpressions which are free of the index. */
+  private final Map<IExpr, Split> indexFreeSplits = new HashMap<IExpr, Split>();
+
+  /** The first index for which the splits have to hold. */
+  private long from;
+
+  /** A condition on a polynomial in the index failed: it may hold from a later index. */
+  private boolean laterIndexMayHold;
+
+  private IndexedSumSeries(IExpr x, ISymbol k, long from, int n, int direction,
+      EvalEngine engine) {
+    this(x, k, from, n, direction, engine, null);
+  }
+
+  private IndexedSumSeries(IExpr x, ISymbol k, long from, int n, int direction, EvalEngine engine,
+      @Nullable IndexedSumSeries outer) {
+    this.x = x;
+    this.k = k;
+    this.from = from;
+    this.n = n;
+    this.direction = direction;
+    this.engine = engine;
+    this.outer = outer;
+  }
 
   /**
    * The series of <code>sum</code> at <code>x0 == 0</code> up to the order <code>n</code>.
@@ -54,10 +129,35 @@ public final class IndexedSumSeries {
   @Nullable
   public static ASTSeriesData sumSeries(IAST sum, IExpr x, IExpr x0, int n, int direction,
       EvalEngine engine) {
-    if (!x0.isZero() || n < 0 || !sum.isAST(S.Sum, 3) || !sum.arg2().isList()) {
+    return indexedSeries(sum, S.Sum, x, x0, n, n, direction, engine);
+  }
+
+  /**
+   * The series of <code>product</code> at <code>x0 == 0</code> up to the order <code>n</code>.
+   *
+   * @param product a <code>Product(f, {k, a, b})</code> with an integer <code>a</code> and an
+   *        integer or infinite <code>b</code>
+   * @return <code>null</code> if the factors aren't <code>1</code> up to an order which grows with
+   *         <code>k</code>
+   */
+  @Nullable
+  public static ASTSeriesData productSeries(IAST product, IExpr x, IExpr x0, int n, int direction,
+      EvalEngine engine) {
+    return indexedSeries(product, S.Product, x, x0, n, n, direction, engine);
+  }
+
+  /**
+   * The series of a sum or product up to the order <code>order</code>, from the series of its terms
+   * up to the order <code>n &gt;= order</code>.
+   */
+  @Nullable
+  private static ASTSeriesData indexedSeries(IAST ast, IBuiltInSymbol head, IExpr x, IExpr x0,
+      int n, int order, int direction, EvalEngine engine) {
+    if (!x0.isZero() || n < 0 || !ast.isAST(head, 3) || !ast.arg2().isList()) {
       return null;
     }
-    IAST iterator = (IAST) sum.arg2();
+    final boolean isSum = head == S.Sum;
+    IAST iterator = (IAST) ast.arg2();
     IExpr index;
     IExpr lower;
     IExpr upper;
@@ -77,18 +177,43 @@ public final class IndexedSumSeries {
     }
     if (lower.isNegativeInfinity() && (upper.isInfinity() || upper.isInteger())) {
       // Sum(f(k), {k, -Infinity, b}) == Sum(f(-k), {k, -b, Infinity}), split at 0 for b == Infinity
-      IExpr reflected = engine.evaluate(F.subst(sum.arg1(), index, F.Negate(index)));
+      // with a new symbol without a value, the index may have one
+      ISymbol j = F.Dummy("k");
+      IExpr reflected = engine.evaluate(F.subst(ast.arg1(), index, F.Negate(j)));
       if (upper.isInteger()) {
-        return sumSeries(F.Sum(reflected, F.list(index, upper.negate(), F.CInfinity)), x, x0, n,
-            direction, engine);
+        return indexedSeries(
+            F.binaryAST2(head, reflected, F.list(j, upper.negate(), F.CInfinity)), head, x, x0, n,
+            order, direction, engine);
       }
+      IAST nonNegativePart = F.binaryAST2(head, ast.arg1(), F.list(index, F.C0, F.CInfinity));
       ASTSeriesData nonNegative =
-          sumSeries(F.Sum(sum.arg1(), F.list(index, F.C0, F.CInfinity)), x, x0, n, direction,
-              engine);
-      ASTSeriesData negative = nonNegative == null ? null
-          : sumSeries(F.Sum(reflected, F.list(index, F.C1, F.CInfinity)), x, x0, n, direction,
-              engine);
-      return negative == null ? null : nonNegative.plusPS(negative);
+          indexedSeries(nonNegativePart, head, x, x0, n, order, direction, engine);
+      if (nonNegative == null) {
+        return null;
+      }
+      IAST negativePart = F.binaryAST2(head, reflected, F.list(j, F.C1, F.CInfinity));
+      if (isSum) {
+        ASTSeriesData negative =
+            indexedSeries(negativePart, head, x, x0, n, order, direction, engine);
+        return negative == null ? null : nonNegative.plusPS(negative);
+      }
+      // the pole of one half lowers the order of the product: the other half is needed to a
+      // higher one
+      int higher = higherOrder(n, nonNegative);
+      ASTSeriesData negative =
+          indexedSeries(negativePart, head, x, x0, higher, higher, direction, engine);
+      if (negative == null) {
+        return null;
+      }
+      higher = higherOrder(n, negative);
+      if (higher > n) {
+        nonNegative =
+            indexedSeries(nonNegativePart, head, x, x0, higher, higher, direction, engine);
+        if (nonNegative == null) {
+          return null;
+        }
+      }
+      return nonNegative.timesPS(negative);
     }
     if (!lower.isInteger()) {
       return null;
@@ -97,33 +222,25 @@ public final class IndexedSumSeries {
     if (!infinite && !upper.isInteger()) {
       return null;
     }
-    long from = lower.toLongDefault();
-    if (from == Long.MIN_VALUE || Math.abs(from) > Integer.MAX_VALUE) {
+    final long first = lower.toLongDefault();
+    if (first == Long.MIN_VALUE || Math.abs(first) > Integer.MAX_VALUE) {
       return null;
     }
-    ISymbol k = (ISymbol) index;
-    IExpr summand = sum.arg1();
-    long start = from;
-    List<IExpr> bounds = lowerBounds(summand, x, k, start, n, direction, engine);
-    if (bounds == null && summand.has(y -> y.isAST(S.QPochhammer, 4) || y.isAST(S.Product), true)) {
-      // a factor like QPochhammer(a, q, k-2) is a unit only where its count isn't negative: the
-      // terms before are added one by one
-      for (long later = from + 1; bounds == null && later <= from + MAX_SHIFT; later++) {
-        engine.checkTimeLimit();
-        start = later;
-        bounds = lowerBounds(summand, x, k, start, n, direction, engine);
-      }
+    // a new symbol without a value: the term is evaluated for a symbolic index
+    ISymbol k = F.Dummy("k");
+    IExpr term = F.subst(ast.arg1(), index, k);
+    IndexedSumSeries analysis = new IndexedSumSeries(x, k, first, n, direction, engine);
+    long stop = analysis.firstTermBeyond(term, isSum);
+    // the terms before the first index where the bounds hold are added one by one
+    for (long later = first + 1; stop == Long.MIN_VALUE && analysis.laterIndexMayHold
+        && later <= first + MAX_SHIFT; later++) {
+      engine.checkTimeLimit();
+      analysis.from = later;
+      analysis.laterIndexMayHold = false;
+      stop = analysis.firstTermBeyond(term, isSum);
     }
-    if (bounds == null) {
+    if (stop == Long.MIN_VALUE) {
       return null;
-    }
-    long stop = start;
-    for (IExpr bound : bounds) {
-      long beyond = firstIndexBeyond(bound, k, start, n + 1, engine);
-      if (beyond == Long.MIN_VALUE) {
-        return null;
-      }
-      stop = Math.max(stop, beyond);
     }
     long last = stop - 1;
     if (!infinite) {
@@ -133,144 +250,454 @@ public final class IndexedSumSeries {
       }
       last = Math.min(last, upperValue);
     }
-    if (last - from + 1 > MAX_TERMS) {
+    if (last - first + 1 > MAX_TERMS) {
       return null;
     }
-    ASTSeriesData result = ASTSeriesData.seriesDataRecursive(F.C0, x, x0, n, direction, engine);
+    ASTSeriesData result =
+        ASTSeriesData.seriesDataRecursive(isSum ? F.C0 : F.C1, x, x0, n, direction, engine);
     if (result == null) {
       return null;
     }
-    for (long i = from; i <= last; i++) {
+    long poleOrders = 0;
+    for (long i = first; i <= last; i++) {
       engine.checkTimeLimit();
-      IExpr term = engine.evaluate(F.subst(summand, k, F.ZZ(i)));
-      if (!term.isSpecialsFree()) {
+      IExpr value = engine.evaluate(F.subst(term, k, F.ZZ(i)));
+      if (!value.isSpecialsFree()) {
         // a term like 1/QPochhammer(x, x, -1) == 1/0
         return null;
       }
-      ASTSeriesData termSeries =
-          ASTSeriesData.seriesDataRecursive(term, x, x0, n, direction, engine);
-      if (termSeries == null) {
+      ASTSeriesData series =
+          ASTSeriesData.seriesDataRecursive(value, x, x0, n, direction, engine);
+      if (series == null) {
         return null;
       }
-      result = result.plusPS(termSeries);
+      if (isSum) {
+        result = result.plusPS(series);
+      } else {
+        poleOrders -= Math.min(series.minExponent(), 0);
+        result = result.timesPS(series);
+      }
+    }
+    if (poleOrders > 0 && n == order) {
+      // the poles of some factors lower the order: the other factors are needed to a higher one
+      return n + poleOrders > Integer.MAX_VALUE / 2 ? null
+          : indexedSeries(ast, head, x, x0, (int) (n + poleOrders), order, direction, engine);
     }
     return result;
   }
 
   /**
-   * Test if the summand of <code>sum</code> has a power of an expression in <code>x</code> (which
-   * is no unit) whose exponent depends on the summation index <code>k</code>, like
-   * <code>x^(k^2)</code> or <code>(1-x^k)^(-1)</code>. The series of such a term depends on the
-   * value of <code>k</code> and can't be computed with a symbolic <code>k</code>.
+   * The order to which a series is needed, whose product with <code>factor</code> is needed to the
+   * order <code>n</code>: larger than <code>n</code> if <code>factor</code> has a pole.
+   */
+  private static int higherOrder(int n, ASTSeriesData factor) {
+    final int leading = Math.floorDiv(factor.minExponent(), factor.puiseuxDenominator());
+    return leading >= 0 ? n : (int) Math.min(n - (long) leading, Integer.MAX_VALUE / 2);
+  }
+
+  /**
+   * Test if the summand of <code>sum</code> (or the factor of a product) has a power of an
+   * expression in <code>x</code> (which is no unit) whose exponent depends on the summation index
+   * <code>k</code>, like <code>x^(k^2)</code> or <code>(1-x^k)^(-1)</code>. The series of such a
+   * term depends on the value of <code>k</code> and can't be computed with a symbolic
+   * <code>k</code>.
    */
   public static boolean hasIndexedPower(IAST sum, IExpr x, int n, int direction,
       EvalEngine engine) {
-    if (!sum.isAST(S.Sum, 3) || !sum.arg2().isList() || ((IAST) sum.arg2()).argSize() < 2) {
+    if (!(sum.isAST(S.Sum, 3) || sum.isAST(S.Product, 3)) || !sum.arg2().isList()
+        || ((IAST) sum.arg2()).argSize() < 2) {
       return false;
     }
-    IExpr k = sum.arg2().first();
-    IExpr summand = sum.arg1();
-    if (!(k instanceof ISymbol) || summand.isFree(x)) {
+    if (!(sum.arg2().first() instanceof ISymbol) || sum.arg1().isFree(x)) {
       return false;
     }
+    // a new symbol without a value: the summand is evaluated for a symbolic index
+    ISymbol k = F.Dummy("k");
+    IExpr summand = F.subst(sum.arg1(), sum.arg2().first(), k);
+    IndexedSumSeries analysis = new IndexedSumSeries(x, k, 0, n, direction, engine);
     return summand.has(y -> {
       if (y.isPower()) {
-        return !y.base().isFree(x) && !y.exponent().isFree(k)
-            && !isUnit(y.base(), x, (ISymbol) k, 0, n, direction, engine);
+        return !y.base().isFree(x) && !y.exponent().isFree(k) && !analysis.isUnit(y.base());
       }
       return y.isAST(S.QPochhammer) && !y.isFree(x) && !y.isFree(k);
     }, true);
   }
 
   /**
-   * Lower bounds of the order of <code>expr</code> at <code>x = 0</code> for all integers
-   * <code>k &gt;= from</code>: the order is at least the minimum of the returned polynomials in
-   * <code>k</code>.
+   * The first index not less than {@link #from} with all following summands
+   * <code>O(x^(n+1))</code>, or all following factors <code>1+O(x^(n+1))</code>.
+   *
+   * @return {@link Long#MIN_VALUE} if it isn't known
+   */
+  private long firstTermBeyond(IExpr term, boolean isSum) {
+    Split split = split(term);
+    if (split == null || !isSum && !split.constant.isOne()) {
+      return Long.MIN_VALUE;
+    }
+    long result = from;
+    for (IExpr bound : isSum ? split.orderBounds() : split.bounds) {
+      long beyond = firstIndexBeyond(bound, n + 1);
+      if (beyond == Long.MIN_VALUE) {
+        return Long.MIN_VALUE;
+      }
+      result = Math.max(result, beyond);
+    }
+    return result;
+  }
+
+  /**
+   * Split <code>expr</code> for all integers <code>k &gt;= from</code>.
    *
    * @return <code>null</code> if no bound is known
    */
   @Nullable
-  private static List<IExpr> lowerBounds(IExpr expr, IExpr x, ISymbol k, long from, int n,
-      int direction, EvalEngine engine) {
+  private Split split(IExpr expr) {
     if (expr.isFree(x)) {
-      return single(F.C0);
+      return new Split(expr, new ArrayList<IExpr>(0));
     }
     if (expr.equals(x)) {
-      return single(F.C1);
+      return new Split(F.C0, single(F.C1));
     }
     if (expr.isFree(k)) {
-      int order = leadingOrder(expr, x, n, direction, engine);
-      return order == Integer.MIN_VALUE ? null : single(F.ZZ(order));
+      if (!indexFreeSplits.containsKey(expr)) {
+        indexFreeSplits.put(expr, splitIndexFree(expr));
+      }
+      return indexFreeSplits.get(expr);
     }
     if (expr.isTimes()) {
-      List<IExpr> result = single(F.C0);
-      for (IExpr factor : (IAST) expr) {
-        List<IExpr> factorBounds = lowerBounds(factor, x, k, from, n, direction, engine);
-        if (factorBounds == null || result.size() * factorBounds.size() > MAX_BOUNDS) {
-          return null;
-        }
-        List<IExpr> sums = new ArrayList<IExpr>(result.size() * factorBounds.size());
-        for (IExpr a : result) {
-          for (IExpr b : factorBounds) {
-            sums.add(engine.evaluate(F.Plus(a, b)));
-          }
-        }
-        result = sums;
-      }
-      return result;
+      return splitTimes((IAST) expr);
     }
     if (expr.isPlus()) {
-      List<IExpr> result = new ArrayList<IExpr>();
-      for (IExpr term : (IAST) expr) {
-        List<IExpr> termBounds = lowerBounds(term, x, k, from, n, direction, engine);
-        if (termBounds == null || result.size() + termBounds.size() > MAX_BOUNDS) {
-          return null;
-        }
-        result.addAll(termBounds);
-      }
-      return result;
+      return splitPlus((IAST) expr);
     }
     if (expr.isPower()) {
-      IExpr base = expr.base();
-      IExpr exponent = expr.exponent();
-      if (!exponent.isFree(x)) {
-        return null;
-      }
-      if (base.equals(x)) {
-        return exponent.isPolynomial(k) ? single(exponent) : null;
-      }
-      if (exponent.isInteger() && exponent.isPositive()) {
-        List<IExpr> baseBounds = lowerBounds(base, x, k, from, n, direction, engine);
-        if (baseBounds == null) {
-          return null;
-        }
-        List<IExpr> result = new ArrayList<IExpr>(baseBounds.size());
-        for (IExpr bound : baseBounds) {
-          result.add(engine.evaluate(F.Times(exponent, bound)));
-        }
-        return result;
-      }
-      return isUnit(base, x, k, from, n, direction, engine) ? single(F.C0) : null;
+      return splitPower(expr.base(), expr.exponent());
     }
-    if ((expr.isAST(S.QPochhammer, 4) || expr.isAST(S.Product, 3))
-        && isUnit(expr, x, k, from, n, direction, engine)) {
-      return single(F.C0);
+    if (expr.isAST1()) {
+      return splitFunction((IAST) expr);
+    }
+    if (expr.isAST(S.Binomial, 3) || expr.isAST(S.Pochhammer, 3)
+        || expr.isAST(S.FactorialPower, 3)) {
+      return splitFactorialPower((IAST) expr);
+    }
+    if (expr.isAST(S.QPochhammer, 4)) {
+      return splitQPochhammer((IAST) expr);
+    }
+    if (expr.isAST(S.Sum, 3) || expr.isAST(S.Product, 3)) {
+      // the arguments of the outer sum are held: a finite sum isn't added yet
+      IExpr value = engine.evaluate(expr);
+      if (value.topHead() != expr.topHead()) {
+        return split(value);
+      }
+    }
+    if (expr.isAST(S.Product, 3)) {
+      return splitProduct((IAST) expr);
     }
     return null;
   }
 
+  /** The split of an expression which is free of the index, from its series. */
+  @Nullable
+  private Split splitIndexFree(IExpr expr) {
+    ASTSeriesData series = ASTSeriesData.seriesDataRecursive(expr, x, F.C0, n, direction, engine);
+    if (series == null || series.puiseuxDenominator() != 1) {
+      return null;
+    }
+    IExpr constant = F.C0;
+    for (int i = series.minExponent(); i < series.truncateOrder(); i++) {
+      IExpr coefficient = series.coefficient(i);
+      if (!coefficient.isZero()) {
+        if (i != 0) {
+          return new Split(constant, single(F.ZZ(i)));
+        }
+        if (!coefficient.isFree(x)) {
+          return new Split(F.C0, single(F.C0));
+        }
+        constant = coefficient;
+      }
+    }
+    // only the computed terms are known to vanish
+    return new Split(constant, single(F.ZZ(series.truncateOrder())));
+  }
+
+  @Nullable
+  private Split splitTimes(IAST times) {
+    IASTAppendable constants = F.TimesAlloc(times.argSize());
+    List<IExpr> constantBounds = new ArrayList<IExpr>();
+    // the factors which vanish at x = 0
+    List<IExpr> zeroBounds = null;
+    for (IExpr factor : times) {
+      Split split = split(factor);
+      if (split == null) {
+        return null;
+      }
+      if (!split.constant.isZero()) {
+        constants.append(split.constant);
+        constantBounds.addAll(split.bounds);
+      } else if (zeroBounds == null) {
+        zeroBounds = split.bounds;
+      } else {
+        List<IExpr> bounds = split.bounds;
+        if (zeroBounds.size() * bounds.size() > MAX_BOUNDS) {
+          zeroBounds = leastBounds(zeroBounds);
+          bounds = leastBounds(bounds);
+          if (zeroBounds.size() * bounds.size() > MAX_BOUNDS) {
+            return null;
+          }
+        }
+        List<IExpr> sums = new ArrayList<IExpr>(zeroBounds.size() * bounds.size());
+        for (IExpr a : zeroBounds) {
+          for (IExpr b : bounds) {
+            sums.add(engine.evaluate(F.Plus(a, b)));
+          }
+        }
+        zeroBounds = sums;
+      }
+    }
+    if (zeroBounds != null) {
+      return new Split(F.C0, zeroBounds);
+    }
+    if (constantBounds.size() > MAX_BOUNDS) {
+      constantBounds = leastBounds(constantBounds);
+      if (constantBounds.size() > MAX_BOUNDS) {
+        return null;
+      }
+    }
+    return new Split(engine.evaluate(constants.oneIdentity1()), constantBounds);
+  }
+
+  @Nullable
+  private Split splitPlus(IAST plus) {
+    IASTAppendable constants = F.PlusAlloc(plus.argSize());
+    List<IExpr> bounds = new ArrayList<IExpr>();
+    for (IExpr term : plus) {
+      Split split = split(term);
+      if (split == null) {
+        return null;
+      }
+      constants.append(split.constant);
+      bounds.addAll(split.bounds);
+      if (bounds.size() >= MAX_BOUNDS) {
+        bounds = leastBounds(bounds);
+        if (bounds.size() >= MAX_BOUNDS) {
+          return null;
+        }
+      }
+    }
+    IExpr constant = engine.evaluate(constants.oneIdentity0());
+    if (!constant.isZero() && !isPositiveOrder(bounds)) {
+      bounds.add(F.C0);
+      constant = F.C0;
+    }
+    return new Split(constant, bounds);
+  }
+
+  @Nullable
+  private Split splitPower(IExpr base, IExpr exponent) {
+    if (!exponent.isFree(x)) {
+      // c^(e+u) == c^e*E^(u*Log(c))
+      if (!base.isFree(x) || !isNonZero(base)) {
+        return null;
+      }
+      Split split = split(exponent);
+      return split == null || !isPositiveOrder(split.bounds) ? null
+          : new Split(engine.evaluate(F.Power(base, split.constant)), split.bounds);
+    }
+    if (base.equals(x)) {
+      return exponent.isPolynomial(k) ? new Split(F.C0, single(exponent)) : null;
+    }
+    Split split = split(base);
+    if (split == null) {
+      return null;
+    }
+    final boolean isNonNegativeInteger = isIntegerPolynomial(exponent) && isAtLeast(exponent, 0);
+    if (!split.constant.isZero()) {
+      return isNonNegativeInteger || isNonZero(split.constant)
+          ? new Split(engine.evaluate(F.Power(split.constant, exponent)), split.bounds)
+          : null;
+    }
+    if (!isNonNegativeInteger) {
+      return null;
+    }
+    List<IExpr> bounds = new ArrayList<IExpr>(split.bounds.size());
+    for (IExpr bound : split.bounds) {
+      bounds.add(engine.evaluate(F.Times(exponent, bound)));
+    }
+    return new Split(F.C0, bounds);
+  }
+
+  /** A function <code>f(c + u)</code> which is analytic at <code>c</code>. */
+  @Nullable
+  private Split splitFunction(IAST function) {
+    if (!function.head().isBuiltInSymbol()) {
+      return null;
+    }
+    final boolean isEntire;
+    switch (((IBuiltInSymbol) function.head()).ordinal()) {
+      case ID.Cos:
+      case ID.Cosh:
+      case ID.Erf:
+      case ID.Erfc:
+      case ID.Erfi:
+      case ID.Sin:
+      case ID.Sinh:
+        isEntire = true;
+        break;
+      case ID.ArcSin:
+      case ID.ArcSinh:
+      case ID.ArcTan:
+      case ID.ArcTanh:
+      case ID.Log:
+      case ID.Sec:
+      case ID.Sech:
+      case ID.Tan:
+      case ID.Tanh:
+        isEntire = false;
+        break;
+      default:
+        return null;
+    }
+    Split split = split(function.arg1());
+    if (split == null || !isPositiveOrder(split.bounds)) {
+      return null;
+    }
+    if (function.isLog() ? !isPositive(split.constant) : !isEntire && !split.constant.isZero()) {
+      return null;
+    }
+    return new Split(engine.evaluate(F.unaryAST1(function.head(), split.constant)), split.bounds);
+  }
+
   /**
-   * Test if every lower bound of the order of <code>expr</code> is at least <code>minimum</code>
-   * for all <code>k &gt;= from</code>.
+   * <code>Binomial(u, m)</code>, <code>Pochhammer(u, m)</code> or
+   * <code>FactorialPower(u, m)</code> for an integer <code>m &gt;= 0</code>: a polynomial in
+   * <code>u</code>.
    */
-  private static boolean positiveFrom(IExpr expr, IExpr x, ISymbol k, long from, int minimum,
-      int n, int direction, EvalEngine engine) {
-    List<IExpr> bounds = lowerBounds(expr, x, k, from, n, direction, engine);
-    if (bounds == null) {
+  @Nullable
+  private Split splitFactorialPower(IAST function) {
+    final IExpr m = function.arg2();
+    if (!m.isFree(x) || !isIntegerPolynomial(m) || !isAtLeast(m, 0)) {
+      return null;
+    }
+    Split split = split(function.arg1());
+    if (split == null || !isPositiveOrder(split.bounds)) {
+      return null;
+    }
+    final IExpr c = split.constant;
+    final boolean vanishes;
+    if (function.isAST(S.Pochhammer)) {
+      // c*(c+1)*...*(c+m-1)
+      vanishes = isIntegerPolynomial(c) && isAtLeast(engine.evaluate(F.Negate(c)), 0)
+          && isAtLeast(engine.evaluate(F.Plus(c, m)), 1);
+    } else {
+      // c*(c-1)*...*(c-m+1)
+      vanishes = isIntegerPolynomial(c) && isAtLeast(c, 0)
+          && isAtLeast(engine.evaluate(F.Subtract(m, c)), 1);
+    }
+    return new Split(
+        vanishes ? F.C0 : engine.evaluate(F.binaryAST2(function.head(), c, m)), split.bounds);
+  }
+
+  /**
+   * <code>QPochhammer(a, q, m) == Product(1 - a*q^i, {i, 0, m-1})</code> if <code>a</code>
+   * vanishes, <code>q</code> doesn't have a pole and the count <code>m</code> isn't negative (then
+   * the q-Pochhammer symbol is the reciprocal of such a product).
+   */
+  @Nullable
+  private Split splitQPochhammer(IAST function) {
+    if (!function.arg3().isFree(x) || !isAtLeast(function.arg3(), 0)) {
+      return null;
+    }
+    Split a = split(function.arg1());
+    if (a == null || !a.constant.isZero() || !isPositiveOrder(a.bounds)) {
+      return null;
+    }
+    Split q = split(function.arg2());
+    if (q == null) {
+      return null;
+    }
+    for (IExpr bound : q.bounds) {
+      if (!isAtLeast(bound, 0)) {
+        return null;
+      }
+    }
+    return new Split(F.C1, a.bounds);
+  }
+
+  /**
+   * <code>Product(f, {j, j0, m})</code> if every factor <code>f</code> is nonzero at
+   * <code>x = 0</code> for <code>j &gt;= j0</code>, <code>m</code> is free of <code>x</code> and
+   * the range isn't negative (<code>m &gt;= j0 - 1</code>).
+   */
+  @Nullable
+  private Split splitProduct(IAST product) {
+    if (!product.arg2().isList3()) {
+      return null;
+    }
+    IAST iterator = (IAST) product.arg2();
+    IExpr index = iterator.arg1();
+    IExpr j0 = iterator.arg2();
+    if (!(index instanceof ISymbol) || index.isBuiltInSymbol() || index.equals(x) || index.equals(k)
+        || !j0.isInteger() || !iterator.arg3().isFree(x)) {
+      return null;
+    }
+    long jFrom = j0.toLongDefault();
+    if (jFrom == Long.MIN_VALUE || !isAtLeast(iterator.arg3(), jFrom - 1)) {
+      return null;
+    }
+    // a new symbol without a value, the index may have one
+    ISymbol j = F.Dummy("j");
+    IndexedSumSeries factorAnalysis =
+        new IndexedSumSeries(x, j, jFrom, n, direction, engine, this);
+    Split factor = factorAnalysis.split(F.subst(product.arg1(), index, j));
+    if (factor == null || factor.constant.isZero()
+        || !factorAnalysis.isNonZero(factor.constant)) {
+      return null;
+    }
+    IExpr constant = F.C1;
+    if (!factor.constant.isOne()) {
+      constant = F.Product(factor.constant, F.list(j, j0, iterator.arg3()));
+      IExpr closedForm = TimeLimits.evaluateOrNil(constant, PRODUCT_LIMIT);
+      if (closedForm.isPresent()) {
+        constant = closedForm;
+      }
+      nonZeroProducts.add(constant);
+    }
+    // the bounds of the factors depend on j
+    return new Split(constant, single(F.C1));
+  }
+
+  /**
+   * Test if <code>u</code> has the order <code>0</code> at <code>x = 0</code> for all integers
+   * <code>k &gt;= from</code>: a nonzero value plus terms which vanish there.
+   */
+  private boolean isUnit(IExpr u) {
+    if (u.isFree(x)) {
       return false;
     }
+    Split split = split(u);
+    return split != null && !split.constant.isZero() && isNonZero(split.constant);
+  }
+
+  /**
+   * The bounds without those which are at least another one for all <code>k &gt;= from</code>: they
+   * don't change the minimum.
+   */
+  private List<IExpr> leastBounds(List<IExpr> bounds) {
+    List<IExpr> result = new ArrayList<IExpr>();
     for (IExpr bound : bounds) {
-      if (!isAtLeastFrom(bound, k, from, minimum, engine)) {
+      engine.checkTimeLimit();
+      if (result.stream().noneMatch(y -> isAtLeastFrom(bound.subtract(y), from, 0))) {
+        result.removeIf(y -> isAtLeastFrom(y.subtract(bound), from, 0));
+        result.add(bound);
+      }
+    }
+    return result;
+  }
+
+  /** Test if every bound is at least <code>1</code> for all <code>k &gt;= from</code>. */
+  private boolean isPositiveOrder(List<IExpr> bounds) {
+    for (IExpr bound : bounds) {
+      if (!isAtLeast(bound, 1)) {
         return false;
       }
     }
@@ -278,111 +705,90 @@ public final class IndexedSumSeries {
   }
 
   /**
-   * Test if <code>u</code> has the order <code>0</code> at <code>x = 0</code> for all integers
-   * <code>k &gt;= from</code>: a nonzero number plus terms which vanish there.
+   * Test if <code>c</code>, which is free of <code>x</code>, is nonzero for all integers
+   * <code>k &gt;= from</code>: it has to be known for a constant which depends on an index, a
+   * constant with other symbols is nonzero for almost all of their values.
    */
-  private static boolean isUnit(IExpr u, IExpr x, ISymbol k, long from, int n, int direction,
-      EvalEngine engine) {
-    if (u.isFree(x)) {
-      return false;
+  private boolean isNonZero(IExpr c) {
+    if (c.isNumber()) {
+      return !c.isZero();
     }
-    if (u.isFree(k)) {
-      return leadingOrder(u, x, n, direction, engine) == 0;
-    }
-    if (u.isAST(S.QPochhammer, 4)) {
-      // Product(1 - a*q^i, {i, 0, m-1}): units if a vanishes, q doesn't have a pole and the count m
-      // isn't negative (then the q-Pochhammer symbol is the reciprocal of such a product)
-      return ((IAST) u).arg3().isFree(x) && isAtLeastFrom(((IAST) u).arg3(), k, from, 0, engine)
-          && positiveFrom(u.first(), x, k, from, 1, n, direction, engine)
-          && positiveFrom(u.second(), x, k, from, 0, n, direction, engine);
-    }
-    if (u.isAST(S.Product, 3)) {
-      return isUnitProduct((IAST) u, x, k, from, n, direction, engine);
-    }
-    if (u.isTimes()) {
-      for (IExpr factor : (IAST) u) {
-        if (!factor.isFree(x) && !isUnit(factor, x, k, from, n, direction, engine)) {
-          return false;
-        }
-      }
+    if (nonZeroProducts.contains(c)) {
       return true;
     }
-    if (u.isPower()) {
-      return u.exponent().isFree(x) && isUnit(u.base(), x, k, from, n, direction, engine);
+    if (c.isFree(k)) {
+      return outer != null ? outer.isNonZero(c) : c.isSpecialsFree() && !c.isPossibleZero(true);
     }
-    if (!u.isPlus()) {
-      return false;
+    if (c.isTimes()) {
+      return ((IAST) c).forAll(this::isNonZero);
     }
-    IExpr constant = F.C0;
-    for (IExpr term : (IAST) u) {
-      if (term.isFree(x)) {
-        if (!term.isNumber()) {
-          return false;
-        }
-        constant = constant.plus(term);
-      } else if (!positiveFrom(term, x, k, from, 1, n, direction, engine)) {
-        return false;
-      }
+    if (c.isPower() && isNonZero(c.base())) {
+      return true;
     }
-    return constant.isNumber() && !constant.isZero();
+    return isPositive(c) || isPositive(engine.evaluate(F.Negate(c)));
   }
 
   /**
-   * Test if <code>Product(f, {j, j0, m})</code> is a unit: every factor <code>f</code> is a unit
-   * for <code>j &gt;= j0</code>, <code>m</code> is free of <code>x</code> and the range isn't
-   * negative (<code>m &gt;= j0 - 1</code>) for the summation indices <code>k &gt;= from</code>.
+   * Test if <code>c</code>, which is free of <code>x</code>, is known to be positive for all
+   * integers <code>k &gt;= from</code>.
    */
-  private static boolean isUnitProduct(IAST product, IExpr x, ISymbol k, long from, int n,
-      int direction, EvalEngine engine) {
-    if (!product.arg2().isList3()) {
-      return false;
+  private boolean isPositive(IExpr c) {
+    if (c.isFree(k)) {
+      return c.isPositiveResult();
     }
-    IAST productIterator = (IAST) product.arg2();
-    IExpr j = productIterator.arg1();
-    IExpr j0 = productIterator.arg2();
-    if (!(j instanceof ISymbol) || j.isBuiltInSymbol() || j.equals(x) || j.equals(k)
-        || !j0.isInteger() || !productIterator.arg3().isFree(x)) {
-      return false;
+    if (c.isTimes() || c.isPlus()) {
+      if (((IAST) c).forAll(this::isPositive)) {
+        return true;
+      }
+    } else if (c.isPower()) {
+      IExpr exponent = c.exponent();
+      if ((exponent.isRealResult() || isIntegerPolynomial(exponent)) && isPositive(c.base())) {
+        return true;
+      }
+    } else if (c.isAST(S.Factorial, 2)) {
+      return isIntegerPolynomial(c.first()) && isAtLeast(c.first(), 0);
     }
-    long jFrom = j0.toLongDefault();
-    return jFrom != Long.MIN_VALUE
-        && isAtLeastFrom(productIterator.arg3(), k, from, jFrom - 1, engine)
-        && isUnit(product.arg1(), x, (ISymbol) j, jFrom, n, direction, engine);
+    return c.isPolynomial(k) && isAtLeast(c, 1);
   }
 
-  /**
-   * The order of the first nonzero term of the series of <code>expr</code> (which is free of the
-   * summation index), or the truncation order of its series if it vanishes up to there.
-   *
-   * @return {@link Integer#MIN_VALUE} if the series isn't a power series
-   */
-  private static int leadingOrder(IExpr expr, IExpr x, int n, int direction, EvalEngine engine) {
-    ASTSeriesData series = ASTSeriesData.seriesDataRecursive(expr, x, F.C0, n, direction, engine);
-    if (series == null || series.puiseuxDenominator() != 1) {
-      return Integer.MIN_VALUE;
+  /** Test if <code>p</code> is a polynomial in the index with integer coefficients. */
+  private boolean isIntegerPolynomial(IExpr p) {
+    if (p.isFree(k)) {
+      return p.isInteger();
     }
-    for (int i = series.minExponent(); i < series.truncateOrder(); i++) {
-      if (!series.coefficient(i).isZero()) {
-        return i;
-      }
+    if (!p.isPolynomial(k)) {
+      return false;
     }
-    // only the computed terms are known to vanish
-    return series.truncateOrder();
+    IExpr coefficients = engine.evaluate(F.CoefficientList(p, k));
+    return coefficients.isList() && ((IAST) coefficients).forAll(IExpr::isInteger);
   }
 
   /**
    * Test if the polynomial <code>p(k) &gt;= minimum</code> for all integers
-   * <code>k &gt;= from</code>: the coefficients of <code>p(from + t) - minimum</code> are
+   * <code>k &gt;= from</code>.
+   */
+  private boolean isAtLeast(IExpr p, long minimum) {
+    if (isAtLeastFrom(p, from, minimum)) {
+      return true;
+    }
+    if (!p.isFree(k)) {
+      laterIndexMayHold = true;
+    }
+    return false;
+  }
+
+  /**
+   * Test if the polynomial <code>p(k) &gt;= minimum</code> for all integers
+   * <code>k &gt;= start</code>: the coefficients of <code>p(start + t) - minimum</code> are
    * nonnegative rational numbers.
    */
-  private static boolean isAtLeastFrom(IExpr p, ISymbol k, long from, long minimum,
-      EvalEngine engine) {
+  private boolean isAtLeastFrom(IExpr p, long start, long minimum) {
     if (p.isFree(k)) {
       return p.isRational() && !p.minus(F.ZZ(minimum)).isNegative();
     }
     ISymbol t = F.Dummy("t");
     IExpr shifted = engine.evaluate(F.Expand(
-        F.Subtract(F.subst(p, k, F.Plus(F.ZZ(from), t)), F.ZZ(minimum))));
+        F.Subtract(F.subst(p, k, F.Plus(F.ZZ(start), t)), F.ZZ(minimum))));
     IExpr coefficients = engine.evaluate(F.CoefficientList(shifted, t));
     if (!coefficients.isList()) {
       return false;
@@ -397,13 +803,12 @@ public final class IndexedSumSeries {
 
   /**
    * The smallest index <code>K &gt;= from</code> with <code>p(k) &gt;= minimum</code> for all
-   * <code>k &gt;= K</code>, as shown by {@link #isAtLeastFrom(IExpr, ISymbol, long, long, EvalEngine)}.
+   * <code>k &gt;= K</code>, as shown by {@link #isAtLeastFrom(IExpr, long, long)}.
    *
    * @return {@link Long#MIN_VALUE} if there is none near <code>from</code>
    */
-  private static long firstIndexBeyond(IExpr p, ISymbol k, long from, long minimum,
-      EvalEngine engine) {
-    if (isAtLeastFrom(p, k, from, minimum, engine)) {
+  private long firstIndexBeyond(IExpr p, long minimum) {
+    if (isAtLeastFrom(p, from, minimum)) {
       return from;
     }
     if (p.isFree(k)) {
@@ -413,7 +818,7 @@ public final class IndexedSumSeries {
     // bisect
     long failing = from;
     long step = 1;
-    while (!isAtLeastFrom(p, k, from + step, minimum, engine)) {
+    while (!isAtLeastFrom(p, from + step, minimum)) {
       engine.checkTimeLimit();
       failing = from + step;
       step *= 2;
@@ -424,7 +829,7 @@ public final class IndexedSumSeries {
     long holding = from + step;
     while (holding - failing > 1) {
       long middle = failing + (holding - failing) / 2;
-      if (isAtLeastFrom(p, k, middle, minimum, engine)) {
+      if (isAtLeastFrom(p, middle, minimum)) {
         holding = middle;
       } else {
         failing = middle;

@@ -43,6 +43,12 @@ import jakarta.annotation.Nullable;
 
 public class ASTSeriesData extends AbstractAST implements Externalizable {
 
+  /**
+   * The largest <code>Abs(m)</code> for which <code>Binomial(u, m)</code> and
+   * <code>FactorialPower(u, m)</code> are expanded as a product.
+   */
+  private static final int MAX_FACTORIAL_POWER = 1000;
+
   private static int actualMinExponent(ASTSeriesData result) {
     int actualMinExp = Config.INVALID_INT;
     for (int i = result.minExponent(); i < result.truncateOrder(); i++) {
@@ -260,11 +266,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
             }
 
             if (k >= innerSeries.truncateOrder()) {
-              IExpr f0 = engine.evalQuiet(F.subst(function, x, x0));
-              ASTSeriesData constSeries =
-                  new ASTSeriesData(x, x0, 0, n, innerSeries.puiseuxDenominator());
-              constSeries.setCoeff(0, f0);
-              return constSeries;
+              return constantArgumentSeries(function, u0, innerSeries, x, x0, n, direction, engine);
             }
 
             if (k > 0) {
@@ -290,12 +292,110 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
                 }
                 return outerSeries.compose(innerSeries);
               }
+              if (hasSquareRootBranchPoints(function.head())) {
+                // the first term of the argument is enough if f(u)-f(u0) is beyond the order n
+                ASTSeriesData series =
+                    constantArgumentSeries(function, u0, innerSeries, x, x0, n, direction, engine);
+                if (series != null
+                    && series.truncateOrder() > (long) n * series.puiseuxDenominator()) {
+                  return series;
+                }
+              }
             }
           }
         }
       }
     }
     return null;
+  }
+
+  /** The limit in milliseconds for the series of a function at a point where it isn't smooth. */
+  private static final long OUTER_SERIES_LIMIT = 4000L;
+
+  /**
+   * The series of <code>f(u)</code>, where <code>u</code> is <code>u0</code> up to the order of its
+   * series <code>inner</code>. If <code>f(y)-f(u0)</code> has the order <code>q</code> at
+   * <code>y = u0</code> and <code>u-u0</code> the order <code>m</code>, this is
+   * <code>f(u0) + O(x^(m*q))</code>: <code>q</code> is <code>1</code> for a differentiable function
+   * and <code>1/2</code> for <code>ArcCos(y)</code> at <code>1</code>.
+   *
+   * @return <code>null</code> if the order isn't known
+   */
+  private static ASTSeriesData constantArgumentSeries(final IAST function, IExpr u0,
+      ASTSeriesData inner, IExpr x, IExpr x0, final int n, final int direction,
+      EvalEngine engine) {
+    final IExpr f0 = engine.evalQuiet(function.setAtCopy(1, u0));
+    if (!f0.isSpecialsFree()) {
+      return null;
+    }
+    final IExpr y = F.Dummy("y");
+    final IAST outer = function.setAtCopy(1, y);
+    final IExpr derivative = engine.evalQuiet(F.subst(engine.evalQuiet(F.D(outer, y)), y, u0));
+    // the order q of f(y)-f(u0)
+    int numerator = 1;
+    int denominator = 1;
+    if (derivative.isDirectedInfinity() && hasSquareRootBranchPoints(function.head())) {
+      denominator = 2;
+    } else if (!derivative.isSpecialsFree() || !derivative.isFree(S.Derivative, true)) {
+      IExpr expansion = TimeLimits.callOrNil(engine,
+          () -> seriesDataRecursive(outer, y, u0, 1, direction, engine),
+          MachineProfile.millis(OUTER_SERIES_LIMIT));
+      if (!(expansion instanceof ASTSeriesData)) {
+        return null;
+      }
+      ASTSeriesData outerSeries = (ASTSeriesData) expansion;
+      if (outerSeries.minExponent() < 0) {
+        return null;
+      }
+      numerator = 0;
+      for (int i = 0; i < outerSeries.truncateOrder(); i++) {
+        IExpr coefficient = outerSeries.coefficient(i);
+        if (!coefficient.isFree(y)) {
+          // a logarithm
+          return null;
+        }
+        if (numerator == 0 && i > 0 && !coefficient.isZero()) {
+          numerator = i;
+        }
+      }
+      denominator = outerSeries.puiseuxDenominator();
+      if (numerator == 0 || numerator > denominator) {
+        // the argument is known up to its order only
+        numerator = Math.min(outerSeries.truncateOrder(), denominator);
+      }
+    }
+    if (numerator < denominator) {
+      // the argument is needed to a higher order
+      long needed = (Math.max(n, 0) + 1L) * denominator / numerator + 1;
+      ASTSeriesData longer = needed > Short.MAX_VALUE ? null
+          : seriesDataRecursive(function.arg1(), x, x0, (int) needed, direction, engine);
+      if (longer != null) {
+        inner = longer;
+      }
+    }
+    int order = 1;
+    while (order < inner.truncateOrder() && inner.coefficient(order).isZero()) {
+      order++;
+    }
+    final int common = ArithmeticUtils.gcd(order * numerator,
+        inner.puiseuxDenominator() * denominator);
+    final int end = order * numerator / common;
+    ASTSeriesData series = new ASTSeriesData(x, x0, f0.isZero() ? end : 0, end,
+        inner.puiseuxDenominator() * denominator / common);
+    if (!f0.isZero()) {
+      series.setCoeff(0, f0);
+    }
+    return series;
+  }
+
+  /**
+   * Test if a function of one argument behaves like a square root at the points where it is finite
+   * and its derivative isn't.
+   */
+  private static boolean hasSquareRootBranchPoints(IExpr head) {
+    return head == S.ArcCos || head == S.ArcCosh || head == S.ArcCsc || head == S.ArcCsch
+        || head == S.ArcSec || head == S.ArcSech || head == S.ArcSin || head == S.ArcSinh
+        || head == S.InverseHaversine || head == S.ProductLog;
   }
 
   public static ASTSeriesData fromCoefficientMap(IExpr x, IExpr x0, final int n,
@@ -1418,6 +1518,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     ASTSeriesData result = null;
     // the end of a product's series and its denominator, from timesSeriesDataRecursive
     final int[] productBound = {Config.INVALID_INT, 0};
+    IExpr quotient = F.NIL;
 
     if (hasIrregularPower(function, x, x0, engine)) {
       // the coefficients would depend on the value of the exponent
@@ -1522,6 +1623,22 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         // the series of the summand depends on the value of the index
         return null;
       }
+    } else if (function.isAST(S.Product, 3) && n >= 0) {
+      // the factors are 1 up to an order growing with the index: only finitely many are needed
+      result = IndexedSumSeries.productSeries((IAST) function, x, x0, n, direction, engine);
+      if (result == null && IndexedSumSeries.hasIndexedPower((IAST) function, x, n, direction,
+          engine)) {
+        // the series of the factor depends on the value of the index
+        return null;
+      }
+    } else if (isFactorialPower(function) && !function.first().isFree(x)) {
+      IExpr product = factorialPowerProduct((IAST) function, engine);
+      if (product.isPresent()) {
+        return seriesDataRecursive(product, x, x0, n, direction, engine);
+      }
+    } else if (function.isAST2() && (quotient =
+        factorialPowerQuotient((IAST) function, x, x0, engine)).isPresent()) {
+      return seriesDataRecursive(quotient, x, x0, n, direction, engine);
     } else if (function.isAST(S.QPochhammer, 3) && n >= 0
         && (result = qPochhammerSeries((IAST) function, x, x0, n, direction, engine)) != null) {
       // the infinite product truncated where its factors are 1 up to the order n
@@ -1598,6 +1715,96 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     }
     return result;
+  }
+
+  /**
+   * <code>true</code> for <code>Binomial(u, m)</code>, <code>FactorialPower(u, m)</code> and
+   * <code>FactorialPower(u, m, h)</code> with an integer <code>m</code>, which are polynomials in
+   * <code>u</code> or their reciprocals.
+   */
+  public static boolean isFactorialPower(IExpr expr) {
+    return (expr.isAST(S.Binomial, 3) || expr.isAST(S.FactorialPower, 3)
+        || expr.isAST(S.FactorialPower, 4)) && expr.second().isInteger();
+  }
+
+  /**
+   * The product <code>u*(u-h)*...*(u-(m-1)*h)</code> for <code>FactorialPower(u, m, h)</code> with
+   * an integer <code>m &gt;= 0</code> and the default <code>h = 1</code>, divided by
+   * <code>m!</code> for <code>Binomial(u, m)</code>. For <code>m &lt; 0</code> it is
+   * <code>1/((u+h)*...*(u-m*h))</code>, and <code>0</code> for the binomial coefficient.
+   *
+   * @param function an expression with {@link #isFactorialPower(IExpr)}
+   * @return {@link F#NIL} if the product has too many factors
+   */
+  public static @AllowNIL IExpr factorialPowerProduct(final IAST function, EvalEngine engine) {
+    final int m = function.arg2().toIntDefault();
+    if (F.isNotPresent(m) || Math.abs(m) > MAX_FACTORIAL_POWER) {
+      return F.NIL;
+    }
+    final boolean isBinomial = function.isAST(S.Binomial);
+    if (isBinomial && m < 0) {
+      return F.C0;
+    }
+    final IExpr u = function.arg1();
+    final IExpr step = function.argSize() == 3 ? function.arg3() : F.C1;
+    final int factors = Math.abs(m);
+    IASTAppendable product = F.TimesAlloc(factors + 1);
+    for (int i = 0; i < factors; i++) {
+      product.append(F.Plus(u, F.Times(F.ZZ(m < 0 ? i + 1 : -i), step)));
+    }
+    if (isBinomial) {
+      product.append(F.Power(AbstractIntegerSym.factorial(m), F.CN1));
+    }
+    IExpr result = product.oneIdentity1();
+    return engine.evaluate(m < 0 ? F.Power(result, F.CN1) : result);
+  }
+
+  /**
+   * <code>Gamma(1+u)/Gamma(1+u-v)</code> for <code>FactorialPower(u, v)</code>, divided by
+   * <code>Gamma(1+v)</code> for <code>Binomial(u, v)</code>, if <code>v</code> depends on
+   * <code>x</code> and <code>1/Gamma(1+u-v)</code> vanishes at <code>x = x0</code>: the derivative
+   * of the function is a product <code>0*ComplexInfinity</code> there.
+   *
+   * @return {@link F#NIL} for other functions or points
+   */
+  public static @AllowNIL IExpr factorialPowerQuotient(final IAST function, IExpr x, IExpr x0,
+      EvalEngine engine) {
+    final boolean isBinomial = function.isAST(S.Binomial, 3);
+    if (!isBinomial && !function.isAST(S.FactorialPower, 3) || function.arg2().isFree(x)
+        || !x0.isSpecialsFree()) {
+      return F.NIL;
+    }
+    final IExpr u = engine.evaluate(F.Plus(F.C1, function.arg1()));
+    final IExpr w = engine.evaluate(F.Subtract(u, function.arg2()));
+    if (!isGammaPole(w, x, x0, engine) || isGammaPole(u, x, x0, engine)) {
+      return F.NIL;
+    }
+    IExpr divisor = F.Gamma(w);
+    if (isBinomial) {
+      divisor = F.Times(divisor, F.Gamma(F.Plus(F.C1, function.arg2())));
+    }
+    return F.Divide(F.Gamma(u), divisor);
+  }
+
+  /** Test if <code>z</code> is <code>0</code> or a negative integer at <code>x = x0</code>. */
+  private static boolean isGammaPole(IExpr z, IExpr x, IExpr x0, EvalEngine engine) {
+    IExpr value = engine.evalQuiet(F.subst(z, x, x0));
+    return value.isInteger() && !value.isPositive();
+  }
+
+  /**
+   * <code>expr</code> with the functions <code>Binomial</code> and <code>FactorialPower</code> of
+   * <code>x</code> as products of linear terms ({@link #factorialPowerProduct(IAST, EvalEngine)})
+   * or quotients of <code>Gamma</code> functions
+   * ({@link #factorialPowerQuotient(IAST, IExpr, IExpr, EvalEngine)}).
+   */
+  public static IExpr replaceFactorialPowers(IExpr expr, IExpr x, IExpr x0, EvalEngine engine) {
+    return engine.evaluate(F.subst(expr, sub -> {
+      if (isFactorialPower(sub)) {
+        return sub.first().isFree(x, true) ? F.NIL : factorialPowerProduct((IAST) sub, engine);
+      }
+      return sub.isAST2() ? factorialPowerQuotient((IAST) sub, x, x0, engine) : F.NIL;
+    }));
   }
 
   /**
@@ -2621,16 +2828,27 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     // as productBound() needs it
     final int fullOrder = n + Math.abs(shift);
     int ni = shift > 0 ? Math.max(n - shift, 0) : fullOrder;
+    final int reducedOrder = ni;
+    boolean useFullOrder = true;
     java.util.List<ASTSeriesData> factors = new java.util.ArrayList<>();
     int maxDen = 1;
     for (int i = 1; i < timesAST.size(); i++) {
       ASTSeriesData arg = seriesDataRecursive(timesAST.get(i), x, x0, ni, direction, engine);
       if (arg == null) {
-        return null;
+        if (ni == reducedOrder) {
+          return null;
+        }
+        // a factor like ArcCos(1-x^9) is only known up to its branch point term
+        useFullOrder = false;
+        ni = reducedOrder;
+        factors.clear();
+        maxDen = 1;
+        i = 0;
+        continue;
       }
       factors.add(arg);
       maxDen = ArithmeticUtils.lcm(maxDen, arg.puiseuxDenominator());
-      if (maxDen != 1 && ni != fullOrder) {
+      if (maxDen != 1 && ni != fullOrder && useFullOrder) {
         // start again with the full order
         ni = fullOrder;
         factors.clear();
@@ -2681,7 +2899,7 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       series = series.shift(indexShift, coefficient, series.truncateOrder() + indexShift);
     }
 
-    if (x0.isZero() && series.puiseuxDenominator() > 1) {
+    if (x0.isZero() && series.puiseuxDenominator() > 1 && useFullOrder) {
       productBound[0] = productBound(timesAST, revalFactors, shift, x, x0, n,
           series.puiseuxDenominator());
       productBound[1] = series.puiseuxDenominator();

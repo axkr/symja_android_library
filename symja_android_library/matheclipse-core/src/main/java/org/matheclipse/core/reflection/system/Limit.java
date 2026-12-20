@@ -6,6 +6,7 @@ import org.matheclipse.core.basic.MachineProfile;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
@@ -1003,6 +1004,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     boolean erfcVarArg;
     /** Gamma-family function or one-argument HarmonicNumber present. */
     boolean gammaOrHarmonic;
+    /**
+     * Binomial(u, m) or FactorialPower(u, m): with an integer m a product of linear terms, with an
+     * m which depends on the variable a quotient of Gamma functions.
+     */
+    boolean factorialPower;
 
     SpecialFunctionFeatures(IExpr expr, ISymbol variable) {
       scan(expr, variable);
@@ -1054,6 +1060,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           case ID.HarmonicNumber:
             if (ast.argSize() == 1) {
               gammaOrHarmonic = true;
+            }
+            break;
+          case ID.Binomial:
+          case ID.FactorialPower:
+            if (ASTSeriesData.isFactorialPower(ast) && !ast.arg1().isFree(variable, true)
+                || ast.isAST2() && !ast.arg2().isFree(variable, true)) {
+              factorialPower = true;
             }
             break;
           default:
@@ -2267,6 +2280,21 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
 
       // one traversal for the four special-function gates below (Ei/Erfc/Gamma-family)
       SpecialFunctionFeatures special = new SpecialFunctionFeatures(function, symbol);
+
+      if (special.factorialPower && isFactorialPowerPoint(function, symbol, limit, engine)) {
+        IExpr leading = limit.isInfinity() || limit.isNegativeInfinity() //
+            ? leadingFactorialPowers(function, symbol, engine)
+            : function;
+        IExpr product = ASTSeriesData.replaceFactorialPowers(leading, symbol, limit, engine);
+        if (!product.equals(function)) {
+          IExpr value =
+              evalLimitQuiet(product, new LimitData(symbol, limit, rule, direction));
+          if (value.isPresent() && value.isFree(S.Limit, true) && isWellFormedLimitValue(value)) {
+            return value;
+          }
+          // the limit may be found for the function itself
+        }
+      }
       // ExpIntegralEi(base + shift), shift -> 0 (Ei(x - E^(-E^x))): the difference
       // Ei(base+shift) - Ei(base) is an unresolved oo - oo, resolved by the same order-2 Taylor
       // as the Gamma differences (Ei'(x) = E^x/x), thesis #64. Ei is not in the Gamma
@@ -6468,6 +6496,61 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return product.isIndeterminate() ? F.NIL : product;
   }
 
+  /**
+   * Test if <code>limit</code> is infinite or a point where the first argument of a function
+   * <code>Binomial</code> or <code>FactorialPower</code> or its difference to the second one is a
+   * number or has a pole: at other points like a symbol <code>a</code> these functions and their
+   * derivatives are regular and needn't be expanded.
+   */
+  private static boolean isFactorialPowerPoint(IExpr function, ISymbol symbol, IExpr limit,
+      EvalEngine engine) {
+    if (!limit.isSpecialsFree()) {
+      return true;
+    }
+    final Predicate<IExpr> isNumberOrPole = y -> {
+      IExpr value = engine.evalQuiet(F.subst(y, symbol, limit));
+      return value.isNumber() || !value.isSpecialsFree();
+    };
+    return function.has(y -> (y.isAST(S.Binomial) || y.isAST(S.FactorialPower)) && y.argSize() >= 2
+        && (isNumberOrPole.test(y.first())
+            || isNumberOrPole.test(F.Subtract(y.first(), y.second()))),
+        true);
+  }
+
+  /**
+   * The factors <code>Binomial(u, m)</code> and <code>FactorialPower(u, m)</code> of a product with
+   * an integer <code>m</code> and a nonconstant polynomial <code>u</code> as <code>u^m/m!</code>
+   * and <code>u^m</code>: the quotient tends to <code>1</code> at infinity, so the limit of the
+   * product doesn't change.
+   */
+  private static IExpr leadingFactorialPowers(IExpr function, ISymbol symbol, EvalEngine engine) {
+    if (!function.isTimes()) {
+      return function;
+    }
+    return engine.evaluate(((IAST) function).map(factor -> {
+      if (ASTSeriesData.isFactorialPower(factor) && factor.first().isPolynomial(symbol)
+          && !factor.first().isFree(symbol, true) && factor.second().isPositive()
+          && (factor.argSize() == 2 || ((IAST) factor).arg3().isFree(symbol, true))) {
+        IExpr power = F.Power(factor.first(), factor.second());
+        return factor.isAST(S.Binomial) ? F.Divide(power, F.Factorial(factor.second())) : power;
+      }
+      return factor;
+    }, 1));
+  }
+
+  /** The product of a factor free of the variable and the limit of the other factors. */
+  private static IExpr timesConstant(IExpr constant, IExpr limit, EvalEngine engine) {
+    if (limit.isInfinity() || limit.isNegativeInfinity()) {
+      if (engine.evaluate(F.Greater(constant, F.C0)).isTrue()) {
+        return limit;
+      }
+      if (engine.evaluate(F.Less(constant, F.C0)).isTrue()) {
+        return limit.isInfinity() ? F.CNInfinity : F.CInfinity;
+      }
+    }
+    return F.Times(constant, limit);
+  }
+
   private static IExpr timesLimit(final IAST timesAST, LimitData data, EvalEngine engine) {
     IAST isFreeResult =
         timesAST.partitionTimes(x -> x.isFree(data.variable(), true), F.C1, F.C1, S.List);
@@ -6479,16 +6562,16 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // Times(freeOfVariable, NIL) later aborts with "unexpected NIL expression"
         return F.NIL;
       }
-      if (limit.isInfinity() || limit.isNegativeInfinity()) {
-        if (engine.evaluate(F.Greater(freeOfVariable, F.C0)).isTrue()) {
-          return limit.isInfinity() ? F.CInfinity : F.CNInfinity;
+      if (limit.isAST(S.ConditionalExpression, 3)) {
+        if (!limit.first().isFree(IExpr::isIndeterminate, true)) {
+          // an unresolved form like Infinity*0 isn't a limit
+          return F.NIL;
         }
-        if (engine.evaluate(F.Less(freeOfVariable, F.C0)).isTrue()) {
-          return limit.isInfinity() ? F.CNInfinity : F.CInfinity;
-        }
+        // the coefficient belongs to the value: 2*x^b tends to ConditionalExpression(Infinity, b>0)
+        return F.ConditionalExpression(timesConstant(freeOfVariable, limit.first(), engine),
+            limit.second());
       }
-
-      return F.Times(freeOfVariable, limit);
+      return timesConstant(freeOfVariable, limit, engine);
     }
     Optional<IExpr[]> parts =
         AlgebraUtil.fractionalPartsTimesPower(timesAST, true, false, true, true, true, true);

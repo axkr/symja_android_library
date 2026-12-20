@@ -9,6 +9,7 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.numerics.functions.BesselOrderDerivative;
@@ -246,6 +247,32 @@ public class Derivative extends AbstractFunctionEvaluator {
           derivativeAST[2].arg1(), derivativeAST[2].arg2(), engine);
       if (orderDerivative.isPresent()) {
         return orderDerivative;
+      }
+    }
+    if (functions.arg1() == S.FactorialPower && derivativeAST[2] == null
+        && (derivativeHead.isAST2() || derivativeHead.isAST3())) {
+      // the form of the derivative depends on the arguments
+      return F.NIL;
+    }
+    if (functions.arg1() == S.FactorialPower && derivativeHead.isAST2()
+        && derivativeAST[2].isAST2()) {
+      IAST arguments = derivativeAST[2];
+      IExpr derived = factorialPowerDerivative(derivativeHead.arg1().toIntDefault(),
+          derivativeHead.arg2().toIntDefault(), arguments, engine);
+      if (derived.isPresent() || arguments.arg1().isExactNumber()
+          && arguments.arg2().isExactNumber()) {
+        // a derivative at a pole of the PolyGamma functions stays
+        return derived;
+      }
+    }
+    if (functions.arg1() == S.FactorialPower && derivativeHead.isAST3()
+        && derivativeAST[2].isAST3() && derivativeHead.arg2().isZero()
+        && derivativeHead.arg3().isZero()) {
+      IExpr derived = steppedFactorialPowerDerivative(
+          derivativeHead.arg1().toIntDefault(), derivativeAST[2], engine);
+      if (derived.isPresent() || derivativeAST[2].forAll(IExpr::isNumber)) {
+        // a derivative at a pole of the PolyGamma functions stays
+        return derived;
       }
     }
     IExpr extremum = maxMinDerivative(derivativeHead, functions.arg1(), derivativeAST[2]);
@@ -539,6 +566,96 @@ public class Derivative extends AbstractFunctionEvaluator {
       Errors.rethrowsInterruptException(ex);
       return F.NIL;
     }
+  }
+
+  /** The most factors of a derivative of <code>FactorialPower(u, m)</code> as a polynomial. */
+  private static final double MAX_FACTORIAL_POWER_FACTORS = 10000.0;
+
+  /**
+   * The derivative <code>Derivative(i, j)[FactorialPower][u, v]</code>. For an integer
+   * <code>v</code> and <code>j == 0</code> the polynomial (or its reciprocal) is differentiated:
+   * the general form with <code>PolyGamma</code> functions is a product
+   * <code>0*ComplexInfinity</code> at the integers where the polynomial vanishes.
+   */
+  private static @AllowNIL IExpr factorialPowerDerivative(int i, int j, IAST arguments,
+      EvalEngine engine) {
+    if (i < 0 || j < 0 || i + j == 0) {
+      return F.NIL;
+    }
+    final IExpr u = arguments.arg1();
+    final IExpr v = arguments.arg2();
+    final ISymbol a = F.Dummy("a");
+    if (j == 0 && v.isInteger()
+        && Math.pow(Math.abs(v.evalf()), i + 1.0) <= MAX_FACTORIAL_POWER_FACTORS) {
+      IExpr product = ASTSeriesData.factorialPowerProduct(F.FactorialPower(a, v), engine);
+      if (product.isPresent()) {
+        return F.subst(engine.evaluate(F.D(product, F.list(a, F.ZZ(i)))), a, u);
+      }
+    }
+    if (i == 0 && j == 1 && u.isInteger() && !u.isNegative() && v.isInteger()
+        && ((IInteger) v).isGT((IInteger) u)) {
+      // u!/Gamma(1+u-v) at a zero: the derivative of 1/Gamma(z) is (-1)^m*m! at z == -m
+      IInteger m = ((IInteger) v).subtract((IInteger) u).subtract(F.C1);
+      return F.Times(m.isEven() ? F.CN1 : F.C1, F.Factorial(m), F.Factorial(u));
+    }
+    final ISymbol b = F.Dummy("b");
+    final IExpr power = F.FactorialPower(a, b);
+    final IExpr order = F.PolyGamma(F.C0, F.Plus(F.C1, a, F.Negate(b)));
+    // the first derivative, the remaining ones by differentiation
+    IExpr derivative = i > 0 //
+        ? F.Times(power, F.Subtract(F.PolyGamma(F.C0, F.Plus(F.C1, a)), order))
+        : F.Times(power, order);
+    final int restA = i > 0 ? i - 1 : 0;
+    final int restB = i > 0 ? j : j - 1;
+    if (restA > 0) {
+      derivative = engine.evaluate(F.D(derivative, F.list(a, F.ZZ(restA))));
+    }
+    if (restB > 0) {
+      derivative = engine.evaluate(F.D(derivative, F.list(b, F.ZZ(restB))));
+    }
+    IExpr result = F.subst(derivative, F.list(F.Rule(a, u), F.Rule(b, v)));
+    if (u.isNumber() && v.isNumber()) {
+      result = engine.evalQuiet(result);
+      return result.isSpecialsFree() ? result : F.NIL;
+    }
+    return result;
+  }
+
+  /**
+   * The derivative of order <code>i</code> of <code>FactorialPower(u, v, h)</code> with respect to
+   * <code>u</code>, from <code>FactorialPower(u, v, h) == h^v*FactorialPower(u/h, v)</code>.
+   */
+  private static @AllowNIL IExpr steppedFactorialPowerDerivative(int i, IAST arguments,
+      EvalEngine engine) {
+    final IExpr v = arguments.arg2();
+    final IExpr h = arguments.arg3();
+    if (i <= 0 || h.isZero()) {
+      return F.NIL;
+    }
+    final ISymbol a = F.Dummy("a");
+    final IExpr power = F.ternaryAST3(S.FactorialPower, a, v, h);
+    if (v.isInteger()
+        && Math.pow(Math.abs(v.evalf()), i + 1.0) <= MAX_FACTORIAL_POWER_FACTORS) {
+      IExpr product = ASTSeriesData.factorialPowerProduct((IAST) power, engine);
+      if (product.isPresent()) {
+        return F.subst(engine.evaluate(F.D(product, F.list(a, F.ZZ(i)))), a,
+            arguments.arg1());
+      }
+    }
+    final IExpr z = F.Plus(F.C1, F.Divide(a, h));
+    IExpr derivative = F.Times(power, F.Power(h, F.CN1),
+        F.Subtract(F.PolyGamma(F.C0, z), F.PolyGamma(F.C0, F.Subtract(z, v))));
+    if (i > 1) {
+      derivative = engine.evaluate(F.D(derivative, F.list(a, F.ZZ(i - 1))));
+    }
+    final IExpr u = arguments.arg1();
+    IExpr result = F.subst(derivative, a, u);
+    if (u.isNumber() && v.isNumber() && h.isNumber()) {
+      // a product 0*ComplexInfinity at a zero of the function
+      result = engine.evalQuiet(result);
+      return result.isSpecialsFree() ? result : F.NIL;
+    }
+    return result;
   }
 
   /**
