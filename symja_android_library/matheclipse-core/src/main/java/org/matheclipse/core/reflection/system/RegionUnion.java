@@ -59,6 +59,7 @@ public class RegionUnion extends AbstractFunctionEvaluator {
     if (regions.isEmpty()) {
       return F.unaryAST1(S.EmptyRegion, F.ZZ(embeddingDimension));
     }
+    BooleanRegions.absorb(regions, true, engine);
     if (regions.size() == 1) {
       return regions.get(0);
     }

@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.AffineFlat;
@@ -91,6 +92,9 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
       combined = concentricBalls(regions);
     }
     if (combined.isNIL()) {
+      combined = touchingBalls(regions, empty, engine);
+    }
+    if (combined.isNIL()) {
       combined = formulaRegions(regions);
     }
     if (combined.isNIL() && apart(regions, engine)) {
@@ -98,6 +102,10 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
     }
     if (combined.isPresent()) {
       return combined;
+    }
+    BooleanRegions.absorb(regions, false, engine);
+    if (regions.size() == 1) {
+      return regions.get(0);
     }
     // nothing here can be written as one shape, so the intersection is carried as what it is:
     // the regions, and the condition a point has to meet to lie in all of them
@@ -371,12 +379,20 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
     java.util.Arrays.fill(lower, Double.NEGATIVE_INFINITY);
     java.util.Arrays.fill(upper, Double.POSITIVE_INFINITY);
     // a box keeps the head it was written with: a Cuboid of the plane stays a Cuboid
-    IExpr head = regions.get(0).head();
+    IExpr head = F.NIL;
+    boolean onlyLines = true;
     for (IExpr region : regions) {
-      if (!region.isAST(S.Rectangle) && !region.isAST(S.Cuboid)) {
+      boolean isBox = region.isAST(S.Rectangle) || region.isAST(S.Cuboid);
+      if (isBox && head.isNIL()) {
+        head = region.head();
+      }
+      onlyLines = onlyLines && region.isAST(S.Line);
+      // the common face or edge of two boxes is a flat box
+      IAST box = isBox ? (IAST) region : RegionPrimitives.axisBox(region);
+      if (box.isNIL()) {
         return F.NIL;
       }
-      IAST corners = RegionPrimitives.boxCorners((IAST) region);
+      IAST corners = RegionPrimitives.boxCorners(box);
       if (corners.isNIL() || corners.arg1().argSize() != embeddingDimension) {
         return F.NIL;
       }
@@ -407,8 +423,15 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
         }
       }
     }
+    if (onlyLines) {
+      return F.NIL;
+    }
+    if (head.isNIL()) {
+      head = embeddingDimension == 2 ? S.Rectangle : S.Cuboid;
+    }
     IASTAppendable lowerCorner = F.ListAlloc(embeddingDimension);
     IASTAppendable upperCorner = F.ListAlloc(embeddingDimension);
+    IASTAppendable edges = F.ListAlloc(embeddingDimension);
     for (int i = 0; i < embeddingDimension; i++) {
       if (lower[i] > upper[i]) {
         // the boxes do not overlap in this coordinate, so they do not overlap at all
@@ -416,8 +439,22 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
       }
       lowerCorner.append(lowerExpr[i]);
       upperCorner.append(upperExpr[i]);
+      if (lower[i] < upper[i]) {
+        edges.append(F.constantArray(F.C0, embeddingDimension).setAtCopy(i + 1,
+            F.Subtract(upperExpr[i], lowerExpr[i])));
+      }
     }
-    return F.binaryAST2(head, lowerCorner, upperCorner);
+    switch (embeddingDimension - edges.argSize()) {
+      case 0:
+        return F.binaryAST2(head, lowerCorner, upperCorner);
+      default:
+        // boxes which only touch have a point, an edge or a face in common
+        if (edges.isEmpty()) {
+          return F.Point(lowerCorner);
+        }
+        return edges.argSize() == 1 ? F.Line(F.list(lowerCorner, upperCorner))
+            : F.binaryAST2(S.Parallelepiped, lowerCorner, edges);
+    }
   }
 
   /** Balls or disks about one centre: the smallest of them lies inside all the others. */
@@ -445,6 +482,39 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
       }
     }
     return smallest;
+  }
+
+  /**
+   * Two balls or disks with exact data which touch each other from outside have one point in
+   * common, and none if they are farther apart.
+   */
+  private static @AllowNIL IExpr touchingBalls(List<IExpr> regions, IExpr empty,
+      EvalEngine engine) {
+    if (regions.size() != 2) {
+      return F.NIL;
+    }
+    IExpr[] centers = new IExpr[2];
+    IExpr[] radii = new IExpr[2];
+    for (int i = 0; i < 2; i++) {
+      IExpr region = regions.get(i);
+      if (!region.isAST(S.Disk) && !region.isAST(S.Ball) || region.argSize() < 1
+          || region.argSize() > 2 || !region.first().isList()) {
+        return F.NIL;
+      }
+      centers[i] = region.first();
+      radii[i] = region.argSize() == 2 ? region.second() : F.C1;
+      if (!radii[i].isNumericFunction() || !centers[i].isNumericFunction(S.List)
+          || region.has(IExpr::isInexactNumber, false)) {
+        return F.NIL;
+      }
+    }
+    IExpr distance = engine.evaluate(F.Norm(F.Subtract(centers[1], centers[0])));
+    IExpr gap = engine.evaluate(F.Subtract(distance, F.Plus(radii[0], radii[1])));
+    if (gap.isZero() && !distance.isZero()) {
+      return engine.evaluate(F.Point(F.Plus(centers[0], F.Times(F.Divide(radii[0], distance),
+          F.Subtract(centers[1], centers[0])))));
+    }
+    return engine.evaluate(F.Greater(gap, F.C0)).isTrue() ? empty : F.NIL;
   }
 
   /**

@@ -3493,4 +3493,62 @@ public class GraphFunctionsTest extends AbstractTestCase {
         "{s}");
   }
 
+  @Test
+  public void testCombinatorsWithoutEdges() {
+    // a graph without edges does not decide the kind of the edges
+    check("EdgeList(GraphUnion(Graph({1,2},{}),Graph({1,2},{1<->2})))", //
+        "{1<->2}");
+    check("EdgeList(GraphUnion(Graph({1},{}),Graph({3,4},{3->4})))", //
+        "{3->4}");
+    check("EdgeList(GraphDisjointUnion(Graph({1,2},{}),Graph({1,2},{1<->2})))", //
+        "{3<->4}");
+    // an undirected edge is the same in both orders
+    check("EdgeList(GraphDifference(Graph({1<->2,2<->3}),Graph({2<->1})))", //
+        "{2<->3}");
+    check("EdgeList(GraphDifference(Graph({1->2,2->3}),Graph({2->1})))", //
+        "{1->2,2->3}");
+  }
+
+  @Test
+  public void testCombinatorsMixedEdges() {
+    // the edges keep their kind, the directed ones come first
+    check("{EdgeList(GraphUnion(Graph({1<->2}),Graph({2->3}))),EdgeList(GraphUnion(Graph({2->3}),Graph({1<->2})))}", //
+        "{{2->3,1<->2},{2->3,1<->2}}");
+    check("EdgeList(GraphIntersection(Graph({1->2,2->1}),Graph({1<->2})))", //
+        "{}");
+    check("EdgeList(GraphDifference(Graph({1<->2,2->1}),Graph({1<->2})))", //
+        "{2->1}");
+    check("EdgeList(GraphDisjointUnion(Graph({1<->2}),Graph({1->2})))", //
+        "{3->4,1<->2}");
+  }
+
+  @Test
+  public void testSmallPathsAndCycles() {
+    check("{EdgeList(CycleGraph(1)),EdgeList(CycleGraph(2)),EdgeList(CycleGraph(3))}", //
+        "{{1<->1},{1<->2,1<->2},{1<->2,1<->3,2<->3}}");
+    check("EdgeList(CycleGraph(4,DirectedEdges->True))", //
+        "{1->2,2->3,3->4,4->1}");
+    check("{VertexList(PathGraph({a})),EdgeList(PathGraph({a})),GraphDiameter(PathGraph({a}))}", //
+        "{{a},{},0}");
+  }
+
+  @Test
+  public void testGraphDifferenceTaggedEdges() {
+    check("EdgeList(GraphDifference(Graph({UndirectedEdge(1,2,\"a\"),UndirectedEdge(1,2,\"b\")}),Graph({UndirectedEdge(1,2,\"a\")})))", //
+        "{1<->2}");
+    check("EdgeList(GraphDifference(Graph({UndirectedEdge(1,2,\"a\")}),Graph({UndirectedEdge(2,1,\"a\")})))", //
+        "{}");
+  }
+
+  @Test
+  public void testIsomorphicMultigraphs() {
+    check("IsomorphicGraphQ(CycleGraph(2),CycleGraph(2))", //
+        "True");
+    check("FindGraphIsomorphism(CycleGraph(2),CycleGraph(2))", //
+        "{<|1->1,2->2|>}");
+    check("IsomorphicGraphQ(Graph({UndirectedEdge(1,2),UndirectedEdge(1,2),UndirectedEdge(2,3)}),Graph({UndirectedEdge(5,6),UndirectedEdge(6,7),UndirectedEdge(6,7)}))", //
+        "True");
+    check("IsomorphicGraphQ(Graph({1->2,1->2,2->3}),Graph({1->2,2->3,2->3}))", //
+        "False");
+  }
 }

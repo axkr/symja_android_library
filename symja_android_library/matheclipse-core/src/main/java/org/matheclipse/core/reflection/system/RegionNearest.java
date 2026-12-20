@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
@@ -46,7 +47,7 @@ public class RegionNearest extends AbstractFunctionEvaluator {
     arg1 = MeshFunctions.normalizeRegion(arg1);
 
     if (arg1.isAST() && p.isList()) {
-      IAST reg = (IAST) arg1;
+      IAST reg = RegionPrimitives.roundForm((IAST) arg1, engine);
       IExpr head = reg.head();
 
       if (head.isBuiltInSymbol()) {
@@ -64,9 +65,16 @@ public class RegionNearest extends AbstractFunctionEvaluator {
           case ID.Rectangle:
           case ID.Cuboid:
             return boxNearest(reg, p, engine);
+          case ID.Parallelogram:
+          case ID.Parallelepiped: {
+            IAST box = RegionPrimitives.axisBox(reg);
+            return box.isPresent() ? boxNearest(box, p, engine) : F.NIL;
+          }
           case ID.Triangle:
           case ID.Polygon:
             return polygonNearest(reg, p, engine);
+          case ID.BooleanRegion:
+            return combinationNearest(reg, p, engine);
           case ID.InfiniteLine:
           case ID.InfinitePlane: {
             AffineFlat flat = AffineFlat.parse(reg, engine);
@@ -195,13 +203,114 @@ public class RegionNearest extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * The point of the sector <code>Disk(c, r, {t1, t2})</code> or the arc
+   * <code>Circle(c, r, {t1, t2})</code> nearest to <code>p</code>. In the directions between the
+   * angles the arc decides; in the other directions the nearest point lies on one of the two radii,
+   * or is one of the two end points of the arc.
+   */
+  private @AllowNIL IExpr sectorNearest(IAST reg, IExpr p, EvalEngine engine,
+      boolean isBoundaryOnly) {
+    RegionPrimitives.DiskSpec spec = RegionPrimitives.parseDisk(reg);
+    if (spec == null || !spec.r1.equals(spec.r2) || !p.isList2()) {
+      return F.NIL;
+    }
+    IExpr member = engine.evaluate(F.RegionMember(reg, p));
+    if (member.isTrue()) {
+      return p;
+    }
+    if (!member.isFalse()) {
+      return F.NIL;
+    }
+    IExpr distance = engine.evaluate(F.Norm(F.Subtract(p, spec.center)));
+    if (!distance.isZero()) {
+      // the sector of the same angles which reaches as far as the point
+      IExpr inDirection = engine.evaluate(F.RegionMember(F.ternaryAST3(S.Disk, spec.center,
+          F.Times(F.C2, distance), F.list(spec.t1, spec.t2)), p));
+      if (inDirection.isTrue()) {
+        return engine.evaluate(F.Plus(spec.center,
+            F.Times(F.Divide(spec.r1, distance), F.Subtract(p, spec.center))));
+      }
+      if (!inDirection.isFalse()) {
+        return F.NIL;
+      }
+    }
+    IAST start = arcPoint(spec, spec.t1, engine);
+    IAST end = arcPoint(spec, spec.t2, engine);
+    return isBoundaryOnly ? pointNearest(F.Point(F.list(start, end)), p, engine)
+        : nearestOnPolyline(F.list(start, spec.center, end), false, p, engine);
+  }
+
+  private static IAST arcPoint(RegionPrimitives.DiskSpec spec, IExpr angle, EvalEngine engine) {
+    return (IAST) engine.evaluate(F.Plus(spec.center,
+        F.list(F.Times(spec.r1, F.Cos(angle)), F.Times(spec.r1, F.Sin(angle)))));
+  }
+
+  /**
+   * The nearest point of a union is the nearest one of the points of its parts. The nearest point
+   * of an intersection is known if the nearest point of a part belongs to all the other parts.
+   */
+  private static @AllowNIL IExpr combinationNearest(IAST reg, IExpr p, EvalEngine engine) {
+    boolean union = BooleanRegions.isJunction(reg, S.Or);
+    if (!union && !BooleanRegions.isJunction(reg, S.And)) {
+      return F.NIL;
+    }
+    IAST parts = (IAST) reg.arg2();
+    IASTAppendable points = F.ListAlloc(parts.argSize());
+    for (IExpr part : parts) {
+      IExpr nearest = engine.evaluate(F.binaryAST2(S.RegionNearest, part, p));
+      if (!nearest.isList()) {
+        if (union) {
+          return F.NIL;
+        }
+        continue;
+      }
+      if (!union && parts.forAll(x -> x == part
+          || engine.evaluate(F.RegionMember(x, nearest)).isTrue())) {
+        return nearest;
+      }
+      points.append(nearest);
+    }
+    return union ? closest(points, p, engine) : F.NIL;
+  }
+
+  /** The point of the list which is closest to <code>p</code>. */
+  private static @AllowNIL IExpr closest(IAST points, IExpr p, EvalEngine engine) {
+    IExpr best = F.NIL;
+    IExpr minimum = F.NIL;
+    for (IExpr point : points) {
+      IExpr distance = engine.evaluate(F.Total(F.Sqr(F.Subtract(p, point))));
+      IExpr less =
+          minimum.isNIL() ? S.True : engine.evaluate(F.Less(distance, minimum));
+      if (less.isTrue()) {
+        minimum = distance;
+        best = point;
+      } else if (!less.isFalse()) {
+        return F.NIL;
+      }
+    }
+    return best;
+  }
+
   private IExpr ballNearest(IAST reg, IExpr p, EvalEngine engine, boolean isBoundaryOnly) {
+    if (reg.argSize() == 3) {
+      return sectorNearest(reg, p, engine, isBoundaryOnly);
+    }
     RegionPrimitives.BallSpec ball = RegionPrimitives.parseBall(reg);
     IExpr c = ball.center;
     IExpr r = ball.radius;
 
     if (r.isList()) {
-      return F.NIL;
+      if (!EllipseBoundary.isEllipse(reg)) {
+        return F.NIL;
+      }
+      if (!isBoundaryOnly) {
+        IExpr inside = engine.evaluate(F.RegionMember(reg, p));
+        if (!inside.isFalse()) {
+          return inside.isTrue() ? p : F.NIL;
+        }
+      }
+      return EllipseBoundary.nearest(reg, p, engine);
     }
 
     if (c.isList() && c.argSize() == ((IAST) p).argSize()) {
@@ -210,13 +319,17 @@ public class RegionNearest extends AbstractFunctionEvaluator {
 
       if (!isBoundaryOnly) {
         IExpr isInside = engine.evaluate(F.LessEqual(dist2, F.Sqr(r)));
-        if (isInside.isTrue()) {
+        if (isInside.isTrue() || dist2.isZero()) {
+          // the center belongs to the region, whatever the radius is
           return p;
         }
       }
 
       if (dist2.isZero()) {
-        return F.NIL;
+        // all points of the circle are nearest, the first axis is chosen
+        return c.argSize() > 0
+            ? engine.evaluate(((IAST) c).setAtCopy(1, F.Plus(c.first(), r)))
+            : F.NIL;
       }
 
       IExpr dist = engine.evaluate(F.Sqrt(dist2));
@@ -265,9 +378,9 @@ public class RegionNearest extends AbstractFunctionEvaluator {
    *        included (a polygon boundary)
    * @param p the point
    * @param engine the evaluation engine
-   * @return the nearest point
+   * @return the nearest point, or {@link F#NIL} if the distances can't be compared
    */
-  private IExpr nearestOnPolyline(IAST pts, boolean closed, IExpr p, EvalEngine engine) {
+  private @AllowNIL IExpr nearestOnPolyline(IAST pts, boolean closed, IExpr p, EvalEngine engine) {
     int n = pts.argSize();
     int segments = closed ? n : n - 1;
     IExpr bestPoint = F.NIL;
@@ -285,23 +398,75 @@ public class RegionNearest extends AbstractFunctionEvaluator {
         if (isLess.isTrue()) {
           minDist2 = dist2;
           bestPoint = proj;
+        } else if (!isLess.isFalse()) {
+          return F.NIL;
         }
       }
     }
     return bestPoint;
   }
 
-  private IExpr polygonNearest(IAST reg, IExpr p, EvalEngine engine) {
+  private @AllowNIL IExpr polygonNearest(IAST reg, IExpr p, EvalEngine engine) {
+    IAST pts = RegionPrimitives.vertices(reg);
+    if (pts.argSize() < 3 || !pts.forAll(v -> v.isList() && v.argSize() == p.argSize()
+        && !v.isListOfLists())) {
+      return F.NIL;
+    }
+    if (p.argSize() == 3) {
+      return planarNearest(reg.head(), pts, p, engine);
+    }
     IExpr isMem = engine.evaluate(F.RegionMember(reg, p));
     if (isMem.isTrue()) {
       return p;
     }
+    return isMem.isFalse() ? nearestOnPolyline(pts, true, p, engine) : F.NIL;
+  }
 
-    IAST pts = RegionPrimitives.vertices(reg);
-    if (pts.argSize() >= 3) {
-      return nearestOnPolyline(pts, true, p, engine);
+  /**
+   * The nearest point of a triangle or polygon which lies in a plane in space: the foot of the
+   * perpendicular if it lies inside, otherwise a point of the boundary.
+   */
+  private @AllowNIL IExpr planarNearest(IExpr head, IAST pts, IExpr p, EvalEngine engine) {
+    IExpr normal = F.NIL;
+    for (int i = 3; i < pts.size() && normal.isNIL(); i++) {
+      IExpr cross = engine.evaluate(F.Cross(F.Subtract(pts.arg2(), pts.arg1()),
+          F.Subtract(pts.get(i), pts.arg1())));
+      if (!cross.isList3()) {
+        return F.NIL;
+      }
+      if (!((IAST) cross).forAll(IExpr::isZero)) {
+        normal = cross;
+      }
     }
-    return F.NIL;
+    if (normal.isPresent()) {
+      IExpr offset = engine.evaluate(F.Divide(F.Dot(F.Subtract(p, pts.arg1()), normal),
+          F.Dot(normal, normal)));
+      IExpr foot = engine.evaluate(F.Subtract(p, F.Times(offset, normal)));
+      // seen along the axis closest to the normal, the polygon stays a polygon
+      int drop = 1;
+      double largest = -1.0;
+      for (int i = 1; i <= 3; i++) {
+        double size = Math.abs(((IAST) normal).get(i).evalfNaN());
+        if (Double.isNaN(size)) {
+          return F.NIL;
+        }
+        if (size > largest) {
+          largest = size;
+          drop = i;
+        }
+      }
+      final int axis = drop;
+      IExpr isMem = foot.isList3() ? engine.evaluate(F.RegionMember(
+          F.unaryAST1(head, pts.map(v -> ((IAST) v).splice(axis))), ((IAST) foot).splice(axis)))
+          : F.NIL;
+      if (isMem.isTrue()) {
+        return foot;
+      }
+      if (!isMem.isFalse()) {
+        return F.NIL;
+      }
+    }
+    return nearestOnPolyline(pts, true, p, engine);
   }
 
   private IExpr closestPointOnSegment(IExpr p, IExpr v, IExpr w, EvalEngine engine) {

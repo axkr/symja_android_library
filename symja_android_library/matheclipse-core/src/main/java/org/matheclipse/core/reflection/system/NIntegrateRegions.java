@@ -6,6 +6,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
+import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -219,7 +220,34 @@ final class NIntegrateRegions {
     if (region.isAST(S.ParametricRegion, 3)) {
       return parametric(call, f, variables, (IAST) region, engine);
     }
+    if ((region.isAST(S.Parallelogram, 3) || region.isAST(S.Parallelepiped, 3))
+        && region.second().argSize() < n) {
+      return flatParallelepiped(call, f, variables, (IAST) region, engine);
+    }
     return null;
+  }
+
+  /**
+   * <code>Parallelepiped(p, {v1, v2, ...})</code> with fewer edges than coordinates, in the
+   * parameters <code>p + u1*v1 + u2*v2 + ...</code> from <code>0</code> to <code>1</code>.
+   */
+  private static List<IAST> flatParallelepiped(IAST call, IExpr f, IAST variables, IAST region,
+      EvalEngine engine) {
+    final int n = variables.argSize();
+    List<IAST> edges = points(region.arg2(), n);
+    if (edges == null || point(region.arg1(), n) == null) {
+      return null;
+    }
+    IASTAppendable sum = F.PlusAlloc(edges.size() + 1);
+    sum.append(region.arg1());
+    IASTAppendable ranges = F.ListAlloc(edges.size());
+    for (IAST edge : edges) {
+      ISymbol u = F.Dummy("u");
+      sum.append(F.Times(u, edge));
+      ranges.append(F.List(u, F.C0, F.C1));
+    }
+    return parametric(call, f, variables,
+        F.binaryAST2(S.ParametricRegion, engine.evaluate(sum), ranges), engine);
   }
 
   /** <code>Rectangle({x1, y1}, {x2, y2})</code>, <code>Cuboid(...)</code> and their defaults. */
@@ -670,6 +698,11 @@ final class NIntegrateRegions {
    */
   private static List<IAST> cellPieces(IAST call, IExpr f, IAST variables, IExpr region,
       EvalEngine engine) {
+    int dimension = RegionDimension.getRegionDimension(RegionPrimitives.unwrapRegion(region));
+    if (dimension >= 0 && dimension < variables.argSize()) {
+      // a curve or surface has no volume: its cells and its condition would both give 0
+      return null;
+    }
     IExpr condition = engine.evalQuiet(F.RegionMember(region, variables));
     if (condition.isAST(S.RegionMember) || condition.isFalse() || condition.isTrue()
         || condition.isFree(x -> variables.contains(x), true)) {

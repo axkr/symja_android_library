@@ -23,7 +23,7 @@ import org.matheclipse.core.interfaces.ISymbol;
  * reference implementation writes <code>RegionIntersection(RegionUnion(a, b), c)</code>:
  * <code>BooleanRegion((#1 || #2) && #3 &, {a, b, c})</code>.
  */
-final class BooleanRegions {
+public final class BooleanRegions {
 
   private BooleanRegions() {}
 
@@ -179,8 +179,28 @@ final class BooleanRegions {
     }
   }
 
+  /**
+   * Remove the regions which make no difference: from a union a part inside of another part, from
+   * an intersection a part which contains another part.
+   */
+  static void absorb(List<IExpr> regions, boolean union, EvalEngine engine) {
+    for (int i = 0; i < regions.size(); i++) {
+      for (int j = 0; j < regions.size(); j++) {
+        if (i == j || isBooleanRegion(regions.get(i)) || isBooleanRegion(regions.get(j))) {
+          continue;
+        }
+        IExpr outer = regions.get(union ? j : i);
+        IExpr inner = regions.get(union ? i : j);
+        if (engine.evalQuiet(F.binaryAST2(S.RegionWithin, outer, inner)).isTrue()) {
+          regions.remove(i--);
+          break;
+        }
+      }
+    }
+  }
+
   /** Whether the region is a <code>BooleanRegion</code> with a pure function over its parts. */
-  static boolean isBooleanRegion(IExpr region) {
+  public static boolean isBooleanRegion(IExpr region) {
     return region.isAST(S.BooleanRegion, 3) && region.second().isList()
         && region.first().isAST(S.Function, 2);
   }
@@ -190,7 +210,7 @@ final class BooleanRegions {
    * (<code>op</code> is <code>And</code>) or for any (<code>Or</code>) of its parts in order - the
    * form which is taken apart when it is combined by the same operation again.
    */
-  static boolean isJunction(IExpr region, ISymbol op) {
+  public static boolean isJunction(IExpr region, ISymbol op) {
     if (!isBooleanRegion(region) || !region.first().first().isAST(op)) {
       return false;
     }

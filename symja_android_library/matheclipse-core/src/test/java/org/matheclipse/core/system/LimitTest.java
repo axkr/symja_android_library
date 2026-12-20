@@ -1827,4 +1827,40 @@ public class LimitTest extends ExprEvaluatorTestCase {
           "True");
     }
   }
+
+  @Test
+  public void testZeroTimesInfinity() {
+    // 1-Cos(2)-2*Sin(1)^2 is zero: the limit was Infinity times such a constant
+    check("N(Limit(((1-Cos(2*(x-1)))/(x-1)^2)*(((x-1)^2+3*(x-1))/((x-1)*((x-1)+3))),x->1))", //
+        "2.0");
+  }
+
+  @Test
+  public void testSaturatedFactors() {
+    // Tanh and Coth of an infinite argument are only a sign (ran without an end)
+    check("Limit((Sqrt(x^2+3*x)-x)*Tanh(x),x->Infinity)", //
+        "3/2");
+    check("Limit((Sqrt(x^2+3*x)-x)*Coth(x),x->Infinity)", //
+        "3/2");
+    check("Limit((Sqrt(x^2-3*x)+x)*Tanh(x)^3,x->-Infinity)", //
+        "-3/2");
+    check("Limit((x+Sqrt(x^2+1))/x*Tanh(x),x->Infinity)", //
+        "2");
+    check("Limit(Tanh(x)*Tanh(1/x)*x,x->Infinity)", //
+        "1");
+    check("Limit(Sin(x)*Tanh(x),x->Infinity)", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testLimitHiddenZeroConstant() {
+    check("Limit((Cos(2)-1+2*Sin(1)^2+3/x)*x,x->Infinity)", //
+        "3");
+    check("Limit((Cos(2)-1+2*Sin(1)^2)*x,x->Infinity)", //
+        "0");
+    check("Limit(x*Cos(2)-x+2*x*Sin(1)^2,x->Infinity)", //
+        "0");
+    check("Limit((Sqrt(2)*Sqrt(3)-Sqrt(5)+1/x)*x,x->Infinity)", //
+        "Infinity");
+  }
 }

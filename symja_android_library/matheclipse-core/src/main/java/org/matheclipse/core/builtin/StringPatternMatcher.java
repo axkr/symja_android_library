@@ -281,7 +281,7 @@ abstract class StringPatternMatcher {
   }
 
   private static boolean needsSearch(IExpr p, boolean inRepeat, Map<ISymbol, Integer> counts) {
-    if (p.isString()) {
+    if (p.isString() || p.isAST(S.Verbatim)) {
       return false;
     }
     if (p.isCondition()) {
@@ -851,6 +851,9 @@ abstract class StringPatternMatcher {
     private Node compile(IExpr p, boolean greedy) {
       if (p.isString()) {
         return literal(p.toString(), greedy);
+      }
+      if (p.isAST(S.Verbatim, 2) && p.first().isString()) {
+        return new LiteralNode(p.first().toString());
       }
       if (p.isAST(S.RegularExpression, 2) && p.first().isString()) {
         return new RegexLeaf(Pattern.compile(p.first().toString(), flags));

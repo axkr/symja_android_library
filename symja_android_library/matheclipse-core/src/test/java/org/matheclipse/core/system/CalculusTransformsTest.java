@@ -342,4 +342,56 @@ public class CalculusTransformsTest extends ExprEvaluatorTestCase {
     check("Solve(Sqrt(x + 2) == x, x, VerifySolutions -> True)", //
         "{{x->2}}");
   }
+
+  @Test
+  public void testFourierTransformLinearity() {
+    check("FourierTransform(a*f(t)+b*g(t),t,w)", //
+        "a*FourierTransform(f(t),t,w)+b*FourierTransform(g(t),t,w)");
+    check("FourierTransform(f(t)+Exp(-t^2),t,w)", //
+        "1/(Sqrt(2)*E^(w^2/4))+FourierTransform(f(t),t,w)");
+    check("FourierTransform(f(t),t,w)", //
+        "FourierTransform(f(t),t,w)");
+    check("FourierTransform(UnitBox(t/4-1),t,w)", //
+        "(2*Sqrt(2)*E^(I*4*w)*Sinc(2*w))/Sqrt(Pi)");
+    check("FourierTransform(UnitBox(-2*t),t,w)", //
+        "Sinc(w/4)/(2*Sqrt(2*Pi))");
+    check("FourierTransform(a*UnitBox(t/3)-5/(t^2+1),t,w)", //
+        "((-5*Pi)/E^Abs(w)+3*a*Sinc(3/2*w))/Sqrt(2*Pi)");
+  }
+
+  @Test
+  public void testFourierTransformDerivative() {
+    check("{FourierTransform(f'(t),t,w),FourierTransform(f''(t),t,w)}", //
+        "{-I*w*FourierTransform(f(t),t,w),-w^2*FourierTransform(f(t),t,w)}");
+    check("InverseFourierTransform(f'(w),w,t)", //
+        "I*t*InverseFourierTransform(f(w),w,t)");
+    check("FourierTransform(UnitBox(a*t),t,w)", //
+        "Sinc(w/(2*a))/(Sqrt(2*Pi)*Abs(a))");
+    check("InverseFourierTransform(FourierTransform(UnitBox(t/3),t,w),w,t)", //
+        "1/2*(Sign(3/2-t)+Sign(3/2+t))");
+  }
+
+  @Test
+  public void testFourierTransformUndefinedFunctionDiracDelta() {
+    check("FourierTransform(f(t)*DiracDelta(t-1),t,w)", //
+        "(E^(I*w)*f(1))/Sqrt(2*Pi)");
+    check("InverseFourierTransform(f(w)*DiracDelta(w-1),w,t)", //
+        "f(1)/(E^(I*t)*Sqrt(2*Pi))");
+  }
+
+  @Test
+  public void testFourierTransformUnitBoxImaginaryFactor() {
+    check("FourierTransform(UnitBox(I*a*t),t,w)", //
+        "FourierTransform(UnitBox(I*a*t),t,w)");
+    check("FourierTransform(UnitBox(a*t),t,w)", //
+        "Sinc(w/(2*a))/(Sqrt(2*Pi)*Abs(a))");
+  }
+
+  @Test
+  public void testFourierTransformPowerTimesSinc() {
+    check("FourierTransform(t*Sinc(t),t,w)", //
+        "(-I*Sqrt(Pi)*(-DiracDelta(1-w)+DiracDelta(1+w)))/Sqrt(2)");
+    check("FourierTransform(t^2*Sinc(t),t,w)", //
+        "(-Sqrt(Pi)*(DiracDelta'(1-w)+DiracDelta'(1+w)))/Sqrt(2)");
+  }
 }

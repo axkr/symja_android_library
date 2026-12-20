@@ -487,6 +487,9 @@ public interface IStringX extends IExpr, IAtomicConstant, IAtomicEvaluate {
       } else {
         return Pattern.quote(str);
       }
+    } else if (partOfRegex.isAST(S.Verbatim, 2) && partOfRegex.first().isString()) {
+      // the string itself, * and @ stand for themselves
+      return Pattern.quote(partOfRegex.first().toString());
     } else if (partOfRegex.isAST(S.PatternTest, 3)
         && knownTestRegex(partOfRegex.second()) != null) {
       // _?DigitQ is one digit, __?LetterQ a run of letters: each character passes the test

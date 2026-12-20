@@ -1,7 +1,15 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
@@ -33,10 +41,19 @@ public class RegionEqual extends AbstractFunctionEvaluator {
       return canonical(ast.arg1(), engine).isPresent() ? S.True : F.NIL;
     }
 
+    if (RegionEmbeddingDimension.getEmbeddingDimension(ast.arg1()) > 0
+        && ast.forAll(region -> region.equals(ast.arg1()))) {
+      return S.True;
+    }
+    if (ast.exists(BooleanRegions::isBooleanRegion)) {
+      return combinationsEqual(ast, engine);
+    }
     IExpr first = canonical(ast.arg1(), engine);
     if (!first.isPresent()) {
       return F.NIL;
     }
+    IASTAppendable conditions = F.ast(S.And, ast.argSize());
+    boolean undecided = false;
     boolean equal = true;
     for (int i = 2; i <= ast.argSize(); i++) {
       IExpr other = canonical(ast.get(i), engine);
@@ -48,10 +65,191 @@ public class RegionEqual extends AbstractFunctionEvaluator {
           // the faces of a solid in space may be triangulated in other ways
           return F.NIL;
         }
-        equal = false;
+        IExpr same =
+            canCoincide(first, other) ? sameNumbers(first, other, engine) : S.False;
+        if (same.isNIL()) {
+          same = sameBall(first, other, engine);
+        }
+        if (same.isNIL()) {
+          undecided = true;
+        } else if (same.isFalse()) {
+          equal = false;
+        } else if (!same.isTrue()) {
+          conditions.append(same);
+        }
       }
     }
-    return equal ? S.True : S.False;
+    if (!equal) {
+      return S.False;
+    }
+    return undecided ? F.NIL : engine.evaluate(conditions);
+  }
+
+  /**
+   * Whether two normal forms with symbols can be the same region for some values. A polygon with
+   * symbols as corners may shrink to a line or a point and a disk to its center, but a circle is
+   * never a disk and a disk is never a polygon.
+   */
+  private static boolean canCoincide(IExpr a, IExpr b) {
+    if (a.head().equals(b.head())
+        || a.isFree(x -> x.isVariable(), false) && b.isFree(x -> x.isVariable(), false)) {
+      return true;
+    }
+    return isStraight(a) && isStraight(b) || a.isAST(S.Point) && isRound(b)
+        || b.isAST(S.Point) && isRound(a);
+  }
+
+  private static boolean isStraight(IExpr region) {
+    return region.isAST(S.Point) || region.isAST(S.Line) || region.isAST(S.Polygon)
+        || region.isAST(S.Interval);
+  }
+
+  private static boolean isRound(IExpr region) {
+    return region.isAST(S.Disk) || region.isAST(S.Circle) || region.isAST(S.Ball)
+        || region.isAST(S.Sphere);
+  }
+
+  /**
+   * Two disks, circles, balls or spheres are the same if their centers and radii are.
+   *
+   * @return the condition for the symbols, or {@link F#NIL} for other regions
+   */
+  private static @AllowNIL IExpr sameBall(IExpr a, IExpr b, EvalEngine engine) {
+    if (!a.isAST2() || !b.isAST2() || !a.head().equals(b.head())
+        || !(a.isAST(S.Disk) || a.isAST(S.Circle) || a.isAST(S.Ball) || a.isAST(S.Sphere))
+        || !a.first().isList() || !b.first().isList()
+        || a.first().argSize() != b.first().argSize()) {
+      return F.NIL;
+    }
+    IAST center = (IAST) a.first();
+    IASTAppendable and = F.ast(S.And, center.argSize() + 1);
+    for (int i = 1; i < center.size(); i++) {
+      and.append(F.Equal(center.get(i), ((IAST) b.first()).get(i)));
+    }
+    and.append(F.Equal(a.second(), b.second()));
+    return engine.evaluate(and);
+  }
+
+  /**
+   * Compare two normal forms number by number, so that the radius <code>1</code> is the radius
+   * <code>1.0</code>.
+   *
+   * @return {@link F#NIL} if a symbol without a value decides
+   */
+  private static @AllowNIL IExpr sameNumbers(IExpr a, IExpr b, EvalEngine engine) {
+    if (a.equals(b)) {
+      return S.True;
+    }
+    if (a.isNumericFunction() && b.isNumericFunction()) {
+      IExpr equal = engine.evaluate(F.Equal(a, b));
+      return equal.isTrue() || equal.isFalse() ? equal : F.NIL;
+    }
+    if (!a.isFree(x -> x.isVariable(), false) || !b.isFree(x -> x.isVariable(), false)) {
+      return F.NIL;
+    }
+    if (!a.isAST() || !b.isAST() || !a.head().equals(b.head()) || a.argSize() != b.argSize()) {
+      return S.False;
+    }
+    for (int i = 1; i <= a.argSize(); i++) {
+      IExpr equal = sameNumbers(a.getAt(i), b.getAt(i), engine);
+      if (!equal.isTrue()) {
+        return equal;
+      }
+    }
+    return S.True;
+  }
+
+  /**
+   * Compare regions of which at least one is a <code>BooleanRegion</code>. They are equal if their
+   * functions are the same Boolean function of the same parts. They are not equal if one of the
+   * corners, centers and outermost points of the parts, or a point halfway between two of those,
+   * belongs to one region and not to the other.
+   */
+  private static @AllowNIL IExpr combinationsEqual(IAST ast, EvalEngine engine) {
+    Map<IExpr, IExpr> variables = new LinkedHashMap<>();
+    IExpr[] functions = new IExpr[ast.argSize()];
+    for (int i = 0; i < functions.length; i++) {
+      IExpr region = ast.get(i + 1);
+      if (!BooleanRegions.isBooleanRegion(region)) {
+        functions[i] = variable(region, variables, engine);
+        continue;
+      }
+      IAST parts = (IAST) region.second();
+      IExpr body = region.first().first();
+      functions[i] = body.replaceAll(x -> {
+        int slot = x.isAST(S.Slot, 2) ? x.first().toIntDefault() : -1;
+        return slot > 0 && slot < parts.size() ? variable(parts.get(slot), variables, engine)
+            : F.NIL;
+      }).orElse(body);
+    }
+    IAST names = F.List(variables.values().toArray(new IExpr[0]));
+    boolean equal = true;
+    for (int i = 1; i < functions.length && equal; i++) {
+      equal = engine.evaluate(F.binaryAST2(S.TautologyQ,
+          F.binaryAST2(S.Equivalent, functions[0], functions[i]), names)).isTrue();
+    }
+    if (equal) {
+      return S.True;
+    }
+    for (IExpr point : samplePoints(variables.keySet(), engine)) {
+      engine.checkTimeLimit();
+      IExpr first = engine.evalQuiet(F.RegionMember(ast.arg1(), point));
+      if (!first.isTrue() && !first.isFalse()) {
+        continue;
+      }
+      for (int i = 2; i < ast.size(); i++) {
+        IExpr other = engine.evalQuiet(F.RegionMember(ast.get(i), point));
+        if (first.isTrue() ? other.isFalse() : other.isTrue()) {
+          return S.False;
+        }
+      }
+    }
+    return F.NIL;
+  }
+
+  /** The Boolean variable which stands for the region. */
+  private static IExpr variable(IExpr region, Map<IExpr, IExpr> variables, EvalEngine engine) {
+    IExpr key = canonical(region, engine).orElse(region);
+    return variables.computeIfAbsent(key, k -> F.Dummy("r" + variables.size()));
+  }
+
+  /** The largest number of points of the parts which are combined to points halfway between two. */
+  private static final int MAX_SAMPLE_POINTS = 40;
+
+  /** Points with numeric coordinates at which regions combined from the parts may differ. */
+  private static Set<IExpr> samplePoints(Set<IExpr> parts, EvalEngine engine) {
+    Set<IExpr> points = new LinkedHashSet<>();
+    for (IExpr part : parts) {
+      if (!part.isAST() || part.argSize() < 1 || !part.first().isList()) {
+        continue;
+      }
+      IAST first = (IAST) part.first();
+      if (first.isListOfLists()) {
+        first.forEach(points::add);
+        continue;
+      }
+      points.add(first);
+      if (part.isAST(S.Cuboid, 3) || part.isAST(S.Rectangle, 3)) {
+        points.add(part.second());
+      } else if (part.argSize() >= 2 && part.second().isNumericFunction()) {
+        for (int i = 1; i < first.size(); i++) {
+          points.add(engine.evaluate(first.setAtCopy(i, F.Plus(first.get(i), part.second()))));
+          points.add(engine.evaluate(first.setAtCopy(i, F.Subtract(first.get(i), part.second()))));
+        }
+      }
+    }
+    points.removeIf(p -> !p.isList() || !((IAST) p).forAll(x -> x.isNumericFunction()));
+    List<IExpr> list = new ArrayList<>(points);
+    int n = Math.min(list.size(), MAX_SAMPLE_POINTS);
+    for (int i = 0; i < n; i++) {
+      for (int j = i + 1; j < n; j++) {
+        if (list.get(i).argSize() == list.get(j).argSize()) {
+          points.add(
+              engine.evaluate(F.Times(F.C1D2, F.Plus(list.get(i), list.get(j)))));
+        }
+      }
+    }
+    return points;
   }
 
   /**
@@ -79,7 +277,12 @@ public class RegionEqual extends AbstractFunctionEvaluator {
       case ID.Point:
         return reg.argSize() == 1 ? F.Point(reg.arg1()) : F.NIL;
       case ID.Interval:
-        return reg;
+        return reg.isAST1() && reg.arg1().isList2()
+            ? segmentForm(reg.arg1().first(), reg.arg1().second(), engine).orElse(reg)
+            : reg;
+      case ID.EmptyRegion:
+      case ID.FullRegion:
+        return reg.isAST1() ? reg : F.NIL;
       case ID.Disk:
       case ID.Ball:
         return ballForm(reg, S.Disk, S.Ball, engine);
@@ -87,9 +290,11 @@ public class RegionEqual extends AbstractFunctionEvaluator {
       case ID.Sphere:
         return ballForm(reg, S.Circle, S.Sphere, engine);
       case ID.Line:
-        return lineForm(reg);
+        return lineForm(reg, engine);
       case ID.Rectangle:
         return rectangleForm(reg, engine);
+      case ID.Cuboid:
+        return cuboidForm(reg, engine);
       case ID.Triangle:
         if (reg.argSize() == 0) {
           return polygonForm(F.list(F.List(F.C0, F.C0), F.List(F.C1, F.C0), F.List(F.C0, F.C1)));
@@ -208,8 +413,12 @@ public class RegionEqual extends AbstractFunctionEvaluator {
    * <code>Disk</code> - and <code>Sphere</code> and <code>Circle</code> - describe the same region,
    * so the two dimensional head is used for both.
    */
-  private static IExpr ballForm(IAST reg, IBuiltInSymbol head2D, IBuiltInSymbol headND,
-      EvalEngine engine) {
+  private static @AllowNIL IExpr ballForm(IAST region, IBuiltInSymbol head2D,
+      IBuiltInSymbol headND, EvalEngine engine) {
+    IAST reg = RegionPrimitives.roundForm(region, engine);
+    if (reg.argSize() > 2) {
+      return sectorForm(reg, engine);
+    }
     IExpr center;
     if (reg.argSize() == 0) {
       center = (reg.head() == S.Disk || reg.head() == S.Circle) ? F.List(F.C0, F.C0)
@@ -223,16 +432,66 @@ public class RegionEqual extends AbstractFunctionEvaluator {
     if (radius.isList()) {
       return F.NIL;
     }
+    if (headND == S.Ball && center.argSize() == 1) {
+      IExpr segment =
+          segmentForm(engine.evaluate(F.Subtract(((IAST) center).arg1(), radius)),
+              engine.evaluate(F.Plus(((IAST) center).arg1(), radius)), engine);
+      if (segment.isPresent()) {
+        return segment;
+      }
+    }
     IBuiltInSymbol head = center.argSize() == 2 ? head2D : headND;
     return F.binaryAST2(head, center, radius);
   }
 
+  /**
+   * A sector or an arc whose angles increase and start between <code>0</code> and
+   * <code>2*Pi</code>.
+   *
+   * @return {@link F#NIL} if the angles aren't real numbers or the radius is a list
+   */
+  private static @AllowNIL IExpr sectorForm(IAST reg, EvalEngine engine) {
+    if (reg.argSize() != 3 || !reg.arg1().isList2() || reg.arg2().isList() || !reg.arg3().isList2()
+        || !reg.arg3().first().isRealResult() || !reg.arg3().second().isRealResult()) {
+      return F.NIL;
+    }
+    IAST angles = RegionPrimitives.orderedAngles((IAST) reg.arg3(), engine);
+    IExpr start = engine.evaluate(F.Mod(angles.arg1(), F.C2Pi));
+    if (engine.evaluate(F.Equal(start, F.C2Pi)).isTrue()) {
+      start = F.C0;
+    }
+    IExpr end = engine.evaluate(F.Plus(start, F.Subtract(angles.arg2(), angles.arg1())));
+    return F.ternaryAST3(reg.head(), reg.arg1(), reg.arg2(), F.list(start, end));
+  }
+
+  /**
+   * The segment from <code>lower</code> to <code>upper</code> on the real line: the normal form of
+   * an interval, a one dimensional box or ball and a line in one dimension.
+   *
+   * @return {@link F#NIL} if the ends are no finite numbers in increasing order
+   */
+  private static @AllowNIL IExpr segmentForm(IExpr lower, IExpr upper, EvalEngine engine) {
+    return lower.isRealResult() && upper.isRealResult() && Double.isFinite(lower.evalfNaN())
+        && Double.isFinite(upper.evalfNaN()) && engine.evaluate(F.Less(lower, upper)).isTrue()
+            ? F.Line(F.list(F.list(lower), F.list(upper)))
+            : F.NIL;
+  }
+
   /** The two end points of a line segment are interchangeable. */
-  private static IExpr lineForm(IAST reg) {
+  private static IExpr lineForm(IAST reg, EvalEngine engine) {
     if (reg.argSize() != 1 || !reg.arg1().isListOfLists()) {
       return F.NIL;
     }
     IAST points = (IAST) reg.arg1();
+    if (points.forAll(x -> x.argSize() == 1)) {
+      // on the real line a polyline covers everything between its outermost points
+      IAST numbers = points.map(x -> x.first());
+      IExpr segment = segmentForm(engine.evaluate(numbers.apply(S.Min)),
+          engine.evaluate(numbers.apply(S.Max)), engine);
+      if (segment.isPresent()) {
+        return segment;
+      }
+    }
     if (points.argSize() != 2) {
       return F.Line(points);
     }
@@ -240,6 +499,29 @@ public class RegionEqual extends AbstractFunctionEvaluator {
       return F.Line(F.list(points.arg2(), points.arg1()));
     }
     return F.Line(points);
+  }
+
+  /**
+   * A cuboid is described by its lower and its upper corner, in the plane it is a rectangle.
+   *
+   * @return {@link F#NIL} if the cuboid isn't known to be extended in every direction
+   */
+  private static @AllowNIL IExpr cuboidForm(IAST reg, EvalEngine engine) {
+    IAST corners = RegionPrimitives.boxCorners(reg);
+    if (corners.isNIL()) {
+      return F.NIL;
+    }
+    IAST lower = (IAST) engine.evaluate(corners.arg1());
+    IAST upper = (IAST) engine.evaluate(corners.arg2());
+    if (lower.argSize() == 1) {
+      return segmentForm(lower.arg1(), upper.arg1(), engine);
+    }
+    if (lower.argSize() == 2) {
+      return rectangleForm(F.binaryAST2(S.Rectangle, lower, upper), engine);
+    }
+    return lower.forAll((x, i) -> engine.evaluate(F.Less(x, upper.get(i))).isTrue(), 1)
+        ? F.binaryAST2(S.Cuboid, lower, upper)
+        : F.NIL;
   }
 
   /** An axis aligned rectangle is the polygon through its four corner points. */

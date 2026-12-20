@@ -91,6 +91,8 @@ public class RegionBounds extends AbstractFunctionEvaluator {
             return torusBounds(reg, engine);
           case ID.Parallelogram:
             return parallelogramBounds(reg, engine);
+          case ID.Parallelepiped:
+            return parallelepipedBounds(reg, engine);
         }
       }
     }
@@ -125,6 +127,31 @@ public class RegionBounds extends AbstractFunctionEvaluator {
         F.List(F.Subtract(c.arg1(), outer), F.Plus(c.arg1(), outer)), //
         F.List(F.Subtract(c.arg2(), outer), F.Plus(c.arg2(), outer)), //
         F.List(F.Subtract(c.arg3(), spec.minor), F.Plus(c.arg3(), spec.minor))));
+  }
+
+  /** In every coordinate the negative edges reach down and the positive edges reach up. */
+  private static @AllowNIL IExpr parallelepipedBounds(IAST reg, EvalEngine engine) {
+    RegionPrimitives.ParallelogramSpec spec = RegionPrimitives.parseParallelepiped(reg);
+    if (spec == null) {
+      return F.NIL;
+    }
+    int dimension = spec.base.argSize();
+    IASTAppendable bounds = F.ListAlloc(dimension);
+    for (int i = 1; i <= dimension; i++) {
+      IASTAppendable lower = F.PlusAlloc(spec.vectors.argSize() + 1);
+      IASTAppendable upper = F.PlusAlloc(spec.vectors.argSize() + 1);
+      lower.append(spec.base.getAt(i));
+      upper.append(spec.base.getAt(i));
+      for (IExpr vector : spec.vectors) {
+        if (vector.argSize() != dimension) {
+          return F.NIL;
+        }
+        lower.append(F.Min(F.C0, vector.getAt(i)));
+        upper.append(F.Max(F.C0, vector.getAt(i)));
+      }
+      bounds.append(F.list(lower, upper));
+    }
+    return engine.evaluate(bounds);
   }
 
   /** The bounding box of the four corner points of the parallelogram. */

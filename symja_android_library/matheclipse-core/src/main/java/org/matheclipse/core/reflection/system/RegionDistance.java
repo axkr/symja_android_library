@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.AffineFlat;
@@ -8,6 +9,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 
@@ -35,7 +37,7 @@ public class RegionDistance extends AbstractFunctionEvaluator {
     }
 
     if (arg1.isAST()) {
-      IAST reg = (IAST) arg1;
+      IAST reg = RegionPrimitives.roundForm((IAST) arg1, engine);
       IExpr head = reg.head();
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
@@ -44,15 +46,37 @@ public class RegionDistance extends AbstractFunctionEvaluator {
           case ID.Line:
             return lineDistance(reg, p, engine);
           case ID.Circle:
-          case ID.Sphere:
           case ID.Disk:
+            if (reg.argSize() == 3) {
+              return nearestDistance(reg, p, engine);
+            }
+            return SignedRegionDistance.ballDistance(reg, p, engine, false);
+          case ID.Sphere:
           case ID.Ball:
             return SignedRegionDistance.ballDistance(reg, p, engine, false);
           case ID.Rectangle:
           case ID.Cuboid:
             return SignedRegionDistance.boxDistance(reg, p, engine, false);
-          case ID.Triangle:
-            return SignedRegionDistance.triangleDistance(reg, p, engine, false);
+          case ID.Parallelogram:
+          case ID.Parallelepiped: {
+            IAST box = RegionPrimitives.axisBox(reg);
+            return box.isPresent() ? SignedRegionDistance.boxDistance(box, p, engine, false)
+                : F.NIL;
+          }
+          case ID.Triangle: {
+            IAST corners = RegionPrimitives.vertices(reg);
+            if (corners.argSize() == 3 && p.isList2()
+                && RegionPrimitives.isFlatTriangle(corners, engine)) {
+              return lineDistance(F.Line(corners.appendClone(corners.arg1())), p, engine);
+            }
+            return nearestDistance(reg, p, engine);
+          }
+          case ID.Polygon:
+            return nearestDistance(reg, p, engine);
+          case ID.EmptyRegion:
+            return reg.isAST1() ? F.CInfinity : F.NIL;
+          case ID.BooleanRegion:
+            return unionDistance(reg, p, engine);
           case ID.HalfSpace:
             return halfSpaceDistance(reg, p, engine);
           case ID.StadiumShape:
@@ -67,6 +91,29 @@ public class RegionDistance extends AbstractFunctionEvaluator {
       }
     }
     return F.NIL;
+  }
+
+  /** The distance to the point which <code>RegionNearest</code> finds. */
+  private static @AllowNIL IExpr nearestDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IExpr nearest = engine.evaluate(F.binaryAST2(S.RegionNearest, reg, p));
+    return nearest.isList() ? engine.evaluate(F.Norm(F.Subtract(p, nearest))) : F.NIL;
+  }
+
+  /** The distance to a union of regions is the smallest distance to one of them. */
+  private static @AllowNIL IExpr unionDistance(IAST reg, IExpr p, EvalEngine engine) {
+    if (!BooleanRegions.isJunction(reg, S.Or)) {
+      return nearestDistance(reg, p, engine);
+    }
+    IAST regions = (IAST) reg.arg2();
+    IASTAppendable min = F.ast(S.Min, regions.argSize());
+    for (IExpr region : regions) {
+      IExpr distance = engine.evaluate(F.binaryAST2(S.RegionDistance, region, p));
+      if (distance.has(S.RegionDistance)) {
+        return F.NIL;
+      }
+      min.append(distance);
+    }
+    return engine.evaluate(min);
   }
 
   /**

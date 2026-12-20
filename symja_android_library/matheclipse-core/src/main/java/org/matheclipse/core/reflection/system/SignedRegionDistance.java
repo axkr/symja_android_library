@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.RegionPrimitives;
@@ -22,22 +23,73 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
     IExpr arg1 = RegionPrimitives.unwrapRegion(ast.arg1());
     IExpr p = ast.arg2();
     if (arg1.isAST()) {
-      IAST reg = (IAST) arg1;
+      IAST reg = RegionPrimitives.roundForm((IAST) arg1, engine);
       IExpr head = reg.head();
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.Disk:
+            if (reg.argSize() == 3) {
+              return sectorDistance(reg, p, engine);
+            }
+            return ballDistance(reg, p, engine, true);
           case ID.Ball:
             return ballDistance(reg, p, engine, true);
           case ID.Rectangle:
           case ID.Cuboid:
             return boxDistance(reg, p, engine, true);
           case ID.Triangle:
-            return triangleDistance(reg, p, engine, true);
+            return p.isList2() ? triangleDistance(reg, p, engine)
+                : thinDistance(reg, p, engine);
+          case ID.Polygon:
+            return p.isList2() ? polygonDistance(reg, p, engine)
+                : thinDistance(reg, p, engine);
         }
       }
+      return thinDistance(reg, p, engine);
     }
     return F.NIL;
+  }
+
+  /**
+   * A region without inner points, like a circle or a triangle in space, has the ordinary
+   * distance.
+   */
+  private static @AllowNIL IExpr thinDistance(IAST reg, IExpr p, EvalEngine engine) {
+    int dimension = RegionEmbeddingDimension.getEmbeddingDimension(reg);
+    if (!reg.isAST(S.EmptyRegion, 2)) {
+      int regionDimension = RegionDimension.getRegionDimension(reg);
+      if (dimension < 1 || regionDimension < 0 || regionDimension >= dimension) {
+        return F.NIL;
+      }
+    }
+    IExpr distance = engine.evaluate(F.binaryAST2(S.RegionDistance, reg, p));
+    return distance.has(S.RegionDistance) ? F.NIL : distance;
+  }
+
+  /**
+   * The distance to the boundary of a sector, the arc and the two radii at its ends, negative
+   * inside.
+   */
+  private static @AllowNIL IExpr sectorDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IExpr inside = engine.evaluate(F.RegionMember(reg, p));
+    if (inside.isFalse()) {
+      IExpr distance = engine.evaluate(F.binaryAST2(S.RegionDistance, reg, p));
+      return distance.has(S.RegionDistance) ? F.NIL : distance;
+    }
+    RegionPrimitives.DiskSpec spec = RegionPrimitives.parseDisk(reg);
+    if (!inside.isTrue() || spec == null || !spec.r1.equals(spec.r2)
+        || !engine.evaluate(F.Less(F.Subtract(spec.t2, spec.t1), F.C2Pi)).isTrue()) {
+      return F.NIL;
+    }
+    IExpr center = spec.center;
+    IExpr r = spec.r1;
+    IExpr arc = F.Subtract(r, F.Norm(F.Subtract(p, center)));
+    IExpr start = engine.evaluate(F.Plus(center,
+        F.list(F.Times(r, F.Cos(spec.t1)), F.Times(r, F.Sin(spec.t1)))));
+    IExpr end = engine.evaluate(F.Plus(center,
+        F.list(F.Times(r, F.Cos(spec.t2)), F.Times(r, F.Sin(spec.t2)))));
+    return engine.evaluate(F.Negate(F.Min(arc, distanceToSegment(p, center, start, engine),
+        distanceToSegment(p, center, end, engine))));
   }
 
   public static IExpr ballDistance(IAST reg, IExpr p, EvalEngine engine, boolean signed) {
@@ -45,6 +97,19 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
     RegionPrimitives.BallSpec ball = RegionPrimitives.parseBall(reg);
     IExpr c = ball.center;
     IExpr r = ball.radius;
+    if (r.isList()) {
+      boolean boundary = head == S.Circle || head == S.Sphere;
+      IExpr inside = boundary ? S.False : engine.evaluate(F.RegionMember(reg, p));
+      if (inside.isTrue() && !signed) {
+        return F.C0;
+      }
+      if (!EllipseBoundary.isEllipse(reg) || !inside.isTrue() && !inside.isFalse()) {
+        return F.NIL;
+      }
+      IExpr distance = EllipseBoundary.distance(reg, p, engine);
+      return inside.isTrue() && distance.isPresent() ? engine.evaluate(F.Negate(distance))
+          : distance;
+    }
     if (c.isList()) {
       IExpr dist = engine.evaluate(F.Norm(F.Subtract(p, c)));
       if (head == S.Circle || head == S.Sphere) {
@@ -121,12 +186,31 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
-  public static IExpr triangleDistance(IAST reg, IExpr p, EvalEngine engine, boolean signed) {
+  /** The distance to the boundary of a polygon in the plane, negative inside. */
+  private static @AllowNIL IExpr polygonDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IAST pts = RegionPrimitives.vertices(reg);
+    if (pts.argSize() < 3 || !p.isList2() || !pts.forAll(v -> v.isList2() && !v.isListOfLists())) {
+      return F.NIL;
+    }
+    IExpr inside = engine.evaluate(F.RegionMember(reg, p));
+    if (!inside.isTrue() && !inside.isFalse()) {
+      return F.NIL;
+    }
+    IExpr distance =
+        engine.evaluate(F.binaryAST2(S.RegionDistance, F.Line(pts.appendClone(pts.arg1())), p));
+    if (distance.has(S.RegionDistance)) {
+      return F.NIL;
+    }
+    return inside.isTrue() ? engine.evaluate(F.Negate(distance)) : distance;
+  }
+
+  /** The distance to the boundary of a triangle in the plane, negative inside. */
+  private static @AllowNIL IExpr triangleDistance(IAST reg, IExpr p, EvalEngine engine) {
     // reg is a Triangle, so Triangle() is the standard triangle
     IAST pts = RegionPrimitives.vertices(reg);
 
-    if (pts.isPresent() && p.isList()) {
-      if (pts.argSize() == 3) {
+    if (pts.isPresent() && p.isList2()) {
+      if (pts.argSize() == 3 && pts.forAll(v -> v.isList2())) {
         IExpr p1 = pts.arg1();
         IExpr p2 = pts.arg2();
         IExpr p3 = pts.arg3();
@@ -137,28 +221,24 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
 
         IExpr minDist = engine.evaluate(F.Min(d1, d2, d3));
 
-        if (signed) {
-          IExpr sign1 = edgeSign(p, p1, p2, engine);
-          IExpr sign2 = edgeSign(p, p2, p3, engine);
-          IExpr sign3 = edgeSign(p, p3, p1, engine);
+        IExpr sign1 = edgeSign(p, p1, p2, engine);
+        IExpr sign2 = edgeSign(p, p2, p3, engine);
+        IExpr sign3 = edgeSign(p, p3, p1, engine);
 
-          IExpr isInside = engine.evaluate(F.Or(
-              F.And(F.GreaterEqual(sign1, F.C0), F.GreaterEqual(sign2, F.C0),
-                  F.GreaterEqual(sign3, F.C0)),
-              F.And(F.LessEqual(sign1, F.C0), F.LessEqual(sign2, F.C0), F.LessEqual(sign3, F.C0))));
+        IExpr isInside = engine.evaluate(F.Or(
+            F.And(F.GreaterEqual(sign1, F.C0), F.GreaterEqual(sign2, F.C0),
+                F.GreaterEqual(sign3, F.C0)),
+            F.And(F.LessEqual(sign1, F.C0), F.LessEqual(sign2, F.C0), F.LessEqual(sign3, F.C0))));
 
-          if (isInside.isTrue()) {
-            return engine.evaluate(F.Negate(minDist));
-          } else if (isInside.isFalse()) {
-            return minDist;
-          } else {
-            if (!p.isNumericFunction() && !p.isFree(S.Symbol))
-              return F.NIL;
-            return engine
-                .evaluate(F.Piecewise(F.List(F.List(F.Negate(minDist), isInside)), minDist));
-          }
+        if (isInside.isTrue()) {
+          return engine.evaluate(F.Negate(minDist));
+        } else if (isInside.isFalse()) {
+          return minDist;
         }
-        return minDist;
+        if (!p.isNumericFunction() && !p.isFree(S.Symbol)) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Piecewise(F.List(F.List(F.Negate(minDist), isInside)), minDist));
       }
     }
     return F.NIL;

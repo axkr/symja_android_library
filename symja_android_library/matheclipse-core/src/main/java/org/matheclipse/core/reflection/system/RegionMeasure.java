@@ -110,6 +110,10 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
             if (reg.argSize() == 0)
               return F.C1D2;
             IExpr area = S.Area.of(engine, reg);
+            if (area == S.Undefined) {
+              // the corners lie on a line
+              return F.C0;
+            }
             return area.isPresent() ? area : F.NIL;
           case ID.Polygon:
             return polygonMeasure(reg, engine);
@@ -402,6 +406,10 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
   private IExpr parallelepipedMeasure(IAST reg, EvalEngine engine) {
     if (reg.argSize() == 2 && reg.arg2().isList()) {
       IAST vecs = (IAST) reg.arg2();
+      if (vecs.argSize() > 0 && vecs.argSize() < vecs.arg1().argSize()) {
+        // fewer edges than coordinates: the root of the Gram determinant
+        return engine.evaluate(F.Sqrt(F.Det(F.Dot(vecs, F.Transpose(vecs)))));
+      }
       IExpr det = engine.evaluate(F.Det(vecs));
       return engine.evaluate(F.Abs(det));
     }

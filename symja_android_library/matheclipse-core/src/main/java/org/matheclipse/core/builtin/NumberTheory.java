@@ -6873,6 +6873,10 @@ public final class NumberTheory {
         IAST originalAST) {
       IExpr arg1 = ast.arg1();
       IExpr gaussian = options[0];
+      if (arg1.isInexactNumber()) {
+        // Argument `1` in `2` is not an exact number.
+        return Errors.printMessage(S.PrimePowerQ, "exact", F.list(arg1, ast.topHead()), engine);
+      }
       if (arg1.isFraction() || (arg1.isComplex() && !GaussianInteger.isGaussianInteger(arg1))) {
         // a rational number is tested by its reciprocal, which has to be an integer
         IExpr reciprocal = engine.evaluate(F.Divide(F.C1, arg1));
@@ -6933,6 +6937,7 @@ public final class NumberTheory {
 
     @Override
     public void setUp(final ISymbol newSymbol) {
+      newSymbol.putMessage(IPatternMatcher.SET, "exact", F.stringx(EXACT_MESSAGE));
       newSymbol.setAttributes(Attribute.LISTABLE);
       setOptions(newSymbol, S.GaussianIntegers, S.Automatic);
     }

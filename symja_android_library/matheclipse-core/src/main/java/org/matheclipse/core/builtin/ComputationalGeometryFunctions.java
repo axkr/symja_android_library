@@ -2545,9 +2545,26 @@ public class ComputationalGeometryFunctions {
         return S.False;
       }
       if (calc.isPlusTimesPower()) {
-        calc = engine.evaluate(F.Equal(plus1, plus2));
+        IExpr solved = solvedForVariable(calc, engine);
+        calc = solved.isPresent() ? solved : engine.evaluate(F.Equal(plus1, plus2));
       }
       return calc;
+    }
+
+    /** <code>x == value</code> if the linear expression in a single variable <code>x</code> is 0. */
+    private static @AllowNIL IExpr solvedForVariable(IExpr expr, EvalEngine engine) {
+      IExpr variables = engine.evaluate(F.Variables(expr));
+      if (!variables.isList1() || !variables.first().isSymbol()) {
+        return F.NIL;
+      }
+      IExpr x = variables.first();
+      IExpr coefficients = engine.evaluate(F.CoefficientList(expr, x));
+      if (!coefficients.isList2() || !coefficients.first().isNumber()
+          || !coefficients.second().isNumber()) {
+        return F.NIL;
+      }
+      return F.Equal(x, engine
+          .evaluate(F.Negate(F.Divide(coefficients.first(), coefficients.second()))));
     }
 
     // CPD-OFF short difference components, a helper would read worse

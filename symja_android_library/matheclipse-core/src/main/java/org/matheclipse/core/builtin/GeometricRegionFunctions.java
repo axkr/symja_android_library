@@ -13,6 +13,8 @@ import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.reflection.system.BooleanRegions;
+import org.matheclipse.core.reflection.system.RegionEmbeddingDimension;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -1568,8 +1570,9 @@ public final class GeometricRegionFunctions {
 
   /**
    * <code>RegionDisjoint(reg1, reg2, ...)</code> - <code>True</code> if no two of the regions have
-   * a common point. Solid balls and boxes are compared directly, a point by membership, other
-   * regions by <code>RegionIntersection</code>.
+   * a common point. Points are tested by membership, balls by the distance of their center, circles
+   * and spheres by the smallest and the largest distance, polygons and lines in the plane by their
+   * edges and other regions by <code>RegionIntersection</code>.
    */
   private static final class RegionDisjoint extends AbstractFunctionEvaluator {
 
@@ -1579,6 +1582,8 @@ public final class GeometricRegionFunctions {
         // no two regions that could meet
         return S.True;
       }
+      IASTAppendable conditions = F.ast(S.And, ast.argSize());
+      boolean undecided = false;
       for (int i = 1; i < ast.size(); i++) {
         for (int j = i + 1; j < ast.size(); j++) {
           engine.checkTimeLimit();
@@ -1586,12 +1591,16 @@ public final class GeometricRegionFunctions {
           if (disjoint.isFalse()) {
             return S.False;
           }
-          if (!disjoint.isTrue()) {
-            return F.NIL;
+          if (disjoint.isNIL() || !disjoint.isFree(S.RegionDistance)
+              || !disjoint.isFree(S.RegionMember)) {
+            undecided = true;
+          } else if (!disjoint.isTrue()) {
+            conditions.append(disjoint);
           }
         }
       }
-      return S.True;
+      // the condition for coordinates and radii which are symbols
+      return undecided ? F.NIL : engine.evaluate(conditions);
     }
 
     private static IExpr[] ball(IExpr reg) {
@@ -1606,6 +1615,9 @@ public final class GeometricRegionFunctions {
     }
 
     private static IAST[] box(IExpr reg) {
+      if (reg.isAST(S.Parallelogram) || reg.isAST(S.Parallelepiped)) {
+        reg = RegionPrimitives.axisBox(reg);
+      }
       if ((reg.isAST(S.Rectangle) || reg.isAST(S.Cuboid)) && reg.argSize() == 2
           && reg.first().isVector() > 0 && reg.first().isVector() == reg.second().isVector()) {
         return new IAST[] {(IAST) reg.first().normal(false), (IAST) reg.second().normal(false)};
@@ -1616,15 +1628,48 @@ public final class GeometricRegionFunctions {
     private static @AllowNIL IExpr disjoint(IExpr a, IExpr b, EvalEngine engine) {
       a = org.matheclipse.core.eval.util.RegionPrimitives.normalizedRegion(a);
       b = org.matheclipse.core.eval.util.RegionPrimitives.normalizedRegion(b);
-      if (a.isAST(S.Point, 2) && a.first().isVector() > 0) {
-        return engine.evaluate(F.Not(F.RegionMember(b, a.first())));
+      if (a.isAST(S.EmptyRegion) || b.isAST(S.EmptyRegion)) {
+        return S.True;
       }
-      if (b.isAST(S.Point, 2) && b.first().isVector() > 0) {
-        return engine.evaluate(F.Not(F.RegionMember(a, b.first())));
+      if (a.isAST(S.Point, 2)) {
+        return pointsDisjoint((IAST) a, b, engine);
+      }
+      if (b.isAST(S.Point, 2)) {
+        return pointsDisjoint((IAST) b, a, engine);
+      }
+      if (BooleanRegions.isBooleanRegion(a)) {
+        return partsDisjoint(a, b, engine);
+      }
+      if (BooleanRegions.isBooleanRegion(b)) {
+        return partsDisjoint(b, a, engine);
+      }
+      final int dimension = RegionEmbeddingDimension.getEmbeddingDimension(a);
+      final int otherDimension = RegionEmbeddingDimension.getEmbeddingDimension(b);
+      if (dimension < 1 || otherDimension < 1) {
+        return F.NIL;
+      }
+      if (dimension != otherDimension) {
+        // points of different spaces are never the same
+        return S.True;
+      }
+      if (a.equals(b) && RegionDimension.getRegionDimension(a) >= 0) {
+        return S.False;
+      }
+      if (dimension == 1 && (isSphere(a) || isSphere(b))) {
+        // on the real line a sphere consists of two separate points
+        IAST sphere = (IAST) (isSphere(a) ? a : b);
+        IExpr radius = sphere.argSize() == 2 ? sphere.arg2() : F.C1;
+        IExpr points = engine.evaluate(F.Point(F.list(F.Subtract(sphere.arg1(), radius),
+            F.Plus(sphere.arg1(), radius))));
+        return pointsDisjoint((IAST) points, isSphere(a) ? b : a, engine);
       }
       IExpr[] ballA = ball(a);
       IExpr[] ballB = ball(b);
       if (ballA != null && ballB != null) {
+        if (ballA[0].equals(ballB[0])) {
+          // both contain the center
+          return S.False;
+        }
         IExpr d = F.Subtract(ballA[0], ballB[0]);
         return engine
             .evaluate(F.Greater(F.Dot(d, d), F.Sqr(F.Plus(ballA[1], ballB[1]))));
@@ -1651,11 +1696,184 @@ public final class GeometricRegionFunctions {
         return engine
             .evaluate(F.Greater(F.binaryAST2(S.RegionDistance, theBox, theBall[0]), theBall[1]));
       }
+      if (ballA != null || ballB != null) {
+        // the other region reaches into the ball if its distance to the center is small enough
+        IExpr distance = distance(ballA != null ? b : a, (ballA != null ? ballA : ballB)[0], engine);
+        if (distance.isPresent()) {
+          if (distance.isZero()) {
+            // the center belongs to the other region
+            return S.False;
+          }
+          return engine.evaluate(F.Greater(distance, (ballA != null ? ballA : ballB)[1]));
+        }
+      }
+      IExpr sphere = isSphere(a) ? sphereDisjoint((IAST) a, b, engine) : F.NIL;
+      if (sphere.isNIL() && isSphere(b)) {
+        sphere = sphereDisjoint((IAST) b, a, engine);
+      }
+      if (sphere.isPresent()) {
+        return sphere;
+      }
+      IAST cornersA = corners(a);
+      IAST cornersB = corners(b);
+      if (dimension == 2 && cornersA.isPresent() && cornersB.isPresent()) {
+        return edgesDisjoint(a, cornersA, b, cornersB, engine);
+      }
       IExpr intersection = engine.evaluate(F.binaryAST2(S.RegionIntersection, a, b));
       if (intersection.isAST(S.EmptyRegion)) {
         return S.True;
       }
+      if (intersection.isAST(S.Point, 2) || corners(intersection).isPresent()
+          || ball(intersection) != null) {
+        return S.False;
+      }
       return F.NIL;
+    }
+
+    /** Whether none of the points belongs to the region. */
+    private static @AllowNIL IExpr pointsDisjoint(IAST point, IExpr region, EvalEngine engine) {
+      IAST points = RegionPrimitives.multiPoints(point);
+      if (points.isNIL()) {
+        points = F.list(point.arg1());
+      }
+      IASTAppendable conditions = F.ast(S.And, points.argSize());
+      for (IExpr p : points) {
+        IExpr member = p.isVector() > 0 ? engine.evaluate(F.RegionMember(region, p)) : F.NIL;
+        if (member.isTrue()) {
+          return S.False;
+        }
+        conditions.append(member.isPresent() ? F.Not(member) : F.NIL);
+      }
+      // the condition for coordinates which are symbols
+      return conditions.exists(x -> x.isNIL() || x.has(S.RegionMember)) ? F.NIL
+          : engine.evaluate(conditions);
+    }
+
+    /**
+     * A union is disjoint to a region if all of its parts are, an intersection if one of its parts
+     * is. Otherwise the intersection isn't decided.
+     */
+    private static @AllowNIL IExpr partsDisjoint(IExpr region, IExpr other, EvalEngine engine) {
+      boolean union = BooleanRegions.isJunction(region, S.Or);
+      if (!union && !BooleanRegions.isJunction(region, S.And)) {
+        return F.NIL;
+      }
+      IExpr result = union ? S.True : F.NIL;
+      for (IExpr part : (IAST) region.second()) {
+        IExpr disjoint = disjoint(part, other, engine);
+        if (union ? disjoint.isFalse() : disjoint.isTrue()) {
+          return disjoint;
+        }
+        if (union && !disjoint.isTrue()) {
+          result = F.NIL;
+        }
+      }
+      return result;
+    }
+
+    private static @AllowNIL IExpr distance(IExpr region, IExpr point, EvalEngine engine) {
+      IExpr distance = engine.evaluate(F.binaryAST2(S.RegionDistance, region, point));
+      return distance.has(S.RegionDistance) ? F.NIL : distance;
+    }
+
+    private static boolean isSphere(IExpr reg) {
+      return (reg.isAST(S.Circle) || reg.isAST(S.Sphere)) && reg.argSize() >= 1
+          && reg.argSize() <= 2 && reg.first().isVector() > 0
+          && !(reg.argSize() == 2 && reg.second().isList());
+    }
+
+    /**
+     * Whether a circle or sphere is disjoint to a connected region: all points of the region are
+     * farther from the center than the radius, or all are nearer.
+     */
+    private static @AllowNIL IExpr sphereDisjoint(IAST sphere, IExpr region, EvalEngine engine) {
+      IExpr center = sphere.arg1();
+      IExpr radius = sphere.argSize() == 2 ? sphere.arg2() : F.C1;
+      IExpr nearest = distance(region, center, engine);
+      if (nearest.isNIL()) {
+        return F.NIL;
+      }
+      IExpr farthest;
+      IExpr[] ball = isSphere(region)
+          ? new IExpr[] {region.first(), region.argSize() == 2 ? region.second() : F.C1}
+          : ball(region);
+      if (ball != null) {
+        farthest = F.Plus(F.Norm(F.Subtract(ball[0], center)), ball[1]);
+      } else {
+        IAST corners = corners(region);
+        if (corners.isNIL()) {
+          return F.NIL;
+        }
+        farthest = corners.map(c -> F.Norm(F.Subtract(c, center))).apply(S.Max);
+      }
+      return engine.evaluate(F.Or(F.Greater(nearest, radius), F.Less(farthest, radius)));
+    }
+
+    /**
+     * The corners of a connected region with straight edges: a line, a triangle, a polygon or a
+     * box.
+     */
+    private static @AllowNIL IAST corners(IExpr reg) {
+      IAST[] box = box(reg);
+      if (box != null) {
+        IASTAppendable corners = F.ListAlloc();
+        int n = box[0].argSize();
+        if (n > 10) {
+          return F.NIL;
+        }
+        if (n == 2) {
+          // in the order around the rectangle
+          return F.List(box[0], F.list(box[1].arg1(), box[0].arg2()), box[1],
+              F.list(box[0].arg1(), box[1].arg2()));
+        }
+        for (int bits = 0; bits < 1 << n; bits++) {
+          IASTAppendable corner = F.ListAlloc(n);
+          for (int i = 0; i < n; i++) {
+            corner.append(box[bits >> i & 1].get(i + 1));
+          }
+          corners.append(corner);
+        }
+        return corners;
+      }
+      if ((reg.isAST(S.Line, 2) || reg.isAST(S.Triangle, 2) || reg.isAST(S.Polygon, 2))
+          && reg.first().isListOfLists()) {
+        IAST points = (IAST) reg.first();
+        int n = points.arg1().argSize();
+        if (points.argSize() > 1
+            && points.forAll(p -> p.argSize() == n && !p.isListOfLists())) {
+          return points;
+        }
+      }
+      return F.NIL;
+    }
+
+    /**
+     * Whether two regions with straight edges in the plane are disjoint: no edges meet, and
+     * neither region lies inside of the other one.
+     */
+    private static @AllowNIL IExpr edgesDisjoint(IExpr a, IAST cornersA, IExpr b, IAST cornersB,
+        EvalEngine engine) {
+      int n = cornersA.argSize();
+      int m = cornersB.argSize();
+      IASTAppendable all = F.ListAlloc(n + m);
+      all.appendArgs(cornersA);
+      all.appendArgs(cornersB);
+      PlanarCoords p = planarCoords(all);
+      if (p == null) {
+        return F.NIL;
+      }
+      int edgesA = a.isAST(S.Line) ? n - 1 : n;
+      int edgesB = b.isAST(S.Line) ? m - 1 : m;
+      for (int i = 0; i < edgesA; i++) {
+        engine.checkTimeLimit();
+        for (int j = 0; j < edgesB; j++) {
+          if (segmentsIntersect(p, i, (i + 1) % n, n + j, n + (j + 1) % m)) {
+            return S.False;
+          }
+        }
+      }
+      return engine.evaluate(F.And(F.Not(F.RegionMember(a, cornersB.arg1())),
+          F.Not(F.RegionMember(b, cornersA.arg1()))));
     }
 
     @Override

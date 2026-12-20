@@ -5731,7 +5731,8 @@ public final class ListFunctions {
       if (arg1.isASTOrAssociation()) {
         return lengthWhile((IAST) arg1, arg2, engine);
       }
-      return F.NIL;
+      // Nonatomic expression expected at position `1` in `2`.
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     private static IExpr lengthWhile(IAST astOrAssociation, IExpr arg2, EvalEngine engine) {
@@ -10388,7 +10389,8 @@ public final class ListFunctions {
       if (arg1.isASTOrAssociation()) {
         return takeWhile((IAST) arg1, arg2, engine);
       }
-      return F.NIL;
+      // Nonatomic expression expected at position `1` in `2`.
+      return Errors.printPositionMessage(ast.topHead(), "normal", ast, 1, engine);
     }
 
     private static IExpr takeWhile(IAST astOrAssociation, IExpr arg2, EvalEngine engine) {

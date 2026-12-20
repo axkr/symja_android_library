@@ -16,6 +16,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INum;
 
 /**
  * <code>RegionMember(region, point)</code> - test whether a point lies in a region.
@@ -575,7 +576,8 @@ public class RegionMember extends AbstractFunctionEvaluator {
       }
       IAST radii = (IAST) radius;
       for (int i = 1; i <= dimension; i++) {
-        sum.append(F.Divide(F.Sqr(F.Subtract(p.get(i), c.get(i))), F.Sqr(radii.get(i))));
+        // the square of a quotient: the squares of very small radii are 0 in machine numbers
+        sum.append(F.Sqr(F.Divide(F.Subtract(p.get(i), c.get(i)), radii.get(i))));
       }
       return withSector(boundaryOnly ? F.Equal(sum, F.C1) : F.LessEqual(sum, F.C1), sector);
     }
@@ -722,6 +724,12 @@ public class RegionMember extends AbstractFunctionEvaluator {
       // a simplex which does not fill its embedding space - the linear system is not square
       return F.NIL;
     }
+    if (dimension == 2) {
+      IExpr flat = flatTriangleMember(vertices, point, engine);
+      if (flat.isPresent()) {
+        return flat;
+      }
+    }
     IExpr lambda = barycentricCoordinates(vertices, point, engine);
     if (lambda.isNIL()) {
       return F.NIL;
@@ -735,6 +743,30 @@ public class RegionMember extends AbstractFunctionEvaluator {
     return and;
   }
 
+  /**
+   * A triangle in the plane whose corners lie on one line is the segment they span.
+   *
+   * @return {@link F#NIL} if the corners don't lie on a line
+   */
+  private static @AllowNIL IExpr flatTriangleMember(IAST corners, IExpr point, EvalEngine engine) {
+    if (!RegionPrimitives.isFlatTriangle(corners, engine)) {
+      return F.NIL;
+    }
+    IASTAppendable or = F.ast(S.Or, 3);
+    for (int i = 1; i <= 3; i++) {
+      IExpr p = corners.get(i);
+      IExpr q = corners.get(i % 3 + 1);
+      if (!engine.evaluate(F.Subtract(p, q)).equals(F.CListC0C0)) {
+        IExpr segment = segmentMember(p, q, point, engine);
+        if (segment.isNIL()) {
+          return F.NIL;
+        }
+        or.append(segment);
+      }
+    }
+    return or.isEmpty() ? F.Equal(point, corners.arg1()) : or;
+  }
+
   /** Every coefficient of the point in the basis of the spanning vectors lies in [0,1]. */
   private static IExpr parallelepipedMember(IAST reg, IExpr point, EvalEngine engine) {
     RegionPrimitives.ParallelogramSpec spec = RegionPrimitives.parseParallelepiped(reg);
@@ -744,21 +776,73 @@ public class RegionMember extends AbstractFunctionEvaluator {
     IExpr base = spec.base;
     IAST vectors = spec.vectors;
     int dimension = base.argSize();
-    if (coordinates(point, dimension).isNIL() || vectors.argSize() != dimension) {
+    int edges = vectors.argSize();
+    if (coordinates(point, dimension).isNIL() || edges > dimension
+        || engine.evaluate(F.MatrixRank(vectors)).toIntDefault() != edges) {
+      // with dependent edges a point has more than one set of coefficients
       return F.NIL;
     }
-    IExpr solution = engine.evaluate(
-        F.LinearSolve(F.Transpose(vectors), F.Subtract(point, base)));
-    if (!solution.isList() || solution.argSize() != dimension) {
+    IASTAppendable and = F.ast(S.And, dimension);
+    IExpr solution;
+    if (edges == dimension) {
+      solution = engine.evaluate(F.LinearSolve(F.Transpose(vectors), F.Subtract(point, base)));
+    } else {
+      // the foot of the perpendicular has to be the point itself
+      solution = engine.evaluate(F.LinearSolve(F.Dot(vectors, F.Transpose(vectors)),
+          F.Dot(vectors, F.Subtract(point, base))));
+      if (solution.isList()) {
+        IExpr rest = engine.evaluate(
+            F.Expand(F.Subtract(F.Subtract(point, base), F.Dot(solution, vectors))));
+        if (!rest.isList()) {
+          return F.NIL;
+        }
+        IExpr size = F.Max(F.Abs(F.Flatten(F.list(point, base, vectors))));
+        IExpr tolerance = roundingError(F.list(point, base, vectors), size, engine);
+        ((IAST) rest).forEach(x -> and.append(F.Equal(withoutRounding(x, F.C0, tolerance), F.C0)));
+      }
+    }
+    if (!solution.isList() || solution.argSize() != edges) {
       return F.NIL;
     }
     IAST coefficients = (IAST) solution;
-    IASTAppendable and = F.ast(S.And, dimension);
-    for (int i = 1; i <= dimension; i++) {
-      and.append(
-          F.And(F.LessEqual(F.C0, coefficients.get(i)), F.LessEqual(coefficients.get(i), F.C1)));
+    IExpr tolerance = roundingError(F.list(point, base, vectors), F.C1, engine);
+    for (int i = 1; i <= edges; i++) {
+      IExpr coefficient =
+          withoutRounding(withoutRounding(coefficients.get(i), F.C0, tolerance), F.C1, tolerance);
+      and.append(F.And(F.LessEqual(F.C0, coefficient), F.LessEqual(coefficient, F.C1)));
     }
     return and;
+  }
+
+  /**
+   * The largest error which rounding is expected to bring into a value of the magnitude
+   * <code>size</code> which is computed from the data of a region.
+   *
+   * @return {@link F#NIL} for exact data or if the size isn't a number
+   */
+  private static @AllowNIL IExpr roundingError(IAST data, IExpr size, EvalEngine engine) {
+    if (!data.has(IExpr::isInexactNumber, false)) {
+      return F.NIL;
+    }
+    IExpr magnitude = engine.evaluate(size);
+    if (!magnitude.isReal()) {
+      return F.NIL;
+    }
+    // the numbers of the lowest precision decide
+    long digits = Long.MAX_VALUE;
+    for (IExpr x : (IAST) engine.evaluate(F.Flatten(data))) {
+      if (x instanceof INum) {
+        digits = Math.min(digits, x.isMachineNumber() ? 16 : ((INum) x).precision());
+      }
+    }
+    return engine.evaluate(F.Times(magnitude, F.Power(F.C10, F.ZZ(Math.min(-1, 4 - digits)))));
+  }
+
+  /** <code>value</code> if <code>x</code> is a number which differs from it by rounding only. */
+  private static IExpr withoutRounding(IExpr x, IExpr value, IExpr tolerance) {
+    return tolerance.isPresent() && x.isReal()
+        && EvalEngine.get().evalTrue(F.LessEqual(F.Abs(F.Subtract(x, value)), tolerance)) ? value
+            : x;
   }
 
   /**

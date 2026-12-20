@@ -12,6 +12,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
@@ -354,6 +355,29 @@ public class RegionPrimitives {
       return new DiskSpec(reg.arg1(), r1, r2, angles.arg1(), angles.arg2());
     }
     return new DiskSpec(reg.arg1(), r1, r2, null, null);
+  }
+
+  /**
+   * A <code>Disk</code> or <code>Circle</code> in its shortest form: the radii <code>{r, r}</code>
+   * are the radius <code>r</code>, and angles over a full turn or more are left out.
+   *
+   * @return <code>reg</code> itself if there is nothing to shorten
+   */
+  public static IAST roundForm(IAST reg, EvalEngine engine) {
+    if (!reg.isAST(S.Disk) && !reg.isAST(S.Circle) || reg.argSize() < 2 || reg.argSize() > 3) {
+      return reg;
+    }
+    IExpr radius = reg.arg2();
+    if (radius.isList2() && radius.first().equals(radius.second())) {
+      radius = radius.first();
+    }
+    boolean fullTurn = reg.argSize() == 3 && reg.arg3().isList2() && engine
+        .evaluate(F.GreaterEqual(F.Abs(F.Subtract(reg.arg3().second(), reg.arg3().first())), F.C2Pi))
+        .isTrue();
+    if (fullTurn || reg.argSize() == 2 && radius != reg.arg2()) {
+      return F.binaryAST2(reg.head(), reg.arg1(), radius);
+    }
+    return radius == reg.arg2() ? reg : reg.setAtCopy(2, radius);
   }
 
   /**
@@ -1808,6 +1832,70 @@ public class RegionPrimitives {
     return F.NIL;
   }
 
+  /**
+   * The axis aligned box <code>Cuboid(lower, upper)</code> which a <code>Parallelogram</code> or
+   * <code>Parallelepiped</code> with axis parallel edges or an axis parallel segment
+   * <code>Line({p, q})</code> describes. The box is flat if there are fewer edges than
+   * coordinates.
+   *
+   * @return {@link F#NIL} for another region
+   */
+  public static @AllowNIL IAST axisBox(IExpr region) {
+    EvalEngine engine = EvalEngine.get();
+    IAST base;
+    IAST edges;
+    if (region.isAST(S.Line, 2) && region.first().isListOfLists()
+        && region.first().argSize() == 2) {
+      base = (IAST) region.first().first();
+      IAST end = (IAST) region.first().second();
+      if (base.argSize() != end.argSize()) {
+        return F.NIL;
+      }
+      edges = F.list(engine.evaluate(F.Subtract(end, base)));
+    } else if (region.isAST(S.Parallelogram) || region.isAST(S.Parallelepiped)) {
+      ParallelogramSpec spec = parseParallelepiped((IAST) region);
+      if (spec == null) {
+        return F.NIL;
+      }
+      base = (IAST) spec.base;
+      edges = spec.vectors;
+    } else {
+      return F.NIL;
+    }
+    final int n = base.argSize();
+    IASTMutable lower = base.copy();
+    IASTMutable upper = base.copy();
+    boolean[] used = new boolean[n + 1];
+    for (IExpr edge : edges) {
+      if (!edge.isList() || edge.argSize() != n) {
+        return F.NIL;
+      }
+      int axis = 0;
+      for (int i = 1; i <= n; i++) {
+        if (!((IAST) edge).get(i).isZero()) {
+          if (axis > 0) {
+            return F.NIL;
+          }
+          axis = i;
+        }
+      }
+      if (axis == 0 || used[axis]) {
+        return F.NIL;
+      }
+      used[axis] = true;
+      IExpr length = ((IAST) edge).get(axis);
+      IExpr end = engine.evaluate(F.Plus(base.get(axis), length));
+      if (length.isNegativeResult()) {
+        lower.set(axis, end);
+      } else if (length.isPositiveResult()) {
+        upper.set(axis, end);
+      } else {
+        return F.NIL;
+      }
+    }
+    return F.binaryAST2(S.Cuboid, lower, upper);
+  }
+
   // ---------------------------------------------------------------- Cone / Cylinder
 
   /**
@@ -2141,6 +2229,14 @@ public class RegionPrimitives {
       return F.list(F.CListC0C0, F.List(F.C1, F.C0), F.List(F.C0, F.C1));
     }
     return F.NIL;
+  }
+
+  /** Whether the three corners of a triangle in the plane lie on one line. */
+  public static boolean isFlatTriangle(IAST corners, EvalEngine engine) {
+    IExpr u = engine.evaluate(F.Subtract(corners.arg2(), corners.arg1()));
+    IExpr v = engine.evaluate(F.Subtract(corners.arg3(), corners.arg1()));
+    return u.isList2() && v.isList2() && engine.evaluate(F.Subtract(
+        F.Times(u.first(), v.second()), F.Times(u.second(), v.first()))).isZero();
   }
 
   /**

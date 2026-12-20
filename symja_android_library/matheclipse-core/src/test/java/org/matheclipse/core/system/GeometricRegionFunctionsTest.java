@@ -457,4 +457,328 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
     check("Last(TransformedRegion(MeshRegion({{0,0,0},{1,0,0},{0,1,0},{0,0,1}},Tetrahedron({1,2,3,4})),ReflectionTransform({1,0,0})))", //
         "Tetrahedron({1,3,2,4})");
   }
+
+  @Test
+  public void testRegionDistanceInside() {
+    // a triangle is a filled region
+    check("RegionDistance(Triangle({{0,0},{3,0},{0,3}}),{1,1})", //
+        "0");
+    check("RegionDistance(Triangle({{0,0,0},{3,0,0},{0,3,0}}),{1,1,5})", //
+        "5");
+    check("RegionDistance(Triangle({{0,0},{3,0},{0,3}}),{x,y})", //
+        "RegionDistance(Triangle({{0,0},{3,0},{0,3}}),{x,y})");
+    check("RegionDistance(Polygon({{0,0,0},{3,0,0},{3,3,0},{0,3,0}}),{1,1,5})", //
+        "5");
+    check("RegionDistance(Polygon({{0,0,0},{3,0,0},{3,3,0},{0,3,0}}),{5,1,0})", //
+        "2");
+    check("{SignedRegionDistance(Polygon({{0,0},{4,0},{4,1},{0,1}}),{2,5}),SignedRegionDistance(Polygon({{0,0},{4,0},{4,1},{0,1}}),{2,1/2})}", //
+        "{4,-1/2}");
+  }
+
+  @Test
+  public void testRegionDistanceSector() {
+    check("{RegionNearest(Disk({0,0},3,{0,Pi/2}),{-5,0}),RegionNearest(Disk({0,0},3,{0,Pi/2}),{-5,1})}", //
+        "{{0,0},{0,1}}");
+    check("RegionDistance(Disk({0,0},3,{0,Pi/2}),{3,4})", //
+        "2");
+    check("{RegionDistance(Circle({0,0},3,{0,Pi/2}),{-1,1}),RegionDistance(Circle({0,0},3,{0,3*Pi/2}),{1,-1})}", //
+        "{Sqrt(5),Sqrt(5)}");
+    check("RegionDistance(Disk({0,0},{3,1}),{5,0})", //
+        "2");
+    check("RegionDistance(Disk({0,0},{3,1}),{1,0})", //
+        "0");
+    check("RegionDistance(RegionUnion(Disk(),Disk({5,0},1)),{3,0})", //
+        "1");
+  }
+
+  @Test
+  public void testRegionDisjointPairs() {
+    check("RegionDisjoint(Disk(),Disk())", //
+        "False");
+    check("RegionDisjoint(Line({{0,0},{2,2}}),Line({{0,2},{2,0}}))", //
+        "False");
+    // a circle has no interior
+    check("{RegionDisjoint(Circle(),Disk({0,0},1/2)),RegionDisjoint(Circle(),Circle({1,0},2)),RegionDisjoint(Circle(),Circle({1/2,0},2))}", //
+        "{True,False,True}");
+    check("RegionDisjoint(Circle({0,0},3),Polygon({{0,0},{1,0},{0,1}}))", //
+        "True");
+    check("{RegionDisjoint(Sphere({0,0,0},3),Cuboid({0,0,0},{1,1,1})),RegionDisjoint(Sphere({0,0,0},3),Cuboid({0,0,0},{3,1,1}))}", //
+        "{True,False}");
+    // one polygon inside of the other
+    check("RegionDisjoint(Polygon({{0,0},{9,0},{9,9},{0,9}}),Triangle({{1,1},{2,1},{1,2}}))", //
+        "False");
+    check("RegionDisjoint(Polygon({{0,0},{9,0},{9,9},{0,9}}),Triangle({{11,1},{12,1},{11,2}}))", //
+        "True");
+    check("RegionDisjoint(Triangle({{0,0},{3,0},{0,3}}),Disk({1,1},1/10))", //
+        "False");
+    check("{RegionDisjoint(RegionUnion(Disk(),Disk({5,0},1)),Disk({2,0},1/2)),RegionDisjoint(RegionUnion(Disk(),Disk({5,0},1)),Disk({3,0},1))}", //
+        "{True,False}");
+    check("RegionDisjoint(Point({{0,0},{5,5}}),Disk({3,0},1))", //
+        "True");
+    check("{RegionDisjoint(Disk({0,0},a),Disk({0,0},b)),RegionDisjoint(Disk({0,0},a),Disk({3,0},b)),RegionDisjoint(Disk({0,0},a),Triangle())}", //
+        "{False,9>(a+b)^2,False}");
+  }
+
+  @Test
+  public void testRegionEqualCombinations() {
+    check("RegionEqual(RegionUnion(Disk({0,0},1),Disk({1,0},1)),RegionUnion(Disk({1,0},1),Disk({0,0},1)))", //
+        "True");
+    check("RegionEqual(RegionUnion(Disk({0,0},1),Disk({1,0},1)),RegionUnion(Disk({1,0},1),Disk({0,0},2)))", //
+        "False");
+    check("RegionEqual(RegionIntersection(Disk({0,0},1),Disk({1,0},1)),Disk())", //
+        "False");
+    check("RegionEqual(EmptyRegion(2),EmptyRegion(2))", //
+        "True");
+    check("{RegionEqual(Cuboid({0,0,0},{1,1,1}),Cuboid()),RegionEqual(Cuboid({0,0,0},{1,1,1}),Cuboid({0,0,0},{1,1,2}))}", //
+        "{True,False}");
+    check("RegionEqual(Cuboid({0,0},{1,2}),Rectangle({0,0},{1,2}))", //
+        "True");
+    // the same form, even if it is degenerate
+    check("RegionEqual(Rectangle({2,-1},{7,-1}),Rectangle({2,-1},{7,-1}))", //
+        "True");
+    // the radius 1 is the radius 1.0
+    check("RegionEqual(Disk({0,0},1),Disk({0,0},1.0))", //
+        "True");
+    check("{RegionEqual(Disk({0,0},a),Disk({0,0},a)),RegionEqual(Disk({0,0},a),Disk({0,0},b))}", //
+        "{True,a==b}");
+  }
+
+  @Test
+  public void testEllipseDistance() {
+    check("RegionDistance(Disk({0,0},{3,1}),{1,2})", //
+        "Sqrt((1+9/(-9+Root(-252-90*#1+105*#1^2-20*#1^3+#1^4&,1,0)))^2+(2+2/(-1+Root(-252-\n90*#1+105*#1^2-20*#1^3+#1^4&,1,0)))^2)");
+    check("{RegionDistance(Disk({0,0},{3,1}),{1.0,2.0}),N(RegionDistance(Disk({0,0},{3,1}),{1,2}))}", //
+        "{1.05079,1.05079}");
+    check("{SignedRegionDistance(Disk({0,0},{3,1}),{0,0}),SignedRegionDistance(Disk({0,0},{3,1}),{1.0,0.5})}", //
+        "{-1,-0.439579}");
+    // two nearest points, the upper one is given
+    check("RegionNearest(Circle({0,0},{3,1}),{1,0})", //
+        "{9/8,Sqrt(55)/8}");
+    check("RegionDistance(Disk({0,0},{a,b}),{1,6})", //
+        "RegionDistance(Disk({0,0},{a,b}),{1,6})");
+  }
+
+  @Test
+  public void testRegionDistanceSpecial() {
+    check("{RegionNearest(Circle(),{0,0}),RegionDistance(EmptyRegion(2),{1,2})}", //
+        "{{1,0},Infinity}");
+    // the nearest point of one disk belongs to the other one
+    check("RegionDistance(RegionIntersection(Disk(),Disk({1,0},1)),{3,0})", //
+        "2");
+    check("RegionNearest(RegionUnion(Disk(),Disk({5,0},1)),{3,0})", //
+        "{4,0}");
+    check("{SignedRegionDistance(Disk({0,0},3,{0,Pi/2}),{1,1}),SignedRegionDistance(Disk({0,0},3,{0,Pi/2}),{-1,1})}", //
+        "{-1,1}");
+    // regions without inner points
+    check("{SignedRegionDistance(Circle(),{0,0}),SignedRegionDistance(Triangle({{0,0,0},{3,0,0},{0,3,0}}),{1,1,5})}", //
+        "{1,5}");
+  }
+
+  @Test
+  public void testRegionsTouch() {
+    check("RegionIntersection(Rectangle({0,0},{1,1}),Rectangle({1,0},{2,1}))", //
+        "Line({{1,0},{1,1}})");
+    check("RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1}))", //
+        "Parallelepiped({1,0,0},{{0,1,0},{0,0,1}})");
+    check("RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,1,1},{2,2,2}))", //
+        "Point({1,1,1})");
+    check("{RegionIntersection(Disk(),Disk({2,0},1)),RegionIntersection(Disk(),Disk({1,1},1/3))}", //
+        "{Point({1,0}),EmptyRegion(2)}");
+    check("Area(RegionUnion(Rectangle({0,0},{1,1}),Rectangle({1,0},{2,1})))", //
+        "2");
+    // a face in space
+    check("RegionMember(Parallelepiped({1,0,0},{{0,1,0},{0,0,1}}),#)&/@{{1,1/2,1/2},{2,1/2,1/2},{1,3/2,1/2}}", //
+        "{True,False,False}");
+    check("{RegionMeasure(Parallelepiped({1,0,0},{{0,2,0},{0,0,3}})),RegionBounds(Parallelepiped({1,0,0},{{0,2,0},{0,-1,3}}))}", //
+        "{6,{{1,1},{-1,2},{0,3}}}");
+  }
+
+  @Test
+  public void testRegionsInside() {
+    check("{RegionUnion(Disk({0,0},2),Disk()),RegionIntersection(Rectangle({0,0},{5,5}),Triangle({{1,1},{2,1},{1,2}}))}", //
+        "{Disk({0,0},2),Triangle({{1,1},{2,1},{1,2}})}");
+    check("{RegionEqual(RegionUnion(Disk(),Disk({0,0},1/2)),Disk()),RegionEqual(FullRegion(2),Disk())}", //
+        "{True,False}");
+    check("RegionDisjoint(Disk(),Ball({0,0,0},1))", //
+        "True");
+    check("RegionDisjoint(Point({x,0}),Disk({3,0},1))", //
+        "(3-x)^2>1");
+    // neither a sector nor a polyline is convex
+    check("RegionWithin(Disk({0,0},1,{0,Pi}),Disk({0,0},1/2))", //
+        "RegionWithin(Disk({0,0},1,{0,Pi}),Disk({0,0},1/2))");
+    check("RegionWithin(Line({{0,0},{1,1},{2,0}}),Line({{0,0},{2,0}}))", //
+        "RegionWithin(Line({{0,0},{1,1},{2,0}}),Line({{0,0},{2,0}}))");
+    check("{Area(Triangle({{0,0},{1,1},{2,2}})),CollinearPoints({{0,0},{1,1},{2,a}}),CollinearPoints({{0,0},{2,4},{1,a}})}", //
+        "{Undefined,a==2,a==2}");
+  }
+
+  @Test
+  public void testAbsorbPointSet() {
+    check("RegionIntersection(Point({{0,0},{2,0}}),Line({{0,0},{2,0}}))", //
+        "Point({{0,0},{2,0}})");
+    check("RegionIntersection(Point({{0,0},{1,0},{0,1}}),Triangle())", //
+        "Point({{0,0},{1,0},{0,1}})");
+    check("RegionWithin(Point({{0,0},{2,0}}),Line({{0,0},{3,0}}))", //
+        "False");
+  }
+
+  @Test
+  public void testRegionEqualSector() {
+    check("RegionEqual(RegionUnion(Disk({0,0},1,{0,Pi}),Disk({5,0},1)),RegionUnion(Disk({0,0},1,{0,Pi}),Disk({5,0},1)))", //
+        "True");
+    check("RegionEqual(RegionUnion(Disk({0,0},1,{0,Pi}),Disk({5,0},1)),RegionUnion(Disk({0,0},1,{Pi,2*Pi}),Disk({5,0},1)))", //
+        "False");
+    check("RegionEqual(Disk({0,0},1,{0,Pi}),Disk())", //
+        "False");
+    check("RegionEqual(Disk({0,0},1,{0,Pi}),Disk({0,0},1,{2*Pi,3*Pi}))", //
+        "True");
+    check("RegionEqual(Circle({0,0},1,{0,Pi}),Line({{0,0},{1,1}}))", //
+        "False");
+    check("RegionEqual(Disk({0,0},1,{0,2*Pi}),Disk())", //
+        "True");
+  }
+
+  @Test
+  public void testRegionEqualShapesWithSymbols() {
+    check("RegionEqual(Circle(),Disk({0,0},a))", //
+        "False");
+    check("RegionEqual(Disk(),Rectangle({0,0},{a,1}))", //
+        "False");
+    check("RegionEqual(Sphere(),Ball({0,0,0},a))", //
+        "False");
+    check("RegionEqual(Disk({0,0},a),Disk({0,0},b))", //
+        "a==b");
+  }
+
+  @Test
+  public void testRegionEqualOneDimensional() {
+    check("RegionEqual(Cuboid({0},{1}),Interval({0,1}))", //
+        "True");
+    check("RegionEqual(Cuboid({0},{1}),Line({{1},{0}}))", //
+        "True");
+    check("RegionEqual(Ball({0},1),Interval({-1,1}))", //
+        "True");
+    check("RegionEqual(Cuboid({0},{1}),Interval({0,2}))", //
+        "False");
+  }
+
+  @Test
+  public void testRegionNearestSymbolicRadius() {
+    check("RegionNearest(Disk({0,0},a),{0,0})", //
+        "{0,0}");
+    check("RegionNearest(Ball({1,2,3},r),{1,2,3})", //
+        "{1,2,3}");
+    check("RegionNearest(Circle({0,0},a),{0,0})", //
+        "{a,0}");
+  }
+
+  @Test
+  public void testFlatParallelepipedMember() {
+    check("RegionMember(Parallelepiped({0,0,0},{{1,0,1},{0,1,1}}),{0.7,0.1,0.8})", //
+        "True");
+    check("RegionMember(Parallelepiped({0,0,0},{{1,0,1},{0,1,1}}),{0.7,0.1,0.8001})", //
+        "False");
+    check("RegionMember(Parallelepiped({0,0,0},{{1,0,1},{0,1,1}}),{1.1,0.1,1.2})", //
+        "False");
+    check("RegionMember(Parallelepiped({0,0,0},{{1,0,0},{2,0,0}}),{3,0,0})===False", //
+        "False");
+  }
+
+  @Test
+  public void testFlatParallelepipedIntegral() {
+    check("NIntegrate(1,Element({x,y,z},Parallelogram({0,0,0},{{1,0,1},{0,1,1}})))", //
+        "1.73205");
+    check("NIntegrate(x+y,Element({x,y,z},Parallelogram({0,0,0},{{1,0,0},{0,1,0}})))", //
+        "1.0");
+    check("NIntegrate(1,Element({x,y},Parallelepiped({0,0},{{1,1}})))", //
+        "1.41421");
+  }
+
+  @Test
+  public void testCommonFaceOfBoxes() {
+    check("RegionDistance(RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})),{3,0,0})", //
+        "2");
+    check("RegionNearest(RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})),{3,0,0})", //
+        "{1,0,0}");
+    check("RegionIntersection(RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})),Cuboid({0,0,0},{2,1/2,1}))", //
+        "Parallelepiped({1,0,0},{{0,1/2,0},{0,0,1}})");
+    check("RegionWithin(Cuboid({0,0,0},{1,1,1}),RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})))", //
+        "True");
+    check("RegionWithin(RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})),Cuboid({0,0,0},{1,1,1}))", //
+        "False");
+    check("RegionDisjoint(RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})),Ball({3,0,0},1))", //
+        "True");
+    check("RegionDisjoint(RegionIntersection(Cuboid({0,0,0},{1,1,1}),Cuboid({1,0,0},{2,1,1})),Ball({3,0,0},2))", //
+        "False");
+    check("RegionIntersection(Line({{1,0},{1,1}}),Rectangle({0,1/2},{3,3}))", //
+        "Line({{1,1/2},{1,1}})");
+    check("RegionIntersection(Line({{1,0},{1,1}}),Rectangle({1,1},{3,3}))", //
+        "Point({1,1})");
+  }
+
+  @Test
+  public void testRegionWithinSector() {
+    check("RegionWithin(Disk({0,0},1,{0,Pi}),Triangle({{5,5},{6,6},{6,5}}))", //
+        "False");
+    check("RegionWithin(Disk({0,0},1,{0,Pi}),Disk({5,5},1))", //
+        "False");
+    check("RegionWithin(Disk({0,0},1,{0,Pi}),Disk({0,0},1/2))===True", //
+        "False");
+    check("RegionWithin(Line({{0,0},{1,0},{2,0}}),Line({{0,0},{5,5}}))", //
+        "False");
+  }
+
+  @Test
+  public void testFlatTriangle() {
+    check("Area(Triangle({{0,0},{1,0},{2,0}}))", //
+        "Undefined");
+    check("RegionMeasure(Triangle({{0,0},{1,0},{2,0}}))", //
+        "0");
+    check("Area(RegionUnion(Triangle({{0,0},{1,1},{2,2}}),Disk({9,9},1)))", //
+        "Pi");
+    check("RegionDistance(Triangle({{0,0},{1,1},{2,2}}),{3,1})", //
+        "Sqrt(2)");
+    check("RegionNearest(Triangle({{0,0},{1,1},{2,2}}),{3,1})", //
+        "{2,2}");
+    check("RegionNearest(Triangle({{0,0},{0,0},{2,2}}),{3,1})", //
+        "{2,2}");
+    check("RegionMember(Triangle({{0,0},{1,1},{2,2}}),{3/2,3/2})", //
+        "True");
+    check("RegionMember(Triangle({{0,0},{1,1},{2,2}}),{1/2,1/4})", //
+        "False");
+  }
+
+  @Test
+  public void testRegionDisjointOneDimensionalSphere() {
+    check("RegionDisjoint(Sphere({0},2),Sphere({1},2))", //
+        "True");
+    check("RegionDisjoint(Sphere({0},2),Sphere({4},2))", //
+        "False");
+    check("RegionDisjoint(Ball({0},1),Sphere({0},2))", //
+        "True");
+    check("RegionDisjoint(Sphere({0},2),Ball({4},2))", //
+        "False");
+  }
+
+  @Test
+  public void testRoundDiskForms() {
+    check("SignedRegionDistance(Disk({0,0},1,{0,2*Pi}),{1/2,0})", //
+        "-1/2");
+    check("RegionDistance(Disk({0,0},{a,a}),{5,0})", //
+        "Max(0,5-a)");
+    check("RegionDistance(Disk({0,0},{3,3}),{x,y})", //
+        "Max(0,-3+Sqrt(Abs(x)^2+Abs(y)^2))");
+    check("RegionDistance(Disk({0,0},{3,3}),{5,5})", //
+        "-3+5*Sqrt(2)");
+  }
+
+  @Test
+  public void testEllipseDistanceScale() {
+    check("RegionDistance(Disk({0,0},{2.0,1.0}),{3.0,1.0})", //
+        "1.29718");
+    check("RegionDistance(Disk({0,0},{2.0*10^160,1.0*10^160}),{3.0*10^160,1.0*10^160})", //
+        "1.29718*10^160");
+    check("RegionDistance(Disk({0,0},{2.0*10^-165,1.0*10^-165}),{3.0*10^-165,1.0*10^-165})", //
+        "1.29718*10^-165");
+  }
 }

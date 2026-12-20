@@ -581,6 +581,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // (issue #42: y*3*Sin(I)*x) - see LimitFeatures.hyperbolicVar.
     if (!HYPERBOLIC_EXP_RETRY.get() && (limitValue.isInfinity() || limitValue.isNegativeInfinity())
         && features.hyperbolicVar) {
+      if (evaledExpr.isTimes()) {
+        IExpr split = saturatedFactorsLimit((IAST) evaledExpr, data, engine);
+        if (split.isPresent()) {
+          return hit(Strategy.TIMES_LIMIT, split);
+        }
+      }
       // targeted hyperbolic->exponential rewrite: TrigToExp would ALSO turn circular trig in
       // the same expression into complex I-exponentials, which the adoption guards then have
       // to reject at full cost
@@ -1180,6 +1186,52 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         && result.isIndeterminateFree();
   }
 
+  /**
+   * The expression without the terms in its sums whose constant coefficients add up to zero without
+   * evaluating to <code>0</code>, like the <code>Cos(2)-1+2*Sin(1)^2</code> in
+   * <code>(Cos(2)-1+2*Sin(1)^2+3/x)*x</code> or in <code>x*Cos(2)-x+2*x*Sin(1)^2</code>.
+   */
+  private static IExpr withoutHiddenZeros(IExpr expr, EvalEngine engine) {
+    return expr.replaceAll(x -> {
+      if (!x.isPlus()) {
+        return F.NIL;
+      }
+      // the constant coefficients of each term without them
+      java.util.Map<IExpr, IASTAppendable> coefficients = new java.util.LinkedHashMap<>();
+      for (IExpr term : (IAST) x) {
+        IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+        IExpr rest = factors.select(y -> !y.isNumericFunction()).oneIdentity1();
+        coefficients.computeIfAbsent(rest, k -> F.PlusAlloc(4))
+            .append(factors.select(y -> y.isNumericFunction()).oneIdentity1());
+      }
+      boolean zero = coefficients.values()
+          .removeIf(c -> c.argSize() > 1 && !c.forAll(y -> y.isNumber())
+              && !c.has(IExpr::isInexactNumber, false)
+              && engine.evalQuiet(F.PossibleZeroQ(c)).isTrue());
+      if (!zero) {
+        return F.NIL;
+      }
+      IASTAppendable sum = F.PlusAlloc(coefficients.size());
+      coefficients.forEach((rest, c) -> sum.append(F.Times(c.oneIdentity0(), rest)));
+      return withoutHiddenZeros(sum.oneIdentity0(), engine);
+    }).orElse(expr);
+  }
+
+  /**
+   * Whether the product has an infinite factor and a constant factor which is zero without
+   * evaluating to <code>0</code>, like <code>Infinity*(1-Cos(2)-2*Sin(1)^2)</code>: such a product
+   * is indeterminate and no limit value.
+   */
+  private static boolean isZeroTimesInfinity(IExpr product, EvalEngine engine) {
+    if (product.isNIL()) {
+      return false;
+    }
+    IExpr value = engine.evalQuiet(product);
+    return value.isTimes() && ((IAST) value).exists(x -> x.isDirectedInfinity())
+        && ((IAST) value).exists(x -> x.isPlus() && x.isNumericFunction()
+            && engine.evalQuiet(F.PossibleZeroQ(x)).isTrue());
+  }
+
   private static IExpr evalLimitAST(final IExpr expression, final IExpr limitValue, LimitData data,
       EvalEngine engine) {
 
@@ -1222,7 +1274,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
             return hit(Strategy.TIMES_LIMIT, perturbed);
           }
         }
-        return hit(Strategy.TIMES_LIMIT, timesLimit(ast, data, engine));
+        IExpr product = timesLimit(ast, data, engine);
+        return isZeroTimesInfinity(product, engine) ? F.NIL : hit(Strategy.TIMES_LIMIT, product);
       } else if (ast.isPower()) {
         return hit(Strategy.POWER_LIMIT, powerLimit(ast, data, engine));
       } else if (ast.isAST(S.Piecewise, 3)) {
@@ -3530,6 +3583,46 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return result;
     }
     return F.NIL;
+  }
+
+  /**
+   * At <code>+/-Infinity</code>: the factors <code>Tanh(u)</code> and <code>Coth(u)</code> of a
+   * product, also with an integer exponent, go to <code>1</code> or <code>-1</code> if
+   * <code>u</code> is infinite. The limit of the product is the limit of the other factors with
+   * that sign: the exponentials of <code>Tanh(x)</code> would bring a quotient of growing functions
+   * into <code>(Sqrt(x^2+3*x)-x)*Tanh(x)</code>.
+   *
+   * @return {@link F#NIL} if there is no such factor or the limit of the other factors isn't found
+   */
+  private static @AllowNIL IExpr saturatedFactorsLimit(IAST times, LimitData data,
+      EvalEngine engine) {
+    boolean negative = false;
+    IASTAppendable rest = F.TimesAlloc(times.argSize());
+    for (IExpr factor : times) {
+      IExpr base = factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+      if (base.isAST(S.Tanh, 2) || base.isAST(S.Coth, 2)) {
+        IExpr argument = evalLimitQuiet(base.first(), data);
+        if (argument.isInfinity()) {
+          continue;
+        }
+        if (argument.isNegativeInfinity()) {
+          if (base == factor || factor.exponent().isOdd()) {
+            negative = !negative;
+          }
+          continue;
+        }
+      }
+      rest.append(factor);
+    }
+    if (rest.argSize() == times.argSize()) {
+      return F.NIL;
+    }
+    IExpr limit = evalLimitQuiet(rest.oneIdentity1(), data);
+    if (limit.isNIL() || !limit.isFree(S.Limit) || !limit.isIndeterminateFree()
+        || !limit.isFree(data.variable())) {
+      return F.NIL;
+    }
+    return negative ? engine.evaluate(F.Negate(limit)) : limit;
   }
 
   /**
@@ -7127,6 +7220,14 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           if (assumptions != null) {
             engine.setAssumptions(assumptions);
           }
+        }
+      }
+
+      IExpr withoutZeros = withoutHiddenZeros(arg1, engine);
+      if (withoutZeros != arg1) {
+        arg1 = engine.evalQuiet(withoutZeros);
+        if (arg1.isFree(rule.arg1(), true)) {
+          return arg1;
         }
       }
 

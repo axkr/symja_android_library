@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.Function;
 import org.hipparchus.util.MathArrays;
@@ -43,6 +44,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.OperationSystem;
 import org.matheclipse.core.convert.Object2Expr;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -985,7 +987,11 @@ public class GraphFunctions {
         if (t == null) {
           return F.NIL;
         }
+        boolean directed = isDirected(ast, graphs);
         resultGraph = applyFunctionArg1(resultGraph);
+        if (hasDifferentEdges(ast, graphs)) {
+          return mixedOperation(resultGraph, ast, graphs, engine);
+        }
         for (int i = 2; i <= graphs; i++) {
           GraphExpr<?> gexArg = GraphExpr.newInstance(ast.get(i));
           if (gexArg == null) {
@@ -994,7 +1000,7 @@ public class GraphFunctions {
           Graph<IExpr, ? extends IExprEdge> graphArg =
               (Graph<IExpr, ? extends IExprEdge>) gexArg.toData();
           Graph<IExpr, ? extends IExprEdge> newGraph;
-          if (t.isDirected()) {
+          if (directed) {
             newGraph = new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
           } else {
             newGraph = new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
@@ -1010,6 +1016,58 @@ public class GraphFunctions {
         Errors.printMessage(S.GraphIntersection, rex, engine);
       }
       return F.NIL;
+    }
+
+    /**
+     * The operation for graphs of which some have directed and some have undirected edges. A
+     * directed edge is never the same as an undirected one; the directed edges come first in the
+     * result.
+     */
+    private IExpr mixedOperation(Graph<IExpr, ? extends IExprEdge> graph1, IAST ast, int graphs,
+        EvalEngine engine) {
+      Set<IExpr> vertices = new LinkedHashSet<IExpr>(graph1.vertexSet());
+      Set<IExpr> edges = normalizedEdges(graph1);
+      for (int i = 2; i <= graphs; i++) {
+        Graph<IExpr, ? extends IExprEdge> graph = shifted(
+            (Graph<IExpr, ? extends IExprEdge>) GraphExpr.newInstance(ast.get(i)).toData(),
+            vertices.size());
+        vertices.addAll(graph.vertexSet());
+        edges = setOperation(edges, normalizedEdges(graph));
+      }
+      IASTAppendable edgeList = F.ListAlloc(edges);
+      EvalAttributes.sort(edgeList);
+      IASTAppendable result = F.ast(S.Graph, ast.argSize() - graphs + 2);
+      result.append(F.ListAlloc(vertices));
+      result.append(edgeList);
+      for (int i = graphs + 1; i < ast.size(); i++) {
+        result.append(ast.get(i));
+      }
+      return engine.evaluate(result);
+    }
+
+    /** The graph in the form in which it takes part after <code>n</code> earlier vertices. */
+    protected Graph<IExpr, ? extends IExprEdge> shifted(Graph<IExpr, ? extends IExprEdge> graph,
+        int n) {
+      return graph;
+    }
+
+    /** The edges of the result for the edges of two graphs. */
+    protected Set<IExpr> setOperation(Set<IExpr> edges1, Set<IExpr> edges2) {
+      return Sets.intersection(edges1, edges2);
+    }
+
+    /**
+     * Whether the result has directed edges: the first graph which has edges at all decides, since a
+     * graph without edges is both directed and undirected.
+     */
+    private static boolean isDirected(IAST ast, int graphs) {
+      for (int i = 1; i <= graphs; i++) {
+        GraphExpr<?> gex = GraphExpr.newInstance(ast.get(i));
+        if (gex != null && !gex.toData().edgeSet().isEmpty()) {
+          return gex.toData().getType().isDirected();
+        }
+      }
+      return false;
     }
 
     /**
@@ -1060,6 +1118,62 @@ public class GraphFunctions {
     }
   }
 
+
+  /** The edges without tags, the ends of an undirected edge in canonical order. */
+  private static Set<IExpr> normalizedEdges(Graph<IExpr, ?> graph) {
+    Set<IExpr> edges = new LinkedHashSet<IExpr>();
+    for (IExpr edge : GraphExpr.edgesToIExpr(graph)[0]) {
+      IAST normalized = normalizedEdge((IAST) edge);
+      edges.add(F.binaryAST2(normalized.head(), normalized.arg1(), normalized.arg2()));
+    }
+    return edges;
+  }
+
+  /** The edge, with its tag, whose ends are in canonical order if it is undirected. */
+  private static IAST normalizedEdge(IAST edge) {
+    return edge.isAST(S.UndirectedEdge) && edge.arg1().compareTo(edge.arg2()) > 0
+        ? edge.setAtCopy(1, edge.arg2()).setAtCopy(2, edge.arg1())
+        : edge;
+  }
+
+  /**
+   * The edges of the first graph, without tags, which the second graph doesn't have. Edges with
+   * different tags are different edges.
+   */
+  private static Set<IExpr> differentEdges(Graph<IExpr, ?> graph1, Graph<IExpr, ?> graph2) {
+    Set<IExpr> edges2 = new HashSet<IExpr>();
+    for (IExpr edge : GraphExpr.edgesToIExpr(graph2)[0]) {
+      edges2.add(normalizedEdge((IAST) edge));
+    }
+    Set<IExpr> edges = new LinkedHashSet<IExpr>();
+    for (IExpr edge : GraphExpr.edgesToIExpr(graph1)[0]) {
+      if (!edges2.contains(normalizedEdge((IAST) edge))) {
+        edges.add(F.binaryAST2(edge.head(), edge.first(), edge.second()));
+      }
+    }
+    return edges;
+  }
+
+  /** Whether directed and undirected edges occur in the graphs of a graph combinator. */
+  private static boolean hasDifferentEdges(IAST ast, int graphs) {
+    boolean directed = false;
+    boolean undirected = false;
+    for (int i = 1; i <= graphs; i++) {
+      GraphExpr<?> gex = GraphExpr.newInstance(ast.get(i));
+      if (gex == null || gex.toData().edgeSet().isEmpty()) {
+        continue;
+      }
+      if (GraphExpr.isMixedGraph(gex.toData())) {
+        return true;
+      }
+      if (gex.toData().getType().isDirected()) {
+        directed = true;
+      } else {
+        undirected = true;
+      }
+    }
+    return directed && undirected;
+  }
 
   /**
    * The number of leading arguments of a graph combinator which are graphs: the arguments before
@@ -1157,6 +1271,15 @@ public class GraphFunctions {
         }
         Graph<IExpr, ExprEdge> g1 = (Graph<IExpr, ExprEdge>) gex1.toData();
         Graph<IExpr, ExprEdge> g2 = (Graph<IExpr, ExprEdge>) gex2.toData();
+        if (hasDifferentEdges(ast, 2)) {
+          IASTAppendable result = F.ast(S.Graph, ast.argSize());
+          result.append(F.ListAlloc(Sets.union(g1.vertexSet(), g2.vertexSet())));
+          result.append(F.ListAlloc(differentEdges(g1, g2)));
+          for (int i = 3; i < ast.size(); i++) {
+            result.append(ast.get(i));
+          }
+          return engine.evaluate(result);
+        }
 
         Graph<IExpr, ExprEdge> resultGraph;
         GraphType t = g1.getType();
@@ -1192,13 +1315,9 @@ public class GraphFunctions {
       for (IExpr v : Sets.union(graph1.vertexSet(), graph2.vertexSet())) {
         resultGraph.addVertex(v);
       }
-      Set<? extends IExprEdge> graphSet = Sets.difference(graph1.edgeSet(), graph2.edgeSet());
-      for (IExprEdge e : graphSet) {
-        IExpr v1 = e.lhs();
-        IExpr v2 = e.rhs();
-        if (resultGraph.containsVertex(v1) && resultGraph.containsVertex(v2)) {
-          resultGraph.addEdge(v1, v2);
-        }
+      // an undirected edge is the same whichever way round it is written
+      for (IExpr edge : differentEdges(graph1, graph2)) {
+        resultGraph.addEdge(edge.first(), edge.second());
       }
     }
 
@@ -1256,6 +1375,12 @@ public class GraphFunctions {
     }
 
     @Override
+    protected Graph<IExpr, ? extends IExprEdge> shifted(Graph<IExpr, ? extends IExprEdge> graph,
+        int n) {
+      return GraphExpr.createGraph(graph, n + 1);
+    }
+
+    @Override
     protected void setOperation(Graph<IExpr, ? extends IExprEdge> graph1,
         Graph<IExpr, ? extends IExprEdge> graph2, Graph<IExpr, ? extends IExprEdge> resultGraph) {
       Graph<IExpr, ? extends IExprEdge> g2 =
@@ -1267,6 +1392,11 @@ public class GraphFunctions {
 
 
   private static class GraphUnion extends GraphIntersection {
+
+    @Override
+    protected Set<IExpr> setOperation(Set<IExpr> edges1, Set<IExpr> edges2) {
+      return Sets.union(edges1, edges2);
+    }
 
     @Override
     protected void setOperation(Graph<IExpr, ? extends IExprEdge> graph1,
@@ -4911,8 +5041,8 @@ public class GraphFunctions {
   /**
    * The isomorphisms between two graphs (VF2).
    *
-   * @return <code>null</code> for a mixed graph or a multigraph, which VF2 doesn't handle; an empty
-   *         iterator if the graphs aren't isomorphic
+   * @return <code>null</code> for a mixed graph, which VF2 doesn't handle; an empty iterator if the
+   *         graphs aren't isomorphic
    */
   private static Iterator<? extends GraphMapping<IExpr, ?>> isomorphisms(Graph<IExpr, ?> g1,
       Graph<IExpr, ?> g2) {
@@ -4933,6 +5063,12 @@ public class GraphFunctions {
         || g1.edgeSet().size() != g2.edgeSet().size()) {
       return Collections.emptyIterator();
     }
+    if (g1.getType().isAllowingMultipleEdges() || g2.getType().isAllowingMultipleEdges()) {
+      // VF2 doesn't handle parallel edges: compare their numbers
+      return new VF2GraphIsomorphismInspector<IExpr, ExprEdge>(withMultiplicities(g1),
+          withMultiplicities(g2), null, (e1, e2) -> Integer.compare(e1.id(), e2.id()))
+              .getMappings();
+    }
     try {
       @SuppressWarnings({"unchecked", "rawtypes"})
       VF2GraphIsomorphismInspector<IExpr, Object> inspector =
@@ -4940,9 +5076,26 @@ public class GraphFunctions {
       Iterator<GraphMapping<IExpr, Object>> mappings = inspector.getMappings();
       return mappings;
     } catch (IllegalArgumentException iae) {
-      // multigraphs aren't supported
       return null;
     }
+  }
+
+  /**
+   * The graph with one edge for all the parallel edges between two vertices, which has their number
+   * as its {@link ExprEdge#id()}.
+   */
+  private static Graph<IExpr, ExprEdge> withMultiplicities(Graph<IExpr, ?> graph) {
+    Graph<IExpr, ExprEdge> result = graph.getType().isDirected()
+        ? new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class)
+        : new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
+    graph.vertexSet().forEach(result::addVertex);
+    for (Object object : graph.edgeSet()) {
+      IExprEdge edge = (IExprEdge) object;
+      ExprEdge found = result.removeEdge(edge.lhs(), edge.rhs());
+      result.addEdge(edge.lhs(), edge.rhs(),
+          new ExprEdge(false, found == null ? 1 : found.id() + 1));
+    }
+    return result;
   }
 
   /** The size of the search tree after which a Hamiltonian cycle search gives up. */

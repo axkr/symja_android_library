@@ -61,9 +61,18 @@ public class Area extends AbstractFunctionOptionEvaluator {
         // a region of dimension zero, one, three or higher has no area
         return S.Undefined;
       }
+      if (isFlatTriangle(geoForm, engine)) {
+        return S.Undefined;
+      }
       return area(geoForm, engine);
     }
     return F.NIL;
+  }
+
+  /** Whether the region is a triangle whose corners lie on a line. */
+  private static boolean isFlatTriangle(IExpr region, EvalEngine engine) {
+    return region.isAST(S.Triangle, 2) && region.first().isList3()
+        && engine.evalQuiet(F.unaryAST1(S.CollinearPoints, region.first())).isTrue();
   }
 
   /**
@@ -116,11 +125,25 @@ public class Area extends AbstractFunctionOptionEvaluator {
     if (!union && !difference) {
       return F.NIL;
     }
+    boolean flat1 = isFlatTriangle(r1, engine);
+    boolean flat2 = isFlatTriangle(r2, engine);
+    if (flat1 && (flat2 || difference)) {
+      return S.Undefined;
+    }
+    if (flat1 || flat2) {
+      // a triangle whose corners lie on a line adds nothing and takes nothing away
+      IExpr area = engine.evaluate(F.Area(flat1 ? r2 : r1));
+      return area.isFree(S.Area) && area != S.Undefined ? area : F.NIL;
+    }
     IExpr a1 = engine.evaluate(F.Area(r1));
     IExpr a2 = union ? engine.evaluate(F.Area(r2)) : F.C0;
     IExpr common = engine.evaluate(F.Area(F.binaryAST2(S.RegionIntersection, r1, r2)));
+    if (common == S.Undefined) {
+      // the regions only touch
+      common = F.C0;
+    }
     if (!a1.isFree(S.Area) || !a2.isFree(S.Area) || !common.isFree(S.Area)
-        || a1 == S.Undefined || a2 == S.Undefined || common == S.Undefined) {
+        || a1 == S.Undefined || a2 == S.Undefined) {
       return F.NIL;
     }
     return engine.evaluate(F.Subtract(F.Plus(a1, a2), common));

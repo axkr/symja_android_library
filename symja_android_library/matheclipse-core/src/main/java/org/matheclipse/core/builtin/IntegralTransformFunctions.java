@@ -119,12 +119,26 @@ public final class IntegralTransformFunctions {
       }
       ISymbol omega = F.Dummy("omega");
       IExpr kernel = kernel(f, t, omega, engine, 0);
+      IExpr linear = F.NIL;
       if (kernel.isNIL()) {
+        IExpr derivative = derivativeRule(ast, b, engine);
+        if (derivative.isPresent()) {
+          return derivative;
+        }
+        linear = linearCombination(ast, engine);
+        if (linear.isPresent() && linear.isFree(ast.head(), true)) {
+          return linear;
+        }
+        if (f.isFree(S.DiracDelta) && f.has(x -> x.isAST() && x.head().isSymbol()
+            && !x.head().isBuiltInSymbol() && !x.isFree(t, true), true)) {
+          // no closed integral of an undefined function, unless a DiracDelta picks out a value
+          return linear;
+        }
         kernel = closedIntegral(F.Integrate(F.Times(f, F.Exp(F.Times(F.CI, omega, t))),
             F.list(t, F.CNInfinity, F.CInfinity),
             F.Rule(S.Assumptions, F.Element(omega, S.Reals))), engine);
         if (kernel.isNIL()) {
-          return F.NIL;
+          return linear;
         }
       }
       // 2^e and Pi^e as separate factors, so that a Sqrt(Pi) of the table cancels
@@ -135,6 +149,46 @@ public final class IntegralTransformFunctions {
       // the table gives the pairs in a form which still has to be simplified
       IExpr simplified = engine.evalQuiet(F.Simplify(transform));
       return simplified.leafCount() <= transform.leafCount() ? simplified : transform;
+    }
+
+    /**
+     * The transform of the n-th derivative of an undefined function is <code>(-I*b*w)^n</code>
+     * times the transform of the function.
+     */
+    private static @AllowNIL IExpr derivativeRule(IAST ast, IExpr b, EvalEngine engine) {
+      IExpr f = ast.arg1();
+      IAST[] derivative = f.isDerivativeAST1();
+      if (derivative == null || !f.isAST1() || !f.first().equals(ast.arg2())
+          || !derivative[0].isAST1() || !derivative[0].arg1().isInteger()
+          || !derivative[0].arg1().isPositive() || !derivative[1].arg1().isSymbol()) {
+        return F.NIL;
+      }
+      IExpr n = derivative[0].arg1();
+      return engine.evaluate(F.Times(F.Power(F.Times(F.CNI, b, ast.arg3()), n),
+          ast.setAtCopy(1, F.unaryAST1(derivative[1].arg1(), ast.arg2()))));
+    }
+
+    /**
+     * The transform of a sum as the sum of the transforms, and of a multiple as the multiple of the
+     * transform.
+     *
+     * @return {@link F#NIL} if the function is neither a sum nor a multiple
+     */
+    private static @AllowNIL IExpr linearCombination(IAST ast, EvalEngine engine) {
+      IExpr f = ast.arg1();
+      IExpr t = ast.arg2();
+      if (f.isPlus()) {
+        return engine.evaluate(((IAST) f).map(term -> ast.setAtCopy(1, term)));
+      }
+      IExpr[] split = splitConstant(f, t);
+      return split[0].isOne() ? F.NIL
+          : engine.evaluate(F.Times(split[0], ast.setAtCopy(1, split[1])));
+    }
+
+    /** Whether the numbers in the expression are real, so that it is real for real symbols. */
+    private static boolean isRealOrSymbolic(IExpr x) {
+      return x.isRealResult() || !x.isNumericFunction()
+          && x.isFree(y -> y.isNumericFunction() && !y.isRealResult(), false);
     }
 
     /**
@@ -178,7 +232,11 @@ public final class IntegralTransformFunctions {
             if (k.isNIL() || n > 20) {
               return F.NIL;
             }
-            return F.Times(F.Power(F.CNI, F.ZZ(n)), F.D(engine.evaluate(k), F.list(w, F.ZZ(n))));
+            // the derivative of a step is a DiracDelta: Sign(u) = 2*HeavisideTheta(u)-1
+            IExpr steps = engine.evaluate(k).replaceAll(x -> x.isAST(S.Sign, 2)
+                ? F.Subtract(F.Times(F.C2, F.HeavisideTheta(x.first())), F.C1)
+                : F.NIL).orElse(k);
+            return F.Times(F.Power(F.CNI, F.ZZ(n)), F.D(engine.evaluate(steps), F.list(w, F.ZZ(n))));
           }
           // E^(c0 + c1 t) f: the transform of f at w - I c1
           if (factor.isExp()) {
@@ -249,6 +307,24 @@ public final class IntegralTransformFunctions {
       }
       if (f.isAST(S.Sign, 2) && f.first().equals(t)) {
         return F.Times(F.C2, F.CI, F.Power(w, F.CN1));
+      }
+      if (f.isAST(S.Sinc, 2)) {
+        IAST c = coefficients(f.first(), t, engine);
+        if (c != null && c.argSize() == 2 && c.arg1().isZero() && c.arg2().isRealResult()) {
+          // Sinc(a t) = Sin(a t)/(a t)
+          return F.Times(F.C1D2, S.Pi, F.Power(c.arg2(), F.CN1),
+              F.Plus(F.Sign(F.Subtract(c.arg2(), w)), F.Sign(F.Plus(c.arg2(), w))));
+        }
+      }
+      if (f.isAST(S.UnitBox, 2)) {
+        IAST c = coefficients(f.first(), t, engine);
+        if (c != null && c.argSize() == 2 && isRealOrSymbolic(c.arg1())
+            && isRealOrSymbolic(c.arg2())) {
+          // UnitBox(c1 t + c0): Sinc(w/(2 c1))/Abs(c1) E^(-I w c0/c1)
+          return F.Times(F.Power(F.Abs(c.arg2()), F.CN1),
+              F.Sinc(F.Times(F.C1D2, w, F.Power(c.arg2(), F.CN1))),
+              F.Exp(F.Times(F.CNI, w, c.arg1(), F.Power(c.arg2(), F.CN1))));
+        }
       }
       if (f.isPower() && f.exponent().isMinusOne()) {
         IAST c = coefficients(f.base(), t, engine);

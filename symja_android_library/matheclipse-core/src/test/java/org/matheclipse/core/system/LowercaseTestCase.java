@@ -36812,6 +36812,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testPrimePowerQ() {
+    // message - Argument 8.0 in PrimePowerQ is not an exact number.
+    check("PrimePowerQ(8.0)", //
+        "PrimePowerQ(8.0)");
     // a unit times a power of one Gaussian prime; a rational number by its reciprocal
     check(
         "{PrimePowerQ(3+2*I), PrimePowerQ((3+2*I)^2), PrimePowerQ((3+2*I)*(1+I)), PrimePowerQ(7, GaussianIntegers->True), PrimePowerQ(13, GaussianIntegers->True)}", //
@@ -43637,6 +43640,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testTakeWhile() {
+    // message - Nonatomic expression expected at position 1 in TakeWhile(x,EvenQ).
+    check("TakeWhile(x,EvenQ)", //
+        "TakeWhile(x,EvenQ)");
     check("TakeWhile({2, 4, 6, 1, 2, 3}, EvenQ)", //
         "{2,4,6}");
     check("TakeWhile(h(1, 1, 2, 3, a, 8, 13, b, c, d), IntegerQ)", //

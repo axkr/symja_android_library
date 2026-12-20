@@ -1498,4 +1498,16 @@ public class StringFunctionsTest extends ExprEvaluatorTestCase {
         "\"pq\"<>y<>\"r\"");
   }
 
+  @Test
+  public void testVerbatimStringPattern() {
+    // * and @ stand for themselves
+    check("{StringContainsQ(\"a*b\",Verbatim(\"*\")),StringContainsQ(\"ab\",Verbatim(\"*\"))}", //
+        "{True,False}");
+    check("{StringMatchQ(\"axb\",\"a*b\"),StringMatchQ(\"axb\",Verbatim(\"a*b\")),StringMatchQ(\"a*b\",Verbatim(\"a*b\"))}", //
+        "{True,False,True}");
+    check("StringReplace(\"a*b*c\",Verbatim(\"*\")->\"+\")", //
+        "a+b+c");
+    check("StringCases(\"a*xx\",Verbatim(\"*\")~~x_~~x_)", //
+        "{*xx}");
+  }
 }

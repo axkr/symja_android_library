@@ -16,6 +16,7 @@ import org.jgrapht.generate.CompleteGraphGenerator;
 import org.jgrapht.generate.GnmRandomGraphGenerator;
 import org.jgrapht.generate.GridGraphGenerator;
 import org.jgrapht.generate.HyperCubeGraphGenerator;
+import org.jgrapht.graph.DefaultDirectedGraph;
 import org.jgrapht.graph.DefaultUndirectedGraph;
 import org.jgrapht.graph.builder.GraphTypeBuilder;
 import org.matheclipse.core.basic.Config;
@@ -623,15 +624,39 @@ public class GraphDataFunctions {
         // Positive machine-sized integer expected at position `2` in `1`
         return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
       }
-      if (order == 1) {
-        return F.Graph(F.List(F.C1), F.List(F.UndirectedEdge(F.C1, F.C1)));
-      }
       if (order > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt(order);
       }
 
       IASTAppendable optionsList = GraphGraphics.createOptionsList(options);
+      if (ast.exists(x -> x.isRuleAST() && x.first() == S.DirectedEdges && x.second().isTrue())
+          || originalAST.exists(
+              x -> x.isRuleAST() && x.first() == S.DirectedEdges && x.second().isTrue())) {
+        return directedCycle(order, optionsList);
+      }
+      if (order == 1) {
+        return F.Graph(F.List(F.C1), F.List(F.UndirectedEdge(F.C1, F.C1)));
+      }
+      if (order == 2) {
+        // two parallel edges
+        IAST edges =
+            F.list(F.UndirectedEdge(F.C1, F.C2), F.UndirectedEdge(F.C1, F.C2));
+        return optionsList.isEmpty() ? F.Graph(F.List(F.C1, F.C2), edges)
+            : F.Graph(F.List(F.C1, F.C2), edges, optionsList);
+      }
       return cycleGraph(engine, order, optionsList);
+    }
+
+    /** The cycle <code>1->2->...->n->1</code>. */
+    private static IExpr directedCycle(int order, IASTAppendable optionsList) {
+      Graph<IExpr, ExprEdge> target = new DefaultDirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
+      for (int i = 1; i <= order; i++) {
+        target.addVertex(F.ZZ(i));
+      }
+      for (int i = 1; i <= order; i++) {
+        target.addEdge(F.ZZ(i), F.ZZ(i % order + 1));
+      }
+      return GraphExpr.newInstance(target, optionsList);
     }
 
     private static IExpr cycleGraph(EvalEngine engine, int order, IASTAppendable optionsList) {
@@ -856,7 +881,7 @@ public class GraphDataFunctions {
     private static IExpr pathGraph(IAST list, IASTAppendable options) {
       Graph<IExpr, ? extends IExprEdge> resultGraph =
           new DefaultUndirectedGraph<IExpr, ExprEdge>(ExprEdge.class);
-      if (list.argSize() > 1) {
+      if (list.argSize() > 0) {
         for (int i = 1; i < list.size(); i++) {
           resultGraph.addVertex(list.get(i));
         }

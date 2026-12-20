@@ -1,12 +1,12 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.RegionPrimitives;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
-import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 
 public class RegionWithin extends AbstractFunctionEvaluator {
@@ -45,48 +45,71 @@ public class RegionWithin extends AbstractFunctionEvaluator {
     }
 
     if (reg1.isAST() && reg2.isAST()) {
-      IAST r1 = (IAST) reg1;
-      IAST r2 = (IAST) reg2;
+      IAST r2 = withoutParallelepiped((IAST) reg2, engine);
+      IAST r1 = withoutParallelepiped((IAST) reg1, engine);
+      if (isBox(r2.head()) && r1.isAST(S.Line)) {
+        // an axis parallel segment as a flat box
+        r1 = RegionPrimitives.axisBox(r1).orElse(r1);
+      }
       IExpr h1 = r1.head();
       IExpr h2 = r2.head();
 
-      if ((h1 == S.Disk || h1 == S.Ball) && (h2 == S.Disk || h2 == S.Ball)) {
-        if (h1.equals(h2))
-          return ballWithin(r1, r2, engine);
+      if ((h1 == S.Disk || h1 == S.Ball) && h1.equals(h2)) {
+        IExpr within = ballWithin(r1, r2, engine);
+        // the sector of a disk contains nothing which the whole disk doesn't contain
+        return r1.isAST(S.Disk, 4) && !within.isFalse() ? F.NIL : within;
       }
 
-      if ((h1 == S.Rectangle || h1 == S.Cuboid) && (h2 == S.Rectangle || h2 == S.Cuboid)) {
-        if (h1.equals(h2))
-          return boxWithin(r1, r2, engine);
+      if (isBox(h1) && isBox(h2)) {
+        return boxWithin(r1, r2, engine);
       }
 
-      if ((h1 == S.Rectangle && h2 == S.Disk) || (h1 == S.Cuboid && h2 == S.Ball)) {
+      if (isBox(h1) && (h2 == S.Disk || h2 == S.Ball)) {
         // a ball lies in a box exactly when the box around the ball does
-        IAST bounds = ballBounds(r2, h1 == S.Rectangle ? 2 : 3, engine);
+        IAST bounds = ballBounds(r2, engine);
         if (bounds != null)
           return boxWithin(r1, bounds, engine);
       }
 
-      if (isConvex(h1) && hasVertices(h2)) {
+      if (isCornerTestable(h1) && hasVertices(h2)) {
         IAST vertices = RegionPrimitives.vertices(r2);
         if (vertices.isPresent()) {
+          boolean undecided = false;
           for (int i = 1; i <= vertices.argSize(); i++) {
-            IExpr mem = engine.evaluate(F.RegionMember(reg1, vertices.get(i)));
+            IExpr mem = engine.evaluate(F.RegionMember(r1, vertices.get(i)));
             if (mem.isFalse())
               return S.False;
             if (!mem.isTrue())
-              return F.NIL;
+              undecided = true;
           }
-          return S.True;
+          // the corners decide only for a convex region that everything between them belongs to it
+          return undecided || !isConvex(r1) ? F.NIL : S.True;
         }
       }
     }
     return F.NIL;
   }
 
-  private boolean isConvex(IExpr head) {
+  /** The region in its shortest form, a parallelepiped with axis parallel edges as a box. */
+  private static IAST withoutParallelepiped(IAST reg, EvalEngine engine) {
+    return reg.isAST(S.Parallelogram) || reg.isAST(S.Parallelepiped)
+        ? RegionPrimitives.axisBox(reg).orElse(reg)
+        : RegionPrimitives.roundForm(reg, engine);
+  }
+
+  private static boolean isBox(IExpr head) {
+    return head == S.Rectangle || head == S.Cuboid;
+  }
+
+  private static boolean isCornerTestable(IExpr head) {
     return head == S.Disk || head == S.Ball || head == S.Rectangle || head == S.Cuboid
         || head == S.Triangle || head == S.Simplex || head == S.Line || head == S.Point;
+  }
+
+  /** A sector, a polyline and a set of several points aren't convex in general. */
+  private static boolean isConvex(IAST reg) {
+    return !reg.isAST(S.Disk, 4) && !(reg.isAST(S.Line, 2) && reg.first().argSize() != 2)
+        && !(reg.isAST(S.Point) && RegionPrimitives.multiPoints(reg).argSize() > 1);
   }
 
   private boolean hasVertices(IExpr head) {
@@ -107,57 +130,33 @@ public class RegionWithin extends AbstractFunctionEvaluator {
 
     if (c1.isList() && c2.isList()) {
       IExpr dist = engine.evaluate(F.Norm(F.Subtract(c1, c2)));
-      return engine.evaluate(F.LessEqual(F.Plus(dist, rad2), rad1));
+      IExpr within = engine.evaluate(F.LessEqual(F.Plus(dist, rad2), rad1));
+      // a sector may lie inside although its full disk doesn't
+      return r2.argSize() == 3 && !within.isTrue() ? F.NIL : within;
     }
     return F.NIL;
   }
 
-  /** The box <code>Rectangle(c - r, c + r)</code> or <code>Cuboid(...)</code> around a ball. */
-  private static IAST ballBounds(IAST ball, int dimension, EvalEngine engine) {
-    IExpr center = ball.argSize() >= 1 ? ball.arg1() : F.constantArray(F.C0, dimension);
-    IExpr radius = ball.argSize() >= 2 ? ball.arg2() : F.C1;
-    if (!center.isList() || center.argSize() != dimension || radius.isList()
-        || ball.argSize() > 2) {
+  /** The box <code>Cuboid(c - r, c + r)</code> around a ball. */
+  private static IAST ballBounds(IAST ball, EvalEngine engine) {
+    RegionPrimitives.BallSpec spec = RegionPrimitives.parseBall(ball);
+    if (!spec.center.isList() || spec.radius.isList() || ball.argSize() > 2) {
       return null;
     }
-    return F.binaryAST2(dimension == 2 ? S.Rectangle : S.Cuboid,
-        engine.evaluate(F.Subtract(center, radius)), engine.evaluate(F.Plus(center, radius)));
+    return F.binaryAST2(S.Cuboid, engine.evaluate(F.Subtract(spec.center, spec.radius)),
+        engine.evaluate(F.Plus(spec.center, spec.radius)));
   }
 
-  private IExpr boxWithin(IAST r1, IAST r2, EvalEngine engine) {
-    int dim = (r1.head() == S.Rectangle) ? 2 : 3;
-    IExpr min1 = F.NIL, max1 = F.NIL;
-    IExpr min2 = F.NIL, max2 = F.NIL;
-
-    if (r1.argSize() == 0) {
-      min1 = (dim == 2) ? F.List(F.C0, F.C0) : F.List(F.C0, F.C0, F.C0);
-      max1 = (dim == 2) ? F.List(F.C1, F.C1) : F.List(F.C1, F.C1, F.C1);
-    } else if (r1.argSize() == 1 && r1.arg1().isList()) {
-      min1 = r1.arg1();
-      IAST ptAST = (IAST) min1;
-      IASTAppendable maxList = F.ListAlloc(ptAST.argSize());
-      for (int i = 1; i <= ptAST.argSize(); i++)
-        maxList.append(engine.evaluate(F.Plus(ptAST.get(i), F.C1)));
-      max1 = maxList;
-    } else if (r1.argSize() >= 2) {
-      min1 = r1.arg1();
-      max1 = r1.arg2();
+  private static @AllowNIL IExpr boxWithin(IAST r1, IAST r2, EvalEngine engine) {
+    IAST corners1 = RegionPrimitives.boxCorners(r1);
+    IAST corners2 = RegionPrimitives.boxCorners(r2);
+    if (corners1.isNIL() || corners2.isNIL()) {
+      return F.NIL;
     }
-
-    if (r2.argSize() == 0) {
-      min2 = (dim == 2) ? F.List(F.C0, F.C0) : F.List(F.C0, F.C0, F.C0);
-      max2 = (dim == 2) ? F.List(F.C1, F.C1) : F.List(F.C1, F.C1, F.C1);
-    } else if (r2.argSize() == 1 && r2.arg1().isList()) {
-      min2 = r2.arg1();
-      IAST ptAST = (IAST) min2;
-      IASTAppendable maxList = F.ListAlloc(ptAST.argSize());
-      for (int i = 1; i <= ptAST.argSize(); i++)
-        maxList.append(engine.evaluate(F.Plus(ptAST.get(i), F.C1)));
-      max2 = maxList;
-    } else if (r2.argSize() >= 2) {
-      min2 = r2.arg1();
-      max2 = r2.arg2();
-    }
+    IExpr min1 = engine.evaluate(corners1.arg1());
+    IExpr max1 = engine.evaluate(corners1.arg2());
+    IExpr min2 = engine.evaluate(corners2.arg1());
+    IExpr max2 = engine.evaluate(corners2.arg2());
 
     if (min1.isList() && max1.isList() && min2.isList() && max2.isList()) {
       IAST lMin1 = (IAST) min1;
