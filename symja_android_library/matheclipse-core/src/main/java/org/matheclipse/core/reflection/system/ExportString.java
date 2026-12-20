@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,6 +24,7 @@ import org.matheclipse.core.interfaces.IASTDataset;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.io.Extension;
+import org.matheclipse.core.io.ImageFormatIO;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
 
@@ -33,6 +35,14 @@ public class ExportString extends AbstractEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.arg2().isString()) {
+      byte[] picture =
+          ImageFormatIO.toBytes(ast.arg1(), Extension.exportExtension(ast.arg2().toString()));
+      if (picture != null) {
+        // the string holds the picture file, a character for each byte
+        return F.stringx(new String(picture, StandardCharsets.ISO_8859_1));
+      }
+    }
     IExpr text = exportText(ast, engine);
     if (text.isString() && isByteText(Extension.exportExtension(ast.arg2().toString()))) {
       // the string holds the file a text format makes: its UTF-8 bytes, a character for each

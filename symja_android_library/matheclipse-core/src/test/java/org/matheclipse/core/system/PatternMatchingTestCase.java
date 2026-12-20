@@ -468,6 +468,23 @@ public class PatternMatchingTestCase {
   }
 
   @Test
+  public void testOptionsRuleOrderOfBuiltinSymbol() {
+    // the options stay with the rule defined first, whether the head is a built-in symbol or not
+    String rules = "(h_)[w_, opts:OptionsPattern[]] := mainv[opts]; "
+        + "(h_)[w_, \"Kind\", opts:OptionsPattern[]] := kindv[opts]; "
+        + "(h_)[w_, _, opts:OptionsPattern[]] := otherv[opts]; ";
+    String calls = "{(h_)[c, p->1, q->2], (h_)[c, q->2], (h_)[c], (h_)[c, \"Kind\", q->2], "
+        + "(h_)[c, 7, q->2]}";
+    String expected = "{mainv[p->1,q->2],mainv[q->2],mainv[],kindv[q->2],otherv[q->2]}";
+    check((rules + calls).replace("(h_)", "oro1"), //
+        expected);
+    check(("Unprotect[Rasterize]; " + rules + calls).replace("(h_)", "Rasterize"), //
+        expected);
+    check("Clear[Rasterize]; Protect[Rasterize]; DownValues[Rasterize]", //
+        "{}");
+  }
+
+  @Test
   public void testOptionalVariantRuleOrder() {
     check("ov1[u_^k_.] := optv; ov1[u_^k_] := plainv; {ov1[c^5], ov1[c], DownValues[ov1]}", //
         "{plainv,optv,{HoldPattern[ov1[u_^k_]]:>plainv,HoldPattern[ov1[u_^k_.]]:>optv}}");

@@ -1,7 +1,11 @@
 package org.matheclipse.core.io;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IExpr;
 
 /**
@@ -42,6 +46,71 @@ public interface ImageFormatIO {
    * @return <code>false</code> if <code>expr</code> is not an image, or writing failed
    */
   boolean exportImage(OutputStream outputStream, IExpr expr, Extension format);
+
+  /** Whether a reader for pictures of this <code>format</code> is installed. */
+  static boolean isImportFormat(Extension format) {
+    ImageFormatIO imageFormatIO = get();
+    return imageFormatIO != null && imageFormatIO.canImport(format);
+  }
+
+  /**
+   * Read the picture a file with these <code>bytes</code> holds.
+   *
+   * @return {@link F#NIL} if the reader isn't installed or the bytes are no picture
+   */
+  static @AllowNIL IExpr fromBytes(byte[] bytes, Extension format) {
+    return isImportFormat(format) ? get().importImage(new ByteArrayInputStream(bytes), format)
+        : F.NIL;
+  }
+
+  /**
+   * The bytes of the picture file <code>Export</code> writes for <code>expr</code>.
+   *
+   * @return <code>null</code> if <code>format</code> is no picture format with an installed writer
+   *         or <code>expr</code> is no picture
+   */
+  static byte[] toBytes(IExpr expr, Extension format) {
+    ImageFormatIO imageFormatIO = get();
+    if (imageFormatIO == null || !imageFormatIO.canExport(format)) {
+      return null;
+    }
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    return imageFormatIO.exportImage(out, expr, format) ? out.toByteArray() : null;
+  }
+
+  /**
+   * The picture format the first <code>bytes</code> of a file stand for.
+   *
+   * @return <code>null</code> if they aren't those of a PNG, GIF, JPEG or TIFF file
+   */
+  static Extension formatOf(byte[] bytes) {
+    if (startsWith(bytes, 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n')) {
+      return Extension.PNG;
+    }
+    if (startsWith(bytes, 'G', 'I', 'F', '8', '7', 'a')
+        || startsWith(bytes, 'G', 'I', 'F', '8', '9', 'a')) {
+      return Extension.GIF;
+    }
+    if (startsWith(bytes, 0xFF, 0xD8, 0xFF)) {
+      return Extension.JPEG;
+    }
+    if (startsWith(bytes, 'I', 'I', 42, 0) || startsWith(bytes, 'M', 'M', 0, 42)) {
+      return Extension.TIFF;
+    }
+    return null;
+  }
+
+  private static boolean startsWith(byte[] bytes, int... signature) {
+    if (bytes.length < signature.length) {
+      return false;
+    }
+    for (int i = 0; i < signature.length; i++) {
+      if ((bytes[i] & 0xFF) != signature[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   /** Install the reader/writer. Called from <code>org.matheclipse.image.ImageInit</code>. */
   static void install(ImageFormatIO imageFormatIO) {

@@ -202,9 +202,8 @@ public class ArchiveFunctions {
               ? tableFormatIO.importTable(inputStream, format, F.NIL)
               : F.NIL;
         }
-        ImageFormatIO imageFormatIO = ImageFormatIO.get();
-        return imageFormatIO != null && imageFormatIO.canImport(format)
-            ? imageFormatIO.importImage(inputStream, format)
+        return ImageFormatIO.isImportFormat(format)
+            ? ImageFormatIO.get().importImage(inputStream, format)
             : F.NIL;
       }
     }
@@ -268,7 +267,8 @@ public class ArchiveFunctions {
    *
    * <p>
    * <code>"WXF"</code> is a binary format: its bytes are those of <code>BinarySerialize</code>,
-   * and <code>PerformanceGoal -&gt; "Size"</code> writes compressed WXF.
+   * and <code>PerformanceGoal -&gt; "Size"</code> writes compressed WXF. A picture format such as
+   * <code>"PNG"</code> gives the bytes of the file <code>Export</code> writes.
    */
   private static class ExportByteArray extends AbstractEvaluator {
     @Override
@@ -280,6 +280,13 @@ public class ArchiveFunctions {
           return F.NIL;
         }
         return WXFFunctions.serialize(ast.arg1(), compressed == IExpr.COMPARE_TERNARY.TRUE);
+      }
+      if (format.isString()) {
+        byte[] picture =
+            ImageFormatIO.toBytes(ast.arg1(), Extension.exportExtension(format.toString()));
+        if (picture != null) {
+          return org.matheclipse.core.expression.data.ByteArrayExpr.newInstance(picture);
+        }
       }
       IExpr text = org.matheclipse.core.reflection.system.ExportString
           .exportText(F.binaryAST2(S.ExportString, ast.arg1(), format), engine);
@@ -327,7 +334,8 @@ public class ArchiveFunctions {
    * <code>ImportByteArray[bytes, format]</code>: the other direction.
    *
    * <p>
-   * <code>"WXF"</code> bytes are decoded as <code>BinaryDeserialize</code> does.
+   * <code>"WXF"</code> bytes are decoded as <code>BinaryDeserialize</code> does, and those of a
+   * picture file give an <code>Image</code>.
    */
   private static class ImportByteArray extends AbstractEvaluator {
     @Override
@@ -348,8 +356,30 @@ public class ArchiveFunctions {
         }
         return importWXF(bytes, S.ImportByteArray, engine);
       }
+      if (format.isString()) {
+        Extension extension = Extension.importExtension(format.toString());
+        if (ImageFormatIO.isImportFormat(extension)) {
+          return importPicture(bytes, extension, engine);
+        }
+      }
       return engine.evaluate(F.binaryAST2(S.ImportString,
           org.matheclipse.core.reflection.system.ImportString.argument(new String(bytes, StandardCharsets.UTF_8), format), format));
+    }
+
+    private static IExpr importPicture(byte[] bytes, Extension format, EvalEngine engine) {
+      try {
+        IExpr picture = ImageFormatIO.fromBytes(bytes, format);
+        if (picture.isPresent()) {
+          return picture;
+        }
+      } catch (RuntimeException rex) {
+        // a reader can fail with any exception on damaged bytes
+        Errors.rethrowsInterruptException(rex);
+      }
+      // Cannot import data as `1` format.
+      Errors.printMessage(S.ImportByteArray, "fmterr", F.list(F.stringx(format.toString())),
+          engine);
+      return S.$Failed;
     }
 
     @Override

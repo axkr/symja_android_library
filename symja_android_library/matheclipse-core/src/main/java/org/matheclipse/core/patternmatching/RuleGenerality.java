@@ -375,6 +375,17 @@ final class RuleGenerality {
     return true;
   }
 
+  /** Is one of the arguments of the left-hand side a run of options, <code>OptionsPattern[]</code>? */
+  static boolean hasOptionsArgument(IExpr lhs) {
+    lhs = stripCondition(lhs);
+    return lhs.isAST() && ((IAST) lhs).exists(RuleGenerality::isOptionsArgument);
+  }
+
+  private static boolean isOptionsArgument(IExpr argument) {
+    return argument instanceof OptionsPattern || (argument instanceof PatternNested
+        && ((PatternNested) argument).getPatternExpr() instanceof OptionsPattern);
+  }
+
   private static IExpr stripCondition(IExpr lhs) {
     while (lhs.isCondition() || lhs.isAST(S.HoldPattern, 2)) {
       lhs = ((IAST) lhs).arg1();
@@ -521,8 +532,7 @@ final class RuleGenerality {
 
   /** @return <code>null</code> if the number of arguments the pattern takes is not known */
   private static Arity arity(IExpr argument) {
-    if (argument instanceof OptionsPattern || (argument instanceof PatternNested
-        && ((PatternNested) argument).getPatternExpr() instanceof OptionsPattern)) {
+    if (isOptionsArgument(argument)) {
       return OPTIONS;
     }
     if (argument instanceof PatternSequence) {

@@ -1603,14 +1603,18 @@ public final class RulesData implements Serializable {
    * {@link RuleGenerality#precedes(IExpr, IExpr)})? Rules of which neither is more general, as
    * <code>f[x_Integer]</code> and <code>f[x_ /; x > 0]</code>, keep the order in which they were
    * defined. The rules of a built-in function are ordered by their priority alone: its rule files
-   * are written that way.
+   * are written that way. They have no <code>OptionsPattern[]</code>, so a rule with one is a
+   * definition added later and is ordered as for any other symbol: <code>f[x_, _,
+   * OptionsPattern[]]</code> would take the first option from <code>f[x_, OptionsPattern[]]</code>
+   * if it went in front of it.
    */
   private static boolean comparable(IExpr lhs1, IExpr lhs2) {
     IExpr lhs = lhs1;
     while (lhs.isCondition() || lhs.isAST(S.HoldPattern, 2)) {
       lhs = lhs.first();
     }
-    if (lhs.topHead().isBuiltInSymbol()) {
+    if (lhs.topHead().isBuiltInSymbol() && !RuleGenerality.hasOptionsArgument(lhs1)
+        && !RuleGenerality.hasOptionsArgument(lhs2)) {
       return true;
     }
     return RuleGenerality.precedes(lhs2, lhs1) || RuleGenerality.precedes(lhs1, lhs2);

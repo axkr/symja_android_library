@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.ExpressionJSONConvert;
@@ -19,6 +20,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IStringX;
 import org.matheclipse.core.io.Extension;
 import org.matheclipse.core.io.Graph6Format;
+import org.matheclipse.core.io.ImageFormatIO;
 import org.matheclipse.core.io.TableFormatIO;
 import org.matheclipse.core.io.TextEncoding;
 import org.matheclipse.parser.client.SyntaxError;
@@ -86,8 +88,7 @@ public class ImportString extends AbstractEvaluator {
         case GRAPH6:
           return Graph6Format.importString(str1, element.isEmpty() ? "Graph" : element, engine);
         case BASE64:
-          byte[] decodedBytes = Base64.getDecoder().decode(str1);
-          return F.stringx(new String(decodedBytes));
+          return ofBytes(Base64.getDecoder().decode(str1));
         case JSON:
           return JSONConvert.importJSON(str1, false);
         case EXPRESSIONJSON:
@@ -114,6 +115,18 @@ public class ImportString extends AbstractEvaluator {
         case TXT:
           return ofText(str1, engine);
         default:
+          if (ImageFormatIO.isImportFormat(format)) {
+            // the string holds the picture file, a character for each byte
+            IExpr picture =
+                ImageFormatIO.fromBytes(str1.getBytes(StandardCharsets.ISO_8859_1), format);
+            if (picture.isPresent()) {
+              return picture;
+            }
+            // Cannot import data as `1` format.
+            Errors.printMessage(S.ImportString, "fmterr", F.list(F.stringx(format.toString())),
+                engine);
+            return S.$Failed;
+          }
       }
 
     } catch (SyntaxError se) {
@@ -125,6 +138,18 @@ public class ImportString extends AbstractEvaluator {
       Errors.printMessage(S.ImportString, rex, engine);
     }
     return F.NIL;
+  }
+
+  /** The content of a file without a format: the picture its first bytes announce, or its text. */
+  private static IExpr ofBytes(byte[] bytes) {
+    Extension pictureFormat = ImageFormatIO.formatOf(bytes);
+    if (pictureFormat != null) {
+      IExpr picture = ImageFormatIO.fromBytes(bytes, pictureFormat);
+      if (picture.isPresent()) {
+        return picture;
+      }
+    }
+    return F.stringx(new String(bytes, StandardCharsets.UTF_8));
   }
 
   @Override
