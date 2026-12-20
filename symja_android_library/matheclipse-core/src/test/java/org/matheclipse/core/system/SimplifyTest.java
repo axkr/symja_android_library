@@ -1126,4 +1126,14 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
         + "Simplify((1.000000000000000000003`30 + x)^2 - (1`30 + x)^2))}, {Equal @@ p, Max(p) < 10})", //
         "{True,True}");
   }
+
+  @Test
+  public void testLogarithmsAreNoArcTanhOnEveryInterval() {
+    // -2+4*Sqrt(x^2-2) is negative for Sqrt(2)<x<3/2, where the ArcTanh differs by 2*Pi*I
+    check("f=Log(-2+4*Sqrt(x^2-2)+3*Sqrt(2)*x)-Log(-2+4*Sqrt(x^2-2)-3*Sqrt(2)*x); "
+        + "Chop(N((Simplify(f)-f) /. {{x->71/50},{x->2},{x->9/2}}, 30), 10^(-15))", //
+        "{0,0,0}");
+    check("ExpToTrig(Log(2+x)-Log(2-x))", //
+        "2*ArcTanh(x/2)");
+  }
 }

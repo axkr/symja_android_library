@@ -3,6 +3,8 @@ package org.matheclipse.core.reflection.system;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.MachineProfile;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.VariablesSet;
@@ -1863,12 +1865,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     if (!function.isAST(S.RootSum, 3)) {
       return F.NIL;
     }
-    if (data.limitValue().isDirectedInfinity()) {
-      return F.NIL; // only finite endpoints substitute directly
-    }
     final ISymbol x = data.variable();
     if (!function.first().isFree(x, true)) {
       return F.NIL; // the roots depend on x -> not a plain substitution
+    }
+    if (data.limitValue().isDirectedInfinity()) {
+      return limitRootSumOfLogarithms(function, data, engine);
     }
     IExpr substituted = engine.evalQuiet(function.replaceAll(data.rule()).orElse(function));
     if (substituted.isPresent() && substituted.isFree(x, true) && substituted.isFree(S.Limit)
@@ -1877,6 +1879,65 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return substituted;
     }
     return F.NIL;
+  }
+
+  /**
+   * The limit of a <code>RootSum</code> of logarithms <code>c(r)*Log(g(x)+w(r))</code> for a
+   * function <code>g</code> which tends to <code>Infinity</code>. There
+   * <code>Log(g+w) - Log(g)</code> tends to <code>0</code>, so the limit exists if the sum of all
+   * <code>c(r)</code> over the roots is <code>0</code>, as it is for
+   * <code>Log((1+x)^(1/8)-r)/r</code> and the roots of <code>r^8-2</code>. The part of the summand
+   * without logarithms is free of <code>x</code> and remains.
+   *
+   * @return {@link F#NIL} if the summand has another form or the sum doesn't vanish
+   */
+  private static @AllowNIL IExpr limitRootSumOfLogarithms(IExpr function, LimitData data,
+      EvalEngine engine) {
+    final ISymbol x = data.variable();
+    final IExpr form = function.second();
+    if (!form.isFunction()) {
+      return F.NIL;
+    }
+    final ISymbol r = F.Dummy("r");
+    final IExpr summand = engine.evalQuiet(F.unaryAST1(form, r));
+    final Map<IExpr, ISymbol> logarithms = new LinkedHashMap<>();
+    IExpr linear = F.subst(summand, e -> e.isLog() && !e.isFree(x, true)
+        ? logarithms.computeIfAbsent(e, k -> F.Dummy("log" + logarithms.size()))
+        : F.NIL);
+    if (logarithms.isEmpty() || !linear.isFree(x, true)) {
+      return F.NIL;
+    }
+    // the sum of the coefficients of all logarithms with the same g
+    final Map<IExpr, IASTAppendable> coefficients = new LinkedHashMap<>();
+    IExpr rest = linear;
+    for (Map.Entry<IExpr, ISymbol> entry : logarithms.entrySet()) {
+      engine.checkTimeLimit();
+      final IExpr argument = entry.getKey().first();
+      if (!argument.isPlus()) {
+        return F.NIL;
+      }
+      final IExpr g = ((IAST) argument).removeIf(term -> term.isFree(x, true)).oneIdentity0();
+      if (!g.isFree(r, true)
+          || !engine.evalQuiet(F.Limit(g, data.rule())).isInfinity()) {
+        return F.NIL;
+      }
+      final ISymbol log = entry.getValue();
+      IExpr coefficient = engine.evalQuiet(F.D(linear, log));
+      if (!coefficient.isFree(y -> logarithms.containsValue(y), false)) {
+        return F.NIL; // a product of logarithms
+      }
+      coefficients.computeIfAbsent(g, k -> F.PlusAlloc(2)).append(coefficient);
+      rest = F.subst(rest, log, F.C0);
+    }
+    final IExpr f = function.first();
+    for (IASTAppendable coefficient : coefficients.values()) {
+      if (!engine.evalQuiet(F.RootSum(f, F.Function(F.List(r), engine.evalQuiet(coefficient))))
+          .isZero()) {
+        return F.NIL;
+      }
+    }
+    rest = engine.evalQuiet(rest);
+    return rest.isZero() ? F.C0 : engine.evalQuiet(F.RootSum(f, F.Function(F.List(r), rest)));
   }
 
   /**
@@ -5208,9 +5269,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // off the cut, or the branch point
         return F.NIL;
       }
-      IExpr im = engine.evalQuiet(F.ComplexExpand(F.Im(u)));
-      if (!im.isFree(S.Im, true) || !im.isFree(S.Re, true)) {
-        return F.NIL;
+      IExpr im;
+      if (u.isFree(z -> isRootOf(z, x), true)) {
+        im = engine.evalQuiet(F.ComplexExpand(F.Im(u)));
+        if (!im.isFree(S.Im, true) || !im.isFree(S.Re, true)) {
+          return F.NIL;
+        }
+      } else {
+        // a root of a negative radicand has no simpler imaginary part
+        im = F.Im(u);
       }
       int s = signNextTo(im, x, x0, direction, engine);
       if (s == 0) {
@@ -5235,7 +5302,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
 
   /**
    * A call with a branch cut along the negative real axis whose argument depends on <code>x</code>
-   * and isn't real: <code>Log</code>, <code>Arg</code>, <code>ExpIntegralEi</code>,
+   * and may be complex, with a complex number or a root in it: <code>Log</code>, <code>Arg</code>, <code>ExpIntegralEi</code>,
    * <code>CosIntegral</code>, a power with a non-integer real exponent, or
    * <code>ArcTan(u, v)</code>.
    */
@@ -5252,7 +5319,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     } else {
       return false;
     }
-    return !u.isFree(x) && !u.isFree(z -> z.isComplex() || z == S.I, true);
+    return !u.isFree(x) && !u.isFree(z -> z.isComplex() || z == S.I || isRootOf(z, x), true);
+  }
+
+  /** A power with a fractional exponent whose base depends on <code>x</code>. */
+  private static boolean isRootOf(IExpr z, ISymbol x) {
+    return z.isPower() && z.exponent().isFraction() && !z.base().isFree(x, true);
   }
 
   /**

@@ -34,7 +34,16 @@ public class RadicalSubstitution {
   private static final ThreadLocal<Boolean> ACTIVE = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   /** Maximum least common multiple of the radical denominators. */
-  private static final int MAX_LCM = 12;
+  private static final int MAX_LCM = 100;
+
+  /**
+   * Up to this index the rules are asked for the real logarithms and arctangents of an integral
+   * which is a single <code>RootSum</code>.
+   */
+  static final int MAX_WRITTEN_OUT = 12;
+
+  /** The largest exponent of a root with an index up to {@link #MAX_WRITTEN_OUT}. */
+  private static final int MAX_WRITTEN_OUT_EXPONENT = 20;
 
   private RadicalSubstitution() {}
 
@@ -58,7 +67,12 @@ public class RadicalSubstitution {
       } catch (StopException se) {
         return F.NIL;
       }
-      if (info.base == null || info.lcm <= 1 || info.lcm > MAX_LCM) {
+      if (info.base == null || info.lcm <= 1 || info.lcm > MAX_LCM
+          || (info.lcm > MAX_WRITTEN_OUT
+              && PolynomialRadicalSubstitution.hasLargePower(integrand, x, info.lcm))
+          || PolynomialRadicalSubstitution.hasLargeFractionalPower(integrand, x,
+              info.lcm > MAX_WRITTEN_OUT ? PolynomialRadicalSubstitution.MAX_FRACTIONAL_EXPONENT
+                  : MAX_WRITTEN_OUT_EXPONENT)) {
         return F.NIL;
       }
       final IExpr u = info.base;
@@ -74,9 +88,15 @@ public class RadicalSubstitution {
       }
       // dx = (n/b) * t^(n-1) dt
       IExpr inner = F.Times(F.QQ(n, 1), F.Power(b, F.CN1), F.Power(t, F.ZZ(n - 1L)), substituted);
-      inner = engine.evaluate(F.PowerExpand(F.Together(inner)));
+      inner = engine.evaluate(F.PowerExpand(n > MAX_WRITTEN_OUT ? inner : F.Together(inner)));
       if (!inner.isFree(x, true)) {
         return F.NIL;
+      }
+      if (n > MAX_WRITTEN_OUT) {
+        IExpr rootSum = PolynomialRadicalSubstitution.integrateRational(inner, t, n, engine);
+        return rootSum.isPresent()
+            ? engine.evaluate(F.subst(rootSum, t, F.Power(u, F.QQ(1, n))))
+            : F.NIL;
       }
       // integrate the transformed integrand
       // DEFER: a bare RootSum is declined here, so the general Integrate below asks the Rubi rules
@@ -193,7 +213,7 @@ public class RadicalSubstitution {
         }
         IFraction exponent = (IFraction) ast.exponent();
         BigInteger denominator = exponent.toBigDenominator();
-        if (denominator.bitLength() > 5) {
+        if (denominator.bitLength() > 7) {
           throw new StopException();
         }
         int q = denominator.intValueExact();

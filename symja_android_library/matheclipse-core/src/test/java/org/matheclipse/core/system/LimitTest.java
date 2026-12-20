@@ -1804,4 +1804,27 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit((Sin(2*x)*Exp(x)-Normal(Series(Sin(2*x)*Exp(x),{x,0,3})))/x^4,x->0)", //
         "-1");
   }
+
+  @Test
+  public void testLogarithmNextToCutWithRoot() {
+    // the root is imaginary below 2, so the argument is on one side of the negative axis
+    check("Limit(Log(-3-Sqrt(x-2)), x->2, Direction->\"FromBelow\")", //
+        "-I*Pi+Log(3)");
+    check("Limit(Log(-3+Sqrt(x-2)), x->2, Direction->\"FromBelow\")", //
+        "I*Pi+Log(3)");
+    check("Limit(Log(-3-Sqrt(x-2)), x->2, Direction->\"FromAbove\")", //
+        "I*Pi+Log(3)");
+  }
+
+  @Test
+  public void testLogarithmPairsWithRoot() {
+    // two divergent logarithms, and two whose quotient tends to the negative axis
+    String f = "Log(1+x/Sqrt(x^2-3))/2-Log(1-x/Sqrt(x^2-3))/2"
+        + "+Log(-3-Sqrt(7)*x+2*Sqrt(x^2-3))/Sqrt(7)-Log(-3+Sqrt(7)*x+2*Sqrt(x^2-3))/Sqrt(7)";
+    for (String[] side : new String[][] {{"FromBelow", "-"}, {"FromAbove", "+"}}) {
+      check("f=" + f + "; Abs(N(Limit(f, x->Sqrt(3), Direction->\"" + side[0] + "\"))"
+          + "-N(f/.x->Sqrt(3)" + side[1] + "10^(-12), 30))<10^(-5)", //
+          "True");
+    }
+  }
 }

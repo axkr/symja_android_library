@@ -980,6 +980,10 @@ public class D extends AbstractFunctionOptionEvaluator {
               if (f.isFree(x, true)) {
                 ISymbol r = F.Dummy("r");
                 IExpr formR = engine.evaluate(F.unaryAST1(form, r));
+                IExpr chained = RootSum.derivativeInKernel(f, formR, r, x, engine);
+                if (chained.isPresent()) {
+                  return engine.addEvaluatedTraceStep(ast, chained, "RootSumRule");
+                }
                 IExpr dFormR = engine.evaluate(F.D(formR, x));
 
                 // Safely construct a pure function trapping the dummy variable to prevent variable

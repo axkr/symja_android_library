@@ -588,7 +588,10 @@ public class Config {
   /** Enable the CRC-style integral table lookup stage in <code>Integrate()</code>. */
   public static boolean INTEGRATE_ALGORITHM_TABLE = true;
 
-  /** Enable the linear radical substitution stage in <code>Integrate()</code>. */
+  /**
+   * Enable the substitution of the root of a linear function, or of a polynomial whose derivative is
+   * a factor of the integrand, in <code>Integrate()</code>.
+   */
   public static boolean INTEGRATE_ALGORITHM_RADICAL_SUBSTITUTION = true;
 
   /**
@@ -598,8 +601,11 @@ public class Config {
    */
   public static boolean INTEGRATE_ALGORITHM_QUADRATIC_RADICAL_POLYNOMIAL = true;
 
-  /** Enable the quadratic radical (Euler substitution) stage in <code>Integrate()</code>. */
-  public static boolean INTEGRATE_ALGORITHM_QUADRATIC_RADICALS = false;
+  /**
+   * Enable the stage for a rational function of <code>x</code> and the square root of a quadratic in
+   * <code>Integrate()</code>.
+   */
+  public static boolean INTEGRATE_ALGORITHM_QUADRATIC_RADICALS = true;
 
   /** Enable the linear-ratio radical substitution stage in <code>Integrate()</code>. */
   public static boolean INTEGRATE_ALGORITHM_LINEAR_RATIO_RADICALS = false;

@@ -1627,6 +1627,65 @@ public class LimitGruntz {
   }
 
   /**
+   * <code>Log(arg)</code> written as the sum <code>expanded</code> of the logarithms of its parts.
+   * The two differ by a multiple of <code>2*Pi*I</code> if the arguments of the parts add up to
+   * more than <code>Pi</code>, as for <code>(1+I*w)/(-1+I*w)</code>. The multiple is read off at
+   * two small values of <code>w</code>; without a numerical value, e.g. with a parameter, it is
+   * taken as <code>0</code>.
+   *
+   * @param split the sum of the logarithms before their own expansion
+   * @return <code>Log(arg)</code> if the multiple isn't the same at both values
+   */
+  private static IExpr splitOnBranch(IExpr arg, IExpr split, IExpr expanded, ISymbol w,
+      EvalEngine engine) {
+    IExpr difference = F.Subtract(F.Log(arg), split);
+    long k = Long.MIN_VALUE;
+    for (int exponent : new int[] {-3, -6}) {
+      IExpr numeric =
+          engine.evalQuiet(F.N(F.subst(difference, w, F.Power(F.C10, F.ZZ(exponent)))));
+      if (!numeric.isNumber()) {
+        return engine.evaluate(expanded);
+      }
+      double turns = ((INumber) numeric).evalfc().getImaginary() / (2.0 * Math.PI);
+      long kj = Math.round(turns);
+      if (Math.abs(turns - kj) > 1.0e-6) {
+        // cancellation left no digit
+        return engine.evaluate(expanded);
+      }
+      if (k != Long.MIN_VALUE && k != kj) {
+        return engine.evaluate(F.Log(arg));
+      }
+      k = kj;
+    }
+    return engine.evaluate(
+        k == 0 ? expanded : F.Plus(expanded, F.Times(F.ZZ(2 * k), S.Pi, F.CI)));
+  }
+
+  /**
+   * Whether the complex <code>arg</code> runs from below into a point of the negative real axis for
+   * <code>w</code> tending to <code>0</code>, like <code>-2-I*Sqrt(w)</code>; judged at two small
+   * values of <code>w</code>.
+   */
+  private static boolean approachesCutFromBelow(IExpr arg, ISymbol w, EvalEngine engine) {
+    if (arg.isFree(w)) {
+      return false;
+    }
+    Complex[] values = new Complex[2];
+    for (int i = 0; i < 2; i++) {
+      IExpr numeric = engine.evalQuiet(F.N(F.subst(arg, w, F.Power(F.C10, F.ZZ(-3 - 3 * i)))));
+      if (!numeric.isNumber()) {
+        return false;
+      }
+      values[i] = ((INumber) numeric).evalfc();
+      if (values[i].getReal() >= 0.0
+          || values[i].getImaginary() > -1.0e-12 * values[i].norm()) {
+        return false;
+      }
+    }
+    return values[1].getImaginary() > 0.5 * values[0].getImaginary();
+  }
+
+  /**
    * Gruntz algorithm strictly requires expanding Log(f(w)/w^k) into Log(f(w)) - k*Log(w) before
    * passing to the series evaluator, to avoid limit cycles on the singularity.
    */
@@ -1652,8 +1711,10 @@ public class LimitGruntz {
               F.Negate(logOfAbs(den, denSign, w, engine)),
               numSign * denSign < 0 ? F.Times(F.CI, S.Pi) : F.C0));
         }
-        return engine.evaluate(F.Subtract(expandGruntzLogs(F.Log(num), w, engine),
-            expandGruntzLogs(F.Log(den), w, engine)));
+        return splitOnBranch(together, F.Subtract(F.Log(num), F.Log(den)),
+            F.Subtract(expandGruntzLogs(F.Log(num), w, engine),
+                expandGruntzLogs(F.Log(den), w, engine)),
+            w, engine);
       }
       if (together.isTimes()) {
         IAST times = (IAST) together;
@@ -1676,14 +1737,17 @@ public class LimitGruntz {
           }
           return engine.evaluate(plus);
         }
+        IASTAppendable logs = F.PlusAlloc(times.size());
         for (int i = 1; i < times.size(); i++) {
+          logs.append(F.Log(times.get(i)));
           plus.append(expandGruntzLogs(F.Log(times.get(i)), w, engine));
         }
-        return engine.evaluate(plus);
+        return splitOnBranch(together, logs, plus, w, engine);
       }
       if (together.isPower()) {
-        return engine.evaluate(
-            F.Times(together.exponent(), expandGruntzLogs(F.Log(together.base()), w, engine)));
+        return splitOnBranch(together, F.Times(together.exponent(), F.Log(together.base())),
+            F.Times(together.exponent(), expandGruntzLogs(F.Log(together.base()), w, engine)), w,
+            engine);
       }
       // A Plus whose every addend carries a w-monomial factor (Log(w+w*z+w*z^7) from
       // rewriting Log(2^x+x^2)) - Together is a no-op on polynomials, so the den/Times
@@ -1698,6 +1762,12 @@ public class LimitGruntz {
           return engine.evaluate(F.Plus(F.Times(factored[0], F.Log(w)),
               expandGruntzLogs(F.Log(factored[1]), w, engine)));
         }
+      }
+      if (approachesCutFromBelow(together, w, engine)) {
+        // the series takes the value of Log at the leading coefficient, which is the one above
+        // the cut; -arg is in the right half-plane
+        return engine.evaluate(
+            F.Subtract(F.Log(F.expandAll(F.Negate(together), true, true)), F.Times(F.CI, S.Pi)));
       }
       // compare against the ORIGINAL inner argument, not the recursed `arg`: when the
       // recursion already split an inner log (Log(1/w+x) -> Log(1+x*w) - Log(w)) and

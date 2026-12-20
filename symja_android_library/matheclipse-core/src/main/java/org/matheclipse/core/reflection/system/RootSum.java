@@ -16,6 +16,8 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -69,10 +71,17 @@ public class RootSum extends AbstractFunctionEvaluator {
     }
 
     // Write the summand form(r) as a single fraction A(r)/B(r).
-    IExpr qx = engine.evaluate(F.Together(engine.evaluate(F.unaryAST1(form, r))));
+    IExpr summand = engine.evaluate(F.unaryAST1(form, r));
+    // Over a common denominator the kernels of r, like Sqrt(9-r^2), are further variables of
+    // polynomials, and the GCD of such polynomials doesn't end with inexact coefficients. The
+    // summand isn't a rational function of r then and is kept as it is.
+    final boolean inexactKernels = !summand.isFree(x -> x.isInexactNumber(), false)
+        && !summand.isRationalFunctionShape(x -> x.isFree(r, true) || x.equals(r));
+    IExpr qx = inexactKernels ? summand : engine.evaluate(F.Together(summand));
     IExpr ax;
     IExpr bx;
-    Optional<IExpr[]> parts = AlgebraUtil.fractionalParts(qx, false);
+    Optional<IExpr[]> parts =
+        inexactKernels ? Optional.empty() : AlgebraUtil.fractionalParts(qx, false);
     if (parts.isPresent()) {
       ax = engine.evaluate(F.ExpandAll(parts.get()[0]));
       bx = engine.evaluate(F.ExpandAll(parts.get()[1]));
@@ -480,6 +489,106 @@ public class RootSum extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     return engine.evaluate(sum.replaceAll(back).orElse(sum));
+  }
+
+  /**
+   * The derivative of <code>RootSum(f, form)</code> for a summand which depends on <code>x</code>
+   * only through one kernel <code>t(x)</code>, like <code>Log((1+x^6)^(1/11)-#)</code>: the sum of
+   * the derivatives with respect to <code>t</code>, a rational function of <code>t</code> for a sum
+   * of logarithms, times <code>t'(x)</code>. Differentiated with respect to <code>x</code> the
+   * summand has powers of <code>1+x^6</code>, of its root and of <code>x</code>, which are put over
+   * common denominators as independent quantities and don't cancel any more.
+   *
+   * @param f the polynomial function
+   * @param formR the evaluated summand at the root <code>r</code>
+   * @param r the root variable
+   * @param x the variable of the derivative
+   * @return {@link F#NIL} if the summand isn't a function of one kernel
+   */
+  static @AllowNIL IExpr derivativeInKernel(IExpr f, IExpr formR, ISymbol r, IExpr x,
+      EvalEngine engine) {
+    Set<IExpr> kernels = new LinkedHashSet<IExpr>();
+    if (!collectKernelsOf(formR, r, x, kernels) || kernels.isEmpty()) {
+      return F.NIL;
+    }
+    IExpr base = F.NIL;
+    IInteger denominator = F.C1;
+    if (kernels.size() > 1) {
+      // powers (1+x)^(1/5) and (1+x)^(2/5) are powers of one root
+      for (IExpr kernel : kernels) {
+        if (!kernel.isPower() || !kernel.exponent().isRational()
+            || (base.isPresent() && !base.equals(kernel.base()))) {
+          return F.NIL;
+        }
+        base = kernel.base();
+        denominator = denominator.lcm(((IRational) kernel.exponent()).denominator());
+      }
+    }
+    final IExpr kernel =
+        base.isPresent() ? F.Power(base, F.QQ(F.C1, denominator)) : kernels.iterator().next();
+    final IExpr radicand = base;
+    final IInteger index = denominator;
+    final ISymbol t = F.Dummy("t");
+    IExpr inKernel = F.subst(formR, e -> {
+      if (!kernels.contains(e)) {
+        if (kernel.isPlus() && e.isPlus() && !e.isFree(r, true)
+            && summandsFreeOf((IAST) e, r, x).equals(kernel)) {
+          return ((IAST) e).removeIf(term -> term.isFree(r, true) && !term.isFree(x, true))
+              .appendClone(t);
+        }
+        return F.NIL;
+      }
+      return radicand.isPresent() ? F.Power(t, ((IRational) e.exponent()).multiply(index)) : t;
+    });
+    if (!inKernel.isFree(x, true)) {
+      return F.NIL;
+    }
+    IExpr sum = engine
+        .evaluate(F.RootSum(f, F.Function(r, engine.evaluate(F.D(engine.evaluate(inKernel), t)))));
+    return engine.evaluate(F.Times(F.D(kernel, x), F.subst(sum, t, kernel)));
+  }
+
+  /** The sum of the terms of <code>plus</code> with <code>x</code> and without <code>r</code>. */
+  private static IAST summandsFreeOf(IAST plus, ISymbol r, IExpr x) {
+    IASTAppendable sum = F.PlusAlloc(plus.argSize());
+    for (IExpr term : plus) {
+      if (term.isFree(r, true) && !term.isFree(x, true)) {
+        sum.append(term);
+      }
+    }
+    return sum;
+  }
+
+  /**
+   * Collect the largest subexpressions of <code>expr</code> with <code>x</code> and without the root
+   * variable <code>r</code>, which aren't sums, products or integer powers.
+   *
+   * @return <code>false</code> if <code>x</code> occurs outside of such a kernel
+   */
+  private static boolean collectKernelsOf(IExpr expr, ISymbol r, IExpr x, Set<IExpr> kernels) {
+    if (expr.equals(x)) {
+      return false;
+    }
+    if (expr.isFree(x, true)) {
+      return true;
+    }
+    if (!expr.isAST()) {
+      return false;
+    }
+    if (expr.isPlus() && !expr.isFree(r, true)) {
+      IAST free = summandsFreeOf((IAST) expr, r, x);
+      if (free.argSize() > 1) {
+        // x+Sqrt(x^2+1)-r is a function of x+Sqrt(x^2+1)
+        kernels.add(free);
+        return ((IAST) expr).forAll(e -> e.isFree(r, true) || collectKernelsOf(e, r, x, kernels));
+      }
+    }
+    if (expr.isPlus() || expr.isTimes() || (expr.isPower() && expr.exponent().isInteger())
+        || !expr.isFree(r, true)) {
+      return ((IAST) expr).forAll(e -> collectKernelsOf(e, r, x, kernels));
+    }
+    kernels.add(expr);
+    return true;
   }
 
   /**

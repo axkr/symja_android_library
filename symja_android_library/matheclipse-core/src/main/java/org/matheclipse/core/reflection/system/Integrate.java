@@ -16,6 +16,7 @@ import org.apfloat.ApfloatInterruptedException;
 import org.hipparchus.complex.Complex;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
@@ -52,8 +53,10 @@ import org.matheclipse.core.integrate.MeijerAntiderivative;
 import org.matheclipse.core.integrate.NestedRootEuler;
 import org.matheclipse.core.integrate.PiecewiseIntegration;
 import org.matheclipse.core.integrate.HighDegreeRational;
+import org.matheclipse.core.integrate.PolynomialRadicalSubstitution;
 import org.matheclipse.core.integrate.PrimitiveTowerIntegration;
 import org.matheclipse.core.integrate.ProductPowerIntegration;
+import org.matheclipse.core.integrate.QuadraticRadicalIntegration;
 import org.matheclipse.core.integrate.QuadraticRadicalPolynomial;
 import org.matheclipse.core.integrate.RadicalCoefficients;
 import org.matheclipse.core.integrate.RadicalDerivative;
@@ -1284,6 +1287,22 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
             }
             SQUARE_ROOT_LOG_DECLINED.get().add(declinedKey);
           }
+          // Stage: substitution t = p(x)^(1/n) for a polynomial p whose derivative is a factor of
+          // the integrand. The rules split the derivative into terms without an antiderivative.
+          result = quietStage(engine, fx, x, "substituting for the radical of a polynomial",
+              () -> PolynomialRadicalSubstitution.integrate(fx, x, engine));
+          if (result.isPresent()) {
+            return result;
+          }
+          // Stage: a denominator with a sum of a polynomial and the square root of a quadratic. The
+          // rules rationalize such a denominator as well, or search for seconds without an answer.
+          if (QuadraticRadicalIntegration.hasRootInDenominatorSum(fx, x)) {
+            result = quietStage(engine, fx, x, "partial fractions over the root of a quadratic",
+                () -> QuadraticRadicalIntegration.integrate(fx, x, engine));
+            if (result.isPresent()) {
+              return result;
+            }
+          }
           // Stage: Chebyshev binomial differentials x^m (a+b*x^n)^p (correct-by-construction).
           result = quietStage(engine, fx, x, "the Chebyshev method for binomial differentials",
               () -> ChebyshevIntegration.integrate(fx, x, engine));
@@ -1531,6 +1550,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
                   () -> RischNorman
                       .withoutRadicalTower(() -> NestedRootEuler.integrate(fx, x, engine)),
                   MachineProfile.millis(NESTED_ROOT_TIMELIMIT_MILLIS)));
+          if (result.isPresent()) {
+            return result;
+          }
+          // A rational function of x and the square root of a quadratic always has an elementary
+          // antiderivative, also where the rules have none.
+          result = quietStage(engine, fx, x, "partial fractions over the root of a quadratic",
+              () -> RischNorman.withoutRadicalTower(
+                  () -> QuadraticRadicalIntegration.integrate(fx, x, engine)));
           if (result.isPresent()) {
             return result;
           }
@@ -1887,6 +1914,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       case "RadicalSubstitution":
       case "LinearRadicals":
         return RadicalSubstitution.integrate(fx, x, engine);
+      case "PolynomialRadicals":
+        return PolynomialRadicalSubstitution.integrate(fx, x, engine);
+      case "QuadraticRadicals":
+        return QuadraticRadicalIntegration.integrate(fx, x, engine);
       case "QuadraticRadicalPolynomial":
         return QuadraticRadicalPolynomial.integrate(fx, x, engine);
       case "Chebyshev":
@@ -3946,6 +3977,65 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * The antiderivative with <code>Log(1-g/#1)</code> for each <code>Log(g-#1)</code> in a
+   * <code>RootSum</code>, where <code>g = p^(1/n)</code> has a negative radicand <code>p</code> in
+   * the interval. Both have the same derivative. <code>g</code> runs on the ray with the argument
+   * <code>Pi/n</code> there, on which <code>g-r</code> crosses the branch cut of the logarithm for
+   * roots <code>r</code> next to it, but <code>1-g/r</code> only for a root on the ray itself, a
+   * pole of the integrand.
+   */
+  private static IExpr continuousRootSums(IExpr antiderivative, IExpr x, IExpr lower,
+      IExpr upper, EvalEngine engine) {
+    if (!x.isSymbol() || antiderivative.isFree(S.RootSum)) {
+      return antiderivative;
+    }
+    IExpr result = F.subst(antiderivative, sum -> {
+      if (!sum.isAST(S.RootSum, 3) || !sum.first().isFree(x, true) || !sum.second().isFunction()
+          || engine.evalQuiet(F.unaryAST1(sum.first(), F.C0)).isZero()) {
+        return F.NIL;
+      }
+      IExpr form = F.subst(sum.second(), e -> {
+        if (!e.isLog() || !e.first().isPlus2()) {
+          return F.NIL;
+        }
+        IAST argument = (IAST) e.first();
+        IExpr minusSlot = F.Times(F.CN1, F.Slot1);
+        int position = argument.arg1().equals(minusSlot) ? 2 : argument.arg2().equals(minusSlot) ? 1 : 0;
+        IExpr g = position == 0 ? F.NIL : argument.get(position);
+        return g.isPresent() && g.isPower() && g.exponent().isFraction()
+            && isNegativeInside(g.base(), x, lower, upper, engine)
+                ? F.Log(F.Subtract(F.C1, F.Divide(g, F.Slot1)))
+                : F.NIL;
+      });
+      return form.isPresent() ? F.RootSum(sum.first(), form) : F.NIL;
+    });
+    return result.isPresent() && !result.equals(antiderivative) ? engine.evaluate(result)
+        : antiderivative;
+  }
+
+  /** Whether the polynomial <code>p</code> is negative at a bound or has a zero between them. */
+  private static boolean isNegativeInside(IExpr p, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    if (!p.isPolynomial(F.list(x))) {
+      return false;
+    }
+    for (IExpr bound : new IExpr[] {lower, upper}) {
+      IExpr value = engine.evalQuiet(F.subst(p, x, bound));
+      if (value.isNegativeInfinity() || value.isNegativeResult()) {
+        return true;
+      }
+    }
+    double a = lower.isNegativeInfinity() ? Double.NEGATIVE_INFINITY : lower.evalfNaN();
+    double b = upper.isInfinity() ? Double.POSITIVE_INFINITY : upper.evalfNaN();
+    if (p.linear(x) != null || !(a < b)) {
+      return false;
+    }
+    IAST zeros = RootsFunctions.numericRoots(p, F.list(x), engine);
+    return zeros.isPresent()
+        && zeros.exists(zero -> zero.isReal() && zero.evalf() > a && zero.evalf() < b);
+  }
+
+  /**
    * Given a continuous <code>function</code> of a real variable <code>x</code> and an interval
    * <code>[lower, upper]</code> of the real line, calculate the definite integral
    * <code>F(upper)-F(lower)</code>.
@@ -3963,11 +4053,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * @param engine the evaluation engine
    * @return
    */
-  private static IExpr definiteIntegral(IExpr function, IExpr integrand, IAST xValueList,
+  private static IExpr definiteIntegral(IExpr antiderivative, IExpr integrand, IAST xValueList,
       IAST originalAST, EvalEngine engine) {
     IExpr x = xValueList.arg1();
     IExpr lower = xValueList.arg2();
     IExpr upper = xValueList.arg3();
+    final IExpr function = continuousRootSums(antiderivative, x, lower, upper, engine);
     if (isNumericOrInfinite(lower) && isNumericOrInfinite(upper)
         && engine.evalTrue(F.Less(upper, lower))) {
       // the singular points are searched between the limits in increasing order

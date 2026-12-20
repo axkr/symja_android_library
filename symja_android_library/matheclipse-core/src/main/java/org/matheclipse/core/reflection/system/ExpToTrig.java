@@ -1,5 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
+import org.hipparchus.complex.Complex;
+import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.eval.CompareUtil;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
@@ -12,6 +14,7 @@ import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.visit.VisitorReplaceAll;
 
@@ -259,7 +262,8 @@ public class ExpToTrig extends AbstractEvaluator {
 
           IExpr before = engine.evaluate(
               F.Plus(F.Times(c_i, F.Log(a_i)), F.Times(c_j, F.Log(a_j))));
-          if (!sameValue(before, newTerm, engine)) {
+          if (!sameValue(before, newTerm, engine)
+              || !sameBetweenSignChanges(before, newTerm, den, engine)) {
             continue;
           }
 
@@ -336,6 +340,78 @@ public class ExpToTrig extends AbstractEvaluator {
       }
     }
     return seenAgreeing;
+  }
+
+  /**
+   * Looks at the rewrite in every interval between the real zeros of <code>sum = A+B</code> and of
+   * the radicands of its square root, for a single variable. With real <code>A</code> and
+   * <code>B</code> of opposite signs the identity depends on the sign of <code>A+B</code>, and the
+   * interval where it is negative may lie between the fixed sample points: <code>1 &lt; x &lt;
+   * Sqrt(10)/3</code> for <code>-1+3*Sqrt(x^2-1)</code>.
+   *
+   * @return <code>false</code> if the two differ in one of the intervals
+   */
+  private static boolean sameBetweenSignChanges(IExpr before, IExpr after, IExpr sum,
+      EvalEngine engine) {
+    IASTAppendable symbols = F.ListAlloc();
+    collectSymbols(before, symbols);
+    if (symbols.argSize() != 1) {
+      return true;
+    }
+    IExpr x = symbols.arg1();
+    IASTAppendable roots = F.ListAlloc();
+    sum.has(e -> {
+      if (e.isSqrt() && !e.isFree(x) && !roots.contains(e)) {
+        roots.append(e);
+      }
+      return false;
+    }, true);
+    java.util.TreeSet<Double> points = new java.util.TreeSet<>();
+    IExpr norm = sum;
+    if (roots.argSize() == 1) {
+      IExpr root = roots.arg1();
+      addRealZeros(root.base(), x, points, engine);
+      norm = engine.evaluate(F.ExpandAll(F.Times(sum, F.subst(sum, root, F.Negate(root)))));
+    }
+    addRealZeros(norm, x, points, engine);
+    if (points.isEmpty()) {
+      return true;
+    }
+    Double previous = null;
+    for (Double point : points) {
+      if (differsAt(before, after, x,
+          previous == null ? point - 1.0 : 0.5 * (previous + point), engine)) {
+        return false;
+      }
+      previous = point;
+    }
+    return !differsAt(before, after, x, previous + 1.0, engine);
+  }
+
+  private static boolean differsAt(IExpr before, IExpr after, IExpr x, double value,
+      EvalEngine engine) {
+    IExpr difference = engine
+        .evalQuiet(F.N(F.Abs(F.subst(F.Subtract(after, before), x, F.num(value)))));
+    return difference.isReal() && difference.evalf() > 1.0e-6;
+  }
+
+  /** Adds the real zeros of a polynomial in <code>x</code> with numeric coefficients. */
+  private static void addRealZeros(IExpr polynomial, IExpr x, java.util.TreeSet<Double> points,
+      EvalEngine engine) {
+    if (polynomial.isFree(x) || !polynomial.isPolynomial(F.list(x))) {
+      return;
+    }
+    IAST zeros = RootsFunctions.numericRoots(polynomial, F.list(x), engine);
+    if (zeros.isPresent()) {
+      for (IExpr zero : zeros) {
+        if (zero.isNumber()) {
+          Complex z = ((INumber) zero).evalfc();
+          if (Math.abs(z.getImaginary()) <= 1.0e-6 * (1.0 + z.norm())) {
+            points.add(z.getReal());
+          }
+        }
+      }
+    }
   }
 
   /** The free symbols of an expression, which are what the sampling above substitutes. */

@@ -2,11 +2,13 @@ package org.matheclipse.core.integrate;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.Supplier;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.JASConvert;
@@ -20,6 +22,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
 import edu.jas.arith.BigRational;
 import edu.jas.poly.ExpVector;
 import edu.jas.poly.GenPolynomial;
@@ -54,7 +57,7 @@ import edu.jas.ufd.GreatestCommonDivisor;
 public class RationalIntegration {
 
   /** Maximum degree of the denominator polynomial. */
-  private static final int MAX_DEGREE = 60;
+  static final int MAX_DEGREE = 60;
 
   private RationalIntegration() {}
 
@@ -762,6 +765,193 @@ public class RationalIntegration {
     IExpr rootSum = F.RootSum(F.Function(engine.evaluate(polyToExpr(f, F.Slot1))),
         F.Function(engine.evaluate(body)));
     return factor.isONE() ? rootSum : F.Times(toFraction(factor), rootSum);
+  }
+
+  /**
+   * Numerator and denominator of a rational function over the rational numbers without a common
+   * factor. Unlike <code>Together</code> this factors nothing, so that a caller can look at the
+   * degree of the denominator first.
+   *
+   * @return <code>null</code> if <code>expr</code> isn't a rational function over the rational
+   *         numbers
+   */
+  static GenPolynomial<BigRational>[] quotient(IExpr expr, IExpr x, EvalEngine engine) {
+    JASConvert<BigRational> jas = new JASConvert<BigRational>(F.list(x), BigRational.ZERO);
+    GenPolynomial<BigRational>[] quotient =
+        quotient(expr, x, jas.getPolynomialRingFactory(), engine);
+    if (quotient == null || quotient[0].isZERO()) {
+      return quotient;
+    }
+    GenPolynomial<BigRational> gcd =
+        GCDFactory.getImplementation(BigRational.ZERO).gcd(quotient[0], quotient[1]);
+    if (!gcd.isConstant()) {
+      quotient[0] = quotient[0].divide(gcd);
+      quotient[1] = quotient[1].divide(gcd);
+    }
+    return quotient;
+  }
+
+  private static GenPolynomial<BigRational>[] quotient(IExpr expr, IExpr x,
+      GenPolynomialRing<BigRational> ring, EvalEngine engine) {
+    engine.checkTimeLimit();
+    if (expr.equals(x)) {
+      return pair(ring.univariate(0), ring.getONE());
+    }
+    if (expr.isRational()) {
+      IRational value = (IRational) expr;
+      return pair(ring.getONE().multiply(
+          new BigRational(new edu.jas.arith.BigInteger(value.toBigNumerator()),
+              new edu.jas.arith.BigInteger(value.toBigDenominator()))),
+          ring.getONE());
+    }
+    if (expr.isPower() && expr.exponent().isInteger()) {
+      GenPolynomial<BigRational>[] base = quotient(expr.base(), x, ring, engine);
+      int exponent = expr.exponent().toIntDefault();
+      if (base == null || F.isNotPresent(exponent) || (exponent < 0 && base[0].isZERO())) {
+        return null;
+      }
+      int n = Math.abs(exponent);
+      if (Math.max(base[0].degree(), base[1].degree()) * n > MAX_QUOTIENT_DEGREE) {
+        return null;
+      }
+      GenPolynomial<BigRational> numerator = base[0].power(n);
+      GenPolynomial<BigRational> denominator = base[1].power(n);
+      return exponent < 0 ? pair(denominator, numerator) : pair(numerator, denominator);
+    }
+    if (expr.isPlus() || expr.isTimes()) {
+      GenPolynomial<BigRational>[] result = null;
+      for (IExpr arg : (IAST) expr) {
+        GenPolynomial<BigRational>[] next = quotient(arg, x, ring, engine);
+        if (next == null) {
+          return null;
+        }
+        if (result == null) {
+          result = next;
+        } else if (expr.isTimes()) {
+          result = pair(result[0].multiply(next[0]), result[1].multiply(next[1]));
+        } else if (result[1].equals(next[1])) {
+          result = pair(result[0].sum(next[0]), result[1]);
+        } else {
+          result = pair(result[0].multiply(next[1]).sum(next[0].multiply(result[1])),
+              result[1].multiply(next[1]));
+        }
+        if (Math.max(result[0].degree(), result[1].degree()) > MAX_QUOTIENT_DEGREE) {
+          return null;
+        }
+      }
+      return result;
+    }
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static GenPolynomial<BigRational>[] pair(GenPolynomial<BigRational> numerator,
+      GenPolynomial<BigRational> denominator) {
+    return new GenPolynomial[] {numerator, denominator};
+  }
+
+  /** The quotient of two polynomials as an expression in <code>x</code>. */
+  static IExpr toExpr(GenPolynomial<BigRational>[] quotient, IExpr x) {
+    return F.Divide(polyToExpr(quotient[0], x), polyToExpr(quotient[1], x));
+  }
+
+  /** Largest degree which {@link #quotient} expands to. */
+  private static final int MAX_QUOTIENT_DEGREE = 10000;
+
+  /** Largest degree which {@link #integrateOverBinomial} accepts. */
+  private static final int MAX_BINOMIAL_DEGREE = 2000;
+
+  /**
+   * Integrate a rational function whose denominator is <code>x^e*(x^m-c)</code> up to a constant
+   * factor, with one <code>RootSum</code> over all poles of the binomial:
+   *
+   * <pre>
+   * Integrate(x^j/(x^m-c), x) == RootSum(#^m-c&amp;, Log(x-#)/#^(m-1-j)&amp;)/m
+   * </pre>
+   *
+   * The irreducible factors of <code>x^24-1</code> have 24 roots together as well, but their real
+   * logarithms and arctangents take hundreds of terms.
+   *
+   * @param quotient numerator and denominator without a common factor, see {@link #quotient}
+   * @param minDegree the smallest degree <code>m</code> this is done for
+   * @return {@link F#NIL} if the integrand doesn't have this form
+   */
+  static @AllowNIL IExpr integrateOverBinomial(GenPolynomial<BigRational>[] quotient, IExpr x,
+      int minDegree, EvalEngine engine) {
+    GenPolynomial<BigRational> numerator = quotient[0];
+    final GenPolynomial<BigRational> denominator = quotient[1];
+    if (denominator.length() != 2) {
+      return F.NIL;
+    }
+    final int e = (int) denominator.trailingExpVector().getVal(0);
+    final int m = (int) denominator.degree() - e;
+    if (m < minDegree || denominator.degree() > MAX_BINOMIAL_DEGREE
+        || numerator.degree() > MAX_BINOMIAL_DEGREE) {
+      return F.NIL;
+    }
+    final BigRational leading = denominator.leadingBaseCoefficient();
+    final BigRational c =
+        denominator.coefficient(denominator.trailingExpVector()).divide(leading).negate();
+    numerator = numerator.divide(leading);
+    // the residues belong to x^(j-e) for the terms x^j of the numerator, reduced with x^m == c
+    final BigRational[] reduced = new BigRational[m];
+    Arrays.fill(reduced, BigRational.ZERO);
+    // numerator/(x^e*(x^m-c)) minus the proper part is a sum of powers of x
+    final IASTAppendable sum = F.PlusAlloc(16);
+    for (Map.Entry<ExpVector, BigRational> term : numerator.getMap().entrySet()) {
+      int exponent = (int) term.getKey().getVal(0) - e;
+      BigRational coefficient = term.getValue();
+      while (exponent >= m) {
+        // x^k/(x^m-c) == x^(k-m) + c*x^(k-m)/(x^m-c)
+        exponent -= m;
+        sum.append(powerIntegral(coefficient, exponent, x));
+        coefficient = coefficient.multiply(c);
+      }
+      while (exponent < 0) {
+        // x^k/(x^m-c) == -x^k/c + x^(k+m)/(c*(x^m-c))
+        coefficient = coefficient.divide(c);
+        sum.append(powerIntegral(coefficient.negate(), exponent, x));
+        exponent += m;
+      }
+      reduced[exponent] = reduced[exponent].sum(coefficient);
+    }
+    IASTAppendable body = F.PlusAlloc(m);
+    int terms = 0;
+    for (int j = 0; j < m; j++) {
+      if (!reduced[j].isZERO()) {
+        terms++;
+      }
+    }
+    if (terms == 0) {
+      return engine.evaluate(sum);
+    }
+    BigRational factor = new BigRational(1, m);
+    for (int j = 0; j < m; j++) {
+      if (reduced[j].isZERO()) {
+        continue;
+      }
+      if (terms == 1) {
+        factor = factor.multiply(reduced[j]);
+        body.append(F.Power(F.Slot1, F.ZZ(j + 1 - m)));
+      } else {
+        body.append(F.Times(toFraction(reduced[j]), F.Power(F.Slot1, F.ZZ(j + 1 - m))));
+      }
+    }
+    GenPolynomial<BigRational> binomial =
+        denominator.ring.univariate(0, m).subtract(denominator.ring.getONE().multiply(c));
+    IExpr summand = engine.evaluate(F.Times(body, F.Log(F.Subtract(x, F.Slot1))));
+    sum.append(F.Times(toFraction(factor),
+        F.RootSum(F.Function(engine.evaluate(polyToExpr(primitiveIntegerPart(binomial), F.Slot1))),
+            F.Function(summand))));
+    return engine.evaluate(sum);
+  }
+
+  /** The integral of <code>coefficient*x^exponent</code>. */
+  private static IExpr powerIntegral(BigRational coefficient, int exponent, IExpr x) {
+    if (exponent == -1) {
+      return F.Times(toFraction(coefficient), F.Log(x));
+    }
+    return F.Times(toFraction(coefficient), F.QQ(1, exponent + 1L), F.Power(x, exponent + 1L));
   }
 
   /**
