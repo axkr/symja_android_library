@@ -32,9 +32,10 @@ import xml.etree.ElementTree as ET
 # script prints on the first green pull-request run and tighten both to roughly twice what
 # it reports. Reference numbers on an Apple M5, `mvn clean test`, 2026-09-08:
 # 5940 tests in 81.4s, slowest single test 5.2s
-# (io archunit BiojavaDependencyTest#noBiojavaOutsideBioModule, a whole-classpath scan -
-# it is legitimately the slowest thing in the fast tier, so the per-method limit has to
-# clear it with room to spare).
+# (io archunit BiojavaDependencyTest#noBiojavaOutsideBioModule, a whole-classpath scan).
+# 2026-11-19 the fast tier had grown to 11445 tests in 390s; after the ArchUnit rules and the
+# test methods over half a second moved to the slow tier: 11328 tests in 120s, slowest
+# single test 1.2s.
 #
 # MAX_METHOD_SECONDS is the one-second rule with room for runner noise: a test near the
 # limit locally must not fail the build for someone else. It still catches the tests that
@@ -42,8 +43,9 @@ import xml.etree.ElementTree as ET
 MAX_METHOD_SECONDS = 15.0
 
 # ArchUnit imports the classes once per JVM and every rule shares the result, so whichever rule
-# runs first pays for all of them, and the order differs between machines. That one rule is not
-# a slow test: tagging it only hands the cost to the next one. Observed on a runner: 16s.
+# runs first pays for all of them, and the order differs between machines. Observed on a
+# runner: 16s. Since 2026-11-19 every ArchUnit class is @ArchTag("slow"), so none of them is in
+# the fast tier; the limit applies to a report of a run with the slow tier (-Pall-tests).
 ARCHUNIT_SUITES = "org.matheclipse.io.archunit."
 MAX_ARCHUNIT_SECONDS = 60.0
 
