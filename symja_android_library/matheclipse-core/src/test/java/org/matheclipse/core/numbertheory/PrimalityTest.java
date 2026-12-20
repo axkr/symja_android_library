@@ -411,4 +411,31 @@ public class PrimalityTest {
     assertTrue(thrown[0] instanceof org.matheclipse.core.eval.exception.TimeoutException,
         String.valueOf(thrown[0]));
   }
+
+  /** The exponents of small primes and the rest factor, for exponents around the powers of two. */
+  @Test
+  public void testCountPrimes1021() {
+    for (int exponent : new int[] {1, 2, 3, 4, 7, 8, 9, 31, 32, 33, 100}) {
+      BigInteger value = BigInteger.TWO.pow(exponent + 5).multiply(BigInteger.valueOf(3).pow(exponent))
+          .multiply(BigInteger.valueOf(1021).pow(2 * exponent + 1)).multiply(MERSENNE_61);
+      Map<Integer, Integer> map = new TreeMap<Integer, Integer>();
+      assertEquals(MERSENNE_61, Primality.countPrimes1021(value, map));
+      assertEquals(Map.of(2, exponent + 5, 3, exponent, 1021, 2 * exponent + 1), map);
+    }
+    // the exponents are added to those which are already in the map
+    Map<Integer, Integer> map = new TreeMap<Integer, Integer>(Map.of(3, 10));
+    assertEquals(BigInteger.ONE, Primality.countPrimes1021(BigInteger.valueOf(3).pow(50), map));
+    assertEquals(Map.of(3, 60), map);
+  }
+
+  /** One division for each prime factor takes minutes here. */
+  @Test
+  public void testCountPrimes1021LargePower() {
+    BigInteger value = BigInteger.valueOf(3).pow(400000).multiply(BigInteger.valueOf(7).pow(150000));
+    Map<Integer, Integer> map = new TreeMap<Integer, Integer>();
+    BigInteger rest = assertTimeoutPreemptively(Duration.ofSeconds(20),
+        () -> Primality.countPrimes1021(value, map));
+    assertEquals(BigInteger.ONE, rest);
+    assertEquals(Map.of(3, 400000, 7, 150000), map);
+  }
 }

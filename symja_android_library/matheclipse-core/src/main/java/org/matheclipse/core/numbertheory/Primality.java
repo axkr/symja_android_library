@@ -6,6 +6,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -403,6 +404,54 @@ public class Primality implements IPrimality {
     }
   }
 
+  /** The product of the primes less equal than 1021. */
+  private static final BigInteger PRIMORIAL_1021 =
+      Arrays.stream(BIprimes).reduce(BigInteger.ONE, BigInteger::multiply);
+
+  /**
+   * Divide <code>n</code> by the highest power of <code>prime</code> which divides it. The divisors
+   * are <code>prime, prime^2, prime^4, ...</code>, so the number of divisions grows with the
+   * logarithm of the exponent.
+   *
+   * @param n a positive integer
+   * @param prime a prime number
+   * @param exponent the exponent of the power is returned in <code>exponent[0]</code>
+   * @return the quotient, which isn't divisible by <code>prime</code>
+   */
+  private static BigInteger removePrime(final BigInteger n, final BigInteger prime,
+      final int[] exponent) {
+    if (prime.equals(BigInteger.TWO)) {
+      exponent[0] = n.getLowestSetBit();
+      return n.shiftRight(exponent[0]);
+    }
+    BigInteger quotient = n;
+    exponent[0] = 0;
+    // powers.get(k) is prime^(2^k)
+    final List<BigInteger> powers = new ArrayList<BigInteger>();
+    BigInteger power = prime;
+    while (power.compareTo(quotient) <= 0) {
+      powers.add(power);
+      BigInteger[] divRem = quotient.divideAndRemainder(power);
+      if (divRem[1].signum() != 0) {
+        break;
+      }
+      quotient = divRem[0];
+      exponent[0] += 1 << (powers.size() - 1);
+      power = power.multiply(power);
+    }
+    // less than 2^powers.size() factors are left
+    for (int k = powers.size() - 1; k >= 0; k--) {
+      if (powers.get(k).compareTo(quotient) <= 0) {
+        BigInteger[] divRem = quotient.divideAndRemainder(powers.get(k));
+        if (divRem[1].signum() == 0) {
+          quotient = divRem[0];
+          exponent[0] += 1 << k;
+        }
+      }
+    }
+    return quotient;
+  }
+
   /**
    * Factor the given value into primes less equal than 1021.
    *
@@ -418,29 +467,18 @@ public class Primality implements IPrimality {
     } catch (java.lang.ArithmeticException aex) {
       // fall through
     }
-    BigInteger[] divRem;
     BigInteger result = val;
-    int count;
+    final int[] exponent = new int[1];
+    // a prime divides the value if it divides this remainder: one long division instead of one for
+    // each of the primes
+    final BigInteger residue = val.mod(PRIMORIAL_1021);
     for (int i = 0; i < PRIMES_2_1021.length; i++) {
       if (result.compareTo(BIprimes[i]) < 0) {
         break;
       }
-      divRem = result.divideAndRemainder(BIprimes[i]);
-      if (divRem[1].signum() == 0) {
-        count = 0;
-        Integer iCount = map.get(PRIMES_2_1021[i]);
-        if (iCount != null) {
-          count = iCount;
-        }
-        do {
-          count++;
-          result = divRem[0]; // quotient
-          if (result.compareTo(BIprimes[i]) < 0) {
-            break;
-          }
-          divRem = result.divideAndRemainder(BIprimes[i]);
-        } while (divRem[1].signum() == 0);
-        map.put(PRIMES_2_1021[i], count);
+      if (residue.mod(BIprimes[i]).signum() == 0) {
+        result = removePrime(result, BIprimes[i], exponent);
+        map.merge(PRIMES_2_1021[i], exponent[0], Integer::sum);
       }
     }
     return result;
@@ -519,9 +557,9 @@ public class Primality implements IPrimality {
    */
   private static IInteger countPrimes1021(final BigInteger base, IExpr exponent,
       OpenIntToIExprHashMap<IExpr> map, boolean[] evaled) {
-    BigInteger[] divRem;
     BigInteger result = base;
-    int count;
+    final int[] count = new int[1];
+    final BigInteger residue = base.mod(PRIMORIAL_1021);
     if (base.signum() < 0) {
       // base < 0
       IExpr exp = map.get(-1);
@@ -537,19 +575,10 @@ public class Primality implements IPrimality {
       if (result.compareTo(BIprimes[i]) < 0) {
         break;
       }
-      divRem = result.divideAndRemainder(BIprimes[i]);
-      if (divRem[1].signum() == 0) {
-        count = 0;
-        do {
-          count++;
-          result = divRem[0]; // quotient
-          if (result.compareTo(BIprimes[i]) < 0) {
-            break;
-          }
-          divRem = result.divideAndRemainder(BIprimes[i]);
-        } while (divRem[1].signum() == 0);
+      if (residue.mod(BIprimes[i]).signum() == 0) {
+        result = removePrime(result, BIprimes[i], count);
         IExpr exp = map.get(PRIMES_2_1021[i]);
-        final IExpr countMulExponent = F.ZZ(count).times(exponent);
+        final IExpr countMulExponent = F.ZZ(count[0]).times(exponent);
         if (exp == null) {
           map.put(PRIMES_2_1021[i], countMulExponent);
         } else {

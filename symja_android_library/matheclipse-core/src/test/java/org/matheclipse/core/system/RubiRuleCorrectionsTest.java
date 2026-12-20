@@ -72,6 +72,35 @@ public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
         "x/3+(-1-2*x)/(6*ProductLog(1+2*x))");
   }
 
+  @Test
+  public void testExponentDependsOnVariable() {
+    // the hypergeometric form and the factors in front of the integral need constant exponents
+    check("Integrate((1+x)^(1/3)*(1-x^2)^x, x)", //
+        "Integrate((1+x)^(1/3)*(1-x^2)^x,x)");
+    check("Integrate((2+x)^(1/3)*(4-x^2)^x, x)", //
+        "Integrate((2+x)^(1/3)*(4-x^2)^x,x)");
+    check("Integrate((2+x)^(1/3)*(-4+x^2)^x, x)", //
+        "Integrate((2+x)^(1/3)*(-4+x^2)^x,x)");
+    check("Integrate((2+x)^(1/3)*(6+5*x+x^2)^x, x)", //
+        "Integrate((2+x)^(1/3)*(6+5*x+x^2)^x,x)");
+    check("Integrate((-2+x)^(1/3)*(6-5*x+x^2)^x, x)", //
+        "Integrate((-2+x)^(1/3)*(6-5*x+x^2)^x,x)");
+    check("Integrate(x^(1/3)*(2*x+3*x^2)^x, x)", //
+        "Integrate(x^(1/3)*(2*x+3*x^2)^x,x)");
+    check("Integrate((1+2*x)^x*(3+x)^x, x)", //
+        "Integrate((3+x)^x*(1+2*x)^x,x)");
+    check("Integrate((1+x)^x*Sqrt(2+3*x), x)", //
+        "Integrate((1+x)^x*Sqrt(2+3*x),x)");
+  }
+
+  @Test
+  public void testConstantExponent() {
+    check("Integrate((2+x)^(1/3)*(4-x^2)^(1/5), x)", //
+        "-5/3*2^(1/15)*(2-x)^(6/5)*Hypergeometric2F1(-8/15,6/5,11/5,1/4*(2-x))");
+    check("Integrate((1+x)^m*(2+3*x)^n, x)", //
+        "((2+3*x)^(1+n)*Hypergeometric2F1(-m,1+n,2+n,-2-3*x))/(3^(1+m)*(1+n))");
+  }
+
   /** The difference between the derivative of the antiderivative and the integrand at x=7/5. */
   private void checkDerivative(String integrand) {
     check("Chop(N(D(Integrate(" + integrand + ", x), x)-(" + integrand + ") /. x->7/5, 30), 10^-12)", //
