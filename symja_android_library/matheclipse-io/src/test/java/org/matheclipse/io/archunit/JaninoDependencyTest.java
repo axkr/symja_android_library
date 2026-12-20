@@ -3,6 +3,7 @@ package org.matheclipse.io.archunit;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import com.tngtech.archunit.junit.ArchTag;
+import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
@@ -29,7 +30,7 @@ import com.tngtech.archunit.lang.ArchRule;
  * implementation.
  */
 @ArchTag("slow")
-@AnalyzeClasses(packages = "org.matheclipse")
+@AnalyzeClasses(packages = "org.matheclipse", importOptions = ImportOption.DoNotIncludeTests.class)
 public class JaninoDependencyTest {
 
   @ArchTest

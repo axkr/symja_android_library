@@ -2,6 +2,7 @@ package org.matheclipse.io.archunit;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTag;
 import com.tngtech.archunit.junit.ArchTest;
@@ -14,7 +15,7 @@ import com.tngtech.archunit.lang.ArchRule;
  * <code>matheclipse-core</code> must stay free of it.
  */
 @ArchTag("slow")
-@AnalyzeClasses(packages = "org.matheclipse")
+@AnalyzeClasses(packages = "org.matheclipse", importOptions = ImportOption.DoNotIncludeTests.class)
 public class MflDependencyTest {
 
   @ArchTest

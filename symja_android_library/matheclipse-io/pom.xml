@@ -14,6 +14,14 @@
 	<name>${project.groupId}:${project.artifactId}</name>
 	<description>The Symja io module</description>
 
+	<properties>
+		<!-- The test JVM may use half of the memory, not the default quarter. The ArchUnit rules
+		import all classes of Symja, which needs a heap of about 3 GB: a quarter of 8 GB is too
+		little. A percentage, not -Xmx, so a larger machine keeps its larger heap for the Rubi
+		corpus. -DargLine=... on the command line replaces it. -->
+		<argLine>-XX:MaxRAMPercentage=50</argLine>
+	</properties>
+
 	<licenses>
 		<license>
 			<name>GNU General Public License, Version 3</name>

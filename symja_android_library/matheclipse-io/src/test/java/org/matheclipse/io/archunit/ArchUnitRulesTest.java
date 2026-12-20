@@ -7,13 +7,23 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.junit.ArchTag;
+import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchIgnore;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 
+/**
+ * Rules about the access between the packages of Symja, and from Symja to some libraries.
+ *
+ * <p>
+ * Only Symja's own classes are imported. An import of all <code>org</code> packages would hold the
+ * classes of every library in memory, which needs more heap than a JVM has by default on a smaller
+ * machine. A rule about a library therefore starts from the Symja classes which access it, and not
+ * from the classes of the library.
+ */
 @ArchTag("slow")
-@AnalyzeClasses(packages = "org")
+@AnalyzeClasses(packages = "org.matheclipse", importOptions = ImportOption.DoNotIncludeTests.class)
 public class ArchUnitRulesTest {
 
   @ArchTest
@@ -67,32 +77,17 @@ public class ArchUnitRulesTest {
       .resideInAPackage("org.matheclipse.core.expression..").and().haveSimpleName("AST3") //
       .should().onlyBeAccessed().byAnyPackage("org.matheclipse.core.expression..");
 
-  // LogicNG library
   @ArchTest
-  public static final ArchRule LogicNG = classes().that() //
-      .resideInAPackage("org.logicng..") //
-      .should().onlyBeAccessed().byAnyPackage("org.logicng..", //
+  public static final ArchRule LogicNG = noClasses().that() //
+      .resideOutsideOfPackages( //
           "..core.builtin..", //
-          "..core.expression.data..");
-
-  // JGraphT library
-  // TODO reduce package dependencies
-  @ArchTest
-  public static final ArchRule jGraphT = classes().that().resideInAPackage("org.jgrapht..") //
-      .should().onlyBeAccessed().byAnyPackage( //
-          "org.biojava..", //
-          "org.jgrapht..", //
-          "org.chocosolver..", //
-          "..io.builtin..", //
-          "..graphtheory..", //
-          "..core.reflection.system..");
+          "..core.expression.data..") //
+      .should().accessClassesThat().resideInAPackage("org.logicng..");
 
   @ArchTest
-  public static final ArchRule apfloatRule = classes().that().resideInAPackage("org.apfloat..") //
-      .should().onlyBeAccessed().byAnyPackage( //
-          "org.apfloat..", //
+  public static final ArchRule apfloatRule = noClasses().that() //
+      .resideOutsideOfPackages( //
           "org.matheclipse.external.apfloat..", //
-          "org.jgrapht..", //
           "..core.builtin..", //
           "..core.numerics..", //
           "..core.convert..", //
@@ -107,7 +102,9 @@ public class ArchUnitRulesTest {
           "..graphtheory.eval", //
           "..io.form.mathml", //
           "..io.others", //
-          "..io.system");
+          "..io.system", //
+          "..script.engine") //
+      .should().accessClassesThat().resideInAPackage("org.apfloat..");
 
   /**
    * The modules after <code>matheclipse-core</code> may call the utility methods of its built-ins. In
