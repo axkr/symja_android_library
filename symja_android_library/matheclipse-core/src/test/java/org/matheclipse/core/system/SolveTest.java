@@ -4499,4 +4499,47 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Check(Solve(x^3==7 && x>1, x), msg)", //
         "{{x->7^(1/3)}}");
   }
+
+  @Test
+  public void testSolveIntegersFactorableLargeCoefficients() {
+    // the products of the coefficients exceed the range of a long
+    check("Solve(30000000*(71+p+q)==1700*p*q && p>0 && q>=p, {p,q}, Integers)//Length", //
+        "17");
+    check("Solve(6*x^2+x*y-2*y^2==36000000063, {x,y}, Integers)", //
+        "{{x->-3428571435,y->5142857151},{x->-571428575,y->-1142857141},{x->571428575,y->\n1142857141},{x->3428571435,y->-5142857151}}");
+    check("Solve(x^2-4*y^2==600000000000012, {x,y}, Integers)//Length", //
+        "48");
+    check("Solve(5*x*y==35*10^18 && x>y>3*10^9, {x,y}, Integers)", //
+        "{}");
+    check("Solve(5*x*y==35*10^18 && x>y>25*10^8, {x,y}, Integers)", //
+        "{{x->2734375000,y->2560000000}}");
+    // 3 divides all coefficients but not the constant
+    check("Solve(6*x^2+9*x*y-12*y==35, {x,y}, Integers)", //
+        "{}");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testSolveIntegersProductOfLargePrimes() {
+    // the constant can't be factored in a few seconds
+    check("TimeConstrained(FindInstance(x*y==NextPrime(10^44)*NextPrime(3*10^45), {x,y}, Integers)//Head, 25)", //
+        "FindInstance");
+  }
+
+  @Test
+  public void testSolveIntegersLinearFactors() {
+    // two lines, each with its own parameter
+    check("Solve(x^2-9*y^2==0, {x,y}, Integers)", //
+        "{{x->ConditionalExpression(3*C(1),C(1)∈Integers),y->ConditionalExpression(-C(1),C(\n1)∈Integers)},{x->ConditionalExpression(3*C(1),C(1)∈Integers),y->ConditionalExpression(C(\n1),C(1)∈Integers)}}");
+    check("Solve((x-y)*(2*x-4*y-1)==0, {x,y}, Integers)", //
+        "{{x->ConditionalExpression(C(1),C(1)∈Integers),y->ConditionalExpression(C(1),C(1)∈Integers)}}");
+    // a factor in one variable leaves the other one free, y^2+3 has no integer root
+    check("Solve((x-5)*(3*y+7)*(y^2+3)==0, {x,y}, Integers)", //
+        "{{x->5}}");
+    check("Solve((2*x-1)*(3*y+7)==0, {x,y}, Integers)", //
+        "{}");
+    // the common point of the lines is listed once
+    check("FindInstance(x*y==0, {x,y}, Integers, 3)", //
+        "{{x->0,y->0},{x->0,y->1},{x->1,y->0}}");
+  }
 }

@@ -55,7 +55,7 @@ public class CutSideAndAlgebraicSystemsTest extends ExprEvaluatorTestCase {
   public void testApartProportionalFactors() {
     // Sqrt(3)*x+Sqrt(3)*y-3*Sqrt(5) is Sqrt(3)*(x+y-Sqrt(15))
     check("Apart(1/((x+y-Sqrt(15))*(Sqrt(3)*x+Sqrt(3)*y-3*Sqrt(5))),x)", //
-        "1/(Sqrt(3)*(Sqrt(15)-x-y)^2)");
+        "1/(Sqrt(3)*(-Sqrt(15)+x+y)^2)");
     check("Apart(1/((x-Sqrt(21))*(Sqrt(7)*x-7*Sqrt(3))),x)", //
         "1/(Sqrt(7)*(Sqrt(21)-x)^2)");
   }

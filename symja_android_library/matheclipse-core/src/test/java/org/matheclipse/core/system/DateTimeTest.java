@@ -1028,6 +1028,12 @@ public class DateTimeTest extends ExprEvaluatorTestCase {
         "Quantity(13,\"Days\")");
     check("DateObject({1900, 2, 29}, \"Day\", \"Julian\")[\"DayName\"]", "Tuesday");
     check("DateObject({1900, 2, 29, 6, 30, 0}, \"Instant\", \"Julian\", 0)[\"Month\"]", "2");
+    // 1900 is a leap year in the Julian calendar
+    check("DateObject({1900, 12, 31}, \"Day\", \"Julian\")[\"DayOfYear\"]", "366");
+    check("DateValue(CalendarConvert(DateObject({1900, 1, 8}), \"Julian\"), "
+        + "{\"Year\", \"Month\", \"Day\", \"DayOfYear\"})", "{1899,12,27,361}");
+    check("DateString(DateObject({1900, 1, 8}, \"Day\", \"Julian\"), {\"Year\", \"-\", \"ISOYearDay\"})",
+        "1900-008");
     check("JulianDate(DateObject({1, 1, 1}, \"Day\", \"Julian\"))//InputForm", "1721423.5`");
     check("DateObject({-4713, 1, 1}, \"Day\", \"Julian\")", "DateObject({-4713,1,1},Day,Julian)");
     check("CalendarConvert(DateObject({-4713, 1, 1}, \"Day\", \"Julian\"), \"Gregorian\")",

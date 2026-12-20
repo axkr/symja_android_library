@@ -18,9 +18,11 @@ import java.math.BigInteger;
 import org.hipparchus.fraction.BigFraction;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -99,6 +101,7 @@ import org.matheclipse.core.numbertheory.PartitionNumbers;
 import org.matheclipse.core.numbertheory.PrimeCount;
 import org.matheclipse.core.numbertheory.Primality;
 import org.matheclipse.core.polynomials.QuarticSolver;
+import org.matheclipse.core.reduce.QuadraticDiophantine;
 import org.matheclipse.core.sympy.ntheory.ResidueNTheory;
 import org.matheclipse.core.sympy.series.Sequences;
 import com.google.common.math.LongMath;
@@ -9142,6 +9145,19 @@ public final class NumberTheory {
         }
         Iterator<XYPair> diophantineSolver = null;
         IASTAppendable result = F.ListAlloc();
+        if (varList.argSize() == 2 && QuadraticDiophantine.classify(a, b, c, d, e,
+            f) == QuadraticDiophantine.Kind.FACTORABLE) {
+          List<BigInteger[]> points =
+              QuadraticDiophantine.finiteSolutions(a, b, c, d, e, f, Integer.MAX_VALUE);
+          if (points == null) {
+            return F.NIL;
+          }
+          for (int i = 0; i < points.size() && i < maximumNumberOfResults; i++) {
+            result.append(F.List(F.Rule(varList.arg1(), F.ZZ(points.get(i)[0])),
+                F.Rule(varList.arg2(), F.ZZ(points.get(i)[1]))));
+          }
+          return result;
+        }
         if (maximumNumberOfResults == 1 && c.signum() < 0 && f.equals(BigInteger.valueOf(-4))
             && b.signum() == 0 && d.signum() == 0 && e.signum() == 0) {
           BigInteger cNegate = c.negate();
@@ -9158,8 +9174,16 @@ public final class NumberTheory {
         }
 
         int n = 0;
-        while (diophantineSolver.hasNext() && n++ < maximumNumberOfResults) {
+        // the common point of a pair of lines is on both of them
+        Set<XYPair> pairs = new HashSet<XYPair>();
+        long duplicates = 0;
+        while (diophantineSolver.hasNext() && n < maximumNumberOfResults && duplicates < 1000) {
           XYPair xyPair = diophantineSolver.next();
+          if (!pairs.add(xyPair)) {
+            duplicates++;
+            continue;
+          }
+          n++;
           result.append(F.List(F.Rule(varList.arg1(), F.ZZ(xyPair.x)),
               F.Rule(varList.arg2(), F.ZZ(xyPair.y))));
         }

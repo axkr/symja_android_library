@@ -50,6 +50,14 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
 
   public static final String JULIAN = "Julian";
 
+  /** The number of the day in the year of the calendar of <code>dateObject</code>. */
+  private static int dayOfYear(LocalDate date, DateObjectExpr dateObject, int year) {
+    if (dateObject == null || dateObject.isGregorian()) {
+      return date.getDayOfYear();
+    }
+    return (int) (date.toEpochDay() - ofJulianCalendar(year, 1, 1).toEpochDay()) + 1;
+  }
+
   /** Indexed by {@link DayOfWeek#getValue()} minus one. */
   public static final IBuiltInSymbol[] WEEKDAY_SYMBOLS = new IBuiltInSymbol[] { //
       S.Monday, S.Tuesday, S.Wednesday, S.Thursday, S.Friday, S.Saturday, S.Sunday};
@@ -166,10 +174,10 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
       case "ISOWeekDay":
         return integerOrPadded(date.getDayOfWeek().getValue(), 1, asString);
       case "ISOYearDay":
-        return integerOrPadded(date.getDayOfYear(), 3, asString);
-      case "ISOYearDayShort":
+        return integerOrPadded(dayOfYear(date.toLocalDate(), dateObject, year), 3, asString);
       case "DayOfYear":
-        return integerOrPadded(date.getDayOfYear(), 1, asString);
+      case "ISOYearDayShort":
+        return integerOrPadded(dayOfYear(date.toLocalDate(), dateObject, year), 1, asString);
       case "ISOWeekDate":
         return F.stringx(
             String.format(Locale.US, "%04d-W%02d-%d", date.get(WeekFields.ISO.weekBasedYear()),

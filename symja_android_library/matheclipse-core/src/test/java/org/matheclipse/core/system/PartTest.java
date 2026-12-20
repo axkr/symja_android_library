@@ -562,4 +562,32 @@ public class PartTest extends ExprEvaluatorTestCase {
     check("z[[2 ;; 4]]", //
         "z[[2;;4]]");
   }
+
+  /** Reading an element of a list of numbers after an assignment doesn't evaluate the list again. */
+  @Test
+  public void testPartAssignmentInNumberList() {
+    check("TimeConstrained(w=Range(19000); Do(w[[j]]=w[[j-1]]+2, {4}, {j,2,19000}); Total(w), 10)", //
+        "361000000");
+  }
+
+  @Test
+  public void testPartAssignmentOfSymbol() {
+    // the new element keeps its later value
+    check("w={1,2,3}; w[[2]]=b; b=5; w", //
+        "{1,5,3}");
+    check("Clear(b); w={1,2,3}; w[[2]]=b+1; b=5; w[[1]]=10; w", //
+        "{10,6,3}");
+    check("w={1,2,3}; w[[2;;3]]={u,7}; u=9; w", //
+        "{1,9,7}");
+    check("w={{1,2},{3,4}}; w[[2,1]]=w[[1,1]]+6; w[[1]]=t; t=0; w", //
+        "{0,{7,4}}");
+    check("w={1,2,3}; w[[0]]=Plus; w", //
+        "6");
+    check("w={1,2,3}; w[[2]]=Sequence(4,5); w", //
+        "{1,4,5,3}");
+    check("w={1,2,3}; w[[2]]=Nothing; w", //
+        "{1,3}");
+    check("w={1,2,3}; w[[2]]=\"t\"; w[[3]]=2.5; w", //
+        "{1,t,2.5}");
+  }
 }

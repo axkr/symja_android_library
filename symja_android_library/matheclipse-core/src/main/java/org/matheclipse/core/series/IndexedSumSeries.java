@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.ASTSeriesData;
@@ -53,6 +54,9 @@ public final class IndexedSumSeries {
 
   /** The largest distance of the first index beyond the order from the lower summation limit. */
   private static final long MAX_SEARCH = 1L << 20;
+
+  /** The largest exponent of a power in a lower bound: enough for every order of a series. */
+  private static final int MAX_BOUND_EXPONENT = 100;
 
   /** The limit in milliseconds for the closed form of a product of constants. */
   private static final long PRODUCT_LIMIT = 1000L;
@@ -262,7 +266,7 @@ public final class IndexedSumSeries {
     for (long i = first; i <= last; i++) {
       engine.checkTimeLimit();
       IExpr value = engine.evaluate(F.subst(term, k, F.ZZ(i)));
-      if (!value.isSpecialsFree()) {
+      if (!isFiniteTerm(value, x)) {
         // a term like 1/QPochhammer(x, x, -1) == 1/0
         return null;
       }
@@ -321,6 +325,24 @@ public final class IndexedSumSeries {
       }
       return y.isAST(S.QPochhammer) && !y.isFree(x) && !y.isFree(k);
     }, true);
+  }
+
+  /**
+   * Test if <code>term</code> has no infinite or indeterminate part; the bound of an inner sum or
+   * product may be infinite if its terms depend on <code>x</code>. Without <code>x</code> it is a
+   * number which isn't known, and may diverge.
+   */
+  private static boolean isFiniteTerm(IExpr term, IExpr x) {
+    IExpr result = term;
+    while (true) {
+      IExpr withoutRanges = result.replaceAll(
+          y -> (y.isAST(S.Sum, 3) || y.isAST(S.Product, 3))
+              && (!y.first().isFree(x) || y.second().isSpecialsFree()) ? y.first() : F.NIL);
+      if (withoutRanges.isNIL()) {
+        return result.isSpecialsFree();
+      }
+      result = withoutRanges;
+    }
   }
 
   /**
@@ -392,6 +414,9 @@ public final class IndexedSumSeries {
     }
     if (expr.isAST(S.Product, 3)) {
       return splitProduct((IAST) expr);
+    }
+    if (expr.isAST(S.Sum, 3)) {
+      return splitSum((IAST) expr);
     }
     return null;
   }
@@ -504,7 +529,7 @@ public final class IndexedSumSeries {
           : new Split(engine.evaluate(F.Power(base, split.constant)), split.bounds);
     }
     if (base.equals(x)) {
-      return exponent.isPolynomial(k) ? new Split(F.C0, single(exponent)) : null;
+      return hasLowerBound(exponent) ? new Split(F.C0, single(exponent)) : null;
     }
     Split split = split(base);
     if (split == null) {
@@ -524,6 +549,88 @@ public final class IndexedSumSeries {
       bounds.add(engine.evaluate(F.Times(exponent, bound)));
     }
     return new Split(F.C0, bounds);
+  }
+
+  /**
+   * Test if <code>exponent</code> is a sum of products of polynomials in <code>k</code> and powers
+   * <code>c^e(k)</code>, for which {@link #lowerBound(IExpr, long, ISymbol)} may find a bound.
+   */
+  private boolean hasLowerBound(IExpr exponent) {
+    if (exponent.isPolynomial(k) || isExponential(exponent)) {
+      return true;
+    }
+    return (exponent.isPlus() || exponent.isTimes())
+        && ((IAST) exponent).forAll(this::hasLowerBound);
+  }
+
+  /**
+   * Test if <code>p</code> is <code>c^e</code> for an integer <code>c &gt;= 2</code> and a
+   * polynomial <code>e</code> in the index with integer coefficients.
+   */
+  private boolean isExponential(IExpr p) {
+    return p.isPower() && p.base().isInteger() && p.base().isPositive() && !p.base().isOne()
+        && !p.exponent().isFree(k) && isIntegerPolynomial(p.exponent());
+  }
+
+  /**
+   * A polynomial in <code>t</code> which isn't greater than <code>p(start + t)</code> for all
+   * integers <code>t &gt;= 0</code>, and equal to it for a polynomial <code>p</code>. A power
+   * <code>c^e</code> is <code>c^e(start)*c^r</code> for <code>r = e(start+t) - e(start)</code>, and
+   * the first terms of the binomial expansion give
+   * <code>c^r &gt;= 1 + r*(c-1) + m*r*(r-1)/2</code> for <code>m &lt;= (c-1)^2</code>. With
+   * <code>m &lt;= 2*(c-1)</code> no coefficient is negative.
+   *
+   * @return {@link F#NIL} if there is no such polynomial, like for <code>-2^k</code>
+   */
+  @AllowNIL
+  private IExpr lowerBound(IExpr p, long start, ISymbol t) {
+    final IExpr shift = F.Plus(F.ZZ(start), t);
+    if (p.isPolynomial(k)) {
+      return engine.evaluate(F.Expand(F.subst(p, k, shift)));
+    }
+    final IExpr expanded = engine.evaluate(F.Expand(p));
+    final IAST terms = expanded.isPlus() ? (IAST) expanded : F.Plus(expanded);
+    final IASTAppendable sum = F.PlusAlloc(terms.argSize());
+    for (IExpr term : terms) {
+      if (term.isPolynomial(k)) {
+        sum.append(F.subst(term, k, shift));
+        continue;
+      }
+      final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+      final IASTAppendable product = F.TimesAlloc(factors.argSize());
+      for (IExpr factor : factors) {
+        IExpr bound = F.NIL;
+        if (factor.isPolynomial(k)) {
+          bound = F.subst(factor, k, shift);
+        } else if (isExponential(factor)) {
+          final IExpr e = factor.exponent();
+          final IExpr e0 = engine.evaluate(F.subst(e, k, F.ZZ(start)));
+          final IExpr r = engine.evaluate(F.Expand(F.Subtract(F.subst(e, k, shift), e0)));
+          if (e0.isInteger() && hasNonNegativeCoefficients(r, t)) {
+            final IExpr c = factor.base();
+            final IExpr c1 = F.Subtract(c, F.C1);
+            final IExpr m = c.equals(F.C2) ? F.C1 : F.Times(F.C2, c1);
+            // a smaller power is a lower bound as well
+            final IExpr value = F.Power(c, F.Min(e0, F.ZZ(MAX_BOUND_EXPONENT)));
+            bound = F.Times(value, F.Plus(F.C1, F.Times(r, c1),
+                F.Times(F.C1D2, m, r, F.Subtract(r, F.C1))));
+          }
+        }
+        if (bound.isNIL() || !hasNonNegativeCoefficients(bound, t)) {
+          return F.NIL;
+        }
+        product.append(bound);
+      }
+      sum.append(product);
+    }
+    return engine.evaluate(F.ExpandAll(sum));
+  }
+
+  /** Test if <code>p</code> is a polynomial in <code>t</code> with rational coefficients >= 0. */
+  private boolean hasNonNegativeCoefficients(IExpr p, ISymbol t) {
+    IExpr coefficients = engine.evaluate(F.CoefficientList(p, t));
+    return coefficients.isList()
+        && ((IAST) coefficients).forAll(c -> c.isRational() && !c.isNegative());
   }
 
   /** A function <code>f(c + u)</code> which is analytic at <code>c</code>. */
@@ -667,6 +774,73 @@ public final class IndexedSumSeries {
   }
 
   /**
+   * <code>Sum(f, {j, j0, Infinity})</code> whose terms vanish at <code>x = 0</code> from some index
+   * on and have an order which grows with <code>j</code>: the terms before that index are split one
+   * by one.
+   */
+  @Nullable
+  private Split splitSum(IAST sum) {
+    if (!sum.arg2().isList3()) {
+      return null;
+    }
+    IAST iterator = (IAST) sum.arg2();
+    IExpr index = iterator.arg1();
+    IExpr j0 = iterator.arg2();
+    if (!(index instanceof ISymbol) || index.isBuiltInSymbol() || index.equals(x) || index.equals(k)
+        || !j0.isInteger() || !iterator.arg3().isInfinity()) {
+      return null;
+    }
+    long jFrom = j0.toLongDefault();
+    if (jFrom == Long.MIN_VALUE || Math.abs(jFrom) > Integer.MAX_VALUE) {
+      return null;
+    }
+    // a new symbol without a value, the index may have one
+    ISymbol j = F.Dummy("j");
+    IExpr term = F.subst(sum.arg1(), index, j);
+    IndexedSumSeries termAnalysis = new IndexedSumSeries(x, j, jFrom, n, direction, engine, this);
+    Split split = termAnalysis.split(term);
+    if (split == null || !split.constant.isZero()) {
+      return null;
+    }
+    long first = jFrom;
+    for (IExpr bound : split.bounds) {
+      long positive = termAnalysis.firstIndexBeyond(bound, 1);
+      if (positive == Long.MIN_VALUE
+          || termAnalysis.firstIndexBeyond(bound, n + 1) == Long.MIN_VALUE) {
+        return null;
+      }
+      first = Math.max(first, positive);
+    }
+    if (first - jFrom > MAX_SHIFT) {
+      return null;
+    }
+    IExpr constant = F.C0;
+    List<IExpr> bounds = new ArrayList<IExpr>();
+    if (first > jFrom) {
+      IASTAppendable leading = F.PlusAlloc((int) (first - jFrom));
+      for (long i = jFrom; i < first; i++) {
+        leading.append(F.subst(term, j, F.ZZ(i)));
+      }
+      IExpr value = engine.evaluate(leading.oneIdentity0());
+      Split leadingSplit = isFiniteTerm(value, x) ? split(value) : null;
+      if (leadingSplit == null) {
+        return null;
+      }
+      constant = leadingSplit.constant;
+      bounds.addAll(leadingSplit.bounds);
+    }
+    for (IExpr bound : split.bounds) {
+      // the bounds don't decrease with j
+      bounds.add(engine.evaluate(F.subst(bound, j, F.ZZ(first))));
+    }
+    if (!constant.isZero() && !isPositiveOrder(bounds)) {
+      bounds.add(F.C0);
+      constant = F.C0;
+    }
+    return new Split(constant, bounds);
+  }
+
+  /**
    * Test if <code>u</code> has the order <code>0</code> at <code>x = 0</code> for all integers
    * <code>k &gt;= from</code>: a nonzero value plus terms which vanish there.
    */
@@ -778,27 +952,18 @@ public final class IndexedSumSeries {
   }
 
   /**
-   * Test if the polynomial <code>p(k) &gt;= minimum</code> for all integers
-   * <code>k &gt;= start</code>: the coefficients of <code>p(start + t) - minimum</code> are
-   * nonnegative rational numbers.
+   * Test if <code>p(k) &gt;= minimum</code> for all integers <code>k &gt;= start</code>: the
+   * coefficients of the polynomial <code>p(start + t) - minimum</code>, or of a lower bound of it,
+   * are nonnegative rational numbers.
    */
   private boolean isAtLeastFrom(IExpr p, long start, long minimum) {
     if (p.isFree(k)) {
       return p.isRational() && !p.minus(F.ZZ(minimum)).isNegative();
     }
     ISymbol t = F.Dummy("t");
-    IExpr shifted = engine.evaluate(F.Expand(
-        F.Subtract(F.subst(p, k, F.Plus(F.ZZ(start), t)), F.ZZ(minimum))));
-    IExpr coefficients = engine.evaluate(F.CoefficientList(shifted, t));
-    if (!coefficients.isList()) {
-      return false;
-    }
-    for (IExpr c : (IAST) coefficients) {
-      if (!c.isRational() || c.isNegative()) {
-        return false;
-      }
-    }
-    return true;
+    IExpr bound = lowerBound(p, start, t);
+    return bound.isPresent()
+        && hasNonNegativeCoefficients(engine.evaluate(F.Subtract(bound, F.ZZ(minimum))), t);
   }
 
   /**

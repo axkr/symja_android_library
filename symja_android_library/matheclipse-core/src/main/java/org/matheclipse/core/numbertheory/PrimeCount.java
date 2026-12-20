@@ -1,5 +1,6 @@
 package org.matheclipse.core.numbertheory;
 
+import java.util.Arrays;
 import org.matheclipse.core.eval.EvalEngine;
 
 /**
@@ -22,7 +23,7 @@ public final class PrimeCount {
   /** <code>pi(MAX_X)</code>, the largest index {@link #nthPrime(long)} answers. */
   public static final long MAX_INDEX = 3_204_941_750_802L;
 
-  /** Below this bound {@link #pi(long)} sieves directly. */
+  /** Up to this bound {@link #pi(long)} searches the argument in the table of primes. */
   private static final long SIEVE_LIMIT = 4_000_000L;
 
   /** Number of bits of one sieve segment. */
@@ -84,7 +85,7 @@ public final class PrimeCount {
       throw new IllegalArgumentException("pi(x) for x > " + MAX_X);
     }
     if (x <= SIEVE_LIMIT) {
-      return countSieve(x);
+      return tabulatedPi((int) x);
     }
     return lmo(x, tuningFactor(x));
   }
@@ -134,6 +135,19 @@ public final class PrimeCount {
    * consecutive indices sieves only a few times.
    */
   private static long tabulatedPrime(int n) {
+    return primeTable(n)[n - 1];
+  }
+
+  /** <code>pi(x)</code> for <code>2 &lt;= x &lt;= SIEVE_LIMIT</code> by a search in the table. */
+  private static long tabulatedPi(int x) {
+    // pi(x) < 1.25506*x/log(x): the table ends beyond x
+    int[] table = primeTable((int) (1.25506 * x / Math.log(x)) + 2);
+    int index = Arrays.binarySearch(table, x);
+    return index >= 0 ? index + 1 : -index - 1;
+  }
+
+  /** The table with at least the first <code>n &lt;= TABLE_INDEX</code> primes. */
+  private static int[] primeTable(int n) {
     int[] table = primeTable;
     if (n > table.length) {
       synchronized (PrimeCount.class) {
@@ -147,7 +161,7 @@ public final class PrimeCount {
         }
       }
     }
-    return table[n - 1];
+    return table;
   }
 
   /** The <code>k</code>-th prime <code>&gt; x</code>. */
@@ -221,7 +235,7 @@ public final class PrimeCount {
   private static long[] segmentPrimes(long low, long high, int[] primes) {
     int length = (int) (high - low);
     long[] bits = new long[(length + 63) >>> 6];
-    java.util.Arrays.fill(bits, -1L);
+    Arrays.fill(bits, -1L);
     if ((length & 63) != 0) {
       bits[bits.length - 1] = (1L << (length & 63)) - 1;
     }
@@ -347,7 +361,7 @@ public final class PrimeCount {
     for (long low = 1; low < limit; low += segment) {
       long high = Math.min(low + segment, limit);
       int length = (int) (high - low);
-      java.util.Arrays.fill(bits, -1L);
+      Arrays.fill(bits, -1L);
       int words = (length + 63) >>> 6;
       if ((length & 63) != 0) {
         bits[words - 1] = (1L << (length & 63)) - 1;
@@ -455,7 +469,7 @@ public final class PrimeCount {
       i--;
     }
     final int segment = SEGMENT_BITS;
-    int[] sievePrimes = java.util.Arrays.copyOfRange(primes, 1, primes.length);
+    int[] sievePrimes = Arrays.copyOfRange(primes, 1, primes.length);
     while (i > piY && low <= z) {
       long high = Math.min(low + segment, z + 1);
       long[] bits = segmentPrimes(low, high, sievePrimes);
@@ -480,7 +494,7 @@ public final class PrimeCount {
   }
 
   private static void leastPrimeFactorAndMoebius(int y, int[] primes, int[] lpf, byte[] mu) {
-    java.util.Arrays.fill(mu, (byte) 1);
+    Arrays.fill(mu, (byte) 1);
     lpf[1] = Integer.MAX_VALUE;
     for (int b = 1; b < primes.length; b++) {
       int p = primes[b];

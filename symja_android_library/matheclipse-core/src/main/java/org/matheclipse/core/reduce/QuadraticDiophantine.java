@@ -4,8 +4,11 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import io.github.mangara.diophantine.QuadraticSolver;
@@ -57,6 +60,12 @@ public final class QuadraticDiophantine {
       return finite;
     }
   }
+
+  /** The largest number of divisors which are tested one by one. */
+  private static final int MAX_DIVISORS = 100000;
+
+  /** The limit in milliseconds for factoring the constant of a product of linear forms. */
+  private static final long FACTOR_LIMIT = 3000L;
 
   private QuadraticDiophantine() {}
 
@@ -130,8 +139,27 @@ public final class QuadraticDiophantine {
    */
   public static List<BigInteger[]> finiteSolutions(BigInteger a, BigInteger b, BigInteger c,
       BigInteger d, BigInteger e, BigInteger f, int limit) {
-    if (!classify(a, b, c, d, e, f).isFinite()) {
+    BigInteger content = a.gcd(b).gcd(c).gcd(d).gcd(e);
+    if (content.signum() != 0 && f.mod(content).signum() != 0) {
+      // no solution, whatever the shape: 4*x^2-6*x*y+2*y^2 is never odd
+      return new ArrayList<BigInteger[]>();
+    }
+    Kind kind = classify(a, b, c, d, e, f);
+    if (!kind.isFinite()) {
       return null;
+    }
+    if (!content.equals(BigInteger.ONE)) {
+      // smaller numbers for the solvers, which test residues and divisors one by one
+      a = a.divide(content);
+      b = b.divide(content);
+      c = c.divide(content);
+      d = d.divide(content);
+      e = e.divide(content);
+      f = f.divide(content);
+    }
+    if (kind == Kind.FACTORABLE) {
+      List<BigInteger[]> points = factorableSolutions(a, b, c, d, e, f);
+      return points == null || points.size() > limit ? null : points;
     }
     List<BigInteger[]> solutions = new ArrayList<BigInteger[]>();
     try {
@@ -149,5 +177,97 @@ public final class QuadraticDiophantine {
       return null;
     }
     return solutions;
+  }
+
+  /**
+   * Every integer solution of an equation of the kind {@link Kind#FACTORABLE}: it is a product
+   * <code>p*q == n</code> of two linear forms, <code>(b*x+e)*(b*y+d) == d*e-b*f</code> if there are
+   * no squares, and each divisor of <code>n</code> gives one system of two linear equations.
+   *
+   * @return <code>null</code> if <code>n</code> has too many divisors or can't be factored in time
+   */
+  private static List<BigInteger[]> factorableSolutions(BigInteger a, BigInteger b, BigInteger c,
+      BigInteger d, BigInteger e, BigInteger f) {
+    if (a.signum() == 0 && c.signum() != 0) {
+      List<BigInteger[]> swapped = factorableSolutions(c, b, a, e, d, f);
+      if (swapped != null) {
+        swapped.replaceAll(p -> new BigInteger[] {p[1], p[0]});
+      }
+      return swapped;
+    }
+    final boolean squares = a.signum() != 0;
+    // with squares: u*v + (p0/k)*u + (q0/k)*v + 4*a*f == 0 for u == 2*a*x+(b+k)*y and
+    // v == 2*a*x+(b-k)*y, so (k*u+q0)*(k*v+p0) == p0*q0-4*a*f*k^2
+    final BigInteger k = Utils.discriminant(a, b, c).sqrt();
+    final BigInteger p0 = squares ? a.multiply(e).shiftLeft(1).subtract(d.multiply(b.subtract(k))) : d;
+    final BigInteger q0 = squares ? d.multiply(b.add(k)).subtract(a.multiply(e).shiftLeft(1)) : e;
+    final BigInteger n = p0.multiply(q0)
+        .subtract(squares ? a.multiply(f).shiftLeft(2).multiply(k).multiply(k) : b.multiply(f));
+    List<BigInteger> divisors = divisors(n.abs());
+    if (divisors == null) {
+      return null;
+    }
+    EvalEngine engine = EvalEngine.get();
+    List<BigInteger[]> solutions = new ArrayList<BigInteger[]>();
+    for (BigInteger divisor : divisors) {
+      engine.checkTimeLimit();
+      for (BigInteger p : new BigInteger[] {divisor, divisor.negate()}) {
+        BigInteger q = n.divide(p);
+        BigInteger x;
+        BigInteger y;
+        if (squares) {
+          BigInteger u = exactQuotient(p.subtract(q0), k);
+          BigInteger v = exactQuotient(q.subtract(p0), k);
+          if (u == null || v == null) {
+            continue;
+          }
+          y = exactQuotient(u.subtract(v), k.shiftLeft(1));
+          x = y == null ? null : exactQuotient(u.subtract(b.add(k).multiply(y)), a.shiftLeft(1));
+        } else {
+          x = exactQuotient(p.subtract(q0), b);
+          y = exactQuotient(q.subtract(p0), b);
+        }
+        if (x != null && y != null) {
+          solutions.add(new BigInteger[] {x, y});
+        }
+      }
+    }
+    return solutions;
+  }
+
+  /** <code>numerator/denominator</code> or <code>null</code> if this is no integer. */
+  private static BigInteger exactQuotient(BigInteger numerator, BigInteger denominator) {
+    BigInteger[] qr = numerator.divideAndRemainder(denominator);
+    return qr[1].signum() == 0 ? qr[0] : null;
+  }
+
+  /**
+   * The positive divisors of <code>n > 0</code> in ascending order, or <code>null</code> if there
+   * are more than {@link #MAX_DIVISORS} or <code>n</code> can't be factored in the time limit.
+   */
+  private static List<BigInteger> divisors(BigInteger n) {
+    List<BigInteger> divisors = new ArrayList<BigInteger>();
+    divisors.add(BigInteger.ONE);
+    if (n.equals(BigInteger.ONE)) {
+      return divisors;
+    }
+    IExpr factors = TimeLimits.callOrNil(EvalEngine.get(), () -> F.ZZ(n).factorInteger(),
+        MachineProfile.millis(FACTOR_LIMIT));
+    if (!factors.isList()) {
+      return null;
+    }
+    for (IExpr pair : (IAST) factors) {
+      BigInteger prime = ((IInteger) pair.first()).toBigNumerator();
+      int exponent = pair.second().toIntDefault();
+      int size = divisors.size();
+      if (exponent < 0 || (long) size * (exponent + 1L) > MAX_DIVISORS) {
+        return null;
+      }
+      for (int i = 0; i < size * exponent; i++) {
+        divisors.add(divisors.get(i).multiply(prime));
+      }
+    }
+    divisors.sort(null);
+    return divisors;
   }
 }

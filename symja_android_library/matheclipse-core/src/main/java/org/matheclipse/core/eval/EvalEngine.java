@@ -4305,15 +4305,16 @@ public class EvalEngine implements Serializable {
    * @see #incValueEpoch()
    */
   /**
-   * <code>extended</code> is the list <code>list</code> with <code>added</code> appended or
-   * prepended. When <code>list</code> is known to hold only numbers and strings and
+   * <code>extended</code> is the list <code>list</code> with <code>added</code> appended, prepended
+   * or assigned to one of its parts. When <code>list</code> is known to hold only numbers and strings and
    * <code>added</code> is one too, <code>extended</code> is marked as such a list, so the evaluation
    * loop doesn't visit all its elements again. Without the mark a loop of <code>AppendTo</code>
-   * calls passed over the whole list once per call.
+   * calls or of assignments <code>v[[i]] = v[[i-1]]+1</code> passed over the whole list once per
+   * call.
    *
    * @param list a list
-   * @param extended <code>list</code> with one more element
-   * @param added the evaluated element which was added
+   * @param extended <code>list</code> with one more element or a changed one
+   * @param added the evaluated element which was added or assigned
    */
   public static void markExtendedList(final IAST list, final IAST extended, final IExpr added) {
     if ((added.isNumber() || added instanceof IStringX) && list.isList() && extended.isList()

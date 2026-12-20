@@ -92,8 +92,35 @@ public class FactorList extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    if (!field && factored.isTimes()) {
+      factored = splitRadicals((IAST) factored, engine);
+    }
     // with a field option an algebraic number in front belongs to the content: {{Sqrt(2),1},...}
     return splitSymbolicExponents(factorListFromFactored(factored, field), engine);
+  }
+
+  /**
+   * The product with each radical of a rational number replaced by a rational number times roots of
+   * prime numbers, unevaluated: <code>1/Sqrt(15)</code> is
+   * <code>1/15*Sqrt(3)*Sqrt(5)</code>.
+   */
+  private static IExpr splitRadicals(IAST product, EvalEngine engine) {
+    if (!product.exists(x -> x.isRationalRadical() && x.base().isPositive())) {
+      return product;
+    }
+    IASTAppendable result = F.TimesAlloc(product.argSize() + 4);
+    for (IExpr factor : product) {
+      if (factor.isRationalRadical() && factor.base().isPositive()) {
+        IAST radicals = Algebra.Factor.primeRadicals(factor, engine);
+        result.append(radicals.arg1());
+        for (int i = 2; i < radicals.size(); i++) {
+          result.append(F.Power(radicals.get(i).first(), radicals.get(i).second()));
+        }
+      } else {
+        result.append(factor);
+      }
+    }
+    return result;
   }
 
   /**

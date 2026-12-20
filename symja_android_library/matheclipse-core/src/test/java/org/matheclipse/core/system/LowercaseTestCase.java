@@ -22865,24 +22865,26 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testReduceIntegersFactoredEquationBoxDeclines() {
-    // no partial answers: these stay unevaluated
-    // two free variables
-    check("Reduce(p*q*r == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6 && -10^6 < r < 10^6, {p, q, r}, Integers)", //
-        "Reduce(p*q*r==0&&-1000000<p<1000000&&-1000000<q<1000000&&-1000000<r<1000000,{p,q,r},Integers)");
-    // a factor in two variables or without a linear form
-    check("Reduce((p + q)*(p - q) == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
-        "Reduce((p-q)*(p+q)==0&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
-    check("Reduce((p^2 + 1)*q == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
-        "Reduce((1+p^2)*q==0&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
-    // a parameter without a bound
-    check("Reduce(p*q == 0 && -10^6 < p < 10^6, {p, q}, Integers)", //
-        "Reduce(p*q==0&&-1000000<p<1000000,{p,q},Integers)");
-    // a hole in the range
-    check("Reduce(p*q == 0 && q != 5 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
-        "Reduce(p*q==0&&q!=5&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
+    // no partial answers: this stays unevaluated
     // a sum of large exponents isn't factored
     check("Reduce(p^40*q - p*q^40 + p + 1 == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
         "Reduce(1+p+p^40*q-p*q^40==0&&-1000000<p<1000000&&-1000000<q<1000000,{p,q},Integers)");
+  }
+
+  @Test
+  public void testReduceIntegersLinearFactorsWithConditions() {
+    // two free variables, a factor in two variables, one without a root, a parameter without a
+    // bound and a hole in the range
+    check("Reduce(p*q*r == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6 && -10^6 < r < 10^6, {p, q, r}, Integers)", //
+        "(p∈Integers&&q∈Integers&&r==0&&p>=-999999&&p<=999999&&q>=-999999&&q<=999999)||(p∈Integers&&r∈Integers&&q==\n0&&p>=-999999&&p<=999999&&r>=-999999&&r<=999999)||(q∈Integers&&r∈Integers&&p==0&&q>=-\n999999&&q<=999999&&r>=-999999&&r<=999999)");
+    check("Reduce((p + q)*(p - q) == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
+        "(C(1)∈Integers&&C(1)>=-999999&&C(1)<=999999&&p==C(1)&&q==-C(1))||(C(1)∈Integers&&C(\n1)>=-999999&&C(1)<=999999&&p==C(1)&&q==C(1))");
+    check("Reduce((p^2 + 1)*q == 0 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
+        "p∈Integers&&q==0&&p>=-999999&&p<=999999");
+    check("Reduce(p*q == 0 && -10^6 < p < 10^6, {p, q}, Integers)", //
+        "(q∈Integers&&p==0)||(p∈Integers&&q==0&&p>=-999999&&p<=999999)");
+    check("Reduce(p*q == 0 && q != 5 && -10^6 < p < 10^6 && -10^6 < q < 10^6, {p, q}, Integers)", //
+        "(p∈Integers&&q==0&&p>=-999999&&p<=999999)||(q∈Integers&&p==0&&q>=-999999&&q<=\n999999&&(q>=6||q<=4))");
   }
 
   @Test
@@ -36530,6 +36532,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // 2+I is already a prime => 1 distinct prime factor
     check("PrimeNu(2+I, GaussianIntegers->True)", //
         "1");
+  }
+
+  @Test
+  public void testPrimePiInLoop() {
+    // the time limit fails if every call counts the primes again
+    check("TimeConstrained(Sum(PrimePi(3900000+m), {m,20000}), 10)", //
+        "5545161840");
+    check("And@@Table(PrimePi(Prime(n))==n && PrimePi(Prime(n)-1)==n-1, {n,1,3000})", //
+        "True");
+    check("{PrimePi(3999970),PrimePi(3999971),PrimePi(4000000),PrimePi(4000001)}", //
+        "{283145,283146,283146,283146}");
   }
 
   @Test

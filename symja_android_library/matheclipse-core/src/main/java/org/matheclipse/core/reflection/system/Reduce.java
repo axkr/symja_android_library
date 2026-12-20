@@ -54,6 +54,7 @@ import org.matheclipse.core.reduce.Formula;
 import org.matheclipse.core.reduce.IntegerEquation;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
 import org.matheclipse.core.reduce.Lowering;
+import org.matheclipse.core.reduce.LinearFactors;
 import org.matheclipse.core.reduce.PellFamilies;
 import org.matheclipse.core.reduce.PolynomialBox;
 import org.matheclipse.core.reduce.QuadraticDiophantine;
@@ -7991,6 +7992,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       IExpr factored = FactoredEquationBox.reduce(expr, vars, engine);
       if (factored.isPresent()) {
         return factored;
+      }
+      // a product of linear factors: a branch with parameters for each of them
+      IExpr lines = LinearFactors.reduce(expr, vars, engine);
+      if (lines.isPresent()) {
+        return lines;
       }
     }
     return reduceIntegerSystem(expr, vars, domain, engine);

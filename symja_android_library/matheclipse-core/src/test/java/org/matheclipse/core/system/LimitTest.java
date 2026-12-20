@@ -1863,4 +1863,20 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit((Sqrt(2)*Sqrt(3)-Sqrt(5)+1/x)*x,x->Infinity)", //
         "Infinity");
   }
+
+  @Test
+  public void testLogarithmWithLargeConstants() {
+    // x-3*10^7 is negative for x == 10^6
+    check("Limit(Log((x-3*10^7+I)^2)-2*Log(x), x->Infinity)", //
+        "0");
+    check("Limit(Log((x-3*10^7+I)^3)-3*Log(x), x->Infinity)", //
+        "0");
+    check("Limit(x*(Log((x-3*10^7+I)^2)-2*Log(x)), x->Infinity)", //
+        "-60000000+I*2");
+    // above the branch cut for large x, below it before
+    check("Limit(Log(-3+I/Log(x)-10^7*I/Log(x)^2)*(1+1/x), x->Infinity)", //
+        "I*Pi+Log(3)");
+    check("Limit(Log(-3-I/Log(x)+10^7*I/Log(x)^2)*(1+1/x), x->Infinity)", //
+        "-I*Pi+Log(3)");
+  }
 }

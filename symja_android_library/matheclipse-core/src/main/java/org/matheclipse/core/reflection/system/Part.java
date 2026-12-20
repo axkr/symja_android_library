@@ -264,6 +264,8 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
     final boolean distribute = !spec.isInteger() && rhs.isList()
         && rhs.argSize() == positions.length;
     final IASTAppendable result = ast.copyAppendable();
+    // a list of numbers stays one if all new elements are numbers or strings
+    IExpr newElement = F.NIL;
     for (int i = 0; i < positions.length; i++) {
       final int position = positions[i];
       final IExpr value = distribute ? rhs.getAt(i + 1) : rhs;
@@ -279,7 +281,11 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
         return F.NIL;
       }
       setElement(result, position, temp);
+      if (i == 0 || newElement.isNumber() || newElement.isString()) {
+        newElement = temp;
+      }
     }
+    EvalEngine.markExtendedList(ast, result, newElement);
     return result;
   }
 

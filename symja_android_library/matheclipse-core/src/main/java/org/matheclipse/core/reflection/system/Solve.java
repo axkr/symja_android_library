@@ -71,6 +71,7 @@ import org.matheclipse.core.reduce.Emitter;
 import org.matheclipse.core.reduce.IntegerDomain;
 import org.matheclipse.core.reduce.IntegerReduceEngine;
 import org.matheclipse.core.reduce.IntegerSolveResult;
+import org.matheclipse.core.reduce.LinearFactors;
 import org.matheclipse.core.reduce.QuadraticDiophantine;
 
 /**
@@ -7234,7 +7235,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     java.util.List<java.math.BigInteger[]> points =
-        QuadraticDiophantine.finiteSolutions(c[0], c[1], c[2], c[3], c[4], c[5], 1000);
+        QuadraticDiophantine.finiteSolutions(c[0], c[1], c[2], c[3], c[4], c[5], 10000);
     if (points == null) {
       return F.NIL;
     }
@@ -7315,6 +7316,22 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             userDefinedVariables, maximumNumberOfResults, allowParametricSolution, engine);
         if (exactResult.isPresent()) {
           return exactResult;
+        }
+
+        if (allowParametricSolution && domain == S.Integers
+            && equationsAndInequations.argSize() == 1 && equationsAndInequations.arg1().isEqual()
+            && equationVariables.forAll(v -> userDefinedVariables.contains(v))) {
+          // a product of linear factors like x^2-4*y^2==0: a family of solutions for each of them
+          IAST lines =
+              LinearFactors.solve(equationsAndInequations.arg1(), userDefinedVariables, engine);
+          if (lines.isPresent()) {
+            if (lines.exists(rules -> rules.argSize() < userDefinedVariables.argSize()
+                && rules.isFree(S.ConditionalExpression))) {
+              // Equations may not give solutions for all "solve" variables.
+              Errors.printMessage(ast.topHead(), "svars", F.CEmptyList, engine);
+            }
+            return lines;
+          }
         }
 
         // A system of linear equations has a lattice of solutions, which is infinite whenever

@@ -986,4 +986,10 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
         "{Cos(2/x),5}");
   }
 
+  @Test
+  public void testCancelRadicalAndConstant() {
+    // the common factor is found over Q(Sqrt(5))
+    check("Cancel(Expand((Sqrt(5)+E)^2*(1+E))/Expand((Sqrt(5)+E)*(1+E)^2))", //
+        "(Sqrt(5)+E)/(1+E)");
+  }
 }

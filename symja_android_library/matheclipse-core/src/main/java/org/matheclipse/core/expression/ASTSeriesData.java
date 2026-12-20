@@ -245,10 +245,23 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
           IExpr dirExpr = direction == 0 ? S.Reals : F.ZZ(direction);
           u0 = engine.evalQuiet(F.Limit(arg, F.Rule(x, x0), F.Rule(S.Direction, dirExpr)));
         }
+        ASTSeriesData innerSeries = null;
+        final boolean isSeriesValue = !u0.isSpecialsFree();
+        if (isSeriesValue && n >= 0
+            && !arg.isFree(y -> y.isAST(S.Sum, 3) || y.isAST(S.Product, 3), false)) {
+          // the value of an infinite sum of powers of x-x0 is the constant term of its series
+          innerSeries = seriesDataRecursive(arg, x, x0, n, direction, engine);
+          if (innerSeries != null && innerSeries.minExponent() >= 0
+              && innerSeries.truncateOrder() > 0 && innerSeries.coefficient(0).isFree(x)) {
+            u0 = innerSeries.coefficient(0);
+          }
+        }
 
         if (u0.isSpecialsFree()) {
           int currentN = n;
-          ASTSeriesData innerSeries = seriesDataRecursive(arg, x, x0, currentN, direction, engine);
+          if (innerSeries == null) {
+            innerSeries = seriesDataRecursive(arg, x, x0, currentN, direction, engine);
+          }
 
           int probeLimit = Math.max(n, 0) + 12;
           while (innerSeries != null && innerSeries.isOrder() && currentN < probeLimit) {
@@ -280,6 +293,11 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
               ASTSeriesData outerSeries =
                   seriesDataRecursive(outerFunc, y, u0, outerN, direction, engine);
 
+              if (isSeriesValue && (outerSeries == null || !outerSeries.isCoefficientsFree(y))) {
+                // a logarithmic singularity at the value of the infinite sum: the coefficients
+                // contain Log(y)
+                return null;
+              }
               if (outerSeries != null) {
                 int pole = -outerSeries.minExponent();
                 if (pole > 0 && outerSeries.puiseuxDenominator() == 1) {
@@ -307,6 +325,16 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       }
     }
     return null;
+  }
+
+  /** Test if all coefficients are free of <code>y</code>. */
+  private boolean isCoefficientsFree(IExpr y) {
+    for (int i = minExponent(); i < truncateOrder(); i++) {
+      if (!coefficient(i).isFree(y)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** The limit in milliseconds for the series of a function at a point where it isn't smooth. */

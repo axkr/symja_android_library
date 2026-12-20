@@ -5,10 +5,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.ASTSeriesData;
+import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.IntervalDataSym;
@@ -20,12 +22,14 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reflection.system.Limit.Direction;
 import org.matheclipse.core.series.Lead;
 import org.matheclipse.core.series.LeadTerm;
 import org.matheclipse.core.reflection.system.Limit.LimitData;
+import jakarta.annotation.Nullable;
 
 /**
  * The Gruntz algorithm for limits at <code>+Infinity</code> (Dominik Gruntz, <i>On Computing Limits
@@ -1626,12 +1630,87 @@ public class LimitGruntz {
         .evaluate(F.Plus(order1, F.Negate(F.Divide(F.C1, F.Times(F.ZZ(12), F.Sqr(tail))))));
   }
 
+  /** The most orders of magnitude of the constants for which values are computed. */
+  private static final double MAX_CONSTANT_ORDERS = 1000.0;
+
+  /**
+   * The exponents <code>e</code> of two values <code>10^e</code> of <code>w</code> at which an
+   * expression is close to its behaviour for <code>w</code> tending to <code>0</code>:
+   * <code>10^-3</code> and <code>10^-6</code>, and smaller ones if the expression has large or small
+   * constants. <code>1-10^8*w</code> is negative at <code>10^-6</code>.
+   *
+   * @return <code>null</code> if the constants are too large or too small
+   */
+  @Nullable
+  private static int[] smallValues(IExpr expr, ISymbol w, EvalEngine engine) {
+    final int[] root = {1};
+    final double orders = constantOrders(expr, w, root, engine);
+    if (orders < 2.0) {
+      return new int[] {-3, -6};
+    }
+    if (!(orders * root[0] <= MAX_CONSTANT_ORDERS)) {
+      return null;
+    }
+    final int shift = (int) Math.ceil(orders) * root[0];
+    return new int[] {-3 - shift, -6 - 2 * shift};
+  }
+
+  /**
+   * The sum of the orders of magnitude of all constants in <code>expr</code>, whatever their sign.
+   *
+   * @param root is set to the largest index of a root of an expression with <code>w</code>
+   */
+  private static double constantOrders(IExpr expr, ISymbol w, int[] root, EvalEngine engine) {
+    if (expr.isFree(w)) {
+      if (expr.isZero() || !expr.isNumericFunction()) {
+        return 0.0;
+      }
+      // E^1000 is beyond the range of a double, its logarithm isn't
+      final IExpr orders = engine.evalQuiet(F.N(F.Abs(F.Log10(F.Abs(expr)))));
+      return orders.isReal() ? orders.evalf() : 0.0;
+    }
+    if (!expr.isAST()) {
+      return 0.0;
+    }
+    if (expr.isPower() && expr.exponent().isReal()) {
+      final IExpr exponent = expr.exponent();
+      if (exponent.isFraction()) {
+        int index = ((IFraction) exponent).denominator().toIntDefault();
+        if (index > root[0] && index <= 12) {
+          root[0] = index;
+        }
+      }
+      return Math.max(1.0, Math.abs(exponent.evalf()))
+          * constantOrders(expr.base(), w, root, engine);
+    }
+    double orders = 0.0;
+    for (IExpr arg : (IAST) expr) {
+      orders += constantOrders(arg, w, root, engine);
+    }
+    return orders;
+  }
+
+  /**
+   * The numerical value of <code>expr</code> for <code>w = 10^exponent</code>, with the digits
+   * for a difference of the size of <code>w</code> if it is far below the machine precision, as far
+   * as the limit of the precision allows.
+   */
+  private static IExpr valueAt(IExpr expr, ISymbol w, int exponent, int[] exponents,
+      EvalEngine engine) {
+    final IExpr value = F.subst(expr, w, F.Power(F.C10, F.ZZ(exponent)));
+    if (exponents[1] == -6) {
+      return engine.evalQuiet(F.N(value));
+    }
+    final long digits = Math.min(30L - 2L * exponents[1], Config.MAX_PRECISION_APFLOAT);
+    return engine.evalQuiet(F.N(value, F.ZZ(digits)));
+  }
+
   /**
    * <code>Log(arg)</code> written as the sum <code>expanded</code> of the logarithms of its parts.
    * The two differ by a multiple of <code>2*Pi*I</code> if the arguments of the parts add up to
    * more than <code>Pi</code>, as for <code>(1+I*w)/(-1+I*w)</code>. The multiple is read off at
-   * two small values of <code>w</code>; without a numerical value, e.g. with a parameter, it is
-   * taken as <code>0</code>.
+   * two {@link #smallValues(IExpr, ISymbol, EvalEngine) small values} of <code>w</code>;
+   * without a numerical value, e.g. with a parameter, it is taken as <code>0</code>.
    *
    * @param split the sum of the logarithms before their own expansion
    * @return <code>Log(arg)</code> if the multiple isn't the same at both values
@@ -1640,9 +1719,12 @@ public class LimitGruntz {
       EvalEngine engine) {
     IExpr difference = F.Subtract(F.Log(arg), split);
     long k = Long.MIN_VALUE;
-    for (int exponent : new int[] {-3, -6}) {
-      IExpr numeric =
-          engine.evalQuiet(F.N(F.subst(difference, w, F.Power(F.C10, F.ZZ(exponent)))));
+    final int[] exponents = smallValues(arg, w, engine);
+    if (exponents == null) {
+      return engine.evaluate(expanded);
+    }
+    for (int exponent : exponents) {
+      IExpr numeric = valueAt(difference, w, exponent, exponents, engine);
       if (!numeric.isNumber()) {
         return engine.evaluate(expanded);
       }
@@ -1663,26 +1745,36 @@ public class LimitGruntz {
 
   /**
    * Whether the complex <code>arg</code> runs from below into a point of the negative real axis for
-   * <code>w</code> tending to <code>0</code>, like <code>-2-I*Sqrt(w)</code>; judged at two small
-   * values of <code>w</code>.
+   * <code>w</code> tending to <code>0</code>, like <code>-2-I*Sqrt(w)</code>; judged at two
+   * {@link #smallValues(IExpr, ISymbol, EvalEngine) small values} of <code>w</code>.
    */
   private static boolean approachesCutFromBelow(IExpr arg, ISymbol w, EvalEngine engine) {
     if (arg.isFree(w)) {
       return false;
     }
-    Complex[] values = new Complex[2];
+    final IReal[] imaginary = new IReal[2];
+    final int[] exponents = smallValues(arg, w, engine);
+    if (exponents == null) {
+      return false;
+    }
     for (int i = 0; i < 2; i++) {
-      IExpr numeric = engine.evalQuiet(F.N(F.subst(arg, w, F.Power(F.C10, F.ZZ(-3 - 3 * i)))));
+      IExpr numeric = valueAt(arg, w, exponents[i], exponents, engine);
       if (!numeric.isNumber()) {
         return false;
       }
-      values[i] = ((INumber) numeric).evalfc();
-      if (values[i].getReal() >= 0.0
-          || values[i].getImaginary() > -1.0e-12 * values[i].norm()) {
+      imaginary[i] = ((INumber) numeric).im();
+      if (!((INumber) numeric).re().isNegative() || !imaginary[i].isNegative()) {
         return false;
       }
+      if (!(numeric instanceof ApcomplexNum)) {
+        // an imaginary part of machine precision may be a rounding error
+        final Complex value = ((INumber) numeric).evalfc();
+        if (value.getImaginary() > -1.0e-12 * value.norm()) {
+          return false;
+        }
+      }
     }
-    return values[1].getImaginary() > 0.5 * values[0].getImaginary();
+    return imaginary[1].multiply(F.C2).subtract(imaginary[0]).isPositive();
   }
 
   /**

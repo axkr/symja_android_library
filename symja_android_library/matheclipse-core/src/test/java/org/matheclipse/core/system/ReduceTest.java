@@ -371,9 +371,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
     // so does a parabola
     check("Reduce(x^2 == y, {x, y}, Integers)", //
         "Reduce(x^2==y,{x,y},Integers)");
-    // and so does each line of a degenerate pair
+    // a degenerate pair of lines
     check("Reduce(x*y == 0, {x, y}, Integers)", //
-        "Reduce(x*y==0,{x,y},Integers)");
+        "x==0||y==0");
   }
 
   @Test
@@ -2319,5 +2319,30 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "(x==1&&y==3)||(x==4&&y==2)||(x==5&&y==1)");
     check("Reduce(x>y && y>x+3, {x,y}, Integers)", //
         "False");
+  }
+
+  @Test
+  public void testReduceIntegersFactorableLargeConstant() {
+    check("Reduce(3*x*y+5*x-7*y==2000000000011 && x>0 && y>0, {x,y}, Integers)", //
+        "(x==3&&y==999999999998)||(x==122&&y==5571030639)||(x==5571030643&&y==118)");
+  }
+
+  @Test
+  public void testReduceIntegersLinearFactors() {
+    check("Reduce(x^2-9*y^2==0, {x,y}, Integers)", //
+        "(C(1)∈Integers&&x==3*C(1)&&y==-C(1))||(C(1)∈Integers&&x==3*C(1)&&y==C(1))");
+    check("Reduce(x^2==9*y^2&&x>4, {x,y}, Integers)", //
+        "(C(1)∈Integers&&C(1)>=2&&x==3*C(1)&&y==-C(1))||(C(1)∈Integers&&C(1)>=2&&x==3*C(1)&&y==C(\n1))");
+    check("Reduce(x*y==0&&x<y, {x,y}, Integers)", //
+        "(x∈Integers&&y==0&&x<=-1)||(y∈Integers&&x==0&&y>=1)");
+    check("Reduce((x-5)*(3*y+7)==0, {x,y}, Integers)", //
+        "x==5");
+    check("Reduce((x+2*y)^2==1, {x,y}, Integers)", //
+        "(C(1)∈Integers&&x==1+2*C(1)&&y==-1-C(1))||(C(1)∈Integers&&x==1+2*C(1)&&y==-C(1))");
+    check("Reduce(u*v*w==0, {u,v,w}, Integers)", //
+        "u==0||v==0||w==0");
+    // a circle is no line
+    check("Reduce((x-y)*(x^2+y^2-13)==0, {x,y}, Integers)", //
+        "Reduce((x-y)*(-13+x^2+y^2)==0,{x,y},Integers)");
   }
 }

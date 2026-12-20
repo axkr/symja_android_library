@@ -160,4 +160,43 @@ public class SimplifyRadicalFactorTest extends ExprEvaluatorTestCase {
     check("Simplify((1+x)^2)", //
         "(1+x)^2");
   }
+
+  @Test
+  public void testFactorMixedRadicals() {
+    // Sqrt(5/3) and Sqrt(3/5) are multiples of Sqrt(15)
+    check("Factor(Sqrt(5/3)*x+Sqrt(3/5)*y)", //
+        "(5*x+3*y)/Sqrt(15)");
+    check("Factor(Sqrt(2/7)*x^2+Sqrt(7/2)*x)", //
+        "(x*(7+2*x))/Sqrt(14)");
+    check("Factor(Sqrt(5/3)+Sqrt(3/5))", //
+        "8/Sqrt(15)");
+    check("Factor(Sqrt(2)+Sqrt(3))", //
+        "Sqrt(2)+Sqrt(3)");
+    check("Factor(x/Sqrt(5)+1)", //
+        "1/5*(5+Sqrt(5)*x)");
+  }
+
+  @Test
+  public void testRadicalsOfPrimes() {
+    check("Factor(Sqrt(5)*x+Sqrt(10))", //
+        "Sqrt(5)*(Sqrt(2)+x)");
+    check("Factor(Sqrt(15)*x*y+Sqrt(3)*x+Sqrt(5)*y+1)", //
+        "(1+Sqrt(3)*x)*(1+Sqrt(5)*y)");
+    check("Factor((Sqrt(10)*x+Sqrt(2))/(Sqrt(5)*x+1))", //
+        "Sqrt(2)");
+    check("Factor(x^2-10)", //
+        "-10+x^2");
+    check("Factor(I*Sqrt(5)*x^2-4*I*Sqrt(5))", //
+        "I*Sqrt(5)*(-2+x)*(2+x)");
+    check("Factor((2/9)^(1/3)*x+(9/2)^(1/3))", //
+        "(3*6^(1/3)+2*x)/6^(2/3)");
+    check("FactorList(Sqrt(7/2)*x+Sqrt(2/7)*x^2)", //
+        "{{14,-1},{Sqrt(2),1},{Sqrt(7),1},{x,1},{7+2*x,1}}");
+    check("Together(Sqrt(7/2)+Sqrt(2/7))", //
+        "9/Sqrt(14)");
+    check("Together(2*Sqrt(5)/x+2*Sqrt(5)*y)", //
+        "(2*Sqrt(5)*(1+x*y))/x");
+    check("Simplify(Sqrt(7/2)*x+Sqrt(2/7)*y)", //
+        "(7*x+2*y)/Sqrt(14)");
+  }
 }

@@ -2555,23 +2555,47 @@ public class Algebra {
      * Without an extension a radical such as <code>Sqrt(2)</code> in the coefficients is a
      * generator like a variable: <code>Sqrt(2)*x^2-Sqrt(2)</code> is
      * <code>Sqrt(2)*(-1+x)*(1+x)</code>. Each distinct radical is replaced by a new symbol, the
-     * polynomial in them is factored and the radicals are put back.
+     * polynomial in them is factored and the radicals are put back. The generators are the roots of
+     * prime numbers, see {@link #primeRadicals(IExpr, EvalEngine)}:
+     * <code>1/Sqrt(3)+Sqrt(3)*x</code> is <code>(1+3*x)/Sqrt(3)</code> and
+     * <code>Sqrt(6)+Sqrt(2)*x</code> is <code>Sqrt(2)*(Sqrt(3)+x)</code>.
      *
+     * @param onlyMultiples only combine a sum of multiples of one radical. In a sum without
+     *        variables another factor would hide the common factors over <code>Q(Sqrt(2))</code>
+     *        from <code>Cancel</code>
      * @return {@link F#NIL} if nothing was factored
      */
-    private static @AllowNIL IExpr factorRadicalGenerators(IExpr arg1, boolean trig, EvalEngine engine) {
+    private static @AllowNIL IExpr factorRadicalGenerators(IExpr arg1, boolean trig,
+        boolean onlyMultiples, EvalEngine engine) {
       java.util.Map<IExpr, IExpr> forward = new java.util.HashMap<IExpr, IExpr>();
       IASTAppendable backward = F.ListAlloc(4);
       IExpr masked = arg1.replaceAll(x -> {
         if (isPositiveRadical(x)) {
-          return forward.computeIfAbsent(x, r -> {
-            IExpr dummy = F.Dummy("$r" + (forward.size() + 1));
-            backward.append(F.Rule(dummy, r));
-            return dummy;
-          });
+          IAST radicals = primeRadicals(x, engine);
+          IASTAppendable product = F.TimesAlloc(radicals.argSize());
+          product.append(radicals.arg1());
+          for (int i = 2; i < radicals.size(); i++) {
+            IExpr generator = forward.computeIfAbsent(radicals.get(i).first(), r -> {
+              IExpr d = F.Dummy("$r" + (forward.size() + 1));
+              backward.append(F.Rule(d, r));
+              return d;
+            });
+            product.append(F.Power(generator, radicals.get(i).second()));
+          }
+          return product;
         }
         return F.NIL;
       }).orElse(arg1);
+      if (arg1.isPlus()) {
+        masked = engine.evaluate(masked);
+        if (!masked.isPlus()) {
+          // all terms are multiples of the same radical: Sqrt(2/3)+Sqrt(3/2) is 5/Sqrt(6)
+          return engine.evaluate(F.ReplaceAll(masked, backward));
+        }
+      }
+      if (onlyMultiples) {
+        return F.NIL;
+      }
       IExpr factored = engine.evaluate(
           trig ? F.binaryAST2(S.Factor, masked, F.Rule(S.Trig, S.True)) : F.Factor(masked));
       if (factored.isAST(S.Factor) || factored.equals(masked)) {
@@ -2579,10 +2603,52 @@ public class Algebra {
       }
       // a unit taken out of an irreducible polynomial is no factorization: x^2+2*I*Sqrt(2)*x-2
       // stays as it is
-      if (!splits(factored)) {
+      if (arg1.isPlus() && !splits(factored)) {
         return F.NIL;
       }
       return engine.evaluate(F.ReplaceAll(factored, backward));
+    }
+
+    /** The largest bit length of a number under a root which is factored into prime numbers. */
+    private static final int MAX_RADICAL_BITS = 64;
+
+    /**
+     * A radical <code>(p/q)^r</code> of a positive rational number as a rational number times
+     * powers of roots of prime numbers: <code>Sqrt(5/3)</code> is
+     * <code>1/3*Sqrt(3)*Sqrt(5)</code> and <code>12^(1/3)</code> is
+     * <code>(2^(1/3))^2*3^(1/3)</code>.
+     *
+     * @return the list of the rational number and of the pairs <code>{root, exponent}</code> with
+     *         positive integer exponents. A radical of a large number is its own root.
+     */
+    public static IAST primeRadicals(IExpr radical, EvalEngine engine) {
+      IRational base = (IRational) radical.base();
+      IRational r = (IRational) radical.exponent();
+      if (base.numerator().bitLength() > MAX_RADICAL_BITS
+          || base.denominator().bitLength() > MAX_RADICAL_BITS) {
+        return F.list(F.C1, F.list(radical, F.C1));
+      }
+      IExpr rational = F.C1;
+      IASTAppendable result = F.ListAlloc(4);
+      result.append(F.C1);
+      for (IExpr pair : base.factorInteger()) {
+        IInteger prime = (IInteger) pair.first();
+        if (prime.isOne()) {
+          continue;
+        }
+        IRational exponent = r.multiply((IRational) pair.second());
+        IInteger whole = exponent.floor();
+        IRational rest = exponent.subtract(whole);
+        if (!whole.isZero()) {
+          rational = engine.evaluate(F.Times(rational, F.Power(prime, whole)));
+        }
+        if (!rest.isZero()) {
+          result.append(
+              F.list(F.Power(prime, F.QQ(F.C1, rest.denominator())), rest.numerator()));
+        }
+      }
+      result.set(1, rational);
+      return result;
     }
 
     /** The total degree from which a homogeneous polynomial is factored through one variable less. */
@@ -2712,7 +2778,7 @@ public class Algebra {
      * The unit <code>I</code> of a content <code>r*I</code> with a rational <code>r</code>
      * multiplied into the first factor which is a sum: <code>I*(-I+y)*(I+y)</code> is
      * <code>(1+I*y)*(I+y)</code>, <code>2*I*(-I+y)*(I+y)</code> is <code>2*(1+I*y)*(I+y)</code>.
-     * A real content stays in front.
+     * A real content stays in front, and so does <code>I</code> if it isn't in another factor.
      */
     private static IExpr withUnitInFactor(IExpr product, EvalEngine engine) {
       if (!product.isTimes() || !(product.first() instanceof IComplex)
@@ -2721,6 +2787,10 @@ public class Algebra {
       }
       IRational rational = ((IComplex) product.first()).im();
       IAST factors = (IAST) product;
+      if (factors.rest().isFree(x -> x instanceof IComplex, false)) {
+        // the factors are the ones over the rational numbers: I*(-1+x)*(1+x)
+        return product;
+      }
       for (int i = 2; i < factors.size(); i++) {
         if (factors.get(i).isPlus()) {
           IASTAppendable result = factors.copyAppendable();
@@ -3256,8 +3326,9 @@ public class Algebra {
         }
       }
       if (modulus.isZero() && extension == S.None && gaussianIntegers.isFalse()
-          && eVar.size() > 0 && !arg1.isFree(x -> isPositiveRadical(x), false)) {
-        IExpr factorization = factorRadicalGenerators(arg1, trig, engine);
+          && (eVar.size() > 0 || arg1.isPlus())
+          && !arg1.isFree(x -> isPositiveRadical(x), false)) {
+        IExpr factorization = factorRadicalGenerators(arg1, trig, eVar.size() == 0, engine);
         if (factorization.isPresent()) {
           engine.putCache(ast, factorization);
           return factorization;
@@ -7435,6 +7506,13 @@ public class Algebra {
           }
         }
         if (arg1.isPlus()) {
+          if (!arg1.isFree(x -> isPositiveRadical(x), false) && arg1.isNumericFunction()) {
+            // multiples of one radical: Sqrt(2/3)+Sqrt(3/2) is 5/Sqrt(6)
+            IExpr multiple = Factor.factorRadicalGenerators(arg1, false, true, engine);
+            if (multiple.isPresent()) {
+              return multiple;
+            }
+          }
           IExpr powers = togetherIntegerPowers((IAST) arg1, engine);
           if (powers.isPresent()) {
             arg1 = powers;
@@ -7471,6 +7549,9 @@ public class Algebra {
           }
         }
         together = commonPowers(together, engine);
+        if (arg1.isPlus()) {
+          together = commonRadicals(together, engine);
+        }
         if (together.isPlus() && together.leafCount() <= Config.MAX_FACTOR_LEAFCOUNT
             && ((IAST) together).exists(
                 x -> x.isTimes() && x.first().isNumber() && ((IAST) x).exists(IExpr::isPlus))) {
@@ -7719,6 +7800,48 @@ public class Algebra {
         return result.isPresent() ? engine.evaluate(result) : expr;
       }
       return expr;
+    }
+
+    /**
+     * Take the radicals of rational numbers which all terms of the numerator have out of it:
+     * <code>(Sqrt(3)+Sqrt(3)*x)/x</code> is <code>(Sqrt(3)*(1+x))/x</code>.
+     *
+     * @return <code>expr</code> if it is no fraction with such a numerator
+     */
+    private static IExpr commonRadicals(IExpr expr, EvalEngine engine) {
+      if (!expr.isTimes() || !((IAST) expr)
+          .exists(x -> x.isPower() && x.exponent().isNegative() && !x.base().isNumber())) {
+        return expr;
+      }
+      final IAST times = (IAST) expr;
+      for (int i = 1; i < times.size(); i++) {
+        if (!times.get(i).isPlus()) {
+          continue;
+        }
+        final IAST sum = (IAST) times.get(i);
+        IAST common = radicalsOfTerm(sum.arg1());
+        for (int j = 2; j < sum.size() && !common.isEmpty(); j++) {
+          final IAST radicals = radicalsOfTerm(sum.get(j));
+          common = common.select(x -> radicals.contains(x));
+        }
+        if (!common.isEmpty()) {
+          final IAST radicals = common;
+          IExpr rest = engine.evaluate(sum.map(term -> term.isTimes()
+              ? ((IAST) term).select(x -> !radicals.contains(x)).oneIdentity1()
+              : F.C1));
+          rest = engine.evaluate(F.FactorTerms(rest));
+          IASTAppendable result = times.removeAtClone(i);
+          result.appendArgs(radicals);
+          result.append(rest);
+          return engine.evaluate(result);
+        }
+      }
+      return expr;
+    }
+
+    private static IAST radicalsOfTerm(IExpr term) {
+      return (term.isTimes() ? ((IAST) term).setAtCopy(0, S.List) : F.List(term))
+          .select(x -> isPositiveRadical(x));
     }
 
     private static @AllowNIL IExpr commonPowersOfSum(IAST sum, EvalEngine engine) {

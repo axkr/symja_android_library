@@ -320,4 +320,82 @@ public class IndexedProductSeriesTest extends ExprEvaluatorTestCase {
     check("Series(ArcSinh(I+x^7), {x,0,3})", //
         "I*1/2*Pi+O(x)^(7/2)");
   }
+
+  @Test
+  public void testSumWithInnerInfiniteSum() {
+    check("Series(Sum(x^n*Sum((n+k)^k*x^k, {k,0,Infinity}), {n,1,Infinity}), {x,0,3})", //
+        "x+3*x^2+13*x^3+O(x)^4");
+    check("Series(Sum(Sum((n+k)^k*x^k/k!, {k,1,Infinity})^n/n!, {n,1,Infinity}), {x,0,3})", //
+        "2*x+9*x^2+136/3*x^3+O(x)^4");
+    check("Series(Product(1+x^n*Sum((n+k)^k*x^k, {k,0,Infinity}), {n,1,Infinity}), {x,0,4})", //
+        "1+x+3*x^2+14*x^3+91*x^4+O(x)^5");
+    check("Series(Sum(x^n/Sum((n+k)^k*x^k/k!, {k,0,Infinity}), {n,1,Infinity}), {x,0,3})", //
+        "x-x^2-5/2*x^3+O(x)^4");
+    // the first terms of the inner sum have a pole
+    check("Series(Sum(x^n*Sum((n+k)^k*x^(k^2-3*k), {k,0,Infinity}), {n,1,Infinity}), {x,0,3})", //
+        "11/x+19+94*x+167*x^2+272*x^3+O(x)^4");
+    // the inner index has a value
+    check("k=3;Series(Sum(x^n*Sum((n+k)^k*x^k, {k,1,Infinity}), {n,1,Infinity}), {x,0,3})", //
+        "2*x^2+12*x^3+O(x)^4");
+    // the terms of the inner sum don't vanish
+    check("Series(Sum(x^n*Sum(Cos((n+k)*x^k), {k,0,Infinity}), {n,1,Infinity}), {x,0,3})", //
+        "Series(Sum(x^n*Sum(Cos((k+n)*x^k),{k,0,Infinity}),{n,1,Infinity}),{x,0,3})");
+  }
+
+  @Test
+  public void testFunctionOfInfiniteSum() {
+    check("Series(Log(Sum((2+k)^k*x^k, {k,0,Infinity}))^2, {x,0,3})", //
+        "9*x^2+69*x^3+O(x)^4");
+    check("Series(Sum(Log(Sum((n+k)^k*x^k, {k,0,Infinity}))^n, {n,1,Infinity}), {x,0,3})", //
+        "2*x+16*x^2+545/3*x^3+O(x)^4");
+    check("Series(Sum((Exp(Sum((n+k)^k*x^k, {k,1,Infinity}))-1)^n, {n,1,Infinity}), {x,0,3})", //
+        "2*x+20*x^2+811/3*x^3+O(x)^4");
+  }
+
+  @Test
+  public void testExponentialOrder() {
+    check("Series(Sum(x^(3^k)/5^k, {k,0,Infinity}), {x,0,12})", //
+        "x+x^3/5+x^9/25+O(x)^13");
+    check("Series(Product(1-x^(2^k), {k,0,Infinity}), {x,0,8})", //
+        "1-x-x^2+x^3-x^4+x^5+x^6-x^7-x^8+O(x)^9");
+    check("Series(Sum(x^(2^k-1)/(1+x^(2^k)), {k,0,Infinity}), {x,0,9})", //
+        "1+x^2-x^3+x^4+x^6-2*x^7+x^8+O(x)^10");
+    // the exponent falls first
+    check("Series(Sum(x^(2^k-3*k), {k,0,Infinity}), {x,0,12})", //
+        "1/x^2+2/x+x+x^4+O(x)^13");
+    // no term of a fixed order is the last one
+    check("Series(Sum(x^(5*k-2^k), {k,0,Infinity}), {x,0,4})", //
+        "Series(Sum(x^(-2^k+5*k),{k,0,Infinity}),{x,0,4})");
+  }
+
+  @Test
+  public void testLogarithmOfInfiniteSumAtItsZero() {
+    // the sum starts with a power of x: the value of the logarithm is no constant term
+    check("Series(Log(Sum((k+1)!*x^k, {k,1,Infinity})), {x,0,2})", //
+        "Log(2)+Log(x)+3*x+O(x)^2");
+    check("Series(Log(Sum(k!*3^k*x^k, {k,1,Infinity}))*x^2+x, {x,0,2})", //
+        "x+(Log(3)+Log(x))*x^2+O(x)^3");
+    check("Series(ArcTanh(Sum(k!*2^k*x^k, {k,0,Infinity})), {x,0,2})", //
+        "ArcTanh(1+2*x+8*x^2+O(x)^3)");
+  }
+
+  @Test
+  public void testDivergentInnerSum() {
+    check("Series(Sum(x^n*Sum(1/(2*j+n), {j,1,Infinity}), {n,1,Infinity}), {x,0,2})", //
+        "Series(Sum(x^n*Sum(1/(2*j+n),{j,1,Infinity}),{n,1,Infinity}),{x,0,2})");
+    check("Series(Sum(x^n*Sum(1/(j+n)^2, {j,1,Infinity}), {n,1,Infinity}), {x,0,2})", //
+        "(-1+Pi^2/6)*x+(-5/4+Pi^2/6)*x^2+O(x)^3");
+  }
+
+  @Test
+  public void testExponentialOrderUsesFewTerms() {
+    check("TimeConstrained(SeriesCoefficient(Sum(Sin(x^(3^k)), {k,4,Infinity}), {x,0,729}), 10)", //
+        "302401/362880");
+    check("TimeConstrained(SeriesCoefficient(Product(1/(1-x^(2^k)), {k,0,Infinity}), {x,0,600}), 5)", //
+        "77694142");
+    check("Series(Sum(x^(k*3^k), {k,0,Infinity}), {x,0,90})", //
+        "1+x^3+x^18+x^81+O(x)^91");
+    check("Series(Sum(x^(2^k-5*k), {k,0,Infinity}), {x,0,9})", //
+        "1/x^7+1/x^6+1/x^4+1/x^3+x+x^7+O(x)^10");
+  }
 }
