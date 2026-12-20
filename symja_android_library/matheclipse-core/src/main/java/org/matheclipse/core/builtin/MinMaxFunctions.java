@@ -65,6 +65,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.optimization.ILinearOptimizer;
 import org.matheclipse.core.optimization.LinearExtremum;
 import org.matheclipse.core.optimization.OptimizationMethod;
+import org.matheclipse.core.optimization.OptimizationVariables;
 import org.matheclipse.core.reflection.system.Maximize;
 import org.matheclipse.core.reflection.system.Minimize;
 import org.matheclipse.core.sympy.calculus.Util;
@@ -111,6 +112,14 @@ public class MinMaxFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr x = ast.arg2();
+      if (OptimizationVariables.isInvalid(ast.topHead(), x, false, engine)) {
+        return F.NIL;
+      }
+      final IExpr point =
+          OptimizationVariables.optimizeWithSymbols(ast, problem -> evaluate(problem, engine));
+      if (point.isPresent()) {
+        return point == ast ? F.NIL : point;
+      }
       if (ast.arg1().isList() || x.isList()) {
         // {objective, constraints} or several variables: the point of the extremum
         return constrainedPoint(engine.evaluate(constrained(ast.arg1(), x)), x);
@@ -1453,8 +1462,9 @@ public class MinMaxFunctions {
   }
 
   /**
-   * Print the message <code>head::ivar</code> for a number or a string among the variables, unless
-   * they are the range <code>{x, a, b}</code> of a single variable.
+   * Print the message <code>head::ivar</code> for an invalid variable, unless the variables are the
+   * range <code>{x, a, b}</code> of a single one. <code>{x, a, b}</code> in a list is the start
+   * region of <code>x</code>.
    *
    * @return <code>true</code> if a variable is invalid
    */
@@ -1462,10 +1472,12 @@ public class MinMaxFunctions {
     if (singleVariableRange(variables).isPresent()) {
       return false;
     }
-    for (IExpr v : variables.makeList()) {
-      if (v.isString() || v.isNumber()) {
-        // `1` is not a valid variable.
-        Errors.printMessage(head, "ivar", F.list(v), engine);
+    final IAST specs = variables.makeList();
+    for (int i = 1; i < specs.size(); i++) {
+      final IExpr spec = specs.get(i);
+      if (OptimizationVariables.isInvalid(head,
+          spec.isList() && spec.argSize() >= 2 && spec.argSize() <= 4 ? spec.first() : spec, true,
+          engine)) {
         return true;
       }
     }
@@ -1597,6 +1609,9 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (invalidVariable(S.NMaxValue, ast.arg2(), engine)) {
+        return F.NIL;
+      }
       IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
       if (maximize.isList2() && maximize.second().isListOfRules()) {
         return maximize.first();
@@ -1778,6 +1793,13 @@ public class MinMaxFunctions {
       }
     }
 
+    /** Test for an objective without a numeric value, see {@link #sampleWithoutNumber}. */
+    private static boolean hasNoNumber(IAST ast, EvalEngine engine) {
+      final IAST problem = ast.arg1().makeList();
+      return problem.argSize() > 0 && sampleWithoutNumber(ast.topHead(), problem.first(),
+          ast.arg2().makeList().map(x -> x.isList() ? x.first() : x, 1), engine).isPresent();
+    }
+
     /**
      * The value of the objective at a sample point, if it is no number but an expression which
      * keeps a symbol or an undefined function, which is reported.
@@ -1833,11 +1855,15 @@ public class MinMaxFunctions {
       if (withDomains.isPresent()) {
         return numericEval(withDomains, engine);
       }
-      for (IExpr v : ast.arg2().makeList()) {
-        if (v.isNumber() || v.isString()) {
-          // `1` is not a valid variable.
-          return Errors.printMessage(ast.topHead(), "ivar", F.list(v), engine);
-        }
+      if (invalidVariable(ast.topHead(), ast.arg2(), engine)) {
+        return F.NIL;
+      }
+      final IExpr optimum =
+          OptimizationVariables.optimizeWithSymbols(ast, problem -> hasNoNumber(ast, engine) //
+              ? F.NIL
+              : numericEval(problem, engine));
+      if (optimum.isPresent()) {
+        return optimum == ast ? F.NIL : optimum;
       }
       IExpr method = OptimizationMethod.methodOption(ast, 3);
       if (OptimizationMethod.useORTools(ast.topHead(), method, ILinearOptimizer.isAvailable(),
@@ -3187,6 +3213,9 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (invalidVariable(S.NMinValue, ast.arg2(), engine)) {
+        return F.NIL;
+      }
       IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
       if (minimize.isList2() && minimize.second().isListOfRules()) {
         return minimize.first();

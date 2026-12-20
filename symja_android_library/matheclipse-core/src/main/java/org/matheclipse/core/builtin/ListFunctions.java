@@ -10027,6 +10027,31 @@ public final class ListFunctions {
     return list.getItems(firstIndexes, firstIndexes.length);
   }
 
+  /**
+   * The number of elements which <code>TakeLargest</code>, <code>TakeSmallest</code> and their
+   * <code>By</code> forms take from a list of <code>length</code> elements: <code>n</code>, or the
+   * smaller one of <code>n</code> and <code>length</code> for <code>UpTo(n)</code>.
+   *
+   * @return <code>-1</code> if it isn't valid, after the message <code>insuff</code> for more
+   *         elements than there are
+   */
+  private static int takeCount(IAST ast, int position, int length, EvalEngine engine) {
+    final IExpr spec = ast.get(position);
+    if (spec.isAST(S.UpTo, 2)) {
+      final int upTo = Validate.checkUpTo((IAST) spec, engine);
+      return F.isNotPresent(upTo) ? -1 : Math.min(upTo, length);
+    }
+    final boolean beyondMachineInt =
+        spec.isInfinity() || (spec.isInteger() && spec.isPositive() && F.isNotPresent(spec.toIntDefault()));
+    final int n = beyondMachineInt ? Integer.MAX_VALUE : spec.toMachineInt();
+    if (n > length) {
+      // Cannot take `1` elements from a list of length `2`.
+      Errors.printMessage(ast.topHead(), "insuff", F.list(spec, F.ZZ(length)), engine);
+      return -1;
+    }
+    return n;
+  }
+
   /** <code>TakeLargest(list, n)</code> and <code>TakeSmallest(list, n)</code> */
   private static final class TakeLargestSmallest extends AbstractEvaluator {
 
@@ -10051,12 +10076,8 @@ public final class ListFunctions {
           if (ast.arg1().isASTOrAssociation()) {
             IAST cleanedList = cleanList((IAST) ast.arg1());
             try {
-              int n = ast.arg2().toMachineInt();
-              if (n > 0) {
-                if (n > cleanedList.argSize()) {
-                  return Errors.printMessage(ast.topHead(), "insuff",
-                      F.List(n, cleanedList.argSize()), engine);
-                }
+              int n = takeCount(ast, 2, cleanedList.argSize(), engine);
+              if (n >= 0) {
                 IExpr temp = engine.evalN(cleanedList);
                 if (temp.isListOrAssociation()) {
                   return takeByValues(cleanedList, (IAST) temp, n, smallest, engine);
@@ -10106,13 +10127,8 @@ public final class ListFunctions {
         try {
           if (ast.arg1().isASTOrAssociation()) {
             IAST cleanedList = cleanList((IAST) ast.arg1());
-            int n = ast.arg3().toMachineInt();
-            if (n > 0) {
-              if (n > cleanedList.argSize()) {
-                // Cannot take `1` elements from a list of length `2`.
-                return Errors.printMessage(ast.topHead(), "insuff",
-                    F.List(n, cleanedList.argSize()), engine);
-              }
+            int n = takeCount(ast, 3, cleanedList.argSize(), engine);
+            if (n >= 0) {
               IAST list = cleanedList.mapThread(F.unary(ast.arg2(), F.Slot1), 1);
               if (ast.argSize() == 4) {
                 return takeByOrdering(cleanedList, engine.evaluate(list), n, ast.arg4(), engine);

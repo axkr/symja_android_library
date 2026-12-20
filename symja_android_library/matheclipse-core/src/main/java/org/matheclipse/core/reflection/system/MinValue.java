@@ -8,6 +8,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.optimization.OptimizationVariables;
 
 /**
  * <pre>
@@ -37,6 +38,9 @@ public class MinValue extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)) {
+      return F.NIL;
+    }
     IASTAppendable optimize = F.ast(maximize ? S.Maximize : S.Minimize, ast.argSize());
     optimize.appendArgs(ast);
     IExpr result = engine.evaluate(optimize);

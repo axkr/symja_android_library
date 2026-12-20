@@ -409,6 +409,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * @return the distributed sum if it is smaller, <code>result</code> otherwise
    */
   private static IExpr distributeNumberFactors(IExpr result, EvalEngine engine) {
+    if (result.isTimes() && result.first().isComplex() && result.isFree(S.Integrate, true)) {
+      return distributeComplexFactor((IAST) result, engine);
+    }
     if (!result.isPlus() || !result.isFree(S.Integrate, true)) {
       return result;
     }
@@ -430,6 +433,26 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
     IExpr value = engine.evaluate(sum);
     return value.leafCount() < result.leafCount() ? value : result;
+  }
+
+  /**
+   * A product <code>c*(u+v+...)*...</code> with a complex number <code>c</code> whose terms are all
+   * real once <code>c</code> is distributed: the rules for powers of <code>Csch(x)</code> integrate
+   * a power of <code>I*Csch(x)</code> and leave <code>-I*(I*u-I*v)</code> for <code>u-v</code>.
+   *
+   * @return <code>product</code> if a complex number is left
+   */
+  private static IExpr distributeComplexFactor(IAST product, EvalEngine engine) {
+    final int position = product.indexOf(x -> x.isPlus());
+    if (position < 0) {
+      return product;
+    }
+    final IExpr factor = product.arg1();
+    final IExpr sum =
+        engine.evaluate(((IAST) product.get(position)).map(x -> F.Times(factor, x), 1));
+    final IExpr value =
+        engine.evaluate(product.setAtCopy(position, sum).setAtCopy(1, F.C1));
+    return value.isFree(x -> x.isComplex(), true) ? value : product;
   }
 
   /**

@@ -51,6 +51,10 @@ public final class SignificanceArithmetic {
     if (!(head instanceof IBuiltInSymbol)) {
       return result;
     }
+    if (isValueOfExactNumbers(head, ast, result)) {
+      return valueOfRounded(functionOf(((IBuiltInSymbol) head).ordinal(), ast.argSize()), ast,
+          result);
+    }
     final Function function = functionOf(((IBuiltInSymbol) head).ordinal(), ast.argSize());
     if (function == null) {
       return result;
@@ -77,6 +81,9 @@ public final class SignificanceArithmetic {
         return powerOfZero(zeroAccuracy, sqrt ? F.C1D2 : ast.arg2(), result);
       }
       return argSize == 1 ? ofZeroArgument(head, function, zeroAccuracy, result) : result;
+    }
+    if (ast.arg1() instanceof ApcomplexNum) {
+      return valueAtComplex(function, ast, sqrt, result);
     }
     if (result instanceof ApcomplexNum) {
       return complexValueAtReal(function, ast, sqrt, (ApcomplexNum) result);
@@ -197,57 +204,161 @@ public final class SignificanceArithmetic {
   }
 
   /**
+   * The value of a function at a complex number. The sums, products and powers, the exponential
+   * function and the logarithm carry the errors themselves.
+   */
+  private static IExpr valueAtComplex(final Function function, final IAST ast, final boolean sqrt,
+      final IExpr result) {
+    final ApcomplexNum z = (ApcomplexNum) ast.arg1();
+    if (function == Function.POWER) {
+      // the error of the base covers 0
+      return !sqrt && ast.arg2().isNegative() && z.isSignificanceTracked() && z.precision10() <= 0.0
+          ? F.CComplexInfinity
+          : result;
+    }
+    if (ast.argSize() != 1 || isTracked(result)) {
+      return result;
+    }
+    return z.unknownPhaseResult(function)
+        .orElseGet(() -> z.functionResult(function, ((INumber) result).apcomplexValue()));
+  }
+
+  private static boolean isTracked(final IExpr number) {
+    return number instanceof ApcomplexNum ? ((ApcomplexNum) number).isSignificanceTracked()
+        : number instanceof ApfloatNum && ((ApfloatNum) number).isSignificanceTracked();
+  }
+
+  /**
+   * The value <code>result</code> of a function of the values of exact numbers, which has the
+   * rounding error of the calculation. If the arguments are rounded and the function multiplies
+   * their errors, like <code>Sin(10^20/3)</code>, the value has the precision which is left.
+   */
+  private static IExpr valueOfRounded(final Function function, final IAST ast,
+      final IExpr result) {
+    if (result instanceof ApcomplexNum) {
+      return ((ApcomplexNum) result).asRounded();
+    }
+    final ApfloatNum value = (ApfloatNum) result;
+    if (function == null || value.isZero()) {
+      return value.asRounded();
+    }
+    final int argSize = ast.argSize();
+    final Apfloat[] args = new Apfloat[argSize];
+    final double[] precisions = new double[argSize];
+    double lowest = Double.POSITIVE_INFINITY;
+    for (int i = 0; i < argSize; i++) {
+      final IExpr arg = ast.get(i + 1);
+      if (!(arg instanceof IReal)) {
+        return value.asRounded();
+      }
+      args[i] = ((IReal) arg).apfloatValue();
+      precisions[i] = arg instanceof ApfloatNum ? ((ApfloatNum) arg).roundingPrecision()
+          : Double.POSITIVE_INFINITY;
+      lowest = Math.min(lowest, precisions[i]);
+    }
+    if (Double.isInfinite(lowest) || ((IBuiltInSymbol) ast.topHead()).ordinal() == ID.Sqrt) {
+      return value.asRounded();
+    }
+    final double[] conditionNumbers =
+        ApfloatSignificance.conditionNumbers(function, args, value.apfloatValue());
+    if (conditionNumbers == null) {
+      return value.asRounded();
+    }
+    final double precision = ApfloatSignificance.functionPrecision(precisions, conditionNumbers);
+    if (Double.isNaN(precision) || precision >= lowest - 1.0) {
+      return value.asRounded();
+    }
+    return precision > 0.0 ? ApfloatNum.valueOf(value.apfloatValue(), precision)
+        : ApfloatNum.zero(precision - ApfloatSignificance.log10Abs(value.apfloatValue()));
+  }
+
+  /**
+   * Test if <code>result</code> is the value of a numeric function of the values of exact numbers,
+   * which next to a number of a precision of its own adds no error: <code>Sqrt(7)</code> in
+   * <code>2.5`30*Sqrt(7)</code>, as a fraction or <code>Pi</code> there.
+   */
+  private static boolean isValueOfExactNumbers(final ISymbol head, final IAST ast,
+      final IExpr result) {
+    if (result instanceof ApfloatNum) {
+      final ApfloatNum number = (ApfloatNum) result;
+      if (number.isSignificanceTracked() || number.isExactValue() || number.isMachineValue()) {
+        return false;
+      }
+    } else if (!(result instanceof ApcomplexNum) || !((ApcomplexNum) result).isUntracked()) {
+      return false;
+    }
+    if (!head.hasNumericFunctionAttribute() || EvalEngine.get().isSignificanceSuspended()) {
+      return false;
+    }
+    boolean converted = false;
+    for (int i = 1; i < ast.size(); i++) {
+      final IExpr arg = ast.get(i);
+      if ((arg instanceof ApfloatNum && ((ApfloatNum) arg).isExactValue())
+          || (arg instanceof ApcomplexNum && ((ApcomplexNum) arg).isExactValue())) {
+        converted = true;
+      } else if (!arg.isExactNumber()) {
+        return false;
+      }
+    }
+    return converted;
+  }
+
+  /**
    * A complex value of a function at real arguments, one of them of a precision of its own, as
-   * <code>ArcSin(2.`20)</code>, <code>Log(-1.`20)</code> or <code>(-8.`20)^(1/3)</code>: its error
-   * is how much the function changes within the error of that argument.
+   * <code>ArcSin(2.`20)</code>, <code>Log(-1.`20)</code> or <code>(-8.`20)^(1/3)</code>: the errors
+   * of its parts are the ones which the error of that argument makes in them.
    */
   private static IExpr complexValueAtReal(final Function function, final IAST ast,
       final boolean sqrt, final ApcomplexNum result) {
-    final int argSize = ast.argSize();
-    final Apfloat[] args = new Apfloat[sqrt ? 2 : argSize];
-    int position = -1;
-    for (int i = 1; i <= argSize; i++) {
-      final IExpr arg = ast.get(i);
-      if (arg instanceof ApfloatNum && ((ApfloatNum) arg).isSignificanceTracked()) {
-        if (position >= 0 || arg.isZero()) {
-          // two arguments with errors, or an inexact zero
-          return result;
-        }
-        position = i - 1;
-        args[i - 1] = ((ApfloatNum) arg).extendedValue();
-      } else if (arg.isRational()
-          || (arg instanceof ApfloatNum && ((ApfloatNum) arg).isExactValue())) {
-        args[i - 1] = ((IReal) arg).apfloatValue();
-      } else {
-        return result;
+    if (function == Function.POWER) {
+      if (!sqrt) {
+        return result.isSignificanceTracked() ? result
+            : ast.arg1() instanceof IReal && ast.arg2() instanceof INumber
+                ? ((IReal) ast.arg1()).apcomplexNumValue().powerResult(result.apcomplexValue(),
+                    ast.arg2())
+                : result;
       }
+      return ((IReal) ast.arg1()).apcomplexNumValue().powerResult(result.apcomplexValue(), F.C1D2);
     }
-    if (position < 0) {
+    if (function == Function.LOG_BASE) {
+      // Log(b, x) = Log(x)/Log(b)
+      final IExpr logBase = logarithm(ast.arg1());
+      final IExpr logX = logarithm(ast.arg2());
+      return logBase instanceof ApcomplexNum && logX instanceof ApcomplexNum
+          ? ((ApcomplexNum) logX).divide((ApcomplexNum) logBase)
+          : result;
+    }
+    if (ast.argSize() != 1 || !(ast.arg1() instanceof ApfloatNum)) {
       return result;
     }
-    if (sqrt) {
-      args[1] = new Apfloat("0.5");
-    }
-    final double precision = ((ApfloatNum) ast.get(position + 1)).precision10();
-    if (precision < 1.0) {
-      return result;
-    }
-    final int k = position;
-    final ApfloatSignificance.ArgumentFunction f = (t, digits) -> {
-      final Apfloat[] values = args.clone();
-      values[k] = t;
-      return ApfloatSignificance.evaluateComplex(function, values, digits);
-    };
-    final Apfloat x = args[k];
+    final ApfloatNum x = (ApfloatNum) ast.arg1();
+    final ApcomplexNum value =
+        x.apcomplexNumValue().functionResult(function, result.apcomplexValue());
+    return value.isSignificanceTracked() || !x.isSignificanceTracked() || x.precision10() < 1.0
+        ? value
+        : complexValueAtEndOfDomain(function, x, value);
+  }
+
+  /**
+   * A complex value where the function has no derivative, as <code>ArcCosh(-1.`20)</code>: its
+   * error is how much the function changes within the error of the argument.
+   */
+  private static IExpr complexValueAtEndOfDomain(final Function function, final ApfloatNum number,
+      final ApcomplexNum value) {
+    final Apfloat x = number.extendedValue();
+    final double precision = number.precision10();
     final Apfloat delta = ApfloatMath.abs(x)
         .multiply(ApfloatSignificance.tenToTheMinus(precision, Math.max(x.precision(), 20L)));
-    final Apcomplex[] change = ApfloatSignificance.changeWithin(f, x, delta,
-        precision - ApfloatSignificance.log10Abs(x));
-    if (change == null) {
-      return result;
-    }
-    return ApcomplexNum.valueOf(result.apcomplexValue(),
-        -ApfloatSignificance.log10Abs(change[1].real()));
+    final Apcomplex[] change = ApfloatSignificance.changeWithin(
+        (t, digits) -> ApfloatSignificance.evaluateComplex(function, new Apfloat[] {t}, digits), x,
+        delta, precision - ApfloatSignificance.log10Abs(x));
+    return change == null ? value
+        : ApcomplexNum.valueOf(value.apcomplexValue(),
+            -ApfloatSignificance.log10Abs(change[1].real()));
+  }
+
+  private static IExpr logarithm(final IExpr x) {
+    return x instanceof INumber && !x.isZero() ? ((INumber) x).apcomplexNumValue().log() : x;
   }
 
   /**
@@ -453,17 +564,18 @@ public final class SignificanceArithmetic {
       return Double.NaN;
     }
     final int id = ((IBuiltInSymbol) head).ordinal();
-    if (id == ID.Plus || id == ID.Times || id == ID.FractionalPart
-        || functionOf(id, ast.argSize()) != null) {
-      // the arithmetic of these functions tracks the significance: the fractional part keeps the
-      // accuracy of the argument, not its precision
+    if (tracksErrors(id) || functionOf(id, ast.argSize()) != null) {
       return Double.NaN;
     }
     double precision = Double.NaN;
     for (int i = 1; i < ast.size(); i++) {
       final IExpr arg = ast.get(i);
-      if (arg instanceof ApfloatNum && ((ApfloatNum) arg).isSignificanceTracked()) {
-        final double p = ((ApfloatNum) arg).precision10();
+      final double p = arg instanceof ApfloatNum && ((ApfloatNum) arg).isSignificanceTracked()
+          ? ((ApfloatNum) arg).precision10()
+          : arg instanceof ApcomplexNum && ((ApcomplexNum) arg).isSignificanceTracked()
+              ? ((ApcomplexNum) arg).precision10()
+              : Double.NaN;
+      if (!Double.isNaN(p)) {
         precision = Double.isNaN(precision) ? p : Math.min(precision, p);
       }
     }
@@ -471,19 +583,52 @@ public final class SignificanceArithmetic {
   }
 
   /**
+   * Test for the functions whose own arithmetic tracks the errors: the fractional part keeps the
+   * accuracy of the argument, not its precision, and the parts of a complex number have the
+   * precision they have in it.
+   */
+  private static boolean tracksErrors(final int id) {
+    switch (id) {
+      case ID.Plus:
+      case ID.Times:
+      case ID.FractionalPart:
+      case ID.Re:
+      case ID.Im:
+      case ID.Abs:
+      case ID.Arg:
+      case ID.Conjugate:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * The numbers of <code>result</code> with the precision <code>precision</code>, or with their own
    * if that is lower, see {@link #opaquePrecision(ISymbol, IAST)}.
    */
-  public static @AllowNIL IExpr withPrecision(final IExpr result, final double precision) {
-    if (result instanceof ApfloatNum) {
-      return ((ApfloatNum) result).withMaximumPrecision(precision);
+  public static IExpr withPrecision(final IExpr result, final double precision) {
+    return mapNumbers(result, x -> numberWithPrecision(x, precision));
+  }
+
+  /**
+   * The numbers of <code>result</code> replaced by <code>numberFunction</code>, which returns
+   * {@link F#NIL} for everything else.
+   */
+  public static IExpr mapNumbers(final IExpr result,
+      final java.util.function.Function<IExpr, IExpr> numberFunction) {
+    final IExpr number = numberFunction.apply(result);
+    if (number.isPresent()) {
+      return number;
     }
-    if (result.isAST()) {
-      return result.replaceAll(x -> x instanceof ApfloatNum
-          ? ((ApfloatNum) x).withMaximumPrecision(precision)
-          : F.NIL).orElse(result);
+    return result.isAST() ? result.replaceAll(numberFunction).orElse(result) : result;
+  }
+
+  private static @AllowNIL IExpr numberWithPrecision(final IExpr x, final double precision) {
+    if (x instanceof ApfloatNum) {
+      return ((ApfloatNum) x).withMaximumPrecision(precision);
     }
-    return result;
+    return x instanceof ApcomplexNum ? ((ApcomplexNum) x).withMaximumPrecision(precision) : F.NIL;
   }
 
   /** The function of a built-in symbol with <code>argSize</code> arguments, or <code>null</code>. */

@@ -1023,9 +1023,12 @@ public class OutputFormFactory {
 
   /**
    * A part of a complex number: with the precision mark, or the digits shown, of the part with its
-   * error if there is one.
+   * error if there is one. An exact integer has no mark.
    */
   private String partString(final Apfloat part, final IReal known) {
+    if (known instanceof IInteger) {
+      return known.toString();
+    }
     if (known instanceof ApfloatNum && ((ApfloatNum) known).isSignificanceTracked()) {
       final ApfloatNum number = (ApfloatNum) known;
       return fInputForm ? number.fullFormString()
@@ -1066,7 +1069,10 @@ public class OutputFormFactory {
     } else {
     // CPD-ON
       final boolean isNegative = imaginaryPart.compareTo(Apcomplex.ZERO) < 0;
-      if (!realZero) {
+      // a real part which is zero to a given accuracy
+      final boolean knownZero = realZero && fInputForm && knownRe instanceof ApfloatNum
+          && ((ApfloatNum) knownRe).isSignificanceTracked();
+      if (!realZero || knownZero) {
         append(buf, partString(realPart, knownRe));
         if (!imaginaryZero) {
           String str = partString(imaginaryPart, knownIm);

@@ -11,6 +11,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.SignificanceArithmetic;
 import org.matheclipse.core.eval.PrecisionLoss;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.BigIntegerLimitExceeded;
@@ -410,7 +411,8 @@ public final class N extends AbstractCoreFunctionEvaluator {
         result = org.matheclipse.core.reflection.system.N.evalN2(arg1, nDigitPrecision, engine);
       }
       if (!Double.isNaN(requestedPrecision) && (nDigitPrecision > ParserConfig.MACHINE_PRECISION
-          || (exactInput && result.has(x -> x instanceof ApfloatNum, true)))) {
+          || (exactInput
+              && result.has(x -> x instanceof ApfloatNum || x instanceof ApcomplexNum, true)))) {
         // below the machine precision: the arbitrary precision numbers of a cancellation
         result = withPrecision(result, requestedPrecision);
       }
@@ -854,6 +856,12 @@ public final class N extends AbstractCoreFunctionEvaluator {
       }
     } else if (x instanceof ApcomplexNum) {
       final ApcomplexNum complex = (ApcomplexNum) x;
+      if (complex.isMachineValue() && complex.isZero()) {
+        return F.CD0;
+      }
+      if (complex.isMachineValue()) {
+        return ApcomplexNum.machineOrPromoted(complex.apcomplexValue());
+      }
       if (complex.isZero() && Double.isInfinite(complex.precision10())) {
         return F.CD0;
       }
@@ -958,15 +966,15 @@ public final class N extends AbstractCoreFunctionEvaluator {
    * @param precision the requested precision <code>p</code>
    */
   private static IExpr withPrecision(IExpr result, double precision) {
-    if (result instanceof ApfloatNum) {
-      return ((ApfloatNum) result).withRequestedPrecision(precision);
+    return SignificanceArithmetic.mapNumbers(result, x -> numberWithPrecision(x, precision));
+  }
+
+  private static @AllowNIL IExpr numberWithPrecision(IExpr x, double precision) {
+    if (x instanceof ApfloatNum) {
+      return ((ApfloatNum) x).withRequestedPrecision(precision);
     }
-    if (result.isAST()) {
-      return result.replaceAll(x -> x instanceof ApfloatNum
-          ? ((ApfloatNum) x).withRequestedPrecision(precision)
-          : F.NIL).orElse(result);
-    }
-    return result;
+    return x instanceof ApcomplexNum ? ((ApcomplexNum) x).withRequestedPrecision(precision)
+        : F.NIL;
   }
 
   /**

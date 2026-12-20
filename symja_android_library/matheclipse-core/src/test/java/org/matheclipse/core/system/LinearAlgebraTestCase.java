@@ -3864,7 +3864,7 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("z=N({{1+I,2,3},{4,5-I,6},{7,8,9+2*I}}, 30);" //
         + "{p,h}=HessenbergDecomposition(z);" //
         + "{Precision(h), Max(Abs(Flatten(p.h.ConjugateTranspose(p)-z))) < 10^-25, h[[3,1]]}", //
-        "{30,True,0}");
+        "{29,True,0}");
     // a cyclic matrix needs the exceptional shifts of the complex iteration, in arbitrary and in
     // machine precision
     check("c=I*{{0,0,0,1},{1,0,0,0},{0,1,0,0},{0,0,1,0}};" //

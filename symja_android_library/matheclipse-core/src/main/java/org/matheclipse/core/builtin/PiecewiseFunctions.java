@@ -304,8 +304,8 @@ public class PiecewiseFunctions {
         // a sparse array stays sparse, with the clipped background value
         IExpr background = evaluate(ast.setAtCopy(1, ((ISparseArray) x).getDefaultValue()), engine);
         IExpr dense = evaluate(ast.setAtCopy(1, x.normal(false)), engine);
-        if (background.isNIL() || !dense.isList()) {
-          return F.NIL;
+        if (background.isNIL() || background.isAST(S.Clip) || !dense.isList()) {
+          return withoutDefaultRange(ast);
         }
         SparseArrayExpr sparseArray = SparseArrayExpr.newDenseList((IAST) dense, background);
         return sparseArray != null ? sparseArray : dense;
@@ -318,8 +318,8 @@ public class PiecewiseFunctions {
         IASTAppendable result = F.ListAlloc(list.argSize());
         for (int i = 1; i < list.size(); i++) {
           IExpr temp = evaluate(ast.setAtCopy(1, list.get(i)), engine);
-          if (temp.isNIL()) {
-            return F.NIL;
+          if (temp.isNIL() || temp.isAST(S.Clip)) {
+            return withoutDefaultRange(ast);
           }
           result.append(temp);
         }
@@ -342,7 +342,18 @@ public class PiecewiseFunctions {
         }
       }
 
-      return Arithmetic.clip(x, min, max, vMin, vMax);
+      IExpr clipped = Arithmetic.clip(x, min, max, vMin, vMax);
+      if (clipped.isNIL()) {
+        return withoutDefaultRange(ast);
+      }
+      return clipped;
+    }
+
+    /** <code>Clip(x, {-1, 1})</code> is <code>Clip(x)</code>. */
+    private static @AllowNIL IExpr withoutDefaultRange(IAST ast) {
+      return ast.isAST2() && ast.arg2().isList2() && ast.arg2().first().isMinusOne()
+          && ast.arg2().second().isOne() && ast.arg2().first().isExactNumber()
+          && ast.arg2().second().isExactNumber() ? F.unaryAST1(S.Clip, ast.arg1()) : F.NIL;
     }
 
     @Override

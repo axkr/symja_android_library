@@ -55,11 +55,8 @@ public class Minimize extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
-    IAST plain = Maximize.withoutMethod(ast, false, engine);
-    if (plain.isPresent()) {
-      return plain.isList() ? plain : evaluate(plain, engine);
-    }
-    return Maximize.withNumericFallback(ast, S.NMinimize, engine, () -> evaluateExact(ast, engine));
+    return Maximize.optimum(ast, false, S.NMinimize, problem -> evaluateExact(problem, engine),
+        engine);
   }
 
   private IExpr evaluateExact(final IAST ast, EvalEngine engine) {

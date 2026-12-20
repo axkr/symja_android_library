@@ -692,7 +692,8 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
 
   @Override
   public ApcomplexNum apcomplexNumValue() {
-    return ApcomplexNum.valueOf(apcomplexValue());
+    // the value of an exact number adds no error to a calculation
+    return ApcomplexNum.exact(apcomplexValue());
   }
 
   @Override

@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AlgebraUtil;
@@ -28,6 +29,7 @@ import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.optimization.ILinearOptimizer;
 import org.matheclipse.core.optimization.LinearExtremum;
 import org.matheclipse.core.optimization.OptimizationMethod;
+import org.matheclipse.core.optimization.OptimizationVariables;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.polynomials.longexponent.ExprRingFactory;
@@ -80,11 +82,30 @@ public class Maximize extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
-    IAST plain = withoutMethod(ast, true, engine);
-    if (plain.isPresent()) {
-      return plain.isList() ? plain : evaluate(plain, engine);
+    return optimum(ast, true, S.NMaximize, problem -> evaluateExact(problem, engine), engine);
+  }
+
+  /**
+   * The evaluation which <code>Maximize</code> and <code>Minimize</code> have in common.
+   *
+   * @param numeric the function for a numerical search, if there is no exact solution
+   * @param exact the exact method
+   */
+  static @AllowNIL IExpr optimum(final IAST ast, final boolean isMax, final ISymbol numeric,
+      final Function<IAST, IExpr> exact, final EvalEngine engine) {
+    if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)) {
+      return F.NIL;
     }
-    return Maximize.withNumericFallback(ast, S.NMaximize, engine, () -> evaluateExact(ast, engine));
+    final IExpr optimum = OptimizationVariables.optimizeWithSymbols(ast,
+        problem -> optimum(problem, isMax, numeric, exact, engine));
+    if (optimum.isPresent()) {
+      return optimum == ast ? F.NIL : optimum;
+    }
+    final IAST plain = withoutMethod(ast, isMax, engine);
+    if (plain.isPresent()) {
+      return plain.isList() ? plain : optimum(plain, isMax, numeric, exact, engine);
+    }
+    return withNumericFallback(ast, numeric, engine, () -> exact.apply(ast));
   }
 
   /**

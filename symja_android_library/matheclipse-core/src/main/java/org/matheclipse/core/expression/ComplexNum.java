@@ -528,7 +528,9 @@ public class ComplexNum implements IComplexNum {
 
   @Override
   public ApcomplexNum apcomplexNumValue() {
-    return ApcomplexNum.valueOf(apcomplexValue());
+    checkFinite(fComplex.getReal());
+    checkFinite(fComplex.getImaginary());
+    return ApcomplexNum.machine(getRealPart(), getImaginaryPart());
   }
 
   @Override
@@ -1077,7 +1079,7 @@ public class ComplexNum implements IComplexNum {
       return S.Indeterminate;
     }
     if (engine.isNumericMode() && engine.isArbitraryMode()) {
-      return ApcomplexNum.valueOf(getRealPart(), getImaginaryPart());
+      return ApcomplexNum.machine(getRealPart(), getImaginaryPart());
     }
     return F.NIL;
   }
@@ -2001,14 +2003,14 @@ public class ComplexNum implements IComplexNum {
         return acn.plus(this);
       }
       return ApcomplexNum
-          .machineResult(ApcomplexNum.valueOf(getRealPart(), getImaginaryPart()).add(acn));
+          .machineResult(ApcomplexNum.machine(getRealPart(), getImaginaryPart()).add(acn));
     }
     if (that instanceof ApfloatNum) {
       ApfloatNum afn = (ApfloatNum) that;
       if (afn.isSignificanceTracked()) {
         return afn.plus(this);
       }
-      return ApcomplexNum.valueOf(getRealPart(), getImaginaryPart())
+      return ApcomplexNum.machine(getRealPart(), getImaginaryPart())
           .add(ApcomplexNum.valueOf(afn.fApfloat, Apcomplex.ZERO));
     }
     throw new java.lang.ArithmeticException();

@@ -125,7 +125,7 @@ public final class Sequence extends ListSizeSequence {
       if (first < 1 || last > length || last < first - 1) {
         return null;
       }
-    } else if (first > length || last < 1 || last > first + 1) {
+    } else if (first < 1 || first > length || last < 1 || last > first + 1) {
       return null;
     }
     return new int[] {(int) first, (int) last, step};

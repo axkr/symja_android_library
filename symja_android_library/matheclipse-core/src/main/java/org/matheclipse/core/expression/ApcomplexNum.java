@@ -2,11 +2,15 @@ package org.matheclipse.core.expression;
 
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
+import org.matheclipse.external.apfloat.ApcomplexSignificance;
+import org.matheclipse.external.apfloat.ApcomplexSignificance.Accuracy;
 import org.matheclipse.external.apfloat.HypergeometricUWorkaround;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.matheclipse.external.apfloat.ApfloatRounding;
@@ -84,8 +88,8 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   /**
-   * A complex number with the absolute error <code>10^-accuracy10</code>: each part keeps the
-   * digits it is known to, a part below the error is <code>0</code>.
+   * A complex number with the absolute error <code>10^-accuracy10</code>, shared equally by the
+   * parts; a part which is zero is exact.
    *
    * @param value the value
    * @param accuracy10 the decimal accuracy, <code>Infinity</code> for the value of an exact number,
@@ -98,18 +102,73 @@ public class ApcomplexNum implements IComplexNum {
     if (Double.isInfinite(accuracy10) && accuracy10 > 0) {
       return exact(value);
     }
-    final ApcomplexNum result = new ApcomplexNum(
-        new Apcomplex(ApfloatAccuracy.knownPart(value.real(), accuracy10), ApfloatAccuracy.knownPart(value.imag(), accuracy10)));
+    return valueOf(value, Accuracy.shared(value, accuracy10));
+  }
+
+  /**
+   * A complex number whose parts have absolute errors of their own: each part keeps the digits it
+   * is known to, a part below its error is a zero of its accuracy, and a part of infinite accuracy
+   * is exact.
+   */
+  static ApcomplexNum valueOf(final Apcomplex value, final Accuracy accuracy) {
+    if (Double.isNaN(accuracy.re()) || Double.isNaN(accuracy.im())) {
+      return new ApcomplexNum(value);
+    }
+    if (accuracy.isExact()) {
+      return exact(value);
+    }
+    final ApcomplexNum result =
+        new ApcomplexNum(ApcomplexSignificance.knownDigits(value, accuracy));
     result.fSignificance = TRACKED;
-    result.fAccuracy = accuracy10;
+    result.fReAccuracy = accuracy.re();
+    result.fImAccuracy = accuracy.im();
+    result.fNormAccuracy = accuracy.norm();
+    result.fExtended = ApcomplexSignificance.calculationDigits(value, accuracy);
     return result;
   }
 
-  /** The value of an exact or a machine number in a numeric calculation: it adds no error. */
+  /** The value of an exact number in a numeric calculation: it adds no error. */
   public static ApcomplexNum exact(final Apcomplex value) {
     final ApcomplexNum result = new ApcomplexNum(value);
     result.fSignificance = EXACT;
     return result;
+  }
+
+  /**
+   * The value of a machine number in a calculation with arbitrary precision: it adds no error, as
+   * the binary number it is, but <code>N</code> doesn't give it more digits.
+   */
+  static ApcomplexNum machine(final double real, final double imaginary) {
+    final ApcomplexNum result = valueOf(real, imaginary);
+    result.fSignificance = MACHINE;
+    return result;
+  }
+
+  /**
+   * The machine number of <code>value</code>, or an arbitrary precision number of machine precision
+   * if a part is beyond the double range.
+   */
+  public static INumber machineOrPromoted(final Apcomplex value) {
+    final double re = ApfloatNumbers.nearestDouble(value.real());
+    final double im = ApfloatNumbers.nearestDouble(value.imag());
+    return Double.isInfinite(re) || Double.isInfinite(im)
+        ? valueOf(ApfloatNumbers.precisionOfParts(value, ParserConfig.MACHINE_PRECISION))
+        : F.complexNum(re, im);
+  }
+
+  /** Test if this is the value of a machine number, see {@link #MACHINE}. */
+  public boolean isMachineValue() {
+    return fSignificance == MACHINE;
+  }
+
+  /** Test if this is the value of an exact number, see {@link #EXACT}. */
+  public boolean isExactValue() {
+    return fSignificance == EXACT;
+  }
+
+  /** Test if the precision is the one of the digits, see {@link #UNTRACKED}. */
+  public boolean isUntracked() {
+    return fSignificance == UNTRACKED;
   }
 
   /** A real arbitrary-precision number as a complex number, with its error. */
@@ -118,27 +177,45 @@ public class ApcomplexNum implements IComplexNum {
       return valueOf(new Apcomplex(real.extendedValue()), real.significanceAccuracy());
     }
     if (real.isExactValue() || real.isMachineValue()) {
-      return exact(new Apcomplex(real.apfloatValue()));
+      final ApcomplexNum result = exact(new Apcomplex(real.apfloatValue()));
+      result.fRounded = real.isRounded();
+      return result;
     }
     return new ApcomplexNum(real.apfloatValue());
   }
 
   /**
-   * A complex number of a real and an imaginary part: the errors of the parts add in quadrature,
-   * an exact part has none.
+   * A complex number of a real and an imaginary part, which keep their errors; an exact part has
+   * none.
    */
   public static ApcomplexNum valueOf(final IReal re, final IReal im) {
     final Apcomplex value = new Apcomplex(re.apfloatValue(), im.apfloatValue());
     if (!isTracked(re) && !isTracked(im)) {
       return new ApcomplexNum(value);
     }
-    return valueOf(value,
-        0.5 * ApfloatSignificance.sumAccuracy(2.0 * errorAccuracy(re), 2.0 * errorAccuracy(im)));
+    return valueOf(new Apcomplex(extendedValue(re), extendedValue(im)),
+        new Accuracy(partAccuracy(re), partAccuracy(im)));
+  }
+
+  private static Apfloat extendedValue(final IReal part) {
+    return part instanceof ApfloatNum ? ((ApfloatNum) part).extendedValue() : part.apfloatValue();
+  }
+
+  private static double partAccuracy(final IReal part) {
+    return part instanceof ApfloatNum ? ((ApfloatNum) part).significanceAccuracy()
+        : Double.POSITIVE_INFINITY;
   }
 
   /** This value as the value of an exact or a machine number, see {@link #EXACT}. */
   public ApcomplexNum asExact() {
     return fSignificance == EXACT ? this : exact(fApcomplex);
+  }
+
+  /** This value as the rounded value of a function of exact numbers. */
+  public ApcomplexNum asRounded() {
+    final ApcomplexNum result = exact(fApcomplex);
+    result.fRounded = true;
+    return result;
   }
 
   /** Test if this number has an error of its own, see {@link #TRACKED}. */
@@ -153,8 +230,9 @@ public class ApcomplexNum implements IComplexNum {
   public double accuracy10() {
     switch (fSignificance) {
       case TRACKED:
-        return fAccuracy;
+        return accuracy(this).total();
       case EXACT:
+      case MACHINE:
         return Double.POSITIVE_INFINITY;
       default:
         final long precision = fApcomplex.precision();
@@ -172,8 +250,10 @@ public class ApcomplexNum implements IComplexNum {
   public double precision10() {
     switch (fSignificance) {
       case TRACKED:
-        return ApfloatNumbers.isZeroValue(fApcomplex) ? 0.0 : fAccuracy + ApfloatSignificance.log10Abs(fApcomplex);
+        return ApfloatNumbers.isZeroValue(fApcomplex) ? 0.0
+            : accuracy10() + ApfloatSignificance.log10Abs(fApcomplex);
       case EXACT:
+      case MACHINE:
         return Double.POSITIVE_INFINITY;
       default:
         final long precision = fApcomplex.precision();
@@ -181,7 +261,6 @@ public class ApcomplexNum implements IComplexNum {
     }
   }
 
-  /** Test if <code>operand</code> has an error of its own. */
   /**
    * The result <code>value</code> of an operation on numbers without a tracked precision, with no
    * more digits than its arbitrary precision operands have: the engine computes with the largest
@@ -215,32 +294,43 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   /**
-   * The accuracy of an operand: exact numbers and machine numbers, which are taken as the binary
-   * numbers they are, add no error.
+   * The accuracies of the parts of an operand: exact numbers and machine numbers, which are taken
+   * as the binary numbers they are, add no error.
    */
-  private static double errorAccuracy(final Object operand) {
+  private static Accuracy accuracy(final Object operand) {
     if (operand instanceof ApcomplexNum) {
-      return ((ApcomplexNum) operand).accuracy10();
+      final ApcomplexNum z = (ApcomplexNum) operand;
+      return z.fSignificance == TRACKED
+          ? new Accuracy(z.fReAccuracy, z.fImAccuracy, z.fNormAccuracy)
+          : Accuracy.shared(z.fApcomplex, z.accuracy10());
     }
     if (operand instanceof ApfloatNum) {
-      return ((ApfloatNum) operand).significanceAccuracy();
+      return Accuracy.ofReal(((ApfloatNum) operand).significanceAccuracy());
     }
-    return Double.POSITIVE_INFINITY;
+    return Accuracy.EXACT;
   }
 
-  /** The precision of an operand, see {@link #errorAccuracy(Object)}. */
-  private static double errorPrecision(final Object operand) {
-    if (operand instanceof ApcomplexNum) {
-      return ((ApcomplexNum) operand).precision10();
-    }
-    if (operand instanceof ApfloatNum) {
-      return ((ApfloatNum) operand).significancePrecision();
-    }
-    return Double.POSITIVE_INFINITY;
+  /**
+   * The accuracies of the parts of this number, <code>Infinity</code> for an exact part.
+   */
+  public Accuracy accuracy() {
+    return accuracy(this);
+  }
+
+  /**
+   * Test if an operation with <code>operand</code> carries errors: one of the numbers has an error
+   * of its own, and significance arithmetic isn't suspended.
+   */
+  private boolean carriesErrors(final Object operand) {
+    return (isTracked(this) || isTracked(operand))
+        && !EvalEngine.get().isSignificanceSuspended();
   }
 
   /** The value of an operand, or <code>null</code>. */
   private static Apcomplex operandValue(final Object operand) {
+    if (operand instanceof ApcomplexNum) {
+      return ((ApcomplexNum) operand).calculationValue();
+    }
     if (operand instanceof INumber) {
       return ((INumber) operand).apcomplexValue();
     }
@@ -254,94 +344,258 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   /**
-   * The sum <code>value</code> of this number and <code>operand</code>: the absolute errors add;
-   * of a real and an imaginary number, which are errors in two directions, in quadrature.
+   * The result <code>value</code> of an operation without errors: the value of a machine number, if
+   * one operand is one and the other one is exact.
+   */
+  private ApcomplexNum untrackedResult(final Apcomplex value, final Object operand) {
+    final ApcomplexNum result = new ApcomplexNum(operandDigits(value, this, operand));
+    final boolean machine = fSignificance == MACHINE || isMachineOperand(operand);
+    if (machine && isExactOrMachine(this) && isExactOrMachine(operand)) {
+      result.fSignificance = MACHINE;
+    }
+    return result;
+  }
+
+  private static boolean isMachineOperand(final Object operand) {
+    return operand instanceof Double || operand instanceof Num || operand instanceof ComplexNum
+        || (operand instanceof ApfloatNum && ((ApfloatNum) operand).isMachineValue())
+        || (operand instanceof ApcomplexNum && ((ApcomplexNum) operand).isMachineValue());
+  }
+
+  private static boolean isExactOrMachine(final Object operand) {
+    return isMachineOperand(operand)
+        || (operand instanceof INumber && ((INumber) operand).isExactNumber())
+        || (operand instanceof ApfloatNum && ((ApfloatNum) operand).isExactValue())
+        || (operand instanceof ApcomplexNum && ((ApcomplexNum) operand).fSignificance == EXACT);
+  }
+
+  /**
+   * The sum <code>value</code> of this number and <code>operand</code>: the absolute errors of the
+   * parts add.
    */
   private ApcomplexNum sumResult(final Apcomplex value, final Object operand) {
-    if (!isTracked(this) && !isTracked(operand)) {
+    final Accuracy rounding =
+        ApcomplexSignificance.sum(roundingAccuracy(this), roundingAccuracy(operand));
+    if (!carriesErrors(operand)) {
       if (ApfloatNumbers.isZeroValue(value) && !ApfloatNumbers.isZeroValue(fApcomplex)) {
         // the operands cancel: a zero to the accuracy of the operands, not an exact zero
-        final double accuracy = Math.min(accuracy10(), errorAccuracy(operand));
+        final double accuracy = Math.min(accuracy10(), accuracy(operand).total());
         if (Double.isFinite(accuracy)) {
           return valueOf(value, accuracy);
         }
       }
-      return new ApcomplexNum(operandDigits(value, this, operand));
+      return cancelsRounded(value, rounding, operand) ? valueOf(value, rounding)
+          : untrackedResult(value, operand);
     }
-    final double a1 = errorAccuracy(this);
-    final double a2 = errorAccuracy(operand);
-    final Apcomplex that = operandValue(operand);
-    final boolean orthogonal = that != null
-        && ((ApfloatNumbers.isReal(fApcomplex) && ApfloatNumbers.isImaginary(that)) || (ApfloatNumbers.isImaginary(fApcomplex) && ApfloatNumbers.isReal(that)));
-    return valueOf(value, orthogonal
-        ? 0.5 * ApfloatSignificance.sumAccuracy(2.0 * a1, 2.0 * a2)
-        : ApfloatSignificance.sumAccuracy(a1, a2));
+    final Accuracy accuracy = ApcomplexSignificance.sum(accuracy(this), accuracy(operand));
+    // the rounding error of a function value of exact numbers counts if it is the larger one
+    final boolean rounded = fRounded
+        || (operand instanceof ApcomplexNum && ((ApcomplexNum) operand).fRounded)
+        || (operand instanceof ApfloatNum && ((ApfloatNum) operand).isRounded());
+    return valueOf(value, rounded && rounding.total() < accuracy.total() - ApfloatNum.ROUNDING_DIGITS
+        ? ApcomplexSignificance.sum(accuracy, rounding)
+        : accuracy);
   }
 
   /**
-   * The product or quotient <code>value</code> of this number and <code>operand</code>: the
-   * relative errors add.
+   * The accuracies of the rounded parts of the value of an exact number, see
+   * {@link ApfloatNum#roundingAccuracy()}.
    */
-  private ApcomplexNum productResult(final Apcomplex value, final Object operand) {
-    if (!isTracked(this) && !isTracked(operand)) {
-      return new ApcomplexNum(operandDigits(value, this, operand));
+  private static Accuracy roundingAccuracy(final Object operand) {
+    if (operand instanceof ApfloatNum) {
+      return Accuracy.ofReal(((ApfloatNum) operand).roundingAccuracy());
     }
-    if (ApfloatNumbers.isZeroValue(value)) {
-      // a zero factor: its absolute error times the other factor
-      final Apcomplex that = operandValue(operand);
-      if (ApfloatNumbers.isZeroValue(fApcomplex) && that != null && !ApfloatNumbers.isZeroValue(that)) {
-        return valueOf(value, errorAccuracy(this) - ApfloatSignificance.log10Abs(that));
-      }
-      if (!ApfloatNumbers.isZeroValue(fApcomplex)) {
-        return valueOf(value, errorAccuracy(operand) - ApfloatSignificance.log10Abs(fApcomplex));
-      }
-      return valueOf(value, errorAccuracy(this) + errorAccuracy(operand));
+    if (operand instanceof ApcomplexNum && ((ApcomplexNum) operand).fSignificance == EXACT) {
+      final ApcomplexNum z = (ApcomplexNum) operand;
+      return new Accuracy(ApfloatAccuracy.roundingAccuracy(z.fApcomplex.real(), z.fRounded),
+          ApfloatAccuracy.roundingAccuracy(z.fApcomplex.imag(), z.fRounded));
     }
-    final double precision =
-        ApfloatSignificance.productPrecision(errorPrecision(this), errorPrecision(operand));
-    return valueOf(value, precision - ApfloatSignificance.log10Abs(value));
+    return Accuracy.EXACT;
   }
 
-  /** <code>value</code> with the error of this number: a sign flip, a conjugate. */
-  private ApcomplexNum sameSignificance(final Apcomplex value) {
-    final ApcomplexNum result = new ApcomplexNum(value);
+  /**
+   * Test if the sum <code>value</code> of the values of exact numbers has clearly fewer digits than
+   * its terms, which have the accuracies <code>rounding</code>: the rounding errors of the terms
+   * are no longer small against it.
+   */
+  private boolean cancelsRounded(final Apcomplex value, final Accuracy rounding,
+      final Object operand) {
+    if (rounding.isExact() || !isExactOrMachine(this) || !isExactOrMachine(operand)
+        || EvalEngine.get().isSignificanceSuspended()) {
+      return false;
+    }
+    final long digits = Math.min(fApcomplex.precision(), operandValue(operand).precision());
+    return ApfloatNumbers.isZeroValue(value) || rounding.total()
+        + ApfloatSignificance.log10Abs(value) < digits - ApfloatNum.ROUNDING_DIGITS;
+  }
+
+  /** The product <code>value</code> of this number and <code>operand</code>. */
+  private ApcomplexNum productResult(final Apcomplex value, final Object operand) {
+    final Apcomplex that = operandValue(operand);
+    if (that == null || !carriesErrors(operand)) {
+      return untrackedResult(value, operand);
+    }
+    return valueOf(value,
+        ApcomplexSignificance.product(calculationValue(), accuracy(this), that, accuracy(operand)));
+  }
+
+  /** The quotient <code>value</code> of this number by <code>operand</code>. */
+  private ApcomplexNum quotientResult(final Apcomplex value, final Object operand) {
+    final Apcomplex that = operandValue(operand);
+    if (that == null || !carriesErrors(operand)) {
+      return untrackedResult(value, operand);
+    }
+    return valueOf(value,
+        ApcomplexSignificance.quotient(calculationValue(), accuracy(this), that,
+            accuracy(operand)));
+  }
+
+  /** The value of <code>operation</code>, a sign flip or a conjugate, with the errors of this. */
+  private ApcomplexNum sameSignificance(final UnaryOperator<Apcomplex> operation) {
+    final ApcomplexNum result = new ApcomplexNum(operation.apply(fApcomplex));
     result.fSignificance = fSignificance;
-    result.fAccuracy = fAccuracy;
+    result.fRounded = fRounded;
+    result.fReAccuracy = fReAccuracy;
+    result.fImAccuracy = fImAccuracy;
+    result.fNormAccuracy = fNormAccuracy;
+    if (fExtended != null) {
+      result.fExtended = operation.apply(fExtended);
+    }
     return result;
   }
 
-  /**
-   * <code>value</code> of the relative error of this number times <code>factor</code>: the power
-   * <code>z^e</code> of an exact exponent has <code>Abs(e)</code> times the relative error of
-   * <code>z</code>, <code>1/z</code> the relative error of <code>z</code>.
-   */
-  private ApcomplexNum scaledRelativeError(final Apcomplex value, final double factor) {
-    if (fSignificance != TRACKED) {
-      return new ApcomplexNum(operandDigits(value, this, null));
+  /** The power <code>value</code> of this number to an exact integer. */
+  private ApcomplexNum integerPowerResult(final Apcomplex value, final long n) {
+    if (n == 0 || ApfloatNumbers.isZeroValue(fApcomplex) || !carriesErrors(null)) {
+      return untrackedResult(value, null);
     }
-    if (ApfloatNumbers.isZeroValue(value) || ApfloatNumbers.isZeroValue(fApcomplex)) {
-      return new ApcomplexNum(value);
-    }
-    final double precision = precision10() - Math.log10(Math.abs(factor));
-    return valueOf(value, precision - ApfloatSignificance.log10Abs(value));
+    return valueOf(value,
+        ApcomplexSignificance.integerPower(calculationValue(), accuracy(this), n));
   }
 
   /**
-   * A part of this number as a real number, known to the accuracy of the number: a part below the
-   * error is a zero of that accuracy.
+   * The value of a periodic function at this number, if its error covers the phase of the
+   * function: a zero of the size which the value can have, <code>0``0</code> for
+   * <code>Exp(10^30*1.`20*I)</code>, <code>ComplexInfinity</code> if it can be next to a pole, or
+   * <code>Indeterminate</code> if the size can be beyond the range of a number.
+   *
+   * @return {@link F#NIL} if the function isn't periodic, or digits of its phase are known
    */
-  private IReal knownRealPart(final Apfloat part) {
-    if (fSignificance == EXACT) {
+  public @AllowNIL IExpr unknownPhaseResult(final ApfloatSignificance.Function function) {
+    if (fSignificance != TRACKED || !carriesErrors(null)) {
+      return F.NIL;
+    }
+    final ApcomplexSignificance.Value value =
+        ApcomplexSignificance.unknownPhaseValue(function, fApcomplex, accuracy(this));
+    if (value == null) {
+      return F.NIL;
+    }
+    final double accuracy = value.accuracy().re();
+    if (accuracy == Double.NEGATIVE_INFINITY && function != ApfloatSignificance.Function.EXP) {
+      return F.CComplexInfinity;
+    }
+    if (accuracy < Long.MIN_VALUE) {
+      final double smallest =
+          fApcomplex.real().doubleValue() - Math.pow(10.0, -accuracy(this).re());
+      if (smallest * Math.log10(Math.E) > Long.MAX_VALUE) {
+        throw new OverflowException("Overflow");
+      }
+      return S.Indeterminate;
+    }
+    return valueOf(value.value(),
+        value.accuracy().min(new Accuracy(h().precision(), h().precision())));
+  }
+
+  /**
+   * The value <code>value</code> of a function at this number, with the errors which the errors of
+   * this number make in it.
+   */
+  public ApcomplexNum functionResult(final ApfloatSignificance.Function function,
+      final Apcomplex value) {
+    if (!carriesErrors(null) || ApfloatNumbers.isZeroValue(fApcomplex)) {
+      return valueOf(value);
+    }
+    final Accuracy accuracy =
+        ApcomplexSignificance.functionValue(function, fApcomplex, accuracy(this), value);
+    if (accuracy == null) {
+      return valueOf(value);
+    }
+    if (fApcomplex.imag().signum() == 0 && Double.isInfinite(fImAccuracy)) {
+      return valueOf(ApcomplexSignificance.withConstantDigits(value, accuracy), accuracy);
+    }
+    return valueWithDigits(value, accuracy,
+        digits -> ApcomplexSignificance.evaluate(function, fApcomplex, digits));
+  }
+
+  /** See {@link ApcomplexSignificance#withDigits}. */
+  private ApcomplexNum valueWithDigits(final Apcomplex value, final Accuracy accuracy,
+      final LongFunction<Apcomplex> evaluate) {
+    // the engine can calculate with more digits than the value was calculated with
+    final ApcomplexSignificance.Value exact = ApcomplexSignificance.withDigits(value, accuracy,
+        Math.min(h().precision(), value.precision()), evaluate);
+    return valueOf(exact.value(), exact.accuracy());
+  }
+
+  /**
+   * This number as a result of <code>N(expr, precision)</code>: both parts get the same accuracy,
+   * which gives the number that precision, or keep their own if that is lower. An exact part which
+   * is zero stays exact.
+   *
+   * @param precision the requested decimal precision
+   */
+  public ApcomplexNum withRequestedPrecision(final double precision) {
+    if (fSignificance == MACHINE || ApfloatNumbers.isZeroValue(fApcomplex)
+        || precision10() < (fSignificance == UNTRACKED ? Math.round(precision) : precision)) {
+      // fewer digits than asked for: they are not made up
+      return this;
+    }
+    return withMaximumPrecision(precision);
+  }
+
+  /**
+   * This number with a precision of at most <code>precision</code>, see
+   * {@link #withRequestedPrecision(double)}.
+   */
+  public ApcomplexNum withMaximumPrecision(final double precision) {
+    if (ApfloatNumbers.isZeroValue(fApcomplex)) {
+      return this;
+    }
+    final double total =
+        Math.min(precision, precision10()) - ApfloatSignificance.log10Abs(fApcomplex);
+    Accuracy accuracy = Accuracy.shared(fApcomplex, total);
+    if (fSignificance == TRACKED) {
+      accuracy = accuracy.min(accuracy(this));
+    }
+    return valueOf(calculationValue(), accuracy);
+  }
+
+  /**
+   * A part of this number as a real number, known to its accuracy: a part below its error is a
+   * zero of that accuracy, and an exact integer is one again, like the <code>3</code> in
+   * <code>7.`18+3*I</code>.
+   */
+  private IReal knownRealPart(final Apfloat part, final double accuracy10) {
+    if (part.signum() == 0 && fSignificance != MACHINE && Double.isInfinite(accuracy10)) {
+      return F.C0;
+    }
+    if (fSignificance == TRACKED && Double.isInfinite(accuracy10) && !fRounded && part.isInteger()
+        && part.scale() <= part.precision()) {
+      return F.ZZ(part.truncate().toBigInteger());
+    }
+    if (fSignificance == EXACT || (fSignificance == TRACKED && Double.isInfinite(accuracy10))) {
       return ApfloatNum.exact(part);
+    }
+    if (fSignificance == MACHINE) {
+      return ApfloatNum.valueOf(ApfloatNumbers.nearestDouble(part));
     }
     if (fSignificance != TRACKED) {
       return F.num(part);
     }
     if (part.signum() == 0) {
-      return ApfloatNum.zero(fAccuracy);
+      return ApfloatNum.zero(accuracy10);
     }
-    final double precision = fAccuracy + ApfloatSignificance.log10Abs(part);
-    return precision <= 0.0 ? ApfloatNum.zero(fAccuracy) : ApfloatNum.valueOf(part, precision);
+    final double precision = accuracy10 + ApfloatSignificance.log10Abs(part);
+    return precision <= 0.0 ? ApfloatNum.zero(accuracy10) : ApfloatNum.valueOf(part, precision);
   }
 
   /**
@@ -418,9 +672,9 @@ public class ApcomplexNum implements IComplexNum {
   private static final byte UNTRACKED = 0;
 
   /**
-   * The number has the absolute error <code>10^-fAccuracy</code>: a complex number of numbers of a
-   * precision of their own, or a result of significance arithmetic. Both parts are known to the
-   * accuracy {@link #fAccuracy}, so no part shows more digits than it is known to.
+   * The parts have the absolute errors <code>10^-fReAccuracy</code> and
+   * <code>10^-fImAccuracy</code>: a complex number of numbers of a precision of their own, or a
+   * result of significance arithmetic. No part shows more digits than it is known to.
    */
   private static final byte TRACKED = 1;
 
@@ -428,13 +682,39 @@ public class ApcomplexNum implements IComplexNum {
   private static final byte EXACT = 2;
 
   /**
-   * What {@link #fAccuracy} means, see {@link #UNTRACKED}, {@link #TRACKED} and {@link #EXACT}. The
-   * default <code>0</code> keeps numbers serialized before significance arithmetic as they were.
+   * A machine number, or a result of machine numbers and exact numbers: it adds no error, but
+   * <code>N</code> doesn't give it more digits.
+   */
+  private static final byte MACHINE = 3;
+
+  /**
+   * What the accuracies mean, see {@link #UNTRACKED}, {@link #TRACKED}, {@link #EXACT} and
+   * {@link #MACHINE}. The default <code>0</code> keeps numbers serialized before significance arithmetic as they were.
    */
   private byte fSignificance = UNTRACKED;
 
-  /** The decimal accuracy of a {@link #TRACKED} number. */
-  private double fAccuracy;
+  /** The decimal accuracy of the real part of a {@link #TRACKED} number. */
+  private double fReAccuracy;
+
+  /** The decimal accuracy of the imaginary part of a {@link #TRACKED} number. */
+  private double fImAccuracy;
+
+  /** The decimal accuracy of a {@link #TRACKED} number as a whole, see {@link Accuracy#norm()}. */
+  private double fNormAccuracy;
+
+  /**
+   * The value of a {@link #TRACKED} number with the digits the number is known to as a whole, if
+   * they are more than the known digits of the parts; else <code>null</code>.
+   */
+  private Apcomplex fExtended;
+
+  /** An {@link #EXACT} value which was calculated and rounded, see {@link #asRounded()}. */
+  private boolean fRounded;
+
+  /** The value for sums, products and powers, see {@link #fExtended}. */
+  private Apcomplex calculationValue() {
+    return fExtended != null ? fExtended : fApcomplex;
+  }
 
   /**
    * The helper for calculations with this number: the engine's while a precision is set, else one
@@ -446,6 +726,11 @@ public class ApcomplexNum implements IComplexNum {
       return EvalEngine.getApfloat();
     }
     return EvalEngine.getApfloat(fApcomplex.precision());
+  }
+
+  /** The helper for calculations with {@link #calculationValue()}. */
+  private FixedPrecisionApfloatHelper calculationHelper() {
+    return EvalEngine.getApfloat(calculationValue().precision());
   }
 
   private ApcomplexNum(Apcomplex complex) {
@@ -467,11 +752,15 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public INumber abs() {
-    final Apfloat abs = h().abs(fApcomplex);
+    final Apfloat abs = calculationHelper().abs(calculationValue());
     if (fSignificance == TRACKED) {
-      // the absolute value has the error of the number
-      return abs.signum() == 0 ? ApfloatNum.zero(fAccuracy)
-          : ApfloatNum.valueOf(abs, fAccuracy + ApfloatSignificance.log10Abs(abs));
+      if (abs.signum() == 0) {
+        return ApfloatNum.zero(accuracy10());
+      }
+      final double accuracy =
+          ApcomplexSignificance.absAccuracy(calculationValue(), accuracy(this));
+      final double precision = accuracy + ApfloatSignificance.log10Abs(abs);
+      return precision <= 0.0 ? ApfloatNum.zero(accuracy) : ApfloatNum.valueOf(abs, precision);
     }
     return ApfloatNum.valueOf(abs);
   }
@@ -519,23 +808,25 @@ public class ApcomplexNum implements IComplexNum {
    * and cut the smaller part off at it: <code>Exp(1000)+I</code> had no imaginary part.
    */
   private Apcomplex sum(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = h();
-    return PrecisionLoss.sum(fApcomplex, that, new Apcomplex(
-        h.add(fApcomplex.real(), that.real()), h.add(fApcomplex.imag(), that.imag())));
+    final FixedPrecisionApfloatHelper h = calculationHelper();
+    final Apcomplex value = calculationValue();
+    return PrecisionLoss.sum(value, that, new Apcomplex(h.add(value.real(), that.real()),
+        h.add(value.imag(), that.imag())));
   }
 
   /** The difference to a number; the digits which cancel are reported. */
   private Apcomplex difference(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = h();
-    return PrecisionLoss.sum(fApcomplex, that, new Apcomplex(
-        h.subtract(fApcomplex.real(), that.real()), h.subtract(fApcomplex.imag(), that.imag())));
+    final FixedPrecisionApfloatHelper h = calculationHelper();
+    final Apcomplex value = calculationValue();
+    return PrecisionLoss.sum(value, that, new Apcomplex(h.subtract(value.real(), that.real()),
+        h.subtract(value.imag(), that.imag())));
   }
 
   /** The product with a number, by parts - see {@link #sum(Apcomplex)}. */
   private Apcomplex product(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = h();
-    final Apfloat a = fApcomplex.real();
-    final Apfloat b = fApcomplex.imag();
+    final FixedPrecisionApfloatHelper h = calculationHelper();
+    final Apfloat a = calculationValue().real();
+    final Apfloat b = calculationValue().imag();
     final Apfloat c = that.real();
     final Apfloat d = that.imag();
     if (d.signum() == 0) {
@@ -550,9 +841,9 @@ public class ApcomplexNum implements IComplexNum {
 
   /** The quotient by a number, by parts - see {@link #sum(Apcomplex)}. */
   private Apcomplex quotient(Apcomplex that) {
-    final FixedPrecisionApfloatHelper h = h();
-    final Apfloat a = fApcomplex.real();
-    final Apfloat b = fApcomplex.imag();
+    final FixedPrecisionApfloatHelper h = calculationHelper();
+    final Apfloat a = calculationValue().real();
+    final Apfloat b = calculationValue().imag();
     final Apfloat c = that.real();
     final Apfloat d = that.imag();
     if (d.signum() == 0) {
@@ -568,7 +859,7 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   public ApcomplexNum add(final ApcomplexNum that) {
-    return sumResult(sum(that.fApcomplex), that);
+    return sumResult(sum(that.calculationValue()), that);
   }
 
   @Override
@@ -580,7 +871,7 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IComplexNum add(final IComplexNum val) {
-    return sumResult(sum(val.apcomplexValue()), val);
+    return sumResult(sum(operandValue(val)), val);
   }
 
   @Override
@@ -969,12 +1260,37 @@ public class ApcomplexNum implements IComplexNum {
   @Override
   public IExpr complexArg() {
     try {
+      if (carriesErrors(null)) {
+        final double accuracy =
+            ApcomplexSignificance.argAccuracy(fApcomplex, accuracy(this));
+        if (accuracy <= 0.0) {
+          // the number can have every direction
+          throw new ArithmeticException("Arg");
+        }
+        if (Double.isFinite(accuracy)) {
+          return argWithAccuracy(accuracy);
+        }
+      }
       return F.num(h().arg(fApcomplex));
     } catch (ArithmeticException | NumericComputationException ex) {
       // Indeterminate expression `1` encountered.
       Errors.printMessage(S.Arg, "indet", F.list(F.Arg(this)), EvalEngine.get());
       return S.Indeterminate;
     }
+  }
+
+  private ApfloatNum argWithAccuracy(final double accuracy) {
+    final double estimated = accuracy + ApcomplexSignificance.log10Arg(fApcomplex);
+    if (estimated <= -1.0) {
+      return ApfloatNum.zero(accuracy);
+    }
+    // next to an axis the argument has more digits than the number
+    final long digits = (long) Math.min(Math.ceil(estimated) + 5.0,
+        (double) h().precision() + Config.MAX_PRECISION_APFLOAT);
+    final Apfloat arg = ApcomplexSignificance.arg(fApcomplex, digits);
+    final double precision = accuracy + ApfloatSignificance.log10Abs(arg);
+    return precision <= 0.0 ? ApfloatNum.zero(accuracy)
+        : ApfloatNum.valueOf(arg, Math.min(precision, digits));
   }
 
   @Override
@@ -991,7 +1307,7 @@ public class ApcomplexNum implements IComplexNum {
   /** @return */
   @Override
   public IComplexNum conjugate() {
-    return sameSignificance(h().conj(fApcomplex));
+    return sameSignificance(h()::conj);
   }
 
   @Override
@@ -1104,17 +1420,17 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   public ApcomplexNum divide(final ApcomplexNum that) throws ArithmeticException {
-    return productResult(quotient(that.fApcomplex), that);
+    return quotientResult(quotient(that.calculationValue()), that);
   }
 
   @Override
   public ApcomplexNum divide(double value) {
-    return productResult(quotient(apfloatOf(value)), Double.valueOf(value));
+    return quotientResult(quotient(apfloatOf(value)), Double.valueOf(value));
   }
 
   @Override
   public IComplexNum divide(final IComplexNum val) {
-    return productResult(quotient(val.apcomplexValue()), val);
+    return quotientResult(quotient(operandValue(val)), val);
   }
 
   @Override
@@ -1125,7 +1441,7 @@ public class ApcomplexNum implements IComplexNum {
       return F.CComplexInfinity;
     }
     if (that instanceof IComplexNum || that instanceof INum) {
-      return productResult(quotient(((INumber) that).apcomplexValue()), that);
+      return quotientResult(quotient(operandValue(that)), that);
     }
     return IComplexNum.super.divide(that);
   }
@@ -1202,7 +1518,7 @@ public class ApcomplexNum implements IComplexNum {
       final long requested = engine.getRequestedPrecision();
       if (requested > 0 && engine.isNumericMode() && !ApfloatNumbers.isZeroValue(fApcomplex)
           && precision10() > requested) {
-        ApcomplexNum lowered = valueOf(fApcomplex, requested - ApfloatSignificance.log10Abs(fApcomplex));
+        ApcomplexNum lowered = withMaximumPrecision(requested);
         // The parts are rounded to their known digits, and Log10(Abs(z)) of the rounded value can
         // differ from the old one in the last bits, so the lowered number may again measure a
         // little more than the request. Returning it would be a change on every pass of
@@ -1212,9 +1528,13 @@ public class ApcomplexNum implements IComplexNum {
         }
       }
       if (fApcomplex.imag().signum() == 0) {
-        return knownRealPart(fApcomplex.real());
+        // the real number has the error of the imaginary part too, which gets lost
+        return knownRealPart(fApcomplex.real(), Math.min(fReAccuracy, fImAccuracy));
       }
       return F.NIL;
+    }
+    if (fSignificance == MACHINE) {
+      return fApcomplex.imag().signum() == 0 ? re() : F.NIL;
     }
     if (fSignificance == EXACT && fApcomplex.imag().signum() == 0) {
       return ApfloatNum.exact(fApcomplex.real());
@@ -1239,6 +1559,13 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public ApcomplexNum exp() {
+    final IExpr unknownPhase = unknownPhaseResult(ApfloatSignificance.Function.EXP);
+    if (unknownPhase instanceof ApcomplexNum) {
+      return (ApcomplexNum) unknownPhase;
+    }
+    if (unknownPhase.isPresent()) {
+      throw new OverflowException("Overflow");
+    }
     PrecisionLoss.periodic(fApcomplex.imag());
     final org.apfloat.FixedPrecisionApcomplexHelper h = h();
     final Apfloat im = fApcomplex.imag();
@@ -1249,11 +1576,11 @@ public class ApcomplexNum implements IComplexNum {
       final Apfloat phase = im.precision(precision + im.scale() + 5);
       final Apfloat magnitude =
           ApfloatMath.exp(fApcomplex.real().precision(precision + 5));
-      return valueOf(new Apcomplex(
+      return functionResult(ApfloatSignificance.Function.EXP, new Apcomplex(
           magnitude.multiply(ApfloatMath.cos(phase)).precision(precision),
           magnitude.multiply(ApfloatMath.sin(phase)).precision(precision)));
     }
-    return valueOf(h.exp(fApcomplex));
+    return functionResult(ApfloatSignificance.Function.EXP, h.exp(fApcomplex));
   }
 
   @Override
@@ -1355,12 +1682,14 @@ public class ApcomplexNum implements IComplexNum {
   public String fullFormString() {
     StringBuilder buf = new StringBuilder("Complex");
     buf.append(ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS ? '(' : '[');
-    long precision = fApcomplex.precision();
+    final long precision = fApcomplex.precision();
+    final IReal re = fSignificance == TRACKED ? re() : null;
+    final IReal im = fSignificance == TRACKED ? im() : null;
     // the last digits rounded with the digits stored beyond the precision, not cut off
     Apcomplex rounded = ApfloatRounding.roundToPrecision(fApcomplex);
-    buf.append(fullFormPart(rounded.real(), precision));
+    buf.append(re instanceof IInteger ? re.toString() : fullFormPart(rounded.real(), precision));
     buf.append(',');
-    buf.append(fullFormPart(rounded.imag(), precision));
+    buf.append(im instanceof IInteger ? im.toString() : fullFormPart(rounded.imag(), precision));
     if (ParserConfig.PARSER_USE_LOWERCASE_SYMBOLS) {
       buf.append(')');
     } else {
@@ -1660,7 +1989,7 @@ public class ApcomplexNum implements IComplexNum {
   /** {@inheritDoc} */
   @Override
   public IReal im() {
-    return knownRealPart(fApcomplex.imag());
+    return knownRealPart(fApcomplex.imag(), fImAccuracy);
   }
 
   @Override
@@ -1704,7 +2033,7 @@ public class ApcomplexNum implements IComplexNum {
     if (isOne()) {
       return this;
     }
-    return scaledRelativeError(h().inverseRoot(fApcomplex, 1), 1.0);
+    return integerPowerResult(calculationHelper().inverseRoot(calculationValue(), 1), -1L);
   }
 
   @Override
@@ -1851,7 +2180,8 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public ApcomplexNum log() {
-    return valueOf(PrecisionLoss.logarithm(h().log(fApcomplex)));
+    return functionResult(ApfloatSignificance.Function.LOG,
+        PrecisionLoss.logarithm(h().log(fApcomplex)));
   }
 
   @Override
@@ -1923,7 +2253,7 @@ public class ApcomplexNum implements IComplexNum {
    * @return
    */
   public ApcomplexNum multiply(final ApcomplexNum that) {
-    return productResult(product(that.fApcomplex), that);
+    return productResult(product(that.calculationValue()), that);
   }
 
   @Override
@@ -1933,13 +2263,13 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IComplexNum multiply(final IComplexNum val) {
-    return productResult(product(val.apcomplexValue()), val);
+    return productResult(product(operandValue(val)), val);
   }
 
   @Override
   public IExpr multiply(final IExpr that) {
     if (that instanceof IComplexNum || that instanceof INum) {
-      return productResult(product(((INumber) that).apcomplexValue()), that);
+      return productResult(product(operandValue(that)), that);
     }
     return IComplexNum.super.multiply(that);
   }
@@ -1952,7 +2282,7 @@ public class ApcomplexNum implements IComplexNum {
   /** @return */
   @Override
   public ApcomplexNum negate() {
-    return sameSignificance(h().negate(fApcomplex));
+    return sameSignificance(h()::negate);
   }
 
   @Override
@@ -1968,7 +2298,7 @@ public class ApcomplexNum implements IComplexNum {
   /** @return */
   @Override
   public INumber opposite() {
-    return sameSignificance(h().negate(fApcomplex));
+    return sameSignificance(h()::negate);
   }
 
   /**
@@ -1985,14 +2315,14 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IInexactNumber plus(final IInexactNumber that) {
-    return isMachine(that) ? machineResult(sumResult(sum(that.apcomplexValue()), that))
-        : sumResult(sum(that.apcomplexValue()), that);
+    return isMachine(that) ? machineResult(sumResult(sum(operandValue(that)), that))
+        : sumResult(sum(operandValue(that)), that);
   }
 
   @Override
   public INumber plus(final INumber that) {
-    return isMachine(that) ? machineResult(sumResult(sum(that.apcomplexValue()), that))
-        : sumResult(sum(that.apcomplexValue()), that);
+    return isMachine(that) ? machineResult(sumResult(sum(operandValue(that)), that))
+        : sumResult(sum(operandValue(that)), that);
   }
 
   /**
@@ -2089,19 +2419,18 @@ public class ApcomplexNum implements IComplexNum {
   private Apcomplex powValue(final Apcomplex exponent, boolean periodic) {
     if (exponent.imag().signum() == 0 && exponent.real().isInteger()
         && exponent.real().scale() <= 18) {
-      return h().pow(fApcomplex, exponent.real().longValue());
+      return calculationHelper().pow(calculationValue(), exponent.real().longValue());
     }
     if (periodic) {
       periodicPower(fApcomplex, exponent);
     }
-    return h().pow(fApcomplex, exponent);
+    return calculationHelper().pow(calculationValue(), exponent);
   }
 
   @Override
   public IComplexNum pow(final IComplexNum val) {
     final Apcomplex value = powValue(val.apcomplexValue(), true);
-    final IExpr power = powerResult(value, val);
-    return power instanceof IComplexNum ? (IComplexNum) power : valueOf(value);
+    return powerResult(value, val);
   }
 
   @Override
@@ -2109,7 +2438,7 @@ public class ApcomplexNum implements IComplexNum {
     if (n == (-1)) {
       return inverse();
     }
-    return scaledRelativeError(h().pow(fApcomplex, n), n);
+    return integerPowerResult(calculationHelper().pow(calculationValue(), n), n);
   }
 
   @Override
@@ -2123,16 +2452,21 @@ public class ApcomplexNum implements IComplexNum {
     return IComplexNum.super.power(that);
   }
 
-  /**
-   * The power <code>value</code> of this number to <code>exponent</code>: an exponent without an
-   * error of its own multiplies the relative error of the base by <code>Abs(exponent)</code>.
-   */
-  private IExpr powerResult(final Apcomplex value, final IExpr exponent) {
-    if (fSignificance != TRACKED || isTracked(exponent)) {
+  /** The power <code>value</code> of this number to <code>exponent</code>, with its errors. */
+  public ApcomplexNum powerResult(final Apcomplex value, final IExpr exponent) {
+    final Apcomplex e = ((INumber) exponent).apcomplexValue();
+    if (!carriesErrors(exponent) || ApfloatNumbers.isZeroValue(e)
+        || ApfloatNumbers.isZeroValue(fApcomplex) || ApfloatNumbers.isZeroValue(value)) {
       return valueOf(operandDigits(value, this, exponent));
     }
-    final Apcomplex e = ((INumber) exponent).apcomplexValue();
-    return ApfloatNumbers.isZeroValue(e) ? valueOf(value) : scaledRelativeError(value, ApcomplexMath.abs(e).doubleValue());
+    final Accuracy accuracy =
+        ApcomplexSignificance.power(calculationValue(), accuracy(this), e, accuracy(exponent),
+            value);
+    return e.isInteger() ? valueOf(value, accuracy)
+        : valueWithDigits(value, accuracy,
+            digits -> ApcomplexMath.pow(
+                ApcomplexSignificance.extended(calculationValue(), digits),
+                ApcomplexSignificance.extended(e, digits)));
   }
 
   @Override
@@ -2143,12 +2477,12 @@ public class ApcomplexNum implements IComplexNum {
   /** {@inheritDoc} */
   @Override
   public IReal re() {
-    return knownRealPart(fApcomplex.real());
+    return knownRealPart(fApcomplex.real(), fReAccuracy);
   }
 
   @Override
   public ApcomplexNum reciprocal() {
-    return scaledRelativeError(h().inverseRoot(fApcomplex, 1), 1.0);
+    return integerPowerResult(calculationHelper().inverseRoot(calculationValue(), 1), -1L);
   }
 
   @Override
@@ -2192,6 +2526,10 @@ public class ApcomplexNum implements IComplexNum {
   public IExpr sign() {
     if (isNaN() || isZero()) {
       return this;
+    }
+    if (carriesErrors(null)) {
+      final INumber abs = abs();
+      return abs.isZero() ? valueOf(Apcomplex.ZERO, new Accuracy(0.0, 0.0)) : divide(abs);
     }
     FixedPrecisionApfloatHelper h = h();
     return valueOf(h.divide(fApcomplex, h.abs(fApcomplex)));
@@ -2238,7 +2576,13 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IExpr sqrt() {
-    return valueOf(h().sqrt(fApcomplex));
+    final Apcomplex value = calculationHelper().sqrt(calculationValue());
+    return carriesErrors(null) && !ApfloatNumbers.isZeroValue(fApcomplex)
+        ? valueWithDigits(value,
+            ApcomplexSignificance.halfIntegerPower(calculationValue(), accuracy(this), 1L),
+            digits -> ApcomplexMath
+                .sqrt(ApcomplexSignificance.extended(calculationValue(), digits)))
+        : valueOf(value);
   }
 
   @Override
@@ -2276,7 +2620,7 @@ public class ApcomplexNum implements IComplexNum {
   }
 
   public ApcomplexNum subtract(final ApcomplexNum that) {
-    return sumResult(difference(that.fApcomplex), that);
+    return sumResult(difference(that.calculationValue()), that);
   }
 
   @Override
@@ -2286,13 +2630,13 @@ public class ApcomplexNum implements IComplexNum {
 
   @Override
   public IComplexNum subtract(final IComplexNum val) {
-    return sumResult(difference(val.apcomplexValue()), val);
+    return sumResult(difference(operandValue(val)), val);
   }
 
   @Override
   public IExpr subtract(final IExpr that) {
     if (that instanceof IComplexNum || that instanceof INum) {
-      return sumResult(difference(((INumber) that).apcomplexValue()), that);
+      return sumResult(difference(operandValue(that)), that);
     }
     return IComplexNum.super.subtract(that);
   }
@@ -2585,17 +2929,17 @@ public class ApcomplexNum implements IComplexNum {
   @Override
   public IInexactNumber times(final IInexactNumber that) {
     return isMachine(that)
-        ? machineResult(productResult(product(that.apcomplexValue()), that),
+        ? machineResult(productResult(product(operandValue(that)), that),
             () -> ApfloatNumbers.wide(fApcomplex).multiply(wide(that)))
-        : productResult(product(that.apcomplexValue()), that);
+        : productResult(product(operandValue(that)), that);
   }
 
   @Override
   public IInexactNumber times(final INumber that) {
     return isMachine(that)
-        ? machineResult(productResult(product(that.apcomplexValue()), that),
+        ? machineResult(productResult(product(operandValue(that)), that),
             () -> ApfloatNumbers.wide(fApcomplex).multiply(wide(that)))
-        : productResult(product(that.apcomplexValue()), that);
+        : productResult(product(operandValue(that)), that);
   }
 
   private static boolean isMachine(final INumber operand) {

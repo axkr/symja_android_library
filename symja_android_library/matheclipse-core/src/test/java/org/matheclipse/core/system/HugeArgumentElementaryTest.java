@@ -15,9 +15,13 @@ public class HugeArgumentElementaryTest extends ExprEvaluatorTestCase {
     // the modulus is E^(-1/2) = 0.6065..
     check("N(E^(-1/2+I*7^90),20)", //
         "0.1698561866444326176+I*0.58226138205281482678");
+    // the real part is only known to +-10^51: the value can have every size
     check("Exp(N(-1/2+I*7^90,25))", //
-        "0.1698561866444326176018551+I*0.5822613820528148267763238");
-    check("Chop(N(Abs(Exp(N(-1/2+I*7^90,25)))-1/Sqrt(E),20))", //
+        "Indeterminate");
+    // no digit of the phase is known, but the modulus is 1
+    check("Exp(N(I*7^90,25))", //
+        "0.0");
+    check("Chop(N(Abs(E^(-1/2+I*7^90))-1/Sqrt(E),20))", //
         "0");
   }
 
@@ -40,9 +44,9 @@ public class HugeArgumentElementaryTest extends ExprEvaluatorTestCase {
         "Underflow()");
     // 2*E^(-100) and 2*E^(-80)*(Sin(1)-I*Cos(1)), not zero
     check("Sec(N(100*I,25))", //
-        "7.440151952041671925919390*10^-44");
+        "7.4401519520416719259194*10^-44");
     check("Csc(N(1+80*I,25))", //
-        "3.037460149524360552402495*10^-35+I*(-1.95033073320437995015404*10^-35)");
+        "3.0374601495243605524025*10^-35+I*(-1.950330733204379950154*10^-35)");
     check("Sec(3.0*10^22*I)", //
         "0.0");
     check("Csc(3.0*10^22*I)", //

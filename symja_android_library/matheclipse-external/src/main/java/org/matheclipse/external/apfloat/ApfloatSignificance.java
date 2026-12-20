@@ -261,6 +261,13 @@ public final class ApfloatSignificance {
         c = new double[] {Math.abs(x) * Math.sqrt(Math.max(0.0, f * f - 1.0))};
         break;
       case ARCSIN:
+        if (oneMinusSquare(args[0]) == 0.0) {
+          // Pi/2 at the end of the domain, as accurate as the argument
+          c = new double[] {Math.abs(x / f)};
+          break;
+        }
+        c = new double[] {Math.abs(x / (Math.sqrt(Math.max(0.0, oneMinusSquare(args[0]))) * f))};
+        break;
       case ARCCOS:
         c = new double[] {Math.abs(x / (Math.sqrt(Math.max(0.0, oneMinusSquare(args[0]))) * f))};
         break;
@@ -268,8 +275,14 @@ public final class ApfloatSignificance {
       case ARCCOT:
         c = new double[] {Math.abs(x / ((1.0 + x * x) * f))};
         break;
-      case ARCSEC:
       case ARCCSC:
+        if (oneMinusSquare(args[0]) == 0.0) {
+          c = new double[] {Math.abs(1.0 / f)};
+          break;
+        }
+        c = new double[] {Math.abs(1.0 / (Math.sqrt(Math.max(0.0, -oneMinusSquare(args[0]))) * f))};
+        break;
+      case ARCSEC:
         c = new double[] {Math.abs(1.0 / (Math.sqrt(Math.max(0.0, -oneMinusSquare(args[0]))) * f))};
         break;
       case SINH:
@@ -311,12 +324,26 @@ public final class ApfloatSignificance {
         return null;
     }
     for (int i = 0; i < c.length; i++) {
-      if (Double.isNaN(c[i])) {
+      if (Double.isNaN(c[i]) || (Double.isInfinite(c[i]) && isEndOfDomain(function))) {
+        // the change of the function within the error decides there
         return null;
       }
       c[i] = Math.min(c[i], MAX_CONDITION);
     }
     return c;
+  }
+
+  /** Test if the function has a value, but no derivative, at an end of its real domain. */
+  private static boolean isEndOfDomain(Function function) {
+    switch (function) {
+      case ARCCOS:
+      case ARCSEC:
+      case ARCCOSH:
+      case ARCSECH:
+        return true;
+      default:
+        return false;
+    }
   }
 
   /** <code>Log(Abs(x))</code> of a nonzero number, also beyond the double range. */

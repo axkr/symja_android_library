@@ -12,14 +12,14 @@ public class FamousProblemsTest extends ExprEvaluatorTestCase {
   public void testComplexPrecisionTimesInteger() {
     check("w = N(3 + I*Sqrt(7), 50); {Precision(w), Precision(-w), Precision(3*w), "
         + "Precision(w - w + w)}", //
-        "{50,50,50,49.69897000433602}");
+        "{50,50,50,49.52287874528034}");
     // TimeConstrained evaluates in a copy of the engine
     check("w = N(3 + I*Sqrt(7), 50); TimeConstrained({Precision(-w), Precision(3*w)}, 10)", //
         "{50,50}");
     // an exact number next to a complex number of a precision of its own takes that precision
     check("v = N(2 - I*Sqrt(11), 45); {Precision(v), Precision(Times(-1, v)), "
         + "Precision(Times(5, v)), Precision({1, v} . {2, 3})}", //
-        "{45,45,45,45}");
+        "{45,45,45,45.04092691795447}");
     // arbitrary precision parts of Complex keep their digits
     check("Precision(Complex(N(4, 40), N(Sqrt(3), 40)))", //
         "40");

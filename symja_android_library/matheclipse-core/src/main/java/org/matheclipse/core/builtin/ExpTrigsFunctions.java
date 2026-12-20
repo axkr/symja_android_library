@@ -87,6 +87,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatSignificance;
 
 public class ExpTrigsFunctions {
   /**
@@ -2907,6 +2908,13 @@ public class ExpTrigsFunctions {
       if (ast.argSize() == 1) {
         try {
           IInexactNumber z = (IInexactNumber) ast.arg1();
+          if (z instanceof ApcomplexNum) {
+            final IExpr unknownPhase =
+                ((ApcomplexNum) z).unknownPhaseResult(ApfloatSignificance.Function.EXP);
+            if (unknownPhase.isPresent()) {
+              return unknownPhase;
+            }
+          }
           IExpr result = z.exp();
           if (result.isInfinite()) {
             return F.Overflow();
@@ -2958,8 +2966,11 @@ public class ExpTrigsFunctions {
       }
       if (result instanceof ApcomplexNum) {
         final Apcomplex value = ((ApcomplexNum) result).apcomplexValue();
+        // zero parts of a given accuracy have lost their phase
         return value.real().signum() == 0 && value.imag().signum() == 0
-            && value.precision() == Apfloat.INFINITE;
+            && value.precision() == Apfloat.INFINITE
+            && !(((ApcomplexNum) result).isSignificanceTracked()
+                && Double.isFinite(((ApcomplexNum) result).accuracy10()));
       }
       return false;
     }

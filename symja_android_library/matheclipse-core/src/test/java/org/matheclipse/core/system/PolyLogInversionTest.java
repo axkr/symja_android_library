@@ -34,10 +34,11 @@ public class PolyLogInversionTest extends ExprEvaluatorTestCase {
   @Tag(TestTags.SLOW)
   public void testImaginaryPartJustAboveTheBranchPoint() {
     // Im(PolyLog(s,x)) == -Pi*Log(x)^(s-1)/Gamma(s) for x > 1, far below the real part near x == 1
-    check("InputForm(N(PolyLog(4,1+10^-20),30))", //
-        "1.08232323371113819152802426557`30+I*(-5.23598775598298873069253248913`30*^-61)");
-    check("InputForm(Im(N(PolyLog(5/2,1+10^-20),30)))", //
-        "-2.36327180120735470304649877261`30*^-30");
+    check("InputForm(N(PolyLog(4,1+10^-20),80))", //
+        "1.0823232337111381915280242655727638456287704773920258391981872712755821652241933`80.1505"
+            + "+I*(-5.2359877559829887307`19.8352*^-61)");
+    check("InputForm(Im(N(PolyLog(5/2,1+10^-20),60)))", //
+        "-2.36327180120735470304649877261`30.3964*^-30");
     // machine numbers
     check("Abs(Im(PolyLog(4,1.00000001))/(-Pi*Log(1.00000001)^3/6)-1)<10^-6", //
         "True");

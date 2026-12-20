@@ -265,7 +265,7 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
   public void testSetAccuracyOfComplexNumbers() {
     // the real part is below the accuracy 3
     check("InputForm(SetAccuracy(0.0001 + I, 3))", //
-        "I*1`3");
+        "0``3.15051+I*1`3.15051");
   }
 
   @Test
@@ -377,22 +377,22 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
     // parts of the same precision: the number has that precision
     check("Precision(2.25`18.5 + 1.75`18.5*I)", //
         "18.5");
-    // the less precise part decides the error of the number; no part shows more digits
+    // the less precise part decides the error of the number, but each part keeps its own
     check("Precision(2.25`18.5 + 1.75`12*I)", //
         "12.21187");
     check("InputForm(2.25`18.5 + 1.75`12*I)", //
-        "2.25`12.1091+I*1.75`12");
+        "2.25`18.5+I*1.75`12");
     check("InputForm(Re(2.25`18.5 + 1.75`12*I))", //
-        "2.25`12.1091");
+        "2.25`18.5");
   }
 
   @Test
   public void testComplexArithmetic() {
     // the relative errors of a product add
     check("Precision((2.0`19 + 1.0`23*I)*(1.5`21 - 3.0`17*I))", //
-        "17.04413");
+        "17.04412");
     check("Precision((1.5`20 + 2.0`20*I)^3)", //
-        "19.52288");
+        "19.27197");
   }
 
   @Test
@@ -425,10 +425,10 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
         "20.34753");
     check("Precision(Log(-2.5`20))", //
         "20.51488");
-    // the imaginary part Pi at the precision of the argument, also when the input has no literal
-    // of that precision
+    // the imaginary part Pi doesn't depend on the argument and has more digits, also when the
+    // input has no literal of that precision
     check("InputForm(Log(-ToExpression(\"5.0`30\")))", //
-        "1.60943791243410037460075933323`30.2067+I*3.14159265358979323846264338328`30.4971");
+        "1.60943791243410037460075933323`30.2067+I*3.1415926535897932384626433832795028841971693994`46.7528");
     check("Precision((-27.0`20)^(1/3))", //
         "20.47712");
     check("Precision(ArcSec(0.25`20))", //
@@ -555,13 +555,13 @@ public class SignificanceArithmeticTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testComplexDigitsNotRaisedByOtherInput() {
-    // a complex number of 18 digits keeps them in a product and a power, also where a number of
-    // more digits elsewhere in the input raises the working precision
+    // the errors of the parts add up in a product and a power; a number of more digits elsewhere
+    // in the input, which raises the working precision, adds no digits
     check("u = N(5 - 4*I, 26); v = N(5 - 4*I, 18); {Precision(v), Precision(v*v), Precision(v^3), "
         + "Precision(v + v)}", //
-        "{18,18,18,18}");
+        "{18,17.551119423256562,17.270356689430635,18}");
     check("{Precision(N(2 + 3*I, 18)^2), Precision(N(7 - I, 33)*N(1 + 2*I, 18))}", //
-        "{18,18}");
+        "{17.513791760816044,17.946395015176066}");
   }
 
   @Test

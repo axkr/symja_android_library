@@ -25,7 +25,7 @@ public class ZetaNearPoleTest extends ExprEvaluatorTestCase {
     check("N(Zeta(1 + 10^(-24)), 60)", //
         "1000000000000000000000000.57721566490153286060651216289824791");
     check("N(Zeta(1 + I*10^(-24)), 40)", //
-        "0.5772156649015328606+I*(-1000000000000000000000000)");
+        "0.5772156649015329+I*(-1000000000000000000000000)");
     // 20 digits cannot tell the argument from 1
     check("N(Zeta(1 + 10^(-24)), 20)", //
         "ComplexInfinity");

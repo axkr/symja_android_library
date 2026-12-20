@@ -328,6 +328,12 @@ public class ApfloatNum implements INum {
   public static final long MIN_STORED_DIGITS = 20L;
 
   /**
+   * An {@link #EXACT} value which was calculated and rounded: also if it is an integer, like
+   * <code>Exp(10^(-40))</code> with 30 digits, it isn't the exact number.
+   */
+  private boolean fRounded;
+
+  /**
    * The value with up to {@link #MIN_STORED_DIGITS} digits, if the precision has fewer: the
    * calculations use it, while the output and every test of the value see {@link #fApfloat}, the
    * value rounded to the precision. <code>null</code> if the value has no more digits.
@@ -579,6 +585,79 @@ public class ApfloatNum implements INum {
     return valueOf(value, engine.boundedPrecision(precision));
   }
 
+  /** The digits a sum of rounded values can lose without counting as a cancellation. */
+  static final double ROUNDING_DIGITS = 0.5;
+
+  /**
+   * The accuracy of a value of an exact number which isn't the number itself, but rounded to the
+   * digits of the calculation; <code>Infinity</code> for every other value. The rounding error is
+   * left out of the precision of a result as long as it is small against it.
+   *
+   * @see #withRounding(ApfloatNum, Object)
+   */
+  double roundingAccuracy() {
+    return fSignificance == EXACT ? ApfloatAccuracy.roundingAccuracy(fApfloat, fRounded)
+        : Double.POSITIVE_INFINITY;
+  }
+
+  /** The digits of a rounded value, see {@link #roundingAccuracy()}. */
+  public double roundingPrecision() {
+    return Double.isInfinite(roundingAccuracy()) ? Double.POSITIVE_INFINITY : fApfloat.precision();
+  }
+
+  private static double roundingAccuracy(final Object operand) {
+    return operand instanceof ApfloatNum ? ((ApfloatNum) operand).roundingAccuracy()
+        : Double.POSITIVE_INFINITY;
+  }
+
+  /**
+   * The sum <code>result</code> of this number and <code>operand</code>. If both are values of
+   * exact numbers whose digits cancel, the rounding errors of the terms are no longer small: the
+   * sum of <code>Exp(10^(-25))</code> and <code>-1</code>, calculated with 30 digits, has 5 digits.
+   * Next to a number with an error of its own the rounding error of a function value counts if it
+   * is the larger one; the constants have more correct digits than their precision says.
+   */
+  private ApfloatNum withRounding(final ApfloatNum result, final Object operand) {
+    final double accuracy =
+        ApfloatSignificance.sumAccuracy(roundingAccuracy(), roundingAccuracy(operand));
+    if (Double.isInfinite(accuracy)) {
+      return result;
+    }
+    if (result.isSignificanceTracked()) {
+      final double tracked = result.errorAccuracy();
+      return (fRounded || isRounded(operand)) && accuracy < tracked - ROUNDING_DIGITS
+          ? sumResult(result.extendedValue(), accuracy, tracked, false)
+          : result;
+    }
+    if (result.fSignificance != EXACT) {
+      return result;
+    }
+    if (result.fApfloat.signum() == 0) {
+      return zero(accuracy);
+    }
+    final long digits = operand instanceof ApfloatNum
+        ? Math.min(fApfloat.precision(), ((ApfloatNum) operand).fApfloat.precision())
+        : fApfloat.precision();
+    final double precision = accuracy + ApfloatSignificance.log10Abs(result.fApfloat);
+    if (precision <= 0.0) {
+      return zero(accuracy);
+    }
+    if (precision < digits - ROUNDING_DIGITS) {
+      return valueOf(result.fApfloat, precision);
+    }
+    result.fRounded = fRounded || isRounded(operand);
+    return result;
+  }
+
+  private static boolean isRounded(final Object operand) {
+    return operand instanceof ApfloatNum && ((ApfloatNum) operand).fRounded;
+  }
+
+  /** Test if this is a rounded function value of exact numbers, see {@link #asRounded()}. */
+  boolean isRounded() {
+    return fRounded;
+  }
+
   /**
    * The product or quotient <code>value</code> of this number and <code>operand</code>: the
    * relative errors add. A zero of a given accuracy keeps an accuracy.
@@ -605,7 +684,12 @@ public class ApfloatNum implements INum {
     final double precision =
         ApfloatSignificance.productPrecision(errorPrecision(), errorPrecision(operand));
     if (Double.isInfinite(precision) || Double.isNaN(precision)) {
-      return fSignificance == MACHINE || isMachine(operand) ? machine(value) : exact(value);
+      if (fSignificance == MACHINE || isMachine(operand)) {
+        return machine(value);
+      }
+      final ApfloatNum result = exact(value);
+      result.fRounded = fRounded || isRounded(operand);
+      return result;
     }
     if (value.signum() == 0) {
       return exact(value);
@@ -688,6 +772,13 @@ public class ApfloatNum implements INum {
     return exact(fApfloat);
   }
 
+  /** This value as the rounded value of a function of exact numbers, see {@link #withRounding}. */
+  public ApfloatNum asRounded() {
+    final ApfloatNum result = exact(fApfloat);
+    result.fRounded = true;
+    return result;
+  }
+
   /**
    * <code>value</code> with the significance of this number: a sign flip, an absolute value.
    *
@@ -699,6 +790,7 @@ public class ApfloatNum implements INum {
     ApfloatNum result = new ApfloatNum(value);
     result.fSignificance = fSignificance;
     result.fDigits = fDigits;
+    result.fRounded = fRounded;
     if (fExtended != null) {
       result.fExtended = extendedOf.apply(fExtended);
     }
@@ -840,8 +932,8 @@ public class ApfloatNum implements INum {
     if (operand instanceof ApfloatNum) {
       final ApfloatNum number = (ApfloatNum) operand;
       final Apfloat value = number.extendedValue();
-      if (number.fSignificance == EXACT && value.precision() != Apfloat.INFINITE
-          && value.isInteger()) {
+      if (number.fSignificance == EXACT && !number.fRounded
+          && value.precision() != Apfloat.INFINITE && value.isInteger()) {
         return value.precision(Apfloat.INFINITE);
       }
       return value;
@@ -862,8 +954,8 @@ public class ApfloatNum implements INum {
   @Override
   public INum add(final INum value) {
     final boolean machine = fSignificance == MACHINE || isMachine(value);
-    return sumResult(sum(sumOperand(value), widensSum(machine, value)), errorAccuracy(),
-        errorAccuracy(value), machine);
+    return withRounding(sumResult(sum(sumOperand(value), widensSum(machine, value)),
+        errorAccuracy(), errorAccuracy(value), machine), value);
   }
 
   @Override
@@ -1333,7 +1425,13 @@ public class ApfloatNum implements INum {
   /** {@inheritDoc} */
   @Override
   public IExpr complexArg() {
+    if (fApfloat.signum() > 0) {
+      return F.C0;
+    }
     try {
+      if (fSignificance == TRACKED) {
+        return valueOf(h().arg(fApfloat), fDigits);
+      }
       return F.num(h().arg(fApfloat));
     } catch (ArithmeticException | NumericComputationException ex) {
       // Indeterminate expression `1` encountered.
@@ -2480,7 +2578,7 @@ public class ApfloatNum implements INum {
   @Override
   public IInexactNumber log() {
     if (isNegative()) {
-      return ApcomplexNum.valueOf(PrecisionLoss.logarithm(h().log(apcomplexValue())));
+      return apcomplexNumValue().log();
     }
     return valueOf(PrecisionLoss.logarithm(h().log(fApfloat)));
   }
@@ -2661,8 +2759,8 @@ public class ApfloatNum implements INum {
     }
     if (that instanceof IReal) {
       // an exact number adds no error
-      return sumResult(sum(extendedValue((IReal) that), isSignificanceTracked()), errorAccuracy(),
-          Double.POSITIVE_INFINITY, fSignificance == MACHINE);
+      return withRounding(sumResult(sum(extendedValue((IReal) that), isSignificanceTracked()),
+          errorAccuracy(), Double.POSITIVE_INFINITY, fSignificance == MACHINE), that);
     }
     if (that instanceof ComplexSym) {
       if (isSignificanceTracked()) {
@@ -3015,15 +3113,15 @@ public class ApfloatNum implements INum {
   @Override
   public INum subtract(final INum value) {
     final boolean machine = fSignificance == MACHINE || isMachine(value);
-    return sumResult(difference(sumOperand(value), widensSum(machine, value)), errorAccuracy(),
-        errorAccuracy(value), machine);
+    return withRounding(sumResult(difference(sumOperand(value), widensSum(machine, value)),
+        errorAccuracy(), errorAccuracy(value), machine), value);
   }
 
   @Override
   public IReal subtractFrom(IReal that) {
     final boolean machine = fSignificance == MACHINE || isMachine(that);
-    return sumResult(difference(sumOperand(that), widensSum(machine, that)), errorAccuracy(),
-        errorAccuracy(that), machine);
+    return withRounding(sumResult(difference(sumOperand(that), widensSum(machine, that)),
+        errorAccuracy(), errorAccuracy(that), machine), that);
   }
 
   /**

@@ -2274,7 +2274,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
         "{16,16}");
     // arbitrary precision: Newton steps from the machine quantile
     check("InverseCDF(SkewNormalDistribution(2, 1/2, 3), 0.7`30)", //
-        "2.5181773931530600818172475471");
+        "2.51817739315306008181724754706");
     check("d = SkewNormalDistribution(0, 2, -5); q = N(InverseCDF(d, 1/4), 20);"
         + "{q, Abs(CDF(d, q) - 1/4) < 10^-19}", //
         "{-2.3006987604717846224,True}");

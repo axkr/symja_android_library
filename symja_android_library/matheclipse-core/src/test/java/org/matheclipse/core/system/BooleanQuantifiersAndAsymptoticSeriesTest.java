@@ -99,7 +99,7 @@ public class BooleanQuantifiersAndAsymptoticSeriesTest extends ExprEvaluatorTest
     check("LerchPhi(3.0*I, -0.5, 1.5)", //
         "0.0288834+I*0.273377");
     check("N(LerchPhi(3*I, -1/2, 3/2), 20)", //
-        "0.028883363124751146174+I*0.27337689560693103738");
+        "0.02888336312475114617+I*0.27337689560693103738");
     // a large order-lowering polynomial cancels: the rounding of its coefficients is bounded, or
     // the value comes from the arbitrary precision series
     check("Abs(LerchPhi(-2.0, -12.5, 0.75)/N(LerchPhi(-2, -25/2, 3/4), 30) - 1) < 10^-14", //

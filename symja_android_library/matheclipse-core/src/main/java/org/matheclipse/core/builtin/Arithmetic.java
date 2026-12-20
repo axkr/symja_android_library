@@ -2885,6 +2885,9 @@ public final class Arithmetic {
           }
         }
       }
+      if (expr instanceof ApfloatNum) {
+        return F.C0;
+      }
       if (expr.isNumber()) {
         return expr.im();
       }
@@ -2987,7 +2990,10 @@ public final class Arithmetic {
 
     @Override
     public @AllowNIL IExpr numericFunction(IAST ast, final EvalEngine engine) {
-      return ast.argSize() == 1 ? ast.arg1().im() : F.NIL;
+      if (ast.argSize() != 1) {
+        return F.NIL;
+      }
+      return ast.arg1() instanceof ApfloatNum ? F.C0 : ast.arg1().im();
     }
 
     @Override
@@ -5730,6 +5736,11 @@ public final class Arithmetic {
         // one complex exponential: as Exp(exponent*Log(E)) the rounding of Log(E) was multiplied
         // by the size of a large imaginary part
         try {
+          final IExpr unknownPhase = ((ApcomplexNum) exponent)
+              .unknownPhaseResult(ApfloatSignificance.Function.EXP);
+          if (unknownPhase.isPresent()) {
+            return unknownPhase;
+          }
           final ApcomplexNum result = ((ApcomplexNum) exponent).exp();
           if (result.isZero() && result.apcomplexValue().precision() == Apfloat.INFINITE) {
             return outOfRange(false);
@@ -7394,6 +7405,10 @@ public final class Arithmetic {
         if (arg1.isZero()) {
           // avoid division by zero for complex numbers
           return F.C0;
+        }
+        if (arg1 instanceof ApcomplexNum) {
+          // a machine number as the absolute value has too few digits, and no error
+          return ((ApcomplexNum) arg1).sign();
         }
         if (arg1.isComplexNumeric()) {
           IComplexNum c = (IComplexNum) arg1;

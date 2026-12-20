@@ -166,7 +166,7 @@ public class SetPrecision extends AbstractFunctionEvaluator {
       // the head of a curried call g(2)[x] is walked too
       for (int i = ast.head().isAST() ? 0 : 1; i < ast.size(); i++) {
         IExpr arg = ast.get(i);
-        if (i == 2 && ast.isPower() && arg.isRational()) {
+        if (i == 2 && ast.isPower() && (arg.isRational() || arg instanceof IComplex)) {
           // an exact exponent stays exact
           continue;
         }
@@ -377,7 +377,6 @@ public class SetPrecision extends AbstractFunctionEvaluator {
     }
     if ((re instanceof ApfloatNum || (re.isZero() && re.isExactNumber()))
         && im instanceof ApfloatNum) {
-      // the errors of the parts add in quadrature
       return ApcomplexNum.valueOf((IReal) re, (IReal) im);
     }
     return F.complexNum(re.evalf(), im.evalf());

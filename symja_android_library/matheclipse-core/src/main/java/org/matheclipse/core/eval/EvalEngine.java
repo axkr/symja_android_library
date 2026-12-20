@@ -93,6 +93,7 @@ import org.matheclipse.core.interfaces.IEvalStepListener;
 import org.matheclipse.core.interfaces.IEvaluator;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
+import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPatternObject;
@@ -2171,12 +2172,13 @@ public class EvalEngine implements Serializable {
 
   /**
    * Whether the exponent of <code>Power(base, exponent)</code> stays exact under <code>N</code>: a
-   * rational number, of a base which isn't a numeric quantity. <code>N(a^2 + 1/3*b)</code> is
+   * rational number, or a complex one with rational parts, of a base which isn't a numeric quantity. <code>N(a^2 + 1/3*b)</code> is
    * <code>a^2 + 0.333333*b</code> and <code>N(x^(2/3))</code> stays <code>x^(2/3)</code>, while
    * <code>N(2^x)</code> is <code>2.0^x</code> and <code>N(x^Pi)</code> is <code>x^3.14159</code>.
    */
   private static boolean isExactExponentKept(IAST ast, IExpr exponent) {
-    return ast.isPower() && exponent.isRational() && !ast.base().isNumericArgument(true);
+    return ast.isPower() && (exponent.isRational() || exponent instanceof IComplex)
+        && !ast.base().isNumericArgument(true);
   }
 
   /**

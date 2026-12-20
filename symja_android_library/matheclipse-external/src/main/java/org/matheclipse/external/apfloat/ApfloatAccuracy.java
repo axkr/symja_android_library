@@ -67,8 +67,8 @@ public final class ApfloatAccuracy {
     if (part.signum() == 0) {
       return Apfloat.ZERO;
     }
-    final long digits = Math.round(accuracy10 + ApfloatSignificance.log10Abs(part));
-    return digits < 1L ? Apfloat.ZERO : part.precision(digits);
+    final double precision = accuracy10 + ApfloatSignificance.log10Abs(part);
+    return precision <= 0.0 ? Apfloat.ZERO : part.precision(Math.max(1L, Math.round(precision)));
   }
 
   /**
@@ -177,5 +177,23 @@ public final class ApfloatAccuracy {
   public static boolean withinUnits(Apfloat size, long last) {
     return size.signum() == 0 || size.scale() < last + 1
         || (size.scale() == last + 1 && ApfloatMath.scale(size, -last).doubleValue() <= 2.0);
+  }
+
+  /** A fraction like <code>1/2</code> leaves at least so many of the digits unused. */
+  private static final long EXACT_FREE_DIGITS = 8L;
+
+  /**
+   * The accuracy of a value of an exact number which isn't the number itself, but rounded to the
+   * digits of its precision; <code>Infinity</code> for every other value.
+   *
+   * @param rounded <code>true</code> if also an integer <code>value</code> is a rounded one
+   */
+  public static double roundingAccuracy(final Apfloat value, final boolean rounded) {
+    final long precision = value.precision();
+    if (value.signum() == 0 || precision == Apfloat.INFINITE
+        || (!rounded && (value.isInteger() || value.size() <= precision - EXACT_FREE_DIGITS))) {
+      return Double.POSITIVE_INFINITY;
+    }
+    return precision - ApfloatSignificance.log10Abs(value);
   }
 }

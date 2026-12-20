@@ -72,10 +72,16 @@ public final class StringUtilityFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList() && ((IAST) ast.arg1()).forAll(x -> x.isString())) {
+        // the parts of every string of a list
+        return ((IAST) ast.arg1()).map(x -> ast.setAtCopy(1, x), 1);
+      }
       if (!ast.arg1().isString()) {
         return F.NIL;
       }
-      int n = ast.arg2().toIntDefault();
+      // UpTo(n) takes the characters which remain at the end as a shorter last part
+      final boolean upTo = ast.arg2().isAST(S.UpTo, 2);
+      int n = (upTo ? ast.arg2().first() : ast.arg2()).toIntDefault();
       if (n <= 0) {
         // Positive machine-sized integer expected at position `2` in `1`.
         return Errors.printPositionMessage(S.StringPartition, "intpm", ast, 2, engine);
@@ -91,8 +97,12 @@ public final class StringUtilityFunctions {
       String str = ast.arg1().toString();
       int[] codePoints = str.codePoints().toArray();
       IASTAppendable result = F.ListAlloc();
-      for (int i = 0; i + n <= codePoints.length; i += d) {
-        result.append(F.stringx(new String(codePoints, i, n)));
+      for (long i = 0; i < codePoints.length; i += d) {
+        final int rest = codePoints.length - (int) i;
+        if (n > rest && !upTo) {
+          break;
+        }
+        result.append(F.stringx(new String(codePoints, (int) i, Math.min(n, rest))));
       }
       return result;
     }
