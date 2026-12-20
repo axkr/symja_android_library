@@ -5,9 +5,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.EvalAttributes;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
@@ -27,6 +29,9 @@ import jakarta.annotation.Nullable;
  */
 public final class LinearFactors {
 
+  /** The limit in milliseconds for factoring the polynomial of the equation. */
+  private static final long FACTOR_LIMIT = 2000L;
+
   private LinearFactors() {}
 
   /**
@@ -44,7 +49,8 @@ public final class LinearFactors {
     if (polynomial.isNIL()) {
       return null;
     }
-    IExpr factorList = engine.evaluate(F.FactorList(polynomial));
+    IExpr factorList = TimeLimits.evaluateOrNil(F.FactorList(polynomial),
+        MachineProfile.millis(FACTOR_LIMIT));
     if (!factorList.isListOfLists()) {
       return null;
     }
@@ -56,12 +62,27 @@ public final class LinearFactors {
       }
       if (Lowering.lower(F.Equal(factor, F.C0)) != null) {
         factors.add(factor);
-      } else if (variables(factor).argSize() != 1) {
+      } else if (!isNonlinearInteger(factor, engine)) {
         return null;
       }
       // an irreducible polynomial of a higher degree in one variable has no integer root
     }
     return factors;
+  }
+
+  /**
+   * Test if <code>factor</code> is a polynomial of a degree above <code>1</code> in one variable
+   * with integer coefficients. <code>x*Log(2)-Log(8)</code> is none and has the root
+   * <code>3</code>.
+   */
+  private static boolean isNonlinearInteger(IExpr factor, EvalEngine engine) {
+    IAST variables = variables(factor);
+    if (variables.argSize() != 1) {
+      return false;
+    }
+    IExpr coefficients = engine.evaluate(F.CoefficientList(factor, variables.arg1()));
+    return coefficients.isList() && coefficients.argSize() > 2
+        && ((IAST) coefficients).forAll(IExpr::isInteger);
   }
 
   private static IAST variables(IExpr expr) {

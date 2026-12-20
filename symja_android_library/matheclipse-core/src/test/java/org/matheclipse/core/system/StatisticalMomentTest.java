@@ -32,6 +32,149 @@ public class StatisticalMomentTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testTransformedDistributionOfSeveralVariables() {
+    // the variances of independent variables add up, weighted with the squares of the factors
+    check("Variance(TransformedDistribution(3*x-y+7," //
+        + "{Distributed(x,PoissonDistribution(2)),Distributed(y,ExponentialDistribution(1/3))}))", //
+        "27");
+    check("Mean(TransformedDistribution(3*x-y+7," //
+        + "{Distributed(x,PoissonDistribution(2)),Distributed(y,ExponentialDistribution(1/3))}))", //
+        "10");
+    // not linear: expectations over both variables
+    check("{Mean(#),Variance(#)}&[TransformedDistribution(x*y," //
+        + "{Distributed(x,NormalDistribution(2,1)),Distributed(y,NormalDistribution(3,1))})]", //
+        "{6,14}");
+    // the second distribution depends on the first variable
+    check("Head(Mean(TransformedDistribution(x+y," //
+        + "{Distributed(x,PoissonDistribution(2)),Distributed(y,PoissonDistribution(x))})))", //
+        "Mean");
+    check("{Skewness(#),Kurtosis(#),Cumulant(#,3),Moment(#,2)}&[TransformedDistribution(x+y," //
+        + "{Distributed(x,ExponentialDistribution(3)),Distributed(y,ExponentialDistribution(3))})]", //
+        "{Sqrt(2),6,4/27,2/3}");
+    check("{Skewness(#),Kurtosis(#),Cumulant(#,2),Moment(#,2)}&[" //
+        + "TransformedDistribution(x^2,Distributed(x,NormalDistribution(0,1)))]", //
+        "{2*Sqrt(2),15,2,3}");
+    // from the cumulants of the variables
+    check("{Skewness(#),Kurtosis(#)}&[TransformedDistribution(x+y," //
+        + "{Distributed(x,GumbelDistribution(0,1)),Distributed(y,LogisticDistribution(0,2))})]", //
+        "{-4/3*(Sqrt(2/3)*Zeta(3))/Pi^3,179/45}");
+    // a list of data is the distribution and no sample of it
+    check("{Variance(#),Cumulant(#,2),Skewness(#),Kurtosis(#)}&[TransformedDistribution(x+y," //
+        + "{Distributed(x,{1,2,3}),Distributed(y,{1,2,4})})]-" //
+        + "{20/9,20/9,Skewness({2,3,5,3,4,6,4,5,7}),Kurtosis({2,3,5,3,4,6,4,5,7})}", //
+        "{0,0,0,0}");
+    check("{Kurtosis(ErlangDistribution(2,3)),Kurtosis(GumbelDistribution(a,b))}", //
+        "{6,27/5}");
+  }
+
+  @Test
+  public void testTransformedDistributionUnevaluated() {
+    // a vector, complex factors and invalid parameters
+    check("Map(Head,{TransformedDistribution({x,y},"
+        + "{Distributed(x,NormalDistribution(0,1)),Distributed(y,NormalDistribution(0,1))}),"
+        + "TransformedDistribution(I*x+y,"
+        + "{Distributed(x,NormalDistribution(0,1)),Distributed(y,NormalDistribution(0,1))}),"
+        + "TransformedDistribution(I*x,Distributed(x,NormalDistribution(0,1))),"
+        + "TransformedDistribution(x+y,"
+        + "{Distributed(x,PoissonDistribution(-1)),Distributed(y,PoissonDistribution(3))}),"
+        + "TransformedDistribution(x+y,"
+        + "{Distributed(x,NormalDistribution(0,-1)),Distributed(y,NormalDistribution(0,1))})})"
+        + "//Union", //
+        "{TransformedDistribution}");
+    check("Map(Head,{Variance(TransformedDistribution(I*x+y,"
+        + "{Distributed(x,PoissonDistribution(1)),Distributed(y,PoissonDistribution(1))})),"
+        + "Mean(TransformedDistribution(x+y,"
+        + "{Distributed(x,PoissonDistribution(-1)),Distributed(y,PoissonDistribution(3))}))})", //
+        "{Variance,Mean}");
+  }
+
+  @Test
+  public void testTransformedDistributionClosedFamily() {
+    check("TransformedDistribution(2*x-y+3,"
+        + "{Distributed(x,NormalDistribution(a,b)),Distributed(y,NormalDistribution(1,2))})", //
+        "NormalDistribution(2+2*a,Sqrt(4+4*b^2))");
+    check("TransformedDistribution(x+y+z,{Distributed(x,PoissonDistribution(a)),"
+        + "Distributed(y,PoissonDistribution(2)),Distributed(z,PoissonDistribution(3))})", //
+        "PoissonDistribution(5+a)");
+    check("TransformedDistribution(x+y,"
+        + "{Distributed(x,BinomialDistribution(3,p)),Distributed(y,BernoulliDistribution(p))})", //
+        "BinomialDistribution(4,p)");
+    check("TransformedDistribution(x+y,"
+        + "{Distributed(x,GammaDistribution(3,2)),Distributed(y,GammaDistribution(4,2))})", //
+        "GammaDistribution(7,2)");
+    // the scales differ
+    check("Head(TransformedDistribution(x+y,"
+        + "{Distributed(x,GammaDistribution(3,2)),Distributed(y,GammaDistribution(4,5))}))", //
+        "TransformedDistribution");
+    // the factor of x was 1/4*(1-k)+k/4
+    check("TransformedDistribution((x-k)/4,Distributed(x,NormalDistribution(k,4)))", //
+        "NormalDistribution(0,1)");
+    // s > 0 is an assumption of the distribution
+    check("TransformedDistribution((x-k)/s,Distributed(x,NormalDistribution(k,s)))", //
+        "NormalDistribution(0,1)");
+    check("Map(TransformedDistribution(x+y,{Distributed(x,#),Distributed(y,#)})&,"
+        + "{ExponentialDistribution(3),ErlangDistribution(2,3),GeometricDistribution(p),"
+        + "NegativeBinomialDistribution(2,p),ChiSquareDistribution(4)})", //
+        "{ErlangDistribution(2,3),ErlangDistribution(4,3),NegativeBinomialDistribution(2,p),"
+            + "NegativeBinomialDistribution(\n" + "4,p),ChiSquareDistribution(8)}");
+    check("TransformedDistribution(x-y,"
+        + "{Distributed(x,PoissonDistribution(2)),Distributed(y,PoissonDistribution(3))})", //
+        "SkellamDistribution(2,3)");
+  }
+
+  @Test
+  public void testGeneratingFunctionsOfTransformedDistribution() {
+    check("MomentGeneratingFunction(TransformedDistribution(3*x-y+1,"
+        + "{Distributed(x,PoissonDistribution(4)),Distributed(y,ExponentialDistribution(2))}),t)", //
+        "(2*E^(4*(-1+E^(3*t))+t))/(2+t)");
+    check("CharacteristicFunction(TransformedDistribution(3*x-y+1,"
+        + "{Distributed(x,PoissonDistribution(4)),Distributed(y,ExponentialDistribution(2))}),t)", //
+        "(2*E^(4*(-1+E^(I*3*t))+I*t))/(2+I*t)");
+    check("FactorialMomentGeneratingFunction(TransformedDistribution(x+y,"
+        + "{Distributed(x,PoissonDistribution(4)),Distributed(y,GeometricDistribution(1/2))}),z)", //
+        "E^(4*(-1+z))/(2*(1-z/2))");
+    // not linear, but a sum of functions of one variable each
+    check("MomentGeneratingFunction(TransformedDistribution(x^2+y,"
+        + "{Distributed(x,NormalDistribution(0,1)),Distributed(y,ExponentialDistribution(2))}),t)", //
+        "Sqrt(2)/(Sqrt(1/2-t)*(2-t))");
+  }
+
+  @Test
+  public void testGeneratingFunctionsAtZero() {
+    // the closed form (E^(3*t)-E^t)/(2*t) has a removable singularity
+    check("Map(#[UniformDistribution({1,3}),0]&,{MomentGeneratingFunction,"
+        + "CharacteristicFunction,CentralMomentGeneratingFunction,CumulantGeneratingFunction})", //
+        "{1,1,1,0}");
+    check("FactorialMomentGeneratingFunction(UniformDistribution({1,3}),1)", //
+        "1");
+    check("CharacteristicFunction(UniformDistribution({1,3}),0.0)", //
+        "1.0");
+  }
+
+  @Test
+  public void testGeneratingFunctionsOfTriangularAndCauchy() {
+    check("MomentGeneratingFunction(TriangularDistribution({-1,1}),t)", //
+        "(E^(-t/2)-E^(t/2))^2/t^2");
+    check("MomentGeneratingFunction(TriangularDistribution({0,3},1),t)", //
+        "(2-3*E^t+E^(3*t))/(3*t^2)");
+    check("{MomentGeneratingFunction(CauchyDistribution(0,1),0),"
+        + "CharacteristicFunction(CauchyDistribution(0,1),t)}", //
+        "{Indeterminate,E^(-Abs(t))}");
+  }
+
+  @Test
+  public void testNegativeBinomialGeneratingFunctions() {
+    check("MomentGeneratingFunction(NegativeBinomialDistribution(n,p),t)", //
+        "(p/(1+E^t*(-1+p)))^n");
+    check("FactorialMomentGeneratingFunction(PascalDistribution(3,1/2),z)", //
+        "z^3/(8*(1-z/2)^3)");
+    // the derivative at 0 is the mean
+    check("{D(MomentGeneratingFunction(NegativeBinomialDistribution(3,2/5),t),t)/.t->0,"
+        + "Mean(NegativeBinomialDistribution(3,2/5))}", //
+        "{9/2,9/2}");
+  }
+
+  @Test
   public void testCentralMoment() {
     check("CentralMoment({a,b,c}, z)", //
         "1/3*((a+1/3*(-a-b-c))^z+(b+1/3*(-a-b-c))^z+(1/3*(-a-b-c)+c)^z)");

@@ -612,7 +612,7 @@ public class StatisticsDerivedDistributions {
   /**
    * <code>TransformedDistribution(expr, x \[Distributed] dist)</code> - the distribution of
    * <code>expr</code>. Only affine transformations which stay inside the same distribution family
-   * are evaluated.
+   * and sums of a list of independent random variables which do so are evaluated.
    */
   public static final class TransformedDistribution extends AbstractFunctionEvaluator {
 
@@ -622,8 +622,12 @@ public class StatisticsDerivedDistributions {
      */
     private static IExpr[] affine(IExpr expr, IExpr x, EvalEngine engine) {
       IExpr shift = engine.evaluate(F.subst(expr, F.Rule(x, F.C0)));
-      IExpr scale = engine.evaluate(F.Subtract(F.subst(expr, F.Rule(x, F.C1)), shift));
-      if (!shift.isFree(x) || !scale.isFree(x) || scale.isZero()) {
+      // expanded, so that 1/4*(1-m)+m/4 is 1/4
+      IExpr scale =
+          engine.evaluate(F.Expand(F.Subtract(F.subst(expr, F.Rule(x, F.C1)), shift)));
+      if (!shift.isFree(x) || !scale.isFree(x) || scale.isZero()
+          || TransformedDistributionMoments.isComplexValued(scale, engine)
+          || TransformedDistributionMoments.isComplexValued(shift, engine)) {
         return null;
       }
       // verify linearity
@@ -636,8 +640,12 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.isAST2() && ast.arg2().isAST(S.Distributed, 3)) {
-        IAST distributed = (IAST) ast.arg2();
+      if (ast.isAST2() && ast.arg2().isList() && ast.arg2().argSize() > 1) {
+        return TransformedDistributionMoments.closedFamily(ast, engine);
+      }
+      IExpr arg2 = ast.isAST2() && ast.arg2().isList1() ? ast.arg2().first() : ast.second();
+      if (ast.isAST2() && arg2.isAST(S.Distributed, 3)) {
+        IAST distributed = (IAST) arg2;
         IExpr x = distributed.arg1();
         IExpr distribution = distributed.arg2();
         if (!x.isSymbol() || !distribution.isAST()) {
@@ -651,9 +659,13 @@ public class StatisticsDerivedDistributions {
         IExpr shift = affine[1];
         IAST dist = (IAST) distribution;
         if (dist.isAST(S.NormalDistribution, 3)) {
-          // NormalDistribution(scale*m + shift, Abs(scale)*s)
+          // NormalDistribution(scale*m + shift, Abs(scale)*s) with the assumption s > 0 of the
+          // distribution, so that (x-m)/s has the standard deviation 1
+          IExpr s = dist.arg2();
+          IExpr deviation = F.Times(F.Abs(scale), s);
           return F.NormalDistribution(F.Plus(F.Times(scale, dist.arg1()), shift),
-              F.Times(F.Abs(scale), dist.arg2()));
+              s.isNumericFunction(true) ? deviation
+                  : engine.evaluate(F.Refine(deviation, F.Greater(s, F.C0))));
         }
         if (dist.isAST(S.UniformDistribution, 2) && dist.arg1().isList2()) {
           IAST minMax = (IAST) dist.arg1();

@@ -1034,6 +1034,10 @@ public class DateTimeTest extends ExprEvaluatorTestCase {
         + "{\"Year\", \"Month\", \"Day\", \"DayOfYear\"})", "{1899,12,27,361}");
     check("DateString(DateObject({1900, 1, 8}, \"Day\", \"Julian\"), {\"Year\", \"-\", \"ISOYearDay\"})",
         "1900-008");
+    // the year and the day of one calendar
+    check("DateString(DateObject({1850, 12, 24}, \"Day\", \"Julian\"), {\"ISOYear\", \"-\", \"ISOYearDay\"})",
+        "1850-358");
+    check("DateString(DateObject({1850, 12, 24}, \"Day\", \"Julian\"), \"ISODate\")", "1850-12-24");
     check("JulianDate(DateObject({1, 1, 1}, \"Day\", \"Julian\"))//InputForm", "1721423.5`");
     check("DateObject({-4713, 1, 1}, \"Day\", \"Julian\")", "DateObject({-4713,1,1},Day,Julian)");
     check("CalendarConvert(DateObject({-4713, 1, 1}, \"Day\", \"Julian\"), \"Gregorian\")",

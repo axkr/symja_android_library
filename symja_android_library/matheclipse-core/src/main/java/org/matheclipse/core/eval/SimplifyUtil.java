@@ -15,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.Algebra;
 import org.matheclipse.core.builtin.AssumptionFunctions;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.exception.LimitException;
@@ -2916,12 +2917,6 @@ public class SimplifyUtil extends VisitorExpr {
     return expr.has(x -> x.isPlus(), true);
   }
 
-  /** Test if <code>term</code> has a radical of a rational number as a factor. */
-  private static boolean hasRadicalFactor(IExpr term) {
-    return term.isTimes() ? ((IAST) term).exists(IExpr::isRationalRadical)
-        : term.isRationalRadical();
-  }
-
   /**
    * Offer a factored form of <code>input</code>. On a complexity tie it wins over an exact
    * polynomial product without radicals or denominators whose numeric content it changes,
@@ -3354,10 +3349,14 @@ public class SimplifyUtil extends VisitorExpr {
         // Maybe restricting factoring to smaller expressions is necessary here
         if (ctx.util.fFullSimplify && ctx.expandAllCounter < 50) {
           offerFactored(ctx.expr, ctx.util.eval(F.Factor(ctx.expr)), ctx.result);
-        } else if (ctx.expandAllCounter < 50 && ctx.expr.isPlus()
-            && ((IAST) ctx.expr).forAll(SimplifyUtil::hasRadicalFactor)) {
-          // the square free factorization doesn't combine Sqrt(5/3)*x+Sqrt(3/5)*y
-          ctx.result.checkLess(ctx.util.eval(F.Factor(ctx.expr)));
+        } else if (ctx.expandAllCounter < 50 && ctx.expr.isPlus()) {
+          // the square free factorization doesn't combine Sqrt(5/3)*x+Sqrt(3/5)*y, and a full
+          // factorization takes long for high degrees
+          IExpr combined =
+              Algebra.Factor.commonPrimeRadicals((IAST) ctx.expr, ctx.util.fEngine);
+          if (combined.isPresent()) {
+            ctx.result.checkLess(combined);
+          }
         }
         if (ctx.expandAllCounter < Config.MAX_SIMPLIFY_FACTOR_LEAFCOUNT) {
           offerFactored(ctx.expr, ctx.util.eval(F.FactorSquareFree(ctx.expr)), ctx.result);

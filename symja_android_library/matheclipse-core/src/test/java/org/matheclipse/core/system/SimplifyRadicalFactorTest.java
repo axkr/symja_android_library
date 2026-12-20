@@ -177,6 +177,33 @@ public class SimplifyRadicalFactorTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testFactorMultiplesOfOneRadical() {
+    // the polynomial is factored after the radicals are combined
+    check("Factor(Sqrt(3/5)*(x^2-9)+Sqrt(5/3)*(x^2-9))", //
+        "(8*(-3+x)*(3+x))/Sqrt(15)");
+    check("FactorList(Sqrt(3/5)*(x^2-9)+Sqrt(5/3)*(x^2-9))", //
+        "{{8,1},{15,-1},{Sqrt(3),1},{Sqrt(5),1},{-3+x,1},{3+x,1}}");
+    check("Factor(Sqrt(3/5)*(x^2+9)+Sqrt(5/3)*(x^2+9))", //
+        "(8*(9+x^2))/Sqrt(15)");
+  }
+
+  @Test
+  public void testTogetherRadicalFractions() {
+    check("Together(Sqrt(3/5)*(1/Pi+1/E)+Sqrt(5/3)*(1/Pi+1/E))", //
+        "(8*(E+Pi))/(Sqrt(15)*E*Pi)");
+    // the same form for a sum, a product and the result itself
+    check("{Sqrt(7)/y+Sqrt(7)*x, (Sqrt(7)+Sqrt(7)*x*y)/y, (Sqrt(7)*(1+x*y))/y}//Together", //
+        "{(Sqrt(7)*(1+x*y))/y,(Sqrt(7)*(1+x*y))/y,(Sqrt(7)*(1+x*y))/y}");
+  }
+
+  @Test
+  public void testSimplifyRadicalHighDegree() {
+    // the common radical is taken out without a factorization of the polynomial
+    check("TimeConstrained(Simplify(Sqrt(3)*x^210+Sqrt(3)*x^101*y^77+5*Sqrt(3)*y^209), 5)", //
+        "Sqrt(3)*(x^210+x^101*y^77+5*y^209)");
+  }
+
+  @Test
   public void testRadicalsOfPrimes() {
     check("Factor(Sqrt(5)*x+Sqrt(10))", //
         "Sqrt(5)*(Sqrt(2)+x)");

@@ -4527,6 +4527,25 @@ public class SolveTest extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSolveIntegersFactorWithConstant() {
+    // u*Log(3)-Log(81) has the root 4
+    check("Solve((u*Log(3)-Log(81))*(v+2)==0, {u,v}, Integers)", //
+        "Solve((2+v)*(u*Log(3)-Log(81))==0,{u,v},Integers)");
+    check("Reduce((u*Log(3)-Log(81))*v==0&&v>1, {u,v}, Integers)", //
+        "Reduce(v*(u*Log(3)-Log(81))==0&&v>1,{u,v},Integers)");
+    check("Solve((2*u^2+5)*(v+2)==0, {u,v}, Integers)", //
+        "{{v->-2}}");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testSolveIntegersFactorTimeLimit() {
+    // the factorization is given up after a few seconds
+    check("TimeConstrained(Solve((u^420-3^420)*(v+1)==0, {u,v}, Integers)//Head, 20)", //
+        "Solve");
+  }
+
+  @Test
   public void testSolveIntegersLinearFactors() {
     // two lines, each with its own parameter
     check("Solve(x^2-9*y^2==0, {x,y}, Integers)", //

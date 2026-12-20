@@ -3201,6 +3201,9 @@ public class StatisticsFunctions {
         }
 
         IAST dist = (IAST) arg1;
+        if (TransformedDistributionMoments.isTransformed(dist)) {
+          return standardizedMoment(dist, 4, engine);
+        }
         if (dist.head().isSymbol()) {
           ISymbol head = (ISymbol) dist.head();
           if (dist.head().isSymbol()) {
@@ -3400,7 +3403,7 @@ public class StatisticsFunctions {
           return getDistribution(arg1).mean((IAST) arg1);
         }
         if (arg1.isAST(S.TransformedDistribution, 3)) {
-          return transformedDistributionMoment(arg1, false, engine);
+          return TransformedDistributionMoments.mean(arg1, engine);
         }
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
@@ -3422,30 +3425,18 @@ public class StatisticsFunctions {
 
 
   /**
-   * The mean or the variance of <code>TransformedDistribution(expr, x \[Distributed] dist)</code>
-   * of one random variable <code>x</code>, as expectations over <code>dist</code>.
+   * <code>CentralMoment(dist, r) / Variance(dist)^(r/2)</code> of a transformed distribution: the
+   * skewness for <code>r == 3</code> and the kurtosis for <code>r == 4</code>.
    *
-   * @return {@link F#NIL} if <code>transformed</code> has another form or an expectation stays
-   *         unevaluated
+   * @return {@link F#NIL} if a moment stays unevaluated
    */
-  static @AllowNIL IExpr transformedDistributionMoment(IExpr transformed, boolean variance,
-      EvalEngine engine) {
-    if (!transformed.isAST(S.TransformedDistribution, 3)
-        || !transformed.second().isAST(S.Distributed, 3)
-        || !transformed.second().first().isSymbol()) {
+  private static @AllowNIL IExpr standardizedMoment(IExpr transformed, int r, EvalEngine engine) {
+    IExpr variance = TransformedDistributionMoments.variance(transformed, engine);
+    if (variance.isNIL()) {
       return F.NIL;
     }
-    IExpr expr = transformed.first();
-    IExpr distributed = transformed.second();
-    IExpr mean = engine.evaluate(F.Expectation(expr, distributed));
-    if (!mean.isFree(S.Expectation)) {
-      return F.NIL;
-    }
-    if (!variance) {
-      return mean;
-    }
-    IExpr value = engine.evaluate(F.Expectation(F.Sqr(F.Subtract(expr, mean)), distributed));
-    return value.isFree(S.Expectation) ? value : F.NIL;
+    IExpr moment = TransformedDistributionMoments.centralMoment(transformed, F.ZZ(r), engine);
+    return moment.isPresent() ? F.Divide(moment, F.Power(variance, F.QQ(r, 2))) : F.NIL;
   }
 
   /**
@@ -5983,6 +5974,9 @@ public class StatisticsFunctions {
       }
       if (arg1.isAST()) {
         IAST dist = (IAST) arg1;
+        if (TransformedDistributionMoments.isTransformed(dist)) {
+          return standardizedMoment(dist, 3, engine);
+        }
         IStatistics distribution = dist.headInstanceOf(IStatistics.class);
         if (distribution != null) {
           return distribution.skewness(dist);
@@ -6149,7 +6143,7 @@ public class StatisticsFunctions {
         }
         return standardDeviation(arg1);
       } else if (arg1.isAST(S.TransformedDistribution, 3)) {
-        IExpr variance = transformedDistributionMoment(arg1, true, engine);
+        IExpr variance = TransformedDistributionMoments.variance(arg1, engine);
         return variance.isPresent() ? F.Sqrt(variance) : F.NIL;
       } else if (arg1.isNumber()) {
         // Rectangular array expected at position `1` in `2`.
@@ -6530,7 +6524,7 @@ public class StatisticsFunctions {
           });
 
         } else if (arg1.isAST(S.TransformedDistribution, 3)) {
-          return transformedDistributionMoment(arg1, true, engine);
+          return TransformedDistributionMoments.variance(arg1, engine);
         } else if (arg1.isAST()) {
           IAST dist = (IAST) arg1;
           IStatistics distribution = dist.headInstanceOf(IStatistics.class);

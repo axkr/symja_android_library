@@ -149,6 +149,8 @@ public final class ClosedFormDistributions {
     Template median;
     Template variance;
     Template skewness;
+    /** The probability generating function <code>E(x^X)</code> of a discrete distribution. */
+    Template generatingFunction;
 
     Formulas(int minArgs, int maxArgs) {
       this.minArgs = minArgs;
@@ -213,6 +215,11 @@ public final class ClosedFormDistributions {
 
     Formulas skewness(String s) {
       skewness = new Template(s);
+      return this;
+    }
+
+    Formulas generatingFunction(String s) {
+      generatingFunction = new Template(s);
       return this;
     }
   }
@@ -642,7 +649,8 @@ public final class ClosedFormDistributions {
    * A discrete distribution from its formulas. Its <code>InverseCDF</code> adds the probabilities
    * from the lowest value of the support on, for numeric parameters and probabilities.
    */
-  private static final class Discrete extends FormulaDistribution implements IIntegerDistribution {
+  private static final class Discrete extends FormulaDistribution implements IIntegerDistribution,
+      org.matheclipse.core.interfaces.statistics.IGeneratingFunction {
     /** The lowest value of the support, from the parameters. */
     private final Function<double[], Long> lowest;
     private final LogProbability logProbability;
@@ -655,6 +663,14 @@ public final class ClosedFormDistributions {
       this.lowest = lowest;
       this.logProbability = logProbability;
       this.tailRatio = tailRatio;
+    }
+
+    @Override
+    public @AllowNIL IExpr pgf(IAST dist, IExpr z, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      return formulas.generatingFunction == null || p == null || checkParameters(dist).isNIL()
+          ? F.NIL
+          : formulas.generatingFunction.instantiate(p, z);
     }
 
     @Override
@@ -770,7 +786,7 @@ public final class ClosedFormDistributions {
         .pdf("Piecewise({{Binomial(x+#1-1,#1-1)*#2^#1*(1-#2)^x,x>=0}},0)")
         .cdf("Piecewise({{BetaRegularized(#2,#1,1+Floor(x)),x>=0}},0)")
         .mean("#1*(1-#2)/#2").variance("#1*(1-#2)/#2^2")
-        .skewness("(2-#2)/Sqrt(#1*(1-#2))");
+        .skewness("(2-#2)/Sqrt(#1*(1-#2))").generatingFunction("(#2/(1-(1-#2)*x))^#1");
   }
 
   /** <code>PascalDistribution(n, p)</code>: the trials up to the n-th success. */
@@ -778,7 +794,8 @@ public final class ClosedFormDistributions {
     return new Formulas(2, 2).assumptions("#1>0&&Element(#1,Integers)&&0<#2<=1")
         .pdf("Piecewise({{Binomial(x-1,#1-1)*#2^#1*(1-#2)^(x-#1),x>=#1}},0)")
         .cdf("Piecewise({{BetaRegularized(#2,#1,1-#1+Floor(x)),x>=#1}},0)")
-        .mean("#1/#2").variance("#1*(1-#2)/#2^2").skewness("(2-#2)/Sqrt(#1*(1-#2))");
+        .mean("#1/#2").variance("#1*(1-#2)/#2^2").skewness("(2-#2)/Sqrt(#1*(1-#2))")
+        .generatingFunction("(#2*x/(1-(1-#2)*x))^#1");
   }
 
   /**

@@ -7746,15 +7746,10 @@ public final class NumberTheory {
       if (!eVar.isSize(1) && !hasOption) {
         // a multivariate polynomial is square-free if no non-constant factor of its square-free
         // factorization has a multiplicity above 1
-        IExpr factors = S.FactorSquareFreeList.of(engine, ast.arg1());
-        if (factors.isListOfLists()) {
-          for (IExpr factor : (IAST) factors) {
-            if (factor.argSize() == 2 && !factor.first().isNumber()
-                && !factor.second().isOne()) {
-              return S.False;
-            }
-          }
-          return S.True;
+        IAST factors = Algebra.squareFreeFactors(ast.arg1(), engine);
+        if (factors.isPresent() && factors.forAll(factor -> factor.second().isPositive())) {
+          return F.booleSymbol(factors
+              .forAll(factor -> factor.first().isNumber() || factor.second().isOne()));
         }
       }
       if (!eVar.isSize(1)) {

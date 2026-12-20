@@ -758,7 +758,7 @@ public class ControlSystems {
     }
     // square-free factors give the multiplicities; inexact coefficients are solved as they are
     IExpr factors = p.has(x -> x.isInexactNumber(), false) ? F.list(F.list(p, F.C1))
-        : engine.evaluate(F.FactorSquareFreeList(p));
+        : Algebra.squareFreeFactors(p, engine);
     if (!factors.isList()) {
       return null;
     }

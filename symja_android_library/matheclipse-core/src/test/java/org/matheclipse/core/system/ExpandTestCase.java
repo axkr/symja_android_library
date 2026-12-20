@@ -115,6 +115,11 @@ public class ExpandTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testExpandAll() {
+    // the denominators of the new products aren't multiplied out
+    check("ExpandAll((1+x)^(-2)*(1/a+y))", //
+        "1/(a*(1+2*x+x^2))+y/(1+2*x+x^2)");
+    check("ExpandAll(1/(a*(1+x)^2))", //
+        "1/(a+2*a*x+a*x^2)");
     // IExpr[] temp=
     // Apart.getFractionalPartsTimes(F.Times(F.Plus(F.c,F.b),F.Power(F.a,F.CN1),F.b),
     // true);

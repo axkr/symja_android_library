@@ -2792,6 +2792,48 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testOrthogonalMatrixOfRoundedEntries() {
+    // the products of the rows differ from 0 and 1 by some units in the last place
+    check("With({q=First(QRDecomposition(N({{3,5},{-1,-2}})))},"
+        + "{OrthogonalMatrixQ(q),UnitaryMatrixQ(q)})", //
+        "{True,True}");
+    check("OrthogonalMatrixQ(N(Orthogonalize({{3,5,1},{-1,-2,2},{1,1,1}})))", //
+        "True");
+    check("UnitaryMatrixQ(Orthogonalize({{1.0-2.9*I,-3.4+3.6*I,-0.1-1.9*I},"
+        + "{2.6-3.0*I,-3.6+3.4*I,4.1+2.4*I},{-1.4+0.1*I,3.7-1.1*I,3.2-2.2*I}}))", //
+        "True");
+    check("{OrthogonalMatrixQ({{1.0,10^-8},{0.0,1.0}}),UnitaryMatrixQ({{1.0,10^-8},{0.0,1.0}})}", //
+        "{False,False}");
+    // the tolerance is 2.2*10^-14
+    check("Table(OrthogonalMatrixQ({{1.0,10.0^-k},{0.0,1.0}}),{k,12,15})", //
+        "{False,False,True,True}");
+    check("Table(UnitaryMatrixQ({{1.0,10.0^-k},{0.0,1.0}}),{k,12,15})", //
+        "{False,False,True,True}");
+    // numbers with a higher precision have a smaller one
+    check("Map(#[N({{1,10^-20},{0,1}},30)]&,{OrthogonalMatrixQ,UnitaryMatrixQ})", //
+        "{False,False}");
+    check("{OrthogonalMatrixQ(N(RotationMatrix(1),50)),"
+        + "UnitaryMatrixQ(N({{1,I},{I,1}}/Sqrt(2),30))}", //
+        "{True,True}");
+  }
+
+  @Test
+  public void testSemidefiniteMatrixOfRoundedEntries() {
+    // two of the eigenvalues are 0, the numerical ones are rounding errors of either sign
+    check("m={{-4.5,2.77,2.75,-0.585},{1.4,-0.261,-3.99,0.428}};h=Transpose(m).m;"
+        + "{PositiveSemidefiniteMatrixQ(h),NegativeSemidefiniteMatrixQ(-h),IndefiniteMatrixQ(h)}", //
+        "{True,True,False}");
+    check("{PositiveSemidefiniteMatrixQ({{1.0,0.0},{0.0,-10^-8}}),"
+        + "PositiveSemidefiniteMatrixQ({{1,0},{0,-10^-17}})}", //
+        "{False,False}");
+    // the tolerance is relative to the largest eigenvalue, also for a diagonal matrix
+    check("Table(PositiveSemidefiniteMatrixQ({{1000.0,0.0},{0.0,-10.0^-k}}),{k,9,12})", //
+        "{False,False,True,True}");
+    check("Table(IndefiniteMatrixQ({{1.0,0.0},{0.0,-10.0^-k}}),{k,12,15})", //
+        "{True,True,False,False}");
+  }
+
+  @Test
   public void testOrthogonalMatrixQ() {
     // https://en.wikipedia.org/wiki/Orthogonal_matrix
     check(

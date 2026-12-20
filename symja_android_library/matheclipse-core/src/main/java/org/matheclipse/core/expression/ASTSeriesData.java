@@ -293,9 +293,12 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
               ASTSeriesData outerSeries =
                   seriesDataRecursive(outerFunc, y, u0, outerN, direction, engine);
 
-              if (isSeriesValue && (outerSeries == null || !outerSeries.isCoefficientsFree(y))) {
+              if (isSeriesValue && (outerSeries == null || !outerSeries.isCoefficientsFree(y)
+                  || !isAnalyticTerm(outerFunc)
+                      && !outerSeries.isCoefficientsFree(S.Derivative))) {
                 // a logarithmic singularity at the value of the infinite sum: the coefficients
-                // contain Log(y)
+                // contain Log(y); or a function like Abs(y), whose coefficients Abs'(0) have no
+                // value
                 return null;
               }
               if (outerSeries != null) {
@@ -327,10 +330,10 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     return null;
   }
 
-  /** Test if all coefficients are free of <code>y</code>. */
+  /** Test if all coefficients are free of <code>y</code>, also as the head of an expression. */
   private boolean isCoefficientsFree(IExpr y) {
     for (int i = minExponent(); i < truncateOrder(); i++) {
-      if (!coefficient(i).isFree(y)) {
+      if (!coefficient(i).isFree(y, true)) {
         return false;
       }
     }

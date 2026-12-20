@@ -398,4 +398,15 @@ public class IndexedProductSeriesTest extends ExprEvaluatorTestCase {
     check("Series(Sum(x^(2^k-5*k), {k,0,Infinity}), {x,0,9})", //
         "1/x^7+1/x^6+1/x^4+1/x^3+x+x^7+O(x)^10");
   }
+
+  @Test
+  public void testNonAnalyticFunctionOfInfiniteSum() {
+    // the infinite sum is expanded inside of a function without a power series
+    check("Series(Abs(Sum((k+1)!*x^k,{k,1,Infinity})),{x,0,2})", //
+        "Abs(2*x+6*x^2+O(x)^3)");
+    check("Series(Conjugate(Sum((k+1)!*x^k,{k,1,Infinity})),{x,0,2})", //
+        "Conjugate(2*x+6*x^2+O(x)^3)");
+    check("Series(Cos(Sum((k+1)!*x^k,{k,1,Infinity})),{x,0,3})", //
+        "1-2*x^2-12*x^3+O(x)^4");
+  }
 }

@@ -2715,7 +2715,8 @@ public class AlgebraUtil {
   /**
    * The square-free factors of an expression with their exponents, as
    * <code>{{content, 1}, {f1, e1}, ...}</code> with the factors in the canonical order. The numeric
-   * content is always the first entry, also where it is <code>1</code>.
+   * content is always the first entry, also where it is <code>1</code>. The coefficients of a factor
+   * with complex numbers are Gaussian integers without a common divisor.
    *
    * @return {@link F#NIL} if nothing polynomial could be factored
    */
@@ -2727,16 +2728,59 @@ public class AlgebraUtil {
       return F.NIL;
     }
     // in the order Sort gives the factors
+    IExpr constant = content[0];
     IASTAppendable unsorted = F.ListAlloc(factorMap.size());
     for (Map.Entry<IExpr, Long> entry : factorMap.entrySet()) {
-      unsorted.append(F.list(entry.getKey(), F.ZZ(entry.getValue())));
+      IExpr factor = entry.getKey();
+      IInteger exponent = F.ZZ(entry.getValue());
+      if (factor.isPlus() && !factor.isFree(x -> x.isComplex(), false)) {
+        IExpr primitive = primitiveGaussian((IAST) factor, eVar, engine);
+        if (primitive.isPresent()) {
+          constant = engine.evaluate(F.Times(constant, F.Power(primitive.first(), exponent)));
+          factor = primitive.second();
+        }
+      }
+      if (factor.isNumber()) {
+        constant = engine.evaluate(F.Times(constant, F.Power(factor, exponent)));
+      } else if (factor.isPower() && factor.exponent().isInteger()) {
+        // y^(-1) is the factor y with the exponent -1
+        unsorted.append(
+            F.list(factor.base(), ((IInteger) factor.exponent()).multiply(exponent)));
+      } else {
+        unsorted.append(F.list(factor, exponent));
+      }
     }
     IExpr sorted = S.Sort.of(engine, unsorted);
     IAST factors = sorted.isList() ? (IAST) sorted : unsorted;
     IASTAppendable result = F.ListAlloc(factors.argSize() + 1);
-    result.append(F.list(content[0], F.C1));
+    result.append(F.list(constant, F.C1));
     result.appendArgs(factors);
     return result;
+  }
+
+  /**
+   * The list <code>{c, p}</code> of a constant and a polynomial with coprime Gaussian integers as
+   * coefficients and the product <code>sum</code>.
+   *
+   * @return {@link F#NIL} if <code>sum</code> is no polynomial in the variables
+   */
+  private static @AllowNIL IExpr primitiveGaussian(IAST sum, VariablesSet eVar,
+      EvalEngine engine) {
+    JASConvert<Complex<BigRational>> jas = new JASConvert<Complex<BigRational>>(eVar.getVarList(),
+        new ComplexRing<BigRational>(BigRational.ZERO), TermOrderByName.INVLEX);
+    GenPolynomial<Complex<BigRational>> poly;
+    try {
+      poly = jas.expr2JAS(sum, false);
+    } catch (JASConversionException e) {
+      return F.NIL;
+    }
+    if (poly == null || poly.isZERO()) {
+      return F.NIL;
+    }
+    GenPolynomial<Complex<BigRational>> primitive = primitiveGaussian(poly);
+    Complex<BigRational> c =
+        poly.leadingBaseCoefficient().divide(primitive.leadingBaseCoefficient());
+    return F.list(toNumber(c), engine.evaluate(jas.complexPoly2Expr(primitive)));
   }
 
   /**
@@ -4787,6 +4831,319 @@ public class AlgebraUtil {
     return map.size() != 0;
   }
 
+  /** The time limit of a square-free factorization over the Gaussian rationals in milliseconds. */
+  private static final long GAUSSIAN_SQUARE_FREE_MILLIS = 2000;
+
+  /**
+   * Square-free factorization of a sum with complex numbers as coefficients. Only greatest common
+   * divisors are computed, the polynomial isn't factored. A polynomial without a multiple factor
+   * stays as it is.
+   */
+  private static boolean squareFreeGaussianLeaf(IAST plus, long multiplier, VariablesSet eVar,
+      Map<IExpr, Long> factorMap, boolean[] anyPolynomial, EvalEngine engine) {
+    ComplexRing<BigRational> cfac = new ComplexRing<BigRational>(BigRational.ZERO);
+    JASConvert<Complex<BigRational>> jas =
+        new JASConvert<Complex<BigRational>>(eVar.getVarList(), cfac, TermOrderByName.INVLEX);
+    GenPolynomial<Complex<BigRational>> poly;
+    try {
+      poly = jas.expr2JAS(plus, false);
+    } catch (JASConversionException e) {
+      poly = null;
+    }
+    if (poly == null || poly.length() <= 1) {
+      addSquareFreeFactor(factorMap, plus, multiplier);
+      return true;
+    }
+    final GenPolynomial<Complex<BigRational>> polynomial = poly;
+    final Map<IExpr, Long> factors = new LinkedHashMap<IExpr, Long>();
+    IExpr constant = isSquareFreeModular(polynomial) ? F.NIL
+        : TimeLimits.callOrNil(engine, () -> {
+          SortedMap<GenPolynomial<Complex<BigRational>>, Long> map =
+              SquarefreeFactory.<Complex<BigRational>>getImplementation(cfac)
+                  .squarefreeFactors(polynomial);
+          if (map.values().stream().allMatch(k -> k == 1L)) {
+            return F.NIL;
+          }
+          Complex<BigRational> lc = polynomial.leadingBaseCoefficient();
+          for (Map.Entry<GenPolynomial<Complex<BigRational>>, Long> entry : map.entrySet()) {
+            GenPolynomial<Complex<BigRational>> factor = entry.getKey();
+            if (factor.isConstant()) {
+              continue;
+            }
+            factor = primitiveGaussian(factor);
+            lc = lc.divide(factor.leadingBaseCoefficient().power(entry.getValue()));
+            factors.merge(engine.evaluate(jas.complexPoly2Expr(factor)), entry.getValue(),
+                Long::sum);
+          }
+          return toNumber(lc);
+        }, GAUSSIAN_SQUARE_FREE_MILLIS);
+    if (constant.isNIL()) {
+      anyPolynomial[0] = true;
+      addSquareFreeFactor(factorMap, plus, multiplier);
+      return true;
+    }
+    anyPolynomial[0] = true;
+    if (!constant.isOne()) {
+      addSquareFreeFactor(factorMap, constant, multiplier);
+    }
+    for (Map.Entry<IExpr, Long> entry : factors.entrySet()) {
+      addSquareFreeFactor(factorMap, entry.getKey(), entry.getValue() * multiplier);
+    }
+    return true;
+  }
+
+  /**
+   * The multiple of a polynomial with coprime Gaussian integers as coefficients whose leading
+   * coefficient has a positive real part and a non-negative imaginary part.
+   */
+  private static GenPolynomial<Complex<BigRational>> primitiveGaussian(
+      GenPolynomial<Complex<BigRational>> poly) {
+    java.math.BigInteger lcm = java.math.BigInteger.ONE;
+    for (Complex<BigRational> c : poly.getMap().values()) {
+      for (BigRational part : new BigRational[] {c.getRe(), c.getIm()}) {
+        java.math.BigInteger d = part.denominator();
+        lcm = lcm.divide(lcm.gcd(d)).multiply(d);
+      }
+    }
+    GenPolynomial<Complex<BigRational>> result = poly.multiply(
+        new Complex<BigRational>((ComplexRing<BigRational>) poly.ring.coFac, new BigRational(lcm)));
+    IExpr gcd = F.C0;
+    for (Complex<BigRational> c : result.getMap().values()) {
+      IExpr number = toNumber(c);
+      gcd = gcd.isZero() ? number : EvalEngine.get().evaluate(F.GCD(gcd, number));
+    }
+    if (gcd.isNumber() && !gcd.isZero()) {
+      INumber number = (INumber) gcd;
+      result = result.divide(new Complex<BigRational>((ComplexRing<BigRational>) poly.ring.coFac,
+          toBigRational(number.re()), toBigRational(number.im())));
+    }
+    Complex<BigRational> lc = result.leadingBaseCoefficient();
+    Complex<BigRational> i = ((ComplexRing<BigRational>) poly.ring.coFac).getIMAG();
+    for (int k = 0; k < 3 && (lc.getRe().signum() <= 0 || lc.getIm().signum() < 0); k++) {
+      result = result.multiply(i);
+      lc = result.leadingBaseCoefficient();
+    }
+    return result;
+  }
+
+  private static BigRational toBigRational(IReal number) {
+    IRational rational = (IRational) number;
+    return new BigRational(new edu.jas.arith.BigInteger(rational.toBigNumerator()),
+        new edu.jas.arith.BigInteger(rational.toBigDenominator()));
+  }
+
+  private static INumber toNumber(Complex<BigRational> c) {
+    return F.CC(F.fraction(c.getRe().numerator(), c.getRe().denominator()),
+        F.fraction(c.getIm().numerator(), c.getIm().denominator())).normalize();
+  }
+
+  /** A prime number with a square root of <code>-1</code>, <code>2^31-19</code>. */
+  private static final long GAUSSIAN_PRIME = 2147483629L;
+
+  /**
+   * A proof that a polynomial over the Gaussian rationals has no multiple factor: for each variable
+   * the image modulo a prime number with numbers in place of the other variables has the same
+   * degree and no common factor with its derivative.
+   *
+   * @return <code>false</code> if this isn't shown
+   */
+  private static boolean isSquareFreeModular(GenPolynomial<Complex<BigRational>> poly) {
+    final long p = GAUSSIAN_PRIME;
+    final java.math.BigInteger prime = java.math.BigInteger.valueOf(p);
+    final long imaginaryUnit = sqrtOfMinusOne(p);
+    final int n = poly.ring.nvar;
+    long[] values = new long[n];
+    for (int i = 0; i < n; i++) {
+      values[i] = (1_000_003L * (i + 3) + 17L * i * i) % p;
+    }
+    for (int v = 0; v < n; v++) {
+      long degree = poly.degree(v);
+      if (degree == 0) {
+        continue;
+      }
+      if (degree > Config.MAX_POLYNOMIAL_DEGREE || degree >= p) {
+        return false;
+      }
+      long[] image = new long[(int) degree + 1];
+      for (Map.Entry<ExpVector, Complex<BigRational>> term : poly.getMap().entrySet()) {
+        BigRational re = term.getValue().getRe();
+        BigRational im = term.getValue().getIm();
+        if (re.denominator().mod(prime).signum() == 0
+            || im.denominator().mod(prime).signum() == 0) {
+          return false;
+        }
+        long c = (modular(re, prime) + modular(im, prime) * imaginaryUnit) % p;
+        ExpVector e = term.getKey();
+        // the variable v of the method degree(v) has the index nvar-1-v of the exponents
+        for (int i = 0; i < n; i++) {
+          if (i != n - 1 - v) {
+            c = c * modPow(values[i], e.getVal(i), p) % p;
+          }
+        }
+        int k = (int) e.getVal(n - 1 - v);
+        image[k] = (image[k] + c) % p;
+      }
+      if (image[(int) degree] == 0L || !isCoprimeToDerivative(image, p)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static long modular(BigRational r, java.math.BigInteger prime) {
+    return r.numerator().multiply(r.denominator().modInverse(prime)).mod(prime).longValue();
+  }
+
+  private static long modPow(long base, long exponent, long p) {
+    long result = 1L;
+    long b = base % p;
+    for (long e = exponent; e > 0; e >>= 1) {
+      if ((e & 1L) == 1L) {
+        result = result * b % p;
+      }
+      b = b * b % p;
+    }
+    return result;
+  }
+
+  /** A square root of <code>-1</code> modulo a prime number <code>4*k+1</code>. */
+  private static long sqrtOfMinusOne(long p) {
+    for (long a = 2;; a++) {
+      long r = modPow(a, (p - 1) / 4, p);
+      if (r * r % p == p - 1) {
+        return r;
+      }
+    }
+  }
+
+  /** The greatest common divisor of <code>f</code> and <code>f'</code> modulo p is constant. */
+  private static boolean isCoprimeToDerivative(long[] f, long p) {
+    long[] a = f;
+    long[] b = new long[f.length - 1];
+    for (int i = 1; i < f.length; i++) {
+      b[i - 1] = f[i] * i % p;
+    }
+    int da = f.length - 1;
+    int db = degree(b, b.length - 1);
+    while (db > 0) {
+      long inverse = modPow(b[db], p - 2, p);
+      long[] r = a.clone();
+      for (int i = da; i >= db; i--) {
+        long q = r[i] * inverse % p;
+        if (q != 0L) {
+          for (int j = 0; j <= db; j++) {
+            r[i - db + j] = (r[i - db + j] + (p - q) * b[j]) % p;
+          }
+        }
+      }
+      a = b;
+      da = db;
+      b = r;
+      db = degree(r, db - 1);
+    }
+    // a constant remainder: 0 if the last divisor is a common factor
+    return db == 0;
+  }
+
+  private static int degree(long[] f, int start) {
+    int d = start;
+    while (d >= 0 && f[d] == 0L) {
+      d--;
+    }
+    return d;
+  }
+
+  /**
+   * Replace each power of a positive rational number with a fractional exponent by a power of a new
+   * symbol.
+   *
+   * @param backward receives the rules from the symbols to the radicals
+   * @return {@link F#NIL} if there is none
+   */
+  private static @AllowNIL IExpr maskRadicals(IExpr expr, IASTAppendable backward) {
+    Map<IExpr, IExpr> forward = new HashMap<IExpr, IExpr>();
+    return expr.replaceAll(x -> {
+      if (x.isRationalRadical() && x.base().isPositive()) {
+        return forward.computeIfAbsent(x, r -> {
+          IExpr dummy = F.Dummy("$r" + (forward.size() + 1));
+          backward.append(F.Rule(dummy, r));
+          return dummy;
+        });
+      }
+      return F.NIL;
+    });
+  }
+
+  /**
+   * Square-free factorization of a sum with the radicals of its coefficients as generators:
+   * <code>-4+2*x-4*Sqrt(2)*x-2*x^2+2*Sqrt(2)*x^2+x^3</code> is
+   * <code>(-2+x)*(2+2*Sqrt(2)*x+x^2)</code>. A sum which doesn't split stays as it is.
+   */
+  private static boolean squareFreeRadicalLeaf(IAST plus, IAST masked, IAST radicals,
+      long multiplier, VariablesSet eVar, Map<IExpr, Long> factorMap, IRational[] content,
+      boolean[] anyPolynomial, EvalEngine engine) {
+    IExpr common = commonPolynomialOfRadicals(masked, radicals, engine);
+    if (common.isPlus() && !common.equals(masked)) {
+      IExpr rest =
+          engine.evaluate(F.ReplaceAll(F.Expand(F.Cancel(F.Divide(masked, common))), radicals));
+      if (rest.isPlus() && rest.isFree(x -> x.isPower() && x.exponent().isNegative(), false)) {
+        return squareFreeLeaf((IAST) common, multiplier, eVar, factorMap, content, anyPolynomial,
+            engine)
+            & squareFreeLeaf((IAST) rest, multiplier, eVar, factorMap, content, anyPolynomial,
+                engine);
+      }
+    }
+    VariablesSet variables = new VariablesSet(eVar.getVarList());
+    for (IExpr rule : radicals) {
+      variables.add(rule.first());
+    }
+    Map<IExpr, Long> factors = new LinkedHashMap<IExpr, Long>();
+    IRational[] factor = new IRational[] {F.C1};
+    boolean[] polynomial = new boolean[] {false};
+    squareFreeLeaf(masked, 1L, variables, factors, factor, polynomial, engine);
+    if (!polynomial[0]) {
+      addSquareFreeFactor(factorMap, plus, multiplier);
+      return true;
+    }
+    anyPolynomial[0] = true;
+    if (factors.size() == 1 && factors.values().iterator().next() == 1L) {
+      addSquareFreeFactor(factorMap, plus, multiplier);
+      return true;
+    }
+    content[0] = content[0].multiply(signedPower(factor[0], multiplier));
+    for (Map.Entry<IExpr, Long> entry : factors.entrySet()) {
+      addSquareFreeFactor(factorMap, engine.evaluate(F.ReplaceAll(entry.getKey(), radicals)),
+          entry.getValue() * multiplier);
+    }
+    return true;
+  }
+
+  /**
+   * The greatest common divisor of the polynomials with rational coefficients which are the factors
+   * of the different products of radicals in <code>masked</code>.
+   */
+  private static IExpr commonPolynomialOfRadicals(IAST masked, IAST radicals, EvalEngine engine) {
+    Map<IExpr, IASTAppendable> parts = new LinkedHashMap<IExpr, IASTAppendable>();
+    for (IExpr term : masked) {
+      IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+      IASTAppendable radical = F.TimesAlloc(2);
+      IASTAppendable polynomial = F.TimesAlloc(factors.argSize());
+      for (IExpr factor : factors) {
+        (radicals.exists(rule -> !factor.isFree(rule.first())) ? radical : polynomial)
+            .append(factor);
+      }
+      parts.computeIfAbsent(radical, key -> F.PlusAlloc(4)).append(polynomial.oneIdentity1());
+    }
+    IExpr gcd = F.C0;
+    for (IASTAppendable part : parts.values()) {
+      gcd = engine.evaluate(F.PolynomialGCD(gcd, part.oneIdentity0()));
+      if (!gcd.isPlus() && !gcd.isTimes() && !gcd.isPower() && !gcd.isSymbol()) {
+        return F.C1;
+      }
+    }
+    return gcd;
+  }
+
   /**
    * Compute the square-free factorization of a single polynomial (a {@link S#Plus} expression) with
    * JAS, normalize each factor to a positive leading coefficient and accumulate the result into
@@ -4815,6 +5172,17 @@ public class AlgebraUtil {
         } catch (JASConversionException e2) {
           polyRat = null;
         }
+      }
+    }
+    if (polyRat == null) {
+      if (!plus.isFree(x -> x.isComplex(), false)) {
+        return squareFreeGaussianLeaf(plus, multiplier, eVar, factorMap, anyPolynomial, engine);
+      }
+      IASTAppendable radicals = F.ListAlloc(4);
+      IExpr masked = maskRadicals(plus, radicals);
+      if (masked.isPlus()) {
+        return squareFreeRadicalLeaf(plus, (IAST) masked, radicals, multiplier, eVar, factorMap,
+            content, anyPolynomial, engine);
       }
     }
     if (polyRat == null || polyRat.length() <= 1) {

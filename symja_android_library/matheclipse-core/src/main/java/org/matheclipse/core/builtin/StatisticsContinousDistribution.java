@@ -617,9 +617,14 @@ public class StatisticsContinousDistribution {
       implements ICDF, IContinuousDistribution, IPDF, IStatistics, IRandomVariate, ICentralMoment,
       IGeneratingFunction {
 
+    /** The moment generating function of the Cauchy distribution doesn't exist. */
+    @Override
+    public @AllowNIL IExpr mgf(IAST dist, IExpr t, EvalEngine engine) {
+      return dist.isAST0() || dist.isAST2() ? S.Indeterminate : F.NIL;
+    }
+
     @Override
     public @AllowNIL IExpr cf(IAST dist, IExpr t, EvalEngine engine) {
-      // the moment generating function of the Cauchy distribution does not exist
       if (dist.isAST0()) {
         // E^(-Abs(t))
         return F.Exp(F.Negate(F.Abs(t)));
@@ -1181,7 +1186,27 @@ public class StatisticsContinousDistribution {
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
   private static final class ErlangDistribution extends AbstractEvaluator implements ICDF,
-      IContinuousDistribution, IPDF, IStatistics, IGeneratingFunction, IRandomVariate {
+      ICentralMoment, IContinuousDistribution, IPDF, IStatistics, IGeneratingFunction,
+      IRandomVariate {
+
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr m, EvalEngine engine) {
+      if (dist.isAST2()) {
+        // ErlangDistribution(n, rate) is GammaDistribution(n, 1/rate)
+        return F.CentralMoment(
+            F.GammaDistribution(dist.arg1(), F.Power(dist.arg2(), F.CN1)), m);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      if (dist.isAST2()) {
+        // 3+6/n
+        return F.Plus(F.C3, F.Divide(F.C6, dist.arg1()));
+      }
+      return F.NIL;
+    }
 
     @Override
     public @AllowNIL IExpr randomVariate(Random random, IAST dist, int size) {
@@ -3051,8 +3076,25 @@ public class StatisticsContinousDistribution {
    * <a href="PDF.md">PDF</a>, <a href="Quantile.md">Quantile</a>,
    * <a href="StandardDeviation.md">StandardDeviation</a>, <a href="Variance.md">Variance</a>
    */
-  private static final class GumbelDistribution extends AbstractEvaluator implements ICDF,
-      IContinuousDistribution, IPDF, IStatistics, IRandomVariate, IGeneratingFunction {
+  private static final class GumbelDistribution extends AbstractEvaluator
+      implements ICDF, ICentralMoment, IContinuousDistribution, IPDF, IStatistics, IRandomVariate,
+      IGeneratingFunction {
+
+    /** Only the order 4 has a closed form here, the other ones are expectations. */
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr m, EvalEngine engine) {
+      if (m.toIntDefault() == 4 && (dist.isAST0() || dist.isAST2())) {
+        // 3/20*b^4*Pi^4
+        IExpr b = dist.isAST2() ? dist.arg2() : F.C1;
+        return F.Times(F.QQ(3, 20), F.Power(b, F.C4), F.Power(S.Pi, F.C4));
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      return dist.isAST0() || dist.isAST2() ? F.QQ(27, 5) : F.NIL;
+    }
 
     @Override
     public @AllowNIL IExpr mgf(IAST dist, IExpr t, EvalEngine engine) {
@@ -7574,7 +7616,32 @@ public class StatisticsContinousDistribution {
    * <code>TriangularDistribution({min, max}, c)</code> - the triangular distribution.
    */
   private static final class TriangularDistribution extends AbstractEvaluator
-      implements ICDF, IContinuousDistribution, IPDF, IStatistics {
+      implements ICDF, IContinuousDistribution, IGeneratingFunction, IPDF, IStatistics {
+
+    @Override
+    public @AllowNIL IExpr mgf(IAST dist, IExpr t, EvalEngine engine) {
+      IExpr[] p = parameters(dist);
+      if (p == null) {
+        return F.NIL;
+      }
+      IExpr a = p[0];
+      IExpr b = p[1];
+      IExpr c = p[2];
+      if (isSymmetric(dist)) {
+        // 4*(E^(a*t/2)-E^(b*t/2))^2/((b-a)^2*t^2)
+        return F.Divide(
+            F.Times(F.C4,
+                F.Sqr(F.Subtract(F.Exp(F.Times(F.C1D2, a, t)), F.Exp(F.Times(F.C1D2, b, t))))),
+            F.Times(F.Sqr(F.Subtract(b, a)), F.Sqr(t)));
+      }
+      // 2*((b-c)*E^(a*t)-(b-a)*E^(c*t)+(c-a)*E^(b*t))/((b-a)*(c-a)*(b-c)*t^2)
+      return F.Divide(
+          F.Times(F.C2,
+              F.Plus(F.Times(F.Subtract(b, c), F.Exp(F.Times(a, t))),
+                  F.Times(F.Subtract(a, b), F.Exp(F.Times(c, t))),
+                  F.Times(F.Subtract(c, a), F.Exp(F.Times(b, t))))),
+          F.Times(F.Subtract(b, a), F.Subtract(c, a), F.Subtract(b, c), F.Sqr(t)));
+    }
 
     /** <code>{min, max, mode}</code> or <code>null</code> if the arguments don't match. */
     private static IExpr[] parameters(IAST dist) {

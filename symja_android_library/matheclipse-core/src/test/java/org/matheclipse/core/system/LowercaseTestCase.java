@@ -10105,6 +10105,46 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testFactorSquareFreeList() {
+    // an expression which stays as it is also has the form of a list of pairs
+    check("{FactorSquareFreeList(Sqrt(3)*x+5),FactorSquareFreeList(x^n+2),"
+        + "FactorSquareFreeList(Sin(x)+x)}", //
+        "{{{1,1},{5+Sqrt(3)*x,1}},{{1,1},{2+x^n,1}},{{1,1},{x+Sin(x),1}}}");
+    // Gaussian integers are coefficients
+    check("FactorSquareFreeList(Expand((x+I)^2*(x-3)))", //
+        "{{1,1},{-3+x,1},{I+x,2}}");
+    check("FactorSquareFreeList(5*I*x)", //
+        "{{I*5,1},{x,1}}");
+    check("FactorSquareFree(Expand((x+I)^2*(x-3)))", //
+        "(-3+x)*(I+x)^2");
+    // no square: no constant is taken out
+    check("FactorSquareFree(-I*41*a-41*b)", //
+        "-I*41*a-41*b");
+    check("FactorSquareFreeList((-4-2*I)+(-4+4*I)*x)", //
+        "{{I*2,1},{-1+I*2+(2+I*2)*x,1}}");
+    // the factors of a written-out product are kept apart
+    check("FactorSquareFree((x+I)^2*(y+2)^2*(x-1))", //
+        "(-1+x)*(I+x)^2*(2+y)^2");
+    check("{FactorSquareFree(I*(x-3)*(x+1)^2),FactorSquareFreeList(I*(x-3)*(x+1)^2)}", //
+        "{I*(-3+x)*(1+x)^2,{{I,1},{-3+x,1},{1+x,2}}}");
+    // without a complete factorization over the Gaussian rationals
+    check("TimeConstrained(FactorSquareFree((x+y+I)^6*(y+2*I*z)^5*(x-y)^4*(z+I*x+w)^5),5)", //
+        "(x-y)^4*(I+x+y)^6*(y+I*2*z)^5*(w+I*x+z)^5");
+    check("TimeConstrained({Simplify(x^60+I*x^37+3),"
+        + "FactorSquareFree(Expand((x^12+I*x^7+3)^2*(x^5-I)^3))},5)", //
+        "{3+I*x^37+x^60,(-I+x^5)^3*(3+I*x^7+x^12)^2}");
+    // functions are generators, a denominator has negative exponents
+    check("{FactorSquareFreeList(1+2*Sin(x)+Sin(x)^2),FactorSquareFreeList(1+x/y),"
+        + "FactorSquareFreeList(5+2.5*x)}", //
+        "{{{1,1},{1+Sin(x),2}},{{1,1},{y,-1},{x+y,1}},{{2.5,1},{2.0+x,1}}}");
+    // the radicals are generators, too
+    check("FactorSquareFree(Expand((x+Sqrt(2))^2*(x-2)))", //
+        "(-2+x)*(2+2*Sqrt(2)*x+x^2)");
+    // no factorization is no proof
+    check("{SquareFreeQ((Sqrt(3)*x+y)^2),SquareFreeQ((x^a+y)^2),SquareFreeQ(Sin(x)*y^2),"
+        + "SquareFreeQ(Sqrt(3)*x+y)}", //
+        "{False,False,False,True}");
+    check("TransferFunctionPoles(TransferFunctionModel(1/(s^2+2*Sqrt(2)*s+2),s))", //
+        "{{{-Sqrt(2),-Sqrt(2)}}}");
     // the unit of a monomial was lost, which made -t^2 look like a square
     check("FactorSquareFreeList(-t^2)", //
         "{{-1,1},{t,2}}");
@@ -10116,7 +10156,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{{-1,1},{1+x,2}}");
     // bug endless loop ?
     check("FactorSquareFreeList(x^2147483647)", //
-        "{{x,2147483647}}");
+        "{{1,1},{x,2147483647}}");
     check("FactorSquareFreeList(42)", //
         "{{42,1}}");
     check("FactorSquareFreeList(x)", //

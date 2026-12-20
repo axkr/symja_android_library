@@ -2586,27 +2586,85 @@ public class Algebra {
         }
         return F.NIL;
       }).orElse(arg1);
+      IExpr combined = F.NIL;
       if (arg1.isPlus()) {
         masked = engine.evaluate(masked);
         if (!masked.isPlus()) {
           // all terms are multiples of the same radical: Sqrt(2/3)+Sqrt(3/2) is 5/Sqrt(6)
-          return engine.evaluate(F.ReplaceAll(masked, backward));
+          combined = engine.evaluate(F.ReplaceAll(masked, backward));
         }
       }
       if (onlyMultiples) {
-        return F.NIL;
+        return combined;
       }
       IExpr factored = engine.evaluate(
           trig ? F.binaryAST2(S.Factor, masked, F.Rule(S.Trig, S.True)) : F.Factor(masked));
       if (factored.isAST(S.Factor) || factored.equals(masked)) {
-        return F.NIL;
+        return combined;
       }
       // a unit taken out of an irreducible polynomial is no factorization: x^2+2*I*Sqrt(2)*x-2
       // stays as it is
       if (arg1.isPlus() && !splits(factored)) {
-        return F.NIL;
+        return combined;
       }
       return engine.evaluate(F.ReplaceAll(factored, backward));
+    }
+
+    /**
+     * Take the roots of prime numbers which all terms of <code>sum</code> share and the rational
+     * content out of it, without factoring the rest: <code>Sqrt(5/3)*x+Sqrt(3/5)*y</code> is
+     * <code>(5*x+3*y)/Sqrt(15)</code>.
+     *
+     * @return {@link F#NIL} if the terms don't share a root
+     */
+    public static @AllowNIL IExpr commonPrimeRadicals(IAST sum, EvalEngine engine) {
+      java.util.Map<IExpr, IExpr> common = null;
+      java.util.List<java.util.Map<IExpr, IExpr>> roots = new ArrayList<java.util.Map<IExpr, IExpr>>();
+      java.util.List<IASTAppendable> rests = new ArrayList<IASTAppendable>();
+      for (IExpr term : sum) {
+        java.util.Map<IExpr, IExpr> exponents = new java.util.LinkedHashMap<IExpr, IExpr>();
+        IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+        IASTAppendable rest = F.TimesAlloc(factors.argSize() + 4);
+        for (IExpr factor : factors) {
+          if (isPositiveRadical(factor)) {
+            IAST radicals = primeRadicals(factor, engine);
+            rest.append(radicals.arg1());
+            for (int i = 2; i < radicals.size(); i++) {
+              exponents.merge(radicals.get(i).first(), radicals.get(i).second(), IExpr::plus);
+            }
+          } else {
+            rest.append(factor);
+          }
+        }
+        if (common == null) {
+          common = new java.util.LinkedHashMap<IExpr, IExpr>(exponents);
+        } else {
+          common.keySet().retainAll(exponents.keySet());
+          common.replaceAll((root, e) -> e.lessThan(exponents.get(root)).isTrue() ? e
+              : exponents.get(root));
+        }
+        if (common.isEmpty()) {
+          return F.NIL;
+        }
+        roots.add(exponents);
+        rests.add(rest);
+      }
+      if (common == null) {
+        return F.NIL;
+      }
+      IASTAppendable quotient = F.PlusAlloc(rests.size());
+      for (int i = 0; i < rests.size(); i++) {
+        IASTAppendable rest = rests.get(i);
+        for (java.util.Map.Entry<IExpr, IExpr> entry : roots.get(i).entrySet()) {
+          IExpr taken = common.getOrDefault(entry.getKey(), F.C0);
+          rest.append(F.Power(entry.getKey(), entry.getValue().subtract(taken)));
+        }
+        quotient.append(rest);
+      }
+      IASTAppendable result = F.TimesAlloc(common.size() + 1);
+      common.forEach((root, e) -> result.append(F.Power(root, e)));
+      result.append(engine.evaluate(F.FactorTerms(quotient)));
+      return engine.evaluate(result);
     }
 
     /** The largest bit length of a number under a root which is factored into prime numbers. */
@@ -3520,6 +3578,19 @@ public class Algebra {
   }
 
   /**
+   * The square-free factors <code>{{c, 1}, {p1, e1}, ...}</code> of a polynomial over the field of
+   * its coefficients: <code>2+2*Sqrt(2)*x+x^2</code> is <code>{{1,1},{Sqrt(2)+x,2}}</code>. In
+   * contrast to <code>FactorSquareFreeList</code> a polynomial which can't be read gives no list.
+   *
+   * @return {@link F#NIL} if the multiplicities aren't known
+   */
+  static @AllowNIL IAST squareFreeFactors(IExpr polynomial, EvalEngine engine) {
+    return polynomial.isFree(x -> x.isPower() && x.isNumericFunction(true), false)
+        ? FactorSquareFreeList.squareFreeFactors(polynomial, engine)
+        : FactorSquareFreeList.squareFreeByExtension(polynomial, engine);
+  }
+
+  /**
    *
    *
    * <h2>FactorSquareFreeList</h2>
@@ -3563,7 +3634,7 @@ public class Algebra {
      *
      * @return {@link F#NIL} if the polynomial doesn't factor
      */
-    static IAST squareFreeByExtension(IExpr polynomial, EvalEngine engine) {
+    static @AllowNIL IAST squareFreeByExtension(IExpr polynomial, EvalEngine engine) {
       IExpr factored =
           engine.evaluate(F.binaryAST2(S.Factor, polynomial, F.Rule(S.Extension, S.Automatic)));
       if (factored.isAST(S.Factor)) {
@@ -3571,7 +3642,14 @@ public class Algebra {
       }
       IAST pairs = basesAndExponents(factored);
       java.util.TreeMap<Integer, IASTAppendable> groups = new java.util.TreeMap<>();
+      IASTAppendable constant = F.TimesAlloc(2);
+      constant.append(F.Power(pairs.arg1().first(), pairs.arg1().second()));
       for (int i = 2; i < pairs.size(); i++) {
+        if (pairs.get(i).first().isNumericFunction(true)) {
+          // 1/Sqrt(3)
+          constant.append(F.Power(pairs.get(i).first(), pairs.get(i).second()));
+          continue;
+        }
         int k = pairs.get(i).second().toIntDefault();
         if (k <= 0) {
           return F.NIL;
@@ -3579,7 +3657,7 @@ public class Algebra {
         groups.computeIfAbsent(k, key -> F.TimesAlloc(2)).append(pairs.get(i).first());
       }
       IASTAppendable result = F.ListAlloc(groups.size() + 1);
-      result.append(pairs.arg1());
+      result.append(F.list(engine.evaluate(constant), F.C1));
       for (java.util.Map.Entry<Integer, IASTAppendable> group : groups.entrySet()) {
         IASTAppendable product = group.getValue();
         IExpr base = product.isAST1() ? product.arg1() : engine.evaluate(F.Expand(product));
@@ -3603,18 +3681,106 @@ public class Algebra {
       return result;
     }
 
-    private static IExpr factorList(IExpr expr, IAST varList, boolean factorSquareFree)
+    /** The factor list <code>{{1,1},{expr,1}}</code> of an expression which stays as it is. */
+    private static IAST unfactored(IExpr expr) {
+      return F.list(F.list(F.C1, F.C1), F.list(expr, F.C1));
+    }
+
+    /**
+     * The square-free factors <code>{{c, 1}, {p1, e1}, ...}</code> of an expression. The factors of
+     * a product which is written out are kept apart. Subexpressions such as <code>Sin(x)</code> or
+     * <code>x^n</code> are generators like a variable, and the factors of a denominator have
+     * negative exponents.
+     *
+     * @return {@link F#NIL} if the expression can't be read as such a polynomial
+     */
+    static @AllowNIL IAST squareFreeFactors(IExpr expr, EvalEngine engine) {
+      VariablesSet variables = new VariablesSet(expr);
+      if (!expr.isAST() || variables.isSize(0)) {
+        return expr.isNumber() ? F.list(F.list(expr, F.C1))
+            : expr.isSymbol() ? unfactored(expr) : F.NIL;
+      }
+      if (!expr.isFree(x -> x.isInexactNumber(), false)) {
+        return inexactContent(expr, variables, engine);
+      }
+      if (expr.isTimes() && expr.first().isNumber() && !expr.first().isReal()) {
+        IAST factors = squareFreeFactors(expr.rest().oneIdentity1(), engine);
+        return factors.isNIL() ? F.NIL
+            : factors.setAtCopy(1, F.list(
+                engine.evaluate(F.Times(expr.first(), factors.arg1().first())), F.C1));
+      }
+      IAST factors = polynomialFactors(expr, variables, engine);
+      if (factors.isPresent()) {
+        return factors;
+      }
+      IExpr fraction = expr.isPlus() && !expr.isFree(
+          x -> x.isPower() && x.exponent().isNegative() && !x.base().isNumber(), false)
+              ? engine.evaluate(F.Together(expr))
+              : expr;
+      PolynomialHomogenization substitutions = new PolynomialHomogenization(engine, false);
+      IExpr polynomial = engine.evaluate(substitutions.replaceForward(fraction));
+      if (polynomial.equals(expr)) {
+        return F.NIL;
+      }
+      factors = polynomialFactors(polynomial, new VariablesSet(polynomial), engine);
+      if (factors.isNIL()) {
+        return F.NIL;
+      }
+      IASTAppendable result = F.ListAlloc(factors.argSize());
+      for (IExpr pair : factors) {
+        result.append(F.list(engine.evaluate(substitutions.replaceBackward(pair.first())),
+            pair.second()));
+      }
+      return result;
+    }
+
+    private static @AllowNIL IAST polynomialFactors(IExpr expr, VariablesSet variables,
+        EvalEngine engine) {
+      IAST structured = AlgebraUtil.factorSquareFreeList(expr, variables, engine);
+      if (structured.isPresent()) {
+        return structured;
+      }
+      try {
+        IAST factors = factorList(F.evalExpandAll(expr, engine), variables.getVarList(), true);
+        return factors.isPresent() && !factors.isEmpty() && !factors.arg1().first().isNumber()
+            ? factors.appendAtClone(1, F.list(F.C1, F.C1))
+            : factors;
+      } catch (JASConversionException jce) {
+        return F.NIL;
+      }
+    }
+
+    /**
+     * A polynomial with inexact coefficients isn't factored: its leading coefficient is taken out,
+     * <code>5+2.5*x</code> is <code>{{2.5,1},{2.0+x,1}}</code>.
+     */
+    private static @AllowNIL IAST inexactContent(IExpr expr, VariablesSet variables,
+        EvalEngine engine) {
+      IExpr expanded = engine.evaluate(F.Expand(expr));
+      IExpr leading = expanded;
+      for (IExpr x : variables.getVarList()) {
+        IExpr degree = engine.evaluate(F.Exponent(leading, x));
+        if (!degree.isInteger() || !leading.isPolynomial(F.list(x))) {
+          return F.NIL;
+        }
+        leading = engine.evaluate(F.Coefficient(leading, x, degree));
+      }
+      if (!expr.isPlus() || !leading.isNumber() || leading.isZero()) {
+        return F.NIL;
+      }
+      return F.list(F.list(leading, F.C1),
+          F.list(engine.evaluate(F.Expand(F.Divide(expanded, leading))), F.C1));
+    }
+
+    private static @AllowNIL IAST factorList(IExpr expr, IAST varList, boolean factorSquareFree)
         throws JASConversionException {
       if (!expr.isAST()) {
-        if (expr.isNumber()) {
-          return F.list(F.list(expr, F.C1));
-        }
-        return F.list(F.list(F.C1, F.C1), F.list(expr, F.C1));
+        return expr.isNumber() ? F.list(F.list(expr, F.C1)) : unfactored(expr);
       }
       JASConvert<BigRational> jas = new JASConvert<BigRational>(varList, BigRational.ZERO);
       GenPolynomial<BigRational> polyRat = jas.expr2JAS(expr, false);
       if (polyRat == null) {
-        return F.list(expr);
+        return F.NIL;
       }
       Object[] objects = jas.factorTerms(polyRat);
       java.math.BigInteger gcd = (java.math.BigInteger) objects[0];
@@ -3636,7 +3802,7 @@ public class Algebra {
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         // JAS may throw RuntimeExceptions
-        return F.list(expr);
+        return F.NIL;
       }
       IASTAppendable result = F.ListAlloc(map.size() + 1);
       if (!gcd.equals(java.math.BigInteger.ONE) || !lcm.equals(java.math.BigInteger.ONE)) {
@@ -3704,20 +3870,7 @@ public class Algebra {
         }
         return basesAndExponents(engine.evaluate(factored));
       }
-      try {
-        // the factors of a product which is written out are kept apart
-        IAST structured = AlgebraUtil.factorSquareFreeList(ast.arg1(), eVar, engine);
-        if (structured.isPresent()) {
-          return structured;
-        }
-        IExpr expr = F.evalExpandAll(ast.arg1(), engine);
-        return factorList(expr, eVar.getVarList(), true);
-
-      } catch (JASConversionException jce) {
-        // toInt() conversion failed
-        // LOGGER.debug("FactorSquareFreeList.evaluate() failed", jce);
-      }
-      return F.NIL;
+      return squareFreeFactors(ast.arg1(), engine).orElseGet(() -> unfactored(ast.arg1()));
     }
 
     @Override
@@ -7510,9 +7663,14 @@ public class Algebra {
             // multiples of one radical: Sqrt(2/3)+Sqrt(3/2) is 5/Sqrt(6)
             IExpr multiple = Factor.factorRadicalGenerators(arg1, false, true, engine);
             if (multiple.isPresent()) {
-              return multiple;
+              arg1 = multiple;
+              if (!arg1.isAST()) {
+                return arg1;
+              }
             }
           }
+        }
+        if (arg1.isPlus()) {
           IExpr powers = togetherIntegerPowers((IAST) arg1, engine);
           if (powers.isPresent()) {
             arg1 = powers;
@@ -7538,7 +7696,7 @@ public class Algebra {
           // denominator, with their numeric contents merged
           IExpr reduced = AlgebraUtil.reducedFraction(arg1, engine);
           if (reduced.isPresent()) {
-            return reduced;
+            return commonRadicals(reduced, engine);
           }
         }
         if (arg1.isPlus()) {
@@ -7549,9 +7707,7 @@ public class Algebra {
           }
         }
         together = commonPowers(together, engine);
-        if (arg1.isPlus()) {
-          together = commonRadicals(together, engine);
-        }
+        together = commonRadicals(together, engine);
         if (together.isPlus() && together.leafCount() <= Config.MAX_FACTOR_LEAFCOUNT
             && ((IAST) together).exists(
                 x -> x.isTimes() && x.first().isNumber() && ((IAST) x).exists(IExpr::isPlus))) {

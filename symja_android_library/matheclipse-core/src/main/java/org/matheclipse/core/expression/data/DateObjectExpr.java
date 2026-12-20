@@ -166,11 +166,12 @@ public class DateObjectExpr extends DataExpr<LocalDateTime> implements Externali
       case "ISOWeekYear":
         return integerOrPadded(date.get(WeekFields.ISO.weekBasedYear()), 4, asString);
       case "ISOYear":
-        if (asString && date.getYear() <= 0) {
+        // the year of the calendar of the date, like the month and the day of "ISODate"
+        if (asString && year <= 0) {
           // the sign before the padded digits: -0005
-          return F.stringx(String.format(Locale.US, "-%04d", -toDisplayYear(date.getYear())));
+          return F.stringx(String.format(Locale.US, "-%04d", -toDisplayYear(year)));
         }
-        return integerOrPadded(toDisplayYear(date.getYear()), 4, asString);
+        return integerOrPadded(toDisplayYear(year), 4, asString);
       case "ISOWeekDay":
         return integerOrPadded(date.getDayOfWeek().getValue(), 1, asString);
       case "ISOYearDay":

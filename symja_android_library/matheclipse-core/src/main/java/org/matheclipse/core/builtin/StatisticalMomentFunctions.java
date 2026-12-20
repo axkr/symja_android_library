@@ -104,6 +104,9 @@ public class StatisticalMomentFunctions {
         }
         return F.NIL;
       }
+      if (TransformedDistributionMoments.isTransformed(arg1)) {
+        return TransformedDistributionMoments.moment(arg1, arg2, engine);
+      }
 
       if (arg1.isList()) {
         IAST list = (IAST) arg1;
@@ -279,16 +282,16 @@ public class StatisticalMomentFunctions {
      */
     private static @AllowNIL IExpr centralMomentByExpectation(IExpr dist, IExpr r,
         EvalEngine engine) {
-      if (!r.isInteger() || r.isNegative()
-          || !(dist.isDistribution() || dist.isAST(S.TransformedDistribution, 3))) {
+      if (TransformedDistributionMoments.isTransformed(dist)) {
+        return TransformedDistributionMoments.centralMoment(dist, r, engine);
+      }
+      if (!r.isInteger() || r.isNegative() || !dist.isDistribution()) {
         return F.NIL;
       }
-      if (dist.isDistribution()) {
-        IDistribution distribution = ((IAST) dist).headInstanceOf(IDistribution.class);
-        if (distribution == null || distribution.checkParameters((IAST) dist).isNIL()) {
-          // invalid parameters
-          return F.NIL;
-        }
+      IDistribution distribution = ((IAST) dist).headInstanceOf(IDistribution.class);
+      if (distribution == null || distribution.checkParameters((IAST) dist).isNIL()) {
+        // invalid parameters
+        return F.NIL;
       }
       if (r.isZero()) {
         return F.C1;
@@ -377,6 +380,19 @@ public class StatisticalMomentFunctions {
 
       if (totalR == 0) {
         return F.C0;
+      }
+
+      if (m == 1 && TransformedDistributionMoments.isTransformed(arg1)) {
+        IExpr cumulant = TransformedDistributionMoments.cumulant(arg1, totalR, engine);
+        if (cumulant.isPresent()) {
+          return cumulant;
+        }
+        if (totalR == 1) {
+          return TransformedDistributionMoments.mean(arg1, engine);
+        }
+        if (TransformedDistributionMoments.centralMoment(arg1, F.ZZ(totalR), engine).isNIL()) {
+          return F.NIL;
+        }
       }
 
       if (totalR == 1) {
@@ -677,6 +693,10 @@ public class StatisticalMomentFunctions {
    */
   private static @AllowNIL IExpr probabilityGeneratingFunction(IExpr distribution, IExpr z,
       EvalEngine engine) {
+    if (TransformedDistributionMoments.isTransformed(distribution)) {
+      return TransformedDistributionMoments.generatingFunction(distribution,
+          S.FactorialMomentGeneratingFunction, z, engine);
+    }
     IGeneratingFunction gf = generatingFunction(distribution);
     if (gf != null) {
       IExpr pgf = gf.pgf((IAST) distribution, z, engine);
@@ -703,19 +723,37 @@ public class StatisticalMomentFunctions {
   }
 
   /**
+   * The value of the generating function <code>E[E^(t*X)]</code>, which is <code>1</code> at
+   * <code>t == 0</code>, where a closed form can have a removable singularity.
+   *
+   * @param value the closed form for <code>t</code>, which can be {@link F#NIL}
+   */
+  private static @AllowNIL IExpr atZero(IExpr value, IExpr t) {
+    if (value.isPresent() && t.isZero() && !value.isIndeterminate()) {
+      return t.isInexactNumber() ? F.CD1 : F.C1;
+    }
+    return value;
+  }
+
+  /**
    * The moment generating function <code>E[E^(t*X)]</code>: the distributions
    * {@link IGeneratingFunction#mgf(IAST, IExpr, EvalEngine)} implementation or the probability
    * generating function at <code>E^t</code>.
    */
-  private static IExpr momentGeneratingFunction(IExpr distribution, IExpr t, EvalEngine engine) {
+  private static @AllowNIL IExpr momentGeneratingFunction(IExpr distribution, IExpr t,
+      EvalEngine engine) {
+    if (TransformedDistributionMoments.isTransformed(distribution)) {
+      return TransformedDistributionMoments.generatingFunction(distribution,
+          S.MomentGeneratingFunction, t, engine);
+    }
     IGeneratingFunction gf = generatingFunction(distribution);
     if (gf != null) {
       IExpr mgf = gf.mgf((IAST) distribution, t, engine);
       if (mgf.isPresent()) {
-        return mgf;
+        return atZero(mgf, t);
       }
     }
-    return probabilityGeneratingFunction(distribution, F.Exp(t), engine);
+    return atZero(probabilityGeneratingFunction(distribution, F.Exp(t), engine), t);
   }
 
   /** <code>Mean(termMap(x_k))</code> for the empirical distribution of a data list. */
@@ -851,14 +889,18 @@ public class StatisticalMomentFunctions {
       if (arg1.isList()) {
         return dataGeneratingFunction((IAST) arg1, x -> F.Exp(F.Times(F.CI, t, x)));
       }
+      if (TransformedDistributionMoments.isTransformed(arg1)) {
+        return TransformedDistributionMoments.generatingFunction(arg1, S.CharacteristicFunction, t,
+            engine);
+      }
       IGeneratingFunction gf = generatingFunction(arg1);
       if (gf != null) {
         IExpr cf = gf.cf((IAST) arg1, t, engine);
         if (cf.isPresent()) {
-          return cf;
+          return atZero(cf, t);
         }
       }
-      return momentGeneratingFunction(arg1, F.Times(F.CI, t), engine);
+      return momentGeneratingFunction(arg1, t.isZero() ? t : F.Times(F.CI, t), engine);
     }
 
     @Override
@@ -893,6 +935,10 @@ public class StatisticalMomentFunctions {
       if (gf != null) {
         IExpr mgf = gf.mgf((IAST) arg1, F.Log(z), engine);
         if (mgf.isPresent()) {
+          if (z.isOne() && !mgf.isIndeterminate()) {
+            // the closed form can have a removable singularity where Log(z) is 0
+            return F.C1;
+          }
           return mgf;
         }
       }
@@ -925,6 +971,13 @@ public class StatisticalMomentFunctions {
         return dataGeneratingFunction((IAST) arg1, x -> F.Exp(F.Times(t, F.Subtract(x, mean))));
       }
       IExpr mgf = momentGeneratingFunction(arg1, t, engine);
+      if (mgf.isPresent() && t.isZero()) {
+        return mgf;
+      }
+      if (mgf.isPresent() && TransformedDistributionMoments.isTransformed(arg1)) {
+        IExpr mean = TransformedDistributionMoments.mean(arg1, engine);
+        return mean.isPresent() ? F.Times(F.Exp(F.Times(F.CN1, t, mean)), mgf) : F.NIL;
+      }
       if (mgf.isPresent()) {
         IStatistics statistics = ((IAST) arg1).headInstanceOf(IStatistics.class);
         if (statistics != null) {

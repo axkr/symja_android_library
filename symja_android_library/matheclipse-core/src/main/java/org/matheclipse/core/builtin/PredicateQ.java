@@ -20,6 +20,7 @@ import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.Predicates;
 import org.matheclipse.core.interfaces.Attribute;
@@ -28,6 +29,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPredicate;
 import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.IStringX;
@@ -36,6 +38,7 @@ import org.matheclipse.core.parser.ExprParser;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.VisitorBooleanLevelSpecification;
+import org.matheclipse.parser.client.ParserConfig;
 
 public class PredicateQ {
 
@@ -1188,11 +1191,39 @@ public class PredicateQ {
     return eigenvalues.isList() && eigenvalues.argSize() > 0 ? (IAST) eigenvalues : F.NIL;
   }
 
-  /** The eigenvalue is zero, for an inexact number within the tolerance. */
-  private static boolean isZeroEigenvalue(IExpr eigenvalue, MatrixQOptions options,
-      EvalEngine engine) {
-    return options.isDefault() ? eigenvalue.isPossibleZero(true)
-        : options.isZero(eigenvalue, engine);
+  /**
+   * The eigenvalue is zero, for an inexact number within the tolerance. Without the option
+   * <code>Tolerance</code> a machine number is also zero, if it isn't larger than the rounding error
+   * of the numerical eigenvalues.
+   *
+   * @param roundingError see {@link #eigenvalueRoundingError(IAST)}
+   */
+  private static boolean isZeroEigenvalue(IExpr eigenvalue, double roundingError,
+      MatrixQOptions options, EvalEngine engine) {
+    if (!options.isDefault()) {
+      return options.isZero(eigenvalue, engine);
+    }
+    return eigenvalue.isPossibleZero(true) //
+        || (eigenvalue instanceof Num && Math.abs(eigenvalue.evalf()) <= roundingError);
+  }
+
+  /** The relative size up to which a machine number counts as a rounding error, 2.2*10^-14. */
+  private static final double MACHINE_ROUNDING_ERROR = 100.0 * Math.ulp(1.0);
+
+  /**
+   * The rounding error of the machine eigenvalues of a Hermitian matrix,
+   * {@link #MACHINE_ROUNDING_ERROR} relative to the largest absolute eigenvalue. A zero eigenvalue
+   * of a singular matrix comes out as a number below this size with a random sign. The eigenvalues
+   * of a diagonal matrix are compared in the same way.
+   */
+  private static double eigenvalueRoundingError(IAST eigenvalues) {
+    double max = 0.0;
+    for (IExpr eigenvalue : eigenvalues) {
+      if (eigenvalue instanceof Num) {
+        max = Math.max(max, Math.abs(eigenvalue.evalf()));
+      }
+    }
+    return MACHINE_ROUNDING_ERROR * max;
   }
 
   /**
@@ -1235,11 +1266,12 @@ public class PredicateQ {
       if (eigenvalues.isNIL()) {
         return S.False;
       }
+      double roundingError = semidefinite ? eigenvalueRoundingError(eigenvalues) : 0.0;
       for (IExpr eigenvalue : eigenvalues) {
         if (semidefinite) {
           boolean wrongSign =
               sign > 0 ? eigenvalue.isNegativeResult() : eigenvalue.isPositiveResult();
-          if (wrongSign && !isZeroEigenvalue(eigenvalue, options, engine)) {
+          if (wrongSign && !isZeroEigenvalue(eigenvalue, roundingError, options, engine)) {
             return S.False;
           }
         } else if (sign > 0 ? eigenvalue.isNonPositiveResult()
@@ -1289,8 +1321,9 @@ public class PredicateQ {
       }
       boolean positive = false;
       boolean negative = false;
+      double roundingError = eigenvalueRoundingError(eigenvalues);
       for (IExpr eigenvalue : eigenvalues) {
-        if (!isZeroEigenvalue(eigenvalue, options, engine)) {
+        if (!isZeroEigenvalue(eigenvalue, roundingError, options, engine)) {
           positive |= eigenvalue.isPositiveResult();
           negative |= eigenvalue.isNegativeResult();
         }
@@ -1443,6 +1476,30 @@ public class PredicateQ {
     }
   }
 
+  /**
+   * The expression is zero, for the difference of an entry of <code>ConjugateTranspose(m).m</code>
+   * and the identity matrix. An inexact number within the tolerance is the rounding error of the
+   * matrix or of the product.
+   *
+   * @param tolerance see {@link #roundingError(IExpr)}
+   */
+  private static boolean isZeroEntry(IExpr expr, double tolerance, EvalEngine engine) {
+    IExpr value = engine.evaluate(expr);
+    return value.isInexactNumber() ? ((INumber) value).isZero(tolerance)
+        : S.PossibleZeroQ.ofQ(engine, value);
+  }
+
+  /**
+   * The size up to which an entry of the product of an inexact matrix with its transposed one is a
+   * rounding error: {@link #MACHINE_ROUNDING_ERROR} for machine numbers and the last two digits for
+   * numbers with a higher precision.
+   */
+  private static double roundingError(IExpr matrix) {
+    long precision = matrix.determinePrecision(false);
+    return precision > ParserConfig.MACHINE_PRECISION ? Math.pow(10.0, 2.0 - precision)
+        : MACHINE_ROUNDING_ERROR;
+  }
+
   private static final class OrthogonalMatrixQ extends AbstractCoreFunctionEvaluator
       implements IPredicate, IEvaluatedArguments {
 
@@ -1483,6 +1540,7 @@ public class PredicateQ {
       if (!options.isDefault()) {
         return F.booleSymbol(options.isIdentity(identityMatrix, identityMatrixDims[0], engine));
       }
+      final double tolerance = roundingError(arg1);
       if (identityMatrix.isAST()) {
         IAST matrix = (IAST) identityMatrix;
         for (int i = 1; i <= identityMatrixDims[0]; i++) {
@@ -1490,11 +1548,11 @@ public class PredicateQ {
           for (int j = 1; j <= identityMatrixDims[1]; j++) {
             final IExpr expr = row.get(j);
             if (i == j) {
-              if (!S.PossibleZeroQ.ofQ(engine, F.Plus(F.CN1, expr))) {
+              if (!isZeroEntry(F.Plus(F.CN1, expr), tolerance, engine)) {
                 return S.False;
               }
             } else {
-              if (!S.PossibleZeroQ.ofQ(engine, expr)) {
+              if (!isZeroEntry(expr, tolerance, engine)) {
                 return S.False;
               }
             }
@@ -1507,11 +1565,11 @@ public class PredicateQ {
             for (int j = 0; j < dims[1]; j++) {
               final IExpr expr = matrix.getEntry(i, j);
               if (i == j) {
-                if (!S.PossibleZeroQ.ofQ(engine, F.Plus(F.CN1, expr))) {
+                if (!isZeroEntry(F.Plus(F.CN1, expr), tolerance, engine)) {
                   return S.False;
                 }
               } else {
-                if (!S.PossibleZeroQ.ofQ(engine, expr)) {
+                if (!isZeroEntry(expr, tolerance, engine)) {
                   return S.False;
                 }
               }
@@ -2073,37 +2131,32 @@ public class PredicateQ {
         IExpr id = engine.evaluate(F.Simplify(F.Dot(F.ConjugateTranspose(matrix), matrix)));
         dims = id.isMatrix();
         if (dims != null && dims[0] == q && dims[1] == q) {
-          return identityMatrixQ(dims, id);
+          return identityMatrixQ(dims, id, roundingError(matrix), engine);
         }
       } else {
         if (dims[0] <= dims[1]) {
           IExpr id = engine.evaluate(F.Dot(matrix, F.ConjugateTranspose(matrix)));
           dims = id.isMatrix();
           if (dims != null && dims[0] == p && dims[1] == p) {
-            return identityMatrixQ(dims, id);
+            return identityMatrixQ(dims, id, roundingError(matrix), engine);
           }
         }
       }
       return S.False;
     }
 
-    private static IExpr identityMatrixQ(int[] dims, IExpr id) {
+    private static IExpr identityMatrixQ(int[] dims, IExpr id, double tolerance,
+        EvalEngine engine) {
       IAST identityMatrix = (IAST) id;
       for (int i = 1; i <= dims[0]; i++) {
         IAST row = (IAST) identityMatrix.get(i);
         for (int j = 1; j <= dims[1]; j++) {
-          IExpr expr = row.get(j);
-          if (i == j) {
-            IExpr temp = expr.minus(F.C1);
-            if (temp.isPossibleZero(true, Config.SPECIAL_FUNCTIONS_TOLERANCE)) {
-              continue;
-            }
-          } else {
-            if (expr.isPossibleZero(true, Config.SPECIAL_FUNCTIONS_TOLERANCE)) {
-              continue;
-            }
+          IExpr expr = i == j ? row.get(j).minus(F.C1) : row.get(j);
+          boolean zero = expr.isInexactNumber() ? isZeroEntry(expr, tolerance, engine)
+              : expr.isPossibleZero(true);
+          if (!zero) {
+            return S.False;
           }
-          return S.False;
         }
       }
       return S.True;
