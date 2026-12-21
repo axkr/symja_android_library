@@ -6297,21 +6297,20 @@ public class EvalEngine implements Serializable {
 
   /**
    * Replace the generator every random built-in draws from. <code>SeedRandom</code> uses this for
-   * its <code>Method</code> option; everything else reads {@link #getRandom()} and so follows
-   * whatever was installed here.
+   * its <code>Method</code> option and <code>BlockRandom</code> for its copy of the generator;
+   * everything else reads {@link #getRandom()} and so follows whatever was installed here.
    *
    * <p>
-   * {@link #setSeed(long)} and <code>SeedRandom</code> reseed this generator, so it must support
-   * {@link Random#setSeed(long)}. Some generators do not, such as
-   * {@link java.util.concurrent.ThreadLocalRandom#current()} and the generators returned by
-   * <code>Random.from(...)</code>: with them, {@link #setSeed(long)} throws
-   * {@link UnsupportedOperationException}, and <code>SeedRandom(n)</code> and
-   * <code>SeedRandom(n, {})</code> evaluate to <code>$Aborted</code>.
+   * {@link #setSeed(long)}, and with it <code>SeedRandom</code>, reseeds this generator. A
+   * generator that cannot be reseeded, such as
+   * {@link java.util.concurrent.ThreadLocalRandom#current()} or <code>Random.from(g)</code> for a
+   * <code>g</code> that is not a {@link Random}, is accepted: it is used until the first reseed,
+   * which replaces it with a {@link Random} of that seed.
    *
-   * @param random the generator; it must support {@link Random#setSeed(long)}
+   * @param random the generator
    */
   public void setRandom(Random random) {
-    fRandom = random;
+    fRandom = java.util.Objects.requireNonNull(random, "random");
   }
 
   /**
@@ -7983,15 +7982,23 @@ public class EvalEngine implements Serializable {
 
 
   /**
-   * Seed the generator every random built-in draws from.
+   * Seed the generator every random built-in draws from. <code>SeedRandom</code> seeds through
+   * this method, so {@link #getSeed()} returns the seed it was given.
+   *
+   * <p>
+   * A generator installed with {@link #setRandom(Random)} whose {@link Random#setSeed(long)} throws
+   * {@link UnsupportedOperationException} is replaced by <code>new Random(seed)</code>: the random
+   * built-ins then draw the same numbers as on an engine that kept its default generator.
    *
    * @param seed the seed
-   * @throws UnsupportedOperationException if the generator installed with
-   *         {@link #setRandom(Random)} does not support {@link Random#setSeed(long)}
    */
   public void setSeed(long seed) {
+    try {
+      fRandom.setSeed(seed);
+    } catch (UnsupportedOperationException uoe) {
+      fRandom = new Random(seed);
+    }
     fRandomSeed = seed;
-    fRandom.setSeed(seed);
   }
 
   /** @param string */

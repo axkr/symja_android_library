@@ -1493,8 +1493,7 @@ public final class RandomFunctions {
       }
       if (ast.isAST2() && ast.arg2().isEmptyList()) {
         // an empty list of options
-        Random random = engine.getRandom();
-        random.setSeed(seedValue);
+        engine.setSeed(seedValue);
         return F.ZZ(seedValue);
       }
       if (ast.isAST2()) {
@@ -1515,8 +1514,8 @@ public final class RandomFunctions {
         // a method which names a generator there is none of here - "MKL", "ExtendedCA", a list
         // with the settings of one - seeds the generator in use: the call is made for its seed
       }
-      Random random = engine.getRandom();
-      random.setSeed(seedValue);
+      // through the engine, which replaces a generator that cannot be reseeded
+      engine.setSeed(seedValue);
       return F.ZZ(seedValue);
     }
 
