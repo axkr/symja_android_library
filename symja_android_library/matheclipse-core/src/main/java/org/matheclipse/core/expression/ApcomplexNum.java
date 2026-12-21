@@ -1662,6 +1662,15 @@ public class ApcomplexNum implements IComplexNum {
   /** {@inheritDoc} */
   @Override
   public INumber fractionalPart() {
+    if (fSignificance == TRACKED) {
+      // the integer parts are exact: each fraction has the accuracy of its part
+      final IReal re = re().fractionalPart();
+      final IReal im = im().fractionalPart();
+      if (im.isZero() && !(im instanceof ApfloatNum)) {
+        return re;
+      }
+      return valueOf(re, im);
+    }
     return F.complexNum(fApcomplex.real().frac(), fApcomplex.imag().frac());
   }
 
@@ -2528,6 +2537,11 @@ public class ApcomplexNum implements IComplexNum {
       return this;
     }
     if (carriesErrors(null)) {
+      final IReal re = re();
+      if (re instanceof IInteger && re.isZero()) {
+        // an imaginary number of an exact zero real part: exactly I or -I, as 1 for a real one
+        return fApcomplex.imag().signum() < 0 ? F.CNI : F.CI;
+      }
       final INumber abs = abs();
       return abs.isZero() ? valueOf(Apcomplex.ZERO, new Accuracy(0.0, 0.0)) : divide(abs);
     }

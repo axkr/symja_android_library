@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.RootsFunctions;
 import org.matheclipse.core.numbertheory.AlgebraicNumberField;
 
@@ -11,6 +12,8 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -105,6 +108,13 @@ public class RootReduce extends AbstractFunctionEvaluator {
       if (!numericArg1.isNumber()) {
         return F.NIL;
       }
+      if (F.C2.equals(degree)) {
+        final IExpr quadratic =
+            quadraticNumber(arg1, polyInX, x, (INumber) numericArg1, engine);
+        if (quadratic.isPresent()) {
+          return quadratic;
+        }
+      }
 
       // Steps 4, 6 and 7: pick the root of the minimal polynomial which is closest to the
       // numerical value of the input and return it as a Root[] object
@@ -114,6 +124,122 @@ public class RootReduce extends AbstractFunctionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /**
+   * A quadratic number, a root of <code>a*x^2+b*x+c</code>, in the form
+   * <code>(p+q*Sqrt(d))/r</code>, or <code>(p+q*I*Sqrt(d))/r</code> for a negative discriminant,
+   * with integers <code>p</code>, <code>q</code>, a square-free positive <code>d</code> and a
+   * positive <code>r</code> without a common factor: <code>3/(2+Sqrt(6))</code> is
+   * <code>(-6+3*Sqrt(6))/2</code>.
+   *
+   * @param number the algebraic number
+   * @param polynomial the minimal polynomial in <code>x</code>, of degree 2
+   * @param value the machine value of the number, which sets the working precision
+   * @return {@link F#NIL} if the coefficients are not rational or the root could not be decided
+   */
+  private static @AllowNIL IExpr quadraticNumber(final IExpr number, final IExpr polynomial,
+      final ISymbol x, final INumber value, final EvalEngine engine) {
+    final IExpr a = S.Coefficient.of(engine, polynomial, x, F.C2);
+    final IExpr b = S.Coefficient.of(engine, polynomial, x, F.C1);
+    final IExpr c = S.Coefficient.of(engine, polynomial, x, F.C0);
+    if (!(a instanceof IRational) || !(b instanceof IRational) || !(c instanceof IRational)
+        || a.isZero()) {
+      return F.NIL;
+    }
+    // integer coefficients with a positive leading one
+    IInteger common = ((IRational) a).denominator().lcm(((IRational) b).denominator())
+        .lcm(((IRational) c).denominator());
+    if (((IRational) a).isNegative()) {
+      common = common.negate();
+    }
+    final IInteger aa = (IInteger) ((IRational) a).multiply(common);
+    final IInteger bb = (IInteger) ((IRational) b).multiply(common);
+    final IInteger cc = (IInteger) ((IRational) c).multiply(common);
+    final IInteger discriminant = bb.multiply(bb).subtract(aa.multiply(cc).multiply(F.C4));
+    if (discriminant.isZero()) {
+      return F.NIL;
+    }
+    final boolean real = discriminant.isPositive();
+    // Sqrt(Abs(discriminant)) == s*Sqrt(d) with a square-free d
+    final IExpr root = engine.evaluate(F.Sqrt(discriminant.abs()));
+    final IInteger s;
+    final IInteger d;
+    if (root.isTimes() && root.argSize() == 2 && root.first().isInteger()
+        && root.second().isSqrt() && root.second().base().isInteger()) {
+      s = (IInteger) root.first();
+      d = (IInteger) root.second().base();
+    } else if (root.isSqrt() && root.base().isInteger()) {
+      s = F.C1;
+      d = (IInteger) root.base();
+    } else {
+      return F.NIL;
+    }
+    final IInteger twiceA = aa.multiply(F.C2);
+    // the root with +s has the larger real part, or the positive imaginary part
+    final int sign = quadraticRootSign(number, value, bb, twiceA, s, d, real, engine);
+    if (sign == 0) {
+      return F.NIL;
+    }
+    final IInteger q = sign > 0 ? s : s.negate();
+    final IInteger g = bb.gcd(s).gcd(twiceA);
+    final IInteger p = bb.negate().div(g);
+    final IInteger r = twiceA.div(g);
+    final IExpr sum = real ? F.Plus(p, F.Times(q.div(g), F.Sqrt(d)))
+        : F.Plus(p, F.Times(q.div(g), F.CI, F.Sqrt(d)));
+    return r.isOne() ? sum : F.Times(F.QQ(F.C1, r), sum);
+  }
+
+  /**
+   * The sign of the square root in the root <code>(-b+-s*Sqrt(d))/(2*a)</code> which equals the
+   * number. The number minus the midpoint <code>-b/(2*a)</code> is exactly <code>+-delta</code>,
+   * or <code>+-I*delta</code> for a negative discriminant, with
+   * <code>delta=s*Sqrt(d)/(2*a)</code>. It is evaluated with enough digits to resolve
+   * <code>delta</code> against the size of the number, and only a quotient by <code>delta</code>
+   * near <code>1</code> or <code>-1</code> is accepted; otherwise the precision is raised.
+   *
+   * @return <code>1</code> or <code>-1</code>, or <code>0</code> if it could not be decided
+   */
+  private static int quadraticRootSign(final IExpr number, final INumber value,
+      final IInteger b, final IInteger twiceA, final IInteger s, final IInteger d,
+      final boolean real, final EvalEngine engine) {
+    final double log10Value = Math.log10(Math.max(1.0, value.abs().evalf()));
+    final double log10Delta = log10(s) + 0.5 * log10(d) - log10(twiceA);
+    if (!Double.isFinite(log10Value) || !Double.isFinite(log10Delta)) {
+      return 0;
+    }
+    final IExpr midpoint = F.QQ(b.negate(), twiceA);
+    final IExpr delta = F.Times(F.QQ(s, twiceA), F.Sqrt(d));
+    final IExpr quotient =
+        F.Divide(F.Subtract(number, midpoint), real ? delta : F.Times(F.CI, delta));
+    long digits = Math.max(30L, (long) Math.ceil(log10Value - log10Delta) + 30L);
+    for (int i = 0; i < 4 && digits <= 4000L; i++, digits *= 2) {
+      engine.checkTimeLimit();
+      final IExpr ratio = engine.evalQuiet(F.N(quotient, F.ZZ(digits)));
+      if (ratio.isNumber()) {
+        final double re = ((INumber) ratio).reDoubleValue();
+        final double im = ((INumber) ratio).imDoubleValue();
+        if (Math.abs(im) < 0.25) {
+          if (Math.abs(re - 1.0) < 0.25) {
+            return 1;
+          }
+          if (Math.abs(re + 1.0) < 0.25) {
+            return -1;
+          }
+        }
+      }
+    }
+    return 0;
+  }
+
+  /** An estimate of <code>Log10(n)</code> of a positive integer, also for a very large one. */
+  private static double log10(final IInteger n) {
+    final long bits = n.bitLength();
+    if (bits < 1000L) {
+      return Math.log10(n.doubleValue());
+    }
+    final long shift = bits - 60L;
+    return Math.log10(n.shiftRight((int) shift).doubleValue()) + shift * Math.log10(2.0);
   }
 
   /**

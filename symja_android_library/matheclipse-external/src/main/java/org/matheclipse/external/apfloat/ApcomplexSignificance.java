@@ -339,10 +339,14 @@ public final class ApcomplexSignificance {
         return (n & 1L) == 0L ? integerPower(z, accuracyZ, n / 2)
             : halfIntegerPower(z, accuracyZ, n);
       }
-      return derivative(value.multiply(e).divide(z), accuracyZ);
+      // the second derivative e*(e-1)*z^e/z^2
+      final Apcomplex slope = value.multiply(e).divide(z);
+      return derivative(slope, log10Abs(slope.multiply(e.subtract(new Apfloat(1L))).divide(z)),
+          accuracyZ);
     }
     final Apcomplex logarithm = ApcomplexMath.log(digits(z));
-    return derivative(value,
+    // Exp(w) of w = e*Log(z) is its own second derivative
+    return derivative(value, log10Abs(value),
         product(e, accuracyE, logarithm, logarithm(z, accuracyZ)));
   }
 
@@ -352,6 +356,30 @@ public final class ApcomplexSignificance {
    * <code>Abs(b)*ex+Abs(a)*ey</code> of the imaginary part.
    */
   public static Accuracy derivative(Apcomplex derivative, Accuracy accuracy) {
+    return derivative(derivative, Double.NEGATIVE_INFINITY, accuracy);
+  }
+
+  /**
+   * The accuracies of the value of an analytic function with the derivative <code>a+b*I</code> and
+   * a second derivative of the size <code>10^log10Second</code>, see
+   * {@link #derivative(Apcomplex, Accuracy)}. The second order error
+   * <code>Abs(D(f,{z,2}))*h^2/2</code> of the error <code>h</code> of the whole number bounds the
+   * error of both parts from below: a part whose first order error vanishes is not exact, as the imaginary part
+   * <code>Sin(Pi*w)</code> of <code>(-1)^w</code> at <code>w=0.5`20</code>.
+   */
+  public static Accuracy derivative(Apcomplex derivative, double log10Second, Accuracy accuracy) {
+    final Accuracy first = derivativeFirstOrder(derivative, accuracy);
+    if (Double.isInfinite(log10Second) || Double.isNaN(log10Second)
+        || Double.isInfinite(accuracy.norm)) {
+      return first;
+    }
+    // the larger of both orders, as for the real functions
+    final double second = 2.0 * accuracy.norm - log10Second + LOG10_2;
+    return new Accuracy(Math.min(first.re, second), Math.min(first.im, second),
+        Math.min(first.norm, second));
+  }
+
+  private static Accuracy derivativeFirstOrder(Apcomplex derivative, Accuracy accuracy) {
     double a = log10(derivative.real());
     double b = log10(derivative.imag());
     if (a < b - NEGLIGIBLE_DIGITS) {
@@ -633,7 +661,7 @@ public final class ApcomplexSignificance {
     if (derivative == null || (derivative.real().signum() == 0 && derivative.imag().signum() == 0)) {
       return null;
     }
-    final Accuracy result = derivative(derivative, accuracy);
+    final Accuracy result = derivative(derivative, log10Second(function, value), accuracy);
     if (Double.isNaN(result.re) || Double.isNaN(result.im)) {
       return null;
     }
@@ -641,6 +669,30 @@ public final class ApcomplexSignificance {
     // a part which is zero and doesn't change with the argument is exact
     return new Accuracy(value.real().signum() == 0 ? result.re : withConstant.re,
         value.imag().signum() == 0 ? result.im : withConstant.im, result.norm);
+  }
+
+  /**
+   * <code>Log10</code> of the size of the second derivative of the functions which are their own
+   * second derivative up to the sign, at the value <code>value</code>; <code>-Infinity</code> for
+   * the other functions.
+   */
+  private static double log10Second(Function function, Apcomplex value) {
+    switch (function) {
+      case EXP:
+      case SIN:
+      case COS:
+      case SINH:
+      case COSH:
+        return log10Abs(value);
+      default:
+        return Double.NEGATIVE_INFINITY;
+    }
+  }
+
+  /** <code>Log10(Abs(z))</code>, <code>-Infinity</code> for <code>0</code>. */
+  private static double log10Abs(Apcomplex z) {
+    return z.real().signum() == 0 && z.imag().signum() == 0 ? Double.NEGATIVE_INFINITY
+        : ApfloatSignificance.log10Abs(z);
   }
 
   private static Apcomplex digits(Apcomplex z) {

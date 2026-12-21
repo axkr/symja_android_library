@@ -143,6 +143,14 @@ public final class SignificanceArithmetic {
       args[1] = new Apfloat("0.5");
       precisions[1] = Double.POSITIVE_INFINITY;
     }
+    if (args.length == 1 && !value.isZero()) {
+      // Sin and Cos next to a zero or an extremum
+      final Apfloat[] withError = ApfloatSignificance.sinCosWithError(function, args[0],
+          precisions[0], value.apfloatValue());
+      if (withError != null) {
+        return valueWithError(function, withError[0], withError[1]);
+      }
+    }
     final double[] conditionNumbers = value.isZero() ? null
         : ApfloatSignificance.conditionNumbers(function, args, value.apfloatValue());
     if (conditionNumbers == null) {

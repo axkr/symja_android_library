@@ -98,9 +98,12 @@ public final class Sequence extends ListSizeSequence {
    * <code>length</code> elements. A negative start or end counts from the end. With a positive
    * step the range runs upwards from the start to the end, with a negative step downwards. A range
    * whose end lies exactly one position before its start, seen in the direction of the step, is
-   * empty; every other range has to lie inside of <code>1..length</code>. A start
-   * <code>0</code> with a negative end and a positive step is the position after the last element,
-   * so <code>{0, -1}</code> is empty.
+   * empty; every other range has to lie inside of <code>1..length</code>. A start <code>0</code>
+   * with a positive step counts from the end too: it is the position after the last element, where
+   * only an empty range begins, so <code>{0, -1}</code> and <code>{0, 1}</code> of one element are
+   * empty and <code>{0}</code> of no element is. With a negative step a range may begin at
+   * <code>0</code> only from a negative start, as <code>{-4, 1, -1}</code> of three elements; a
+   * start <code>0</code> itself fits no range.
    *
    * @param sequ the sequence specification
    * @param length the number of elements
@@ -110,22 +113,25 @@ public final class Sequence extends ListSizeSequence {
    */
   public static int[] range(ISequence sequ, int length) {
     final int step = sequ.getStep();
-    if (step == 0) {
+    final int startOffset = sequ.getStartOffset();
+    if (step == 0 || (startOffset == 0 && step < 0)) {
       return null;
     }
-    final int startOffset = sequ.getStartOffset();
     final int endOffset = sequ.getEndOffset();
-    // a start 0 in front of a negative end counts from the end too: it lies after the last element
-    final long first = startOffset < 0 || (startOffset == 0 && endOffset < 0 && step > 0)
-        ? (long) length + 1 + startOffset
-        : startOffset;
+    final long first =
+        startOffset <= 0 ? (long) length + 1 + startOffset : startOffset;
     final long last = endOffset == Integer.MAX_VALUE ? length
         : endOffset < 0 ? (long) length + 1 + endOffset : endOffset;
     if (step > 0) {
       if (first < 1 || last > length || last < first - 1) {
         return null;
       }
-    } else if (first < 1 || first > length || last < 1 || last > first + 1) {
+    } else if (last == first + 1) {
+      // the empty range between first and last
+      if (first < 0 || last > length + 1) {
+        return null;
+      }
+    } else if (first < 1 || first > length || last < 1 || last > first) {
       return null;
     }
     return new int[] {(int) first, (int) last, step};

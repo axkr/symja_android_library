@@ -11043,9 +11043,9 @@ public final class ListFunctions {
   private static int determinePaddingLevel(IExpr expr) {
     if (expr.isAST()) {
       IAST ast = (IAST) expr;
-      // Empty lists can be recursively padded to any depth, returning "infinite" levels
+      // an empty list has one level
       if (ast.isEmpty()) {
-        return Integer.MAX_VALUE;
+        return 1;
       }
       int minLevel = Integer.MAX_VALUE;
       // Find the minimum depth across all sub-elements in this AST
@@ -11146,7 +11146,7 @@ public final class ListFunctions {
       int exprLevel = determinePaddingLevel(list);
       int effectiveLevel = Math.max(1, exprLevel);
       if (dims.length > effectiveLevel) {
-        Errors.printMessage(ast.topHead(), "levelpad",
+        Errors.printMessage(ast.topHead(), "padlevel",
             F.List(nExpr, F.ZZ(dims.length), list, F.ZZ(exprLevel)), engine);
         return F.NIL;
       }

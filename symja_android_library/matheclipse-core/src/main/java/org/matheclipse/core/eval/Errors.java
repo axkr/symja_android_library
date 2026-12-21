@@ -600,8 +600,6 @@ public class Errors {
       "The argument at position `1` in `2` should be a vector of unsigned byte values or a Base64 encoded string.", //
       "length", "The vectors `1` and `2` have different lengths.", //
       "level", "Level specification `1` is not of the form n, {n} or {m, n}.", //
-      "levelpad",
-      "The padding specification `1` involves `2` levels, the list `3` has only `4` level.", //
       "libload", "The function `1` was not loaded from the file `2`.", //
       "lim", "Limit specification `1` is not of the form x->x0.", //
       "precset",
@@ -698,6 +696,7 @@ public class Errors {
           + "complete integral.", //
       "neql", "Lists `1` and `2` have different lengths.", //
       "nint", "Argument `1` should be an integer value for `2`.", //
+      "nlen", "The end conditions cannot be satisfied. A zero-length list will be returned.", //
       "nliter", "Non-list iterator `1` at position `2` does not evaluate to a real numeric value.", //
       "nlst", "The argument `1` is not an integer or a list of integers.", //
       "nninfseq", "Position `1` of `2` must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.", //

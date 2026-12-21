@@ -1404,6 +1404,11 @@ public class TensorFunctions {
           IntList tensorDims = LinearAlgebraUtil.dimensions(tensor);
           if (kernelDims.size() > 0 && kernelDims.size() == tensorDims.size()) {
           // CPD-ON
+            final IAST noPosition =
+                ListCorrelate.kernelDoesNotFit(ast, kernel, tensor, kernelDims, tensorDims, engine);
+            if (noPosition.isPresent()) {
+              return noPosition;
+            }
             int kernelSize = kernel.size();
             int tensorSize = tensor.size();
             if (kernelSize <= tensorSize) {
@@ -1504,6 +1509,11 @@ public class TensorFunctions {
           IntList kernelDims = LinearAlgebraUtil.dimensions(kernel);
           IntList tensorDims = LinearAlgebraUtil.dimensions(tensor);
           if (kernelDims.size() > 0 && kernelDims.size() == tensorDims.size()) {
+            final IAST noPosition =
+                kernelDoesNotFit(ast, kernel, tensor, kernelDims, tensorDims, engine);
+            if (noPosition.isPresent()) {
+              return noPosition;
+            }
             return listCorrelate(kernel, tensor, S.Plus, S.Times);
           }
           // CPD-ON
@@ -1511,6 +1521,43 @@ public class TensorFunctions {
 
       }
       return F.NIL;
+    }
+
+    /**
+     * The result of a kernel which is longer than the list in a dimension: there is no position for
+     * it, and the result has no element in that dimension, as <code>{}</code> or
+     * <code>{{}}</code>.
+     *
+     * @return {@link F#NIL} if the kernel fits in every dimension, or if the kernel or the tensor
+     *         is not a list
+     */
+    static @AllowNIL IAST kernelDoesNotFit(final IAST ast, final IAST kernel, final IAST tensor,
+        IntList kernelDims, IntList tensorDims, EvalEngine engine) {
+      if (!kernel.isList() || !tensor.isList()) {
+        return F.NIL;
+      }
+      final int rank = kernelDims.size();
+      final int[] counts = new int[rank];
+      boolean fits = true;
+      for (int d = 0; d < rank; d++) {
+        counts[d] = Math.max(0, tensorDims.getInt(d) - kernelDims.getInt(d) + 1);
+        fits &= counts[d] > 0 || kernelDims.getInt(d) == 0;
+      }
+      if (fits) {
+        return F.NIL;
+      }
+      // The end conditions cannot be satisfied. A zero-length list will be returned.
+      Errors.printMessage(ast.topHead(), "nlen", F.CEmptyList, engine);
+      return emptyLevels(counts, 0);
+    }
+
+    /** Nested lists of the given lengths, of which one is <code>0</code>. */
+    private static IAST emptyLevels(final int[] counts, final int level) {
+      if (counts[level] == 0) {
+        return F.CEmptyList;
+      }
+      final IAST inner = emptyLevels(counts, level + 1);
+      return F.constantArray(inner, counts[level]);
     }
 
     /**

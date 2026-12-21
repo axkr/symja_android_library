@@ -617,6 +617,68 @@ public final class ApfloatSignificance {
     return change;
   }
 
+  /** A value of Sin or Cos this close to 0 or to +-1 has no condition number in double. */
+  private static final double SIN_COS_DEGENERATE = 1.0e-6;
+
+  /** The most digits {@link #sinCosWithError} calculates with. */
+  private static final double MAX_SIN_COS_DIGITS = 5000.0;
+
+  /**
+   * The value of <code>Sin(x)</code>, <code>Cos(x)</code>, <code>Csc(x)</code> or
+   * <code>Sec(x)</code> next to a zero or an extremum (only an extremum for the reciprocals), with the
+   * error which the relative error <code>10^-precision</code> of <code>x</code> makes in it. Next to
+   * a zero the value has fewer correct digits than <code>x</code>, next to an extremum the first
+   * order error <code>Abs(D(f,x))*delta</code> vanishes. Value and derivative are calculated with
+   * the digits the second order error <code>delta^2/2</code> needs, and the error is the larger of
+   * both orders: <code>Cos(3.1415926535897932385`20)</code> has precision <code>39.3</code>, and
+   * <code>Sin(3.1415926535897932385`20)</code> is a zero of accuracy <code>19.5</code>.
+   *
+   * @param function {@link Function#SIN}, {@link Function#COS}, {@link Function#CSC} or
+   *        {@link Function#SEC}
+   * @param x the argument, not zero
+   * @param precision the precision of <code>x</code>
+   * @param value the value calculated with the digits of <code>x</code>
+   * @return <code>{value, error}</code>, or <code>null</code> if the value is neither next to a zero
+   *         nor next to an extremum, or needs too many digits
+   */
+  public static Apfloat[] sinCosWithError(Function function, Apfloat x, double precision,
+      Apfloat value) {
+    final boolean reciprocal = function == Function.CSC || function == Function.SEC;
+    if ((function != Function.SIN && function != Function.COS && !reciprocal) || x.signum() == 0
+        || !Double.isFinite(precision) || precision < 1.0 || value.signum() == 0) {
+      return null;
+    }
+    final boolean sine = function == Function.SIN || function == Function.CSC;
+    // the value of Sin or Cos
+    final double f = reciprocal ? 1.0 / Math.abs(value.doubleValue())
+        : Math.abs(value.doubleValue());
+    if (f < 1.0 - SIN_COS_DEGENERATE && (reciprocal || f > SIN_COS_DEGENERATE)) {
+      return null;
+    }
+    final double size = log10Abs(x);
+    final double accuracy = precision - size;
+    final double digits = Math.max(size, 0.0) + 2.0 * Math.max(accuracy, 1.0) + 15.0;
+    if (digits > MAX_SIN_COS_DIGITS) {
+      return null;
+    }
+    final long working = (long) Math.ceil(digits);
+    final Apfloat argument = x.precision(working);
+    final Apfloat base = sine ? ApfloatMath.sin(argument) : ApfloatMath.cos(argument);
+    Apfloat slope = sine ? ApfloatMath.cos(argument) : ApfloatMath.sin(argument);
+    final Apfloat delta = ApfloatMath.abs(x).precision(working)
+        .multiply(tenToTheMinus(precision, working));
+    Apfloat second = delta.multiply(delta).divide(new Apfloat(2L, working));
+    Apfloat exact = base;
+    if (reciprocal) {
+      // D(1/f) = -D(f)/f^2, and D(1/f,{x,2}) = 1/f at an extremum of f
+      exact = new Apfloat(1L, working).divide(base);
+      slope = slope.divide(base.multiply(base));
+      second = second.divide(ApfloatMath.abs(base));
+    }
+    final Apfloat first = ApfloatMath.abs(slope).multiply(delta);
+    return new Apfloat[] {exact, first.compareTo(second) >= 0 ? first : second};
+  }
+
   /**
    * The value of a function of one argument, or <code>null</code> if it isn't a real number: the
    * functions of {@link #evaluate(Function, Apfloat[], long)} throw for a complex value.

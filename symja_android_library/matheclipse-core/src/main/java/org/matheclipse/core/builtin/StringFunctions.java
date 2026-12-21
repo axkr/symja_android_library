@@ -3856,7 +3856,8 @@ public final class StringFunctions {
    * <ul>
    * <li><code>k</code> is the first <code>k</code> characters, <code>-k</code> the last ones,
    * <code>UpTo[k]</code> at most <code>k</code> first ones;
-   * <li><code>{m}</code> is character <code>m</code>, <code>{m, k}</code> the characters
+   * <li><code>{m}</code> is the range <code>{m, m}</code>, character <code>m</code>,
+   * <code>{m, k}</code> the characters
    * <code>m</code> to <code>k</code>, <code>{m, k, s}</code> every <code>s</code>-th of them -
    * from <code>m</code> down to <code>k</code> if <code>s</code> is negative;
    * <li><code>All</code> is every character, <code>None</code> and <code>{}</code> none.
@@ -3896,11 +3897,8 @@ public final class StringFunctions {
         }
       }
       if (values.length == 1) {
-        long m = values[0] < 0 ? n + values[0] + 1 : values[0];
-        if (m < 1 || m > n) {
-          return null;
-        }
-        return new int[] {(int) m - 1};
+        // {m} is the range {m, m}: {0} of the empty string is empty
+        return rangePositions(values[0], values[0], 1, n);
       }
       return rangePositions(values[0], values[1], values.length == 3 ? values[2] : 1, n);
     }
@@ -4359,7 +4357,8 @@ public final class StringFunctions {
       // StringSplit[s, patt, n] gives at most n pieces: the last one is the rest of the string,
       // delimiters and all, and a piece which is empty is still a piece. `StringSplit["key:",
       // ":", 2]` is {"key", ""}, which is how a line of a configuration file with nothing after
-      // its colon is read. All keeps the empty pieces at the ends as well.
+      // its colon is read. All keeps the empty pieces at the ends as well, also those which an
+      // empty delimiter separates at the start and the end.
       int pieces = Integer.MAX_VALUE;
       boolean keepEmpty = false;
       if (argSize >= 3) {
@@ -4389,10 +4388,6 @@ public final class StringFunctions {
       rules.forEach(StringPatternMatcher.OVERLAPS_NONE, () -> {
         if (state[1] >= limit) {
           return false;
-        }
-        if (rules.start() == rules.end() && (rules.end() == 0 || rules.end() == str.length())) {
-          // an empty delimiter at an end separates nothing
-          return true;
         }
         result.append(F.stringx(str.substring(state[0], rules.start())));
         if (rules.isRule()) {

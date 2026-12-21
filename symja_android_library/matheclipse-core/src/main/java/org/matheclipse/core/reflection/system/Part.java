@@ -331,11 +331,17 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
     }
     final int[] span = spec.isSpan(size);
     if (span != null) {
-      final int start = span[0];
+      int start = span[0];
       final int last = span[1];
       final int step = span[2];
+      if (isZeroStart(spec) && step > 0 && step != Config.INVALID_INT) {
+        start = size;
+        if (last == size - 1) {
+          return new int[0];
+        }
+      }
       if (start < 0 || last < 0 || start >= size || last >= size || step == 0
-          || step == Config.INVALID_INT) {
+          || step == Config.INVALID_INT || (step < 0 && isZeroStart(spec))) {
         // the positions as they are written, not as they were resolved against the length
         // Cannot take positions `1` through `2` in `3`.
         Errors.printMessage(S.Part, "take", F.list(spec.first(), spec.second(), ast), engine);
@@ -915,6 +921,17 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
     return arg1.getItems(positions, positions.length, 0);
   }
 
+  /**
+   * Test if a span starts with a written <code>0</code>. Part reads a span as Take reads
+   * <code>{m, n, s}</code>: with a positive step the start <code>0</code> is the position after the
+   * last element, where only an empty span begins, as <code>{1, 2, 3}[[0 ;; -1]]</code>; with a
+   * negative step it fits no span.
+   */
+  private static boolean isZeroStart(IExpr span) {
+    return span.isAST(S.Span) && span.argSize() >= 2 && span.first().isZero()
+        && span.first().isInteger();
+  }
+
   /** The message for a span; integer bounds as they are written, not resolved to the length. */
   private static IExpr takeMessage(IExpr span, int start, int last, IAST arg1, ISymbol head,
       EvalEngine engine) {
@@ -929,6 +946,12 @@ public final class Part extends AbstractFunctionEvaluator implements ISetEvaluat
       int start, int last, int step, int p1, ISymbol head, EvalEngine engine) {
 
     final int size = arg1.size();
+    if (isZeroStart(arg2) && step != 0 && step != Config.INVALID_INT) {
+      if (step < 0) {
+        return takeMessage(arg2, start, last, arg1, head, engine);
+      }
+      start = size;
+    }
     if ((step > 0 && start > last + 1) || (step < 0 && start < last - 1)) {
       // a span may be empty, as 3;;2, but not run backwards
       return takeMessage(arg2, start, last, arg1, head, engine);

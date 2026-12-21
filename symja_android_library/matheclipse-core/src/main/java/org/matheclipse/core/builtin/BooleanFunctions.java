@@ -4265,6 +4265,14 @@ public final class BooleanFunctions {
           evaled = true;
           continue;
         }
+        if (arg.isEmptyList()) {
+          if (seen.add(arg)) {
+            // an empty list gives the identity: Max({},x) is Max(x,-Infinity)
+            result.append(result.head() == S.Max ? F.CNInfinity : F.CInfinity);
+          }
+          evaled = true;
+          continue;
+        }
         int dim = arg.isVector();
         if (dim >= 0) {
           IExpr normal = arg.normal(false);
@@ -4570,6 +4578,22 @@ public final class BooleanFunctions {
     return sign;
   }
 
+  /** The digits with which {@link #isNonRealNumeric(IExpr, EvalEngine)} calculates a value. */
+  private static final long NON_REAL_DIGITS = 30L;
+
+  /**
+   * Test if a numeric expression which is no number has a value which isn't real, as
+   * <code>ArcSin(2)</code> or <code>(-1)^(1/3)</code>: its imaginary part is not zero within the
+   * error of the calculation.
+   */
+  private static boolean isNonRealNumeric(final IExpr arg1, final EvalEngine engine) {
+    if (arg1.isNumber() || !arg1.isNumericFunction(true)) {
+      return false;
+    }
+    final IExpr value = engine.evalN(arg1, NON_REAL_DIGITS);
+    return value instanceof INumber && !value.isReal() && !((INumber) value).im().isZero();
+  }
+
   private static class Negative extends AbstractEvaluator {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -4593,6 +4617,10 @@ public final class BooleanFunctions {
         return S.False;
       }
       final IReal realNumber = arg1.evalReal();
+      if (realNumber == null && isNonRealNumeric(arg1, engine)) {
+        // a value which shows no I, as ArcSin(2), has no sign either
+        return S.False;
+      }
       if (realNumber != null) {
         return F.booleSymbol(realNumber.isNegative());
       }
@@ -4685,6 +4713,10 @@ public final class BooleanFunctions {
         return S.False;
       }
       final IReal realNumber = arg1.evalReal();
+      if (realNumber == null && isNonRealNumeric(arg1, engine)) {
+        // a value which shows no I, as ArcSin(2), has no sign either
+        return S.False;
+      }
       if (realNumber != null) {
         return F.booleSymbol(!realNumber.isNegative());
       }
@@ -4752,6 +4784,10 @@ public final class BooleanFunctions {
         return S.False;
       }
       final IReal realNumber = arg1.evalReal();
+      if (realNumber == null && isNonRealNumeric(arg1, engine)) {
+        // a value which shows no I, as ArcSin(2), has no sign either
+        return S.False;
+      }
       if (realNumber != null) {
         return F.booleSymbol(!realNumber.isPositive());
       }
@@ -4981,6 +5017,10 @@ public final class BooleanFunctions {
         return S.False;
       }
       final IReal realNumber = arg1.evalReal();
+      if (realNumber == null && isNonRealNumeric(arg1, engine)) {
+        // a value which shows no I, as ArcSin(2), has no sign either
+        return S.False;
+      }
       if (realNumber != null) {
         return F.booleSymbol(realNumber.isPositive());
       }

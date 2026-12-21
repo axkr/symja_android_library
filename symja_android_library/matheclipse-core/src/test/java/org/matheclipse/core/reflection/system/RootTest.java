@@ -244,8 +244,9 @@ public class RootTest extends ExprEvaluatorTestCase {
         "2/3");
     check("RootReduce(I)", //
         "I");
+    // a real quadratic number as (p+q*Sqrt(d))/r
     check("RootReduce((1 + Sqrt(5))/2)", //
-        "1/2+Sqrt(5)/2");
+        "1/2*(1+Sqrt(5))");
     check("RootReduce(Sqrt(2)*Sqrt(3))", //
         "Sqrt(6)");
 
