@@ -499,10 +499,11 @@ public class HugeExponentsAndDegenerateArgumentsTest extends ExprEvaluatorTestCa
         "InverseLaplaceTransform(1/(5+s+s^300),s,t)");
   }
 
+  /** The quadratic factors of the denominator have no parameter: no pole condition is built. */
   @Tag(TestTags.SLOW)
   @Test
   public void testIntegrateBinomialWithIrrationalCoefficient() {
-    check("N(Integrate(1/(Pi+z^22),{z,0,8}))", //
+    check("TimeConstrained(N(Integrate(1/(Pi+z^22),{z,0,8})),120)", //
         "0.336453");
   }
 

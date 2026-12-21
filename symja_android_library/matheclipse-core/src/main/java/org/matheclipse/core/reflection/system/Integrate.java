@@ -4246,7 +4246,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
         if (solved.isList() && isNumericOrInfinite(lower) && isNumericOrInfinite(upper)
             && isPolynomialEquation(eq, x)
-            && !eq.isFree(v -> v.isVariable() && !v.equals(x), true)
+            // a parameter besides x; the heads are not tested, Equal is no constant
+            && !eq.isFree(v -> v.isVariable() && !v.equals(x), false)
             && (engine.getAssumptions() != null
                 || isPoleOf(eq, integrandDenominator(integrand, denominator, engine), x, engine))
             && hasUndecidedPoint(rootsOf(eq, x, (IAST) solved, engine), x, lower, upper,

@@ -125,7 +125,7 @@ public class SpecialFunctionsNumericTest extends ExprEvaluatorTestCase {
     check("N(HypergeometricPFQRegularized({1/3},{7/3},1+2*I),30)", //
         "0.840831459254398084938910210567+I*0.308546166067114330013468641224");
     check("HypergeometricPFQRegularized({1/3,5/2},{-2,3/2},1/2)", //
-        "HypergeometricPFQRegularized({1/3,5/2},{-2,3/2},1/2)");
+        "245/48*HypergeometricPFQRegularized({10/3,11/2},{4,9/2},1/2)");
     check("HypergeometricPFQRegularized({a,5/2},{-2,3/2},0.5)", //
         "HypergeometricPFQRegularized({a,5/2},{-2,3/2},0.5)");
   }
