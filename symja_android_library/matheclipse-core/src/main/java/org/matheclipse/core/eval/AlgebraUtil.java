@@ -2218,6 +2218,17 @@ public class AlgebraUtil {
     try {
       IExpr temp = factorExpr(ast, expr, eVar, squareFree, withHomogenization, trig, engine);
       if (temp.isPresent()) {
+        if (arg1.isTimes()) {
+          // the factors are factored one by one: a factor of one may be the negative of a factor
+          // of another, (1-x)^2/(-1+x) is -1+x
+          IExpr evaluated = engine.evaluate(temp);
+          if (evaluated.isTimes()) {
+            IAST merged = mergeEqualBases((IAST) evaluated, engine);
+            if (merged != evaluated) {
+              return engine.evaluate(merged);
+            }
+          }
+        }
         return temp;
       }
     } catch (JASConversionException e) {
@@ -3009,11 +3020,77 @@ public class AlgebraUtil {
         // a factor -1 in front of a sum is multiplied into the sum when the product is evaluated,
         // -(x-y)*(x+2*y) is (-x+y)*(x+2*y): such a product keeps the signs it had - unless the
         // equal signs let a numerator factor cancel a denominator one: (1-x)*(1+x)/(-1+x) is -1-x
-        IExpr evaluated = engine.evaluate(result);
+        IExpr evaluated = engine.evaluate(mergeEqualBases(result, engine));
         return countFactors(evaluated) < countFactors(factors) ? evaluated : factorization;
       }
     }
-    return engine.evaluate(result);
+    return engine.evaluate(mergeEqualBases(result, engine));
+  }
+
+  /**
+   * The product with the exponents of equal bases added: <code>(-1+x)*(-1+x)^(-2)</code> is
+   * <code>(-1+x)^(-1)</code>. An even power of a sum is written with the other sign,
+   * <code>(-1+x)^(-2)</code> is <code>(1-x)^(-2)</code>, so the factors would not cancel when the
+   * product is evaluated. A sum and its negative are one base too:
+   * <code>(1-x)^2*(-1+x)^(-3)</code> is <code>(-1+x)^(-1)</code>, with the factor
+   * <code>(-1)^k</code> of the odd exponents <code>k</code> of the negative. A base with an exponent
+   * which is no integer keeps its sign: <code>Sqrt(-2+x)*(2-x)^(-2)</code> is
+   * <code>(-2+x)^(-3/2)</code>, while <code>Sqrt(-2+x)*Sqrt(2-x)</code> stays as it is.
+   */
+  private static IAST mergeEqualBases(IAST product, EvalEngine engine) {
+    java.util.LinkedHashMap<IExpr, IExpr> exponents = new java.util.LinkedHashMap<IExpr, IExpr>();
+    // the bases with an exponent which is no integer: their sign can't be changed
+    java.util.Set<IExpr> fixedSign = new java.util.HashSet<IExpr>();
+    IASTAppendable rest = F.TimesAlloc(product.argSize());
+    boolean negative = false;
+    for (IExpr factor : product) {
+      IExpr base;
+      IExpr exponent;
+      if (factor.isPower() && factor.base().isPlus() && factor.exponent().isRational()) {
+        base = factor.base();
+        exponent = factor.exponent();
+      } else if (factor.isPlus()) {
+        base = factor;
+        exponent = F.C1;
+      } else {
+        rest.append(factor);
+        continue;
+      }
+      boolean fixed = !exponent.isInteger();
+      if (!exponents.containsKey(base)) {
+        IExpr negated = engine.evaluate(F.Times(F.CN1, base));
+        if (exponents.containsKey(negated)) {
+          if (fixed && fixedSign.contains(negated)) {
+            // Sqrt(-2+x)*Sqrt(2-x) isn't Sqrt(-1)*(-2+x)
+            rest.append(factor);
+            continue;
+          }
+          if (fixed || (!fixedSign.contains(negated) && negated.isPlus()
+              && hasNegativeLeadingTerm((IAST) negated, engine)
+              && !hasNegativeLeadingTerm((IAST) base, engine))) {
+            // keep the sum with the positive leading term: (1-x)^2/(-1+x)^3 is 1/(-1+x)
+            IExpr previous = exponents.remove(negated);
+            negative ^= ((IInteger) previous).isOdd();
+            exponent = exponent.plus(previous);
+          } else {
+            negative ^= ((IInteger) exponent).isOdd();
+            base = negated;
+          }
+        }
+      }
+      if (fixed) {
+        fixedSign.add(base);
+      }
+      exponents.merge(base, exponent, IExpr::plus);
+    }
+    if (exponents.size() + rest.argSize() == product.argSize()) {
+      return product;
+    }
+    if (negative) {
+      rest.append(F.CN1);
+    }
+    exponents.forEach((base, exponent) -> rest.append(F.Power(base, exponent)));
+    return rest;
   }
 
   /** The number of non-numeric factors of a product. */

@@ -19139,6 +19139,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // a double root of the characteristic polynomial
     check("RSolve({y(n + 1) == (3*y(n) - 1)/(y(n) + 1), y(0) == 3}, y(n), n)", //
         "{{y(n)->(3+n)/(1+n)}}");
+    // the recurrence in y(n-1) and y(n), and an initial value at n=2
+    check("s = RSolve({g(h) == 1/(2 + g(h - 1)), g(0) == 0}, g(h), h); " //
+        + "Simplify(Table(g(h) /. s[[1]], {h, 0, 5}))", //
+        "{0,1/2,2/5,5/12,12/29,29/70}");
+    check("s = RSolve({g(h) == (3*g(h-1)+1)/(g(h-1)+3), g(2) == 2}, g(h), h); " //
+        + "Simplify(Table(g(h) /. s[[1]], {h, 2, 5}))", //
+        "{2,7/5,13/11,25/23}");
   }
 
   @Test

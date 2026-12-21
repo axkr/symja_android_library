@@ -2178,9 +2178,10 @@ public class PatternMatcher extends IPatternMatcher implements Externalizable {
     try {
       final IExpr lhsPatternExpr = lhsPatternAST.arg1();
       final IExpr patternTest = lhsPatternAST.arg2();
-      if (lhsPatternExpr instanceof IPatternObject && patternTest.isFreeOfPatterns()) {
-        // isPatternTest() can be done immediately, because patternTest contains no
-        // other pattern symbol
+      if (lhsPatternExpr instanceof IPatternObject) {
+        // isPatternTest() can be done immediately: the patterns in a test like
+        // MatchQ(#, {2, _})& belong to the test, and the value of an unnamed _ can't be read
+        // back from the map after the rest is matched
         if (matchPattern((IPatternObject) lhsPatternExpr, lhsEvalExpr, stackMatcher, engine)) {
           if (fPatternMap.isPatternTest(lhsPatternExpr, patternTest, engine)) {
             matched = stackMatcher.matchRest();

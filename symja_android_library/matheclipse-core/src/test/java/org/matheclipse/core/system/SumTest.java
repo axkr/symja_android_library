@@ -1240,4 +1240,47 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Sum(Subfactorial(k)*Binomial(n,k),{k,0,n})", //
         "n!");
   }
+
+  @Test
+  public void testNonIntegerUpperBound() {
+    // the iterator stops at the last value below the bound
+    check("Sum(x^j*(j+2), {j, 0, 5/2})", //
+        "2+3*x+4*x^2");
+    check("Sum(x^j, {j, 0, -1/3})", //
+        "0");
+    check("Sum(x^j, {j, 1, 9/2, 2})", //
+        "x+x^3");
+    check("Sum(x^j*y^k, {j, 0, 1/2}, {k, 0, 3/2})", //
+        "1+y");
+    check("Table(Sum(x^j*(j+1), {j, 0, n/3}), {n, 0, 3})", //
+        "{1,1,1,1+2*x}");
+    check("Sum(x^j, {j, 0, Pi})", //
+        "1+x+x^2+x^3");
+    check("Sum(x^j, {j, 0, -Pi})", //
+        "0");
+    // an inexact upper bound with an exact start and step: the values of j stay exact
+    check("Sum(x^j*(j+2), {j, 0, 3.5})", //
+        "2+3*x+4*x^2+5*x^3");
+    check("Sum(x^j, {j, 0, 2.})", //
+        "1+x+x^2");
+    check("Sum(x^j, {j, 1, 6.5, 2})", //
+        "x+x^3+x^5");
+    check("Sum(x^j, {j, 0, -0.25})", //
+        "0");
+  }
+
+  @Test
+  public void testNumericIteratorSummandWithInnerSum() {
+    // the summand is evaluated for each value of j; the definition of w has a sum over j of its own
+    check("w(m_) := If(m <= 0, 1, Sum(w(m - j)*y^j, {j, 1, m})); " //
+        + "Sum(w(3 - j)*(j + 1), {j, 0, 1})", //
+        "4*y^2+4*y^3");
+    check("v(m_, r_) := If(m == 0, 1, If(r < 1, 0, " //
+        + "Sum(y^j*v(m - r*j, Min(m - r*j, r - 1))*(j + 1), {j, 0, Floor(m/r)}))); " //
+        + "Table(Expand(v(m, m)), {m, 0, 3})", //
+        "{1,2*y,2*y+3*y^2,2*y+4*y^2+4*y^3}");
+    // a summand written as a sum is still split: each term has a closed form
+    check("Sum(Binomial(10^5, k) + k, {k, 0, 10^5}) == 2^100000 + 5000050000", //
+        "True");
+  }
 }

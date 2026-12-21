@@ -1803,4 +1803,15 @@ public class PatternsTest extends ExprEvaluatorTestCase {
     check("(k*mv(r)) /. Verbatim(x_) -> 1", //
         "k*mv(r)");
   }
+
+  @Test
+  public void testPatternTestWithInnerPatterns() {
+    // the test of the second element contains patterns of its own; it must see the second element
+    check("MatchQ({5,2}, {_?OddQ, _?(MatchQ({#,2*#},{_,4})&)})", //
+        "True");
+    check("Select(Range(12), MatchQ({#, Mod(#,3)}, {_?EvenQ, _?(MatchQ(#, 1|2)&)})&)", //
+        "{2,4,8,10}");
+    check("ReplaceList({4,5,6}, {___, x_?(MatchQ(#, 5|6)&), ___} :> x)", //
+        "{5,6}");
+  }
 }

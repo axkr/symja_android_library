@@ -692,13 +692,19 @@ public class RSolve extends AbstractFunctionEvaluator {
    * <code>a, b, c != 0, d</code>, given as <code>A*y(n)*y(n+1) + B*y(n+1) + C*y(n) + D == 0</code>.
    * With <code>c*y(n)+d == u(n+1)/u(n)</code> it is the linear recurrence
    * <code>u(n+2) - (a+d)*u(n+1) + (a*d-b*c)*u(n) == 0</code> with <code>u(0) == 1</code> and
-   * <code>u(1) == c*y(0)+d</code>.
+   * <code>u(1) == c*y(0)+d</code>. The coefficients don't depend on <code>n</code>, so any two
+   * consecutive values like <code>y(n-1)</code> and <code>y(n)</code> give the same recurrence, and
+   * an initial value <code>y(k)</code> shifts the solution from <code>y(0)</code> by <code>k</code>.
    *
    * @return the solution <code>y(n)</code>, or {@link F#NIL} if the recurrence has another form
    */
   private IExpr solveRiccati(IExpr lhs, IAST uFunction1Arg, IExpr nVar,
       Map<Integer, IExpr> shiftMap, IAST boundaryConditions, EvalEngine engine) {
-    if (shiftMap.size() != 2 || !shiftMap.containsKey(0) || !shiftMap.containsKey(1)) {
+    if (shiftMap.size() != 2) {
+      return F.NIL;
+    }
+    final int first = java.util.Collections.min(shiftMap.keySet());
+    if (!shiftMap.containsKey(first + 1)) {
       return F.NIL;
     }
     final IExpr head = uFunction1Arg.head();
@@ -706,10 +712,10 @@ public class RSolve extends AbstractFunctionEvaluator {
     final ISymbol v = F.Dummy("v");
     final ISymbol w = F.Dummy("w");
     IExpr poly = F.subst(lhs, x -> {
-      if (x.equals(shiftMap.get(0))) {
+      if (x.equals(shiftMap.get(first))) {
         return v;
       }
-      return x.equals(shiftMap.get(1)) ? w : F.NIL;
+      return x.equals(shiftMap.get(first + 1)) ? w : F.NIL;
     });
     poly = engine.evaluate(F.Expand(F.Numerator(F.Together(poly))));
     if (!poly.isFree(head) || !poly.isFree(nVar) || !poly.isPolynomial(F.list(v, w))) {
@@ -733,12 +739,15 @@ public class RSolve extends AbstractFunctionEvaluator {
     if (determinant.isZero()) {
       return F.NIL;
     }
-    // the initial value y(0), or a constant which the conditions determine
+    // the initial value y(k), or a constant which the conditions determine
     IExpr y0 = F.NIL;
+    IExpr start = F.C0;
     if (boundaryConditions.argSize() == 1 && boundaryConditions.arg1().isEqual()
-        && boundaryConditions.arg1().first().equals(F.unaryAST1(head, F.C0))
+        && boundaryConditions.arg1().first().isAST(head, 2)
+        && boundaryConditions.arg1().first().first().isInteger()
         && boundaryConditions.arg1().second().isFree(head)) {
       y0 = boundaryConditions.arg1().second();
+      start = boundaryConditions.arg1().first().first();
     }
     final boolean constantStart = y0.isNIL();
     final IExpr constant = constantStart ? F.C(engine.incConstantCounter()) : F.NIL;
@@ -778,6 +787,9 @@ public class RSolve extends AbstractFunctionEvaluator {
     }
     if (constantStart && boundaryConditions.argSize() > 0) {
       return applyUnaryBCs(root, uFunction1Arg, nVar, boundaryConditions, engine);
+    }
+    if (!start.isZero()) {
+      root = engine.evaluate(F.subst(root, nVar, F.Subtract(nVar, start)));
     }
     return root;
   }

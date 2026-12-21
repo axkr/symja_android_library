@@ -992,4 +992,31 @@ public class AlgebraTest extends ExprEvaluatorTestCase {
     check("Cancel(Expand((Sqrt(5)+E)^2*(1+E))/Expand((Sqrt(5)+E)*(1+E)^2))", //
         "(Sqrt(5)+E)/(1+E)");
   }
+
+  @Test
+  public void testFactorSignFlippedFactors() {
+    // an even power of a sum is printed with the other sign, but it is the same base
+    check("Factor((y-2)/(2-y)^2)", //
+        "1/(-2+y)");
+    check("Factor((y-3)^3*(y+5)/((3-y)^4*(5+y)^2))", //
+        "1/((-3+y)*(5+y))");
+    check("Factor((y-2)*(y^2+1)/((2-y)^2*(y+1)))", //
+        "(1+y^2)/((-2+y)*(1+y))");
+    // a factor and its negative in different factors of a product
+    check("Factor((1-y)^2/(-1+y))", //
+        "-1+y");
+    check("Factor((-1+y)^2/(-1+y)^3)", //
+        "1/(-1+y)");
+    check("Factor((1+y)/((-1+y)*(1+(1+y)^2/(1-y)^2)))", //
+        "((-1+y)*(1+y))/(2*(1+y^2))");
+    check("Factor((1+y)*(1+(1+y)^2/(1-y)^2)/(-1+y))", //
+        "(2*(1+y)*(1+y^2))/(-1+y)^3");
+    // a base with an exponent which is no integer keeps its sign
+    check("Factor((y-3)^(1/2)/(3-y)^2)", //
+        "1/(-3+y)^(3/2)");
+    check("Factor((3-y)^(-1/3)*(y-3)^3)", //
+        "-(3-y)^(8/3)");
+    check("Factor((y-3)^(1/2)*(3-y)^(1/2))", //
+        "Sqrt(3-y)*Sqrt(-3+y)");
+  }
 }

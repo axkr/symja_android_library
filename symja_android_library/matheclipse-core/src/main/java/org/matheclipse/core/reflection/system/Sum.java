@@ -780,7 +780,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
       // Sum(2*a(k),{k,1,n})
       return preevaledSum;
     }
-    if (arg1.isAST()) {
+    // the expansion evaluates the summand with symbolic iterator variables; a sum over numbers
+    // evaluates it for each value: a function of j whose definition has a sum over j of its own
+    // would capture the variable. A summand written as a sum is still split into its terms.
+    if (arg1.isAST() && !hasNumericIterators(ast)) {
       arg1 = F.expand(arg1, false, false, false);
     }
     if (arg1.isPlus()) {
@@ -1198,6 +1201,78 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return null;
   }
 
+  /** The distance in steps from an inexact upper bound which is taken as having reached it. */
+  private static final double ROUNDING_TOLERANCE = 1.0e-12;
+
+  /**
+   * The sum with the upper bound of every iterator with numeric bounds replaced by the last value
+   * the iterator takes: <code>{k, 0, 5/2}</code> is <code>{k, 0, 2}</code>, so that the closed
+   * forms of a symbolic upper bound don't take <code>5/2</code> for it. With an exact lower bound
+   * and step an inexact upper bound is reached up to rounding errors like in the end test of the
+   * iterator: <code>{k, 0, 2.5}</code> is <code>{k, 0, 2}</code>.
+   *
+   * @return {@link F#NIL} if all such bounds are reached by the iterator already
+   */
+  private static @AllowNIL IAST lastValueBounds(IAST sum, EvalEngine engine) {
+    IASTMutable result = F.NIL;
+    for (int i = 2; i < sum.size(); i++) {
+      IExpr iterator = sum.get(i);
+      if (!iterator.isList() || iterator.argSize() < 2 || iterator.argSize() > 4
+          || !iterator.first().isVariable()) {
+        continue;
+      }
+      IExpr from = iterator.argSize() == 2 ? F.C1 : iterator.second();
+      IExpr to = iterator.argSize() == 2 ? iterator.second() : ((IAST) iterator).get(3);
+      IExpr step = iterator.argSize() == 4 ? ((IAST) iterator).get(4) : F.C1;
+      if (!isRealConstant(from) || !isRealConstant(step) || step.isZero()) {
+        continue;
+      }
+      IExpr count;
+      if (isRealConstant(to)) {
+        count = engine.evaluate(F.Floor(F.Divide(F.Subtract(to, from), step)));
+        if (!count.isInteger()) {
+          continue;
+        }
+      } else if (to.isReal()) {
+        double steps = engine.evaluate(F.Divide(F.Subtract(to, from), step)).evalfNaN();
+        if (Double.isNaN(steps) || Math.abs(steps) > 1.0e15) {
+          continue;
+        }
+        count = F.ZZ((long) Math.floor(steps + ROUNDING_TOLERANCE));
+      } else {
+        continue;
+      }
+      if (count.isNegative()) {
+        // an empty range: {k, 0, -1/2} is {k, 0, -1}
+        count = F.CN1;
+      }
+      IExpr last = engine.evaluate(F.Plus(from, F.Times(step, count)));
+      if (last.equals(to)) {
+        continue;
+      }
+      IAST bounded = iterator.argSize() == 4
+          ? F.List(iterator.first(), from, last, step)
+          : F.List(iterator.first(), from, last);
+      if (result.isNIL()) {
+        result = sum.copy();
+      }
+      result.set(i, bounded);
+    }
+    return result;
+  }
+
+  /**
+   * An exact real number or an exact real numeric constant like <code>Pi</code> or
+   * <code>Sqrt(2)</code>. An inexact bound is left to the end test of the iterator, which allows
+   * for rounding: <code>{x, 0, 1.-2.^-51, 0.1}</code> ends at <code>1.0</code>.
+   */
+  private static boolean isRealConstant(IExpr bound) {
+    // a symbol like an outer iterator variable may have a global value which the sum must not use
+    return bound.isRational() || (bound.isFree(x -> x.isSymbol() && x.isVariable(), true)
+        && bound.isFree(x -> x.isInexactNumber(), true) && bound.isNumericFunction(true)
+        && bound.isRealResult() && !bound.isDirectedInfinity());
+  }
+
   protected static IExpr evaluateSum(final IAST preevaledSum, EvalEngine engine) {
     return evaluateSum(preevaledSum, null, engine);
   }
@@ -1232,6 +1307,10 @@ public class Sum extends ListFunctions.Table implements SumRules {
     }
     if (hasSymbolicCount(preevaledSum)) {
       return F.NIL;
+    }
+    IAST integerRanges = lastValueBounds(preevaledSum, engine);
+    if (integerRanges.isPresent()) {
+      return evaluateSum(integerRanges, forcedMethod, engine);
     }
     if (preevaledSum.argSize() >= 2) {
       try {
