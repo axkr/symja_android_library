@@ -111,6 +111,56 @@ public class ParallelTableTest extends ExprEvaluatorTestCase {
     }
   }
 
+  /**
+   * After <code>SeedRandom</code> the kernels draw reproducible numbers: the same whichever kernel
+   * evaluates a value, with any number of kernels and any <code>Method</code>.
+   */
+  @Test
+  public void testSeedRandom() {
+    boolean fileSystem = Config.FILESYSTEM_ENABLED;
+    int kernels = Config.MAX_PARALLEL_KERNELS;
+    Config.FILESYSTEM_ENABLED = true;
+    try {
+      Config.MAX_PARALLEL_KERNELS = 2;
+      check("SeedRandom(314); a = ParallelTable(RandomInteger(10^9), {i, 24}); "
+          + "SeedRandom(314); b = ParallelTable(RandomInteger(10^9), {i, 24}, "
+          + "Method -> \"FinestGrained\"); {a == b, Length(Union(a))}", //
+          "{True,24}");
+      // the kernels ran: their numbers are not the ones of Table
+      check("SeedRandom(314); a == Table(RandomInteger(10^9), {i, 24})", //
+          "False");
+      // the {n} form and a nested iterator
+      check("SeedRandom(5); c = ParallelTable(RandomReal(), 9); "
+          + "SeedRandom(5); c == ParallelTable(RandomReal(), {9})", //
+          "True");
+      check("SeedRandom(8); d = ParallelTable(RandomInteger(99), {i, 6}, {j, 3}); Dimensions(d)", //
+          "{6,3}");
+      // the generator of SeedRandom's Method option is copied to the kernels
+      check("SeedRandom(11, Method -> \"MersenneTwister\"); "
+          + "m = ParallelTable(RandomInteger(10^9), {i, 12}); "
+          + "SeedRandom(11, Method -> \"Legacy\"); m == ParallelTable(RandomInteger(10^9), {i, 12})", //
+          "False");
+
+      Config.MAX_PARALLEL_KERNELS = 5;
+      check("SeedRandom(314); a == ParallelTable(RandomInteger(10^9), {i, 24})", //
+          "True");
+      check("SeedRandom(5); c == ParallelTable(RandomReal(), 9)", //
+          "True");
+      check("SeedRandom(8); d == ParallelTable(RandomInteger(99), {i, 6}, {j, 3})", //
+          "True");
+      check("SeedRandom(11, Method -> \"MersenneTwister\"); "
+          + "m == ParallelTable(RandomInteger(10^9), {i, 12})", //
+          "True");
+      // the engine's generator moves on: a second ParallelTable draws other numbers
+      check("SeedRandom(314); ParallelTable(RandomInteger(10^9), {i, 24}); "
+          + "a == ParallelTable(RandomInteger(10^9), {i, 24})", //
+          "False");
+    } finally {
+      Config.MAX_PARALLEL_KERNELS = kernels;
+      Config.FILESYSTEM_ENABLED = fileSystem;
+    }
+  }
+
   @Test
   public void testSideEffectsStayOnTheKernels() {
     boolean fileSystem = Config.FILESYSTEM_ENABLED;

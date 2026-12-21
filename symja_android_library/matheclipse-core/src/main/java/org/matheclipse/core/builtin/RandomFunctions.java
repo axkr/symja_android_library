@@ -1587,6 +1587,32 @@ public final class RandomFunctions {
     return org.hipparchus.random.RandomDataGenerator.of(hipparchusGenerator(random));
   }
 
+  /**
+   * A copy of the generator in its current state: the same kind of generator, which draws the
+   * same numbers as <code>random</code> would draw next. A generator which cannot be serialized is
+   * not copied; a new {@link Random} takes its place.
+   *
+   * <p>
+   * <code>BlockRandom</code> evaluates with such a copy, and <code>ParallelTable</code> gives one to
+   * each of its kernels.
+   *
+   * @param random the generator of {@link EvalEngine#getRandom()}
+   */
+  public static Random copyGenerator(Random random) {
+    try {
+      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+      try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
+        out.writeObject(random);
+      }
+      try (java.io.ObjectInputStream in =
+          new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+        return (Random) in.readObject();
+      }
+    } catch (Exception e) {
+      return new Random();
+    }
+  }
+
   private static final class GeneratorRandom extends Random {
     private static final long serialVersionUID = 1L;
 

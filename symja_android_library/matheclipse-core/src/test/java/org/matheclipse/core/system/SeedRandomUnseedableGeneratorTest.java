@@ -8,6 +8,7 @@ import java.util.Random;
 import java.util.SplittableRandom;
 import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.Test;
+import org.matheclipse.core.builtin.RandomFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 
 /**
@@ -69,6 +70,19 @@ public class SeedRandomUnseedableGeneratorTest extends ExprEvaluatorTestCase {
     check("SeedRandom(4321)", //
         "4321");
     assertEquals(4321L, EvalEngine.get().getSeed());
+  }
+
+  /** <code>BlockRandom</code> and <code>ParallelTable</code> copy the generator in its state. */
+  @Test
+  public void testCopyGenerator() {
+    check("SeedRandom(19, Method -> \"MersenneTwister\")", //
+        "19");
+    Random random = EvalEngine.get().getRandom();
+    Random copy = RandomFunctions.copyGenerator(random);
+    assertNotSame(random, copy);
+    assertSame(random.getClass(), copy.getClass());
+    assertEquals(random.nextLong(), copy.nextLong());
+    assertEquals(random.nextDouble(), copy.nextDouble());
   }
 
   @Test

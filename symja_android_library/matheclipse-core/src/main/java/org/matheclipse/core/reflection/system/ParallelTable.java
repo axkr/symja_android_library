@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.DefinitionFunctions.SymbolDefinition;
+import org.matheclipse.core.builtin.RandomFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.NoEvalException;
@@ -63,6 +64,15 @@ import org.matheclipse.core.interfaces.ISymbol;
  * kernels of the Wolfram Language, where definitions are distributed to the kernels before the
  * computation and side effects do not come back, and it is what the
  * <code>DistributedContexts</code> option selects the symbols for.
+ *
+ * <h3>Random numbers</h3>
+ *
+ * <p>
+ * Each kernel has a copy of the engine's generator, of the kind <code>SeedRandom</code> installed.
+ * Before each value of the outermost iterator it is seeded from that value's index and a number
+ * drawn once from the engine's generator. So after <code>SeedRandom(n)</code> a
+ * <code>ParallelTable</code> gives the same random numbers every time, whichever kernel evaluates a
+ * value and however many kernels there are - but not the numbers <code>Table</code> would give.
  */
 public class ParallelTable extends AbstractFunctionEvaluator {
 
@@ -193,6 +203,14 @@ public class ParallelTable extends AbstractFunctionEvaluator {
 
     final EvalEngine engine;
 
+    /**
+     * Drawn from the generator of {@link #engine}: the value with index <code>i</code> of the
+     * outermost iterator is evaluated with the kernel's generator seeded by
+     * {@link #valueSeed(long, int)}. So after <code>SeedRandom</code> the random numbers of each
+     * value are the same whichever kernel evaluates it and however many kernels there are.
+     */
+    final long randomBase;
+
     /** the symbols each kernel replaces by symbols of its own */
     final List<ISymbol> symbols = new ArrayList<ISymbol>();
 
@@ -218,7 +236,20 @@ public class ParallelTable extends AbstractFunctionEvaluator {
       this.numberOfChunks = (values.size() + chunkSize - 1) / chunkSize;
       this.results = new IExpr[numberOfChunks];
       this.engine = engine;
+      this.randomBase = engine.getRandom().nextLong();
       collectSymbols(distributedContexts);
+    }
+
+    /**
+     * The seed of the value with index <code>index</code> of the outermost iterator: the SplitMix64
+     * finalizer of the <code>index</code>-th step of a Weyl sequence starting at <code>base</code>,
+     * so that neighbouring indices give unrelated seeds.
+     */
+    static long valueSeed(long base, int index) {
+      long z = base + (index + 1L) * 0x9E3779B97F4A7C15L;
+      z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+      z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+      return z ^ (z >>> 31);
     }
 
     /**
@@ -303,7 +334,10 @@ public class ParallelTable extends AbstractFunctionEvaluator {
     IExpr run(int kernels) {
       final List<EvalEngine> kernelEngines = new ArrayList<EvalEngine>(kernels);
       for (int i = 0; i < kernels; i++) {
-        kernelEngines.add(engine.copyParallel());
+        EvalEngine kernelEngine = engine.copyParallel();
+        // the kind of generator SeedRandom(..., Method -> ...) installed, reseeded for each value
+        kernelEngine.setRandom(RandomFunctions.copyGenerator(engine.getRandom()));
+        kernelEngines.add(kernelEngine);
       }
       final ExecutorService pool = Executors.newFixedThreadPool(kernels, runnable -> {
         Thread thread = Config.THREAD_FACTORY.newThread(runnable);
@@ -437,25 +471,26 @@ public class ParallelTable extends AbstractFunctionEvaluator {
         while (!stop.get() && (chunk = nextChunk.getAndIncrement()) < numberOfChunks) {
           final int from = chunk * chunkSize;
           final int to = Math.min(values.size(), from + chunkSize);
-          IExpr outer;
-          if (kernelVariable == null) {
-            // {n}: only the number of iterations matters
-            outer = F.list(F.ZZ(to - from));
-          } else {
-            IASTAppendable chunkValues = F.ListAlloc(to - from);
-            for (int i = from; i < to; i++) {
-              chunkValues.append(rename(values.get(i), forward));
+          IASTAppendable chunkResult = F.ListAlloc(to - from);
+          // one value at a time, each with the generator seeded for its index
+          for (int i = from; i < to && !stop.get(); i++) {
+            // {1}: only the number of iterations matters
+            IExpr outer = kernelVariable == null ? F.list(F.C1)
+                : F.list(kernelVariable, F.list(rename(values.get(i), forward)));
+            kernelEngine.setSeed(valueSeed(randomBase, i));
+            IExpr result = kernelEngine.evaluate(kernelTable.setAtCopy(2, outer));
+            if (!result.isList() || result.argSize() != 1) {
+              // an inner iterator which does not determine its values
+              unevaluated = true;
+              stop.set(true);
+              return;
             }
-            outer = F.list(kernelVariable, chunkValues);
+            chunkResult.append(result.first());
           }
-          IExpr result = kernelEngine.evaluate(kernelTable.setAtCopy(2, outer));
-          if (!result.isList() || result.argSize() != to - from) {
-            // an inner iterator which does not determine its values
-            unevaluated = true;
-            stop.set(true);
+          if (stop.get()) {
             return;
           }
-          results[chunk] = rename(result, back);
+          results[chunk] = rename(chunkResult, back);
         }
       } catch (ThrowException te) {
         // the value is caught by a Catch() outside of the kernel

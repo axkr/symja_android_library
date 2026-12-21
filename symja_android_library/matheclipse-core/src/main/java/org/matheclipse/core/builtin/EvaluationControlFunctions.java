@@ -1,9 +1,5 @@
 package org.matheclipse.core.builtin;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
 import java.util.ArrayDeque;
 import java.util.Random;
 import org.matheclipse.core.annotation.AllowNIL;
@@ -226,27 +222,11 @@ public final class EvaluationControlFunctions {
         return engine.checkBuiltinArgsSize(ast, this);
       }
       final Random outer = engine.getRandom();
-      engine.setRandom(copy(outer));
+      engine.setRandom(RandomFunctions.copyGenerator(outer));
       try {
         return engine.evaluate(ast.arg1());
       } finally {
         engine.setRandom(outer);
-      }
-    }
-
-    /** A copy of the generator in its current state, or a new generator if it can't be copied. */
-    private static Random copy(Random random) {
-      try {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
-          out.writeObject(random);
-        }
-        try (ObjectInputStream in =
-            new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-          return (Random) in.readObject();
-        }
-      } catch (Exception e) {
-        return new Random();
       }
     }
 
