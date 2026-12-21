@@ -2521,6 +2521,15 @@ public final class ListFunctions {
       int count = 0;
       while (count < order.length) {
         if (applications.isEmpty()) {
+          if (operator == S.CurryApplied && count > 0 && ast.head() != curry) {
+            // not enough arguments yet: CurryApplied(f, n)(a)(b) collects them as
+            // CurryApplied(f, n)(a, b)
+            IASTAppendable partial = F.ast(curry, count);
+            for (int i = 0; i < count; i++) {
+              partial.append(arguments[i]);
+            }
+            return partial;
+          }
           // not enough arguments yet
           return F.NIL;
         }

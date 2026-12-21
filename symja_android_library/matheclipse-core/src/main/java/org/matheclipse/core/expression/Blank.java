@@ -4,12 +4,15 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.RuleConfig;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
 import org.matheclipse.core.form.output.WolframFormFactory;
 import org.matheclipse.core.generic.GenericPair;
 import org.matheclipse.core.interfaces.EvalFlags;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IAtomicEvaluate;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IPattern;
 import org.matheclipse.core.interfaces.IPatternObject;
@@ -74,7 +77,7 @@ import org.matheclipse.parser.client.ParserConfig;
  * @see org.matheclipse.core.expression.Pattern
  * @see org.matheclipse.core.expression.PatternSequence
  */
-public class Blank implements IPattern {
+public class Blank implements IPattern, IAtomicEvaluate {
 
   /** */
   private static final long serialVersionUID = 1306007999071682207L;
@@ -99,6 +102,30 @@ public class Blank implements IPattern {
     super();
     this.fHeadTest = condition;
     this.fDefault = def;
+  }
+
+  /**
+   * A head test which is an expression is evaluated: <code>Blank(Head(x))</code> is the blank of
+   * the head of <code>x</code>. Inside of <code>Hold</code> the pattern stays as it is.
+   */
+  @Override
+  public @AllowNIL IExpr evaluate(EvalEngine engine) {
+    if (fHeadTest != null && fHeadTest.isAST()) {
+      IExpr headTest = engine.evaluateNIL(fHeadTest);
+      if (headTest.isPresent()) {
+        return withHeadTest(headTest);
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * This pattern with another head test.
+   *
+   * @return {@link F#NIL} for a subclass without such a copy
+   */
+  protected @AllowNIL IExpr withHeadTest(IExpr headTest) {
+    return getClass() == Blank.class ? new Blank(headTest, fDefault) : F.NIL;
   }
 
   /** {@inheritDoc} */

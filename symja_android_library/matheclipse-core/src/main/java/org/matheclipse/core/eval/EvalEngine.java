@@ -3131,10 +3131,16 @@ public class EvalEngine implements Serializable {
         default:
       }
     }
-    if (ast.head() == symbol || symbol.isBuiltInSymbol()) {
-      // built-in heads keep the established behaviour: Function[vars, body, HoldAll][arg] and the
-      // other curried built-ins reach their evaluator with the arguments still held.
+    if (ast.head() == symbol) {
       return symbol.getAttributes();
+    }
+    if (symbol.isBuiltInSymbol()) {
+      // built-in heads keep the established behaviour: Function[vars, body, HoldAll][arg] and the
+      // other curried built-ins reach their evaluator with the arguments still held. The
+      // attributes which rearrange the arguments belong to the symbol only: the arguments of
+      // (f+g)[b,a] stay in their order and (f+g)[{1,2}] isn't threaded.
+      return symbol.getAttributes()
+          & ~(ISymbol.FLAT | ISymbol.ORDERLESS | ISymbol.LISTABLE | ISymbol.ONEIDENTITY);
     }
     return ISymbol.NOATTRIBUTE;
   }
@@ -4355,7 +4361,12 @@ public class EvalEngine implements Serializable {
           if (((ISymbol) x).getValueEpoch() > epoch) {
             return false;
           }
-        } else if (!(x.isNumber() || x instanceof IStringX || x instanceof IPatternObject)) {
+        } else if (x instanceof IPatternObject) {
+          // the head test of a blank like _f(u) is evaluated like an argument
+          if (((IPatternObject) x).getHeadTest() instanceof IAST) {
+            return false;
+          }
+        } else if (!(x.isNumber() || x instanceof IStringX)) {
           return false;
         }
       }
@@ -4827,6 +4838,10 @@ public class EvalEngine implements Serializable {
         }
         return evalHoldPattern((IAST) expr).orElse(expr);
       }
+      if (expr instanceof IPatternObject) {
+        // the head test of _Head(x)
+        return expr.evaluate(this).orElse(expr);
+      }
       return expr;
     } catch (AbortException | TimeoutException flow) {
       throw flow;
@@ -5264,7 +5279,8 @@ public class EvalEngine implements Serializable {
         IExpr expr = ast.arg1();
         if (expr.isAST()) {
           resultList = evalSetAttributeArg(ast, 1, (IAST) expr, resultList, noEvaluation, level);
-        } else if (!(expr instanceof IPatternObject) && !noEvaluation) {
+        } else if (expr instanceof IPatternObject || !noEvaluation) {
+          // a pattern object evaluates only the expression of its head test, as in _Head(x)
           IExpr temp = expr.evaluate(this);
           if (temp.isPresent()) {
             resultList = ast.setAtCopy(1, temp);
@@ -5279,7 +5295,7 @@ public class EvalEngine implements Serializable {
           }
           if (expr.isAST()) {
             resultList = evalSetAttributeArg(ast, i, (IAST) expr, resultList, noEvaluation, level);
-          } else if (!(expr instanceof IPatternObject) && !noEvaluation) {
+          } else if (expr instanceof IPatternObject || !noEvaluation) {
             resultList = resultList.setIfPresent(ast, i, expr.evaluate(this));
           }
         }

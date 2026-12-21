@@ -145,7 +145,8 @@ public final class PatternMatching {
 
     @Override
     public void setUp(ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
+      // no hold attribute: the parser turns the call into a pattern object, whose head test is
+      // evaluated like an argument
     }
   }
 
@@ -173,7 +174,8 @@ public final class PatternMatching {
 
     @Override
     public void setUp(ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
+      // no hold attribute: the parser turns the call into a pattern object, whose head test is
+      // evaluated like an argument
     }
   }
 
@@ -201,7 +203,8 @@ public final class PatternMatching {
 
     @Override
     public void setUp(ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
+      // no hold attribute: the parser turns the call into a pattern object, whose head test is
+      // evaluated like an argument
     }
   }
 

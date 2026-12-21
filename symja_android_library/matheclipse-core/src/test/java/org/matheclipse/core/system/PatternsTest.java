@@ -1814,4 +1814,35 @@ public class PatternsTest extends ExprEvaluatorTestCase {
     check("ReplaceList({4,5,6}, {___, x_?(MatchQ(#, 5|6)&), ___} :> x)", //
         "{5,6}");
   }
+
+  /** The head test of a blank is evaluated, outside of Hold. */
+  @Test
+  public void testBlankHeadTestEvaluated() {
+    check("{Attributes(Blank),Attributes(BlankSequence),Attributes(BlankNullSequence)}", //
+        "{{Protected},{Protected},{Protected}}");
+    check("Blank(Head(u))", //
+        "_Symbol");
+    check("MatchQ(u,Blank(Head(u)))", //
+        "True");
+    check("MatchQ(17,Pattern(n,Blank(Head(23))))", //
+        "True");
+    check("MatchQ({3,5},{BlankSequence(Head(2))})", //
+        "True");
+    check("Hold(Blank(Head(u)))", //
+        "Hold(_Head(u))");
+    // With and Module reach the head test
+    check("With({v=4/9},MatchQ(v,Blank(Head(v))))", //
+        "True");
+    check("With({v=4/9},Hold(Blank(Head(v))))", //
+        "Hold(_Head(4/9))");
+    // a stored blank sees a later value or definition in its head test
+    check("lst={Blank(g9(1)),x}; g9(1):=Integer; lst", //
+        "{_Integer,x}");
+    check("MatchQ({3,x},lst)", //
+        "True");
+    check("lst2={Blank(q(u)),x};u=5;lst2", //
+        "{_q(5),x}");
+    check("lst3={Pattern(y,Blank(r(v))),x};v=7;lst3", //
+        "{y_r(7),x}");
+  }
 }

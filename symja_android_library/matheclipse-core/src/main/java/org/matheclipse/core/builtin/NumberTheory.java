@@ -4875,11 +4875,16 @@ public final class NumberTheory {
       implements java.util.function.IntBinaryOperator {
     @Override
     public int applyAsInt(int m, int n) {
-      return F.ZZ(m).jacobiSymbol(F.ZZ(n)).toIntDefault();
+      return e2IntArg(F.ZZ(m), F.ZZ(n)).toIntDefault();
     }
 
     @Override
     public IExpr e2IntArg(final IInteger i0, final IInteger i1) {
+      if (i1.isNegative() && i1.isOdd()) {
+        // (a/-n) == (a/-1)*(a/n) with (a/-1) == -1 for a negative a
+        IExpr symbol = jacobiSymbol(i0, i1.negate());
+        return i0.isNegative() && symbol.isPresent() ? symbol.negate() : symbol;
+      }
       return jacobiSymbol(i0, i1);
     }
 

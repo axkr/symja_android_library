@@ -28065,6 +28065,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testJacobiSymbol() {
+    // a negative odd modulus: (a/-n) == (a/-1)*(a/n)
+    check("{JacobiSymbol(11,-13),JacobiSymbol(-11,-13),JacobiSymbol(10,-21),JacobiSymbol(-4,-1)}", //
+        "{-1,1,-1,-1}");
     // (a/1) is 1 for every a
     check("JacobiSymbol(0, 1)", //
         "1");
@@ -43899,6 +43902,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "f({a,b},{c,d,e})");
     check("Thread(f(a, b, c), List)", //
         "f(a,b,c)");
+  }
+
+  /** The attributes Orderless, Flat and Listable of Plus don't apply to (f+g)[...]. */
+  @Test
+  public void testCompoundHeadKeepsArguments() {
+    check("Plus(u,v)[w,3/7]", //
+        "(u+v)[w,3/7]");
+    check("Times(u,v)[2,1]", //
+        "(u*v)[2,1]");
+    check("Plus(u,v)[{1,2}]", //
+        "(u+v)[{1,2}]");
+    check("Through(Plus(u,v)[w,3/7])", //
+        "u(w,3/7)+v(w,3/7)");
+    check("Through(Times(u,v)[5,-2])", //
+        "u(5,-2)*v(5,-2)");
   }
 
   @Test

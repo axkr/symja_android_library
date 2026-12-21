@@ -12,6 +12,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IPattern;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.ISymbol;
 
@@ -162,6 +163,12 @@ public class ModuleReplaceAll extends VisitorExpr {
   private IExpr substitutedHeadTest(IExpr headTest) {
     if (headTest != null && headTest.isSymbol()) {
       IExpr value = apply((ISymbol) headTest);
+      if (value.isPresent()) {
+        return value;
+      }
+    } else if (headTest != null && headTest.isAST()) {
+      // an expression as head test, as in _Head(e)
+      IExpr value = headTest.accept(this);
       if (value.isPresent()) {
         return value;
       }
@@ -373,13 +380,26 @@ public class ModuleReplaceAll extends VisitorExpr {
         return reached == IExpr.COMPARE_TERNARY.TRUE;
       }
     }
-    return !expr.isFree(x -> {
-      if (x.isSymbol() && !locals.contains(x)) {
-        IExpr value = fModuleVariables.get(x);
-        return value != null && value.isPresent();
-      }
-      return false;
-    }, true);
+    return !expr.isFree(x -> isSubstitutedSymbol(x, locals), true);
+  }
+
+  /**
+   * <code>x</code> is a substituted symbol, or a pattern object whose name or head test, as in
+   * <code>_Head(e)</code>, contains one.
+   */
+  private boolean isSubstitutedSymbol(IExpr x, java.util.Set<? extends IExpr> locals) {
+    if (x instanceof IPatternObject) {
+      IPatternObject pattern = (IPatternObject) x;
+      ISymbol name = pattern.getSymbol();
+      IExpr headTest = pattern.getHeadTest();
+      return (name != null && isSubstitutedSymbol(name, locals)) || (headTest != null
+          && !headTest.isFree(y -> isSubstitutedSymbol(y, locals), true));
+    }
+    if (x.isSymbol() && !locals.contains(x)) {
+      IExpr value = fModuleVariables.get(x);
+      return value != null && value.isPresent();
+    }
+    return false;
   }
 
   /**
@@ -639,6 +659,15 @@ public class ModuleReplaceAll extends VisitorExpr {
       if (expr.isSymbol()) {
         if (!expr.isBuiltInSymbol()) {
           occurrences.computeIfAbsent((ISymbol) expr, s -> new Positions()).add(first);
+        }
+      } else if (expr instanceof IPatternObject) {
+        // the name and the head test of a pattern object, as in x_Head(e)
+        IPatternObject pattern = (IPatternObject) expr;
+        if (pattern.getSymbol() != null) {
+          number(pattern.getSymbol());
+        }
+        if (pattern.getHeadTest() != null) {
+          number(pattern.getHeadTest());
         }
       } else if (expr.isAST()) {
         IAST ast = (IAST) expr;

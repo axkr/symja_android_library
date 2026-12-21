@@ -2,12 +2,15 @@ package org.matheclipse.core.expression;
 
 import java.util.List;
 import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.RuleConfig;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
 import org.matheclipse.core.form.output.WolframFormFactory;
 import org.matheclipse.core.generic.GenericPair;
 import org.matheclipse.core.interfaces.EvalFlags;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IAtomicEvaluate;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IPatternObject;
@@ -80,7 +83,7 @@ import org.matheclipse.parser.client.ParserConfig;
  * @see org.matheclipse.core.expression.AbstractPatternSequence
  * @see org.matheclipse.core.expression.RepeatedPattern
  */
-public class PatternSequence extends AbstractPatternSequence {
+public class PatternSequence extends AbstractPatternSequence implements IAtomicEvaluate {
 
   /** */
   private static final long serialVersionUID = 2773651826316158627L;
@@ -138,6 +141,21 @@ public class PatternSequence extends AbstractPatternSequence {
 
   /** The expression which should check this pattern sequence */
   protected IExpr fHeadTest;
+
+  /**
+   * A head test which is an expression is evaluated: <code>BlankSequence(Head(x))</code> is the
+   * sequence of the head of <code>x</code>. Inside of <code>Hold</code> the pattern stays as it is.
+   */
+  @Override
+  public @AllowNIL IExpr evaluate(EvalEngine engine) {
+    if (fHeadTest != null && fHeadTest.isAST() && getClass() == PatternSequence.class) {
+      IExpr headTest = engine.evaluateNIL(fHeadTest);
+      if (headTest.isPresent()) {
+        return valueOf(fSymbol, headTest, fDefault, fZeroArgsAllowed);
+      }
+    }
+    return F.NIL;
+  }
 
   protected PatternSequence() {
     super();

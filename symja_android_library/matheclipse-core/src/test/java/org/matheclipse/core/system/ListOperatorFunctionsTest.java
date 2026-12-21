@@ -39,6 +39,17 @@ public class ListOperatorFunctionsTest extends ExprEvaluatorTestCase {
         "CurryApplied(g)[p]");
     check("CurryApplied(2)[g][p][q]", //
         "g(p,q)");
+    // too few arguments are collected in one application
+    check("CurryApplied(g, 4)[p][q]", //
+        "CurryApplied(g,4)[p,q]");
+    check("CurryApplied(g, 4)[p][q][r]", //
+        "CurryApplied(g,4)[p,q,r]");
+    check("CurryApplied(g, 4)[p][q][r][s]", //
+        "g(p,q,r,s)");
+    check("CurryApplied(g, {2,3,1})[p][q]", //
+        "CurryApplied(g,{2,3,1})[p,q]");
+    check("CurryApplied(g, 3)[p]", //
+        "CurryApplied(g,3)[p]");
   }
 
   @Test

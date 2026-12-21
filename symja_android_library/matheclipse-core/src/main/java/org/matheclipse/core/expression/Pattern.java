@@ -2,6 +2,7 @@ package org.matheclipse.core.expression;
 
 import java.util.List;
 import java.util.function.Function;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.basic.RuleConfig;
 import org.matheclipse.core.eval.util.SourceCodeProperties;
@@ -127,6 +128,11 @@ public class Pattern extends Blank {
   public Pattern(final ISymbol symbol, IExpr condition, boolean def) {
     super(condition, def);
     fSymbol = symbol;
+  }
+
+  @Override
+  protected @AllowNIL IExpr withHeadTest(IExpr headTest) {
+    return getClass() == Pattern.class ? new Pattern(fSymbol, headTest, fDefault) : F.NIL;
   }
 
   @Override
