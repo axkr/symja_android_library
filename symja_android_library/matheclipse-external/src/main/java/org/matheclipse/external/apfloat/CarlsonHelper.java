@@ -624,7 +624,7 @@ class CarlsonHelper
         return m * LOG4 >= logRatio + target;
     }
 
-    private static Apcomplex sqrt(Apcomplex z, long workingPrecision)
+    static Apcomplex sqrt(Apcomplex z, long workingPrecision)
         throws ApfloatRuntimeException
     {
         if (z.isZero())

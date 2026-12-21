@@ -66,8 +66,12 @@ class EllipticHelper
         }
         long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
         m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
-        Reduction reduction = new Reduction(φ, workingPrecision);
+        Reduction reduction = new Reduction(φ, precision, workingPrecision);
         Apcomplex result = reduction.sin.multiply(CarlsonHelper.rf(reduction.cos2, reduction.Δ2(m), reduction.one, workingPrecision));
+        if (reduction.isMirrored())
+        {
+            result = reduction.mirror(result, isReal(m) ? null : ellipticK(m, workingPrecision));
+        }
         if (reduction.k.signum() != 0)
         {
             result = result.add(reduction.twoK().multiply(ellipticK(m, workingPrecision)));
@@ -102,12 +106,17 @@ class EllipticHelper
         }
         long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
         m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
-        Reduction reduction = new Reduction(φ, workingPrecision);
+        Reduction reduction = new Reduction(φ, precision, workingPrecision);
         Apcomplex result;
         if (isOne(m))
         {
             // E(φ|1) is sin(φ) on the principal strip, and the complete integral E(1) is one
-            result = reduction.sin.add(reduction.twoK());
+            result = reduction.sin;
+            if (reduction.isMirrored())
+            {
+                result = reduction.mirror(result, null);
+            }
+            result = result.add(reduction.twoK());
         }
         else
         {
@@ -115,6 +124,10 @@ class EllipticHelper
                       sin3 = reduction.sin.multiply(reduction.sin2);
             result = reduction.sin.multiply(CarlsonHelper.rf(reduction.cos2, Δ2, reduction.one, workingPrecision))
                               .subtract(m.multiply(sin3).multiply(CarlsonHelper.rd(reduction.cos2, Δ2, reduction.one, workingPrecision)).divide(reduction.three));
+            if (reduction.isMirrored())
+            {
+                result = reduction.mirror(result, isReal(m) ? null : ellipticE(m, workingPrecision));
+            }
             if (reduction.k.signum() != 0)
             {
                 result = result.add(reduction.twoK().multiply(ellipticE(m, workingPrecision)));
@@ -150,14 +163,31 @@ class EllipticHelper
             return ellipticF(φ, m, precision);
         }
         checkPrecision(precision);
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+        // For a characteristic n of a large modulus the terms sin RF and n/3 sin^3 RJ cancel, down to the order of 1 / sqrt(n)
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, 20 + (isReal(φ) ? 0 : Math.max(0, n.scale())));
         n = ApfloatHelperShim.ensurePrecision(n, workingPrecision);
         m = (m.isZero() ? m : ApfloatHelperShim.ensurePrecision(m, workingPrecision));
-        Reduction reduction = new Reduction(φ, workingPrecision);
-        Apcomplex result = ellipticPi(n, m, reduction, workingPrecision);
+        Reduction reduction = new Reduction(φ, precision, workingPrecision);
+        if (isOne(n) && !isOne(m) && !isReal(φ) && reduction.k.signum() != 0)
+        {
+            // The complete integral is infinite, the one for a complex amplitude is finite:
+            // F(φ|m) - (E(φ|m) - sqrt(1 - m sin^2 φ) tan φ) / (1 - m)
+            Apcomplex Δtan = CarlsonHelper.sqrt(reduction.Δ2(m), workingPrecision).multiply(ApcomplexMath.tan(ApfloatHelperShim.ensurePrecision(φ, workingPrecision)));
+            return ApfloatHelperShim.limitPrecision(ellipticF(φ, m, workingPrecision).subtract(ellipticE(φ, m, workingPrecision).subtract(Δtan).divide(reduction.one.subtract(m))), precision);
+        }
+        Apcomplex result = (isArcSineBeyondOne(n, m, reduction) ? ellipticPiBeyondOne(n, m, reduction, workingPrecision) : ellipticPi(n, m, reduction, workingPrecision)),
+                  complete = null;
+        if (reduction.k.signum() != 0 || reduction.isMirrored() && !(isReal(n) && isReal(m)))
+        {
+            complete = ellipticPi(n, m, new Reduction(radix, workingPrecision), workingPrecision);
+        }
+        if (reduction.isMirrored())
+        {
+            result = reduction.mirror(result, isReal(n) && isReal(m) ? null : complete);
+        }
         if (reduction.k.signum() != 0)
         {
-            result = result.add(reduction.twoK().multiply(ellipticPi(n, m, new Reduction(radix, workingPrecision), workingPrecision)));
+            result = result.add(reduction.twoK().multiply(complete));
         }
         return ApfloatHelperShim.limitPrecision(result, precision);
     }
@@ -206,11 +236,13 @@ class EllipticHelper
         // A real characteristic whose pole 1 / sin^2 = n is on the path of integration. The change of parameter has
         // the pole in the logarithm RC alone. For a real parameter that is its principal value. For a complex one it
         // is one of the two integrals which pass the pole on a side - conjugate parameters have conjugate values
-        boolean pole = n.imag().signum() == 0 && reduction.sin2.imag().signum() == 0 && p.imag().signum() == 0 && p.real().signum() < 0
+        boolean onAxis = isReal(reduction.sin2) && reduction.sin2.real().compareTo(reduction.one) <= 0,
+                pole = onAxis && n.imag().signum() == 0 && p.imag().signum() == 0 && p.real().signum() < 0
                        && !(Δ2.imag().signum() == 0 && Δ2.real().signum() < 0)
                        && !ensure(reduction.one.subtract(m.divide(n).multiply(reduction.sin2)), workingPrecision).isZero();
         // With ω = m / n next to 1 the integral Π(ω; φ|m) of the change of parameter is itself next to its pole: infinite for the complete integral
-        if (pole || n.imag().signum() == 0 && n.real().compareTo(new Apint(-1, radix)) < 0 && !nearOne(m.divide(n)))
+        // For a complex amplitude the logarithm RC is on another branch, and the direct form has the digits for its cancellation
+        if (pole || onAxis && n.imag().signum() == 0 && n.real().compareTo(new Apint(-1, radix)) < 0 && !nearOne(m.divide(n)))
         {
             // For a large negative characteristic the terms sin RF and n/3 sin^3 RJ cancel,
             // down to the order of 1 / sqrt(-n). The change of parameter ω = m / n,
@@ -241,6 +273,43 @@ class EllipticHelper
                             .add(n.multiply(sin3).multiply(CarlsonHelper.rj(reduction.cos2, Δ2, reduction.one, p, workingPrecision)).divide(reduction.three));
     }
 
+    // The amplitude π/2 - i b with b > 0, the arc sine of s = cosh b > 1, with real parameters m < 1 and n != 1
+    private static boolean isArcSineBeyondOne(Apcomplex n, Apcomplex m, Reduction reduction)
+    {
+        return isReal(reduction.sin2) && reduction.sin2.real().compareTo(reduction.one) > 0 && isReal(n) && !isOne(n)
+               && isReal(m) && m.real().compareTo(reduction.one) < 0;
+    }
+
+    // The integral in x = sin t from 0 to s takes x - i 0 past the branch points 1 and 1 / sqrt(m), as the arc sine does,
+    // and the principal value at a pole x^2 = 1 / n, as for a real amplitude. It is the complete integral and -i J,
+    // with J the integral from 1 to s. The substitution x^2 = 1 / (1 - (1 - m) u^2) takes J to
+    // F(θ|1 - m) + n / (1 - n) Π((1 - m) / (1 - n); θ|1 - m) with sin θ = u = tanh b / sqrt(1 - m),
+    // an arc sine beyond 1 again for u > 1, which one more substitution ends
+    private static Apcomplex ellipticPiBeyondOne(Apcomplex n, Apcomplex m, Reduction reduction, long workingPrecision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        int radix = reduction.one.radix();
+        Apfloat m1 = ApfloatHelperShim.ensurePrecision(reduction.one.subtract(m.real()), workingPrecision),
+                u2 = reduction.cos2.real().negate().divide(reduction.sin2.real().multiply(m1)),
+                u = ApfloatMath.sqrt(u2);
+        Apcomplex θ;
+        if (u.compareTo(reduction.one) <= 0)
+        {
+            θ = ApfloatMath.asin(u);
+        }
+        else
+        {
+            long precision = ApfloatHelperShim.extendPrecision(workingPrecision);
+            Apfloat halfPi = ApfloatMath.pi(precision, radix).divide(new Apfloat(2, precision, radix));
+            θ = new Apcomplex(halfPi, ApfloatMath.acosh(u).negate());
+        }
+        Apcomplex one = reduction.one,
+                  n1 = ensure(one.subtract(n), workingPrecision),
+                  j = ellipticF(θ, m1, workingPrecision).add(n.divide(n1).multiply(ellipticPi(m1.divide(n1), θ, m1, workingPrecision))),
+                  complete = ellipticPi(n, m, new Reduction(radix, workingPrecision), workingPrecision);
+        return complete.add(new Apcomplex(j.imag(), j.real().negate()));
+    }
+
     private static boolean nearOne(Apcomplex ω)
     {
         return Math.hypot(ω.real().doubleValue() - 1.0, ω.imag().doubleValue()) < 0.5;
@@ -258,6 +327,11 @@ class EllipticHelper
         throws ApfloatRuntimeException
     {
         return ApcomplexMath.ellipticE(m.precision(workingPrecision));
+    }
+
+    private static boolean isReal(Apcomplex z)
+    {
+        return z.imag().signum() == 0;
     }
 
     private static boolean isOne(Apcomplex m)
@@ -291,12 +365,14 @@ class EllipticHelper
             this.one = new Apfloat(1, workingPrecision, radix);
             this.three = new Apfloat(3, workingPrecision, radix);
             this.k = ApfloatHelperShim.ZEROS[radix];
+            this.negated = false;
+            this.conjugated = false;
             this.sin = this.one;
             this.sin2 = this.one;
             this.cos2 = ApfloatHelperShim.ZEROS[radix];
         }
 
-        public Reduction(Apcomplex φ, long workingPrecision)
+        public Reduction(Apcomplex φ, long precision, long workingPrecision)
             throws ApfloatRuntimeException
         {
             int radix = φ.radix();
@@ -309,6 +385,30 @@ class EllipticHelper
                     halfPi = pi.divide(new Apfloat(2, reductionPrecision, radix)),
                     real = φ.real();
             Apcomplex r = ApfloatHelperShim.ensurePrecision(φ, reductionPrecision);
+            if (φ.imag().signum() != 0)
+            {
+                // The amplitude (j + 1/2) π + i b, like an arc sine of a real number beyond 1: cos^2 is negative, on the
+                // branch cut of the Carlson integrals, and the rounding error of Re φ would choose the side of it.
+                // The side is the one next to the origin
+                Apfloat modulus = ApfloatMath.abs(ApfloatHelperShim.ensurePrecision(real, reductionPrecision));
+                Apint j = ApfloatMath.floor(modulus.divide(pi));
+                Apfloat distance = ApfloatMath.abs(modulus.subtract(j.multiply(pi)).subtract(halfPi));
+                if (distance.signum() == 0 || distance.scale() <= Math.max(0, real.scale()) - precision + 1)
+                {
+                    this.negated = real.signum() < 0;
+                    this.k = (this.negated ? j.negate() : j);
+                    Apfloat b = ApfloatHelperShim.ensurePrecision(this.negated ? φ.imag().negate() : φ.imag(), workingPrecision),
+                            cosh = ApfloatMath.cosh(b),
+                            sinh = ApfloatMath.sinh(b);
+                    this.conjugated = b.signum() > 0;
+                    this.sin = cosh;
+                    this.sin2 = cosh.multiply(cosh);
+                    this.cos2 = sinh.multiply(sinh).negate();
+                    return;
+                }
+            }
+            this.negated = false;
+            this.conjugated = false;
             if (ApfloatMath.abs(real).compareTo(halfPi) > 0)
             {
                 // The quotient with all digits of φ: next to (k + 1/2) π a shorter one rounds as a tie, and HALF_EVEN then leaves Re r outside of the strip
@@ -345,6 +445,25 @@ class EllipticHelper
             return ensure(this.one.subtract(m.multiply(this.sin2)), this.workingPrecision);
         }
 
+        // Whether the functions are those of another amplitude, whose integral mirror() takes back to the one of r
+        public boolean isMirrored()
+        {
+            return this.negated || this.conjugated;
+        }
+
+        // The Carlson forms take the limit from the side where cos^2 has a positive imaginary part, which is the
+        // integral I(π/2 - i b) with b > 0. The one for π/2 + i b is its conjugate for real parameters, where
+        // complete is null, and I(π/2 + i b) = 2 I(π/2) - I(π/2 - i b) for the other ones. I is an odd function
+        public Apcomplex mirror(Apcomplex result, Apcomplex complete)
+            throws ApfloatRuntimeException
+        {
+            if (this.conjugated)
+            {
+                result = (complete == null ? result.conj() : complete.multiply(new Apfloat(2, this.workingPrecision, this.one.radix())).subtract(result));
+            }
+            return (this.negated ? result.negate() : result);
+        }
+
         public Apfloat twoK()
             throws ApfloatRuntimeException
         {
@@ -355,6 +474,8 @@ class EllipticHelper
         public final Apfloat one;
         public final Apfloat three;
         public final Apint k;
+        private final boolean negated;
+        private final boolean conjugated;
         public final Apcomplex sin;
         public final Apcomplex sin2;
         public final Apcomplex cos2;

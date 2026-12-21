@@ -1,6 +1,8 @@
 package org.matheclipse.core.numerics.functions;
 
 import org.apfloat.Apcomplex;
+import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 import org.hipparchus.complex.Complex;
 import org.hipparchus.special.elliptic.carlson.CarlsonEllipticIntegral;
 import org.hipparchus.special.elliptic.legendre.LegendreEllipticIntegral;
@@ -283,6 +285,21 @@ public class EllipticIntegralsJS extends JS {
   }
 
   public static Complex ellipticE(Complex x, Complex m) {
+    if (m.getImaginary() != 0 && x.isFinite() && m.isFinite()) {
+      Complex sqrSinX = x.sin().square();
+      if (sqrSinX.getReal() > 1 || Complex.ONE.subtract(m.multiply(sqrSinX)).getReal() < 0) {
+        // the duplication of the Carlson integrals can end on another sheet outside of the right
+        // half plane: the arbitrary precision routine tests for that
+        try {
+          final long precision = 20;
+          Apcomplex result = org.matheclipse.external.apfloat.ApcomplexEllipticMath
+              .ellipticE(CMath.apcomplex(x, precision), CMath.apcomplex(m, precision));
+          return new Complex(result.real().doubleValue(), result.imag().doubleValue());
+        } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException e) {
+          // no value from the arbitrary precision routine
+        }
+      }
+    }
     // https://github.com/Hipparchus-Math/hipparchus/issues/148
     return LegendreEllipticIntegral.bigE(x, m);
     // Complex period = Complex.ZERO;
@@ -340,10 +357,35 @@ public class EllipticIntegralsJS extends JS {
   }
 
   public static Complex ellipticPi(Complex n, Complex x, Complex m) {
-    if (n.getImaginary() == 0 && n.getReal() > 1 && x.getImaginary() == 0 && m.getImaginary() != 0
+    boolean realAmplitude = x.getImaginary() == 0;
+    if (!realAmplitude && n.getImaginary() == 0 && m.getImaginary() == 0 && x.isFinite()
+        && Double.isFinite(n.getReal()) && Double.isFinite(m.getReal())) {
+      long j = Math.round(Math.abs(x.getReal()) / Math.PI - 0.5);
+      double halfPiLine = (j + 0.5) * Math.PI;
+      if (Math.abs(Math.abs(x.getReal()) - halfPiLine) <= 4.0 * Math.ulp(halfPiLine)) {
+        // The arc sine of a real number beyond 1, whose sine is real: the integral in the sine
+        // has the principal value at a pole, which the arbitrary precision routine computes. The
+        // real part is the line (j + 1/2) Pi of the routine, not the rounded machine number
+        try {
+          final long precision = 20;
+          Apfloat line = ApfloatMath.pi(precision).multiply(new Apfloat(2 * j + 1, precision))
+              .divide(new Apfloat(2, precision));
+          Apcomplex amplitude = new Apcomplex(x.getReal() < 0 ? line.negate() : line,
+              new Apfloat(x.getImaginary(), precision));
+          Apcomplex result = org.matheclipse.external.apfloat.ApcomplexEllipticMath.ellipticPi(
+              CMath.apcomplex(n, precision), amplitude, CMath.apcomplex(m, precision));
+          return new Complex(result.real().doubleValue(), result.imag().doubleValue());
+        } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException e) {
+          // no value from the arbitrary precision routine
+        }
+      }
+    }
+    if (n.getImaginary() == 0 && n.getReal() >= 1 //
+        && (realAmplitude ? m.getImaginary() != 0 : Math.abs(x.getReal()) > Math.PI / 2.0)
         && x.isFinite() && m.isFinite()) {
-      // the pole of a real characteristic can be on the path of integration: the arbitrary
-      // precision routine has the rule for that
+      // The pole of a real characteristic can be on the path of integration, and it is on the path
+      // of the complete integral, whose principal value is the period of a complex amplitude: the
+      // arbitrary precision routine has the rule for that
       try {
         final long precision = 20;
         Apcomplex result = org.matheclipse.external.apfloat.ApcomplexEllipticMath
@@ -387,6 +429,10 @@ public class EllipticIntegralsJS extends JS {
       return ellipticPi(new Complex(n), new Complex(x), new Complex(m));
     }
     // return Complex.valueOf(LegendreEllipticIntegral.bigPi(n, x, m));
+    if (n == 1.0 && Math.abs(x) >= Math.PI / 2.0) {
+      // the integrand 1 / Cos^2 has a pole at Pi/2 which is not integrable
+      return Complex.INF;
+    }
     Complex period = Complex.ZERO;
     if (Math.abs(x) > Math.PI / 2.0) {
       if (m == 1.0) {

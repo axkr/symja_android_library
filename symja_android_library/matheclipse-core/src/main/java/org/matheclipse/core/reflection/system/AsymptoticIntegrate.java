@@ -82,12 +82,29 @@ public class AsymptoticIntegrate extends AbstractFunctionOptionEvaluator {
     // ==============================================================================
     // The exact integral may be too large to expand, like the one of ArcTan(3*x)*Sqrt(2+x); then
     // the strategy below takes over
+    final IExpr variable = asympVar;
+    final IExpr point = asympPoint;
     IExpr exactSeries = TimeLimits.callOrNil(engine, () -> {
       IExpr exactIntegral = engine.evaluate(F.Integrate(integrand, integrateSpec));
-      if (exactIntegral.isPresent() && !exactIntegral.isAST(S.Integrate)) {
+      IExpr condition = S.True;
+      if (exactIntegral.isAST(S.ConditionalExpression, 3)) {
+        // a condition which holds at the expansion point holds in a neighbourhood of it, like
+        // x<-1||x>0 at Infinity; one free of the variable stays with the series
+        condition = exactIntegral.second();
+        exactIntegral = exactIntegral.first();
+        if (!condition.isFree(variable)) {
+          if (!engine.evalQuiet(F.subst(condition, variable, point)).isTrue()) {
+            return F.NIL;
+          }
+          condition = S.True;
+        }
+      }
+      if (exactIntegral.isPresent() && exactIntegral.isFreeAST(S.Integrate)) {
         IExpr seriesRes = engine.evaluate(F.Series(exactIntegral, seriesSpec));
         if (seriesRes.isPresent() && !seriesRes.isAST(S.Series)) {
-          return engine.evaluate(seriesRes.normal(false));
+          IExpr normal = engine.evaluate(seriesRes.normal(false));
+          return condition.isTrue() ? normal
+              : engine.evaluate(F.ConditionalExpression(normal, condition));
         }
       }
       return F.NIL;

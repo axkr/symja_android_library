@@ -837,6 +837,27 @@ public class LimitTest extends ExprEvaluatorTestCase {
     // arguments that cross infinitely often stay unresolved rather than being guessed
     check("Limit(Max(Sin(x), Cos(x)), x -> Infinity)", //
         "Indeterminate");
+    check("Limit(Max(0, Sin(x)), x -> Infinity)", //
+        "Indeterminate");
+    check("Limit(Min(Sin(x), Cos(x))/x, x -> Infinity)", //
+        "0");
+    check("Limit(Max(3, Sin(x)), x -> Infinity)", //
+        "3");
+    // a parameter beyond the oscillation
+    check("Limit(Max(c, Cos(x)), x -> Infinity)", //
+        "ConditionalExpression(c,c>=1)");
+    check("Limit(Min(c, 2*Sin(x)), x -> Infinity)", //
+        "ConditionalExpression(c,c<=-2)");
+    // inside an expression the extremum is its dominating argument, not its limit
+    check("Limit(x*(Max(2-1/x, Sin(x))-2), x -> Infinity)", //
+        "-1");
+    check("Limit(x*(Min(-2+1/x, Sin(x))+2), x -> Infinity)", //
+        "1");
+    check("Limit(x*(Max(c-1/x, Sin(x))-c), x -> Infinity)", //
+        "ConditionalExpression(-1,c>1)");
+    // -1 where Sin(x)<1-1/x, near 0 where Sin(x) is near 1
+    check("Limit(x*(Max(1-1/x, Sin(x))-1), x -> Infinity)", //
+        "Limit(x*(-1+Max(1-1/x,Sin(x))),x->Infinity)");
   }
 
   @Test
@@ -1960,6 +1981,26 @@ public class LimitTest extends ExprEvaluatorTestCase {
         "a*Abs'(a)");
     check("Limit(Abs'(t),t->2)", //
         "1");
+  }
+
+  @Test
+  public void testOneSidedLimitWithParameter() {
+    // the sign of 2-a is unknown: the value at the point, not one of the two branches
+    for (String side : new String[] {"FromBelow", "FromAbove"}) {
+      check("Limit(Abs(x-a), x->2, Direction->\"" + side + "\")", //
+          "Abs(2-a)");
+      check("Limit(Sqrt((x+a)^2), x->2, Direction->\"" + side + "\")", //
+          "Abs(2+a)");
+      check("Limit(Max(x,a), x->2, Direction->\"" + side + "\")", //
+          "Max(2,a)");
+    }
+    check("Limit(Max(a,1/x), x->Infinity)", //
+        "Max(0,a)");
+    // a known sign
+    check("Limit(Abs(x-a), x->2, Direction->\"FromBelow\", Assumptions->a>3)", //
+        "-2+a");
+    check("Limit(Abs(x-2)/(x-2), x->2, Direction->\"FromBelow\")", //
+        "-1");
   }
 
 }

@@ -245,4 +245,26 @@ public class EllipticIntegralsTest extends ExprEvaluatorTestCase {
     check("N(CarlsonRD(x, x, x) /. x->-2+I, 20)", //
         "-0.1916281804693552736+I*0.22961132278264457124");
   }
+
+  @Test
+  public void testComplexAmplitudeBeyondTheStrip() {
+    // the references are path integrals from 0 along the real axis to the amplitude
+    check("Abs(EllipticPi(2.5, 2.0+0.5*I, 0.3)-(-0.3643825788848298+0.9452340828775225*I))<10^-12", //
+        "True");
+    check("Abs(EllipticPi(1.0, 2.0+0.75*I, 0.4)-(-1.3625291201733531+1.3155304558545994*I))<10^-12", //
+        "True");
+    // a real amplitude beyond Pi/2 passes the pole of 1/Cos(t)^2, which is not integrable; a
+    // complex one passes beside it, and the residue there is 0
+    check("EllipticPi(1, 5/2, 1/3)", //
+        "ComplexInfinity");
+    check("EllipticPi(1, -7/4, 1/3)", //
+        "ComplexInfinity");
+    check("EllipticPi(1.0, 2.5, 0.3)", //
+        "ComplexInfinity");
+    check("EllipticPi(1, 3/2, 1/3)", //
+        "EllipticPi(1,3/2,1/3)");
+    check("Abs(EllipticE(1.3-0.8*I, 1.5+0.5*I)-(1.198793158935031+0.1266988013998618*I))<10^-12", //
+        "True");
+  }
+
 }

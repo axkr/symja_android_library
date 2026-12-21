@@ -1660,7 +1660,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       IExpr result = F.subst(expr, y -> {
         if ((y.isAST(S.Max) || y.isAST(S.Min)) && ((IAST) y).argSize() >= 2
             && !y.isFree(variable, true)) {
-          return dominantExtremum((IAST) y, data, engine);
+          return dominantExtremum((IAST) y, y == expr, data, engine);
         }
         return F.NIL;
       });
@@ -1683,7 +1683,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    *         arguments cross infinitely often (or are asymptotically indistinguishable to the sign
    *         machinery), and picking either one would be a guess
    */
-  private static IExpr dominantExtremum(IAST extremum, LimitData data, EvalEngine engine) {
+  private static IExpr dominantExtremum(IAST extremum, boolean whole, LimitData data,
+      EvalEngine engine) {
     final boolean isMax = extremum.isAST(S.Max);
     IExpr dominant = extremum.arg1();
     for (int i = 2; i < extremum.size(); i++) {
@@ -1692,15 +1693,82 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       if (difference.isZero()) {
         continue;
       }
-      int sign = signAtLimitPoint(difference, data, engine);
+      int sign = decidedSign(signAtLimitPoint(difference, data, engine));
       if (sign == 0) {
-        return F.NIL;
+        return oscillatingExtremum(extremum, whole, data, engine);
       }
       if (isMax == (sign > 0)) {
         dominant = candidate;
       }
     }
     return dominant;
+  }
+
+  /**
+   * The interval of a {@link S#Max} / {@link S#Min} whose arguments oscillate, like
+   * <code>Max(0, Sin(x))</code> at <code>Infinity</code>: <code>Max</code> of the intervals would
+   * be their largest number.
+   *
+   * @param whole whether the extremum is the whole expression whose limit is taken: inside an
+   *        expression it must be replaced by a function which equals it near the limit point, not by
+   *        its limit, because <code>x*(Max(2-1/x,Sin(x))-2)</code> tends to <code>-1</code>
+   * @return {@link F#NIL} if no argument oscillates or one has no finite value
+   */
+  private static @AllowNIL IExpr oscillatingExtremum(IAST extremum, boolean whole,
+      LimitData data, EvalEngine engine) {
+    IASTAppendable lower = F.ast(extremum.head(), extremum.argSize());
+    IASTAppendable upper = F.ast(extremum.head(), extremum.argSize());
+    IASTAppendable fixed = F.ast(extremum.head(), extremum.argSize());
+    // the arguments whose values are in fixed
+    IASTAppendable fixedArgs = F.ast(extremum.head(), extremum.argSize());
+    // the bound which the fixed arguments must pass: the largest upper end for Max, the smallest
+    // lower end for Min
+    IASTAppendable reached = F.ast(extremum.head(), extremum.argSize());
+    final boolean isMax = extremum.isAST(S.Max);
+    for (IExpr arg : extremum) {
+      IExpr value = engine.evalQuiet(F.subst(arg, data.variable(), data.limitValue()));
+      if (value.isInterval() && ((IAST) value).argSize() == 1 && value.first().isList2()) {
+        lower.append(value.first().first());
+        upper.append(value.first().second());
+        reached.append(isMax ? value.first().second() : value.first().first());
+      } else if (value.isFree(data.variable(), true) && value.isSpecialsFree()
+          && !value.isIntervalData()) {
+        lower.append(value);
+        upper.append(value);
+        fixed.append(value);
+        fixedArgs.append(arg);
+      } else {
+        return F.NIL;
+      }
+    }
+    if (reached.isEmpty()) {
+      return F.NIL;
+    }
+    // the limit stands for the extremum if it is the whole expression or its fixed arguments are
+    // constants: Max(c, Sin(x)) is c for c>=1
+    final boolean asLimit = whole || fixedArgs.isFree(data.variable(), true);
+    IExpr from = engine.evaluate(lower);
+    IExpr to = engine.evaluate(upper);
+    if (asLimit && from.equals(to)) {
+      return from;
+    }
+    if (!fixed.isEmpty()) {
+      // Max(a, Sin(x)) tends to a if a>=1 and oscillates otherwise; Max(2-1/x, Sin(x)) is 2-1/x
+      // near Infinity, but Max(1-1/x, Sin(x)) is neither of its arguments
+      IExpr bound = engine.evaluate(fixed.argSize() == 1 ? fixed.arg1() : fixed);
+      IExpr condition = engine.evaluate(asLimit
+          ? (isMax ? F.GreaterEqual(bound, reached) : F.LessEqual(bound, reached))
+          : (isMax ? F.Greater(bound, reached) : F.Less(bound, reached)));
+      IExpr dominant = asLimit ? bound
+          : engine.evaluate(fixedArgs.argSize() == 1 ? fixedArgs.arg1() : fixedArgs);
+      if (condition.isTrue()) {
+        return dominant;
+      }
+      if (!condition.isFalse()) {
+        return F.ConditionalExpression(dominant, condition);
+      }
+    }
+    return asLimit ? F.Interval(F.List(from, to)) : F.NIL;
   }
 
   /**
@@ -6517,7 +6585,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       approach = limitValue.isZero() ? F.Divide(F.C1, w) : F.Plus(limitValue, F.Divide(F.C1, w));
     }
     IExpr substituted = engine.evaluate(F.subst(baseExpr, variable, approach));
-    return LimitGruntz.signInf(substituted, w, engine);
+    // the callers branch on sign < 0: the sign of 1-a with an unknown a must not count as negative
+    return decidedSign(LimitGruntz.signInf(substituted, w, engine));
   }
 
   /**

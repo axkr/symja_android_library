@@ -170,4 +170,42 @@ public class EllipticArbitraryPrecisionTest extends ExprEvaluatorTestCase {
     check("{CarlsonRG(0, 0, 4), CarlsonRG(0., 0., 1.)}", //
         "{1,0.5}");
   }
+
+  @Test
+  public void testAmplitudeNextToTheBranchLine() {
+    // the real part of ArcSin(s) for s > 1 is Pi/2, where a rounded amplitude can fall on the other
+    // side of the branch line; the references are path integrals
+    check("N(EllipticF(ArcSin(11/10), -1), 20)", //
+        "1.3110287771460599052+I*(-0.308536787111875596)");
+    // EllipticPi(n, ArcSin(s), m) is the integral in x = Sin(t) from 0 to s, which passes 1 and
+    // 1/Sqrt(m) below the real axis and has the principal value at the pole x^2 = 1/n. The
+    // references come from the complete integral and the substitution x^2 = 1/(1-(1-m)*u^2) of
+    // the part from 1 to s
+    check("Abs(N(EllipticPi(1/2, ArcSin(3/2), 1/5), 30)"
+        + "-(2.369674499839966408054563-2.95888996794579466778717*I)) < 10^-22", //
+        "True");
+    check("Abs(N(EllipticPi(3, ArcSin(7/4), 1/4), 30)"
+        + "-(-0.07771288318589902156751993+0.4667642504630885174254904*I)) < 10^-22", //
+        "True");
+    check("Abs(N(EllipticPi(2/3, ArcSin(5/4), -1/2), 30)"
+        + "-(2.386988606417711751335453-2.707368956093650196093196*I)) < 10^-22", //
+        "True");
+    // machine precision: the rounded real part of the amplitude is Pi/2
+    check("Abs(EllipticPi(0.5, ArcSin(1.5), 0.2)-(2.3696744998399664-2.9588899679457947*I))<10^-12", //
+        "True");
+    check("Abs(EllipticPi(3.0, ArcSin(1.75), 0.25)-(-0.077712883185899+0.46676425046308852*I))<10^-12", //
+        "True");
+    // the conjugate amplitude has the conjugate value
+    check("Abs(N(EllipticPi(1/2, Pi/2+I*ArcCosh(3/2), 1/5), 30)"
+        + "-(2.369674499839966408054563+2.95888996794579466778717*I)) < 10^-22", //
+        "True");
+    // n < -1 with a complex amplitude
+    check("Abs(N(EllipticPi(-3, 3/2+I, 1/3), 25)"
+        + "-(0.81966489612602657+0.27430376722676794*I)) < 10^-15", //
+        "True");
+    check("Abs(N(EllipticPi(-5/4, 3/2+I, 1/3), 25)"
+        + "-(1.0944632217809715+0.51297590982397926*I)) < 10^-15", //
+        "True");
+  }
+
 }

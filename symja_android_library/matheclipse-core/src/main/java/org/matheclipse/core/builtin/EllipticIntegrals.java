@@ -1591,6 +1591,13 @@ public class EllipticIntegrals {
             () -> ellipticPiPrincipalValue(ArbitraryPrecision.ellipticPi(n, z, m, engine), n,
                 engine.evalN(z, engine.getNumericPrecision()), m, engine));
       }
+      if (n.isOne() && z.isRealResult() && !m.isOne()) {
+        // the integrand 1/(Cos(t)^2*Sqrt(1-m*Sin(t)^2)) has a pole at Pi/2 which is not integrable
+        IExpr beyond = engine.evaluate(F.GreaterEqual(F.Abs(z), F.CPiHalf));
+        if (beyond.isTrue()) {
+          return F.CComplexInfinity;
+        }
+      }
       if (z.equals(F.CPiHalf)) {
         if (n.isZero()) {
           // EllipticPi(0,Pi/2,z) = EllipticK(z)
