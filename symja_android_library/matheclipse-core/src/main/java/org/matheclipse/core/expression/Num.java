@@ -19,6 +19,7 @@ import org.hipparchus.util.FastMath;
 import org.hipparchus.util.MathUtils;
 import org.matheclipse.external.apfloat.ApcomplexEllipticMath;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
+import org.matheclipse.external.apfloat.ApcomplexHypergeometricMath;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatExceptions;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
@@ -1784,13 +1785,45 @@ public class Num implements INum {
     return INum.super.hypergeometric1F1Regularized(arg2, arg3);
   }
 
+  /**
+   * The exact binary value of a finite machine number, also of a typed literal, which is the
+   * double nearest to its digits; other numbers at their {@link IReal#apfloatValue()}. The shortest
+   * decimal form of a double has 16 or 17 digits: near a branch point, <code>1-z</code> computed
+   * from it has lost digits which the exact value keeps,
+   * <code>Hypergeometric2F1(4.375, 5.5, 6.25, 1-2^-23)</code> was accurate to only 9 digits. Only
+   * the argument is taken exactly: with exact parameters an integer <code>c-a-b</code> such as
+   * <code>1.5-1.2-1.3</code> is no longer an integer, and the transformation of the series then
+   * divides by <code>Gamma(0)</code>.
+   */
+  static Apfloat exactApfloat(IReal x) {
+    if (x instanceof Num) {
+      double d = ((Num) x).doubleValue();
+      if (Double.isFinite(d)) {
+        return new Apfloat(new java.math.BigDecimal(d));
+      }
+    }
+    return x.apfloatValue();
+  }
+
+  /** The exact binary values of the parts of a machine number, see {@link #exactApfloat(IReal)}. */
+  static Apcomplex exactApcomplex(INumber x) {
+    if (x instanceof IReal) {
+      return new Apcomplex(exactApfloat((IReal) x));
+    }
+    if (x instanceof ComplexNum) {
+      return new Apcomplex(exactApfloat(F.num(((ComplexNum) x).reDoubleValue())),
+          exactApfloat(F.num(((ComplexNum) x).imDoubleValue())));
+    }
+    return x.apcomplexValue();
+  }
+
   @Override
   public IExpr hypergeometric2F1(IExpr arg2, IExpr arg3, IExpr arg4) {
     if (arg2 instanceof IReal && arg3 instanceof IReal && arg4 instanceof IReal) {
       try {
-        Apfloat hypergeometric2f1 = EvalEngine.getApfloatDouble().hypergeometric2F1(apfloatValue(),
-            ((IReal) arg2).apfloatValue(), ((IReal) arg3).apfloatValue(),
-            ((IReal) arg4).apfloatValue());
+        Apfloat hypergeometric2f1 = ApcomplexHypergeometricMath.hypergeometric2F1Machine(
+            apfloatValue(), ((IReal) arg2).apfloatValue(), ((IReal) arg3).apfloatValue(),
+            exactApfloat((IReal) arg4), EvalEngine.getApfloatDouble().precision());
         return F.num(hypergeometric2f1.doubleValue());
       } catch (ArithmeticException | NumericComputationException ex) {
         if (ApfloatExceptions.isDivisionByZero(ex)) {
@@ -1801,9 +1834,9 @@ public class Num implements INum {
     }
     if (arg2 instanceof INumber && arg3 instanceof INumber && arg4 instanceof INumber) {
       try {
-        Apcomplex hypergeometric2f1 = EvalEngine.getApfloatDouble().hypergeometric2F1(
+        Apcomplex hypergeometric2f1 = ApcomplexHypergeometricMath.hypergeometric2F1Machine(
             apcomplexValue(), ((INumber) arg2).apcomplexValue(), ((INumber) arg3).apcomplexValue(),
-            ((INumber) arg4).apcomplexValue());
+            exactApcomplex((INumber) arg4), EvalEngine.getApfloatDouble().precision());
         return ComplexNum.machine(hypergeometric2f1);
       } catch (ArithmeticException | NumericComputationException aex) {
         if (ApfloatExceptions.isDivisionByZero(aex)) {

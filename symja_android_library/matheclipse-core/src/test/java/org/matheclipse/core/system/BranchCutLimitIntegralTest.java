@@ -93,4 +93,19 @@ public class BranchCutLimitIntegralTest extends ExprEvaluatorTestCase {
     check("Integrate(Cos(b*x)/(x^2 + 9), {x, -Infinity, Infinity}, Assumptions -> b > 0)", //
         "Pi/(3*E^(3*b))");
   }
+  /**
+   * The antiderivative crosses a cut at a root whose radicand is negative next to the lower
+   * limit: Im(-1+x^(1/3)/(x-2)^(1/3)) is 0 for x < 0, and the side of the cut of Log comes from
+   * the radicands taken positive.
+   */
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testRootQuotientAcrossBranchPoints() {
+    check("r = Integrate(1/((x - 2)^(2/3)*x^(1/3)), {x, -1, 4}); "
+        + "{FreeQ(r, Integrate), Chop(N(r) - (0.155398921533512417 - Pi*I), 10^-15)}", //
+        "{True,0}");
+    check("r = Integrate(Sqrt(1 + 2/x)/(3 + x), {x, -2, 2}); "
+        + "{FreeQ(r, Integrate), Chop(N(r) - (1.262175988308388522 + 1.327793289355575378*I), 10^-10)}", //
+        "{True,0}");
+  }
 }

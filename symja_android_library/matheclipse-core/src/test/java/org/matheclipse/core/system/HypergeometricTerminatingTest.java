@@ -173,4 +173,121 @@ public class HypergeometricTerminatingTest extends ExprEvaluatorTestCase {
     check("PolynomialQ(Hypergeometric2F1(-520, 2, 3, z), z)", //
         "True");
   }
+  /**
+   * A terminating series with inexact arguments is summed exactly at the binary values of the
+   * arguments and rounded once: summed in machine numbers, the terms of a long series or of a
+   * complex argument cancel to noise.
+   */
+  @Test
+  public void testInexactTerminatingSum() {
+    // references of at most 16 digits keep the input in machine precision
+    check("{MachineNumberQ(Hypergeometric2F1(-650, 1.25, 2.75, 2.0)), "
+        + "MachineNumberQ(Hypergeometric2F1(-650, 1.25, 2.75, 2.0 + I))}", //
+        "{True,True}");
+    check("Abs(Hypergeometric2F1(-650, 1.25, 2.75, 2.0)/0.0002696166040016865 - 1) < 10^-13", //
+        "True");
+    check("Abs(Hypergeometric2F1(-650, 1.25, 2.75, 2.0 + I)/"
+        + "(-1.702576067347038*10^93 + 3.250393401524474*10^93*I) - 1) < 10^-13", //
+        "True");
+    check("Abs(Hypergeometric2F1(-120, 1.25, 2.75, 0.5 + 0.5*I)/"
+        + "(0.003879820762085136 - 0.00574187314673511*I) - 1) < 10^-13", //
+        "True");
+    // a complex parameter
+    check("Abs(Hypergeometric2F1(-60, 1.25 + 0.5*I, 2.75, 2.0 + I)/"
+        + "(2593765.505111534 - 763881.9085333223*I) - 1) < 10^-13", //
+        "True");
+    // the same sum at 30 digits
+    check("N(Hypergeometric2F1(-650, 5/4, 11/4, 2 + I), 30)", //
+        "-1.70257606734703812986696236069*10^93+I*3.25039340152447422719913682630*10^93");
+  }
+
+  /**
+   * Arbitrary precision arguments are summed in floating point with guard digits for the
+   * cancellation: exact fractions of 100-digit decimals grew beyond what apfloat can hold.
+   */
+  @Test
+  public void testArbitraryPrecisionTerminatingSum() {
+    check("N(Hypergeometric2F1(-600, 1/3, 2/7, 3/11), 50)", //
+        "-0.026669414064427397211231195080759949808319939530479");
+    check("Abs(N(Hypergeometric2F1(-600, 1/3, 2/7, 3/11), 100) + "
+        + "0.0266694140644273972112311950807599498083199395304794661326777318530297298952663503450211057914806298344704951540) < 10^-99", //
+        "True");
+  }
+
+  /** Next to the branch point z == 1 the machine argument is taken at its binary value. */
+  @Test
+  public void testMachineArgumentNextToOne() {
+    check("Abs(Hypergeometric2F1(4.375, 5.5, 6.25, 1 - 2.0^-23)/"
+        + "(1.729153816991483*10^25) - 1) < 2*10^-16", //
+        "True");
+    // the imaginary part is 10^12 times smaller than the real part
+    check("Abs(Im(Hypergeometric2F1(3.25, 2.25, 3.5, 1 + 2.0^-20)) + 1.588520841340609) < 10^-14", //
+        "True");
+    check("Abs(Hypergeometric2F1(2.5, 1.5, 3.0 + 0.5*I, 0.9999999)/"
+        + "(6443982.871486346 - 1.169647574574659*10^7*I) - 1) < 10^-15", //
+        "True");
+    // c-a-b is the integer -1 at the decimal values of the parameters
+    check("Abs(Hypergeometric2F1(1.2, 1.3, 1.5, 0.7) - 3.459448466439501) < 10^-13", //
+        "True");
+    check("Abs(Hypergeometric2F1(1.2, 1.3, 1.5, 1 - 2.0^-23) - 9021775.369453424) < 10^-7", //
+        "True");
+  }
+
+  /**
+   * The regularized functions at a non-positive integer lower parameter: the terms before
+   * z^(1-b) vanish.
+   */
+  @Test
+  public void testRegularizedNonPositiveLowerParameter() {
+    check("Hypergeometric0F1Regularized(-3, z)", //
+        "z^4*Hypergeometric0F1Regularized(5,z)");
+    check("Hypergeometric0F1Regularized(0, z)", //
+        "z*Hypergeometric0F1Regularized(2,z)");
+    check("Hypergeometric1F1Regularized(3, -2, z)", //
+        "10*E^z*z^3*(1+z/2+z^2/20)");
+    check("Hypergeometric1F1Regularized(a, -1, z)", //
+        "a*(1+a)*z^2*Hypergeometric1F1Regularized(2+a,3,z)");
+    // 1/Gamma(b) vanishes at b=-1, the regularized function doesn't
+    check("FunctionExpand(Hypergeometric1F1Regularized(a, -1, z))", //
+        "1/2*a*(1+a)*z^2*Hypergeometric1F1(2+a,3,z)");
+    check("Hypergeometric2F1Regularized(a, b, -2, z)", //
+        "a*(1+a)*(2+a)*b*(1+b)*(2+b)*z^3*Hypergeometric2F1Regularized(3+a,3+b,4,z)");
+    check("FunctionExpand(Hypergeometric2F1Regularized(a, b, -1, z))", //
+        "1/2*a*(1+a)*b*(1+b)*z^2*Hypergeometric2F1(2+a,2+b,3,z)");
+    check("Chop(N(Hypergeometric2F1Regularized(3/2, 5/4, -1, 1/3)) - Hypergeometric2F1Regularized(1.5, 1.25, -1, N(1/3)))", //
+        "0");
+    check("HypergeometricPFQRegularized({a, b}, {-1, c}, z)", //
+        "a*(1+a)*b*(1+b)*z^2*HypergeometricPFQRegularized({2+a,2+b},{3,2+c},z)");
+    check("HypergeometricPFQRegularized({a}, {-2, -1}, z)", //
+        "a*(1+a)*(2+a)*z^3*HypergeometricPFQRegularized({3+a},{4,2},z)");
+    check("Chop(N(HypergeometricPFQRegularized({3/2, 1}, {-1, 5/2}, 1/4)) - HypergeometricPFQRegularized({1.5, 1.0}, {-1, 2.5}, 0.25))", //
+        "0");
+    check("Hypergeometric1F1Regularized(-1, -2, z)", //
+        "0");
+    check("Hypergeometric1F1Regularized(1/2, 0, z)", //
+        "1/2*z*Hypergeometric1F1Regularized(3/2,2,z)");
+    check("Chop(N(Hypergeometric1F1Regularized(3, -2, 2)) - Hypergeometric1F1Regularized(3, -2, 2.0))", //
+        "0");
+  }
+
+  /** a-b a positive integer: Kummer's transformation ends. */
+  @Test
+  public void testKummerTransformationTerminates() {
+    check("Hypergeometric1F1(6, 4, z)", //
+        "E^z*(1+z/2+z^2/20)");
+    check("Hypergeometric1F1(7/2, 1/2, z)", //
+        "E^z*(1+6*z+4*z^2+8/15*z^3)");
+    check("Hypergeometric1F1(5, 3, Sqrt(3))", //
+        "(5/4+2/Sqrt(3))*E^Sqrt(3)");
+    check("Hypergeometric1F1(t + 3, t, z)", //
+        "Hypergeometric1F1(3+t,t,z)");
+    check("FunctionExpand(Hypergeometric1F1(t + 3, t, z))", //
+        "(E^z*(2*t+3*t^2+t^3+6*z+9*t*z+3*t^2*z+6*z^2+3*t*z^2+z^3))/(t*(1+t)*(2+t))");
+    check("Chop(FunctionExpand(Hypergeometric1F1(t + 3, t, z)) - Hypergeometric1F1(3.75, 0.75, -1.25) /. {t -> 0.75, z -> -1.25})", //
+        "0");
+    check("Hypergeometric1F1(6, 4, 2)", //
+        "11/5*E^2");
+    check("Chop(N(Hypergeometric1F1(7/2, 1/2, 3/2)) - Hypergeometric1F1(3.5, 0.5, 1.5))", //
+        "0");
+  }
 }

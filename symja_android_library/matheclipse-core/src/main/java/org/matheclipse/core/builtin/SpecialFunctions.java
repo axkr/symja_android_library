@@ -1605,6 +1605,13 @@ public class SpecialFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList() && ast.arg2().isList() && !engine.isNumericMode()
+          && !ast.exists(x -> x.isInexactNumber() || x.isList() && x.exists(y -> y.isInexactNumber()))) {
+        IExpr reduced = nonPositiveLowerParameter((IAST) ast.arg1(), (IAST) ast.arg2(), ast.arg3());
+        if (reduced.isPresent()) {
+          return reduced;
+        }
+      }
       if (!ast.arg1().isList() || !ast.arg2().isList() || !ast.arg3().isNumber()) {
         return F.NIL;
       }
@@ -1663,6 +1670,49 @@ public class SpecialFunctions {
       }
       IExpr value = engine.evaluate(expr);
       return value.isNumber() ? value : F.NIL;
+    }
+
+    /**
+     * At an integer lower parameter <code>-m &lt;= 0</code> the terms before <code>z^(m+1)</code>
+     * vanish: <code>HypergeometricPFQRegularized(a, {-m, b}, z) ==
+     * z^(m+1)*Pochhammer(a1, m+1)*...*HypergeometricPFQRegularized(a+m+1, {m+2, b+m+1}, z)</code>.
+     * The lower parameter with the largest <code>m</code> is taken, so the shifted ones are
+     * positive.
+     *
+     * @return {@link F#NIL} if no lower parameter is an integer <code>&lt;= 0</code>
+     */
+    private static @AllowNIL IExpr nonPositiveLowerParameter(IAST a, IAST b, IExpr z) {
+      int position = -1;
+      int m = -1;
+      for (int j = 1; j <= b.argSize(); j++) {
+        if (b.get(j).isInteger()) {
+          int value = b.get(j).toIntDefault();
+          if (value != Integer.MIN_VALUE && value <= 0 && -value > m) {
+            m = -value;
+            position = j;
+          }
+        }
+      }
+      if (position < 0) {
+        return F.NIL;
+      }
+      final IInteger shift = F.ZZ(m + 1);
+      IASTAppendable upper = F.ListAlloc(a.argSize());
+      IASTAppendable lower = F.ListAlloc(b.argSize());
+      IASTAppendable times = F.TimesAlloc(a.argSize() + 2);
+      times.append(F.Power(z, shift));
+      for (int i = 1; i <= a.argSize(); i++) {
+        times.append(F.Pochhammer(a.get(i), shift));
+        upper.append(F.Plus(a.get(i), shift));
+      }
+      lower.append(F.ZZ(m + 2));
+      for (int j = 1; j <= b.argSize(); j++) {
+        if (j != position) {
+          lower.append(F.Plus(b.get(j), shift));
+        }
+      }
+      times.append(F.HypergeometricPFQRegularized(upper, lower, z));
+      return times;
     }
 
     @Override

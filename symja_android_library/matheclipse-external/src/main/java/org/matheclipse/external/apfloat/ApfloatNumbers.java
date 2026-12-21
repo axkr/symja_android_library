@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.Arrays;
 import org.apfloat.Apcomplex;
+import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 
@@ -198,5 +199,37 @@ public final class ApfloatNumbers {
   /** The binary value of a machine number, which <code>SetPrecision</code> fills up with zeros. */
   public static Apfloat exactBinaryValue(double d) {
     return Double.isFinite(d) ? new Apfloat(new BigDecimal(d)) : new Apfloat(d);
+  }
+
+  /**
+   * The Gaussian rationals <code>(re[i] + I*im[i])/den[i]</code> at the given precision.
+   *
+   * @param re the real parts of the numerators
+   * @param im the imaginary parts of the numerators
+   * @param den the denominators
+   * @param precision the precision of the results
+   */
+  public static Apcomplex[] gaussianRationals(BigInteger[] re, BigInteger[] im, BigInteger[] den,
+      long precision) {
+    Apcomplex[] result = new Apcomplex[re.length];
+    for (int i = 0; i < re.length; i++) {
+      Apfloat d = new Apfloat(den[i], precision);
+      result[i] = new Apcomplex(new Apfloat(re[i], precision).divide(d),
+          new Apfloat(im[i], precision).divide(d));
+    }
+    return result;
+  }
+
+  /**
+   * <code>Log10(Abs(x))</code> in machine precision, also beyond the range of doubles;
+   * <code>-Infinity</code> for zero.
+   */
+  public static double log10Abs(Apcomplex x) {
+    Apfloat r = ApcomplexMath.abs(x);
+    if (r.signum() == 0) {
+      return Double.NEGATIVE_INFINITY;
+    }
+    long scale = r.scale();
+    return scale + Math.log10(ApfloatMath.scale(r, -scale).doubleValue());
   }
 }

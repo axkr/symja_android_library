@@ -16,6 +16,7 @@ import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
+import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.apfloat.Aprational;
 import org.apfloat.NumericComputationException;
 import org.hipparchus.complex.Complex;
@@ -35,6 +36,8 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.AbstractIntegerSym;
+import org.matheclipse.core.expression.ApcomplexNum;
+import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.DMath;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.F;
@@ -68,7 +71,7 @@ public class HypergeometricFunctions {
    * The largest degree of a terminating hypergeometric series with machine number arguments which
    * is summed exactly.
    */
-  private static final int MAX_MACHINE_TERMINATING_DEGREE = 200;
+  private static final int MAX_MACHINE_TERMINATING_DEGREE = 5000;
 
   /**
    * The double nearest to the rational number <code>r</code>, ties to even, rounded once also in
@@ -79,11 +82,21 @@ public class HypergeometricFunctions {
    * @return the nearest double, or an infinity if <code>|r|</code> is too large
    */
   static double roundToDouble(IRational r) {
-    if (r.isZero()) {
+    return roundToDouble(r.toBigNumerator(), r.toBigDenominator());
+  }
+
+  /**
+   * The double nearest to <code>numerator/denominator</code>, see {@link #roundToDouble(IRational)}.
+   *
+   * @param numerator the numerator
+   * @param denominator a positive denominator, not necessarily coprime to the numerator
+   */
+  static double roundToDouble(BigInteger numerator, BigInteger denominator) {
+    if (numerator.signum() == 0) {
       return 0.0;
     }
-    BigInteger numerator = r.toBigNumerator().abs();
-    BigInteger denominator = r.toBigDenominator();
+    final boolean negative = numerator.signum() < 0;
+    numerator = numerator.abs();
     // 2^e <= |r| < 2^(e+1)
     int e = numerator.bitLength() - denominator.bitLength();
     if ((e >= 0 ? numerator.compareTo(denominator.shiftLeft(e))
@@ -91,7 +104,7 @@ public class HypergeometricFunctions {
       e--;
     }
     if (e > Double.MAX_EXPONENT) {
-      return r.isNegative() ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+      return negative ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
     }
     // the exponent of the last place: 52 bits below the leading one, at least the smallest
     // subnormal
@@ -106,7 +119,7 @@ public class HypergeometricFunctions {
     }
     // the quotient is at most 2^53 and exact as a double, so the scaling is exact
     double d = Math.scalb(quotient.doubleValue(), ulp);
-    return r.isNegative() ? -d : d;
+    return negative ? -d : d;
   }
 
   /** The largest <code>c</code> of the logarithmic closed form of <code>2F1(1, b, c, z)</code>. */
@@ -1254,6 +1267,12 @@ public class HypergeometricFunctions {
     public IExpr evaluate(IAST ast, EvalEngine engine) {
       IExpr b = ast.arg1();
       IExpr z = ast.arg2();
+      if (b.isInteger() && !b.isPositive() && !z.isZero()) {
+        // the terms before z^(1-b) vanish: Hypergeometric0F1Regularized(-n, z) ==
+        // z^(n+1)*Hypergeometric0F1Regularized(n+2, z)
+        IInteger n = ((IInteger) b).negate();
+        return F.Times(F.Power(z, n.inc()), F.Hypergeometric0F1Regularized(n.add(F.C2), z));
+      }
       return basicRewrite(b, z);
     }
 
@@ -1438,6 +1457,30 @@ public class HypergeometricFunctions {
         boolean functionExpand) {
       int ai = a.toIntDefault();
       int bi = b.toIntDefault();
+      if (!(b.isInteger() && !b.isPositive()) && !z.isZero()
+          && (z.isRational() || z.isVariable() || isExactNumericNonNumber(z))
+          && ((a.isRational() && b.isRational())
+              || (functionExpand && !a.isNumber() && !b.isNumber()))) {
+        IExpr m = engine.evaluate(F.Subtract(a, b));
+        int mi = m.toIntDefault();
+        if (m.isInteger() && mi > 0 && mi <= 40) {
+          // a-b a positive integer m: Kummer's transformation E^z*Hypergeometric1F1(b-a, b, -z)
+          // ends with the term of z^m
+          IExpr term = F.C1;
+          IASTAppendable polynomial = F.PlusAlloc(mi + 1);
+          polynomial.append(F.C1);
+          for (int k = 0; k < mi; k++) {
+            // the coefficient of (-z)^(k+1)
+            term = engine.evaluate(F.Times(term, F.ZZ(k - mi),
+                F.Power(F.Times(F.Plus(b, F.ZZ(k)), F.ZZ(k + 1)), F.CN1)));
+            polynomial.append(F.Times(term, F.Power(F.Negate(z), F.ZZ(k + 1))));
+          }
+          if (a.isRational()) {
+            return F.Times(F.Exp(z), engine.evaluate(polynomial));
+          }
+          return F.Times(F.Exp(z), engine.evaluate(F.Together(polynomial)));
+        }
+      }
       if (ai > 0 && bi > ai && bi <= 40 && !z.isZero()
           && (z.isRational() || z.isVariable() || isExactNumericNonNumber(z))) {
         // integers 1 <= a < b: a polynomial in z and E^z over a power of z
@@ -1715,6 +1758,10 @@ public class HypergeometricFunctions {
         IExpr a = ast.arg1();
         IExpr b = ast.arg2();
         IExpr z = ast.arg3();
+        if (b.isInteger() && !b.isPositive()) {
+          // 1/Gamma(b) is 0 at the poles, but the regularized function is not
+          return F.NIL;
+        }
         // Hypergeometric1F1(a,b,z)/Gamma(b)
         return F.Times(F.Power(F.Gamma(b), F.CN1), F.Hypergeometric1F1(a, b, z));
       }
@@ -1729,6 +1776,13 @@ public class HypergeometricFunctions {
       IExpr result = basicRewrite(a, b, z);
       if (result.isPresent()) {
         return result;
+      }
+      if (b.isInteger() && !b.isPositive()) {
+        // the terms before z^(1-b) vanish: Hypergeometric1F1Regularized(a, -n, z) ==
+        // Pochhammer(a, n+1)*z^(n+1)*Hypergeometric1F1Regularized(a+n+1, n+2, z)
+        IInteger n = ((IInteger) b).negate();
+        return F.Times(F.Pochhammer(a, n.inc()), F.Power(z, n.inc()),
+            F.Hypergeometric1F1Regularized(a.plus(n.inc()), n.add(F.C2), z));
       }
       if (b.isRational() && !(b.isInteger() && !b.isPositive()) && !engine.isNumericMode()) {
         // Hypergeometric1F1(a,b,z)/Gamma(b), where Hypergeometric1F1 has a closed form
@@ -1827,7 +1881,7 @@ public class HypergeometricFunctions {
 
     private static @AllowNIL IExpr hypergeometric2F1Symbolic(IExpr a, IExpr b, IExpr c, IExpr z,
         EvalEngine engine) {
-      IExpr machine = machineTerminating(a, b, c, z);
+      IExpr machine = inexactTerminating(a, b, c, z, engine);
       if (machine.isPresent()) {
         return machine;
       }
@@ -2245,67 +2299,230 @@ public class HypergeometricFunctions {
     }
 
     /**
-     * A terminating series <code>Hypergeometric2F1(a, b, c, z)</code> with machine real numbers
-     * among its real arguments: the doubles are taken at their exact binary values, the polynomial
-     * is summed exactly and only the sum is rounded to a double. Summing in machine arithmetic
-     * rounds every term, <code>Hypergeometric2F1(-2, 3, 4, 0.7)</code> gave <code>0.244</code>
-     * for the double nearest to <code>0.24400000000000002</code>.
+     * A terminating series <code>Hypergeometric2F1(a, b, c, z)</code> with inexact numbers among
+     * its real or complex arguments: every inexact number is taken at its exact binary or decimal
+     * value, the polynomial is summed exactly and only the sum is rounded, to doubles if all
+     * inexact arguments are machine numbers, else to the working precision. With rounded terms the
+     * sum loses all its digits when the terms are much larger than the sum:
+     * <code>Hypergeometric2F1(-120, 1.25, 2.75, 0.5+0.5*I)</code> gave <code>-59.6-744.0*I</code>
+     * for <code>0.00388-0.00574*I</code>, and <code>Hypergeometric2F1(-2, 3, 4, 0.7)</code> gave
+     * <code>0.244</code> for the double nearest to <code>0.24400000000000002</code>.
      *
-     * @return {@link F#NIL} if the arguments are not machine and exact real numbers or the series
-     *         doesn't end before a pole of its terms
+     * @return {@link F#NIL} if an argument is not a number of this kind, no argument is inexact, the
+     *         series has more than {@link #MAX_MACHINE_TERMINATING_DEGREE} terms or doesn't end
+     *         before a pole of its terms
      */
-    private static @AllowNIL IExpr machineTerminating(IExpr a, IExpr b, IExpr c, IExpr z) {
-      IExpr[] args = {a, b, c, z};
-      IRational[] exact = new IRational[4];
-      boolean machine = false;
+    private static @AllowNIL IExpr inexactTerminating(IExpr a, IExpr b, IExpr c, IExpr z,
+        EvalEngine engine) {
+      final IExpr[] args = {a, b, c, z};
+      // the argument i is (re[i] + I*im[i])/den[i] with integers
+      final BigInteger[] re = new BigInteger[4];
+      final BigInteger[] im = new BigInteger[4];
+      final BigInteger[] den = new BigInteger[4];
+      boolean inexact = false;
+      boolean arbitrary = false;
+      boolean complex = false;
       for (int i = 0; i < 4; i++) {
-        if (args[i] instanceof Num) {
-          double d = ((Num) args[i]).doubleValue();
-          if (!Double.isFinite(d)) {
-            return F.NIL;
-          }
-          exact[i] = exactRational(d);
-          machine = true;
-        } else if (args[i].isRational()) {
-          exact[i] = (IRational) args[i];
+        final IExpr x = args[i];
+        final BigFraction xRe;
+        final BigFraction xIm;
+        if (x.isComplex() || x.isComplexNumeric()) {
+          xRe = exactReal(((INumber) x).re());
+          xIm = exactReal(((INumber) x).im());
+          complex = true;
         } else {
+          xRe = exactReal(x);
+          xIm = BigFraction.ZERO;
+        }
+        if (xRe == null || xIm == null) {
           return F.NIL;
         }
+        inexact |= x.isInexactNumber();
+        arbitrary |= x instanceof ApfloatNum || x instanceof ApcomplexNum;
+        den[i] = lcm(xRe.getDenominator(), xIm.getDenominator());
+        re[i] = xRe.getNumerator().multiply(den[i].divide(xRe.getDenominator()));
+        im[i] = xIm.getNumerator().multiply(den[i].divide(xIm.getDenominator()));
       }
-      if (!machine || exact[3].isZero()) {
+      if (!inexact || (re[3].signum() == 0 && im[3].signum() == 0)) {
         return F.NIL;
       }
-      int t = Integer.MIN_VALUE;
+      // the series ends with the term of z^m for the larger non-positive integer of a and b
+      int m = -1;
       for (int i = 0; i < 2; i++) {
-        if (exact[i].isInteger() && !exact[i].isPositive()) {
-          t = Math.max(t, exact[i].toIntDefault());
+        if (im[i].signum() == 0 && den[i].equals(BigInteger.ONE) && re[i].signum() <= 0
+            && re[i].bitLength() < 31) {
+          final int degree = -re[i].intValue();
+          m = m < 0 ? degree : Math.min(m, degree);
         }
       }
-      if (t == Integer.MIN_VALUE || t == 0 || -t > MAX_MACHINE_TERMINATING_DEGREE) {
+      if (m <= 0 || m > MAX_MACHINE_TERMINATING_DEGREE) {
         return F.NIL;
       }
-      final int m = -t;
-      IRational term = F.C1;
-      IRational sum = F.C1;
-      for (int k = 0; k < m; k++) {
-        IInteger kk = F.ZZ(k);
-        IRational denominator = exact[2].add(kk).multiply(F.ZZ(k + 1));
-        if (denominator.isZero()) {
+      if (arbitrary) {
+        return arbitraryTerminating(re, im, den, m, complex, engine);
+      }
+      final BigInteger abzd = den[0].multiply(den[1]).multiply(den[3]);
+      // Horner's scheme from the last term: v(m) == 1, v(k) == 1 + p(k)*z/q(k)*v(k+1) with the
+      // Gaussian integers p(k) == (a+k)*(b+k)*den(a)*den(b)*den(c) and
+      // q(k) == (c+k)*(k+1)*den(a)*den(b)*den(c); v(k) == n/d with Gaussian integers n and d
+      BigInteger[] n = {BigInteger.ONE, BigInteger.ZERO};
+      BigInteger[] d = {BigInteger.ONE, BigInteger.ZERO};
+      final BigInteger[] zz = {re[3], im[3]};
+      for (int k = m - 1; k >= 0; k--) {
+        if ((k & 63) == 0) {
+          engine.checkTimeLimit();
+        }
+        final BigInteger kk = BigInteger.valueOf(k);
+        final BigInteger[] cTerm = {re[2].add(kk.multiply(den[2])), im[2]};
+        if (cTerm[0].signum() == 0 && cTerm[1].signum() == 0) {
           return F.NIL;
         }
-        term = term.multiply(exact[0].add(kk)).multiply(exact[1].add(kk)).multiply(exact[3])
-            .divideBy(denominator);
-        sum = sum.add(term);
+        final BigInteger[] p = gaussianTimes(
+            gaussianTimes(new BigInteger[] {re[0].add(kk.multiply(den[0])), im[0]},
+                new BigInteger[] {re[1].add(kk.multiply(den[1])), im[1]}),
+            new BigInteger[] {den[2], BigInteger.ZERO});
+        final BigInteger qFactor = BigInteger.valueOf(k + 1L).multiply(abzd);
+        final BigInteger[] q = {cTerm[0].multiply(qFactor), cTerm[1].multiply(qFactor)};
+        final BigInteger[] qd = gaussianTimes(q, d);
+        final BigInteger[] pzn = gaussianTimes(gaussianTimes(p, zz), n);
+        n = new BigInteger[] {qd[0].add(pzn[0]), qd[1].add(pzn[1])};
+        d = qd;
       }
-      return F.num(HypergeometricFunctions.roundToDouble(sum));
+      // n/d == n*Conjugate(d)/|d|^2
+      final BigInteger[] numerator = gaussianTimes(n, new BigInteger[] {d[0], d[1].negate()});
+      final BigInteger norm = d[0].multiply(d[0]).add(d[1].multiply(d[1]));
+      final double real = HypergeometricFunctions.roundToDouble(numerator[0], norm);
+      if (!complex) {
+        return F.num(real);
+      }
+      return F.complexNum(real, HypergeometricFunctions.roundToDouble(numerator[1], norm));
     }
 
-    /** The exact binary value of the finite double <code>d</code>. */
-    private static IRational exactRational(double d) {
-      if (d == Math.rint(d) && Math.abs(d) < 0x1p62) {
-        return F.ZZ((long) d);
+    /** The most digits beyond the working precision spent on the cancellation of a sum. */
+    private static final long MAX_GUARD_DIGITS = 20000L;
+
+    /**
+     * The terminating series of {@link #inexactTerminating} with arbitrary precision arguments,
+     * summed with Horner's scheme in floating point: exact fractions with denominators of
+     * <code>10^precision</code> grow by that many digits with every term. The working precision is
+     * the precision of the result, plus the digits of the largest term which the sum cancels, plus
+     * guard digits; the size of the sum is not known before it is summed, so a sum smaller than
+     * assumed is summed once more.
+     *
+     * @param re the real parts of the numerators of <code>a, b, c, z</code>
+     * @param im the imaginary parts of the numerators
+     * @param den the denominators
+     * @param m the degree of the series
+     * @return {@link F#NIL} if a pole of the terms comes before the end or the cancellation needs
+     *         more than {@link #MAX_GUARD_DIGITS} digits
+     */
+    private static @AllowNIL IExpr arbitraryTerminating(BigInteger[] re, BigInteger[] im,
+        BigInteger[] den, int m, boolean complex, EvalEngine engine) {
+      // a pole of c+k before the end
+      if (im[2].signum() == 0) {
+        BigInteger[] qr = re[2].negate().divideAndRemainder(den[2]);
+        if (qr[1].signum() == 0 && qr[0].signum() >= 0
+            && qr[0].compareTo(BigInteger.valueOf(m)) < 0) {
+          return F.NIL;
+        }
       }
-      return AbstractFractionSym.valueOf(new BigFraction(d));
+      final long precision = EvalEngine.getApfloat().precision();
+      // log10 of the largest term, at low precision
+      Apcomplex[] low = ApfloatNumbers.gaussianRationals(re, im, den, 20L);
+      double logTerm = 0.0;
+      double logMax = 0.0;
+      for (int k = 0; k < m; k++) {
+        if ((k & 63) == 0) {
+          engine.checkTimeLimit();
+        }
+        Apint kk = new Apint(k);
+        logTerm += ApfloatNumbers.log10Abs(low[0].add(kk))
+            + ApfloatNumbers.log10Abs(low[1].add(kk)) + ApfloatNumbers.log10Abs(low[3])
+            - ApfloatNumbers.log10Abs(low[2].add(kk)) - Math.log10(k + 1.0);
+        if (Double.isNaN(logTerm) || logTerm == Double.NEGATIVE_INFINITY) {
+          break;
+        }
+        logMax = Math.max(logMax, logTerm);
+      }
+      // first assume a sum of size 1
+      double logSum = 0.0;
+      long working = 0L;
+      Apcomplex sum = null;
+      for (int pass = 0; pass < 3; pass++) {
+        double cancelled = Math.max(0.0, logMax - logSum);
+        if (cancelled > MAX_GUARD_DIGITS) {
+          return F.NIL;
+        }
+        long needed = precision + (long) Math.ceil(cancelled) + 10L;
+        if (sum != null && needed <= working) {
+          break;
+        }
+        working = needed;
+        sum = horner(ApfloatNumbers.gaussianRationals(re, im, den, working), m, working, engine);
+        logSum =
+            sum.equals(Apcomplex.ZERO) ? Double.NEGATIVE_INFINITY : ApfloatNumbers.log10Abs(sum);
+      }
+      if (logSum == Double.NEGATIVE_INFINITY) {
+        // cancelled to the last digit of the largest working precision
+        return F.NIL;
+      }
+      Apfloat real = sum.real().precision(precision);
+      if (!complex) {
+        return F.num(real);
+      }
+      return F.complexNum(real, sum.imag().precision(precision));
+    }
+
+    /** <code>Hypergeometric2F1(a, b, c, z)</code> of degree <code>m</code> by Horner's scheme. */
+    private static Apcomplex horner(Apcomplex[] x, int m, long precision, EvalEngine engine) {
+      FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(precision);
+      Apcomplex one = new Apfloat(1L, precision);
+      Apcomplex v = one;
+      for (int k = m - 1; k >= 0; k--) {
+        if ((k & 63) == 0) {
+          engine.checkTimeLimit();
+        }
+        Apint kk = new Apint(k);
+        Apcomplex numerator = h.multiply(h.multiply(h.add(x[0], kk), h.add(x[1], kk)), x[3]);
+        Apcomplex denominator = h.multiply(h.add(x[2], kk), new Apint(k + 1L));
+        v = h.add(one, h.multiply(h.divide(numerator, denominator), v));
+      }
+      return v;
+    }
+
+    /** The product of the Gaussian integers <code>x[0]+I*x[1]</code> and <code>y[0]+I*y[1]</code>. */
+    private static BigInteger[] gaussianTimes(BigInteger[] x, BigInteger[] y) {
+      if (x[1].signum() == 0 && y[1].signum() == 0) {
+        return new BigInteger[] {x[0].multiply(y[0]), BigInteger.ZERO};
+      }
+      return new BigInteger[] {x[0].multiply(y[0]).subtract(x[1].multiply(y[1])),
+          x[0].multiply(y[1]).add(x[1].multiply(y[0]))};
+    }
+
+    private static BigInteger lcm(BigInteger x, BigInteger y) {
+      return x.divide(x.gcd(y)).multiply(y);
+    }
+
+    /**
+     * The exact value of a rational, machine or arbitrary precision real number, or
+     * <code>null</code>.
+     */
+    private static BigFraction exactReal(IExpr x) {
+      if (x instanceof ApfloatNum) {
+        java.math.BigDecimal decimal =
+            new java.math.BigDecimal(((ApfloatNum) x).apfloatValue().toString(true));
+        return decimal.scale() <= 0 ? new BigFraction(decimal.toBigIntegerExact())
+            : new BigFraction(decimal.unscaledValue(), BigInteger.TEN.pow(decimal.scale()));
+      }
+      if (x instanceof Num) {
+        double d = ((Num) x).doubleValue();
+        return Double.isFinite(d) ? new BigFraction(d) : null;
+      }
+      if (x.isRational()) {
+        return new BigFraction(((IRational) x).toBigNumerator(),
+            ((IRational) x).toBigDenominator());
+      }
+      return null;
     }
 
     /**
@@ -2421,7 +2638,7 @@ public class HypergeometricFunctions {
         IInexactNumber b = (IInexactNumber) ast.arg2();
         IInexactNumber c = (IInexactNumber) ast.arg3();
         IInexactNumber z = (IInexactNumber) ast.arg4();
-        IExpr result = machineTerminating(a, b, c, z);
+        IExpr result = inexactTerminating(a, b, c, z, engine);
         if (result.isPresent()) {
           return result;
         }
@@ -2466,6 +2683,14 @@ public class HypergeometricFunctions {
       IExpr result = basicRewrite(a, b, c, z);
       if (result.isPresent()) {
         return result;
+      }
+      if (c.isInteger() && !c.isPositive()) {
+        // the terms before z^(1-c) vanish: Hypergeometric2F1Regularized(a, b, -n, z) ==
+        // Pochhammer(a, n+1)*Pochhammer(b, n+1)*z^(n+1)*
+        // Hypergeometric2F1Regularized(a+n+1, b+n+1, n+2, z)
+        IInteger n1 = ((IInteger) c).negate().inc();
+        return F.Times(F.Pochhammer(a, n1), F.Pochhammer(b, n1), F.Power(z, n1),
+            F.Hypergeometric2F1Regularized(a.plus(n1), b.plus(n1), n1.inc(), z));
       }
       if (c.isRational() && !(c.isInteger() && !c.isPositive()) && !engine.isNumericMode()) {
         // Hypergeometric2F1(a,b,c,z)/Gamma(c), where Hypergeometric2F1 has a closed form

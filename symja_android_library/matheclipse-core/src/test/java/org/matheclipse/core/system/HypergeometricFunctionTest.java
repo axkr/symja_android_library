@@ -117,7 +117,7 @@ public class HypergeometricFunctionTest extends ExprEvaluatorTestCase {
     check("Hypergeometric1F1(a,1,z)  // FunctionExpand", //
         "LaguerreL(-a,z)");
     check("Hypergeometric1F1(3,1,z)", //
-        "Hypergeometric1F1(3,1,z)");
+        "E^z*(1+2*z+z^2/2)");
     check("Hypergeometric1F1(-1,b,z)", //
         "1-z/b");
     check("Hypergeometric1F1(-1,2,3.0)", //

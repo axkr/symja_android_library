@@ -16,8 +16,73 @@ import org.apfloat.LossOfPrecisionException;
 
 public class ApcomplexHypergeometricMath
 {
+    /** The most guard digits of a machine-precision Gauss hypergeometric function. */
+    private static final long MAX_MACHINE_GUARD_DIGITS = 60;
+
     private ApcomplexHypergeometricMath()
     {
+    }
+
+    /**
+     * The Gauss hypergeometric function of real arguments, to be rounded to a machine number. Next to
+     * <i>z</i> = 1 the transformations of the series lose about log<sub>10</sub>(1 / |1 - <i>z</i>|) digits,
+     * which are added as guard digits.
+     *
+     * @param a The first parameter.
+     * @param b The second parameter.
+     * @param c The third parameter.
+     * @param z The argument.
+     * @param precision The precision of the result.
+     *
+     * @return The value.
+     */
+
+    public static Apfloat hypergeometric2F1Machine(Apfloat a, Apfloat b, Apfloat c, Apfloat z, long precision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        return new FixedPrecisionApfloatHelper(precision + nearOneGuardDigits(z)).hypergeometric2F1(a, b, c, z);
+    }
+
+    /**
+     * The Gauss hypergeometric function of complex arguments, to be rounded to a machine number. Next to
+     * <i>z</i> = 1 guard digits are added as for real arguments. A real or imaginary part much smaller than the
+     * other one has fewer correct digits, so then the value is computed once more with as many digits more as
+     * the parts differ in size.
+     *
+     * @param a The first parameter.
+     * @param b The second parameter.
+     * @param c The third parameter.
+     * @param z The argument.
+     * @param precision The precision of the larger part of the result.
+     *
+     * @return The value.
+     */
+
+    public static Apcomplex hypergeometric2F1Machine(Apcomplex a, Apcomplex b, Apcomplex c, Apcomplex z, long precision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long workingPrecision = precision + nearOneGuardDigits(z);
+        Apcomplex result = new FixedPrecisionApfloatHelper(workingPrecision).hypergeometric2F1(a, b, c, z);
+        if (result.real().signum() != 0 && result.imag().signum() != 0)
+        {
+            double difference = Math.abs(ApfloatNumbers.log10Abs(result.real()) - ApfloatNumbers.log10Abs(result.imag()));
+            if (difference > 3)
+            {
+                long partDigits = Math.min(MAX_MACHINE_GUARD_DIGITS, (long) Math.ceil(difference));
+                result = new FixedPrecisionApfloatHelper(workingPrecision + partDigits).hypergeometric2F1(a, b, c, z);
+            }
+        }
+        return result;
+    }
+
+    private static long nearOneGuardDigits(Apcomplex z)
+    {
+        double log10Distance = ApfloatNumbers.log10Abs(z.subtract(Apcomplex.ONE));
+        if (log10Distance == Double.NEGATIVE_INFINITY || !(log10Distance < -0.3))
+        {
+            return 0;
+        }
+        return Math.min(MAX_MACHINE_GUARD_DIGITS, 3 + (long) Math.ceil(-log10Distance));
     }
 
     /**

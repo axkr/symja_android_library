@@ -16,6 +16,7 @@ import org.hipparchus.complex.Complex;
 import org.hipparchus.exception.NullArgumentException;
 import org.matheclipse.external.apfloat.ApcomplexEllipticMath;
 import org.matheclipse.external.apfloat.ApcomplexExpIntegralMath;
+import org.matheclipse.external.apfloat.ApcomplexHypergeometricMath;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.external.apfloat.ApfloatExceptions;
 import org.matheclipse.external.apfloat.ApfloatFunctions;
@@ -1520,9 +1521,10 @@ public class ComplexNum implements IComplexNum {
   public IExpr hypergeometric2F1(IExpr arg2, IExpr arg3, IExpr arg4) {
     if (arg2 instanceof INumber && arg3 instanceof INumber && arg4 instanceof INumber) {
       try {
-        Apcomplex hypergeometric2f1 = EvalEngine.getApfloatDouble().hypergeometric2F1(
-            apcomplexValue(), ((INumber) arg2).apcomplexValue(), ((INumber) arg3).apcomplexValue(),
-            ((INumber) arg4).apcomplexValue());
+        Apcomplex hypergeometric2f1 = ApcomplexHypergeometricMath.hypergeometric2F1Machine(
+            apcomplexValue(), ((INumber) arg2).apcomplexValue(),
+            ((INumber) arg3).apcomplexValue(), Num.exactApcomplex((INumber) arg4),
+            EvalEngine.getApfloatDouble().precision());
         return machine(hypergeometric2f1);
       } catch (ArithmeticException | NumericComputationException e) {
         // try as computation with complex numbers

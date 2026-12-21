@@ -2509,6 +2509,23 @@ public class DSolveTest extends ExprEvaluatorTestCase {
   }
 
   /**
+   * The quadrature of both branches +-p has a closed form G: G(y)^2 == (x+C)^2 is solved for y,
+   * and the roots which solve the equation are the answer.
+   */
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testDSolveAutonomousSquaredClosedForm() {
+    check("DSolve(y(x)^3*y''(x) == -2, y(x), x)", //
+        "{{y(x)->(-I*Sqrt(-2+x^2*C(1)^2+2*x*C(1)^2*C(2)+C(1)^2*C(2)^2))/Sqrt(C(1))},{y(x)->(I*Sqrt(-\n"
+            + "2+x^2*C(1)^2+2*x*C(1)^2*C(2)+C(1)^2*C(2)^2))/Sqrt(C(1))}}");
+    check("s = DSolve(y''(x) == 4/y(x)^3, y, x); Simplify(y''(x) - 4/y(x)^3 /. s)", //
+        "{0,0}");
+    // a parameter gets a value in the check of the roots
+    check("s = DSolve(y(x)^3*y''(x) == a, y, x); Simplify(y(x)^3*y''(x) - a /. s)", //
+        "{0,0}");
+  }
+
+  /**
    * The antiderivative of 1/Sqrt(y^2 + a) with a parameter in it comes as ArcTanh(y/Sqrt(a + y^2)),
    * or as the two logarithms it stands for, which nothing inverted; the ArcSinh(y/Sqrt(a)) it
    * equals is inverted at once.

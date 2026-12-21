@@ -5533,8 +5533,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
           return F.NIL;
         }
       } else {
-        // a root of a negative radicand has no simpler imaginary part
-        im = F.Im(u);
+        // the roots of real radicands which are negative next to x0 written with positive
+        // radicands: Im(-1+x^(1/3)/(x-2)^(1/3)) is exactly 0 for x < 0, where its machine value
+        // has the sign of the rounding errors
+        im = F.Im(positiveRadicands(u, x, x0, direction, engine));
       }
       int s = signNextTo(im, x, x0, direction, engine);
       if (s == 0) {
@@ -5555,6 +5557,24 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       return F.Plus(reflected, F.Times(F.CI, turn));
     });
     return result.isPresent() && !result.equals(function) ? result : F.NIL;
+  }
+
+  /**
+   * <code>u</code> with each root <code>r^e</code> of a radicand <code>r</code> which is real on
+   * the reals and negative next to <code>x0</code> on the side of the approach written as
+   * <code>(-1)^e*(-r)^e</code>, its principal value there.
+   */
+  private static IExpr positiveRadicands(IExpr u, ISymbol x, IExpr x0, Direction direction,
+      EvalEngine engine) {
+    IExpr result = u.replaceAll(e -> {
+      if (e.isPower() && e.exponent().isFraction() && !e.base().isFree(x)
+          && isRealOnReals(e.base(), x)
+          && signNextTo(e.base(), x, x0, direction, engine) < 0) {
+        return F.Times(F.Power(F.CN1, e.exponent()), F.Power(F.Negate(e.base()), e.exponent()));
+      }
+      return F.NIL;
+    });
+    return result.isPresent() ? engine.evalQuiet(result) : u;
   }
 
   /**

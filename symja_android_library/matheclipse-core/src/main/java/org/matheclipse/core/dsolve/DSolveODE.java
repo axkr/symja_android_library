@@ -14,6 +14,7 @@ import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.SpecialFunctionIdentities;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
@@ -2745,17 +2746,40 @@ final class DSolveODE {
       return F.NIL;
     }
     int first = c_n.first().toIntDefault();
-    if (!squared) {
-      // a quadrature with a closed form: y is the inverse function of it
-      IExpr antiderivative = DSolveContext
-          .integrate(engine.evaluate(F.Power(p, F.CN1)), yDummy, engine);
-      if (antiderivative.isPresent()
-          && antiderivative.isFree(x -> x.isAST(S.Integrate) || x.isInactiveFunction(S.Integrate),
-              true)) {
+    // a quadrature with a closed form G: y is the inverse function of it, and for the two
+    // branches +-p the relation G(y)^2 == (x+C)^2 holds, which Solve may invert; the constant
+    // G(1) of the definite integral from 1 is a shift of C
+    IExpr antiderivative =
+        DSolveContext.integrate(engine.evaluate(F.Power(p, F.CN1)), yDummy, engine);
+    if (antiderivative.isPresent()
+        && antiderivative.isFree(x -> x.isAST(S.Integrate) || x.isInactiveFunction(S.Integrate),
+            true)) {
+      if (!squared) {
         IExpr g = F.Function(F.subst(antiderivative, yDummy, F.Slot1));
         return F.list(F.list(F.Rule(yFunction,
             F.unaryAST1(F.unaryAST1(S.InverseFunction, g), F.Plus(xVar, F.C(first + n - 1))))));
       }
+      final IAST relation = F.Equal(F.Sqr(F.subst(antiderivative, yDummy, yFunction)),
+          F.Sqr(F.Plus(xVar, F.C(first + n - 1))));
+      IExpr solved = TimeLimits.callOrNil(engine,
+          () -> engine.evalQuiet(F.Solve(relation, yFunction)), MachineProfile.millis(5000));
+      if (solved.isListOfLists()) {
+        // squaring may add roots which solve neither branch
+        IASTAppendable solutions = F.ListAlloc(solved.argSize());
+        for (IExpr rules : (IAST) solved) {
+          IExpr solution = ((IAST) rules).argSize() == 1 && rules.first().isRule()
+              && rules.first().first().equals(yFunction) ? rules.first().second() : F.NIL;
+          if (solution.isPresent() && solution.isFree(h -> h == S.Solve || h == S.InverseFunction
+              || h == S.Integrate || h == S.Root, true)
+              && solvesAt(lhs, yFunction, xVar, n, solution, engine)) {
+            solutions.append(rules);
+          }
+        }
+        if (solutions.argSize() > 0) {
+          return solutions;
+        }
+      }
+      // no root which is shown to solve the equation: the relation, with the integral inert
     }
     IExpr k1 = F.unaryAST1(S.initFinalHiddenSymbol("K"), F.C1);
     IExpr integrand = engine.evaluate(F.Power(F.subst(p, yDummy, k1), F.CN1));
@@ -2763,6 +2787,55 @@ final class DSolveODE {
     IExpr right = F.Plus(xVar, F.C(first + n - 1));
     IExpr relation = squared ? F.Equal(F.Sqr(integral), F.Sqr(right)) : F.Equal(integral, right);
     return F.Solve(relation, yFunction);
+  }
+
+  /**
+   * Whether <code>y(x) == solution</code> makes the left-hand side of an equation of order
+   * <code>n</code> vanish at three sample points, with the constants and parameters given values; a
+   * point where it can't be evaluated is skipped, and one point at least has to be evaluated.
+   */
+  private static boolean solvesAt(IExpr lhs, IExpr yFunction, IExpr xVar, int n, IExpr solution,
+      EvalEngine engine) {
+    IASTAppendable rules = F.ListAlloc(n + 1);
+    for (int k = n; k >= 1; k--) {
+      rules.append(F.Rule(engine.evaluate(F.D(yFunction, F.List(xVar, F.ZZ(k)))),
+          engine.evaluate(F.D(solution, F.List(xVar, F.ZZ(k))))));
+    }
+    rules.append(F.Rule(yFunction, solution));
+    IExpr residual = engine.evalQuiet(F.subst(lhs, rules));
+    IASTAppendable constants = F.ListAlloc();
+    DSolveUtil.extractCVars(residual, constants);
+    IASTAppendable values = F.ListAlloc(constants.argSize());
+    for (int i = 1; i <= constants.argSize(); i++) {
+      values.append(F.Rule(constants.get(i), F.num(0.37 + 0.11 * i)));
+    }
+    IExpr withConstants = F.subst(residual, values);
+    // the parameters of the equation
+    IAST parameters = new VariablesSet(withConstants).getVarList();
+    IASTAppendable parameterValues = F.ListAlloc(parameters.argSize());
+    int index = 0;
+    for (int i = 1; i <= parameters.argSize(); i++) {
+      if (!parameters.get(i).equals(xVar)) {
+        parameterValues.append(F.Rule(parameters.get(i), F.num(0.43 + 0.19 * (++index))));
+      }
+    }
+    IExpr sampled = F.subst(withConstants, parameterValues);
+    int evaluated = 0;
+    for (double point : new double[] {0.29, 0.53, 0.71}) {
+      IExpr value = engine.evalQuiet(F.N(F.subst(sampled, xVar, F.num(point))));
+      if (!value.isNumber()) {
+        continue;
+      }
+      double deviation = value.abs().evalfNaN();
+      if (Double.isNaN(deviation) || Double.isInfinite(deviation)) {
+        continue;
+      }
+      if (deviation > 1e-8) {
+        return false;
+      }
+      evaluated++;
+    }
+    return evaluated > 0;
   }
 
   /**
