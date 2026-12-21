@@ -30302,6 +30302,16 @@ public class S {
    */
   public final static IBuiltInSymbol Splice = S.initFinalSymbol("Splice", ID.Splice);
 
+  /**
+   * SplicedDistribution(x) - TODO describe `SplicedDistribution`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SplicedDistribution.md">SplicedDistribution
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol SplicedDistribution =
+      S.initFinalSymbol("SplicedDistribution", ID.SplicedDistribution);
+
   public final static IBuiltInSymbol SplineClosed =
       S.initFinalSymbol("SplineClosed", ID.SplineClosed);
 
