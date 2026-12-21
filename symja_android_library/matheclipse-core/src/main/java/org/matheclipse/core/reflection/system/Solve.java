@@ -7600,6 +7600,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         return solutions;
       }
       final int degree = engine.evaluate(F.Exponent(polynomial, variable)).toIntDefault();
+      if (hasOnlySimpleRoots(polynomial, variable, list, degree, engine)) {
+        // the values of the derivatives at roots with nested radicals take long
+        continue;
+      }
       Map<IExpr, Integer> multiplicities = new HashMap<IExpr, Integer>();
       int total = 0;
       for (int i = 1; i < list.size(); i++) {
@@ -7681,6 +7685,23 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     return engine.evaluate(F.Expand(polynomial));
+  }
+
+  /**
+   * The polynomial has as many different roots in the solutions as its degree, or rational
+   * coefficients and no common factor with its derivative.
+   */
+  private static boolean hasOnlySimpleRoots(IExpr polynomial, IExpr variable, IAST solutions,
+      int degree, EvalEngine engine) {
+    Set<IExpr> roots = new HashSet<IExpr>();
+    for (IExpr solution : solutions) {
+      roots.add(variable.replaceAll((IAST) solution).orElse(variable));
+    }
+    if (roots.size() == degree) {
+      return true;
+    }
+    return polynomial.isFree(x -> x.isAtom() && !x.isRational() && !x.equals(variable), false)
+        && engine.evaluate(F.PolynomialGCD(polynomial, F.D(polynomial, variable))).isFree(variable);
   }
 
   /** The order of the first derivative of <code>polynomial</code> which isn't 0 at the root. */

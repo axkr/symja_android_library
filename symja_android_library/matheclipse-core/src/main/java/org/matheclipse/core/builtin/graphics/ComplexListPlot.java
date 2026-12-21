@@ -53,7 +53,8 @@ public class ComplexListPlot extends AbstractEvaluator {
       if (!z.isNumber()) {
         return F.NIL;
       }
-      return F.list(engine.evaluate(F.Re(z)), engine.evaluate(F.Im(z)));
+      // the imaginary part of a real number is the exact 0
+      return F.list(engine.evalN(F.Re(z)), engine.evalN(F.Im(z)));
     }
     if (data.isAST() && data.argSize() >= 1 && (data.isAST(S.Tooltip) || data.isAST(S.Style)
         || data.isAST(S.Labeled) || data.isAST(S.Callout) || data.isAST(S.Legended))) {

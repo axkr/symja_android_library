@@ -1201,4 +1201,43 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("Sum(Piecewise({{k,k<0},{k^2,k>=1}},5),{k,1,n})", //
         "1/6*n*(1+n)*(1+2*n)");
   }
+
+  /** Sums of Catalan, Fibonacci, Lucas and Stirling numbers and of derangements. */
+  @Test
+  public void testSumOfSpecialNumbers() {
+    check("Sum(CatalanNumber(k)*x^k,{k,0,Infinity})", //
+        "2/(1+Sqrt(1-4*x))");
+    check("Sum(CatalanNumber(k)/4^k,{k,0,Infinity})", //
+        "2");
+    check("Sum(CatalanNumber(k)/8^k,{k,0,Infinity})", //
+        "4-2*Sqrt(2)");
+    check("Sum(Binomial(2*k,k)/(4^k*(1+k)),{k,0,Infinity})", //
+        "2");
+    check("Sum(Binomial(k,r),{k,r,n})", //
+        "Binomial(1+n,1+r)");
+    check("Sum(k*Fibonacci(k),{k,1,n})", //
+        "2+n*Fibonacci(2+n)-Fibonacci(3+n)");
+    check("Table((Sum(k*LucasL(k+3),{k,-2,n})/.n->m)-Sum(k*LucasL(k+3),{k,-2,m}),{m,-2,4})", //
+        "{0,0,0,0,0,0,0}");
+    check("Table((Sum(LucasL(2*k+3),{k,-2,n})/.n->m)-Sum(LucasL(2*k+3),{k,-2,m}),{m,-2,4})", //
+        "{0,0,0,0,0,0,0}");
+    check("Sum(CatalanNumber(k)*CatalanNumber(n-k),{k,0,n})", //
+        "CatalanNumber(1+n)");
+    check("Sum(Fibonacci(k),{k,0,n})", //
+        "-1+Fibonacci(2+n)");
+    check("Sum(Fibonacci(k)^2,{k,0,n})", //
+        "Fibonacci(n)*Fibonacci(1+n)");
+    check("Sum(Fibonacci(2*k),{k,1,n})", //
+        "-1+Fibonacci(1+2*n)");
+    check("Table((Sum(LucasL(3*k+2),{k,2,n})/.n->m)-Sum(LucasL(3*k+2),{k,2,m}),{m,2,5})", //
+        "{0,0,0,0}");
+    check("Sum(StirlingS2(n,k),{k,0,n})", //
+        "BellB(n)");
+    check("Sum(StirlingS2(n,k)*x^k,{k,0,n})", //
+        "BellB(n,x)");
+    check("Sum(StirlingS1(n,k)*x^k,{k,0,n})", //
+        "FactorialPower(x,n)");
+    check("Sum(Subfactorial(k)*Binomial(n,k),{k,0,n})", //
+        "n!");
+  }
 }

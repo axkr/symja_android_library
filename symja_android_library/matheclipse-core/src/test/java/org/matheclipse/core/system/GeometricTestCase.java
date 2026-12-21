@@ -2571,4 +2571,45 @@ public class GeometricTestCase extends ExprEvaluatorTestCase {
     check("MeshCellCount(DelaunayMesh({{0,0},{1,0},{0,1/10^20}}),2)", //
         "1");
   }
+
+  @Test
+  public void testVolumeDegenerateSolids() {
+    // a flat cuboid and a cylinder of zero height have no 3-volume
+    check("{Volume(Cuboid({1,2,3},{4,2,5})),Volume(Cylinder({{1,1,1},{1,1,1}},2)),Volume(Cone({{0,1,0},{0,1,0}},3))}", //
+        "{Undefined,Undefined,Undefined}");
+    check("Volume(Cylinder({{0,0,1},{0,0,4}},-2))", //
+        "Volume(Cylinder({{0,0,1},{0,0,4}},-2))");
+    check("{Volume(Cuboid({1,2,3},{4,5,5})),Volume(Cylinder({{0,0,1},{0,0,4}},2))}", //
+        "{18,12*Pi}");
+  }
+
+  @Test
+  public void testAreaSelfIntersectingPolygon() {
+    // the even-odd rule: both triangles of a bow tie
+    check("Area(Polygon({{0,0},{6,3},{6,0},{0,3}}))", //
+        "9");
+    check("RegionMeasure(Polygon({{0,0},{6,3},{6,0},{0,3}}))", //
+        "9");
+    check("Area(Polygon({{0.0,0.0},{6.0,3.0},{6.0,0.0},{0.0,3.0}}))", //
+        "9.0");
+    // the inner pentagon of a pentagram is outside
+    check("Area(Polygon(N(Table({Cos(4*Pi*k/5),Sin(4*Pi*k/5)},{k,0,4}))))", //
+        "0.775677");
+    // exact non-rational coordinates of a self-intersecting polygon
+    check("Area(Polygon({{0,0},{Sqrt(2),Sqrt(2)},{Sqrt(2),0},{0,Sqrt(2)}}))", //
+        "Area(Polygon({{0,0},{Sqrt(2),Sqrt(2)},{Sqrt(2),0},{0,Sqrt(2)}}))");
+    check("Area(Polygon({{0,0},{5,0},{5,2},{0,2}}))", //
+        "10");
+    // two loops through a shared vertex, with opposite and with equal orientation
+    check("Area(Polygon({{0,0},{2,0},{1,1},{0,2},{2,2},{1,1}}))", //
+        "2");
+    check("Area(Polygon({{0,0},{2,0},{1,1},{2,2},{0,2},{1,1}}))", //
+        "2");
+    check("Area(Polygon({{0,0},{4,0},{2,2},{4,4},{0,4},{2,2},{1,2}}))", //
+        "9");
+    // exact non-rational coordinates of edges which only touch
+    check("Area(Polygon(Sqrt(2)*{{0,0},{2,0},{1,1},{2,2},{0,2},{1,1}}))", //
+        "4");
+  }
+
 }

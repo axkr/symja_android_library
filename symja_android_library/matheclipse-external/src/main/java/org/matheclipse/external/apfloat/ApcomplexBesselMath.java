@@ -127,12 +127,128 @@ public class ApcomplexBesselMath
     public static Apcomplex besselK(Apcomplex ν, Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
+        Apcomplex series = integerOrderK(ν, z);
+        if (series != null)
+        {
+            return series;
+        }
         Apcomplex recurrence = upwardRecurrence(ν, z, true);
         if (recurrence != null)
         {
             return recurrence;
         }
         return evaluate(ApcomplexMath::besselK, ν, z, MAX_CANCELLED_DIGITS_SECOND_KIND);
+    }
+
+    // Largest size of an argument for the series of K at an integer order, which cancels about 0.87 digits per unit
+    private static final double MAX_INTEGER_ORDER_K_ARGUMENT = 64.0;
+
+    /*
+     * K of an integer order below RECURRENCE_ORDER and an argument of medium size by its
+     * convergent series, DLMF 10.31.1. The library takes the limit of a difference divided by
+     * sin(nu pi) at an integer order, which needs seconds for K(1, 7/3) with 240 digits.
+     * Returns null where it doesn't apply.
+     */
+    private static Apcomplex integerOrderK(Apcomplex ν, Apcomplex z)
+    {
+        if (ν.imag().signum() != 0 || ν.real().frac().signum() != 0 ||
+            (z.imag().signum() == 0 && z.real().signum() <= 0))
+        {
+            return null;
+        }
+        Apfloat order = ApfloatMath.abs(ν.real());
+        double size = ApcomplexMath.abs(z).doubleValue();
+        if (order.compareTo(new Apfloat(RECURRENCE_ORDER)) >= 0 || !(size <= MAX_INTEGER_ORDER_K_ARGUMENT))
+        {
+            return null;
+        }
+        final int n = order.intValue();
+        long precision = precision(ν, z),
+             extraPrecision = ApfloatHelperShim.EXTRA_PRECISION + 10 + (long) (2.0 * size / Math.log(z.radix()));
+        BinaryOperator<Apcomplex> series = (μ, x) -> integerOrderKSeries(n, x);
+        return GuardDigitsHelper.evaluate(series, ν, z, precision, extraPrecision, 4 * extraPrecision);
+    }
+
+    /*
+     * K(n, z) = (z/2)^(-n)/2 Sum((n-k-1)!/k! (-z^2/4)^k, k = 0..n-1)
+     *         + (-1)^n (z/2)^n Sum((z^2/4)^k/(k! (n+k)!) ((H(k)+H(n+k))/2 - EulerGamma - Log(z/2)), k >= 0)
+     * at the precision of z.
+     */
+    private static Apcomplex integerOrderKSeries(int n, Apcomplex z)
+    {
+        long precision = z.precision();
+        int radix = z.radix();
+        Apfloat one = new Apfloat(1, precision, radix),
+                two = new Apfloat(2, precision, radix);
+        Apcomplex half = z.divide(two),
+                  quarterSquare = half.multiply(half),
+                  constant = ApcomplexMath.log(half).add(ApfloatMath.euler(precision, radix)).negate();
+        Apcomplex finite = Apcomplex.ZERO;
+        if (n > 0)
+        {
+            // (n-1)!, then each term from the one before
+            Apcomplex term = factorial(n - 1, precision, radix);
+            for (int k = 0; k < n; k++)
+            {
+                if (k > 0)
+                {
+                    term = term.multiply(quarterSquare).negate().divide(new Apfloat((long) k * (n - k), precision, radix));
+                }
+                finite = finite.add(term);
+            }
+            finite = finite.divide(two.multiply(ApcomplexMath.pow(half, n)));
+        }
+        Apcomplex term = one.divide(factorial(n, precision, radix)),
+                  sum = Apcomplex.ZERO;
+        Apfloat harmonicK = Apfloat.ZERO,
+                harmonicNK = Apfloat.ZERO;
+        for (int k = 1; k <= n; k++)
+        {
+            harmonicNK = harmonicNK.add(one.divide(new Apfloat(k, precision, radix)));
+        }
+        long largestScale = Long.MIN_VALUE;
+        double sizeOfQuarterSquare = ApcomplexMath.abs(quarterSquare).doubleValue();
+        for (long k = 0; ; k++)
+        {
+            if (k > 0)
+            {
+                if ((k & 63) == 0)
+                {
+                    ApfloatHelperShim.checkInterrupted();
+                }
+                term = term.multiply(quarterSquare).divide(new Apfloat(k * (n + k), precision, radix));
+                harmonicK = harmonicK.add(one.divide(new Apfloat(k, precision, radix)));
+                harmonicNK = harmonicNK.add(one.divide(new Apfloat(n + k, precision, radix)));
+            }
+            Apcomplex summand = term.multiply(harmonicK.add(harmonicNK).divide(two).add(constant));
+            sum = sum.add(summand);
+            boolean zeroTerm = term.real().signum() == 0 && term.imag().signum() == 0;
+            if (!zeroTerm)
+            {
+                largestScale = Math.max(largestScale, term.scale());
+            }
+            if (zeroTerm || (k > sizeOfQuarterSquare && term.scale() < largestScale - precision - 2))
+            {
+                break;
+            }
+        }
+        Apcomplex logarithmic = sum.multiply(ApcomplexMath.pow(half, n));
+        if ((n & 1) == 1)
+        {
+            logarithmic = logarithmic.negate();
+        }
+        return finite.add(logarithmic);
+    }
+
+    // m! of a small m
+    private static Apfloat factorial(int m, long precision, int radix)
+    {
+        long value = 1;
+        for (int i = 2; i <= m; i++)
+        {
+            value *= i;
+        }
+        return new Apfloat(value, precision, radix);
     }
 
     // Order from which the functions of the second kind come from their recurrence in the order

@@ -1422,6 +1422,10 @@ public final class ListFunctions {
           return Errors.printPositionMessage(ast.topHead(), "ilsmn", ast, 2, engine);
         }
 
+        if (iterList.isEmpty() && arg2.isList() && arg2.argSize() == 0) {
+          // no dimensions: the function without arguments
+          return engine.evaluate(F.headAST0(arg1));
+        }
         if (iterList.size() > 0) {
           if (head != S.Plus && head != S.Times) {
             // a sum or a product is accumulated, every other array is built in full
@@ -4241,6 +4245,10 @@ public final class ListFunctions {
           // of a long list exceeds the recursion limit
           return list.foldLeft((x, y) -> engine.evaluate(F.binaryAST2(arg1, x, y)), arg2, 1);
         }
+        if (!temp.isSparseArray()) {
+          // Nonatomic expression expected at position `1` in `2`.
+          return Errors.printPositionMessage(S.Fold, "normal", ast, 3, engine);
+        }
       } catch (final ArithmeticException e) {
 
       }
@@ -4286,6 +4294,10 @@ public final class ListFunctions {
           }
           return evaluateNestList3(ast, engine);
         } else if (ast.size() == 4) {
+          if (!ast.arg3().isAST() && !ast.arg3().isSparseArray()) {
+            // Nonatomic expression expected at position `1` in `2`.
+            return Errors.printPositionMessage(S.FoldList, "normal", ast, 3, engine);
+          }
           return evaluateNestList4(ast, engine);
         }
       } catch (RuntimeException rex) {
@@ -10535,8 +10547,8 @@ public final class ListFunctions {
       // a QuantityArray is totalled as the array of quantities it stands for
       IExpr arg1 = QuantityFunctions.normalizeQuantityArray(ast.arg1());
       if (isPlainAtom(arg1)) {
-        // the total of an atom is the atom
-        return arg1;
+        // the total of a number is the number; a symbol may stand for a list
+        return arg1.isSymbol() ? F.NIL : arg1;
       }
       if (arg1.isNumericArray()) {
         // the sums are ordinary numbers and lists

@@ -540,7 +540,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // We must intercept them here to prevent the series evaluator from endlessly
     // differentiating them into a fractal recursion explosion.
     boolean hasOscillatingSpecial =
-        features.oscillator && isOscillatingSpecial(evaledExpr, symbol, limitValue, data);
+        features.oscillator && !hasBoundedTrigArguments(evaledExpr, symbol, limitValue, engine)
+            && isOscillatingSpecial(evaledExpr, symbol, limitValue, data);
     if (hasOscillatingSpecial) {
       count(Strategy.OSCILLATING_SPECIAL);
       return S.Indeterminate;
@@ -633,7 +634,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // oscillating shapes are excluded: they are not described by a single asymptotic expression
     // at the limit point, and the rewrites above own those cases.
     if (!features.piecewise && !features.stepFunction && (!features.oscillator
-        || (features.struve && !limitValue.isDirectedInfinity()))) {
+        || (features.struve && !limitValue.isDirectedInfinity())
+        || hasBoundedTrigArguments(evaledExpr, symbol, limitValue, engine))) {
       // the flag belongs to this limit: nested limits save and restore it around their own pass
       boolean outerDeclined = LeadTerm.seriesDeclined();
       LeadTerm.resetSeriesDeclined();
@@ -2096,6 +2098,72 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     // an evaluation which folds the form back, like ArcTan(1/x) into ArcCot(x), gives nothing new
     result = engine.evalQuiet(result);
     return result.equals(expr) ? F.NIL : result;
+  }
+
+  /**
+   * Whether the circular functions are the only functions in the expression which can oscillate,
+   * and all of their arguments have a finite value at a finite limit point: <code>Sin(x)</code> is
+   * as regular for <code>x-&gt;1</code> as <code>E^x</code>.
+   */
+  private static boolean hasBoundedTrigArguments(IExpr expr, ISymbol symbol, IExpr limitValue,
+      EvalEngine engine) {
+    if (!limitValue.isNumericFunction(true) || limitValue.isDirectedInfinity()) {
+      return false;
+    }
+    return !expr.has(e -> {
+      if (!e.isAST() || !e.head().isBuiltInSymbol()) {
+        return false;
+      }
+      if (e.isPower() && !e.base().isFree(symbol, true) && !e.exponent().isNumericFunction(symbol)) {
+        // the limit of x^b*Sin(x) holds under a condition for b
+        return true;
+      }
+      if (e.isPower() && !isRegularAt(e.exponent(), symbol, limitValue, engine)) {
+        // E^(I/x) oscillates for x->0
+        return true;
+      }
+      switch (((IBuiltInSymbol) e.head()).ordinal()) {
+        case ID.Sin:
+        case ID.Cos:
+        case ID.Tan:
+        case ID.Cot:
+        case ID.Sec:
+        case ID.Csc:
+          return !e.isAST1() || !isRegularAt(e.first(), symbol, limitValue, engine);
+        case ID.Gamma:
+        case ID.LogGamma:
+        case ID.Factorial:
+        case ID.Factorial2:
+        case ID.PolyGamma:
+        case ID.Zeta:
+        case ID.AiryAi:
+        case ID.AiryBi:
+        case ID.BesselJ:
+        case ID.BesselY:
+        case ID.StruveH:
+        case ID.StruveL:
+          return true;
+        default:
+          return false;
+      }
+    }, true);
+  }
+
+  /**
+   * Whether the argument of a circular function or an exponent is free of the limit variable, a polynomial of it
+   * or has a numeric value of moderate size at the limit point.
+   */
+  private static boolean isRegularAt(IExpr argument, ISymbol symbol, IExpr limitValue,
+      EvalEngine engine) {
+    if (argument.isFree(symbol, true) || argument.isPolynomial(symbol)) {
+      return true;
+    }
+    if (!argument.isNumericFunction(symbol)) {
+      return false;
+    }
+    IExpr value = engine.evalQuiet(F.N(F.subst(argument, symbol, limitValue)));
+    // a large value can be a pole whose denominator isn't exactly 0 in machine arithmetic
+    return value.isNumber() && value.isSpecialsFree() && ((INumber) value).abs().evalf() < 1.0e6;
   }
 
   /** Whether {@code expr} applies a jumping head to the limit variable, and jumps at the point. */
@@ -6020,6 +6088,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       IExpr shortcut = F.subst(expr,
           x -> (x.isAST(S.RealAbs, 2) || x.isAST(S.Abs, 2)) && x.first().equals(variable),
           direction == Direction.FROM_ABOVE ? variable : variable.negate());
+      // and its derivative Sign(x)
+      shortcut = F.subst(shortcut, x -> x.isAST(S.Sign, 2) && x.first().equals(variable),
+          direction == Direction.FROM_ABOVE ? F.C1 : F.CN1);
       if (!shortcut.equals(expr)) {
         return shortcut;
       }
@@ -6033,7 +6104,8 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     ISymbol x = (ISymbol) variable;
     IExpr rewritten = F.subst(expr, y -> {
-      if (!y.isAST(S.Abs, 2) && !y.isAST(S.RealAbs, 2)) {
+      final boolean isSign = y.isAST(S.Sign, 2);
+      if (!y.isAST(S.Abs, 2) && !y.isAST(S.RealAbs, 2) && !isSign) {
         return F.NIL;
       }
       IExpr argument = y.first();
@@ -6043,10 +6115,10 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       int sign = signViaApproach(argument, x, limitValue, direction, engine);
       if (sign > 0) {
-        return argument;
+        return isSign ? F.C1 : argument;
       }
       if (sign < 0) {
-        return argument.negate();
+        return isSign ? F.CN1 : argument.negate();
       }
       return F.NIL;
     });
@@ -6984,6 +7056,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
               leading =
                   F.Times(F.Sqrt(F.Times(F.C1D2, S.Pi, F.Power(x, F.CN1))), F.Exp(F.Negate(x)));
             }
+          } else {
+            // an argument c*x^p with p < 0 tends to 0
+            IExpr c = vanishingAtInfinityFactor(function.second(), x);
+            if (c.isPresent()) {
+              leading = besselLeadingTermAtZero(id, order, function.second(), c.isPositive());
+            }
           }
         } else {
           leading = besselLeadingTermAtZero(id, order, function.second(), x, direction);
@@ -7021,6 +7099,37 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     final boolean uFromAbove = c.isPositive() ? direction == Direction.FROM_ABOVE
         : direction == Direction.FROM_BELOW;
+    return besselLeadingTermAtZero(id, order, u, uFromAbove);
+  }
+
+  /**
+   * The real factor <code>c</code> of an expression <code>c*x^p</code> with a negative real
+   * <code>p</code>, which tends to <code>0</code> for <code>x</code> tending to
+   * <code>Infinity</code>.
+   *
+   * @return {@link F#NIL} if the expression isn't of this kind
+   */
+  private static IExpr vanishingAtInfinityFactor(IExpr u, IExpr x) {
+    IExpr c = F.C1;
+    IExpr power = u;
+    if (u.isTimes() && u.size() == 3 && u.first().isReal() && !u.first().isZero()) {
+      c = u.first();
+      power = u.second();
+    }
+    if (power.isPower() && power.base().equals(x) && power.exponent().isReal()
+        && power.exponent().isNegative()) {
+      return c;
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The leading term of <code>BesselJ/Y/I/K(order, u)</code> for <code>u</code> tending to
+   * <code>0</code> from above or from below.
+   *
+   * @return {@link F#NIL} if the order isn't of this kind
+   */
+  private static IExpr besselLeadingTermAtZero(int id, IExpr order, IExpr u, boolean uFromAbove) {
     final IExpr halfU = F.Times(F.C1D2, u);
     if (id == ID.BesselJ || id == ID.BesselI) {
       if (!order.isNumber()) {
@@ -7036,8 +7145,11 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
       return F.Times(F.Power(halfU, order), F.Power(F.Gamma(F.Plus(order, F.C1)), F.CN1));
     }
-    if ((id != ID.BesselY && id != ID.BesselK) || !uFromAbove) {
+    if (id != ID.BesselY && id != ID.BesselK) {
       return F.NIL;
+    }
+    if (!uFromAbove) {
+      return besselSecondKindLeadingTermFromBelow(id, order, u);
     }
     if (!order.isReal()) {
       if (!order.isPositiveResult()) {
@@ -7068,6 +7180,36 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     return F.Times(F.Cot(F.Times(order, S.Pi)), F.Power(halfU, order),
         F.Power(F.Gamma(F.Plus(order, F.C1)), F.CN1));
+  }
+
+  /**
+   * The leading term of <code>BesselY/K(order, u)</code> for a real order and <code>u</code>
+   * tending to <code>0</code> from below, with <code>v = -u</code>:
+   * <code>K(a,u) = E^(-I*a*Pi)*K(a,v) - I*Pi*I(a,v) ~ E^(-I*a*Pi)*Gamma(a)/2*(2/v)^a</code> for
+   * <code>a &gt; 0</code> and <code>~ -Log(v)</code> for <code>a == 0</code>;
+   * <code>Y(n,u) = (-1)^n*Y(n,v) + 2*I*(-1)^n*J(n,v)</code> for an integer <code>n</code>.
+   *
+   * @return {@link F#NIL} for a non-real order or a <code>BesselY</code> of a non-integer order
+   */
+  private static IExpr besselSecondKindLeadingTermFromBelow(int id, IExpr order, IExpr u) {
+    if (!order.isReal()) {
+      return F.NIL;
+    }
+    final IExpr v = F.Negate(u);
+    if (order.isZero()) {
+      return id == ID.BesselY ? F.Times(F.C2, F.Power(S.Pi, F.CN1), F.Log(v)) : F.Negate(F.Log(v));
+    }
+    IExpr mu = order.isNegative() ? order.negate() : order;
+    IExpr singular = F.Power(F.Times(F.C2, F.Power(v, F.CN1)), mu);
+    if (id == ID.BesselK) {
+      return F.Times(F.Exp(F.Times(F.CNI, mu, S.Pi)), F.C1D2, F.Gamma(mu), singular);
+    }
+    if (!order.isInteger()) {
+      return F.NIL;
+    }
+    // Y(-n,v) = (-1)^n*Y(n,v) ~ -(-1)^n*Gamma(n)/Pi*(2/v)^n, and the factor (-1)^n from v = -u
+    IExpr sign = order.isPositive() ? F.CN1 : F.Negate(F.Power(F.CN1, mu));
+    return F.Times(sign, F.Power(F.CN1, mu), F.Gamma(mu), F.Power(S.Pi, F.CN1), singular);
   }
 
   /**
@@ -7124,8 +7266,12 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
   }
 
   @Override
-  public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
+  public IExpr evaluate(IAST ast, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
+    IExpr absDerivative = absDerivativeAsSign(ast, engine);
+    if (absDerivative.isPresent()) {
+      ast = ast.setAtCopy(1, engine.evaluate(absDerivative));
+    }
     IExpr result = evaluateLimit(ast, option, engine, originalAST);
     if (result.isPresent() && !isWellFormedLimitValue(result)) {
       return F.NIL;
@@ -7138,6 +7284,57 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       }
     }
     return result;
+  }
+
+  /**
+   * The function of a limit with <code>Abs'(u)</code> replaced by <code>Sign(u)</code>, for a
+   * polynomial <code>u</code> in the limit variable with real coefficients: the variable moves along
+   * the real line, where the derivative of <code>Abs(u)</code> is <code>Sign(u)</code>.
+   *
+   * @return {@link F#NIL} if there is no such derivative
+   */
+  private static @AllowNIL IExpr absDerivativeAsSign(IAST ast, EvalEngine engine) {
+    if (!ast.arg2().isRuleAST() || !ast.arg2().first().isSymbol()) {
+      return F.NIL;
+    }
+    final IExpr x = ast.arg2().first();
+    final IExpr point = ast.arg2().second();
+    if (!point.isRealResult() && !point.isInfinity() && !point.isNegativeInfinity()) {
+      // off the real line the derivative of Abs(u) isn't Sign(u)
+      return F.NIL;
+    }
+    for (int i = 3; i < ast.size(); i++) {
+      IExpr option = ast.get(i);
+      if (option.isRuleAST() && option.first() == S.Direction
+          && !isRealDirection(option.second())) {
+        return F.NIL;
+      }
+    }
+    final IExpr absDerivative = F.unaryAST1(F.Derivative(F.C1), S.Abs);
+    IExpr function = ast.arg1();
+    if (function.has(S.D, true)) {
+      // the derivative appears when D is evaluated
+      function = engine.evaluate(function);
+    }
+    return F.subst(function, e -> {
+      if (e.isAST1() && e.head().equals(absDerivative) && e.first().isPolynomial(F.List(x))
+          && e.first().isFree(
+              z -> z.isComplex() || z.isComplexNumeric() || z == S.I
+                  || (z.isSymbol() && !z.equals(x) && !(z instanceof IBuiltInSymbol)),
+              true)) {
+        return F.Sign(e.first());
+      }
+      return F.NIL;
+    });
+  }
+
+  /** A <code>Direction</code> value along the real line. */
+  private static boolean isRealDirection(IExpr direction) {
+    if (direction.isString()) {
+      String name = direction.toString();
+      return name.equals("FromAbove") || name.equals("FromBelow") || name.equals("TwoSided");
+    }
+    return direction == S.Reals || direction.isReal();
   }
 
   private @AllowNIL IExpr evaluateLimit(final IAST ast, final IExpr[] option, final EvalEngine engine,

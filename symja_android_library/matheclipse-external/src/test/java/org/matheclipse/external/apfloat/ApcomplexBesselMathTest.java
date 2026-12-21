@@ -104,4 +104,23 @@ public class ApcomplexBesselMathTest
         assertClose("y(0, 60)", new Apfloat("0.015873549673585938211563609933216"),
                     ApcomplexBesselMath.sphericalBesselY(q(0, 1), q(60, 1).precision(30)), 28);
     }
+
+    @Test
+    public void testIntegerOrderKSeries()
+    {
+        // the series of an integer order with a medium argument; the values agree with the library
+        assertClose("K(2, 7/3+i/5)",
+                    new Apcomplex(new Apfloat("0.1469297557115395567094353019210386030278"),
+                                  new Apfloat("-0.04372967178818516942729895859146274074594")),
+                    ApcomplexBesselMath.besselK(q(2, 1), new Apcomplex(q(7, 3), q(1, 5))), PRECISION - 1);
+        assertClose("K(0, 1/1000)", new Apfloat("7.02368880056238134361208006301405511479"),
+                    ApcomplexBesselMath.besselK(q(0, 1), q(1, 1000)), PRECISION - 2);
+        assertClose("K(-5, 30)", new Apfloat("3.21033351058902624791213491988e-14"),
+                    ApcomplexBesselMath.besselK(q(-5, 1), q(30, 1)), 29);
+        // 240 digits took seconds with the limit of the library
+        Apfloat x = new Aprational(new Apint(7), new Apint(3)).precision(240);
+        Apcomplex k = ApcomplexBesselMath.besselK(new Apfloat(1, 240), x);
+        assertClose("K(1, 7/3)", new Apfloat("0.091058181224959730298514940143238212584010236177108"), k, 50);
+        assertTrue(k.precision() >= 240, "precision " + k.precision());
+    }
 }

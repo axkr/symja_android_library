@@ -248,6 +248,8 @@ public final class GeodesicSolver {
 
       // eq. 17 Careful! sin2sigma might be almost 0!
       double sinalpha = (sin2sigma == 0) ? 0.0 : cosU1cosU2 * sinlambda / sinsigma;
+      // along the equator the rounded quotient can be a bit larger than 1
+      sinalpha = Math.max(-1.0, Math.min(1.0, sinalpha));
       double alpha = Math.asin(sinalpha);
       double cosalpha = Math.cos(alpha);
       double cos2alpha = cosalpha * cosalpha;
@@ -276,7 +278,8 @@ public final class GeodesicSolver {
           * (sigma + c * sinsigma * (cos2sigmam + c * cossigma * (-1 + 2 * cos2sigmam2)));
 
       // see how much improvement we got
-      double change = Math.abs((lambda - lambda0) / lambda);
+      // two longitudes which differ in the last bit of the degrees can be equal in radians
+      double change = lambda == lambda0 ? 0.0 : Math.abs((lambda - lambda0) / lambda);
 
       if ((i > 1) && (change < 0.0000000000001)) {
         converged = true;
@@ -309,6 +312,15 @@ public final class GeodesicSolver {
         alpha1 = Double.NaN;
         alpha2 = Double.NaN;
       }
+    } else if (lambda == 0.0 && cosU1sinU2 == sinU1cosU2) {
+      // equal positions in radians, which can differ in the last bits of the degrees
+      double north = latitude2 - latitude1;
+      double east = omega180 * Math.cos(phi1);
+      alpha1 = north == 0.0 && east == 0.0 ? 180.0 : toDegrees(Math.atan2(east, north));
+      if (alpha1 < 0.0) {
+        alpha1 += 360.0;
+      }
+      alpha2 = alpha1 + 180.0;
     } else {
       double radians;
 

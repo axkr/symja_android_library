@@ -2726,6 +2726,11 @@ public class Sum extends ListFunctions.Table implements SumRules {
         }
       }
 
+      IExpr special = specialNumberSum(expr, var, from, to, engine);
+      if (special.isPresent()) {
+        return special;
+      }
+
       if (expr.equals(var)) {
         if ((from.isVariable() && !from.equals(var)) || (to.isVariable() && !to.equals(var))) {
           // Sum(i, {i, from, to})
@@ -2994,6 +2999,165 @@ public class Sum extends ListFunctions.Table implements SumRules {
     return engine.evaluate(F.Subtract(series, head));
   }
 
+  /**
+   * <code>z</code> if the term is <code>g*z^k</code> with a <code>z</code> free of the index
+   * <code>k</code>, where <code>g</code> is the only other factor.
+   *
+   * @return <code>{g, z}</code>, with <code>z == 1</code> for a term without a power, or
+   *         <code>null</code>
+   */
+  private static IExpr[] withGeometricFactor(IExpr term, ISymbol k) {
+    IExpr rest = F.NIL;
+    IASTAppendable z = F.TimesAlloc(2);
+    for (IExpr factor : term.isTimes() ? (IAST) term : F.Times(term)) {
+      if (factor.isPower() && factor.base().isFree(k) && factor.exponent().equals(k)) {
+        z.append(factor.base());
+      } else if (factor.isPower() && factor.base().isFree(k)
+          && factor.exponent().equals(F.Negate(k).eval())) {
+        z.append(F.Power(factor.base(), F.CN1));
+      } else if (rest.isNIL()) {
+        rest = factor;
+      } else {
+        return null;
+      }
+    }
+    return rest.isNIL() ? null : new IExpr[] {rest, z.oneIdentity1()};
+  }
+
+  /**
+   * The generating function <code>Sum(CatalanNumber(k)*z^k, {k, 0, Infinity})</code>, which is
+   * <code>2/(1+Sqrt(1-4*z))</code>; a number <code>z</code> has to fulfill
+   * <code>Abs(z) &lt;= 1/4</code>.
+   */
+  private static @AllowNIL IExpr catalanSeries(IExpr term, ISymbol k, EvalEngine engine) {
+    if (term.isTimes()) {
+      // Binomial(2*k,k)/(1+k) is CatalanNumber(k)
+      final IAST times = (IAST) term;
+      final int binomial = times.indexOf(x -> x.equals(F.Binomial(F.Times(F.C2, k), k)));
+      final int reciprocal = times.indexOf(x -> x.equals(F.Power(F.Plus(F.C1, k), F.CN1)));
+      if (binomial > 0 && reciprocal > 0) {
+        term = times.setAtCopy(binomial, F.CatalanNumber(k)).removeAtCopy(reciprocal)
+            .oneIdentity1();
+      }
+    }
+    IExpr[] parts = withGeometricFactor(term, k);
+    if (parts == null || !parts[0].isAST(S.CatalanNumber, 2) || !parts[0].first().equals(k)) {
+      return F.NIL;
+    }
+    IExpr z = engine.evaluate(parts[1]);
+    if (z.isNumericFunction(true) && !engine.evalTrue(F.LessEqual(F.Abs(z), F.C1D4))) {
+      return F.NIL;
+    }
+    final IExpr root = F.Sqrt(F.Subtract(F.C1, F.Times(F.C4, z)));
+    if (z.isRational() && !z.isZero()) {
+      // the same number with a rational denominator
+      return engine.evaluate(F.Expand(F.Divide(F.Subtract(F.C1, root), F.Times(F.C2, z))));
+    }
+    return F.Divide(F.C2, F.Plus(F.C1, root));
+  }
+
+  /**
+   * Sums of special numbers up to a symbolic bound <code>n</code>:
+   * <ul>
+   * <li><code>Fibonacci(p*k+q)</code> and <code>LucasL(p*k+q)</code> with a positive integer
+   * <code>p</code>, <code>k*Fibonacci(k+q)</code>, <code>k*LucasL(k+q)</code> and
+   * <code>Fibonacci(k)^2</code>,
+   * <li><code>Binomial(k,r)</code> from <code>k == r</code>,
+   * <li>the rows <code>StirlingS2(n,k)*x^k</code> and <code>StirlingS1(n,k)*x^k</code>,
+   * <li><code>Binomial(n,k)*Subfactorial(k)</code> and
+   * <code>CatalanNumber(k)*CatalanNumber(n-k)</code>.
+   * </ul>
+   */
+  private static @AllowNIL IExpr specialNumberSum(IExpr term, ISymbol k, IExpr from, IExpr n,
+      EvalEngine engine) {
+    if (!n.isFree(k) || n.isNumber() || n.isDirectedInfinity()) {
+      return F.NIL;
+    }
+    if (term.isAST(S.Binomial, 3) && term.first().equals(k) && term.second().equals(from)
+        && from.isFree(k)) {
+      return F.Binomial(F.Plus(F.C1, n), F.Plus(F.C1, from));
+    }
+    if (!from.isInteger()) {
+      return F.NIL;
+    }
+    if (term.isAST(S.Fibonacci, 2) || term.isAST(S.LucasL, 2)) {
+      IExpr[] linear = term.first().linear(k);
+      int p = linear == null ? -1 : linear[1].toIntDefault(-1);
+      if (p <= 0 || p > 100) {
+        return F.NIL;
+      }
+      // g(m+p) == L(p)*g(m) - (-1)^p*g(m-p), so the sum of g(p*k+q) telescopes
+      final IExpr head = term.head();
+      final IExpr sign = (p % 2 == 0) ? F.C1 : F.CN1;
+      IExpr q = linear[0];
+      IExpr last = F.Plus(F.Times(F.ZZ(p), n), q);
+      IExpr first = F.Plus(F.Times(F.ZZ(p), from), q);
+      if (p <= 2) {
+        // g(m) == g(m+2) - g(m+1), and for p == 2 g(m) == g(m+1) - g(m-1)
+        return engine.evaluate(F.Subtract(F.unaryAST1(head, F.Plus(last, F.ZZ(3 - p))),
+            F.unaryAST1(head, F.Plus(first, F.ZZ(3 - 2 * p)))));
+      }
+      IExpr numerator = F.Plus(F.unaryAST1(head, F.Plus(last, F.ZZ(p))),
+          F.Times(F.CN1, sign, F.unaryAST1(head, last)), F.Negate(F.unaryAST1(head, first)),
+          F.Times(sign, F.unaryAST1(head, F.Subtract(first, F.ZZ(p)))));
+      IExpr denominator = F.Plus(F.LucasL(F.ZZ(p)), F.CN1, F.Negate(sign));
+      return engine.evaluate(F.Divide(numerator, denominator));
+    }
+    if (term.isTimes() && term.argSize() == 2 && term.first().equals(k)
+        && (term.second().isAST(S.Fibonacci, 2) || term.second().isAST(S.LucasL, 2))) {
+      IExpr[] linear = term.second().first().linear(k);
+      if (linear == null || !linear[1].isOne()) {
+        return F.NIL;
+      }
+      // k*g(k+q) == T(k)-T(k-1) for T(k) == k*g(k+q+2)-g(k+q+3)
+      final IExpr head = term.second().head();
+      final IExpr q = linear[0];
+      final IExpr before = F.Subtract(from, F.C1);
+      return engine.evaluate(F.Plus(F.Times(n, F.unaryAST1(head, F.Plus(n, q, F.C2))),
+          F.Negate(F.unaryAST1(head, F.Plus(n, q, F.C3))),
+          F.Times(F.CN1, before, F.unaryAST1(head, F.Plus(before, q, F.C2))),
+          F.unaryAST1(head, F.Plus(before, q, F.C3))));
+    }
+    if (!from.isZero()) {
+      return F.NIL;
+    }
+    if (term.isPower() && term.exponent().equals(F.C2) && term.base().isAST(S.Fibonacci, 2)
+        && term.base().first().equals(k)) {
+      return F.Times(F.Fibonacci(n), F.Fibonacci(F.Plus(F.C1, n)));
+    }
+    IExpr[] parts = withGeometricFactor(term, k);
+    if (parts != null) {
+      if (parts[0].isAST(S.StirlingS2, 3) && parts[0].first().equals(n)
+          && parts[0].second().equals(k)) {
+        return parts[1].isOne() ? F.BellB(n) : F.BellB(n, parts[1]);
+      }
+      if (parts[0].isAST(S.StirlingS1, 3) && parts[0].first().equals(n)
+          && parts[0].second().equals(k)) {
+        return F.FactorialPower(parts[1], n);
+      }
+      return F.NIL;
+    }
+    if (term.isTimes() && term.argSize() == 2) {
+      final IAST times = (IAST) term;
+      final IExpr complement = engine.evaluate(F.Subtract(n, k));
+      for (int i = 1; i <= 2; i++) {
+        IExpr x = times.get(i);
+        IExpr y = times.get(3 - i);
+        if (x.isAST(S.CatalanNumber, 2) && x.first().equals(k) && y.isAST(S.CatalanNumber, 2)
+            && y.first().equals(complement)) {
+          return F.CatalanNumber(F.Plus(F.C1, n));
+        }
+        if (x.isAST(S.Binomial, 3) && x.first().equals(n)
+            && (x.second().equals(k) || x.second().equals(complement)) && y.isAST(S.Subfactorial, 2)
+            && (y.first().equals(k) || y.first().equals(complement))) {
+          // every permutation has a number of fixed points
+          return F.Factorial(n);
+        }
+      }
+    }
+    return F.NIL;
+  }
+
   /** The largest order of the recurrence {@link #cFiniteSeries} works with. */
   private static final int MAX_C_FINITE_ORDER = 64;
 
@@ -3210,6 +3374,12 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
     }
     if (to.isInfinity() && from.isInteger()) {
+      if (from.isZero()) {
+        IExpr catalan = catalanSeries(expr, var, engine);
+        if (catalan.isPresent()) {
+          return catalan;
+        }
+      }
       IExpr cFinite = cFiniteSeries(expr, var, (IInteger) from, engine);
       if (cFinite.isPresent()) {
         return cFinite;

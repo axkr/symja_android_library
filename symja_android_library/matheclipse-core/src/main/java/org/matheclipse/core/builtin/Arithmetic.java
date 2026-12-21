@@ -48,8 +48,6 @@ import org.apfloat.NumericComputationException;
 import org.apfloat.OverflowException;
 import org.apfloat.internal.BackingStorageException;
 import org.hipparchus.fraction.BigFraction;
-import org.hipparchus.linear.Array2DRowRealMatrix;
-import org.hipparchus.linear.ArrayRealVector;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.combinatoric.BinomialCache;
 import org.matheclipse.core.convert.VariablesSet;
@@ -1154,6 +1152,22 @@ public final class Arithmetic {
       return stack[top];
     }
 
+    /**
+     * The conjugate <code>(-1)^(-r)</code> of <code>(-1)^r == E^(I*Pi*r)</code>, written as
+     * <code>-(-1)^(1-r)</code> for a positive <code>r</code> and with <code>Sqrt(3)</code> for the
+     * cubic roots.
+     */
+    private static IExpr conjugateRootOfUnity(IFraction r) {
+      if (r.denominator().equals(F.C3)) {
+        // 1 and 5 modulo 6 have the real part 1/2, 1 and 2 a positive imaginary part
+        final int k = r.numerator().mod(F.C6).toIntDefault();
+        return F.Plus(k == 1 || k == 5 ? F.C1D2 : F.CN1D2,
+            F.Times(k < 3 ? F.CC(0L, 1L, -1L, 2L) : F.CC(0L, 1L, 1L, 2L), F.CSqrt3));
+      }
+      return r.isPositive() ? F.Negate(F.Power(F.CN1, F.C1.subtract(r)))
+          : F.Power(F.CN1, r.negate());
+    }
+
     private static boolean isReflectionSymmetric(IExpr head) {
       return head == S.Sin || head == S.Cos || head == S.Tan || head == S.Cot || head == S.Sec
           || head == S.Csc || head == S.Sinh || head == S.Cosh || head == S.Tanh || head == S.Coth
@@ -1174,6 +1188,9 @@ public final class Arithmetic {
         if (arg1.exponent().isInteger()) {
           // an integer power has no branch cut: Conjugate(z^n) = Conjugate(z)^n
           return F.Power(F.Conjugate(base), arg1.exponent());
+        }
+        if (base.isMinusOne() && arg1.exponent().isFraction()) {
+          return conjugateRootOfUnity((IFraction) arg1.exponent());
         }
       }
       if (arg1.isPlus()) {
@@ -2885,7 +2902,8 @@ public final class Arithmetic {
           }
         }
       }
-      if (expr instanceof ApfloatNum) {
+      if (expr.isReal()) {
+        // exact also for an inexact number
         return F.C0;
       }
       if (expr.isNumber()) {
@@ -2898,13 +2916,11 @@ public final class Arithmetic {
         return F.C0;
       }
       if (expr.isRealVector()) {
-        // 0.0 - vector
-        return new ASTRealVector(new ArrayRealVector(expr.argSize(), 0.0), false);
+        return F.constantArray(F.C0, expr.argSize());
       }
       if (expr.isRealMatrix()) {
         ASTRealMatrix matrix = (ASTRealMatrix) expr;
-        return new ASTRealMatrix(
-            new Array2DRowRealMatrix(matrix.getRowDimension(), matrix.getColumnDimension()), false);
+        return F.constantArray(F.C0, matrix.getRowDimension(), matrix.getColumnDimension());
       }
       IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(expr);
       if (negExpr.isPresent()) {
@@ -2993,7 +3009,8 @@ public final class Arithmetic {
       if (ast.argSize() != 1) {
         return F.NIL;
       }
-      return ast.arg1() instanceof ApfloatNum ? F.C0 : ast.arg1().im();
+      // exact for a real number
+      return ast.arg1().isReal() ? F.C0 : ast.arg1().im();
     }
 
     @Override

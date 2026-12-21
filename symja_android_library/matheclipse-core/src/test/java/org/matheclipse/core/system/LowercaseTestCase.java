@@ -14496,7 +14496,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   public void testInverseTrigOfRealComplexNumbers() {
     // a zero imaginary part inside the real domain gives the real value
     check("{Im(ArcSin(Complex(0.3, 0.0))), Im(ArcCos(Complex(-0.6, 0.0)))}", //
-        "{0.0,0.0}");
+        "{0,0}");
   }
 
   @Test
@@ -46830,4 +46830,121 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("ClearAll(z)", //
         "");
   }
+
+  /** The imaginary part of an inexact real number is the exact 0. */
+  @Test
+  public void testImOfRealNumberIsExact() {
+    // SameQ allows only the last bit: the InputForm needs more digits than the precision has
+    check("With({v=(4.47*^-250)^(-3)},v===ToExpression(ToString(InputForm(v))))", //
+        "True");
+    check("Im(0.5)", //
+        "0");
+    check("Im(N(1/2,30))", //
+        "0");
+    check("Im({0.5,1.5})", //
+        "{0,0}");
+    check("Im({{0.5,1.5},{1.0,2.0}})", //
+        "{{0,0},{0,0}}");
+    check("ReIm(0.5)=={Re(0.5),Im(0.5)}", //
+        "True");
+    check("Im(0.25+1.5*I)", //
+        "1.5");
+  }
+
+  /** An association is atomic for <code>Fold</code> and <code>FoldList</code>. */
+  @Test
+  public void testFoldAssociation() {
+    check("Fold(Plus,0,<|a->1,b->2|>)", //
+        "Fold(Plus,0,<|a->1,b->2|>)");
+    check("Check(Fold(g,x,<||>),failed,Fold::normal)", //
+        "failed");
+    check("Check(FoldList(g,x,<|a->1,b->2|>),failed,FoldList::normal)", //
+        "failed");
+    check("Check(Fold(g,x,y),failed,Fold::normal)", //
+        "failed");
+    check("Fold(g,x,Values(<|a->1,b->2|>))", //
+        "g(g(x,1),2)");
+  }
+
+  /** The multiplied out forms of <code>(1+Sqrt(5))/4</code>. */
+  @Test
+  public void testArcCosArcSinMultipliedOut() {
+    check("{ArcCos(1/4+Sqrt(5)/4),ArcCos(-1/4+Sqrt(5)/4)}", //
+        "{Pi/5,2/5*Pi}");
+    check("{ArcCos(1/4*(1-Sqrt(5))),ArcCos(-1/4*(1+Sqrt(5))),ArcSin(-1/4*(1+Sqrt(5)))}", //
+        "{3/5*Pi,4/5*Pi,-3/10*Pi}");
+    check("{ArcCos(-1/4-Sqrt(5)/4),ArcCos(1/4-Sqrt(5)/4)}", //
+        "{4/5*Pi,3/5*Pi}");
+    check("{ArcSin(1/4+Sqrt(5)/4),ArcSin(-1/4+Sqrt(5)/4)}", //
+        "{3/10*Pi,Pi/10}");
+    check("{ArcSin(-1/4-Sqrt(5)/4),ArcSin(1/4-Sqrt(5)/4)}", //
+        "{-3/10*Pi,-Pi/10}");
+    check("ArcCos(1/4+Sqrt(5)/2)", //
+        "ArcCos(1/4+Sqrt(5)/2)");
+  }
+
+  /** Symbolic, negative and zero arguments. */
+  @Test
+  public void testStirlingMultinomialArguments() {
+    check("{StirlingS1(n,n),StirlingS1(4,4),StirlingS2(n,n)}", //
+        "{StirlingS1(n,n),1,StirlingS2(n,n)}");
+    check("Check(StirlingS1(-2,1),failed,StirlingS1::intnm)", //
+        "failed");
+    check("Check(StirlingS2(3,-1),failed,StirlingS2::intnm)", //
+        "failed");
+    check("{Multinomial(a,b,0),Multinomial(a,b,c,0),Multinomial(0,0,a)}", //
+        "{Binomial(a+b,b),Multinomial(a,b,c),1}");
+  }
+
+  /** The logarithm of a purely imaginary rational number. */
+  @Test
+  public void testLogOfImaginaryNumber() {
+    check("{Log(2*I),Log(-2*I),Log(I/3),Log(-5/7*I),Log(1+I)}", //
+        "{I*1/2*Pi+Log(2),-I*1/2*Pi+Log(2),I*1/2*Pi-Log(3),-I*1/2*Pi-Log(7/5),Log(1+I)}");
+  }
+
+  /** The conjugate of a root of unity is a root of unity. */
+  @Test
+  public void testConjugateRootOfUnity() {
+    check("Table(Conjugate((-1)^(k/3)),{k,{1,2,4,-1}})", //
+        "{1/2-I*1/2*Sqrt(3),-1/2-I*1/2*Sqrt(3),-1/2+I*1/2*Sqrt(3),1/2+I*1/2*Sqrt(3)}");
+    check("{Conjugate((-1)^(1/5)),Conjugate((-1)^(-2/7))}", //
+        "{-(-1)^(4/5),(-1)^(2/7)}");
+    check("Max(Abs(Table(N(Conjugate((-1)^(k/q)))-Conjugate(N((-1)^(k/q))),{q,2,9},{k,-12,12})))<10^-14", //
+        "True");
+  }
+
+  @Test
+  public void testMaxMinIndeterminate() {
+    // there is no order for an indeterminate value
+    check("{Max(Indeterminate,1),Min(Indeterminate,x),Max(2,{Indeterminate,3}),Min(y,7,Indeterminate)}", //
+        "{Indeterminate,Indeterminate,Indeterminate,Indeterminate}");
+    check("{Max(3,{2,5}),Min(x,x,1)}", //
+        "{5,Min(1,x)}");
+  }
+
+  @Test
+  public void testTotalAtomArrayNoDimensions() {
+    // a symbol may stand for a list
+    check("{Total(y),Total(7),Total(3/4),Total(1.5)}", //
+        "{Total(y),7,3/4,1.5}");
+    check("{Array(g,{}),Array(g,{},3)}", //
+        "{g(),g()}");
+  }
+
+  @Test
+  public void testBooleanMintermsIndexModulo() {
+    // the index counts modulo 2^n
+    check("BooleanMinterms({4},{p,q})", //
+        "!p&&!q");
+    check("BooleanMinterms({6},{p,q})", //
+        "p&&!q");
+    check("BooleanMaxterms({7},{p,q})", //
+        "p||q");
+    check("BooleanMinterms(9,{p,q,r})", //
+        "!p&&!q&&r");
+    check("BooleanMinterms({-1},{p,q})", //
+        "BooleanMinterms({-1},{p,q})");
+  }
+
 }

@@ -369,4 +369,32 @@ public class ZTransformTest extends ExprEvaluatorTestCase {
     check("InverseZTransform(z/(z^2+1),z,n)", //
         "Sin(1/2*n*Pi)");
   }
+
+  /** Complex poles of a quadratic with irrational coefficients. */
+  @Test
+  public void testInverseZTransformIrrationalCoefficients() {
+    check("InverseZTransform(ZTransform(Cos(n*Pi/6),n,z),z,n)", //
+        "Cos(1/6*n*Pi)");
+    check("InverseZTransform(ZTransform(Cos(n*Pi/4),n,z),z,n)", //
+        "Cos(1/4*n*Pi)");
+    check("InverseZTransform(ZTransform(Cos(n*Pi/5),n,z),z,n)", //
+        "Cos(1/5*n*Pi)");
+    check("InverseZTransform(ZTransform(3*(-1)^n*n+2*2^n*Cos(n*Pi/6),n,z),z,n)", //
+        "3*(-1)^n*n+2^(1+n)*Cos(1/6*n*Pi)");
+    check("InverseZTransform(z/(z^2-Sqrt(2)*z+5),z,n)", //
+        "1/3*Sqrt(2)*5^(n/2)*Sin(n*ArcTan(3))");
+  }
+
+  /** Irrational coefficients: the sign of the leading one, and poles which stay short. */
+  @Test
+  public void testInverseIrrationalCoefficients() {
+    check("N(InverseZTransform(z/(-z^2+z*(Sqrt(5)+1)/2-1),z,n)/.n->3)", //
+        "-1.61803");
+    check("InverseZTransform(z/((z-Sqrt(2))*(z-1)),z,n)", //
+        "-1-Sqrt(2)+2^(n/2)*(1+Sqrt(2))");
+    check("InverseZTransform(z/(z^2-(Sqrt(2)+Sqrt(3))*z+Sqrt(6)),z,n)", //
+        "-2^(n/2)*(Sqrt(2)+Sqrt(3))+3^(n/2)*(Sqrt(2)+Sqrt(3))");
+    check("InverseZTransform(z/(z^2-Sqrt(2)*z-1),z,n)", //
+        "-(-Sqrt(3/2)+1/Sqrt(2))^n/Sqrt(6)+(Sqrt(3/2)+1/Sqrt(2))^n/Sqrt(6)");
+  }
 }

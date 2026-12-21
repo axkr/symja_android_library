@@ -138,4 +138,24 @@ public class GeodesicFunctionsTest extends ExprEvaluatorTestCase {
         + "- 6378137*179.3*Pi/180) < 10^-6", //
         "True");
   }
+
+  /** Two longitudes which differ in their last bit are no antipodal points. */
+  @Test
+  public void testGeoDistanceOfNeighborsOnTheEquator() {
+    check("GeoDistance(GeoPosition({0.0,-15.66163252410294}),GeoPosition({0.0,-15.661632524102942}))", //
+        "Quantity(0.0,\"Miles\")");
+    check("With({p=GeoPosition({0.0,-61.74344661929381})},QuantityMagnitude(GeoDistance(p,GeoPosition(GeoPositionXYZ(p))),\"Meters\")<10^(-6))", //
+        "True");
+    check("GeoDistance({0,0},{0,179})", //
+        "Quantity(12381.56,\"Miles\")");
+  }
+
+  /** Positions which differ only in the last bits of the longitude. */
+  @Test
+  public void testGeoDirectionOfNeighbors() {
+    check("GeoDirection(GeoPosition({0.0,-15.66163252410294}),GeoPosition({0.0,-15.661632524102942}))", //
+        "Quantity(-90.0,\"AngularDegrees\")");
+    check("GeoDirection(GeoPosition({0.0,-15.661632524102942}),GeoPosition({0.0,-15.66163252410294}))", //
+        "Quantity(90.0,\"AngularDegrees\")");
+  }
 }

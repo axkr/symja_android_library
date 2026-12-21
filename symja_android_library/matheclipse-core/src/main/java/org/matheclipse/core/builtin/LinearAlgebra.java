@@ -12052,6 +12052,31 @@ public final class LinearAlgebra {
   }
 
   /**
+   * The elements of a tensor for which the levels with the same number in <code>levels</code> have
+   * the same index: the levels <code>{1,1}</code> give the main diagonal of a matrix.
+   *
+   * @param levels the 1-based level of the result for each level of the tensor
+   * @param dimensions the dimensions of the result
+   * @param position the position in the result; the first <code>depth</code> entries are set
+   */
+  private static IExpr diagonal(ITensorAccess tensor, int[] levels, int[] dimensions,
+      int[] position, int depth, Function<? super IExpr, ? extends IExpr> function) {
+    if (depth == dimensions.length) {
+      int[] index = new int[levels.length];
+      for (int i = 0; i < index.length; i++) {
+        index[i] = position[levels[i] - 1];
+      }
+      return function.apply(tensor.getIndex(index));
+    }
+    IASTAppendable list = F.ListAlloc(dimensions[depth]);
+    for (int i = 1; i <= dimensions[depth]; i++) {
+      position[depth] = i;
+      list.append(diagonal(tensor, levels, dimensions, position, depth + 1, function));
+    }
+    return list;
+  }
+
+  /**
    * The eigenvalues in their order: the numeric ones first, by decreasing absolute value (ties by
    * increasing real part), then the symbolic ones in canonical order. So the eigenvalues of
    * <code>{{y, 0, 0}, {0, -5, 0}, {0, 0, 3}}</code> are <code>{-5, 3, y}</code>, not the order of
@@ -12124,6 +12149,33 @@ public final class LinearAlgebra {
         return Errors.printMessage(ast.topHead(), "perm2",
             F.List(F.ZZ(i + 1), permutation, F.ZZ(permutationArray.length)), engine);
       }
+    }
+    if (Arrays.stream(permutationArray).distinct().count() < length) {
+      final int levels = Arrays.stream(permutationArray).max().getAsInt();
+      int[] resultDimensions = new int[levels];
+      Arrays.fill(resultDimensions, -1);
+      boolean unequalLengths = false;
+      for (int i = 0; i < length; i++) {
+        final int level = permutationArray[i] - 1;
+        final int size = dimensions.getInt(i);
+        unequalLengths |= resultDimensions[level] >= 0 && resultDimensions[level] != size;
+        resultDimensions[level] = size;
+      }
+      for (int level = 0; level < levels; level++) {
+        if (resultDimensions[level] < 0) {
+          // Level rearrangement `1` does not specify destination for level `2`.
+          return Errors.printMessage(ast.topHead(), "newdims",
+              F.List(permutation, F.ZZ(level + 1)), engine);
+        }
+      }
+      if (unequalLengths) {
+        // Level rearrangement `1` would require collapsing dimensions of unequal lengths.
+        return Errors.printMessage(ast.topHead(), "diagnl", F.List(permutation), engine);
+      }
+      if (tensor instanceof SparseArrayExpr) {
+        return ((SparseArrayExpr) tensor).diagonal(permutationArray, resultDimensions, function);
+      }
+      return diagonal(tensor, permutationArray, resultDimensions, new int[levels], 0, function);
     }
 
     if (dimensions.size() == 1) {

@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.GeometricRegionFunctions;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.EvalEngine;
@@ -251,28 +252,11 @@ public class RegionMeasure extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
-  private IExpr polygonMeasure(IAST reg, EvalEngine engine) {
-    if (reg.argSize() == 1 && reg.arg1().isList()) {
-      IAST pts = (IAST) reg.arg1();
-      int n = pts.argSize();
-      if (n >= 3) {
-        // Exact Shoelace area formula
-        IASTAppendable sum = F.PlusAlloc(n);
-        for (int i = 1; i <= n; i++) {
-          IExpr p1 = pts.get(i);
-          IExpr p2 = pts.get(i % n + 1);
-          if (p1.isList2() && p2.isList2()) {
-            IExpr x1 = ((IAST) p1).arg1();
-            IExpr y1 = ((IAST) p1).arg2();
-            IExpr x2 = ((IAST) p2).arg1();
-            IExpr y2 = ((IAST) p2).arg2();
-            sum.append(F.Subtract(F.Times(x1, y2), F.Times(x2, y1)));
-          } else {
-            return F.NIL;
-          }
-        }
-        return engine.evaluate(F.Times(F.C1D2, F.Abs(sum)));
-      }
+  private @AllowNIL IExpr polygonMeasure(IAST reg, EvalEngine engine) {
+    if (reg.argSize() == 1 && reg.arg1().isList() && reg.arg1().argSize() >= 3
+        && ((IAST) reg.arg1()).forAll(IExpr::isList2)) {
+      // the plane polygon with the area of Area: a self-intersecting one by the even-odd rule
+      return RegionPrimitives.polygonArea((IAST) reg.arg1(), engine);
     }
     return F.NIL;
   }

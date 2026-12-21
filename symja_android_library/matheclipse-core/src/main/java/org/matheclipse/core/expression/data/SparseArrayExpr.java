@@ -3983,6 +3983,34 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
     return position;
   }
 
+  /**
+   * The entries for which the levels with the same number in <code>levels</code> have the same
+   * index: the levels <code>{1,1}</code> give the main diagonal of a matrix.
+   *
+   * @param levels the 1-based level of the result for each level of this array
+   * @param resultDimensions the dimensions of the result
+   * @param function applied to the entries and the default value
+   */
+  public ISparseArray diagonal(int[] levels, int[] resultDimensions,
+      Function<? super IExpr, ? extends IExpr> function) {
+    final Trie<int[], IExpr> resultTrie = Config.TRIE_INT2EXPR_BUILDER.build();
+    for (Entry<int[], IExpr> entry : toData().entrySet()) {
+      final int[] sequence = entry.getKey();
+      final int[] position = new int[resultDimensions.length];
+      boolean onDiagonal = true;
+      for (int i = 0; i < levels.length && onDiagonal; i++) {
+        final int level = levels[i] - 1;
+        onDiagonal = position[level] == 0 || position[level] == sequence[i];
+        position[level] = sequence[i];
+      }
+      if (onDiagonal) {
+        resultTrie.put(position, function.apply(entry.getValue()));
+      }
+    }
+    return new SparseArrayExpr(resultTrie, resultDimensions, function.apply(getDefaultValue()),
+        false);
+  }
+
   @Override
   public ISparseArray transpose(int[] permutation) {
     return transpose(permutation, x -> x);

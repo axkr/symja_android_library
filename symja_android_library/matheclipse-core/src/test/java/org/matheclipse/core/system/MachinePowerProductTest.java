@@ -66,4 +66,13 @@ public class MachinePowerProductTest extends ExprEvaluatorTestCase {
     check("a = 3.7*^-315; b = 10.^305; {MachineNumberQ(a*b), MachineNumberQ(b*a)}", //
         "{True,True}");
   }
+
+  /** The fewest digits which give the same machine number. */
+  @Test
+  public void testInputFormDigits() {
+    check("{InputForm(2.3*10^500),InputForm(1.1*10^400),InputForm(3.0^700)}", //
+        "{2.3`15.9546*^500,1.1`15.9546*^400,9.657802140591758`15.6536*^333}");
+    check("With({v=(4.47*10^-250)^(-3)},v===ToExpression(ToString(InputForm(v))))", //
+        "True");
+  }
 }

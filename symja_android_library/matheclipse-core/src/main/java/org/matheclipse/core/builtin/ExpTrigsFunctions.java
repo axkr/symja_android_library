@@ -424,6 +424,43 @@ public class ExpTrigsFunctions {
   }
 
   /**
+   * The value of <code>ArcSin(x)/Pi</code> for the four numbers
+   * <code>x = (&#177;1 &#177; Sqrt(5))/4</code>, also multiplied out, like
+   * <code>1/4+Sqrt(5)/4 == Sin(3/10*Pi)</code>.
+   *
+   * @return <code>null</code> for any other argument
+   */
+  private static IFraction arcSinOfFifthRoots(IExpr x) {
+    if (x.isTimes() && x.argSize() == 2 && x.second().isPlus2()
+        && (x.first().equals(F.C1D4) || x.first().equals(F.CN1D4))) {
+      // 1/4*(1+Sqrt(5))
+      final IExpr one = x.second().first();
+      final IExpr root = x.second().second();
+      final boolean negativeRoot = root.isTimes() && root.argSize() == 2 && root.first().isMinusOne();
+      final IExpr sqrt = negativeRoot ? root.second() : root;
+      if ((!one.isOne() && !one.isMinusOne()) || !sqrt.isSqrt() || !sqrt.base().equals(F.C5)) {
+        return null;
+      }
+      final int sign = x.first().isNegative() != negativeRoot ? -1 : 1;
+      return F.QQ(sign * (one.isMinusOne() == negativeRoot ? 3 : 1), 10);
+    }
+    if (!x.isPlus2() || !x.first().isFraction() || !x.second().isTimes()) {
+      return null;
+    }
+    final IAST product = (IAST) x.second();
+    if (product.argSize() != 2 || !product.arg1().isFraction() || !product.arg2().isSqrt()
+        || !product.arg2().base().equals(F.C5)) {
+      return null;
+    }
+    final IExpr r = x.first();
+    final IExpr s = product.arg1();
+    if ((!r.equals(F.C1D4) && !r.equals(F.CN1D4)) || (!s.equals(F.C1D4) && !s.equals(F.CN1D4))) {
+      return null;
+    }
+    return F.QQ(s.isNegative() ? (r.equals(s) ? -3 : -1) : (r.equals(s) ? 3 : 1), 10);
+  }
+
+  /**
    * Arccosine
    *
    * <p>
@@ -483,6 +520,10 @@ public class ExpTrigsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr arg1, EvalEngine engine) {
+      IFraction turns = arcSinOfFifthRoots(arg1);
+      if (turns != null) {
+        return F.Times(F.Subtract(F.C1D2, turns), S.Pi);
+      }
       // don't check negative argument here - doesn't work with Rubi/MMA pattern matching
       // IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(arg1, false);
       // if (negExpr.isPresent()) {
@@ -1288,6 +1329,10 @@ public class ExpTrigsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluateArg1(final IExpr arg1, EvalEngine engine) {
+      IFraction turns = arcSinOfFifthRoots(arg1);
+      if (turns != null) {
+        return F.Times(turns, S.Pi);
+      }
       IExpr imPart = AbstractFunctionEvaluator.getComplexExpr(arg1, F.CNI);
       if (imPart.isPresent()) {
         return F.Times(F.CI, F.ArcSinh(imPart));
@@ -3258,6 +3303,17 @@ public class ExpTrigsFunctions {
         return F.Negate(F.Log(f.inverse()));
       }
       return F.NIL;
+    }
+
+    /** <code>Log(y*I) == Log(Abs(y)) + Sign(y)*I*Pi/2</code> for a rational <code>y</code>. */
+    @Override
+    public @AllowNIL IExpr e1ComArg(final IComplex c) {
+      if (c.re().isZero()) {
+        final IExpr y = c.im();
+        return F.Plus(F.Log(y.abs()),
+            F.Times(y.isNegative() ? F.CC(0L, 1L, -1L, 2L) : F.CC(0L, 1L, 1L, 2L), S.Pi));
+      }
+      return e1ObjArg(c);
     }
 
     /**

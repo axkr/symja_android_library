@@ -320,6 +320,8 @@ public class Errors {
       "Boolean operations involving regions `1` and `2` with different embedding dimensions are not well defined.", //
       "dims",
       "The dimension `1` of the first argument is not the same as the number of binning specifications `2`.", //
+      "diagnl",
+      "Level rearrangement `1` would require collapsing dimensions of unequal lengths.", //
       "div", "Sum does not converge.", //
       "divz", "The argument `1` in `2` should be nonzero.", //
       "digit", "Digit at position `1` in `2` is too large to be used in base `3`.", //
@@ -709,6 +711,7 @@ public class Errors {
       "nmthd",
       "Warning: the value of the option Method -> `1` is not valid; use Method -> Automatic instead.", //
       "nmtx", "The first two levels of `1` cannot be transposed.", //
+      "newdims", "Level rearrangement `1` does not specify destination for level `2`.", //
       "njnum", "The Jacobian is not a matrix of numbers at `1` = `2`.", //
       "nnintprm",
       "Parameter `1` at position `2` in `3` is expected to be a non-negative integer.", //

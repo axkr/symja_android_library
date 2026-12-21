@@ -5478,7 +5478,9 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         return subtractPS(bSeries);
       }
     }
-    IExpr value = F.eval(coefficient(0).subtract(b));
+    final IExpr constant = coefficient(0);
+    // the difference of two equal sums with nested radicals isn't always evaluated to 0
+    IExpr value = constant.equals(b) ? F.C0 : F.eval(constant.subtract(b));
     ASTSeriesData series = copy();
     if (value.isZero()) {
       series.setZero(0);

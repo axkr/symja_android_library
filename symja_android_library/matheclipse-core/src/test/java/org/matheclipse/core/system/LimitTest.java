@@ -1879,4 +1879,87 @@ public class LimitTest extends ExprEvaluatorTestCase {
     check("Limit(Log(-3-I/Log(x)+10^7*I/Log(x)^2)*(1+1/x), x->Infinity)", //
         "-I*Pi+Log(3)");
   }
+
+  /** A sine of a polynomial does not oscillate at a finite point. */
+  @Test
+  public void testTaylorRemainderWithSine() {
+    check("Limit((Log(2+Sin(x))-Normal(Series(Log(2+Sin(x)),{x,1,2})))/(x-1)^2,x->1)", //
+        "0");
+    check("Limit((Sin(x)-Sin(1))/(x-1),x->1)", //
+        "Cos(1)");
+    check("Limit(Sin(1/x),x->0)", //
+        "Indeterminate");
+  }
+
+  /** A power with an imaginary exponent which grows oscillates beside a bounded circular function. */
+  @Test
+  public void testTrigWithOscillatingPower() {
+    check("Limit(Sin(x)+E^(I/x),x->0)", //
+        "Indeterminate");
+    check("Limit(Cos(x)+(-1)^(1/x),x->0)", //
+        "Indeterminate");
+    check("Limit(Sin(x)*E^(-1/x^2),x->0)", //
+        "0");
+  }
+
+  /** Leading terms of Bessel functions at 0, also from below and in an argument 1/t. */
+  @Test
+  public void testBesselLeadingTerms() {
+    check("Limit(t*BesselK(1,t),t->0)", //
+        "1");
+    check("Limit(s^2*BesselK(2,s),s->0,Direction->\"FromBelow\")", //
+        "2");
+    check("Limit(s*BesselY(1,s),s->0,Direction->\"FromBelow\")", //
+        "-2/Pi");
+    check("Limit(s^(3/2)*BesselK(3/2,s),s->0,Direction->\"FromBelow\")", //
+        "Sqrt(Pi/2)");
+    check("Table(Limit(BesselK(n,1/t)/t^n,t->Infinity),{n,0,3})", //
+        "{Infinity,1,2,8}");
+    check("Limit(1/t-t*BesselK(2,t)/2,t->0,Direction->\"FromAbove\")", //
+        "0");
+    check("Limit(BesselK(0,t)+Log(t),t->0,Direction->\"FromAbove\")", //
+        "-EulerGamma+Log(2)");
+    check("Limit(BesselI(3,2*t)/t^3,t->0)", //
+        "1/6");
+  }
+
+  /** The leading terms of a Bessel function cancel in a sum; the series has a logarithm. */
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testBesselCancellingSums() {
+    check("Limit((BesselK(1,t)-1/t)/(t*Log(t)),t->0,Direction->\"FromAbove\")", //
+        "1/2");
+    // only the logarithm of t is split, Sqrt(a^2) keeps its sign
+    check("Limit((BesselK(1,Sqrt(a^2)*t)-1/(Sqrt(a^2)*t))/(t*Log(t)),t->0,Direction->\"FromAbove\")", //
+        "Sqrt(a^2)/2");
+    check("Table(Limit(D(CharacteristicFunction(StudentTDistribution(k),t)/.Abs(t)->t,t),"
+        + "t->0,Direction->\"FromAbove\"),{k,{2,4,6,8}})", //
+        "{0,0,0,0}");
+    // the derivative of Abs is Sign along the real line
+    check("Limit(D(CharacteristicFunction(StudentTDistribution(6),s),s),s->0)", //
+        "0");
+  }
+
+  @Test
+  public void testAbsDerivativeAndSign() {
+    // Abs'(u) is Sign(u) along the real line
+    check("Limit(D(Abs(t)^3,t)/t^2,t->0)", //
+        "Indeterminate");
+    check("Limit(D(Abs(t)^3,t)/t,t->0)", //
+        "0");
+    check("Limit(Sign(t)*t+Abs(t),t->0,Direction->\"FromBelow\")", //
+        "0");
+    check("Limit(Sign(t-2)*(t-2)^2/Abs(t-2),t->2,Direction->\"FromBelow\")", //
+        "0");
+    check("Limit(Sign(t-2)/(1+Abs(t-2)),t->2,Direction->\"FromBelow\")", //
+        "-1");
+    // off the real line Abs' isn't Sign
+    check("Limit(Abs'(t),t->I)", //
+        "Limit(Abs'(t),t->I)");
+    check("Limit(Abs'(t)*t,t->a)", //
+        "a*Abs'(a)");
+    check("Limit(Abs'(t),t->2)", //
+        "1");
+  }
+
 }

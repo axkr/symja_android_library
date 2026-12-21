@@ -1868,7 +1868,9 @@ public class ApfloatNum implements INum {
       return "0``" + digitsString(fDigits);
     }
     if (fSignificance == TRACKED) {
-      return fullFormString(fApfloat, digitsString(fDigits));
+      return fullFormString(
+          ApfloatRounding.withMachineDigits(fApfloat, ParserConfig.MACHINE_PRECISION),
+          digitsString(fDigits));
     }
     return fullFormString(fApfloat);
   }

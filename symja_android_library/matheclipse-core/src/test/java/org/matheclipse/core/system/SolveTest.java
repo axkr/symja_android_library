@@ -4561,4 +4561,13 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("FindInstance(x*y==0, {x,y}, Integers, 3)", //
         "{{x->0,y->0},{x->0,y->1},{x->1,y->0}}");
   }
+
+  /** As many roots as the degree are simple: no derivative is tested at the nested radicals. */
+  @Test
+  public void testSimpleRootsWithNestedRadicals() {
+    check("Length(Solve(4*x^4+7*x^3-9*x^2-5*x==0,x))", //
+        "4");
+    check("Solve((x-1)^2*(x^2-3)^2==0,x)", //
+        "{{x->1},{x->1},{x->-Sqrt(3)},{x->-Sqrt(3)},{x->Sqrt(3)},{x->Sqrt(3)}}");
+  }
 }

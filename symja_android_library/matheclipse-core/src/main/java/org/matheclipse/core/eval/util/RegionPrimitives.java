@@ -2088,6 +2088,174 @@ public class RegionPrimitives {
   // ---------------------------------------------------------------- polygons in space
 
   /**
+   * Whether two edges of a plane polygon cross or touch, decided with machine numbers.
+   *
+   * @return <code>0</code> if no two edges meet, <code>1</code> if some cross or touch and all
+   *         coordinates are real numbers, <code>-1</code> if some cross and the coordinates aren't
+   *         real numbers. Edges which only touch are no crossing for coordinates which aren't real
+   *         numbers, so these keep the shoelace formula.
+   */
+  private static int selfIntersection(IAST points) {
+    final int n = points.argSize();
+    final double[] x = new double[n];
+    final double[] y = new double[n];
+    boolean realNumbers = true;
+    for (int i = 0; i < n; i++) {
+      IAST p = (IAST) points.get(i + 1);
+      realNumbers &= p.arg1().isReal() && p.arg2().isReal();
+      try {
+        x[i] = p.arg1().evalf();
+        y[i] = p.arg2().evalf();
+      } catch (RuntimeException rex) {
+        // symbolic coordinates: the shoelace formula
+        return 0;
+      }
+    }
+    final double tolerance = 1.0e-9;
+    for (int i = 0; i < n; i++) {
+      for (int j = i + 2; j < n; j++) {
+        if (i == 0 && j == n - 1) {
+          continue;
+        }
+        double dx1 = x[(i + 1) % n] - x[i];
+        double dy1 = y[(i + 1) % n] - y[i];
+        double dx2 = x[(j + 1) % n] - x[j];
+        double dy2 = y[(j + 1) % n] - y[j];
+        double denominator = dx1 * dy2 - dy1 * dx2;
+        if (denominator == 0.0) {
+          continue;
+        }
+        double t = ((x[j] - x[i]) * dy2 - (y[j] - y[i]) * dx2) / denominator;
+        double u = ((x[j] - x[i]) * dy1 - (y[j] - y[i]) * dx1) / denominator;
+        if (t > -tolerance && t < 1.0 + tolerance && u > -tolerance && u < 1.0 + tolerance) {
+          if (realNumbers) {
+            // crossing or touching edges, also at a shared vertex: the exact even-odd area
+            return 1;
+          }
+          if (t > tolerance && t < 1.0 - tolerance && u > tolerance && u < 1.0 - tolerance) {
+            return -1;
+          }
+        }
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * The area of a self-intersecting plane polygon with real number coordinates by the even-odd
+   * rule: in each vertical strip between two vertices or crossings the edges don't cross, and the
+   * area between the first and the second edge, the third and the fourth, ... is inside. This also
+   * holds for edges which only touch, for example two loops through a shared vertex.
+   *
+   * @return {@link F#NIL} if a coordinate isn't a real number
+   */
+  private static @AllowNIL IExpr selfIntersectingPolygonArea(IAST points, EvalEngine engine) {
+    final int n = points.argSize();
+    final IExpr[] x = new IExpr[n];
+    final IExpr[] y = new IExpr[n];
+    for (int i = 0; i < n; i++) {
+      IAST p = (IAST) points.get(i + 1);
+      if (!p.arg1().isReal() || !p.arg2().isReal()) {
+        return F.NIL;
+      }
+      x[i] = p.arg1();
+      y[i] = p.arg2();
+    }
+    java.util.TreeSet<IExpr> stops = new java.util.TreeSet<>(
+        (a, b) -> ((org.matheclipse.core.interfaces.IReal) a).compareTo((org.matheclipse.core.interfaces.IReal) b));
+    for (int i = 0; i < n; i++) {
+      stops.add(x[i]);
+    }
+    for (int i = 0; i < n; i++) {
+      engine.checkTimeLimit();
+      for (int j = i + 2; j < n; j++) {
+        if (i == 0 && j == n - 1) {
+          continue;
+        }
+        IExpr t = properCrossing(x[i], y[i], x[(i + 1) % n], y[(i + 1) % n], x[j], y[j],
+            x[(j + 1) % n], y[(j + 1) % n], engine);
+        if (t.isPresent()) {
+          stops.add(engine.evaluate(F.Plus(x[i], F.Times(t, F.Subtract(x[(i + 1) % n], x[i])))));
+        }
+      }
+    }
+    IExpr[] xs = stops.toArray(new IExpr[0]);
+    IASTAppendable area = F.PlusAlloc(16);
+    for (int k = 0; k + 1 < xs.length; k++) {
+      engine.checkTimeLimit();
+      final IExpr left = xs[k];
+      final IExpr right = xs[k + 1];
+      List<IExpr[]> heights = new java.util.ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        IExpr x1 = x[i];
+        IExpr x2 = x[(i + 1) % n];
+        IExpr low = isLess(x1, x2) ? x1 : x2;
+        IExpr high = low == x1 ? x2 : x1;
+        if (x1.equals(x2) || isLess(left, low) || isLess(high, right)) {
+          // a vertical edge or one outside of the strip
+          continue;
+        }
+        IExpr slope = F.Divide(F.Subtract(y[(i + 1) % n], y[i]), F.Subtract(x2, x1));
+        IExpr atLeft = engine.evaluate(F.Plus(y[i], F.Times(slope, F.Subtract(left, x1))));
+        IExpr atRight = engine.evaluate(F.Plus(y[i], F.Times(slope, F.Subtract(right, x1))));
+        heights.add(new IExpr[] {atLeft, atRight, engine.evaluate(F.Plus(atLeft, atRight))});
+      }
+      heights.sort((a, b) -> ((org.matheclipse.core.interfaces.IReal) a[2])
+          .compareTo((org.matheclipse.core.interfaces.IReal) b[2]));
+      for (int i = 0; i + 1 < heights.size(); i += 2) {
+        // the trapezoid between the two edges
+        area.append(F.Times(F.C1D2, F.Subtract(right, left),
+            F.Subtract(heights.get(i + 1)[2], heights.get(i)[2])));
+      }
+    }
+    return engine.evaluate(area);
+  }
+
+  /** The shoelace formula gives an exact rational area for rational coordinates. */
+  private static IExpr shoelaceArea(IAST points, EvalEngine engine) {
+    final int n = points.argSize();
+    IASTAppendable sum = F.PlusAlloc(n);
+    for (int i = 1; i <= n; i++) {
+      IAST p1 = (IAST) points.get(i);
+      IAST p2 = (IAST) points.get(i % n + 1);
+      sum.append(F.Subtract(F.Times(p1.arg1(), p2.arg2()), F.Times(p2.arg1(), p1.arg2())));
+    }
+    return engine.evaluate(F.Times(F.C1D2, F.Abs(sum)));
+  }
+
+  private static boolean isLess(IExpr a, IExpr b) {
+    return ((org.matheclipse.core.interfaces.IReal) a)
+        .compareTo((org.matheclipse.core.interfaces.IReal) b) < 0;
+  }
+
+  /**
+   * The parameter <code>t</code> in <code>(0,1)</code> of the point where the segment
+   * <code>p1 p2</code> crosses the segment <code>p3 p4</code> inside of both.
+   *
+   * @return {@link F#NIL} if they don't cross, are parallel or only touch
+   */
+  private static @AllowNIL IExpr properCrossing(IExpr x1, IExpr y1, IExpr x2, IExpr y2, IExpr x3, IExpr y3,
+      IExpr x4, IExpr y4, EvalEngine engine) {
+    IExpr denominator = engine.evaluate(F.Subtract(
+        F.Times(F.Subtract(x2, x1), F.Subtract(y4, y3)),
+        F.Times(F.Subtract(y2, y1), F.Subtract(x4, x3))));
+    if (!denominator.isReal() || denominator.isZero()) {
+      return F.NIL;
+    }
+    IExpr t = engine.evaluate(F.Divide(F.Subtract(
+        F.Times(F.Subtract(x3, x1), F.Subtract(y4, y3)),
+        F.Times(F.Subtract(y3, y1), F.Subtract(x4, x3))), denominator));
+    IExpr u = engine.evaluate(F.Divide(F.Subtract(
+        F.Times(F.Subtract(x3, x1), F.Subtract(y2, y1)),
+        F.Times(F.Subtract(y3, y1), F.Subtract(x2, x1))), denominator));
+    if (t.isReal() && u.isReal() && isLess(F.C0, t) && isLess(t, F.C1) && isLess(F.C0, u)
+        && isLess(u, F.C1)) {
+      return t;
+    }
+    return F.NIL;
+  }
+
+  /**
    * The area of a planar polygon, which may be embedded in a space of any dimension. In the plane
    * this is the shoelace formula, in higher dimensions the norm of one half of the sum of the
    * successive cross products - which is the same value for a planar polygon.
@@ -2095,7 +2263,7 @@ public class RegionPrimitives {
    * @return {@link F#NIL} if <code>points</code> is not a list of at least three coordinate vectors
    *         of equal length
    */
-  public static IExpr polygonArea(IAST points, EvalEngine engine) {
+  public static @AllowNIL IExpr polygonArea(IAST points, EvalEngine engine) {
     int n = points.argSize();
     if (n < 3 || !points.arg1().isList()) {
       return F.NIL;
@@ -2107,14 +2275,12 @@ public class RegionPrimitives {
       }
     }
     if (embeddingDimension == 2) {
-      // the shoelace formula gives an exact rational area for rational coordinates
-      IASTAppendable sum = F.PlusAlloc(n);
-      for (int i = 1; i <= n; i++) {
-        IAST p1 = (IAST) points.get(i);
-        IAST p2 = (IAST) points.get(i % n + 1);
-        sum.append(F.Subtract(F.Times(p1.arg1(), p2.arg2()), F.Times(p2.arg1(), p1.arg2())));
+      int crossing = selfIntersection(points);
+      if (crossing != 0) {
+        // the area of a polygon which crosses or touches itself, if its coordinates are real numbers
+        return crossing > 0 ? selfIntersectingPolygonArea(points, engine) : F.NIL;
       }
-      return engine.evaluate(F.Times(F.C1D2, F.Abs(sum)));
+      return shoelaceArea(points, engine);
     }
     if (embeddingDimension == 3) {
       // 1/2 * Norm(Sum(Cross(p_i, p_i+1)))

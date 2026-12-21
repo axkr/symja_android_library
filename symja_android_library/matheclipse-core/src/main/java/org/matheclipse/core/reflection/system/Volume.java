@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.MeshFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -120,6 +121,11 @@ public class Volume extends AbstractFunctionEvaluator {
           IExpr dx = F.Subtract(((IAST) p2).arg1(), ((IAST) p1).arg1());
           IExpr dy = F.Subtract(((IAST) p2).arg2(), ((IAST) p1).arg2());
           IExpr dz = F.Subtract(((IAST) p2).arg3(), ((IAST) p1).arg3());
+          if (engine.evaluate(dx).isZero() || engine.evaluate(dy).isZero()
+              || engine.evaluate(dz).isZero()) {
+            // a flat cuboid has no 3-volume
+            return S.Undefined;
+          }
           return engine.evaluate(F.Abs(F.Times(dx, dy, dz)));
         }
         return S.Undefined;
@@ -128,7 +134,16 @@ public class Volume extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
-  private IExpr cylinder(IAST reg, EvalEngine engine, boolean isCone) {
+  private @AllowNIL IExpr cylinder(IAST reg, EvalEngine engine, boolean isCone) {
+    if (reg.argSize() >= 2 && reg.arg2().isNegativeResult()) {
+      // no cylinder with a negative radius
+      return F.NIL;
+    }
+    if (reg.argSize() >= 1 && reg.arg1().isList2() && engine
+        .evaluate(F.Total(F.Sqr(F.Subtract(reg.arg1().first(), reg.arg1().second())))).isZero()) {
+      // equal end points: a disk without 3-volume
+      return S.Undefined;
+    }
     IExpr vol = RegionPrimitives.cylinderVolume(reg, engine);
     if (isCone) {
       vol = engine.evaluate(F.Times(F.C1D3, vol));

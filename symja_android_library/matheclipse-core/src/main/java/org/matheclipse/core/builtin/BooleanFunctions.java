@@ -1885,8 +1885,12 @@ public final class BooleanFunctions {
       } else if (arg1.isInteger()) {
         // Single integer k
         long k = arg1.toLongDefault();
-        if (k < 0L || (n < 62 && k >= (1L << n))) {
+        if (k < 0L) {
           return F.NIL;
+        }
+        if (n < 62) {
+          // the indices count modulo 2^n
+          k &= (1L << n) - 1L;
         }
         kValues.add(k);
       } else if (arg1.isList()) {
@@ -1896,8 +1900,11 @@ public final class BooleanFunctions {
           IExpr kExpr = kList.get(i);
           if (kExpr.isInteger()) {
             long k = kExpr.toLongDefault();
-            if (k < 0L || (n < 62 && k >= (1L << n))) {
+            if (k < 0L) {
               return F.NIL;
+            }
+            if (n < 62) {
+              k &= (1L << n) - 1L;
             }
             kValues.add(k);
           } else {
@@ -3892,6 +3899,10 @@ public final class BooleanFunctions {
         int allocSize = F.allocLevel1(ast, x -> x.isList());
         IASTAppendable result = F.ast(S.Max, allocSize);
         evaled = flattenListRecursive(ast, result, engine) || evaled;
+        if (result.exists(IExpr::isIndeterminate)) {
+          // no order for an indeterminate value
+          return S.Indeterminate;
+        }
         final IASTAppendable extremes = intervalExtremes(result, true);
         if (extremes.isPresent()) {
           result = extremes;
@@ -4035,6 +4046,10 @@ public final class BooleanFunctions {
         int allocSize = F.allocLevel1(ast, x -> x.isList());
         IASTAppendable result = F.ast(S.Min, allocSize);
         evaled = flattenListRecursive(ast, result, engine) || evaled;
+        if (result.exists(IExpr::isIndeterminate)) {
+          // no order for an indeterminate value
+          return S.Indeterminate;
+        }
         final IASTAppendable extremes = intervalExtremes(result, false);
         if (extremes.isPresent()) {
           result = extremes;
@@ -5063,8 +5078,9 @@ public final class BooleanFunctions {
       final SATSolver miniSat = MiniSat.miniSat(lf.getFactory());
       miniSat.add(formula);
       Variable[] vars = lf.ast2Variable(variables);
-      // the solver enumerates only variables of the formula: each other variable doubles the count
-      SortedSet<Variable> occurring = formula.variables();
+      // The solver enumerates only its own variables, each other one doubles the count. The formula
+      // can have more variables: in (a||b||!a)&&c the first clause is always true and not added.
+      SortedSet<Variable> occurring = miniSat.knownVariables();
       List<Variable> inFormula = new ArrayList<>(vars.length);
       int absent = 0;
       for (Variable v : new LinkedHashSet<>(Arrays.asList(vars))) {

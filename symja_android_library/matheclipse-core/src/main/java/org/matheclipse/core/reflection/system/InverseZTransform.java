@@ -161,8 +161,8 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
 
   /**
    * Inverse Z transform of an <code>F(z)</code> whose <code>F(z)/z</code> is
-   * <code>(A*z+B)/(a*z^2+b*z+c)</code> with rational coefficients and a quadratic without rational
-   * roots, which partial fractions over the rationals don't split. The simple poles
+   * <code>(A*z+B)/(a*z^2+b*z+c)</code> with exact real numbers as coefficients and a quadratic
+   * without rational roots, which partial fractions over the rationals don't split. The simple poles
    * <code>r1, r2</code> give <code>(A*r1+B)/(a*(r1-r2))*r1^n + (A*r2+B)/(a*(r2-r1))*r2^n</code>,
    * for complex conjugate poles in the real form with <code>Cos</code> and <code>Sin</code>.
    *
@@ -187,14 +187,27 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
     IExpr c = engine.evaluate(F.Coefficient(den, z, F.C0));
     IExpr numA = engine.evaluate(F.Coefficient(num, z, F.C1));
     IExpr numB = engine.evaluate(F.Coefficient(num, z, F.C0));
-    if (!a.isRational() || !b.isRational() || !c.isRational() || c.isZero()
-        || !numA.isRational() || !numB.isRational()) {
+    if (c.isZero() || !isExactReal(a) || !isExactReal(b) || !isExactReal(c) || !isExactReal(numA)
+        || !isExactReal(numB)) {
       return F.NIL;
     }
-    IExpr discriminant = engine.evaluate(F.Subtract(F.Sqr(b), F.Times(F.C4, a, c)));
+    if (a.isNegativeResult()) {
+      // the imaginary part of r1 is positive for a > 0
+      a = engine.evaluate(F.Negate(a));
+      b = engine.evaluate(F.Expand(F.Negate(b)));
+      c = engine.evaluate(F.Expand(F.Negate(c)));
+      numA = engine.evaluate(F.Expand(F.Negate(numA)));
+      numB = engine.evaluate(F.Expand(F.Negate(numB)));
+    }
+    IExpr discriminant = engine.evaluate(F.Simplify(F.Subtract(F.Sqr(b), F.Times(F.C4, a, c))));
     IExpr sqrt = engine.evaluate(F.Sqrt(discriminant));
     if (discriminant.isZero() || sqrt.isRational()) {
       // a double or a rational root: partial fractions over the rationals split it
+      return F.NIL;
+    }
+    if (!discriminant.isNegativeResult() && !(a.isRational() && b.isRational() && c.isRational())
+        && isSplitByApart(fx, z, engine)) {
+      // the poles Sqrt(2) and 1 are shorter than the ones with the root of 3-2*Sqrt(2)
       return F.NIL;
     }
     IExpr r1 = engine.evaluate(F.Expand(F.Divide(F.Plus(F.Negate(b), sqrt), F.Times(F.C2, a))));
@@ -202,13 +215,18 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
         engine.evaluate(F.Expand(F.Divide(F.Subtract(F.Negate(b), sqrt), F.Times(F.C2, a))));
     // a*(r1-r2) == sqrt
     IExpr c1 = engine.evaluate(F.Together(F.Divide(F.Plus(F.Times(numA, r1), numB), sqrt)));
-    if (discriminant.isNegative()) {
+    if (discriminant.isNegativeResult()) {
       // conjugate poles r1 = rho*E^(I*theta) and r2: c1*r1^n + Conjugate(c1*r1^n) is
       // 2*rho^n*(Re(c1)*Cos(n*theta) - Im(c1)*Sin(n*theta))
       IExpr p = engine.evaluate(F.unaryAST1(S.Re, r1));
       IExpr q = engine.evaluate(F.unaryAST1(S.Im, r1));
       IExpr rho = engine.evaluate(F.Sqrt(F.Divide(c, a)));
       IExpr theta = engine.evaluate(F.ArcTan(p, q));
+      if (!theta.isFree(S.ArcTan, true)) {
+        // q > 0: Cos(Pi/5) is recognized where the quotient for ArcTan isn't
+        IExpr arcCos = engine.evaluate(F.ArcCos(F.RootReduce(F.Divide(p, rho))));
+        theta = arcCos.isFree(S.ArcCos, true) ? arcCos : theta;
+      }
       IExpr u = engine.evaluate(F.unaryAST1(S.Re, c1));
       IExpr v = engine.evaluate(F.unaryAST1(S.Im, c1));
       return engine.evaluate(F.Times(F.C2, F.Power(rho, n), F.Subtract(
@@ -217,6 +235,18 @@ public class InverseZTransform extends AbstractFunctionEvaluator {
     IExpr c2 =
         engine.evaluate(F.Together(F.Divide(F.Plus(F.Times(numA, r2), numB), F.Negate(sqrt))));
     return engine.evaluate(F.Plus(F.Times(c1, F.Power(r1, n)), F.Times(c2, F.Power(r2, n))));
+  }
+
+  /** Whether the partial fractions of <code>F(z)/z</code> have only linear denominators. */
+  private static boolean isSplitByApart(IExpr fx, IExpr z, EvalEngine engine) {
+    IExpr apart = engine.evaluate(F.Apart(F.Divide(fx, z), z));
+    return apart.isPlus() && ((IAST) apart).forAll(
+        x -> engine.evaluate(F.Exponent(F.Denominator(x), z)).toIntDefault() <= 1);
+  }
+
+  private static boolean isExactReal(IExpr x) {
+    return x.isRational() || (x.isNumericFunction(true) && x.isFree(IExpr::isInexactNumber, false)
+        && x.isRealResult());
   }
 
   /**

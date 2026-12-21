@@ -701,9 +701,79 @@ public class LeadTerm {
       IExpr e = engine.evaluate(F.Times(zLead.exponent(), F.Negate(shifted)));
       return c.isZero() ? null : new Lead(c, e, logx);
     }
+    if (ast.argSize() == 2 && ast.arg1().isReal() && isBesselHead(head.ordinal())) {
+      return besselLead(head.ordinal(), ast.arg1(), ast.arg2(), t, logx, engine, depth);
+    }
     // Any other multi-argument function: only the fully continuous case is safe, and only when a
     // single argument depends on t.
     return null;
+  }
+
+  private static boolean isBesselHead(int id) {
+    return id == ID.BesselJ || id == ID.BesselI || id == ID.BesselK || id == ID.BesselY;
+  }
+
+  /**
+   * The leading term of <code>BesselJ/I/K/Y(nu, z)</code> of a real order <code>nu</code> for
+   * <code>z</code> tending to <code>0</code>: <code>J, I ~ (z/2)^nu/Gamma(nu+1)</code>,
+   * <code>K ~ Gamma(nu)/2*(2/z)^nu</code>, <code>Y ~ -Gamma(nu)/Pi*(2/z)^nu</code> for
+   * <code>nu &gt; 0</code>, <code>K(0,z) ~ -Log(z/2)-EulerGamma</code> and
+   * <code>Y(0,z) ~ 2/Pi*(Log(z/2)+EulerGamma)</code>. <code>K</code> and <code>Y</code> only along
+   * the positive real axis, which their branch cut doesn't cross.
+   *
+   * @return <code>null</code> if <code>z</code> doesn't tend to <code>0</code> or the order isn't
+   *         of this kind
+   */
+  private static Lead besselLead(int id, IExpr nu, IExpr z, ISymbol t, IExpr logx,
+      EvalEngine engine, int depth) {
+    Lead zLead = dispatch(z, t, logx, engine, depth + 1);
+    if (zLead == null || zLead.coefficientHasLogx() || zLead.exponentSign(engine) <= 0) {
+      return null;
+    }
+    final IExpr cz = zLead.coefficient();
+    final IExpr ez = zLead.exponent();
+    IExpr c;
+    IExpr e;
+    if (id == ID.BesselJ || id == ID.BesselI) {
+      if (nu.isInteger() && nu.isNegative()) {
+        // J(-m,z) = (-1)^m*J(m,z), I(-m,z) = I(m,z)
+        IExpr m = nu.negate();
+        IExpr sign = id == ID.BesselJ ? F.Power(F.CN1, m) : F.C1;
+        c = F.Times(sign, F.Power(F.Times(F.C1D2, cz), m), F.Power(F.Factorial(m), F.CN1));
+        e = F.Times(ez, m);
+      } else {
+        c = F.Times(F.Power(F.Times(F.C1D2, cz), nu), F.Power(F.Gamma(F.Plus(nu, F.C1)), F.CN1));
+        e = F.Times(ez, nu);
+      }
+    } else {
+      if (!cz.isPositiveResult()) {
+        return null;
+      }
+      if (nu.isZero()) {
+        // Log(z) == Log(cz) + ez*Log(t)
+        IExpr logHalfZ = F.Plus(F.Log(F.Times(F.C1D2, cz)), F.Times(ez, logx));
+        c = id == ID.BesselK ? F.Subtract(F.Negate(logHalfZ), S.EulerGamma)
+            : F.Times(F.C2, F.Power(S.Pi, F.CN1), F.Plus(logHalfZ, S.EulerGamma));
+        IExpr value = engine.evalQuiet(c);
+        return value.isFree(t) ? new Lead(value, F.C0, logx) : null;
+      }
+      IExpr mu = nu.isNegative() ? nu.negate() : nu;
+      IExpr singular = F.Power(F.Times(F.C2, F.Power(cz, F.CN1)), mu);
+      if (id == ID.BesselK) {
+        // K(-nu,z) = K(nu,z)
+        c = F.Times(F.C1D2, F.Gamma(mu), singular);
+      } else if (nu.isPositive() || nu.isInteger()) {
+        // Y(-m,z) = (-1)^m*Y(m,z)
+        IExpr sign = nu.isPositive() ? F.CN1 : F.Negate(F.Power(F.CN1, mu));
+        c = F.Times(sign, F.Gamma(mu), F.Power(S.Pi, F.CN1), singular);
+      } else {
+        return null;
+      }
+      e = F.Times(F.CN1, ez, mu);
+    }
+    IExpr coefficient = engine.evaluate(c);
+    IExpr exponent = engine.evaluate(e);
+    return coefficient.isZero() ? null : new Lead(coefficient, exponent, logx);
   }
 
   /**
@@ -877,6 +947,14 @@ public class LeadTerm {
           if (!coefficient.isPresent()) {
             return null;
           }
+          if (!coefficient.isFree(t)) {
+            // the logarithmic terms of a series like the one of BesselK(1,t): Log(t) is the
+            // marker logx of the other leading terms; anything else of t is no coefficient
+            coefficient = engine.evalQuiet(splitLogOfVariable(coefficient, t, logx));
+            if (!coefficient.isFree(t)) {
+              return null;
+            }
+          }
           IExpr exponent = F.QQ(index, series.puiseuxDenominator()).normalize();
           return new Lead(coefficient, exponent, logx);
         }
@@ -886,6 +964,36 @@ public class LeadTerm {
     } finally {
       NSERIES_DEPTH.set(depth);
     }
+  }
+
+  /**
+   * Replace every <code>Log(c*t^p)</code> with a <code>t</code>-free <code>c</code> and
+   * <code>p</code> by <code>Log(c)+p*logx</code>. For <code>t&gt;0</code> this split holds for
+   * every complex <code>c</code>. All other parts of the expression stay as they are, so a factor
+   * like <code>Sqrt(a^2)</code> keeps its value.
+   */
+  private static IExpr splitLogOfVariable(IExpr expr, ISymbol t, IExpr logx) {
+    return expr.replaceAll(x -> {
+      if (!x.isLog() || x.isFree(t)) {
+        return F.NIL;
+      }
+      IExpr arg = x.first();
+      IAST factors = arg.isTimes() ? (IAST) arg : F.Times(arg);
+      IASTAppendable constant = F.TimesAlloc(factors.argSize());
+      IASTAppendable exponent = F.PlusAlloc(2);
+      for (IExpr factor : factors) {
+        if (factor.isFree(t)) {
+          constant.append(factor);
+        } else if (factor.equals(t)) {
+          exponent.append(F.C1);
+        } else if (factor.isPower() && factor.base().equals(t) && factor.exponent().isFree(t)) {
+          exponent.append(factor.exponent());
+        } else {
+          return F.NIL;
+        }
+      }
+      return F.Plus(F.Log(constant.oneIdentity1()), F.Times(exponent.oneIdentity0(), logx));
+    }).orElse(expr);
   }
 
   // -------------------------------------------------------- exponent ordering

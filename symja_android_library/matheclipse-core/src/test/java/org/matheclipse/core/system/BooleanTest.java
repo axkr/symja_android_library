@@ -1702,4 +1702,19 @@ public class BooleanTest extends ExprEvaluatorTestCase {
     check("Inequality(a, Rel, b)", //
         "Inequality(a,rel,b)");
   }
+
+  /** A variable which occurs only in always true clauses is not known to the solver. */
+  @Test
+  public void testSatisfiabilityCountOfTautologicalClauses() {
+    check("SatisfiabilityCount((a||b||!a)&&c,{a,b,c})", //
+        "4");
+    check("SatisfiabilityCount(a||!a,{a,b,c})", //
+        "8");
+    check("SatisfiabilityCount(a&&!a,{a,b,c})", //
+        "0");
+    check("SatisfiabilityCount(Or(Implies(u,v),And(v,!u),u),{u,v})", //
+        "4");
+    check("SatisfiabilityCount(Nor(!s,Nor(p||t||Equivalent(t,s),r&&(!s&&p)&&q,!p),Nand(q,s)),{p,q,r,s,t})", //
+        "8");
+  }
 }

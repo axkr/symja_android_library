@@ -4704,4 +4704,30 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("HessenbergDecomposition({{a, I}, {2, 3}})", //
         "HessenbergDecomposition(\n{{a,I},\n {2,3}})");
   }
+
+  /** Equal levels select the diagonal of these levels. */
+  @Test
+  public void testTransposeRepeatedLevels() {
+    check("Transpose({{1,2,5},{3,4,6}},{1,1})", //
+        "Transpose({{1,2,5},{3,4,6}},{1,1})");
+    check("Check(Transpose({{1,2,5},{3,4,6}},{1,1}),failed,Transpose::diagnl)", //
+        "failed");
+    check("Check(Transpose({{1,2},{3,4}},{2,2}),failed,Transpose::newdims)", //
+        "failed");
+    check("{Head(#),Normal(#)}&@Transpose(SparseArray({{1,2,5},{3,0,6},{7,8,9}}),{1,1})", //
+        "{SparseArray,{1,0,9}}");
+    check("Normal(ConjugateTranspose(SparseArray({{1+I,2},{3,4-I}}),{1,1}))", //
+        "{1-I,4+I}");
+    check("Transpose(Array(a,{2,2,2,2}),{1,2,2,1})"
+        + "==Normal(Transpose(SparseArray(Array(a,{2,2,2,2})),{1,2,2,1}))", //
+        "True");
+    check("Transpose(Array(a,{2,2,2}),{1,1,1})", //
+        "{a(1,1,1),a(2,2,2)}");
+    check("Transpose(Array(a,{2,3,2}),{1,2,1})", //
+        "{{a(1,1,1),a(1,2,1),a(1,3,1)},{a(2,1,2),a(2,2,2),a(2,3,2)}}");
+    check("ConjugateTranspose({{1+I,2},{3,4-I}},{1,1})", //
+        "{1-I,4+I}");
+    check("Transpose({{1,2},{3,4}},{2,2})", //
+        "Transpose({{1,2},{3,4}},{2,2})");
+  }
 }

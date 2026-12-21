@@ -413,7 +413,9 @@ public class SeriesFunctions {
      * coefficients this is a no-op.
      */
     private static IExpr collectCoefficients(IExpr poly, IExpr x, EvalEngine engine) {
-      return engine.evaluate(F.ternaryAST3(S.Collect, poly, x, S.Together));
+      IExpr collected = engine.evaluate(F.ternaryAST3(S.Collect, poly, x, S.Together));
+      // a coefficient can be too large for a common denominator
+      return collected.isFree(S.Collect, true) ? collected : engine.evaluate(F.Collect(poly, x));
     }
 
     /**

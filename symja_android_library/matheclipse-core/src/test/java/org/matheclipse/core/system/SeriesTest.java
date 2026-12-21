@@ -1,5 +1,6 @@
 package org.matheclipse.core.system;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.matheclipse.core.basic.Config;
 
@@ -3192,5 +3193,22 @@ public class SeriesTest extends ExprEvaluatorTestCase {
     // a multiple root of an expanded denominator with machine coefficients
     check("{Residue(1/Expand((x-0.5)^2*(x+1.5)), {x, 0.5}), Residue(1/Expand((x-2.5)^3*(x+0.5)), {x, 2.5}), Residue(x/Expand((x-0.5)^2*(x+1.5)), {x, 0.52})}", //
         "{-0.25,0.037037,0}");
+  }
+
+  /** A coefficient which is too large for <code>Together</code> leaves no <code>Collect</code>. */
+  @Test
+  public void testPadeApproximantLargeCoefficients() {
+    check("FreeQ(PadeApproximant(Log(2+Sin(3+x^2-x^3)),{x,0,{1,3}}),Collect)", //
+        "True");
+  }
+
+  /** The constant term of the inner series cancels although it is a sum of nested radicals. */
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testComposeNestedRadicalConstant() {
+    check("N(Normal(Series(Sin((-Sqrt(3)+2*Sqrt(2+x))/Sqrt(-1+Sqrt(5))),{x,0,3})))", //
+        "0.833902+0.351022*x-0.212538*x^2+0.0294692*x^3");
+    check("N(Coefficient(AsymptoticIntegrate(Sqrt(2+x)*ArcTan(2*x),x,{x,0,2}),x,2))", //
+        "1.41421");
   }
 }

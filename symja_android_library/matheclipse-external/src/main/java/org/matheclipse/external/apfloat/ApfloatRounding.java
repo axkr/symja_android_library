@@ -90,4 +90,34 @@ public class ApfloatRounding
                 imag = roundToPrecision(z.imag());
         return (real == z.real() && imag == z.imag() ? z : new Apcomplex(real, imag));
     }
+
+    /** The largest relative error of a number rounded to 53 bits. */
+    private static final double HALF_MACHINE_EPSILON = 0x1.0p-53;
+
+    /**
+     * A value of machine precision with the fewest digits which determine its 53 bits: 16 decimal
+     * digits are not enough for every number, 18 are.
+     *
+     * @param value the number
+     * @param machinePrecision the decimal precision of a machine number
+     * @return the value itself for any other precision
+     */
+    public static Apfloat withMachineDigits(Apfloat value, long machinePrecision)
+    {
+        if (value.precision() != machinePrecision || value.signum() == 0)
+        {
+            return value;
+        }
+        final Apfloat exact = value.precision(machinePrecision + 5);
+        for (int extra = 0; extra < 2; extra++)
+        {
+            final Apfloat rounded = roundToPrecision(value.precision(machinePrecision + extra));
+            final Apfloat error = new Apfloat(rounded.toString(), machinePrecision + 5).subtract(exact);
+            if (error.signum() == 0 || Math.abs(error.divide(exact).doubleValue()) <= HALF_MACHINE_EPSILON)
+            {
+                return rounded;
+            }
+        }
+        return value.precision(machinePrecision + 2);
+    }
 }

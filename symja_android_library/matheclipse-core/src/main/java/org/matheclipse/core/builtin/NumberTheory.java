@@ -6016,6 +6016,10 @@ public final class NumberTheory {
       if (position < 0) {
         return multinomial(ast);
       }
+      if (ast.exists(x -> x.isZero() && x.isInteger())) {
+        // the factor 0! of the denominator is 1
+        return ast.select(x -> !x.isZero() || !x.isInteger());
+      }
       final int argSize = ast.argSize();
       if (position == argSize && !ast.last().isNumber()) {
         // recurrence: Multinomial(n1, n2, n3,..., ni, k) =>
@@ -8353,6 +8357,14 @@ public final class NumberTheory {
    */
   private static class StirlingS1 extends AbstractFunctionEvaluator {
 
+    /** Print the message <code>intnm</code> for the first negative integer. */
+    static @AllowNIL IExpr negativeStirlingArgument(IAST ast, EvalEngine engine) {
+      final int position = ast.indexOf(x -> x.isInteger() && x.isNegative());
+      // Non-negative machine-sized integer expected at position `2` in `1`.
+      return position < 0 ? F.NIL
+          : Errors.printMessage(ast.topHead(), "intnm", F.List(ast, F.ZZ(position)), engine);
+    }
+
     private static @AllowNIL IExpr stirlingS1(IInteger n, IInteger m) {
       IInteger nSubtract1 = n.subtract(F.C1);
       if (n.isPositive() && m.isOne()) {
@@ -8400,7 +8412,7 @@ public final class NumberTheory {
       IExpr n = ast.arg1();
       IExpr m = ast.arg2();
       if (n.isNegativeResult() || m.isNegativeResult()) {
-        return F.NIL;
+        return negativeStirlingArgument(ast, engine);
       }
       if (n.isZero() && m.isZero()) {
         return F.C1;
@@ -8409,10 +8421,10 @@ public final class NumberTheory {
         return C0;
       }
 
-      if (n.equals(m)) {
-        return F.C1;
-      }
       if (n.isInteger() && m.isInteger()) {
+        if (n.equals(m)) {
+          return F.C1;
+        }
         return stirlingS1((IInteger) n, (IInteger) m);
       }
 
@@ -8481,7 +8493,7 @@ public final class NumberTheory {
         IExpr nArg1 = ast.arg1();
         IExpr kArg2 = ast.arg2();
         if (nArg1.isNegativeResult() || kArg2.isNegativeResult()) {
-          return F.NIL;
+          return StirlingS1.negativeStirlingArgument(ast, engine);
         }
         if (nArg1.isZero() && kArg2.isZero()) {
           return F.C1;

@@ -1136,4 +1136,28 @@ public class SimplifyTest extends ExprEvaluatorTestCase {
     check("ExpToTrig(Log(2+x)-Log(2-x))", //
         "2*ArcTanh(x/2)");
   }
+
+  /** A sum of fractions which is too large for the search, but constant. */
+  @Test
+  public void testSimplifyLargeConstantSum() {
+    check("Simplify(Cosh(Log((-4*x/((x-2)^2+1))^2+3))^2-Sinh(Log((-4*x/((x-2)^2+1))^2+3))^2)", //
+        "1");
+  }
+
+  @Test
+  public void testMaxMinAsAbs() {
+    check("Simplify(Max(u,v)-(u+v+Abs(u-v))/2,Element({u,v},Reals))", //
+        "0");
+    check("Simplify(Min(u,v)-(u+v-Abs(u-v))/2,Element({u,v},Reals))", //
+        "0");
+    check("Simplify(Max(u,v)+Min(u,v),Element({u,v},Reals))", //
+        "u+v");
+    // no rewrite without real arguments
+    check("Simplify(Max(u,v)+Min(u,v))", //
+        "Max(u,v)+Min(u,v)");
+    // a factor without Abs isn't expanded
+    check("Simplify((1+u+v+w)^20*Max(u,v),Element({u,v,w},Reals))", //
+        "(1+u+v+w)^20*Max(u,v)");
+  }
+
 }

@@ -1,5 +1,6 @@
 package org.matheclipse.core.eval;
 
+import org.hipparchus.complex.Complex;
 import org.matheclipse.core.annotation.AllowNIL;
 import static org.matheclipse.core.expression.F.x_;
 import static org.matheclipse.core.expression.F.y_;
@@ -2821,16 +2822,17 @@ public class SimplifyUtil extends VisitorExpr {
   private static final long ZERO_SUM_MILLIS = 1500L;
 
   /**
-   * Test if the expression is 0 at two sample points of its variables. This says nothing about
-   * the expression; it only decides whether an exact test is worth its time.
+   * Test if the expression has the same value at two sample points of its variables. This says
+   * nothing about the expression; it only decides whether an exact test is worth its time.
    */
-  private static boolean isNumericallyZero(IExpr expr, EvalEngine engine) {
+  private static boolean isNumericallyConstant(IExpr expr, EvalEngine engine) {
     VariablesSet variables = new VariablesSet(expr);
     List<IExpr> list = variables.getArrayList();
     if (list.isEmpty() || list.size() > 8) {
       return false;
     }
     final double[] start = {1.3, 0.37};
+    Complex first = null;
     for (int sample = 0; sample < start.length; sample++) {
       IASTAppendable rules = F.ListAlloc(list.size());
       for (int i = 0; i < list.size(); i++) {
@@ -2843,8 +2845,13 @@ public class SimplifyUtil extends VisitorExpr {
         Errors.rethrowsInterruptException(rex);
         return false;
       }
-      if (!value.isNumber() || !value.isSpecialsFree()
-          || !(((INumber) value).abs().evalf() < 1.0e-8)) {
+      if (!value.isNumber() || !value.isSpecialsFree()) {
+        return false;
+      }
+      Complex number = ((INumber) value).evalfc();
+      if (first == null) {
+        first = number;
+      } else if (!(number.subtract(first).norm() < 1.0e-8 * Math.max(1.0, first.norm()))) {
         return false;
       }
     }
@@ -3250,16 +3257,16 @@ public class SimplifyUtil extends VisitorExpr {
           ctx.result.checkLessPlusTimesPower(ctx.together);
         } else if (ctx.expr.isPlus() && ctx.result.minCounter < MAX_ZERO_SUM_LEAFCOUNT
             && isTogetherCandidate(ctx.expr)
-            && isNumericallyZero(ctx.expr, ctx.util.fEngine)) {
-          // a sum of fractions too large for the search, which is 0 at sample points: the one
+            && isNumericallyConstant(ctx.expr, ctx.util.fEngine)) {
+          // a sum of fractions too large for the search, which is constant at sample points: the one
           // common denominator is tried for this result only, as in the difference of the
           // derivative of an antiderivative and its integrand
           final IExpr sum = ctx.expr;
           final SimplifyUtil util = ctx.util;
           IExpr zero = org.matheclipse.core.integrate.IntegrateTimeBudget.runWithin(
               () -> util.eval(AlgebraUtil.togetherExpr(sum, util.fEngine)), ZERO_SUM_MILLIS);
-          if (zero.isPresent() && zero.isZero()) {
-            ctx.result.checkLess(F.C0);
+          if (zero.isPresent() && zero.isNumber()) {
+            ctx.result.checkLess(zero);
           }
         }
         if (ctx.util.fFullSimplify) {

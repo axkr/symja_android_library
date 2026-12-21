@@ -138,6 +138,26 @@ public class SimplifyFunctions {
      * <code>assumptions</code>, <code>x^3+x</code> is <code>4*x</code> for <code>x^2==3</code>, or
      * {@link F#NIL}.
      */
+    /**
+     * <code>Max(a,b)</code> and <code>Min(a,b)</code> of real <code>a</code>, <code>b</code> as
+     * <code>(a+b+Abs(a-b))/2</code> and <code>(a+b-Abs(a-b))/2</code>.
+     *
+     * @return {@link F#NIL} if there is no such <code>Max</code> or <code>Min</code>
+     */
+    private static @AllowNIL IExpr maxMinAsAbs(IExpr expr, EvalEngine engine) {
+      IExpr rewritten = F.subst(expr, e -> {
+        if ((e.isAST(S.Max, 3) || e.isAST(S.Min, 3)) && e.first().isRealResult()
+            && e.second().isRealResult()) {
+          IExpr abs = F.Abs(F.Subtract(e.first(), e.second()));
+          return F.Times(F.C1D2,
+              F.Plus(e.first(), e.second(), e.isAST(S.Max) ? abs : F.Negate(abs)));
+        }
+        return F.NIL;
+      });
+      // expand only the parts with an Abs, a factor free of it stays as it is
+      return rewritten.isPresent() ? engine.evaluate(F.Expand(rewritten, S.Abs)) : F.NIL;
+    }
+
     private static @AllowNIL IExpr reduceByEquations(IExpr expr, IExpr assumptions, EvalEngine engine) {
       if (!expr.isAST()) {
         return F.NIL;
@@ -472,6 +492,14 @@ public class SimplifyFunctions {
               long candidateCount = complexityFunction.apply(candidate);
               if (candidateCount < count) {
                 arg1 = candidate;
+                count = candidateCount;
+              }
+            }
+            IExpr withAbs = maxMinAsAbs(arg1, engine);
+            if (withAbs.isPresent()) {
+              long candidateCount = complexityFunction.apply(withAbs);
+              if (candidateCount < count) {
+                arg1 = withAbs;
                 count = candidateCount;
               }
             }

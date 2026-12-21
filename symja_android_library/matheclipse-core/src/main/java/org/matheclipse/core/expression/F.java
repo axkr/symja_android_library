@@ -5750,7 +5750,8 @@ public class F extends S {
 
   public static IExpr Im(final IExpr a0) {
     if (a0 != null && a0.isNumber()) {
-      return ((INumber) a0).im();
+      // the imaginary part of a real number is exact, also for an inexact number
+      return a0.isReal() ? F.C0 : ((INumber) a0).im();
     }
     return new B1.Im(a0);
   }
