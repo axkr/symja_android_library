@@ -93,7 +93,8 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   static @AllowNIL IExpr optimum(final IAST ast, final boolean isMax, final ISymbol numeric,
       final Function<IAST, IExpr> exact, final EvalEngine engine) {
-    if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)) {
+    if (OptimizationVariables.isInvalid(ast.topHead(), ast.arg2(), false, engine)
+        || ast.arg1().isEmptyList()) {
       return F.NIL;
     }
     final IExpr optimum = OptimizationVariables.optimizeWithSymbols(ast,
@@ -881,7 +882,8 @@ public class Maximize extends AbstractFunctionEvaluator {
   }
 
   /**
-   * The problem without its <code>Element(x, Reals | Integers)</code> constraints and without the
+   * The objective of a problem <code>{f}</code> without constraints; else the problem without its
+   * <code>Element(x, Reals | Integers)</code> constraints and without the
    * constraints which evaluated to <code>True</code>. A constraint which evaluated to
    * <code>False</code> leaves no feasible point.
    *
@@ -889,6 +891,9 @@ public class Maximize extends AbstractFunctionEvaluator {
    */
   static IExpr plainForm(IAST ast, boolean isMax, EvalEngine engine) {
     IExpr function = ast.arg1();
+    if (function.isList1() && !function.first().isList()) {
+      return ast.setAtCopy(1, function.first());
+    }
     if (!function.isList() || function.argSize() < 2) {
       return F.NIL;
     }

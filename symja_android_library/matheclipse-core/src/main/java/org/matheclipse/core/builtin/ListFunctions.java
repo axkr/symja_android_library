@@ -10054,19 +10054,25 @@ public final class ListFunctions {
    * smaller one of <code>n</code> and <code>length</code> for <code>UpTo(n)</code>.
    *
    * @return <code>-1</code> if it isn't valid, after the message <code>insuff</code> for more
-   *         elements than there are
+   *         elements than there are and <code>innfup</code> for another specification
    */
   private static int takeCount(IAST ast, int position, int length, EvalEngine engine) {
     final IExpr spec = ast.get(position);
-    if (spec.isAST(S.UpTo, 2)) {
-      final int upTo = Validate.checkUpTo((IAST) spec, engine);
-      return F.isNotPresent(upTo) ? -1 : Math.min(upTo, length);
+    final boolean isUpTo = spec.isAST(S.UpTo, 2);
+    final IExpr count = isUpTo ? spec.first() : spec;
+    final boolean beyondMachineInt = count.isInfinity()
+        || (count.isInteger() && count.isPositive() && F.isNotPresent(count.toIntDefault()));
+    final int n = beyondMachineInt ? Integer.MAX_VALUE : count.toMachineInt();
+    if (n < 0) {
+      // Non-negative integer, Infinity or valid UpTo specification expected instead of `1`.
+      Errors.printMessage(ast.topHead(), "innfup", F.list(spec), engine);
+      return -1;
     }
-    final boolean beyondMachineInt =
-        spec.isInfinity() || (spec.isInteger() && spec.isPositive() && F.isNotPresent(spec.toIntDefault()));
-    final int n = beyondMachineInt ? Integer.MAX_VALUE : spec.toMachineInt();
+    if (isUpTo) {
+      return Math.min(n, length);
+    }
     if (n > length) {
-      // Cannot take `1` elements from a list of length `2`.
+      // Cannot take `1` element(s) from a list of length `2`.
       Errors.printMessage(ast.topHead(), "insuff", F.list(spec, F.ZZ(length)), engine);
       return -1;
     }

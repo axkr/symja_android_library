@@ -73,10 +73,47 @@ public class OptimizerAndListArgumentsTest extends ExprEvaluatorTestCase {
         "{}");
     check("StringPartition(\"mnopqrstu\",UpTo(0))", //
         "StringPartition(mnopqrstu,UpTo(0))");
+    // the first argument is one string
     check("StringPartition({\"mnop\",\"qrs\"},2)", //
-        "{{mn,op},{qr}}");
-    check("StringPartition({\"mnop\",\"qrs\"},UpTo(3))", //
-        "{{mno,p},{qrs}}");
+        "StringPartition({mnop,qrs},2)");
+    check("StringPartition({},UpTo(3))", //
+        "StringPartition({},UpTo(3))");
+  }
+
+  /** A problem <code>{f}</code> has no constraint. */
+  @Test
+  public void testProblemWithoutConstraint() {
+    check("Maximize({5-(p+2)^2-3*q^2},{p,q})", //
+        "{5,{p->-2,q->0}}");
+    check("ArgMax({5-(p+2)^2-3*q^2},{p,q})", //
+        "{-2,0}");
+    check("MaxValue({5-(p+2)^2-3*q^2},{p,q})", //
+        "5");
+    check("Minimize({(2*p-1)^2+4},p)", //
+        "{4,{p->1/2}}");
+    check("ArgMin({(2*p-1)^2+4},p)", //
+        "1/2");
+    check("Minimize({(2*p-1)^2+q^2},{p,q},Reals)", //
+        "{0,{p->1/2,q->0}}");
+    check("Minimize({},p)", //
+        "Minimize({},p)");
+  }
+
+  /** The specifications which are no count. */
+  @Test
+  public void testTakeLargestMessages() {
+    check("TakeLargest({8,3,5},m)", //
+        "TakeLargest({8,3,5},m)");
+    check("TakeSmallest({8,3,5},UpTo(-2))", //
+        "TakeSmallest({8,3,5},UpTo(-2))");
+    check("TakeSmallest({8,3,5},UpTo(10^20))", //
+        "{3,5,8}");
+    check("Check(TakeLargest({8,3,5},m),bad,TakeLargest::innfup)", //
+        "bad");
+    check("Check(TakeSmallestBy({8,3,5},Abs,UpTo(m)),bad,TakeSmallestBy::innfup)", //
+        "bad");
+    check("Check(StringPartition({\"mnop\"},2),bad,StringPartition::string)", //
+        "bad");
   }
 
   /** An empty range with a negative step has to start in the list. */
@@ -103,6 +140,10 @@ public class OptimizerAndListArgumentsTest extends ExprEvaluatorTestCase {
         "Clip(u,{-1.0,1})");
     check("Clip(u,{-1,1},{p,q})", //
         "Clip(u,{-1,1},{p,q})");
+    check("Clip({u,7},{-1,1},{-1,1})", //
+        "Clip({u,7})");
+    check("Clip(u,{-1,1},{-1.0,1})", //
+        "Clip(u,{-1,1},{-1.0,1})");
   }
 
   /** The factor I is distributed if the terms are real then. */

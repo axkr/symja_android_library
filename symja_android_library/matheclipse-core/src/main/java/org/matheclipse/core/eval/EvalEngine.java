@@ -4607,6 +4607,12 @@ public class EvalEngine implements Serializable {
    */
   transient long fPrecisionLoss = -1L;
 
+  /** The sum of the losses reported for {@link #fPrecisionLoss}. */
+  transient long fPrecisionLossSum = 0L;
+
+  /** A complex number without a digit of one of its parts gave that part. */
+  transient boolean fPartVanished = false;
+
   /**
    * The part of {@link #fPrecisionLoss} which periodic functions reported: the digits of their
    * arguments before the radix point.
@@ -4622,6 +4628,9 @@ public class EvalEngine implements Serializable {
    * IExpr, IExpr)}.
    */
   transient long fMachineLoss = -1L;
+
+  /** The sum of the losses reported for {@link #fMachineLoss}. */
+  transient long fMachineLossSum = 0L;
 
   /** No <code>N::meprec</code> message, while a numeric value is calculated for internal use. */
   transient boolean fPrecisionLimitQuiet = false;

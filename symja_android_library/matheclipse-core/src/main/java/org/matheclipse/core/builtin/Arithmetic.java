@@ -766,7 +766,9 @@ public final class Arithmetic {
 
     @Override
     public @AllowNIL IExpr numericFunction(IAST ast, final EvalEngine engine) {
-      return ast.argSize() == 1 ? ast.arg1().complexArg() : F.NIL;
+      return ast.argSize() == 1
+          ? PrecisionLoss.part(engine, ast.arg1(), ast.arg1().complexArg(), true)
+          : F.NIL;
     }
 
     @Override
@@ -3010,7 +3012,8 @@ public final class Arithmetic {
         return F.NIL;
       }
       // exact for a real number
-      return ast.arg1().isReal() ? F.C0 : ast.arg1().im();
+      return PrecisionLoss.part(engine, ast.arg1(),
+          ast.arg1().isReal() ? F.C0 : ast.arg1().im(), false);
     }
 
     @Override
@@ -7264,7 +7267,9 @@ public final class Arithmetic {
 
     @Override
     public @AllowNIL IExpr numericFunction(IAST ast, final EvalEngine engine) {
-      return ast.argSize() == 1 ? ast.arg1().re() : F.NIL;
+      return ast.argSize() == 1
+          ? PrecisionLoss.part(engine, ast.arg1(), ast.arg1().re(), false)
+          : F.NIL;
     }
 
     @Override
@@ -7284,7 +7289,8 @@ public final class Arithmetic {
         if (arg1.isReal()) {
           return F.List(arg1.re(), F.C0);
         }
-        return F.List(arg1.re(), arg1.im());
+        return F.List(PrecisionLoss.part(engine, arg1, arg1.re(), false),
+            PrecisionLoss.part(engine, arg1, arg1.im(), false));
       }
       return F.List(F.Re(arg1), F.Im(arg1));
     }

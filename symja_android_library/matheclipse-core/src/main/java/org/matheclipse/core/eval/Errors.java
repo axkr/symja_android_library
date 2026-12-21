@@ -489,9 +489,11 @@ public class Errors {
       "infy", "Infinite expression `1` encountered.", //
       "inhr", "Requested order is too high; order has been reduced to `1`.", //
       "innf", "Non-negative integer or Infinity expected at position `1` in `2`.", //
+      "innfup",
+      "Non-negative integer, Infinity or valid UpTo specification expected instead of `1`.", //
       "inpf", "`1` is not a list of length 2 vectors.", //
       "ins", "Cannot insert at position `1` in `2`.", //
-      "insuff", "Cannot take `1` elements from a list of length `2`.", //
+      "insuff", "Cannot take `1` element(s) from a list of length `2`.", //
       "int", "Integer expected at position `2` in `1`.", //
       "intg", "Integer greater than `1` expected at position `2` in `3`.", //
       "intjava", "Java int value greater equal `1` expected instead of `2`.", //

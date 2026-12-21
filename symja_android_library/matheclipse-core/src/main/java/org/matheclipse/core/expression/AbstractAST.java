@@ -2359,6 +2359,11 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
   public final INumber evalNumber() {
     IExpr result = EvalEngine.get().evalNumericFunctionNIL(this);
     if (result.isNumber()) {
+      if (result instanceof ApfloatNum && !isFree(IExpr::isComplex, false)) {
+        // An arbitrary-precision value is a real number also if the imaginary part is too small
+        // for the digits, (7+2*10^-35*I)^(1/3): a complex number, as a machine value is one.
+        return ApcomplexNum.valueOf((ApfloatNum) result);
+      }
       return (INumber) result;
     }
     return null;

@@ -72,12 +72,9 @@ public final class StringUtilityFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (ast.arg1().isList() && ((IAST) ast.arg1()).forAll(x -> x.isString())) {
-        // the parts of every string of a list
-        return ((IAST) ast.arg1()).map(x -> ast.setAtCopy(1, x), 1);
-      }
       if (!ast.arg1().isString()) {
-        return F.NIL;
+        // String expected at position `1` in `2`.
+        return Errors.printPositionMessage(S.StringPartition, "string", ast, 1, engine);
       }
       // UpTo(n) takes the characters which remain at the end as a shorter last part
       final boolean upTo = ast.arg2().isAST(S.UpTo, 2);

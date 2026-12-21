@@ -2,6 +2,9 @@ package org.matheclipse.core.eval;
 
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.matheclipse.core.expression.ApcomplexNum;
+import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
@@ -48,6 +51,8 @@ public final class PrecisionLoss {
   /** Forget the loss reported so far; tracking goes on. */
   public static void reset(EvalEngine engine) {
     engine.fPrecisionLoss = 0L;
+    engine.fPrecisionLossSum = 0L;
+    engine.fPartVanished = false;
     engine.fPeriodicLoss = 0L;
     engine.fPeriodicRounded = 0L;
   }
@@ -55,6 +60,34 @@ public final class PrecisionLoss {
   /** The largest loss reported since the start or the last reset: digits, or {@link #TOTAL}. */
   public static long lost(EvalEngine engine) {
     return engine.fPrecisionLoss;
+  }
+
+  /**
+   * The sum of the losses reported since the start or the last reset. The losses of operations of
+   * which one uses the result of the other add up, in <code>Im(x)-Im(y)</code> for example, so
+   * that a result can have lost more digits than {@link #lost(EvalEngine)}, but not more than
+   * these.
+   */
+  public static long lostInAll(EvalEngine engine) {
+    return engine.fPrecisionLossSum;
+  }
+
+  /** Set the sum of the losses back to the value before a nested evaluation. */
+  public static void restoreLostInAll(EvalEngine engine, long sum) {
+    engine.fPrecisionLossSum = sum;
+  }
+
+  /**
+   * Whether a part of a complex number was taken which is zero since the start or the last reset:
+   * the number is real or imaginary, or the part is too small for the digits of the number.
+   */
+  public static boolean isPartVanished(EvalEngine engine) {
+    return engine.fPartVanished;
+  }
+
+  /** Set the state of {@link #isPartVanished(EvalEngine)} back after a nested evaluation. */
+  public static void restorePartVanished(EvalEngine engine, boolean vanished) {
+    engine.fPartVanished = vanished;
   }
 
   /**
@@ -107,6 +140,7 @@ public final class PrecisionLoss {
   public static long startMachine(EvalEngine engine) {
     final long before = engine.fMachineLoss;
     engine.fMachineLoss = 0L;
+    engine.fMachineLossSum = 0L;
     return before;
   }
 
@@ -116,6 +150,14 @@ public final class PrecisionLoss {
    */
   public static long machineLost(EvalEngine engine) {
     return engine.fMachineLoss;
+  }
+
+  /**
+   * The sum of the losses reported since {@link #startMachine(EvalEngine)}, see
+   * {@link #lostInAll(EvalEngine)}.
+   */
+  public static long machineLostInAll(EvalEngine engine) {
+    return engine.fMachineLossSum;
   }
 
   /** Set the tracking of machine sums back to the state which startMachine() returned. */
@@ -140,8 +182,8 @@ public final class PrecisionLoss {
       return;
     }
     final long digits = (long) Math.floor(Math.log10(size)) + 1L;
-    if (digits >= THRESHOLD && digits > engine.fMachineLoss) {
-      engine.fMachineLoss = digits;
+    if (digits >= THRESHOLD) {
+      addMachineLoss(engine, digits);
     }
   }
 
@@ -160,8 +202,8 @@ public final class PrecisionLoss {
     }
     final long digits =
         result == 0.0 ? TOTAL : -(long) Math.floor(Math.log10(Math.abs(result)));
-    if (digits >= THRESHOLD && digits > engine.fMachineLoss) {
-      engine.fMachineLoss = digits;
+    if (digits >= THRESHOLD) {
+      addMachineLoss(engine, digits);
     }
     return result;
   }
@@ -235,15 +277,25 @@ public final class PrecisionLoss {
       // log10(2) decimal digits per binary digit
       digits = (long) (bits * 0.30103);
     }
+    addMachineLoss(engine, digits);
+  }
+
+  private static void addMachineLoss(EvalEngine engine, long digits) {
     if (digits > engine.fMachineLoss) {
       engine.fMachineLoss = digits;
     }
+    final long sum = engine.fMachineLossSum + digits;
+    engine.fMachineLossSum = sum < 0L ? TOTAL : sum;
   }
 
   private static void report(long digits) {
     final EvalEngine engine = EvalEngine.get();
-    if (engine.fPrecisionLoss >= 0L && digits > engine.fPrecisionLoss) {
-      engine.fPrecisionLoss = digits;
+    if (engine.fPrecisionLoss >= 0L) {
+      if (digits > engine.fPrecisionLoss) {
+        engine.fPrecisionLoss = digits;
+      }
+      final long sum = engine.fPrecisionLossSum + digits;
+      engine.fPrecisionLossSum = sum < 0L ? TOTAL : sum;
     }
   }
 
@@ -325,6 +377,42 @@ public final class PrecisionLoss {
   public static Apfloat logarithm(Apfloat result) {
     logarithm((Apcomplex) result);
     return result;
+  }
+
+  /**
+   * Report the digits which the real or imaginary part of a complex number, or its argument, has
+   * less than the number. The parts of a calculated number have one error, in the size of the
+   * number: the imaginary part of <code>(5+3*10^-13*I)^(1/3)</code> has 14 digits fewer than the
+   * real part. A part which is zero is not a loss, see {@link #isPartVanished(EvalEngine)}.
+   *
+   * @param number the number
+   * @param part the part, or the argument of the number, whose size is compared with <code>1</code>
+   *        then
+   * @param argument <code>part</code> is the argument of the number
+   * @return <code>part</code>
+   */
+  public static IExpr part(EvalEngine engine, IExpr number, IExpr part, boolean argument) {
+    if (engine.fPrecisionLoss >= 0L && number.isArbitraryPrecisionNumber()) {
+      if (part.isZero()) {
+        engine.fPartVanished = true;
+      } else if (number instanceof ApcomplexNum && part instanceof ApfloatNum) {
+        final Apfloat x = ((ApfloatNum) part).apfloatValue();
+        final long digits =
+            (argument ? 1L : ((ApcomplexNum) number).apcomplexValue().scale()) - x.scale();
+        if (digits >= THRESHOLD) {
+          report(digits);
+        }
+      }
+    } else if (engine.fMachineLoss >= 0L && number instanceof ComplexNum && part instanceof Num) {
+      final ComplexNum z = (ComplexNum) number;
+      final double x = ((Num) part).doubleValue();
+      if (x != 0.0) {
+        final double size =
+            argument ? 1.0 : Math.max(Math.abs(z.reDoubleValue()), Math.abs(z.imDoubleValue()));
+        reportMachine(engine, size, size, x);
+      }
+    }
+    return part;
   }
 
   /**
