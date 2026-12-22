@@ -46,7 +46,8 @@
  * definition the user made - the answer to the interrupted cell says so in words.
  *
  * DEBUG HOOKS  window.symjaKernel : state, queueLength, inFlight, ready, mock, restarts,
- *   lastError, info, stop(), restart(), onceReady(cb), call(endpoint, params) -> Promise<string>.
+ *   lastError, info, stop(), restart(), onceReady(cb), call(endpoint, params) -> Promise<string>,
+ *   recordPreload() -> Promise<string>.
  *   `?kernel=mock` on the page URL starts the worker in mock mode (no CheerpJ at all).
  *
  * ASSUMPTIONS TO CHECK IN THE INTEGRATION TEST
@@ -1592,6 +1593,28 @@
             reject(new Error(outcome.error || outcome.status));
           }
         }));
+      });
+    },
+    /**
+     * Record the parts of the Java runtime read so far, for kernel-preload.json (see preloadFile
+     * in kernel-config.js). In the console: copy(await symjaKernel.recordPreload())
+     * @returns {Promise<string>} the content of the file; rejects on failure/stop
+     */
+    recordPreload: function () {
+      return new Promise(function (resolve, reject) {
+        enqueue({
+          kind: 'preload',
+          done: function (outcome) {
+            if (outcome.status === 'ok') {
+              resolve(outcome.body);
+            } else {
+              reject(new Error(outcome.error || outcome.status));
+            }
+          },
+          build: function (id) {
+            return {message: {cmd: 'preload', id: id}};
+          }
+        });
       });
     }
   };
