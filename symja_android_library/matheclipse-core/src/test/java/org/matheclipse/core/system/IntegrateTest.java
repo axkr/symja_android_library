@@ -103,9 +103,9 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     assertEquals(
         EvalEngine.get().evaluate(F.Integrate(F.num(Double.POSITIVE_INFINITY), F.x)).toString(),
         "Infinity*x");
-    // and rationalizing a finite integrand is untouched
+    // a finite inexact integrand has an inexact integral
     check("Integrate(1.5, x)", //
-        "3/2*x");
+        "1.5*x");
   }
 
   @Test
@@ -744,7 +744,7 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
 
     // see github #153
     check("Integrate(E^(-x^2.0),{x,-1/2,1/2})", //
-        "Sqrt(Pi)*Erf(1/2)");
+        "0.922562");
     check("Integrate(E^(-x^2.0),{x,-1/2,1/2}) //N", //
         "0.922562");
     check("N(Integrate(E^(-x^2),{x,-1/2,1/2}))", //
@@ -2221,5 +2221,62 @@ public class IntegrateTest extends ExprEvaluatorTestCase {
     // a parameter which isn't the bound
     check("Integrate(Sqrt(d^2-x^2), {x, 0, s})", //
         "Integrate(Sqrt(d^2-x^2),{x,0,s})");
+  }
+
+  @Test
+  public void testInexactIntegrand() {
+    check("{Integrate(2.5,x),Integrate(2.5*x^2,x),Integrate(1.5*a*x,x),Integrate(x^2.0,x)}", //
+        "{2.5*x,0.833333*x^3,0.75*a*x^2,0.333333*x^3}");
+    check("{Integrate(Sin(1.25*x),x),Integrate(1.5*E^x,x),Integrate(1.5*Sin(Pi*x),x)}", //
+        "{-0.8*Cos(1.25*x),1.5*E^x,-0.477465*Cos(Pi*x)}");
+    check("{Integrate(2.5,{x,1,3}),Integrate(2.5,{x,u,v}),Integrate(1.5*x*y,x,y)}", //
+        "{5.0,-2.5*u+2.5*v,0.375*x^2*y^2}");
+    check("Precision(Integrate(2.5`30*x,{x,0,1}))", //
+        "30");
+    check("{Integrate({1.5*x,x},x),Integrate(1.5*f(x),x),Integrate(1.5*f(x),{x,0,1})}", //
+        "{{0.75*x^2,x^2/2},1.5*Integrate(f(x),x),Integrate(1.5*f(x),{x,0,1})}");
+    // the exact summands have an exact integral
+    check("{Integrate(Cos(x)+0.25*Sin(y)+x^2,x),Integrate(x+1.5*x,x),Integrate(1.5*x+2.5,x)}", //
+        "{x^3/3+Sin(x)+0.25*x*Sin(y),1.25*x^2,2.5*x+0.75*x^2}");
+    // the parts have no elementary integral, the sum has one
+    check("Integrate(1.0*E^x*Log(x)+E^x/x,x)", //
+        "E^x*Log(x)");
+  }
+
+  @Test
+  public void testInexactIntegrandCancellation() {
+    // the exact value is a difference of much greater terms
+    check("Integrate(1.5*x^12*E^x,{x,0,1})", //
+        "0.29265");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testInexactIntegrandCancellationSlow() {
+    check("{Integrate(1.5*x^15*E^x,{x,0,1}),Integrate(1.5*x^20*E^x,{x,0,1})}", //
+        "{0.240639,0.185706}");
+    check("{Integrate(x^12*Sin(1.0*x),{x,0,1}),Integrate(1.5*x^12*E^(I*x),{x,0,1})}", //
+        "{0.0614651,0.0689532+I*0.0921976}");
+  }
+
+  @Test
+  public void testInexactIntegrandExactArguments() {
+    // the arguments of the functions in the integrand stay as they are
+    check("{Integrate(1.5*c(1)*x,x),Integrate(1.5*x*Indexed(a,1),x),Integrate(1.5*x*Subscript(a,2),x)}", //
+        "{0.75*x^2*c(1),0.75*x^2*Indexed(a,{1}),0.75*x^2*Subscript(a,2)}");
+    check("Integrate(1.5*c(1)*x,x)/.c(1)->4", //
+        "3.0*x^2");
+    check("Integrate(1.5*f(2)*x+g(1)*Sin(x),x)", //
+        "0.75*x^2*f(2)-Cos(x)*g(1)");
+    check("{Integrate(1.5*f(2.5)*x,x),Integrate(1.5*f(1/2)*x,x),Integrate(1.5*x*f(Pi,{1,2}),x)}", //
+        "{0.75*x^2*f(2.5),0.75*x^2*f(1/2),0.75*x^2*f(Pi,{1,2})}");
+    // orders
+    check("{Integrate(1.5*BesselJ(1,x),x),Integrate(1.5*Gamma(3,x),x)}", //
+        "{-1.5*BesselJ(0,x),1.5*x*Gamma(3,x)-1.5*Gamma(4,x)}");
+    // limits of the integral
+    check("Integrate(1.5*x,{x,f(1/2),g(2)})", //
+        "-0.75*f(1/2)^2+0.75*g(2)^2");
+    check("{Integrate(1.5*x*Sin(x/3),x),Integrate(1.5*(Sin(x/3)+1/3),x)}", //
+        "{-4.5*x*Cos(x/3)+13.5*Sin(x/3),0.5*x-4.5*Cos(x/3)}");
   }
 }

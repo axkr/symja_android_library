@@ -6,7 +6,9 @@ import static org.matheclipse.core.expression.F.Log;
 import static org.matheclipse.core.expression.F.Plus;
 import static org.matheclipse.core.expression.F.Power;
 import static org.matheclipse.core.expression.F.Times;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -32,6 +34,8 @@ import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.AbstractFractionSym;
+import org.matheclipse.core.expression.ApcomplexNum;
+import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.ContextPath;
 import org.matheclipse.core.expression.F;
@@ -81,8 +85,10 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IComplexNum;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IReal;
@@ -91,6 +97,7 @@ import org.matheclipse.core.expression.data.GridInterpolatingFunctionExpr;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
 import org.matheclipse.core.patternmatching.Matcher;
 import org.matheclipse.core.patternmatching.RulesData;
+import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.core.reflection.system.rules.IntegratePowerTimesFunctionRules;
 import com.google.common.cache.CacheBuilder;
 import edu.jas.kern.PreemptingException;
@@ -686,6 +693,240 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return changed ? result : body;
   }
 
+  private static IExpr integrationVariable(IExpr range) {
+    return range.isList() && range.argSize() > 0 ? range.first() : range;
+  }
+
+  /**
+   * The integral of an integrand with inexact numbers: the exact integral of the integrand with
+   * rational numbers in their place, with inexact numbers of the same precision.
+   *
+   * @param exactIntegrand the rationalized integrand
+   * @return {@link F#NIL} if the integral can't be evaluated
+   */
+  private static @AllowNIL IExpr integrateInexact(IAST integral, IExpr exactIntegrand,
+      EvalEngine engine) {
+    if (integral.arg1().isList()) {
+      // each component keeps its own kind of numbers
+      return ((IAST) integral.arg1()).map(x -> engine.evaluate(integral.setAtCopy(1, x)));
+    }
+    if (integral.arg1().isPlus() && integral.forAll(x -> !x.isList(), 2)) {
+      final IExpr sum = integrateExactSummands(integral, engine);
+      if (sum.isPresent()) {
+        return sum;
+      }
+    }
+    final IExpr exact = engine.evaluate(integral.setAtCopy(1, exactIntegrand));
+    if (!exact.isPresent() || exact.isAST(S.Integrate)
+        || (integral.arg2().isList() && !exact.isFreeAST(S.Integrate))) {
+      return F.NIL;
+    }
+    final long[] precision = new long[] {Long.MAX_VALUE};
+    integral.arg1().isFree(x -> {
+      if (x.isInexactNumber()) {
+        precision[0] = Math.min(precision[0], precision(x));
+      }
+      return false;
+    }, true);
+
+    final Map<IExpr, IExpr> given = new HashMap<IExpr, IExpr>();
+    collectGiven(engine.evalQuiet(integral.arg1()), given, engine);
+    for (int i = 2; i < integral.size(); i++) {
+      // the limits of the integral
+      collectGiven(integral.get(i), given, engine);
+    }
+    final IExpr result = engine.evaluate(inexact(exact, given,
+        Math.max(precision[0], ParserConfig.MACHINE_PRECISION), engine));
+    if (result.isTimes() && result.argSize() == 2 && result.first().isInexactNumber()
+        && result.second().isPlus()) {
+      // 0.5*(-5.0*u+5.0*v) is -2.5*u+2.5*v
+      return ((IAST) result.second()).map(x -> F.Times(result.first(), x));
+    }
+    return result;
+  }
+
+  /**
+   * The indefinite integral of a sum with exact and inexact summands: the exact ones have an exact
+   * integral, <code>x+0.1*Cos(y)</code> gives <code>x^2/2+0.1*x*Cos(y)</code>.
+   *
+   * @return {@link F#NIL} if all summands are inexact, or if one of the two parts can't be
+   *         integrated on its own
+   */
+  private static @AllowNIL IExpr integrateExactSummands(IAST integral, EvalEngine engine) {
+    final IAST sum = (IAST) integral.arg1();
+    final IASTAppendable exact = F.PlusAlloc(sum.argSize());
+    final IASTAppendable inexact = F.PlusAlloc(sum.argSize());
+    for (IExpr summand : sum) {
+      (summand.isFree(IExpr::isInexactNumber, true) ? exact : inexact).append(summand);
+    }
+    if (exact.argSize() == 0 || inexact.argSize() == 0) {
+      return F.NIL;
+    }
+    final IExpr exactIntegral = engine.evaluate(integral.setAtCopy(1, exact.oneIdentity0()));
+    if (!exactIntegral.isFreeAST(S.Integrate)) {
+      return F.NIL;
+    }
+    final IExpr inexactIntegral = engine.evaluate(integral.setAtCopy(1, inexact.oneIdentity0()));
+    return inexactIntegral.isFreeAST(S.Integrate) ? F.Plus(exactIntegral, inexactIntegral) : F.NIL;
+  }
+
+  /** The precision of an inexact number. */
+  private static long precision(IExpr x) {
+    return x instanceof INum ? ((INum) x).precision()
+        : x instanceof IComplexNum ? ((IComplexNum) x).precision()
+            : ParserConfig.MACHINE_PRECISION;
+  }
+
+  /**
+   * The exact integral <code>x</code> with inexact coefficients. The functions of the integrand,
+   * like <code>c(1)</code> or <code>Sin(Pi*x)</code>, and their arguments stay as they were given,
+   * and so do integer arguments like the <code>0</code> in <code>BesselJ(0,x)</code> and
+   * unevaluated integrals.
+   *
+   * @param given the parts of the integrand which {@link #collectGiven} found
+   * @param precision the precision of the inexact numbers
+   */
+  private static IExpr inexact(IExpr x, Map<IExpr, IExpr> given, long precision,
+      EvalEngine engine) {
+    if (x.isNumericFunction(true)) {
+      return inexactValue(x, precision, engine);
+    }
+    final IExpr part = given.get(x);
+    if (part != null && !x.isPlus() && !x.isTimes()) {
+      return part;
+    }
+    if (!x.isAST() || x.isAST(S.Integrate) || x.isFunction()) {
+      return x;
+    }
+    final IAST ast = (IAST) x;
+    if (x.isAST(S.RootSum)) {
+      return precision > ParserConfig.MACHINE_PRECISION ? F.N(x, F.ZZ(precision)) : F.N(x);
+    }
+    if (x.isPlus()) {
+      // the sum of all the numeric terms, which can cancel each other
+      final IAST numbers = ast.select(term -> term.isNumericFunction(true));
+      final IASTAppendable sum = F.PlusAlloc(ast.argSize());
+      if (numbers.argSize() > 0) {
+        sum.append(inexactValue(numbers.oneIdentity0(), precision, engine));
+      }
+      for (IExpr term : ast) {
+        if (!term.isNumericFunction(true)) {
+          sum.append(inexact(term, given, precision, engine));
+        }
+      }
+      return sum;
+    }
+    if (x.isTimes()) {
+      return ast.map(factor -> inexact(factor, given, precision, engine), 1);
+    }
+    if (x.isPower()) {
+      final IExpr exponent = x.exponent();
+      return F.Power(x.base().equals(S.E) ? S.E : inexact(x.base(), given, precision, engine),
+          exponent.isRational() ? exponent
+              : inexactArgument(exponent, given, precision, engine));
+    }
+    if (x.isAST(S.ConditionalExpression, 3)) {
+      return F.ConditionalExpression(inexact(x.first(), given, precision, engine),
+          inexactArgument(x.second(), given, precision, engine));
+    }
+    if (x.isAST(S.Piecewise) && x.first().isListOfLists()) {
+      final IASTMutable piecewise = ast.copy();
+      piecewise.set(1, ((IAST) x.first()).map(piece -> piece.isList2()
+          ? F.List(inexact(piece.first(), given, precision, engine),
+              inexactArgument(piece.second(), given, precision, engine))
+          : piece, 1));
+      if (ast.argSize() > 1) {
+        piecewise.set(2, inexact(ast.arg2(), given, precision, engine));
+      }
+      return piecewise;
+    }
+    return ast.map(arg -> inexactArgument(arg, given, precision, engine), 1);
+  }
+
+  /** The argument of a function in {@link #inexact}: integers and given numbers stay exact. */
+  private static IExpr inexactArgument(IExpr x, Map<IExpr, IExpr> given, long precision,
+      EvalEngine engine) {
+    if (x.isInteger()) {
+      return x;
+    }
+    final IExpr argument = given.get(x);
+    if (argument != null) {
+      return argument;
+    }
+    return x.isList() ? ((IAST) x).map(arg -> inexactArgument(arg, given, precision, engine), 1)
+        : inexact(x, given, precision, engine);
+  }
+
+  /**
+   * The value of a numeric expression. The terms of an exact sum like <code>a+b*E</code> can be
+   * much greater than the sum, so that it is calculated with more digits than a machine number has.
+   */
+  private static IExpr inexactValue(IExpr x, long precision, EvalEngine engine) {
+    if (precision > ParserConfig.MACHINE_PRECISION) {
+      return engine.evalN(x, precision);
+    }
+    if (!x.isFree(S.Plus, true) && x.isFree(IExpr::isInexactNumber, true)) {
+      final int significantFigures = engine.getSignificantFigures();
+      final IExpr value = engine.evalN(x, CANCELLATION_DIGITS);
+      // the digits of this step are not the digits of the output
+      engine.setSignificantFigures(significantFigures);
+      if (value instanceof ApfloatNum) {
+        final double number = ((ApfloatNum) value).doubleValue();
+        if (Double.isFinite(number) && (number != 0.0 || value.isZero())) {
+          return F.num(number);
+        }
+      } else if (value instanceof ApcomplexNum) {
+        final Complex number = ((ApcomplexNum) value).evalfc();
+        if (number.isFinite()) {
+          return F.complexNum(number);
+        }
+      }
+    }
+    return engine.evalN(x);
+  }
+
+  /** The digits for an exact sum whose value is rounded to a machine number. */
+  private static final long CANCELLATION_DIGITS = 30;
+
+  /**
+   * Collect the functions of an integrand which depend on a symbol, and their exact arguments and
+   * the exact exponents. A function with an inexact number is found by its form with rational
+   * numbers, which is the one in the exact integral.
+   */
+  private static void collectGiven(IExpr x, Map<IExpr, IExpr> given, EvalEngine engine) {
+    if (!x.isAST()) {
+      return;
+    }
+    final IAST ast = (IAST) x;
+    final boolean exact = x.isFree(IExpr::isInexactNumber, true);
+    if (x.isPower()) {
+      if (!x.exponent().isNumericFunction(true)
+          && x.exponent().isFree(IExpr::isInexactNumber, true)) {
+        given.put(x.exponent(), x.exponent());
+      }
+      if (exact && !x.exponent().isNumericFunction(true)) {
+        given.put(x, x);
+      }
+    } else if (!x.isPlus() && !x.isTimes() && !x.isList() && !x.isNumericFunction(true)) {
+      if (exact) {
+        given.put(x, x);
+      } else {
+        final IExpr rational = AbstractFractionSym.rationalize(x, false);
+        if (rational.isPresent()) {
+          given.put(engine.evalQuiet(rational), x);
+        }
+      }
+      for (IExpr arg : ast) {
+        if (!arg.isSymbol() && arg.isFree(IExpr::isInexactNumber, true)) {
+          given.put(arg, arg);
+        }
+      }
+    }
+    for (IExpr arg : ast) {
+      collectGiven(arg, given, engine);
+    }
+  }
+
   private IExpr evaluateIntegrate(IAST holdallAST, final int argSize, final IExpr[] option,
       final EvalEngine engine, IAST originalAST) {
     if (Config.JAS_NO_THREADS) {
@@ -792,6 +1033,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
       }
       final IExpr a1 = AbstractFractionSym.rationalize(arg1Holdall, false).orElse(arg1Holdall);
+      if (a1 != arg1Holdall && a1.isFree(IExpr::isInexactNumber, true)
+          && !NIntegrate.isIndexedVariable(integrationVariable(holdallAST.arg2()))) {
+        return integrateInexact(holdallAST, a1, engine);
+      }
       IExpr arg1 = engine.evaluateNIL(a1);
       if (arg1.isPresent()) {
         evaled = true;

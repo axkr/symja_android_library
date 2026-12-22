@@ -26754,11 +26754,18 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "(2+x*(7+x*(-4+11*x)))/(1+(-3+x)*x)");
     check("HornerForm(1/(x^2 - 3*x + 1))", //
         "1/(1+(-3+x)*x)");
-    // no denominator - expression is returned unchanged
+    // a polynomial is expanded first
     check("HornerForm(2*(x^2 - 3*x + 1))", //
-        "2*(1-3*x+x^2)");
-    check("HornerForm(Sin(x)*(x^2 - 3*x + 1))", //
-        "(1-3*x+x^2)*Sin(x)");
+        "2+x*(-6+2*x)");
+    check("{HornerForm((4-3*x)^2+1,x),HornerForm((x+y)^2,{x,y}),HornerForm((a+b)*x+1,x)}", //
+        "{17+x*(-24+9*x),y^2+x*(x+2*y),1+(a+b)*x}");
+    check("{HornerForm(-5/(q^2+1),x),HornerForm(-3/(1+x),x),HornerForm(1/(1-x),x)}", //
+        "{-5/(1+q^2),-3/(1+x),1/(1-x)}");
+    // functions of the variable are coefficients
+    check("HornerForm(Cos(x)*(2*x^2 + 5*x - 3))", //
+        "-3*Cos(x)+x*(5*Cos(x)+2*x*Cos(x))");
+    check("{HornerForm(Cos(x),x),HornerForm(x*Cos(x)+4,x),HornerForm(Cos(x)/(1+x),x)}", //
+        "{Cos(x),4+x*Cos(x),Cos(x)/(1+x)}");
   }
 
   @Test

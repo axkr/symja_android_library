@@ -2664,12 +2664,20 @@ public class IntegerFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr m = ast.arg1();
       IExpr n = ast.arg2();
-      if (n.isZero()) {
+      if (n.isZero() || isZeroValue(n, engine)) {
         // Infinite expression `1` encountered.
         Errors.printMessage(S.Quotient, "infy", F.List(ast), engine);
         return F.CComplexInfinity;
       }
       if (ast.isAST2()) {
+        if ((m.isInfinity() || m.isNegativeInfinity()) && n.isNumericFunction(true)
+            && n.isRealResult()) {
+          return engine.evaluate(F.Times(m, F.Sign(n)));
+        }
+        if ((n.isInfinity() || n.isNegativeInfinity()) && m.isNumericFunction(true)
+            && m.isRealResult()) {
+          return F.C0;
+        }
         return quotient(m, n);
       }
       return quotient(m, n, ast.arg3(), engine);
@@ -2718,9 +2726,16 @@ public class IntegerFunctions {
           double nDouble = n.evalfNaN();
           if (Double.isNaN(zDouble) || Double.isNaN(nDouble)) {
             return complexQuotient(z, n);
-          } else {
-            return F.num(zDouble / nDouble).floorFraction();
           }
+          // the quotient of the machine values of 7*Sqrt(2) and Sqrt(2) is less than 7
+          final IExpr floor = EvalEngine.get().evalQuiet(F.Floor(F.Divide(z, n)));
+          if (floor.isInteger()) {
+            return floor;
+          }
+          if (z.isFree(IExpr::isInexactNumber, true) && n.isFree(IExpr::isInexactNumber, true)) {
+            return exactFloor(z, n, zDouble / nDouble, EvalEngine.get());
+          }
+          return F.num(zDouble / nDouble).floorFraction();
         } catch (ValidateException ve) {
           return Errors.printMessage(S.Quotient, ve);
         } catch (RuntimeException rex) {
@@ -2729,6 +2744,33 @@ public class IntegerFunctions {
         }
       }
       return F.NIL;
+    }
+
+    /** Whether <code>x</code> is an exact expression, but no number, whose value is zero. */
+    static boolean isZeroValue(IExpr x, EvalEngine engine) {
+      return !x.isNumber() && x.isNumericFunction(true) && x.isFree(IExpr::isInexactNumber, true)
+          && CompareUtil.numericSignOrExactZero(x, engine) == 0;
+    }
+
+    /**
+     * The floor of the exact quotient <code>z/n</code>, which is so close to an integer that its
+     * digits don't decide it: <code>0</code> for <code>Tanh(400)/1</code>.
+     *
+     * @param value the machine value of the quotient
+     * @return {@link F#NIL} if the side of the integer can't be decided
+     */
+    private static @AllowNIL IExpr exactFloor(IExpr z, IExpr n, double value, EvalEngine engine) {
+      final double nearest = Math.rint(value);
+      if (!(Math.abs(nearest) < 1L << 53)) {
+        return CompareUtil.printSignUncertain(F.Floor(F.Divide(z, n)), engine);
+      }
+      final IInteger k = F.ZZ((long) nearest);
+      final IExpr difference = engine.evaluate(F.Subtract(F.Divide(z, n), k));
+      final int sign = CompareUtil.numericSignOrExactZero(difference, engine);
+      if (sign == -1) {
+        return k.dec();
+      }
+      return sign == 0 || sign == 1 ? k : CompareUtil.printSignUncertain(difference, engine);
     }
 
     /**
@@ -2759,10 +2801,12 @@ public class IntegerFunctions {
         // Floor((-d+m)/n)
         return F.Floor(F.Times(F.Plus(F.Negate(d), m), F.Power(n, F.CN1)));
       }
+      if (m.isRealResult() && n.isRealResult() && d.isRealResult() && m.isNumericFunction(true)
+          && n.isNumericFunction(true) && d.isNumericFunction(true)) {
+        return quotient(engine.evaluate(F.Subtract(m, d)), n);
+      }
       return F.NIL;
     }
-
-
 
     @Override
     public int[] expectedArgSize(IAST ast) {
@@ -2824,7 +2868,7 @@ public class IntegerFunctions {
       try {
         IExpr arg1 = ast.arg1().eval(engine);
         IExpr arg2 = ast.arg2().eval(engine);
-        if (arg2.isZero()) {
+        if (arg2.isZero() || Quotient.isZeroValue(arg2, engine)) {
           if (arg1.isNumericFunction(true)) {
             // The argument `1` in `2` should be nonzero.
             return Errors.printMessage(S.QuotientRemainder, "divz",
@@ -2881,8 +2925,9 @@ public class IntegerFunctions {
               IExpr quotient = Quotient.complexQuotient(arg1, arg2);
               IExpr remainder = S.Plus.of(engine, arg1, F.Negate(F.Times(quotient, arg2)));
               return F.list(quotient, remainder);
-            } else {
-              IInteger quotient = F.num(zDouble / nDouble).floorFraction();
+            }
+            IExpr quotient = Quotient.quotient(arg1, arg2);
+            if (quotient.isPresent()) {
               IExpr remainder = S.Plus.of(engine, arg1, F.Negate(F.Times(quotient, arg2)));
               return F.list(quotient, remainder);
             }

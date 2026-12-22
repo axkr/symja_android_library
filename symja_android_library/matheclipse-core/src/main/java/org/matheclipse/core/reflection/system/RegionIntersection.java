@@ -127,7 +127,10 @@ public class RegionIntersection extends AbstractFunctionEvaluator {
         return F.NIL;
       }
     }
-    return engine.evaluate(F.ast(regions.toArray(new IExpr[0]), S.IntervalIntersection));
+    final IExpr result =
+        engine.evaluate(F.ast(regions.toArray(new IExpr[0]), S.IntervalIntersection));
+    return result.isAST(S.Interval) && result.argSize() == 0 ? F.unaryAST1(S.EmptyRegion, F.C1)
+        : result;
   }
 
   /**

@@ -10710,9 +10710,72 @@ public final class LinearAlgebra {
           // The vectors `1` and `2` have different lengths.
           return Errors.printMessage(ast.topHead(), "length", F.List(arg1, arg2), engine);
         }
+        if (dim1 > 0) {
+          final IExpr angle = machineAngle(arg1.normal(false), arg2.normal(false));
+          if (angle.isPresent()) {
+            return angle;
+          }
+        }
         return ArcCos(Divide(Dot(arg1, F.Conjugate(arg2)), Times(Norm(arg1), Norm(arg2))));
       }
       return F.NIL;
+    }
+
+    /**
+     * The angle <code>2*ArcTan(Norm(u-v)/Norm(u+v))</code> of the unit vectors <code>u, v</code> of
+     * two real vectors with machine numbers. The cosine of a small angle has lost half of the
+     * digits, and rounding errors can make it greater than 1.
+     *
+     * @return {@link F#NIL} if a vector is zero, or isn't a vector of real numbers, or if none of
+     *         the numbers is a machine number
+     */
+    private static @AllowNIL IExpr machineAngle(IExpr a, IExpr b) {
+      if (a.isFree(x -> x.isMachineNumber(), true) && b.isFree(x -> x.isMachineNumber(), true)) {
+        return F.NIL;
+      }
+      final double[] u = unitVector(a);
+      final double[] v = unitVector(b);
+      if (u == null || v == null) {
+        return F.NIL;
+      }
+      double difference = 0.0;
+      double sum = 0.0;
+      for (int i = 0; i < u.length; i++) {
+        difference = Math.hypot(difference, u[i] - v[i]);
+        sum = Math.hypot(sum, u[i] + v[i]);
+      }
+      return F.num(2.0 * Math.atan2(difference, sum));
+    }
+
+    /** The unit vector of a real vector, <code>null</code> if it can't be computed. */
+    private static double[] unitVector(IExpr vector) {
+      if (!vector.isList() || !vector.isFree(x -> x instanceof ApfloatNum, true)) {
+        return null;
+      }
+      final IAST list = (IAST) vector;
+      final double[] result = new double[list.argSize()];
+      double max = 0.0;
+      for (int i = 0; i < result.length; i++) {
+        final IExpr entry = list.get(i + 1);
+        if (!entry.isReal() && !(entry.isNumericFunction(true) && entry.isRealResult())) {
+          return null;
+        }
+        result[i] = entry.evalfNaN();
+        max = Math.max(max, Math.abs(result[i]));
+      }
+      if (!(max > 0.0) || !Double.isFinite(max)) {
+        return null;
+      }
+      double norm = 0.0;
+      for (int i = 0; i < result.length; i++) {
+        // the squares of the scaled entries are in the range of machine numbers
+        result[i] /= max;
+        norm = Math.hypot(norm, result[i]);
+      }
+      for (int i = 0; i < result.length; i++) {
+        result[i] /= norm;
+      }
+      return result;
     }
 
     @Override

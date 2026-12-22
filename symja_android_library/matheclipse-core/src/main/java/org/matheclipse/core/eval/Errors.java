@@ -1038,6 +1038,7 @@ public class Errors {
       "steps", "Evaluation steps are switched off in this build (ToggleFeature#SHOW_STEPS).", //
       "sympatt", "Symbol or symbol pattern expected at position `1` in `2`.", //
       "string", "String expected at position `1` in `2`.", //
+      "stringnz", "String of non-zero length expected at position `1` in `2`.", //
       "strse", "String or list of strings expected at position `1` in `2`.", //
       "str", "`1` cannot be interpreted as a degree-minute-second string specification.", //
       "ang", "`1` cannot be interpreted as a degree-minute-second angle specification.", //

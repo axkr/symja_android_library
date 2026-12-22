@@ -1628,6 +1628,19 @@ public final class GeometricRegionFunctions {
           && reg.first().isVector() > 0 && reg.first().isVector() == reg.second().isVector()) {
         return new IAST[] {(IAST) reg.first().normal(false), (IAST) reg.second().normal(false)};
       }
+      if (reg.isAST(S.Line, 2) && reg.first().isList2()) {
+        // a segment of the real line
+        final IExpr p = reg.first().first().normal(false);
+        final IExpr q = reg.first().second().normal(false);
+        if (p.isList1() && q.isList1()) {
+          if (S.LessEqual.ofQ(p.first(), q.first())) {
+            return new IAST[] {(IAST) p, (IAST) q};
+          }
+          if (S.Less.ofQ(q.first(), p.first())) {
+            return new IAST[] {(IAST) q, (IAST) p};
+          }
+        }
+      }
       return null;
     }
 
@@ -1642,6 +1655,12 @@ public final class GeometricRegionFunctions {
       }
       if (b.isAST(S.Point, 2)) {
         return pointsDisjoint((IAST) b, a, engine);
+      }
+      if (a.isAST(S.Interval)) {
+        return intervalDisjoint((IAST) a, b, engine);
+      }
+      if (b.isAST(S.Interval)) {
+        return intervalDisjoint((IAST) b, a, engine);
       }
       if (BooleanRegions.isBooleanRegion(a)) {
         return partsDisjoint(a, b, engine);
@@ -1736,6 +1755,43 @@ public final class GeometricRegionFunctions {
       return F.NIL;
     }
 
+    /**
+     * An interval is disjoint from a region if each of its parts is, which is a segment of the real
+     * line.
+     *
+     * @return {@link F#NIL} if a part isn't bounded or can't be compared with the region
+     */
+    private static @AllowNIL IExpr intervalDisjoint(IAST interval, IExpr region,
+        EvalEngine engine) {
+      boolean undecided = false;
+      for (IExpr part : interval) {
+        engine.checkTimeLimit();
+        if (!part.isList2() || !part.first().isRealResult() || !part.second().isRealResult()) {
+          return F.NIL;
+        }
+        final IExpr disjoint = disjoint(
+            F.Line(F.list(F.list(part.first()), F.list(part.second()))), region, engine);
+        if (disjoint.isFalse()) {
+          return S.False;
+        }
+        undecided |= !disjoint.isTrue();
+      }
+      return undecided ? F.NIL : S.True;
+    }
+
+    /**
+     * The condition that a number lies in one of the parts of an interval, <code>True</code> or
+     * <code>False</code> if it can be decided.
+     */
+    private static @AllowNIL IExpr intervalMember(IAST interval, IExpr x, EvalEngine engine) {
+      if (!interval.forAll(IExpr::isList2)) {
+        return F.NIL;
+      }
+      return engine.evaluate(interval
+          .map(part -> F.And(F.LessEqual(part.first(), x), F.LessEqual(x, part.second())), 1)
+          .apply(S.Or));
+    }
+
     /** Whether none of the points belongs to the region. */
     private static @AllowNIL IExpr pointsDisjoint(IAST point, IExpr region, EvalEngine engine) {
       IAST points = RegionPrimitives.multiPoints(point);
@@ -1744,7 +1800,12 @@ public final class GeometricRegionFunctions {
       }
       IASTAppendable conditions = F.ast(S.And, points.argSize());
       for (IExpr p : points) {
-        IExpr member = p.isVector() > 0 ? engine.evaluate(F.RegionMember(region, p)) : F.NIL;
+        IExpr member = F.NIL;
+        if (region.isAST(S.Interval) && p.isList1()) {
+          member = intervalMember((IAST) region, p.first(), engine);
+        } else if (p.isVector() > 0) {
+          member = engine.evaluate(F.RegionMember(region, p));
+        }
         if (member.isTrue()) {
           return S.False;
         }

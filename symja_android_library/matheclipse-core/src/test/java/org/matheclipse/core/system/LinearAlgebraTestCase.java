@@ -4807,4 +4807,16 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("MatrixLog({{1.5,0},{0,b}})", //
         "{{0.405465,0.0},{0.0,Log(b)}}");
   }
+
+  @Test
+  public void testVectorAngleOfMachineVectors() {
+    check("{VectorAngle({1.1,2.3,3.5},{1.1,2.3,3.5}),VectorAngle({1.1,2.3,3.5},-{1.1,2.3,3.5})}", //
+        "{0.0,3.14159}");
+    check("{VectorAngle({1.0*10^160,2.0*10^160},{1.0,2.0}),VectorAngle({1.0*10^(-170),0},{1.0,1.0})}", //
+        "{0.0,0.785398}");
+    check("VectorAngle({1.0,1.0*10^(-9)},{1.0,0})", //
+        "1.*10^-9");
+    check("VectorAngle({0.0,0.0},{1.0,1.0})", //
+        "Indeterminate");
+  }
 }

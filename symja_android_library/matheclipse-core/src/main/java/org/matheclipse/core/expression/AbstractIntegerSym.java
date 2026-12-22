@@ -130,15 +130,18 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
         return F.C0;
       }
 
+      final IInteger complement = n.subtract(k);
+      if (complement.compareTo(k) < 0) {
+        // Binomial(n, k) == Binomial(n, n-k)
+        return binomial(n, complement);
+      }
+
       int ni = n.toIntDefault(-1);
       if (ni >= 0) {
         int ki = k.toIntDefault(-1);
         if (ki >= 0) {
-          if (ki > ni) {
-            return F.C0;
-          }
-
-          long bits = LongMath.log2(ni, CEILING) * ki;
+          // Binomial(n, k) is less than n^k and than 2^n
+          long bits = Math.min(ni, (long) LongMath.log2(ni, CEILING) * ki);
           if (bits < Config.MAX_BIT_LENGTH) {
             return binomialBigInteger(ni, ki);
           } else {

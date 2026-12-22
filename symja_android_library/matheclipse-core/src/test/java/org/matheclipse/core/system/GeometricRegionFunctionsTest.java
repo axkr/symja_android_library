@@ -899,4 +899,34 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
     check("RegionMeasure(TransformedRegion(Triangle({{0,0},{1,1},{2,3}}),ScalingTransform({3,4})))", //
         "6");
   }
+
+  @Test
+  public void testIntervalAsRegion() {
+    check("{RegionDisjoint(Interval({1,2}),Interval({3,4})),RegionDisjoint(Interval({1,2}),Interval({2,4})),RegionDisjoint(Interval({-7,-5}),Interval({-7,-5}))}", //
+        "{True,False,False}");
+    check("{RegionDisjoint(Interval({1,2},{5,6}),Point({5})),RegionDisjoint(Interval({1,2},{5,6}),Point({3})),RegionDisjoint(Interval({1,2}),Line({{5},{0}}))}", //
+        "{False,True,False}");
+    check("{RegionIntersection(Interval({1,2}),EmptyRegion(1)),RegionUnion(Interval({1,2}),EmptyRegion(1)),RegionDifference(Interval({1,2}),EmptyRegion(1))}", //
+        "{EmptyRegion(1),Interval({1,2}),Interval({1,2})}");
+    check("RegionEmbeddingDimension(Interval({1,2}))", //
+        "1");
+  }
+
+  @Test
+  public void testIntervalMeasure() {
+    check("{RegionMeasure(Interval({1,3},{5,6})),RegionMeasure(Interval({1,Infinity})),RegionMeasure(Interval({1,3}),2)}", //
+        "{3,Infinity,0}");
+    check("RegionIntersection(Interval({1,2}),Interval({3,4}))", //
+        "EmptyRegion(1)");
+  }
+
+  @Test
+  public void testRegionDisjointIntervalSymbolicPoint() {
+    check("{RegionDisjoint(Interval({1,2}),Point({a})),RegionDisjoint(Interval({u,v}),Point({3/2}))}", //
+        "{!(1<=a&&a<=2),!(u<=3/2&&3/2<=v)}");
+    check("RegionDisjoint(Interval({u,v}),Point({3/2}))/.{u->1,v->2}", //
+        "False");
+    check("{RegionDisjoint(Interval({1,2},{4,5}),Point({3})),RegionDisjoint(Interval({1,2},{4,5}),Point({4.5})),RegionDisjoint(Interval({1,2},{4,5}),Point({a}))}", //
+        "{True,False,!((1<=a&&a<=2)||(4<=a&&a<=5))}");
+  }
 }

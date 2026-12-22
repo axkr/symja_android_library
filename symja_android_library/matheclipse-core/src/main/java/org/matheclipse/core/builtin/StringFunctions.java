@@ -3162,8 +3162,12 @@ public final class StringFunctions {
       }
       String padding = " ";
       if (ast.argSize() >= 3) {
-        if (!ast.arg3().isString() || ast.arg3().toString().isEmpty()) {
+        if (!ast.arg3().isString()) {
           return F.NIL;
+        }
+        if (ast.arg3().toString().isEmpty()) {
+          // String of non-zero length expected at position `1` in `2`.
+          return Errors.printMessage(ast.topHead(), "stringnz", F.List(F.C3, ast), engine);
         }
         padding = ast.arg3().toString();
       }
@@ -3186,7 +3190,8 @@ public final class StringFunctions {
             return F.NIL;
           }
           if (longest) {
-            n = Math.max(n, s.toString().length());
+            final String str = s.toString();
+            n = Math.max(n, str.codePointCount(0, str.length()));
           }
         }
         IASTAppendable result = F.ListAlloc(list.argSize());
@@ -3212,24 +3217,26 @@ public final class StringFunctions {
 
     /** <code>s</code> padded, or cut, to <code>n</code> characters. */
     private String pad(String s, int n, String padding) {
-      int length = s.length();
+      final int length = s.codePointCount(0, s.length());
       if (n <= length) {
-        return left ? s.substring(length - n) : s.substring(0, n);
+        return left ? s.substring(s.offsetByCodePoints(0, length - n))
+            : s.substring(0, s.offsetByCodePoints(0, n));
       }
-      int m = padding.length();
+      final int[] pad = padding.codePoints().toArray();
+      final int m = pad.length;
       StringBuilder buf = new StringBuilder(n);
       if (left) {
         for (int k = 0; k < n - length; k++) {
           // counted from the right end of the finished string
           int fromRight = n - 1 - k;
-          buf.append(padding.charAt(m - 1 - (fromRight % m)));
+          buf.appendCodePoint(pad[m - 1 - (fromRight % m)]);
         }
         buf.append(s);
       } else {
         buf.append(s);
         for (int k = length; k < n; k++) {
           // counted from the left end of the finished string
-          buf.append(padding.charAt(k % m));
+          buf.appendCodePoint(pad[k % m]);
         }
       }
       return buf.toString();
@@ -3541,23 +3548,15 @@ public final class StringFunctions {
         if (n == 0 || max == 0 || str.length() == 0) {
           return F.CEmptyString;
         }
-        int maxLength = n * str.length();
-        if (maxLength < 0 || maxLength > Config.MAX_AST_SIZE) {
-          throw new ASTElementLimitExceeded(maxLength);
+        // the characters which are left after the restriction to max
+        final int length = str.codePointCount(0, str.length());
+        final long maxLength = Math.min((long) n * length, max);
+        if (maxLength > Config.MAX_AST_SIZE) {
+          ASTElementLimitExceeded.throwIt(maxLength);
         }
-        StringBuilder buf = new StringBuilder(maxLength);
-        for (int i = 0; i < n; i++) {
-          buf.append(str);
-          if (buf.length() > max) {
-            break;
-          }
-        }
-        if (max < maxLength) {
-          return F.$str(buf.substring(0, max));
-        }
-        return F.$str(buf.toString());
-
-
+        final int copies = (int) (maxLength / length);
+        final int rest = (int) (maxLength % length);
+        return F.$str(str.repeat(copies) + str.substring(0, str.offsetByCodePoints(0, rest)));
       }
       return F.NIL;
     }
