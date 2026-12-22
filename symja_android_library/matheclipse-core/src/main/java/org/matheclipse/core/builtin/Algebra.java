@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -4584,12 +4585,40 @@ public class Algebra {
           true);
     }
 
+    /** Test for coefficients which are all numbers, but not all of them rational. */
+    private static boolean hasRadicalCoefficients(ExprPolynomial... polynomials) {
+      boolean radical = false;
+      for (ExprPolynomial polynomial : polynomials) {
+        for (ExprMonomial monomial : polynomial) {
+          IExpr c = monomial.coefficient();
+          if (!c.isNumericFunction() || c.isInexactNumber()) {
+            return false;
+          }
+          radical |= !c.isNumber();
+        }
+      }
+      return radical;
+    }
+
     private static @AllowNIL IExpr polynomialExtendedExpr(IExpr expr1, IExpr expr2, IAST variables,
         EvalEngine engine) {
       try {
         ExprPolynomialRing ring = new ExprPolynomialRing(variables);
         ExprPolynomial poly1 = ring.create(expr1);
         ExprPolynomial poly2 = ring.create(expr2);
+        if (variables.argSize() == 1 && poly1.degree() >= 2 && poly2.degree() >= 2
+            && hasRadicalCoefficients(poly1, poly2)) {
+          // with a linear polynomial there is only one division, whose quotients stay small and
+          // keep their form; every further one squares the size of coefficients without a normal
+          // form
+          JASIExpr jas = new JASIExpr(variables.asArgsList(), true);
+          List<GenPolynomial<IExpr>> egcd = AlgebraicCoefficientGCD
+              .extendedGCD(jas.expr2IExprJAS(poly1), jas.expr2IExprJAS(poly2), engine);
+          if (egcd != null) {
+            return F.list(jas.exprPoly2Expr(egcd.get(0)),
+                F.list(jas.exprPoly2Expr(egcd.get(1)), jas.exprPoly2Expr(egcd.get(2))));
+          }
+        }
         ExprPolynomial[] result = null;
         if (isRationalCoefficientDomain(expr1) && isRationalCoefficientDomain(expr2)) {
           result = symbolicExtendedGCD(poly1, poly2, ring, engine);

@@ -1009,6 +1009,10 @@ public class D extends AbstractFunctionOptionEvaluator {
                 IExpr rootSumResult = engine.evaluate(F.RootSum(f, newForm));
                 return engine.addEvaluatedTraceStep(ast, rootSumResult, "RootSumRule");
               }
+              IExpr moved = RootSum.derivativeWithRoots(f, form, x, engine);
+              if (moved.isPresent()) {
+                return engine.addEvaluatedTraceStep(ast, moved, "RootSumRule");
+              }
             }
             break;
         }
@@ -1477,6 +1481,20 @@ public class D extends AbstractFunctionOptionEvaluator {
     return condition;
   }
 
+  /** Whether <code>expr</code> is a pure function <code>body&amp;</code> with slots of its own. */
+  private static boolean isSlotScope(IExpr expr) {
+    return expr.isAST(S.Function) && (expr.argSize() == 1 || expr.first().equals(S.Null));
+  }
+
+  /**
+   * Replace the <code>slot</code> of the pure function <code>expr</code> is the body of. The slots
+   * of a pure function inside of <code>expr</code>, like the one of
+   * <code>Root(#^5-#-1&amp;, 1)</code>, belong to that one and stay.
+   */
+  private static IExpr replaceSlot(IExpr expr, IExpr slot, ISymbol parameter) {
+    return F.subst(expr, e -> e.equals(slot) ? parameter : isSlotScope(e) ? e : F.NIL);
+  }
+
   /**
    * The derivative of a <code>Piecewise</code> function whose conditions are comparisons of the
    * differentiation variable <code>x</code> only. A piece holds where its condition is true and the
@@ -1488,6 +1506,22 @@ public class D extends AbstractFunctionOptionEvaluator {
    */
   private static IExpr dPiecewiseReduced(IAST list, IExpr defaultValue, IExpr x, IAST ast,
       EvalEngine engine) {
+    if (x.isAST(S.Slot, 2)) {
+      // the regions are reduced for a symbol, not for the parameter of a pure function
+      ISymbol parameter = F.Dummy("x");
+      IExpr reduced = dPiecewiseReduced((IAST) replaceSlot(list, x, parameter),
+          replaceSlot(defaultValue, x, parameter), parameter,
+          (IAST) replaceSlot(ast, x, parameter), engine);
+      if (reduced.isNIL()) {
+        return F.NIL;
+      }
+      reduced = engine.evaluate(reduced);
+      if (reduced.has(e -> isSlotScope(e) && !e.isFree(parameter, true), true)) {
+        // the slot would become the parameter of the inner function
+        return F.NIL;
+      }
+      return F.subst(reduced, parameter, x);
+    }
     IAST variableList = F.list(x);
     for (int i = 1; i < list.size(); i++) {
       if (!list.get(i).isList2() || list.get(i).second().has(S.Unequal)

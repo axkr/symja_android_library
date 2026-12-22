@@ -2908,6 +2908,11 @@ public class EvalEngine implements Serializable {
                 }
                 result = SignificanceArithmetic.withPrecision(result, opaquePrecision);
               }
+              if (Attribute.NUMERICFUNCTION.isSetIn(attributes) && !newAST.isPlusTimesPower()) {
+                PrecisionLoss.smallValue(this, newAST, result,
+                    shifted -> fNumericMode ? functionEvaluator.numericEval((IAST) shifted, this)
+                        : functionEvaluator.evaluate((IAST) shifted, this));
+              }
             } finally {
               if (argumentPrecision > 0L) {
                 setNumericPrecision(oldPrecision);
@@ -7137,6 +7142,8 @@ public class EvalEngine implements Serializable {
             ? SignificanceArithmetic.unevaluatedAtSpecialPoint(symbol, ast)
             : result;
       }
+      PrecisionLoss.smallValue(this, ast, result,
+          shifted -> functionEvaluator.numericFunction((IAST) shifted, this));
       return SignificanceArithmetic.conditioned(symbol, ast, result);
     } catch (ValidateException ve) {
       if (Config.SHOW_STACKTRACE) {

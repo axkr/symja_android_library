@@ -1219,6 +1219,12 @@ public class HypergeometricFunctions {
         }
         IExpr result = hyperGeometric0F1Symbolic(b, z, engine).eval(engine);
         if (result.isPresent()) {
+          if (result instanceof Num && b instanceof Num && z instanceof Num) {
+            double value = ((Num) result).doubleValue();
+            double refined = DMath.hypergeometric0F1NextToZero(((Num) b).doubleValue(),
+                ((Num) z).doubleValue(), value);
+            return refined == value ? result : F.num(refined);
+          }
           return result;
         }
         try {

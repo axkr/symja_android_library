@@ -62,6 +62,7 @@ import org.matheclipse.core.integrate.QuadraticRadicalPolynomial;
 import org.matheclipse.core.integrate.RadicalCoefficients;
 import org.matheclipse.core.integrate.RadicalDerivative;
 import org.matheclipse.core.integrate.RadicalSubstitution;
+import org.matheclipse.core.integrate.ParametricRationalIntegration;
 import org.matheclipse.core.integrate.RationalIntegration;
 import org.matheclipse.core.integrate.ResidueIntegration;
 import org.matheclipse.core.integrate.RischNorman;
@@ -79,6 +80,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.INumber;
@@ -1352,6 +1354,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           // the stage narrates its own pipeline, so a step naming the method would only repeat it
           result = quietStage(engine, fx, x, null, () -> RationalIntegration.integrate(fx, x,
               engine, RationalIntegration.RootSumMode.DEFER));
+          if (result.isPresent()) {
+            return result;
+          }
+          // Stage: a rational function with parameters, algebraic or complex coefficients, whose
+          // denominator has a factor without roots in plain radicals: the rules search for one
+          // until their time is up
+          result = quietStage(engine, fx, x, "summing over the roots of the denominator",
+              () -> ParametricRationalIntegration.integrate(fx, x, engine));
           if (result.isPresent()) {
             return result;
           }
@@ -4209,7 +4219,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
     // a pole between symbolic limits: the value holds where it is outside of them
     IASTAppendable poleConditions = F.ListAlloc();
-
+    // the poles of a sum over the roots of the denominator show in no logarithm or power of x
+    final IExpr rootSumPoles = rootSumPoleCondition(function, integrand, x, lower, upper, engine);
+    if (rootSumPoles.isNIL() || rootSumPoles.isFalse()) {
+      return F.NIL;
+    }
 
     // Branch points / poles of the antiderivative (Log arguments, fractional or negative powers,
     // ...). A polynomial antiderivative has none - skip the FunctionSingularities/Solve round
@@ -4344,6 +4358,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
 
 
+    if (!rootSumPoles.isTrue() && !poleConditions.contains(rootSumPoles)) {
+      poleConditions.append(rootSumPoles);
+    }
+
     // Standard Newton-Leibniz
     IExpr diff = engine.evaluate(F.Subtract(upper, lower));
     if (S.PossibleZeroQ.ofQ(engine, diff)) {
@@ -4448,6 +4466,140 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return engine.evalQuiet(F.Refine(F.Element(point, S.Reals))).isTrue();
   }
 
+  /**
+   * The condition that a rational integrand, whose antiderivative has a <code>RootSum</code>, has
+   * no pole between the limits. Poles over the rational numbers between numeric limits are found by
+   * {@link #hasNonIntegrablePole(IExpr, IAST, EvalEngine)}. Everything else is examined here: the
+   * numerical roots if the denominator has no parameters, else the condition on the parameters, and
+   * for a symbolic limit the condition on the limits.
+   *
+   * @return {@link S#True} if there is no such pole or the integral isn't of this kind,
+   *         {@link F#NIL} if a pole lies between the limits or the condition isn't found
+   */
+  private static @AllowNIL IExpr rootSumPoleCondition(IExpr function, IExpr integrand, IExpr x,
+      IExpr lower, IExpr upper, EvalEngine engine) {
+    if (function.isFree(S.RootSum)
+        || !integrand.isRationalFunctionShape(part -> part.isFree(x, true) || part.equals(x))) {
+      return S.True;
+    }
+    final boolean numericLimits = isNumericOrInfinite(lower) && isNumericOrInfinite(upper);
+    final IExpr denominator =
+        engine.evalQuiet(F.Expand(F.Denominator(F.Together(integrand)), x));
+    final IExpr coefficients = engine.evalQuiet(F.CoefficientList(denominator, x));
+    if (!coefficients.isList()
+        || (numericLimits && ((IAST) coefficients).forAll(IExpr::isRational))) {
+      return S.True;
+    }
+    final IAST parameters = parametersOf(denominator, x);
+    if (parameters.isNIL()) {
+      return F.NIL;
+    }
+    if (parameters.isEmpty() && numericLimits) {
+      return hasRootNearInterval(denominator, x, lower, upper, engine) ? F.NIL : S.True;
+    }
+    IASTAppendable conditions = F.ast(S.And, 2);
+    for (IExpr polynomial : rootSumPolynomials(function, x, engine)) {
+      IExpr eq = F.Equal(polynomial, F.C0);
+      if (!isPoleOf(eq, denominator, x, engine)) {
+        // a sum over the residues, not over the poles
+        eq = F.Equal(denominator, F.C0);
+      }
+      IExpr condition = parameters.isEmpty() //
+          ? realRootsOutside(eq.first(), x, lower, upper, engine)
+          : withNonRealRoots(noRootBetween(eq, x, lower, upper, engine), eq, x, engine);
+      if (condition.isNIL() || condition.isFalse()) {
+        return F.NIL;
+      }
+      if (!conditions.contains(condition)) {
+        conditions.append(condition);
+      }
+    }
+    return engine.evaluate(conditions.oneIdentity1());
+  }
+
+  /**
+   * The condition that every real root of a polynomial with numeric coefficients lies on the same
+   * side of both limits.
+   *
+   * @return {@link F#NIL} if the real roots aren't found
+   */
+  private static @AllowNIL IExpr realRootsOutside(IExpr polynomial, IExpr x, IExpr lower,
+      IExpr upper, EvalEngine engine) {
+    IExpr coefficients = engine.evalQuiet(F.CoefficientList(polynomial, x));
+    if (!coefficients.isList()) {
+      return F.NIL;
+    }
+    if (!((IAST) coefficients).forAll(IExpr::isRealResult)) {
+      return hasRootNearInterval(polynomial, x, F.CNInfinity, F.CInfinity, engine) ? F.NIL
+          : S.True;
+    }
+    final int degree = coefficients.argSize() - 1;
+    IASTAppendable conditions = F.ast(S.And, degree);
+    for (int k = 1; k <= degree; k++) {
+      // the real roots come first, in ascending order
+      IExpr root = engine.evalQuiet(rootObject(polynomial, x, k));
+      IExpr value = engine.evalQuiet(F.N(root));
+      if (!value.isNumber()) {
+        return F.NIL;
+      }
+      if (!value.isReal()) {
+        break;
+      }
+      conditions.append(F.Or(F.And(F.Less(root, lower), F.Less(root, upper)),
+          F.And(F.Greater(root, lower), F.Greater(root, upper))));
+    }
+    return engine.evaluate(conditions.oneIdentity1());
+  }
+
+  /** <code>Root(polynomial, k)</code> for a polynomial in <code>x</code> without slots. */
+  private static IExpr rootObject(IExpr polynomial, IExpr x, int k) {
+    return F.ternaryAST3(S.Root, F.Function(F.subst(polynomial, x, F.Slot1)), F.ZZ(k), F.C0);
+  }
+
+  /** The polynomials of all <code>RootSum</code> parts of <code>function</code> at <code>x</code>. */
+  private static java.util.Set<IExpr> rootSumPolynomials(IExpr function, IExpr x,
+      EvalEngine engine) {
+    java.util.Set<IExpr> polynomials = new java.util.LinkedHashSet<>();
+    function.has(e -> {
+      if (e.isAST(S.RootSum, 3)) {
+        polynomials.add(engine.evalQuiet(F.unaryAST1(e.first(), x)));
+      }
+      return false;
+    }, true);
+    return polynomials;
+  }
+
+  /**
+   * Whether a polynomial with numeric coefficients has a root in the closed interval, or one so
+   * near to it that its numerical value doesn't tell, or no roots are found.
+   */
+  private static boolean hasRootNearInterval(IExpr polynomial, IExpr x, IExpr lower, IExpr upper,
+      EvalEngine engine) {
+    final double a = lower.isNegativeInfinity() ? Double.NEGATIVE_INFINITY : lower.evalfNaN();
+    final double b = upper.isInfinity() ? Double.POSITIVE_INFINITY : upper.evalfNaN();
+    if (Double.isNaN(a) || Double.isNaN(b)) {
+      return true;
+    }
+    IExpr roots = engine.evalQuiet(F.binaryAST2(S.NSolve, F.Equal(polynomial, F.C0), x));
+    if (!roots.isList() || roots.argSize() == 0) {
+      return true;
+    }
+    for (IExpr solution : (IAST) roots) {
+      IExpr root = valueOf(solution, x);
+      if (!root.isNumber()) {
+        return true;
+      }
+      final Complex z = root.evalfc();
+      // a double root has only half of the digits
+      final double margin = 1.0e-7 * (1.0 + z.norm());
+      if (Math.abs(z.getImaginary()) <= margin && z.getReal() >= a - margin
+          && z.getReal() <= b + margin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The roots of the equation: those found between the bounds, or else all of them. */
   private static IAST rootsOf(IExpr eq, IExpr x, IAST solved, EvalEngine engine) {
     if (!solved.isEmpty()) {
@@ -4532,15 +4684,30 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (roots.isEmpty()) {
       return condition;
     }
+    IExpr realParameters = realCondition(parameters);
     IASTAppendable nonReal = F.ast(S.And, roots.argSize());
+    boolean cubicFormula = false;
     for (IExpr solution : roots) {
       IExpr point = valueOf(solution, x);
       if (point.isNIL()) {
         return condition;
       }
+      cubicFormula |= point.has(e -> isNestedCubeRoot(e), true);
       nonReal.append(F.NotElement(point, S.Reals));
     }
-    IExpr realParameters = realCondition(parameters);
+    if (cubicFormula) {
+      // three real roots of a cubic are sums of complex numbers in this formula, whose numerical
+      // value keeps an imaginary part. A Root object is real exactly if the root is
+      IExpr polynomial = engine.evaluate(F.Expand(F.Subtract(eq.first(), eq.second()), x));
+      IExpr degree = engine.evaluate(F.Exponent(polynomial, x));
+      if (!polynomial.isFree(e -> e.isAST(S.Slot), true) || degree.toIntDefault() < 3) {
+        return F.And(realParameters, condition);
+      }
+      nonReal = F.ast(S.And, degree.toIntDefault());
+      for (int k = 1; k <= degree.toIntDefault(); k++) {
+        nonReal.append(F.NotElement(rootObject(polynomial, x, k), S.Reals));
+      }
+    }
     if (parameters.argSize() == 1 && roots.argSize() == 1) {
       // a root c*p+d with real numbers c!=0 and d is real exactly for a real p
       IExpr p = parameters.arg1();
@@ -4554,9 +4721,20 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     return F.Or(nonReal.oneIdentity1(), F.And(realParameters, condition));
   }
 
+  /** Whether <code>e</code> is a root of an index other than 2, 4, 8... with a root inside. */
+  private static boolean isNestedCubeRoot(IExpr e) {
+    if (!e.isPower() || !e.exponent().isFraction()) {
+      return false;
+    }
+    final int index = ((IFraction) e.exponent()).denominator().toIntDefault();
+    return (index & (index - 1)) != 0
+        && e.base().has(b -> b.isPower() && b.exponent().isFraction(), true);
+  }
+
   /**
-   * The condition on the parameters under which the polynomial equation <code>eq</code> in
-   * <code>x</code> has no real root between the bounds, refined by the assumptions.
+   * The condition on the parameters, and on the symbols in the bounds, under which the polynomial
+   * equation <code>eq</code> in <code>x</code> has no real root between the bounds, refined by the
+   * assumptions.
    *
    * @return {@link F#NIL} if it isn't found in time
    */
@@ -4568,6 +4746,21 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
     // a pole at a finite bound makes the integral diverge too
     IExpr inside = F.And(eq, F.LessEqual(lower, x), F.LessEqual(x, upper));
+    IAST variables = parameters;
+    if (!isNumericOrInfinite(lower) || !isNumericOrInfinite(upper)) {
+      IASTAppendable all = parameters.copyAppendable();
+      for (IExpr v : new VariablesSet(F.List(lower, upper)).getVarList()) {
+        if (!all.contains(v)) {
+          all.append(v);
+        }
+      }
+      variables = all;
+      if (!lower.isDirectedInfinity() && !upper.isDirectedInfinity()) {
+        // the order of the bounds isn't known
+        inside = F.And(eq, F.Or(F.And(F.LessEqual(lower, x), F.LessEqual(x, upper)),
+            F.And(F.LessEqual(upper, x), F.LessEqual(x, lower))));
+      }
+    }
     if (lower.isNegativeInfinity() && upper.isInfinity()) {
       inside = eq;
     } else if (lower.isNegativeInfinity()) {
@@ -4576,7 +4769,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       inside = F.And(eq, F.LessEqual(lower, x));
     }
     IExpr reduced = TimeLimits.evaluateOrNil(
-        F.Quiet(F.Reduce(F.Not(F.Exists(x, inside)), parameters, S.Reals)),
+        F.Quiet(F.Reduce(F.Not(F.Exists(x, inside)), variables, S.Reals)),
         MachineProfile.millis(2000));
     if (!reduced.isPresent() || !reduced.isFree(S.Reduce, true)) {
       return F.NIL;
@@ -4867,6 +5060,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
   /** The relative positions of the sample points of {@link #differentiatesBackInside}. */
   private static final double[] INSIDE_POINTS = {0.23, 0.51, 0.79};
 
+  /** The time for the derivative of a sum over roots in {@link #differentiatesBackInside}. */
+  private static final long ROOT_SUM_DERIVATIVE_MILLIS = 1500L;
+
   /** The largest antiderivative which {@link #differentiatesBackInside} checks. */
   private static final int MAX_CHECKED_ANTIDERIVATIVE_LEAFCOUNT = 600;
 
@@ -4901,7 +5097,15 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (Double.isNaN(a) || Double.isNaN(b) || !(a < b)) {
         return true;
       }
-      IExpr derivative = engine.evalQuiet(F.D(function, x));
+      // the derivative of a RootSum is the rational function it sums up to, which takes long over
+      // coefficients like E without a normal form
+      IExpr derivative = function.isFree(S.RootSum) //
+          ? engine.evalQuiet(F.D(function, x))
+          : TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.D(function, x)),
+              MachineProfile.millis(ROOT_SUM_DERIVATIVE_MILLIS));
+      if (derivative.isNIL()) {
+        return true;
+      }
       for (double t : INSIDE_POINTS) {
         double p;
         if (Double.isInfinite(a) && Double.isInfinite(b)) {
@@ -5085,14 +5289,15 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
   }
 
   /**
-   * Whether <code>integrand = p(x)/q(x)</code>, with a polynomial <code>q</code> with rational
+   * Whether <code>integrand = p(x)/q(x)</code>, with a polynomial <code>q</code> with real numeric
    * coefficients and no other symbol than <code>x</code>, has a pole of an order <code>m &gt;= 1</code>
    * in the closed interval of the numeric bounds of <code>xList</code>: a real root <code>r</code>
    * of <code>q</code> at which <code>p</code> is continuous and clearly nonzero, see
    * {@link #isContinuousNonzeroAt(IExpr, IExpr, IExpr, EvalEngine)}. Then
    * <code>|integrand| ~ c/|x-r|^m</code> next to <code>r</code>, and the integral diverges, whatever
    * an antiderivative would say. A root next to a bound counts only if the denominator is exactly
-   * zero at that bound.
+   * zero at that bound, and a root over other than rational coefficients only if the denominator
+   * changes its sign there, as its numerical value may belong to two complex roots next to it.
    */
   private static boolean hasNonIntegrablePole(IExpr integrand, IAST xList, EvalEngine engine) {
     IExpr x = xList.arg1();
@@ -5102,7 +5307,10 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
     double lower = engine.evalQuiet(F.N(xList.arg2())).evalfNaN();
     double upper = engine.evalQuiet(F.N(xList.arg3())).evalfNaN();
-    if (Double.isNaN(lower) || Double.isNaN(upper) || !(lower < upper)) {
+    if (lower > upper) {
+      return hasNonIntegrablePole(integrand, F.List(x, xList.arg3(), xList.arg2()), engine);
+    }
+    if (Double.isNaN(lower) || Double.isNaN(upper) || lower == upper) {
       return false;
     }
     IExpr together = engine.evalQuiet(F.Together(integrand));
@@ -5111,9 +5319,11 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return false;
     }
     IExpr coefficients = engine.evalQuiet(F.CoefficientList(denominator, x));
-    if (!coefficients.isList() || !((IAST) coefficients).forAll(IExpr::isRational)) {
+    if (!coefficients.isList() || !((IAST) coefficients)
+        .forAll(c -> c.isRational() || (c.isNumericFunction(true) && c.isRealResult()))) {
       return false;
     }
+    final boolean rational = ((IAST) coefficients).forAll(IExpr::isRational);
     IExpr numerator = engine.evalQuiet(F.Numerator(together));
     IExpr roots =
         engine.evalQuiet(F.ternaryAST3(S.NSolve, F.Equal(denominator, F.C0), x, S.Reals));
@@ -5148,12 +5358,36 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
       } else if (root < lower + margin || root > upper - margin) {
         continue;
+      } else if (!rational && !changesSignAt(denominator, x, root, engine)) {
+        continue;
       }
       if (isContinuousNonzeroAt(numerator, x, r, engine)) {
         return true;
       }
     }
     return false;
+  }
+
+  /** Whether the polynomial has values of different signs closely on both sides of a point. */
+  private static boolean changesSignAt(IExpr polynomial, IExpr x, double point,
+      EvalEngine engine) {
+    final double distance = 1.0e-9 * (1.0 + Math.abs(point));
+    // N(expr, 30) sets the significant figures of the output, which are the caller's
+    final int significantFigures = engine.getSignificantFigures();
+    try {
+      IExpr[] values = new IExpr[2];
+      for (int i = 0; i < 2; i++) {
+        IExpr p = engine.evaluate(
+            F.Rationalize(F.num(i == 0 ? point - distance : point + distance), F.C0));
+        values[i] = engine.evalQuiet(F.N(F.subst(polynomial, x, p), F.ZZ(30)));
+        if (!values[i].isReal() || values[i].isZero()) {
+          return false;
+        }
+      }
+      return values[0].isNegative() != values[1].isNegative();
+    } finally {
+      engine.setSignificantFigures(significantFigures);
+    }
   }
 
   /** The smallest magnitude of a value which {@link #isContinuousNonzeroAt} calls nonzero. */

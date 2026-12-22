@@ -642,7 +642,7 @@ public class Root extends AbstractFunctionEvaluator {
    *
    * @return {@code null} if a coefficient has no numeric value or the iteration fails
    */
-  private static IExpr[] nonRealPolynomialRoots(IExpr[] coefficients) {
+  static IExpr[] nonRealPolynomialRoots(IExpr[] coefficients) {
     final int degree = coefficients.length - 1;
     org.hipparchus.complex.Complex[] c = new org.hipparchus.complex.Complex[degree + 1];
     try {

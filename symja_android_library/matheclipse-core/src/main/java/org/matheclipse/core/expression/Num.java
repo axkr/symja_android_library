@@ -1662,14 +1662,21 @@ public class Num implements INum {
       Complex guarded = HypergeometricJS.guardedSeries(new Complex[0],
           new Complex[] {new Complex(value)}, arg2.evalfc());
       if (guarded != null) {
-        return guarded.getImaginary() == 0.0 ? F.num(guarded.getReal()) : F.complexNum(guarded);
+        if (guarded.getImaginary() == 0.0) {
+          double real = guarded.getReal();
+          return F.num(arg2 instanceof IReal
+              ? DMath.hypergeometric0F1NextToZero(value, ((IReal) arg2).doubleValue(), real)
+              : real);
+        }
+        return F.complexNum(guarded);
       }
     }
     if (!F.isNumIntValue(value) || value > 0) {
       double arg2Double = arg2.evalfNaN();
       if (!Double.isNaN(arg2Double)) {
         try {
-          return F.num(HypergeometricJS.hypergeometric0F1(value, arg2Double));
+          return F.num(DMath.hypergeometric0F1NextToZero(value, arg2Double,
+              HypergeometricJS.hypergeometric0F1(value, arg2Double)));
         } catch (RuntimeException e) {
           Errors.rethrowsInterruptException(e);
           // try as computation with complex numbers

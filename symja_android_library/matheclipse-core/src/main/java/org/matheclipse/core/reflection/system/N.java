@@ -1028,7 +1028,7 @@ public final class N extends AbstractCoreFunctionEvaluator {
   private static final long FRACTIONAL_PRECISION_DIGITS = 20;
 
   /** Working digits beyond the ones a reported loss asks for. */
-  private static final long GUARD_DIGITS = 3;
+  private static final long GUARD_DIGITS = PrecisionLoss.GUARD_DIGITS;
 
   /**
    * The largest number of decimal digits which an arbitrary-precision number stores in one word.

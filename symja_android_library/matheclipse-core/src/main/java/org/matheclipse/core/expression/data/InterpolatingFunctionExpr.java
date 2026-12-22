@@ -4,10 +4,12 @@ import org.hipparchus.analysis.interpolation.FieldHermiteInterpolator;
 import org.hipparchus.ode.DenseOutputModel;
 import org.hipparchus.stat.regression.SimpleRegression;
 import org.hipparchus.stat.regression.UpdatingMultipleLinearRegression;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -39,6 +41,11 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
   /** The degree of the interpolating polynomials. */
   int order = 3;
 
+  /** The value of the property <code>"InterpolationOrder"</code>. */
+  int degree() {
+    return order;
+  }
+
   /**
    * The domain <code>{min, max}</code> as the exact numbers of the data it was built from, or
    * {@link F#NIL} if the data had inexact or no such numbers.
@@ -54,6 +61,46 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
   public InterpolatingFunctionExpr<T> withExactDomain(IExpr min, IExpr max) {
     this.exactDomain = F.list(min, max);
     return this;
+  }
+
+  /**
+   * Orders two interpolating functions by their kind, their data and their domain. Functions which
+   * aren't equal never compare as <code>0</code>: <code>Union({f', f''})</code> would drop one of
+   * them.
+   */
+  @Override
+  public int compareTo(IExpr expr) {
+    if (!(expr instanceof InterpolatingFunctionExpr)) {
+      return super.compareTo(expr);
+    }
+    if (equals(expr)) {
+      return 0;
+    }
+    final InterpolatingFunctionExpr<?> other = (InterpolatingFunctionExpr<?>) expr;
+    int c = getClass().getName().compareTo(other.getClass().getName());
+    if (c == 0 && fData instanceof IExpr && other.fData instanceof IExpr) {
+      c = ((IExpr) fData).compareTo((IExpr) other.fData);
+    }
+    if (c == 0) {
+      c = Double.compare(min, other.min);
+    }
+    if (c == 0) {
+      c = Double.compare(max, other.max);
+    }
+    if (c == 0) {
+      c = compareData(other);
+    }
+    return c != 0 ? c
+        : Integer.compare(System.identityHashCode(fData), System.identityHashCode(other.fData));
+  }
+
+  /**
+   * Orders two functions of the same class and domain by what the class adds to the data.
+   *
+   * @return <code>0</code> if nothing tells them apart but the identity of their data
+   */
+  int compareData(InterpolatingFunctionExpr<?> other) {
+    return 0;
   }
 
   /**
@@ -128,37 +175,208 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     public IExpr copy() {
       ASTFunctionExpr function = new ASTFunctionExpr(toData(), min, max);
       function.order = order;
+      function.derived = derived;
       function.exactDomain = exactDomain;
       function.numericArgumentsOnly = numericArgumentsOnly;
       function.points = points;
       return function;
     }
 
+    /** The order of the derivative which the components of a vector valued function are. */
+    private int derived = 0;
+
+    @Override
+    int degree() {
+      return Math.max(0, order - derived);
+    }
+
+    /** The machine number form of the pieces, calculated at the first numeric argument. */
+    private transient MachineNewtonPieces machinePieces;
+    private transient boolean machinePiecesKnown = false;
+
     /**
-     * The derivative of the polynomial pieces of a function which doesn't write them out for a
-     * symbolic argument.
+     * The derivative of the order <code>n</code> at a numeric argument from the machine number form
+     * of the pieces.
+     *
+     * @param arg the argument
+     * @param x the machine value of <code>arg</code>
+     * @return {@link F#NIL} if the points aren't machine numbers, or if they are exact and
+     *         <code>arg</code> isn't a machine number
+     */
+    @AllowNIL
+    IExpr machineValue(IExpr arg, double x, int n) {
+      if (points.isNIL() || order < 1 || (!numericArgumentsOnly && !(arg instanceof Num))) {
+        return F.NIL;
+      }
+      if (!machinePiecesKnown) {
+        machinePieces = MachineNewtonPieces.of(points, order);
+        machinePiecesKnown = true;
+      }
+      if (machinePieces == null) {
+        return F.NIL;
+      }
+      final double value = machinePieces.value(x, n);
+      return Double.isFinite(value) ? F.num(value) : F.NIL;
+    }
+
+    /**
+     * The derivative as an interpolating function of its own: of the polynomial pieces, or of each
+     * component of a vector valued function.
      */
     @Override
     public IExpr derivative(int n) {
-      if (!numericArgumentsOnly) {
+      if (order == 0) {
+        // a step function
+        return numericArgumentsOnly ? F.Function(F.CD0) : F.NIL;
+      }
+      final IExpr body = toData().isFunction() && toData().argSize() == 1 ? toData().arg1() : F.NIL;
+      if (body.isList()) {
+        IExpr components = componentDerivatives((IAST) body, n);
+        if (components.isNIL()) {
+          return F.NIL;
+        }
+        ASTFunctionExpr function = new ASTFunctionExpr((IAST) F.Function(components), min, max);
+        function.order = order;
+        function.derived = derived + n;
+        function.exactDomain = exactDomain;
+        function.numericArgumentsOnly = numericArgumentsOnly;
+        return function;
+      }
+      if (points.isNIL() && !numericArgumentsOnly) {
         return F.NIL;
       }
-      if (order == 0) {
-        // a step function of inexact data
-        return F.Function(F.CD0);
+      return new DerivedFunctionExpr(this, n);
+    }
+
+    /** The list <code>{f1(#), f2(#), ...}</code> with the derivatives of the functions. */
+    @AllowNIL
+    private static IExpr componentDerivatives(IAST list, int n) {
+      IASTAppendable result = F.ListAlloc(list.argSize());
+      for (IExpr component : list) {
+        IExpr derived = F.NIL;
+        if (component.isList()) {
+          derived = componentDerivatives((IAST) component, n);
+        } else if (component.isAST1() && component.head() instanceof InterpolatingFunctionExpr) {
+          IExpr function = ((InterpolatingFunctionExpr<?>) component.head()).derivative(n);
+          if (function.isPresent()) {
+            derived = F.unaryAST1(function, component.first());
+          }
+        }
+        if (derived.isNIL()) {
+          return F.NIL;
+        }
+        result.append(derived);
       }
+      return result;
+    }
+
+    /**
+     * The pure function of the derivatives of the polynomial pieces, which has the value of the
+     * left piece where two of them meet.
+     */
+    @AllowNIL
+    IExpr derivedPieces(int n) {
       EvalEngine engine = EvalEngine.get();
       ISymbol x = F.Dummy("x");
       IExpr pieces = engine.evaluate(F.unaryAST1(toData(), x));
+      IAST order = F.list(x, F.ZZ(n));
       if (!pieces.isAST(S.Piecewise) || !pieces.first().isList()) {
-        return F.NIL;
+        IExpr derived = engine.evaluate(F.D(pieces, order));
+        return derived.isFree(e -> e.isAST(S.D) || e.isAST(S.Derivative), true)
+            ? F.Function(F.subst(derived, x, F.Slot1))
+            : F.NIL;
       }
       // piece by piece: the derivative of the Piecewise itself is undefined at the knots
-      IAST order = F.list(x, F.ZZ(n));
       IAST derivedPieces = F.mapList((IAST) pieces.first(),
           piece -> F.list(engine.evaluate(F.D(piece.first(), order)), piece.second()));
       IExpr rest = pieces.argSize() < 2 ? F.C0 : engine.evaluate(F.D(pieces.second(), order));
       return F.Function(F.subst(F.Piecewise(derivedPieces, rest), x, F.Slot1));
+    }
+  }
+
+  /** The derivative of the order {@link #n} of an interpolating function of polynomial pieces. */
+  private static class DerivedFunctionExpr extends InterpolatingFunctionExpr<ASTFunctionExpr> {
+    private static final long serialVersionUID = -8190360410923512391L;
+
+    private final int n;
+
+    /** The pieces as a pure function, built only if the machine number form doesn't apply. */
+    private transient IExpr pieces = null;
+
+    DerivedFunctionExpr(ASTFunctionExpr function, int n) {
+      super(function, function.min, function.max);
+      this.n = n;
+      this.order = function.order;
+      this.exactDomain = function.exactDomain;
+      this.points = function.points;
+      this.numericArgumentsOnly = function.numericArgumentsOnly;
+    }
+
+    @Override
+    public IExpr derivative(int k) {
+      return new DerivedFunctionExpr(toData(), n + k);
+    }
+
+    @Override
+    int degree() {
+      return Math.max(0, order - n);
+    }
+
+    /**
+     * The value at <code>arg</code>.
+     *
+     * @param x the machine value of <code>arg</code>, {@link Double#NaN} if it isn't numeric
+     */
+    @AllowNIL
+    IExpr valueAt(IExpr arg, double x) {
+      if (!Double.isNaN(x)) {
+        IExpr value = toData().machineValue(arg, x, n);
+        if (value.isPresent()) {
+          return value;
+        }
+      } else if (numericArgumentsOnly) {
+        return F.NIL;
+      }
+      if (pieces == null) {
+        pieces = toData().derivedPieces(n);
+      }
+      return pieces.isPresent() ? F.unaryAST1(pieces, arg) : F.NIL;
+    }
+
+    @Override
+    public IExpr copy() {
+      return new DerivedFunctionExpr(toData(), n);
+    }
+
+    @Override
+    public boolean equals(final Object obj) {
+      return this == obj || (obj instanceof DerivedFunctionExpr
+          && n == ((DerivedFunctionExpr) obj).n && fData.equals(((DerivedFunctionExpr) obj).fData));
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * fData.hashCode() + n;
+    }
+
+    @Override
+    int compareData(InterpolatingFunctionExpr<?> other) {
+      return Integer.compare(n, ((DerivedFunctionExpr) other).n);
+    }
+
+    @Override
+    public String toString() {
+      return "InterpolatingFunction({{" + min + "," + max + "}},<>)";
+    }
+
+    @Override
+    public String fullFormString() {
+      return toString();
+    }
+
+    @Override
+    public String toHTML() {
+      return toString();
     }
   }
 
@@ -172,6 +390,22 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     public HermiteFunctionExpr(final FieldHermiteInterpolator<IExpr> interpolator, double min,
         double max) {
       super(interpolator, min, max);
+    }
+
+    /** The interpolator is opaque: shown as its domain and a placeholder for the data. */
+    @Override
+    public String toString() {
+      return "InterpolatingFunction({{" + min + "," + max + "}},<>)";
+    }
+
+    @Override
+    public String fullFormString() {
+      return toString();
+    }
+
+    @Override
+    public String toHTML() {
+      return toString();
     }
   }
 
@@ -328,6 +562,12 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     /** <code>true</code> for the derivative of the state component, not its value. */
     private final boolean stateDerivative;
 
+    /** The number of derivatives of the derivative of the state component. */
+    private int higherDerivatives = 0;
+
+    /** The step used last by {@link #higherDerivative(StepTimesOutputModel, double)}. */
+    private transient volatile StepDerivative lastStep = null;
+
     /** The point the initial conditions were given at, separating the two directions. */
     private final double t0;
 
@@ -370,31 +610,70 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     }
 
     /**
-     * The <code>n</code>-th derivative: the next components of the block, and after the last one
-     * the derivative the integrator computed for it.
+     * The <code>n</code>-th derivative: the next components of the block, after the last one the
+     * derivative the integrator computed for it, and from there on the derivatives of the
+     * polynomial which continues that one between the steps of the integrator.
      */
     @Override
     public IExpr derivative(int n) {
       int c = component;
       boolean derivativeOfState = stateDerivative;
+      int higher = higherDerivatives;
       for (int i = 0; i < n; i++) {
         if (derivativeOfState) {
-          // the second derivative of the last component isn't stored
-          return F.NIL;
-        }
-        if (c < blockEnd) {
+          higher++;
+        } else if (c < blockEnd) {
           c++;
         } else {
           derivativeOfState = true;
         }
       }
       DenseOutputModel[] models = toData();
+      if (higher > 0) {
+        if (models[0] == null && models[1] == null) {
+          return F.NIL;
+        }
+        for (DenseOutputModel model : models) {
+          if (model != null && !(model instanceof StepTimesOutputModel)) {
+            // the steps aren't known
+            return F.NIL;
+          }
+        }
+      }
       ODEFunctionExpr function = new ODEFunctionExpr(models[0], models[1], t0, c, blockEnd,
           derivativeOfState, min, max);
+      function.higherDerivatives = higher;
       function.initialState = initialState;
       function.layout = layout;
       function.finalState = derivativeOfState ? null : finalState;
       return function;
+    }
+
+    /**
+     * The derivative of the order {@link #higherDerivatives} of the state derivative at
+     * <code>t</code>: between two steps of the integrator it is a polynomial, whose Chebyshev
+     * expansion is differentiated.
+     */
+    private double[] higherDerivative(StepTimesOutputModel model, double t) {
+      final double[] times = model.getTimes();
+      final boolean forward = times[times.length - 1] >= times[0];
+      int low = 0;
+      int high = times.length - 2;
+      while (low < high) {
+        final int middle = (low + high + 1) >>> 1;
+        if (forward ? times[middle] <= t : times[middle] >= t) {
+          low = middle;
+        } else {
+          high = middle - 1;
+        }
+      }
+      StepDerivative step = lastStep;
+      if (step == null || step.model != model || step.index != low) {
+        step = new StepDerivative(model, low, times[low], times[Math.min(low + 1, times.length - 1)],
+            higherDerivatives);
+        lastStep = step;
+      }
+      return step.valueAt(t);
     }
 
     /**
@@ -421,9 +700,12 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       // state after it; the solution takes the value after it, which the step beyond t holds
       double end = model.getFinalTime();
       if (end > model.getInitialTime()) {
-        t = t < end ? Math.nextUp(t) : t;
+        t = t > model.getInitialTime() && t < end ? Math.nextUp(t) : t;
       } else {
-        t = t > end ? Math.nextDown(t) : t;
+        t = t < model.getInitialTime() && t > end ? Math.nextDown(t) : t;
+      }
+      if (higherDerivatives > 0) {
+        return read(higherDerivative((StepTimesOutputModel) model, t));
       }
       return read(stateDerivative ? model.getInterpolatedState(t).getPrimaryDerivative()
           : model.getInterpolatedState(t).getPrimaryState());
@@ -478,6 +760,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       DenseOutputModel[] otherModels = other.toData();
       return models[0] == otherModels[0] && models[1] == otherModels[1]
           && component == other.component && stateDerivative == other.stateDerivative
+          && higherDerivatives == other.higherDerivatives
           && t0 == other.t0 && min == other.min && max == other.max
           && initialState == other.initialState && layout == other.layout;
     }
@@ -486,7 +769,26 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     public int hashCode() {
       DenseOutputModel[] models = toData();
       return java.util.Objects.hash(System.identityHashCode(models[0]),
-          System.identityHashCode(models[1]), component, stateDerivative, t0);
+          System.identityHashCode(models[1]), component, stateDerivative, higherDerivatives, t0);
+    }
+
+    @Override
+    int compareData(InterpolatingFunctionExpr<?> other) {
+      final ODEFunctionExpr function = (ODEFunctionExpr) other;
+      // the models first: the functions of one integration stay together, in the order of their
+      // derivatives
+      for (int i = 0; i < 2; i++) {
+        int c = Integer.compare(System.identityHashCode(toData()[i]),
+            System.identityHashCode(function.toData()[i]));
+        if (c != 0) {
+          return c;
+        }
+      }
+      int c = Integer.compare(component, function.component);
+      if (c == 0) {
+        c = Boolean.compare(stateDerivative, function.stateDerivative);
+      }
+      return c != 0 ? c : Integer.compare(higherDerivatives, function.higherDerivatives);
     }
 
     @Override
@@ -494,6 +796,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       DenseOutputModel[] models = toData();
       ODEFunctionExpr function = new ODEFunctionExpr(models[0], models[1], t0, component,
           blockEnd, stateDerivative, min, max);
+      function.higherDerivatives = higherDerivatives;
       function.initialState = initialState;
       function.layout = layout;
       function.finalState = finalState;
@@ -521,6 +824,99 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     @Override
     public String toHTML() {
       return toString();
+    }
+  }
+
+  /**
+   * A derivative of the derivative of the state between the start and the end of one step of an
+   * integrator, as a Chebyshev expansion for every number of the state.
+   */
+  private static final class StepDerivative {
+    /**
+     * At least {@link #NOISE_COEFFICIENTS} more nodes than the interpolation polynomials of any
+     * integrator have coefficients.
+     */
+    private static final int NODES = 24;
+
+    /** The number of the last coefficients, which are nothing but rounding errors. */
+    private static final int NOISE_COEFFICIENTS = 4;
+
+    private final DenseOutputModel model;
+    private final int index;
+    private final double middle;
+    private final double half;
+    private final double[][] coefficients;
+
+    StepDerivative(DenseOutputModel model, int index, double start, double end, int order) {
+      this.model = model;
+      this.index = index;
+      this.middle = 0.5 * (start + end);
+      this.half = 0.5 * (end - start);
+      final double[][] samples = new double[NODES][];
+      for (int j = 0; j < NODES; j++) {
+        samples[j] =
+            model.getInterpolatedState(middle + half * Math.cos(Math.PI * (j + 0.5) / NODES))
+                .getPrimaryDerivative();
+      }
+      this.coefficients = new double[samples[0].length][];
+      for (int i = 0; i < coefficients.length; i++) {
+        double[] c = new double[NODES];
+        double largest = 0.0;
+        for (int k = 0; k < NODES; k++) {
+          double sum = 0.0;
+          for (int j = 0; j < NODES; j++) {
+            sum += samples[j][i] * Math.cos(Math.PI * k * (j + 0.5) / NODES);
+          }
+          c[k] = (k == 0 ? sum : 2.0 * sum) / NODES;
+          largest = Math.max(largest, Math.abs(c[k]));
+        }
+        // the coefficients above the degree of the polynomial are rounding errors, which every
+        // differentiation would enlarge, and which outside of the step grow like T(k,x). Their size
+        // depends on the integrator; the last ones show it
+        double noise = 4.0e-15 * largest;
+        for (int k = NODES - NOISE_COEFFICIENTS; k < NODES; k++) {
+          noise = Math.max(noise, 10.0 * Math.abs(c[k]));
+        }
+        int length = NODES;
+        while (length > 1 && Math.abs(c[length - 1]) <= noise) {
+          length--;
+        }
+        c = java.util.Arrays.copyOf(c, length);
+        for (int n = 0; n < order; n++) {
+          c = differentiate(c);
+        }
+        coefficients[i] = c;
+      }
+    }
+
+    private double[] differentiate(double[] c) {
+      final int n = c.length;
+      if (n < 2 || half == 0.0) {
+        return new double[1];
+      }
+      final double[] d = new double[n + 1];
+      for (int k = n - 1; k >= 1; k--) {
+        d[k - 1] = d[k + 1] + 2.0 * k * c[k] / half;
+      }
+      d[0] *= 0.5;
+      return java.util.Arrays.copyOf(d, n - 1);
+    }
+
+    double[] valueAt(double t) {
+      final double x = half == 0.0 ? 0.0 : (t - middle) / half;
+      final double[] result = new double[coefficients.length];
+      for (int i = 0; i < result.length; i++) {
+        final double[] c = coefficients[i];
+        double b1 = 0.0;
+        double b2 = 0.0;
+        for (int k = c.length - 1; k >= 1; k--) {
+          final double b = 2.0 * x * b1 - b2 + c[k];
+          b2 = b1;
+          b1 = b;
+        }
+        result[i] = x * b1 - b2 + c[0];
+      }
+      return result;
     }
   }
 
@@ -666,6 +1062,10 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
         case "Grid":
           return function.points.map(point -> F.list(point.first()));
         default:
+          if (function instanceof DerivedFunctionExpr) {
+            return function.points
+                .map(point -> engine.evaluate(F.unaryAST1(function, point.first())));
+          }
           // a point {x, y1, y2, ...} has the vector value {y1, y2, ...}
           return function.points
               .map(point -> point.argSize() == 2 ? point.second() : ((IAST) point).rest());
@@ -977,7 +1377,8 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     if (this == obj) {
       return true;
     }
-    if (obj instanceof ODEFunctionExpr || obj instanceof GridInterpolatingFunctionExpr) {
+    if (obj instanceof ODEFunctionExpr || obj instanceof GridInterpolatingFunctionExpr
+        || obj instanceof DerivedFunctionExpr) {
       // they compare more than the model, so they only equal their own kind
       return false;
     }
@@ -1054,13 +1455,14 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
             || property.equals("ValuesOnGrid")) {
           return gridProperty(function, property, engine);
         }
-        if (property.equals("InterpolationOrder") && function instanceof ASTFunctionExpr) {
-          return F.list(F.ZZ(function.order));
+        if (property.equals("InterpolationOrder") && (function instanceof ASTFunctionExpr
+            || function instanceof DerivedFunctionExpr)) {
+          return F.list(F.ZZ(function.degree()));
         }
         return F.NIL;
       }
-      if (arg1.isList() && ast.head() instanceof ODEFunctionExpr) {
-        // the solution at each point of a list
+      if (arg1.isList() && !(ast.head() instanceof GridFunctionExpr)) {
+        // the function of one variable at each point of a list
         final IExpr head = ast.head();
         return F.mapList((IAST) arg1, (IExpr point) -> F.unaryAST1(head, point));
       }
@@ -1102,8 +1504,16 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
             return F.List(arr);
           }
         }
+      } else if (head instanceof DerivedFunctionExpr) {
+        return ((DerivedFunctionExpr) head).valueAt(arg1, value);
       } else if (head instanceof ASTFunctionExpr) {
         ASTFunctionExpr function = (ASTFunctionExpr) head;
+        if (evaled) {
+          IExpr machineValue = function.machineValue(arg1, value, 0);
+          if (machineValue.isPresent()) {
+            return machineValue;
+          }
+        }
         Object model = function.toData();
         if (model instanceof IAST && (evaled || !function.numericArgumentsOnly)) {
           IAST interpolator = (IAST) model;

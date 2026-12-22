@@ -1,7 +1,10 @@
 package org.matheclipse.core.eval;
 
+import java.util.function.UnaryOperator;
 import org.apfloat.Apcomplex;
+import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.ComplexNum;
@@ -9,7 +12,9 @@ import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.parser.client.ParserConfig;
 
 /**
  * The digits which a numeric evaluation loses.
@@ -33,6 +38,19 @@ public final class PrecisionLoss {
    * only, <code>1.5 - 0.6</code> already changes it by one.
    */
   public static final long THRESHOLD = 2;
+
+  /**
+   * The digits by which a function value has to be smaller than its argument for its loss to be
+   * measured: one more than the guard digits <code>N</code> works with. The values of a Bessel
+   * function of a large argument are all small.
+   */
+  private static final long SMALL_VALUE_DIGITS = 4;
+
+  /** The digits <code>N</code> works with beyond the requested ones above machine precision. */
+  public static final long GUARD_DIGITS = 3;
+
+  /** The digits of the second value behind the ones in which its argument is changed. */
+  private static final long SHIFTED_DIGITS = 8;
 
   /** The sum of two numbers is zero: every digit is lost. */
   public static final long TOTAL = Long.MAX_VALUE;
@@ -288,6 +306,111 @@ public final class PrecisionLoss {
     }
     final long sum = engine.fMachineLossSum + digits;
     engine.fMachineLossSum = sum < 0L ? TOTAL : sum;
+  }
+
+  /**
+   * Report the digits which a function loses because its value is much smaller than its argument:
+   * next to a zero of the function the error of the argument is a large part of the value. The loss
+   * is measured, by a second value at an argument which is changed in its middle digits. A
+   * function which is small for another reason, like <code>Erfc(30)</code>, reports only what the
+   * error of its argument is multiplied with. A value <code>0</code> which the changed argument
+   * doesn't have, like <code>Sin(x)</code> for <code>x</code> within <code>10^-40</code> of
+   * <code>Pi</code>, has lost every digit.
+   *
+   * @param engine the engine which tracks the evaluation
+   * @param ast the function with its numeric arguments
+   * @param result the value of <code>ast</code>
+   * @param function calculates the value for other arguments
+   */
+  public static void smallValue(EvalEngine engine, IAST ast, IExpr result,
+      UnaryOperator<IExpr> function) {
+    if (engine.fPrecisionLoss < 0L
+        || !(result instanceof ApfloatNum || result instanceof ApcomplexNum)) {
+      return;
+    }
+    final Apcomplex value = ((INumber) result).apcomplexValue();
+    final boolean zero = value.isZero();
+    if (!zero && value.scale() > 1L - SMALL_VALUE_DIGITS) {
+      return;
+    }
+    long precision = Apcomplex.INFINITE;
+    // the size of the largest argument, no larger than 1
+    long scale = Long.MIN_VALUE;
+    for (IExpr arg : ast) {
+      if (isRounded(arg)) {
+        final Apcomplex x = ((INumber) arg).apcomplexValue();
+        precision = Math.min(precision, x.precision());
+        scale = Math.max(scale, Math.min(1L, x.scale()));
+      }
+    }
+    if (precision == Apcomplex.INFINITE || precision < 4L
+        || (!zero && scale - value.scale() < SMALL_VALUE_DIGITS)) {
+      // Sin(10^-20) is as small as its argument
+      return;
+    }
+    final long shift = precision / 2L;
+    // the changed digits and some behind them are enough for the second value
+    final long digits = Math.min(precision, shift + SHIFTED_DIGITS);
+    final Apfloat factor = Apfloat.ONE.precision(digits)
+        .add(ApfloatMath.scale(new Apfloat(1L, digits), -shift));
+    final IAST shifted = ast.map(arg -> isRounded(arg) ? times(arg, factor) : arg, 1);
+    // the second value reports nothing itself
+    final long before = engine.fPrecisionLoss;
+    final long numericPrecision = engine.getNumericPrecision();
+    engine.fPrecisionLoss = -1L;
+    final IExpr other;
+    try {
+      if (digits < numericPrecision) {
+        engine.setNumericPrecision(digits);
+      }
+      other = function.apply(shifted);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      // the shifted argument is outside of the domain
+      return;
+    } finally {
+      engine.fPrecisionLoss = before;
+      engine.setNumericPrecision(numericPrecision);
+    }
+    if (!(other instanceof INumber) || !other.isInexactNumber()) {
+      return;
+    }
+    final Apcomplex difference = ((INumber) other).apcomplexValue().subtract(value);
+    if (difference.isZero()) {
+      return;
+    }
+    if (zero) {
+      // a value of 0 with this argument only: no digit of the value is left
+      report(TOTAL);
+    } else {
+      final double lost = log10(difference) - log10(value) + shift;
+      // the guard digits of N cover the first ones
+      final long covered =
+          numericPrecision > ParserConfig.MACHINE_PRECISION + GUARD_DIGITS ? GUARD_DIGITS : 1L;
+      if (lost > covered) {
+        report((long) Math.ceil(lost));
+      }
+    }
+  }
+
+  /** The decimal logarithm of the absolute value of a number other than zero. */
+  private static double log10(Apcomplex z) {
+    final long scale = z.scale();
+    final Apcomplex mantissa = ApcomplexMath.scale(z, -scale);
+    return scale + Math.log10(Math.hypot(mantissa.real().doubleValue(),
+        mantissa.imag().doubleValue()));
+  }
+
+  /** An arbitrary precision number which isn't an integer: the order of a function is exact. */
+  private static boolean isRounded(IExpr arg) {
+    return (arg instanceof ApfloatNum || arg instanceof ApcomplexNum) && !arg.isZero()
+        && !arg.isNumIntValue();
+  }
+
+  private static IExpr times(IExpr arg, Apfloat factor) {
+    return arg instanceof ApfloatNum
+        ? ApfloatNum.valueOf(((ApfloatNum) arg).apfloatValue().multiply(factor))
+        : ApcomplexNum.valueOf(((ApcomplexNum) arg).apcomplexValue().multiply(factor));
   }
 
   private static void report(long digits) {
