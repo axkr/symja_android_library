@@ -1289,9 +1289,12 @@ public final class N extends AbstractCoreFunctionEvaluator {
           if (working > precision && working < maxPrecision
               && PrecisionLoss.isPartVanished(engine)) {
             // a part is zero, or too small for the digits of its number: (5+3*10^-40*I)^(1/3)
-            working = maxPrecision / 4 <= working ? maxPrecision : 4 * working;
-            engine.setNumericMode(true, working, significantFigures);
-            continue;
+            final long digits = vanishedPartPrecision(expr, precision, maxPrecision);
+            if (working < digits) {
+              working = digits / 4 <= working ? digits : 4 * working;
+              engine.setNumericMode(true, working, significantFigures);
+              continue;
+            }
           }
           final long inAll = PrecisionLoss.lostInAll(engine);
           if (inAll > lost && working - GUARD_DIGITS - precision < inAll && !rounded.isZero()) {
@@ -1347,6 +1350,18 @@ public final class N extends AbstractCoreFunctionEvaluator {
       PrecisionLoss.restoreLostInAll(engine, lostInAllBefore);
       PrecisionLoss.restorePartVanished(engine, vanishedBefore);
     }
+  }
+
+  /**
+   * The working precision up to which a part of a complex number is searched that is zero with
+   * fewer digits. A part which is zero doesn't get any other value with more digits, so that
+   * {@link EvalEngine#maxExtraPrecision()} alone, which can be any number, is no limit: beyond its
+   * default the search goes on only as far as the numbers in the expression differ in size.
+   */
+  private static long vanishedPartPrecision(IExpr expr, long precision, long maxPrecision) {
+    final long extra = Math.max(Config.MAX_EXTRA_PRECISION,
+        PrecisionLoss.spreadOfNumbers(expr) + GUARD_DIGITS);
+    return Math.min(maxPrecision, precision + extra);
   }
 
   /**

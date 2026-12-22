@@ -2135,6 +2135,12 @@ public class StatisticsFunctions {
             if (result.isPresent()) {
               return result;
             }
+          } else {
+            IExpr result = StatisticsDerivedDistributions.MixtureDistribution
+                .mixedExpectation(S.Expectation, distribution, xExpr, x, engine);
+            if (result.isPresent()) {
+              return result;
+            }
           }
         }
       } catch (RuntimeException rex) {
@@ -2472,6 +2478,12 @@ public class StatisticsFunctions {
             IExpr result = nExpectationDiscrete(xExpr, x, distribution, engine);
             if (result.isPresent()) {
               return result;
+            }
+          } else {
+            IExpr result = StatisticsDerivedDistributions.MixtureDistribution
+                .mixedExpectation(S.NExpectation, distribution, xExpr, x, engine);
+            if (result.isPresent()) {
+              return engine.evalN(result);
             }
           }
         }
@@ -3585,8 +3597,9 @@ public class StatisticsFunctions {
         return F.NIL;
       }
       IAST dist = (IAST) ast.arg1();
-      if (!dist.isContinuousDistribution()) {
-        // for discrete distributions WMA uses a different definition, which is not supported yet
+      if (!dist.isContinuousDistribution() && !IDistribution.isMixed(dist)) {
+        // the hazard function of a discrete distribution has another definition, which isn't
+        // supported
         return F.NIL;
       }
       if (ast.isAST1()) {

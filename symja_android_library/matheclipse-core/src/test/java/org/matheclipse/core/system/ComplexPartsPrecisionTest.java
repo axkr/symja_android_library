@@ -369,6 +369,33 @@ public class ComplexPartsPrecisionTest extends ExprEvaluatorTestCase {
         "{0,0}");
   }
 
+  /** The real parts of complex numbers are real numbers with every precision of the engine. */
+  @Test
+  public void testRealPartsAreReal() {
+    check("N(Pi,30);{Element(Im(Sqrt(Pi+I)),Reals),NotElement(Im(Sqrt(Pi+I)),Reals)}", //
+        "{True,False}");
+    check("N(Pi,30);RealDigits(Im(Sqrt(Pi+I)))", //
+        "{{2,7,8,6,7,1,5,4,1,3,2,2,2,3,6,4,9,1,0,3,2,8,9,0,4,7,7,9,8},0}");
+    check("N(Pi,30);Log(-Im(Sqrt(Pi+I)))", //
+        "I*Pi+Log(Im(Sqrt(I+Pi)))");
+    // a number times its conjugate
+    check("N(Element(Zeta(1/2+I)*Zeta(1/2-I),Reals),30)", //
+        "True");
+    // an imaginary part below the digits
+    check("N(Pi,20);{Element((7+2*10^-35*I)^(1/3),Reals),Element((7+2*10^-100*I)^(1/3),Reals)}", //
+        "{False,False}");
+  }
+
+  /** A part which is zero has no digits to look for, whatever the limit of the digits is. */
+  @Test
+  public void testZeroPartWithLargeExtraPrecision() {
+    check("TimeConstrained(Block({$MaxExtraPrecision=2000},InputForm(N(1+Im(Zeta(1/2+I)*Zeta(1/2-I)),20))),8)", //
+        "1`20");
+    // the limit is needed for a part which is that small
+    check("Block({$MaxExtraPrecision=500},InputForm(N(Im((7+2*10^-300*I)^(1/3)),20)))", //
+        "1.8218392216879896202`20*^-301");
+  }
+
   /** The digits which operations lose one after the other add up. */
   @Test
   public void testLossesInAChain() {

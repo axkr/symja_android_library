@@ -6,6 +6,8 @@ import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Num;
+import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IRational;
 
@@ -413,6 +415,84 @@ public final class PrecisionLoss {
       }
     }
     return part;
+  }
+
+  /** The largest {@link #spreadOfNumbers(IExpr)} for which an evaluation gets more digits. */
+  private static final long MAX_SPREAD = 1000L;
+
+  /** The digits at the end of a number which can be wrong through rounding. */
+  private static final long ROUNDED_DIGITS = 5L;
+
+  /**
+   * Whether the value of a numeric function, which is a real number in the digits of the engine,
+   * has an imaginary part which is too small for these digits, as
+   * <code>(7+2*10^-35*I)^(1/3)</code> has. The value of <code>Im(Sqrt(Pi+I))</code> or of
+   * <code>z*Conjugate(z)</code> is a real number with any number of digits.
+   *
+   * <p>
+   * The expression is evaluated once more, with as many digits more as the exact numbers in it
+   * differ in size.
+   */
+  public static boolean isImaginaryPartLost(IExpr expr, EvalEngine engine) {
+    final long spread = spreadOfNumbers(expr);
+    if (spread > MAX_SPREAD) {
+      // not decided: no real number for certain
+      return true;
+    }
+    final boolean numericMode = engine.isNumericMode();
+    final long precision = engine.getNumericPrecision();
+    final int figures = engine.getSignificantFigures();
+    final long digits = 2 * (precision + spread);
+    // the losses of this evaluation aren't those of an enclosing N(expr, p), and its messages
+    // were printed by the evaluation before
+    final long loss = engine.fPrecisionLoss;
+    final boolean quiet = engine.isQuietMode();
+    IExpr value;
+    engine.fPrecisionLoss = -1L;
+    engine.setQuietMode(true);
+    try {
+      engine.setNumericMode(true, digits, figures);
+      value = engine.evalNumericFunctionNIL(expr);
+    } finally {
+      engine.setNumericMode(numericMode, precision, figures);
+      engine.setQuietMode(quiet);
+      engine.fPrecisionLoss = loss;
+    }
+    if (!(value instanceof ApcomplexNum)) {
+      return false;
+    }
+    final Apcomplex z = ((ApcomplexNum) value).apcomplexValue();
+    // an imaginary part in the last digits is a rounding error
+    return z.imag().signum() != 0 && (z.real().signum() == 0
+        || z.real().scale() - z.imag().scale() < digits - ROUNDED_DIGITS);
+  }
+
+  /**
+   * The decimal digits by which the exact numbers in an expression differ in size, together with
+   * <code>1</code>: <code>40</code> for <code>(5+3*10^-40*I)^(1/3)</code>. A part of a complex
+   * number which comes from a small number in the expression is smaller than the other part by
+   * about as many digits.
+   */
+  public static long spreadOfNumbers(IExpr expr) {
+    final long[] range = new long[2];
+    addSize(expr, range);
+    return range[1] - range[0];
+  }
+
+  private static void addSize(IExpr expr, long[] range) {
+    if (expr.isAST()) {
+      ((IAST) expr).forEach(x -> addSize(x, range));
+    } else if (expr instanceof IComplex) {
+      addSize(((IComplex) expr).re(), range);
+      addSize(((IComplex) expr).im(), range);
+    } else if (expr instanceof IRational && !expr.isZero()) {
+      final IRational q = (IRational) expr;
+      // log10(2) decimal digits per binary digit
+      final long size = Math.round((q.toBigNumerator().bitLength()
+          - (long) q.toBigDenominator().bitLength()) * 0.30103);
+      range[0] = Math.min(range[0], size);
+      range[1] = Math.max(range[1], size);
+    }
   }
 
   /**

@@ -2681,6 +2681,37 @@ public class DistributionTest extends ExprEvaluatorTestCase {
         "1/(12*(1/6+15/(4*E^3)))+3/(2*(1/6+15/(4*E^3))*E^3)");
   }
 
+  /** The expectation has the values with a probability and the density. */
+  @Test
+  public void testMixedDistributionExpectation() {
+    check("{Expectation(x^2,Distributed(x,#)),NExpectation(x^2,Distributed(x,#)),NExpectation(Boole(x<2)*x,Distributed(x,#))}&(MixtureDistribution({1,1},{PoissonDistribution(3),NormalDistribution(0,1)}))", //
+        "{13/2,6.5,0.0476851}");
+    check("{Expectation(E^(-x),Distributed(x,#)),NExpectation(x^2,Distributed(x,#))}&(MixtureDistribution({1,2},{BernoulliDistribution(1/3),UniformDistribution({0,1})}))", //
+        "{2/3*(1-1/E)+1/3*(2/3+1/(3*E)),0.333333}");
+    // the truncation of a mixture
+    check("N({Mean(#),Variance(#),Expectation(x^2,Distributed(x,#))}&(TruncatedDistribution({0,2},MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})}))))", //
+        "{1.31701,0.373732,2.10824}");
+    check("Mean(TruncatedDistribution({2,5/2},MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})})))", //
+        "9/4");
+    check("Mean(TruncatedDistribution({-Infinity,2},MixtureDistribution({1,1},{BernoulliDistribution(1/3),UniformDistribution({0,3})})))", //
+        "3/5");
+  }
+
+  @Test
+  public void testMixedDistributionDensity() {
+    check("HazardFunction(MixtureDistribution({1,1},{BernoulliDistribution(1/3),UniformDistribution({0,1})}),1/2)", //
+        "6/5");
+    check("PDF(TruncatedDistribution({0,2},MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})})),{1/2,1,3})", //
+        "{1/(12*(1/6+15/(4*E^3))),(1/12+3/(2*E^3))/(1/6+15/(4*E^3)),0}");
+    check("PDF(TruncatedDistribution({-Infinity,2},MixtureDistribution({1,1},{BernoulliDistribution(1/3),UniformDistribution({0,3})})),{-1,1/2})", //
+        "{0,1/5}");
+    // there is no density at a value with a probability
+    check("PDF(OrderDistribution({MixtureDistribution({1,1},{BernoulliDistribution(1/3),UniformDistribution({0,1})}),2},2),{1/2,3})", //
+        "{7/12,0}");
+    check("Head(PDF(OrderDistribution({MixtureDistribution({1,1},{BernoulliDistribution(1/3),UniformDistribution({0,1})}),2},2),1))", //
+        "PDF");
+  }
+
   /** The dimension of a multivariate component is not known from its variance alone. */
   @Test
   public void testProductDistributionMultivariateComponent() {
@@ -2759,6 +2790,17 @@ public class DistributionTest extends ExprEvaluatorTestCase {
         "1/2");
     check("Mean(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}))", //
         "2/3-2/(3*Sqrt(2*Pi))");
+  }
+
+  /** The mean of a symmetric distribution is 0, and its power 0 is 1. */
+  @Test
+  public void testSplicedDistributionMomentsWithMeanZero() {
+    check("Map(CentralMoment(SplicedDistribution({1,1},{-1,0,1},{UniformDistribution({-1,1}),UniformDistribution({-1,1})}),#)&,{0,1,2,3,4})", //
+        "{1,0,1/3,0,1/5}");
+    check("{Skewness(#),Kurtosis(#)}&(SplicedDistribution({1,1},{-1,0,1},{UniformDistribution({-1,1}),UniformDistribution({-1,1})}))", //
+        "{0,9/5}");
+    check("N(Kurtosis(SplicedDistribution({1},{-1,1},{NormalDistribution(0,1)})))", //
+        "1.94092");
   }
 
   @Test

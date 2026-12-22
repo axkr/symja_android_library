@@ -613,6 +613,41 @@ public class StatisticsDerivedDistributions {
       return null;
     }
 
+    /**
+     * The expectation of a distribution which is a mixture of discrete and continuous ones, the
+     * weighted sum of the expectations of its components: no single sum or integral has both the
+     * probabilities of values and the density.
+     *
+     * @param dist a mixture, or a truncation of one
+     * @param head {@link S#Expectation} or {@link S#NExpectation}
+     * @return {@link F#NIL} if <code>dist</code> isn't such a mixture or the expectation of a
+     *         component doesn't evaluate
+     */
+    public static @AllowNIL IExpr mixedExpectation(IBuiltInSymbol head, IExpr dist, IExpr expr,
+        IExpr x, EvalEngine engine) {
+      if (!IDistribution.isMixed(dist)) {
+        return F.NIL;
+      }
+      IAST mixture = dist.isAST(S.TruncatedDistribution, 3)
+          ? TruncatedDistribution.mixtureOfTruncations((IAST) dist, engine)
+          : (IAST) dist;
+      IAST weights = mixture.isAST(S.MixtureDistribution) ? normalizedWeights(mixture) : null;
+      if (weights == null) {
+        return F.NIL;
+      }
+      IAST distributions = (IAST) mixture.arg2();
+      IASTAppendable sum = F.PlusAlloc(weights.argSize());
+      for (int i = 1; i < weights.size(); i++) {
+        IExpr value = engine.evaluate(F.binaryAST2(head, expr,
+            F.binaryAST2(S.Distributed, x, distributions.get(i))));
+        if (!value.isFree(head, true)) {
+          return F.NIL;
+        }
+        sum.append(F.Times(weights.get(i), value));
+      }
+      return engine.evaluate(sum);
+    }
+
     /** The weighted sum <code>Sum(w_i*f(dist_i))</code>. */
     private static @AllowNIL IExpr weightedSum(IAST dist, java.util.function.Function<IExpr, IExpr> f) {
       IAST weights = normalizedWeights(dist);
@@ -1139,6 +1174,53 @@ public class StatisticsDerivedDistributions {
       return 0;
     }
 
+    /**
+     * The truncation of a mixture as the mixture of the truncated components, whose weights are
+     * multiplied by the probabilities of the interval.
+     *
+     * @return {@link F#NIL} if <code>dist</code> isn't the truncation of a mixture or one of the
+     *         probabilities is unknown
+     */
+    private static @AllowNIL IAST mixtureOfTruncations(IAST dist, EvalEngine engine) {
+      if (!dist.isAST2() || !dist.arg1().isList2()) {
+        return F.NIL;
+      }
+      IExpr inner = dist.arg2();
+      if (inner.isAST(S.TruncatedDistribution, 3)) {
+        inner = mixtureOfTruncations((IAST) inner, engine);
+      }
+      IAST weights =
+          inner.isAST(S.MixtureDistribution) ? MixtureDistribution.normalizedWeights((IAST) inner)
+              : null;
+      if (weights == null) {
+        return F.NIL;
+      }
+      IAST components = (IAST) inner.second();
+      IASTAppendable newWeights = F.ListAlloc(weights.argSize());
+      IASTAppendable truncations = F.ListAlloc(weights.argSize());
+      for (int i = 1; i < weights.size(); i++) {
+        IExpr probability = normalization(components.get(i), dist.arg1().first(),
+            dist.arg1().second(), engine);
+        if (probability.isNIL()) {
+          return F.NIL;
+        }
+        if (!probability.isPossibleZero(true)) {
+          newWeights.append(engine.evaluate(F.Times(weights.get(i), probability)));
+          // a component within the interval isn't truncated
+          truncations.append(probability.isOne() ? components.get(i)
+              : F.binaryAST2(S.TruncatedDistribution, dist.arg1(), components.get(i)));
+        }
+      }
+      return newWeights.isEmpty() ? F.NIL
+          : F.binaryAST2(S.MixtureDistribution, newWeights, truncations);
+    }
+
+    /** A function of the {@link #mixtureOfTruncations(IAST, EvalEngine)}, or {@link F#NIL} */
+    private static @AllowNIL IExpr ofMixture(IAST dist, IBuiltInSymbol head, EvalEngine engine) {
+      IAST mixture = mixtureOfTruncations(dist, engine);
+      return mixture.isPresent() ? head.ofNIL(engine, mixture) : F.NIL;
+    }
+
     /** Like a discrete truncation, a mixed one leaves the lower end of the interval out. */
     @Override
     public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
@@ -1329,6 +1411,13 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
+      if (kind(dist) == MIXED) {
+        if (k.isList()) {
+          return ((IAST) k).map(v -> F.PDF(dist, v));
+        }
+        IExpr density = k.isPresent() ? S.PDF.ofNIL(engine, dist.arg2(), k) : F.NIL;
+        return density.isPresent() ? mixedPDF(dist, k, density, engine) : F.NIL;
+      }
       IExpr[] parts = parts(dist);
       if (parts == null) {
         DiscreteWindow window = DiscreteWindow.of(dist, engine);
@@ -1444,6 +1533,24 @@ public class StatisticsDerivedDistributions {
       return engine.evaluate(F.Divide(integral, z));
     }
 
+    /**
+     * <code>Piecewise({{density/z, min &lt; x &lt;= max}}, 0)</code> for the value
+     * <code>density</code> of the <code>PDF</code> of the inner distribution at <code>x</code>.
+     */
+    private static @AllowNIL IExpr mixedPDF(IAST dist, IExpr x, IExpr density, EvalEngine engine) {
+      if (!dist.arg1().isList2()) {
+        return F.NIL;
+      }
+      IExpr min = dist.arg1().first();
+      IExpr max = dist.arg1().second();
+      IExpr z = normalization(dist.arg2(), min, max, engine);
+      if (z.isNIL() || z.isZero()) {
+        return F.NIL;
+      }
+      return F.Piecewise(F.list(
+          F.list(F.Divide(density, z), F.And(F.Less(min, x), F.LessEqual(x, max)))), F.C0);
+    }
+
     /** The raw moment of a continuous or of a discrete truncation. */
     private static @AllowNIL IExpr moment(IAST dist, int n, EvalEngine engine) {
       if (parts(dist) == null) {
@@ -1455,12 +1562,16 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public IExpr mean(IAST dist) {
-      return moment(dist, 1, EvalEngine.get());
+      EvalEngine engine = EvalEngine.get();
+      return kind(dist) == MIXED ? ofMixture(dist, S.Mean, engine) : moment(dist, 1, engine);
     }
 
     @Override
     public @AllowNIL IExpr variance(IAST dist) {
       EvalEngine engine = EvalEngine.get();
+      if (kind(dist) == MIXED) {
+        return ofMixture(dist, S.Variance, engine);
+      }
       IExpr firstMoment;
       IExpr secondMoment;
       if (parts(dist) == null) {
@@ -1952,8 +2063,9 @@ public class StatisticsDerivedDistributions {
       IASTAppendable sum = F.PlusAlloc(n + 1);
       for (int i = 0; i <= n; i++) {
         IExpr binomial = F.Binomial(F.ZZ(n), F.ZZ(i));
-        sum.append(F.Times((n - i) % 2 == 0 ? F.C1 : F.CN1, binomial, m[i],
-            F.Power(m[1], F.ZZ(n - i))));
+        // the power 0 of a mean which is 0 is 1
+        IExpr power = i == n ? F.C1 : F.Power(m[1], F.ZZ(n - i));
+        sum.append(F.Times((n - i) % 2 == 0 ? F.C1 : F.CN1, binomial, m[i], power));
       }
       return sum;
     }

@@ -89,6 +89,8 @@ public final class IntegralTransformFunctions {
    */
   private static final class FourierTransform extends AbstractFunctionEvaluator {
 
+    private static final IExpr ABS_DERIVATIVE = F.unaryAST1(F.Derivative(F.C1), S.Abs);
+
     private final boolean inverse;
 
     FourierTransform(boolean inverse) {
@@ -101,6 +103,11 @@ public final class IntegralTransformFunctions {
       IExpr b = F.C1;
       for (int i = 4; i < ast.size(); i++) {
         IExpr option = ast.get(i);
+        if (option.isRuleAST() && option.first() == S.Assumptions) {
+          IExpr transform =
+              engine.evaluate(F.binaryAST2(S.Assuming, option.second(), ast.removeAtCopy(i)));
+          return transform.isFree(ast.head(), true) ? transform : F.NIL;
+        }
         if (!option.isRuleAST() || option.first() != S.FourierParameters || !option.second().isList2()) {
           return F.NIL;
         }
@@ -185,6 +192,42 @@ public final class IntegralTransformFunctions {
           : engine.evaluate(F.Times(split[0], ast.setAtCopy(1, split[1])));
     }
 
+    /**
+     * The kernel of <code>t^(-n)</code> as the derivative
+     * <code>(-1)^(n-1)/(n-1)! D(1/t, {t, n-1})</code> of the principal value of <code>1/t</code>:
+     * <code>I*Pi*(I*w)^(n-1)/(n-1)!*Sign(w)</code>.
+     */
+    private static IExpr poleKernel(int n, IExpr w) {
+      return poleKernel(n, w, F.Sign(w));
+    }
+
+    private static IExpr poleKernel(int n, IExpr w, IExpr sign) {
+      return F.Times(F.CI, S.Pi, F.Power(F.Times(F.CI, w), F.ZZ(n - 1)),
+          F.Power(F.Factorial(F.ZZ(n - 1)), F.CN1), sign);
+    }
+
+    /**
+     * The factor <code>s</code> in the kernel <code>I*Pi*E^(I*w*pole)*s</code> of
+     * <code>1/(t-pole)</code>: <code>Sign(w)</code> for a real pole (the principal value), and
+     * <code>2*Sign(Im(pole))*HeavisideTheta(w*Sign(Im(pole)))</code> for a pole beside the real
+     * axis. A symbolic pole gives an expression which covers both cases.
+     */
+    private static IExpr poleSign(IExpr pole, IExpr w, EvalEngine engine) {
+      if (pole.isRealResult()) {
+        return F.Sign(w);
+      }
+      IExpr im = engine.evaluate(F.Refine(F.Im(pole)));
+      if (im.isZero()) {
+        return F.Sign(w);
+      }
+      IExpr side = engine.evaluate(F.Refine(F.Sign(im)));
+      IExpr beside = F.Times(F.C2, F.HeavisideTheta(F.Times(w, side)), side);
+      if (side.isOne() || side.isMinusOne()) {
+        return beside;
+      }
+      return F.Plus(F.Sign(w), F.Times(F.CN1, F.Sign(w), F.Sign(F.Abs(im))), beside);
+    }
+
     /** Whether the numbers in the expression are real, so that it is real for real symbols. */
     private static boolean isRealOrSymbolic(IExpr x) {
       return x.isRealResult() || !x.isNumericFunction()
@@ -214,6 +257,16 @@ public final class IntegralTransformFunctions {
         }
         return sum;
       }
+      if (f.equals(t) || (f.isPower() && f.base().equals(t) && f.exponent().isInteger()
+          && f.exponent().isPositive())) {
+        int n = f.equals(t) ? 1 : f.exponent().toIntDefault();
+        if (n < 0 || n > 20) {
+          return F.NIL;
+        }
+        // t^n: (-I)^n 2 Pi D(DiracDelta(w), {w, n})
+        return F.Times(F.C2, S.Pi, F.Power(F.CNI, F.ZZ(n)),
+            F.D(F.DiracDelta(w), F.list(w, F.ZZ(n))));
+      }
       IExpr[] split = splitConstant(f, t);
       if (!split[0].isOne()) {
         IExpr k = kernel(split[1], t, w, engine, depth + 1);
@@ -228,6 +281,18 @@ public final class IntegralTransformFunctions {
           if (factor.equals(t) || (factor.isPower() && factor.base().equals(t)
               && factor.exponent().isInteger() && factor.exponent().isPositive())) {
             int n = factor.equals(t) ? 1 : factor.exponent().toIntDefault();
+            if (n > 0 && n <= 20 && rest.isPower() && rest.exponent().isMinusOne()) {
+              IAST c = coefficients(rest.base(), t, engine);
+              if (c != null && c.argSize() > 1 && n >= c.argSize() - 1) {
+                // an improper fraction: the polynomial part gives a DiracDelta and its derivatives
+                IAST division = (IAST) engine
+                    .evaluate(F.PolynomialQuotientRemainder(factor, rest.base(), t));
+                if (division.isList2()) {
+                  return kernel(engine.evaluate(F.Plus(F.Expand(division.arg1()),
+                      F.Expand(F.Times(division.arg2(), rest)))), t, w, engine, depth + 1);
+                }
+              }
+            }
             IExpr k = kernel(rest, t, w, engine, depth + 1);
             if (k.isNIL() || n > 20) {
               return F.NIL;
@@ -236,7 +301,23 @@ public final class IntegralTransformFunctions {
             IExpr steps = engine.evaluate(k).replaceAll(x -> x.isAST(S.Sign, 2)
                 ? F.Subtract(F.Times(F.C2, F.HeavisideTheta(x.first())), F.C1)
                 : F.NIL).orElse(k);
-            return F.Times(F.Power(F.CNI, F.ZZ(n)), F.D(engine.evaluate(steps), F.list(w, F.ZZ(n))));
+            IExpr derivative =
+                engine.evaluate(F.D(engine.evaluate(steps), F.list(w, F.ZZ(n))));
+            if (n == 1) {
+              // the frequency is real
+              derivative = derivative.replaceAll(
+                  x -> x.isAST1() && x.head().equals(ABS_DERIVATIVE) ? F.Sign(x.first()) : F.NIL)
+                  .orElse(derivative);
+            }
+            return F.Times(F.Power(F.CNI, F.ZZ(n)), derivative);
+          }
+          if (factor.isPlus() && coefficients(factor, t, engine) != null) {
+            // a polynomial factor
+            IExpr k = kernel(engine.evaluate(((IAST) factor).map(term -> F.Times(term, rest))), t,
+                w, engine, depth + 1);
+            if (k.isPresent()) {
+              return k;
+            }
           }
           // E^(c0 + c1 t) f: the transform of f at w - I c1
           if (factor.isExp()) {
@@ -248,7 +329,10 @@ public final class IntegralTransformFunctions {
                     F.Power(F.Subtract(F.Negate(c.arg2()), F.Times(F.CI, w)), F.CN1));
               }
               IExpr k = kernel(rest, t, w, engine, depth + 1);
-              if (k.isNIL()) {
+              if (k.isNIL() || !isRealOrSymbolic(engine.evaluate(F.Times(F.CNI, c.arg2())))
+                  && !k.isFree(x -> x.isAST(S.Abs) || x.isAST(S.Sign) || x.isAST(S.DiracDelta)
+                      || x.isAST(S.HeavisideTheta), true)) {
+                // these functions are transforms at a real frequency only
                 return F.NIL;
               }
               return F.Times(F.Exp(c.arg1()), F.subst(k, w, F.Subtract(w, F.Times(F.CI, c.arg2()))));
@@ -310,10 +394,12 @@ public final class IntegralTransformFunctions {
       }
       if (f.isAST(S.Sinc, 2)) {
         IAST c = coefficients(f.first(), t, engine);
-        if (c != null && c.argSize() == 2 && c.arg1().isZero() && c.arg2().isRealResult()) {
-          // Sinc(a t) = Sin(a t)/(a t)
+        if (c != null && c.argSize() == 2 && isRealOrSymbolic(c.arg1())
+            && c.arg2().isRealResult()) {
+          // Sinc(a t) = Sin(a t)/(a t), and a shift by -c0/a
           return F.Times(F.C1D2, S.Pi, F.Power(c.arg2(), F.CN1),
-              F.Plus(F.Sign(F.Subtract(c.arg2(), w)), F.Sign(F.Plus(c.arg2(), w))));
+              F.Plus(F.Sign(F.Subtract(c.arg2(), w)), F.Sign(F.Plus(c.arg2(), w))),
+              F.Exp(F.Times(F.CNI, w, c.arg1(), F.Power(c.arg2(), F.CN1))));
         }
       }
       if (f.isAST(S.UnitBox, 2)) {
@@ -328,12 +414,49 @@ public final class IntegralTransformFunctions {
       }
       if (f.isPower() && f.exponent().isMinusOne()) {
         IAST c = coefficients(f.base(), t, engine);
-        if (c != null && c.argSize() == 3 && c.arg2().isZero()) {
-          // 1/(c0 + c2 t^2): Pi/Sqrt(c0 c2) E^(-Sqrt(c0/c2) Abs(w))
-          IExpr c0 = c.arg1();
+        if (c != null && c.argSize() == 3) {
+          IExpr c1 = c.arg2();
           IExpr c2 = c.arg3();
-          return F.Times(S.Pi, F.Power(F.Sqrt(F.Times(c0, c2)), F.CN1),
-              F.Exp(F.Times(F.CN1, F.Sqrt(F.Times(c0, F.Power(c2, F.CN1))), F.Abs(w))));
+          IExpr c0 = c.arg1();
+          IExpr shift = F.C1;
+          if (!c1.isZero()) {
+            // c0 + c1 t + c2 t^2 = c2 (t + c1/(2 c2))^2 + c0 - c1^2/(4 c2)
+            if (!c0.isRealResult() || !c1.isRealResult() || !c2.isRealResult()) {
+              return F.NIL;
+            }
+            c0 = engine.evaluate(
+                F.Subtract(c0, F.Times(F.C1D4, F.Sqr(c1), F.Power(c2, F.CN1))));
+            shift = F.Exp(F.Times(F.CN1D2, F.CI, w, c1, F.Power(c2, F.CN1)));
+          }
+          if (c0.isZero()) {
+            // a double pole on the real axis
+            return F.Times(poleKernel(2, w), F.Power(c2, F.CN1), shift);
+          }
+          IExpr quotient = engine.evaluate(F.Times(c0, F.Power(c2, F.CN1)));
+          if (quotient.isNegativeResult()) {
+            // two simple poles on the real axis, with the principal value of the integral:
+            // -Pi/(c2 r) Sin(r Abs(w)) for r = Sqrt(-c0/c2)
+            IExpr root = F.Sqrt(F.Negate(quotient));
+            return F.Times(F.CN1, S.Pi, F.Power(F.Times(c2, root), F.CN1),
+                F.Sin(F.Times(root, F.Abs(w))), shift);
+          }
+          if (!c1.isZero() && !quotient.isPositiveResult()) {
+            return F.NIL;
+          }
+          // 1/(c0 + c2 t^2): Pi/(c2 Sqrt(c0/c2)) E^(-Sqrt(c0/c2) Abs(w))
+          return F.Times(S.Pi, F.Power(F.Times(c2, F.Sqrt(quotient)), F.CN1),
+              F.Exp(F.Times(F.CN1, F.Sqrt(quotient), F.Abs(w))), shift);
+        }
+      }
+      if (f.isPower() && f.exponent().isInteger() && f.exponent().isNegative()) {
+        IAST c = coefficients(f.base(), t, engine);
+        int n = f.exponent().negate().toIntDefault();
+        if (c != null && c.argSize() == 2 && n > 0 && n <= 20) {
+          // (c0 + c1 t)^(-n) = c1^(-n) (t - pole)^(-n)
+          IExpr pole = engine
+              .evaluate(F.Expand(F.Times(F.CN1, c.arg1(), F.Power(c.arg2(), F.CN1))));
+          return F.Times(poleKernel(n, w, poleSign(pole, w, engine)),
+              F.Power(c.arg2(), F.ZZ(-n)), F.Exp(F.Times(F.CI, w, pole)));
         }
       }
       if (f.has(x -> x.isSin() || x.isCos(), true)) {

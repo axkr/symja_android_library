@@ -43,6 +43,7 @@ import org.matheclipse.core.eval.CompareUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.LinearAlgebraUtil;
+import org.matheclipse.core.eval.PrecisionLoss;
 import org.matheclipse.core.eval.SimplifyUtil;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.FlowControlException;
@@ -2359,7 +2360,8 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
   public final INumber evalNumber() {
     IExpr result = EvalEngine.get().evalNumericFunctionNIL(this);
     if (result.isNumber()) {
-      if (result instanceof ApfloatNum && !isFree(IExpr::isComplex, false)) {
+      if (result instanceof ApfloatNum && !isFree(IExpr::isComplex, false)
+          && PrecisionLoss.isImaginaryPartLost(this, EvalEngine.get())) {
         // An arbitrary-precision value is a real number also if the imaginary part is too small
         // for the digits, (7+2*10^-35*I)^(1/3): a complex number, as a machine value is one.
         return ApcomplexNum.valueOf((ApfloatNum) result);
@@ -5874,8 +5876,33 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
     for (int i = 0; i < size(); i++) {
       count += get(i).leafCountSimplify();
     }
+    if (isAST1() && arg1().isPlus() && isTrigFunction()) {
+      count -= reflectedShiftLeaves((IAST) arg1());
+    }
     return count;
     // return accept(new LeafCount.SimplifyLeafCountVisitor(0));
+  }
+
+  /**
+   * The additional leaves of an argument like <code>Pi/6-x</code> compared with
+   * <code>x-Pi/6</code>. The normal form of a shifted trigonometric function fixes the sign of its
+   * argument, so that <code>Cos(Pi/6-x)</code> must not count more than <code>Cos(Pi/6+x)</code>.
+   *
+   * @return <code>0</code> if no term is a multiple of <code>Pi</code>
+   */
+  private static long reflectedShiftLeaves(IAST plus) {
+    if (!plus.exists(term -> term.isPi()
+        || term.isAST(S.Times, 3) && term.first().isRational() && term.second().isPi())) {
+      return 0L;
+    }
+    long leaves = 0L;
+    for (int i = 1; i < plus.size(); i++) {
+      IExpr term = plus.get(i);
+      if (term.isTimes() && term.first().isNegative()) {
+        leaves += term.leafCountSimplify() - term.negate().leafCountSimplify();
+      }
+    }
+    return leaves;
   }
 
   @Override

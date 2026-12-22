@@ -45,6 +45,16 @@ public interface IDistribution {
     return components.forAll(IExpr::isDiscreteDistribution) ? DISCRETE : MIXED;
   }
 
+  /** Whether <code>distribution</code> is one of the {@link #MIXED} kind. */
+  static boolean isMixed(IExpr distribution) {
+    if (!distribution.isAST()) {
+      return false;
+    }
+    final IDistribution evaluator =
+        ((IAST) distribution).headInstanceOf(IDistribution.class);
+    return evaluator != null && evaluator.kind((IAST) distribution) == MIXED;
+  }
+
   default RealDistribution dist() {
     return null;
   }

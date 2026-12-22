@@ -1652,6 +1652,53 @@ public class PolynomialFunctions {
    */
   private static final class Cyclotomic extends AbstractFunctionEvaluator {
 
+    /**
+     * The coefficients of the <code>n</code>-th cyclotomic polynomial for <code>n &gt; 1</code>, the
+     * product of <code>(1-x^d)^MoebiusMu(n/d)</code> over the divisors of <code>n</code> as a power
+     * series up to the degree <code>EulerPhi(n)</code>. An overflow in an intermediate product
+     * cancels, because the arithmetic is exact modulo <code>2^64</code>.
+     */
+    private static long[] coefficients(int n) {
+      List<Integer> primes = new ArrayList<>();
+      int rest = n;
+      int degree = n;
+      for (int p = 2; (long) p * p <= rest; p++) {
+        if (rest % p == 0) {
+          primes.add(p);
+          while (rest % p == 0) {
+            rest /= p;
+          }
+        }
+      }
+      if (rest > 1) {
+        primes.add(rest);
+      }
+      for (int p : primes) {
+        degree = degree / p * (p - 1);
+      }
+      long[] c = new long[degree + 1];
+      c[0] = 1;
+      // the divisors d with a squarefree n/d
+      for (int subset = 0; subset < (1 << primes.size()); subset++) {
+        int d = n;
+        for (int i = 0; i < primes.size(); i++) {
+          if ((subset & (1 << i)) != 0) {
+            d /= primes.get(i);
+          }
+        }
+        if ((Integer.bitCount(subset) & 1) == 0) {
+          for (int i = degree; i >= d; i--) {
+            c[i] -= c[i - d];
+          }
+        } else {
+          for (int i = d; i <= degree; i++) {
+            c[i] += c[i - d];
+          }
+        }
+      }
+      return c;
+    }
+
     private static IExpr cyclotomic(int n, final IExpr x) {
       switch (n) {
         case 0:
@@ -1691,11 +1738,41 @@ public class PolynomialFunctions {
         int pPowerm = n / p;
         return cyclotomic(p, x.power(F.ZZ(pPowerm)));
       }
+      if (!x.isRational()) {
+        final long[] c = coefficients(n);
+        IASTAppendable sum = F.PlusAlloc(c.length);
+        for (int i = 0; i < c.length; i++) {
+          if (c[i] != 0) {
+            sum.append(i == 0 ? F.ZZ(c[i]) : F.Times(F.ZZ(c[i]), F.Power(x, F.ZZ(i))));
+          }
+        }
+        return sum;
+      }
       IInteger ni = F.ZZ(n);
       IAST divisorList = ni.divisors();
       // Product((1 - x^d)^MoebiusMu(n/d), {d, divisorList) // Together
       return F.Together(F.intIterator(S.Times, d -> F.Power(F.Plus(F.C1, F.Negate(F.Power(x, d))),
           F.MoebiusMu(F.Times(F.Power(d, -1), ni))), divisorList));
+    }
+
+    /**
+     * The value of the <code>n</code>-th cyclotomic polynomial at 1 for <code>n &gt; 1</code>: the
+     * prime <code>p</code> if <code>n</code> is a power of <code>p</code>, otherwise 1.
+     */
+    private static BigInteger atOne(int n) {
+      if (MachinePrime.isPrime(n)) {
+        return BigInteger.valueOf(n);
+      }
+      Object[] primePower = Primality.primePower(BigInteger.valueOf(n));
+      return primePower != null ? (BigInteger) primePower[0] : BigInteger.ONE;
+    }
+
+    /**
+     * The value of the <code>n</code>-th cyclotomic polynomial at -1 for <code>n &gt; 2</code>. For
+     * an even <code>n</code> it is the value of the <code>n/2</code>-th one at 1.
+     */
+    private static BigInteger atMinusOne(int n) {
+      return (n & 1) == 0 ? atOne(n / 2) : BigInteger.ONE;
     }
 
     @Override
@@ -1706,10 +1783,8 @@ public class PolynomialFunctions {
           PolynomialDegreeLimitExceeded.throwIt(n);
         }
         IExpr x = ast.arg2();
-        if (n > 3 && !x.isNumber() && !x.isVariable()) {
-          // Together of the quotient of powers of an expression may take very long
-          ISymbol dummy = F.Dummy("x");
-          return F.subst(engine.evaluate(cyclotomic(n, dummy)), dummy, x);
+        if (n > 3 && x.isRational() && (x.isOne() || x.isMinusOne())) {
+          return F.ZZ(x.isOne() ? atOne(n) : atMinusOne(n));
         }
         return cyclotomic(n, x);
       }
@@ -4779,8 +4854,50 @@ public class PolynomialFunctions {
    */
   private static class Resultant extends AbstractFunctionOptionEvaluator {
 
+    /**
+     * The resultant of two polynomials with integer coefficients in <code>x</code> and at least one
+     * other variable. The subresultants stay polynomials in the other variables, while they grow
+     * without bound over a ring of symbolic coefficients.
+     *
+     * @return {@link F#NIL} if the coefficients aren't integer polynomials in variables
+     */
+    private static @AllowNIL IExpr integerResultant(IExpr a, IExpr b, IExpr x) {
+      VariablesSet symbols = new VariablesSet(a);
+      symbols.addVarList(b);
+      IAST symbolList = symbols.getVarList();
+      if (symbolList.argSize() < 2 || !symbolList.forAll(y -> y.isSymbol())) {
+        return F.NIL;
+      }
+      // the main variable of the recursive polynomials is the last one
+      IASTAppendable vars = F.ListAlloc(symbolList.size() + 1);
+      symbolList.forEach(y -> {
+        if (!y.equals(x)) {
+          vars.append(y);
+        }
+      });
+      vars.append(x);
+      try {
+        JASConvert<edu.jas.arith.BigInteger> jas =
+            new JASConvert<edu.jas.arith.BigInteger>(vars, edu.jas.arith.BigInteger.ZERO);
+        GenPolynomial<edu.jas.arith.BigInteger> p1 = jas.expr2JAS(a, false);
+        GenPolynomial<edu.jas.arith.BigInteger> p2 = p1 == null ? null : jas.expr2JAS(b, false);
+        if (p2 == null) {
+          return F.NIL;
+        }
+        IExpr resultant = jas.integerPoly2Expr(
+            GCDFactory.getImplementation(edu.jas.arith.BigInteger.ZERO).resultant(p1, p2));
+        return resultant.isFree(x) ? resultant : F.NIL;
+      } catch (ClassCastException | JASConversionException e) {
+        return F.NIL;
+      }
+    }
+
     /** Use JAS to compute the resultant. */
     private static IExpr jasResultant(IExpr a, IExpr b, IExpr x, EvalEngine engine) {
+      IExpr integerResultant = integerResultant(a, b, x);
+      if (integerResultant.isPresent()) {
+        return integerResultant;
+      }
       VariablesSet eVar = new VariablesSet();
       eVar.addVarList(x);
 
@@ -4819,7 +4936,10 @@ public class PolynomialFunctions {
 
         GreatestCommonDivisor<IExpr> factory = GCDFactory.getImplementation(ExprRingFactory.CONST);
         p1 = factory.resultant(p1, p2);
-        return jas.exprPoly2Expr(p1);
+        // The subresultant algorithm divides by the coefficients it accumulated on the way, and
+        // over a ring of symbolic coefficients those divisions stay unevaluated - `Cancel`
+        // reduces the quotient back to the polynomial the resultant always is.
+        return EvalEngine.get().evaluate(F.Cancel(F.Together(jas.exprPoly2Expr(p1))));
       } catch (RuntimeException rex) {
         Errors.rethrowsInterruptException(rex);
         Errors.printMessage(S.Resultant, rex);
@@ -4853,17 +4973,13 @@ public class PolynomialFunctions {
         try {
           IExpr resultant = resultant(a, b, x, engine);
           if (resultant.isPresent()) {
-            // The subresultant algorithm divides by the coefficients it accumulated on the way, and
-            // over a ring of symbolic coefficients those divisions stay unevaluated - `Cancel`
-            // reduces the quotient back to the polynomial the resultant always is.
-            IExpr normalized = F.Cancel(F.Together(resultant));
             if (modulus.isZero()) {
-              return normalized;
+              return resultant;
             }
             // The resultant is the determinant of the Sylvester matrix, so it is a polynomial in
             // the coefficients of `a` and `b`. Reducing that polynomial modulo `p` gives the same
             // value as evaluating the determinant over `Z/pZ`.
-            return Algebra.expandModReduce(engine.evaluate(normalized), (IInteger) modulus, engine);
+            return Algebra.expandModReduce(engine.evaluate(resultant), (IInteger) modulus, engine);
           }
         } catch (RuntimeException ex) {
           Errors.rethrowsInterruptException(ex);
@@ -4883,9 +4999,6 @@ public class PolynomialFunctions {
       IExpr aExp = S.Exponent.ofNIL(engine, a, x);
       IExpr bExp = S.Exponent.ofNIL(engine, b, x);
       if (aExp.isPresent() && bExp.isPresent()) {
-        // if (b.isFree(x)) {
-        // return F.Power(b, aExp);
-        // }
         if (S.Less.ofQ(engine, aExp, bExp)) {
           IExpr resultant = resultant(b, a, x, engine);
           if (resultant.isNIL()) {
@@ -4897,6 +5010,9 @@ public class PolynomialFunctions {
           return engine.evaluate(F.Times(F.Power(F.CN1, abExp), resultant));
         }
 
+        if (b.isFree(x)) {
+          return engine.evaluate(F.Power(b, aExp));
+        }
         IExpr r = jasResultant(a, b, x, engine);
         if (r.isPresent()) {
           return r;

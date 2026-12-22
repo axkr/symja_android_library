@@ -5080,11 +5080,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // -Sin(a - Pi/10), -Sin(a - Pi/30), -Sin(a + Pi/30), -Sin(a + Pi/10),
     // -Sin(a + Pi/6)}
     check("Table(Cos(a+i/15*Pi),{i,-10,10})", //
-        "{-Cos(a+Pi/3),-Cos(a+2/5*Pi),-Cos(a+7/15*Pi),Sin(a+Pi/30),Sin(a+Pi/10),Sin(a+Pi/\n"
-            + "6),Sin(a+7/30*Pi),Sin(a+3/10*Pi),Sin(a+11/30*Pi),Sin(a+13/30*Pi),Cos(a),Cos(a+Pi/\n"
-            + "15),Cos(a+2/15*Pi),Cos(a+Pi/5),Cos(a+4/15*Pi),Cos(a+Pi/3),Cos(a+2/5*Pi),Cos(a+7/\n"
-            + "15*Pi),-Sin(a+Pi/30),-Sin(a+Pi/10),-Sin(a+Pi/6)}");
-
+        "{-Sin(-a+Pi/6),-Sin(-a+Pi/10),-Sin(-a+Pi/30),Sin(a+Pi/30),Sin(a+Pi/10),Sin(a+Pi/\n"
+            + "6),Sin(a+7/30*Pi),Cos(-a+Pi/5),Cos(-a+2/15*Pi),Cos(-a+Pi/15),Cos(a),Cos(a+Pi/15),Cos(a+\n"
+            + "2/15*Pi),Cos(a+Pi/5),Sin(-a+7/30*Pi),Sin(-a+Pi/6),Sin(-a+Pi/10),Sin(-a+Pi/30),-Sin(a+Pi/\n"
+            + "30),-Sin(a+Pi/10),-Sin(a+Pi/6)}");
     check("Cos(1.20000000000000000000000)", //
         "0.362357754476673577638373");
 
@@ -5109,13 +5108,13 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Cos(5/8*Pi+2*x)", //
         "-Sin(Pi/8+2*x)");
     check("Cos(3/4*Pi+2*x)", //
-        "-Sin(Pi/4+2*x)");
+        "-Cos(Pi/4-2*x)");
     check("Cos(Pi/4 - r/2 - s + x)", //
-        "Sin(Pi/4+r/2+s-x)");
+        "Cos(Pi/4-r/2-s+x)");
     check("Cos(I*x)-I*Sin(I*x)", //
         "Cosh(x)+Sinh(x)");
     check("Cos(3/4*Pi+x)", //
-        "-Sin(Pi/4+x)"); // -Cos(Pi/4-x)
+        "-Cos(Pi/4-x)");
     check("Cos(-3/4*Pi+x)", //
         "-Cos(Pi/4+x)");
     check("Cos(e - Pi/2 + f*x)", //
@@ -5519,7 +5518,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Csc(5/7*Pi+x)", //
         "Sec(3/14*Pi+x)");
     check("Csc(3/4*Pi+x)", //
-        "Sec(Pi/4+x)");
+        "Csc(Pi/4-x)");
 
     check("Csc(e - Pi/2 + f*x)", //
         "-Sec(e+f*x)");
@@ -20225,8 +20224,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Reduce(y^6-3*y^2*z+z^3==0,{z,y},Reals)", //
         "(z<0&&(y==Root(#1^6-3*#1^2*z+z^3&,1,0)||y==Root(#1^6-3*#1^2*z+z^3&,2,0)))||(z==0&&y==\n0)||(0<z<2^(2/3)&&(y==Root(#1^6-3*#1^2*z+z^3&,1,0)||y==Root(#1^6-3*#1^2*z+z^3&,2,\n0)||y==Root(#1^6-3*#1^2*z+z^3&,3,0)||y==Root(#1^6-3*#1^2*z+z^3&,4,0)))||(z==2^(2/\n3)&&(y==-2^(1/6)||y==2^(1/6)))");
     // the projection has the critical points of the fibre polynomial in Im(x)
+    // at Re(x)==3^(1/5)/2 the discriminant vanishes and Im(x)^2==5/3*Re(x)^2 is a double root
     check("Reduce(Im(x^6+x)==0,x)", //
-        "(Re(x)<-1/6^(1/5)&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(\n2)))||Im(x)==-Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==\n0||Im(x)==Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(-1/6^(1/5)<=Re(x)<0&&(Im(x)==-Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(0<=Re(x)<=3^(1/5)/2&&Im(x)==0)||(Re(x)>\n3^(1/5)/2&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==-Sqrt(\n5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^\n5)/Re(x))/(3*Sqrt(2)))))");
+        "(Re(x)<-1/6^(1/5)&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(\n2)))||Im(x)==-Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==\n0||Im(x)==Sqrt(5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(-1/6^(1/5)<=Re(x)<0&&(Im(x)==-Sqrt(\n5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))))||(0<=Re(x)<3^(1/5)/2&&Im(x)==0)||((Im(x)==-Sqrt(\n5)/(2*3^(3/10))||Im(x)==0||Im(x)==Sqrt(5)/(2*3^(3/10)))&&Re(x)==3^(1/5)/2)||(Re(x)>\n3^(1/5)/2&&(Im(x)==-Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==-Sqrt(\n5/3*Re(x)^2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==0||Im(x)==Sqrt(5/3*Re(x)^\n2-Sqrt((-3+32*Re(x)^5)/Re(x))/(3*Sqrt(2)))||Im(x)==Sqrt(5/3*Re(x)^2+Sqrt((-3+32*Re(x)^\n5)/Re(x))/(3*Sqrt(2)))))");
   }
 
   @Tag(TestTags.SLOW)
@@ -40851,11 +40851,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("-Sec(Pi/4-x)", //
         "-Sec(Pi/4-x)");
     check("-Sec(Pi/3-x)", //
-        "-Sec(Pi/3-x)");
+        "-Csc(Pi/6+x)");
     check("Sec(5/7*Pi+x)", //
         "-Csc(3/14*Pi+x)");
     check("Sec(3/4*Pi+x)", //
-        "-Csc(Pi/4+x)");
+        "-Sec(Pi/4-x)");
     check("Sec(-3/4*Pi+x)", //
         "-Sec(Pi/4+x)");
 
@@ -40898,7 +40898,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Sec(z+42*a*Pi)", //
         "Sec(42*a*Pi+z)");
     check("Sec(z+4/3*Pi)", //
-        "-Sec(Pi/3+z)");
+        "-Csc(Pi/6-z)");
     check("Sec(Sqrt(x^2))", //
         "Sec(x)");
   }
@@ -41740,11 +41740,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Sin(-37/3*Pi+x)", //
         "-Cos(Pi/6+x)");
     check("Sin(83/7*Pi+x)", //
-        "-Cos(5/14*Pi+x)");
+        "-Sin(Pi/7-x)");
     check("Refine(Sin(x+k*Pi), Element(k, Integers))", //
         "(-1)^k*Sin(x)");
     check("Sin(3/4*Pi+x)", //
-        "Cos(Pi/4+x)");
+        "Sin(Pi/4-x)");
     check("Sin(5/7*Pi+x)", //
         "Cos(3/14*Pi+x)");
     check("Sin(-3/4*Pi+x)", //
@@ -41805,7 +41805,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Sin(z+1/2*Pi)", //
         "Cos(z)");
     check("Sin(z+1/3*Pi)", //
-        "Sin(Pi/3+z)");
+        "Cos(Pi/6-z)");
     check("Sin(Pi)", //
         "0");
     check("Sin(z+Pi)", //
@@ -42464,10 +42464,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // check("TimeConstrained(SquaresR({3},2147483647),3)", //
     // "");
 
-    // message: $RecursionLimit: Recursion depth of 512 exceeded during evaluation of
-    // SquaresR(2147483647,11).
     check("SquaresR(2147483647,11)", //
-        "Hold(SquaresR(2147483647,11))");
+        "2298278965751262910421688039641371463612312740326310485359121328955707453602788\\\n"
+            + "96047992936574484136");
 
     check("Table(SquaresR(2, n), {n, 100})", //
         "{4,4,0,4,8,0,0,4,4,8,0,0,8,0,0,4,8,4,0,8,0,0,0,0,12,8,0,0,8,0,0,4,0,8,0,4,8,0,0,\n" //
@@ -43955,7 +43954,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Tan(z+42*a*Pi)", //
         "Tan(42*a*Pi+z)");
     check("Tan(z+4/3*Pi)", //
-        "Tan(Pi/3+z)");
+        "Cot(Pi/6-z)");
   }
 
   @Test

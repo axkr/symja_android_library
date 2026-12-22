@@ -1206,6 +1206,17 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     if (linear[1].isZero()) {
       return null;
     }
+    if (head.isPresent() && linear[1].isNegativeResult()
+        && InverseFunctionExpander.isPeriodicFunction(((IBuiltInSymbol) head).ordinal())) {
+      // Sin(Pi/4-x) as -Sin(x-Pi/4), so that the families are x == x0+2*Pi*C(1)
+      EvalEngine engine = EvalEngine.get();
+      if (!InverseFunctionExpander.isEvenPeriodicFunction(((IBuiltInSymbol) head).ordinal())) {
+        amplitude = engine.evaluate(F.Negate(amplitude));
+      }
+      return new PeriodicTerm(amplitude, head, base,
+          engine.evaluate(F.Expand(F.Negate(linear[0]))), engine.evaluate(F.Negate(linear[1])),
+          rest);
+    }
     return new PeriodicTerm(amplitude, head, base, linear[0], linear[1], rest);
   }
 
@@ -4491,6 +4502,15 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     IExpr phi = engine.evaluate(F.ArcTan(sinCoefficient, cosCoefficient));
     if (!r.isFree(variable) || !phi.isFree(variable) || phi.isIndeterminate()) {
       return F.NIL;
+    }
+    IExpr turns = engine.evaluate(F.Divide(phi, S.Pi));
+    if (turns.isRational() && turns.isNegative()) {
+      // R*Sin(u+phi) == -R*Cos(u+phi+Pi/2), not evaluated to the normal form of the shift: the
+      // zeros are u == -phi-Pi and u == -phi
+      return F.Plus(
+          F.Times(engine.evaluate(F.Negate(r)),
+              F.Cos(engine.evaluate(F.Plus(argument, phi, F.CPiHalf)))),
+          engine.evaluate(rest.oneIdentity0()));
     }
     return engine.evaluate(F.Plus(F.Times(r, F.Sin(F.Plus(argument, phi))), rest.oneIdentity0()));
   }

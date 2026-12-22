@@ -1605,15 +1605,37 @@ public final class ClosedFormDistributions {
       IExpr k = p[2];
       IExpr coefficient = F.Divide(F.Factorial(n),
           F.Times(F.Factorial(F.Plus(k, F.CN1)), F.Factorial(F.Subtract(n, k))));
-      return F.Times(coefficient, F.Power(F.CDF(p[0], t), F.Plus(k, F.CN1)),
-          F.Power(F.Subtract(F.C1, F.CDF(p[0], t)), F.Subtract(n, k)), F.PDF(p[0], t));
+      // the power 0 is 1, also where the probability is 0
+      IExpr below = k.isOne() ? F.C1 : F.Power(F.CDF(p[0], t), F.Plus(k, F.CN1));
+      IExpr above = n.equals(k) ? F.C1
+          : F.Power(F.Subtract(F.C1, F.CDF(p[0], t)), F.Subtract(n, k));
+      return F.Times(coefficient, below, above, F.PDF(p[0], t));
+    }
+
+    /**
+     * The density of the order statistic of a mixed distribution at a number <code>x</code>.
+     *
+     * @return {@link F#NIL} if <code>x</code> is a value with a probability of its own
+     */
+    private static @AllowNIL IExpr mixedDensity(IExpr[] p, IExpr x, EvalEngine engine) {
+      if (!x.isNumericFunction(true)) {
+        return F.NIL;
+      }
+      IExpr below = ICDF.below(p[0], x, engine);
+      return below.isPresent()
+          && engine.evaluate(F.Subtract(F.CDF(p[0], x), below)).isPossibleZero(true)
+              ? density(p, x)
+              : F.NIL;
     }
 
     @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
       IExpr[] p = parts(dist);
-      if (p == null || kind(dist) == MIXED) {
+      if (p == null) {
         return F.NIL;
+      }
+      if (kind(dist) == MIXED) {
+        return x.isList() ? ((IAST) x).map(v -> F.PDF(dist, v)) : mixedDensity(p, x, engine);
       }
       if (p[0].isDiscreteDistribution()) {
         // the step of the CDF is only a probability at an integer

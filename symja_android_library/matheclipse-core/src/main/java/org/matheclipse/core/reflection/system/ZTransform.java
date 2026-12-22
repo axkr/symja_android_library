@@ -1,8 +1,10 @@
 package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -19,6 +21,9 @@ import org.matheclipse.core.interfaces.ISymbol;
  * </pre>
  */
 public class ZTransform extends AbstractFunctionEvaluator {
+
+  /** The number of terms which are subtracted from a transform at most. */
+  private static final int MAX_INITIAL_TERMS = 20;
 
   public ZTransform() {}
 
@@ -46,6 +51,10 @@ public class ZTransform extends AbstractFunctionEvaluator {
     if (expr.isAST(S.UnitStep, 2) && expr.first().equals(n)) {
       // UnitStep(n) == 1 for n >= 0, so ZTransform(UnitStep(n), n, z) == ZTransform(1, n, z)
       return engine.evaluate(F.Divide(z, F.Subtract(z, F.C1)));
+    }
+    if (isStepPower(expr)) {
+      // 0^k == 0 and 1^k == 1
+      return engine.evaluate(F.ZTransform(expr.base(), n, z));
     }
     if (expr.isPlus()) {
       IExpr mapped = ((IAST) expr).mapThread(F.ZTransform(F.Slot1, n, z), 1);
@@ -93,7 +102,7 @@ public class ZTransform extends AbstractFunctionEvaluator {
     // ==============================================================================
     // Time Shift Property - ZTransform(f(n + k)) and ZTransform(f(n - k))
     // Evaluates to: z^k * ZTransform(f(n)) - sum_{i=0}^{k-1} z^{k-i} * f(i) (for k > 0)
-    // Evaluates to: z^k * ZTransform(f(n)) (for k < 0 causal)
+    // Evaluates to: z^k * ZTransform(f(n)) + sum_{i=0}^{-k-1} z^(-i) * f(i+k) (for k < 0)
     // ==============================================================================
     if (expr.isAST1()) {
       IAST function = (IAST) expr;
@@ -130,9 +139,12 @@ public class ZTransform extends AbstractFunctionEvaluator {
               sum.append(F.Times(F.Power(z, F.ZZ(k)), F.ZTransform(fn, n, z)));
               return engine.evaluate(sum);
             } else if (k < 0) {
-              // Causal negative shift: ZTransform(f(n - m)) = z^(-m) ZTransform(f(n))
-              IExpr fn = function.setAtCopy(1, n);
-              return engine.evaluate(F.Times(F.Power(z, F.ZZ(k)), F.ZTransform(fn, n, z)));
+              IExpr initial = partialSum(function, n, z, -k, engine);
+              if (initial.isPresent()) {
+                IExpr fn = function.setAtCopy(1, n);
+                return engine.evaluate(F.Plus(initial,
+                    F.Times(F.Power(z, F.ZZ(k)), F.ZTransform(fn, n, z))));
+              }
             }
           }
         }
@@ -255,6 +267,27 @@ public class ZTransform extends AbstractFunctionEvaluator {
     }
   }
 
+  /**
+   * <code>Sum(f*z^(-n), {n, 0, m-1})</code>
+   *
+   * @return {@link F#NIL} if a value of <code>f</code> isn't finite
+   */
+  private static @AllowNIL IExpr partialSum(IExpr f, IExpr n, IExpr z, int m, EvalEngine engine) {
+    if (m > Config.MAX_AST_SIZE) {
+      ASTElementLimitExceeded.throwIt(m);
+    }
+    IASTAppendable sum = F.PlusAlloc(m);
+    for (int i = 0; i < m; i++) {
+      engine.checkTimeLimit();
+      IExpr value = engine.evaluate(F.subst(f, n, F.ZZ(i)));
+      if (value.isIndeterminate() || value.isDirectedInfinity()) {
+        return F.NIL;
+      }
+      sum.append(F.Times(value, F.Power(z, F.ZZ(-i))));
+    }
+    return engine.evaluate(sum);
+  }
+
   private IExpr times(EvalEngine engine, IAST timesAST, IExpr n, IExpr z) {
     IASTAppendable constantArgs = F.TimesAlloc();
     IASTAppendable nArgs = F.TimesAlloc();
@@ -309,6 +342,11 @@ public class ZTransform extends AbstractFunctionEvaluator {
       return polynomialTransform(engine, kExponent, f_n, n, z);
     }
 
+    IExpr delayed = delayedTransform(engine, timesAST, n, z);
+    if (delayed.isPresent()) {
+      return delayed;
+    }
+
     // Expand polynomials multiplied by functions (e.g., (1+n)^2 * f(n))
     // So ZTransformRules.m can properly match n^2 * f(n) and calculate the derivatives
     if (!timesAST.isExpanded()) {
@@ -320,6 +358,68 @@ public class ZTransform extends AbstractFunctionEvaluator {
       return engine.evaluate(F.ZTransform(expanded, n, z));
     }
     return F.NIL;
+  }
+
+  /** Whether the transform is evaluated and has neither a special function nor a sum. */
+  private static boolean isElementary(IExpr transform) {
+    return transform.isFree(x -> x.isAST(S.ZTransform) || x.isAST(S.Sum) || x.isAST(S.Gamma)
+        || x.isAST(S.HurwitzLerchPhi) || x.isAST(S.LerchPhi) || x.isAST(S.PolyLog)
+        || x.isAST(S.Hypergeometric1F1) || x.isAST(S.Hypergeometric2F1)
+        || x.isAST(S.HypergeometricPFQ), true);
+  }
+
+  /** <code>UnitStep(x)^k</code> for a positive integer <code>k</code>, which is the step itself. */
+  private static boolean isStepPower(IExpr expr) {
+    return expr.isPower() && expr.base().isAST(S.UnitStep, 2) && expr.exponent().isInteger()
+        && expr.exponent().isPositive();
+  }
+
+  /**
+   * The transform of a product with a factor <code>UnitStep(n-m)</code>, for an integer
+   * <code>m</code>: <code>ZTransform(f(n)*UnitStep(n-m), n, z) == z^(-m)*ZTransform(f(n+m), n, z)
+   * </code>. A step at <code>m &lt;= 0</code> is 1 for all <code>n &gt;= 0</code>.
+   */
+  private static @AllowNIL IExpr delayedTransform(EvalEngine engine, IAST timesAST, IExpr n,
+      IExpr z) {
+    int m = Config.INVALID_INT;
+    IASTAppendable rest = F.TimesAlloc(timesAST.argSize());
+    for (int i = 1; i < timesAST.size(); i++) {
+      IExpr factor = timesAST.get(i);
+      IExpr step = isStepPower(factor) ? factor.base() : factor;
+      if (step.isAST(S.UnitStep, 2)) {
+        IExpr offset = engine.evaluate(F.Subtract(n, step.first()));
+        int start = offset.isInteger() ? offset.toIntDefault() : Config.INVALID_INT;
+        if (F.isPresent(start)) {
+          // the last step decides
+          m = Math.max(m, Math.max(start, 0));
+          continue;
+        }
+      }
+      rest.append(factor);
+    }
+    if (F.isNotPresent(m)) {
+      return F.NIL;
+    }
+    IExpr f = rest.oneIdentity1();
+    if (m == 0) {
+      return engine.evaluate(F.ZTransform(f, n, z));
+    }
+    IExpr delay = F.Power(z, F.ZZ(-m));
+    IExpr transform =
+        engine.evaluate(F.ZTransform(engine.evaluate(F.subst(f, n, F.Plus(n, F.ZZ(m)))), n, z));
+    if (m <= MAX_INITIAL_TERMS && !isElementary(transform)) {
+      // the full transform without its first terms, like E^(1/z)-1-1/z for UnitStep(n-2)/n!
+      IExpr full = engine.evaluate(F.ZTransform(f, n, z));
+      if (isElementary(full)) {
+        IExpr initial = partialSum(f, n, z, m, engine);
+        if (initial.isPresent()) {
+          return engine.evaluate(F.Subtract(full, initial));
+        }
+      }
+    }
+    return engine.evaluate(transform.isPlus() //
+        ? ((IAST) transform).map(term -> F.Times(delay, term))
+        : F.Times(delay, transform));
   }
 
   /**
