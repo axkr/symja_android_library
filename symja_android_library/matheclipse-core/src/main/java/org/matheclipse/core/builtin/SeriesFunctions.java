@@ -1718,6 +1718,11 @@ public class SeriesFunctions {
         // the product of the series of the factors over a range isn't the series of the product
         return F.NIL;
       }
+      if (currentExpr.isAST(S.Root) || currentExpr.isAST(S.Function)) {
+        // the arguments of a pure function have no series, and the numbering of the roots of a
+        // polynomial changes where its degree does
+        return F.NIL;
+      }
       if (currentExpr.isAST(S.Sum, 3) && iterator.isList3()
           && IndexedSumSeries.hasIndexedPower((IAST) currentExpr, x,
               Math.max(iterator.arg3().toIntDefault(), 0), 0, engine)) {

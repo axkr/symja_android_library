@@ -3513,6 +3513,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
       }
     }
     if (from.isOne()) {
+      boolean[] divergentPrimes = new boolean[1];
+      IExpr primeZeta = primeZetaSeries(expr, var, divergentPrimes, engine);
+      if (primeZeta.isPresent()) {
+        return primeZeta;
+      }
+      if (divergentPrimes[0]) {
+        return Errors.printMessage(S.Sum, "div", F.List(), engine);
+      }
       // an arithmetic function over n^s: its Dirichlet generating function
       IExpr dirichlet = dirichletSeries(expr, var, engine);
       if (dirichlet.isPresent()) {
@@ -3708,6 +3716,37 @@ public class Sum extends ListFunctions.Table implements SumRules {
         millis);
     return ratio.isPresent() && (ratio.isInfinity()
         || (ratio.isRealResult() && engine.evalTrue(F.Greater(ratio, F.C1))));
+  }
+
+  /**
+   * <code>Sum(c/Prime(k)^s, {k, 1, Infinity})</code> as <code>c*PrimeZetaP(s)</code>, for a number
+   * <code>s</code> with <code>Re(s) &gt; 1</code> or a symbolic <code>s</code>.
+   *
+   * @param divergent <code>divergent[0]</code> is set to <code>true</code> for a real number
+   *        <code>s &lt;= 1</code>
+   * @return {@link F#NIL} if the summand doesn't have this form or the series doesn't converge
+   */
+  private static @AllowNIL IExpr primeZetaSeries(IExpr expr, ISymbol k, boolean[] divergent,
+      EvalEngine engine) {
+    IAST factors = expr.isTimes() ? (IAST) expr : F.List(expr);
+    IASTAppendable constant = F.TimesAlloc(factors.argSize());
+    IExpr s = F.NIL;
+    for (IExpr factor : factors) {
+      if (factor.isFree(k, true)) {
+        constant.append(factor);
+      } else if (s.isNIL() && factor.isPower() && factor.base().isAST(S.Prime, 2)
+          && factor.base().first().equals(k) && factor.exponent().isFree(k, true)) {
+        s = engine.evaluate(F.Negate(factor.exponent()));
+      } else {
+        return F.NIL;
+      }
+    }
+    if (s.isNIL() || (s.isNumber() ? !engine.evalTrue(F.Greater(F.Re(s), F.C1))
+        : engine.evalQuiet(F.Greater(F.Re(s), F.C1)).isFalse())) {
+      divergent[0] = s.isPresent() && s.isReal() && !constant.oneIdentity1().isZero();
+      return F.NIL;
+    }
+    return engine.evaluate(F.Times(constant.oneIdentity1(), F.unaryAST1(S.PrimeZetaP, s)));
   }
 
   /**

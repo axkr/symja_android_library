@@ -11170,7 +11170,34 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1/(1-x)^2");
     check("FindGeneratingFunction({1, 2, 4, 8, 17, 35, 72, 149}, x)", //
         "FindGeneratingFunction({1,2,4,8,17,35,72,149},x)");
+  }
 
+  @Test
+  public void testFindGeneratingFunctionAlgebraic() {
+    // CatalanNumber(k)*2^k
+    check("FindGeneratingFunction({1, 2, 8, 40, 224, 1344, 8448, 54912}, x)", //
+        "2/(1+Sqrt(1-8*x))");
+    // Binomial(2*k, k)*3^k
+    check("FindGeneratingFunction({1, 6, 54, 540, 5670, 61236, 673596}, x)", //
+        "1/Sqrt(1-12*x)");
+    // large Schroeder numbers
+    check("FindGeneratingFunction({1, 2, 6, 22, 90, 394, 1806, 8558}, x)", //
+        "(1-x-Sqrt(1-6*x+x^2))/(2*x)");
+    // Motzkin numbers
+    check("FindGeneratingFunction({1, 1, 2, 4, 9, 21, 51, 127, 323, 835}, x)", //
+        "(1-x-Sqrt(1-2*x-3*x^2))/(2*x^2)");
+    check("FindGeneratingFunction({1, -1, -1/2, -1/2, -5/8, -7/8, -21/16}, x)", //
+        "Sqrt(1-2*x)");
+    // not algebraic, or not confirmed by enough terms
+    check("FindGeneratingFunction({1, 1, 2, 6, 24, 120, 720, 5040, 40320}, x)", //
+        "FindGeneratingFunction({1,1,2,6,24,120,720,5040,40320},x)");
+    check("FindGeneratingFunction({1, 1, 2, 5, 15}, x)", //
+        "FindGeneratingFunction({1,1,2,5,15},x)");
+    // the vanishing coefficients of x*f(x)^2-f(x)+1 replace the confirming terms
+    check("FindGeneratingFunction({1, 1, 2, 5, 14}, x)", //
+        "2/(1+Sqrt(1-4*x))");
+    check("FindGeneratingFunction({1, 1, 2, 5, 14, 42}, x)", //
+        "2/(1+Sqrt(1-4*x))");
   }
 
   @Test

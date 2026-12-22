@@ -6946,6 +6946,22 @@ public abstract class AbstractAST implements IASTMutable, Cloneable {
     this.fEvalEpoch = epoch;
   }
 
+  /**
+   * The symbols in this list and its parts which can get a value, as the evaluation loop found them
+   * when it last passed over a large list. Only valid while the stamp {@link #getEvalEpoch()} says
+   * so, which every change of the list clears.
+   *
+   * @return <code>null</code> if this class doesn't remember them
+   */
+  public ISymbol[] getStampedVariables() {
+    return null;
+  }
+
+  /** @see #getStampedVariables() */
+  public void setStampedVariables(ISymbol[] variables) {
+    // only the classes for large lists remember their variables
+  }
+
   /** {@inheritDoc} */
   @Override
   public final void setEvalFlagBits(final int i) {

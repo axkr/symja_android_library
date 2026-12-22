@@ -409,4 +409,26 @@ public class IndexedProductSeriesTest extends ExprEvaluatorTestCase {
     check("Series(Cos(Sum((k+1)!*x^k,{k,1,Infinity})),{x,0,3})", //
         "1-2*x^2-12*x^3+O(x)^4");
   }
+
+  /** The exponents are functions of the index which increase with every step. */
+  @Test
+  public void testIncreasingExponents() {
+    check("Series(Product(1+x^Fibonacci(2*k),{k,1,Infinity}),{x,0,12})", //
+        "1+x+x^3+x^4+x^8+x^9+x^11+x^12+O(x)^13");
+    check("Normal(Series(Product(1/(1-x^Fibonacci(k+1)),{k,1,Infinity}),{x,0,30}))"
+        + "-Normal(Series(Product(1/(1-x^Fibonacci(k+1)),{k,1,8}),{x,0,30}))", //
+        "0");
+    check("SeriesCoefficient(Product(1/(1-x^Prime(k)),{k,1,Infinity}),{x,0,25})"
+        + "==Length(IntegerPartitions(25,All,Prime(Range(9))))", //
+        "True");
+    check("Series(Sum(x^(k!+k),{k,1,Infinity}),{x,0,30})", //
+        "x^2+x^4+x^9+x^28+O(x)^31");
+    check("Series(Sum((-1)^k*x^LucasL(k),{k,0,Infinity}),{x,0,20})", //
+        "-x+x^2+x^3-x^4+x^7-x^11+x^18+O(x)^21");
+    check("Series(Sum(x^CatalanNumber(k),{k,2,Infinity}),{x,0,45})", //
+        "x^2+x^5+x^14+x^42+O(x)^46");
+    // the exponent stays bounded
+    check("Series(Sum(x^Mod(k,3),{k,1,Infinity}),{x,0,5})", //
+        "Series(Sum(x^Mod(k,3),{k,1,Infinity}),{x,0,5})");
+  }
 }

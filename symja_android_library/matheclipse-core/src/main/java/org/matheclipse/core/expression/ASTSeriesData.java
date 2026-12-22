@@ -2408,6 +2408,19 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
     // Only support arguments that are linear in x with slope 1 (i.e. arg == x + const), so the
     // local variable (arg - u0) coincides with the SeriesData basis (x - x0).
     IExpr[] lin = arg.linear(x);
+    if (lin != null && lin[1].isNegativeResult()
+        && (headExpr == S.ArcSin || headExpr == S.ArcCos)) {
+      // ArcSin(u) == -ArcSin(-u) and ArcCos(u) == Pi - ArcCos(-u)
+      IExpr series = arcBranchSeries(
+          F.unaryAST1(headExpr, engine.evaluate(F.Negate(arg))), x, x0, n, engine);
+      if (series.isNIL()) {
+        return F.NIL;
+      }
+      return headExpr == S.ArcSin ? F.Negate(series) : F.Subtract(S.Pi, series);
+    }
+    if (lin != null && !lin[1].isOne() && lin[1].isPositiveResult()) {
+      return scaledArcBranchSeries(headExpr, arg, lin[1], x, x0, n, engine);
+    }
     if (lin == null || !lin[1].isOne()) {
       return F.NIL;
     }
@@ -2445,6 +2458,37 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
       default:
         return F.NIL;
     }
+  }
+
+  /**
+   * The branch expansion for the argument <code>arg == u0 + slope*(x-x0)</code> with a positive
+   * <code>slope</code>: the one of <code>u0 + t</code> at <code>t == 0</code>, with
+   * <code>t^(i/d) == slope^(i/d)*(x-x0)^(i/d)</code>.
+   *
+   * @return {@link F#NIL} if there is no such expansion or if it has a logarithm
+   */
+  private static @AllowNIL IExpr scaledArcBranchSeries(IExpr head, IExpr arg, IExpr slope, IExpr x,
+      IExpr x0, int n, EvalEngine engine) {
+    final ISymbol t = F.Dummy("t");
+    final IExpr u0 = engine.evaluate(F.subst(arg, x, x0));
+    IExpr series =
+        arcBranchSeries(F.unaryAST1(head, engine.evaluate(F.Plus(u0, t))), t, F.C0, n, engine);
+    if (!(series instanceof ASTSeriesData)) {
+      return F.NIL;
+    }
+    final ASTSeriesData unscaled = (ASTSeriesData) series;
+    final int denominator = unscaled.puiseuxDenominator();
+    final IExpr scaled = engine.evaluate(F.Times(slope, F.Subtract(x, x0)));
+    ASTSeriesData result = new ASTSeriesData(x, x0, unscaled.minExponent(),
+        unscaled.truncateOrder(), denominator);
+    for (int i = unscaled.minExponent(); i < unscaled.truncateOrder(); i++) {
+      IExpr coefficient = unscaled.coefficient(i);
+      if (!coefficient.isZero()) {
+        result.setCoeff(i, engine.evaluate(
+            F.Times(F.subst(coefficient, t, scaled), F.Power(slope, F.QQ(i, denominator)))));
+      }
+    }
+    return result;
   }
 
   /**

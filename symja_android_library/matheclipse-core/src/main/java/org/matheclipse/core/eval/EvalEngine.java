@@ -58,6 +58,7 @@ import org.matheclipse.core.eval.interfaces.ISetValueEvaluator;
 import org.matheclipse.core.eval.steps.StepLevel;
 import org.matheclipse.core.eval.util.AwtSupport;
 import org.matheclipse.core.eval.util.IAssumptions;
+import org.matheclipse.core.expression.AbstractAST;
 import org.matheclipse.core.expression.ASTRealMatrix;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.expression.ASTRealVector;
@@ -265,11 +266,11 @@ public class EvalEngine implements Serializable {
 
   /**
    * A fixed point stamp is the epoch shifted left by this, with the numeric modes in which the
-   * expression is a fixed point in the low bits. The numeric mode belongs to one engine, the epoch
-   * to all of them, so the mode is recorded in the stamp instead of moving the epoch whenever an
-   * engine switches it.
+   * expression is a fixed point and {@link #STAMP_VARIABLES_KNOWN} in the low bits. The numeric
+   * mode belongs to one engine, the epoch to all of them, so the mode is recorded in the stamp
+   * instead of moving the epoch whenever an engine switches it.
    */
-  private static final int STAMP_EPOCH_SHIFT = 2;
+  private static final int STAMP_EPOCH_SHIFT = 3;
 
   /**
    * The bindings for which the condition of a rule (keyed by its right-hand side) failed during the
@@ -317,6 +318,49 @@ public class EvalEngine implements Serializable {
   private static final long STAMP_SYMBOLIC_MODE = 1L;
 
   private static final long STAMP_NUMERIC_MODE = 2L;
+
+  /**
+   * {@link AbstractAST#getStampedVariables()} are the variables of the expression. The bit is part
+   * of the stamp because every change of the expression clears the stamp.
+   */
+  private static final long STAMP_VARIABLES_KNOWN = 4L;
+
+  /** The smallest list which remembers its variables. */
+  private static final int MIN_STAMPED_VARIABLES_SIZE = 16;
+
+  /** The most variables a list remembers. */
+  private static final int MAX_STAMPED_VARIABLES = 16;
+
+  /** The variables found in an expression, up to {@link #MAX_STAMPED_VARIABLES}. */
+  private static final class VariableCollector {
+    private final ISymbol[] variables = new ISymbol[MAX_STAMPED_VARIABLES];
+
+    private int size = 0;
+
+    private boolean overflow = false;
+
+    private void add(final ISymbol symbol) {
+      if (overflow) {
+        return;
+      }
+      for (int i = 0; i < size; i++) {
+        if (variables[i] == symbol) {
+          return;
+        }
+      }
+      if (size == MAX_STAMPED_VARIABLES) {
+        overflow = true;
+      } else {
+        variables[size++] = symbol;
+      }
+    }
+
+    private void addAll(final ISymbol[] symbols) {
+      for (ISymbol symbol : symbols) {
+        add(symbol);
+      }
+    }
+  }
 
   public static class OptionsResult {
     public IAST result;
@@ -4289,11 +4333,12 @@ public class EvalEngine implements Serializable {
       // Only new values of variables since the stamp? Then only an expression which contains one
       // of them can evaluate differently. Reading a list of rules held in a variable after a loop
       // counter or a Module local changed used to evaluate every rule again.
-      if (stampEpoch < HARD_EPOCH.get() || !valuesUnchangedSince(ast, stampEpoch)) {
+      if (stampEpoch < HARD_EPOCH.get() || !valuesUnchangedSince(ast, stampEpoch, null)) {
         return false;
       }
       ast.setEvalEpoch((epoch << STAMP_EPOCH_SHIFT)
-          | (stamp & (STAMP_NUMERIC_MODE | STAMP_SYMBOLIC_MODE)));
+          | (stamp & (STAMP_NUMERIC_MODE | STAMP_SYMBOLIC_MODE))
+          | (ast.getEvalEpoch() & STAMP_VARIABLES_KNOWN));
     }
     if (Config.EVAL_EPOCH_VALIDATE) {
       validateFixedPoint(ast, entry);
@@ -4301,17 +4346,6 @@ public class EvalEngine implements Serializable {
     return true;
   }
 
-  /**
-   * Does no variable in <code>ast</code> have a value newer than <code>epoch</code>? Held parts and
-   * pattern names are included, which can only make the answer <code>false</code> more often. An
-   * atom which is not a number, a string, a symbol or a pattern may hold expressions of its own and
-   * answers <code>false</code>.
-   * <p>
-   * The arguments of a list of numbers and strings have no values, so only its head is looked at
-   * once the list is known to be one: reading a large list held in a variable doesn't walk it.
-   *
-   * @see #incValueEpoch()
-   */
   /**
    * <code>extended</code> is the list <code>list</code> with <code>added</code> appended, prepended
    * or assigned to one of its parts. When <code>list</code> is known to hold only numbers and strings and
@@ -4336,16 +4370,56 @@ public class EvalEngine implements Serializable {
     }
   }
 
-  private static boolean valuesUnchangedSince(IAST ast, final long epoch) {
+  /**
+   * Does no variable in <code>ast</code> have a value newer than <code>epoch</code>? Held parts and
+   * pattern names are included, which can only make the answer <code>false</code> more often. An
+   * atom which is not a number, a string, a symbol or a pattern may hold expressions of its own and
+   * answers <code>false</code>.
+   * <p>
+   * The arguments of a list of numbers and strings have no values, so only its head is looked at
+   * once the list is known to be one: reading a large list held in a variable doesn't walk it.
+   * <p>
+   * A large list with other elements remembers its variables once it was passed over, so that a
+   * loop like <code>Do(f(data[[i]]), {i, Length(data)})</code>, which changes the value of
+   * <code>i</code> at every step, doesn't pass over the whole of <code>data</code> each time.
+   *
+   * @param enclosing collects the variables of <code>ast</code> if the answer is <code>true</code>,
+   *        may be <code>null</code>
+   * @see #incValueEpoch()
+   */
+  private static boolean valuesUnchangedSince(IAST ast, final long epoch,
+      final VariableCollector enclosing) {
+    // the outermost list on the way down which remembers its variables, and these
+    AbstractAST owner = null;
+    VariableCollector collector = enclosing;
     // the last argument of a chain like f(f(f(...))) is followed in a loop, not recursively: a
     // stored chain can be deeper than the Java stack
     while (true) {
       final int size = ast.hasFlag(Flag.ARGS_ARE_NUMBERS_OR_STRINGS) ? 1 : ast.size();
       // only the list classes which drop their flags on every change may remember the answer
-      boolean numbersOrStrings =
-          size > 1 && (ast instanceof org.matheclipse.core.expression.HMArrayList
-              || ast instanceof org.matheclipse.core.expression.ASTRRBTree);
+      final boolean changesTracked = ast instanceof org.matheclipse.core.expression.HMArrayList
+          || ast instanceof org.matheclipse.core.expression.ASTRRBTree;
+      boolean numbersOrStrings = size > 1 && changesTracked;
       IAST next = null;
+      if (changesTracked && size >= MIN_STAMPED_VARIABLES_SIZE && !ast.isAssociation()) {
+        final AbstractAST list = (AbstractAST) ast;
+        if ((list.getEvalEpoch() & STAMP_VARIABLES_KNOWN) != 0L) {
+          final ISymbol[] variables = list.getStampedVariables();
+          for (ISymbol variable : variables) {
+            if (variable.getValueEpoch() > epoch) {
+              return false;
+            }
+          }
+          if (collector != null) {
+            collector.addAll(variables);
+          }
+          break;
+        }
+        if (owner == null) {
+          owner = list;
+          collector = new VariableCollector();
+        }
+      }
       for (int i = 0; i < size; i++) {
         final IExpr x = i == 0 ? ast.head() : ast.getRule(i);
         if (i > 0 && numbersOrStrings && !(x.isNumber() || x instanceof IStringX)) {
@@ -4354,12 +4428,15 @@ public class EvalEngine implements Serializable {
         if (x instanceof IAST) {
           if (i == size - 1) {
             next = (IAST) x;
-          } else if (!valuesUnchangedSince((IAST) x, epoch)) {
+          } else if (!valuesUnchangedSince((IAST) x, epoch, collector)) {
             return false;
           }
         } else if (x instanceof ISymbol) {
           if (((ISymbol) x).getValueEpoch() > epoch) {
             return false;
+          }
+          if (collector != null && !(x instanceof IBuiltInSymbol)) {
+            collector.add((ISymbol) x);
           }
         } else if (x instanceof IPatternObject) {
           // the head test of a blank like _f(u) is evaluated like an argument
@@ -4374,10 +4451,23 @@ public class EvalEngine implements Serializable {
         if (numbersOrStrings) {
           ast.addFlag(Flag.ARGS_ARE_NUMBERS_OR_STRINGS);
         }
-        return true;
+        break;
       }
       ast = next;
     }
+    if (owner != null) {
+      if (!collector.overflow) {
+        final ISymbol[] variables = java.util.Arrays.copyOf(collector.variables, collector.size);
+        // before the stamp, which is volatile: who sees the bit also sees the variables
+        owner.setStampedVariables(variables);
+        owner.setEvalEpoch(owner.getEvalEpoch() | STAMP_VARIABLES_KNOWN);
+      }
+      if (enclosing != null) {
+        enclosing.addAll(java.util.Arrays.copyOf(collector.variables, collector.size));
+        enclosing.overflow |= collector.overflow;
+      }
+    }
+    return true;
   }
 
   /**

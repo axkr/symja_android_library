@@ -1,7 +1,12 @@
 package org.matheclipse.core.reflection.system;
 
+import java.util.Arrays;
+import org.hipparchus.util.ArithmeticUtils;
+import org.matheclipse.core.annotation.AllowNIL;
+import org.matheclipse.core.basic.MachineProfile;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -11,6 +16,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -27,6 +33,12 @@ import org.matheclipse.core.interfaces.ISymbol;
  */
 public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
 
+  /**
+   * The time limit in milliseconds for the solutions of a polynomial equation which diverge at the
+   * expansion point or start in a multiple root.
+   */
+  private static final long PUISEUX_SERIES_MILLIS = 10000L;
+
   public AsymptoticSolve() {}
 
   @Override
@@ -37,7 +49,7 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
     IAST eqns = ast.arg1().makeList();
 
     // Parse target variables and optional base points (y -> b)
-    IAST yList = ast.arg2().makeList();
+    IAST yList = basePointRules(ast.arg2().makeList(), eqns);
     IASTAppendable yVars = F.ListAlloc(yList.argSize());
     IASTAppendable yBases = F.ListAlloc(yList.argSize());
 
@@ -107,11 +119,27 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
     // ==============================================================================
     // STRATEGY 1: EXACT SOLUTION -> SERIES EXPANSION
     // ==============================================================================
-    IAST solveCall = domain == S.Reals ? F.SolveDistinct(eqns, yVars, domain) : F.SolveDistinct(eqns, yVars);
-    IExpr solveRes = engine.evaluate(solveCall);
+    final IExpr polynomialEquation = polynomialEquation(eqns, yVars, xSpecs, engine);
+    final boolean polynomial = polynomialEquation.isPresent();
+    // the exact solutions are nested radicals or Root objects without simple limits
+    final boolean seriesOnly = polynomial && domain != S.Reals && engine
+        .evaluate(F.Exponent(polynomialEquation.first(), yVars.arg1())).toIntDefault() > 2;
+    IAST solveCall = domain == S.Reals ? F.SolveDistinct(eqns, yVars, domain)
+        : F.SolveDistinct(eqns, yVars);
+    IExpr solveRes = seriesOnly ? F.NIL : engine.evaluate(solveCall);
 
+    // a branch whose limit can't be compared with the base point, like 2*Pi*C(1) or Sqrt(a^2), or
+    // which has no series
+    boolean undecidedBase = seriesOnly;
+    // a branch with a series in nested radicals like Sqrt(x^3)/x^(3/2)
+    boolean nestedRadicals = false;
+    // a branch which diverges and has no series, like Sin(1/x)
+    boolean withoutSeries = false;
+    IAST exactSols = F.CEmptyList;
     if (solveRes.isList() && !solveRes.isAST(S.Solve)) {
       IASTAppendable finalSols = F.ListAlloc();
+      // the branches which diverge follow the finite ones
+      IASTAppendable divergentSols = F.ListAlloc();
 
       for (int b = 1; b <= ((IAST) solveRes).argSize(); b++) {
         IExpr branch = ((IAST) solveRes).get(b);
@@ -119,6 +147,7 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
         if (branch.isList()) {
           IASTAppendable newBranch = F.ListAlloc();
           boolean validBranch = true;
+          boolean divergentBranch = false;
 
           for (int r = 1; r <= ((IAST) branch).argSize(); r++) {
             IExpr rule = ((IAST) branch).get(r);
@@ -136,32 +165,39 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
                 }
               }
 
-              // Compute the exact limit of the branch at the expansion points
-              IExpr limitB = ySol;
-              for (int xi = 1; xi <= xSpecs.argSize(); xi++) {
-                IAST spec = (IAST) xSpecs.get(xi);
-                limitB = engine.evaluate(F.Limit(limitB, F.Rule(spec.arg1(), spec.arg2())));
+              if (expectedB.isPresent() && !expectedB.isDirectedInfinity()) {
+                // the branch of a periodic solution which goes through the base point
+                ySol = periodicBranch(ySol, expectedB, xSpecs, engine);
               }
 
+              // a branch with a pole or a branch point at a finite expansion point, like -1/x
+              boolean diverges = expectedB.isPresent() && expectedB.isDirectedInfinity();
+
+              // Compute the exact limit of the branch at the expansion points
+              IExpr limitB = limitAt(ySol, xSpecs, F.NIL, engine);
+
               if (expectedB.isPresent()) {
-                if (expectedB.isDirectedInfinity() || expectedB.isInfinity()
-                    || expectedB.isNegativeInfinity()) {
-                  if (!limitB.equals(expectedB) && !(limitB.isInfinity())
-                      && !(expectedB.isInfinity())) {
-                    validBranch = false;
-                    break;
-                  }
-                } else {
-                  IExpr diffCheck = engine.evaluate(F.Simplify(F.Subtract(limitB, expectedB)));
-                  if (!diffCheck.isZero()) {
-                    validBranch = false;
-                    break;
-                  }
+                IExpr.COMPARE_TERNARY reachesBase = expectedB.isDirectedInfinity()
+                    ? tendsToInfinity(ySol, limitB, expectedB, xSpecs, engine)
+                    : isBasePoint(limitB, expectedB, engine);
+                if (reachesBase != IExpr.COMPARE_TERNARY.TRUE) {
+                  undecidedBase |= reachesBase == IExpr.COMPARE_TERNARY.UNDECIDABLE;
+                  validBranch = false;
+                  break;
                 }
               } else {
-                // If base is not specified, discard any branches that diverge (Infinite limit)
-                if (limitB.isDirectedInfinity() || limitB.isInfinity()
-                    || limitB.isNegativeInfinity() || limitB.isIndeterminate()) {
+                if (limitB.isDirectedInfinity() || limitB.isIndeterminate()) {
+                  if (xSpecs.exists(spec -> spec.second().isDirectedInfinity())) {
+                    // discard the branches which diverge at infinity
+                    validBranch = false;
+                    break;
+                  }
+                  diverges = true;
+                }
+                if (limitB.isNumericFunction() && !limitB.isFree(S.Root)
+                    && !isFiniteNumber(limitB, engine)) {
+                  // a root of a polynomial whose degree drops at the expansion point
+                  undecidedBase = true;
                   validBranch = false;
                   break;
                 }
@@ -226,6 +262,8 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
                 seriesSol = engine.evaluate(F.Series(seriesSol, spec));
                 // Abort if the series failed to evaluate
                 if (seriesSol.isAST(S.Series)) {
+                  undecidedBase |= !diverges;
+                  withoutSeries |= diverges;
                   validBranch = false;
                   break;
                 }
@@ -235,29 +273,61 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
               if (!validBranch)
                 break;
 
-              seriesSol = engine.evaluate(F.Simplify(seriesSol));
+              if (!isExpanded(seriesSol, xSpecs)) {
+                if (expectedB.isPresent() || (diverges && !polynomial)) {
+                  undecidedBase |= !diverges;
+                  withoutSeries |= diverges;
+                  validBranch = false;
+                  break;
+                }
+                // strategy 2 gives a simpler series
+                nestedRadicals |= polynomial;
+              }
+              // the terms of the series, each of them simplified
+              seriesSol = engine.evaluate(seriesSol.isPlus()
+                  ? ((IAST) seriesSol).map(term -> F.Simplify(term))
+                  : F.Simplify(seriesSol));
+              if (diverges && xSpecs.argSize() == 1
+                  && !xSpecs.first().second().isDirectedInfinity()) {
+                seriesSol = relativeOrder(seriesSol, (IAST) xSpecs.first(), order, engine);
+              }
+              divergentBranch |= diverges;
               newBranch.append(F.Rule(yVar, seriesSol));
             }
           }
 
           if (validBranch && newBranch.argSize() > 0) {
-            finalSols.append(newBranch);
+            (divergentBranch ? divergentSols : finalSols).append(newBranch);
           }
         }
       }
 
+      finalSols.appendArgs(divergentSols);
+      if (withoutSeries && !polynomial) {
+        // the other branches aren't all of the solutions
+        return F.NIL;
+      }
+      undecidedBase |= withoutSeries;
+
       // Explicitly return the finalSols (even if empty {}) since we comprehensively
       // mapped the exact solutions and filtered out invalid/divergent branches.
-      return finalSols;
+      // If a branch is open, strategy 2 starts from the given base point, unless another branch
+      // goes through it, or from all base points.
+      if ((!undecidedBase && !nestedRadicals)
+          || (yBases.argSize() > 0 && finalSols.argSize() > 0 && !withoutSeries)) {
+        return finalSols;
+      }
+      exactSols = finalSols;
     }
 
     // ==============================================================================
     // STRATEGY 2: ALGEBRAIC FALLBACK (Method of Undetermined Coefficients)
-    // Invoked if Exact Solve fails (e.g. higher order quintic algebraic curves).
+    // Invoked if Exact Solve fails (e.g. higher order quintic algebraic curves) or if the limits of
+    // the exact solutions can't be compared with the base point.
     // Supported natively for the primary univariate case (1 unknown, 1 curve).
     // ==============================================================================
     if (eqns.argSize() == 1 && yVars.argSize() == 1 && xSpecs.argSize() == 1) {
-      IExpr eq = eqns.arg1();
+      IExpr eq = polynomial ? polynomialEquation : eqns.arg1();
       IExpr yVar = yVars.arg1();
       IAST xSpec = (IAST) xSpecs.arg1();
       IExpr xVar = xSpec.arg1();
@@ -273,6 +343,14 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
       }
 
       if (givenBase.isPresent()) {
+        if (givenBase.isDirectedInfinity()) {
+          if (!polynomial) {
+            return F.NIL;
+          }
+          IAST divergent = divergentSeriesOrNil(eq, yVar, xVar, x0, order, engine);
+          // the direction of the diverging solutions isn't determined
+          return divergent.isEmptyList() || givenBase.isComplexInfinity() ? divergent : F.NIL;
+        }
         possibleBases.append(givenBase);
       } else {
         // Formulate y bases by evaluating the target curve at local limit point x0
@@ -304,66 +382,702 @@ public class AsymptoticSolve extends AbstractFunctionOptionEvaluator {
       for (int b = 1; b <= possibleBases.argSize(); b++) {
         IExpr baseB = possibleBases.get(b);
 
-        // Build series polynomial ansatz: y(x) = b + c1*z + c2*z^2 ...
-        IExpr z = (x0.isInfinity()) ? F.Power(xVar, F.CN1) : F.Subtract(xVar, x0);
-        IASTAppendable cVars = F.ListAlloc();
-        IASTAppendable ansatzPlus = F.PlusAlloc();
-
-        ansatzPlus.append(baseB);
-        for (int i = 1; i <= order; i++) {
-          IExpr c_i = F.Dummy("c" + i);
-          cVars.append(c_i);
-          ansatzPlus.append(F.Times(c_i, F.Power(z, F.ZZ(i))));
+        IAST seriesList = powerSeries(eq, yVar, baseB, xVar, x0, order, engine);
+        if (givenBase.isNIL() && seriesList.isEmptyList() && !x0.isDirectedInfinity()) {
+          // the solutions through this point of the curve are missing
+          return undecidedBase || exactSols.isEmptyList() ? F.NIL : exactSols;
         }
-        IExpr ansatz = engine.evaluate(ansatzPlus);
-
-        // Substitute into root equation
-        IExpr subbed = engine.evaluate(F.subst(eq, yVar, ansatz));
-        IExpr lhs = subbed.isEqual() ? F.Subtract(subbed.first(), subbed.second()) : subbed;
-
-        // Force evaluate at local tangent mapped to zDummy -> 0
-        IExpr zDummy = F.Dummy("z");
-        IExpr zSub;
-        if (x0.isInfinity()) {
-          zSub = engine.evaluate(F.subst(lhs, xVar, F.Power(zDummy, F.CN1)));
-        } else {
-          zSub = engine.evaluate(F.subst(lhs, xVar, F.Plus(x0, zDummy)));
-        }
-
-        IExpr seriesZ = engine.evaluate(F.Series(zSub, F.List(zDummy, F.C0, F.ZZ(order))));
-        if (seriesZ.isAST(S.Series)) {
-          zSub = engine.evaluate(F.Simplify(zSub));
-          seriesZ = engine.evaluate(F.Series(zSub, F.List(zDummy, F.C0, F.ZZ(order))));
-        }
-
-        IExpr normalZ = engine.evaluate(seriesZ.normal(false));
-        IExpr collectedZ = engine.evaluate(F.Collect(normalZ, zDummy));
-
-        IASTAppendable algebraicConstraints = F.ListAlloc();
-        for (int k = 0; k <= order; k++) {
-          IExpr coeff = engine.evaluate(F.Coefficient(collectedZ, zDummy, F.ZZ(k)));
-          if (!coeff.isZero()) {
-            algebraicConstraints.append(F.Equal(coeff, F.C0));
-          }
-        }
-
-        IAST solveC = F.SolveDistinct(algebraicConstraints, cVars);
-        IExpr solC = engine.evaluate(solveC);
-
-        if (solC.isList() && ((IAST) solC).argSize() > 0) {
-          IAST firstSol = (IAST) ((IAST) solC).arg1();
-          // Package any residual unspecified generic coefficients safely into canonical notation
-          IExpr finalSeries =
-              AsymptoticDSolveValue.canonicalConstants(ansatz, firstSol, cVars, engine);
-
-          finalAlgebraicSols.append(F.List(F.Rule(yVar, finalSeries)));
+        for (IExpr series : seriesList) {
+          finalAlgebraicSols.append(F.List(F.Rule(yVar, series)));
         }
       }
+      if (givenBase.isNIL() && !x0.isDirectedInfinity()) {
+        IAST divergent = divergentSeriesOrNil(eq, yVar, xVar, x0, order, engine);
+        if (divergent.isNIL()) {
+          return undecidedBase ? F.NIL : exactSols;
+        }
+        finalAlgebraicSols.appendArgs(divergent);
+      }
 
-      return finalAlgebraicSols;
+      if (undecidedBase && givenBase.isPresent() && finalAlgebraicSols.argSize() == 0) {
+        // no power series, but {x0, b} may be a point of the curve all the same
+        IExpr eqAtBase = engine.evaluate(F.subst(F.subst(eq, yVar, givenBase), xVar, x0));
+        IExpr difference =
+            eqAtBase.isEqual() ? F.Subtract(eqAtBase.first(), eqAtBase.second()) : eqAtBase;
+        if (eqAtBase.isTrue() || engine.evalTrue(F.PossibleZeroQ(difference))) {
+          return F.NIL;
+        }
+      }
+      return finalAlgebraicSols.argSize() < exactSols.argSize() ? exactSols : finalAlgebraicSols;
     }
 
-    return F.NIL;
+    return exactSols.argSize() > 0 ? exactSols : F.NIL;
+  }
+
+  /**
+   * The solutions <code>y(x) == base + c1*z + c2*z^2 + ...</code> of <code>eq</code> up to
+   * <code>z^order</code>, with <code>z == x-x0</code> or <code>z == 1/x</code> at infinity, by the
+   * method of undetermined coefficients. If the equation doesn't determine all of these
+   * coefficients up to <code>z^order</code>, as <code>Cos(y) == 1-x^2</code> at <code>{0, 0}</code>,
+   * it's expanded to higher orders. The coefficients which stay free are named <code>C(1)</code>,
+   * ...
+   */
+  private static IAST powerSeries(IExpr eq, IExpr yVar, IExpr base, IExpr xVar, IExpr x0, int order,
+      EvalEngine engine) {
+    final IExpr z = x0.isInfinity() ? F.Power(xVar, F.CN1) : F.Subtract(xVar, x0);
+    if (!x0.isDirectedInfinity()) {
+      IExpr[] simple = simpleRootSeries(eq, yVar, base, xVar, x0, order, engine);
+      if (simple != null) {
+        IASTAppendable sum = F.PlusAlloc(simple.length);
+        for (int k = 0; k < simple.length; k++) {
+          sum.append(F.Times(simple[k], F.Power(z, F.ZZ(k))));
+        }
+        return F.List(engine.evaluate(sum));
+      }
+      IExpr multiple = TimeLimits.callOrNil(engine,
+          () -> multipleRootSeries(eq, yVar, base, xVar, x0, order, engine),
+          MachineProfile.millis(PUISEUX_SERIES_MILLIS));
+      if (multiple.isList()) {
+        return (IAST) multiple;
+      }
+    }
+    final IASTAppendable cVars = F.ListAlloc();
+    final IASTAppendable ansatz = F.PlusAlloc();
+    ansatz.append(base);
+    for (int i = 1; i <= order; i++) {
+      IExpr c = F.Dummy("c" + i);
+      cVars.append(c);
+      ansatz.append(F.Times(c, F.Power(z, F.ZZ(i))));
+    }
+    final IExpr result = engine.evaluate(ansatz);
+    final int resultVars = cVars.argSize();
+    IAST underdetermined = F.NIL;
+    for (int terms = order; terms <= 2 * order; terms++) {
+      engine.checkTimeLimit();
+      if (terms > order) {
+        IExpr c = F.Dummy("c" + terms);
+        cVars.append(c);
+        ansatz.append(F.Times(c, F.Power(z, F.ZZ(terms))));
+      }
+      IExpr solutions = coefficientSolutions(eq, yVar, engine.evaluate(ansatz), xVar, x0, terms,
+          cVars, engine);
+      if (!solutions.isListOfLists() && !solutions.isEmptyList()) {
+        break;
+      }
+      IASTAppendable series = F.ListAlloc(solutions.argSize());
+      boolean determined = true;
+      for (IExpr solution : (IAST) solutions) {
+        IExpr y = engine.evaluate(F.subst(result, (IAST) solution));
+        determined &= y.isFree(x -> cVars.contains(x), false);
+        if (!series.contains(y)) {
+          series.append(y);
+        }
+      }
+      if (determined) {
+        return series;
+      }
+      if (underdetermined.isNIL()) {
+        underdetermined = (IAST) solutions;
+      }
+    }
+    if (underdetermined.isNIL()) {
+      return F.CEmptyList;
+    }
+    // Package any residual unspecified generic coefficients safely into canonical notation
+    final IAST resultCoefficients = cVars.copyUntil(resultVars + 1);
+    IASTAppendable series = F.ListAlloc(underdetermined.argSize());
+    for (IExpr solution : underdetermined) {
+      series.append(AsymptoticDSolveValue.canonicalConstants(result, (IAST) solution,
+          resultCoefficients, engine));
+    }
+    return series;
+  }
+
+  /**
+   * The equation <code>numerator == 0</code> of one polynomial equation in one unknown with one
+   * finite expansion point, or {@link F#NIL} for other equations.
+   */
+  private static @AllowNIL IExpr polynomialEquation(IAST eqns, IAST yVars, IAST xSpecs,
+      EvalEngine engine) {
+    if (eqns.argSize() != 1 || yVars.argSize() != 1 || xSpecs.argSize() != 1
+        || xSpecs.first().second().isDirectedInfinity()) {
+      return F.NIL;
+    }
+    IExpr eq = eqns.arg1();
+    IExpr lhs = eq.isEqual() ? F.Subtract(eq.first(), eq.second()) : eq;
+    IExpr numerator = engine.evaluate(F.Numerator(F.Together(lhs)));
+    return !numerator.isFree(yVars.arg1()) && engine
+        .evalTrue(F.PolynomialQ(numerator, F.List(yVars.arg1(), xSpecs.first().first())))
+            ? F.Equal(numerator, F.C0)
+            : F.NIL;
+  }
+
+  /** {@link #divergentSeries} under a time limit. */
+  private static @AllowNIL IAST divergentSeriesOrNil(IExpr eq, IExpr yVar, IExpr xVar, IExpr x0,
+      int order, EvalEngine engine) {
+    IExpr divergent = TimeLimits.callOrNil(engine,
+        () -> divergentSeries(eq, yVar, xVar, x0, order, engine),
+        MachineProfile.millis(PUISEUX_SERIES_MILLIS));
+    return divergent.isList() ? (IAST) divergent : F.NIL;
+  }
+
+  /**
+   * The terms of the diverging series whose power of <code>x-x0</code> is less than
+   * <code>order</code> above the leading power, but at least the leading term. A series with
+   * logarithms is returned unchanged.
+   */
+  private static IExpr relativeOrder(IExpr series, IAST xSpec, int order, EvalEngine engine) {
+    if (!series.isPlus()) {
+      return series;
+    }
+    final IAST sum = (IAST) series;
+    final IExpr xVar = xSpec.arg1();
+    final IExpr z = F.Subtract(xVar, xSpec.arg2());
+    final IRational[] powers = new IRational[sum.size()];
+    IRational leading = null;
+    for (int i = 1; i < sum.size(); i++) {
+      // z*f'(x)/f(x) == k for f(x) == c*z^k
+      IExpr power = engine.evaluate(
+          F.Simplify(F.Divide(F.Times(z, F.D(sum.get(i), xVar)), sum.get(i))));
+      if (!power.isRational()) {
+        return series;
+      }
+      powers[i] = (IRational) power;
+      if (leading == null || powers[i].compareTo(leading) < 0) {
+        leading = powers[i];
+      }
+    }
+    final IRational last = leading.add(F.ZZ(order));
+    final IASTAppendable result = F.PlusAlloc(sum.argSize());
+    for (int i = 1; i < sum.size(); i++) {
+      if (powers[i].compareTo(last) < 0 || powers[i].equals(leading)) {
+        result.append(sum.get(i));
+      }
+    }
+    return engine.evaluate(result);
+  }
+
+  /**
+   * The solutions <code>y(x)</code> of a polynomial equation which diverge at the finite point
+   * <code>x0</code>, as series in fractional powers of <code>t == x-x0</code>. They contain the
+   * powers less than <code>order</code> above the leading one: <code>x*y^3+y^2 == 1</code> has the
+   * solution <code>-1/x+...</code> at <code>x0 == 0</code>.
+   *
+   * @return the list of the solutions <code>{y -&gt; series}</code>, which is empty if the equation
+   *         isn't a polynomial one, or {@link F#NIL} if the leading coefficients can't be determined
+   */
+  private static @AllowNIL IAST divergentSeries(IExpr eq, IExpr yVar, IExpr xVar, IExpr x0,
+      int order, EvalEngine engine) {
+    final IExpr[][] coefficients = polynomialCoefficients(eq, yVar, xVar, x0, engine);
+    if (coefficients == null) {
+      return F.CEmptyList;
+    }
+    final IASTAppendable series = F.ListAlloc();
+    if (!appendPuiseuxSeries(series, F.C0, coefficients, coefficients.length - 1, 0, 1, F.NIL,
+        F.Subtract(xVar, x0), order, engine)) {
+      return F.NIL;
+    }
+    return series.map(y -> F.List(F.Rule(yVar, y)));
+  }
+
+  /**
+   * The solutions <code>y(x)</code> of a polynomial equation with the multiple root
+   * <code>base</code> at the finite point <code>x0</code>, as series in fractional powers of
+   * <code>x-x0</code> up to <code>(x-x0)^order</code>.
+   *
+   * @return {@link F#NIL} if the equation isn't a polynomial one or if the coefficients can't be
+   *         determined
+   */
+  private static @AllowNIL IAST multipleRootSeries(IExpr eq, IExpr yVar, IExpr base, IExpr xVar,
+      IExpr x0, int order, EvalEngine engine) {
+    IExpr[][] coefficients = polynomialCoefficients(eq, yVar, xVar, x0, engine);
+    if (coefficients == null) {
+      return F.NIL;
+    }
+    coefficients = shifted(coefficients, 0, 1, 0, base, engine);
+    final int[] lowest = lowestPowers(coefficients);
+    int multiplicity = 0;
+    while (multiplicity < lowest.length && lowest[multiplicity] != 0) {
+      multiplicity++;
+    }
+    if (multiplicity == lowest.length) {
+      // the equation holds at x == x0 for all y
+      return F.NIL;
+    }
+    final IASTAppendable series = F.ListAlloc();
+    // the powers are multiples of 1/r for r <= degree: this includes order, but no larger one
+    final long degree = coefficients.length - 1L;
+    return appendPuiseuxSeries(series, base, coefficients, multiplicity, 0, 1,
+        F.QQ(order * (degree + 1) + 1, degree + 1), F.Subtract(xVar, x0), order, engine) ? series
+            : F.NIL;
+  }
+
+  /** The smallest <code>i</code> with a coefficient <code>[j][i] != 0</code> for each j. */
+  private static int[] lowestPowers(IExpr[][] coefficients) {
+    final int[] lowest = new int[coefficients.length];
+    for (int j = 0; j < lowest.length; j++) {
+      while (lowest[j] < coefficients[j].length && coefficients[j][lowest[j]].isZero()) {
+        lowest[j]++;
+      }
+      if (lowest[j] == coefficients[j].length) {
+        lowest[j] = Integer.MAX_VALUE;
+      }
+    }
+    return lowest;
+  }
+
+  /**
+   * The coefficients <code>[m][k]</code> of <code>u^m*s^k</code> in
+   * <code>Sum(coefficients[j][i]*s^(q*i-p*j-minimum)*(w0+u)^j)</code>.
+   */
+  private static IExpr[][] shifted(IExpr[][] coefficients, int p, int q, int minimum, IExpr w0,
+      EvalEngine engine) {
+    final int degree = coefficients.length - 1;
+    int size = 1;
+    for (int j = 0; j <= degree; j++) {
+      size = Math.max(size, q * (coefficients[j].length - 1) - p * j - minimum + 1);
+    }
+    final IExpr[][] result = new IExpr[degree + 1][size];
+    for (int m = 0; m <= degree; m++) {
+      for (int k = 0; k < size; k++) {
+        engine.checkTimeLimit();
+        IASTAppendable sum = F.PlusAlloc();
+        for (int j = m; j <= degree; j++) {
+          int i = k + p * j + minimum;
+          if (i % q == 0 && i >= 0 && i / q < coefficients[j].length
+              && !coefficients[j][i / q].isZero()) {
+            sum.append(F.Times(F.Binomial(F.ZZ(j), F.ZZ(m)), coefficients[j][i / q],
+                j == m ? F.C1 : F.Power(w0, F.ZZ(j - m))));
+          }
+        }
+        IExpr value = sum.argSize() == 0 ? F.C0 : engine.evaluate(F.Simplify(sum));
+        result[m][k] = !value.isZero() && engine.evalTrue(F.PossibleZeroQ(value)) ? F.C0 : value;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Append the solutions <code>y == prefix + z^(e/r)*u(s)</code> with <code>s == z^(1/r)</code>,
+   * where <code>u</code> is a solution of
+   * <code>Sum(coefficients[j][i]*s^i*u^j) == 0</code> and either diverges (without a
+   * <code>end</code> power) or tends to <code>0</code>. The edges of the Newton polygon give the
+   * leading powers <code>u == w*s^(-p/q)</code>. A simple root <code>w</code> determines the whole
+   * series, the solutions of a multiple one differ in a later term.
+   *
+   * @param high the largest power of <code>u</code> at which an edge starts: the degree for the
+   *        diverging solutions, the number of the solutions which tend to <code>0</code> otherwise
+   * @param end the powers of <code>z</code> are less than this rational number; {@link F#NIL} for
+   *        the diverging solutions, where they are less than <code>order</code> above the leading one
+   * @return <code>false</code> if the leading coefficients of an edge can't be determined
+   */
+  private static boolean appendPuiseuxSeries(IASTAppendable result, IExpr prefix,
+      IExpr[][] coefficients, int high, int e, int r, IExpr end, IExpr z, int order,
+      EvalEngine engine) {
+    final int[] lowest = lowestPowers(coefficients);
+    while (high > 0) {
+      // the edge with the largest slope which starts in high
+      int low = -1;
+      for (int j = high - 1; j >= 0; j--) {
+        if (lowest[j] < Integer.MAX_VALUE && (low < 0 //
+            || (long) (lowest[high] - lowest[j]) * (high - low) //
+                >= (long) (lowest[high] - lowest[low]) * (high - j))) {
+          low = j;
+        }
+      }
+      if (low < 0) {
+        // u == 0 is an exact solution
+        if (end.isPresent()) {
+          result.append(prefix);
+        }
+        return true;
+      }
+      if (end.isNIL() && lowest[high] <= lowest[low]) {
+        // the other solutions are finite
+        return true;
+      }
+      if (!appendEdgeSolutions(result, prefix, coefficients, lowest, low, high, e, r, end, z,
+          order, engine)) {
+        return false;
+      }
+      high = low;
+    }
+    return true;
+  }
+
+  /**
+   * The coefficients <code>[j][i]</code> of <code>y^j*(x-x0)^i</code> in the numerator of the
+   * equation, or <code>null</code> if it isn't a polynomial equation of a positive degree in
+   * <code>y</code>.
+   */
+  private static IExpr[][] polynomialCoefficients(IExpr eq, IExpr yVar, IExpr xVar, IExpr x0,
+      EvalEngine engine) {
+    final IExpr t = F.Dummy("t");
+    final IExpr y = F.Dummy("y");
+    final IExpr lhs = eq.isEqual() ? F.Subtract(eq.first(), eq.second()) : eq;
+    final IExpr polynomial = engine.evaluate(F.Expand(F.Numerator(
+        F.Together(F.subst(F.subst(lhs, yVar, y), xVar, F.Plus(x0, t))))));
+    if (!engine.evalTrue(F.PolynomialQ(polynomial, F.List(t, y)))) {
+      return null;
+    }
+    final int degree = engine.evaluate(F.Exponent(polynomial, y)).toIntDefault(-1);
+    if (degree < 1) {
+      return null;
+    }
+    final IExpr[][] coefficients = new IExpr[degree + 1][];
+    for (int j = 0; j <= degree; j++) {
+      IExpr list = engine.evaluate(F.CoefficientList(F.Coefficient(polynomial, y, F.ZZ(j)), t));
+      coefficients[j] = new IExpr[list.isList() ? list.argSize() : 0];
+      for (int i = 0; i < coefficients[j].length; i++) {
+        coefficients[j][i] = ((IAST) list).get(i + 1);
+      }
+    }
+    return coefficients;
+  }
+
+  /**
+   * The coefficients <code>w0, w1, ..., w(terms)</code> of the solution <code>w(s)</code> of the
+   * equation <code>Sum(coefficients[j][i]*s^(q*i-p*j-minimum)*w^j) == 0</code>. The first one is
+   * <code>w0</code>, a simple root of the equation at <code>s == 0</code>, and each of the others
+   * solves a linear equation.
+   *
+   * @param slope the derivative of the equation at <code>w == w0, s == 0</code>
+   */
+  private static IExpr[] simpleRootSeries(IExpr[][] coefficients, int p, int q, int minimum,
+      IExpr w0, IExpr slope, int terms, EvalEngine engine) {
+    final IExpr[] series = new IExpr[terms + 1];
+    Arrays.fill(series, F.C0);
+    series[0] = w0;
+    for (int k = 1; k <= terms; k++) {
+      // the residual of the first k terms at s^k
+      engine.checkTimeLimit();
+      IExpr[] value = new IExpr[k + 1];
+      Arrays.fill(value, F.C0);
+      for (int j = coefficients.length - 1; j >= 0; j--) {
+        value = truncatedProduct(value, series, k, engine);
+        for (int i = 0; i < coefficients[j].length; i++) {
+          int exponent = q * i - p * j - minimum;
+          if (exponent <= k && !coefficients[j][i].isZero()) {
+            value[exponent] = engine.evaluate(F.Plus(value[exponent], coefficients[j][i]));
+          }
+        }
+      }
+      series[k] = engine.evaluate(F.Simplify(F.Divide(F.Negate(value[k]), slope)));
+    }
+    return series;
+  }
+
+  /**
+   * Append the solutions of {@link #appendPuiseuxSeries} which belong to the edge from
+   * <code>low</code> to <code>high</code> of the Newton polygon.
+   *
+   * @return <code>false</code> if the leading coefficients can't be determined
+   */
+  private static boolean appendEdgeSolutions(IASTAppendable result, IExpr prefix,
+      IExpr[][] coefficients, int[] lowest, int low, int high, int e, int r, IExpr end, IExpr z,
+      int order, EvalEngine engine) {
+    final int gcd = ArithmeticUtils.gcd(lowest[high] - lowest[low], high - low);
+    final int p = (lowest[high] - lowest[low]) / gcd;
+    final int q = (high - low) / gcd;
+    // the solutions are prefix + z^(first/root)*(w0 + w1*s + w2*s^2 + ...) with s == z^(1/root)
+    final int first = e * q - p;
+    final int root = r * q;
+    final int terms;
+    if (end.isPresent()) {
+      terms = engine.evaluate(F.Subtract(F.Ceiling(F.Times(F.ZZ(root), end)), F.ZZ(first + 1)))
+          .toIntDefault();
+      if (terms < 0) {
+        // these solutions don't differ up to the last power
+        for (int i = low; i < high; i++) {
+          result.append(prefix);
+        }
+        return true;
+      }
+    } else {
+      terms = Math.max(root * order - 1, 0);
+    }
+    final int minimum = q * lowest[high] - p * high;
+    final IExpr w = F.Dummy("w");
+    final IASTAppendable edge = F.PlusAlloc();
+    for (int j = low; j <= high; j++) {
+      if (lowest[j] < Integer.MAX_VALUE && q * lowest[j] - p * j == minimum) {
+        edge.append(F.Times(coefficients[j][lowest[j]], F.Power(w, F.ZZ(j - low))));
+      }
+    }
+    final IExpr roots = engine.evaluate(F.SolveDistinct(F.Equal(edge, F.C0), F.List(w)));
+    if (!roots.isListOfLists()) {
+      return false;
+    }
+    final IExpr[] derivatives = new IExpr[high - low + 1];
+    derivatives[0] = edge;
+    for (int i = 1; i < derivatives.length; i++) {
+      derivatives[i] = engine.evaluate(F.D(derivatives[i - 1], w));
+    }
+    int solutions = 0;
+    for (IExpr rule : (IAST) roots) {
+      if (rule.argSize() != 1 || !rule.first().isRule()) {
+        return false;
+      }
+      final IExpr w0 = rule.first().second();
+      int multiplicity = 1;
+      while (multiplicity < derivatives.length && engine
+          .evalTrue(F.PossibleZeroQ(F.subst(derivatives[multiplicity], w, w0)))) {
+        multiplicity++;
+      }
+      solutions += multiplicity;
+      if (solutions > high - low) {
+        return false;
+      }
+      if (multiplicity == 1) {
+        final IExpr slope = engine.evaluate(
+            F.Times(F.Power(w0, F.ZZ(low)), F.subst(derivatives[1], w, w0)));
+        final IExpr[] series =
+            simpleRootSeries(coefficients, p, q, minimum, w0, slope, terms, engine);
+        final IASTAppendable sum = F.PlusAlloc(terms + 2);
+        sum.append(prefix);
+        for (int k = 0; k <= terms; k++) {
+          sum.append(F.Times(series[k], F.Power(z, F.QQ(first + k, root))));
+        }
+        result.append(engine.evaluate(sum));
+      } else {
+        final IExpr sum = engine
+            .evaluate(F.Plus(prefix, F.Times(w0, F.Power(z, F.QQ(first, root)))));
+        if (!appendPuiseuxSeries(result, sum,
+            shifted(coefficients, p, q, minimum, w0, engine), multiplicity, first, root,
+            end.isPresent() ? end : F.QQ(first + Math.max(root * order, 1), root), z, order,
+            engine)) {
+          return false;
+        }
+      }
+    }
+    return solutions == high - low;
+  }
+
+  /** The product of two power series up to the power <code>order</code>. */
+  private static IExpr[] truncatedProduct(IExpr[] a, IExpr[] b, int order, EvalEngine engine) {
+    final IExpr[] product = new IExpr[order + 1];
+    for (int k = 0; k <= order; k++) {
+      IASTAppendable sum = F.PlusAlloc();
+      for (int i = 0; i <= k; i++) {
+        if (!a[i].isZero() && !b[k - i].isZero()) {
+          sum.append(F.Times(a[i], b[k - i]));
+        }
+      }
+      product[k] = sum.argSize() == 0 ? F.C0 : engine.evaluate(F.Expand(sum));
+    }
+    return product;
+  }
+
+  /**
+   * The Taylor coefficients at <code>x0</code> of the solution <code>y(x)</code> of a polynomial
+   * equation with the simple root <code>base</code> at <code>x0</code>, or <code>null</code> if it
+   * isn't one.
+   */
+  private static IExpr[] simpleRootSeries(IExpr eq, IExpr yVar, IExpr base, IExpr xVar, IExpr x0,
+      int order, EvalEngine engine) {
+    final IExpr[][] coefficients = polynomialCoefficients(eq, yVar, xVar, x0, engine);
+    if (coefficients == null) {
+      return null;
+    }
+    final IASTAppendable value = F.PlusAlloc(coefficients.length);
+    final IASTAppendable slope = F.PlusAlloc(coefficients.length);
+    for (int j = 0; j < coefficients.length; j++) {
+      if (coefficients[j].length > 0) {
+        value.append(F.Times(coefficients[j][0], j == 0 ? F.C1 : F.Power(base, F.ZZ(j))));
+        if (j > 0) {
+          slope.append(F.Times(F.ZZ(j), coefficients[j][0],
+              j == 1 ? F.C1 : F.Power(base, F.ZZ(j - 1))));
+        }
+      }
+    }
+    final IExpr derivative = engine.evaluate(F.Simplify(slope));
+    if (engine.evalTrue(F.PossibleZeroQ(derivative))
+        || !engine.evalTrue(F.PossibleZeroQ(value))) {
+      return null;
+    }
+    return simpleRootSeries(coefficients, 0, 1, 0, base, derivative, order, engine);
+  }
+
+  /**
+   * Solve for the coefficients <code>cVars</code> for which <code>eq</code> with
+   * <code>y == ansatz</code> holds up to the power <code>order</code> of the expansion variable.
+   */
+  private static IExpr coefficientSolutions(IExpr eq, IExpr yVar, IExpr ansatz, IExpr xVar,
+      IExpr x0, int order, IAST cVars, EvalEngine engine) {
+    // Substitute into root equation
+    IExpr subbed = engine.evaluate(F.subst(eq, yVar, ansatz));
+    IExpr lhs = subbed.isEqual() ? F.Subtract(subbed.first(), subbed.second()) : subbed;
+
+    // Force evaluate at local tangent mapped to zDummy -> 0
+    IExpr zDummy = F.Dummy("z");
+    IExpr zSub = engine.evaluate(F.subst(lhs, xVar,
+        x0.isInfinity() ? F.Power(zDummy, F.CN1) : F.Plus(x0, zDummy)));
+
+    IExpr seriesZ = engine.evaluate(F.Series(zSub, F.List(zDummy, F.C0, F.ZZ(order))));
+    if (seriesZ.isAST(S.Series)) {
+      zSub = engine.evaluate(F.Simplify(zSub));
+      seriesZ = engine.evaluate(F.Series(zSub, F.List(zDummy, F.C0, F.ZZ(order))));
+    }
+
+    IExpr normalZ = engine.evaluate(seriesZ.normal(false));
+    IExpr collectedZ = engine.evaluate(F.Collect(normalZ, zDummy));
+
+    IASTAppendable algebraicConstraints = F.ListAlloc();
+    for (int k = 0; k <= order; k++) {
+      IExpr coeff = engine.evaluate(F.Coefficient(collectedZ, zDummy, F.ZZ(k)));
+      if (!coeff.isZero()) {
+        algebraicConstraints.append(F.Equal(coeff, F.C0));
+      }
+    }
+    return engine.evaluate(F.SolveDistinct(algebraicConstraints, cVars));
+  }
+
+  /**
+   * The limit of <code>ySol</code> at the expansion points, one variable after the other.
+   *
+   * @param direction the value of the option <code>Direction</code>, or {@link F#NIL} for the
+   *        two-sided limit
+   */
+  private static IExpr limitAt(IExpr ySol, IAST xSpecs, IExpr direction, EvalEngine engine) {
+    IExpr limit = ySol;
+    for (int i = 1; i <= xSpecs.argSize(); i++) {
+      IAST spec = (IAST) xSpecs.get(i);
+      IExpr point = F.Rule(spec.arg1(), spec.arg2());
+      limit = engine.evaluate(direction.isPresent()
+          ? F.Limit(limit, point, F.Rule(S.Direction, direction))
+          : F.Limit(limit, point));
+    }
+    return limit;
+  }
+
+  /**
+   * The branch <code>f(x, n)</code> of a periodic solution
+   * <code>ConditionalExpression(f(x, C(1)), C(1)&isin;Integers)</code> whose limit is
+   * <code>base</code>. The limit has to be linear in the integer <code>n</code>.
+   *
+   * @return <code>ySol</code> if it isn't such a solution or if there is no such integer
+   */
+  private static IExpr periodicBranch(IExpr ySol, IExpr base, IAST xSpecs, EvalEngine engine) {
+    if (!ySol.isConditionalExpression() || !ySol.second().isAST(S.Element, 3)
+        || !ySol.second().second().equals(S.Integers)
+        || !ySol.second().first().isAST(S.C, 2)) {
+      return ySol;
+    }
+    final IExpr constant = ySol.second().first();
+    final ISymbol n = F.Dummy("n");
+    final IExpr solution = F.subst(ySol.first(), constant, n);
+    IExpr[] linear = limitAt(solution, xSpecs, F.NIL, engine).linear(n);
+    if (linear == null || linear[1].isZero()) {
+      return ySol;
+    }
+    IExpr number =
+        engine.evaluate(F.Simplify(F.Divide(F.Subtract(base, linear[0]), linear[1])));
+    if (!number.isInteger()) {
+      return ySol;
+    }
+    return engine.evaluate(F.subst(solution, n, number));
+  }
+
+  /**
+   * Contains <code>series</code> no other functions of the variables than logarithms and powers with
+   * constant exponents? The base of a power doesn't contain powers itself.
+   */
+  private static boolean isExpanded(IExpr series, IAST xSpecs) {
+    return series.isFree(
+        f -> f.isAST() && !f.isPlus() && !f.isTimes() && !f.isLog()
+            && xSpecs.exists(spec -> !f.isFree(spec.first())
+                && !(f.isPower() && f.exponent().isFree(spec.first())
+                    && f.base().isFree(g -> g.isPower() && !g.isFree(spec.first()), false))),
+        false);
+  }
+
+  /**
+   * Does a branch with the limit <code>limit</code> go through the finite base point
+   * <code>base</code>? This is undecidable if the difference depends on a parameter.
+   */
+  private static IExpr.COMPARE_TERNARY isBasePoint(IExpr limit, IExpr base, EvalEngine engine) {
+    if (limit.isDirectedInfinity() || limit.isIndeterminate()) {
+      return IExpr.COMPARE_TERNARY.FALSE;
+    }
+    IExpr difference = engine.evaluate(F.Simplify(F.Subtract(limit, base)));
+    if (difference.isZero()) {
+      return IExpr.COMPARE_TERNARY.TRUE;
+    }
+    if (!isFiniteNumber(difference, engine)) {
+      return IExpr.COMPARE_TERNARY.UNDECIDABLE;
+    }
+    return engine.evalTrue(F.PossibleZeroQ(difference)) ? IExpr.COMPARE_TERNARY.TRUE
+        : IExpr.COMPARE_TERNARY.FALSE;
+  }
+
+  /**
+   * Does the branch <code>ySol</code> with the two-sided limit <code>limit</code> tend to the
+   * infinite base point <code>base</code>? With <code>ComplexInfinity</code> it may diverge in any
+   * direction, and in different ones on both sides of the expansion point.
+   */
+  private static IExpr.COMPARE_TERNARY tendsToInfinity(IExpr ySol, IExpr limit, IExpr base,
+      IAST xSpecs, EvalEngine engine) {
+    IExpr[] limits = base.isComplexInfinity() //
+        && (limit.isIndeterminate() || !limit.isFree(S.Limit))
+        ? new IExpr[] {limit, limitAt(ySol, xSpecs, F.stringx("FromAbove"), engine),
+            limitAt(ySol, xSpecs, F.stringx("FromBelow"), engine)}
+        : new IExpr[] {limit};
+    IExpr.COMPARE_TERNARY result = IExpr.COMPARE_TERNARY.FALSE;
+    for (IExpr l : limits) {
+      // Infinity/a has the direction of the parameter a
+      boolean parametric = l.isTimes() && ((IAST) l).exists(x -> x.isDirectedInfinity())
+          || l.isAST(S.DirectedInfinity, 2) && !l.first().isNumericFunction();
+      if (l.equals(base)
+          || base.isComplexInfinity() && (parametric || l.isDirectedInfinity())) {
+        return IExpr.COMPARE_TERNARY.TRUE;
+      }
+      if (parametric || !l.isFree(S.Limit)
+          || l.isNumericFunction() && !isFiniteNumber(l, engine)) {
+        result = IExpr.COMPARE_TERNARY.UNDECIDABLE;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Has <code>expr</code> no parameters and a numerical value? The limit of a <code>Root</code>
+   * object whose leading coefficient vanishes has none.
+   */
+  private static boolean isFiniteNumber(IExpr expr, EvalEngine engine) {
+    return expr.isNumericFunction() && engine.evalN(expr).isNumber();
+  }
+
+  /**
+   * <code>{y, b}</code> and <code>{{y1, y2}, {b1, b2}}</code> as the lists
+   * <code>{y -&gt; b}</code> and <code>{y1 -&gt; b1, y2 -&gt; b2}</code>. A list
+   * <code>{y1, y2}</code> of two variables has no base points in a system of equations and is
+   * returned unchanged, like every other list. One equation doesn't determine two variables: there
+   * <code>b</code> is a base point even if it's a variable.
+   */
+  private static IAST basePointRules(IAST yList, IAST eqns) {
+    if (!yList.isList2()) {
+      return yList;
+    }
+    final IExpr y = yList.arg1();
+    final IExpr b = yList.arg2();
+    final boolean system = eqns.argSize() > 1 || eqns.exists(eqn -> eqn.isAnd());
+    if (isUnknown(y) && !(system && isUnknown(b)) && !b.isRuleAST() && !b.isList()) {
+      return F.List(F.Rule(y, b));
+    }
+    if (y.isList() && b.isList() && y.argSize() == b.argSize()
+        && ((IAST) y).forAll(v -> isUnknown(v))) {
+      IASTAppendable rules = F.ListAlloc(y.argSize());
+      for (int i = 1; i <= y.argSize(); i++) {
+        rules.append(F.Rule(((IAST) y).get(i), ((IAST) b).get(i)));
+      }
+      return rules;
+    }
+    return yList;
+  }
+
+  /** A variable <code>y</code> or a function <code>y(x)</code>. */
+  private static boolean isUnknown(IExpr expr) {
+    return expr.isVariable() || expr.isAST() && !expr.head().isBuiltInSymbol();
   }
 
   @Override

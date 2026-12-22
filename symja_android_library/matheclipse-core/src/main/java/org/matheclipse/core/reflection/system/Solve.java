@@ -189,6 +189,18 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     private boolean completeSolutions = false;
 
     /**
+     * May the roots of a polynomial of degree 5 or more with parameters be written as
+     * <code>Root</code> objects? Their domain and inequalities for them can't be decided.
+     */
+    private boolean parametricRootObjects = false;
+
+    /**
+     * A factor of a product is a polynomial with parameters whose roots can't be given: the
+     * solutions of the other factors aren't all of the solutions.
+     */
+    private boolean unsolvedFactor = false;
+
+    /**
      * An internal solving step which doesn't come from a user written option, for example a step of
      * {@link S#Eliminate}.
      */
@@ -416,6 +428,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       // 2. Fallback to standard linear/polynomial or numeric root finding
       if (exprAnalyzer.isLinearOrPolynomial()) {
         listOfRules = rootsOfUnivariatePolynomial(exprAnalyzer, numericFlag, engine);
+        if (listOfRules.isNIL() && !numericFlag && parametricRootObjects
+            && exprAnalyzer.getVariableSet().size() == 1
+            && exprAnalyzer.getDenominator().isOne()) {
+          IExpr variable = exprAnalyzer.getVariableSet().iterator().next();
+          if (isFactoredWithParameters(exprAnalyzer.getNumerator(), variable)) {
+            listOfRules = parametricRootRules(exprAnalyzer.getNumerator(), variable, engine);
+          }
+        }
         if (listOfRules.isPresent()) {
           listOfRules =
               exprAnalyzer.mapOnOriginal(exprAnalyzer.getPowerRewrittenExpr(), listOfRules);
@@ -1062,14 +1082,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
      */
     private static IAST rootsOfSymbolicFactors(IExpr numerator, IExpr denominator, IExpr variable,
         EvalEngine engine) {
-      if (!variable.isSymbol() || !numerator.isPlus() || numerator.argSize() < 3
-          || numerator.argSize() > MAX_FACTORED_TERMS || numerator.isNumericMode()
-          || numerator.has(x -> x.isInexactNumber() || x.isComplex(), false)) {
-        return F.NIL;
-      }
-      final IAST parameters = new VariablesSet(numerator).getVarList();
-      if (parameters.argSize() < 2 || !parameters.contains(variable)
-          || !numerator.isPolynomial(parameters)) {
+      if (!isFactoredWithParameters(numerator, variable)) {
         return F.NIL;
       }
       IAST powers = engine.evaluate(F.Exponent(numerator, variable, S.List)).makeList();
@@ -1106,6 +1119,64 @@ public class Solve extends AbstractFunctionOptionEvaluator {
         }
       }
       return QuarticSolver.sortASTArguments(rules);
+    }
+
+    /** Does {@link #rootsOfSymbolicFactors} factor this polynomial with parameters? */
+    private static boolean isFactoredWithParameters(IExpr polynomial, IExpr variable) {
+      if (!variable.isSymbol() || !polynomial.isPlus() || polynomial.argSize() < 3
+          || polynomial.argSize() > MAX_FACTORED_TERMS || polynomial.isNumericMode()
+          || polynomial.has(x -> x.isInexactNumber() || x.isComplex(), false)) {
+        return false;
+      }
+      final IAST parameters = new VariablesSet(polynomial).getVarList();
+      return parameters.argSize() >= 2 && parameters.contains(variable)
+          && polynomial.isPolynomial(parameters);
+    }
+
+    /**
+     * The roots of a polynomial with parameters, factor by factor. A factor of degree 5 or more
+     * without a formula for its roots gives <code>Root</code> objects.
+     *
+     * @return {@link F#NIL} if the roots of a factor can't be given
+     */
+    private static @AllowNIL IAST parametricRootRules(IExpr polynomial, IExpr variable,
+        EvalEngine engine) {
+      IExpr factored = engine.evalQuiet(F.Factor(polynomial));
+      IAST factors = factored.isTimes() ? (IAST) factored : F.list(factored);
+      IASTAppendable rules = F.ListAlloc();
+      for (IExpr factor : factors) {
+        final IExpr base =
+            factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+        if (base.isFree(variable)) {
+          continue;
+        }
+        IAST roots = rootsOfUnivariatePolynomial(engine.evaluate(F.Expand(base)), F.C1, variable,
+            false, engine);
+        if (roots.isNIL()) {
+          IExpr solutions = parametricRoots(base, variable, Integer.MAX_VALUE, engine);
+          if (!solutions.isList()) {
+            return F.NIL;
+          }
+          roots = ((IAST) solutions).map(solution -> solution.first());
+        }
+        for (IExpr rule : roots) {
+          if (!rules.contains(rule)) {
+            rules.append(rule);
+          }
+        }
+      }
+      // Root objects stay in the order of their numbers
+      return rules;
+    }
+
+    /**
+     * Is <code>factor</code> a polynomial with parameters in exactly one of the variables, whose
+     * roots can only be given as <code>Root</code> objects?
+     */
+    private static boolean isParametricFactor(IExpr factor, IAST variables, EvalEngine engine) {
+      final IAST dependent = variables.select(v -> !factor.isFree(v));
+      return dependent.argSize() == 1
+          && parametricRoots(factor, dependent.arg1(), 1, engine).isPresent();
     }
 
     /**
@@ -2743,6 +2814,8 @@ public class Solve extends AbstractFunctionOptionEvaluator {
                           inequationsList, numericFlag, variables, multipleValues, engine);
               if (branch.isListOfLists()) {
                 branch.forEach(solutions::add);
+              } else if (!branch.isList()) {
+                unsolvedFactor |= !numericFlag && isParametricFactor(factor, variables, engine);
               }
             }
           }
@@ -3096,8 +3169,16 @@ public class Solve extends AbstractFunctionOptionEvaluator {
           IASTMutable clonedEqualZeroList = termsEqualZeroList.setAtCopy(i, times.get(j));
           temp = solveEquations(clonedEqualZeroList, inequationsList, variables, 0, numericFlag,
               engine);
+          if (!temp.isList() && times.get(j).isPower()
+              && times.get(j).exponent().isInteger() && times.get(j).exponent().isPositive()) {
+            // a repeated factor has the solutions of its base
+            clonedEqualZeroList.set(i, times.get(j).base());
+            temp = solveEquations(clonedEqualZeroList, inequationsList, variables, 0, numericFlag,
+                engine);
+          }
           if (!temp.isList()) {
             candidates = -1;
+            unsolvedFactor |= !numericFlag && isParametricFactor(times.get(j), variables, engine);
           } else if (candidates >= 0) {
             candidates += temp.argSize();
           }
@@ -3445,8 +3526,15 @@ public class Solve extends AbstractFunctionOptionEvaluator {
             }
           }
 
+          parametricRootObjects = domain == S.Complexes && inequationsList.isEmpty()
+              && intervalDataMap.isEmpty();
+          unsolvedFactor = false;
           IExpr result =
               solveRecursive(termsEqualZeroList, lists[1], numericFlag, variables, engine);
+          if (unsolvedFactor) {
+            // The system cannot be solved with the methods available to Solve.
+            return Errors.printMessage(ast.topHead(), "nsmet", F.list(ast.topHead()), engine);
+          }
           if (result.isNIL()) {
             result =
                 solveUnderdetermined(termsEqualZeroList, lists[1], numericFlag, variables, engine);

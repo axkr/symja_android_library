@@ -5,8 +5,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
+import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -35,6 +37,11 @@ import org.matheclipse.external.apfloat.ApcomplexZetaMath;
  * from <code>Q</code> on is <code>Sum(w(m)*Log(zetaQ(m)), {m, 2, ...})</code> with the weights
  * <code>w(m) == Sum(MoebiusMu(k)/k*c(m/k), {k divides m})</code>.
  * <p>
+ * A term with roots of the primes, like <code>1 - p^(-3/2)</code>, is a rational function of
+ * <code>p^(1/m)</code>. With <code>x = p^(-1/m)</code> all of the above holds for the zeta
+ * functions of the orders <code>n/m</code>, and the product or sum converges if the coefficients of
+ * <code>x, ..., x^m</code> vanish.
+ * <p>
  * The bound <code>Q</code> is beyond the roots of the polynomials, so that the terms decrease
  * geometrically; the factors or terms of the primes below it are multiplied or added as they are.
  */
@@ -52,33 +59,55 @@ public final class EulerProduct {
   /** The largest number of terms of the sum over the zeta functions. */
   private static final int MAX_TERMS = 20_000;
 
-  /** A rational function of <code>Prime(k)</code> and the primes of the product or sum. */
+  /** The largest <code>m</code> of the roots <code>p^(1/m)</code> of the primes. */
+  private static final int MAX_ROOT = 12;
+
+  /**
+   * The largest number of factors with roots of the primes which are divided out of an exact
+   * product. They don't combine to one number, unlike rational factors.
+   */
+  private static final int MAX_ROOT_FACTORS = 100;
+
+  /** A rational function of <code>Prime(k)^(1/m)</code> and the primes of the product or sum. */
   private static final class PrimeFunction {
-    /** The coefficients of the numerator and the denominator in <code>p</code>, ascending. */
+    /** The function of the variable {@link #p}. */
+    final IExpr function;
+    final ISymbol p;
+    /** The coefficients of the numerator and the denominator in <code>p^(1/m)</code>, ascending. */
     final IRational[] num;
     final IRational[] den;
+    /** The <code>m</code> of the roots <code>p^(1/m)</code>. */
+    final int root;
     /** All the primes below the bound <code>Q</code>. */
     long[] primes;
     /** The bound <code>Q</code>: the zeta functions have no factors of the primes below it. */
     long q;
     /** The first prime of the product or sum. */
     final long firstPrime;
-    /** The bound for the absolute values of the reciprocal roots in <code>x == 1/p</code>. */
+    /**
+     * The bound for the absolute values of the reciprocal roots in <code>x == p^(-1/m)</code>.
+     */
     double bound;
 
-    PrimeFunction(IRational[] num, IRational[] den, long firstPrime) {
+    PrimeFunction(IExpr function, ISymbol p, IRational[] num, IRational[] den, int root,
+        long firstPrime) {
+      this.function = function;
+      this.p = p;
+      this.root = root;
       this.num = num;
       this.den = den;
       this.firstPrime = firstPrime;
     }
 
     /**
-     * Set the primes below <code>Q == Max(firstPrime, 4*bound^2)</code>.
+     * Set the primes below <code>Q == Max(firstPrime, 4*bound^2)</code>, or below
+     * <code>Q == Max(firstPrime, (4*bound)^m)</code> for the roots <code>p^(1/m)</code>.
      *
      * @return <code>false</code> if the bound is too large
      */
     boolean setPrimes() {
-      q = Math.max(firstPrime, (long) Math.ceil(4.0 * bound * bound));
+      q = Math.max(firstPrime, (long) Math.ceil(
+          root == 1 ? 4.0 * bound * bound : Math.pow(4.0 * bound, root)));
       if (q > MAX_BOUND) {
         return false;
       }
@@ -86,11 +115,69 @@ public final class EulerProduct {
       return true;
     }
 
-    /** The value of the function at <code>p</code>, or <code>null</code> at a pole. */
-    IRational value(long p) {
-      BigInteger x = BigInteger.valueOf(p);
-      IRational d = horner(den, x);
-      return d.isZero() ? null : horner(num, x).divideBy(d);
+    /** The value of the function at <code>prime</code>, or <code>null</code> at a pole. */
+    Apfloat value(long prime, long precision) {
+      final IRational[] n = atPrime(num, prime);
+      final IRational[] d = atPrime(den, prime);
+      if (isZero(d)) {
+        return null;
+      }
+      if (isZero(n)) {
+        return Apfloat.ZERO;
+      }
+      if (root == 1) {
+        return apfloat(n[0].divideBy(d[0]), precision);
+      }
+      final Apfloat r = ApfloatMath.root(new Apfloat(prime, precision), root);
+      return valueAt(n, r, precision).divide(valueAt(d, r, precision));
+    }
+
+    /** Is <code>prime</code> a zero of the function? */
+    boolean isZeroAt(long prime) {
+      return isZero(atPrime(num, prime));
+    }
+
+    /** Is <code>prime</code> a pole of the function? */
+    boolean isPoleAt(long prime) {
+      return isZero(atPrime(den, prime));
+    }
+
+    /**
+     * The coefficients of <code>1, r, ..., r^(m-1)</code> of the polynomial at
+     * <code>r == prime^(1/m)</code>. These powers are linearly independent over the rational
+     * numbers, so the value is <code>0</code> only if all coefficients are.
+     */
+    private IRational[] atPrime(IRational[] poly, long prime) {
+      final BigInteger x = BigInteger.valueOf(prime);
+      IRational[] result = new IRational[root];
+      for (int j = 0; j < root; j++) {
+        IRational[] part = new IRational[(Math.max(poly.length - j, 0) + root - 1) / root];
+        for (int i = 0; i < part.length; i++) {
+          part[i] = poly[i * root + j];
+        }
+        result[j] = horner(part, x);
+      }
+      return result;
+    }
+
+    private static boolean isZero(IRational[] coefficients) {
+      for (IRational c : coefficients) {
+        if (!c.isZero()) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private static Apfloat valueAt(IRational[] coefficients, Apfloat r, long precision) {
+      Apfloat value = Apfloat.ZERO;
+      for (int i = coefficients.length - 1; i >= 0; i--) {
+        value = value.multiply(r);
+        if (!coefficients[i].isZero()) {
+          value = value.add(apfloat(coefficients[i], precision));
+        }
+      }
+      return value;
     }
   }
 
@@ -100,12 +187,13 @@ public final class EulerProduct {
    * The product of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code>.
    *
-   * @param function the factor, a rational function of <code>Prime(k)</code> only
+   * @param function the factor, a rational function of <code>Prime(k)</code> and its roots only
    * @param k the index
    * @param start the first index, at least 1
    * @param precision the number of digits of the result
    * @return <code>null</code> if the factor isn't such a rational function, isn't
-   *         <code>1 + O(1/p^2)</code>, has a pole at one of the primes or its roots are too large
+   *         <code>1 + O(1/p^s)</code> with <code>s &gt; 1</code>, has a pole at one of the primes or
+   *         its roots are too large
    */
   public static Apfloat product(IExpr function, ISymbol k, long start, long precision,
       EvalEngine engine) {
@@ -113,7 +201,7 @@ public final class EulerProduct {
     if (f == null) {
       return null;
     }
-    IRational[][] ab = reciprocalFactor(f.num, f.den);
+    IRational[][] ab = reciprocalFactor(f);
     if (ab == null) {
       return null;
     }
@@ -137,27 +225,29 @@ public final class EulerProduct {
     for (long p : f.primes) {
       if (p >= f.firstPrime) {
         engine.checkTimeLimit();
-        IRational factor = f.value(p);
+        Apfloat factor = f.value(p, workingPrecision);
         if (factor == null) {
           return null;
         }
-        if (factor.isZero()) {
+        if (factor.signum() == 0) {
           return Apfloat.ZERO;
         }
-        value = value.multiply(apfloat(factor, workingPrecision));
+        value = value.multiply(factor);
       }
     }
     return value.precision(precision);
   }
 
   /**
-   * The factor <code>num(p)/den(p)</code> as <code>A(x)/B(x)</code> in <code>x == 1/p</code> with
+   * The factor <code>num/den</code> as <code>A(x)/B(x)</code> in <code>x == p^(-1/m)</code> with
    * <code>A(0) == B(0) == 1</code>.
    *
    * @return <code>{A, B}</code>, or <code>null</code> if the factor isn't
-   *         <code>1 + O(1/p^2)</code>, so that the product diverges
+   *         <code>1 + O(x^(m+1))</code>, so that the product diverges
    */
-  private static IRational[][] reciprocalFactor(IRational[] num, IRational[] den) {
+  private static IRational[][] reciprocalFactor(PrimeFunction f) {
+    final IRational[] num = f.num;
+    final IRational[] den = f.den;
     if (num.length != den.length || num.length < 2
         || !num[num.length - 1].subtract(den[den.length - 1]).isZero()) {
       return null;
@@ -170,26 +260,32 @@ public final class EulerProduct {
       a[i] = num[degree - i].divideBy(lc);
       b[i] = den[degree - i].divideBy(lc);
     }
-    return a[1].subtract(b[1]).isZero() ? new IRational[][] {a, b} : null;
+    for (int i = 1; i <= Math.min(f.root, degree); i++) {
+      if (!a[i].subtract(b[i]).isZero()) {
+        return null;
+      }
+    }
+    return new IRational[][] {a, b};
   }
 
   /**
    * The product of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code> as a product of powers of <code>Zeta(n)</code>: the factor
    * is <code>Product((1-p^(-n))^(-e(n)), {n, 2, m})</code> with finitely many integer exponents,
-   * and the product over all primes is <code>Product(Zeta(n)^e(n), {n, 2, m})</code>. The factors
+   * and the product over all primes is <code>Product(Zeta(n)^e(n), {n, 2, m})</code>. With roots of
+   * the primes <code>n</code> is a rational number greater than <code>1</code>. The factors
    * of the primes before <code>Prime(start)</code> are divided out.
    *
    * @return {@link F#NIL} if the factor isn't a rational function of <code>Prime(k)</code> of this
-   *         form
+   *         form, or if there are too many factors with roots before <code>Prime(start)</code>
    */
   public static @AllowNIL IExpr zetaProduct(IExpr function, ISymbol k, long start,
       EvalEngine engine) {
     PrimeFunction f = primeFunction(function, k, start, engine);
-    if (f == null) {
+    if (f == null || (f.root > 1 && start - 1L > MAX_ROOT_FACTORS)) {
       return F.NIL;
     }
-    IRational[][] ab = reciprocalFactor(f.num, f.den);
+    IRational[][] ab = reciprocalFactor(f);
     if (ab == null) {
       return F.NIL;
     }
@@ -230,12 +326,12 @@ public final class EulerProduct {
     IASTAppendable result = F.TimesAlloc(terms + 4);
     for (int n = 2; n <= terms; n++) {
       if (!e[n].isZero()) {
-        result.append(F.Power(F.Zeta(F.ZZ(n)), e[n].numerator()));
+        result.append(F.Power(F.Zeta(F.QQ(n, f.root)), e[n].numerator()));
       }
     }
-    // the factors are A(1/p)/B(1/p), which is neither 0 nor a pole at a prime
+    // the factors are A(x)/B(x), which is neither 0 nor a pole at a prime
     for (long p : primesBelow(f.firstPrime)) {
-      result.append(f.value(p).inverse());
+      result.append(F.Power(F.subst(f.function, f.p, F.ZZ(p)), F.CN1));
     }
     return engine.evaluate(result.oneIdentity1());
   }
@@ -265,8 +361,9 @@ public final class EulerProduct {
   /**
    * The product of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code> if it diverges: the factors tend to a limit other than
-   * <code>1</code> or <code>-1</code>, or to <code>1 + c/p</code> with <code>c != 0</code>, which
-   * makes the product grow or decrease like the product of <code>1 + 1/p</code> or
+   * <code>1</code> or <code>-1</code>, or are <code>1 + c/p^s</code> with <code>c != 0</code> and
+   * <code>s &lt;= 1</code> up to smaller terms, which makes the product grow or decrease at least
+   * like the product of <code>1 + 1/p</code> or
    * <code>1 - 1/p</code>. A factor 0 at one of the primes gives 0.
    *
    * @return <code>0.0</code>, <code>ComplexInfinity</code>, or {@link F#NIL} if the product
@@ -294,27 +391,29 @@ public final class EulerProduct {
       } else if (limit.isMinusOne() || degreeNum == 0) {
         return F.NIL;
       } else {
-        // num(p)/den(p) == 1 + c/p + O(1/p^2)
-        IRational c = num[degreeNum - 1].subtract(den[degreeDen - 1]).divideBy(den[degreeDen]);
-        growth = c.complexSign();
+        // num/den == 1 + c*x^i + O(x^(i+1)) with x == p^(-1/m): divergent for i <= m
+        growth = 0;
+        for (int i = 1; i <= Math.min(f.root, degreeNum) && growth == 0; i++) {
+          growth = num[degreeNum - i].subtract(den[degreeDen - i]).divideBy(den[degreeDen])
+              .complexSign();
+        }
         if (growth == 0) {
           return F.NIL;
         }
       }
     }
     // the zeros and poles at the primes: below the root bound of the polynomials
-    double bound = Math.max(rootBound(num), rootBound(den));
+    double bound = Math.pow(Math.max(rootBound(num), rootBound(den)), f.root);
     if (bound > MAX_BOUND) {
       return F.NIL;
     }
     boolean zero = false;
     for (long p : primesBelow((long) bound + 2L)) {
       if (p >= f.firstPrime) {
-        IRational factor = f.value(p);
-        if (factor == null) {
+        if (f.isPoleAt(p)) {
           return F.NIL;
         }
-        zero |= factor.isZero();
+        zero |= f.isZeroAt(p);
       }
     }
     return zero || growth < 0 ? F.CD0 : F.CComplexInfinity;
@@ -334,12 +433,13 @@ public final class EulerProduct {
    * The sum of <code>function</code> over <code>Prime(k)</code> for
    * <code>k = start, start+1, ...</code>.
    *
-   * @param function the term, a rational function of <code>Prime(k)</code> only
+   * @param function the term, a rational function of <code>Prime(k)</code> and its roots only
    * @param k the index
    * @param start the first index, at least 1
    * @param precision the number of digits of the result
    * @return <code>null</code> if the term isn't such a rational function, isn't
-   *         <code>O(1/p^2)</code>, has a pole at one of the primes or its roots are too large
+   *         <code>O(1/p^s)</code> with <code>s &gt; 1</code>, has a pole at one of the primes or its
+   *         roots are too large
    */
   public static Apfloat sum(IExpr function, ISymbol k, long start, long precision,
       EvalEngine engine) {
@@ -351,12 +451,12 @@ public final class EulerProduct {
     final IRational[] den = f.den;
     final int degreeNum = num.length - 1;
     final int degreeDen = den.length - 1;
-    if (degreeDen < degreeNum + 2) {
-      // the terms don't decrease like 1/p^2: the sum diverges
+    if (degreeDen <= degreeNum + f.root) {
+      // the terms don't decrease faster than 1/p: the sum diverges
       return null;
     }
     final IRational lc = den[degreeDen];
-    // with x == 1/p the term is x^(degreeDen-degreeNum)*N(x)/D(x), D(0) == 1
+    // with x == p^(-1/m) the term is x^(degreeDen-degreeNum)*N(x)/D(x), D(0) == 1
     IRational[] numerator = new IRational[degreeNum + 1];
     IRational[] denominator = new IRational[degreeDen + 1];
     f.bound = 1.0;
@@ -384,21 +484,22 @@ public final class EulerProduct {
     for (long p : f.primes) {
       if (p >= f.firstPrime) {
         engine.checkTimeLimit();
-        IRational term = f.value(p);
+        Apfloat term = f.value(p, workingPrecision);
         if (term == null) {
           return null;
         }
-        value = value.add(apfloat(term, workingPrecision));
+        value = value.add(term);
       }
     }
     return value.precision(precision);
   }
 
   /**
-   * The rational function <code>function</code> of <code>Prime(k)</code>, with its first prime.
+   * The rational function <code>function</code> of <code>Prime(k)^(1/m)</code>, with its first
+   * prime.
    *
    * @return <code>null</code> if <code>function</code> isn't a rational function of
-   *         <code>Prime(k)</code> with rational coefficients
+   *         <code>Prime(k)</code> and its roots with rational coefficients
    */
   private static PrimeFunction primeFunction(IExpr function, ISymbol k, long start,
       EvalEngine engine) {
@@ -414,7 +515,45 @@ public final class EulerProduct {
     if (!r.isFree(k, true)) {
       return null;
     }
-    IExpr together = engine.evalQuiet(F.Together(r));
+    IExpr rational = r;
+    int root = 1;
+    if (!r.isFree(x -> isRootOf(x, p), false)) {
+      // the primes are positive: Sqrt(p^3) == p^(3/2)
+      boolean[] otherRoot = new boolean[1];
+      rational = engine.evalQuiet(F.subst(r, x -> {
+        if (!isRootOf(x, p)) {
+          return F.NIL;
+        }
+        IExpr power = rootOfPrime(x, p, engine);
+        otherRoot[0] |= power.isNIL();
+        return power;
+      }));
+      if (otherRoot[0]) {
+        return null;
+      }
+      int[] lcm = new int[] {1};
+      rational.isFree(x -> {
+        if (isRootOf(x, p) && x.base().equals(p) && lcm[0] <= MAX_ROOT) {
+          int d = ((IRational) x.exponent()).denominator().toIntDefault();
+          lcm[0] = d > 0 && d <= MAX_ROOT ? ArithmeticUtils.lcm(lcm[0], d)
+              : MAX_ROOT + 1;
+        }
+        return false;
+      }, false);
+      root = lcm[0];
+      if (root > MAX_ROOT) {
+        return null;
+      }
+      // in terms of s == p^(1/m), which is the variable p of the polynomials below
+      final IExpr m = F.ZZ(root);
+      final ISymbol s = F.Dummy("s");
+      rational = F.subst(rational,
+          x -> x.isPower() && x.base().equals(p) && x.exponent().isRational()
+              ? F.Power(s, x.exponent().times(m))
+              : x.equals(p) ? F.Power(s, m) : F.NIL);
+      rational = F.subst(rational, s, p);
+    }
+    IExpr together = engine.evalQuiet(F.Together(rational));
     IRational[] num = coefficients(engine.evalQuiet(F.Numerator(together)), p, engine);
     IRational[] den = coefficients(engine.evalQuiet(F.Denominator(together)), p, engine);
     if (num == null || den == null) {
@@ -424,12 +563,59 @@ public final class EulerProduct {
     if (!F.isPresent(firstPrime)) {
       return null;
     }
-    return new PrimeFunction(num, den, firstPrime);
+    return new PrimeFunction(r, p, num, den, root, firstPrime);
+  }
+
+  /**
+   * The root <code>(c*p^q)^e</code> as <code>c^e*p^(q*e)</code>, for a positive rational number
+   * <code>c</code> and <code>p &gt; 0</code>.
+   *
+   * @param root a power of an expression in <code>p</code> with a fractional exponent
+   * @return {@link F#NIL} if the base isn't of this form. The root of any other base can't be
+   *         written as a rational function of the roots of <code>p</code> without its sign:
+   *         <code>Sqrt((1-p)^2)</code> is <code>p-1</code>.
+   */
+  private static @AllowNIL IExpr rootOfPrime(IExpr root, ISymbol p, EvalEngine engine) {
+    IExpr coefficient = F.C1;
+    IRational exponent = F.C0;
+    final IExpr base = root.base();
+    final IAST factors = base.isTimes() ? (IAST) base : F.Times(base);
+    for (int i = 1; i <= factors.argSize(); i++) {
+      IExpr factor = factors.get(i);
+      if (isRootOf(factor, p)) {
+        factor = rootOfPrime(factor, p, engine);
+        if (factor.isNIL()) {
+          return F.NIL;
+        }
+      }
+      // a nested root has a coefficient itself
+      final IAST parts = factor.isTimes() ? (IAST) factor : F.Times(factor);
+      for (int j = 1; j <= parts.argSize(); j++) {
+        IExpr part = parts.get(j);
+        if (part.equals(p)) {
+          exponent = exponent.add(F.C1);
+        } else if (part.isPower() && part.base().equals(p) && part.exponent().isRational()) {
+          exponent = exponent.add((IRational) part.exponent());
+        } else if (part.isRational() && part.isPositive()) {
+          coefficient = coefficient.times(part);
+        } else {
+          return F.NIL;
+        }
+      }
+    }
+    return engine.evalQuiet(F.Times(F.Power(coefficient, root.exponent()),
+        F.Power(p, exponent.multiply((IRational) root.exponent()))));
+  }
+
+  /** Is <code>x</code> a power of an expression in <code>p</code> with a fractional exponent? */
+  private static boolean isRootOf(IExpr x, ISymbol p) {
+    return x.isPower() && x.exponent().isFraction() && !x.base().isFree(p);
   }
 
   /**
    * <code>Sum(w(n)*Log(zetaQ(n)), {n, 2, terms})</code> with the weights <code>w</code> and as
-   * many terms as the digits need: the terms are below <code>|w(n)|*2*Q^(1-n)</code>. The absolute
+   * many terms as the digits need: the terms are below <code>|w(n)|*2*Q^(1-n)</code>, with
+   * <code>n/m</code> for <code>n</code> if there are roots <code>p^(1/m)</code>. The absolute
    * error of <code>Log(zetaQ(n))</code> is multiplied by <code>w(n)</code>, which sets the working
    * precision.
    *
@@ -438,9 +624,9 @@ public final class EulerProduct {
   private static Apfloat zetaSum(PrimeFunction f, long precision,
       java.util.function.IntFunction<IRational[]> weightsUpTo, EvalEngine engine) {
     final long q = f.q;
-    final double logQ = Math.log10(q);
-    final double ratio = Math.log10(q / f.bound);
-    int terms = Math.max(4, (int) Math.ceil((precision + 12) / ratio) + 4);
+    final double logQ = Math.log10(q) / f.root;
+    final double ratio = logQ - Math.log10(f.bound);
+    int terms = Math.max(4 * f.root, (int) Math.ceil((precision + 12) / ratio) + 4);
     while (terms <= MAX_TERMS) {
       engine.checkTimeLimit();
       IRational[] w = weightsUpTo.apply(terms);
@@ -451,7 +637,7 @@ public final class EulerProduct {
           double log = log10(w[n]);
           largest = Math.max(largest, log);
           if (2 * n > terms) {
-            tail = Math.max(tail, log + Math.log10(2.0) + (1 - n) * logQ);
+            tail = Math.max(tail, log + Math.log10(2.0) + (f.root - n) * logQ);
           }
         }
       }
@@ -463,11 +649,96 @@ public final class EulerProduct {
             weights[n] = apfloat(w[n], workingPrecision);
           }
         }
+        if (f.root > 1) {
+          return zetaRootLogSum(weights, f, workingPrecision, engine);
+        }
         return ApcomplexZetaMath.zetaLogSum(weights, f.primes, workingPrecision, 10);
       }
       terms *= 2;
     }
     return null;
+  }
+
+  /**
+   * <code>Sum(w(n)*Log(zetaQ(n/m)), {n, m+1, ...})</code> for the roots <code>p^(1/m)</code>. The
+   * zeta functions are computed by the Euler-Maclaurin formula with the same number of terms for
+   * all orders, so the powers <code>j^(-n/m)</code> of an order follow from those of the order
+   * before.
+   */
+  private static Apfloat zetaRootLogSum(Apfloat[] weights, PrimeFunction f, long precision,
+      EvalEngine engine) {
+    final long digits = precision + 5L;
+    final int m = f.root;
+    final Apfloat one = new Apfloat(1, digits);
+    final double largestOrder = (double) weights.length / m;
+    // the corrections decrease at least like (1/Pi)^(2*i) for 2*i <= N
+    final int bigN = (int) Math.max(10, digits + (long) Math.ceil(largestOrder));
+    final Apfloat n = new Apfloat(bigN, digits);
+    // j^(-1/m) and j^(-i/m) for the integers j <= N and for the primes below Q
+    Apfloat[] steps = new Apfloat[bigN + 1];
+    Apfloat[] powers = new Apfloat[bigN + 1];
+    for (int j = 1; j <= bigN; j++) {
+      steps[j] = one.divide(ApfloatMath.root(new Apfloat(j, digits), m));
+      powers[j] = one;
+    }
+    Apfloat[] primeSteps = new Apfloat[f.primes.length];
+    Apfloat[] primePowers = new Apfloat[f.primes.length];
+    for (int j = 0; j < primeSteps.length; j++) {
+      long p = f.primes[j];
+      primeSteps[j] = p <= bigN ? steps[(int) p]
+          : one.divide(ApfloatMath.root(new Apfloat(p, digits), m));
+      primePowers[j] = one;
+    }
+    // BernoulliB(2*i)/((2*i)!*N^(2*i-1))
+    List<Apfloat> corrections = new ArrayList<>();
+    Apfloat scale = n;
+    final Apfloat n2 = n.multiply(n);
+    for (int i = 1; 2 * i <= bigN; i++) {
+      scale = scale.divide(n2).divide(new Apfloat((2L * i - 1L) * (2L * i), digits));
+      corrections.add(apfloat(AbstractFractionSym.bernoulliNumber(2 * i), digits).multiply(scale));
+    }
+    final Apfloat epsilon = ApfloatMath.scale(one, -digits);
+    Apfloat logSum = Apfloat.ZERO;
+    for (int i = 1; i < weights.length; i++) {
+      engine.checkTimeLimit();
+      for (int j = 2; j <= bigN; j++) {
+        powers[j] = powers[j].multiply(steps[j]);
+      }
+      for (int j = 0; j < primePowers.length; j++) {
+        primePowers[j] = primePowers[j].multiply(primeSteps[j]);
+      }
+      if (i <= m || weights[i] == null) {
+        continue;
+      }
+      final Apfloat s = new Apfloat(i, digits).divide(new Apfloat(m, digits));
+      Apfloat zeta = one;
+      for (int j = 2; j < bigN; j++) {
+        zeta = zeta.add(powers[j]);
+      }
+      Apfloat last = powers[bigN];
+      zeta = zeta.add(last.multiply(n).divide(s.subtract(one)))
+          .add(last.divide(new Apfloat(2, digits)));
+      Apfloat rising = s.multiply(last);
+      boolean converged = false;
+      for (int c = 0; c < corrections.size(); c++) {
+        Apfloat term = corrections.get(c).multiply(rising);
+        zeta = zeta.add(term);
+        if (ApfloatMath.abs(term).compareTo(epsilon) < 0) {
+          converged = true;
+          break;
+        }
+        rising = rising.multiply(s.add(new Apfloat(2L * c + 1L, digits)))
+            .multiply(s.add(new Apfloat(2L * c + 2L, digits)));
+      }
+      if (!converged) {
+        return null;
+      }
+      for (Apfloat power : primePowers) {
+        zeta = zeta.multiply(one.subtract(power));
+      }
+      logSum = logSum.add(weights[i].precision(digits).multiply(ApfloatMath.log(zeta)));
+    }
+    return logSum;
   }
 
   /** <code>Log10(|r|)</code> of a rational number which isn't zero. */

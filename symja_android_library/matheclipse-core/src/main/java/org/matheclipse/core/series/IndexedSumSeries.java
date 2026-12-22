@@ -58,6 +58,9 @@ public final class IndexedSumSeries {
   /** The largest exponent of a power in a lower bound: enough for every order of a series. */
   private static final int MAX_BOUND_EXPONENT = 100;
 
+  /** The largest index of a prime number in a lower bound. */
+  private static final long MAX_PRIME_INDEX = 10000L;
+
   /** The limit in milliseconds for the closed form of a product of constants. */
   private static final long PRODUCT_LIMIT = 1000L;
 
@@ -552,11 +555,12 @@ public final class IndexedSumSeries {
   }
 
   /**
-   * Test if <code>exponent</code> is a sum of products of polynomials in <code>k</code> and powers
-   * <code>c^e(k)</code>, for which {@link #lowerBound(IExpr, long, ISymbol)} may find a bound.
+   * Test if <code>exponent</code> is a sum of products of polynomials in <code>k</code>, powers
+   * <code>c^e(k)</code> and increasing functions like <code>Fibonacci(e(k))</code>, for which
+   * {@link #lowerBound(IExpr, long, ISymbol)} may find a bound.
    */
   private boolean hasLowerBound(IExpr exponent) {
-    if (exponent.isPolynomial(k) || isExponential(exponent)) {
+    if (exponent.isPolynomial(k) || isExponential(exponent) || isIncreasing(exponent)) {
       return true;
     }
     return (exponent.isPlus() || exponent.isTimes())
@@ -573,12 +577,36 @@ public final class IndexedSumSeries {
   }
 
   /**
+   * Test if <code>p</code> is a function of a polynomial in the index with integer coefficients,
+   * whose value grows by at least <code>1</code> from each integer to the next one, from
+   * {@link #increasingFrom(IExpr)} on.
+   */
+  private boolean isIncreasing(IExpr p) {
+    return p.isAST1() && increasingFrom(p.head()) >= 0 && !p.first().isFree(k)
+        && isIntegerPolynomial(p.first());
+  }
+
+  /**
+   * The integer <code>m</code> with <code>f(i+1) &gt;= f(i)+1</code> for all integers
+   * <code>i &gt;= m</code>, or <code>-1</code> if it isn't known for <code>f</code>.
+   */
+  private static int increasingFrom(IExpr f) {
+    if (f == S.Fibonacci) {
+      // Fibonacci(1) == Fibonacci(2)
+      return 2;
+    }
+    return f == S.CatalanNumber || f == S.Factorial || f == S.LucasL || f == S.PartitionsP
+        || f == S.Prime ? 1 : -1;
+  }
+
+  /**
    * A polynomial in <code>t</code> which isn't greater than <code>p(start + t)</code> for all
    * integers <code>t &gt;= 0</code>, and equal to it for a polynomial <code>p</code>. A power
    * <code>c^e</code> is <code>c^e(start)*c^r</code> for <code>r = e(start+t) - e(start)</code>, and
    * the first terms of the binomial expansion give
    * <code>c^r &gt;= 1 + r*(c-1) + m*r*(r-1)/2</code> for <code>m &lt;= (c-1)^2</code>. With
-   * <code>m &lt;= 2*(c-1)</code> no coefficient is negative.
+   * <code>m &lt;= 2*(c-1)</code> no coefficient is negative. An increasing function
+   * <code>f(e)</code> of integers isn't less than <code>f(e(start)) + r</code>.
    *
    * @return {@link F#NIL} if there is no such polynomial, like for <code>-2^k</code>
    */
@@ -615,8 +643,18 @@ public final class IndexedSumSeries {
             bound = F.Times(value, F.Plus(F.C1, F.Times(r, c1),
                 F.Times(F.C1D2, m, r, F.Subtract(r, F.C1))));
           }
+        } else if (isIncreasing(factor)) {
+          final IExpr e = factor.first();
+          final long e0 = engine.evaluate(F.subst(e, k, F.ZZ(start))).toLongDefault();
+          if (F.isPresent(e0) && e0 >= increasingFrom(factor.head())) {
+            // beyond the limit the function grows by at least 1 with every step
+            final long limited =
+                Math.min(e0, factor.head() == S.Prime ? MAX_PRIME_INDEX : MAX_BOUND_EXPONENT);
+            bound = F.Plus(F.unaryAST1(factor.head(), F.ZZ(limited)), F.ZZ(-limited),
+                F.subst(e, k, shift));
+          }
         }
-        if (bound.isNIL() || !hasNonNegativeCoefficients(bound, t)) {
+        if (bound.isNIL() || !hasNonNegativeCoefficients(engine.evaluate(F.Expand(bound)), t)) {
           return F.NIL;
         }
         product.append(bound);

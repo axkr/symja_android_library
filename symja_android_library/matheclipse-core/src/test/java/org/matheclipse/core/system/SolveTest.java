@@ -31,6 +31,47 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->2},{x->2},{x->2},{x->-Sqrt(2)},{x->Sqrt(2)}}");
   }
 
+  /** A factor of degree 5 or more with parameters has <code>Root</code> objects as solutions. */
+  @Test
+  public void testParametricFactorOfHighDegree() {
+    check("Solve((a*z-1)*(z^5+2*z+7-a)==0, z)[[{1,2,6}]]", //
+        "{{z->1/a},{z->Root(7-a+2*#1+#1^5&,1,0)},{z->Root(7-a+2*#1+#1^5&,5,0)}}");
+    check("Solve((a*z-1)*(z^5+2*z+7-a)==0, z) // Length", //
+        "6");
+    // the expanded product
+    check("Solve(Expand((z-a)*(z^5+2*z+7-a)*(z^6+a*z+2))==0, z) // Length", //
+        "12");
+    // the solutions are the roots of the equation at a==3
+    check("Max(Table(Min(Abs((z/.Solve((z-a)*(z^5+2*z+7-a)==0, z)/.a->3//N)-r)), "
+        + "{r, z/.NSolve((z-3)*(z^5+2*z+4)==0, z)})) < 10^(-10)", //
+        "True");
+    // repeated factors
+    check("Tally(Solve((z-a)^2*(z^6+z+7-a)^3==0, z))[[All,2]]", //
+        "{2,3,3,3,3,3,3}");
+    // a transcendental factor
+    check("Solve((Sin(z)-a)*(z^5+2*z+7-a)==0, z) // Length", //
+        "7");
+    check("Solve((z-a)*(z^5+2*z+7-a)==0, z, MaxRoots->2)", //
+        "{{z->a},{z->Root(7-a+2*#1+#1^5&,1,0)}}");
+  }
+
+  @Test
+  public void testParametricFactorInASystem() {
+    check("Solve({(z-a)*(z^5+2*z+7-a)==0, w==2*z}, {z,w})[[{1,2}]]", //
+        "{{z->a,w->2*a},{z->Root(7-a+2*#1+#1^5&,1,0),w->2*Root(7-a+2*#1+#1^5&,1,0)}}");
+    check("Solve({(z-a)*(z^5+2*z+7-a)==0, w==2*z}, {z,w}) // Length", //
+        "6");
+  }
+
+  /** It isn't known which <code>Root</code> objects with parameters are real or positive. */
+  @Test
+  public void testParametricFactorWithUndecidedRoots() {
+    check("Solve((z-a)*(z^5+2*z+7-a)==0, z, Reals)", //
+        "Solve((-a+z)*(7-a+2*z+z^5)==0,z,Reals)");
+    check("Solve((z-a)*(z^5+2*z+7-a)==0&&z>0, z)", //
+        "Solve((-a+z)*(7-a+2*z+z^5)==0&&z>0,z)");
+  }
+
   @Test
   public void testUnderdeterminedSolvesForTheLastVariables() {
     check("Solve(x + y == 3)", //
