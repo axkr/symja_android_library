@@ -2838,4 +2838,44 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("PDF(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), PoissonDistribution(2)}), x)", //
         "PDF(SplicedDistribution({1,1},{0,1,3},{UniformDistribution({0,1}),PoissonDistribution(\n2)}),x)");
   }
+
+  /** The expectation for a distribution with discrete and continuous parts. */
+  @Test
+  public void testExpectationOfMixedDistribution() {
+    final String m = "MixtureDistribution({1,2}, {PoissonDistribution(2), NormalDistribution()})";
+    check("NExpectation(x^2, Distributed(x, " + m + "))", //
+        "2.66667");
+    check("NExpectation(x, Distributed(x, " + m + "))", //
+        "0.666667");
+    check("Expectation(Exp(x), Distributed(x, " + m + "))", //
+        "2/3*Sqrt(E)+E^(2*(-1+E))/3");
+    // the masses at 1 and 2 and the density on 0<x<=2
+    check("Abs(NExpectation(x, Distributed(x, TruncatedDistribution({0,2}, " + m + ")))" //
+        + "-(2/E^2+2/3*(1-E^(-2))/Sqrt(2*Pi))/(4/3/E^2+1/3*Erf(Sqrt(2))))<10^-10", //
+        "True");
+    check("Expectation(x^2, Distributed(x, SplicedDistribution({1,1}, {-Infinity,0,Infinity}, "
+        + "{NormalDistribution(), PoissonDistribution(3)})))", //
+        "1/2+6/(1-1/E^3)");
+  }
+
+  /** The parts of the components within the interval, with the weights of the splicing. */
+  @Test
+  public void testExpectationOfTruncatedSplicedDistribution() {
+    // the density (2/3)/2 on 0<x<=2, and 1/3 at x==3 and x==4 together; 3 is the last value
+    check("N(Expectation(x, Distributed(x, TruncatedDistribution({0,3}, SplicedDistribution({2,1}, "
+        + "{0,2,4}, {UniformDistribution({0,2}), PoissonDistribution(4)})))))-(2/3+1/6*3)/(2/3+1/6)", //
+        "0.0");
+  }
+
+  /** A negative weight or decreasing thresholds are no distribution. */
+  @Test
+  public void testExpectationOfInvalidSplicedDistribution() {
+    check("Expectation(x, Distributed(x, SplicedDistribution({3,-1}, {0,1,4}, "
+        + "{ExponentialDistribution(1), PoissonDistribution(2)})))", //
+        "Expectation(x,Distributed(x,SplicedDistribution({3,-1},{0,1,4},{ExponentialDistribution(\n"
+            + "1),PoissonDistribution(2)})))");
+    check("FreeQ(Expectation(x, Distributed(x, SplicedDistribution({1,2}, {0,4,1}, "
+        + "{ExponentialDistribution(1), PoissonDistribution(2)}))), Expectation)", //
+        "False");
+  }
 }

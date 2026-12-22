@@ -942,6 +942,16 @@ public class HypergeometricFunctions {
           }
         }
 
+        if (l.isInexactNumber() && !z.isNumber() && n.toIntDefault() > 0
+            && (l.isNumEqualRational(F.C1D2) || l.toIntDefault() > 0)) {
+          // the inexact parameter makes the coefficients of the polynomial inexact
+          ISymbol variable = F.Dummy("z");
+          IExpr exact = l.isNumEqualRational(F.C1D2) ? F.C1D2 : F.ZZ(l.toIntDefault());
+          IExpr polynomial =
+              engine.evaluate(F.Expand(F.Together(F.GegenbauerC(n, exact, variable))));
+          return F.subst(PolynomialFunctions.inexactCoefficients(polynomial, F.List(l), engine),
+              variable, z);
+        }
         if (l.isNumEqualRational(F.C1D2)) {
           return F.LegendreP(n, z);
         }

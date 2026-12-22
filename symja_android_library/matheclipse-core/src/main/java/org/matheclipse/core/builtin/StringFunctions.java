@@ -5892,7 +5892,11 @@ public final class StringFunctions {
           case ID.HoldForm:
           case ID.StandardForm:
           case ID.TraditionalForm:
-            IExpr result = engine.evaluate(F.unaryAST1(form, expr));
+            // the argument is already evaluated, or an Unevaluated one
+            IExpr result = engine.evaluate(F.unaryAST1(form, F.Unevaluated(expr)));
+            if (!result.isString()) {
+              result = engine.evaluate(F.unaryAST1(form, expr));
+            }
             if (result.isString()) {
               return result;
             }

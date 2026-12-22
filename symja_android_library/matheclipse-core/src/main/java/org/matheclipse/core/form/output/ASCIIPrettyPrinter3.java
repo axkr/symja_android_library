@@ -251,7 +251,10 @@ public class ASCIIPrettyPrinter3 {
       }
     } else {
       if (expr.isReal()) {
-        convertNumber((IReal) expr, caller);
+        if (!convertNumber((IReal) expr, caller)) {
+          // a coefficient 1 isn't written, a summand 1 is
+          print("1");
+        }
       } else {
         if (caller == PLUS_CALL) {
           print(" + ");

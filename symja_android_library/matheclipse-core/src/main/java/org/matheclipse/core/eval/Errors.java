@@ -844,6 +844,7 @@ public class Errors {
       "optnf", "Option name `2` not found in defaults for `1`.", //
       "opttf", "Value of option `1` -> `2` should be True or False.", //
       "opttfa", "Value of option `1` -> `2` should be True, False or Automatic.", //
+      "minmax", "MinRecursion (`1`) is greater than MaxRecursion (`2`).", //
       "moptx", "Method option `1` in `2` is not one of `3`.", //
       "measdur", "The total duration of beats `1` exceeds the allowed number of beats per measure `2`.", //
       "music", "Expecting a valid music object instead of `1`.", //

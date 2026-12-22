@@ -1376,6 +1376,21 @@ public class AstroFunctionsTest extends AbstractTestCase {
         "Round(1000*Norm(QuantityMagnitude(PlanetData(Entity(\"Planet\", \"Earth\"),"
             + " {\"HelioCoordinates\", DateObject({2020,1,1})}))))", //
         "983");
+    // the date as a qualifier of the property
+    check(
+        "Round(1000*Norm(QuantityMagnitude(EntityValue(Entity(\"Planet\", \"Earth\"),"
+            + " EntityProperty(\"Planet\", \"HelioCoordinates\","
+            + " {\"Date\"->DateObject({2020,7,4})})))))", //
+        "1017");
+    check(
+        "EntityValue(Entity(\"Planet\", \"Earth\"),"
+            + " EntityProperty(\"Planet\", \"HelioCoordinates\", {\"Foo\"->1}))", //
+        "Missing(UnknownProperty,{Planet,HelioCoordinates,{Foo->1}})");
+    // a property which doesn't depend on the date
+    check(
+        "EntityValue(Entity(\"Planet\", \"Venus\"),"
+            + " EntityProperty(\"Planet\", \"Gravity\", {\"Date\"->DateObject({2021,3,2})}))", //
+        "Missing(UnknownProperty,{Planet,Gravity,{Date->DateObject({2021,3,2},Day)}})");
     // a star is a different type, answered by a different function through the same call
     check("EntityValue(Entity(\"Star\", \"Sirius\"), \"ApparentMagnitude\")", //
         "-1.44");

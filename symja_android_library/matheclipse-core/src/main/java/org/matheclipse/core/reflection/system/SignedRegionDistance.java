@@ -285,7 +285,7 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
 
   /**
    * <code>Max(r1-d, d-r2)</code> for the distance <code>d</code> of the point from the center of
-   * <code>Annulus(c, {r1, r2})</code>.
+   * <code>Annulus(c, {r1, r2})</code>, <code>d-r2</code> for the disk with <code>r1 == 0</code>.
    */
   private static @AllowNIL IExpr annulusDistance(IAST reg, IExpr p, EvalEngine engine) {
     IExpr center = reg.argSize() >= 1 ? reg.arg1() : F.CListC0C0;
@@ -294,8 +294,11 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     IExpr d = F.Norm(F.Subtract(p, center));
-    return engine.evaluate(
-        F.Max(F.Subtract(radii.first(), d), F.Subtract(d, radii.second())));
+    IExpr outer = F.Subtract(d, radii.second());
+    if (engine.evaluate(radii.first()).isZero()) {
+      return engine.evaluate(outer);
+    }
+    return engine.evaluate(F.Max(F.Subtract(radii.first(), d), outer));
   }
 
   /**

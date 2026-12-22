@@ -19,7 +19,9 @@ import org.matheclipse.core.numerics.series.dp.complex.EnsembleComplex;
 import org.matheclipse.core.numerics.series.dp.complex.SeriesAlgorithmComplex;
 import org.matheclipse.core.numerics.series.dp.complex.SeriesAlgorithmComplex.SeriesSolutionComplex;
 import org.matheclipse.core.numerics.utils.Sequences;
+import org.matheclipse.core.numerics.series.OscillatingSum;
 import org.matheclipse.core.numerics.series.PrecisionSum;
+import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.parser.client.ParserConfig;
 import org.matheclipse.core.eval.TimeLimits;
 import org.apfloat.Apcomplex;
@@ -152,6 +154,42 @@ public class NSum extends Sum {
         Errors.printUnknownOption(head, option, ast, EvalEngine.get());
         return false;
       }
+      if (name.equalsIgnoreCase("Method")
+          && !isKnownMethod(EvalEngine.get().evaluate(option.second()), EvalEngine.get())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The names of the methods of a numerical sum or product. */
+  private static final java.util.Set<String> METHODS = java.util.Set.of("Automatic",
+      "AlternatingSigns", "EulerMaclaurin", "Integrate", "NIntegrate", "WynnEpsilon");
+
+  /**
+   * Is <code>method</code> the name of a method, or a list of a name and the options of the method.
+   * Else print a message, which <code>NSum</code> owns for the numerical products too.
+   */
+  private static boolean isKnownMethod(IExpr method, EvalEngine engine) {
+    final IExpr first = method.isList() && method.argSize() >= 1 ? method.first() : method;
+    final IAST options = first == method ? F.CEmptyList : ((IAST) method).rest();
+    final String name = optionName(first);
+    if (name == null || METHODS.stream().noneMatch(name::equalsIgnoreCase)
+        || !options.forAll(x -> x.isRuleAST())) {
+      // `1` is not a valid specification of a numerical summation approximation algorithm.
+      Errors.printMessage(S.NSum, "bdmtd", F.List(first), engine);
+      return false;
+    }
+    if (name.equalsIgnoreCase("WynnEpsilon")) {
+      for (IExpr option : options) {
+        final String key = optionName(option.first());
+        if (key == null || !(key.equalsIgnoreCase("ExtraTerms") || key.equalsIgnoreCase("Degree"))) {
+          // The option `1` of the method `2` is not one of `3`.
+          Errors.printMessage(S.NSum, "moptxn", F.List(option.first(), first,
+              F.List(F.stringx("ExtraTerms"), F.stringx("Degree"))), engine);
+          return false;
+        }
+      }
     }
     return true;
   }
@@ -210,6 +248,66 @@ public class NSum extends Sum {
     return limit.isInfinity() || limit.isNegativeInfinity() || limit.isNumericFunction(true);
   }
 
+  /**
+   * The product <code>NSum(g(i), {i, ...})*NSum(h(j), {j, ...}, ...)</code> for the summand
+   * <code>g(i)*h(j)</code>: the sums over the other iterators are evaluated once, not for every
+   * <code>i</code>.
+   *
+   * @return {@link F#NIL} if the summand is no such product, or if a sum isn't a number
+   */
+  private static @org.matheclipse.core.annotation.AllowNIL IExpr separatedSums(IAST ast,
+      int iterators, IAST options, EvalEngine engine) {
+    final IExpr first = ast.arg2().first();
+    IASTAppendable variables = F.ListAlloc(iterators);
+    for (int i = 2; i < iterators + 2; i++) {
+      IExpr variable = ast.get(i).first();
+      if (!variable.isSymbol() || variables.contains(variable)
+          || (i > 2 && !ast.get(i).isFree(first, true))) {
+        return F.NIL;
+      }
+      variables.append(variable);
+    }
+    // a function like EvenQ has to be evaluated with the numbers of the indices
+    if (!ast.arg1().isNumericFunction(x -> variables.contains(x) ? "" : null)) {
+      return F.NIL;
+    }
+    IExpr summand = TimeLimits.callOrNil(engine, () -> engine.evalQuiet(ast.arg1()),
+        org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_SUMMAND_MILLIS));
+    if (!summand.isTimes()) {
+      return F.NIL;
+    }
+    IASTAppendable outer = F.TimesAlloc(summand.argSize());
+    IASTAppendable inner = F.TimesAlloc(summand.argSize());
+    for (IExpr factor : (IAST) summand) {
+      if (factor.isFree(first, true)) {
+        inner.append(factor);
+      } else if (variables.exists(v -> v != first && !factor.isFree(v, true))) {
+        return F.NIL;
+      } else {
+        outer.append(factor);
+      }
+    }
+    if (outer.isEmpty() || inner.isEmpty()) {
+      return F.NIL;
+    }
+    IASTAppendable innerSum = F.ast(S.NSum, ast.argSize());
+    innerSum.append(inner.oneIdentity1());
+    for (int i = 3; i < iterators + 2; i++) {
+      innerSum.append(ast.get(i));
+    }
+    innerSum.appendArgs(options);
+    IExpr factor = engine.evalQuiet(innerSum);
+    if (!factor.isNumber()) {
+      return F.NIL;
+    }
+    IASTAppendable outerSum = F.ast(S.NSum, ast.argSize());
+    outerSum.append(outer.oneIdentity1());
+    outerSum.append(ast.arg2());
+    outerSum.appendArgs(options);
+    IExpr sum = engine.evalQuiet(outerSum);
+    return sum.isNumber() ? F.Times(sum, factor) : F.NIL;
+  }
+
   private IExpr numericSum(IAST ast, EvalEngine engine) {
 
     // NSum(f, {i, ...}, {j, ...}, ..., options)
@@ -241,6 +339,10 @@ public class NSum extends Sum {
         // a count is an iterator of Sum, not of a numerical sum
         // Raw object `1` cannot be used as an iterator.
         return Errors.printMessage(S.NSum, "itraw", F.List(lastIterator.first()));
+      }
+      IExpr product = separatedSums(ast, iterators, options, engine);
+      if (product.isPresent()) {
+        return product;
       }
       // the sum over the first iterator of the sums over the others
       IASTAppendable inner = F.ast(S.NSum);
@@ -276,10 +378,23 @@ public class NSum extends Sum {
 
     if (arg1.isPlus()) {
       IASTMutable sums = ((IAST) arg1).apply(S.Plus);
+      boolean finite = true;
       for (int i = 1; i < sums.size(); i++) {
-        sums.set(i, ast.setAtCopy(1, sums.get(i)));
+        IAST part = ast.setAtCopy(1, sums.get(i));
+        IExpr value = engine.evalQuiet(part);
+        finite &= !value.isDirectedInfinity() && !value.isIndeterminate();
+        sums.set(i, value.isNumber() ? value : part);
       }
-      return sums;
+      if (finite) {
+        return sums;
+      }
+      // 1/k-1/(k+1): a sum may converge where the sums of its parts diverge
+      IExpr together = TimeLimits.evaluateOrNil(F.Together(arg1),
+          org.matheclipse.core.basic.MachineProfile.millis(SYMBOLIC_SUMMAND_MILLIS));
+      if (together.isNIL() || together.isPlus()) {
+        return sums;
+      }
+      arg1 = together;
     }
 
     IExpr limitList = engine.evaluate(ast.arg2());
@@ -394,6 +509,21 @@ public class NSum extends Sum {
         // index, like BesselJZero(0, k), aren't probed between the integers
         return integerSeriesSum(arg1, variable, lowerLimit, digits, engine);
       }
+      if (variable.isSymbol() && upperLimit.isInfinity() && F.isPresent(start)
+          && arg1.isFree(S.NSum, true)) {
+        OscillatingSum oscillating = new OscillatingSum((ISymbol) variable,
+            Math.max(digits, ParserConfig.MACHINE_PRECISION), engine);
+        Apcomplex value = oscillating.sum(arg1, start);
+        if (value == PrecisionSum.INFINITE_TERM) {
+          return F.CComplexInfinity;
+        }
+        if (value != null) {
+          return toNumber(value, digits);
+        }
+        if (oscillating.isDivergent()) {
+          return F.CComplexInfinity;
+        }
+      }
       if (variable.isSymbol() && upperLimit.isInfinity()) {
         IExpr closed = exponentialClosedForm(arg1, (ISymbol) variable, lowerLimit, digits, engine);
         if (closed.isPresent()) {
@@ -425,10 +555,22 @@ public class NSum extends Sum {
         // the summand has no numeric value
         return F.NIL;
       }
+      if (variable.isSymbol() && upperLimit.isInfinity() && F.isPresent(start)) {
+        // the extrapolation of the first terms would give a wrong number for these series
+        PrecisionSum.Tail tail = PrecisionSum.tail(arg1, (ISymbol) variable, start, engine);
+        if (tail == PrecisionSum.Tail.DIVERGENT) {
+          return F.CComplexInfinity;
+        }
+        if (tail != PrecisionSum.Tail.OTHER) {
+          return F.NIL;
+        }
+      }
       try {
         IExpr temp = nsum(arg1, variable, lowerLimit, upperLimit);
         if (temp.isPresent() && temp.isNumber()) {
-          return temp;
+          return upperLimit.isInfinity() && F.isPresent(start)
+              ? checkedByCutoff(arg1, variable, start, temp, engine)
+              : temp;
         }
       } catch (RuntimeException rex) {
         // the extrapolation of the partial sums failed: no value
@@ -539,6 +681,146 @@ public class NSum extends Sum {
     }
     IExpr value = engine.evalN(limit);
     return value.isNumber() && !value.isZero();
+  }
+
+  /** The centres <code>125*2^i</code> of the smooth cutoffs in {@link #checkedByCutoff}. */
+  private static final int FIRST_CUTOFF = 125;
+  private static final int CUTOFFS = 8;
+
+  /** The number of terms which are evaluated with machine numbers and with an exact index. */
+  private static final int MACHINE_TRIALS = 100;
+
+  /** The time in milliseconds for the terms of {@link #checkedByCutoff}. */
+  private static final long CUTOFF_MILLIS = 1500L;
+
+  /** The relative difference of the sums for two cutoffs which confirms an extrapolated value. */
+  private static final double CONFIRMED = 1.0e-7;
+
+  /** The relative difference of the sums for two cutoffs which are right to the last digits. */
+  private static final double EXACT = 1.0e-13;
+
+  /**
+   * The extrapolated <code>value</code> of a series, or the sum of the terms weighted by a smooth
+   * cutoff, if the terms change their signs and the extrapolation is wrong: an extrapolation finds
+   * structure in the partial sums of irregularly oscillating terms like <code>Sin(k^2)/k^2</code>
+   * which isn't there. Under the weights <code>Erfc((k-n)/(n/6))/2</code> the oscillation averages
+   * out, and the sums for two <code>n</code> agree. The largest <code>n</code> is used whose terms
+   * are evaluated within the time limit.
+   */
+  private static IExpr checkedByCutoff(IExpr function, IExpr variable, long start, IExpr value,
+      EvalEngine engine) {
+    final int last = 2 * (FIRST_CUTOFF << (CUTOFFS - 1));
+    final long deadline = System.nanoTime()
+        + 1_000_000L * org.matheclipse.core.basic.MachineProfile.millis(CUTOFF_MILLIS);
+    LongComplexFunction terms = new LongComplexFunction(function, variable);
+    // machine numbers are much faster, if they are right for the first terms
+    boolean machine = true;
+    double[] sums = new double[CUTOFFS];
+    int first = 0;
+    double previous = 0.0;
+    int changes = 0;
+    double partial = 0.0;
+    for (int i = 1; i <= last; i++) {
+      if (i > 2 * (FIRST_CUTOFF << first)) {
+        // the weights of this cutoff are 0 from here on
+        first++;
+        if (first >= 3 && changes >= 50) {
+          final double sum = sums[first - 1];
+          final double difference = Math.abs(sum - sums[first - 3]);
+          if (difference <= EXACT * Math.abs(sum)) {
+            // a regular oscillation: this sum has more digits than the extrapolation
+            return F.num(sum);
+          }
+          if (difference <= CONFIRMED * Math.abs(sum) && isNear(value, sum, sums[first - 3])) {
+            return value;
+          }
+        }
+      }
+      if (System.nanoTime() > deadline) {
+        break;
+      }
+      final long k = start + i - 1L;
+      if ((i & 255) == 0) {
+        engine.checkTimeLimit();
+        if (i == 1024 && changes < 100) {
+          // no oscillation
+          return changes == 0 && isBelowPartialSum(value, partial, terms, k) ? F.NIL : value;
+        }
+      }
+      double t = machine ? machineTerm(function, variable, k) : Double.NaN;
+      if (i <= MACHINE_TRIALS || !Double.isFinite(t)) {
+        Complex term = terms.apply(k);
+        double precise = term.getReal();
+        if (!Double.isFinite(precise) || term.getImaginary() != 0.0) {
+          return value;
+        }
+        machine &= Math.abs(t - precise) <= 1.0e-10 * Math.abs(precise);
+        t = precise;
+      }
+      if (t * previous < 0.0) {
+        changes++;
+      }
+      previous = t;
+      partial += t;
+      for (int j = first; j < CUTOFFS; j++) {
+        sums[j] += t * cutoff(i, FIRST_CUTOFF << j);
+      }
+      if (i == last) {
+        first = CUTOFFS;
+      }
+    }
+    if (first < 3 || changes < 100) {
+      // too few terms in the time limit
+      return value;
+    }
+    final double far = sums[first - 1];
+    final double near = sums[first - 3];
+    double spread = Math.abs(far - near);
+    if (spread <= 1.0e-5 * Math.abs(far)
+        && !isNear(value, far, near)) {
+      return F.num(far);
+    }
+    return value;
+  }
+
+  /**
+   * Whether the extrapolated <code>value</code> of terms of one sign is smaller than their
+   * <code>partial</code> sum before the index <code>k</code>: the extrapolation doesn't see a peak
+   * of the terms at a larger index. The terms at some larger indices have to have this sign too.
+   */
+  private static boolean isBelowPartialSum(IExpr value, double partial, LongComplexFunction terms,
+      long k) {
+    final double sum = value.evalfNaN();
+    if (!(Math.signum(partial) * sum < Math.abs(partial) * (1.0 - 1.0e-9))) {
+      return false;
+    }
+    for (int i = 0; i <= 8; i++) {
+      if (terms.apply(k << i).getReal() * partial < 0.0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The term <code>k</code> in machine numbers, {@link Double#NaN} if it has no real value. */
+  private static double machineTerm(IExpr function, IExpr variable, long k) {
+    try {
+      return function.evalfNaN(x -> x.equals(variable) ? F.num(k) : F.NIL);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return Double.NaN;
+    }
+  }
+
+  /** Whether <code>value</code> agrees with the sums for a far and a near cutoff. */
+  private static boolean isNear(IExpr value, double far, double near) {
+    return Math.abs(value.evalfNaN() - far) <= 10.0 * Math.abs(far - near)
+        + 1.0e-9 * Math.abs(far);
+  }
+
+  private static double cutoff(int i, int n) {
+    double x = 6.0 * (i - n) / n;
+    return x < -6.0 ? 1.0 : x > 6.0 ? 0.0 : 0.5 * org.hipparchus.special.Erf.erfc(x);
   }
 
   /** The most terms which {@link #finiteSumOfTerms} adds one by one. */
@@ -780,10 +1062,16 @@ public class NSum extends Sum {
       if (right == null) {
         return F.NIL;
       }
+      if (right == PrecisionSum.INFINITE_TERM) {
+        return F.CComplexInfinity;
+      }
       IExpr mirrored = F.subst(function, x -> x.equals(variable) ? F.Negate(variable) : F.NIL);
       Apcomplex left = PrecisionSum.sum(mirrored, variable, 1L, digits, engine);
       if (left == null) {
         return F.NIL;
+      }
+      if (left == PrecisionSum.INFINITE_TERM) {
+        return F.CComplexInfinity;
       }
       value = right.add(left);
     } else {
@@ -794,6 +1082,9 @@ public class NSum extends Sum {
       value = PrecisionSum.sum(function, variable, start, digits, engine);
       if (value == null) {
         return F.NIL;
+      }
+      if (value == PrecisionSum.INFINITE_TERM) {
+        return F.CComplexInfinity;
       }
     }
     return toNumber(value, digits);
@@ -945,5 +1236,7 @@ public class NSum extends Sum {
   @Override
   public void setUp(final ISymbol newSymbol) {
     newSymbol.setAttributes(Attribute.HOLDALL);
+    newSymbol.putMessage(IPatternMatcher.SET, "bdmtd", F.stringx(
+        "`1` is not a valid specification of a numerical summation approximation algorithm."));
   }
 }

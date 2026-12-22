@@ -1827,6 +1827,197 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     });
   }
 
+  /**
+   * The sum of the integrals over the segments of the range <code>{x, x0, x1, ..., xn}</code> at
+   * position <code>i</code> of the call.
+   *
+   * @return {@link F#NIL} if the integral over a segment has no value
+   */
+  private static @AllowNIL IExpr sumOfSegments(IAST call, int i, EvalEngine engine) {
+    final IAST range = (IAST) call.get(i);
+    IExpr sum = F.C0;
+    for (int j = 2; j < range.argSize(); j++) {
+      IExpr segment = engine
+          .evaluate(call.setAtCopy(i, F.list(range.arg1(), range.get(j), range.get(j + 1))));
+      if (!segment.isNumber()) {
+        return F.NIL;
+      }
+      sum = engine.evaluate(F.Plus(sum, segment));
+    }
+    return sum;
+  }
+
+  /** The most cells which <code>MinRecursion</code> divides a region into. */
+  private static final int MAX_MIN_RECURSION_CELLS = 64;
+
+  /** The value of <code>MaxRecursion -> Automatic</code> for one variable. */
+  private static final int AUTOMATIC_MAX_RECURSION = 9;
+
+  /** Is <code>name</code> the name of the option <code>MinRecursion</code>. */
+  private static boolean isMinRecursion(IExpr name) {
+    return name.isStringIgnoreCase("MinRecursion")
+        || (name.isSymbol() && ((ISymbol) name).getSymbolName().equalsIgnoreCase("MinRecursion"));
+  }
+
+  /**
+   * The integral with the rule <code>MinRecursion -> r</code> at position <code>i</code>: the
+   * finite ranges with numeric limits are halved <code>r</code> times beforehand, as far as this
+   * gives at most {@link #MAX_MIN_RECURSION_CELLS} cells. An integrand with step functions is split
+   * where these jump instead.
+   */
+  private static @AllowNIL IExpr withMinRecursion(IAST call, int i, EvalEngine engine) {
+    final IExpr value = engine.evaluate(call.get(i).second());
+    final int recursion = value.isAutomatic() ? 0 : value.toIntDefault(-1);
+    if (recursion < 0) {
+      // Inappropriate parameter: `1`.
+      return Errors.printMessage(S.NIntegrate, "par", F.List(call.get(i)), engine);
+    }
+    // the automatic limit of the iterated range of more variables isn't fixed
+    int maxRecursion = call.argSize() > 2 && call.get(3).isList() ? Integer.MAX_VALUE
+        : AUTOMATIC_MAX_RECURSION;
+    for (int k = 3; k < call.size(); k++) {
+      if (call.get(k).isRuleAST() && (call.get(k).first() == S.MaxRecursion
+          || call.get(k).first().isStringIgnoreCase("MaxRecursion"))) {
+        IExpr max = engine.evaluate(call.get(k).second());
+        if (!max.isAutomatic()) {
+          maxRecursion = max.toIntDefault(Integer.MAX_VALUE);
+        }
+      }
+    }
+    if (maxRecursion >= 0 && recursion > maxRecursion) {
+      // MinRecursion (`1`) is greater than MaxRecursion (`2`).
+      return Errors.printMessage(S.NIntegrate, "minmax",
+          F.List(F.ZZ(recursion), F.ZZ(maxRecursion)), engine);
+    }
+    IASTMutable result = call.removeAtCopy(i);
+    if (recursion > 0 && result.arg1().isFree(h -> h == S.Boole || h == S.UnitStep
+        || h == S.HeavisideTheta || h == S.Piecewise || h == S.If, true)) {
+      List<Integer> ranges = new ArrayList<Integer>();
+      for (int k = 2; k < result.size(); k++) {
+        IExpr range = result.get(k);
+        if (range.isList3() && Double.isFinite(range.second().evalfNaN())
+            && Double.isFinite(((IAST) range).arg3().evalfNaN())) {
+          ranges.add(k);
+        }
+      }
+      int cells = 1;
+      while (!ranges.isEmpty() && cells < (1 << Math.min(recursion, 16))
+          && Math.pow(2.0 * cells, ranges.size()) <= MAX_MIN_RECURSION_CELLS) {
+        cells *= 2;
+      }
+      if (cells > 1) {
+        for (int k : ranges) {
+          IAST range = (IAST) result.get(k);
+          IASTAppendable points = F.ListAlloc(cells + 2);
+          points.append(range.arg1());
+          points.append(range.arg2());
+          for (int j = 1; j < cells; j++) {
+            points.append(engine.evaluate(F.Plus(range.arg2(),
+                F.Times(F.QQ(j, cells), F.Subtract(range.arg3(), range.arg2())))));
+          }
+          points.append(range.arg3());
+          result.set(k, points);
+        }
+      }
+    }
+    return engine.evaluate(result);
+  }
+
+  /**
+   * Rewrite the comparisons of a square root in the step functions of an integrand with real
+   * variables into comparisons of polynomials: <code>UnitStep(r - Sqrt(x^2+y^2))</code> is
+   * <code>UnitStep(r^2 - x^2 - y^2)</code>, whose region is known.
+   *
+   * @return {@link F#NIL} if there is no such comparison
+   */
+  private static @AllowNIL IExpr stepsWithoutRoots(IExpr function, EvalEngine engine) {
+    if (function.isFree(x -> x.isPower() && x.exponent().equals(F.C1D2), true)
+        || function.isFree(h -> h == S.Boole || h == S.UnitStep || h == S.HeavisideTheta, true)) {
+      return F.NIL;
+    }
+    return function.replaceAll(x -> {
+      if (x.isAST(S.UnitStep) || x.isAST(S.HeavisideTheta)) {
+        IASTMutable result = null;
+        for (int i = 1; i < x.size(); i++) {
+          IExpr squared = signedSquares(((IAST) x).get(i));
+          if (squared.isPresent()) {
+            result = result == null ? ((IAST) x).copy() : result;
+            result.set(i, squared);
+          }
+        }
+        return result == null ? F.NIL : result;
+      }
+      if (x.isAST(S.Boole, 2)) {
+        IExpr condition = x.first().replaceAll(c -> comparisonWithoutRoots(c, engine));
+        return condition.isPresent() ? F.Boole(condition) : F.NIL;
+      }
+      return F.NIL;
+    });
+  }
+
+  /** A chain of comparisons with the square roots removed, else {@link F#NIL}. */
+  private static @AllowNIL IExpr comparisonWithoutRoots(IExpr c, EvalEngine engine) {
+    if (!(c.isAST(S.Less) || c.isAST(S.LessEqual) || c.isAST(S.Greater)
+        || c.isAST(S.GreaterEqual)) || c.argSize() < 2) {
+      return F.NIL;
+    }
+    final IAST chain = (IAST) c;
+    IASTAppendable pairs = F.ast(S.And, chain.argSize());
+    boolean changed = false;
+    for (int i = 1; i < chain.argSize(); i++) {
+      IExpr squared =
+          signedSquares(engine.evalQuiet(F.Subtract(chain.get(i), chain.get(i + 1))));
+      changed |= squared.isPresent();
+      pairs.append(squared.isPresent() ? F.binaryAST2(chain.head(), squared, F.C0)
+          : F.binaryAST2(chain.head(), chain.get(i), chain.get(i + 1)));
+    }
+    return changed ? pairs.oneIdentity1() : F.NIL;
+  }
+
+  /**
+   * An expression with the sign of the sum <code>a + b</code> of two terms, each a real number or
+   * a real multiple of the square root of a sum of squares: <code>Sign(a)*a^2 +
+   * Sign(b)*b^2</code>.
+   *
+   * @return {@link F#NIL} if <code>sum</code> is no such sum
+   */
+  private static @AllowNIL IExpr signedSquares(IExpr sum) {
+    if (!sum.isPlus2() || sum.isFree(IExpr::isSqrt, false)) {
+      return F.NIL;
+    }
+    IExpr a = signedSquare(sum.first());
+    IExpr b = signedSquare(sum.second());
+    return a.isPresent() && b.isPresent() ? F.Plus(a, b) : F.NIL;
+  }
+
+  private static @AllowNIL IExpr signedSquare(IExpr term) {
+    IExpr factor = F.C1;
+    IExpr root = term;
+    if (term.isTimes2() && term.first().isReal()) {
+      factor = term.first();
+      root = term.second();
+    }
+    IExpr square = factor.isNegative() ? F.Negate(F.Sqr(factor)) : F.Sqr(factor);
+    if (root.isSqrt() && isSumOfSquares(root.base())) {
+      return F.Times(square, root.base());
+    }
+    if (term.isReal() || (term.isNumericFunction(true) && term.isRealResult())) {
+      return term.isNegativeResult() ? F.Negate(F.Sqr(term)) : F.Sqr(term);
+    }
+    return F.NIL;
+  }
+
+  /** Is <code>expr</code> not negative for real variables, by its form. */
+  private static boolean isSumOfSquares(IExpr expr) {
+    if (expr.isPlus() || expr.isTimes()) {
+      return ((IAST) expr).forAll(NIntegrate::isSumOfSquares);
+    }
+    return (expr.isReal() && !expr.isNegative())
+        || (expr.isPower() && expr.exponent().isInteger() && expr.exponent().isEvenResult()
+            && expr.base().isFree(x -> x.isPower() && !x.exponent().isInteger()
+                || x == S.I || x.isComplex() || x.isComplexNumeric(), true));
+  }
+
   /** Is <code>condition</code> a relation or a logical combination of relations? */
   private static boolean isRelationalCondition(IExpr condition) {
     if (condition.isComparatorFunction() || condition.isAST(S.Inequality)) {
@@ -1841,6 +2032,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] option, final EvalEngine engine,
       IAST originalAST) {
+    for (int i = argSize; i > 2; i--) {
+      if (ast.get(i).isRuleAST() && isMinRecursion(ast.get(i).first())) {
+        return withMinRecursion(originalAST, i, engine);
+      }
+    }
     final boolean regionSpec = argSize == 2 && isSphericalRegionSpec(ast.arg2());
     if (argSize == 2 && !regionSpec && NIntegrateRegions.isRegionSpec(ast.arg2())) {
       // NIntegrate(f, {x, y, ...} ∈ region)
@@ -1875,6 +2071,10 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
     if (withBoole.isPresent()) {
       // the indicator of a region is integrated over the region
       return engine.evaluate(originalAST.setAtCopy(1, withBoole));
+    }
+    IExpr withoutRoots = stepsWithoutRoots(function, engine);
+    if (withoutRoots.isPresent()) {
+      return engine.evaluate(originalAST.setAtCopy(1, withoutRoots));
     }
     int maxPoints = DEFAULT_MAX_POINTS;
     if (!option[1].isAutomatic()) {
@@ -1931,6 +2131,11 @@ public class NIntegrate extends AbstractFunctionOptionEvaluator {
       // remaining iterators, whose limits may depend on the outer variable)
       for (int i = 2; i <= argSize; i++) {
         IExpr iterator = ast.get(i);
+        if (iterator.isList() && iterator.argSize() > 3 && iterator.first().isSymbol()
+            && !isPrincipalValueMethod(option[0])) {
+          // points inside the range of a variable split the range
+          return sumOfSegments(originalAST, i, engine);
+        }
         if (!iterator.isList3() || !((IAST) iterator).arg1().isSymbol()) {
           // Invalid integration variable or limit(s) in `1`.
           return Errors.printMessage(ast.topHead(), "ilim", F.List(iterator), engine);

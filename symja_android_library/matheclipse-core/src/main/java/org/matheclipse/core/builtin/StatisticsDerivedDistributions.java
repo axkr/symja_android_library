@@ -618,7 +618,7 @@ public class StatisticsDerivedDistributions {
      * weighted sum of the expectations of its components: no single sum or integral has both the
      * probabilities of values and the density.
      *
-     * @param dist a mixture, or a truncation of one
+     * @param dist a mixture, a spliced distribution, or a truncation of one of them
      * @param head {@link S#Expectation} or {@link S#NExpectation}
      * @return {@link F#NIL} if <code>dist</code> isn't such a mixture or the expectation of a
      *         component doesn't evaluate
@@ -630,7 +630,7 @@ public class StatisticsDerivedDistributions {
       }
       IAST mixture = dist.isAST(S.TruncatedDistribution, 3)
           ? TruncatedDistribution.mixtureOfTruncations((IAST) dist, engine)
-          : (IAST) dist;
+          : SplicedDistribution.asMixture((IAST) dist, engine);
       IAST weights = mixture.isAST(S.MixtureDistribution) ? normalizedWeights(mixture) : null;
       if (weights == null) {
         return F.NIL;
@@ -1175,10 +1175,10 @@ public class StatisticsDerivedDistributions {
     }
 
     /**
-     * The truncation of a mixture as the mixture of the truncated components, whose weights are
-     * multiplied by the probabilities of the interval.
+     * The truncation of a mixture or of a spliced distribution as the mixture of the truncated
+     * components, whose weights are multiplied by the probabilities of the interval.
      *
-     * @return {@link F#NIL} if <code>dist</code> isn't the truncation of a mixture or one of the
+     * @return {@link F#NIL} if <code>dist</code> isn't such a truncation or one of the
      *         probabilities is unknown
      */
     private static @AllowNIL IAST mixtureOfTruncations(IAST dist, EvalEngine engine) {
@@ -1188,6 +1188,8 @@ public class StatisticsDerivedDistributions {
       IExpr inner = dist.arg2();
       if (inner.isAST(S.TruncatedDistribution, 3)) {
         inner = mixtureOfTruncations((IAST) inner, engine);
+      } else if (inner.isAST()) {
+        inner = SplicedDistribution.asMixture((IAST) inner, engine);
       }
       IAST weights =
           inner.isAST(S.MixtureDistribution) ? MixtureDistribution.normalizedWeights((IAST) inner)
@@ -1826,6 +1828,29 @@ public class StatisticsDerivedDistributions {
         return F.Greater(x, lower);
       }
       return F.function(S.Inequality, lower, S.Less, x, S.LessEqual, upper);
+    }
+
+    /**
+     * A spliced distribution as the mixture of its components, each truncated to the interval of
+     * its thresholds. Another distribution is returned unchanged.
+     *
+     * @return {@link F#NIL} if the weights or the thresholds are no ones of a distribution
+     */
+    private static @AllowNIL IAST asMixture(IAST dist, EvalEngine engine) {
+      if (!dist.isAST(S.SplicedDistribution)) {
+        return dist;
+      }
+      if (!isSpliced(dist) || engine.evaluate(assumptions(dist)).isFalse()) {
+        return F.NIL;
+      }
+      IAST thresholds = (IAST) dist.arg2();
+      IAST components = (IAST) dist.arg3();
+      IASTAppendable truncated = F.ListAlloc(components.argSize());
+      for (int i = 1; i < components.size(); i++) {
+        truncated.append(F.binaryAST2(S.TruncatedDistribution,
+            F.list(thresholds.get(i), thresholds.get(i + 1)), components.get(i)));
+      }
+      return F.binaryAST2(S.MixtureDistribution, dist.arg1(), truncated);
     }
 
     /**

@@ -14,6 +14,22 @@ public final class ApfloatSeriesAcceleration {
 
   private ApfloatSeriesAcceleration() {}
 
+  /** <code>angle</code> minus the multiple of <code>2*Pi</code> which leaves (-Pi, Pi]. */
+  public static Apfloat reduceAngle(Apfloat angle, long precision) {
+    Apfloat pi = ApfloatMath.pi(precision);
+    Apfloat full = pi.multiply(new Apfloat(2));
+    Apfloat turns = new Apfloat(ApfloatMath.floor(angle.divide(full)).toBigInteger());
+    Apfloat rest = angle.subtract(full.multiply(turns));
+    // Pi itself, up to its last digits, belongs to the upper end
+    return rest.compareTo(pi) > 0 && !isRoundingError(rest.subtract(pi)) ? rest.subtract(full)
+        : rest;
+  }
+
+  /** Is an angle calculated with more than 30 digits <code>0</code> up to its rounding error. */
+  public static boolean isRoundingError(Apfloat x) {
+    return x.signum() == 0 || x.scale() < -25L;
+  }
+
   /** {@link #levinU(Apcomplex[], int, double, FixedPrecisionApcomplexHelper, long)} of real terms. */
   public static Apfloat levinU(Apfloat[] terms, int k, double beta,
       FixedPrecisionApfloatHelper h) {

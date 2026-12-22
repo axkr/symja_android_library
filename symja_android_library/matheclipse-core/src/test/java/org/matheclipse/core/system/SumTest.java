@@ -667,17 +667,17 @@ public class SumTest extends ExprEvaluatorTestCase {
 
     // alternating
     checkNumeric("NSum((-1)^(k)*Abs(Sin(k))/k, {k,1,Infinity})", //
-        "-0.3990669196651801");
+        "-0.4050635483904829");
     checkNumeric("NSum((-1)^(k)/(k+Sin(k)), {k,1,Infinity})", //
-        "-0.3545906405017761");
+        "-0.354546918699894");
     // new InfiniteSeries(k -> Math.pow(-1, k) * Math.abs(Math.sin(k)) / k, -0.4050635),
     // new InfiniteSeries(k -> Math.pow(-1, k) / (k + Math.sin(k)), -0.3545469),
 
     // really weird
     checkNumeric("NSum(1/(k^3 * Sin(k*Pi*Sqrt(2))), {k,1,Infinity})", //
-        "-0.7900651974157363");
+        "-0.7917270296702067");
     checkNumeric("NSum(Sin(1+k)/Log(1+k), {k,1,Infinity})", //
-        "0.6839137866251765");
+        "0.6839137864182748");
     // new InfiniteSeries(k -> 1.0 / (Math.pow(k, 3) * Math.sin(k * Math.PI * Constants.SQRT2)),
     // -0.791727),
     // new InfiniteSeries(k -> Math.sin(1 + k) / Math.log(1 + k), 0.6839137) };

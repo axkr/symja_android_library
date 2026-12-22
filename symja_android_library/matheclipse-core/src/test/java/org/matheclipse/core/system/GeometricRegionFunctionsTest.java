@@ -825,4 +825,15 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
     check("{SignedRegionDistance(Disk(),{{3,0},{0,0}}),RegionDistance(Disk(),{{3,0},{0,0}})}", //
         "{{2,-1},{2,0}}");
   }
+
+  /** An annulus with the inner radius 0 is a disk: its center is no boundary point. */
+  @Test
+  public void testSignedDistanceAnnulusWithoutHole() {
+    check("SignedRegionDistance(Annulus({0,0},{0,2}), {1/2,0})", //
+        "-3/2");
+    check("SignedRegionDistance(Annulus({1,0},{0,2}), {1,0})", //
+        "-2");
+    check("SignedRegionDistance(Annulus({0,0},{1,2}), {1/2,0})", //
+        "1/2");
+  }
 }

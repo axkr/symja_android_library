@@ -3728,6 +3728,19 @@ public class PolynomialFunctions {
         : F.ZZ(unscaled.multiply(java.math.BigInteger.TEN.pow(-decimal.scale())));
   }
 
+  /**
+   * <code>polynomial</code> with inexact coefficients of the precision of the inexact numbers in
+   * the arguments of <code>call</code>.
+   */
+  static IExpr inexactCoefficients(IExpr polynomial, IAST call, EvalEngine engine) {
+    // a machine number among the arguments decides
+    final long precision = call.has(x -> x instanceof Num || x instanceof ComplexNum, false) ? 0L
+        : call.determinePrecision(true);
+    return precision > org.matheclipse.parser.client.ParserConfig.MACHINE_PRECISION
+        ? engine.evalN(polynomial, precision)
+        : engine.evalN(polynomial);
+  }
+
   private static final class LaguerreL extends AbstractFunctionEvaluator
       implements IFunctionExpand {
 
@@ -3741,6 +3754,28 @@ public class PolynomialFunctions {
      */
     private static IAST laguerreL(int nonNegativeDegree, IExpr z) {
       return PolynomialsUtils.createLaguerrePolynomial(nonNegativeDegree, z);
+    }
+
+    /**
+     * The Laguerre polynomial of the argument <code>z</code>. If the arguments of
+     * <code>ast</code> have an inexact number, the common denominator of the coefficients is
+     * multiplied into them: <code>10.0-25.0*x+...</code>, not <code>(60.0-150.0*x+...)/6</code>.
+     * The powers of <code>z</code> aren't expanded: the large coefficients of the expanded powers
+     * of a sum like <code>x-30.0</code> would cancel.
+     *
+     * @param polynomial the polynomial of an argument
+     */
+    private static @AllowNIL IExpr inexactExpanded(IAST ast, IExpr z,
+        java.util.function.Function<IExpr, IExpr> polynomial, EvalEngine engine) {
+      if (z.isDirectedInfinity() || !ast.has(x -> x.isInexactNumber(), false)) {
+        return polynomial.apply(z);
+      }
+      ISymbol variable = F.Dummy("z");
+      IExpr result = polynomial.apply(variable);
+      return result.isPresent()
+          ? engine.evaluate(F.subst(
+              inexactCoefficients(engine.evaluate(F.Expand(result)), ast, engine), variable, z))
+          : F.NIL;
     }
 
     @Override
@@ -3763,7 +3798,7 @@ public class PolynomialFunctions {
             return inexactIfAny(ast, laguerreLRecurrence(degree, (INumber) l, (INumber) z),
                 engine);
           }
-          return generalizedLaguerreL(degree, l, z, engine);
+          return inexactExpanded(ast, z, x -> generalizedLaguerreL(degree, l, x, engine), engine);
         }
         if (degree == 0) {
           return F.C1;
@@ -3774,7 +3809,7 @@ public class PolynomialFunctions {
             // the expanded polynomial cancels for an inexact argument
             return inexactIfAny(ast, laguerreLRecurrence(degree, F.C0, (INumber) z), engine);
           }
-          return laguerreL(degree, z);
+          return inexactExpanded(ast, z, x -> laguerreL(degree, x), engine);
         }
       } else if (F.isPresent(degree)) {
         // degree < 0
