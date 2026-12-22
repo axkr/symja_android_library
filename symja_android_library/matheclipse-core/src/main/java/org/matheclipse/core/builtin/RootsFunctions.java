@@ -20,6 +20,7 @@ import org.matheclipse.core.eval.exception.JASConversionException;
 import org.matheclipse.core.eval.exception.Validate;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.expression.Context;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -41,6 +42,7 @@ import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.polynomials.longexponent.ExprRingFactory;
+import org.matheclipse.parser.client.ParserConfig;
 import edu.jas.arith.BigRational;
 import edu.jas.poly.Complex;
 import edu.jas.poly.ComplexRing;
@@ -499,6 +501,12 @@ public class RootsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, final int argSize, final IExpr[] options,
         final EvalEngine engine, IAST originalAST) {
+      return DataPrecision.withMachineNumbers(ast.arg1(), engine,
+          () -> evaluateRoots(ast, argSize, options, engine));
+    }
+
+    private static @AllowNIL IExpr evaluateRoots(IAST ast, final int argSize,
+        final IExpr[] options, final EvalEngine engine) {
       boolean cubicsInRadicals = options[0].isTrue();
       boolean quarticsInRadicals = options[1].isTrue();
       IExpr modulus = options[2];
@@ -557,6 +565,7 @@ public class RootsFunctions {
         list = roots(arg1, false, variables, true, true, cubicsInRadicals, quarticsInRadicals,
             engine);
       }
+      list = DataPrecision.refineRoots(ast.arg1(), variable, list, engine);
       if (list.isPresent()) {
         final IExpr lhs = equatedTo == S.Null ? variable : equatedTo;
         return F.mapFunction(S.Or, list, t -> F.Equal(lhs, t));
@@ -609,8 +618,27 @@ public class RootsFunctions {
       // "NRoots: factorization only possible for univariate polynomials");
       return F.NIL;
     }
-    IExpr expr = evalExpandAll(arg1, engine);
+    final IExpr polynomial = evalExpandAll(arg1, engine);
+    final long precision = DataPrecision.forCalculation(polynomial, engine);
+    if (precision <= ParserConfig.MACHINE_PRECISION) {
+      return complexRootsOfExpanded(polynomial, variables, engine);
+    }
+    // the coefficients are rounded to machine numbers: more digits in the calculation with them
+    // would only show the rounding errors
+    final long oldPrecision = engine.getNumericPrecision();
+    final IAST roots;
+    engine.setNumericPrecision(ParserConfig.MACHINE_PRECISION - 1L);
+    try {
+      roots = complexRootsOfExpanded(polynomial, variables, engine);
+    } finally {
+      engine.setNumericPrecision(oldPrecision);
+    }
+    return DataPrecision.refineRoots(polynomial, variables.arg1(), roots, precision, engine);
+  }
 
+  private static IAST complexRootsOfExpanded(final IExpr polynomial, IAST variables,
+      EvalEngine engine) {
+    IExpr expr = polynomial;
     IExpr variable = variables.arg1();
     double[] coefficients = Expr2Object.toPolynomial(expr, variable, engine);
     if (coefficients != null) {

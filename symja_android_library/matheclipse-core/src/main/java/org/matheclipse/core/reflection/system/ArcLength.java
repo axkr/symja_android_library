@@ -42,10 +42,13 @@ public class ArcLength extends AbstractFunctionEvaluator {
             case ID.HalfLine:
             case ID.InfiniteLine:
               return S.Infinity;
+            case ID.Triangle:
+              return Area.isFlatTriangle(reg, engine)
+                  ? RegionMeasure.flatTriangleLength(reg, engine)
+                  : S.Undefined;
             case ID.Point:
             case ID.Polygon:
             case ID.Disk:
-            case ID.Triangle:
             case ID.Ellipsoid:
             case ID.Rectangle:
             case ID.Ball:
@@ -68,7 +71,7 @@ public class ArcLength extends AbstractFunctionEvaluator {
 
       // Parametric curve: ArcLength({x(t), y(t), ...}, {t, tmin, tmax})
       if (iter.isList3()) {
-        IAST iterator = (IAST) iter;
+        IAST iterator = RegionPrimitives.ascendingRange((IAST) iter, engine);
         IExpr t = iterator.arg1();
         IExpr tmin = iterator.arg2();
         IExpr tmax = iterator.arg3();

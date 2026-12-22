@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.function.LongFunction;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.matheclipse.core.interfaces.INumber;
 import org.apfloat.ApfloatMath;
@@ -19,6 +20,7 @@ import org.matheclipse.core.eval.exception.IterationLimitExceeded;
 import org.matheclipse.core.eval.interfaces.AbstractCoreFunctionEvaluator;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.core.expression.B1;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
@@ -27,6 +29,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INum;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.RulesData;
@@ -225,8 +228,18 @@ public final class N extends AbstractCoreFunctionEvaluator {
    * @param numeric the numeric value of a number or constant
    */
   private static IExpr heldNumbers(IExpr expr, UnaryOperator<IExpr> numeric) {
-    if (expr.isNumber() ? !expr.isInexactNumber() : expr.isConstantAttribute()) {
+    return heldNumbers(expr,
+        x -> x.isNumber() ? !x.isInexactNumber() : x.isConstantAttribute(), numeric);
+  }
+
+  private static IExpr heldNumbers(IExpr expr, Predicate<IExpr> test,
+      UnaryOperator<IExpr> numeric) {
+    if (test.test(expr)) {
       return numeric.apply(expr);
+    }
+    if (expr.isAssociation()) {
+      // the values, the keys stay
+      return ((IAST) expr).map(x -> heldNumbers(x, test, numeric), 1);
     }
     if (!expr.isAST()) {
       return expr;
@@ -243,10 +256,58 @@ public final class N extends AbstractCoreFunctionEvaluator {
     for (int i = 1; i < size; i++) {
       if (!Attribute.NHOLDFIRST.isAnySetIn(attributes) && i == 1
           || !Attribute.NHOLDREST.isAnySetIn(attributes) && i > 1) {
-        result.set(i, heldNumbers(ast.get(i), numeric));
+        result.set(i, heldNumbers(ast.get(i), test, numeric));
       }
     }
     return result;
+  }
+
+  /**
+   * The value of <code>N(x)</code> with machine numbers: also a number with a precision of its own
+   * becomes one, whether it has more or fewer digits, <code>N(N(1/3, 30))</code> and
+   * <code>N(N(1/3, 5))</code> are <code>0.3333333333333333</code>. The <code>N(x)</code> which a
+   * built-in function creates for its own calculation keeps the digits, see {@link B1.N}.
+   */
+  private static IExpr machineNumbers(IAST ast, IExpr result, EvalEngine engine) {
+    if (ast instanceof B1.N || result.isFree(N::hasOwnPrecision, true)) {
+      return result;
+    }
+    return heldNumbers(result, N::hasOwnPrecision, x -> {
+      if (x instanceof ApfloatNum) {
+        return machineNumber((ApfloatNum) x, engine);
+      }
+      final Apcomplex z = ((ApcomplexNum) x).apcomplexValue();
+      final INum re = ApfloatNum.machineOrPromoted(z.real());
+      final INum im = ApfloatNum.machineOrPromoted(z.imag());
+      if (re instanceof ApfloatNum || im instanceof ApfloatNum) {
+        return ((ApcomplexNum) x).precision10() < ParserConfig.MACHINE_PRECISION_DOUBLE ? x
+            : ApcomplexNum.valueOf(new Apcomplex(re.apfloatValue(), im.apfloatValue())
+                .precision(ParserConfig.MACHINE_PRECISION));
+      }
+      return F.complexNum(re.doubleValue(), im.doubleValue());
+    });
+  }
+
+  /**
+   * The machine number of <code>x</code>: above the range of the machine numbers a number with
+   * their precision, or with the lower one of <code>x</code>, below it <code>0.0</code>.
+   */
+  private static IExpr machineNumber(ApfloatNum x, EvalEngine engine) {
+    final INum machine = ApfloatNum.machineOrPromoted(x.apfloatValue());
+    if (!(machine instanceof ApfloatNum)) {
+      return machine;
+    }
+    if (x.apfloatValue().scale() < 0) {
+      engine.machineUnderflow().report(x, true);
+      return F.CD0;
+    }
+    return x.precision10() < ParserConfig.MACHINE_PRECISION_DOUBLE ? x : machine;
+  }
+
+  /** Test if <code>x</code> is a number with a precision or accuracy of its own. */
+  private static boolean hasOwnPrecision(IExpr x) {
+    return x instanceof ApfloatNum && ((ApfloatNum) x).isSignificanceTracked()
+        || x instanceof ApcomplexNum && ((ApcomplexNum) x).isSignificanceTracked();
   }
 
   /**
@@ -303,21 +364,23 @@ public final class N extends AbstractCoreFunctionEvaluator {
       final UnaryOperator<IExpr> numeric = x -> engine.evaluate(ast.setAtCopy(1, x));
       return function.setAtCopy(body, heldNumbers(function.get(body), numeric));
     }
-    if (ast.isAST1()) {
-      final long machine = engine.inputMachineNPrecision(ast);
+    final boolean machinePrecision = ast.isAST2() && ast.arg2() == S.MachinePrecision;
+    if (ast.isAST1() || machinePrecision) {
+      final long machine = machinePrecision ? ParserConfig.MACHINE_PRECISION - 1L
+          : engine.inputMachineNPrecision(ast);
       if (machine > 0) {
         // a machine N(x) of the input, which an N(y, p) beside it or around it doesn't concern
         final long oldPrecision = engine.getNumericPrecision();
         final long oldRequested = engine.setRequestedPrecision(0);
         engine.setNumericPrecision(machine);
         try {
-          return org.matheclipse.core.reflection.system.N.evalN1(arg1, engine);
+          return machineNumbers(ast, evalN1(arg1, engine), engine);
         } finally {
           engine.setNumericPrecision(oldPrecision);
           engine.setRequestedPrecision(oldRequested);
         }
       }
-      return org.matheclipse.core.reflection.system.N.evalN1(arg1, engine);
+      return machineNumbers(ast, evalN1(arg1, engine), engine);
     }
     IExpr arg2 = ast.arg2();
     final boolean oldNumericMode = engine.isNumericMode();

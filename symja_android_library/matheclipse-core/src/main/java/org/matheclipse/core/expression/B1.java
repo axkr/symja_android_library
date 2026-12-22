@@ -251,6 +251,37 @@ public abstract class B1 extends AbstractAST implements Externalizable, RandomAc
     }
   }
 
+  /**
+   * <code>N(x)</code> as created by {@link F#N(IExpr)} for the calculations of a built-in function:
+   * a number of a higher precision keeps its digits, see
+   * {@link org.matheclipse.core.reflection.system.N}. The <code>N(x)</code> of an input is an
+   * {@link AST1}, which gives machine numbers.
+   */
+  public static class N extends B1 {
+    public N() {
+      super();
+    }
+
+    N(IExpr arg1) {
+      super(arg1);
+    }
+
+    @Override
+    public IASTMutable copy() {
+      return new N(arg1);
+    }
+
+    @Override
+    public final IBuiltInSymbol head() {
+      return S.N;
+    }
+
+    @Override
+    public final int headID() {
+      return ID.N;
+    }
+  }
+
   public static class Not extends B1 {
     public Not() {
       super();

@@ -1467,7 +1467,7 @@ public class SpecialFunctionsNumericTest extends ExprEvaluatorTestCase {
   public void testComplexBeyondMachineRangeTimesExact() {
     // an exact factor takes part with the precision of the number, not as a machine number
     check("(10.0^400*I)*(1/3)", //
-        "I*3.33333333333333*10^399");
+        "I*3.333333333333333*10^399");
     check("Chop((10.0^400*(1+I))*(1/10^399+I/10^399)-20*I, 10^-10)", //
         "0");
     check("Chop(Exp(2000.0+I)/10^868-(2.0970106084616+3.2659005203014*I), 10^-10)", //

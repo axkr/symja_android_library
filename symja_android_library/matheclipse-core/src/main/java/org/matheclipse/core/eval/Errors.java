@@ -904,6 +904,7 @@ public class Errors {
       "pmod",
       "The base and modulus arguments in `1` must be Gaussian integers and the power must be an integer or rational.", //
       "poly", "`1` is not a polynomial.", //
+      "polyi", "`1` is not valid input for `2`.", //
       "polynomial", "Polynomial expected at position `1` in `2`.", //
       "posdefprm",
       "The value `1` at position `2` in `3` is expected to be a symmetric positive definite matrix", //
@@ -962,7 +963,7 @@ public class Errors {
       "reclim2", "Recursion depth of `1` exceeded during evaluation of `2`.", //
       "rlpec", "`1` is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.", //
       "rect", "Nonrectangular tensor encountered", //
-      "rectn", "Rectangular array of real numbers is expected at position `1` in `2`.", //
+      "rectn", "A rectangular array of real numbers is expected at position `1` in `2`.", //
       "rectt", "Rectangular array expected at position `1` in `2`.", //
       "reged",
       "The point `1` is at the edge of the search region `2` in coordinate `3` and the computed search direction points outside the region.", //

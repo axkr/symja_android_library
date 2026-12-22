@@ -4587,7 +4587,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   @Test
   public void testMachinePrecision() {
     check("N(3^200, MachinePrecision)", //
-        "2.656139888758748*10^95");
+        "2.65614*10^95");
+    check("N(3^200, MachinePrecision)//InputForm", //
+        "2.6561398887587478`*^95");
   }
 
   @Test
@@ -31773,8 +31775,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("{Precision(N(h(5/8))), N(Pi, 30); Precision(N(h(1/8)))}", //
         "{16,16}");
     // an N(x) which a function builds while it works keeps the precision of the engine
+    // the relative error of a square root is half the one of its argument
     check("{Precision(x /. First(Solve(N(x^2 - 3, 25) == 0, x))), Precision(N(h(3/8)))}", //
-        "{25,16}");
+        "{25.30102999566398,16}");
     // a machine N inside N(x, p) stays machine
     check("With({r = N({N(g(2/5)), 3}, 25)}, {Precision(r[[1]]), Precision(r[[2]])})", //
         "{16,25}");
@@ -32943,7 +32946,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check(
         "Normalize({0.9999999999999999, -0.12609662354252538+I*0.3870962681438435, 0.3692814336284687+I*0.0968290630091466})", //
-        "{0.87320809401366097,-0.11010859230512673+I*0.33801559450568668,0.32245953681334746+I*0.0845519215553455822}");
+        "{0.873208094013660976,-0.11010859230512674+I*0.33801559450568668,0.322459536813347472+I*0.0845519215553455827}");
 
     check("Normalize({0})", //
         "{0}");

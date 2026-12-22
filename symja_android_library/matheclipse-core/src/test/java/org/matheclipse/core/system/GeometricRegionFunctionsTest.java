@@ -764,8 +764,9 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
   public void testFlatTriangle() {
     check("Area(Triangle({{0,0},{1,0},{2,0}}))", //
         "Undefined");
+    // the length of the segment
     check("RegionMeasure(Triangle({{0,0},{1,0},{2,0}}))", //
-        "0");
+        "2");
     check("Area(RegionUnion(Triangle({{0,0},{1,1},{2,2}}),Disk({9,9},1)))", //
         "Pi");
     check("RegionDistance(Triangle({{0,0},{1,1},{2,2}}),{3,1})", //
@@ -881,5 +882,21 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
         "False");
     check("RegionMember(Tetrahedron({{0,0,0},{1,1,1},{2,2,2},{3,3,3}}),{5/2,5/2,5/2})", //
         "True");
+  }
+
+  @Test
+  public void testFlatTriangleAsHole() {
+    // the segment has a length, but takes nothing away from the area
+    check("RegionMeasure(RegionDifference(Disk({0,0},9),Triangle({{0,0},{1,1},{2,2}})))", //
+        "81*Pi");
+    check("RegionCentroid(RegionDifference(Disk({0,0},9),Triangle({{0,0},{1,1},{2,2}})))", //
+        "{0,0}");
+    check("RegionMeasure(RegionDifference(Disk({0,0},9),Triangle({{0,0},{1,1},{2,3}})))", //
+        "-1/2+81*Pi");
+    // the length of the image of the segment
+    check("RegionMeasure(TransformedRegion(Triangle({{0,0},{1,1},{2,2}}),ScalingTransform({3,4})))", //
+        "10");
+    check("RegionMeasure(TransformedRegion(Triangle({{0,0},{1,1},{2,3}}),ScalingTransform({3,4})))", //
+        "6");
   }
 }

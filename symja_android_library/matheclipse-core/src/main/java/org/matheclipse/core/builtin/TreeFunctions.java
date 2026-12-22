@@ -85,6 +85,11 @@ public final class TreeFunctions {
     return true;
   }
 
+  /** A tree without a list of children; <code>Tree(data, {})</code> isn't a leaf. */
+  static boolean isLeaf(IExpr tree) {
+    return !tree.second().isList();
+  }
+
   /** The children of a tree; a leaf has none. */
   static IAST children(IExpr tree) {
     IExpr children = tree.second();
@@ -129,7 +134,8 @@ public final class TreeFunctions {
 
   /** The height of a tree: <code>0</code> for a leaf or a node without children. */
   static int height(IExpr tree) {
-    int height = 0;
+    // an empty list of children is a level of its own, unlike the None of a leaf
+    int height = tree.second().isList() ? 1 : 0;
     for (IExpr child : children(tree)) {
       height = Math.max(height, height(child) + 1);
     }
@@ -347,7 +353,7 @@ public final class TreeFunctions {
 
     private static int leafCount(IExpr tree) {
       IAST children = children(tree);
-      if (children.isEmpty()) {
+      if (isLeaf(tree)) {
         return 1;
       }
       int count = 0;
@@ -359,7 +365,7 @@ public final class TreeFunctions {
 
     private static void leaves(IExpr tree, IASTAppendable leaves) {
       IAST children = children(tree);
-      if (children.isEmpty()) {
+      if (isLeaf(tree)) {
         leaves.append(tree);
         return;
       }
@@ -371,7 +377,7 @@ public final class TreeFunctions {
     /** <code>data</code> for a leaf, <code>data -&gt; {rules of the children}</code> otherwise. */
     private static IExpr rules(IExpr tree) {
       IAST children = children(tree);
-      if (children.isEmpty()) {
+      if (isLeaf(tree)) {
         return tree.first();
       }
       return F.Rule(tree.first(), children.map(TreePart::rules));

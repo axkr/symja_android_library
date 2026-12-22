@@ -813,10 +813,16 @@ public final class GeometricRegionFunctions {
       return F.NIL;
     }
     IExpr inner = region.first();
-    int dimension = RegionDimension.getRegionDimension(
-        org.matheclipse.core.eval.util.RegionPrimitives.unwrapRegion(inner));
+    IExpr unwrapped = org.matheclipse.core.eval.util.RegionPrimitives.unwrapRegion(inner);
+    int dimension = RegionDimension.getRegionDimension(unwrapped);
     if (dimension != t.n) {
       return F.NIL;
+    }
+    if (org.matheclipse.core.reflection.system.Area.isFlatTriangle(unwrapped, engine)) {
+      // the length of a segment doesn't change by the determinant: the segment between the images
+      final IExpr corners = mapPoints(unwrapped.first(), t, engine);
+      return corners.isNIL() ? F.NIL
+          : engine.evaluate(F.unaryAST1(S.RegionMeasure, F.unaryAST1(S.Triangle, corners)));
     }
     IExpr measure = engine.evaluate(F.unaryAST1(S.RegionMeasure, inner));
     if (measure.isAST(S.RegionMeasure)) {

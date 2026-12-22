@@ -465,15 +465,28 @@ public class EvalEngine implements Serializable {
         || precision == Apfloat.INFINITE) {
       return getApfloat(engine);
     }
-    if (precision < APFLOAT_HELPERS.length) {
-      h = APFLOAT_HELPERS[(int) precision];
-      if (h == null) {
-        h = new FixedPrecisionApfloatHelper(precision);
-        APFLOAT_HELPERS[(int) precision] = h;
-      }
-      return h;
+    return helperOf(precision);
+  }
+
+  private static FixedPrecisionApfloatHelper helperOf(long precision) {
+    if (precision >= APFLOAT_HELPERS.length) {
+      return new FixedPrecisionApfloatHelper(precision);
     }
-    return new FixedPrecisionApfloatHelper(precision);
+    FixedPrecisionApfloatHelper h = APFLOAT_HELPERS[(int) precision];
+    if (h == null) {
+      h = new FixedPrecisionApfloatHelper(precision);
+      APFLOAT_HELPERS[(int) precision] = h;
+    }
+    return h;
+  }
+
+  /**
+   * The helper <code>h</code>, or one of <code>digits</code> digits if that has more.
+   *
+   * @param digits {@link Apfloat#INFINITE} to keep <code>h</code>
+   */
+  public static FixedPrecisionApfloatHelper widened(FixedPrecisionApfloatHelper h, long digits) {
+    return digits == Apfloat.INFINITE || digits <= h.precision() ? h : helperOf(digits);
   }
 
   /**
@@ -2307,20 +2320,19 @@ public class EvalEngine implements Serializable {
           return temp;
         }
       }
-      if (!fNumericMode) {
-        if (isNumericFunction && isNumericArgument) {
-          localNumericMode = true;
-          final long significancePrecision = significancePrecision(ast);
-          if (significancePrecision > 0) {
-            // an argument of a precision of its own: the exact arguments become numbers of that
-            // precision, not machine numbers which would cut its digits
-            final long oldPrecision = getNumericPrecision();
-            setNumericPrecision(significancePrecision);
-            try {
-              return evalArgs(ast, attributes, numericFunction);
-            } finally {
-              setNumericPrecision(oldPrecision);
-            }
+      if (isNumericFunction && isNumericArgument) {
+        localNumericMode = true;
+        final long significancePrecision = significancePrecision(ast);
+        if (significancePrecision > 0) {
+          // an argument of a precision of its own: the exact arguments become numbers of that
+          // precision, not machine numbers which would cut its digits; also in the numeric mode of
+          // a surrounding list like {1.5,x*(1+2*I)}
+          final long oldPrecision = getNumericPrecision();
+          setNumericPrecision(significancePrecision);
+          try {
+            return evalArgs(ast, attributes, numericFunction);
+          } finally {
+            setNumericPrecision(oldPrecision);
           }
         }
       }
@@ -2435,16 +2447,26 @@ public class EvalEngine implements Serializable {
    * @return <code>0</code> if the precision of the engine stays
    */
   private long significancePrecision(final IAST ast) {
-    if (isArbitraryMode()) {
+    // the numbers of the input give the engine a precision for the whole input: next to a number
+    // of a higher one it is no precision which was asked for
+    if (isArbitraryMode()
+        && (fRequestedPrecision > 0L || getNumericPrecision() != fInputPrecision)) {
       return 0L;
     }
     long precision = 0L;
     boolean exactArgument = false;
+    boolean tracked = false;
+    boolean untracked = false;
     for (int i = 1; i < ast.size(); i++) {
       final IExpr arg = ast.get(i);
       if (hasOwnPrecision(arg)) {
         // a number of a precision of its own; a numerical algorithm returns its digits untracked
         precision = Math.max(precision, ownPrecision(arg));
+        if (isTracked(arg)) {
+          tracked = true;
+        } else {
+          untracked = true;
+        }
       } else if (arg.isList()) {
         // a listable function threads over the list: its numbers keep their precision
         precision = Math.max(precision, listPrecision((IAST) arg, 0));
@@ -2455,9 +2477,14 @@ public class EvalEngine implements Serializable {
         exactArgument = true;
       }
     }
+    if (tracked && untracked && fApfloatHelper != null) {
+      // the value of an exact number, which would be lowered to the precision of the engine
+      exactArgument = true;
+    }
     // without an exact argument to convert the precision of the engine stays: a change of it
     // starts a new evaluation epoch
-    return exactArgument ? precision : 0L;
+    return exactArgument && (precision > getNumericPrecision() || !isArbitraryMode()) ? precision
+        : 0L;
   }
 
   /**
@@ -2517,6 +2544,11 @@ public class EvalEngine implements Serializable {
       return false;
     }
     return tracked || digits > ParserConfig.MACHINE_PRECISION || isBeyondMachineRange(number);
+  }
+
+  private static boolean isTracked(IExpr number) {
+    return number instanceof ApfloatNum ? ((ApfloatNum) number).isSignificanceTracked()
+        : number instanceof ApcomplexNum && ((ApcomplexNum) number).isSignificanceTracked();
   }
 
   /**

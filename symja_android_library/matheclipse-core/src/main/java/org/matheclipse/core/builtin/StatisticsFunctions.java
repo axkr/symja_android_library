@@ -3244,7 +3244,7 @@ public class StatisticsFunctions {
           IAST list = (IAST) arg1;
           if (list.argSize() < 2) {
             // The argument `1` should have at least `2` elements.
-            return Errors.printMessage(ast.topHead(), "shlen", F.List(list, F.C2), engine);
+            return Errors.printMessage(ast.topHead(), "shlen", F.List(list, F.stringx("two")), engine);
           }
           IAST scaledList = squareSafeVector(list);
           if (scaledList != null) {
@@ -4036,7 +4036,7 @@ public class StatisticsFunctions {
       final IntList dimensions =
           LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
       if (dimensions.size() > 0) {
-        // Rectangular array of real numbers is expected at position `1` in `2`.
+        // A rectangular array of real numbers is expected at position `1` in `2`.
         final boolean dates = arg1.isListOrAssociation() && arg1.argSize() > 0
             && ((IAST) arg1).forAll(x -> x.isDateOrTimeObject());
         if ((!dates && !isRealOrQuantityData(arg1))
@@ -5118,7 +5118,7 @@ public class StatisticsFunctions {
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
         if (dimensions.size() > 0) {
-          // Rectangular array of real numbers is expected at position `1` in `2`.
+          // A rectangular array of real numbers is expected at position `1` in `2`.
           if (!isRealOrQuantityData(arg1)) {
             return Errors.printMessage(S.Quantile, "rectn", F.List(F.C1, ast), engine);
           }
@@ -5380,7 +5380,7 @@ public class StatisticsFunctions {
       final IntList dimensions =
           LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
       if (dimensions.size() > 0) {
-        // Rectangular array of real numbers is expected at position `1` in `2`.
+        // A rectangular array of real numbers is expected at position `1` in `2`.
         if (!isRealOrQuantityData(arg1)) {
           return Errors.printMessage(S.Quartiles, "rectn", F.List(F.C1, ast), engine);
         }
@@ -5981,8 +5981,14 @@ public class StatisticsFunctions {
       IExpr arg1 = ast.arg1();
       if (arg1.isList()) {
         IAST list = (IAST) arg1;
+        if (list.isEmpty()) {
+          return F.NIL;
+        }
         int[] matrix = list.isMatrix();
         if (matrix != null) {
+          if (matrix[1] == 0) {
+            return F.NIL;
+          }
           IASTAppendable[] columnElements = new IASTAppendable[matrix[1]];
           for (int i = 0; i < matrix[1]; i++) {
             columnElements[i] = F.ast(S.List, matrix[0] * matrix[1]);
@@ -6213,7 +6219,7 @@ public class StatisticsFunctions {
             return F.ArrayReduce(S.StandardDeviation, list, F.C1);
           }
           // The argument `1` should have at least `2` elements.
-          return Errors.printMessage(S.StandardDeviation, "shlen", F.List(list, F.C2));
+          return Errors.printMessage(S.StandardDeviation, "shlen", F.List(list, F.stringx("two")));
         }
         return arg1.mapMatrixColumns(dim, x -> F.StandardDeviation(x)).normal(false);
       } else if (arg1.isAssociation()) {
@@ -6227,7 +6233,7 @@ public class StatisticsFunctions {
               return F.Sqrt(F.Variance(list));
             }
             // The argument `1` should have at least `2` elements.
-            return Errors.printMessage(S.StandardDeviation, "shlen", F.List(assoc, F.C2));
+            return Errors.printMessage(S.StandardDeviation, "shlen", F.List(assoc, F.stringx("two")));
           }
           // Rectangular array expected at position `1` in `2`.
           return Errors.printMessage(S.StandardDeviation, "rectt", F.List(F.C1, ast));
@@ -6603,7 +6609,7 @@ public class StatisticsFunctions {
               return Covariance.vectorCovarianceSymbolic(list1, list1, vectorLength);
             }
             // The argument `1` should have at least `2` elements.
-            return Errors.printMessage(S.Variance, "shlen", F.List(list1, F.C2));
+            return Errors.printMessage(S.Variance, "shlen", F.List(list1, F.stringx("two")));
           }
         } else if (arg1.isAssociation()) {
           IAssociation assoc = (IAssociation) arg1;
@@ -6616,7 +6622,7 @@ public class StatisticsFunctions {
                 return Covariance.vectorCovarianceSymbolic(list, list, vectorLength);
               }
               // The argument `1` should have at least `2` elements.
-              return Errors.printMessage(S.Variance, "shlen", F.List(assoc, F.C2));
+              return Errors.printMessage(S.Variance, "shlen", F.List(assoc, F.stringx("two")));
             }
             // Rectangular array expected at position `1` in `2`.
             return Errors.printMessage(S.Variance, "rectt", F.List(F.C1, ast));

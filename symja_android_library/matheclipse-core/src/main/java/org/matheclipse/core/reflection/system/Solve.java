@@ -39,6 +39,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
 import org.matheclipse.core.eval.util.Assumptions;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.InverseFunctionExpander;
 import org.matheclipse.core.eval.util.SolveUtils;
@@ -7738,6 +7739,32 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, final int argSize, final IExpr[] options, final EvalEngine engine,
       IAST originalAST) {
+    if (ast.argSize() < 2 || argSize == 1) {
+      return evaluateSolve(ast, argSize, options, engine, originalAST);
+    }
+    if (isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options))) {
+      final IExpr factors = DataPrecision.solveFactors(ast.arg1(), ast.arg2(), engine,
+          equation -> engine.evaluate(originalAST.setAtCopy(1, equation)));
+      if (factors.isPresent()) {
+        return factors;
+      }
+    }
+    return DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
+        () -> evaluateSolve(ast, argSize, options, engine, originalAST));
+  }
+
+  /**
+   * Whether the options ask for all roots of a product, each one as often as its multiplicity says:
+   * these are the roots of the factors together.
+   */
+  static boolean isEveryRootWanted(SolveOptions options) {
+    final IExpr maxRoots = options.maxRoots();
+    return (maxRoots.isAutomatic() || maxRoots.isInfinity()) && options.modulus().isZero()
+        && !options.method().isString(DISTINCT_ROOTS);
+  }
+
+  private static IExpr evaluateSolve(IAST ast, final int argSize, final IExpr[] options,
+      final EvalEngine engine, IAST originalAST) {
     final IAST withVariables = withCallVariables(ast, argSize);
     if (withVariables.isPresent()) {
       return withVariables;

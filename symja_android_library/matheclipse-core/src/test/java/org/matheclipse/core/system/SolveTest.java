@@ -952,13 +952,13 @@ public class SolveTest extends ExprEvaluatorTestCase {
             + "1),C(1)∈Integers)},{x->ConditionalExpression(-0.09143253421283862783837425942+6.28318530717958647692528676656*C(\n"
             + "1),C(1)∈Integers)}}");
     check("Solve(0.25`30*ArcCot(x)+0.324180413729543335629562466504`30*Cos(x)==0.5`30,x)", //
-        "{{x->0.667919}}");
+        "{{x->0.66791850952863602051553811392}}");
     check("Solve(0.25*ArcCot(x)+0.324180413729543*Cos(x)==0.5,x)", //
         "{{x->0.667919}}");
     // a polynomial division with 30-digit coefficients did not end
     check(
         "Solve(Tan(10`30)==2`30*ArcCot(x)*(-1`30+4`30*Sin(x)^2)/(4`30*(1.4`30+Cos(2`30*x))+2`30),x)", //
-        "{{x->1.84071}}");
+        "{{x->1.8407092046828334656986275922}}");
     check("Solve(Tan(10.0)==2.0*ArcCot(x)*(-1.0+4.0*Sin(x)^2)/(4.0*(1.4+Cos(2.0*x))+2.0),x)", //
         "{{x->1.84071}}");
   }

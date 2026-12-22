@@ -422,6 +422,19 @@ public class RegionPrimitives {
   }
 
   /**
+   * The range <code>{t, tmin, tmax}</code> of a parameter in ascending order: a curve or surface
+   * has the same measure if it is run through backwards.
+   *
+   * @return <code>range</code> itself unless <code>tmax</code> is known to be below
+   *         <code>tmin</code>
+   */
+  public static IAST ascendingRange(IAST range, EvalEngine engine) {
+    final IAST bounds = orderedAngles(F.list(range.arg2(), range.arg3()), engine);
+    return bounds.arg1() == range.arg2() ? range
+        : F.list(range.arg1(), bounds.arg1(), bounds.arg2());
+  }
+
+  /**
    * The centroid of the sector <code>t1 &lt;= t &lt;= t2</code> of the ellipse or ring which is
    * swept by <code>center + rho*{rx*Cos(t), ry*Sin(t)}</code>, where <code>rho</code> is distributed
    * with the density <code>weight</code> along the radius. The centroid lies at <code>center +
@@ -1489,10 +1502,10 @@ public class RegionPrimitives {
     if (!expr.isList3()) {
       return null;
     }
-    IAST range = (IAST) expr;
-    if (!range.arg1().isSymbol()) {
+    if (!expr.first().isSymbol()) {
       return null;
     }
+    IAST range = ascendingRange((IAST) expr, EvalEngine.get());
     return new ParameterRange(range.arg1(), range.arg2(), range.arg3());
   }
 

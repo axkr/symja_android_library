@@ -8462,7 +8462,7 @@ public class F extends S {
    * @param symbolicExpr
    */
   public static IAST N(final IExpr symbolicExpr) {
-    return new AST1(N, symbolicExpr);
+    return new B1.N(symbolicExpr);
   }
 
   /**

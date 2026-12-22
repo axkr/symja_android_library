@@ -1234,8 +1234,23 @@ public final class LinearAlgebra {
               Plus(F.Times(v1.arg1(), v2.arg2()), Times(F.CN1, v1.arg2(), v2.arg1())));
         }
       }
-      // TODO implement for more than 2 vector arguments
-      return F.NIL;
+      return generalizedCross(ast, dim1);
+    }
+
+    /**
+     * The vector orthogonal to <code>n-1</code> vectors of length <code>n</code>: the expansion of
+     * the determinant whose last row are the unit vectors, so that
+     * <code>Cross({1,0,0,0},{0,1,0,0},{0,0,1,0})</code> is <code>{0,0,0,1}</code>.
+     */
+    private static IExpr generalizedCross(IAST ast, int n) {
+      IAST rows = ast.map(S.List, x -> x.normal(false));
+      IASTAppendable result = F.ListAlloc(n);
+      for (int i = 1; i <= n; i++) {
+        final int column = i;
+        IExpr minor = F.Det(rows.map(row -> ((IAST) row).removeAtCopy(column)));
+        result.append((n + i) % 2 == 0 ? minor : F.Negate(minor));
+      }
+      return result;
     }
 
     @Override

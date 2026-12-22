@@ -34,6 +34,7 @@ import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
+import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatPolynomials;
@@ -101,6 +102,19 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     long precision = SolveUtils.workingPrecision(ast, solveOptions.workingPrecision(), engine);
     if (precision == SolveUtils.INVALID_PRECISION) {
       return F.NIL;
+    }
+    if (ast.size() < 5 && ast.argSize() >= 2 && (solveOptions.workingPrecision().isNIL()
+        || solveOptions.workingPrecision().isAutomatic())
+        && DataPrecision.isRefinable(ast.arg1(), ast.arg2())) {
+      // without a working precision the numbers of the equations determine the digits: the roots of
+      // the equations with machine numbers are refined
+      final IExpr equations = ast.arg1();
+      final IExpr variables = ast.arg2();
+      final IAST machineCall = ast.setAtCopy(1, DataPrecision.toMachineNumbers(equations));
+      final IExpr solutions = DataPrecision.withMachineNumbers(equations, engine,
+          () -> solveNumeric(solveOptions, machineCall, precision, engine));
+      return Solve.dropSingularSolutions(equations,
+          DataPrecision.refineSolutions(equations, variables, solutions, engine), engine);
     }
     if (ast.size() == 5) {
       // the working precision was given as the fourth argument

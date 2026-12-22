@@ -159,12 +159,30 @@ public class FactorNumberFieldTest extends ExprEvaluatorTestCase {
         "{3,y*z,2+x^2}");
     // the leading term follows the order of the given variables
     check("FactorTermsList(y - x, {y, x})", //
-        "{1,-x+y}");
+        "{1,1,1,-x+y}");
     check("FactorTermsList(y - x, {x, y})", //
-        "{-1,x-y}");
+        "{-1,1,1,x-y}");
+    // one factor for each number of variables it is free of
+    check("FactorTermsList(15*u*v - 10*u, {u, v})", //
+        "{5,1,-2+3*v,u}");
+    check("FactorTermsList(6*c*u*v^2 + 9*c*u*v, {u, v})", //
+        "{3,c,3*v+2*v^2,u}");
+    check("FactorTermsList(-5*u, u)", //
+        "{-5,1,u}");
+    check("{FactorTermsList(9), FactorTermsList(9, u), FactorTermsList(-3/4)}", //
+        "{{9,1},{9,1},{-3/4,1}}");
     // FactorList is not Listable
     check("FactorList({x^2-9, y})", //
         "{{1,1},{{-9+x^2,y},1}}");
+  }
+
+  /** The number is the first factor of a single term or of a number. */
+  @Test
+  public void testFactorTermsOfOneTerm() {
+    check("Map(FactorTermsList, {-u, -7*u, u*v, -4*u*v})", //
+        "{{-1,u},{-7,u},{1,u*v},{-4,u*v}}");
+    check("{FactorTermsList(3*I), FactorTermsList(1.5), FactorTermsList(-5/6)}", //
+        "{{I*3,1},{1.5,1},{-5/6,1}}");
   }
 
   @Test

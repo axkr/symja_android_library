@@ -4134,8 +4134,15 @@ public class Algebra {
         }
       }
       IExpr expanded = F.evalExpandAll(arg1, engine);
-      if (expanded.isPlus() && variableList.isPresent() && variableList.argSize() == 1) {
-        IExpr list = factorTermsListIn((IAST) expanded, variableList.arg1(), engine);
+      if (expanded.isNumber() && !expanded.isZero()) {
+        return F.List(expanded, F.C1);
+      }
+      if (ast.isAST1() && expanded.isTimes() && expanded.first().isRational()) {
+        // a single term: its coefficient with the sign
+        return F.List(expanded.first(), ((IAST) expanded).rest().oneIdentity1());
+      }
+      if (variableList.argSize() > 0 && !expanded.isNumber()) {
+        IExpr list = factorTermsListIn(expanded, variableList, 1, engine);
         if (list.isPresent()) {
           return list;
         }
@@ -4175,6 +4182,33 @@ public class Algebra {
     }
 
     /**
+     * <code>{content, f(n), ..., f(1), rest}</code> for a polynomial in the variables
+     * <code>x(1), ..., x(n)</code>: the numeric content, the factor <code>f(n)</code> without any of
+     * the variables, then the factors <code>f(k)</code> without <code>x(1), ..., x(k)</code>, which
+     * depend on more and more of them: <code>6*x*y-4*x</code> in <code>{x,y}</code> is
+     * <code>{2, 1, -2+3*y, x}</code>.
+     *
+     * @param index the position of the first variable to use in <code>variables</code>
+     * @return {@link F#NIL} if the coefficients are not found
+     */
+    private static @AllowNIL IExpr factorTermsListIn(IExpr poly, IAST variables, int index,
+        EvalEngine engine) {
+      IExpr list = factorTermsListIn(poly, variables.get(index), engine);
+      if (list.isNIL() || index == variables.argSize()) {
+        return list;
+      }
+      IAST terms = (IAST) list;
+      IExpr inner = factorTermsListIn(terms.arg2(), variables, index + 1, engine);
+      if (inner.isNIL()) {
+        return F.NIL;
+      }
+      IASTAppendable result = ((IAST) inner).copyAppendable(1);
+      result.set(1, engine.evaluate(F.Times(terms.arg1(), inner.first())));
+      result.append(terms.arg3());
+      return result;
+    }
+
+    /**
      * <code>{content, factor, rest}</code> for a polynomial in <code>x</code>: the numeric content,
      * the factor which does not depend on <code>x</code> and the rest, whose coefficient of the
      * highest power of <code>x</code> has a positive leading term: <code>-5*x^2*z+10*z</code> is
@@ -4182,7 +4216,7 @@ public class Algebra {
      *
      * @return {@link F#NIL} if the coefficients are not found
      */
-    private static @AllowNIL IExpr factorTermsListIn(IAST poly, IExpr x, EvalEngine engine) {
+    private static @AllowNIL IExpr factorTermsListIn(IExpr poly, IExpr x, EvalEngine engine) {
       IExpr coefficients = engine.evaluate(F.CoefficientList(poly, x));
       if (!coefficients.isList() || coefficients.argSize() < 1) {
         return F.NIL;
@@ -6109,6 +6143,66 @@ public class Algebra {
     }
 
     /**
+     * The expanded polynomial <code>expr</code> with rational numbers for its inexact
+     * coefficients: <code>7.5</code> is <code>15/2</code>.
+     *
+     * @return {@link F#NIL} if there is no inexact coefficient, or one which is no short fraction
+     */
+    private static @AllowNIL IExpr rationalCoefficients(IExpr expr, EvalEngine engine) {
+      if (expr.isInexactNumber()) {
+        final IExpr rational = engine.evaluate(F.Rationalize(expr));
+        return rational.isExactNumber() ? rational : F.NIL;
+      }
+      if (!expr.isPlus() && !expr.isTimes()) {
+        return F.NIL;
+      }
+      IASTMutable result = F.NIL;
+      for (int i = 1; i < expr.size(); i++) {
+        final IExpr part = ((IAST) expr).get(i);
+        final IExpr rational = rationalCoefficients(part, engine);
+        if (rational.isPresent()) {
+          result = result.isPresent() ? result : ((IAST) expr).copy();
+          result.set(i, rational);
+        } else if (hasInexactCoefficient(part)) {
+          return F.NIL;
+        }
+      }
+      return result;
+    }
+
+    private static boolean hasInexactCoefficient(IExpr expr) {
+      return expr.isInexactNumber()
+          || (expr.isPlus() || expr.isTimes())
+              && ((IAST) expr).exists(x -> hasInexactCoefficient(x));
+    }
+
+    /**
+     * Test if the coefficients of the expanded polynomial <code>expr</code> have denominators with
+     * an inverse modulo <code>m</code>: <code>15/2</code> has no value modulo <code>2</code>. A
+     * message is printed for the first one without.
+     */
+    private static boolean isValidModulo(IExpr expr, IInteger m, EvalEngine engine) {
+      if (expr.isPlus() || expr.isTimes()) {
+        return ((IAST) expr).forAll(x -> isValidModulo(x, m, engine));
+      }
+      final IInteger denominator;
+      if (expr.isRational()) {
+        denominator = ((IRational) expr).denominator();
+      } else if (expr instanceof IComplex) {
+        final IComplex z = (IComplex) expr;
+        denominator = z.re().denominator().lcm(z.im().denominator());
+      } else {
+        return true;
+      }
+      if (denominator.gcd(m).isOne()) {
+        return true;
+      }
+      // `1` is not valid modulo `2`.
+      Errors.printMessage(S.PolynomialMod, "nmod", F.List(F.QQ(F.C1, denominator), m), engine);
+      return false;
+    }
+
+    /**
      * A rational or complex rational coefficient modulo <code>m</code>: <code>PolynomialMod(2/3,
      * 7)</code> is <code>3</code>, and <code>PolynomialMod(I+1/3, 7)</code> is the Gaussian
      * <code>Mod(5+I, 7)</code>, <code>-2+I</code>.
@@ -6581,7 +6675,17 @@ public class Algebra {
         if (mAbs.isOne()) {
           return F.C0;
         }
-        return polynomialModInteger(expanded, mAbs, engine);
+        final IExpr rational = rationalCoefficients(expanded, engine);
+        final IExpr exact = rational.orElse(expanded);
+        if (!isValidModulo(exact, mAbs, engine)) {
+          // `1` is not valid input for `2`.
+          return expanded.isNumber() ? F.NIL
+              : Errors.printMessage(S.PolynomialMod, "polyi",
+                  F.List(originalAST, S.PolynomialMod), engine);
+        }
+        final IExpr reduced = polynomialModInteger(exact, mAbs, engine);
+        // the residues of inexact coefficients are inexact numbers
+        return rational.isPresent() && reduced.isPresent() ? engine.evalN(reduced) : reduced;
       }
 
       // Polynomial modulus: subtract polynomial multiples of m using polynomial division.

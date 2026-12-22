@@ -61,7 +61,7 @@ public class Area extends AbstractFunctionOptionEvaluator {
         // a region of dimension zero, one, three or higher has no area
         return S.Undefined;
       }
-      if (isFlatTriangle(geoForm, engine)) {
+      if (isFlat(geoForm, engine)) {
         return S.Undefined;
       }
       return area(geoForm, engine);
@@ -69,8 +69,48 @@ public class Area extends AbstractFunctionOptionEvaluator {
     return F.NIL;
   }
 
+  /**
+   * Whether the region is a triangle, polygon, rectangle or parallelogram whose corners lie on a
+   * line. A symbolic corner decides nothing.
+   */
+  static boolean isFlat(IAST region, EvalEngine engine) {
+    final IAST corners;
+    switch (region.headID()) {
+      case ID.Triangle:
+        return isFlatTriangle(region, engine);
+      case ID.Polygon:
+        if (region.argSize() != 1 || !region.arg1().isListOfLists()
+            || region.arg1().first().isListOfLists() || region.arg1().argSize() < 3) {
+          return false;
+        }
+        corners = (IAST) region.arg1();
+        break;
+      case ID.Rectangle:
+      case ID.Cuboid:
+        final IAST box = RegionPrimitives.boxCorners(region);
+        if (box.isNIL() || !box.arg1().isList2() || !box.arg2().isList2()) {
+          return false;
+        }
+        return engine.evaluate(F.Subtract(box.arg1().first(), box.arg2().first())).isZero()
+            || engine.evaluate(F.Subtract(box.arg1().second(), box.arg2().second())).isZero();
+      case ID.Parallelogram:
+        final RegionPrimitives.ParallelogramSpec spec =
+            RegionPrimitives.parseParallelogram(region);
+        if (spec == null) {
+          return false;
+        }
+        final IExpr v = spec.vectors.arg1();
+        final IExpr w = spec.vectors.arg2();
+        corners = F.list(engine.evaluate(F.Times(F.C0, v)), v, w);
+        break;
+      default:
+        return false;
+    }
+    return engine.evalQuiet(F.unaryAST1(S.CollinearPoints, corners)).isTrue();
+  }
+
   /** Whether the region is a triangle whose corners lie on a line. */
-  private static boolean isFlatTriangle(IExpr region, EvalEngine engine) {
+  public static boolean isFlatTriangle(IExpr region, EvalEngine engine) {
     return region.isAST(S.Triangle, 2) && region.first().isList3()
         && engine.evalQuiet(F.unaryAST1(S.CollinearPoints, region.first())).isTrue();
   }
@@ -125,13 +165,13 @@ public class Area extends AbstractFunctionOptionEvaluator {
     if (!union && !difference) {
       return F.NIL;
     }
-    boolean flat1 = isFlatTriangle(r1, engine);
-    boolean flat2 = isFlatTriangle(r2, engine);
+    boolean flat1 = r1.isAST() && isFlat((IAST) r1, engine);
+    boolean flat2 = r2.isAST() && isFlat((IAST) r2, engine);
     if (flat1 && (flat2 || difference)) {
       return S.Undefined;
     }
     if (flat1 || flat2) {
-      // a triangle whose corners lie on a line adds nothing and takes nothing away
+      // a region whose corners lie on a line adds nothing and takes nothing away
       IExpr area = engine.evaluate(F.Area(flat1 ? r2 : r1));
       return area.isFree(S.Area) && area != S.Undefined ? area : F.NIL;
     }

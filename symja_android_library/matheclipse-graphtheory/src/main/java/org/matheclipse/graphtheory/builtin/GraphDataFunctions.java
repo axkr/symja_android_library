@@ -431,6 +431,15 @@ public class GraphDataFunctions {
     }
   }
 
+  /** <code>Graph({}, {})</code> with the options of the call <code>head(spec, options...)</code>. */
+  private static IExpr emptyGraph(IAST call) {
+    final IASTAppendable graph = F.ast(S.Graph, call.argSize() + 1);
+    graph.append(F.CEmptyList);
+    graph.append(F.CEmptyList);
+    graph.appendAll(call, 2, call.size());
+    return graph;
+  }
+
   private static class CompleteGraph extends AbstractFunctionOptionEvaluator {
 
     @Override
@@ -447,8 +456,8 @@ public class GraphDataFunctions {
           for (int i = 1; i < list.size(); i++) {
             partitions[i - 1] = list.get(i).toMachineInt();
             if (partitions[i - 1] <= 0) {
-              // Positive machine-sized integer expected at position `2` in `1`
-              return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
+              // Single or list of positive machine-sized integers expected at position `1` of `2`.
+              return Errors.printPositionMessage(ast.topHead(), "ilsmp", ast, 1, engine);
             }
             vertexCount += partitions[i - 1];
           }
@@ -471,9 +480,13 @@ public class GraphDataFunctions {
       }
 
       int partition = arg1.toMachineInt();
-      if (partition <= 0) {
-        // Positive machine-sized integer expected at position `2` in `1`
-        return Errors.printPositionMessage(ast.topHead(), "intpm", ast, 1, engine);
+      // the complete graph without a vertex is the empty graph
+      if (partition < 0 || partition == 0 && ast.arg1().isList()) {
+        // Single or list of positive machine-sized integers expected at position `1` of `2`.
+        return Errors.printPositionMessage(ast.topHead(), "ilsmp", ast, 1, engine);
+      }
+      if (partition == 0) {
+        return emptyGraph(originalAST);
       }
       if (partition > Config.MAX_GRAPH_VERTICES_SIZE) {
         ASTElementLimitExceeded.throwIt(partition);
@@ -872,6 +885,9 @@ public class GraphDataFunctions {
         final EvalEngine engine, IAST originalAST) {
       if (argSize == 1 && ast.arg1().isList()) {
         IAST list = (IAST) ast.arg1();
+        if (list.isEmpty()) {
+          return emptyGraph(originalAST);
+        }
         IASTAppendable optionsList = GraphGraphics.createOptionsList(options);
         return pathGraph(list, optionsList);
       }

@@ -471,6 +471,16 @@ public class GraphFunctionsTest extends AbstractTestCase {
 
   @Test
   public void testCompleteGraph() {
+    // no vertex: the empty graph
+    check("{CompleteGraph(0)===Graph({},{}),PathGraph({})===Graph({},{})}", //
+        "{True,True}");
+    check("{VertexCount(PathGraph({})),EdgeCount(PathGraph({})),PathGraph({})}", //
+        "{0,0,Graph({},{})}");
+    check("{CompleteGraph(0),VertexCount(CompleteGraph(0)),EdgeCount(CompleteGraph(0))}", //
+        "{Graph({},{}),0,0}");
+    // CompleteGraph: Positive machine-sized integer expected at position 1 in CompleteGraph(-1).
+    check("CompleteGraph(-1)", //
+        "CompleteGraph(-1)");
     check("CompleteGraph({7,3}) // AdjacencyMatrix // Normal", //
         "{{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,\n"
             + "0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{0,0,0,0,0,0,0,1,1,1},{1,1,\n"

@@ -718,9 +718,17 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     // a symbolic argument can't be validated
     check("Cross(a, b)", //
         "a⨯b");
-    // 3 vectors of length 4 are a valid input, but aren't implemented yet (no message)
+    // n-1 vectors of length n; these three are linearly dependent
     check("Cross({1,2,3,4}, {5,6,7,8}, {9,10,11,12})", //
-        "{1,2,3,4}⨯{5,6,7,8}⨯{9,10,11,12}");
+        "{0,0,0,0}");
+    check("Cross({1,0,0,0}, {0,1,0,0}, {0,0,1,0})", //
+        "{0,0,0,1}");
+    check("v=Cross({1,2,0,1}, {0,1,3,-1}, {2,0,1,1})", //
+        "{-9,-2,5,13}");
+    check("{v.{1,2,0,1}, v.{0,1,3,-1}, v.{2,0,1,1}}", //
+        "{0,0,0}");
+    check("Cross({1,0,0,0,0}, {0,1,0,0,0}, {0,0,1,0,0}, {0,0,0,1,0})", //
+        "{0,0,0,0,1}");
     check("Cross({a, b, c}, {x, y, z})", //
         "{-c*y+b*z,c*x-a*z,-b*x+a*y}");
     check("Cross({x, y})", //

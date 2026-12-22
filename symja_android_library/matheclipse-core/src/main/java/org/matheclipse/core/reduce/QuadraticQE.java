@@ -230,7 +230,7 @@ public final class QuadraticQE {
           primitive = expand(F.Negate(primitive));
           negative = false;
         }
-        if (negative) {
+        if (negative && (primitive.isPlus() || atom.op != EQ && atom.op != NE)) {
           primitive = expand(F.Negate(primitive));
         }
         return new Atom(primitive, atom.op);

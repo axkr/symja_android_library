@@ -1801,8 +1801,9 @@ public class IntegerFunctions {
         if (arg1.isIntegerResult()) {
           return arg1;
         }
-        if (arg1.isInfinity() || arg1.isNegativeInfinity() || arg1.isDirectedInfinity(F.CI)
-            || arg1.isDirectedInfinity(F.CNI) || arg1.isAST(S.IntegerPart, 2)) {
+        if (arg1.isInfinity() || arg1.isNegativeInfinity() || arg1.isComplexInfinity()
+            || arg1.isDirectedInfinity(F.CI) || arg1.isDirectedInfinity(F.CNI)
+            || arg1.isAST(S.IntegerPart, 2)) {
           return arg1;
         }
         IExpr negExpr = AbstractFunctionEvaluator.getNormalizedNegativeExpression(arg1);
