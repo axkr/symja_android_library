@@ -46916,6 +46916,15 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
 
     check("D(Zeta(s, x), x)", //
         "-s*Zeta(1+s,x)");
+    // the pole at s == 1 is there for a symbolic second argument, too
+    check("{Zeta(1, x), Zeta(1.0, x), Zeta(1, {x, 2})}", //
+        "{ComplexInfinity,ComplexInfinity,{ComplexInfinity,ComplexInfinity}}");
+    // -s*Zeta(1+s,x) for s == 0 - message Infinity: Indeterminate expression 0*ComplexInfinity
+    // encountered.
+    check("D(Zeta(0, x), x)", //
+        "Indeterminate");
+    check("D(Zeta(-1, x), x)", //
+        "Zeta(0,x)");
     check("Zeta(-3.0)", //
         "0.00833333");
     check("Zeta(4.0)", //

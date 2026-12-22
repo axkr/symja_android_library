@@ -16,7 +16,7 @@ import com.google.common.base.Supplier;
 class IntRules358 { 
   public static IAST RULES = List( 
 IIntegrate(7161,Integrate(Times(Power(Log(Times(c_DEFAULT,Power(x_,m_DEFAULT))),r_DEFAULT),Power(x_,CN1),PolyLog(n_,Times(a_DEFAULT,Power(Times(b_DEFAULT,Power(x_,p_DEFAULT)),q_DEFAULT)))),x_Symbol),
-    Condition(Subtract(Simp(Times(Power(Log(Times(c,Power(x,m))),r),PolyLog(Plus(n,C1),Times(a,Power(Times(b,Power(x,p)),q))),Power(Times(p,q),CN1)),x),Simp(Dist(Times(m,r,Power(Times(p,q),CN1)),Integrate(Times(Power(Log(Times(c,Power(x,m))),Plus(r,CN1)),PolyLog(Plus(n,C1),Times(a,Power(Times(b,Power(x,p)),q))),Power(x,CN1)),x),x),x)),And(FreeQ(List(a,b,c,m,n,q,r),x),GtQ(r,C0)))),
+    Condition(Subtract(Simp(Times(Power(Log(Times(c,Power(x,m))),r),PolyLog(Plus(n,C1),Times(a,Power(Times(b,Power(x,p)),q))),Power(Times(p,q),CN1)),x),Simp(Dist(Times(m,r,Power(Times(p,q),CN1)),Integrate(Times(Power(Log(Times(c,Power(x,m))),Plus(r,CN1)),PolyLog(Plus(n,C1),Times(a,Power(Times(b,Power(x,p)),q))),Power(x,CN1)),x),x),x)),And(FreeQ(List(a,b,c,m,n,p,q,r),x),GtQ(r,C0)))),
 IIntegrate(7162,Integrate(PolyLog(n_,Times(c_DEFAULT,Power(Plus(a_DEFAULT,Times(b_DEFAULT,x_)),p_DEFAULT))),x_Symbol),
     Condition(Plus(Simp(Times(x,PolyLog(n,Times(c,Power(Plus(a,Times(b,x)),p)))),x),Negate(Simp(Dist(p,Integrate(PolyLog(Plus(n,CN1),Times(c,Power(Plus(a,Times(b,x)),p))),x),x),x)),Simp(Dist(Times(a,p),Integrate(Times(PolyLog(Plus(n,CN1),Times(c,Power(Plus(a,Times(b,x)),p))),Power(Plus(a,Times(b,x)),CN1)),x),x),x)),And(FreeQ(List(a,b,c,p),x),GtQ(n,C0)))),
 IIntegrate(7163,Integrate(Times(Power(Plus(d_DEFAULT,Times(e_DEFAULT,x_)),CN1),PolyLog(C2,Times(c_DEFAULT,Plus(a_DEFAULT,Times(b_DEFAULT,x_))))),x_Symbol),

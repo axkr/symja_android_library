@@ -1215,6 +1215,12 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         // Integrate[x_,x_Symbol] -> x^2 / 2
         return Times(F.C1D2, Power(arg1, F.C2));
       }
+      IExpr zetaOfZero = zetaOfZeroAsPolynomial(arg1, x);
+      if (zetaOfZero.isPresent()) {
+        IExpr value = engine.evaluate(holdallAST.setAtCopy(1, zetaOfZero));
+        // without an antiderivative the integral keeps the integrand as it was given
+        return value.isAST(S.Integrate) ? F.NIL : value;
+      }
       IExpr partial = integratePartialDerivative(arg1, x);
       if (partial.isPresent()) {
         return partial;
@@ -2677,6 +2683,21 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
 
   /** The time for the logarithms over the square root of a polynomial. */
   private static final long SQUARE_ROOT_LOG_TIMELIMIT_MILLIS = 3000L;
+
+  /**
+   * Replace every <code>Zeta(0, u)</code> with a <code>u</code> which depends on <code>x</code> by
+   * its value <code>1/2-u</code>. The derivative <code>-s*Zeta(s+1, u)*u'</code> which the
+   * integration rules use has no value at <code>s == 0</code>, the pole of <code>Zeta(1, u)</code>.
+   *
+   * @param integrand the integrand
+   * @param x the integration variable
+   * @return <code>F.NIL</code> if there is no such <code>Zeta(0, u)</code>
+   */
+  @AllowNIL
+  private static IExpr zetaOfZeroAsPolynomial(IExpr integrand, IExpr x) {
+    return integrand.replaceAll(z -> z.isAST(S.Zeta, 3) && z.first().isZero()
+        && !z.second().isFree(x, true) ? F.Subtract(F.C1D2, z.second()) : F.NIL);
+  }
 
   /**
    * <code>Integrate(c0*x^m*HypergeometricPFQ(a, b, c*x^k), x)</code> for a rational

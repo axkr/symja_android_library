@@ -280,8 +280,9 @@ public class Zeta extends AbstractArg12 {
 
   @Override
   public IExpr e2ObjArg(IExpr s, IExpr a) {
-    if (s.isOne() && a.isNumber()) {
-      // the pole of the Hurwitz zeta function at s == 1 is there for every a
+    if (s.isOne() && !a.isDirectedInfinity()) {
+      // the pole of the Hurwitz zeta function at s == 1 is there for every a, also a symbolic one:
+      // otherwise the derivative -s*Zeta(s+1, a) at s == 0 would be 0*Zeta(1, a) == 0
       return CComplexInfinity;
     }
     if (a.isInexactNumber()) {
