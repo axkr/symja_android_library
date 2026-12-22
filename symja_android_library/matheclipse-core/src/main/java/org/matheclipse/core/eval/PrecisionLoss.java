@@ -2,7 +2,6 @@ package org.matheclipse.core.eval;
 
 import java.util.function.UnaryOperator;
 import org.apfloat.Apcomplex;
-import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.matheclipse.core.expression.ApcomplexNum;
@@ -14,6 +13,7 @@ import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.external.apfloat.ApfloatAccuracy;
 import org.matheclipse.parser.client.ParserConfig;
 
 /**
@@ -383,7 +383,8 @@ public final class PrecisionLoss {
       // a value of 0 with this argument only: no digit of the value is left
       report(TOTAL);
     } else {
-      final double lost = log10(difference) - log10(value) + shift;
+      final double lost = ApfloatAccuracy.log10AbsOfLeadingDigits(difference)
+          - ApfloatAccuracy.log10AbsOfLeadingDigits(value) + shift;
       // the guard digits of N cover the first ones
       final long covered =
           numericPrecision > ParserConfig.MACHINE_PRECISION + GUARD_DIGITS ? GUARD_DIGITS : 1L;
@@ -391,14 +392,6 @@ public final class PrecisionLoss {
         report((long) Math.ceil(lost));
       }
     }
-  }
-
-  /** The decimal logarithm of the absolute value of a number other than zero. */
-  private static double log10(Apcomplex z) {
-    final long scale = z.scale();
-    final Apcomplex mantissa = ApcomplexMath.scale(z, -scale);
-    return scale + Math.log10(Math.hypot(mantissa.real().doubleValue(),
-        mantissa.imag().doubleValue()));
   }
 
   /** An arbitrary precision number which isn't an integer: the order of a function is exact. */

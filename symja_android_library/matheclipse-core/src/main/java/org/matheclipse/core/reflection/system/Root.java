@@ -3,9 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.Arrays;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.apfloat.Apcomplex;
-import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
-import org.apfloat.ApfloatMath;
 import org.matheclipse.external.apfloat.ApcomplexPolynomialMath;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.RootsFunctions;
@@ -1046,8 +1044,24 @@ public class Root extends AbstractFunctionEvaluator {
    *         {@code Slot1} of degree {@code >= 1}
    */
   public static IExpr[] polynomialCoefficients(IExpr expr) {
+    if (expr.isFree(x -> x.isFunction(), false)) {
+      return polynomialCoefficients(expr, F.Slot1);
+    }
+    // the slot in the function of a Root object isn't the one of this polynomial
+    final ISymbol variable = F.Dummy("x");
+    return polynomialCoefficients(expr.replaceAll(
+        x -> x.equals(F.Slot1) ? variable : x.isFunction() ? x : F.NIL).orElse(expr), variable);
+  }
+
+  /**
+   * The exact coefficients of a polynomial in <code>variable</code>. With a symbol as variable a
+   * coefficient can be a <code>Root</code> object, whose function has slots of its own.
+   *
+   * @return <code>null</code> if <code>expr</code> is no polynomial of degree <code>&gt;= 1</code>
+   */
+  public static IExpr[] polynomialCoefficients(IExpr expr, IExpr variable) {
     try {
-      ExprPolynomialRing ring = new ExprPolynomialRing(ExprRingFactory.CONST, F.list(F.Slot1));
+      ExprPolynomialRing ring = new ExprPolynomialRing(ExprRingFactory.CONST, F.list(variable));
       ExprPolynomial polynomial = ring.create(expr, false, true, false);
       final long varDegree = polynomial.degree(0);
       if (varDegree < 1 || varDegree > Config.MAX_POLYNOMIAL_DEGREE) {
@@ -1111,6 +1125,73 @@ public class Root extends AbstractFunctionEvaluator {
     return F.NIL;
   }
 
+  /** The digits with which {@link #provedRealRoots(IExpr[], EvalEngine)} calculates the roots. */
+  private static final long PROVED_ROOTS_PRECISION = 40L;
+
+  /**
+   * The real roots of a polynomial whose coefficients are exact real numbers, <code>E</code> or
+   * <code>Sqrt(2)</code> for example, in ascending order. The value at index <code>k-1</code> is
+   * the one of <code>Root(f, k)</code>.
+   *
+   * @param coefficients the coefficient of <code>x^i</code> at index <code>i</code>
+   * @return <code>null</code> if a coefficient is no exact real number, or the discs don't tell
+   *         which roots are real, for a multiple root for example
+   * @see ApcomplexPolynomialMath#provedRealRoots(Apfloat[], Apcomplex[], long)
+   */
+  public static double[] provedRealRoots(IExpr[] coefficients, EvalEngine engine) {
+    final int degree = coefficients.length - 1;
+    for (IExpr coefficient : coefficients) {
+      if (!coefficient.isFree(x -> x.isInexactNumber(), false) || !coefficient.isRealResult()) {
+        return null;
+      }
+    }
+    final IExpr[] roots = orderedNumericRoots(coefficients);
+    if (roots == null || roots.length != degree) {
+      return null;
+    }
+    try {
+      final long precision = PROVED_ROOTS_PRECISION + GUARD_DIGITS;
+      final Apfloat[] c = new Apfloat[degree + 1];
+      for (int i = 0; i <= degree; i++) {
+        final Apcomplex coefficient = toApcomplex(coefficients[i], precision, engine);
+        if (coefficient == null) {
+          return null;
+        }
+        c[i] = coefficient.real();
+      }
+      if (c[degree].signum() == 0) {
+        return null;
+      }
+      final Apcomplex[] centers = new Apcomplex[degree];
+      for (int k = 0; k < degree; k++) {
+        engine.checkTimeLimit();
+        final IExpr refined = refineToPrecision(coefficients, roots[k],
+            minimumSeparation(roots, k), PROVED_ROOTS_PRECISION, engine);
+        if (!(refined instanceof INumber)) {
+          return null;
+        }
+        centers[k] = ((INumber) refined).apcomplexValue().precision(precision);
+        if (k > 0 && centers[k].imag().signum() == 0 && (centers[k - 1].imag().signum() != 0
+            || centers[k].real().compareTo(centers[k - 1].real()) <= 0)) {
+          // not in the order of the Root index
+          return null;
+        }
+      }
+      final int real =
+          ApcomplexPolynomialMath.provedRealRoots(c, centers, PROVED_ROOTS_PRECISION);
+      if (real < 0) {
+        return null;
+      }
+      final double[] result = new double[real];
+      for (int k = 0; k < real; k++) {
+        result[k] = centers[k].real().doubleValue();
+      }
+      return result;
+    } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException ex) {
+      return null;
+    }
+  }
+
   /**
    * Convert an exact polynomial coefficient into an {@link Apcomplex} with the given precision.
    *
@@ -1128,9 +1209,15 @@ public class Root extends AbstractFunctionEvaluator {
     }
     // constants like Pi or algebraic numbers like Sqrt(2). The guard digits can push the working
     // precision past the limit which N() accepts, so ask for as much as N() can deliver.
-    IExpr numeric =
-        engine.evaluate(F.N(coefficient, Math.min(precision, Config.MAX_PRECISION_APFLOAT)));
-    return (numeric instanceof INumber) ? ((INumber) numeric).apcomplexValue() : null;
+    // N() sets the digits which are displayed: those of the result, not of this coefficient
+    final int significantFigures = engine.getSignificantFigures();
+    try {
+      IExpr numeric =
+          engine.evaluate(F.N(coefficient, Math.min(precision, Config.MAX_PRECISION_APFLOAT)));
+      return (numeric instanceof INumber) ? ((INumber) numeric).apcomplexValue() : null;
+    } finally {
+      engine.setSignificantFigures(significantFigures);
+    }
   }
 
   /**

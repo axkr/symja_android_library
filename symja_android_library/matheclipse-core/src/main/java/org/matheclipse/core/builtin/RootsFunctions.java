@@ -1058,6 +1058,36 @@ public class RootsFunctions {
     return realRoots(polynomial, variable, false, engine);
   }
 
+  /** The highest degree for which {@link #provedRealRoots(IExpr, IExpr, EvalEngine)} is used. */
+  private static final int MAX_PROVED_ROOTS_DEGREE = 60;
+
+  /**
+   * The real roots of a polynomial whose coefficients are exact real numbers and not all rational,
+   * like <code>x^3-E*x+1</code>, as machine numbers in ascending order. The <code>k</code>-th one
+   * is the value of <code>Root(f, k, 0)</code>, see
+   * {@link #realRootObjects(IExpr, IExpr, int)}. Their number does not depend on a tolerance.
+   *
+   * @return <code>null</code> if the polynomial is not of this kind, or it isn't proved which
+   *         roots are real
+   */
+  public static double[] provedRealRoots(IExpr polynomial, IExpr variable, EvalEngine engine) {
+    if (!variable.isSymbol() || !polynomial.isPolynomial(F.list(variable))) {
+      return null;
+    }
+    final IExpr[] coefficients = Root.polynomialCoefficients(polynomial, variable);
+    if (coefficients == null || coefficients.length - 1 > MAX_PROVED_ROOTS_DEGREE
+        || isRationalCoefficients(coefficients)) {
+      return null;
+    }
+    return Root.provedRealRoots(coefficients, engine);
+  }
+
+  /** <code>Root(polynomial, k, 0)</code> for <code>k = 1, ..., count</code>. */
+  public static IAST realRootObjects(IExpr polynomial, IExpr variable, int count) {
+    final IAST function = F.Function(F.subst(polynomial, variable, F.Slot1));
+    return F.mapRange(1, count + 1, k -> F.ternaryAST3(S.Root, function, F.ZZ(k), F.C0));
+  }
+
   private static IAST realRoots(IExpr polynomial, IExpr variable, boolean highDegreeOnly,
       EvalEngine engine) {
     try {

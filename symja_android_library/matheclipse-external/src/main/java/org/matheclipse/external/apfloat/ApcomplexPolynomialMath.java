@@ -82,4 +82,59 @@ public class ApcomplexPolynomialMath
         }
         throw new ArithmeticException("Newton's method does not converge");
     }
+
+  /**
+   * The number of real roots of a polynomial <code>f</code> of degree <code>n</code> with real
+   * coefficients, proved from approximations of all its roots.
+   *
+   * <p>
+   * There is a root within <code>n*Abs(f(z)/f'(z))</code> of every <code>z</code>. If these discs
+   * around the <code>n</code> approximations have no common point, each of them has one root. A
+   * root in a disc around a real number is real then, because its conjugate is a root in the same
+   * disc, and a root in a disc without real numbers is not.
+   *
+   * @param coefficients the coefficient of <code>x^i</code> at index <code>i</code>
+   * @param roots the approximations, as many as the degree
+   * @param digits the right digits of the coefficients and of a calculation with them
+   * @return <code>-1</code> if the discs don't tell which roots are real, for a multiple root for
+   *         example
+   */
+  public static int provedRealRoots(Apfloat[] coefficients, Apcomplex[] roots, long digits) {
+    final int degree = coefficients.length - 1;
+    if (roots.length != degree || coefficients[degree].signum() == 0) {
+      return -1;
+    }
+    final Apfloat rounding = new Apfloat("1e-" + digits, digits);
+    final Apfloat[] radii = new Apfloat[degree];
+    int real = 0;
+    for (int k = 0; k < degree; k++) {
+      final Apcomplex z = roots[k];
+      final Apfloat size = ApcomplexMath.abs(z);
+      Apcomplex value = coefficients[degree];
+      Apcomplex derivative = Apcomplex.ZERO;
+      // the sum of the absolute values of the terms: what their rounding errors refer to
+      Apfloat terms = ApfloatMath.abs(coefficients[degree]);
+      for (int i = degree - 1; i >= 0; i--) {
+        derivative = derivative.multiply(z).add(value);
+        value = value.multiply(z).add(coefficients[i]);
+        terms = terms.multiply(size).add(ApfloatMath.abs(coefficients[i]));
+      }
+      if (derivative.isZero()) {
+        return -1;
+      }
+      radii[k] = ApcomplexMath.abs(value).add(terms.multiply(rounding))
+          .multiply(new Apfloat(degree, digits)).divide(ApcomplexMath.abs(derivative));
+      if (z.imag().signum() == 0) {
+        real++;
+      } else if (ApfloatMath.abs(z.imag()).compareTo(radii[k]) <= 0) {
+        return -1;
+      }
+      for (int j = 0; j < k; j++) {
+        if (ApcomplexMath.abs(z.subtract(roots[j])).compareTo(radii[k].add(radii[j])) <= 0) {
+          return -1;
+        }
+      }
+    }
+    return real;
+  }
 }

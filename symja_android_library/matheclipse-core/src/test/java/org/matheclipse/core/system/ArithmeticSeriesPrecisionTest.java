@@ -114,4 +114,20 @@ public class ArithmeticSeriesPrecisionTest extends ExprEvaluatorTestCase {
         + "Abs(s(1/50, 1/4) - Exp(-4*Pi^2/50)) < 10^-9", //
         "True");
   }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testDoubleInfiniteSum() {
+    // Zeta(3)-Zeta(4): n-1 of the pairs have the sum n
+    check("Abs(NSum(1/(i+j)^4,{i,1,Infinity},{j,1,Infinity})-(Zeta(3)-Zeta(4)))<10^-13", //
+        "True");
+  }
+
+  @Test
+  public void testRationalTail() {
+    check("NSum(1/(k^2+1),{k,1,Infinity},WorkingPrecision->40)", //
+        "1.076674047468581174134050794750000490446");
+    check("NSum(1/(k+300)^4,{k,1,Infinity},WorkingPrecision->26)", //
+        "0.000000012284087790733131241003245");
+  }
 }

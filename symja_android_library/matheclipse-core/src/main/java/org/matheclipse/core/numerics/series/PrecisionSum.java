@@ -1,5 +1,7 @@
 package org.matheclipse.core.numerics.series;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApcomplexMath;
@@ -62,6 +64,12 @@ public final class PrecisionSum {
   /** The time limit of the antiderivative of the tail and of its limit. */
   private static final long SYMBOLIC_SECONDS = 3L;
 
+  /** The digits beyond the ones of the terms for the values of an antiderivative. */
+  private static final long TAIL_GUARD = 10L;
+
+  /** The largest leaf count of a rational function whose antiderivative is looked for first. */
+  private static final long MAX_RATIONAL_LEAVES = 30L;
+
   /** The largest number of derivative corrections of the Euler-Maclaurin formula. */
   private static final int MAX_CORRECTIONS = 14;
 
@@ -84,6 +92,13 @@ public final class PrecisionSum {
   private double decay = Double.POSITIVE_INFINITY;
   /** the index from which on the terms decrease regularly: a peak like 1/((k-700)^2+1) is before */
   private long regular = 0L;
+  /**
+   * the terms with an inner numerical sum, each of which takes long, <code>null</code> for a
+   * summand without one
+   */
+  private final Map<IInteger, Apcomplex> nestedTerms;
+  /** whether one of the first terms has no value */
+  private boolean missingTerm = false;
 
   private PrecisionSum(IExpr function, ISymbol variable, long digits, EvalEngine engine) {
     this.variable = variable;
@@ -91,6 +106,7 @@ public final class PrecisionSum {
     this.work = digits + 10L;
     this.original = function;
     this.function = withWorkingPrecision(function, work);
+    this.nestedTerms = function.isFree(S.NSum, true) ? null : new HashMap<>();
     this.engine = engine;
     this.helper = new FixedPrecisionApcomplexHelper(work);
     this.realHelper = new FixedPrecisionApfloatHelper(work);
@@ -344,6 +360,20 @@ public final class PrecisionSum {
   }
 
   private Apcomplex term(IInteger n) {
+    if (nestedTerms == null) {
+      return calculateTerm(n);
+    }
+    Apcomplex known = nestedTerms.get(n);
+    if (known == null) {
+      known = calculateTerm(n);
+      if (known != null) {
+        nestedTerms.put(n, known);
+      }
+    }
+    return known;
+  }
+
+  private Apcomplex calculateTerm(IInteger n) {
     IExpr value = engine.evalN(F.subst(function, x -> x.equals(variable) ? n : F.NIL), work);
     if (value.isNumber()) {
       return helper.valueOf(((INumber) value).apcomplexValue());
@@ -359,7 +389,36 @@ public final class PrecisionSum {
     if (rational != null) {
       return rational;
     }
-    return sumOfTerms(lower);
+    if (digits > ParserConfig.MACHINE_PRECISION || function.equals(original)) {
+      return sumOfTerms(lower);
+    }
+    final Apcomplex[] sum = new Apcomplex[1];
+    if (sumInTime(lower, sum) && !missingTerm) {
+      return sum[0];
+    }
+    // the inner sums take too long or have no value with the digits of the terms: their values
+    // with the digits of a machine number
+    function = original;
+    nestedTerms.clear();
+    decay = Double.POSITIVE_INFINITY;
+    regular = 0L;
+    return sumInTime(lower, sum) ? sum[0] : null;
+  }
+
+  /** The time in milliseconds for the sum of a summand with an inner numerical sum. */
+  private static final long NESTED_MILLIS = 40_000L;
+
+  /**
+   * {@link #sumOfTerms(long)} with a time limit.
+   *
+   * @param sum gets the sum as its element <code>0</code>
+   * @return <code>false</code> if the limit ran out
+   */
+  private boolean sumInTime(long lower, Apcomplex[] sum) {
+    return TimeLimits.callOrNil(engine, () -> {
+      sum[0] = sumOfTerms(lower);
+      return S.True;
+    }, MachineProfile.millis(NESTED_MILLIS)).isPresent();
   }
 
   private Apcomplex sumOfTerms(long lower) {
@@ -368,11 +427,7 @@ public final class PrecisionSum {
     for (int i = 0; i < PROBE; i++) {
       probe[i] = term(lower + i);
       if (probe[i] == null) {
-        if (digits <= ParserConfig.MACHINE_PRECISION && !function.equals(original)) {
-          // an inner sum which has a value with the digits of a machine number only
-          function = original;
-          return sumOfTerms(lower);
-        }
+        missingTerm = true;
         return null;
       }
       real &= probe[i].imag().signum() == 0;
@@ -819,7 +874,8 @@ public final class PrecisionSum {
    * <code>Integrate(f(x), {x, tail, Infinity})</code>. A tail which decreases slowly, like
    * <code>1/(x Log(x)^2)</code>, is the limit of an antiderivative at infinity, if it has one which
    * agrees with the numerical integral from <code>tail</code> to <code>2 tail</code>; else, and for
-   * a fast decrease, it is the numerical integral.
+   * a fast decrease, it is the numerical integral. A short rational function has an antiderivative
+   * which is found much faster than the numerical integral.
    */
   private IExpr tailIntegral(long tail) {
     if (decay < SLOW_DECAY) {
@@ -838,6 +894,14 @@ public final class PrecisionSum {
       }
       return F.NIL;
     }
+    final boolean rational =
+        function.leafCount() <= MAX_RATIONAL_LEAVES && isRationalFunction(function);
+    if (rational) {
+      IExpr symbolic = symbolicTailIntegral(tail);
+      if (symbolic.isPresent()) {
+        return symbolic;
+      }
+    }
     IExpr numeric;
     if (tail >= LARGE_TAIL) {
       // x == tail*u: the numerical integration to infinity begins with steps of the size 1
@@ -848,7 +912,7 @@ public final class PrecisionSum {
     } else {
       numeric = workingPrecisionIntegral(function, variable, F.ZZ(tail));
     }
-    return numeric.isPresent() ? numeric : symbolicTailIntegral(tail);
+    return numeric.isPresent() || rational ? numeric : symbolicTailIntegral(tail);
   }
 
   /**
@@ -896,7 +960,8 @@ public final class PrecisionSum {
           double c = ((INumber) check).evalf();
           double d = ((INumber) difference).evalf();
           if (Math.abs(c - d) <= 1e-8 * Math.max(Math.abs(c), Double.MIN_NORMAL)) {
-            IExpr value = engine.evalN(F.Subtract(limit, atTail), work);
+            // the limit and the value at the tail may cancel digits: Pi/2-ArcTan(tail)
+            IExpr value = engine.evalN(F.Subtract(limit, atTail), work + TAIL_GUARD);
             if (value.isNumber()) {
               return value;
             }

@@ -4148,6 +4148,126 @@ public class SolveTest extends ExprEvaluatorTestCase {
   }
 
   /**
+   * The real roots of a polynomial whose coefficients are exact but not rational. The roots in
+   * complex radicals were dropped, and a polynomial without roots in radicals wasn't solved.
+   */
+  @Test
+  public void testRealRootsWithRealCoefficients() {
+    check("Solve(t^3 - E*t + 1 == 0, t, Reals)", //
+        "{{t->Root(1-E*#1+#1^3&,1,0)},{t->Root(1-E*#1+#1^3&,2,0)},{t->Root(1-E*#1+#1^3&,3,\n0)}}");
+    check("N(Solve(t^3 - E*t + 1 == 0, t, Reals))", //
+        "{{t->-1.80864},{t->0.389642},{t->1.419}}");
+    check("N(t /. Solve(2*t^3 - 5*Sqrt(3)*t + 2 == 0, t, Reals))", //
+        "{-2.18796,0.233895,1.95407}");
+    check("N(t /. Solve(t^4 - Pi*t^2 + t/7 + 1 == 0, t, Reals))", //
+        "{-1.69658,-0.571148,0.630224,1.6375}");
+    check("Length(Solve(t^4 + Pi*t^2 + t/7 + 1 == 0, t, Reals))", //
+        "0");
+    // no roots in radicals
+    check("Solve(t^5 - Sqrt(3)*t - 2 == 0, t, Reals)", //
+        "{{t->Root(-2-Sqrt(3)*#1+#1^5&,1,0)}}");
+    // with an inequality
+    check("Solve(t^3 - E*t + 1 == 0 && t > 0, t)", //
+        "{{t->Root(1-E*#1+#1^3&,2,0)},{t->Root(1-E*#1+#1^3&,3,0)}}");
+    check("Solve(t^3 - E*t + 1 == 0 && t > 6, t, Reals)", //
+        "{}");
+    // two real roots near to each other, and a conjugate pair near to the real axis
+    check("Length(Solve(t^3 - 3*t + 2 - E/10^11 == 0, t, Reals))", //
+        "3");
+    check("Length(Solve(t^3 - 3*t + 2 + E/10^11 == 0, t, Reals))", //
+        "1");
+    // one real root, whose radicals are real
+    check("Length(Solve(t^3 + E*t + 1 == 0, t, Reals))", //
+        "1");
+  }
+
+  /**
+   * The real solutions of a system in which a variable has real values without real radicals. They
+   * were not recognized as real and dropped, so that the system had no solution.
+   */
+  @Test
+  public void testRealSolutionsOfSystem() {
+    check("Solve({t^3 - 4*t + 1 == 0, u == 2*t - 1}, {t, u}, Reals)", //
+        "{{t->Root(1-4*#1+#1^3&,1,0),u->-1+2*Root(1-4*#1+#1^3&,1,0)},{t->Root(1-4*#1+#1^3&,\n"
+            + "2,0),u->-1+2*Root(1-4*#1+#1^3&,2,0)},{t->Root(1-4*#1+#1^3&,3,0),u->-1+2*Root(1-4*#1+#1^\n"
+            + "3&,3,0)}}");
+    check("N({t, u} /. Solve({t^3 - 4*t + 1 == 0, u == 2*t - 1}, {t, u}, Reals))", //
+        "{{-2.11491,-5.22982},{0.254102,-0.491797},{1.86081,2.72161}}");
+    // coefficients which aren't rational
+    check("N({t, u} /. Solve({t^3 - E*t + 1 == 0, u == t + 2}, {t, u}, Reals))", //
+        "{{-1.80864,0.191359},{0.389642,2.38964},{1.419,3.419}}");
+    // the equation of the second variable has a Root object as coefficient
+    check("Length(Solve({t^3 - 4*t + 1 == 0, u^3 - 5*u + t == 0}, {t, u}, Reals))", //
+        "9");
+    check("N({t, u, v} /. Solve({t^3 - 4*t + 1 == 0, u == t + 2, v == t*u}, {t, u, v}, Reals))", //
+        "{{-2.11491,-0.114908,0.243019},{0.254102,2.2541,0.572771},{1.86081,3.86081,7.18421}}");
+    check("N({t, u} /. Solve({t*u == 1, t + u^2 == 4}, {t, u}, Reals))", //
+        "{{-0.472834,-2.11491},{0.537402,1.86081},{3.93543,0.254102}}");
+    check("Solve({t^3 - 5 == 0, u == t^2 - t}, {t, u}, Reals)", //
+        "{{t->5^(1/3),u->-5^(1/3)+5^(2/3)}}");
+    check("Solve({t^3 - 4*t + 1 == 0, u^2 == -3}, {t, u}, Reals)", //
+        "{}");
+  }
+
+  /**
+   * A system with more variables than equations: every root of the equation of one variable gives
+   * a solution of the linear equations. Only the first root was used.
+   */
+  @Test
+  public void testUnderdeterminedSystemWithSeveralRoots() {
+    check("Solve({t^2 == 7, u + v == 3*t}, {t, u, v})", //
+        "{{t->-Sqrt(7),v->-3*Sqrt(7)-u},{t->Sqrt(7),v->3*Sqrt(7)-u}}");
+    check("Solve({t^2 == b, u + v == t}, {t, u, v})", //
+        "{{t->-Sqrt(b),v->-Sqrt(b)-u},{t->Sqrt(b),v->Sqrt(b)-u}}");
+    check("Solve({s^2 == 9, t^2 == 25, u + v == s*t}, {s, t, u, v})", //
+        "{{s->-3,t->-5,v->15-u},{s->-3,t->5,v->-15-u},{s->3,t->-5,v->-15-u},{s->3,t->5,v->\n"
+            + "15-u}}");
+    check("Length(Solve({t^3 - 4*t + 1 == 0, u + v == t}, {t, u, v}, Reals))", //
+        "3");
+    // the linear equations have no solution for one of the roots
+    check("Solve({t^2 == 3*t, t*u + t*v == 6}, {t, u, v})", //
+        "{{t->3,v->2-u}}");
+    // an inequality for the variable with several roots, and one for the free variable
+    check("Solve({t^2 == 9, u + v == t, t > 0}, {t, u, v})", //
+        "{{t->3,v->3-u}}");
+    check("Length(Solve({t^2 == 9, u + v == t, 2 < u < 5}, {t, u, v}))", //
+        "2");
+    check("Solve({t^2 == 7, u + v == 3*t}, {t, u, v}, MaxRoots->1)", //
+        "{{t->-Sqrt(7),v->-3*Sqrt(7)-u}}");
+  }
+
+  /** Every solution of a system satisfies the inequalities. */
+  @Test
+  public void testRealSolutionsOfSystemWithInequality() {
+    check("N({t, u} /. Solve({t*u == 1, t + u^2 == 4, t > 0}, {t, u}, Reals))", //
+        "{{3.93543,0.254102},{0.537402,1.86081}}");
+    check("N({t, u} /. Solve({t^3 - 4*t + 1 == 0, u == 2*t - 1, u > -1}, {t, u}, Reals))", //
+        "{{0.254102,-0.491797},{1.86081,2.72161}}");
+    check("N({t, u} /. Solve({t^3 - 4*t + 1 == 0, u == 2*t - 1, t > 1}, {t, u}))", //
+        "{{1.86081,2.72161}}");
+  }
+
+  /** A <code>Root</code> object with a <code>Root</code> object as coefficient. */
+  @Test
+  public void testNestedRootObject() {
+    check("N(Root(Root(1-4*#1+#1^3&,1,0)-5*#1+#1^3&,2,0),30)", //
+        "-0.440020714618747885249041867113");
+  }
+
+  /** The real roots of the numerator of a rational function, which are no poles. */
+  @Test
+  public void testRealRootsOfRationalFunction() {
+    check("Solve(t^2 - 4 + 1/t == 0, t, Reals)", //
+        "{{t->Root(1-4*#1+#1^3&,1,0)},{t->Root(1-4*#1+#1^3&,2,0)},{t->Root(1-4*#1+#1^3&,3,\n0)}}");
+    check("Solve(t^2 - 4 + 1/t == 0 && t > 0, t, Reals)", //
+        "{{t->Root(1-4*#1+#1^3&,2,0)},{t->Root(1-4*#1+#1^3&,3,0)}}");
+    check("N(t /. Solve(t^2 - E + 1/t == 0, t, Reals))", //
+        "{-1.80864,0.389642,1.419}");
+    check("Solve((t^2 - 9)/(t - 3) == 0, t, Reals)", //
+        "{{t->-3}}");
+  }
+
+  /**
    * Equations with a common factor: its zero set, a curve, is a part of the solutions. Only the
    * single points were returned, and of a factor which is not linear not even those.
    */

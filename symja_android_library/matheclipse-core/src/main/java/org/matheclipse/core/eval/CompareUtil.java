@@ -1618,7 +1618,7 @@ public class CompareUtil {
       return true;
     }
     try {
-      IExpr digits = engine.evalQuiet(F.N(atPoint, F.ZZ(ROOTSUM_CONFIRM_PRECISION)));
+      IExpr digits = evalPrecise(atPoint, ROOTSUM_CONFIRM_PRECISION, engine);
       if (!digits.isNumber() || digits.isMachineNumber()) {
         return true;
       }
