@@ -2638,4 +2638,162 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("{Quantile(BinomialDistribution(60000, 1/4), 1/3), Quantile(PoissonDistribution(30000), 2/3)}", //
         "{14954,30074}");
   }
+
+  /** A censoring bound which isn't reached has no term, also if the expression has a pole there. */
+  @Test
+  public void testCensoredDistributionUnreachedBound() {
+    check("Expectation(1/x,Distributed(x,CensoredDistribution({0,4},UniformDistribution({1,3}))))", //
+        "Log(3)/2");
+    check("Expectation(1/(x-6),Distributed(x,CensoredDistribution({1,6},UniformDistribution({2,5}))))", //
+        "-Log(4)/3");
+  }
+
+  /** The support of a censored distribution if the bounds miss the values of the inner one. */
+  @Test
+  public void testCensoredDistributionOutsideOfSupport() {
+    check("{Probability(x<=6,Distributed(x,#)),NProbability(x<=6,Distributed(x,#)),Probability(x<6,Distributed(x,#))}&(CensoredDistribution({6,9},BinomialDistribution(4,1/3)))", //
+        "{1,1.0,0}");
+    check("{Probability(x<=0,Distributed(x,#)),Probability(x==-2,Distributed(x,#))}&(CensoredDistribution({-5,-2},PoissonDistribution(3)))", //
+        "{1,1}");
+  }
+
+  /** Bounds which are no integers keep their probability. */
+  @Test
+  public void testCensoredDistributionNonIntegerBounds() {
+    check("Map(Probability(#,Distributed(x,CensoredDistribution({5/2,9/2},PoissonDistribution(3))))&,{x<5/2,x<=5/2,x==3,x<27/10,x>4})", //
+        "{0,17/(2*E^3),9/(2*E^3),17/(2*E^3),1-131/(8*E^3)}");
+    check("NProbability(x<27/10,Distributed(x,CensoredDistribution({5/2,9/2},PoissonDistribution(3))))", //
+        "0.42319");
+  }
+
+  /** A mixture of a discrete and a continuous distribution has values with a probability. */
+  @Test
+  public void testMixedDistributionProbability() {
+    check("Map(Probability(#,Distributed(x,MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})})))&,{x<=1,x<1,x==1,x>1,0<x<=1})", //
+        "{1/12+2/E^3,1/12+1/(2*E^3),3/(2*E^3),11/12-2/E^3,1/12+3/(2*E^3)}");
+    check("NProbability(x^2<9,Distributed(x,MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})})))", //
+        "0.461595");
+    check("Map(Probability(#,Distributed(x,OrderDistribution({MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})}),2},2)))&,{x<=1,x<1})", //
+        "{1/144+4/E^6+1/(3*E^3),1/144+1/(4*E^6)+1/(12*E^3)}");
+    check("Map(Probability(#,Distributed(x,CensoredDistribution({1,2},MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})}))))&,{x<=1,x<1,x>=2})", //
+        "{1/12+2/E^3,0,5/6-2/E^3}");
+    check("Probability(x<=1,Distributed(x,TruncatedDistribution({0,2},MixtureDistribution({1,1},{PoissonDistribution(3),UniformDistribution({0,6})}))))", //
+        "1/(12*(1/6+15/(4*E^3)))+3/(2*(1/6+15/(4*E^3))*E^3)");
+  }
+
+  /** The dimension of a multivariate component is not known from its variance alone. */
+  @Test
+  public void testProductDistributionMultivariateComponent() {
+    check("Head(Covariance(ProductDistribution(ProbabilityDistribution(x+y,{x,0,1},{y,0,1}),PoissonDistribution(3))))", //
+        "Covariance");
+    check("Head(Covariance(ProductDistribution(MultivariateTDistribution({{2,0},{0,1}},2),PoissonDistribution(3))))", //
+        "Covariance");
+    check("Head(Covariance(ProductDistribution(EmpiricalDistribution({{1,4},{2,7}}),PoissonDistribution(3))))", //
+        "Covariance");
+    check("Dimensions(Covariance(ProductDistribution(MultivariateTDistribution({{2,0},{0,1}},7),PoissonDistribution(3))))", //
+        "{3,3}");
+    check("Normal(Covariance(ProductDistribution(ProbabilityDistribution(2*x,{x,0,1}),PoissonDistribution(3))))[[1]]", //
+        "{1/18,0}");
+  }
+
+  @Test
+  public void testInverseSurvivalFunctionMaxwell() {
+    check("InverseSurvivalFunction(MaxwellDistribution(3.),{0,1.*^-25,0.25,1})", //
+        "{Infinity,32.79171,6.08072,0}");
+  }
+
+  /** At the probability 0 the quantile is the smallest value of the first component. */
+  @Test
+  public void testSplicedDistributionSmallestValue() {
+    check("InverseCDF(SplicedDistribution({1},{-2,7},{UniformDistribution({1,4})}),{0,1})", //
+        "{1,4}");
+    check("InverseCDF(SplicedDistribution({1},{-Infinity,Infinity},{ExponentialDistribution(2)}),{0,1})", //
+        "{0,Infinity}");
+    check("InverseCDF(SplicedDistribution({1},{3/2,9/2},{PoissonDistribution(3)}),{0,1})", //
+        "{2,4}");
+    check("InverseCDF(SplicedDistribution({1,1},{2,3,5},{UniformDistribution({0,4}),UniformDistribution({3,5})}),{0,1})", //
+        "{2,5}");
+  }
+
+  /** A quantile function has values for invalid parameters, but there is nothing to sample. */
+  @Test
+  public void testRandomVariateInvalidParameters() {
+    check("RandomVariate(MaxwellDistribution(-3),2)", //
+        "RandomVariate(MaxwellDistribution(-3),2)");
+    check("RandomVariate(BetaPrimeDistribution(3,2,2,-4),2)", //
+        "RandomVariate(BetaPrimeDistribution(3,2,2,-4),2)");
+    check("BlockRandom(SeedRandom(5);Min(RandomVariate(MaxwellDistribution(3),50))>0)", //
+        "True");
+  }
+
+  @Test
+  public void testSplicedDistribution() {
+    check("PDF(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}), x)", //
+        "Piecewise({{1/2,0<x<=1},{1/4,1<x<=3}},0)");
+    check("CDF(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}), x)", //
+        "Piecewise({{x/2,0<x<=1},{1/2+1/4*(-1+x),1<x<=3},{1,x>3}},0)");
+    check("InverseCDF(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}), {0,1/4,1/2,3/4,1})", //
+        "{0,1/2,1,2,3}");
+    // the standard form of NormalDistribution() and infinite thresholds
+    check("PDF(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}), x)", //
+        "Piecewise({{2/(3*E^(x^2/2)*Sqrt(2*Pi)),x<=0},{2/(3*E^x),x>0}},0)");
+    check("InverseCDF(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}), {0,1/3,2/3,1})", //
+        "{-Infinity,0,Log(2),Infinity}");
+    // a component without weight
+    check("CDF(SplicedDistribution({1,0,1}, {0,1,2,3}, {UniformDistribution({0,1}), NormalDistribution(), UniformDistribution({1,3})}), x)", //
+        "Piecewise({{x/2,0<x<=1},{1/2,1<x<=2},{1/2*(-1+x),2<x<=3},{1,x>3}},0)");
+    // the density of the gamma distribution has a pole at 0
+    check("PDF(SplicedDistribution({1,1}, {0,1,3}, {GammaDistribution(1/2,1), UniformDistribution({0,4})}), {0,2,5})", //
+        "{0,1/4,0}");
+  }
+
+  @Test
+  public void testSplicedDistributionMoments() {
+    check("{Mean(#), Variance(#), Median(#)}&(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}))", //
+        "{5/4,37/48,1}");
+    check("{Skewness(#), Kurtosis(#)}&(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}))", //
+        "{54/37*Sqrt(3/37),12969/6845}");
+    check("Expectation(x^2, Distributed(x, SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})})))", //
+        "7/3");
+    check("Probability(x>1/2&&x<2, Distributed(x, SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})})))", //
+        "1/2");
+    check("Mean(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)}))", //
+        "2/3-2/(3*Sqrt(2*Pi))");
+  }
+
+  @Test
+  public void testSplicedDistributionSymbolicWeights() {
+    // the weights are divided by their sum
+    check("PDF(SplicedDistribution({a,b}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}), x)", //
+        "Piecewise({{a/(a+b),0<x<=1},{b/(2*(a+b)),1<x<=3}},0)");
+    check("N(Variance(SplicedDistribution({1,2}, {-Infinity,0,Infinity}, {NormalDistribution(), ExponentialDistribution(1)})))", //
+        "1.5061");
+  }
+
+  @Test
+  public void testSplicedDistributionDiscrete() {
+    check("Table(PDF(SplicedDistribution({1,3}, {0,2,Infinity}, {PoissonDistribution(2), GeometricDistribution(1/3)}), k), {k,0,5})", //
+        "{0,1/8,1/8,1/4,1/6,1/9}");
+    check("{Mean(#), DistributionDomain(#)}&(SplicedDistribution({1,3}, {0,2,Infinity}, {PoissonDistribution(2), GeometricDistribution(1/3)}))", //
+        "{33/8,1;;Infinity}");
+    check("Probability(x>=3, Distributed(x, SplicedDistribution({1,3}, {0,2,Infinity}, {PoissonDistribution(2), GeometricDistribution(1/3)})))", //
+        "3/4");
+    check("Union(Head/@RandomVariate(SplicedDistribution({1,3}, {0,2,Infinity}, {PoissonDistribution(2), GeometricDistribution(1/3)}), 20))", //
+        "{Integer}");
+  }
+
+  @Test
+  public void testSplicedDistributionInvalidParameters() {
+    // thresholds which do not increase, a negative weight
+    check("DistributionParameterQ(SplicedDistribution({1,1}, {0,3,1}, {UniformDistribution({0,1}), UniformDistribution({1,3})}))", //
+        "False");
+    check("DistributionParameterQ(SplicedDistribution({1,-1}, {0,1,3}, {UniformDistribution({0,1}), UniformDistribution({1,3})}))", //
+        "False");
+    // no probability between the thresholds
+    check("PDF(SplicedDistribution({1,1}, {5,6,7}, {UniformDistribution({0,1}), UniformDistribution({1,3})}), x)", //
+        "PDF(SplicedDistribution({1,1},{5,6,7},{UniformDistribution({0,1}),UniformDistribution({\n1,3})}),x)");
+    // a continuous and a discrete component
+    check("PDF(SplicedDistribution({1,1}, {0,1,3}, {UniformDistribution({0,1}), PoissonDistribution(2)}), x)", //
+        "PDF(SplicedDistribution({1,1},{0,1,3},{UniformDistribution({0,1}),PoissonDistribution(\n2)}),x)");
+  }
 }

@@ -52,6 +52,11 @@ public class PiecewiseFunctions {
           // Index `1` should be a machine sized integer between `2` and `3`.
           return Errors.printMessage(ast.topHead(), "invidx2", F.list(nArg2, F.C0, di), engine);
         }
+        if (x.isZero() || x.isOne()) {
+          // the closed interval [0, 1]: only the first function is 1 at 0 and only the last at 1,
+          // without the indeterminate 0^0
+          return (x.isZero() ? n == 0 : n == d) ? F.C1 : F.C0;
+        }
         if (engine.evalLess(F.C0, x, F.C1)) {
           IInteger ni = F.ZZ(n);
           // Binomial(d, ni) * x^ni * (1 - x)^(di - ni)

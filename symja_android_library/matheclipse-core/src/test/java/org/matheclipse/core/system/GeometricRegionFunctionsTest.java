@@ -11,6 +11,38 @@ import org.junit.jupiter.api.Test;
 public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
+  public void testSignedRegionDistanceMoreRegions() {
+    check("{SignedRegionDistance(Interval({-1,2}),{5}),SignedRegionDistance(Interval({-1,2}),{0})}", //
+        "{3,-1}");
+    // a number isn't a point, and the point must have the dimension of the space
+    check("SignedRegionDistance(Interval({-1,2}),5)", //
+        "SignedRegionDistance(Interval({-1,2}),5)");
+    check("SignedRegionDistance(Disk({0,0},1),5)", //
+        "SignedRegionDistance(Disk({0,0},1),5)");
+    check("RegionDistance(Disk({0,0},1),{1,2,3})", //
+        "RegionDistance(Disk({0,0},1),{1,2,3})");
+    check("SignedRegionDistance(Cone(),{2,0,0})", //
+        "3/Sqrt(5)");
+    check("{SignedRegionDistance(Cone(),{0,0,0}),SignedRegionDistance(Cone(),{0,0,3}),SignedRegionDistance(Cone(),{0,0,-2}),SignedRegionDistance(Cone(),{1.0,1.0,0.5})}", //
+        "{-1/Sqrt(5),2,1,1.0413}");
+    check("{SignedRegionDistance(Annulus(),{0.7,0}),SignedRegionDistance(Annulus({0,0},{1,2}),{3,4})}", //
+        "{-0.2,3}");
+    // negative on the side of the given direction
+    check("{SignedRegionDistance(HalfPlane({{0,0},{1,0}},{0,1}),{2,3}),SignedRegionDistance(HalfPlane({{0,0},{1,0}},{0,1}),{2,-3})}", //
+        "{-3,3}");
+    check("{SignedRegionDistance(Cylinder(),{3,0,5}),SignedRegionDistance(Cylinder(),{0,0,0})}", //
+        "{2*Sqrt(5),-1}");
+    check("SignedRegionDistance(Parallelogram({0,0},{{2,0},{1,1}}),{5,0})", //
+        "Sqrt(5)");
+    check("SignedRegionDistance(RegularPolygon(4),{3,0})", //
+        "3-1/Sqrt(2)");
+    check("SignedRegionDistance(Simplex({{0,0},{1,0},{0,1}}),{2,2})", //
+        "3/Sqrt(2)");
+    check("SignedRegionDistance(Ellipsoid({0,0},{2,1}),{4,0})", //
+        "2");
+  }
+
+  @Test
   public void testHyperplane() {
     check("Hyperplane({2,-1}, 3)", //
         "Hyperplane({2,-1},3)");
@@ -780,5 +812,17 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
         "1.29718*10^160");
     check("RegionDistance(Disk({0,0},{2.0*10^-165,1.0*10^-165}),{3.0*10^-165,1.0*10^-165})", //
         "1.29718*10^-165");
+  }
+
+  @Test
+  public void testDistancesOfSeveralPoints() {
+    check("SignedRegionDistance(HalfPlane({{0,0},{1,0}},{0,1}),{{2,3},{2,-3}})", //
+        "{-3,3}");
+    check("{SignedRegionDistance(Annulus(),{{3,0},{4,0}}),SignedRegionDistance(Interval({1,4}),{{0},{2}})}", //
+        "{{2,3},{1,-1}}");
+    check("SignedRegionDistance(Cylinder(),{{3,0,0},{4,0,0},{5,0,0}})", //
+        "{2,3,4}");
+    check("{SignedRegionDistance(Disk(),{{3,0},{0,0}}),RegionDistance(Disk(),{{3,0},{0,0}})}", //
+        "{{2,-1},{2,0}}");
   }
 }

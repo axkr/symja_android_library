@@ -252,14 +252,17 @@ public final class LinearAlgebra {
    * <pre>
    * SavitzkyGolayMatrix(r, k)
    * SavitzkyGolayMatrix({r1, r2, ...}, {k1, k2, ...})
+   * SavitzkyGolayMatrix(r, k, d)
+   * SavitzkyGolayMatrix({r1, r2, ...}, {k1, k2, ...}, {d1, d2, ...})
    * </pre>
    *
    * <blockquote>
    *
    * <p>
-   * gives the array of the Savitzky-Golay smoothing coefficients of the polynomial degree
-   * <code>k</code> and the radius <code>r</code>, which is a matrix for a number <code>r</code> and
-   * the outer product of the coefficients of each dimension otherwise.
+   * gives the array of the Savitzky-Golay coefficients of the polynomial degree <code>k</code> and
+   * the radius <code>r</code>, which is a matrix for a number <code>r</code> and the outer product
+   * of the coefficients of each dimension otherwise. The coefficients give the value of the fitted
+   * polynomial at the center, or its derivative of order <code>d</code> there.
    *
    * </blockquote>
    */
@@ -269,12 +272,18 @@ public final class LinearAlgebra {
     private static final int MAX_RADIUS = 1024;
 
     /**
-     * The first row of <code>Inverse(Transpose(a).a).Transpose(a)</code> for the matrix
-     * <code>a(i, p) = (i-r)^p</code>: the value of the fitted polynomial at the center.
+     * The row <code>d</code> of <code>Inverse(Transpose(a).a).Transpose(a)</code> for the matrix
+     * <code>a(i, p) = (i-r)^p</code>, times <code>d!</code>: the derivative of order <code>d</code>
+     * of the fitted polynomial at the center.
      */
-    private static @AllowNIL IExpr kernel(int radius, int degree, EvalEngine engine) {
+    private static @AllowNIL IExpr kernel(int radius, int degree, int derivative,
+        EvalEngine engine) {
       final int size = 2 * radius + 1;
       final int columns = Math.min(degree, 2 * radius) + 1;
+      if (derivative >= columns) {
+        // the fitted polynomial has a lower degree
+        return F.constantArray(F.C0, size);
+      }
       final IInteger[] sums = new IInteger[2 * columns - 1];
       for (int p = 0; p < sums.length; p++) {
         // the sum of k^p for -r <= k <= r
@@ -285,14 +294,15 @@ public final class LinearAlgebra {
         sums[p] = sum;
       }
       IAST normalMatrix = F.matrix((i, j) -> sums[i + j], columns, columns);
-      IExpr solution = engine
-          .evaluate(F.LinearSolve(normalMatrix, F.mapRange(0, columns, i -> i == 0 ? F.C1 : F.C0)));
+      IExpr solution = engine.evaluate(F.LinearSolve(normalMatrix,
+          F.mapRange(0, columns, i -> i == derivative ? F.C1 : F.C0)));
       if (!solution.isList()) {
         return F.NIL;
       }
       final IAST x = (IAST) solution;
-      return engine.evaluate(F.mapRange(0, size,
-          i -> F.mapRange(S.Plus, 0, columns, p -> F.Times(x.get(p + 1), power(i - radius, p)))));
+      final IExpr factorial = F.Factorial(F.ZZ(derivative));
+      return engine.evaluate(F.mapRange(0, size, i -> F.Times(factorial,
+          F.mapRange(S.Plus, 0, columns, p -> F.Times(x.get(p + 1), power(i - radius, p))))));
     }
 
     /** The power <code>base^exponent</code> with the value <code>1</code> for <code>0^0</code>. */
@@ -332,7 +342,8 @@ public final class LinearAlgebra {
       final int rank = radiusSpec.isList() ? radiusSpec.argSize() : 2;
       int[] radius = dimensions(radiusSpec, rank);
       int[] degree = dimensions(ast.arg2(), rank);
-      if (rank == 0 || radius == null || degree == null) {
+      int[] derivative = argSize >= 3 ? dimensions(ast.arg3(), rank) : new int[rank];
+      if (rank == 0 || radius == null || degree == null || derivative == null) {
         return F.NIL;
       }
       IASTAppendable outer = F.ast(S.Outer, rank + 1);
@@ -341,7 +352,7 @@ public final class LinearAlgebra {
         if (radius[i] > MAX_RADIUS) {
           ASTElementLimitExceeded.throwIt(2L * radius[i] + 1);
         }
-        IExpr kernel = kernel(radius[i], degree[i], engine);
+        IExpr kernel = kernel(radius[i], degree[i], derivative[i], engine);
         if (kernel.isNIL()) {
           return F.NIL;
         }
@@ -358,7 +369,7 @@ public final class LinearAlgebra {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
+      return ARGS_2_3;
     }
 
     @Override
@@ -9825,7 +9836,10 @@ public final class LinearAlgebra {
      *
      * @param allValues keep the values below the rank tolerance, for the option
      *        <code>Tolerance</code>
-     * @return {@link F#NIL} if the matrix isn't a real machine matrix
+     * A complex matrix <code>B+I*C</code> has the singular values of the real matrix
+     * <code>{{B,-C},{C,B}}</code>, each of them twice.
+     *
+     * @return {@link F#NIL} if the matrix isn't a real or complex machine matrix
      */
     private static IAST machineSingularValueList(IAST matrix, boolean allValues) {
       if (matrix.exists(row -> ((IAST) row).exists(IExpr::isMachineNumber))) {
@@ -9837,8 +9851,47 @@ public final class LinearAlgebra {
           double[] values = allValues ? svd.getSingularValues() : machineSingularValues(svd);
           return F.mapRange(0, values.length, i -> F.num(values[i]));
         }
+        double[][] embedding = realEmbedding(matrix);
+        if (embedding != null) {
+          org.hipparchus.linear.SingularValueDecomposition svd =
+              new org.hipparchus.linear.SingularValueDecomposition(
+                  MatrixUtils.createRealMatrix(embedding));
+          double[] values = allValues ? svd.getSingularValues() : machineSingularValues(svd);
+          // every value appears twice
+          return F.mapRange(0, (values.length + 1) / 2, i -> F.num(values[2 * i]));
+        }
       }
       return F.NIL;
+    }
+
+    /**
+     * The real matrix <code>{{B,-C},{C,B}}</code> of a matrix <code>B+I*C</code> of numbers.
+     *
+     * @return <code>null</code> if an entry isn't a finite number
+     */
+    private static double[][] realEmbedding(IAST matrix) {
+      final int rows = matrix.argSize();
+      final int columns = matrix.arg1().argSize();
+      double[][] result = new double[2 * rows][2 * columns];
+      for (int i = 0; i < rows; i++) {
+        IAST row = (IAST) matrix.get(i + 1);
+        for (int j = 0; j < columns; j++) {
+          IExpr x = row.get(j + 1);
+          if (!x.isNumber()) {
+            return null;
+          }
+          double re = ((INumber) x).reDoubleValue();
+          double im = ((INumber) x).imDoubleValue();
+          if (!Double.isFinite(re) || !Double.isFinite(im)) {
+            return null;
+          }
+          result[i][j] = re;
+          result[i][j + columns] = -im;
+          result[i + rows][j] = im;
+          result[i + rows][j + columns] = re;
+        }
+      }
+      return result;
     }
 
     /** The largest number of columns of {@link #rationalSingularValues(IAST, EvalEngine)}. */

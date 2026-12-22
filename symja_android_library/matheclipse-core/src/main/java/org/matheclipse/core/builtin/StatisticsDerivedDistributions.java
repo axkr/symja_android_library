@@ -1,5 +1,7 @@
 package org.matheclipse.core.builtin;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.matheclipse.core.annotation.AllowNIL;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -7,17 +9,22 @@ import java.util.Map;
 import java.util.Random;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.interfaces.AbstractEvaluator;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
+import org.matheclipse.core.eval.util.DistributionRegion;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.statistics.ICDF;
+import org.matheclipse.core.interfaces.statistics.ICentralMoment;
+import org.matheclipse.core.interfaces.statistics.ICovariance;
 import org.matheclipse.core.interfaces.statistics.IContinuousDistribution;
 import org.matheclipse.core.interfaces.statistics.IDiscreteDistribution;
 import org.matheclipse.core.interfaces.statistics.IDistribution;
@@ -30,8 +37,8 @@ import org.matheclipse.core.interfaces.statistics.IStatistics;
  * {@link S#ProbabilityDistribution}, {@link S#TransformedDistribution},
  * {@link S#MixtureDistribution}, {@link S#ParameterMixtureDistribution},
  * {@link S#ProductDistribution}, {@link S#CensoredDistribution},
- * {@link S#TruncatedDistribution}, {@link S#MatrixPropertyDistribution} and
- * {@link S#SmoothKernelDistribution}.
+ * {@link S#TruncatedDistribution}, {@link S#SplicedDistribution},
+ * {@link S#MatrixPropertyDistribution} and {@link S#SmoothKernelDistribution}.
  */
 public class StatisticsDerivedDistributions {
 
@@ -51,6 +58,7 @@ public class StatisticsDerivedDistributions {
       S.HistogramDistribution.setEvaluator(new HistogramDistribution());
       S.KernelMixtureDistribution.setEvaluator(new KernelMixtureDistribution());
       S.SmoothKernelDistribution.setEvaluator(new SmoothKernelDistribution());
+      S.SplicedDistribution.setEvaluator(new SplicedDistribution());
     }
   }
 
@@ -364,7 +372,7 @@ public class StatisticsDerivedDistributions {
    * components.
    */
   public static final class ProductDistribution extends AbstractEvaluator
-      implements ICDF, IContinuousDistribution, IPDF, IStatistics {
+      implements ICDF, IContinuousDistribution, IPDF, IStatistics, ICovariance {
 
     /**
      * The component distributions, where a component <code>{dist, n}</code> stands for
@@ -372,11 +380,14 @@ public class StatisticsDerivedDistributions {
      *
      * @return {@link F#NIL} if a repetition count is not a small positive integer
      */
-    private static IAST components(IAST dist) {
+    private static @AllowNIL IAST components(IAST dist) {
       IASTAppendable result = F.ListAlloc(dist.argSize());
       for (int i = 1; i < dist.size(); i++) {
         IExpr component = dist.get(i);
-        if (component.isList2() && component.second().isInteger()) {
+        if (component.isList()) {
+          if (!component.isList2() || !component.second().isInteger()) {
+            return F.NIL;
+          }
           int n = component.second().toIntDefault();
           if (n <= 0 || n > 1000) {
             return F.NIL;
@@ -477,13 +488,119 @@ public class StatisticsDerivedDistributions {
       IAST components = components(dist);
       return components.isPresent() ? components.map(x -> F.Variance(x)) : F.NIL;
     }
+
+    /**
+     * The independent components give a matrix with their variances, or the covariance matrices of
+     * multivariate components, on the diagonal.
+     */
+    @Override
+    public @AllowNIL IExpr covariance(IAST dist, EvalEngine engine) {
+      IAST components = components(dist);
+      if (components.isNIL()) {
+        return F.NIL;
+      }
+      IASTAppendable blocks = F.ListAlloc(components.argSize());
+      int size = 0;
+      for (IExpr component : components) {
+        IExpr block = engine.evaluate(F.Variance(component));
+        if (block.isList() || isMultivariate(component, engine)) {
+          block = engine.evaluate(F.unaryAST1(S.Covariance, component));
+          int[] dimension = block.isMatrix();
+          if (dimension == null || dimension[0] == 0 || dimension[0] != dimension[1]) {
+            return F.NIL;
+          }
+          size += dimension[0];
+        } else if (!block.isFree(S.Variance, true)) {
+          return F.NIL;
+        } else {
+          block = F.list(F.list(block));
+          size++;
+        }
+        blocks.append(block);
+      }
+      IASTAppendable matrix = F.ListAlloc(size);
+      int before = 0;
+      for (IExpr block : blocks) {
+        final int offset = before;
+        final int n = block.argSize();
+        for (IExpr row : (IAST) block) {
+          matrix.append(F.mapRange(1, size + 1,
+              j -> j > offset && j <= offset + n ? ((IAST) row).get(j - offset) : F.C0));
+        }
+        before += n;
+      }
+      // mark the list as a matrix for the output
+      matrix.isMatrix(true);
+      return matrix;
+    }
+
+    /**
+     * Whether <code>dist</code> has more than one variable, also if its variance isn't a list of
+     * the variances of the variables.
+     */
+    private static boolean isMultivariate(IExpr dist, EvalEngine engine) {
+      if (dist.isAST(S.ProbabilityDistribution)) {
+        // ProbabilityDistribution(density, {x, xmin, xmax}, {y, ymin, ymax}, ...)
+        return ((IAST) dist).count(IExpr::isList) > 1;
+      }
+      if (dist.isAST(S.MixtureDistribution, 3) && dist.second().isList()) {
+        return ((IAST) dist.second()).exists(x -> isMultivariate(x, engine));
+      }
+      return dist.isAST(S.MultivariateTDistribution)
+          || engine.evaluate(F.Mean(dist)).isList();
+    }
+
+    /** A product of discrete components isn't continuous. */
+    @Override
+    public int kind(IAST dist) {
+      IAST components = components(dist);
+      return components.isPresent() && components.forAll(IExpr::isContinuousDistribution)
+          ? CONTINUOUS
+          : MIXED;
+    }
   }
 
   /**
    * <code>MixtureDistribution({w1,...}, {dist1,...})</code> - a weighted mixture of distributions.
    */
   public static final class MixtureDistribution extends AbstractEvaluator
-      implements ICDF, IContinuousDistribution, IPDF, IStatistics {
+      implements ICDF, IContinuousDistribution, IDiscreteDistribution, IPDF, IStatistics {
+
+    @Override
+    public int kind(IAST dist) {
+      return dist.isAST2() && dist.arg2().isList()
+          ? IDistribution.commonKind((IAST) dist.arg2())
+          : MIXED;
+    }
+
+    @Override
+    public int getSupportLowerBound(IExpr dist) {
+      int bound = Integer.MAX_VALUE;
+      for (IExpr component : (IAST) dist.second()) {
+        bound = Math.min(bound, StatisticsFunctions.getDiscreteDistribution(component)
+            .getSupportLowerBound(component));
+      }
+      return bound;
+    }
+
+    @Override
+    public int getSupportUpperBound(IExpr dist) {
+      int bound = Integer.MIN_VALUE;
+      for (IExpr component : (IAST) dist.second()) {
+        bound = Math.max(bound, StatisticsFunctions.getDiscreteDistribution(component)
+            .getSupportUpperBound(component));
+      }
+      return bound;
+    }
+
+    @Override
+    public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+      if (!dist.isAST2() || !dist.arg2().isList()
+          || ((IAST) dist.arg2()).exists(d -> ICDF.below(d, x, engine).isNIL())) {
+        return F.NIL;
+      }
+      return weightedSum(dist, d -> ICDF.below(d, x, engine));
+    }
 
     /** The weights normalized to total 1, or <code>null</code> if the arguments don't match. */
     private static IAST normalizedWeights(IAST dist) {
@@ -731,8 +848,105 @@ public class StatisticsDerivedDistributions {
    * <code>CensoredDistribution({xmin, xmax}, dist)</code> - the values of <code>dist</code>
    * censored to lie between <code>xmin</code> and <code>xmax</code>.
    */
-  public static final class CensoredDistribution extends AbstractEvaluator
-      implements ICDF, IContinuousDistribution, IStatistics {
+  public static final class CensoredDistribution extends AbstractEvaluator implements ICDF,
+      IContinuousDistribution, IDiscreteDistribution, IStatistics, IRandomVariate {
+
+    /** The time limit in milliseconds for an expectation. */
+    private static final long EXPECTATION_TIME_LIMIT = 10_000L;
+
+    @Override
+    public int kind(IAST dist) {
+      if (!dist.isAST2() || !dist.arg1().isList2()) {
+        return MIXED;
+      }
+      int kind = IDistribution.commonKind(F.list(dist.arg2()));
+      if (kind == DISCRETE && ((IAST) dist.arg1())
+          .exists(x -> !x.isDirectedInfinity() && F.isNotPresent(integerBound(x)))) {
+        // the values at such a bound are no integers
+        return MIXED;
+      }
+      return kind;
+    }
+
+    /** The integer censoring bound, or {@link Integer#MIN_VALUE} if it is no integer. */
+    private static int integerBound(IExpr bound) {
+      return bound.isInteger() ? bound.toIntDefault() : Integer.MIN_VALUE;
+    }
+
+    @Override
+    public int getSupportLowerBound(IExpr dist) {
+      return clip(StatisticsFunctions.getDiscreteDistribution(dist.second())
+          .getSupportLowerBound(dist.second()), dist.first());
+    }
+
+    @Override
+    public int getSupportUpperBound(IExpr dist) {
+      return clip(StatisticsFunctions.getDiscreteDistribution(dist.second())
+          .getSupportUpperBound(dist.second()), dist.first());
+    }
+
+    /** The end of the support of the inner distribution, moved into the censoring interval. */
+    private static int clip(int support, IExpr bounds) {
+      if (!bounds.second().isInfinity()) {
+        support = Math.min(support, integerBound(bounds.second()));
+      }
+      return bounds.first().isNegativeInfinity() ? support
+          : Math.max(support, integerBound(bounds.first()));
+    }
+
+    /**
+     * <code>0</code> up to <code>xmin</code>, the probability of the values of <code>dist</code>
+     * below <code>x</code> up to <code>xmax</code> and <code>1</code> above it.
+     */
+    @Override
+    public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+      if (!dist.isAST2() || !dist.arg1().isList2()) {
+        return F.NIL;
+      }
+      IExpr below = ICDF.below(dist.arg2(), x, engine);
+      if (below.isNIL()) {
+        return F.NIL;
+      }
+      IExpr min = dist.arg1().first();
+      IExpr max = dist.arg1().second();
+      IASTAppendable rows = F.ListAlloc(2);
+      if (!max.isInfinity()) {
+        rows.append(F.list(F.C1, F.Greater(x, max)));
+      }
+      rows.append(F.list(below, min.isNegativeInfinity() ? S.True : F.Greater(x, min)));
+      return F.Piecewise(rows, F.C0);
+    }
+
+    /**
+     * The samples of the inner distribution, clipped to the censoring bounds.
+     */
+    @Override
+    public @AllowNIL IExpr randomVariate(java.util.Random random, IAST dist, int size) {
+      if (!dist.isAST2() || !dist.arg1().isList2() || !dist.arg2().isAST()) {
+        return F.NIL;
+      }
+      IAST bounds = (IAST) dist.arg1();
+      if (!bounds.arg1().isReal() && !bounds.arg1().isNegativeInfinity()
+          || !bounds.arg2().isReal() && !bounds.arg2().isInfinity()) {
+        return F.NIL;
+      }
+      EvalEngine engine = EvalEngine.get();
+      IAST inner = (IAST) dist.arg2();
+      if (!(inner.head() instanceof IBuiltInSymbol)
+          || !(((IBuiltInSymbol) inner.head()).getEvaluator() instanceof IRandomVariate)) {
+        return F.NIL;
+      }
+      IExpr samples = ((IRandomVariate) ((IBuiltInSymbol) inner.head()).getEvaluator())
+          .randomVariate(random, inner, size);
+      if (!samples.isList()) {
+        return F.NIL;
+      }
+      if (inner.isContinuousDistribution()) {
+        // the samples are machine numbers, also the ones at a bound
+        bounds = bounds.map(x -> x.isReal() ? F.num(x.evalf()) : x);
+      }
+      return engine.evaluate(F.Clip(samples, bounds));
+    }
 
     /**
      * The distribution function: <code>0</code> below <code>xmin</code>, the distribution function
@@ -786,7 +1000,8 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr mean(IAST dist) {
-      return expectation(dist, F.NIL, EvalEngine.get());
+      ISymbol x = F.Dummy("x");
+      return expectation(dist, x, x, EvalEngine.get());
     }
 
     @Override
@@ -808,46 +1023,89 @@ public class StatisticsDerivedDistributions {
     }
 
     /**
-     * <code>Expectation(expr(Min(Max(x, xmin), xmax)), x \[Distributed] dist)</code> - the
-     * censoring is expressed as a transformation of the random variable.
+     * The expectation of <code>expr</code> for the censored variable <code>x</code>: the values
+     * <code>expr(xmin)*P(X &lt;= xmin)</code> and <code>expr(xmax)*P(X &gt; xmax)</code> at the
+     * bounds, where an infinite bound has no term of its own, and the expectation over
+     * <code>xmin &lt; x &lt;= xmax</code>.
      */
-    public static @AllowNIL IExpr expectation(IAST dist, IExpr expr, EvalEngine engine) {
-      if (dist.isAST2() && dist.arg1().isList2() && dist.arg2().isAST()) {
-        IAST bounds = (IAST) dist.arg1();
-        IExpr min = bounds.arg1();
-        IExpr max = bounds.arg2();
-        IAST inner = (IAST) dist.arg2();
-        ISymbol x = F.Dummy("x");
-        // Min(Max(x, min), max)
-        IExpr censored = F.Min(F.Max(x, min), max);
-        IExpr function = expr.isPresent() ? F.subst(expr, F.Rule(expr, censored)) : censored;
-        if (expr.isPresent()) {
-          function = censored;
+    public static @AllowNIL IExpr expectation(IAST dist, IExpr expr, IExpr x, EvalEngine engine) {
+      if (!dist.isAST2() || !dist.arg1().isList2() || !dist.arg2().isAST() || !x.isSymbol()) {
+        return F.NIL;
+      }
+      if (expr.isFree(x)) {
+        return expr;
+      }
+      return TimeLimits.callOrNil(engine,
+          () -> censoredExpectation((IAST) dist.arg2(), dist.arg1().first(),
+              dist.arg1().second(), expr, (ISymbol) x, engine),
+          EXPECTATION_TIME_LIMIT);
+    }
+
+    private static @AllowNIL IExpr censoredExpectation(IAST inner, IExpr min, IExpr max,
+        IExpr expr, ISymbol x, EvalEngine engine) {
+      IExpr from = min;
+      IExpr to = max;
+      if (inner.isAST(S.ProbabilityDistribution, 3) && inner.arg2().isList3()) {
+        // the density isn't 0 outside of the domain
+        from = inDomain(min, (IAST) inner.arg2(), engine);
+        to = inDomain(max, (IAST) inner.arg2(), engine);
+      }
+      IASTAppendable sum = F.PlusAlloc(3);
+      if (!min.isNegativeInfinity()) {
+        IExpr below = engine.evaluate(F.CDF(inner, from));
+        if (!below.isFree(S.CDF, true)) {
+          return F.NIL;
         }
-        if (inner.isAST(S.ProbabilityDistribution)) {
-          return censoredExpectation(inner, min, max, engine);
+        if (!below.isZero()) {
+          // expr can have a pole at a bound which isn't reached
+          sum.append(F.Times(F.subst(expr, x, min), below));
         }
       }
-      return F.NIL;
+      if (!max.isInfinity()) {
+        IExpr above = engine.evaluate(F.SurvivalFunction(inner, to));
+        if (!above.isFree(S.SurvivalFunction, true) || !above.isFree(S.CDF, true)) {
+          return F.NIL;
+        }
+        if (!above.isZero()) {
+          sum.append(F.Times(F.subst(expr, x, max), above));
+        }
+      }
+      if (!from.equals(to)) {
+        IExpr middle = between(inner, from, to, expr, x, engine);
+        if (middle.isNIL()) {
+          return F.NIL;
+        }
+        sum.append(middle);
+      }
+      return engine.evaluate(sum);
+    }
+
+    /** The expectation of <code>expr</code> over <code>min &lt; x &lt;= max</code>. */
+    private static @AllowNIL IExpr between(IAST inner, IExpr min, IExpr max, IExpr expr,
+        ISymbol x, EvalEngine engine) {
+      if (inner.isContinuousDistribution()) {
+        IExpr density = S.PDF.ofNIL(engine, inner, x);
+        if (density.isPresent() && density.isFree(S.PDF, true)) {
+          IExpr integral =
+              engine.evaluate(F.Integrate(F.Times(expr, density), F.list(x, min, max)));
+          return integral.isFree(S.Integrate, true) ? integral : F.NIL;
+        }
+      }
+      IExpr condition = min.isNegativeInfinity() ? F.LessEqual(x, max)
+          : max.isInfinity() ? F.Greater(x, min)
+              : F.And(F.Greater(x, min), F.LessEqual(x, max));
+      IExpr expectation = engine.evaluate(
+          F.Expectation(F.Times(expr, F.Boole(condition)), F.Distributed(x, inner)));
+      return expectation.isFree(S.Expectation, true) ? expectation : F.NIL;
     }
 
     /**
-     * <code>xmin*P(X &lt;= xmin) + Integrate(x*pdf, {x, xmin, xmax}) + xmax*P(X &gt;= xmax)</code>
+     * The number of the domain <code>{x, xmin, xmax}</code> next to the censoring bound; the
+     * censoring bound itself if they can't be compared.
      */
-    private static @AllowNIL IExpr censoredExpectation(IAST inner, IExpr min, IExpr max, EvalEngine engine) {
-      if (!inner.isAST2() || !inner.arg2().isList3()) {
-        return F.NIL;
-      }
-      IAST iterator = (IAST) inner.arg2();
-      IExpr x = iterator.arg1();
-      IExpr density = inner.arg1();
-      IExpr lower = engine.evaluate(F.CDF(inner, min));
-      IExpr upper = engine.evaluate(F.SurvivalFunction(inner, max));
-      IExpr middle = engine.evaluate(F.Integrate(F.Times(x, density), F.list(x, min, max)));
-      if (lower.isAST(S.CDF) || upper.isAST(S.SurvivalFunction) || middle.isAST(S.Integrate)) {
-        return F.NIL;
-      }
-      return engine.evaluate(F.Plus(F.Times(min, lower), middle, F.Times(max, upper)));
+    private static IExpr inDomain(IExpr bound, IAST domain, EvalEngine engine) {
+      IExpr result = engine.evaluate(F.Min(F.Max(bound, domain.arg2()), domain.arg3()));
+      return result.isFree(S.Min, true) && result.isFree(S.Max, true) ? result : bound;
     }
   }
 
@@ -860,7 +1118,7 @@ public class StatisticsDerivedDistributions {
    * <p>
    * A discrete <code>dist</code> keeps the values <code>min &lt; x &lt;= max</code> - the lower end
    * is left out, so that the normalization is <code>CDF(dist,max) - CDF(dist,min)</code> as for a
-   * continuous one. Each truncation is continuous or discrete as <code>dist</code> is.
+   * continuous one. Each truncation is continuous, discrete or mixed as <code>dist</code> is.
    */
   public static final class TruncatedDistribution extends AbstractEvaluator implements
       IContinuousDistribution, IDiscreteDistribution, ICDF, IPDF, IStatistics, IRandomVariate {
@@ -874,8 +1132,44 @@ public class StatisticsDerivedDistributions {
         if (distribution.arg2().isContinuousDistribution()) {
           return CONTINUOUS;
         }
+        if (distribution.arg2().isDistribution()) {
+          return MIXED;
+        }
       }
       return 0;
+    }
+
+    /** Like a discrete truncation, a mixed one leaves the lower end of the interval out. */
+    @Override
+    public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+      return kind(dist) == MIXED ? mixedCDF(dist, x, ICDF.below(dist.arg2(), x, engine), engine)
+          : ICDF.super.cdfBelow(dist, x, engine);
+    }
+
+    /**
+     * <code>Piecewise({{1, x &gt; max}, {(cumulative-CDF(dist,min))/z, min &lt; x &lt;= max}},
+     * 0)</code> for the probability <code>cumulative</code> of the inner distribution at
+     * <code>x</code>.
+     */
+    private static @AllowNIL IExpr mixedCDF(IAST dist, IExpr x, IExpr cumulative,
+        EvalEngine engine) {
+      if (cumulative.isNIL() || !dist.arg1().isList2()) {
+        return F.NIL;
+      }
+      IExpr min = dist.arg1().first();
+      IExpr max = dist.arg1().second();
+      IExpr lower = cdfAt(dist.arg2(), min, false, engine);
+      IExpr z = normalization(dist.arg2(), min, max, engine);
+      if (lower.isNIL() || z.isNIL() || z.isZero()) {
+        return F.NIL;
+      }
+      IASTAppendable rows = F.ListAlloc(2);
+      if (!max.isInfinity()) {
+        rows.append(F.list(F.C1, F.Greater(x, max)));
+      }
+      rows.append(F.list(F.Divide(F.Subtract(cumulative, lower), z),
+          min.isNegativeInfinity() ? S.True : F.Greater(x, min)));
+      return F.Piecewise(rows, F.C0);
     }
 
     @Override
@@ -1065,6 +1359,11 @@ public class StatisticsDerivedDistributions {
 
     @Override
     public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      if (kind(dist) == MIXED) {
+        return ICDF.below(dist.arg2(), k, engine).isPresent()
+            ? mixedCDF(dist, k, F.CDF(dist.arg2(), k), engine)
+            : F.NIL;
+      }
       IExpr[] parts = parts(dist);
       if (parts == null) {
         DiscreteWindow window = DiscreteWindow.of(dist, engine);
@@ -1293,6 +1592,459 @@ public class StatisticsDerivedDistributions {
     public void setUp(final ISymbol newSymbol) {}
   }
 
+
+  /**
+   * <code>SplicedDistribution({w1, ..., wn}, {c0, c1, ..., cn}, {dist1, ..., distn})</code> - the
+   * distribution which has the probability <code>wi/(w1+...+wn)</code> on the interval
+   * <code>c(i-1) &lt; x &lt;= ci</code> and is distributed there as <code>disti</code>, i.e. a
+   * mixture of the truncations <code>TruncatedDistribution({c(i-1), ci}, disti)</code>.
+   *
+   * <p>
+   * The components are all continuous or all discrete.
+   */
+  public static final class SplicedDistribution extends AbstractEvaluator
+      implements IContinuousDistribution, IDiscreteDistribution, ICDF, IPDF, IStatistics,
+      ICentralMoment, IRandomVariate {
+
+    /** The time limit in milliseconds for a moment of one component. */
+    private static final long MOMENT_TIME_LIMIT = 10_000L;
+
+    /** The component <code>dist</code> on the interval <code>min &lt; x &lt;= max</code>. */
+    private static final class Piece {
+      final IExpr dist;
+      final IExpr min;
+      final IExpr max;
+      /** The probability of the interval. */
+      final IExpr weight;
+      /** The probability of all the intervals before this one. */
+      final IExpr before;
+      /** <code>CDF(dist, min)</code> */
+      final IExpr below;
+      /** <code>CDF(dist, max) - CDF(dist, min)</code> */
+      final IExpr mass;
+
+      private Piece(IExpr dist, IExpr min, IExpr max, IExpr weight, IExpr before, IExpr below,
+          IExpr mass) {
+        this.dist = dist;
+        this.min = min;
+        this.max = max;
+        this.weight = weight;
+        this.before = before;
+        this.below = below;
+        this.mass = mass;
+      }
+
+      /** <code>min &lt; x &lt;= max</code>, without an infinite end */
+      IExpr condition(IExpr x) {
+        return between(min, x, max);
+      }
+
+      /**
+       * Whether the number <code>x</code> is outside of the interval, where the functions of the
+       * component aren't needed and can have a pole.
+       */
+      boolean excludes(IExpr x, EvalEngine engine) {
+        return x.isReal() && engine.evaluate(condition(x)).isFalse();
+      }
+
+      IAST truncated() {
+        return F.binaryAST2(S.TruncatedDistribution, F.list(min, max), dist);
+      }
+
+      /**
+       * <code>expr</code>, which holds for <code>x</code> in the interval of this piece, without
+       * the cases outside of it.
+       */
+      IExpr restrict(IExpr expr, IExpr x, EvalEngine engine) {
+        return expr.isAST(S.Piecewise) ? engine.evaluate(F.Refine(expr, condition(x))) : expr;
+      }
+
+      /**
+       * The smallest value of the component in the interval: the lower end of the interval, or of
+       * the support of <code>dist</code> if that is larger.
+       */
+      IExpr smallest(EvalEngine engine) {
+        if (dist.isDiscreteDistribution()) {
+          long support = DistributionRegion
+              .supportLowerBound(StatisticsFunctions.getDiscreteDistribution(dist), dist);
+          IExpr start = support == Long.MIN_VALUE ? min : F.Max(min, F.ZZ(support));
+          return engine.evaluate(start.isNegativeInfinity() ? start : F.Ceiling(start));
+        }
+        if (!below.isZero()) {
+          return min;
+        }
+        IExpr start = engine.evaluate(F.Max(min, F.InverseCDF(dist, F.C0)));
+        return start.isFree(S.InverseCDF, true) ? start : min;
+      }
+
+      /** The probability <code>before + weight*(CDF(dist, x) - below)/mass</code>, or NIL. */
+      @AllowNIL IExpr cumulative(IExpr x, EvalEngine engine) {
+        IExpr cumulative = S.CDF.ofNIL(engine, dist, x);
+        if (cumulative.isNIL()) {
+          return F.NIL;
+        }
+        return F.Plus(before, F.Times(weight,
+            F.Divide(F.Subtract(restrict(cumulative, x, engine), below), mass)));
+      }
+
+      /**
+       * The quantile <code>InverseCDF(dist, below + (q - before)*mass/weight)</code> of a
+       * probability <code>before &lt; q &lt;= before + weight</code>, or NIL.
+       */
+      @AllowNIL IExpr quantile(IExpr q, EvalEngine engine) {
+        IExpr quantile = S.InverseCDF.ofNIL(engine, dist,
+            F.Plus(below, F.Times(F.Subtract(q, before), F.Divide(mass, weight))));
+        if (quantile.isAST(S.ConditionalExpression, 3)) {
+          // the probability is always one between 0 and 1 here
+          quantile = quantile.first();
+        }
+        if (quantile.isAST(S.Piecewise)) {
+          return engine.evaluate(F.Refine(quantile,
+              F.And(F.Less(before, q), F.Less(q, F.Plus(before, weight)))));
+        }
+        return quantile;
+      }
+    }
+
+    /** <code>lower &lt; x &lt;= upper</code>, without an infinite end */
+    private static IExpr between(IExpr lower, IExpr x, IExpr upper) {
+      if (lower.isNegativeInfinity()) {
+        return upper.isInfinity() ? S.True : F.LessEqual(x, upper);
+      }
+      if (upper.isInfinity()) {
+        return F.Greater(x, lower);
+      }
+      return F.function(S.Inequality, lower, S.Less, x, S.LessEqual, upper);
+    }
+
+    /**
+     * Whether there are <code>n</code> weights, <code>n+1</code> thresholds and <code>n</code>
+     * distributions.
+     */
+    private static boolean isSpliced(IAST dist) {
+      if (!dist.isAST3() || !dist.arg1().isList() || !dist.arg2().isList()
+          || !dist.arg3().isList()) {
+        return false;
+      }
+      final int n = dist.arg1().argSize();
+      return n > 0 && dist.arg2().argSize() == n + 1 && dist.arg3().argSize() == n;
+    }
+
+    /**
+     * The components with a positive weight.
+     *
+     * @return <code>null</code> if the arguments don't describe a distribution, or if a component
+     *         has no probability on its interval
+     */
+    private static List<Piece> pieces(IAST dist, EvalEngine engine) {
+      if (!isSpliced(dist) || new SplicedDistribution().kind(dist) == MIXED
+          || engine.evaluate(assumptions(dist)).isFalse()) {
+        return null;
+      }
+      IAST weights = (IAST) dist.arg1();
+      IAST thresholds = (IAST) dist.arg2();
+      IAST distributions = (IAST) dist.arg3();
+      IExpr total = engine.evaluate(weights.apply(S.Plus));
+      List<Piece> pieces = new ArrayList<>(weights.argSize());
+      IExpr before = F.C0;
+      for (int i = 1; i < weights.size(); i++) {
+        IExpr weight = engine.evaluate(F.Divide(weights.get(i), total));
+        if (weight.isZero()) {
+          continue;
+        }
+        IExpr inner = distributions.get(i);
+        IExpr min = thresholds.get(i);
+        IExpr max = thresholds.get(i + 1);
+        IExpr below = TruncatedDistribution.cdfAt(inner, min, false, engine);
+        IExpr mass = TruncatedDistribution.normalization(inner, min, max, engine);
+        if (below.isNIL() || mass.isNIL() || mass.isZero()) {
+          return null;
+        }
+        pieces.add(new Piece(inner, min, max, weight, before, below, mass));
+        before = engine.evaluate(F.Plus(before, weight));
+      }
+      return pieces.isEmpty() ? null : pieces;
+    }
+
+    /** No weight is negative, their sum is positive, and the thresholds increase. */
+    private static IAST assumptions(IAST dist) {
+      IASTAppendable and = F.ast(S.And, 3);
+      for (IExpr weight : (IAST) dist.arg1()) {
+        and.append(F.GreaterEqual(weight, F.C0));
+      }
+      and.append(F.Greater(((IAST) dist.arg1()).apply(S.Plus), F.C0));
+      and.append(((IAST) dist.arg2()).apply(S.Less));
+      return and;
+    }
+
+    @Override
+    public @AllowNIL IExpr parameterAssumptions(IAST dist) {
+      return isSpliced(dist) ? assumptions(dist) : F.NIL;
+    }
+
+    @Override
+    public int kind(IAST dist) {
+      return isSpliced(dist) ? IDistribution.commonKind((IAST) dist.arg3()) : MIXED;
+    }
+
+    @Override
+    public int getSupportLowerBound(IExpr distribution) {
+      List<Piece> pieces =
+          distribution.isAST() ? pieces((IAST) distribution, EvalEngine.get()) : null;
+      return pieces == null ? Integer.MIN_VALUE
+          : new TruncatedDistribution().getSupportLowerBound(pieces.get(0).truncated());
+    }
+
+    @Override
+    public int getSupportUpperBound(IExpr distribution) {
+      List<Piece> pieces =
+          distribution.isAST() ? pieces((IAST) distribution, EvalEngine.get()) : null;
+      return pieces == null ? Integer.MAX_VALUE
+          : new TruncatedDistribution()
+              .getSupportUpperBound(pieces.get(pieces.size() - 1).truncated());
+    }
+
+    /** The components in their canonical form, like <code>NormalDistribution(0,1)</code>. */
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (!isSpliced(ast)) {
+        return F.NIL;
+      }
+      IAST distributions = (IAST) ast.arg3();
+      IAST checked = distributions.map(x -> {
+        IDistribution evaluator =
+            x.isAST() ? ((IAST) x).headInstanceOf(IDistribution.class) : null;
+        IAST canonical = evaluator == null ? F.NIL : evaluator.checkParameters((IAST) x);
+        return canonical.isPresent() ? canonical : x;
+      });
+      return checked.equals(distributions) ? F.NIL : ast.setAtCopy(3, checked);
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_3_3;
+    }
+
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr k, EvalEngine engine) {
+      if (k.isList()) {
+        return ((IAST) k).map(x -> F.PDF(dist, x));
+      }
+      List<Piece> pieces = k.isPresent() ? pieces(dist, engine) : null;
+      if (pieces == null) {
+        return F.NIL;
+      }
+      IASTAppendable cases = F.ListAlloc(pieces.size());
+      for (Piece piece : pieces) {
+        if (piece.excludes(k, engine)) {
+          continue;
+        }
+        IExpr density = S.PDF.ofNIL(engine, piece.dist, k);
+        if (density.isNIL()) {
+          return F.NIL;
+        }
+        cases.append(F.list(F.Times(piece.weight,
+            F.Divide(piece.restrict(density, k, engine), piece.mass)), piece.condition(k)));
+      }
+      return F.Piecewise(cases, F.C0);
+    }
+
+    @Override
+    public @AllowNIL IExpr cdf(IAST dist, IExpr k, EvalEngine engine) {
+      if (k.isList()) {
+        return ((IAST) k).map(x -> F.CDF(dist, x));
+      }
+      List<Piece> pieces = k.isPresent() ? pieces(dist, engine) : null;
+      if (pieces == null) {
+        return F.NIL;
+      }
+      IASTAppendable cases = F.ListAlloc(2 * pieces.size() + 1);
+      IExpr end = F.NIL;
+      for (Piece piece : pieces) {
+        if (end.isPresent() && !end.equals(piece.min)) {
+          // the interval of a component without weight
+          cases.append(F.list(piece.before, between(end, k, piece.min)));
+        }
+        end = piece.max;
+        if (piece.excludes(k, engine)) {
+          continue;
+        }
+        IExpr cumulative = piece.cumulative(k, engine);
+        if (cumulative.isNIL()) {
+          return F.NIL;
+        }
+        cases.append(F.list(cumulative, piece.condition(k)));
+      }
+      if (!end.isInfinity()) {
+        cases.append(F.list(F.C1, F.Greater(k, end)));
+      }
+      return F.Piecewise(cases, F.C0);
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      if (k.isList()) {
+        return ((IAST) k).map(x -> F.InverseCDF(dist, x));
+      }
+      List<Piece> pieces = k.isPresent() ? pieces(dist, engine) : null;
+      if (pieces == null) {
+        return F.NIL;
+      }
+      IASTAppendable cases = F.ListAlloc(pieces.size() + 1);
+      cases.append(F.list(pieces.get(0).smallest(engine), F.LessEqual(k, F.C0)));
+      for (Piece piece : pieces) {
+        IExpr condition = between(piece.before, k,
+            engine.evaluate(F.Plus(piece.before, piece.weight)));
+        if (k.isReal() && engine.evaluate(condition).isFalse()) {
+          // the quantile function of another component can't take this probability
+          continue;
+        }
+        IExpr quantile = piece.quantile(k, engine);
+        if (quantile.isNIL()) {
+          return F.NIL;
+        }
+        cases.append(F.list(quantile, condition));
+      }
+      return F.ConditionalExpression(
+          F.Piecewise(cases, pieces.get(pieces.size() - 1).max),
+          F.LessEqual(F.C0, k, F.C1));
+    }
+
+    /** The raw moment <code>Sum(wi*moment(truncation i, n))</code>, or NIL. */
+    private static @AllowNIL IExpr rawMoment(List<Piece> pieces, int n, EvalEngine engine) {
+      IASTAppendable sum = F.PlusAlloc(pieces.size());
+      for (Piece piece : pieces) {
+        IExpr moment = TimeLimits.callOrNil(engine,
+            () -> TruncatedDistribution.moment(piece.truncated(), n, engine), MOMENT_TIME_LIMIT);
+        if (moment.isNIL()) {
+          return F.NIL;
+        }
+        sum.append(F.Times(piece.weight, moment));
+      }
+      return engine.evaluate(sum);
+    }
+
+    /**
+     * The raw moments <code>0, 1, ..., n</code>, or <code>null</code> if one of them is unknown.
+     */
+    private static IExpr[] rawMoments(IAST dist, int n) {
+      EvalEngine engine = EvalEngine.get();
+      List<Piece> pieces = pieces(dist, engine);
+      if (pieces == null) {
+        return null;
+      }
+      IExpr[] moments = new IExpr[n + 1];
+      moments[0] = F.C1;
+      for (int i = 1; i <= n; i++) {
+        moments[i] = rawMoment(pieces, i, engine);
+        if (moments[i].isNIL()) {
+          return null;
+        }
+      }
+      return moments;
+    }
+
+    /**
+     * The central moment <code>Sum(Binomial(n,i)*m(i)*(-m(1))^(n-i), {i,0,n})</code> for the raw
+     * moments <code>m</code>.
+     */
+    private static IExpr central(IExpr[] m, int n) {
+      IASTAppendable sum = F.PlusAlloc(n + 1);
+      for (int i = 0; i <= n; i++) {
+        IExpr binomial = F.Binomial(F.ZZ(n), F.ZZ(i));
+        sum.append(F.Times((n - i) % 2 == 0 ? F.C1 : F.CN1, binomial, m[i],
+            F.Power(m[1], F.ZZ(n - i))));
+      }
+      return sum;
+    }
+
+    /** The central moment <code>n</code>, divided by the power n of the standard deviation. */
+    private static @AllowNIL IExpr standardized(IAST dist, int n) {
+      IExpr[] m = rawMoments(dist, n);
+      return m == null ? F.NIL : F.Divide(central(m, n), F.Power(central(m, 2), F.QQ(n, 2)));
+    }
+
+    @Override
+    public @AllowNIL IExpr mean(IAST dist) {
+      IExpr[] m = rawMoments(dist, 1);
+      return m == null ? F.NIL : m[1];
+    }
+
+    @Override
+    public @AllowNIL IExpr variance(IAST dist) {
+      IExpr[] m = rawMoments(dist, 2);
+      return m == null ? F.NIL : F.Subtract(m[2], F.Sqr(m[1]));
+    }
+
+    @Override
+    public @AllowNIL IExpr skewness(IAST dist) {
+      return standardized(dist, 3);
+    }
+
+    @Override
+    public @AllowNIL IExpr kurtosis(IAST dist, EvalEngine engine) {
+      return standardized(dist, 4);
+    }
+
+    @Override
+    public @AllowNIL IExpr centralMoment(IAST dist, IExpr m, EvalEngine engine) {
+      final int n = m.toIntDefault();
+      if (n < 1) {
+        return n == 0 ? F.C1 : F.NIL;
+      }
+      IExpr[] moments = rawMoments(dist, n);
+      return moments == null ? F.NIL : central(moments, n);
+    }
+
+    @Override
+    public @AllowNIL IExpr median(IAST dist) {
+      return inverseCDF(dist, F.C1D2, EvalEngine.get());
+    }
+
+    /**
+     * The number of samples of each component is drawn first, sample by sample, so that the
+     * components take turns in the result.
+     */
+    @Override
+    public @AllowNIL IExpr randomVariate(java.util.Random random, IAST dist, int size) {
+      EvalEngine engine = EvalEngine.get();
+      List<Piece> pieces = pieces(dist, engine);
+      if (pieces == null) {
+        return F.NIL;
+      }
+      double[] upTo = new double[pieces.size()];
+      for (int i = 0; i < upTo.length; i++) {
+        Piece piece = pieces.get(i);
+        upTo[i] = engine.evalN(F.Plus(piece.before, piece.weight)).evalfNaN();
+        if (Double.isNaN(upTo[i])) {
+          return F.NIL;
+        }
+      }
+      int[] component = new int[size];
+      int[] count = new int[upTo.length];
+      for (int i = 0; i < size; i++) {
+        double u = random.nextDouble();
+        while (component[i] < upTo.length - 1 && u >= upTo[component[i]]) {
+          component[i]++;
+        }
+        count[component[i]]++;
+      }
+      TruncatedDistribution sampler = new TruncatedDistribution();
+      IAST[] samples = new IAST[upTo.length];
+      for (int i = 0; i < upTo.length; i++) {
+        IExpr drawn = sampler.randomVariate(random, pieces.get(i).truncated(), count[i]);
+        if (!drawn.isList()) {
+          return F.NIL;
+        }
+        samples[i] = (IAST) drawn;
+      }
+      int[] next = new int[upTo.length];
+      return F.mapRange(0, size, i -> samples[component[i]].get(++next[component[i]]));
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {}
+  }
 
   /**
    * <code>EmpiricalDistribution({x1, x2, ...})</code> - the discrete distribution which assigns
@@ -1543,6 +2295,12 @@ public class StatisticsDerivedDistributions {
         sum.append(F.Times(probabilities.get(i), F.subst(expr, x, values.get(i))));
       }
       return engine.evaluate(sum);
+    }
+
+    /** The density of an empirical distribution is the probability of the value. */
+    @Override
+    public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+      return empirical(dist) == null ? F.CDF(dist, x) : F.Subtract(F.CDF(dist, x), F.PDF(dist, x));
     }
 
     /** <code>{densities, binBoundaries}</code> of a histogram distribution. */

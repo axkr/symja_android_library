@@ -31,6 +31,9 @@ public class RegionDistance extends AbstractFunctionEvaluator {
       return F.NIL;
     IExpr arg1 = RegionPrimitives.unwrapRegion(ast.arg1());
     IExpr p = ast.arg2();
+    if (SignedRegionDistance.isListOfPoints(p)) {
+      return arg1.isAST() ? SignedRegionDistance.mapPoints(ast, engine) : F.NIL;
+    }
     if (arg1.isAST(S.ImplicitRegion, 3)) {
       IExpr nearest = RegionNearest.implicitNearest((IAST) arg1, p, engine);
       return nearest.isPresent() ? engine.evaluate(F.Norm(F.Subtract(p, nearest))) : F.NIL;
@@ -39,6 +42,9 @@ public class RegionDistance extends AbstractFunctionEvaluator {
     if (arg1.isAST()) {
       IAST reg = RegionPrimitives.roundForm((IAST) arg1, engine);
       IExpr head = reg.head();
+      if (SignedRegionDistance.isWrongDimension(S.RegionDistance, reg, p, engine)) {
+        return F.NIL;
+      }
       if (head.isBuiltInSymbol()) {
         switch (((IBuiltInSymbol) head).ordinal()) {
           case ID.Point:

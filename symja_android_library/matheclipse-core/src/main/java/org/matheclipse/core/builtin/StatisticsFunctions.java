@@ -2102,7 +2102,7 @@ public class StatisticsFunctions {
           }
           if (distribution.isAST(S.CensoredDistribution)) {
             IExpr result = StatisticsDerivedDistributions.CensoredDistribution
-                .expectation((IAST) distribution, xExpr, engine);
+                .expectation((IAST) distribution, xExpr, x, engine);
             if (result.isPresent()) {
               return result;
             }
@@ -2716,6 +2716,8 @@ public class StatisticsFunctions {
             if (result.isPresent()) {
               return result;
             }
+          } else if (region.isPresent()) {
+            return DistributionRegion.probabilityMixed(distribution, region, true, engine);
           }
         }
       } catch (RuntimeException rex) {
@@ -3704,6 +3706,13 @@ public class StatisticsFunctions {
       if (q.isList()) {
         return ((IAST) q).mapThread(ast, 2);
       }
+      ICDF evaluator = dist.headInstanceOf(ICDF.class);
+      if (evaluator != null) {
+        IExpr quantile = evaluator.inverseSurvivalFunction(dist, q, engine);
+        if (quantile.isPresent()) {
+          return quantile;
+        }
+      }
       return F.Quantile(dist, F.Subtract(F.C1, q));
     }
 
@@ -4270,6 +4279,15 @@ public class StatisticsFunctions {
                   F.List(x, F.CNInfinity, F.CInfinity)));
               // an integral which can't be computed leaves the probability unevaluated
               return result.isFree(S.Integrate, true) ? result : F.NIL;
+            }
+          } else {
+            IAST region = DistributionRegion.regionFromPredicate(predicate, x);
+            if (region.isPresent()) {
+              IExpr result =
+                  DistributionRegion.probabilityMixed(distribution, region, false, engine);
+              if (result.isPresent()) {
+                return result;
+              }
             }
           }
         }
@@ -5355,6 +5373,11 @@ public class StatisticsFunctions {
               if (evaluator instanceof IRandomVariate) {
                 variate = (IRandomVariate) evaluator;
               } else if (evaluator instanceof ICDF) {
+                IExpr assumptions = ((ICDF) evaluator).parameterAssumptions(dist);
+                if (assumptions.isPresent() && engine.evaluate(assumptions).isFalse()) {
+                  // the quantile function has values for invalid parameters, too
+                  return parameterMessage(evaluator, dist, engine);
+                }
                 variate = inverseTransform((ICDF) evaluator, dist, engine);
                 if (variate == null) {
                   return parameterMessage(evaluator, dist, engine);

@@ -1509,8 +1509,8 @@ public final class ClosedFormDistributions {
    * <code>OrderDistribution({dist, n}, k)</code>: the k-th smallest of <code>n</code> independent
    * values with the distribution <code>dist</code>. Its <code>CDF</code> is
    * <code>BetaRegularized(CDF(dist, x), k, n-k+1)</code>, its <code>InverseCDF</code> that of
-   * <code>dist</code> at <code>InverseBetaRegularized(q, k, n-k+1)</code>; it is continuous or
-   * discrete as <code>dist</code> is.
+   * <code>dist</code> at <code>InverseBetaRegularized(q, k, n-k+1)</code>; it is continuous,
+   * discrete or mixed as <code>dist</code> is.
    */
   private static final class Ordered extends AbstractEvaluator implements IContinuousDistribution,
       IDiscreteDistribution, ICDF, IPDF, IStatistics {
@@ -1527,7 +1527,8 @@ public final class ClosedFormDistributions {
     private static IExpr[] parts(IAST ast) {
       if (ast.argSize() == 2 && ast.arg1().isList2()
           && (ast.arg1().first().isContinuousDistribution()
-              || ast.arg1().first().isDiscreteDistribution())) {
+              || ast.arg1().first().isDiscreteDistribution()
+              || ICDF.below(ast.arg1().first(), F.C0, EvalEngine.get()).isPresent())) {
         IExpr n = ast.arg1().second();
         IExpr k = ast.arg2();
         if (!isCount(n) || !isCount(k)
@@ -1548,14 +1549,25 @@ public final class ClosedFormDistributions {
     public int kind(IAST distribution) {
       IExpr[] p = parts(distribution);
       if (p != null) {
-        return p[0].isDiscreteDistribution() ? DISCRETE : CONTINUOUS;
+        return IDistribution.commonKind(F.list(p[0]));
       }
       return 0;
     }
 
+    @Override
+    public @AllowNIL IExpr cdfBelow(IAST dist, IExpr x, EvalEngine engine) {
+      IExpr[] p = parts(dist);
+      IExpr below = p == null ? F.NIL : ICDF.below(p[0], x, engine);
+      return below.isPresent() ? cumulative(p, below) : F.NIL;
+    }
+
+    /** The probability of the order statistic for the probability <code>u</code> of a value. */
+    private static IExpr cumulative(IExpr[] p, IExpr u) {
+      return F.ternaryAST3(S.BetaRegularized, u, p[2], F.Plus(p[1], F.Negate(p[2]), F.C1));
+    }
+
     private static IExpr cdfFunction(IExpr[] p, IExpr at) {
-      return F.ternaryAST3(S.BetaRegularized, F.CDF(p[0], at), p[2],
-          F.Plus(p[1], F.Negate(p[2]), F.C1));
+      return cumulative(p, F.CDF(p[0], at));
     }
 
     /**
@@ -1600,7 +1612,7 @@ public final class ClosedFormDistributions {
     @Override
     public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
       IExpr[] p = parts(dist);
-      if (p == null) {
+      if (p == null || kind(dist) == MIXED) {
         return F.NIL;
       }
       if (p[0].isDiscreteDistribution()) {

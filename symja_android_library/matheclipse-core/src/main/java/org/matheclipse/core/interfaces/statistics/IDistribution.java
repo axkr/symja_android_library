@@ -19,17 +19,32 @@ public interface IDistribution {
   int CONTINUOUS = 1;
   /** {@link #kind(IAST)} of a discrete distribution. */
   int DISCRETE = 2;
+  /** {@link #kind(IAST)} of a distribution which is neither continuous nor discrete. */
+  int MIXED = 3;
 
   /**
-   * Whether this particular distribution is {@link #CONTINUOUS} or {@link #DISCRETE}, for a
-   * distribution built from another one whose kind it takes; <code>0</code> where the class of the
-   * evaluator decides.
+   * Whether this particular distribution is {@link #CONTINUOUS}, {@link #DISCRETE} or
+   * {@link #MIXED}, for a distribution built from other ones whose kind it takes; <code>0</code>
+   * where the class of the evaluator decides.
    *
    * @param distribution the distribution expression
    */
   default int kind(IAST distribution) {
     return 0;
   }
+
+  /**
+   * The {@link #kind(IAST)} of a distribution built from <code>components</code>.
+   *
+   * @param components a list of distributions
+   */
+  static int commonKind(IAST components) {
+    if (components.forAll(IExpr::isContinuousDistribution)) {
+      return CONTINUOUS;
+    }
+    return components.forAll(IExpr::isDiscreteDistribution) ? DISCRETE : MIXED;
+  }
+
   default RealDistribution dist() {
     return null;
   }

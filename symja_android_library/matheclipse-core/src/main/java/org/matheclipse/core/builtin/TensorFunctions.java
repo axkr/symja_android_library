@@ -1,8 +1,11 @@
 package org.matheclipse.core.builtin;
 
 import org.matheclipse.core.annotation.AllowNIL;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
 import org.matheclipse.core.basic.Config;
@@ -481,6 +484,13 @@ public class TensorFunctions {
       // Normalize to a dense nested list
       IExpr tensorExpr = ast.arg1().normal(false);
       if (!tensorExpr.isList()) {
+        if (ast.isAST2() && tensorExpr.isNumber()) {
+          // the dual of a scalar x in dimension n is x*LeviCivitaTensor(n)
+          int dim = ast.arg2().toIntDefault();
+          if (dim > 0) {
+            return engine.evaluate(F.Times(tensorExpr, F.LeviCivitaTensor(F.ZZ(dim), S.List)));
+          }
+        }
         return F.NIL;
       }
       IAST tensor = (IAST) tensorExpr;
@@ -512,11 +522,8 @@ public class TensorFunctions {
         if (F.isNotPresent(dim) || dim <= 0) {
           return F.NIL;
         }
+        // no slot of the given dimension: the tensor product with LeviCivitaTensor(dim)
         int[] contractedSlots = findMatchingSlots(dims, dim);
-        if (contractedSlots.length == 0) {
-          // No slots with the given dimension; return tensor unchanged
-          return tensor;
-        }
         int[] spectatorSlots = findNonMatchingSlots(dims, dim);
         return hodgeDualSlots(tensor, contractedSlots, spectatorSlots, dims, dim, engine);
 
@@ -2054,35 +2061,289 @@ public class TensorFunctions {
   private static class TensorSymmetry extends AbstractEvaluator {
 
     /**
-     * Whether exchanging two slots of the same dimension leaves the array <code>tensor</code> as it
-     * is or negates it.
+     * The slot permutations which keep an array of rank 3 or more or negate it, found by a search
+     * for a strong generating set.
+     *
+     * <p>
+     * The elements are numbered by value, so a permutation is tested on integers. The search
+     * assigns the slots one after the other and compares after each step what the assigned slots
+     * can see of the array, see {@link #partialHash(int[], int, int[])}, so a wrong assignment
+     * ends early.
      */
-    private static boolean hasSlotPairSymmetry(IAST tensor, IntList dims, EvalEngine engine) {
-      final int rank = dims.size();
-      IExpr negated = null;
-      for (int i = 0; i < rank; i++) {
-        for (int j = i + 1; j < rank; j++) {
-          if (dims.getInt(i) != dims.getInt(j)) {
-            continue;
-          }
-          engine.checkTimeLimit();
-          final int first = i;
-          final int second = j;
-          IAST permutation = F.mapRange(1, rank + 1,
-              k -> F.ZZ(k - 1 == first ? second + 1 : k - 1 == second ? first + 1 : k));
-          IExpr transposed = engine.evaluate(F.Transpose(tensor, permutation));
-          if (transposed.equals(tensor)) {
-            return true;
-          }
-          if (negated == null) {
-            negated = engine.evaluate(F.Negate(tensor));
-          }
-          if (transposed.equals(negated)) {
-            return true;
+    private static final class SlotSymmetry {
+      private final EvalEngine engine;
+      private final int rank;
+      private final int[] dims;
+      /** The distance in {@link #value} of two neighbouring positions of a slot. */
+      private final int[] stride;
+      /** The number of each element; equal elements have the same number. */
+      private final int[] value;
+      /** The number of the negated element for a number, or <code>-1</code>. */
+      private final int[] negated;
+      /** The {@link #partialHash(int[], int, int[])} of the first slots for both signs. */
+      private final long[] keepHash;
+      private final long[] negateHash;
+      private final long[] fiber;
+
+      SlotSymmetry(IAST tensor, IntList dimensions, EvalEngine engine) {
+        this.engine = engine;
+        this.rank = dimensions.size();
+        this.dims = dimensions.toIntArray();
+        this.stride = new int[rank];
+        int size = 1;
+        for (int k = rank - 1; k >= 0; k--) {
+          stride[k] = size;
+          size *= dims[k];
+        }
+        List<IExpr> elements = new ArrayList<>(size);
+        collect(tensor, 0, elements);
+        Map<IExpr, Integer> numbers = new HashMap<>();
+        // all zeros, exact or not, have the number 0
+        List<IExpr> distinct = new ArrayList<>();
+        distinct.add(F.C0);
+        numbers.put(F.C0, 0);
+        this.value = new int[size];
+        for (int i = 0; i < size; i++) {
+          IExpr element = elements.get(i);
+          if (!element.isZero()) {
+            Integer number = numbers.get(element);
+            if (number == null) {
+              number = distinct.size();
+              numbers.put(element, number);
+              distinct.add(element);
+            }
+            value[i] = number;
           }
         }
+        this.negated = new int[distinct.size()];
+        for (int i = 1; i < negated.length; i++) {
+          negated[i] = numbers.getOrDefault(engine.evaluate(F.Negate(distinct.get(i))), -1);
+        }
+        this.fiber = new long[size];
+        this.keepHash = new long[rank + 1];
+        this.negateHash = new long[rank + 1];
+        int[] identity = new int[rank];
+        Arrays.setAll(identity, k -> k);
+        int[] negatedValue = new int[size];
+        boolean negatable = true;
+        for (int i = 0; i < size; i++) {
+          negatedValue[i] = negated[value[i]];
+          negatable = negatable && negatedValue[i] >= 0;
+        }
+        for (int k = 1; k <= rank; k++) {
+          keepHash[k] = partialHash(identity, k, value);
+          // a different hash if there is an element without its negation
+          negateHash[k] = negatable ? partialHash(identity, k, negatedValue) : ~keepHash[k];
+        }
       }
-      return false;
+
+      private static long mix(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+      }
+
+      /**
+       * A hash of what the slots <code>p[0], ..., p[length-1]</code> can see of the array: for each
+       * choice of positions in the other slots the subarray in these slots, without the order of
+       * these subarrays. It is the same for the slots <code>0, ..., length-1</code> and their
+       * images under a symmetry.
+       *
+       * @param numbers the numbers of the elements
+       */
+      private long partialHash(int[] p, int length, int[] numbers) {
+        engine.checkTimeLimit();
+        Arrays.fill(fiber, 0L);
+        for (int i = 0; i < numbers.length; i++) {
+          int rest = i;
+          long position = 0L;
+          for (int k = 0; k < length; k++) {
+            int slot = p[k];
+            int coordinate = i / stride[slot] % dims[slot];
+            rest -= coordinate * stride[slot];
+            position = position * dims[slot] + coordinate;
+          }
+          fiber[rest] += mix((position << 32) + numbers[i] + 0x9E3779B97F4A7C15L);
+        }
+        long hash = 0L;
+        for (long h : fiber) {
+          hash += mix(h);
+        }
+        return hash;
+      }
+
+      private void collect(IExpr part, int level, List<IExpr> elements) {
+        if (level == rank) {
+          elements.add(part);
+          return;
+        }
+        for (IExpr x : (IAST) part) {
+          collect(x, level + 1, elements);
+        }
+      }
+
+      boolean isZero() {
+        return negated.length == 1;
+      }
+
+      /**
+       * <code>1</code> if the permutation, which maps slot <code>k</code> to slot
+       * <code>p[k]</code>, keeps the array, <code>-1</code> if it negates it, else <code>0</code>.
+       */
+      private int sign(int[] p) {
+        engine.checkTimeLimit();
+        boolean keeps = true;
+        boolean negates = true;
+        for (int i = 0; i < value.length; i++) {
+          int image = 0;
+          for (int k = 0; k < rank; k++) {
+            image += (i / stride[k] % dims[k]) * stride[p[k]];
+          }
+          keeps = keeps && value[image] == value[i];
+          negates = negates && value[image] == negated[value[i]];
+          if (!keeps && !negates) {
+            return 0;
+          }
+        }
+        return keeps ? 1 : -1;
+      }
+
+      /**
+       * Complete <code>p</code> from the position <code>k</code> on to the lexicographically first
+       * symmetry.
+       *
+       * @param keeps whether the assigned slots allow a symmetry which keeps the array
+       * @param negates whether they allow one which negates it
+       * @return the sign of the symmetry, or <code>0</code> if there is none
+       */
+      private int complete(int[] p, boolean[] used, int k, boolean keeps, boolean negates) {
+        if (k > 0) {
+          if (dims[k - 1] != dims[p[k - 1]]) {
+            return 0;
+          }
+          long hash = partialHash(p, k, value);
+          keeps = keeps && hash == keepHash[k];
+          negates = negates && hash == negateHash[k];
+          if (!keeps && !negates) {
+            return 0;
+          }
+        }
+        if (k == rank) {
+          return sign(p);
+        }
+        for (int image = 0; image < rank; image++) {
+          if (!used[image]) {
+            used[image] = true;
+            p[k] = image;
+            int sign = complete(p, used, k + 1, keeps, negates);
+            used[image] = false;
+            if (sign != 0) {
+              return sign;
+            }
+          }
+        }
+        return 0;
+      }
+
+      /** The slots to which the generators map the slot <code>start</code>. */
+      private boolean[] orbit(int start, List<int[]> generators) {
+        boolean[] orbit = new boolean[rank];
+        int[] queue = new int[rank];
+        int length = 1;
+        orbit[start] = true;
+        queue[0] = start;
+        for (int next = 0; next < length; next++) {
+          for (int[] p : generators) {
+            int image = p[queue[next]];
+            if (!orbit[image]) {
+              orbit[image] = true;
+              queue[length++] = image;
+            }
+          }
+        }
+        return orbit;
+      }
+
+      /**
+       * <code>Symmetric(slots)</code> or <code>Antisymmetric(slots)</code> if the symmetries are
+       * all permutations of some slots with this behaviour, else the list of the generators
+       * <code>{Cycles(...), sign}</code>. The generators which fix the most leading slots come
+       * first.
+       */
+      IAST symmetry() {
+        List<int[]> generators = new ArrayList<>();
+        IASTAppendable result = F.ListAlloc();
+        for (int fixed = rank - 2; fixed >= 0; fixed--) {
+          for (int image = fixed + 1; image < rank; image++) {
+            if (orbit(fixed, generators)[image]) {
+              continue;
+            }
+            int[] p = new int[rank];
+            boolean[] used = new boolean[rank];
+            for (int k = 0; k < fixed; k++) {
+              p[k] = k;
+              used[k] = true;
+            }
+            p[fixed] = image;
+            used[image] = true;
+            int sign = complete(p, used, fixed + 1, true, true);
+            if (sign != 0) {
+              generators.add(p);
+              result.append(F.list(cycles(p), F.ZZ(sign)));
+            }
+          }
+        }
+        if (generators.isEmpty()) {
+          return F.CEmptyList;
+        }
+        IASTAppendable slots = F.ListAlloc();
+        for (int k = 0; k < rank; k++) {
+          final int slot = k;
+          if (generators.stream().anyMatch(p -> p[slot] != slot)) {
+            slots.append(F.ZZ(k + 1));
+          }
+        }
+        int common = exchangeSign(slots);
+        return common == 0 ? result : common > 0 ? F.Symmetric(slots) : F.Antisymmetric(slots);
+      }
+
+      /** The common sign of the exchanges of two of the slots, or <code>0</code>. */
+      private int exchangeSign(IAST slots) {
+        int common = 0;
+        for (int i = 1; i < slots.size(); i++) {
+          for (int j = i + 1; j < slots.size(); j++) {
+            int[] p = new int[rank];
+            Arrays.setAll(p, k -> k);
+            int first = slots.get(i).toIntDefault() - 1;
+            int second = slots.get(j).toIntDefault() - 1;
+            p[first] = second;
+            p[second] = first;
+            int sign = dims[first] == dims[second] ? sign(p) : 0;
+            if (sign == 0 || (common != 0 && sign != common)) {
+              return 0;
+            }
+            common = sign;
+          }
+        }
+        return common;
+      }
+
+      private IAST cycles(int[] p) {
+        IASTAppendable cycles = F.ListAlloc();
+        boolean[] seen = new boolean[rank];
+        for (int start = 0; start < rank; start++) {
+          if (seen[start] || p[start] == start) {
+            continue;
+          }
+          IASTAppendable cycle = F.ListAlloc();
+          for (int k = start; !seen[k]; k = p[k]) {
+            seen[k] = true;
+            cycle.append(F.ZZ(k + 1));
+          }
+          cycles.append(cycle);
+        }
+        return F.Cycles(cycles);
+      }
     }
 
     @Override
@@ -2123,9 +2384,10 @@ public class TensorFunctions {
           // a vector has one slot, and the two slots of a non-square matrix can't be exchanged
           return F.CEmptyList;
         }
-        if (tensor.isList() && dimsSize >= 3 && !hasSlotPairSymmetry(tensor, dims, engine)) {
-          // no two slots of the array can be exchanged, with or without a change of sign
-          return F.CEmptyList;
+        if (tensor.isList() && dimsSize >= 3) {
+          // the option SameTest only applies to matrices
+          SlotSymmetry slots = new SlotSymmetry(tensor, dims, engine);
+          return slots.isZero() ? F.ZeroSymmetric(F.CEmptyList) : slots.symmetry();
         }
         if (dimsSize > 0) {
           if (dimsSize == 2 && dims.getInt(0) == dims.getInt(1)) {

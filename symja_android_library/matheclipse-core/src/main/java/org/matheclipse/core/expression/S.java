@@ -30303,7 +30303,8 @@ public class S {
   public final static IBuiltInSymbol Splice = S.initFinalSymbol("Splice", ID.Splice);
 
   /**
-   * SplicedDistribution(x) - TODO describe `SplicedDistribution`.
+   * SplicedDistribution({w1, ..., wn}, {c0, c1, ..., cn}, {dist1, ..., distn}) - the distribution
+   * which is distributed as `disti` between the thresholds `c(i-1)` and `ci` with the weight `wi`.
    * 
    * @see <a href=
    *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/SplicedDistribution.md">SplicedDistribution

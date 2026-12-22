@@ -4001,6 +4001,21 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   }
 
   @Test
+  public void testSingularValueListComplexMachine() {
+    // the real embedding of a complex machine matrix
+    check("SingularValueList({{1.*^-20*I,0},{0,2.*^-20}})", //
+        "{2.*10^-20,1.*10^-20}");
+    check("Norm({{1.*^-20*I,0},{0,2.*^-20}})", //
+        "2.*10^-20");
+    check("SingularValueList({{1.+I,2},{3,4.-I}})", //
+        "{5.62889,0.561794}");
+    check("SingularValueList(N({{1+I,2},{3,4-I}}),Tolerance->0)", //
+        "{5.62889,0.561794}");
+    check("Norm({{1.+I,2},{3,4.-I}})", //
+        "5.62889");
+  }
+
+  @Test
   public void testSingularValueList() {
     // check("m1 = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}, {10.0, 11.0, 12.0}};", //
     // "");

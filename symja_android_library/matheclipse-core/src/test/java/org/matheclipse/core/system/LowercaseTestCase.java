@@ -16433,9 +16433,21 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "{1,1.0}");
     check("BSplineBasis({2, {0, 0, 0, 1, 1, 1}}, 1, 0.6)", //
         "0.48");
-    // the uniform B-spline on Range(0, d+1)/(d+1)
+    // the uniform B-spline on Range(0, d+1)/(d+1), an exact 0 outside
     check("{BSplineBasis(2, 1/2), BSplineBasis(1, 1/4), BSplineBasis(3, 1.2)}", //
-        "{3/4,1/2,0.0}");
+        "{3/4,1/2,0}");
+    // the n-th uniform B-spline on Range(n, n+d+1)/(d+1)
+    check("Table(BSplineBasis(3, n, 0.5), {n, 0, 3})", //
+        "{0.666667,0.166667,0.0,0}");
+    check("{BSplineBasis(2, 1, 0.3), BSplineBasis(2, 7, 0.3), BSplineBasis(2, 1, x)}", //
+        "{0,0,BSplineBasis(2,1,x)}");
+    check("Table(BSplineBasis(2, n, 1), {n, 0, 3})", //
+        "{0,1/2,1/2,0}");
+    // two uniform functions of degree 0 are 1 at the knot between them
+    check("{BSplineBasis(0, 0, 0), BSplineBasis(0, 0, 1), BSplineBasis(0, 1, 1)}", //
+        "{1,1,1}");
+    check("BSplineBasis({0, {0, 1, 2}}, 1, 2)", //
+        "1");
     // no basis function with this index, symbolic argument
     check("BSplineBasis({1, {0, 1, 2}}, 1, 0)", //
         "BSplineBasis({1,{0,1,2}},1,0)");
@@ -20950,6 +20962,41 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "CompanionMatrix(Cos(y),y)");
     check("CharacteristicPolynomial(companionMatrix({7,8}),y)", //
         "7+8*y+y^2");
+  }
+
+  @Test
+  public void testSavitzkyGolayMatrixDerivative() {
+    // the third argument is the order of the derivative at the center
+    check("SavitzkyGolayMatrix({2},2,1,WorkingPrecision->Infinity)", //
+        "{-1/5,-1/10,0,1/10,1/5}");
+    check("SavitzkyGolayMatrix({2},2,2,WorkingPrecision->Infinity)", //
+        "{2/7,-1/7,-2/7,-1/7,2/7}");
+    check("SavitzkyGolayMatrix({3},3,1,WorkingPrecision->Infinity)", //
+        "{11/126,-67/252,-29/126,0,29/126,67/252,-11/126}");
+    // a derivative of a higher order than the degree
+    check("SavitzkyGolayMatrix({2},2,3,WorkingPrecision->Infinity)", //
+        "{0,0,0,0,0}");
+    check("SavitzkyGolayMatrix({1,1},1,{0,1},WorkingPrecision->Infinity)", //
+        "{{-1/6,0,1/6},{-1/6,0,1/6},{-1/6,0,1/6}}");
+    check("SavitzkyGolayMatrix({2},2,1)", //
+        "{-0.2,-0.1,0.0,0.1,0.2}");
+    // exact for every polynomial up to the degree
+    check("SavitzkyGolayMatrix({3},3,1,WorkingPrecision->Infinity).Table(2*x^3-x^2+5*x-7,{x,-3,3})", //
+        "5");
+  }
+
+  @Test
+  public void testBernsteinBasisEndpoints() {
+    // the closed interval [0, 1], without the indeterminate 0^0
+    check("{BernsteinBasis(3,0,0),BernsteinBasis(3,3,1),BernsteinBasis(3,1,0),BernsteinBasis(0,0,1)}", //
+        "{1,1,0,1}");
+    // exact also for a machine number
+    check("{BernsteinBasis(3,0,1.0),BernsteinBasis(3,0,0.0)}", //
+        "{0,1}");
+    check("Sum(BernsteinBasis(5,k,0),{k,0,5})", //
+        "1");
+    check("Sum(BernsteinBasis(5,k,1),{k,0,5})", //
+        "1");
   }
 
   @Test
@@ -27782,6 +27829,87 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
 
+
+  @Test
+  public void testInverseCDFMaxwellBetaPrime() {
+    check("InverseCDF(MaxwellDistribution(2),q)", //
+        "ConditionalExpression(Piecewise({{2*Sqrt(2)*Sqrt(InverseGammaRegularized(3/2,0,q)),\n"
+            + "0<q<1},{0,q<=0}},Infinity),0<=q<=1)");
+    check("InverseCDF(BetaPrimeDistribution(2,3),q)", //
+        "ConditionalExpression(Piecewise({{InverseBetaRegularized(q,2,3)/InverseBetaRegularized(\n"
+            + "1-q,3,2),0<q<1},{0,q<=0}},Infinity),0<=q<=1)");
+    // the quantiles of the upper tail are finite
+    check("{InverseCDF(BetaPrimeDistribution(2.,0.05),0.9),InverseSurvivalFunction(BetaPrimeDistribution(2.,3.),1.*^-17)}", //
+        "{2.6533*10^20,736806.0}");
+    check("InverseSurvivalFunction(BetaPrimeDistribution(2.,3.),{0,0.5,1})", //
+        "{Infinity,0.627942,0}");
+    check("CDF(MaxwellDistribution(2.),InverseCDF(MaxwellDistribution(2.),0.35))", //
+        "0.35");
+    check("CDF(BetaPrimeDistribution(2.,3,4,5),InverseCDF(BetaPrimeDistribution(2.,3,4,5),0.35))", //
+        "0.35");
+    check("SurvivalFunction(BetaPrimeDistribution(2.,3),InverseSurvivalFunction(BetaPrimeDistribution(2.,3),0.35))", //
+        "0.35");
+  }
+
+  @Test
+  public void testProductDistributionCovariance() {
+    check("Covariance(ProductDistribution(NormalDistribution(1,2),UniformDistribution({0,1})))", //
+        "{{4,0},\n" //
+            + " {0,1/12}}");
+    check("Covariance(ProductDistribution({ExponentialDistribution(1/2),3}))", //
+        "{{4,0,0},\n" //
+            + " {0,4,0},\n" //
+            + " {0,0,4}}");
+    // the covariance matrix of a multivariate component is a block
+    check("Covariance(ProductDistribution(BinormalDistribution({1,2},1/2),NormalDistribution(0,3)))", //
+        "{{1,1,0},\n" //
+            + " {1,4,0},\n" //
+            + " {0,0,9}}");
+    // a repetition count which isn't a number
+    check("Covariance(ProductDistribution(NormalDistribution(0,1),{UniformDistribution({0,1}),n}))", //
+        "Covariance(ProductDistribution(NormalDistribution(0,1),{UniformDistribution({0,1}),n}))");
+  }
+
+  @Test
+  public void testCensoredDistributionExpectation() {
+    check("{Expectation(x^2,Distributed(x,#)),Expectation(2*x+1,Distributed(x,#)),Expectation(7,Distributed(x,#)),NExpectation(x^2,Distributed(x,#))}&(CensoredDistribution({-1,2},UniformDistribution({0,5})))", //
+        "{44/15,21/5,7,2.93333}");
+    // a mixture of discrete distributions is discrete
+    check("N(Mean(CensoredDistribution({1,3},MixtureDistribution({1,1},{PoissonDistribution(2),PoissonDistribution(4)}))))", //
+        "2.29382");
+    check("Expectation(x^2,Distributed(x,CensoredDistribution({1,4},CensoredDistribution({0,3},UniformDistribution({0,5})))))", //
+        "83/15");
+    // the bounds lie outside of the domain of the density
+    check("{Expectation(x^2,Distributed(x,CensoredDistribution({-1,2},#))),Mean(CensoredDistribution({-3,-1},#))}&(ProbabilityDistribution(E^(-t),{t,0,Infinity}))", //
+        "{2-6/E^2,-1}");
+    check("BlockRandom(SeedRandom(42);Union(Map(Head,RandomVariate(CensoredDistribution({1,3},CensoredDistribution({0,6},PoissonDistribution(2))),50))))", //
+        "{Integer}");
+  }
+
+  @Test
+  public void testMixtureOfDiscreteDistributions() {
+    check("{Mean(#),Expectation(x^2,Distributed(x,#)),DistributionDomain(#)}&(MixtureDistribution({1,1},{PoissonDistribution(2),PoissonDistribution(4)}))", //
+        "{3,13,0;;Infinity}");
+    check("Probability(x<=1,Distributed(x,MixtureDistribution({1,1},{BinomialDistribution(3,1/2),BinomialDistribution(5,1/2)})))", //
+        "11/32");
+    check("Probability(x<=1/2,Distributed(x,MixtureDistribution({1,1},{UniformDistribution({0,1}),UniformDistribution({0,2})})))", //
+        "3/8");
+  }
+
+  @Test
+  public void testCensoredDistributionMeanAndSamples() {
+    check("Mean(CensoredDistribution({-1,2},UniformDistribution({0,5})))", //
+        "8/5");
+    check("Mean(CensoredDistribution({1,Infinity},ExponentialDistribution(2)))", //
+        "1+1/(2*E^2)");
+    check("Mean(CensoredDistribution({-Infinity,1},ExponentialDistribution(2)))", //
+        "1/2-1/(2*E^2)");
+    check("BlockRandom(SeedRandom(42);With({s=RandomVariate(CensoredDistribution({-1,2},NormalDistribution(0,3)),100)},{Min(s),Max(s),Length(s),Union(Map(Head,s))}))", //
+        "{-1.0,2.0,100,{Real}}");
+    // the samples of a discrete distribution stay exact
+    check("BlockRandom(SeedRandom(42);Union(Map(Head,RandomVariate(CensoredDistribution({1,3},PoissonDistribution(2)),50))))", //
+        "{Integer}");
+  }
 
   @Test
   public void testInverseCDF() {
@@ -39327,6 +39455,17 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "a...");
     check("RepeatedNull(a)  // FullForm", //
         "RepeatedNull(a)");
+  }
+
+  @Test
+  public void testRefineComparisonChain() {
+    check("{Refine(0<=x<=1, 0<x<=1), Refine(2<=x<=3, x<1)}", //
+        "{True,False}");
+    // the undecided comparisons are left
+    check("{Refine(0<=x<=1, x>=0), Refine(0<x<y<5, x>0&&y<5)}", //
+        "{x<=1,x<y}");
+    check("Refine(Piecewise({{x,0<=x<=1}},0), 0<x<=1)", //
+        "x");
   }
 
   @Test

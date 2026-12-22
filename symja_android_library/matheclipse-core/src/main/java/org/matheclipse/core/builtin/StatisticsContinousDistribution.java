@@ -8009,6 +8009,25 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      if (dist.isAST1()) {
+        IExpr s = dist.arg1();
+        // the distribution of s*Sqrt(2*X) for X gamma distributed with shape 3/2:
+        // ConditionalExpression(Piecewise({{Sqrt(2)*s*Sqrt(InverseGammaRegularized(3/2, 0, #)),
+        // 0 < # < 1}, {0, # <= 0}}, Infinity), 0 <= # <= 1)&
+        IAST function = quantileFunction(
+            F.Times(F.CSqrt2, s, F.Sqrt(F.InverseGammaRegularized(F.C3D2, F.C0, F.Slot1))),
+            F.C0);
+        return callFunction(function, k);
+      }
+      return F.NIL;
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseSurvivalFunction(IAST dist, IExpr q, EvalEngine engine) {
+      if (dist.isAST1() && q.isReal() && q.isPositive() && ((IReal) q).isLT(F.C1)) {
+        // Sqrt(2)*s*Sqrt(InverseGammaRegularized(3/2, q))
+        return F.Times(F.CSqrt2, dist.arg1(), F.Sqrt(F.InverseGammaRegularized(F.C3D2, q)));
+      }
       return F.NIL;
     }
 
@@ -9365,6 +9384,36 @@ public class StatisticsContinousDistribution {
 
     @Override
     public @AllowNIL IExpr inverseCDF(IAST dist, IExpr k, EvalEngine engine) {
+      IExpr[] par = parameters(dist);
+      if (par != null) {
+        // the inverse of the CDF z = BetaRegularized(x/(beta+x), p, q), with x^alpha and
+        // beta^alpha in place of x and beta for the four parameter form
+        IExpr quantile = tailQuantile(dist, par, F.Slot1, F.Subtract(F.C1, F.Slot1));
+        return callFunction(quantileFunction(quantile, F.C0), k);
+      }
+      return F.NIL;
+    }
+
+    /**
+     * The quantile <code>beta*(z/(1-z))^(1/alpha)</code> with
+     * <code>z = InverseBetaRegularized(lower, p, q)</code> for the probabilities <code>lower</code>
+     * below and <code>upper</code> above it. The complement <code>1-z</code> is computed as
+     * <code>InverseBetaRegularized(upper, q, p)</code>, as <code>z</code> can be rounded to
+     * <code>1.0</code>.
+     */
+    private static IExpr tailQuantile(IAST dist, IExpr[] par, IExpr lower, IExpr upper) {
+      IExpr ratio = F.Divide(F.InverseBetaRegularized(lower, par[0], par[1]),
+          F.InverseBetaRegularized(upper, par[1], par[0]));
+      return F.Times(par[3],
+          dist.size() == 5 ? F.Power(ratio, F.Power(par[2], F.CN1)) : ratio);
+    }
+
+    @Override
+    public @AllowNIL IExpr inverseSurvivalFunction(IAST dist, IExpr q, EvalEngine engine) {
+      IExpr[] par = parameters(dist);
+      if (par != null && q.isReal() && q.isPositive() && ((IReal) q).isLT(F.C1)) {
+        return tailQuantile(dist, par, F.Subtract(F.C1, q), q);
+      }
       return F.NIL;
     }
 
