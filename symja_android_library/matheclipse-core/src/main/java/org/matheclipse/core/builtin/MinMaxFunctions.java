@@ -35,6 +35,7 @@ import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.ArgumentTypeStopException;
 import org.matheclipse.core.eval.exception.Validate;
@@ -676,9 +677,17 @@ public class MinMaxFunctions {
             andConditions.append(F.Unequal(z, F.C1));
             andConditions.append(F.Unequal(z, F.CN1));
             break;
+          case ID.Zeta:
+            andConditions.append(F.Unequal(z, F.C1));
+            break;
+          case ID.ArcSec:
+          case ID.ArcCsc:
           case ID.ArcCsch:
           case ID.ArcSech:
           case ID.Log:
+          case ID.ExpIntegralEi:
+          case ID.CosIntegral:
+          case ID.CoshIntegral:
             andConditions.append(F.Unequal(z, F.C0));
             break;
           case ID.Gamma:
@@ -733,14 +742,23 @@ public class MinMaxFunctions {
             if (!isFreeOfVariables(n)) {
               // Case f(x)^g(x) -> requires f(x) > 0: 0^0 of x^x is Indeterminate
               if (!isFreeOfVariables(x)) {
-                andConditions.append(F.Greater(x, F.C0));
+                if (variables.argSize() == 1) {
+                  andConditions.append(F.Greater(x, F.C0));
+                  evaled = true;
+                }
+              } else if (x.isNegativeResult()) {
+                // a power of a negative number
+                andConditions.append(F.Element(n, S.Integers));
                 evaled = true;
               }
             } else {
               if (n.isIntegerResult()) {
                 if (n.isNegativeResult()) {
                   IExpr denominator = x;
-                  if (variables.argSize() == 1) {
+                  if (denominator.isAST(S.Gamma, 2)) {
+                    // Gamma has no zeros
+                    evaled = true;
+                  } else if (variables.argSize() == 1 && isFreeOfParameters(denominator)) {
                     IExpr rootsCondition = roots(denominator, variables.arg1(), engine);
                     if (rootsCondition.isPresent()) {
                       andConditions.append(rootsCondition);
@@ -761,7 +779,7 @@ public class MinMaxFunctions {
                       : F.GreaterEqual(x, F.C0));
                   evaled = true;
                 }
-              } else {
+              } else if (n.isNumericFunction(true) || n.isNegativeResult()) {
 
                 // Case f(x)^y, y is non-integer constant -> requires f(x) >= 0, and f(x) > 0 for a
                 // negative y
@@ -783,7 +801,7 @@ public class MinMaxFunctions {
               if (argSize == 1) {
                 arg1RealsDomain(ast, andConditions, headID);
               } else if (argSize == 2) {
-
+                arg2RealsDomain(ast, andConditions, headID);
               }
             }
           }
@@ -806,6 +824,11 @@ public class MinMaxFunctions {
        */
       private boolean isFreeOfVariables(IExpr expr) {
         return expr.isFree(x -> variables.contains(x), false);
+      }
+
+      /** Whether the {@link #variables} are the only variables of <code>expr</code>. */
+      private boolean isFreeOfParameters(IExpr expr) {
+        return expr.isFree(x -> x.isVariable() && !variables.contains(x), false);
       }
 
       private void arg1RealsDomain(IAST ast, IASTAppendable andConditions, int headID) {
@@ -860,7 +883,7 @@ public class MinMaxFunctions {
           case ID.Coth:
           case ID.Csch:
             // x != 0
-            ineq = F.Greater(F.Or(F.Greater(x, F.C0), F.Less(x, F.C0)), F.C0);
+            ineq = F.Or(F.Greater(x, F.C0), F.Less(x, F.C0));
             andConditions.append(reduceRelation(ineq).orElse(ineq));
             break;
           case ID.Csc:
@@ -872,8 +895,45 @@ public class MinMaxFunctions {
             andConditions.append(F.Or(F.Greater(x, F.C0), F.NotElement(x, F.Integers)));
             break;
           case ID.Log:
-            ineq = F.Greater(x, F.C0);
-            andConditions.append(reduceRelation(ineq).orElse(ineq));
+          case ID.LogGamma:
+          case ID.CosIntegral:
+          case ID.CoshIntegral:
+            appendRelation(andConditions, F.Greater(x, F.C0));
+            break;
+          case ID.Factorial:
+          case ID.HarmonicNumber:
+          case ID.PolyGamma:
+            // no pole at a negative integer
+            andConditions.append(F.Or(F.GreaterEqual(x, headID == ID.PolyGamma ? F.C1 : F.C0),
+                F.NotElement(x, F.Integers)));
+            break;
+          case ID.Zeta:
+            appendRelation(andConditions, F.Or(F.Less(x, F.C1), F.Greater(x, F.C1)));
+            break;
+          case ID.ExpIntegralEi:
+            appendRelation(andConditions, F.Or(F.Less(x, F.C0), F.Greater(x, F.C0)));
+            break;
+          case ID.LogIntegral:
+            appendRelation(andConditions,
+                F.Or(F.And(F.GreaterEqual(x, F.C0), F.Less(x, F.C1)), F.Greater(x, F.C1)));
+            break;
+          case ID.EllipticK:
+            appendRelation(andConditions, F.Less(x, F.C1));
+            break;
+          case ID.EllipticE:
+            appendRelation(andConditions, F.LessEqual(x, F.C1));
+            break;
+          case ID.ProductLog:
+            appendRelation(andConditions, F.GreaterEqual(x, F.Negate(F.Exp(F.CN1))));
+            break;
+          case ID.InverseErf:
+            appendRelation(andConditions, F.And(F.Greater(x, F.CN1), F.Less(x, F.C1)));
+            break;
+          case ID.InverseErfc:
+            appendRelation(andConditions, F.And(F.Greater(x, F.C0), F.Less(x, F.C2)));
+            break;
+          case ID.InverseHaversine:
+            appendRelation(andConditions, F.And(F.GreaterEqual(x, F.C0), F.LessEqual(x, F.C1)));
             break;
           case ID.Sec:
             // x != (k + 1/2) * Pi
@@ -888,6 +948,51 @@ public class MinMaxFunctions {
           default:
             break;
         }
+      }
+
+      /** The domain of a function of an index and a variable. */
+      private void arg2RealsDomain(IAST ast, IASTAppendable andConditions, int headID) {
+        final IExpr n = ast.arg1();
+        final IExpr x = ast.arg2();
+        if (headID == ID.Surd) {
+          if (x.isInteger() && ((IInteger) x).isEven()) {
+            appendRelation(andConditions, F.GreaterEqual(n, F.C0));
+          }
+          return;
+        }
+        if (!isFreeOfVariables(n)) {
+          return;
+        }
+        switch (headID) {
+          case ID.BesselK:
+          case ID.BesselY:
+          case ID.ExpIntegralE:
+            appendRelation(andConditions, F.Greater(x, F.C0));
+            break;
+          case ID.BesselI:
+          case ID.BesselJ:
+            if (n.isNumericFunction(true) && !n.isInteger()) {
+              appendRelation(andConditions,
+                  n.isNegativeResult() ? F.Greater(x, F.C0) : F.GreaterEqual(x, F.C0));
+            }
+            break;
+          case ID.PolyGamma:
+            if (n.isInteger() && !n.isNegative()) {
+              andConditions.append(F.Or(F.Greater(x, F.C0), F.NotElement(x, F.Integers)));
+            }
+            break;
+          case ID.PolyLog:
+            if (n.isReal() && n.greater(F.C1).isTrue()) {
+              appendRelation(andConditions, F.LessEqual(x, F.C1));
+            }
+            break;
+          default:
+            break;
+        }
+      }
+
+      private void appendRelation(IASTAppendable andConditions, IAST relation) {
+        andConditions.append(reduceRelation(relation).orElse(relation));
       }
 
       private @AllowNIL IExpr reduceRelation(IAST inequation) {
@@ -947,9 +1052,37 @@ public class MinMaxFunctions {
         if (vset.isEmpty()) {
           return S.True;
         }
+        if (domain == S.Reals && hasNonRealConstant(function, variables, engine)) {
+          // the function has no real values
+          return S.False;
+        }
         if (function.isFree(v -> variables.contains(v), false)) {
           // constant w.r.t. the variables -> defined everywhere
           return S.True;
+        }
+        if (domain == S.Reals && variables.exists(v -> !v.isSymbol())) {
+          // a variable like x(1) is replaced by a symbol
+          IASTAppendable symbols = F.ListAlloc(variables.argSize());
+          IExpr newFunction = function;
+          for (int i = 1; i < variables.size(); i++) {
+            IExpr symbol = F.Dummy("x");
+            symbols.append(symbol);
+            newFunction = F.subst(newFunction, variables.get(i), symbol);
+          }
+          IExpr result = engine.evaluate(F.FunctionDomain(newFunction, symbols, S.Reals));
+          if (!result.isFree(S.FunctionDomain, true)) {
+            return F.NIL;
+          }
+          for (int i = 1; i < variables.size(); i++) {
+            result = F.subst(result, symbols.get(i), variables.get(i));
+          }
+          return result;
+        }
+        // parameters are real numbers
+        final VariablesSet parameters = new VariablesSet(function);
+        final boolean hasParameters = parameters.getVarList().exists(v -> !variables.contains(v));
+        if (hasParameters) {
+          vset.addVarList(function);
         }
 
         if (domain != null && function.isNumericFunction(vset)) {
@@ -958,16 +1091,21 @@ public class MinMaxFunctions {
             ComplexesDomain cd = new ComplexesDomain(variables);
             result = cd.complexesDomain(function);
             if (result.isPresent()) {
-              return engine.evaluate(result);
+              return withoutDuplicates(engine.evaluate(result));
             }
           } else {
             RealsDomain rd = new RealsDomain(variables, engine);
             result = rd.realsDomain(function);
             if (result.isPresent()) {
               result = engine.evaluate(result);
-              if (variables.argSize() == 1) {
-                result = IntervalDataSym
-                    .normalizeExpr(result.makeAST(S.And), variables.arg1(), engine).orElse(result);
+              if (variables.argSize() == 1
+                  && result.isFree(x -> x.isVariable() && !variables.contains(x), false)) {
+                IExpr intervals = IntervalDataSym.normalizeExpr(result.makeAST(S.And),
+                    variables.arg1(), engine);
+                if (intervals.isNIL()) {
+                  intervals = reducedCondition(result, variables.arg1());
+                }
+                result = intervals.orElse(result);
               }
               return chainBoundedIntervals(result);
             }
@@ -991,8 +1129,105 @@ public class MinMaxFunctions {
       return ARGS_2_3;
     }
 
+    /**
+     * The intervals of a condition such as <code>x-Sqrt(x)&gt;=0</code>, which needs its zeros:
+     * <code>x==0||x&gt;=1</code>.
+     *
+     * @return {@link F#NIL} if the condition isn't reduced to finitely many relations of
+     *         <code>x</code> with constants
+     */
+    private static @AllowNIL IExpr reducedCondition(IExpr condition, IExpr x) {
+      if (condition.isTrue() || condition.isFalse() || !condition.isFree(S.Element, true)) {
+        return F.NIL;
+      }
+      IExpr reduced =
+          TimeLimits.evaluateOrNil(F.Reduce(condition, x, S.Reals), REAL_ROOTS_MILLIS);
+      return reduced.isPresent() && isRelationsWithConstants(reduced, x) ? reduced : F.NIL;
+    }
+
+    private static boolean isRelationsWithConstants(IExpr expr, IExpr x) {
+      if (expr.isTrue() || expr.isFalse()) {
+        return true;
+      }
+      if (expr.isAnd() || expr.isOr()) {
+        return ((IAST) expr).forAll(arg -> isRelationsWithConstants(arg, x));
+      }
+      return (expr.isRelational() || expr.isEqual() || expr.isAST(S.Unequal))
+          && ((IAST) expr).forAll(arg -> arg.equals(x) || arg.isFree(x))
+          && expr.isFree(arg -> arg.isAST(S.C, 2), false);
+    }
+
+    /** A conjunction with each of its conditions only once. */
+    private static IExpr withoutDuplicates(IExpr conditions) {
+      if (!conditions.isAnd()) {
+        return conditions;
+      }
+      Set<IExpr> distinct = new LinkedHashSet<IExpr>();
+      ((IAST) conditions).forEach(distinct::add);
+      if (distinct.size() == conditions.argSize()) {
+        return conditions;
+      }
+      IASTAppendable result = F.ast(S.And, distinct.size());
+      distinct.forEach(result::append);
+      return result.oneIdentity0();
+    }
+
+    /**
+     * Whether <code>expr</code> contains a constant which isn't a real number, like
+     * <code>Sqrt(-2)</code> in <code>x+Sqrt(-2)</code>.
+     */
+    private static boolean hasNonRealConstant(IExpr expr, IAST variables, EvalEngine engine) {
+      if (expr.isIndeterminate() || expr.isDirectedInfinity()) {
+        return true;
+      }
+      if (expr.isComplex() || expr.isComplexNumeric()) {
+        return true;
+      }
+      if (!expr.isAST() || expr.isList()) {
+        return false;
+      }
+      if (expr.isNumericFunction(true)) {
+        IExpr value = engine.evalQuiet(F.N(expr));
+        return value.isComplexNumeric() && Math.abs(value.im().evalf()) > 1.0e-10
+            || value.isDirectedInfinity() || value.isIndeterminate();
+      }
+      return ((IAST) expr).exists(x -> hasNonRealConstant(x, variables, engine));
+    }
+
+    /**
+     * The condition <code>denominator != 0</code> from the real solutions of
+     * <code>denominator == 0</code>, for an equation without a polynomial in <code>x</code>.
+     */
+    private static @AllowNIL IExpr realRoots(IExpr denominator, IExpr x, EvalEngine engine) {
+      IExpr reduced = TimeLimits.evaluateOrNil(
+          F.Reduce(F.Equal(denominator, F.C0), x, S.Reals), REAL_ROOTS_MILLIS);
+      if (reduced.isFalse()) {
+        return S.True;
+      }
+      if (reduced.isNIL()) {
+        return F.NIL;
+      }
+      IASTAppendable condition = F.And();
+      for (IExpr root : reduced.makeAST(S.Or)) {
+        if (!root.isAST(S.Equal, 3) || !root.first().equals(x) || !root.second().isFree(x)) {
+          return F.NIL;
+        }
+        condition.append(
+            F.Or(F.Less(x, root.second()), F.Greater(x, root.second())));
+      }
+      return condition.oneIdentity0();
+    }
+
+    private static final int REAL_ROOTS_MILLIS = 5000;
+
     private static IExpr roots(IExpr denominator, IExpr x, EvalEngine engine)
         throws ArgumentTypeStopException {
+      if (!denominator.isPolynomial(x)) {
+        IExpr condition = realRoots(denominator, x, engine);
+        if (condition.isPresent()) {
+          return condition;
+        }
+      }
       IExpr roots = RootsFunctions.roots(denominator, false, x.makeList(), engine);
       if (roots.isNonEmptyList()) {
         IAST list = (IAST) roots;

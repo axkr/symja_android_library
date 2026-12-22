@@ -1212,7 +1212,7 @@ public class Iterator {
           lowerLimit = evalEngine.evalWithoutNumericReset(list.arg2());
           upperLimit = evalEngine.evalWithoutNumericReset(list.arg3());
           step = evalEngine.evalWithoutNumericReset(list.arg4());
-          checkNonZeroStep(list, step);
+          step = nonZeroStep(list, lowerLimit, upperLimit, step);
           variable = iteratorSymbol(list.arg1());
           break;
         default:
@@ -1325,7 +1325,7 @@ public class Iterator {
           lowerLimit = evalEngine.evalWithoutNumericReset(list.arg1());
           upperLimit = evalEngine.evalWithoutNumericReset(list.arg2());
           step = evalEngine.evalWithoutNumericReset(list.arg3());
-          checkNonZeroStep(list, step);
+          step = nonZeroStep(list, lowerLimit, upperLimit, step);
           variable = symbol;
           break;
         default:
@@ -1851,11 +1851,17 @@ public class Iterator {
    *
    * @throws ArgumentTypeException if <code>step</code> is zero
    */
-  private static void checkNonZeroStep(final IAST list, IExpr step) throws ArgumentTypeException {
+  private static IExpr nonZeroStep(final IAST list, IExpr lowerLimit, IExpr upperLimit, IExpr step)
+      throws ArgumentTypeException {
     if (F.isExactZero(step)) {
+      if (lowerLimit.isNumber() && lowerLimit.equals(upperLimit)) {
+        // {i, 3, 3, 0} has the only element 3
+        return F.C1;
+      }
       // Iterator does not have appropriate bounds.
       throw new ArgumentTypeException(Errors.getMessage("iterb", F.list(list), EvalEngine.get()));
     }
+    return step;
   }
 
   /**

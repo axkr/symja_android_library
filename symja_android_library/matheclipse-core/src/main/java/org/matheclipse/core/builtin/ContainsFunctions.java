@@ -8,6 +8,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.Predicates;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IAssociation;
 import org.matheclipse.core.interfaces.IExpr;
@@ -85,6 +86,10 @@ public class ContainsFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, final int argSize, final IExpr[] option,
         final EvalEngine engine, IAST originalAST) {
+      IAST dense = SparseArrayExpr.withDenseArguments(originalAST);
+      if (dense.isPresent()) {
+        return dense;
+      }
 
 
       if (argSize >= 2 && validateArgs(ast.arg1(), ast.arg2(), engine)) {

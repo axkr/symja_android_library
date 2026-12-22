@@ -1056,6 +1056,7 @@ public class Errors {
       "toomany", "The length of the output of `1` should be a machine integer.", //
       "tbnval",
       "Values `1` produced by the function `2` cannot be used for numerical sorting because they are not all real.", //
+      "tmplexpr", "The template expression `1` cannot be read.", //
       "tdlen", "Objects of unequal length in `1` cannot be combined.", //
       "usym", "`1` is not a symbol or a valid symbol name.", //
       "tllen", "Lists of unequal length in `1` cannot be added.", //

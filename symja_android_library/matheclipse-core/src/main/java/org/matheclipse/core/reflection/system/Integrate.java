@@ -75,6 +75,7 @@ import org.matheclipse.core.integrate.WeierstrassIntegration;
 import org.matheclipse.core.integrate.rubi.UtilityFunctionCtors;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -890,6 +891,15 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           sum.append(value);
         }
         return engine.evaluate(sum);
+      }
+      if (arg1.isSparseArray() && (arg2.isVariable() || arg2.isList3())) {
+        final IExpr range = arg2;
+        return ((SparseArrayExpr) arg1).map(element -> {
+          IASTMutable integral = originalAST.copy();
+          integral.set(1, element);
+          integral.set(2, range);
+          return engine.evaluate(integral);
+        });
       }
       if (arg1 instanceof ASTSeriesData && arg2.isList3()
           && ((ASTSeriesData) arg1).expansionVariable().equals(arg2.first())) {

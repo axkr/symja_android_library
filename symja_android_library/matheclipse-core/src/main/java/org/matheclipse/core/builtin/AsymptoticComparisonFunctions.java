@@ -197,6 +197,9 @@ public final class AsymptoticComparisonFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList()) {
+        return ast.arg1().mapThread(ast, 1);
+      }
       final IExpr f = ast.arg1();
       final IExpr n = ast.arg2();
       if (!n.isSymbol()) {

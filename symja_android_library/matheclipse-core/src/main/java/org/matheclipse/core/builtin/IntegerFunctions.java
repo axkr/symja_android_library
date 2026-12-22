@@ -37,6 +37,7 @@ import org.matheclipse.core.expression.IntervalSym;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.StringX;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -847,8 +848,10 @@ public class IntegerFunctions {
           return F.NIL;
         }
         digits = (IAST) result;
-      } else if (arg1.isReal() && !arg1.isRational() && ast.argSize() < 4) {
-        IExpr result = S.RealDigits.of(engine, arg1, base);
+      } else if (arg1.isReal() && !arg1.isRational()) {
+        // DigitCount(x, b, d, len) counts in the first len digits
+        IExpr result = ast.argSize() == 4 ? S.RealDigits.of(engine, arg1, base, ast.arg4())
+            : S.RealDigits.of(engine, arg1, base);
         if (!result.isList() || !result.first().isList()) {
           return F.NIL;
         }
@@ -1494,6 +1497,10 @@ public class IntegerFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       IExpr base = F.C10;
       if (ast.size() >= 3) {
         base = ast.arg2();
@@ -3545,10 +3552,17 @@ public class IntegerFunctions {
         }
         apfloat = new Apfloat(exact.round(new java.math.MathContext(16)), 16);
       } else {
-        if (F.isNotPresent(length)) {
-          length = Math.round(53.0 * Math.log(2.0) / Math.log(radix));
-        }
         apfloat = new Apfloat(exact, 60);
+        if (F.isNotPresent(length)) {
+          // all places the 53 binary digits reach into, the last one rounded
+          length = (long) Math.ceil(53.0 * Math.log(2.0) / Math.log(radix) - 1.0e-9);
+          RealDigitsResult truncated = RealDigitsResult.create(apfloat, radix, length, startDigit);
+          if (truncated != null) {
+            Apfloat half = ApfloatMath.pow(new Apfloat(radix, 60),
+                truncated.getNumberOfLeftDigits() - length).divide(new Apfloat(2, 60));
+            apfloat = apfloat.add(half);
+          }
+        }
       }
     } else {
       apfloat = realNumber.apfloatValue();

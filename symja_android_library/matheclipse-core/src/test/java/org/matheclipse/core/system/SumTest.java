@@ -468,7 +468,7 @@ public class SumTest extends ExprEvaluatorTestCase {
     check("sum(lcm(3, k), {k, 100})", //
         "11784");
     check("Sum(sin(x), x)", //
-        "Sum(Sin(x),x)");
+        "-1/2*Cos(1/2-x)*Csc(1/2)");
     check("Sum(x, x)", //
         "1/2*(-x+x^2)");
     check("Sum(x^2, x)", //
@@ -1008,9 +1008,9 @@ public class SumTest extends ExprEvaluatorTestCase {
     // a shift by the half period gives a rational term ratio
     check("Sum(Cos(Pi*j)/3^j,{j,0,m})", //
         "3/4-Cos((1+m)*Pi)/(4*3^m)");
-    // any other angle doesn't, and the term ratio isn't simplified (took 14s)
+    // any other angle has a closed form of its own
     check("Sum(Sin(2*(k-j)*y),{j,0,k-1})", //
-        "Sum(Sin(2*(-j+k)*y),{j,0,-1+k})");
+        "Csc(y)*Sin(k*y)*Sin((1+k)*y)");
   }
 
   @Test

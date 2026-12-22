@@ -1705,6 +1705,18 @@ public class SparseArrayExpr extends DataExpr<Trie<int[], IExpr>>
   }
 
   /**
+   * <code>ast</code> with lists in place of the sparse arrays among its arguments, for functions
+   * which look at the elements one by one.
+   *
+   * @return {@link F#NIL} if no argument is a sparse array
+   */
+  public static @AllowNIL IAST withDenseArguments(IAST ast) {
+    return ast.exists(IExpr::isSparseArray)
+        ? ast.map(x -> x.isSparseArray() ? x.normal(false) : x, 1)
+        : F.NIL;
+  }
+
+  /**
    * Create a sparse array from the dense list representation (for example dense vectors and
    * matrices)
    *

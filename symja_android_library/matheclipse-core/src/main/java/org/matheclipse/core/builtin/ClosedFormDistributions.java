@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import org.apfloat.Apfloat;
 import java.util.function.Function;
 import org.hipparchus.special.Beta;
 import org.hipparchus.special.Gamma;
@@ -671,6 +672,32 @@ public final class ClosedFormDistributions {
       return formulas.generatingFunction == null || p == null || checkParameters(dist).isNIL()
           ? F.NIL
           : formulas.generatingFunction.instantiate(p, z);
+    }
+
+    /**
+     * The probability of machine numbers whose factors leave the machine range, like
+     * <code>Binomial(1999,999)*0.5^1000*0.5^1000</code>, is evaluated with more digits.
+     */
+    @Override
+    public @AllowNIL IExpr pdf(IAST dist, IExpr x, EvalEngine engine) {
+      IExpr value = super.pdf(dist, x, engine);
+      double[] p = x.isPresent() && x.isNumber() ? numericParameters(dist) : null;
+      if (value.isNIL() || p == null || !dist.exists(IExpr::isInexactNumber)) {
+        return value;
+      }
+      IExpr evaluated = engine.evaluate(value);
+      double k = x.evalfNaN();
+      double machine = evaluated.isReal() ? evaluated.evalf() : Double.NaN;
+      if ((machine > Double.MIN_NORMAL && machine <= 1.0) || k != Math.rint(k)
+          || k < lowest.apply(p) || k > Long.MAX_VALUE / 2
+          || !(Math.exp(logProbability.at(p, (long) k)) > 0.0)) {
+        return evaluated;
+      }
+      IAST precise = dist.map(parameter -> parameter.isInexactNumber()
+          ? F.num(new Apfloat(parameter.evalf(), 40))
+          : parameter, 1);
+      IExpr result = engine.evaluate(super.pdf(precise, F.ZZ((long) k), engine));
+      return result.isReal() ? F.num(result.evalf()) : evaluated;
     }
 
     @Override

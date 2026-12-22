@@ -55,6 +55,9 @@ public class PolynomialReduce extends AbstractFunctionOptionEvaluator {
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
+    if (ast.arg1().isList()) {
+      return ast.arg1().mapThread(originalAST, 1);
+    }
     IExpr polynomialExpr = ast.arg1();
     IExpr divisorsListExpr = ast.arg2().makeList();
     IAST variablesListExpr = (argSize == 3) ? ast.arg3().makeList() : F.CEmptyList;

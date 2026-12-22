@@ -1497,20 +1497,30 @@ public final class LinearAlgebra {
   private static class DiagonalMatrix extends AbstractMatrixGenerator {
 
     /**
-     * Determine the dimension of the square result matrix.
+     * Determine the dimensions of the result matrix.
      *
-     * @param ast the <code>DiagonalMatrix(list, k, n)</code> expression
+     * @param ast the <code>DiagonalMatrix(list, k, n)</code> or
+     *        <code>DiagonalMatrix(list, k, {rows, columns})</code> expression
      * @param length the number of elements of the diagonal
      * @param offset the <code>k</code>-th diagonal on which the elements are placed
      * @return the number of rows and columns of the result matrix
      */
-    private static int matrixSize(final IAST ast, int length, int offset) {
+    private static int[] matrixSize(final IAST ast, int length, int offset) {
+      if (ast.size() > 3 && ast.arg3().isList2()) {
+        // {rows, columns}
+        final int rows = Validate.checkIntType((IAST) ast.arg3(), 1, 0);
+        final int columns = Validate.checkIntType((IAST) ast.arg3(), 2, 0);
+        if ((long) rows * columns > Config.MAX_AST_SIZE) {
+          ASTElementLimitExceeded.throwIt((long) rows * columns);
+        }
+        return new int[] {rows, columns};
+      }
       final long size =
           ast.size() > 3 ? Validate.checkIntType(ast, 3, 0) : length + Math.abs((long) offset);
       if (size > Config.MAX_MATRIX_DIMENSION_SIZE) {
         ASTElementLimitExceeded.throwIt(size * size);
       }
-      return (int) size;
+      return new int[] {(int) size, (int) size};
     }
 
     /**
@@ -1544,11 +1554,11 @@ public final class LinearAlgebra {
           // for sparse array vector input return a sparse array diagonal matrix
           ISparseArray sparseArray = (ISparseArray) arg1;
           final int length = sparseArray.getDimension()[0];
-          int size = matrixSize(ast, length, offset);
+          int[] size = matrixSize(ast, length, offset);
           return F.sparseMatrix((i, j) -> {
             int index = diagonalIndex(i, j, offset, length);
             return index < 0 ? F.C0 : sparseArray.get(index);
-          }, size, size);
+          }, size[0], size[1]);
         }
         IExpr normal = arg1.normal(false);
         if (normal.isAST()) {
@@ -1570,13 +1580,13 @@ public final class LinearAlgebra {
       }
       if (vector.isPresent()) {
         final int length = vector.argSize();
-        int size = matrixSize(ast, length, offset);
+        int[] size = matrixSize(ast, length, offset);
         // a diagonal with an inexact number is padded with inexact zeroes
         final IExpr zero = vector.exists(x -> x.isInexactNumber()) ? F.CD0 : F.C0;
         return F.matrix((i, j) -> {
           int index = diagonalIndex(i, j, offset, length);
           return index < 0 ? zero : vector.get(index);
-        }, size, size);
+        }, size[0], size[1]);
       }
       return F.NIL;
     }
@@ -10312,6 +10322,23 @@ public final class LinearAlgebra {
       return engine.evaluate(result);
     }
 
+    /** <code>{1, 2, ..., n}</code>, or the rotation of two levels by an even number. */
+    private static boolean isIdentityPermutation(IExpr permutation) {
+      if (permutation.isInteger()) {
+        return ((IInteger) permutation).isEven();
+      }
+      if (!permutation.isList() || permutation.argSize() == 0) {
+        return false;
+      }
+      IAST list = (IAST) permutation;
+      for (int i = 1; i < list.size(); i++) {
+        if (!list.get(i).equals(F.ZZ(i))) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       final IExpr arg1 = ast.arg1();
@@ -10328,6 +10355,9 @@ public final class LinearAlgebra {
       if (SymbolicArrayUtil.isArrayValued(arg1)) {
         // a symbolic array carries its own shape, so it must not reach the "not a matrix" message
         return SymbolicArrayFunctions.transposeSymbolic(arg1, arg2, isConjugate(), engine);
+      }
+      if (arg1.isAssociation() && isIdentityPermutation(arg2)) {
+        return arg1;
       }
       if (ast.isAST1() && arg1.isAssociation()) {
         return transposeAssociation((IAssociation) arg1, ast, engine);

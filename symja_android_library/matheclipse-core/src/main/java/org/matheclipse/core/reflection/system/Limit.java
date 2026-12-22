@@ -25,6 +25,7 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalSym;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.INumber;
@@ -7627,6 +7628,44 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     return direction == S.Reals || direction.isReal();
   }
 
+  /**
+   * <code>Limit(f, {x, y, ...} -> {a, b, ...})</code> or <code>Limit(f, {x, y, ...} -> a)</code>.
+   */
+  private static @AllowNIL IExpr jointLimit(IAST ast, IAST rule, IExpr[] option, IAST originalAST,
+      EvalEngine engine) {
+    final IAST variables = (IAST) rule.arg1();
+    final int size = variables.argSize();
+    final IAST points =
+        rule.arg2().isList() ? (IAST) rule.arg2() : F.mapRange(0, size, i -> rule.arg2());
+    if (size == 0 || points.argSize() != size) {
+      // Limit specification `1` is not of the form x->x0.
+      return Errors.printMessage(S.Limit, "lim", F.List(rule), engine);
+    }
+    for (int i = 1; i <= size; i++) {
+      if (!variables.get(i).isSymbol() || variables.indexOf(variables.get(i)) != i) {
+        // `1` is not a valid variable.
+        return Errors.printMessage(S.Limit, "ivar", F.List(variables.get(i)), engine);
+      }
+    }
+    if (size == 1) {
+      IASTMutable limit = originalAST.copy();
+      limit.set(2, F.Rule(variables.arg1(), points.arg1()));
+      return limit;
+    }
+    final IExpr direction = option[0];
+    final int side;
+    if (direction.isOne() || direction.isString("FromBelow")) {
+      side = -1;
+    } else if (direction.isMinusOne() || direction.isString("FromAbove")) {
+      side = 1;
+    } else if (direction == S.Automatic || direction == S.Reals || direction.isString("TwoSided")) {
+      side = 0;
+    } else {
+      return F.NIL;
+    }
+    return JointLimit.limit(ast.arg1(), variables, points, side, engine);
+  }
+
   private @AllowNIL IExpr evaluateLimit(final IAST ast, final IExpr[] option, final EvalEngine engine,
       IAST originalAST) {
 
@@ -7651,6 +7690,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
       // Limit specification `1` is not of the form x->x0.
       return Errors.printMessage(S.Limit, "lim", F.List(arg2), engine);
     }
+    if (arg2.first().isList()) {
+      return jointLimit(ast, (IAST) arg2, option, originalAST, engine);
+    }
     IAST rule = (IAST) arg2;
     if (!(rule.arg1().isSymbol())) {
       // `1` is not a valid variable.
@@ -7658,6 +7700,13 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
     }
     if (arg1.isList()) {
       return arg1.mapThread(ast, 1);
+    }
+    if (arg1.isSparseArray()) {
+      return ((SparseArrayExpr) arg1).map(element -> {
+        IASTMutable limit = originalAST.copy();
+        limit.set(1, element);
+        return engine.evaluate(limit);
+      });
     }
     boolean numericMode = engine.isNumericMode();
     IAssumptions oldAssumptions = engine.getAssumptions();

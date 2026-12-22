@@ -15,6 +15,8 @@ import static org.matheclipse.core.expression.S.E;
 import static org.matheclipse.core.expression.S.I;
 import static org.matheclipse.core.expression.S.Pi;
 import static org.matheclipse.core.expression.S.Power;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Optional;
@@ -4676,6 +4678,15 @@ public class Algebra {
         // `1` is not a valid variable.
         return Errors.printMessage(ast.topHead(), "ivar", F.list(ast.arg3()), engine);
       }
+      if (!variables.arg1().isSymbol()) {
+        // the polynomials in an expression like f(y) are polynomials in a new symbol
+        final IExpr variable = variables.arg1();
+        final ISymbol dummy = F.Dummy("x");
+        IAST polynomialGCD =
+            originalAST.map(x -> F.subst(engine.evaluate(x), e -> e.equals(variable) ? dummy : F.NIL));
+        IExpr result = engine.evaluate(polynomialGCD);
+        return result.isList() ? F.subst(result, dummy, variable) : F.NIL;
+      }
       IExpr expr1 = F.evalExpandAll(ast.arg1(), engine);
       IExpr expr2 = F.evalExpandAll(ast.arg2(), engine);
       if (notPolynomialMessage(ast, expr1, expr2, engine)) {
@@ -6807,6 +6818,10 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      IExpr replaced = withSymbols(originalAST, engine);
+      if (replaced.isPresent()) {
+        return replaced;
+      }
 
       IExpr variable = polynomialVariable(ast, engine);
       if (variable.isNIL()) {
@@ -6904,6 +6919,56 @@ public class Algebra {
   private static class PolynomialQuotientRemainder extends AbstractFunctionOptionEvaluator {
 
     /**
+     * The division with symbols in place of a variable like <code>f(y)</code> and of functions like
+     * <code>Sin(x)</code> of the variable <code>x</code>, which are coefficients.
+     *
+     * @return {@link F#NIL} if there is nothing to replace or the division isn't possible
+     */
+    static @AllowNIL IExpr withSymbols(IAST ast, EvalEngine engine) {
+      final IExpr variable = ast.arg3();
+      final Map<IExpr, IExpr> symbols = new HashMap<IExpr, IExpr>();
+      IExpr dividend = ast.arg1();
+      IExpr divisor = ast.arg2();
+      if (variable.isAST()) {
+        IExpr dummy = F.Dummy("x");
+        symbols.put(dummy, variable);
+        dividend = F.subst(dividend, variable, dummy);
+        divisor = F.subst(divisor, variable, dummy);
+      } else if (variable.isSymbol()) {
+        final Map<IExpr, IExpr> functions = new HashMap<IExpr, IExpr>();
+        final java.util.function.Function<IExpr, IExpr> toSymbol = e -> {
+          if (!e.isAST() || !e.head().isSymbol() || e.isPlus() || e.isTimes() || e.isPower()
+              || e.isList() || e.isRuleAST() || e.isFree(variable)) {
+            return F.NIL;
+          }
+          return functions.computeIfAbsent(e, f -> {
+            IExpr dummy = F.Dummy("c");
+            symbols.put(dummy, f);
+            return dummy;
+          });
+        };
+        if (dividend.isList() || divisor.isList()) {
+          return F.NIL;
+        }
+        dividend = F.subst(dividend, toSymbol);
+        divisor = F.subst(divisor, toSymbol);
+      }
+      if (symbols.isEmpty()) {
+        return F.NIL;
+      }
+      IASTMutable division = ast.copy();
+      division.set(1, dividend);
+      division.set(2, divisor);
+      if (variable.isAST()) {
+        division.set(3, symbols.keySet().iterator().next());
+      }
+      IExpr result = engine.evaluate(division);
+      return result.isFree(ast.head(), true)
+          ? F.subst(result, e -> symbols.containsKey(e) ? symbols.get(e) : F.NIL)
+          : F.NIL;
+    }
+
+    /**
      * Whether <code>p</code> contains a negative integer power of a subexpression which depends on
      * <code>variable</code>, so that it may be a rational function with a denominator in
      * <code>variable</code>.
@@ -6928,6 +6993,9 @@ public class Algebra {
      */
     static Optional<IExpr[]> rationalDividend(IExpr p, IExpr d, IExpr variable,
         EvalEngine engine) {
+      if (variable.isVariable() && hasDenominatorIn(d, variable)) {
+        return rationalDivisor(p, d, variable, engine);
+      }
       if (!variable.isVariable() || !hasDenominatorIn(p, variable)) {
         return Optional.empty();
       }
@@ -6975,6 +7043,27 @@ public class Algebra {
         Errors.rethrowsInterruptException(rex);
       }
       return Optional.empty();
+    }
+
+    /**
+     * Divide by a rational function <code>d = N/Q</code>: the remainder is the one of the division
+     * by <code>N</code>, and the quotient is <code>(p-remainder)/d</code>.
+     */
+    private static Optional<IExpr[]> rationalDivisor(IExpr p, IExpr d, IExpr variable,
+        EvalEngine engine) {
+      IExpr numerator = engine.evaluate(F.Numerator(F.Together(d)));
+      if (hasDenominatorIn(numerator, variable)) {
+        return Optional.empty();
+      }
+      IExpr remainder = numerator.isFree(variable) ? F.C0
+          : engine.evaluate(F.ternaryAST3(S.PolynomialRemainder, p, numerator, variable));
+      if (!remainder.isFree(S.PolynomialRemainder, true)) {
+        return Optional.empty();
+      }
+      IExpr quotient = engine.evaluate(F.Together(F.Divide(F.Subtract(p, remainder), d)));
+      return Optional.of(new IExpr[] {
+          quotient.isPolynomial(F.list(variable)) ? F.evalExpandAll(quotient, engine) : quotient,
+          remainder});
     }
 
     /**
@@ -7142,6 +7231,10 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      IExpr replaced = withSymbols(originalAST, engine);
+      if (replaced.isPresent()) {
+        return replaced;
+      }
       IExpr temp = engine.getCache(ast);
       if (temp != null) {
         return temp;
@@ -7318,6 +7411,10 @@ public class Algebra {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
+      IExpr replaced = withSymbols(originalAST, engine);
+      if (replaced.isPresent()) {
+        return replaced;
+      }
       IExpr variable = polynomialVariable(ast, engine);
       if (variable.isNIL()) {
         return F.NIL;

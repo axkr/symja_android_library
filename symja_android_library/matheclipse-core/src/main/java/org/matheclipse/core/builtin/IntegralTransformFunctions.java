@@ -99,6 +99,9 @@ public final class IntegralTransformFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList()) {
+        return ast.arg1().mapThread(ast, 1);
+      }
       IExpr a = F.C0;
       IExpr b = F.C1;
       for (int i = 4; i < ast.size(); i++) {
@@ -492,6 +495,9 @@ public final class IntegralTransformFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList()) {
+        return ast.arg1().mapThread(ast, 1);
+      }
       IExpr a = F.C0;
       IExpr b = F.C1;
       if (ast.argSize() == 4) {
@@ -531,6 +537,9 @@ public final class IntegralTransformFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList()) {
+        return ast.arg1().mapThread(ast, 1);
+      }
       final IExpr f = ast.arg1();
       final IExpr x = ast.arg2();
       final IExpr s = ast.arg3();
@@ -653,6 +662,9 @@ public final class IntegralTransformFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      if (ast.arg1().isList()) {
+        return ast.arg1().mapThread(ast, 1);
+      }
       final IExpr g = ast.arg1();
       final IExpr s = ast.arg2();
       final IExpr x = ast.arg3();

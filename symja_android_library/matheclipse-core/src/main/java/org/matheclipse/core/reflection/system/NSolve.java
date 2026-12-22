@@ -153,6 +153,10 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       if (bounded.isPresent()) {
         return bounded;
       }
+      IExpr exact = realRootsOfExactSolution(options, ast, engine);
+      if (exact.isPresent()) {
+        return exact;
+      }
       IExpr sparse = realRootsOfSparsePolynomial(options, ast, engine);
       if (sparse.isPresent()) {
         return sparse;
@@ -216,6 +220,48 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     }
     return Solve.sortNumericSolutions(Solve.withNumericValues(result,
         value -> engine.evaluate(F.N(value, precision))));
+  }
+
+  private static final int EXACT_SOLUTION_MILLIS = 5000;
+
+  /**
+   * The real solutions of an exact transcendental equation in one variable from its exact
+   * solutions. The numerical solver inverts a function by its principal inverse only, which gives
+   * one of the two real solutions of <code>Cosh(x)==2</code>.
+   *
+   * @return {@link F#NIL} if the equation is another one or isn't solved exactly by finitely many
+   *         real numbers
+   */
+  private static @AllowNIL IExpr realRootsOfExactSolution(SolveOptions options, IAST ast,
+      EvalEngine engine) {
+    if (ast.argSize() != 3 || ast.arg3() != S.Reals
+        || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
+      return F.NIL;
+    }
+    IAST variables = ast.arg2().makeList();
+    if (variables.argSize() != 1 || !variables.arg1().isVariable()) {
+      return F.NIL;
+    }
+    IExpr x = variables.arg1();
+    IExpr system = ast.arg1();
+    IExpr equation = system.isList() || system.isAnd() ? system.first() : system;
+    if (!equation.isEqual() || equation.argSize() != 2 || !system.isFree(IExpr::isInexactNumber, false)
+        || (isAlgebraic(equation.first(), x) && isAlgebraic(equation.second(), x))) {
+      return F.NIL;
+    }
+    IExpr solutions =
+        TimeLimits.evaluateOrNil(F.Solve(system, variables, S.Reals), EXACT_SOLUTION_MILLIS);
+    if (!solutions.isListOfLists() || solutions.isEmptyList()) {
+      return F.NIL;
+    }
+    for (IExpr solution : (IAST) solutions) {
+      if (!solution.isList1() || !solution.first().isRule()
+          || !solution.first().second().isRealResult()) {
+        return F.NIL;
+      }
+    }
+    return Solve.sortNumericSolutions(
+        Solve.withNumericValues(solutions, value -> engine.evaluate(F.N(value))));
   }
 
   /**

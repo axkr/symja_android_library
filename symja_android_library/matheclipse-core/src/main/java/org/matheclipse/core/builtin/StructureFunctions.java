@@ -1348,6 +1348,13 @@ public class StructureFunctions {
         if (arg2.isSparseArray()) {
           arg2 = arg2.normal(false);
         }
+        if (arg2.isAssociation()) {
+          final int position = ast.arg3().toIntDefault();
+          if (position == 0 || position == -arg2.size()) {
+            // the head
+            return ((IAssociation) arg2).values().apply(F.unaryAST1(ast.arg1(), S.Association));
+          }
+        }
         if (arg2.isASTOrAssociation()) {
           try {
             final IAST ast2 = (IAST) arg2;

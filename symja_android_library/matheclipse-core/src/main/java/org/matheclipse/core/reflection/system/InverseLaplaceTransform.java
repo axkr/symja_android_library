@@ -116,6 +116,9 @@ public class InverseLaplaceTransform extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.arg1().isList()) {
+      return ast.arg1().mapThread(ast, 1);
+    }
     // Numeric 2-arg form: InverseLaplaceTransform(f, tVal)
     if (ast.isAST2()) {
       IExpr arg1 = ast.arg1();

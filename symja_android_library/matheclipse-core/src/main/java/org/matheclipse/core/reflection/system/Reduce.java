@@ -2879,6 +2879,8 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         side = F.Less(variable, root);
       } else if (head == S.LessEqual) {
         side = F.LessEqual(variable, root);
+      } else if (head == S.Unequal) {
+        side = F.Or(F.Less(variable, root), F.Greater(variable, root));
       } else {
         return F.NIL;
       }
@@ -2907,7 +2909,7 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
   @AllowNIL
   private static IExpr reduceBySignsBetweenRoots(IExpr relation, IExpr f, IExpr domainCondition,
       IExpr domainSet, IExpr roots, IExpr variable, SolveOptions options, EvalEngine engine) {
-    if (!relation.isFunctionID(ID.Less, ID.LessEqual, ID.Greater, ID.GreaterEqual)
+    if (!relation.isFunctionID(ID.Less, ID.LessEqual, ID.Greater, ID.GreaterEqual, ID.Unequal)
         || isRationalFunctionOf(f, variable)) {
       // a rational function cancels its common factors, which the rational reductions do
       return F.NIL;
@@ -3004,6 +3006,57 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
     }
     return intervalsToExpr(mergeRegions(breakPoints, regionInSolution, pointInSolution), variable,
         engine);
+  }
+
+  /**
+   * Reduce a conjunction or disjunction of relations of one real variable, one of them with a
+   * transcendental function, by the intervals of its parts: <code>E^x&gt;2 &amp;&amp; x&lt;3</code> is
+   * <code>x&gt;Log(2) &amp;&amp; x&lt;3</code>.
+   *
+   * @return {@link F#NIL} if a part has other variables or isn't reduced to intervals
+   */
+  @AllowNIL
+  private static IExpr reduceTranscendentalParts(IAST junction, IExpr variable,
+      SolveOptions options, EvalEngine engine) {
+    boolean transcendental = false;
+    for (IExpr part : junction) {
+      if (!part.isFunctionID(ID.Less, ID.LessEqual, ID.Greater, ID.GreaterEqual, ID.Unequal)
+          || part.argSize() != 2 || part.isFree(variable)) {
+        return F.NIL;
+      }
+      IAST variables = new VariablesSet(part).getVarList();
+      if (variables.argSize() != 1 || !variables.arg1().equals(variable)) {
+        return F.NIL;
+      }
+      transcendental = transcendental || !isRationalFunctionOf(part.first(), variable)
+          || !isRationalFunctionOf(part.second(), variable);
+    }
+    if (!transcendental) {
+      return F.NIL;
+    }
+    IAST result = F.NIL;
+    for (IExpr part : junction) {
+      engine.checkTimeLimit();
+      IExpr reduced = reduceRecursive(part, variable, S.Reals, options, engine);
+      if (!reduced.isFree(S.Reduce, true)) {
+        return F.NIL;
+      }
+      IAST intervals = solvedFormToIntervals(reduced, variable);
+      if (intervals.isNIL() || !intervals.isFree(x -> x.isAST(S.C), false)) {
+        return F.NIL;
+      }
+      if (result.isNIL()) {
+        result = intervals;
+      } else {
+        result = junction.isAnd() ? IntervalDataSym.intersection(result, intervals, engine, true)
+            : IntervalDataSym.union(result, intervals, engine);
+      }
+      if (result.isNIL()) {
+        return F.NIL;
+      }
+    }
+    IExpr solution = intervalsToExpr(result, variable, engine);
+    return solution.isAST(S.Element) ? S.True : solution;
   }
 
   /** Whether the expression is built from the variable and constants by integer powers. */
@@ -3110,7 +3163,7 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       domain.append(F.Greater(f.first(), F.C0));
       return collectMonotoneDomain(f.first(), variable, domain);
     }
-    if (f.isAST(S.ArcTan, 2)) {
+    if (f.isAST1() && f.isFunctionID(ID.ArcTan, ID.ArcSinh, ID.Cosh, ID.Sinh, ID.Tanh, ID.Sech)) {
       return collectMonotoneDomain(f.first(), variable, domain);
     }
     return false;
@@ -5673,8 +5726,11 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
       return finite || head == S.Less || head == S.Greater ? S.False : F.NIL;
     }
     if (reals) {
-      if (lhs.isPolynomial(variables) && lhs.isFree(x -> x.isNumber() && !x.isReal(), true)
-          && new VariablesSet(lhs).getVarList().forAll(v -> variables.exists(v::equals))) {
+      if (!new VariablesSet(lhs).getVarList().forAll(v -> variables.exists(v::equals))) {
+        // the domain gives no conditions on the parameters
+        return F.NIL;
+      }
+      if (lhs.isPolynomial(variables) && lhs.isFree(x -> x.isNumber() && !x.isReal(), true)) {
         return S.True;
       }
       IExpr domain = engine.evalQuiet(F.FunctionDomain(lhs, variables));
@@ -6771,12 +6827,19 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         }
       }
 
-      if (expr.isComparatorFunction() && !expr.isAST(S.Unequal)
-          && (domain == S.Reals || (domain == S.Complexes && !expr.isEqual()))) {
+      if ((expr.isComparatorFunction() || expr.isAST(S.Unequal, 3)) && (domain == S.Reals
+          || (domain == S.Complexes && !expr.isEqual() && !expr.isAST(S.Unequal)))) {
         // a strictly monotone function with a root found exactly, e.g. `Log(x)<1-x`
         IExpr byRoot = reduceMonotoneByRoot(expr, variable, solveOptions, engine);
         if (byRoot.isPresent()) {
           return domain == S.Reals && byRoot.isAST(S.Element) ? S.True : byRoot;
+        }
+      }
+
+      if (domain == S.Reals && (expr.isAnd() || expr.isOr())) {
+        IExpr parts = reduceTranscendentalParts((IAST) expr, variable, solveOptions, engine);
+        if (parts.isPresent()) {
+          return parts;
         }
       }
 

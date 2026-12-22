@@ -249,6 +249,9 @@ public class EllipticIntegrals {
       if (y.isZero()) {
         return F.CComplexInfinity;
       }
+      if (x.isDirectedInfinity() != y.isDirectedInfinity()) {
+        return F.C0;
+      }
 
       if (engine.isNumericMode()) {
         if (engine.isArbitraryMode()) {

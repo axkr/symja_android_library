@@ -1862,7 +1862,7 @@ public class WljsRegressionTest extends ExprEvaluatorTestCase {
             + "{Head[f], Abs[f[1.1, 0.7] - Sin[1.1] Cos[0.7]] < 10^-3, Abs[f[2, 2] - Sin[2] Cos[2]] < 10^-12}", //
         "{InterpolatingFunction,True,True}");
     check("g = ListInterpolation[{1, 4, 9, 16, 25, 36}]; {g[2], Abs[g[2.5] - 6.25] < 10^-9}", //
-        "{4.0,True}");
+        "{4,True}");
     check("ToString[ListInterpolation[Table[i + j, {i, 5}, {j, 5}]]]", //
         "InterpolatingFunction({{1.0,5.0},{1.0,5.0}},<>)");
   }

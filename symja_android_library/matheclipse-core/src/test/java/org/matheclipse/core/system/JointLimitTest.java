@@ -1,0 +1,58 @@
+package org.matheclipse.core.system;
+
+import org.junit.jupiter.api.Test;
+
+/** Limits in several variables taken together and limits over residue classes. */
+public class JointLimitTest extends ExprEvaluatorTestCase {
+  @Test
+  public void testValueOfContinuousFunction() {
+    check("Limit(x*y+Cos(x), {x,y}->{0,3})", //
+        "1");
+    check("Limit((x+y)/(1+x^2), {x,y}->{1,1})", //
+        "1");
+  }
+
+  @Test
+  public void testNoLimit() {
+    check("Limit(x*y/(x^2+2*y^2), {x,y}->{0,0})", //
+        "Indeterminate");
+    check("Limit((x^2-y^2)/(x^2+y^2), {x,y}->{0,0})", //
+        "Indeterminate");
+    check("Limit(x^2*y/(x^4+y^2), {x,y}->{0,0})", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testRemovableSingularity() {
+    check("Limit(x^2*y^2/(x^2+3*y^2), {x,y}->{0,0})", //
+        "0");
+    check("Limit(Sin(x*y)/(x*y), {x,y}->{0,0})", //
+        "1");
+    check("Limit((x^3+y^3)/(x^2+y^2), {x,y}->{0,0})", //
+        "0");
+    check("Limit(((x-1)^2*(y+2))/((x-1)^2+(y+2)^2), {x,y}->{1,-2})", //
+        "0");
+  }
+
+  @Test
+  public void testInfinite() {
+    check("Limit(1/(x^2+5*y^2), {x,y}->{0,0})", //
+        "Infinity");
+  }
+
+  @Test
+  public void testThreeVariables() {
+    check("Limit(x*y*z/(x^2+y^2+z^2), {x,y,z}->{0,0,0})", //
+        "0");
+  }
+
+  @Test
+  public void testResidueClasses() {
+    check("DiscreteLimit(Mod(3*n,5), n->Infinity)", //
+        "Indeterminate");
+    check("DiscreteLimit(Sin(Pi*n), n->Infinity)", //
+        "0");
+    check("DiscreteLimit((-1)^n, n->Infinity)", //
+        "Indeterminate");
+  }
+}

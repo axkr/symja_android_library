@@ -18,6 +18,7 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.MutableInt;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
 import org.matheclipse.core.interfaces.IAST;
@@ -1544,6 +1545,16 @@ public final class Combinatoric {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
+      if (ast.isAST1() && ast.arg1().isList()) {
+        dense = SparseArrayExpr.withDenseArguments((IAST) ast.arg1());
+        if (dense.isPresent()) {
+          return F.unaryAST1(S.Tuples, dense);
+        }
+      }
       IExpr arg1 = ast.arg1();
       if (ast.isAST2() && ast.arg2().isNumber() && !ast.arg2().isInteger()) {
         // Single or list of non-negative machine-sized integers expected at position `1` of `2`.

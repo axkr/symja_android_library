@@ -1,5 +1,6 @@
 package org.matheclipse.core.builtin;
 
+import java.util.Arrays;
 import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.ArrayRealVector;
 import org.hipparchus.linear.QRDecomposition;
@@ -8,12 +9,14 @@ import org.hipparchus.linear.SingularValueDecomposition;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.external.fastutil.ints.IntList;
 
 /**
  * Matrices built from data and geometric transformation matrices: <code>BlockDiagonalMatrix</code>,
@@ -217,102 +220,116 @@ public final class MatrixConstructionFunctions {
   }
 
   /**
-   * <code>SymmetrizedArray({pos1 -> v1, ...}, dims, sym)</code> - the array of dimensions
-   * <code>dims</code> whose entries follow from the given ones by the symmetry
-   * <code>Symmetric({slots})</code> or <code>Antisymmetric({slots})</code>: every permutation of the
-   * indices in the slots gives the same entry, times the sign of the permutation for
-   * <code>Antisymmetric</code>.
+   * <code>SymmetrizedArray(data, dims, sym)</code> - the dense array of dimensions
+   * <code>dims</code> with the slot symmetry <code>sym</code>. <code>data</code> is a list of rules
+   * <code>position -> value</code>, whose positions can be patterns, or an array. A given value
+   * stands for all positions which the symmetry relates to its position; the mean value is taken if
+   * there is more than one.
    */
   private static final class SymmetrizedArray extends AbstractFunctionEvaluator {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (!ast.isAST3() || !ast.arg1().isListOfRules(false) || ast.arg2().isVector() < 1) {
-        return F.NIL;
+      IExpr data = ast.arg1().normal(false);
+      if (data.isRule()) {
+        data = F.list(data);
       }
-      IAST dimsList = (IAST) ast.arg2().normal(false);
-      int rank = dimsList.argSize();
-      int[] dims = new int[rank];
-      for (int i = 0; i < rank; i++) {
-        dims[i] = dimsList.get(i + 1).toIntDefault();
-        if (dims[i] <= 0) {
+      boolean rules = data.isListOfRules(false) || (data.isEmptyList() && ast.argSize() > 1);
+      if (!rules && !data.isList()) {
+        // a scalar has no slots
+        return data.isAST(S.SparseArray) ? F.NIL : data;
+      }
+      int[] dims;
+      if (ast.isAST1() || ast.arg2() == S.Automatic) {
+        dims = rules ? dimensionsOfRules((IAST) data) : dimensionsOfArray((IAST) data);
+        if (dims == null) {
           return F.NIL;
         }
-      }
-      IExpr symmetry = ast.arg3();
-      boolean antisymmetric = symmetry.isAST(S.Antisymmetric, 2);
-      if (!antisymmetric && !symmetry.isAST(S.Symmetric, 2)) {
-        return F.NIL;
-      }
-      int[] slots;
-      if (symmetry.first() == S.All) {
-        slots = new int[rank];
-        for (int i = 0; i < rank; i++) {
-          slots[i] = i;
+        if (dims[dims.length - 1] == 0) {
+          return data;
         }
-      } else if (symmetry.first().isList()) {
-        IAST slotList = (IAST) symmetry.first();
-        slots = new int[slotList.argSize()];
-        for (int i = 0; i < slots.length; i++) {
-          slots[i] = slotList.get(i + 1).toIntDefault() - 1;
-          if (slots[i] < 0 || slots[i] >= rank || dims[slots[i]] != dims[slots[0]]) {
-            return F.NIL;
-          }
+      } else if (ast.arg2().isInteger()) {
+        int n = ast.arg2().toIntDefault();
+        if (n < 1 || n > MAX_RANK) {
+          return F.NIL;
         }
+        dims = new int[n];
+        Arrays.fill(dims, n);
       } else {
+        dims = positiveIntegers(ast.arg2());
+        if (dims == null) {
+          return F.NIL;
+        }
+      }
+      SlotSymmetryProjection projection =
+          SlotSymmetryProjection.of(dims, ast.isAST3() ? ast.arg3() : F.CEmptyList);
+      if (projection == null
+          || !(rules ? putRules((IAST) data, projection, engine) : projection.putArray(data))) {
         return F.NIL;
       }
-      long size = 1;
-      for (int d : dims) {
-        size *= d;
-        if (size > 1_000_000L) {
-          return F.NIL;
-        }
-      }
-      IExpr[] entries = new IExpr[(int) size];
-      java.util.Arrays.fill(entries, F.C0);
-      for (IExpr rule : (IAST) ast.arg1()) {
+      return projection.dense(engine);
+    }
+
+    private static final int MAX_RANK = 8;
+
+    private static boolean putRules(IAST rules, SlotSymmetryProjection projection,
+        EvalEngine engine) {
+      for (IExpr rule : rules) {
         IExpr position = rule.first();
-        if (position.isVector() != rank) {
-          return F.NIL;
-        }
-        int[] index = new int[rank];
-        for (int i = 0; i < rank; i++) {
-          index[i] = position.getAt(i + 1).toIntDefault() - 1;
-          if (index[i] < 0 || index[i] >= dims[i]) {
-            return F.NIL;
+        if (position.isFreeOfPatterns()) {
+          if (!projection.put(position, rule.second())) {
+            return false;
+          }
+        } else {
+          for (int i = 0; i < projection.size(); i++) {
+            engine.checkTimeLimit();
+            IExpr value = projection.position(i).replaceAll((IAST) rule);
+            if (value.isPresent()) {
+              projection.put(i, engine.evaluate(value));
+            }
           }
         }
-        IExpr value = rule.second();
-        permute(slots, 0, index, 1, value, antisymmetric, dims, entries, engine);
       }
-      return engine.evaluate(F.ArrayReshape(F.List(entries), F.List(dims)));
+      return true;
     }
 
-    /** Store <code>sign*value</code> at every permutation of the indices in the slots. */
-    private static void permute(int[] slots, int k, int[] index, int sign, IExpr value,
-        boolean antisymmetric, int[] dims, IExpr[] entries, EvalEngine engine) {
-      if (k == slots.length) {
-        int offset = 0;
-        for (int i = 0; i < dims.length; i++) {
-          offset = offset * dims[i] + index[i];
+    private static int[] positiveIntegers(IExpr list) {
+      if (list.isVector() < 1) {
+        return null;
+      }
+      IAST vector = (IAST) list.normal(false);
+      int[] result = new int[vector.argSize()];
+      for (int i = 0; i < result.length; i++) {
+        result[i] = vector.get(i + 1).toIntDefault();
+        if (result[i] <= 0) {
+          return null;
         }
-        entries[offset] = antisymmetric && sign < 0 ? engine.evaluate(F.Negate(value)) : value;
-        return;
       }
-      engine.checkTimeLimit();
-      for (int i = k; i < slots.length; i++) {
-        swap(index, slots[k], slots[i]);
-        permute(slots, k + 1, index, i == k ? sign : -sign, value, antisymmetric, dims, entries,
-            engine);
-        swap(index, slots[k], slots[i]);
-      }
+      return result;
     }
 
-    private static void swap(int[] index, int a, int b) {
-      int temp = index[a];
-      index[a] = index[b];
-      index[b] = temp;
+    /** The largest index in every slot of the positions or <code>null</code>. */
+    private static int[] dimensionsOfRules(IAST rules) {
+      int[] dims = null;
+      for (IExpr rule : rules) {
+        int[] position = positiveIntegers(rule.first());
+        if (position == null || (dims != null && dims.length != position.length)) {
+          return null;
+        }
+        if (dims == null) {
+          dims = position;
+        } else {
+          for (int k = 0; k < dims.length; k++) {
+            dims[k] = Math.max(dims[k], position[k]);
+          }
+        }
+      }
+      return dims;
+    }
+
+    private static int[] dimensionsOfArray(IAST array) {
+      IntList dims = LinearAlgebraUtil.dimensions(array);
+      return dims.isEmpty() ? null : dims.toIntArray();
     }
 
     @Override

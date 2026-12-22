@@ -5959,12 +5959,23 @@ public final class BooleanFunctions {
     return new DNFFactorization();
   }
 
+  /** The names of forms which are accepted in lower case too. */
+  private static final java.util.Set<String> UPPER_CASE_FORMS =
+      java.util.Set.of("DNF", "SOP", "CNF", "POS", "ANF", "NAND", "NOR", "AND", "OR", "ITE", "BDT");
+
   public static @AllowNIL IExpr booleanConvert(final IAST ast, EvalEngine engine) throws ValidateException {
     IExpr arg1 = ast.arg1();
     boolean isFunction = false;
     if (arg1.isAST(S.Function, 2)) {
       arg1 = arg1.first();
       isFunction = true;
+    }
+    if (ast.isAST2() && ast.arg2().isString()) {
+      final String form = ast.arg2().toString();
+      final String upperCase = form.toUpperCase(java.util.Locale.ROOT);
+      if (!form.equals(upperCase) && UPPER_CASE_FORMS.contains(upperCase)) {
+        return booleanConvert(ast.setAtCopy(2, F.stringx(upperCase)), engine);
+      }
     }
     final String method = ast.isAST2() && ast.arg2().isString() ? ast.arg2().toString() : "";
     if (DECISION_TREE_FORMS.contains(method)) {

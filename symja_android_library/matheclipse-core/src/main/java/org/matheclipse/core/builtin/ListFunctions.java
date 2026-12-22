@@ -3267,6 +3267,10 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       // a Dataset gives a Dataset back - see IASTDataset#onDatasetRows
       IExpr onRows = IASTDataset.onDatasetRows(ast, engine);
       if (onRows.isPresent()) {
@@ -3310,6 +3314,10 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       if (ast.isAST2()) {
         if (ast.arg1().isASTOrAssociation()) {
           IExpr test = ast.arg2();
@@ -3482,6 +3490,11 @@ public final class ListFunctions {
       IExpr test = S.SameQ;
       if (ast.isAST2()) {
         test = ast.arg2();
+      }
+      if (ast.arg1().isAssociation()) {
+        // the values are tested
+        IAssociation association = (IAssociation) ast.arg1();
+        return ast.setAtCopy(1, F.mapRange(1, association.size(), i -> association.getValue(i)));
       }
       if (ast.arg1().isAtom()) {
         // Nonatomic expression expected at position `1` in `2`.
@@ -5345,22 +5358,27 @@ public final class ListFunctions {
      * Join the lists <code>arrays</code> at the given level: the elements at the positions of the
      * levels above have to be joined.
      *
-     * @return {@link F#NIL} if the lists have different lengths above the level
+     * @return {@link F#NIL} if the lists have different heads above the level
      */
     private static @AllowNIL IExpr joinAtLevel(IAST arrays, int level, EvalEngine engine) {
       if (level == 1) {
         return engine.evaluate(arrays.setAtCopy(0, S.Join));
       }
       IExpr first = arrays.arg1();
-      if (!first.isAST() || !arrays.forAll(
-          x -> x.isAST() && x.argSize() == first.argSize() && x.head().equals(first.head()))) {
+      if (!arrays.forAll(x -> x.isAST() && !x.isAssociation() && x.head().equals(first.head()))) {
         return F.NIL;
       }
-      IASTAppendable result = F.ast(first.head(), first.argSize());
-      for (int i = 1; i < first.size(); i++) {
+      int argSize = 0;
+      for (IExpr array : arrays) {
+        argSize = Math.max(argSize, array.argSize());
+      }
+      IASTAppendable result = F.ast(first.head(), argSize);
+      for (int i = 1; i <= argSize; i++) {
         final int position = i;
-        IExpr joined =
-            joinAtLevel(F.mapList(arrays, x -> ((IAST) x).get(position)), level - 1, engine);
+        // a shorter array has no element to join at the last positions
+        IExpr joined = joinAtLevel(
+            arrays.select(x -> position < x.size()).map(x -> ((IAST) x).get(position), 1),
+            level - 1, engine);
         if (joined.isNIL()) {
           return F.NIL;
         }
@@ -5377,7 +5395,7 @@ public final class ListFunctions {
       IAST arrays = ast.most();
       boolean sparse = arrays.forAll(x -> x.isSparseArray() && ((ISparseArray) x).getDefaultValue()
           .equals(((ISparseArray) ast.arg1()).getDefaultValue()));
-      IExpr joined = joinAtLevel(F.mapList(arrays, x -> x.normal(false)), level, engine);
+      IExpr joined = joinAtLevel(F.mapList(arrays, x -> x.isSparseArray() ? x.normal(false) : x), level, engine);
       if (joined.isNIL()) {
         // incompatible elements in `1` cannot be joined.
         return Errors.printMessage(ast.topHead(), "incpt", F.list(ast), engine);
@@ -5747,6 +5765,10 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
       if (arg1.isASTOrAssociation()) {
@@ -6141,6 +6163,10 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] option, EvalEngine engine,
         IAST originalAST) {
+      IAST dense = SparseArrayExpr.withDenseArguments(originalAST);
+      if (dense.isPresent()) {
+        return dense;
+      }
       if (ast.headID() != ID.Nearest) {
         // Nearest(data, options) is a NearestFunction, which is applied to the point
         return F.NIL;
@@ -7426,7 +7452,8 @@ public final class ListFunctions {
             F.List("argument " + ast.arg1() + " is greater than Javas Integer.MAX_VALUE-3."));
       }
       if (ast.isAST3()) {
-        if (F.isExactZero(ast.arg3())) {
+        if (F.isExactZero(ast.arg3())
+            && !(ast.arg1().isNumber() && ast.arg1().equals(ast.arg2()))) {
           // Range specification in `1` does not have appropriate bounds.
           // A step of 0 never advances; saying so beats leaking the 1/0 that computing the number
           // of steps would produce.
@@ -9640,6 +9667,10 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       // a Dataset walks as rows, not as a structure - see IASTDataset#normalizeDataset
       final IExpr tallyArg1 = IASTDataset.normalizeDataset(ast.arg1());
       if (!tallyArg1.isListOrAssociation()) {
@@ -10420,6 +10451,10 @@ public final class ListFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       IExpr arg1 = ast.arg1();
       IExpr arg2 = ast.arg2();
       if (arg1.isASTOrAssociation()) {

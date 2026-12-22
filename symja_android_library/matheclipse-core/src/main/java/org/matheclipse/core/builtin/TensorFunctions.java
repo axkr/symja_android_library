@@ -82,6 +82,7 @@ public class TensorFunctions {
       S.TensorDimensions.setEvaluator(new TensorDimensions());
       S.TensorRank.setEvaluator(new TensorRank());
       S.TensorSymmetry.setEvaluator(new TensorSymmetry());
+      S.TensorWedge.setEvaluator(new TensorWedge());
 
       S.AffineTransform.setEvaluator(new AffineTransform());
       S.GeometricTransformation.setEvaluator(new GeometricTransformation());
@@ -2057,6 +2058,63 @@ public class TensorFunctions {
     }
   }
 
+
+  /**
+   * <code>TensorWedge(t1, t2, ...)</code> - the antisymmetrized tensor product of arrays whose slots
+   * all have the same dimension, times the multinomial coefficient of the ranks.
+   */
+  private static class TensorWedge extends AbstractEvaluator {
+
+    @Override
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      int rank = 0;
+      int dim = -1;
+      IInteger factor = F.C1;
+      for (int i = 1; i < ast.size(); i++) {
+        IExpr arg = ast.get(i).normal(false);
+        if (arg.isNumber()) {
+          continue;
+        }
+        if (!arg.isList()) {
+          return F.NIL;
+        }
+        IntList dims = LinearAlgebraUtil.dimensions((IAST) arg);
+        if (dims.isEmpty()) {
+          return F.NIL;
+        }
+        for (int k = 0; k < dims.size(); k++) {
+          if (dim < 0) {
+            dim = dims.getInt(k);
+          }
+          if (dims.getInt(k) != dim) {
+            return F.NIL;
+          }
+        }
+        rank += dims.size();
+        factor = factor.multiply(AbstractIntegerSym.binomial(rank, dims.size()));
+      }
+      if (rank == 0 || dim < 1) {
+        return F.NIL;
+      }
+      int[] dimensions = new int[rank];
+      Arrays.fill(dimensions, dim);
+      SlotSymmetryProjection projection =
+          SlotSymmetryProjection.of(dimensions, F.unaryAST1(S.Antisymmetric, S.All));
+      if (projection == null) {
+        return F.NIL;
+      }
+      IExpr product = ast.isAST1() ? ast.arg1() : engine.evaluate(ast.apply(S.TensorProduct));
+      if (!projection.putArray(product.normal(false))) {
+        return F.NIL;
+      }
+      return engine.evaluate(F.Times(factor, projection.dense(engine)));
+    }
+
+    @Override
+    public int[] expectedArgSize(IAST ast) {
+      return ARGS_1_INFINITY;
+    }
+  }
 
   private static class TensorSymmetry extends AbstractEvaluator {
 

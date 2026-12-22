@@ -41,6 +41,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -1106,6 +1107,10 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       if (BinLists.isNonPositiveStep(ast, engine)) {
         return F.NIL;
       }
@@ -4032,7 +4037,9 @@ public class StatisticsFunctions {
           LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
       if (dimensions.size() > 0) {
         // Rectangular array of real numbers is expected at position `1` in `2`.
-        if (!isRealOrQuantityData(arg1)
+        final boolean dates = arg1.isListOrAssociation() && arg1.argSize() > 0
+            && ((IAST) arg1).forAll(x -> x.isDateOrTimeObject());
+        if ((!dates && !isRealOrQuantityData(arg1))
             || (dimensions.size() == 1 && arg1.isList() && ((IAST) arg1).exists(x -> x.isList()))) {
           // a ragged array like {{1,2},3} has the dimensions of a vector
           return Errors.printMessage(S.Median, "rectn", F.List(F.C1, F.Median(arg1)), engine);
@@ -4078,9 +4085,13 @@ public class StatisticsFunctions {
       return F.NIL;
     }
 
-    private static IExpr medianList(final IAST list) {
+    private static @AllowNIL IExpr medianList(final IAST list) {
       final IAST sortedList = EvalAttributes.copySortLess(list);
       int size = sortedList.size();
+      if ((size & 1) == 1 && list.forAll(x -> x.isDateOrTimeObject())) {
+        // dates have no sum
+        return F.NIL;
+      }
       if ((size & 0x00000001) == 0x00000001) {
         // odd number of elements
         size = size / 2;
@@ -5878,6 +5889,10 @@ public class StatisticsFunctions {
 
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      IAST dense = SparseArrayExpr.withDenseArguments(ast);
+      if (dense.isPresent()) {
+        return dense;
+      }
       IExpr x = ast.arg1();
       if (ast.size() == 2 && x.isList()) {
         IExpr min = S.Min.of(engine, x);

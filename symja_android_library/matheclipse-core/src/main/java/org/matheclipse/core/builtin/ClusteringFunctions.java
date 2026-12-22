@@ -231,10 +231,13 @@ public class ClusteringFunctions {
     @Override
     public IExpr distance(IExpr a, IExpr b, EvalEngine engine) {
       IExpr denominator = engine.evaluate(F.Plus(F.Abs(a), F.Abs(b)));
+      IExpr numerator = F.Abs(F.Subtract(a, b));
       if (denominator.isList() && ((IAST) denominator).exists(x -> x.isZero())) {
-        return F.C0;
+        // both elements are zero: this position contributes nothing
+        IAST summands = ((IAST) denominator).map(x -> x.isZero() ? F.C1 : x);
+        return F.Total(F.Divide(numerator, summands));
       }
-      return F.Total(F.Divide(F.Abs(F.Subtract(a, b)), denominator));
+      return F.Total(F.Divide(numerator, denominator));
     }
 
     /**

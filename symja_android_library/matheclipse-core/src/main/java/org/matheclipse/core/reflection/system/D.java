@@ -22,6 +22,7 @@ import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
 import org.matheclipse.core.generic.BinaryBindIth1st;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -538,6 +539,15 @@ public class D extends AbstractFunctionOptionEvaluator {
         IAST list = (IAST) fx;
         // thread over first list
         return list.mapThreadEvaled(engine, F.ListAlloc(list.size()), ast, 1);
+      }
+
+      if (fx.isSparseArray()) {
+        if (x.isList() && x.first().isList()) {
+          // the gradient adds a dimension
+          return F.D(fx.normal(false), x);
+        }
+        final IExpr variable = x;
+        return ((SparseArrayExpr) fx).map(element -> engine.evaluate(F.D(element, variable)));
       }
 
       if (fx.isAST(S.Indexed, 3) && !fx.first().isList() && isDerivativeVariable(x)

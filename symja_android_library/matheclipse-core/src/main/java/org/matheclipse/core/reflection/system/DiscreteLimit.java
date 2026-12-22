@@ -3,6 +3,7 @@ package org.matheclipse.core.reflection.system;
 import java.util.ArrayList;
 import java.util.List;
 import org.matheclipse.core.eval.Errors;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -190,6 +191,11 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       return oscillating;
     }
 
+    IExpr periodic = residueClassLimit(sequence, variable, limitPoint, engine);
+    if (periodic.isPresent()) {
+      return periodic;
+    }
+
     IExpr result = engine.evaluate(F.Limit(sequence, F.Rule(variable, limitPoint)));
     if (result.isNIL() || !result.isFree(S.Limit, true)) {
       // an unevaluated Limit(...) in the result means "not resolved" - leave the whole
@@ -197,6 +203,54 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       return F.NIL;
     }
     return result;
+  }
+
+  /**
+   * The limit of a sequence with <code>Mod(a*n+b, m)</code>: on every residue class of
+   * <code>n</code> these are constant. The sequence has a limit if all classes have the same.
+   *
+   * @return {@link F#NIL} if there is no such <code>Mod</code> or a limit isn't found
+   */
+  private static @AllowNIL IExpr residueClassLimit(IExpr sequence, ISymbol variable,
+      IExpr limitPoint, EvalEngine engine) {
+    final IInteger[] period = {F.C1};
+    sequence.has(x -> {
+      if (isModOfLinear(x, variable, engine)) {
+        period[0] = period[0].lcm(((IInteger) x.second()).abs());
+      }
+      return false;
+    }, false);
+    final int classes = period[0].toIntDefault();
+    if (classes <= 1 || classes > MAX_RESIDUE_CLASSES) {
+      return F.NIL;
+    }
+    IExpr result = F.NIL;
+    for (int r = 0; r < classes; r++) {
+      final IExpr residue = F.ZZ(r);
+      IExpr onClass = F.subst(sequence,
+          x -> isModOfLinear(x, variable, engine) ? F.subst(x, variable, residue) : F.NIL);
+      IExpr limit = engine.evaluate(F.Limit(onClass, F.Rule(variable, limitPoint)));
+      if (!limit.isFree(S.Limit, true)) {
+        return F.NIL;
+      }
+      if (result.isPresent() && !result.equals(limit)) {
+        return S.Indeterminate;
+      }
+      result = limit;
+    }
+    return result;
+  }
+
+  private static final int MAX_RESIDUE_CLASSES = 60;
+
+  /** Whether <code>expr</code> is <code>Mod(a*n+b, m)</code> with integers and a positive m. */
+  private static boolean isModOfLinear(IExpr expr, ISymbol variable, EvalEngine engine) {
+    if (!expr.isAST(S.Mod, 3) || !expr.second().isInteger() || !expr.second().isPositive()
+        || expr.first().isFree(variable, true)) {
+      return false;
+    }
+    return engine.evaluate(F.D(expr.first(), variable)).isInteger()
+        && engine.evaluate(F.subst(expr.first(), variable, F.C0)).isInteger();
   }
 
   /**

@@ -3914,7 +3914,8 @@ public final class NumberTheory {
           if (!arg1.isRational()) {
             return F.NIL;
           }
-          if (kSpec == S.All || kSpec.isInfinity()) {
+          if (kSpec == S.All || kSpec == S.Automatic || kSpec.isInfinity() || arg1.isZero()
+              || arg1.isOne()) {
             return ((IRational) arg1).factorInteger();
           }
           int k = kSpec.toIntDefault();

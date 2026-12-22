@@ -16,6 +16,9 @@ public class FourierSinTransform extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    if (ast.arg1().isList()) {
+      return ast.arg1().mapThread(ast, 1);
+    }
     IExpr expr = ast.arg1();
     IExpr t = ast.arg2();
     IExpr omega = ast.arg3();

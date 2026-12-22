@@ -1009,6 +1009,11 @@ public class SequenceFunctions {
         // no element, no position
         return F.CEmptyList;
       }
+      if (list.argSize() == 1 && count != 0) {
+        // the only element needs no comparison
+        return ast.argSize() >= 2 && ast.arg2() != S.Automatic ? F.list(F.list(F.C1))
+            : F.list(F.C1);
+      }
       IExpr orderFunction = ast.isAST3() ? ast.arg3() : F.NIL;
       if (orderFunction.isNIL() && !list.forAll(x -> !Double.isNaN(x.evalfNaN()))) {
         // Input `1` is not a real-valued vector.

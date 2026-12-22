@@ -147,9 +147,20 @@ public abstract class AbstractIntegerSym implements IInteger, Externalizable {
         }
       }
 
+      // Binomial(n, k) = Binomial(n, n-k)
+      final IInteger nMinusK = n.subtract(k);
+      final IInteger min = k.compareTo(nMinusK) <= 0 ? k : nMinusK;
+      // Binomial(n, k) >= (n/k)^k
+      final double bits = min.isZero() ? 0.0
+          : min.doubleValue() * Math.max(1.0, (n.bitLength() - min.bitLength() - 1));
+      if (bits >= Config.MAX_BIT_LENGTH) {
+        BigIntegerLimitExceeded.throwIt(bits >= Long.MAX_VALUE ? Long.MAX_VALUE : (long) bits);
+      }
+      final EvalEngine engine = EvalEngine.get();
       IInteger bin = F.C1;
       IInteger i = F.C1;
-      while (!(i.compareTo(k) > 0)) {
+      while (!(i.compareTo(min) > 0)) {
+        engine.checkTimeLimit();
         bin = bin.multiply(n.subtract(i).add(F.C1)).div(i);
         i = i.add(F.C1);
       }
