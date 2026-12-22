@@ -121,4 +121,26 @@ public class RadicalDerivativeTest extends ExprEvaluatorTestCase {
     check("f=1/Root(#^3+4*#-x&,1)^2; Chop(N(Integrate(f,{x,1,3}))-NIntegrate(f,{x,1,3}),10^-8)", //
         "0");
   }
+
+  @Test
+  public void testHigherDerivativeWithInexactFactor() {
+    check("{D(2.4*z,{x,2}),D(3.5*x^2,{x,3})}", //
+        "{0,0}");
+    check("{D(3.5*a,{x,0}),D(3.5*a*x^3,{x,2})}", //
+        "{3.5*a,21.0*a*x}");
+  }
+
+  @Test
+  public void testDerivativeOfInequality() {
+    check("{D(x^2>3,x),D(x!=5,x),D(1<x<3,{x,2})}", //
+        "{D(x^2>3,x),D(x!=5,x),D(1<x<3,{x,2})}");
+    check("D(x^2==3*x,x)", //
+        "2*x==3");
+  }
+
+  @Test
+  public void testDerivativeOfOrderZeroOfInequality() {
+    check("{D(x>2,{x,0}),D(x^2<=y,{x,0}),D(x>2,{x,1})}", //
+        "{x>2,x^2<=y,D(x>2,{x,1})}");
+  }
 }

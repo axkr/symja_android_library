@@ -3755,10 +3755,11 @@ public final class NumberTheory {
       IExpr arg1 = ast.arg1();
       long n = arg1.toLongDefault();
       if (F.isPresent(n)) {
-        long nAbs = n < 0 ? -n : n;
+        // the product has a factor for every second number up to Abs(n)
+        final long factors = Math.abs(n / 2);
         final int iterationLimit = engine.getIterationLimit();
-        if (iterationLimit >= 0 && iterationLimit < nAbs) {
-          IterationLimitExceeded.throwIt(nAbs, F.Factorial2(F.ZZ(n)));
+        if (iterationLimit >= 0 && iterationLimit < factors) {
+          IterationLimitExceeded.throwIt(factors, F.Factorial2(F.ZZ(n)));
         }
         return factorial2(n);
       }

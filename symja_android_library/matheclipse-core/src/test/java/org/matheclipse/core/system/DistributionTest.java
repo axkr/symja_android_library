@@ -2878,4 +2878,84 @@ public class DistributionTest extends ExprEvaluatorTestCase {
         + "{ExponentialDistribution(1), PoissonDistribution(2)}))), Expectation)", //
         "False");
   }
+
+  @Test
+  public void testMachineValuesOutsideSupport() {
+    check("CDF(NakagamiDistribution(2.5,3.0),-1.0)", //
+        "0.0");
+    check("SurvivalFunction(NakagamiDistribution(2.5,3.0),-7/2)", //
+        "1.0");
+    check("PDF(FRatioDistribution(3.5,6.5),-1.0)", //
+        "0.0");
+    check("PDF(FRatioDistribution(3.5,6.5),0.0)", //
+        "0.0");
+  }
+
+  @Test
+  public void testCDFAtInfinity() {
+    check("{CDF(StudentTDistribution(3),Infinity),CDF(StudentTDistribution(1,2,3),-Infinity)}", //
+        "{1,0}");
+    check("{CDF(PoissonDistribution(3),Infinity),CDF(FRatioDistribution(2,3),Infinity)}", //
+        "{1,1}");
+    check("SurvivalFunction(StudentTDistribution(4),Infinity)", //
+        "0");
+  }
+
+  @Test
+  public void testMedianFromQuantile() {
+    check("Median(MaxwellDistribution(3))", //
+        "3*Sqrt(2*InverseGammaRegularized(3/2,1/2))");
+    check("Median(BetaPrimeDistribution(2,3))", //
+        "InverseBetaRegularized(1/2,2,3)/InverseBetaRegularized(1/2,3,2)");
+  }
+
+  @Test
+  public void testBetaPrimeFourParameterVariance() {
+    check("Variance(BetaPrimeDistribution(2,7,3,2))//N", //
+        "0.133436");
+    check("Variance(BetaPrimeDistribution(2,1,1,2))", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testStudentTVarianceMachineParameters() {
+    check("{Variance(StudentTDistribution(1.5)),Variance(StudentTDistribution(1,2.0,1.5))}", //
+        "{Indeterminate,Indeterminate}");
+    check("StandardDeviation(StudentTDistribution(1.5))", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testCDFAtInfinitySymbolicParameters() {
+    check("{CDF(NormalDistribution(m,s),Infinity),CDF(StudentTDistribution(v),-Infinity),CDF(UniformDistribution({a,b}),Infinity)}", //
+        "{1,0,1}");
+    check("CDF(MultinomialDistribution(n,{p,q}),Infinity)", //
+        "CDF(MultinomialDistribution(n,{p,q}),Infinity)");
+  }
+
+  @Test
+  public void testMoyalQuantile() {
+    check("Median(MoyalDistribution(4,3))", //
+        "4-3*Log(2*InverseErfc(1/2)^2)");
+    check("Quantile(MoyalDistribution(4,3),{0,1})", //
+        "{-Infinity,Infinity}");
+    check("Chop(CDF(MoyalDistribution(4.0,3),Quantile(MoyalDistribution(4.0,3),{0.2,0.7}))-{0.2,0.7})", //
+        "{0,0}");
+  }
+
+  @Test
+  public void testSinghMaddalaVariance() {
+    check("Variance(SinghMaddalaDistribution(3,4,2))", //
+        "3/4*Pi-Gamma(5/4)^2*Gamma(11/4)^2");
+    check("Variance(SinghMaddalaDistribution(1,3/2,1))", //
+        "Indeterminate");
+  }
+
+  @Test
+  public void testCDFAtInfinityListParameters() {
+    check("{CDF(OrderDistribution({NormalDistribution(0,1),5},2),Infinity),CDF(OrderDistribution({GammaDistribution(2,3),9},4),-Infinity)}", //
+        "{1,0}");
+    check("CDF(NegativeMultinomialDistribution(5,{1/4,1/2}),Infinity)", //
+        "CDF(NegativeMultinomialDistribution(5,{1/4,1/2}),Infinity)");
+  }
 }

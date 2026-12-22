@@ -65,7 +65,11 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
                 && reg.arg1().argSize() == 3 && ((IAST) reg.arg1()).forAll(IExpr::isList2)) {
               return triangleDistance(F.Triangle((IAST) reg.arg1()), p, engine);
             }
-            return thinDistance(reg, p, engine);
+            return RegionPrimitives.tetrahedronCorners(reg).isPresent()
+                ? tetrahedronDistance(reg, p, engine)
+                : thinDistance(reg, p, engine);
+          case ID.Tetrahedron:
+            return tetrahedronDistance(reg, p, engine);
           case ID.Interval:
             return intervalDistance(reg, p, engine);
           case ID.Annulus:
@@ -146,6 +150,21 @@ public class SignedRegionDistance extends AbstractFunctionEvaluator {
     }
     IExpr distance = engine.evaluate(F.binaryAST2(S.RegionDistance, reg, p));
     return distance.has(S.RegionDistance) ? F.NIL : distance;
+  }
+
+  /** The distance to a solid tetrahedron, negative inside. */
+  private static @AllowNIL IExpr tetrahedronDistance(IAST reg, IExpr p, EvalEngine engine) {
+    IAST corners = RegionPrimitives.tetrahedronCorners(reg);
+    if (corners.isNIL()) {
+      return F.NIL;
+    }
+    IExpr nearest = RegionNearest.tetrahedronNearest(corners, p, engine, true);
+    IExpr inside = engine.evaluate(F.RegionMember(reg, p));
+    if (nearest.isNIL() || !inside.isTrue() && !inside.isFalse()) {
+      return F.NIL;
+    }
+    IExpr distance = F.Norm(F.Subtract(p, nearest));
+    return engine.evaluate(inside.isTrue() ? F.Negate(distance) : distance);
   }
 
   /**

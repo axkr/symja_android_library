@@ -2008,4 +2008,14 @@ public class GammaBetaErfTest extends ExprEvaluatorTestCase {
     check("{GammaRegularized(3, 2, Infinity), GammaRegularized(a, z, Infinity)}", //
         "{5/E^2,GammaRegularized(a,z)}");
   }
+
+  @Test
+  public void testGammaLargeHalfInteger() {
+    check("Gamma(1/2-400)*Gamma(1/2+400)", //
+        "Pi");
+    check("Gamma(1/2-3)", //
+        "-8/15*Sqrt(Pi)");
+    check("Factorial2(575)==Product(2*j+1,{j,1,287})", //
+        "True");
+  }
 }

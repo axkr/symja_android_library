@@ -429,6 +429,11 @@ public class D extends AbstractFunctionOptionEvaluator {
     return derivativeAST;
   }
 
+  private static boolean isInequality(IExpr expr) {
+    return expr.isAST(S.Greater) || expr.isAST(S.GreaterEqual) || expr.isAST(S.Less)
+        || expr.isAST(S.LessEqual) || expr.isAST(S.Unequal) || expr.isAST(S.Inequality);
+  }
+
   @Override
   public IExpr evaluate(final IAST ast, final int argSize, final IExpr[] options,
       final EvalEngine engine, IAST originalAST) {
@@ -518,6 +523,11 @@ public class D extends AbstractFunctionOptionEvaluator {
       if (!(isDerivativeVariable(x) || x.isList())) {
         // `1` is not a valid variable.
         return Errors.printMessage(ast.topHead(), "ivar", F.list(x), engine);
+      }
+
+      if (isInequality(fx) && !fx.isFree(x.isList() ? x.first() : x, true)) {
+        // the derivative of a truth value isn't defined, only the one of order 0
+        return x.isList2() && x.second().isZero() && isDerivativeVariable(x.first()) ? fx : F.NIL;
       }
 
       if (fx.isInactiveFunction(S.Integrate) && fx.argSize() >= 2 && isDerivativeVariable(x)) {
@@ -616,7 +626,12 @@ public class D extends AbstractFunctionOptionEvaluator {
               final IExpr v = x;
               IASTAppendable[] filter = timesAST.filter(m -> m.isFree(v));
               if (filter[0].size() > 1) {
-                return F.Times(filter[0], F.D(filter[1], xList));
+                if (n > 0 && filter[1].isEmpty()) {
+                  return F.C0;
+                }
+                IExpr derivative = engine.evaluate(F.D(filter[1], xList));
+                // an inexact constant factor keeps the zero exact
+                return derivative.isZero() ? derivative : F.Times(filter[0], derivative);
               }
               int binomialArg1 = n + k - 1;
               if (binomialArg1 < 0) {

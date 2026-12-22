@@ -53,12 +53,58 @@ public class MatrixExp extends AbstractFunctionEvaluator {
   }
 
   /**
+   * The value of the function for an entry of a diagonal matrix. The numeric mode, which is switched
+   * on by an inexact number in another entry, doesn't change the constants of a symbolic one.
+   */
+  private static IExpr scalarValue(IExpr entry,
+      java.util.function.Function<IExpr, IExpr> scalarFn, EvalEngine engine) {
+    final boolean numericMode = engine.isNumericMode();
+    try {
+      engine.setNumericMode(numericMode && entry.isNumericFunction(true));
+      return engine.evaluate(scalarFn.apply(entry));
+    } finally {
+      engine.setNumericMode(numericMode);
+    }
+  }
+
+  /** Whether all entries outside of the diagonal are exactly zero. */
+  private static boolean isDiagonal(IExpr matrix, int n) {
+    if (!matrix.isList() || matrix.argSize() != n) {
+      return false;
+    }
+    for (int i = 1; i <= n; i++) {
+      IExpr row = ((IAST) matrix).get(i);
+      if (!row.isList() || row.argSize() != n) {
+        return false;
+      }
+      for (int j = 1; j <= n; j++) {
+        if (i != j && !F.isExactZero(((IAST) row).get(j))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * Applies a scalar function f to each eigenvalue and reconstructs the matrix via diagonalization:
    * result = P * diag(f(λ₁),...,f(λₙ)) * P⁻¹
    */
   protected static IExpr applyScalarFunctionViaEigensystem(IExpr matX, int n,
       java.util.function.Function<IExpr, IExpr> scalarFn, EvalEngine engine) {
 
+    if (isDiagonal(matX, n)) {
+      final boolean inexact = !matX.isFree(x -> x.isInexactNumber(), false);
+      final IExpr zero = inexact ? F.CD0 : F.C0;
+      IASTAppendable diagonal = F.ListAlloc(n);
+      for (int i = 1; i <= n; i++) {
+        final int row = i;
+        final IExpr entry = ((IAST) ((IAST) matX).get(i)).get(i);
+        final IExpr value = scalarValue(entry, scalarFn, engine);
+        diagonal.append(F.mapRange(1, n + 1, j -> j == row ? value : zero));
+      }
+      return Convert.simplifyMatrixEntries(diagonal, engine);
+    }
     IExpr eigenSys = engine.evaluate(F.Eigensystem(matX));
     if (eigenSys.isList2()) {
       IAST eigenValues = (IAST) eigenSys.first();

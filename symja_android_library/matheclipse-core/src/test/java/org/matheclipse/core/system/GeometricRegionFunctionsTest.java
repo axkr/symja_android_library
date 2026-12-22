@@ -836,4 +836,50 @@ public class GeometricRegionFunctionsTest extends ExprEvaluatorTestCase {
     check("SignedRegionDistance(Annulus({0,0},{1,2}), {1/2,0})", //
         "1/2");
   }
+
+  @Test
+  public void testTetrahedronMemberAndDistance() {
+    check("RegionMember(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{x,y,z})", //
+        "x>=0&&y>=0&&z>=0&&x+y+z<=1");
+    check("RegionNearest(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{1,1,1})", //
+        "{1/3,1/3,1/3}");
+    check("RegionDistance(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{{1,1,1},{0,0,0}})", //
+        "{2/Sqrt(3),0}");
+    check("RegionDistance(Simplex({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{1/10,1/10,1/10})", //
+        "0");
+    check("SignedRegionDistance(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),{1/10,1/5,1/5})", //
+        "-1/10");
+    check("RegionNearest(Simplex({{0,0},{1,0},{0,1}}),{1,1})", //
+        "{1/2,1/2}");
+    check("RegionDistance(Simplex({{0,0},{1,0}}),{2,2})", //
+        "Sqrt(5)");
+    check("RegionMember(RegionUnion(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}),Ball({3,3,3},1)),{3,3,3})", //
+        "True");
+  }
+
+  @Test
+  public void testRegularTetrahedronAndUnitHexahedron() {
+    check("{RegionMember(Tetrahedron(),{0,0,0}),RegionMember(Tetrahedron(),{1,0,0})}", //
+        "{True,False}");
+    check("RegionDistance(Tetrahedron(),{0,0,3})", //
+        "Sqrt(3/2*(25-4*Sqrt(6)))/2");
+    check("RegionNearest(Tetrahedron(),{2,0,1})", //
+        "{1/6*(4-2*Sqrt(2)+Sqrt(3)),0,1/12*(8-8*Sqrt(2)+Sqrt(6))}");
+    check("SignedRegionDistance(Tetrahedron(),{0,0,0})", //
+        "-1/(2*Sqrt(6))");
+    check("{RegionDistance(Hexahedron(),{3,1/2,-1}),RegionMember(Hexahedron(),{1/2,1/3,1}),Volume(Hexahedron())}", //
+        "{Sqrt(5),True,1}");
+  }
+
+  @Test
+  public void testFlatTetrahedronMember() {
+    check("RegionMember(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{1,1,0}}),{9/10,9/10,0})", //
+        "True");
+    check("RegionMember(Simplex({{0,0,0},{1,0,0},{0,1,0},{1,1,0}}),{11/10,9/10,0})", //
+        "False");
+    check("RegionMember(Tetrahedron({{0,0,0},{1,0,0},{0,1,0},{1,1,0}}),{9/10,9/10,1})", //
+        "False");
+    check("RegionMember(Tetrahedron({{0,0,0},{1,1,1},{2,2,2},{3,3,3}}),{5/2,5/2,5/2})", //
+        "True");
+  }
 }

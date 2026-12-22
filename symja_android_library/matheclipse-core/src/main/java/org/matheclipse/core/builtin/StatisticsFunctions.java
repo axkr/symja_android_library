@@ -770,6 +770,10 @@ public class StatisticsFunctions {
               IExpr xArg = F.NIL;
               if (ast.isAST2()) {
                 xArg = ast.arg2();
+                if ((xArg.isInfinity() || xArg.isNegativeInfinity())
+                    && isValidUnivariate(evaluator, dist, engine)) {
+                  return xArg.isInfinity() ? F.C1 : F.C0;
+                }
               }
               // CPD-ON
               return evaluator.cdf(dist, xArg, engine);
@@ -782,6 +786,31 @@ public class StatisticsFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * Whether <code>dist</code> is the distribution of a single variable whose parameters aren't
+     * known to be invalid, so that its CDF has the limits 0 and 1.
+     */
+    private static boolean isValidUnivariate(ICDF evaluator, IAST dist, EvalEngine engine) {
+      if (dist.exists(x -> x.isListOfLists())) {
+        return false;
+      }
+      IExpr assumptions = evaluator.parameterAssumptions(dist);
+      if (!assumptions.isPresent() || engine.evaluate(assumptions).isFalse()) {
+        return false;
+      }
+      return !isMultivariate(dist);
+    }
+
+    /** Whether <code>expr</code> is or contains a distribution of several variables with a CDF. */
+    private static boolean isMultivariate(IExpr expr) {
+      return expr.has(x -> x.isAST(S.MultinomialDistribution)
+          || x.isAST(S.NegativeMultinomialDistribution) || x.isAST(S.MultivariatePoissonDistribution)
+          || x.isAST(S.MultivariateHypergeometricDistribution) || x.isAST(S.DirichletDistribution)
+          || x.isAST(S.BinormalDistribution) || x.isAST(S.MultinormalDistribution)
+          || x.isAST(S.MultivariateTDistribution) || x.isAST(S.ProductDistribution)
+          || x.isAST(S.WishartMatrixDistribution), true);
     }
 
     @Override
@@ -2108,7 +2137,15 @@ public class StatisticsFunctions {
             }
           }
           if (distribution.isAST() && distribution.isDistribution() && x.isSymbol()) {
-            IExpr result = polynomialExpectation(xExpr, (ISymbol) x, (IAST) distribution, engine);
+            IExpr result;
+            if (xExpr.isFree(S.FactorialPower, true)) {
+              result = polynomialExpectation(xExpr, (ISymbol) x, (IAST) distribution, engine);
+            } else {
+              result = StatisticalMomentFunctions.withExactNumbers(F.list(xExpr, distribution),
+                  StatisticalMomentFunctions.factorialOrder(xExpr),
+                  args -> factorialExpectation(args.first(), (ISymbol) x, args.second(), engine),
+                  engine);
+            }
             if (result.isPresent()) {
               return result;
             }
@@ -2256,6 +2293,17 @@ public class StatisticsFunctions {
      * @return {@link F#NIL} if a term has another structure or the distribution has no closed form
      *         for one of the required moments or generating function values
      */
+    private static @AllowNIL IExpr factorialExpectation(IExpr expr, ISymbol x, IExpr distribution,
+        EvalEngine engine) {
+      if (!distribution.isAST()) {
+        return F.NIL;
+      }
+      IExpr result = polynomialExpectation(
+          StatisticalMomentFunctions.expandFactorialPowers(expr, engine), x, (IAST) distribution,
+          engine);
+      return result.isPresent() ? engine.evaluate(F.Expand(result)) : F.NIL;
+    }
+
     private static @AllowNIL IExpr polynomialExpectation(IExpr expr, ISymbol x, IAST distribution,
         EvalEngine engine) {
       IStatistics statistics = distribution.headInstanceOf(IStatistics.class);
@@ -4016,6 +4064,12 @@ public class StatisticsFunctions {
           if (quantile.isNumber() && (!quantile.isInexactNumber()
               || arg1.has(x -> x.isInexactNumber() && x.isMachineNumber(), false))) {
             // exact parameters or parameters with more digits get no machine number
+            return quantile;
+          }
+          if (arg1.isContinuousDistribution() && quantile.isNumericFunction(true)
+              && quantile.isFree(
+                  x -> x == S.Quantile || x == S.InverseCDF || x.isInexactNumber(), true)) {
+            // the closed form of an exact quantile, not a number which was found numerically
             return quantile;
           }
         }

@@ -1964,9 +1964,10 @@ public final class Arithmetic {
             return F.NIL;
           }
           if (arg1.isNegative()) {
+            // (-2)^((n+1)/2) * Sqrt(Pi) / n!!
             n = n.negate();
-            return Times(Power(CN1, Times(C1D2, Plus(C1, n))), Power(C2, n), F.CSqrtPi,
-                Power(Factorial(n), -1), Factorial(Times(C1D2, Plus(CN1, n))));
+            return Times(Power(F.CN2, Times(C1D2, Plus(C1, n))), F.CSqrtPi,
+                Power(Factorial2(n), CN1));
           } else {
             // Sqrt(Pi) * (n-2)!! / 2^((n-1)/2)
             return Times(F.CSqrtPi, Factorial2(n.subtract(C2)),

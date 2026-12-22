@@ -78,6 +78,8 @@ public class RegionDistance extends AbstractFunctionEvaluator {
             return nearestDistance(reg, p, engine);
           }
           case ID.Polygon:
+          case ID.Simplex:
+          case ID.Tetrahedron:
             return nearestDistance(reg, p, engine);
           case ID.EmptyRegion:
             return reg.isAST1() ? F.CInfinity : F.NIL;
@@ -102,7 +104,15 @@ public class RegionDistance extends AbstractFunctionEvaluator {
   /** The distance to the point which <code>RegionNearest</code> finds. */
   private static @AllowNIL IExpr nearestDistance(IAST reg, IExpr p, EvalEngine engine) {
     IExpr nearest = engine.evaluate(F.binaryAST2(S.RegionNearest, reg, p));
-    return nearest.isList() ? engine.evaluate(F.Norm(F.Subtract(p, nearest))) : F.NIL;
+    if (!nearest.isList()) {
+      return F.NIL;
+    }
+    if (reg.isAST(S.Tetrahedron, 1) && nearest.isNumericFunction(true) && p.isNumericFunction(true)) {
+      // combine the square roots of the coordinates of the regular tetrahedron
+      return engine.evaluate(
+          F.Sqrt(F.Together(F.Expand(F.Total(F.Sqr(F.Subtract(p, nearest)))))));
+    }
+    return engine.evaluate(F.Norm(F.Subtract(p, nearest)));
   }
 
   /** The distance to a union of regions is the smallest distance to one of them. */
