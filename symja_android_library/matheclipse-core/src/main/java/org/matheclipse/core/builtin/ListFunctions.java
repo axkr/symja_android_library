@@ -8274,7 +8274,8 @@ public final class ListFunctions {
       }
 
       int maxIterations = -1;
-      if (ast.isAST3()) {
+      if (ast.isAST3() || (EvalEngine.hasBuiltinOptions()
+          && engine.getBuiltinOptions(S.ReplaceRepeated) != null)) {
         final OptionArgs options = new OptionArgs(ast.topHead(), ast, 3, engine);
         if (options.isUnknownOption()) {
           return F.NIL;

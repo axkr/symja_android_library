@@ -96,6 +96,26 @@ public class OptionsPattern extends AbstractPatternSequence {
   }
 
   /**
+   * The value of the definition <code>Options(symbol)</code>, without the options which
+   * <code>SetOptions</code> gave to a built-in symbol.
+   */
+  public static IExpr defaultOptions(ISymbol symbol) {
+    RulesData rules = symbol.getRulesData();
+    PatternMatcherEquals matcher =
+        rules == null ? null : rules.getEqualDownRules().get(F.Options(symbol));
+    if (matcher == null) {
+      return F.CEmptyList;
+    }
+    IExpr options = matcher.getRHS();
+    if (!options.isList() && !options.isRuleAST()) {
+      // a delayed definition such as Options(f) := Options(g) stores the unevaluated right-hand
+      // side; its value is the option list
+      options = EvalEngine.get().evaluate(options);
+    }
+    return options;
+  }
+
+  /**
    * Returns a list of the default options of a symbol defined by
    * <code>Option(f)={a-&gt;b,...}</code>.
    *
@@ -105,22 +125,11 @@ public class OptionsPattern extends AbstractPatternSequence {
    * @return
    */
   public static IAST optionsList(ISymbol symbol, boolean optionValueRules) {
-    IExpr options = Config.SHARED_JVM && symbol.isBuiltInSymbol()
+    IExpr options = EvalEngine.hasBuiltinOptions() && symbol.isBuiltInSymbol()
         ? EvalEngine.get().getBuiltinOptions(symbol)
         : null;
     if (options == null) {
-      RulesData rules = symbol.getRulesData();
-      PatternMatcherEquals matcher =
-          rules == null ? null : rules.getEqualDownRules().get(F.Options(symbol));
-      if (matcher == null) {
-        return F.CEmptyList;
-      }
-      options = matcher.getRHS();
-      if (!options.isList() && !options.isRuleAST()) {
-        // a delayed definition such as Options(f) := Options(g) stores the unevaluated right-hand
-        // side; its value is the option list
-        options = EvalEngine.get().evaluate(options);
-      }
+      options = defaultOptions(symbol);
     }
     if (optionValueRules) {
       IASTAppendable result = F.ListAlloc(10);

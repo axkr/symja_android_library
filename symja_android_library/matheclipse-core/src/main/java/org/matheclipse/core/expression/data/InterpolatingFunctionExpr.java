@@ -1,5 +1,6 @@
 package org.matheclipse.core.expression.data;
 
+import java.util.function.IntFunction;
 import org.apfloat.Apfloat;
 import org.hipparchus.analysis.interpolation.FieldHermiteInterpolator;
 import org.hipparchus.ode.DenseOutputModel;
@@ -420,7 +421,7 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
    * the imaginary parts of all its numbers after the real parts.
    */
   public static final class StateLayout implements java.io.Serializable {
-    private static final long serialVersionUID = -2405913370123598470L;
+    private static final long serialVersionUID = -2405913370123598471L;
 
     /**
      * Where the numbers of every component start, and one past the last one, or <code>null</code>
@@ -434,6 +435,12 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
      */
     private final boolean[] vector;
 
+    /**
+     * The dimensions of a component which is a matrix, whose numbers lie row by row, and
+     * <code>null</code> for the others; <code>null</code> if none is.
+     */
+    private final int[][] dimensions;
+
     /** The number of real parts, <code>0</code> if the state is real. */
     private final int imaginaryOffset;
 
@@ -445,8 +452,23 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
      * @param complex <code>true</code> if the numbers are complex
      */
     public StateLayout(int[] start, boolean[] vector, int components, boolean complex) {
+      this(start, vector, null, components, complex);
+    }
+
+    /**
+     * @param start where the numbers of every component start, and one past the last one, or
+     *        <code>null</code> if every component is one number
+     * @param vector <code>true</code> for a component which is a vector or a matrix, or
+     *        <code>null</code>
+     * @param dimensions the dimensions of every component which is a matrix, or <code>null</code>
+     * @param components the number of components
+     * @param complex <code>true</code> if the numbers are complex
+     */
+    public StateLayout(int[] start, boolean[] vector, int[][] dimensions, int components,
+        boolean complex) {
       this.start = start;
       this.vector = vector;
+      this.dimensions = dimensions;
       this.imaginaryOffset = complex ? (start == null ? components : start[components]) : 0;
     }
 
@@ -461,6 +483,19 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       return isComplex() ? 2 * real : real;
     }
 
+    /**
+     * The dimensions of component <code>component</code>, or <code>null</code> if it isn't a matrix.
+     */
+    public int[] dimensions(int component) {
+      return dimensions == null ? null : dimensions[component];
+    }
+
+    /** The dimensions of the value of component <code>component</code>, empty for a number. */
+    private int[] outputDimensions(int component) {
+      return isVector(component) ? shape(component, start(component + 1) - start(component))
+          : new int[0];
+    }
+
     private int start(int component) {
       return start == null ? component : start[component];
     }
@@ -471,16 +506,39 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
 
     /** The value of component <code>component</code> of <code>state</code>. */
     public IExpr read(double[] state, int component) {
+      return read(index -> number(state, index), component);
+    }
+
+    /** The component <code>component</code> with the elements <code>elements</code>. */
+    public IExpr read(IExpr[] elements, int component) {
+      return read(index -> elements[index], component);
+    }
+
+    private IExpr read(IntFunction<IExpr> element, int component) {
       final int first = start(component);
-      if (isVector(component)) {
-        final int width = start(component + 1) - first;
-        IASTAppendable list = F.ListAlloc(width);
-        for (int k = 0; k < width; k++) {
-          list.append(number(state, first + k));
-        }
-        return list;
+      if (!isVector(component)) {
+        return element.apply(first);
       }
-      return number(state, first);
+      final int width = start(component + 1) - first;
+      final int[] shape = shape(component, width);
+      return read(element, first, width, shape, 0);
+    }
+
+    private static IExpr read(IntFunction<IExpr> element, int first, int width, int[] shape,
+        int level) {
+      final int length = shape[level];
+      final int part = width / length;
+      final IASTAppendable list = F.ListAlloc(length);
+      for (int k = 0; k < length; k++) {
+        list.append(level + 1 == shape.length ? element.apply(first + k)
+            : read(element, first + k * part, part, shape, level + 1));
+      }
+      return list;
+    }
+
+    private int[] shape(int component, int width) {
+      return dimensions != null && dimensions[component] != null ? dimensions[component]
+          : new int[] {width};
     }
 
     private IExpr number(double[] state, int index) {
@@ -496,19 +554,51 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
      *         numbers of the component are then {@link Double#NaN}
      */
     public boolean write(IExpr value, double[] state, int component) {
+      return write(value, (number, index) -> writeNumber(number, state, index), component);
+    }
+
+    /**
+     * Store the elements of <code>value</code> as component <code>component</code> of
+     * <code>elements</code>.
+     *
+     * @return <code>false</code> if it has not the shape of the component
+     */
+    public boolean write(IExpr value, IExpr[] elements, int component) {
+      return write(value, (element, index) -> {
+        elements[index] = element;
+        return element.isPresent() && !element.isList();
+      }, component);
+    }
+
+    private boolean write(IExpr value, ObjIntPredicate<IExpr> element, int component) {
       final int first = start(component);
-      if (isVector(component)) {
-        final int width = start(component + 1) - first;
-        if (value.isSparseArray()) {
-          value = value.normal(false);
-        }
-        boolean numeric = value.isList() && value.argSize() == width;
-        for (int k = 0; k < width; k++) {
-          numeric &= writeNumber(numeric ? value.getAt(k + 1) : F.NIL, state, first + k);
-        }
-        return numeric;
+      if (!isVector(component)) {
+        return element.test(value, first);
       }
-      return writeNumber(value, state, first);
+      final int width = start(component + 1) - first;
+      return write(value, element, first, width, shape(component, width), 0);
+    }
+
+    private static boolean write(IExpr value, ObjIntPredicate<IExpr> element, int first,
+        int width, int[] shape, int level) {
+      if (value.isSparseArray()) {
+        value = value.normal(false);
+      }
+      final int length = shape[level];
+      final int part = width / length;
+      final boolean isList = value.isList() && value.argSize() == length;
+      boolean written = isList;
+      for (int k = 0; k < length; k++) {
+        final IExpr entry = isList ? value.getAt(k + 1) : F.NIL;
+        written &= level + 1 == shape.length ? element.test(entry, first + k)
+            : write(entry, element, first + k * part, part, shape, level + 1);
+      }
+      return written;
+    }
+
+    /** Stores a value at an index. */
+    private interface ObjIntPredicate<T> {
+      boolean test(T value, int index);
     }
 
     private boolean writeNumber(IExpr value, double[] state, int index) {
@@ -1570,6 +1660,16 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
             return F.list(function.exactDomain);
           }
           return F.list(F.list(F.num(function.min), F.num(function.max)));
+        }
+        if (property.equals("OutputDimensions")) {
+          if (function instanceof ODEFunctionExpr) {
+            final ODEFunctionExpr solution = (ODEFunctionExpr) function;
+            return solution.layout == null ? F.CEmptyList
+                : F.List(solution.layout.outputDimensions(solution.component));
+          }
+          return function instanceof TaylorFunctionExpr || function instanceof GridFunctionExpr
+              ? F.CEmptyList
+              : F.NIL;
         }
         if (property.equals("Coordinates") || property.equals("Grid")
             || property.equals("ValuesOnGrid")) {

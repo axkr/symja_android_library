@@ -12,6 +12,7 @@ import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.ode.AbstractIntegrator;
 import org.hipparchus.ode.DenseOutputModel;
 import org.hipparchus.ode.ODEState;
+import org.hipparchus.ode.LocalizedODEFormats;
 import org.hipparchus.ode.ODEStateAndDerivative;
 import org.hipparchus.ode.OrdinaryDifferentialEquation;
 import org.hipparchus.ode.events.Action;
@@ -36,6 +37,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.exception.ThrowException;
@@ -398,7 +400,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  private static class FirstODE implements OrdinaryDifferentialEquation {
+  static class FirstODE implements OrdinaryDifferentialEquation {
     private final EvalEngine fEngine;
     private final FirstOrderSystem fSystem;
 
@@ -1916,9 +1918,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           return F.NIL;
         }
       }
-      final ApfloatTaylorModel model = NDSolveTaylor.solve(timeVar, system.stateExpressions,
-          system.derivatives, system.exactStart, system.exactState, tMin, tMax, digits, maxSteps,
-          reached, engine);
+      ApfloatTaylorModel model = method.discontinuityProcessing
+          ? NDSolveSwitching.solvePrecisely(system, tMin, tMax, digits, maxSteps, engine)
+          : null;
+      if (model == null) {
+        model = NDSolveTaylor.solve(timeVar, system.stateExpressions, system.derivatives,
+            system.exactStart, system.exactState, tMin, tMax, digits, maxSteps, reached, engine);
+      }
       if (model == null) {
         return F.NIL;
       }
@@ -2752,12 +2758,18 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     // --- a function whose initial value is a list of numbers is a vector ---
     IAST rawEquations = SolveUtils.toEquationList(ast.arg1()).makeList();
-    int[] widths = vectorWidths(rawEquations, functions, timeVar);
+    int[][] dimensions = new int[functions.length][];
+    int[] widths = vectorWidths(rawEquations, functions, timeVar, dimensions);
     if (widths != null) {
-      IAST scalarEquations = withoutUnitLists(rawEquations, widths, timeVar);
+      boolean matrix = false;
+      for (int[] shape : dimensions) {
+        matrix |= shape != null;
+      }
+      IAST scalarEquations =
+          matrix ? F.NIL : withoutUnitLists(rawEquations, widths, timeVar);
       if (scalarEquations.isNIL()) {
-        return reduceVectorSystem(ast, rawEquations, functions, appliedForm, widths, timeVar,
-            engine);
+        return reduceVectorSystem(ast, rawEquations, functions, appliedForm, widths, dimensions,
+            timeVar, engine);
       }
       rawEquations = scalarEquations;
     }
@@ -3145,11 +3157,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
   /**
    * The number of elements of every function which is a vector: one with an initial condition
-   * whose value is a list, like <code>y(0) == {1, 1, 1}</code>, and <code>0</code> for the others.
+   * whose value is a list, like <code>y(0) == {1, 1, 1}</code> or a matrix, and <code>0</code> for
+   * the others.
    *
+   * @param dimensions receives the dimensions of every function which is a matrix
    * @return <code>null</code> if no function is a vector
    */
-  private static int[] vectorWidths(IAST equations, ISymbol[] functions, ISymbol timeVar) {
+  private static int[] vectorWidths(IAST equations, ISymbol[] functions, ISymbol timeVar,
+      int[][] dimensions) {
     int[] widths = null;
     for (IExpr equation : equations) {
       if (!equation.isEqual() || equation.argSize() != 2 || !equation.isFree(timeVar)) {
@@ -3167,6 +3182,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
               widths = new int[functions.length];
             }
             widths[index] = value.argSize();
+            final int[] shape = LinearAlgebraUtil.dimensions((IAST) value).toIntArray();
+            int numbers = 1;
+            for (int length : shape) {
+              numbers *= length;
+            }
+            if (shape.length > 1 && numbers > 0) {
+              dimensions[index] = shape;
+              widths[index] = numbers;
+            }
           }
           break;
         }
@@ -3214,11 +3238,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    *
    * @param widths the number of elements of every function which is a vector, <code>0</code> for
    *        the others
+   * @param dimensions the dimensions of every function which is a matrix, <code>null</code> for the
+   *        others
    * @return <code>null</code> if the equations could not be reduced, in which case a message has
    *         been printed
    */
   private static FirstOrderSystem reduceVectorSystem(IAST ast, IAST equations,
-      ISymbol[] functions, boolean[] appliedForm, int[] widths, ISymbol timeVar, EvalEngine engine) {
+      ISymbol[] functions, boolean[] appliedForm, int[] widths, int[][] dimensions,
+      ISymbol timeVar, EvalEngine engine) {
     final int numberOfFunctions = functions.length;
     int[] order = new int[numberOfFunctions];
     IExpr[] rhs = new IExpr[numberOfFunctions];
@@ -3275,6 +3302,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     IExpr[] derivatives = new IExpr[dimension];
     int[] start = new int[dimension + 1];
     boolean[] vector = new boolean[dimension];
+    int[][] shapes = new int[dimension][];
     int length = 0;
     for (int j = 0; j < numberOfFunctions; j++) {
       for (int k = 0; k < order[j]; k++) {
@@ -3282,6 +3310,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         stateExpressions[i] = ODEUtils.derivative(functions[j], k, timeVar);
         start[i] = length;
         vector[i] = widths[j] > 0;
+        shapes[i] = dimensions[j];
         length += Math.max(1, widths[j]);
       }
       for (int k = 0; k < order[j] - 1; k++) {
@@ -3329,7 +3358,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     FirstOrderSystem system = null;
     for (int attempt = 0; attempt < 2 && system == null; attempt++, complex = true) {
       InterpolatingFunctionExpr.StateLayout layout =
-          new InterpolatingFunctionExpr.StateLayout(start, vector, dimension, complex);
+          new InterpolatingFunctionExpr.StateLayout(start, vector, shapes, dimension, complex);
       double[] initialState = new double[layout.length(dimension)];
       boolean numeric = true;
       for (int i = 0; i < dimension; i++) {
@@ -3891,7 +3920,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  private static double maxNorm(double[] vector) {
+  static double maxNorm(double[] vector) {
     double norm = 0.0;
     for (double v : vector) {
       norm = Math.max(norm, Math.abs(v));
@@ -4171,8 +4200,26 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    */
   private static DenseOutputModel propagate(ISymbol head, FirstOrderSystem system, double target,
       MethodSettings method, EvalEngine engine) {
+    if (method.discontinuityProcessing && system.nodes == null) {
+      final IExpr[] floors = new IExpr[system.derivatives.length];
+      boolean changed = false;
+      for (int i = 0; i < floors.length; i++) {
+        floors[i] = NDSolveSwitching.floorForm(system.derivatives[i], system);
+        changed |= floors[i] != system.derivatives[i];
+      }
+      if (changed) {
+        system = system.restart(floors, system.t0, system.initialState);
+      }
+    }
     java.util.List<IExpr> jumps = new java.util.ArrayList<>();
     double[] breaks = breakPoints(system, system.t0, target, jumps, engine);
+    if (!method.discontinuityProcessing && !jumps.isEmpty()) {
+      // only the impulses stay
+      jumps.removeIf(jump -> !jump.isAST(S.DiracDelta, 2));
+      if (jumps.isEmpty()) {
+        breaks = new double[0];
+      }
+    }
     final boolean hasDelta = jumps.stream().anyMatch(jump -> jump.isAST(S.DiracDelta, 2));
     if (system.nodes != null) {
       return propagateFromNodes(head, system, target, method, engine);
@@ -4337,12 +4384,22 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         collectJumps(equation, system, from, to, jumps, times, engine);
       }
     }
+    // the same time, found from two terms or at an end of the interval, can differ by rounding
     double[] result = new double[times.size()];
-    int i = 0;
+    int size = 0;
+    double last = from;
     for (double t : (to >= from ? times : times.descendingSet())) {
-      result[i++] = t;
+      if (!isSameTime(t, last) && !isSameTime(t, to)) {
+        result[size++] = t;
+        last = t;
+      }
     }
-    return result;
+    return java.util.Arrays.copyOf(result, size);
+  }
+
+  /** Whether two times are too close to each other for an integration between them. */
+  private static boolean isSameTime(double s, double t) {
+    return Math.abs(s - t) <= 4096.0 * Math.max(Math.ulp(s), Math.ulp(t));
   }
 
   private static void collectJumps(IExpr expr, FirstOrderSystem system, double from, double to,
@@ -4357,6 +4414,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return;
       }
     }
+    if (ast.isAST(S.Floor, 2) && !ast.arg1().isFree(system.timeVar)
+        && addFloorJumps(ast, system, from, to, jumps, times, engine)) {
+      return;
+    }
     if ((ast.isAST(S.Less) || ast.isAST(S.LessEqual) || ast.isAST(S.Greater)
         || ast.isAST(S.GreaterEqual)) && ast.argSize() >= 2 && !ast.isFree(system.timeVar)) {
       // the condition t < 1 of If(t < 1, a, b) or Piecewise({{a, t < 1}}, b) changes its value
@@ -4370,6 +4431,40 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     for (int i = 0; i < ast.size(); i++) {
       collectJumps(ast.get(i), system, from, to, jumps, times, engine);
     }
+  }
+
+  /** The most integers at which <code>Floor</code> of the independent variable jumps. */
+  private static final int MAX_FLOOR_JUMPS = 1000;
+
+  /**
+   * Add <code>Floor(a*t+b)</code> to the jumping terms and the points between <code>from</code> and
+   * <code>to</code> where its argument is an integer to the break points.
+   *
+   * @return <code>false</code> if the argument isn't linear in the independent variable alone, or
+   *         there are too many of these points
+   */
+  private static boolean addFloorJumps(IAST floor, FirstOrderSystem system, double from, double to,
+      java.util.List<IExpr> jumps, java.util.Set<Double> times, EvalEngine engine) {
+    if (Double.isInfinite(to) || Double.isNaN(jumpZero(floor.arg1(), system, engine))) {
+      return false;
+    }
+    final double u =
+        engine.evalN(F.subst(floor.arg1(), F.Rule(system.timeVar, F.num(from)))).evalfNaN();
+    final double v =
+        engine.evalN(F.subst(floor.arg1(), F.Rule(system.timeVar, F.num(to)))).evalfNaN();
+    if (!(Math.abs(u - v) <= MAX_FLOOR_JUMPS)) {
+      return false;
+    }
+    for (double n = Math.ceil(Math.min(u, v)); n <= Math.max(u, v); n++) {
+      final double t = jumpZero(F.Subtract(floor.arg1(), F.ZZ((long) n)), system, engine);
+      if (t > Math.min(from, to) && t < Math.max(from, to)) {
+        times.add(t);
+      }
+    }
+    if (!jumps.contains(floor)) {
+      jumps.add(floor);
+    }
+    return true;
   }
 
   /**
@@ -4437,24 +4532,63 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    */
   private static DenseOutputModel propagateSmooth(ISymbol head, FirstOrderSystem system,
       double target, MethodSettings method, EvalEngine engine, double[][] end) {
-    Switching switching = Switching.create(system, target >= system.t0, engine);
-    if (switching != null) {
-      return propagateSwitched(head, switching, target, method, engine, end);
+    if (method.discontinuityProcessing) {
+      final NDSolveSwitching switching =
+          NDSolveSwitching.create(system, target >= system.t0, engine);
+      if (switching != null) {
+        return switching.propagate(head, system, target, method, end);
+      }
     }
-    final boolean forward = target >= system.t0;
     final FirstODE ode = new FirstODE(engine, system);
+    final Stretch stretch = new Stretch();
+    // the events are created once, so that the stiff integrator which takes over goes on with the
+    // same ones
+    final DenseOutputModel model = propagateStretch(head, system, system, ode, true, target, method,
+        method.evaluationBudget(ode), method.eventDetectors(system, target >= system.t0, engine),
+        stretch, engine);
+    if (end != null && stretch.last != null && Math.abs(stretch.last.getTime() - target) <= 1.0e-9
+        * Math.max(1.0, Math.abs(target))) {
+      // an event which stopped the integration before the target ends the solution there
+      end[0] = stretch.last.getPrimaryState().clone();
+    }
+    return model;
+  }
+
+  /** How the integration of a stretch of a solution ended. */
+  static final class Stretch {
+    /** The state at the end, <code>null</code> if the stepping gave up before. */
+    ODEStateAndDerivative last = null;
+
+    /** The number of evaluations of the right hand sides. */
+    int evaluations = 0;
+  }
+
+  /**
+   * Integrate a system whose right hand sides are smooth until <code>target</code> or an event.
+   *
+   * @param system the system, whose symbolic right hand sides a stiff integrator differentiates
+   * @param given the system as it was given, whose names the monitors use
+   * @param ode the right hand sides of <code>system</code>
+   * @param stiffCapable <code>false</code> if <code>ode</code> isn't given by the symbolic right
+   *        hand sides
+   * @param budget the most evaluations of the right hand sides
+   * @param stretch receives how the integration ended
+   */
+  static DenseOutputModel propagateStretch(ISymbol head, FirstOrderSystem system,
+      FirstOrderSystem given, OrdinaryDifferentialEquation ode, boolean stiffCapable,
+      double target, MethodSettings method, int budget,
+      java.util.List<ODEEventDetector> detectors, Stretch stretch, EvalEngine engine) {
+    final boolean forward = target >= system.t0;
     // the curve of algebraic equations is followed by its own tangent, which a linearly implicit
     // method cannot differentiate
-    final boolean stiffCapable = system.curve == null && system.constraints == null;
+    stiffCapable = stiffCapable && system.curve == null && system.constraints == null;
     boolean stiff = stiffCapable && method.stiffMethod && !method.stiffnessSwitching;
     AbstractIntegrator integrator =
-        stiff ? method.createStiffIntegrator(system, target, engine) : method.createIntegrator();
+        stiff ? method.createStiffIntegrator(system, target, engine)
+            : method.createIntegrator(system, engine);
     StiffnessMonitor monitor = !stiff && stiffCapable && method.switchesToStiff() //
         ? new StiffnessMonitor(ode, target)
         : null;
-    // created once, so that the stiff integrator which takes over goes on with the same events
-    final java.util.List<ODEEventDetector> detectors =
-        method.eventDetectors(system, forward, engine);
     DenseOutputModel whole = null;
     // clone, so that the two directions both start from the initial conditions
     ODEState start = new ODEState(system.t0, system.initialState.clone());
@@ -4466,8 +4600,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       }
     }
     int evaluations = 0;
-    final int budget = method.evaluationBudget(ode);
-    final OrdinaryDifferentialEquation equation = method.monitored(ode, system, engine);
+    boolean oneStep = false;
+    final OrdinaryDifferentialEquation equation = method.monitored(ode, given, engine);
     while (true) {
       integrator.setMaxEvaluations(Math.max(1, budget - evaluations));
       DenseOutputModel model = new StepTimesOutputModel();
@@ -4477,7 +4611,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       if (monitor != null) {
         integrator.addStepHandler(monitor);
       }
-      method.addStepMonitor(integrator, system, engine);
+      method.addStepMonitor(integrator, given, engine);
       for (ODEEventDetector detector : detectors) {
         integrator.addEventDetector(detector);
       }
@@ -4511,6 +4645,21 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         monitor = null;
         continue;
       } catch (MathRuntimeException mre) {
+        if (mre.getSpecifier() == LocalizedODEFormats.MULTISTEP_STARTER_STOPPED_EARLY
+            && !oneStep) {
+          // the range left is too short for the first steps of a multistep method, which a
+          // one-step method takes
+          if (recorder.lastState != null) {
+            model.finish(recorder.lastState);
+            whole = join(whole, model);
+            start = new ODEState(recorder.lastState.getTime(),
+                recorder.lastState.getPrimaryState().clone());
+          }
+          evaluations += integrator.getEvaluations();
+          integrator = method.createOneStepIntegrator();
+          oneStep = true;
+          continue;
+        }
         // The stepping gave up before the requested time was reached - the step size collapsed
         // at a singularity, the state went to NaN, or the evaluation budget ran out. That is the
         // ordinary outcome of a shooting method whose current guess sends the trajectory to
@@ -4536,17 +4685,14 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return whole;
       }
       whole = join(whole, model);
-      if (end != null && recorder.lastState != null
-          && Math.abs(last.getTime() - target) <= 1.0e-9 * Math.max(1.0, Math.abs(target))) {
-        // an event which stopped the integration before the target ends the solution there
-        end[0] = recorder.lastState.getPrimaryState().clone();
-      }
+      stretch.evaluations = evaluations + integrator.getEvaluations();
+      stretch.last = recorder.lastState != null ? recorder.lastState : last;
       return whole;
     }
   }
 
   /** <code>model</code> appended to <code>whole</code>, which may be <code>null</code>. */
-  private static DenseOutputModel join(DenseOutputModel whole, DenseOutputModel model) {
+  static DenseOutputModel join(DenseOutputModel whole, DenseOutputModel model) {
     if (whole == null) {
       return model;
     }
@@ -4555,7 +4701,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
   }
 
   /** Thrown where the right hand sides have no numeric value at the start of an integration. */
-  private static final class NonNumericDerivative extends RuntimeException {
+  static final class NonNumericDerivative extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     private final double time;
@@ -4661,609 +4807,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
   }
 
-  /** The most changes of the switching terms in one integration. */
-  private static final int MAX_SWITCHES = 10_000;
-
-  /** The most stretches in a row which don't get on with the integration. */
-  private static final int MAX_STALLED_STRETCHES = 100;
-
   /**
-   * A value of a switching function closer to zero than this, relative to the size of the state,
-   * is on its switching surface.
+   * The Jacobian of a system, <code>null</code> if it can't be found symbolically.
    */
-  private static final double SURFACE_TOLERANCE = 1.0e-9;
-
-  /**
-   * How far, relative to the size of the state, a switching function goes past zero before the
-   * stretch ends. Where a stretch starts the function is zero up to rounding, and often with a zero
-   * slope, so that its rounding errors would cross zero again and again.
-   */
-  private static final double SURFACE_MARGIN = 1.0e-10;
-
-  /**
-   * Integrate a system whose right hand side jumps where a function of the state changes sign, as
-   * a sequence of smooth stretches: inside each one every switching term keeps one value, and the
-   * stretch ends where a switching function reaches zero. There the term takes the value of the
-   * other side, or - if the flows on both sides point to the surface - the solution slides along
-   * it with the value in between which keeps it there. A step size control which stepped across
-   * the jump instead would shrink its steps for ever, and an integration which did not slide would
-   * chatter across the surface.
-   *
-   * @param end receives the state the integration ended in at index 0, or <code>null</code> there
-   *        if it stopped before <code>target</code>; may be <code>null</code>
-   */
-  private static DenseOutputModel propagateSwitched(ISymbol head, Switching switching,
-      double target, MethodSettings method, EvalEngine engine, double[][] end) {
-    final FirstOrderSystem system = switching.fSystem;
-    final java.util.List<ODEEventDetector> userDetectors =
-        method.eventDetectors(system, target >= system.t0, engine);
-    DenseOutputModel whole = null;
-    double from = system.t0;
-    double[] state = system.initialState.clone();
-    switching.choose(from, state, -1, 0.0);
-    int evaluations = 0;
-    // the stretches in a row which made no progress: switching terms which chatter
-    int stalled = 0;
-    final double progress = 1.0e-10 * Math.max(1.0, Math.abs(target - system.t0));
-    for (int switches = 0;; switches++) {
-      engine.checkTimeLimit();
-      AbstractIntegrator integrator = method.createIntegrator();
-      integrator.setMaxEvaluations(Math.max(1, method.maxEvaluations - evaluations));
-      DenseOutputModel model = new StepTimesOutputModel();
-      integrator.addStepHandler(model);
-      LastStepRecorder recorder = new LastStepRecorder();
-      integrator.addStepHandler(recorder);
-      for (ODEEventDetector detector : userDetectors) {
-        integrator.addEventDetector(detector);
-      }
-      for (ODEEventDetector detector : switching.detectors(state, method)) {
-        integrator.addEventDetector(detector);
-      }
-      method.addStepMonitor(integrator, system, engine);
-      switching.fired = -1;
-      ODEStateAndDerivative last = null;
-      try {
-        if (switches >= MAX_SWITCHES || stalled > MAX_STALLED_STRETCHES
-            || evaluations >= method.maxEvaluations) {
-          throw new org.hipparchus.exception.MathIllegalStateException(
-              org.hipparchus.exception.LocalizedCoreFormats.MAX_COUNT_EXCEEDED,
-              method.maxEvaluations);
-        }
-        last = integrator.integrate(
-            method.monitored(new SwitchedODE(switching), system, engine),
-            new ODEState(from, state), target);
-      } catch (MathRuntimeException mre) {
-        if (recorder.lastState != null) {
-          model.finish(recorder.lastState);
-          if (whole == null) {
-            whole = model;
-          } else {
-            whole.append(model);
-          }
-        }
-        if (whole == null) {
-          // not one step was taken, so there is nothing to hand back
-          throw mre;
-        }
-        // At `1` == `2`, step size is effectively zero; singularity or stiff system suspected.
-        Errors.printMessage(head, "ndsz", F.list(system.timeVar, F.num(whole.getFinalTime())),
-            engine);
-        return whole;
-      } finally {
-        evaluations += integrator.getEvaluations();
-      }
-      if (whole == null) {
-        whole = model;
-      } else {
-        whole.append(model);
-      }
-      final double reached = last.getTime();
-      if (Math.abs(reached - target) <= 1.0e-9 * Math.max(1.0, Math.abs(target))) {
-        if (end != null) {
-          end[0] = last.getPrimaryState().clone();
-        }
-        return whole;
-      }
-      if (switching.fired < 0) {
-        // an event of the equations stopped the integration
-        return whole;
-      }
-      // a switching function reached zero: the integration goes on from there, with the values
-      // the switching terms take on the other side
-      stalled = Math.abs(reached - from) <= progress ? stalled + 1 : 0;
-      from = reached;
-      state = last.getPrimaryState().clone();
-      switching.choose(from, state, switching.firedExit != 0.0 ? switching.fired : -1,
-          switching.firedExit);
-    }
-  }
-
-  /**
-   * The terms <code>Sign(s)</code>, <code>UnitStep(s)</code> and <code>HeavisideTheta(s)</code>
-   * of the right hand sides of a system, whose switching functions <code>s</code> depend on the
-   * state: each is replaced by a symbol <code>sigma</code>, <code>1</code> where <code>s</code> is
-   * positive and <code>-1</code> where it is negative. On the surface <code>s == 0</code> it may
-   * take a value in between: the one which keeps the derivative of <code>s</code> zero, when the
-   * flows on both sides point to the surface and the solution slides along it.
-   */
-  private static final class Switching {
-    /** The system, with the symbols {@link #fSigmas} in place of the switching terms. */
-    final FirstOrderSystem fSystem;
-    private final FirstODE fODE;
-    private final EvalEngine fEngine;
-    /** The symbols in place of the switching terms. */
-    private final ISymbol[] fSigmas;
-    /** The switching functions. */
-    private final IExpr[] fArguments;
-    /** The partial derivatives of the switching functions by the independent variable. */
-    private final IExpr[] fTimeRates;
-    /**
-     * The partial derivatives of the switching functions by the components of the state, or
-     * <code>null</code> where they are zero.
-     */
-    private final IExpr[][] fGradients;
-    /** <code>1</code> if the integration runs towards larger times, <code>-1</code> otherwise. */
-    private final double fDirection;
-
-    /** The value of every symbol in place of a switching term. */
-    final double[] sigma;
-    /** <code>true</code> for a switching term which slides along its surface. */
-    final boolean[] sliding;
-
-    /** The switching term whose detector stopped the integration, or <code>-1</code>. */
-    int fired = -1;
-    /**
-     * The value a sliding term left its surface with, <code>1</code> or <code>-1</code>, or
-     * <code>0</code> if its switching function reached zero.
-     */
-    double firedExit = 0.0;
-
-    private Switching(FirstOrderSystem system, ISymbol[] sigmas, IExpr[] arguments,
-        IExpr[] timeRates, IExpr[][] gradients, boolean forward, EvalEngine engine) {
-      this.fSystem = system;
-      this.fODE = new FirstODE(engine, system);
-      this.fEngine = engine;
-      this.fSigmas = sigmas;
-      this.fArguments = arguments;
-      this.fTimeRates = timeRates;
-      this.fGradients = gradients;
-      this.fDirection = forward ? 1.0 : -1.0;
-      this.sigma = new double[sigmas.length];
-      this.sliding = new boolean[sigmas.length];
-      java.util.Arrays.fill(sigma, 1.0);
-    }
-
-    /**
-     * The switching terms of the right hand sides of <code>system</code>.
-     *
-     * @return <code>null</code> if there are none, or the state is not one real number per
-     *         component
-     */
-    static Switching create(FirstOrderSystem system, boolean forward, EvalEngine engine) {
-      if (system.layout != null || system.curve != null || system.constraints != null) {
-        return null;
-      }
-      final int dimension = system.dimension();
-      // If(u < v, a, b) switches like a step of u - v
-      IExpr[] stepped = new IExpr[dimension];
-      for (int i = 0; i < dimension; i++) {
-        stepped[i] = ifAsUnitSteps(system.derivatives[i], system);
-      }
-      java.util.List<IAST> terms = new java.util.ArrayList<IAST>();
-      for (IExpr derivative : stepped) {
-        collectSwitches(derivative, system, terms);
-      }
-      if (terms.isEmpty()) {
-        return null;
-      }
-      final int n = terms.size();
-      ISymbol[] sigmas = new ISymbol[n];
-      IASTAppendable toSigmas = F.ListAlloc(n);
-      for (int k = 0; k < n; k++) {
-        sigmas[k] = F.Dummy("NDSolve$sigma" + k);
-        IAST term = terms.get(k);
-        // UnitStep(s) and HeavisideTheta(s) are (1 + Sign(s)) / 2 away from s == 0
-        toSigmas.append(F.Rule(term,
-            term.isAST(S.Sign) ? sigmas[k] : F.Times(F.C1D2, F.Plus(F.C1, sigmas[k]))));
-      }
-      IExpr[] derivatives = new IExpr[dimension];
-      for (int i = 0; i < dimension; i++) {
-        derivatives[i] = F.subst(stepped[i], toSigmas);
-      }
-      // the state components as symbols, by which the switching functions are differentiated
-      ISymbol[] values = new ISymbol[dimension];
-      IASTAppendable toValues = F.ListAlloc(dimension);
-      IASTAppendable fromValues = F.ListAlloc(dimension);
-      for (int i = 0; i < dimension; i++) {
-        values[i] = F.Dummy("NDSolve$u" + i);
-        toValues.append(F.Rule(system.stateExpressions[i], values[i]));
-        fromValues.append(F.Rule(values[i], system.stateExpressions[i]));
-      }
-      IExpr[] arguments = new IExpr[n];
-      IExpr[] timeRates = new IExpr[n];
-      IExpr[][] gradients = new IExpr[n][dimension];
-      for (int k = 0; k < n; k++) {
-        arguments[k] = F.subst(terms.get(k).arg1(), toSigmas);
-        IExpr argument = F.subst(arguments[k], toValues);
-        for (ISymbol function : system.functions) {
-          if (!argument.isFree(function)) {
-            // a function at another point than the independent variable, or a derivative the
-            // state does not carry
-            return null;
-          }
-        }
-        timeRates[k] = F.subst(engine.evaluate(F.D(argument, system.timeVar)), fromValues);
-        for (int i = 0; i < dimension; i++) {
-          if (!argument.isFree(values[i])) {
-            gradients[k][i] = F.subst(engine.evaluate(F.D(argument, values[i])), fromValues);
-          }
-        }
-      }
-      FirstOrderSystem switched = system.restart(derivatives, system.t0, system.initialState);
-      return new Switching(switched, sigmas, arguments, timeRates, gradients, forward, engine);
-    }
-
-    /**
-     * <code>expr</code> with every <code>If(test, a, b)</code> whose test compares two sides
-     * depending on the state or the independent variable written as a step: with
-     * <code>s = UnitStep(u - v)</code>, <code>If(u < v, a, b)</code> is
-     * <code>a*(1 - s) + b*s</code>, which is <code>b</code> at <code>u == v</code> as the test is
-     * false there; <code>u >= v</code> swaps the branches, <code>u > v</code> and
-     * <code>u <= v</code> step on <code>v - u</code>.
-     */
-    private static IExpr ifAsUnitSteps(IExpr expr, FirstOrderSystem system) {
-      return expr.replaceAll(x -> {
-        if (!x.isAST(S.If, 4)) {
-          return F.NIL;
-        }
-        IExpr test = x.first();
-        if (!test.isAST2()
-            || !(test.isAST(S.Less) || test.isAST(S.Greater) || test.isAST(S.LessEqual)
-                || test.isAST(S.GreaterEqual))) {
-          return F.NIL;
-        }
-        IExpr difference = test.isAST(S.Less) || test.isAST(S.GreaterEqual)
-            ? F.Subtract(test.first(), test.second())
-            : F.Subtract(test.second(), test.first());
-        if (isConstant(difference, system)) {
-          return F.NIL;
-        }
-        IExpr whenTrue = ifAsUnitSteps(x.second(), system);
-        IExpr whenFalse = ifAsUnitSteps(((IAST) x).arg3(), system);
-        // the branch taken where the step is 0, and the one taken where it is 1
-        IExpr below = test.isAST(S.Less) || test.isAST(S.Greater) ? whenTrue : whenFalse;
-        IExpr above = below == whenTrue ? whenFalse : whenTrue;
-        // each branch with its own indicator: their difference would cancel the smaller one
-        IAST step = F.UnitStep(difference);
-        return F.Plus(F.Times(below, F.Subtract(F.C1, step)), F.Times(above, step));
-      }).orElse(expr);
-    }
-
-    /** <code>true</code> if <code>expr</code> depends neither on the time nor on the state. */
-    private static boolean isConstant(IExpr expr, FirstOrderSystem system) {
-      if (!expr.isFree(system.timeVar)) {
-        return false;
-      }
-      for (ISymbol function : system.functions) {
-        if (!expr.isFree(function)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    /**
-     * Collect the switching terms of <code>expr</code>, those whose switching function depends on
-     * the state or the independent variable.
-     */
-    private static void collectSwitches(IExpr expr, FirstOrderSystem system,
-        java.util.List<IAST> terms) {
-      if (!expr.isAST()) {
-        return;
-      }
-      IAST ast = (IAST) expr;
-      if (ast.isAST(S.Sign, 2) || ast.isAST(S.UnitStep, 2) || ast.isAST(S.HeavisideTheta, 2)) {
-        IExpr argument = ast.arg1();
-        boolean constant = argument.isFree(system.timeVar);
-        for (ISymbol function : system.functions) {
-          constant &= argument.isFree(function);
-        }
-        if (!constant) {
-          if (!terms.contains(ast)) {
-            terms.add(ast);
-          }
-          return;
-        }
-      }
-      for (int i = 0; i < ast.size(); i++) {
-        collectSwitches(ast.get(i), system, terms);
-      }
-    }
-
-    /** The rules of the state, with the values <code>values</code> of the switching terms. */
-    private IAST rules(IAST stateRules, double[] values) {
-      IASTAppendable rules = F.ListAlloc(stateRules.argSize() + values.length);
-      rules.appendArgs(stateRules);
-      for (int k = 0; k < values.length; k++) {
-        rules.append(F.Rule(fSigmas[k], F.num(values[k])));
-      }
-      return rules;
-    }
-
-    /** The value of switching function <code>k</code>. */
-    private double argument(int k, IAST stateRules, double[] values) {
-      return fEngine.evalN(F.subst(fArguments[k], rules(stateRules, values))).evalfNaN();
-    }
-
-    /**
-     * The derivative of switching function <code>k</code> along the integration, where the state
-     * has the derivative <code>stateDot</code>.
-     */
-    private double rate(int k, IAST stateRules, double[] values, double[] stateDot) {
-      IAST rules = rules(stateRules, values);
-      double rate = fEngine.evalN(F.subst(fTimeRates[k], rules)).evalfNaN();
-      for (int i = 0; i < stateDot.length; i++) {
-        if (fGradients[k][i] != null) {
-          rate += fEngine.evalN(F.subst(fGradients[k][i], rules)).evalfNaN() * stateDot[i];
-        }
-      }
-      return fDirection * rate;
-    }
-
-    /** The size of the state, which the tolerances of the switching functions are relative to. */
-    private static double scale(double[] state) {
-      double scale = 1.0;
-      for (double value : state) {
-        scale = Math.max(scale, Math.abs(value));
-      }
-      return scale;
-    }
-
-    /**
-     * The derivative of the state, with the values of the sliding switching terms solved for, by
-     * Newton's method, so that their switching functions don't change.
-     *
-     * @param values the values of the switching terms, where the search for those of the sliding
-     *        ones starts; receives them
-     */
-    double[] derivatives(double t, double[] state, double[] values) {
-      IAST stateRules = fSystem.substitutions(t, state);
-      double[] stateDot = fODE.evaluate(rules(stateRules, values));
-      int m = 0;
-      int[] slide = new int[values.length];
-      for (int k = 0; k < values.length; k++) {
-        if (sliding[k]) {
-          slide[m++] = k;
-        }
-      }
-      if (m == 0) {
-        return stateDot;
-      }
-      final double h = 1.0e-4;
-      for (int iteration = 0; iteration < 10; iteration++) {
-        double[] residual = new double[m];
-        double norm = 0.0;
-        double scale = 1.0;
-        for (int a = 0; a < m; a++) {
-          residual[a] = rate(slide[a], stateRules, values, stateDot);
-          norm = Math.max(norm, Math.abs(residual[a]));
-        }
-        for (double d : stateDot) {
-          scale = Math.max(scale, Math.abs(d));
-        }
-        if (!(norm > 1.0e-15 * scale)) {
-          break;
-        }
-        double[][] jacobian = new double[m][m];
-        for (int b = 0; b < m; b++) {
-          double[] shifted = values.clone();
-          shifted[slide[b]] += h;
-          double[] shiftedDot = fODE.evaluate(rules(stateRules, shifted));
-          for (int a = 0; a < m; a++) {
-            jacobian[a][b] = (rate(slide[a], stateRules, shifted, shiftedDot) - residual[a]) / h;
-          }
-        }
-        double[] step;
-        try {
-          step = new org.hipparchus.linear.LUDecomposition(
-              new org.hipparchus.linear.Array2DRowRealMatrix(jacobian, false)).getSolver()
-                  .solve(new org.hipparchus.linear.ArrayRealVector(residual, false)).toArray();
-        } catch (MathRuntimeException mre) {
-          // the switching terms don't change how the switching functions move
-          break;
-        }
-        for (int a = 0; a < m; a++) {
-          values[slide[a]] -= step[a];
-        }
-        stateDot = fODE.evaluate(rules(stateRules, values));
-        if (maxNorm(step) <= 1.0e-15) {
-          break;
-        }
-      }
-      return stateDot;
-    }
-
-    /**
-     * Choose the values of the switching terms at <code>t</code>: the sign of every switching
-     * function which is away from zero, and for one which is zero the side the flows lead to, or
-     * sliding if they lead to the surface from both sides.
-     *
-     * @param exit the sliding term which left its surface, or <code>-1</code>
-     * @param exitValue the value it left it with
-     */
-    void choose(double t, double[] state, int exit, double exitValue) {
-      IAST stateRules = fSystem.substitutions(t, state);
-      final double scale = scale(state);
-      for (int k = 0; k < sigma.length; k++) {
-        if (k == exit) {
-          sigma[k] = exitValue;
-          sliding[k] = false;
-          continue;
-        }
-        double s = argument(k, stateRules, sigma);
-        if (Math.abs(s) > SURFACE_TOLERANCE * scale) {
-          sigma[k] = s > 0.0 ? 1.0 : -1.0;
-          sliding[k] = false;
-          continue;
-        }
-        if (sliding[k]) {
-          continue;
-        }
-        double[] plus = sigma.clone();
-        plus[k] = 1.0;
-        double[] minus = sigma.clone();
-        minus[k] = -1.0;
-        double ratePlus = rate(k, stateRules, plus, fODE.evaluate(rules(stateRules, plus)));
-        double rateMinus = rate(k, stateRules, minus, fODE.evaluate(rules(stateRules, minus)));
-        // a rate which is zero up to the error of the state is zero: at the edge of a sliding
-        // region the flow on one side runs along the surface
-        final double rateTolerance =
-            SURFACE_TOLERANCE * Math.max(1.0, Math.max(Math.abs(ratePlus), Math.abs(rateMinus)));
-        if (Math.abs(ratePlus) <= rateTolerance) {
-          ratePlus = 0.0;
-        }
-        if (Math.abs(rateMinus) <= rateTolerance) {
-          rateMinus = 0.0;
-        }
-        if (ratePlus > 0.0 && rateMinus >= 0.0) {
-          sigma[k] = 1.0;
-        } else if (rateMinus < 0.0 && ratePlus <= 0.0) {
-          sigma[k] = -1.0;
-        } else if (ratePlus <= 0.0 && rateMinus >= 0.0 && ratePlus != rateMinus) {
-          // both flows lead to the surface; for a rate linear in the term this is the value which
-          // keeps it on it
-          sliding[k] = true;
-          sigma[k] = Math.max(-1.0, Math.min(1.0, (ratePlus + rateMinus) / (rateMinus - ratePlus)));
-        }
-        // flows which lead away on both sides, or along the surface: the value stays
-      }
-    }
-
-    /**
-     * The detectors of the stretch which starts with the current values: where a switching
-     * function reaches zero, or a sliding term reaches <code>1</code> or <code>-1</code>.
-     */
-    java.util.List<ODEEventDetector> detectors(double[] state, MethodSettings method) {
-      final double margin = SURFACE_MARGIN * scale(state);
-      java.util.List<ODEEventDetector> result = new java.util.ArrayList<ODEEventDetector>();
-      for (int k = 0; k < sigma.length; k++) {
-        if (sliding[k]) {
-          result.add(new SwitchDetector(this, k, 1.0, 0.0, method));
-          result.add(new SwitchDetector(this, k, -1.0, 0.0, method));
-        } else {
-          result.add(new SwitchDetector(this, k, 0.0, margin, method));
-        }
-      }
-      // A function which rises through zero is not looked for at all: near the start of a stretch,
-      // or along a sliding region, it may stay within its rounding errors of zero for a while, and
-      // every crossing of them would be located.
-      final FilterType decreasing = fDirection > 0.0 ? FilterType.TRIGGER_ONLY_DECREASING_EVENTS
-          : FilterType.TRIGGER_ONLY_INCREASING_EVENTS;
-      for (int i = 0; i < result.size(); i++) {
-        result.set(i, new EventSlopeFilter<>(result.get(i), decreasing));
-      }
-      return result;
-    }
-
-    /**
-     * The function whose zero ends a stretch: the switching function times the value of its term,
-     * which is positive inside the stretch, or for a sliding term the distance of its value from
-     * <code>exit</code>; both shifted by a margin, so that the rounding errors of a function which
-     * starts at zero don't make it cross zero.
-     *
-     * @param margin the margin of a switching function
-     */
-    double g(int k, double exit, double fixedValue, double margin,
-        ODEStateAndDerivative state) {
-      if (exit != 0.0) {
-        double[] values = sigma.clone();
-        derivatives(state.getTime(), state.getPrimaryState(), values);
-        return 1.0 + SURFACE_MARGIN - exit * values[k];
-      }
-      IAST stateRules = fSystem.substitutions(state.getTime(), state.getPrimaryState());
-      return margin + fixedValue * argument(k, stateRules, sigma);
-    }
-  }
-
-  /** The right hand sides of a system with switching terms, at their current values. */
-  private static final class SwitchedODE implements OrdinaryDifferentialEquation {
-    private final Switching fSwitching;
-
-    SwitchedODE(Switching switching) {
-      this.fSwitching = switching;
-    }
-
-    @Override
-    public int getDimension() {
-      return fSwitching.fSystem.stateDimension();
-    }
-
-    @Override
-    public double[] computeDerivatives(double t, double[] state) {
-      return fSwitching.derivatives(t, state, fSwitching.sigma);
-    }
-  }
-
-  /**
-   * Stops the integration where a switching function reaches zero, or a sliding switching term
-   * leaves the interval from <code>-1</code> to <code>1</code>.
-   */
-  private static final class SwitchDetector implements ODEEventDetector {
-    private final Switching fSwitching;
-    private final int fSwitch;
-    /** The value a sliding term leaves its surface with, or <code>0</code>. */
-    private final double fExit;
-    /** The value of the term inside the stretch. */
-    private final double fValue;
-    /** How far the switching function goes past zero before the stretch ends. */
-    private final double fMargin;
-    private final MethodSettings fSettings;
-    private final BracketedUnivariateSolver<UnivariateFunction> fSolver;
-
-    SwitchDetector(Switching switching, int k, double exit, double margin,
-        MethodSettings settings) {
-      this.fSwitching = switching;
-      this.fSwitch = k;
-      this.fExit = exit;
-      this.fValue = switching.sigma[k];
-      this.fMargin = margin;
-      this.fSettings = settings;
-      this.fSolver = settings.createSolver();
-    }
-
-    @Override
-    public double g(ODEStateAndDerivative state) {
-      return fSwitching.g(fSwitch, fExit, fValue, fMargin, state);
-    }
-
-    @Override
-    public AdaptableInterval getMaxCheckInterval() {
-      return AdaptableInterval.of(fSettings.eventCheckInterval);
-    }
-
-    @Override
-    public int getMaxIterationCount() {
-      return fSettings.eventMaxIterations;
-    }
-
-    @Override
-    public BracketedUnivariateSolver<UnivariateFunction> getSolver() {
-      return fSolver;
-    }
-
-    @Override
-    public ODEEventHandler getHandler() {
-      return (state, detector, increasing) -> {
-        // only a function which decreases to zero along the integration leaves the stretch; one
-        // which rises from zero is the start of the stretch
-        if (increasing == (fSwitching.fDirection > 0.0)) {
-          return Action.CONTINUE;
-        }
-        fSwitching.fired = fSwitch;
-        fSwitching.firedExit = fExit;
-        return Action.STOP;
-      };
-    }
+  static RosenbrockIntegrator.Jacobian jacobian(FirstOrderSystem system, EvalEngine engine) {
+    return SymbolicJacobian.create(system, engine);
   }
 
   /**
@@ -5296,7 +4844,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
    * </pre>
    */
   static final class MethodSettings {
-    /** The time integration method, one of the names {@link #createIntegrator()} knows. */
+    /** The time integration method, one of the names {@link #createIntegrator} knows. */
     String timeIntegration = "ExplicitRungeKutta";
 
     /** The absolute local error the integrator is asked for. */
@@ -5372,6 +4920,12 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     /** The state after that action, or <code>null</code>. */
     double[] lastResetState = null;
 
+    /**
+     * <code>"DiscontinuityProcessing"</code>: whether the right hand sides are split where a step
+     * function in them jumps.
+     */
+    boolean discontinuityProcessing = true;
+
     /** <code>true</code> if <code>MaxSteps</code> was given. */
     boolean maxStepsGiven = false;
 
@@ -5386,6 +4940,9 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
     /** <code>true</code> if the steps have a fixed size, the <code>"FixedStep"</code> controller. */
     boolean fixedStep = false;
+
+    /** The method of {@link NDSolveOneStep} which was named, or <code>null</code>. */
+    IExpr oneStepMethod = null;
 
     /** The <code>"DifferenceOrder"</code> of a Runge-Kutta method, or 0 for the default. */
     int differenceOrder = 0;
@@ -5647,6 +5204,20 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       if (method == null || method.isAutomatic()) {
         return true;
       }
+      if (NDSolveOneStep.isMethod(NDSolveOneStep.name(method))) {
+        final IExpr unknown = NDSolveOneStep.unknownPart(method);
+        if (unknown.isPresent()) {
+          if (unknown.isRuleAST()) {
+            Errors.printUnknownOptionSetting(ast.topHead(), unknown, ast, engine);
+          } else {
+            printUnknownMethod(unknown, ast, engine);
+          }
+          return false;
+        }
+        oneStepMethod = method;
+        methodNamed = true;
+        return true;
+      }
       if (method.isString()) {
         return setTimeIntegration(method.toString(), ast, engine);
       }
@@ -5683,6 +5254,11 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         switch (name) {
           case "TimeIntegration":
           case "Method":
+            if ("Extrapolation".equals(timeIntegration)
+                && NDSolveOneStep.name(rhs).startsWith("Explicit")) {
+              // the steps which are extrapolated: any of them gives the same accuracy
+              break;
+            }
             if (!parseMethod(rhs, ast, engine)) {
               return false;
             }
@@ -5722,6 +5298,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
           case "StiffnessTest":
           case "MaxIterations":
             // settings of details which are chosen automatically here
+            break;
+          case "DiscontinuityProcessing":
+            if (!rhs.isTrue() && !rhs.isFalse() && !rhs.isAutomatic()) {
+              // Method `1` for solution stage `2` is not one of `3`.
+              Errors.printMessage(ast.topHead(), "bdsmtd",
+                  F.list(rhs, lhs, F.list(S.Automatic, S.True, S.False)), engine);
+              return false;
+            }
+            discontinuityProcessing = !rhs.isFalse();
             break;
           case "DifferenceOrder":
             differenceOrder = rhs.isAutomatic() ? 0 : rhs.toIntDefault();
@@ -5822,7 +5407,15 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
     }
 
     /** Build the integrator the time integration method asks for. */
-    AbstractIntegrator createIntegrator() {
+    AbstractIntegrator createIntegrator(FirstOrderSystem system, EvalEngine engine) {
+      if (oneStepMethod != null) {
+        double step = startingStepSize;
+        if (Double.isNaN(step) && fixedStep) {
+          step = maxStep / 100.0;
+        }
+        return new NDSolveOneStep.Integrator(NDSolveOneStep.create(oneStepMethod, system, engine),
+            step, fixedStep, minStep, maxStep, absoluteTolerance, relativeTolerance, engine::checkTimeLimit);
+      }
       if (fixedStep) {
         double step = Double.isNaN(startingStepSize) ? maxStep / 100.0 : startingStepSize;
         // the Runge-Kutta formula of the requested order; the classical one of order four is the
@@ -5851,16 +5444,19 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
               relativeTolerance);
           break;
         default:
-          integrator = differenceOrder > 0 && differenceOrder <= 5
-              ? new DormandPrince54Integrator(minStep, maxStep, absoluteTolerance,
-                  relativeTolerance)
-              : new DormandPrince853Integrator(minStep, maxStep, absoluteTolerance,
-                  relativeTolerance);
+          integrator = createOneStepIntegrator();
       }
       if (!Double.isNaN(startingStepSize)) {
         integrator.setInitialStepSize(Math.min(startingStepSize, maxStep));
       }
       return integrator;
+    }
+
+    /** The explicit Runge-Kutta method with an adaptive step size. */
+    private AdaptiveStepsizeIntegrator createOneStepIntegrator() {
+      return differenceOrder > 0 && differenceOrder <= 5
+          ? new DormandPrince54Integrator(minStep, maxStep, absoluteTolerance, relativeTolerance)
+          : new DormandPrince853Integrator(minStep, maxStep, absoluteTolerance, relativeTolerance);
     }
 
     /**
@@ -5971,7 +5567,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
       return F.subst(evaluated, back);
     }
 
-    private BracketedUnivariateSolver<UnivariateFunction> createSolver() {
+    BracketedUnivariateSolver<UnivariateFunction> createSolver() {
       if ("LinearInterpolation".equals(eventLocationMethod)) {
         return new RegulaFalsiSolver(0, EVENT_THRESHOLD, 0);
       }

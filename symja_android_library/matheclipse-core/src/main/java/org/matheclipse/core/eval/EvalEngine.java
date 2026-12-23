@@ -1145,11 +1145,49 @@ public class EvalEngine implements Serializable {
   transient ContextPath fContextPath;
 
   /**
-   * The options <code>SetOptions</code> gave to built-in symbols in a {@link Config#SHARED_JVM}. A
-   * built-in symbol is one instance for all engines, so they can't be kept with its rules. The
-   * copies of this engine share the map.
+   * The options <code>SetOptions</code> gave to built-in symbols. They aren't kept with the rules
+   * of the symbol, which are the default options the library functions go on using. In a
+   * {@link Config#SHARED_JVM} every engine has its own; the copies of this engine share the map.
    */
-  private transient java.util.Map<ISymbol, IAST> fBuiltinOptions;
+  private transient StoredOptions fBuiltinOptions;
+
+  /** The options which hold for all engines if the JVM is one kernel. */
+  private static final StoredOptions KERNEL_OPTIONS = new StoredOptions();
+
+  private StoredOptions builtinOptions() {
+    return Config.SHARED_JVM ? fBuiltinOptions : KERNEL_OPTIONS;
+  }
+
+  /** Options given to built-in symbols with <code>SetOptions</code>. */
+  private static final class StoredOptions {
+    private final java.util.Map<ISymbol, IAST> fOptions =
+        new java.util.concurrent.ConcurrentHashMap<ISymbol, IAST>(4);
+
+    /**
+     * Whether one of the symbols isn't a plot or another graphics function, whose options change
+     * no value the library functions compute.
+     */
+    private volatile boolean fChangesValues = false;
+
+    void update() {
+      boolean changesValues = false;
+      for (IAST options : fOptions.values()) {
+        changesValues |= !options.exists(
+            rule -> rule.isRuleAST() && (rule.first() == S.ImageSize || rule.first() == S.BaseStyle));
+      }
+      fChangesValues = changesValues;
+    }
+  }
+
+  /** <code>true</code> once <code>SetOptions</code> was used for a built-in symbol in any engine. */
+  private static volatile boolean sBuiltinOptions = false;
+
+  /**
+   * The outermost of the {@link LibraryFunctions} which are evaluated now, if options are stored in
+   * {@link #fBuiltinOptions}, otherwise <code>null</code>; <code>None</code> in a call the function
+   * makes of itself.
+   */
+  private transient ISymbol fLibraryFunction = null;
 
   transient int fConstantCounter;
 
@@ -2032,6 +2070,7 @@ public class EvalEngine implements Serializable {
     engine.fAssumptions = fAssumptions;
     engine.fContextPath = fContextPath.copy();
     engine.fBuiltinOptions = fBuiltinOptions;
+    engine.fLibraryFunction = fLibraryFunction;
     engine.fErrorPrintStream = fErrorPrintStream;
     engine.fEvalLHSMode = fEvalLHSMode;
     engine.fEvalRHSMode = fEvalRHSMode;
@@ -5211,7 +5250,24 @@ public class EvalEngine implements Serializable {
       return temp;
     }
 
-    temp = evalASTBuiltinFunction(symbol, ast);
+    if (sBuiltinOptions && builtinOptions().fChangesValues && (fLibraryFunction == null //
+        ? LibraryFunctions.isLibraryCall(symbol, ast)
+        : fLibraryFunction == symbol)) {
+      // the options stored with SetOptions are for the calls of the user, and not for the calls the
+      // function makes of itself; an expression which doesn't evaluate with them may evaluate
+      // without them, and the other way round
+      final ISymbol outer = fLibraryFunction;
+      fLibraryFunction = outer == null ? symbol : S.None;
+      incEpoch();
+      try {
+        temp = evalASTBuiltinFunction(symbol, ast);
+      } finally {
+        fLibraryFunction = outer;
+        incEpoch();
+      }
+    } else {
+      temp = evalASTBuiltinFunction(symbol, ast);
+    }
     if (temp.isPresent()) {
       return temp;
     }
@@ -6224,6 +6280,10 @@ public class EvalEngine implements Serializable {
    * @param key
    */
   public IExpr getCache(IAST key) {
+    if (sBuiltinOptions && hasOwnOptions()) {
+      // the cached values belong to the default options of the functions
+      return null;
+    }
     return globalASTCache.getIfPresent(key);
   }
 
@@ -6320,22 +6380,51 @@ public class EvalEngine implements Serializable {
    * @return {@link F#NIL} if no value is assigned.
    */
   /**
-   * The options this engine gave to the built-in <code>symbol</code>.
+   * The options this engine gave to the built-in <code>symbol</code>. The calls a library function
+   * like <code>Solve</code> makes of other functions use the default options.
    *
-   * @return <code>null</code> if <code>SetOptions</code> wasn't used for the symbol
-   * @see Config#SHARED_JVM
+   * @return <code>null</code> if <code>SetOptions</code> wasn't used for the symbol, or if a library
+   *         function calls it
    */
   public IAST getBuiltinOptions(ISymbol symbol) {
-    return fBuiltinOptions.get(symbol);
+    return fLibraryFunction == null || fLibraryFunction == symbol ? builtinOptions().fOptions.get(symbol)
+        : null;
+  }
+
+  /**
+   * Whether the options which hold now may differ from the default options: outside of the library
+   * functions, and in one which has stored options itself.
+   */
+  private boolean hasOwnOptions() {
+    return fLibraryFunction == null ? builtinOptions().fChangesValues
+        : builtinOptions().fOptions.containsKey(fLibraryFunction);
+  }
+
+  /** Whether <code>SetOptions</code> was used for a built-in symbol in any engine. */
+  public static boolean hasBuiltinOptions() {
+    return sBuiltinOptions;
+  }
+
+  /** Drop the options given to the built-in <code>symbol</code> with <code>SetOptions</code>. */
+  public void removeBuiltinOptions(ISymbol symbol) {
+    if (builtinOptions().fOptions.remove(symbol) != null) {
+      builtinOptions().update();
+      incEpoch();
+    }
   }
 
   /**
    * Give the built-in <code>symbol</code> the options <code>options</code> in this engine.
-   *
-   * @see Config#SHARED_JVM
    */
   public void setBuiltinOptions(ISymbol symbol, IAST options) {
-    fBuiltinOptions.put(symbol, options);
+    if (options.equals(OptionsPattern.defaultOptions(symbol))) {
+      // the default options were restored
+      removeBuiltinOptions(symbol);
+      return;
+    }
+    builtinOptions().fOptions.put(symbol, options);
+    builtinOptions().update();
+    sBuiltinOptions = true;
     incEpoch();
   }
 
@@ -6862,7 +6951,7 @@ public class EvalEngine implements Serializable {
     fDollarSymbolMap = null;
     fContextPathStack = new ArrayDeque<ContextPath>();
     fContextPath = ContextPath.initialContext();
-    fBuiltinOptions = new java.util.concurrent.ConcurrentHashMap<ISymbol, IAST>(4);
+    fBuiltinOptions = new StoredOptions();
     f$Input = "";
     f$InputFileName = "";
     globalASTCache.invalidateAll();
@@ -7633,6 +7722,9 @@ public class EvalEngine implements Serializable {
    * @param value
    */
   public void putCache(IAST key, IExpr value) {
+    if (sBuiltinOptions && hasOwnOptions()) {
+      return;
+    }
     globalASTCache.put(key, value);
   }
 

@@ -274,6 +274,22 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
     return ProblemPrecision.withoutOptions(ast, 3, IGNORED_OPTIONS);
   }
 
+  /** Report a <code>PerformanceGoal</code> which isn't known; the search goes on without it. */
+  private static void checkPerformanceGoal(IAST ast, EvalEngine engine) {
+    for (int i = 3; i < ast.size(); i++) {
+      final IExpr option = ast.get(i);
+      if (option.isRuleAST() && "PerformanceGoal".equalsIgnoreCase(option.first().toString())) {
+        final IExpr goal = option.second();
+        if (!goal.isAutomatic() && goal != S.$PerformanceGoal && !goal.isString("Speed")
+            && !goal.isString("Quality")) {
+          // The PerformanceGoal option specification `1` is not supported.
+          Errors.printMessage(ast.topHead(), "nprf", F.list(goal), engine);
+        }
+        return;
+      }
+    }
+  }
+
   @Override
   public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
       IAST originalAST) {
@@ -284,6 +300,7 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         && !ProblemPrecision.isValidWorkingPrecision(ast.topHead(), options[3], engine)) {
       return F.NIL;
     }
+    checkPerformanceGoal(originalAST, engine);
     ast = domainSpecification(ast, engine);
     if (ast == null) {
       return F.NIL;

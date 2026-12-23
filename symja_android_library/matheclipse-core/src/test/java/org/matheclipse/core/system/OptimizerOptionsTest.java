@@ -126,4 +126,13 @@ public class OptimizerOptionsTest extends ExprEvaluatorTestCase {
     check("Cases(Histogram({1,2,2,5,7},{{0,4,8}},\"PDF\"),Rectangle(a_,b_):>{a,b},Infinity)", //
         "{{{0.0,0.0},{4.0,0.15}},{{4.0,0.0},{8.0,0.1}}}");
   }
+
+  @Test
+  public void testUnknownPerformanceGoal() {
+    // message: The PerformanceGoal option specification Best is not supported.
+    check("Check(FindMinimum((x-3)^2,{x,0},PerformanceGoal->\"Best\"),\"message\")", //
+        "message");
+    check("Check(FindMinimum((x-3)^2,{x,0},PerformanceGoal->\"Speed\"),\"message\")//Chop", //
+        "{0,{x->3.0}}");
+  }
 }

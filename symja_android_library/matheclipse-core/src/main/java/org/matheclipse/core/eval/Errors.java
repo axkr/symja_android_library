@@ -198,12 +198,14 @@ public class Errors {
       "reg", "`1` is not a correctly specified region.", //
       "dupv", "Duplicate variable `1` found in `2`.", //
       "moptxn", "The option `1` of the method `2` is not one of `3`.", //
+      "nprf", "The PerformanceGoal option specification `1` is not supported.", //
       "nsr", "`1` is not a valid specification of an integration strategy or rule.", //
       "bbrac",
       "`1` is only applicable to univariate real functions and requires two real starting values that bracket the root.", //
       "bdmtd",
       "Value of option `1` is not Automatic, SymbolDefinitionsPresent, OwnValuesPresent or TrialEvaluation.", //
       "bdmtrc", "`1` does not define a metric in `2` dimensions.", //
+      "bdsmtd", "Method `1` for solution stage `2` is not one of `3`.", //
       "bioaa", "`1` is not a letter of the sequence alphabet.", //
       "biocirc", "A sequence of type `1` cannot be made circular.", //
       "biogap", "`1` is not a valid GapPenalty value.", //

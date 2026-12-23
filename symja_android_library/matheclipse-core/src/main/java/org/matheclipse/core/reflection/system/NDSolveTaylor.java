@@ -44,7 +44,7 @@ final class NDSolveTaylor {
       S.FresnelC);
 
   /** Thrown for an expression which has no recurrence. */
-  private static final class UnsupportedFunction extends ArithmeticException {
+  static final class UnsupportedFunction extends ArithmeticException {
     private static final long serialVersionUID = 3376180240963842019L;
 
     UnsupportedFunction(IExpr expr) {
@@ -273,10 +273,32 @@ final class NDSolveTaylor {
   /** The Airy functions by the arguments. */
   private final Map<Node, Airy> airyAi = new HashMap<Node, Airy>();
   private final Map<Node, Airy> airyBi = new HashMap<Node, Airy>();
-  private final List<ApfloatTaylorModel.Piece> pieces = new ArrayList<ApfloatTaylorModel.Piece>();
+  private final List<ApfloatTaylorModel.Piece> pieces;
+  /** The functions whose first zero ends an integration. */
+  private final Node[] watched;
+  /** <code>true</code> for the ones which may touch zero and go on. */
+  private final boolean[] mayTouch;
+  /** Which of these functions ended the last integration, or <code>-1</code>. */
+  private int fired = -1;
+  /** <code>true</code> until the first step of an integration was taken. */
+  private boolean starts;
 
   private NDSolveTaylor(ISymbol time, IExpr[] stateExpressions, IExpr[] derivatives, long digits,
       EvalEngine engine) {
+    this(time, stateExpressions, derivatives, new IExpr[0], new boolean[0], digits,
+        new ArrayList<ApfloatTaylorModel.Piece>(), engine);
+  }
+
+  /**
+   * @param watched functions of the state which are positive, or zero at the start; the first one
+   *        which gets negative ends the integration
+   * @param mayTouch <code>true</code> for the ones which may touch zero and go on
+   * @param pieces receives the steps
+   */
+  NDSolveTaylor(ISymbol time, IExpr[] stateExpressions, IExpr[] derivatives, IExpr[] watched,
+      boolean[] mayTouch, long digits, List<ApfloatTaylorModel.Piece> pieces, EvalEngine engine) {
+    this.pieces = pieces;
+    this.mayTouch = mayTouch;
     this.time = time;
     this.engine = engine;
     this.digits = digits + GUARD_DIGITS;
@@ -294,6 +316,41 @@ final class NDSolveTaylor {
     for (int i = 0; i < rates.length; i++) {
       rates[i] = compile(derivatives[i]);
     }
+    this.watched = new Node[watched.length];
+    for (int i = 0; i < watched.length; i++) {
+      this.watched[i] = compile(watched[i]);
+    }
+  }
+
+  /**
+   * Integrate from <code>x0</code> at <code>t0</code> to <code>end</code>, or to the first zero of
+   * a watched function.
+   *
+   * @param maxSteps the most steps
+   * @return where the integration ended
+   * @throws UnsupportedFunction if it stopped somewhere else
+   */
+  Apfloat advance(Apfloat t0, Apfloat[] x0, Apfloat end, int direction, int maxSteps) {
+    final Apfloat reached = integrate(t0, x0, end, direction, maxSteps);
+    if (reached != null && fired < 0) {
+      throw new UnsupportedFunction(time);
+    }
+    return reached == null ? end : reached;
+  }
+
+  /** The state at the end of the last {@link #advance}. */
+  Apfloat[] endState() {
+    return endState;
+  }
+
+  /** The number of the function whose zero ended the last {@link #advance}, or <code>-1</code>. */
+  int fired() {
+    return fired;
+  }
+
+  /** The digits the calculation carries for solutions of <code>digits</code> digits. */
+  static long workingDigits(long digits) {
+    return digits + GUARD_DIGITS;
   }
 
   /**
@@ -336,6 +393,8 @@ final class NDSolveTaylor {
     Apfloat t = t0;
     Apfloat[] x = x0;
     final double range = Math.abs(h.subtract(end, t0).doubleValue());
+    fired = -1;
+    starts = true;
     for (int step = 0; step < maxSteps; step++) {
       final Apfloat left = h.subtract(end, t);
       if (left.signum() != direction) {
@@ -357,8 +416,12 @@ final class NDSolveTaylor {
         return t;
       }
       final boolean last = size >= Math.abs(left.doubleValue());
-      final Apfloat dt = last ? left
-          : new Apfloat(direction * size, digits);
+      Apfloat dt = last ? left : new Apfloat(direction * size, digits);
+      if (watched.length > 0) {
+        final Apfloat zero = firstZero(dt);
+        dt = zero != null ? zero : dt;
+        starts = false;
+      }
       final Apfloat[][] coefficients = new Apfloat[state.length][];
       final Apfloat[] next = new Apfloat[state.length];
       for (int i = 0; i < state.length; i++) {
@@ -369,12 +432,195 @@ final class NDSolveTaylor {
         }
         next[i] = sum;
       }
-      final Apfloat to = last ? end : h.add(t, dt);
+      final Apfloat to = last && fired < 0 ? end : h.add(t, dt);
       pieces.add(new ApfloatTaylorModel.Piece((direction > 0 ? t : to).doubleValue(), t, coefficients));
       t = to;
       x = next;
+      if (fired >= 0) {
+        endState = x;
+        return t;
+      }
     }
     return t;
+  }
+
+  /** The closest to zero a function starts which is neither zero nor certainly away from it. */
+  private static final double NEARLY_ZERO = 1.0e-9;
+
+  /**
+   * The logarithm by which the first correction of a zero is smaller than the step: a zero found in
+   * machine numbers is right to more digits than this unless another one is next to it.
+   */
+  private static final double NEWTON_START = 12.0;
+
+  /** The most bisections which isolate a zero. */
+  private static final int MAX_BISECTIONS = 50;
+
+  /**
+   * The first point within the step <code>dt</code> where a watched function gets negative; sets
+   * {@link #fired}.
+   *
+   * @return <code>null</code> if there is none
+   */
+  private Apfloat firstZero(Apfloat dt) {
+    Apfloat first = null;
+    for (int w = 0; w < watched.length; w++) {
+      final Apfloat[] c = watched[w].c.clone();
+      final double[] q = new double[c.length];
+      Apfloat power = Apfloat.ONE;
+      double size = 0.0;
+      for (int k = 0; k < q.length; k++) {
+        q[k] = h.multiply(c[k], power).doubleValue();
+        size = Math.max(size, Math.abs(q[k]));
+        power = h.multiply(power, dt);
+      }
+      final double accuracy = Math.pow(10.0, GUARD_DIGITS - digits);
+      if (size <= accuracy) {
+        // zero all along the step, up to rounding
+        continue;
+      }
+      int low = 0;
+      if (starts) {
+        // a function which starts on zero has this zero divided out
+        final double zero = Math.max(1.0, size) * accuracy;
+        while (low < q.length && Math.abs(q[low]) <= zero) {
+          c[low++] = Apfloat.ZERO;
+        }
+        if (low == q.length) {
+          continue;
+        }
+        if (q[low] < 0.0 || (low == 0 && q[0] <= NEARLY_ZERO)) {
+          throw new UnsupportedFunction(time);
+        }
+      }
+      touch = Double.POSITIVE_INFINITY;
+      touchedValue = TOUCH * size;
+      final double u = zero(bernstein(java.util.Arrays.copyOfRange(q, low, q.length)), 0.0, 1.0, 0);
+      if (!mayTouch[w] && touch < (Double.isNaN(u) ? 1.0 : u) - SAME_POINT
+          && !(starts && touch == 0.0)) {
+        // whether the solution goes on beyond this point like before isn't decided by its series
+        throw new UnsupportedFunction(time);
+      }
+      if (Double.isNaN(u)) {
+        continue;
+      }
+      final Apfloat zero = refine(c, h.multiply(dt, new Apfloat(u, digits)), dt, size);
+      if (first == null || ApfloatMath.abs(zero).compareTo(ApfloatMath.abs(first)) < 0) {
+        first = zero;
+        fired = w;
+      }
+    }
+    return first;
+  }
+
+  /** A value, relative to the largest term of the series, which can't be told from zero. */
+  private static final double TOUCH = 1.0e-13;
+
+  /** Points of a step closer than this are the same zero. */
+  private static final double SAME_POINT = 1.0e-6;
+
+  /** The first point of the step at which the function of {@link #zero} touches zero. */
+  private double touch;
+  private double touchedValue;
+
+  /** The coefficients in the Bernstein basis of <code>[0, 1]</code> of a polynomial. */
+  private static double[] bernstein(double[] q) {
+    final int n = q.length - 1;
+    final double[] b = q.clone();
+    // q[k]/Binomial(n, k), and the sums of the columns of a difference table
+    double binomial = 1.0;
+    for (int k = 0; k <= n; k++) {
+      b[k] /= binomial;
+      binomial = binomial * (n - k) / (k + 1);
+    }
+    for (int level = 1; level <= n; level++) {
+      for (int k = n; k >= level; k--) {
+        b[k] += b[k - 1];
+      }
+    }
+    return b;
+  }
+
+  /**
+   * The first point where the polynomial with the Bernstein coefficients <code>b</code> on
+   * <code>[low, high]</code> gets negative, {@link Double#NaN} if it doesn't.
+   */
+  private double zero(double[] b, double low, double high, int depth) {
+    boolean positive = true;
+    boolean touches = true;
+    for (double value : b) {
+      positive &= value >= 0.0;
+      touches &= Math.abs(value) <= touchedValue;
+    }
+    if (touches) {
+      touch = Math.min(touch, low);
+      return Double.NaN;
+    }
+    final int n = b.length - 1;
+    if (positive) {
+      if (b[0] <= touchedValue) {
+        touch = Math.min(touch, low);
+      }
+      if (b[n] <= touchedValue) {
+        touch = Math.min(touch, high);
+      }
+      return Double.NaN;
+    }
+    if (b[0] < 0.0) {
+      return low;
+    }
+    if (depth >= MAX_BISECTIONS) {
+      return b[n] < 0.0 ? high : Double.NaN;
+    }
+    final double[] left = new double[n + 1];
+    final double[] right = b.clone();
+    for (int k = 0; k <= n; k++) {
+      left[k] = right[0];
+      for (int j = 0; j < n - k; j++) {
+        right[j] = 0.5 * (right[j] + right[j + 1]);
+      }
+    }
+    final double middle = 0.5 * (low + high);
+    final double zero = zero(left, low, middle, depth + 1);
+    return Double.isNaN(zero) ? zero(right, middle, high, depth + 1) : zero;
+  }
+
+  /**
+   * The slope over the step, relative to the largest term of the series, below which a zero may be
+   * one where the function only touches zero.
+   */
+  private static final double FLAT = 1.0e-6;
+
+  /**
+   * The zero of the polynomial <code>c</code> next to <code>x</code>, by Newton's method.
+   *
+   * @param size the largest term of the polynomial in the step
+   */
+  private Apfloat refine(Apfloat[] c, Apfloat x, Apfloat dt, double size) {
+    final double accuracy = ApfloatTaylorModel.logarithm(dt)
+        - (digits - GUARD_DIGITS + STEP_DIGITS) * Math.log(10.0);
+    for (int iteration = 0; iteration < MAX_CORRECTIONS; iteration++) {
+      Apfloat value = Apfloat.ZERO;
+      Apfloat slope = Apfloat.ZERO;
+      for (int k = c.length - 1; k >= 0; k--) {
+        slope = h.add(h.multiply(slope, x), value);
+        value = h.add(h.multiply(value, x), c[k]);
+      }
+      if (Math.abs(h.multiply(slope, dt).doubleValue()) <= FLAT * size) {
+        break;
+      }
+      final Apfloat correction = h.divide(value, slope);
+      if (ApfloatTaylorModel.logarithm(correction) > ApfloatTaylorModel.logarithm(dt)
+          - NEWTON_START) {
+        // not next to a simple zero
+        break;
+      }
+      x = h.subtract(x, correction);
+      if (ApfloatTaylorModel.logarithm(correction) <= accuracy) {
+        return x;
+      }
+    }
+    throw new UnsupportedFunction(time);
   }
 
   /** The state at the end of the last integration which reached it. */
@@ -534,6 +780,11 @@ final class NDSolveTaylor {
         state[i].c[k + 1] = h.divide(rates[i].c[k], divisor);
       }
     }
+    if (watched.length > 0) {
+      for (Node node : nodes) {
+        node.compute(order);
+      }
+    }
   }
 
   /**
@@ -588,7 +839,7 @@ final class NDSolveTaylor {
   }
 
   /** The value of a numeric expression. */
-  private Apfloat number(IExpr expr) {
+  Apfloat number(IExpr expr) {
     final IExpr value = engine.evalN(expr, digits);
     if (!(value instanceof IReal) || value.isIndeterminate() || value.isInfinity()) {
       throw new UnsupportedFunction(expr);

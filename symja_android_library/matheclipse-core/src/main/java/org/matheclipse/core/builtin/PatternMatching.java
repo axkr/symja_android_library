@@ -1837,8 +1837,8 @@ public final class PatternMatching {
         }
         result.set(position, F.binaryAST2(result.get(position).head(), name, rule.second()));
       }
-      if (Config.SHARED_JVM && symbol.isBuiltInSymbol()) {
-        // all engines of the JVM share the symbol
+      if (symbol.isBuiltInSymbol()) {
+        // the default options stay with the symbol, for the calls of the library functions
         engine.setBuiltinOptions(symbol, result);
         return result;
       }
@@ -2029,6 +2029,7 @@ public final class PatternMatching {
           } catch (final ReturnException e) {
             rightHandSide = e.getValue();
           }
+          engine.removeBuiltinOptions(symbol);
           symbol.putDownRule(IPatternMatcher.SET, true, (IAST) leftHandSide, rightHandSide,
               engine.isPackageMode());
           if (builtinSymbol == S.Set) {
