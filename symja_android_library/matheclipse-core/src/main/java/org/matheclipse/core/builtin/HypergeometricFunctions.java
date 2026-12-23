@@ -45,6 +45,7 @@ import org.matheclipse.core.interfaces.EvalFlags.Flag;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
+import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IFraction;
 import org.matheclipse.core.interfaces.IInexactNumber;
@@ -2788,11 +2789,69 @@ public class HypergeometricFunctions {
       return hypergeometricPFQ(engine, a, b, z).eval(engine);
     }
 
+    /**
+     * <code>HypergeometricPFQ({1}, {3/2,c}, z) ==
+     * Sqrt(Pi)/2*z^(1/4-c/2)*Gamma(c)*StruveL(c-3/2, 2*Sqrt(z))</code>, and with <code>1/2</code>
+     * instead of <code>3/2</code> <code>1 + Sqrt(Pi)*z^(3/4-c/2)*Gamma(c)*StruveL(c-1/2,
+     * 2*Sqrt(z))</code>. An argument <code>-w</code> which is written with a minus sign gives the
+     * same formulas in <code>w</code> with <code>StruveH</code>, and <code>1 - ...</code>, without
+     * the root of a negative argument.
+     */
+    private static @AllowNIL IExpr struveFunction(IAST a, IAST b, IExpr z) {
+      if (a.argSize() != 1 || !a.arg1().isOne() || b.argSize() != 2
+          || z.isInexactNumber()) {
+        return F.NIL;
+      }
+      final int index = b.arg1().equals(F.C3D2) || b.arg1().equals(F.C1D2) ? 1
+          : b.arg2().equals(F.C3D2) || b.arg2().equals(F.C1D2) ? 2 : 0;
+      if (index == 0) {
+        return F.NIL;
+      }
+      final IExpr negated = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+      final IExpr w = negated.orElse(z);
+      final IBuiltInSymbol head = negated.isPresent() ? S.StruveH : S.StruveL;
+      final IExpr c = b.get(3 - index);
+      // z^(-n-1)*StruveH(n, z) is an even function of z, so that each root of w can be taken
+      final IExpr r = evenRoot(w);
+      final IExpr base = r.orElse(w);
+      final IExpr scale = r.isPresent() ? F.C1 : F.C1D2;
+      final IExpr root = F.Times(F.C2, F.Power(base, scale));
+      if (b.get(index).equals(F.C3D2)) {
+        return F.Times(F.C1D2, F.Sqrt(S.Pi),
+            F.Power(base, F.Times(scale, F.Subtract(F.C1D2, c))), F.Gamma(c),
+            F.binaryAST2(head, F.Subtract(c, F.C3D2), root));
+      }
+      return F.Plus(F.C1,
+          F.Times(negated.isPresent() ? F.CN1 : F.C1, F.Sqrt(S.Pi),
+              F.Power(base, F.Times(scale, F.Subtract(F.C3D2, c))), F.Gamma(c),
+              F.binaryAST2(head, F.Subtract(c, F.C1D2), root)));
+    }
+
+    /**
+     * <code>c*x</code> for <code>c^2*x^2</code>.
+     *
+     * @return {@link F#NIL} if <code>w</code> isn't a positive number times even powers
+     */
+    private static @AllowNIL IExpr evenRoot(IExpr w) {
+      final IAST factors = w.isTimes() ? (IAST) w : F.Times(w);
+      if (!factors.forAll(x -> x.isEvenIntegerPower() || x.isPositive())
+          || !factors.exists(x -> x.isEvenIntegerPower())) {
+        return F.NIL;
+      }
+      return factors.map(x -> x.isEvenIntegerPower() && !x.isNumber()
+          ? F.Power(x.base(), F.QQ((IInteger) x.exponent(), F.C2))
+          : F.Sqrt(x));
+    }
+
     private static @AllowNIL IExpr hypergeometricPFQ(EvalEngine engine, IExpr a, IExpr b, IExpr z) {
 
       if (a.isList() && b.isList()) {
         if (z.isZero()) {
           return F.C1;
+        }
+        IExpr struve = struveFunction((IAST) a.normal(false), (IAST) b.normal(false), z);
+        if (struve.isPresent()) {
+          return struve;
         }
       }
 

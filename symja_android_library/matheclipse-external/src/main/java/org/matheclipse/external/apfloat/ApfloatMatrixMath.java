@@ -1,11 +1,14 @@
 package org.matheclipse.external.apfloat;
 
+import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
+import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.apfloat.FixedPrecisionApfloatHelper;
 
 /**
- * Singular values of real matrices of arbitrary-precision numbers with a fixed number of digits.
+ * Singular values and the exponential of matrices of arbitrary-precision numbers with a fixed number
+ * of digits.
  *
  * <p>
  * The <code>checkpoint</code> of the methods is called in their long loops; it may throw to stop
@@ -45,6 +48,73 @@ public final class ApfloatMatrixMath {
       }
     }
     return g;
+  }
+
+  /**
+   * The exponential of the square matrix <code>a</code>: the Taylor series of <code>a/2^s</code>,
+   * whose sum is squared <code>s</code> times.
+   *
+   * @param a the rows of the matrix
+   * @param norm an upper bound of the maximum row sum of the absolute values
+   * @param digits the digits of the result, relative to its largest entries
+   * @param checkpoint see {@link ApfloatMatrixMath}
+   */
+  public static Apcomplex[][] exponential(Apcomplex[][] a, double norm, long digits,
+      Runnable checkpoint) {
+    final int n = a.length;
+    final int squarings =
+        norm > 0.125 ? 3 + Math.max(0, (int) Math.ceil(Math.log(norm) / Math.log(2.0))) : 0;
+    // every squaring doubles the relative error
+    final long working = digits + 5 + squarings / 3;
+    final FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(working);
+    final Apfloat divisor = ApfloatMath.pow(new Apfloat(2, working), squarings);
+    Apcomplex[][] scaled = new Apcomplex[n][n];
+    Apcomplex[][] sum = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        scaled[i][j] = h.divide(a[i][j], divisor);
+        sum[i][j] = i == j ? Apcomplex.ONE : Apcomplex.ZERO;
+      }
+    }
+    Apcomplex[][] term = sum;
+    // norm(term k) <= 2^(-3 k)/k!
+    double logTerm = 0.0;
+    for (int k = 1; logTerm > -(working + 1); k++) {
+      logTerm -= 0.9 + Math.log10(k);
+      term = multiply(term, scaled, h, checkpoint);
+      final Apfloat factor = new Apfloat(k, working);
+      Apcomplex[][] next = new Apcomplex[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          term[i][j] = h.divide(term[i][j], factor);
+          next[i][j] = h.add(sum[i][j], term[i][j]);
+        }
+      }
+      sum = next;
+    }
+    for (int i = 0; i < squarings; i++) {
+      sum = multiply(sum, sum, h, checkpoint);
+    }
+    return sum;
+  }
+
+  private static Apcomplex[][] multiply(Apcomplex[][] a, Apcomplex[][] b,
+      FixedPrecisionApcomplexHelper h, Runnable checkpoint) {
+    final int n = a.length;
+    Apcomplex[][] product = new Apcomplex[n][n];
+    for (int i = 0; i < n; i++) {
+      checkpoint.run();
+      for (int j = 0; j < n; j++) {
+        Apcomplex sum = Apcomplex.ZERO;
+        for (int k = 0; k < n; k++) {
+          if (!a[i][k].equals(Apcomplex.ZERO) && !b[k][j].equals(Apcomplex.ZERO)) {
+            sum = h.add(sum, h.multiply(a[i][k], b[k][j]));
+          }
+        }
+        product[i][j] = sum;
+      }
+    }
+    return product;
   }
 
   /**

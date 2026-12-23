@@ -36,7 +36,41 @@ public class OptionArgs {
     return options.fInvalidPosition == ast.argSize() ? null : options;
   }
 
+  /**
+   * The assumptions of a call: the argument at <code>position</code> together with
+   * <code>$Assumptions</code>, or the option <code>Assumptions</code>, or <code>$Assumptions</code>.
+   *
+   * @return {@link F#NIL} if there are none
+   */
   public static IExpr determineAssumptions(final IAST ast, int position, OptionArgs options) {
+    IExpr assumptions = givenAssumptions(ast, position, options);
+    IExpr global = S.$Assumptions.assignedValue();
+    if (global != null && global.isAST() && assumptions.isAST() && !assumptions.equals(global)
+        && position > 0 && ast.size() > position && !ast.get(position).isRuleAST()) {
+      return conjunction(assumptions, global);
+    }
+    return assumptions;
+  }
+
+  /**
+   * The conjunction of two assumptions, which may be lists of assumptions, as one flat
+   * <code>And</code>.
+   */
+  public static IExpr conjunction(IExpr assumptions1, IExpr assumptions2) {
+    IASTAppendable result = F.ast(S.And);
+    for (IExpr assumptions : new IExpr[] {assumptions1, assumptions2}) {
+      if (assumptions.isList() || assumptions.isAnd()) {
+        for (IExpr assumption : (IAST) assumptions) {
+          result.append(assumption);
+        }
+      } else if (!assumptions.isTrue()) {
+        result.append(assumptions);
+      }
+    }
+    return result.isEmpty() ? S.True : result.oneIdentity1();
+  }
+
+  private static IExpr givenAssumptions(final IAST ast, int position, OptionArgs options) {
     IExpr assumptionExpr = F.NIL;
     if (options != null) {
       if (options.fInvalidPosition > 0 && options.fInvalidPosition <= position

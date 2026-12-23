@@ -1403,7 +1403,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
               if (mellin.isPresent()) {
                 return mellin;
               }
-              IExpr byAntiderivative = principalValueByAntiderivative(arg1, xList, engine);
+              IExpr byAntiderivative = principalValueByAntiderivative(arg1, xList,
+                  assumptionExpr.isAST() ? assumptionExpr : S.True, engine);
               if (byAntiderivative.isPresent()) {
                 return byAntiderivative;
               }
@@ -3190,12 +3191,15 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    * </pre>
    *
    * The values at the limits of integration are limits too, so that infinite limits are allowed.
+   * Over the whole line it is the limit of the integrals from <code>-r</code> to <code>r</code>.
    * The position of a symbolic pole is decided with the assumptions.
    *
-   * @return {@link F#NIL} if there is no pole inside, a pole is at a limit of integration, its
-   *         position isn't known, or one of the limits does not exist
+   * @return {@link F#NIL} if there is no pole inside of a range which isn't the whole line, a pole
+   *         is at a limit of integration, its position isn't known, or one of the limits does not
+   *         exist
    */
-  private static IExpr principalValueByAntiderivative(IExpr f, IAST xList, EvalEngine engine) {
+  private static IExpr principalValueByAntiderivative(IExpr f, IAST xList, IExpr assumptions,
+      EvalEngine engine) {
     final IExpr x = xList.arg1();
     final IExpr lower = xList.arg2();
     final IExpr upper = xList.arg3();
@@ -3203,8 +3207,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     try {
-      IAST poles = realPolesInside(f, x, lower, upper, engine);
-      if (poles.isNIL() || poles.argSize() == 0) {
+      IAST poles = realPolesInside(f, x, lower, upper, assumptions, engine);
+      final boolean wholeLine = lower.isNegativeInfinity() && upper.isInfinity();
+      if (poles.isNIL() || (poles.argSize() == 0 && !wholeLine)) {
         return F.NIL;
       }
       IExpr antiderivative = IntegrateTimeBudget.runWithin(
@@ -3218,15 +3223,38 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           F.Rule(S.Direction, F.stringx("FromBelow"))));
       IExpr atLower = engine.evalQuiet(F.Limit(antiderivative, F.Rule(x, lower),
           F.Rule(S.Direction, F.stringx("FromAbove"))));
-      if (!isFiniteLimit(atUpper) || !isFiniteLimit(atLower)) {
+      if (isFiniteLimit(atUpper) && isFiniteLimit(atLower)) {
+        sum.append(atUpper);
+        sum.append(F.Negate(atLower));
+      } else if (wholeLine) {
+        ISymbol r = F.Dummy("r");
+        IExpr symmetric = engine.evalQuiet(F.Limit(
+            F.Subtract(F.subst(antiderivative, x, r), F.subst(antiderivative, x, F.Negate(r))),
+            F.Rule(r, F.CInfinity)));
+        if (symmetric.isInfinity() || symmetric.isNegativeInfinity()) {
+          // Integral of `1` does not converge on `2`.
+          return Errors.printMessage(S.Integrate, "idiv", F.List(f, F.List(lower, upper)), engine);
+        }
+        if (!isFiniteLimit(symmetric)) {
+          return F.NIL;
+        }
+        sum.append(symmetric);
+      } else {
         return F.NIL;
       }
-      sum.append(atUpper);
-      sum.append(F.Negate(atLower));
       ISymbol e = F.Dummy("e");
       for (IExpr p : poles) {
-        IExpr jump = engine.evalQuiet(F.Subtract(F.subst(antiderivative, x, F.Subtract(p, e)),
-            F.subst(antiderivative, x, F.Plus(p, e))));
+        // LogIntegral(1+u) is EulerGamma + Log(Abs(u)) + u/2 - u^2/24 + O(u^3)
+        final IExpr nearPole = F.subst(antiderivative, y -> {
+          if (y.isAST(S.LogIntegral, 2) && engine.evaluate(F.subst(y.first(), x, p)).isOne()) {
+            IExpr u = F.Subtract(y.first(), F.C1);
+            return F.Plus(S.EulerGamma, F.Times(F.C1D2, F.Log(F.Sqr(u))), F.Times(F.C1D2, u),
+                F.Times(F.QQ(-1, 24), F.Sqr(u)));
+          }
+          return F.NIL;
+        });
+        IExpr jump = engine.evalQuiet(F.Subtract(F.subst(nearPole, x, F.Subtract(p, e)),
+            F.subst(nearPole, x, F.Plus(p, e))));
         IExpr limit = engine.evalQuiet(
             F.Limit(jump, F.Rule(e, F.C0), F.Rule(S.Direction, F.stringx("FromAbove"))));
         if (!isFiniteLimit(limit)) {
@@ -3234,13 +3262,15 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         }
         sum.append(limit);
       }
-      IExpr value = engine.evaluate(F.Simplify(engine.evaluate(sum)));
+      IExpr realParts = engine.evaluate(F.Refine(F.subst(engine.evaluate(sum),
+          y -> onBranchCut(y, assumptions, engine)), assumptions));
+      IExpr value = engine.evaluate(F.Simplify(realParts, assumptions));
       if (!isFiniteLimit(value)) {
         return F.NIL;
       }
       if (f.isFree(y -> y.isComplex() || y.isComplexNumeric() || y == S.I, true)
           && !value.isFree(y -> y.isComplex() || y.isComplexNumeric() || y == S.I, true)
-          && !engine.evaluate(F.Im(value)).isZero()) {
+          && !engine.evaluate(F.Refine(F.Im(value), assumptions)).isZero()) {
         // a real integrand has a real principal value: a branch of the antiderivative was missed
         return F.NIL;
       }
@@ -3249,6 +3279,47 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /**
+   * <code>Log(u)</code> and <code>CosIntegral(u)</code> for a negative <code>u</code> and
+   * <code>ArcTanh(u)</code> for <code>Abs(u) &gt; 1</code>, written as a real function and a
+   * multiple of <code>I*Pi</code>. In a principal value the imaginary parts cancel out.
+   *
+   * @return {@link F#NIL} for another function or if the place of <code>u</code> isn't known
+   */
+  private static @AllowNIL IExpr onBranchCut(IExpr function, IExpr assumptions,
+      EvalEngine engine) {
+    if (!function.isAST1()) {
+      return F.NIL;
+    }
+    final IExpr u = function.first();
+    switch (function.headID()) {
+      case ID.Log:
+      case ID.CosIntegral:
+        if (isAssumed(F.Less(u, F.C0), assumptions, engine)) {
+          return F.Plus(F.unaryAST1(function.head(), engine.evaluate(F.Expand(F.Negate(u)))),
+              F.Times(F.CI, S.Pi));
+        }
+        return F.NIL;
+      case ID.ArcTanh:
+        final IExpr reciprocal = engine.evaluate(F.Divide(F.C1, u));
+        final int sign = isAssumed(F.Less(F.C0, reciprocal), assumptions, engine)
+            && isAssumed(F.Less(reciprocal, F.C1), assumptions, engine)
+                ? 1
+                : isAssumed(F.Less(reciprocal, F.C0), assumptions, engine)
+                    && isAssumed(F.Less(F.CN1, reciprocal), assumptions, engine) ? -1 : 0;
+        if (sign == 0) {
+          return F.NIL;
+        }
+        return F.Plus(F.ArcTanh(reciprocal), F.Times(F.ZZ(-sign), F.C1D2, F.CI, S.Pi));
+      default:
+        return F.NIL;
+    }
+  }
+
+  private static boolean isAssumed(IExpr condition, IExpr assumptions, EvalEngine engine) {
+    return engine.evaluate(F.Refine(condition, assumptions)).isTrue();
   }
 
   /** <code>Cos(u)</code> for <code>Tan(u), Sec(u)</code>, <code>Sin(u)</code> for <code>Cot(u), Csc(u)</code>. */
@@ -3283,7 +3354,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
   private static boolean isFiniteLimit(IExpr value) {
     // a Limit which ran out of time answers $Aborted
     return value.isPresent() && value.isFree(S.Limit, true) && value.isFree(S.$Aborted, true)
-        && value.isIndeterminateFree()
+        && value.isIndeterminateFree() && value.isFree(S.Derivative, true)
         && value.isFree(y -> y.isDirectedInfinity() || y.isConditionalExpression(), true);
   }
 
@@ -3296,7 +3367,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
    *         or the position of a pole isn't decided
    */
   private static IAST realPolesInside(IExpr f, IExpr x, IExpr lower, IExpr upper,
-      EvalEngine engine) {
+      IExpr assumptions, EvalEngine engine) {
     IExpr sinCos = F.subst(f, y -> {
       if (y.isAST1() && !y.isFree(x)) {
         IExpr u = y.first();
@@ -3324,7 +3395,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     if (denominator.isFree(x)) {
       return F.CEmptyList;
     }
-    final boolean numericLimits = lower.isNumericFunction(true) && upper.isNumericFunction(true);
+    // the place of a symbolic pole is compared with the limits below, with the assumptions
+    final boolean numericLimits = lower.isNumericFunction(true) && upper.isNumericFunction(true)
+        && F.subst(denominator, x, F.C1D2).isNumericFunction(true);
     IASTAppendable constraints = F.ListAlloc();
     constraints.append(F.Equal(denominator, F.C0));
     if (numericLimits) {
@@ -3340,6 +3413,9 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     // the real solver does not see
     IExpr solved = numericLimits ? engine.evalQuiet(F.SolveDistinct(constraints, x, S.Reals))
         : engine.evalQuiet(F.SolveDistinct(constraints, x));
+    if (!solved.isList() && numericLimits) {
+      solved = engine.evalQuiet(F.Solve(constraints, x, S.Reals));
+    }
     if (!solved.isList()) {
       return F.NIL;
     }
@@ -3353,7 +3429,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (!p.isFree(x) || p.has(y -> y.isAST(S.C, 2), true) || !p.isFree(S.ConditionalExpression)) {
         return F.NIL;
       }
-      if (!p.isRealResult()) {
+      if (!p.isRealResult()
+          && !engine.evaluate(F.Refine(F.Element(p, S.Reals), assumptions)).isTrue()) {
         if (p.isNumericFunction(true) && !engine.evaluate(F.Im(p)).isZero()) {
           // a complex pole is not on the path
           continue;
@@ -3364,8 +3441,8 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
       if (engine.evalTrue(F.Equal(p, lower)) || engine.evalTrue(F.Equal(p, upper))) {
         return F.NIL;
       }
-      IExpr below = engine.evaluate(F.Less(lower, p));
-      IExpr above = engine.evaluate(F.Less(p, upper));
+      IExpr below = engine.evaluate(F.Refine(F.Less(lower, p), assumptions));
+      IExpr above = engine.evaluate(F.Refine(F.Less(p, upper), assumptions));
       if (below.isFalse() || above.isFalse()) {
         continue;
       }

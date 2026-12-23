@@ -2,6 +2,8 @@ package org.matheclipse.core.reflection.system;
 
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionEvaluator;
@@ -10,6 +12,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.generic.UnaryNumerical;
+import org.matheclipse.core.integrate.IntegralRepresentations;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -50,6 +53,10 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
 
   /** The time budget of the transform's integral under <code>s &gt; 0</code>. */
   private static final long CONVERGENT_RETRY_MILLIS = 4_000L;
+
+  /** The time budget of the integral which defines the transform. */
+  private static final long DEFINITION_MILLIS = 8_000L;
+
   public LaplaceTransform() {}
 
   @Override
@@ -59,6 +66,9 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     IExpr s = ast.arg3();
     if (t.equals(s)) {
       return F.NIL;
+    }
+    if (ast.argSize() > 3) {
+      return withOptions(ast, engine);
     }
     if (a1.isList() || a1.isEqual()) {
       // a list and the two sides of an equation are transformed one by one:
@@ -127,6 +137,11 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
         IExpr special = laplaceTransformOfSpecialFunction(a1, t, s, engine);
         if (special.isPresent()) {
           return special;
+        }
+        IExpr besselK =
+            IntegralRepresentations.laplaceTransform(a1, (ISymbol) t, s, engine);
+        if (besselK.isPresent()) {
+          return besselK;
         }
         IExpr split = splitPhases(a1, t, engine);
         if (split.isPresent()) {
@@ -205,9 +220,18 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
       // Fallback: try symbolic integration definition L{f(t)} = Integrate(f(t)*E^(-s*t), {t, 0,
       // Infinity})
       if (a1.isAST() && t.isSymbol()) {
-        IExpr integral = engine.evaluate(
-            F.Integrate(F.Times(a1, F.Exp(F.Times(F.CN1, s, t))), F.list(t, F.C0, F.CInfinity)));
-        if (integral.isPresent() && !integral.has(S.Integrate)
+        final IAST definition =
+            F.Integrate(F.Times(a1, F.Exp(F.Times(F.CN1, s, t))), F.list(t, F.C0, F.CInfinity));
+        // a function with a step was already tried by the shift theorem
+        final boolean withStep = !a1.isFree(x -> isStep(x, t), true);
+        IExpr integral = org.matheclipse.core.integrate.IntegrateTimeBudget.runWithin(
+            () -> engine.evaluate(definition), org.matheclipse.core.basic.MachineProfile
+                .millis(withStep ? CONVERGENT_RETRY_MILLIS : DEFINITION_MILLIS));
+        // the sign of a parameter in a step isn't known: a condition for it is no transform
+        final boolean parametricCondition = withStep && integral.isPresent()
+            && !integral.isFree(x -> x.isAST(S.ConditionalExpression, 3)
+                && !new VariablesSet(x.second()).getVarList().forAll(v -> v.equals(s)), false);
+        if (integral.isPresent() && !parametricCondition && !integral.has(S.Integrate)
             && !integral.has(S.LaplaceTransform)) {
           return integral;
         }
@@ -502,6 +526,38 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
           S.Ceiling, S.Round, S.IntegerPart, S.FractionalPart, S.Sign, S.Abs, S.Derivative,
           S.Mod, S.Clip, S.UnitBox, S.UnitTriangle, S.SquareWave, S.TriangleWave, S.SawtoothWave);
 
+  /** The options with their default values. */
+  private static IAST defaultOptions() {
+    return F.List(F.Rule(S.AccuracyGoal, F.CInfinity),
+        F.RuleDelayed(S.Assumptions, S.$Assumptions), F.Rule(S.GenerateConditions, S.False),
+        F.Rule(S.Method, S.Automatic), F.RuleDelayed(S.PerformanceGoal, S.$PerformanceGoal),
+        F.Rule(S.PrecisionGoal, S.Automatic), F.Rule(S.PrincipalValue, S.False),
+        F.Rule(S.WorkingPrecision, S.Automatic));
+  }
+
+  /**
+   * <code>LaplaceTransform(f, t, s, options)</code>: the transform without the options, under the
+   * <code>Assumptions</code>. The other options have no influence on a symbolic result.
+   *
+   * @return {@link F#NIL} if there is an argument which is no option, or no result
+   */
+  private static @AllowNIL IExpr withOptions(IAST ast, EvalEngine engine) {
+    final IAST known = defaultOptions();
+    IExpr assumptions = S.True;
+    for (int i = ast.argSize(); i > 3; i--) {
+      final IExpr option = ast.get(i);
+      if (!option.isRuleAST() || !known.exists(rule -> rule.first().equals(option.first()))) {
+        return option.isRuleAST()
+            ? Errors.printUnknownOption(S.LaplaceTransform, option, ast, engine)
+            : F.NIL;
+      }
+      if (option.first() == S.Assumptions) {
+        assumptions = option.second();
+      }
+    }
+    return FourierOptions.assuming(assumptions, ast.copyUntil(4), engine);
+  }
+
   /** Whether <code>expr</code> is <code>Derivative(n)[DiracDelta](u)</code>. */
   private static boolean isDiracDeltaDerivative(IExpr expr) {
     return expr.isAST1() && expr.head().isAST1() && expr.head().first().equals(S.DiracDelta)
@@ -577,12 +633,12 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     if (!c.isPositive()) {
       return F.NIL;
     }
-    if (engine.evaluate(F.LessEqual(a, F.C0)).isTrue()) {
+    if (engine.evaluate(F.Refine(F.LessEqual(a, F.C0))).isTrue()) {
       // A step which is already on at t == 0 is 1 on the whole of the transform's range.
       IExpr transformed = engine.evaluate(F.LaplaceTransform(rest, t, s));
       return transformed.has(S.LaplaceTransform) ? F.NIL : transformed;
     }
-    boolean positive = engine.evaluate(F.Greater(a, F.C0)).isTrue();
+    boolean positive = engine.evaluate(F.Refine(F.Greater(a, F.C0))).isTrue();
     if (!positive && (!a.isFree(s) || hasUnspecifiedFunction(rest, t))) {
       return F.NIL;
     }
@@ -597,7 +653,8 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
     }
     // The sign of where it switches on is not known: the two cases have different answers.
     IExpr on = engine.evaluate(F.LaplaceTransform(rest, t, s));
-    if (on.has(S.LaplaceTransform)) {
+    if (on.has(S.LaplaceTransform) || on.has(S.ConditionalExpression)
+        || delayed.has(S.ConditionalExpression)) {
       return F.NIL;
     }
     return F.Piecewise(F.list(F.list(on, F.LessEqual(a, F.C0))), delayed);
@@ -1287,7 +1344,12 @@ public class LaplaceTransform extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return IFunctionEvaluator.ARGS_3_3;
+    return IFunctionEvaluator.ARGS_3_INFINITY;
+  }
+
+  @Override
+  public void setUp(final ISymbol newSymbol) {
+    setOptions(newSymbol, defaultOptions());
   }
 
   @Override

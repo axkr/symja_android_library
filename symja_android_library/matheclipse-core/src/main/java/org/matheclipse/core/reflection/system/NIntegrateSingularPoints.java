@@ -279,14 +279,22 @@ final class NIntegrateSingularPoints {
     return point;
   }
 
-  /** Whether <code>base</code> has one sign in the box around its zero <code>point</code>. */
+  /**
+   * Whether <code>base</code> has one sign in the box around its zero <code>point</code>, also on
+   * the edges and faces of the box through the point: <code>x*y</code> is zero on whole edges.
+   */
   private boolean isAlone(IExpr base, IExpr[] point, IExpr[] lower, IExpr[] upper) {
     double expected = 0.0;
-    for (int k = 0; k < 40; k++) {
+    for (int k = 0; k < 40 + 2 * n; k++) {
       double height = n == 3 ? 2.0 * ((k * 0.6180339887498949) % 1.0) - 1.0 : 0.0;
       double angle = 0.1 + 2.0 * Math.PI * k / 40.0;
       double across = Math.sqrt(1.0 - height * height);
       double[] direction = {across * Math.cos(angle), across * Math.sin(angle), height};
+      if (k >= 40) {
+        // along an axis
+        direction = new double[3];
+        direction[(k - 40) / 2] = (k & 1) == 0 ? 1.0 : -1.0;
+      }
       IExpr[] near = new IExpr[n];
       boolean inside = true;
       for (int i = 0; i < n && inside; i++) {

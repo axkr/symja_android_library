@@ -25,6 +25,7 @@ import org.hipparchus.optim.nonlinear.vector.leastsquares.LeastSquaresProblem;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.MultivariateJacobianFunction;
 import org.hipparchus.util.Pair;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ValidateException;
@@ -1189,7 +1190,7 @@ public class CurveFitterFunctions {
       final IAST variables = fitVariables(ast.arg4());
       if (ast.arg1().isList() && ast.arg3().isList() && variables.isPresent()) {
         IAST data = (IAST) ast.arg1();
-        IExpr function = modelForm(ast.arg2());
+        IExpr function = modelForm(AssignedSymbols.replaceIn(ast.arg2(), variables));
         IExpr constraints = modelConstraints(ast.arg2());
         IASTAppendable renamed = F.ListAlloc();
         IAST listOfSymbols = renameParameters((IAST) ast.arg3(), renamed);
@@ -2572,7 +2573,7 @@ public class CurveFitterFunctions {
         return F.NIL;
       }
       IAST data = (IAST) arg1;
-      IExpr function = FindFit.modelForm(ast.arg2());
+      IExpr function = FindFit.modelForm(AssignedSymbols.replaceIn(ast.arg2(), variables));
       IExpr constraints = FindFit.modelConstraints(ast.arg2());
       IASTAppendable renamed = F.ListAlloc();
       IAST spec = FindFit.renameParameters((IAST) ast.arg3(), renamed);

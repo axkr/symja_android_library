@@ -51,6 +51,7 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.RandomFunctions;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.convert.VariablesSet;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -684,7 +685,10 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       // FindMinimum(rosen, {{x,-1.2},{y,1}}) - is only replaced by its value here, with the
       // variables localized. Substituting the start values into the symbol itself found no
       // variable.
-      final IExpr evaluatedFunction = engine.evaluate(function);
+      IASTAppendable variables = F.ListAlloc(n);
+      specs.forEach(spec -> variables.append(spec.variable));
+      final IExpr evaluatedFunction =
+          AssignedSymbols.replaceIn(engine.evaluate(function), variables);
       IExpr result = findExtremum(head, evaluatedFunction, relationList, specs, goalType,
           maxIterations, !options[0].isAutomatic(), method, automaticMethod,
           options.length > 2 ? options[2] : S.None,

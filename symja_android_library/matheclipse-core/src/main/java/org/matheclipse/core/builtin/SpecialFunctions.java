@@ -4146,6 +4146,21 @@ public class SpecialFunctions {
     return F.NIL;
   }
 
+  /**
+   * The limit of <code>StruveH(nu, z)</code>, <code>(z/2)^(nu-1)/(Sqrt(Pi)*Gamma(nu+1/2))</code>
+   * and an oscillating part which decays, for <code>z -&gt; Infinity</code>, or for an integer
+   * <code>nu</code> and <code>z -&gt; -Infinity</code>.
+   */
+  private static IExpr struveHAtInfinity(IRational nu, boolean positive) {
+    if (nu.isOne()) {
+      return F.Divide(F.C2, S.Pi);
+    }
+    if (nu.isLT(F.C1)) {
+      return F.C0;
+    }
+    return positive || ((IInteger) nu).isOdd() ? F.CInfinity : F.CNInfinity;
+  }
+
   private static @AllowNIL IExpr struveAtZero(IExpr nu) {
     if (nu.isFraction() && ((IFraction) nu).denominator().equals(F.C2) && nu.isNegative()) {
       // nu = -n-1/2: the terms with a pole of Gamma(k+nu+3/2) are zero, the first other one has
@@ -4202,6 +4217,10 @@ public class SpecialFunctions {
       try {
         if (F.isExactZero(arg2)) {
           return struveAtZero(arg1);
+        }
+        if (arg1.isRational()
+            && (arg2.isInfinity() || (arg2.isNegativeInfinity() && arg1.isInteger()))) {
+          return struveHAtInfinity((IRational) arg1, arg2.isInfinity());
         }
         if (arg1.isFraction()) {
           IFraction frac = (IFraction) arg1;

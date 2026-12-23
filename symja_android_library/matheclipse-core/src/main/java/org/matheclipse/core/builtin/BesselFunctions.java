@@ -1001,7 +1001,12 @@ public class BesselFunctions {
    * </code>
    * </pre>
    */
-  private static final class BesselK extends AbstractFunctionEvaluator {
+  private static final class BesselK extends AbstractFunctionEvaluator implements IFunctionExpand {
+
+    @Override
+    public @AllowNIL IExpr functionExpand(final IAST ast, EvalEngine engine) {
+      return ast.isAST2() ? besselKHalfInteger(ast.arg1(), ast.arg2(), true) : F.NIL;
+    }
 
     @Override
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
@@ -1018,9 +1023,10 @@ public class BesselFunctions {
      * <code>K(m+1/2, z) == K(-m-1/2, z)</code> for <code>0 <= m <= 40</code> and a symbolic
      * <code>z</code> in closed form:
      * <code>Sqrt(Pi/2)*Sum((m+k)!/(k!*(m-k)!*(2*z)^k), {k,0,m})/(E^z*Sqrt(z))</code>. A machine
-     * order gives a machine coefficient; an exact number <code>z</code> keeps the function.
+     * order gives a machine coefficient; an exact number <code>z</code> keeps the function if not
+     * <code>expandNumber</code> is set.
      */
-    private static @AllowNIL IExpr besselKHalfInteger(IExpr n, IExpr z) {
+    private static @AllowNIL IExpr besselKHalfInteger(IExpr n, IExpr z, boolean expandNumber) {
       int m;
       boolean machineOrder = false;
       if (n.isRational() && !n.isInteger()) {
@@ -1041,7 +1047,7 @@ public class BesselFunctions {
       }
       if (m < 0 || m > MAX_HALF_INTEGER_TERMS || z.isPossibleZero(true)
           || !z.isFree(S.DirectedInfinity)
-          || (z.isNumericFunction(true) && !z.isInexactNumber())) {
+          || (!expandNumber && z.isNumericFunction(true) && !z.isInexactNumber())) {
         return F.NIL;
       }
       IASTAppendable sum = F.PlusAlloc(m + 1);
@@ -1085,7 +1091,7 @@ public class BesselFunctions {
         // K(-n, z) == K(n, z); other negative orders are kept
         return F.BesselK(n.negate(), z);
       }
-      IExpr halfInteger = besselKHalfInteger(n, z);
+      IExpr halfInteger = besselKHalfInteger(n, z, false);
       if (halfInteger.isPresent()) {
         return halfInteger;
       }

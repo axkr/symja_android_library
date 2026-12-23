@@ -288,7 +288,7 @@ public final class Traversal {
    * @param ast
    * @return an empty list, if <code>ast</code> is no binder
    */
-  private static List<IExpr> boundVariables(IAST ast) {
+  public static List<IExpr> boundVariables(IAST ast) {
     final List<IExpr> variables = new ArrayList<IExpr>();
     final IExpr head = ast.head();
     if (head == S.Integrate || head == S.NIntegrate) {

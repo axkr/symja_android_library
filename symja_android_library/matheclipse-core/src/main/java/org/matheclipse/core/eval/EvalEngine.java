@@ -4363,6 +4363,19 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Mark the result of an evaluation as finished: the evaluation loop doesn't evaluate it once more
+   * until a definition changes. A function which evaluates its argument in a scope of its own needs
+   * the mark after it has left the scope.
+   *
+   * @param result an evaluated expression
+   */
+  public void markEvaluated(final IExpr result) {
+    if (result instanceof IAST) {
+      stampFixedPoint((IAST) result);
+    }
+  }
+
+  /**
    * Test if the evaluation loop stamped <code>ast</code> as a fixed point and nothing changed since
    * which could make it evaluate to something else.
    *

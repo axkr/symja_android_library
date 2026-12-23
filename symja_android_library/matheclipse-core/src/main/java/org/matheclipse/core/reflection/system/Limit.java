@@ -2544,6 +2544,15 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         }
       }
 
+      // HypergeometricPFQ of an argument z -> -Infinity in a product: its leading term
+      if ((limit.isInfinity() || limit.isNegativeInfinity())
+          && function.has(y -> y.isAST(S.HypergeometricPFQ, 4) && !y.isFree(symbol), true)) {
+        IExpr leading = hypergeometricPFQAtInfinity(function, rule, engine);
+        if (leading.isPresent()) {
+          function = leading;
+        }
+      }
+
       // The incomplete Gamma(a,g) where g -> 0 or g -> Infinity, also along the imaginary axis:
       // the antiderivatives of x^p*Sin(x^n) and x^p*E^(-a*x^n) are of this form, and their limits
       // at both ends of the range are what a definite integral is made of.
@@ -3080,7 +3089,9 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
         // (they behave like damped sinusoids, but the damping goes to 0, not to a finite value).
         // Struve functions StruveH and StruveL: similar oscillatory behaviour to Bessel
         if (id == ID.BesselJ || id == ID.BesselY || id == ID.StruveH || id == ID.StruveL) {
-          if (expr.argSize() == 2) {
+          // StruveH(n, x) of a number n >= 1 tends to 2/Pi or to Infinity, the oscillating part to 0
+          if (expr.argSize() == 2 && !(id == ID.StruveH && expr.first().isRational()
+              && !((IRational) expr.first()).isLT(F.C1))) {
             IAST ast = (IAST) expr;
             IExpr arg = ast.arg2(); // second argument is the variable argument
             IExpr argLim = evalLimitQuiet(arg,
@@ -5961,6 +5972,124 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
               inverse));
       return F.Plus(first, second);
     });
+  }
+
+  /**
+   * <code>function</code> with the factors <code>HypergeometricPFQ({a1,...}, {b1,...}, z)</code>,
+   * <code>z -&gt; -Infinity</code>, replaced by their leading term. With <code>a</code> the
+   * smallest of the upper parameters it is
+   *
+   * <pre>
+   * Product(Gamma(bj))*Product(Gamma(ai-a))/(Product(Gamma(ai))*Product(Gamma(bj-a)))*(-z)^(-a)
+   * </pre>
+   *
+   * where the products over the upper parameters leave out <code>a</code>. For <code>p == q</code>
+   * the remaining part is exponentially small; for <code>p == q-1</code> it oscillates with
+   * <code>(-z)^((Sum(ai)-Sum(bj)+1/2)/2)</code>, which must be the smaller one. If one of the upper
+   * parameters is <code>-m</code>, it is the term with <code>z^m</code> of the polynomial.
+   *
+   * @return {@link F#NIL} if there is no such factor
+   */
+  private static @AllowNIL IExpr hypergeometricPFQAtInfinity(IExpr function, IAST rule,
+      EvalEngine engine) {
+    final IExpr x = rule.arg1();
+    final IAST factors = function.isTimes() ? (IAST) function : F.Times(function);
+    IASTAppendable result = F.TimesAlloc(factors.argSize());
+    boolean changed = false;
+    for (IExpr factor : factors) {
+      IExpr base = factor.isPower() && factor.exponent().isFree(x) ? factor.base() : factor;
+      if (!base.isAST(S.HypergeometricPFQ, 4)) {
+        if (!factor.isFree(S.HypergeometricPFQ, true)) {
+          // in a sum the leading terms can cancel out
+          return F.NIL;
+        }
+        result.append(factor);
+        continue;
+      }
+      IExpr leading = leadingTermOfPFQ((IAST) base, x, rule, engine);
+      if (leading.isNIL()) {
+        return F.NIL;
+      }
+      changed = true;
+      result.append(base == factor ? leading : F.Power(leading, factor.exponent()));
+    }
+    return changed ? engine.evaluate(result) : F.NIL;
+  }
+
+  private static @AllowNIL IExpr leadingTermOfPFQ(IAST pfq, IExpr x, IAST rule,
+      EvalEngine engine) {
+    final IExpr z = pfq.arg3();
+    if (!pfq.arg1().isList() || !pfq.arg2().isList() || z.isFree(x)) {
+      return F.NIL;
+    }
+    final IAST upper = (IAST) pfq.arg1();
+    final IAST lower = (IAST) pfq.arg2();
+    final int p = upper.argSize();
+    final int q = lower.argSize();
+    if (p == 0 || (p != q && p != q - 1) || !upper.forAll(IExpr::isRational)
+        || !lower.forAll(IExpr::isRational)) {
+      return F.NIL;
+    }
+    if (lower.exists(bj -> bj.isInteger() && !bj.isPositive())) {
+      return F.NIL;
+    }
+    // with an upper parameter -m the series is a polynomial of degree m
+    IInteger degree = null;
+    for (IExpr ai : upper) {
+      if (ai.isInteger() && !ai.isPositive()
+          && (degree == null || ((IInteger) ai).negate().isLT(degree))) {
+        degree = ((IInteger) ai).negate();
+      }
+    }
+    if (degree != null) {
+      final IInteger m = degree;
+      return F.Times(upper.apply(S.Times).map(ai -> F.Pochhammer(ai, m)),
+          F.Power(lower.apply(S.Times).map(bj -> F.Pochhammer(bj, m)), F.CN1),
+          F.Power(F.Factorial(m), F.CN1), F.Power(F.Expand(z), m));
+    }
+    int minimum = 1;
+    IRational sum = F.C1D2;
+    for (int i = 1; i <= p; i++) {
+      final IRational ai = (IRational) upper.get(i);
+      sum = sum.add(ai);
+      if (ai.isLT((IRational) upper.get(minimum))) {
+        minimum = i;
+      }
+    }
+    for (IExpr bj : lower) {
+      sum = sum.subtract((IRational) bj);
+    }
+    final IRational a = (IRational) upper.get(minimum);
+    IASTAppendable numerator = F.TimesAlloc(p + q);
+    IASTAppendable denominator = F.TimesAlloc(p + q);
+    for (int i = 1; i <= p; i++) {
+      if (i != minimum) {
+        IRational difference = ((IRational) upper.get(i)).subtract(a);
+        if (difference.isZero()) {
+          // the leading term has a logarithm
+          return F.NIL;
+        }
+        numerator.append(F.Gamma(difference));
+        denominator.append(F.Gamma(upper.get(i)));
+      }
+    }
+    for (IExpr bj : lower) {
+      IRational difference = ((IRational) bj).subtract(a);
+      if (difference.isInteger() && !difference.isPositive()) {
+        // the coefficient is 0
+        return F.NIL;
+      }
+      numerator.append(F.Gamma(bj));
+      denominator.append(F.Gamma(difference));
+    }
+    if (p == q - 1 && !sum.multiply(F.C1D2).isLT(a.negate())) {
+      return F.NIL;
+    }
+    if (!engine.evalQuiet(F.Limit(z, rule)).isNegativeInfinity()) {
+      return F.NIL;
+    }
+    return F.Times(numerator, F.Power(denominator, F.CN1),
+        F.Power(F.Expand(F.Negate(z)), F.Negate(a)));
   }
 
   /** The largest integer difference of two Gamma arguments which is written as a polynomial. */

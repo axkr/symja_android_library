@@ -13,6 +13,7 @@ import org.hipparchus.exception.MathIllegalArgumentException;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.compile.ICompiledFunction;
 import org.matheclipse.core.compile.IExprCompiler;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
@@ -39,6 +40,9 @@ public final class UnaryNumerical implements UnaryOperator<IExpr>, UnivariateDif
    * algorithms which want to report "the integrand is not numerical" diagnostics afterwards.
    */
   private int fFailureCount = 0;
+
+  /** Number of sample points with a complex value, see {@link #complexCount()}. */
+  private int fComplexCount = 0;
 
   /** Number of sample points requested, see {@link #sampleCount()}. */
   private int fSampleCount = 0;
@@ -139,13 +143,14 @@ public final class UnaryNumerical implements UnaryOperator<IExpr>, UnivariateDif
    *        be evaluated to a real number; pass {@link Double#NaN} to throw an exception instead
    * @param engine the evaluation engine
    */
-  public UnaryNumerical(final IExpr unaryFunction, final ISymbol variable, boolean firstDerivative,
+  public UnaryNumerical(final IExpr function, final ISymbol variable, boolean firstDerivative,
       boolean useAbsReal, double defaultValue, final EvalEngine engine) {
     if (!variable.isVariable() || variable.isBuiltInSymbol()) {
       // Cannot assign to raw object `1`.
       throw new ArgumentTypeException(
           Errors.getMessage("setraw", F.list(variable), EvalEngine.get()));
     }
+    final IExpr unaryFunction = AssignedSymbols.replaceIn(function, F.list(variable));
     fDefaultValue = defaultValue;
     fVariable = variable;
     fEngine = engine;
@@ -304,6 +309,17 @@ public final class UnaryNumerical implements UnaryOperator<IExpr>, UnivariateDif
       }
       if (Double.isNaN(result)) {
         fFailureCount++;
+        if (fPrecision <= 15) {
+          IExpr at = substituted(F.num(value));
+          IExpr sample = fEngine.evalNumericFunction(at);
+          if (!sample.isNumber()) {
+            // an inner NIntegrate() isn't a numeric function
+            sample = fEngine.evalQuiet(F.N(at));
+          }
+          if (sample.isNumber() && !sample.isReal()) {
+            fComplexCount++;
+          }
+        }
       }
       return result;
     } catch (RuntimeException rex) {
@@ -365,6 +381,13 @@ public final class UnaryNumerical implements UnaryOperator<IExpr>, UnivariateDif
    */
   public int failureCount() {
     return fFailureCount;
+  }
+
+  /**
+   * Number of sample points so far at which {@link #value(double)} met a number which isn't real.
+   */
+  public int complexCount() {
+    return fComplexCount;
   }
 
   /**

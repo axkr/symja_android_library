@@ -2,6 +2,7 @@ package org.matheclipse.core.reflection.system;
 
 import java.util.function.Function;
 import org.hipparchus.complex.Complex;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.expression.F;
@@ -372,6 +373,7 @@ public class NSum extends Sum {
     if (arg1.isNIL() || arg1.isIndeterminate()) {
       arg1 = heldSummand;
     }
+    arg1 = AssignedSymbols.replaceIn(arg1, F.list(ast.arg2().first()));
     if (arg1.isAST() && arg1.isFree(S.NSum, true)) {
       arg1 = F.expand(arg1, false, false, false);
     }

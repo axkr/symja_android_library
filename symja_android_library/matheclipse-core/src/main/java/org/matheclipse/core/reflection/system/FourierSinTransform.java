@@ -16,8 +16,8 @@ public class FourierSinTransform extends AbstractFunctionEvaluator {
 
   @Override
   public IExpr evaluate(final IAST ast, EvalEngine engine) {
-    if (ast.arg1().isList()) {
-      return ast.arg1().mapThread(ast, 1);
+    if (ast.argSize() > 3 || ast.arg1().isList() || ast.arg2().isList()) {
+      return FourierOptions.cosineSineTransform(ast, S.FourierSinTransform, engine);
     }
     IExpr expr = ast.arg1();
     IExpr t = ast.arg2();
@@ -70,9 +70,11 @@ public class FourierSinTransform extends AbstractFunctionEvaluator {
 
   @Override
   public int[] expectedArgSize(IAST ast) {
-    return IFunctionEvaluator.ARGS_3_3;
+    return IFunctionEvaluator.ARGS_3_INFINITY;
   }
 
   @Override
-  public void setUp(final ISymbol newSymbol) {}
+  public void setUp(final ISymbol newSymbol) {
+    setOptions(newSymbol, FourierOptions.defaults());
+  }
 }

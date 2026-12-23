@@ -3100,12 +3100,13 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Expand(x^2.5 + x^0.5-100 )", //
         "-100+Sqrt(x)+x^2.5");
 
+    // with y == Sqrt(x) these are the roots of y^5+y == 100 in the right half plane
     check("Solve(100 == x^2.5 + x^0.5,x)", //
-        "{{x->6.24602}}");
-    // No solution, which is what the positive case above gets a real root for: Sqrt(x) + x^2.5 is
-    // never negative where it is real. This was left unevaluated while the equation which reached
-    // the logarithm step was the one with the -100 left out.
+        "{{x->-5.05331+I*(-3.74609)},{x->-5.05331+I*3.74609},{x->6.24602}}");
+    // Sqrt(x) + x^2.5 is never negative where it is real, so there are only complex roots
     check("Solve(-100 == x^2.5 + x^0.5,x)", //
+        "{{x->1.9303+I*(-6.06096)},{x->1.9303+I*6.06096}}");
+    check("Solve(-100 == x^2.5 + x^0.5,x,Reals)", //
         "{}");
 
 

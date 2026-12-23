@@ -2039,7 +2039,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("$Assumptions = { x > 0 }", //
         "{x>0}");
     check("Assuming(y>0, $Assumptions)", //
-        "{x>0,y>0}");
+        "y>0&&x>0");
 
     check("Assuming(y>0, ConditionalExpression(y x^2, y>0)//Simplify)", //
         "x^2*y");

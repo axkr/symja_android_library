@@ -31,6 +31,7 @@ import org.hipparchus.ode.sampling.ODEStateInterpolator;
 import org.hipparchus.ode.sampling.ODEStepHandler;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
@@ -1364,6 +1365,10 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return solveSubset(ast, others, options, engine, ruleForm);
       }
     }
+    IExpr equations = AssignedSymbols.replaceIn(ast.arg1(), F.list(ast.arg3().first()));
+    if (equations != ast.arg1()) {
+      ast = ast.setAtCopy(1, equations);
+    }
     // the equations are integrated in machine numbers: a number of arbitrary precision, like a
     // literal of 17 or more digits, would only make every evaluation of a right hand side slow
     IExpr machineEquations = ast.arg1().replaceAll(NDSolve::machineNumber);
@@ -1409,8 +1414,8 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         return solution.isPresent() ? F.subst(solution, F.Rule(dummy, variable)) : F.NIL;
       }
       if (!tRangeList.arg1().isSymbol()) {
-        // `1` is not a valid variable.
-        return Errors.printMessage(ast.topHead(), "ivar", F.list(tRangeList.arg1()), engine);
+        // `1` cannot be used as a variable.
+        return Errors.printMessage(ast.topHead(), "dsvar", F.list(tRangeList.arg1()), engine);
       }
       final ISymbol timeVar = (ISymbol) tRangeList.arg1();
       IExpr tMinExpr = F.C0;

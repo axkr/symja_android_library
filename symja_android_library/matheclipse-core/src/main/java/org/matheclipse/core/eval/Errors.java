@@ -337,6 +337,7 @@ public class Errors {
       "drop", "Cannot drop positions `1` through `2` in `3`.", //
       "dsdelim", "The delimiter specification is not valid.", //
       "dspar", "`1` cannot be used as a parameter.", //
+      "dsvar", "`1` cannot be used as a variable.", //
       "dsdims", "The data has dimensions `1` which `2` does not allow.", //
       "dstype", "`1` is not a known type of data structure.", //
       "dstlms",
@@ -721,6 +722,7 @@ public class Errors {
       "nnintprm",
       "Parameter `1` at position `2` in `3` is expected to be a non-negative integer.", //
       "nnum", "The function value `1` is not a number at `2` = `3`.", //
+      "nlnum", "The function value `1` is not a list of numbers with dimensions `2` at `3` = `4`.", //
       "nnumeq",
       "`1` is expected to be a polynomial equation in the variable `2` with numeric coefficients.", //
       "nocrit", "Argument `1` is not a valid criterion.", //
@@ -941,6 +943,7 @@ public class Errors {
       "pspec", "Part specification `1` is neither an integer nor a list of integer.", //
       "psv", "`1` is not a list of nonincreasing positive numbers.", //
       "pts", "`1` should be a non-empty list of points.", //
+      "pvdim", "PrincipalValue can be used for one-dimensional integrals only.", //
       "pvrng",
       "Singular points must be specified in the integration range in order to use PrincipalValue.", //
       "mcell", "`1` is not a valid mesh cell specification.", //

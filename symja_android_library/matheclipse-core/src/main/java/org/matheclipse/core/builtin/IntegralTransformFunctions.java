@@ -10,6 +10,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reflection.system.FourierOptions;
 
 /**
  * Integral transforms and fractional derivatives: <code>FourierTransform</code>,
@@ -89,6 +90,15 @@ public final class IntegralTransformFunctions {
    */
   private static final class FourierTransform extends AbstractFunctionEvaluator {
 
+    /** The integral of a single term is known not to converge. */
+    private static final class Divergent extends RuntimeException {
+      private static final long serialVersionUID = 1L;
+
+      Divergent() {
+        super(null, null, false, false);
+      }
+    }
+
     private static final IExpr ABS_DERIVATIVE = F.unaryAST1(F.Derivative(F.C1), S.Abs);
 
     private final boolean inverse;
@@ -102,21 +112,19 @@ public final class IntegralTransformFunctions {
       if (ast.arg1().isList()) {
         return ast.arg1().mapThread(ast, 1);
       }
-      IExpr a = F.C0;
-      IExpr b = F.C1;
-      for (int i = 4; i < ast.size(); i++) {
-        IExpr option = ast.get(i);
-        if (option.isRuleAST() && option.first() == S.Assumptions) {
-          IExpr transform =
-              engine.evaluate(F.binaryAST2(S.Assuming, option.second(), ast.removeAtCopy(i)));
-          return transform.isFree(ast.head(), true) ? transform : F.NIL;
-        }
-        if (!option.isRuleAST() || option.first() != S.FourierParameters || !option.second().isList2()) {
-          return F.NIL;
-        }
-        a = option.second().first();
-        b = option.second().second();
+      final FourierOptions options = FourierOptions.of(ast);
+      if (options == null) {
+        return F.NIL;
       }
+      if (ast.arg2().isList()) {
+        return FourierOptions.severalVariables(ast, engine);
+      }
+      IExpr assuming = options.underAssumptions(ast, engine);
+      if (assuming != null) {
+        return assuming;
+      }
+      IExpr a = options.a;
+      IExpr b = options.b;
       if (inverse) {
         a = F.Negate(a);
         b = F.Negate(b);
@@ -128,7 +136,12 @@ public final class IntegralTransformFunctions {
         return F.NIL;
       }
       ISymbol omega = F.Dummy("omega");
-      IExpr kernel = kernel(f, t, omega, engine, 0);
+      IExpr kernel;
+      try {
+        kernel = kernel(f, t, omega, engine, 0);
+      } catch (Divergent dex) {
+        return F.NIL;
+      }
       IExpr linear = F.NIL;
       if (kernel.isNIL()) {
         IExpr derivative = derivativeRule(ast, b, engine);
@@ -155,10 +168,34 @@ public final class IntegralTransformFunctions {
       IExpr exponent = F.Times(F.C1D2, F.Subtract(a, F.C1));
       IExpr factor =
           F.Times(F.Sqrt(F.Abs(b)), F.Power(F.C2, exponent), F.Power(S.Pi, exponent));
-      IExpr transform = engine.evaluate(F.Times(factor, F.subst(kernel, omega, F.Times(b, w))));
+      // the derivatives of a DiracDelta are taken before the frequency is replaced
+      IExpr transform = scaledDeltas(engine.evaluate(
+          F.Times(factor, F.subst(engine.evaluate(kernel), omega, F.Times(b, w)))), engine);
       // the table gives the pairs in a form which still has to be simplified
       IExpr simplified = engine.evalQuiet(F.Simplify(transform));
       return simplified.leafCount() <= transform.leafCount() ? simplified : transform;
+    }
+
+    /**
+     * The n-th derivative of <code>DiracDelta</code> at <code>c*x</code> for a real number
+     * <code>c</code> is the one at <code>x</code> divided by <code>Abs(c)*c^n</code>.
+     */
+    private static @AllowNIL IExpr scaledDeltas(IExpr expr, EvalEngine engine) {
+      IExpr scaled = expr.replaceAll(x -> {
+        IAST[] derivative = x.isDerivativeAST1();
+        if (derivative == null || !x.isAST1() || derivative[1].arg1() != S.DiracDelta
+            || !x.first().isTimes()) {
+          return F.NIL;
+        }
+        IExpr c = F.C1;
+        for (IExpr factor : (IAST) x.first()) {
+          c = factor.isRealResult() ? engine.evaluate(F.Times(c, factor)) : c;
+        }
+        return c.isOne() ? F.NIL
+            : F.Times(F.Power(F.Times(F.Abs(c), F.Power(c, derivative[0].arg1())), F.CN1),
+                ((IAST) x).setAtCopy(1, F.Divide(x.first(), c)));
+      });
+      return scaled.isPresent() ? engine.evaluate(scaled) : expr;
     }
 
     /**
@@ -231,6 +268,138 @@ public final class IntegralTransformFunctions {
       return F.Plus(F.Sign(w), F.Times(F.CN1, F.Sign(w), F.Sign(F.Abs(im))), beside);
     }
 
+    /**
+     * The kernel of a function which is zero on one side of a point: of a product with one factor
+     * <code>HeavisideTheta(c0 + c1 t)</code> or <code>UnitStep(c0 + c1 t)</code>. It is reduced to
+     * the step at <code>0</code> by a substitution, and
+     * <code>Integrate(t^n E^(p + q t) E^(I w t), {t, 0, Infinity})</code> is
+     * <code>E^p n!/(-q - I w)^(n + 1)</code>.
+     *
+     * @return <code>null</code> if there is no such factor or the other rules have to be used,
+     *         {@link F#NIL} if there is no result
+     * @throws Divergent
+     */
+    private static @AllowNIL IExpr stepKernel(IExpr f, IExpr t, IExpr w, EvalEngine engine, int depth) {
+      IAST factors = f.isTimes() ? (IAST) f : F.unaryAST1(S.Times, f);
+      int step = factors.indexOf(x -> (x.isAST(S.HeavisideTheta, 2) || x.isAST(S.UnitStep, 2))
+          && !x.isFree(t));
+      if (step < 1) {
+        return null;
+      }
+      IExpr argument = factors.get(step).first();
+      IExpr rest = factors.argSize() == 1 ? F.C1 : factors.removeAtCopy(step).oneIdentity1();
+      if (!argument.equals(t)) {
+        IAST c = coefficients(argument, t, engine);
+        if (c == null || c.argSize() != 2 || !isRealOrSymbolic(c.arg1())
+            || !c.arg2().isRealResult()) {
+          return null;
+        }
+        // s = c0 + c1 t
+        IExpr inverse = F.Power(c.arg2(), F.CN1);
+        IExpr shifted = engine.evaluate(
+            F.Expand(F.subst(rest, t, F.Times(inverse, F.Subtract(t, c.arg1())))));
+        IExpr k = kernel(engine.evaluate(F.Expand(F.Times(shifted, F.HeavisideTheta(t)))), t, w,
+            engine, depth + 1);
+        return k.isNIL() ? null
+            : F.Times(F.Power(F.Abs(c.arg2()), F.CN1), F.subst(k, w, F.Times(inverse, w)),
+                F.Exp(F.Times(F.CNI, w, c.arg1(), inverse)));
+      }
+      int n = 0;
+      IExpr p = F.C0;
+      IExpr q = F.C0;
+      for (IExpr factor : rest.isTimes() ? (IAST) rest : F.unaryAST1(S.Times, rest)) {
+        if (factor.equals(t)) {
+          n++;
+        } else if (factor.isPower() && factor.base().equals(t) && factor.exponent().isInteger()
+            && factor.exponent().isPositive()) {
+          n += factor.exponent().toIntDefault(1000);
+        } else if (factor.isExp()) {
+          IAST c = coefficients(factor.exponent(), t, engine);
+          if (c == null || c.argSize() != 2) {
+            return null;
+          }
+          p = F.Plus(p, c.arg1());
+          q = F.Plus(q, c.arg2());
+        } else if (!factor.isOne()) {
+          return factors.get(step).isAST(S.UnitStep, 2) //
+              ? kernel(F.Times(rest, F.HeavisideTheta(t)), t, w, engine, depth + 1)
+              : null;
+        }
+      }
+      q = engine.evaluate(q);
+      IExpr re = engine.evaluate(F.Re(q));
+      if (isAssumed(F.Greater(re, F.C0), engine)) {
+        throw new Divergent();
+      }
+      if (n > 100) {
+        return F.NIL;
+      }
+      if (re.isZero()) {
+        // the transform has a DiracDelta: the shift of the one of t^n HeavisideTheta(t)
+        IExpr k = F.Plus(F.Times(F.CI, F.Power(w, F.CN1)), F.Times(S.Pi, F.DiracDelta(w)));
+        if (n > 0) {
+          k = F.Times(F.Power(F.CNI, F.ZZ(n)), F.D(k, F.list(w, F.ZZ(n))));
+        }
+        return F.Times(F.Exp(p),
+            F.subst(engine.evaluate(k), w, F.Subtract(w, F.Times(F.CI, q))));
+      }
+      return F.Times(F.Exp(p), F.Factorial(F.ZZ(n)),
+          F.Power(F.Subtract(F.Negate(q), F.Times(F.CI, w)), F.ZZ(-n - 1)));
+    }
+
+    /**
+     * The kernel of <code>Abs(t)^n E^(-a Abs(t))</code> for <code>n &gt; 0</code>:
+     * <code>n!/(a - I w)^(n+1) + n!/(a + I w)^(n+1)</code>, and of <code>Abs(t)^p</code> for a
+     * number <code>p &gt; -1</code> which is no integer:
+     * <code>-2 Sin(Pi p/2) Gamma(p+1)/Abs(w)^(p+1)</code>.
+     *
+     * @return {@link F#NIL} if the function is not of this form
+     * @throws Divergent
+     */
+    private static @AllowNIL IExpr absKernel(IExpr f, IExpr t, IExpr w, EvalEngine engine) {
+      final IExpr abs = F.Abs(t);
+      if (f.isPower() && f.base().equals(abs) && f.exponent().isFraction()
+          && F.C1.plus(f.exponent()).isPositive()) {
+        final IExpr p = f.exponent();
+        final IExpr p1 = F.C1.plus(p);
+        return F.Times(F.CN2, F.Sin(F.Times(F.C1D2, S.Pi, p)), F.Gamma(p1),
+            F.Power(F.Abs(w), p1.negate()));
+      }
+      int n = 0;
+      IExpr a = F.C0;
+      for (IExpr factor : f.isTimes() ? (IAST) f : F.unaryAST1(S.Times, f)) {
+        if (factor.equals(abs)) {
+          n++;
+        } else if (factor.isPower() && factor.base().equals(abs) && factor.exponent().isInteger()
+            && factor.exponent().isPositive()) {
+          n += factor.exponent().toIntDefault(1000);
+        } else if (factor.isExp()) {
+          IExpr[] parts = splitConstant(factor.exponent(), t);
+          if (!parts[1].equals(abs)) {
+            return F.NIL;
+          }
+          a = F.Subtract(a, parts[0]);
+        } else {
+          return F.NIL;
+        }
+      }
+      if (n == 0 || n > 100) {
+        return F.NIL;
+      }
+      if (isAssumed(F.Less(F.Re(a), F.C0), engine)) {
+        throw new Divergent();
+      }
+      IExpr exponent = F.ZZ(-n - 1);
+      return F.Times(F.Factorial(F.ZZ(n)),
+          F.Together(F.Plus(F.Power(F.Subtract(a, F.Times(F.CI, w)), exponent),
+              F.Power(F.Plus(a, F.Times(F.CI, w)), exponent))));
+    }
+
+    /** Whether the <code>condition</code> holds under <code>$Assumptions</code>. */
+    private static boolean isAssumed(IExpr condition, EvalEngine engine) {
+      return engine.evaluate(F.Refine(condition)).isTrue();
+    }
+
     /** Whether the numbers in the expression are real, so that it is real for real symbols. */
     private static boolean isRealOrSymbolic(IExpr x) {
       return x.isRealResult() || !x.isNumericFunction()
@@ -240,6 +409,8 @@ public final class IntegralTransformFunctions {
     /**
      * <code>Integrate(f E^(I w t), {t, -Infinity, Infinity})</code> from the rules and the table,
      * or {@link F#NIL}.
+     *
+     * @throws Divergent if <code>f</code> is no sum: the parts of a sum may cancel each other
      */
     private static @AllowNIL IExpr kernel(IExpr f, IExpr t, IExpr w, EvalEngine engine, int depth) {
       if (depth > 20) {
@@ -252,7 +423,12 @@ public final class IntegralTransformFunctions {
       if (f.isPlus()) {
         IASTAppendable sum = F.PlusAlloc(f.argSize());
         for (IExpr term : (IAST) f) {
-          IExpr k = kernel(term, t, w, engine, depth + 1);
+          IExpr k;
+          try {
+            k = kernel(term, t, w, engine, depth + 1);
+          } catch (Divergent dex) {
+            return F.NIL;
+          }
           if (k.isNIL()) {
             return F.NIL;
           }
@@ -274,6 +450,14 @@ public final class IntegralTransformFunctions {
       if (!split[0].isOne()) {
         IExpr k = kernel(split[1], t, w, engine, depth + 1);
         return k.isNIL() ? F.NIL : F.Times(split[0], k);
+      }
+      IExpr oneSided = stepKernel(f, t, w, engine, depth);
+      if (oneSided != null) {
+        return oneSided;
+      }
+      IExpr even = absKernel(f, t, w, engine);
+      if (even.isPresent()) {
+        return even;
       }
       if (f.isTimes()) {
         IAST times = (IAST) f;
@@ -326,15 +510,10 @@ public final class IntegralTransformFunctions {
           if (factor.isExp()) {
             IAST c = coefficients(factor.exponent(), t, engine);
             if (c != null && c.argSize() == 2) {
-              if (rest.isAST(S.HeavisideTheta, 2) && rest.first().equals(t)) {
-                // HeavisideTheta(t) E^(c0 + c1 t): E^c0/(-c1 - I w)
-                return F.Times(F.Exp(c.arg1()),
-                    F.Power(F.Subtract(F.Negate(c.arg2()), F.Times(F.CI, w)), F.CN1));
-              }
               IExpr k = kernel(rest, t, w, engine, depth + 1);
               if (k.isNIL() || !isRealOrSymbolic(engine.evaluate(F.Times(F.CNI, c.arg2())))
-                  && !k.isFree(x -> x.isAST(S.Abs) || x.isAST(S.Sign) || x.isAST(S.DiracDelta)
-                      || x.isAST(S.HeavisideTheta), true)) {
+                  && k.has(x -> x == S.Abs || x == S.Sign || x == S.DiracDelta
+                      || x == S.HeavisideTheta, true)) {
                 // these functions are transforms at a real frequency only
                 return F.NIL;
               }
@@ -376,6 +555,9 @@ public final class IntegralTransformFunctions {
         if (parts[1].isAST(S.Abs, 2) && parts[1].first().equals(t)) {
           // E^(-a Abs(t)): 2 a/(a^2 + w^2)
           IExpr a = F.Negate(parts[0]);
+          if (isAssumed(F.Less(F.Re(a), F.C0), engine)) {
+            throw new Divergent();
+          }
           return F.Times(F.C2, a, F.Power(F.Plus(F.Sqr(a), F.Sqr(w)), F.CN1));
         }
         return F.NIL;
@@ -454,6 +636,23 @@ public final class IntegralTransformFunctions {
       if (f.isPower() && f.exponent().isInteger() && f.exponent().isNegative()) {
         IAST c = coefficients(f.base(), t, engine);
         int n = f.exponent().negate().toIntDefault();
+        if (c != null && c.argSize() == 3 && c.arg2().isZero() && n > 1 && n <= 10) {
+          // 1/(c0 + c2 t^2)^n is a derivative of 1/(c0 + c2 t^2) with respect to c0
+          IExpr quotient = engine.evaluate(F.Times(c.arg1(), F.Power(c.arg3(), F.CN1)));
+          if (isAssumed(F.Less(quotient, F.C0), engine)) {
+            // two poles of order n on the real axis
+            throw new Divergent();
+          }
+          if (quotient.isPositiveResult() || !quotient.isNumericFunction(true)) {
+            ISymbol c0 = F.Dummy("c0");
+            IExpr root = F.Sqrt(F.Times(c0, F.Power(c.arg3(), F.CN1)));
+            IExpr simple = F.Times(S.Pi, F.Power(F.Times(c.arg3(), root), F.CN1),
+                F.Exp(F.Times(F.CN1, root, F.Abs(w))));
+            IExpr derivative = engine.evaluate(F.D(simple, F.list(c0, F.ZZ(n - 1))));
+            return F.Times(F.Power(F.CN1, F.ZZ(n - 1)),
+                F.Power(F.Factorial(F.ZZ(n - 1)), F.CN1), F.subst(derivative, c0, c.arg1()));
+          }
+        }
         if (c != null && c.argSize() == 2 && n > 0 && n <= 20) {
           // (c0 + c1 t)^(-n) = c1^(-n) (t - pole)^(-n)
           IExpr pole = engine
@@ -473,7 +672,12 @@ public final class IntegralTransformFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_3_4;
+      return ARGS_3_INFINITY;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, FourierOptions.defaults());
     }
   }
 
@@ -498,32 +702,33 @@ public final class IntegralTransformFunctions {
       if (ast.arg1().isList()) {
         return ast.arg1().mapThread(ast, 1);
       }
-      IExpr a = F.C0;
-      IExpr b = F.C1;
-      if (ast.argSize() == 4) {
-        IExpr option = ast.arg4();
-        if (!option.isRuleAST() || option.first() != S.FourierParameters || !option.second().isList2()) {
-          return F.NIL;
-        }
-        a = option.second().first();
-        b = option.second().second();
+      if (ast.arg2().isList()) {
+        return FourierOptions.severalVariables(ast, engine);
+      }
+      final FourierOptions options = FourierOptions.of(ast);
+      if (options == null) {
+        return F.NIL;
+      }
+      IExpr assuming = options.underAssumptions(ast, engine);
+      if (assuming != null) {
+        return assuming;
       }
       IExpr transform = engine.evaluate(F.ternaryAST3(forward, ast.arg1(), ast.arg2(), ast.arg3()));
       if (transform.isAST(forward)) {
         return F.NIL;
       }
-      if (a.isZero() && b.isOne()) {
-        return transform;
-      }
-      IExpr factor = F.Times(F.C2,
-          F.Sqrt(F.Times(F.Abs(b), F.Power(F.Times(F.C2, S.Pi), F.Negate(F.Plus(F.C1, a))))),
-          F.Sqrt(F.Times(S.Pi, F.C1D2)));
-      return F.Times(factor, F.subst(transform, ast.arg3(), F.Times(b, ast.arg3())));
+      return options.isDefault() ? transform
+          : FourierOptions.scaled(transform, ast.arg3(), options.a, options.b, engine);
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_3_4;
+      return ARGS_3_INFINITY;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, FourierOptions.defaults());
     }
   }
 

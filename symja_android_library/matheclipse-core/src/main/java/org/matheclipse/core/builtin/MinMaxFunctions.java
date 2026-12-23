@@ -33,6 +33,7 @@ import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.convert.Expr2LP;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.AlgebraUtil;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.TimeLimits;
@@ -2309,6 +2310,11 @@ public class MinMaxFunctions {
               : numericEval(problem, engine));
       if (optimum.isPresent()) {
         return optimum == ast ? F.NIL : optimum;
+      }
+      final IExpr problemWithValues =
+          AssignedSymbols.replaceIn(ast.arg1(), ast.arg2().makeList());
+      if (problemWithValues != ast.arg1()) {
+        return numericEval(ast.setAtCopy(1, engine.evaluate(problemWithValues)), engine);
       }
       IExpr method = OptimizationMethod.methodOption(ast, 3);
       if (OptimizationMethod.useORTools(ast.topHead(), method, ILinearOptimizer.isAvailable(),

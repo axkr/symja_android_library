@@ -13,7 +13,7 @@ public class DerivativeRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 222, 0 };
+  final public static int[] SIZES = { 224, 0 };
 
   final public static IAST RULES = List(
     IInit(Derivative, SIZES),
@@ -131,6 +131,12 @@ public class DerivativeRules {
     // Derivative(1)[ExpIntegralEi]=E^#1/#1&
     ISet($(CDerivative1,ExpIntegralEi),
       Function(Times(Exp(Slot1),Power(Slot1,CN1))), true),
+    // Derivative(1,0)[ExpIntegralE]=-#2^(-1+#1)*MeijerG({{},{1,1}},{{0,0,1-#1},{}},#2)&
+    ISet($(Derivative(C1,C0),ExpIntegralE),
+      Function(Times(CN1,Power(Slot2,Plus(CN1,Slot1)),MeijerG(list(CEmptyList,list(C1,C1)),list(list(C0,C0,Subtract(C1,Slot1)),CEmptyList),Slot2))), true),
+    // Derivative(0,1)[ExpIntegralE]=-ExpIntegralE(-1+#1,#2)&
+    ISet($(Derivative(C0,C1),ExpIntegralE),
+      Function(Negate(ExpIntegralE(Plus(CN1,Slot1),Slot2))), true),
     // Derivative(1)[Factorial]=Gamma(1+#1)*PolyGamma(0,1+#1)&
     ISet($(CDerivative1,Factorial),
       Function(Times(Gamma(Plus(C1,Slot1)),PolyGamma(C0,Plus(C1,Slot1)))), true),

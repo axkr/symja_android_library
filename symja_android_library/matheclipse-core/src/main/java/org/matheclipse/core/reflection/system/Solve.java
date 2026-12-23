@@ -921,6 +921,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       if (originalExpr != null) {
         Comparators.EqualToComparator comparator = new Comparators.EqualToComparator(engine);
         for (IExpr variable : exprAnalyzer.getVariableSet()) {
+          IAST powerSumRoots = powerSumRoots(originalExpr, variable, engine);
+          if (powerSumRoots.isPresent()) {
+            return powerSumRoots;
+          }
 
           // heuristic to find roots: find maximum/minimum and search for roots around these values.
           // Guard against deep mutual recursion: the (N)Maximize/(N)Minimize optimizers may call
@@ -962,6 +966,88 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
 
+    /** The largest degree of the polynomial in {@link #powerSumRoots}. */
+    private static final int MAX_POWER_SUM_DEGREE = 200;
+
+    /**
+     * All roots of a sum of rational powers <code>c1*x^r1+c2*x^r2+...</code> with numeric
+     * coefficients, like <code>x^2.5+x^0.5-100</code>. With the common denominator <code>q</code>
+     * of the exponents and <code>x == y^q</code> it is a polynomial in <code>y</code>, and the
+     * principal value <code>x^(1/q)</code> is <code>y</code> for
+     * <code>-Pi/q &lt; Arg(y) &lt;= Pi/q</code>.
+     *
+     * @return the list of the rules <code>x -&gt; root</code> or {@link F#NIL} if the expression is
+     *         not of this form
+     */
+    private static @AllowNIL IAST powerSumRoots(IExpr expr, IExpr x, EvalEngine engine) {
+      final IExpr f = engine.evaluate(
+          F.Expand(expr.isEqual() ? F.Subtract(expr.first(), expr.second()) : expr));
+      if (!f.isPlus() || !x.isSymbol()) {
+        return F.NIL;
+      }
+      final IAST terms = (IAST) f;
+      final IExpr[] coefficients = new IExpr[terms.argSize()];
+      final IRational[] exponents = new IRational[terms.argSize()];
+      IInteger q = F.C1;
+      IRational least = null;
+      IRational largest = null;
+      for (int i = 0; i < coefficients.length; i++) {
+        final IExpr term = terms.get(i + 1);
+        IExpr exponent = F.C0;
+        coefficients[i] = term;
+        if (!term.isFree(x)) {
+          final IAST factors = term.isTimes() ? (IAST) term : F.Times(term);
+          final int index = factors.indexOf(t -> !t.isFree(x));
+          final IExpr power = factors.get(index);
+          coefficients[i] = factors.removeAtCopy(index).oneIdentity1();
+          exponent = power.equals(x) ? F.C1
+              : power.isPower() && power.base().equals(x) ? power.exponent() : F.NIL;
+          if (exponent.isInexactNumber() && exponent.isMachineNumber()) {
+            exponent = faithfulFraction((INumber) exponent, engine);
+          }
+        }
+        coefficients[i] = engine.evalN(coefficients[i]);
+        if (!exponent.isRational() || !coefficients[i].isNumber()) {
+          return F.NIL;
+        }
+        exponents[i] = (IRational) exponent;
+        q = q.lcm(exponents[i].denominator());
+        least = least == null || exponents[i].isLT(least) ? exponents[i] : least;
+        largest = largest == null || largest.isLT(exponents[i]) ? exponents[i] : largest;
+      }
+      final int index = q.toIntDefault();
+      if (index < 2 || index > MAX_POWER_SUM_DEGREE || largest.subtract(least).multiply(q)
+          .compareInt(MAX_POWER_SUM_DEGREE) > 0) {
+        return F.NIL;
+      }
+      final ISymbol y = F.Dummy("y");
+      final IASTAppendable polynomial = F.PlusAlloc(coefficients.length);
+      for (int i = 0; i < coefficients.length; i++) {
+        polynomial.append(
+            F.Times(coefficients[i], F.Power(y, exponents[i].subtract(least).multiply(q))));
+      }
+      final IAST roots = RootsFunctions.allNumericRoots(engine.evaluate(polynomial), y, engine);
+      if (!roots.isList()) {
+        return F.NIL;
+      }
+      final Set<IExpr> solutionSet = new TreeSet<>(new Comparators.EqualToComparator(engine));
+      if (least.isPositive()) {
+        solutionSet.add(F.Rule(x, F.C0));
+      }
+      final double sector = Math.PI / index;
+      for (IExpr root : roots) {
+        final org.hipparchus.complex.Complex value = root.evalfc();
+        if (value.isNaN()) {
+          return F.NIL;
+        }
+        final double argument = value.getArgument();
+        if (argument > -sector + 1.0e-12 && argument <= sector + 1.0e-12) {
+          solutionSet.add(F.Rule(x, engine.evalN(F.Power(root, q))));
+        }
+      }
+      return F.ListAlloc(solutionSet);
+    }
+
     private static void findRootsFromExtremum(IExpr valueList, IExpr originalExpr, IExpr variable,
         Set<IExpr> solutionSet, EvalEngine engine) {
       if (valueList.isList2() && valueList.second().isList1()
@@ -998,14 +1084,33 @@ public class Solve extends AbstractFunctionOptionEvaluator {
               F.FindRoot(originalExpr, //
                   F.List(variable, seed.add(Config.DEFAULT_ROOTS_CHOP_DELTA)))));
           if (list1Root.isList1()) {
-            solutionSet.add(list1Root.first());
+            addWithConjugate(list1Root.first(), originalExpr, solutionSet, engine);
           }
           list1Root = FindRoot.rootsOnly(() -> engine.evaluate( //
               F.FindRoot(originalExpr, //
                   F.List(variable, seed.subtract(Config.DEFAULT_ROOTS_CHOP_DELTA)))));
           if (list1Root.isList1()) {
-            solutionSet.add(list1Root.first());
+            addWithConjugate(list1Root.first(), originalExpr, solutionSet, engine);
           }
+        }
+      }
+    }
+
+    /**
+     * Add the rule <code>x->root</code>, and for a complex root also the one for its conjugate if
+     * that is a root of <code>expr</code> too.
+     */
+    private static void addWithConjugate(IExpr rule, IExpr expr, Set<IExpr> solutionSet,
+        EvalEngine engine) {
+      solutionSet.add(rule);
+      final IExpr root = rule.second();
+      if (root.isNumber() && !root.isReal()) {
+        IExpr conjugate = ((INumber) root).conjugate();
+        IExpr f = expr.isEqual() ? F.Subtract(expr.first(), expr.second()) : expr;
+        double atRoot = engine.evalN(F.Abs(F.subst(f, rule.first(), root))).evalfNaN();
+        double atConjugate = engine.evalN(F.Abs(F.subst(f, rule.first(), conjugate))).evalfNaN();
+        if (atConjugate <= 1.0e-8 + 10.0 * atRoot) {
+          solutionSet.add(F.Rule(rule.first(), conjugate));
         }
       }
     }

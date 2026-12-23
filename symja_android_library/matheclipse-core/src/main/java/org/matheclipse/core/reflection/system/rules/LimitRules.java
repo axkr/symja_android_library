@@ -13,7 +13,7 @@ public class LimitRules {
    * <li>index 0 - number of equal rules in <code>RULES</code></li>
 	 * </ul>
 	 */
-  final public static int[] SIZES = { 66, 27 };
+  final public static int[] SIZES = { 66, 29 };
 
   final public static IAST RULES = List(
     IInit(Limit, SIZES),
@@ -227,6 +227,12 @@ public class LimitRules {
     // Limit(SphericalHankelH2(n_,x_),x_Symbol->Infinity)=0/;FreeQ(n,x)
     ISet(Limit(SphericalHankelH2(n_,x_),Rule(x_Symbol,oo)),
       Condition(C0,FreeQ(n,x))),
+    // Limit(StruveH(n_,x_),x_Symbol->Infinity):=If(n>1,Infinity,If(n==1,2/Pi,0))/;RealValuedNumericQ(n)
+    ISetDelayed(Limit(StruveH(n_,x_),Rule(x_Symbol,oo)),
+      Condition(If(Greater(n,C1),oo,If(Equal(n,C1),Times(C2,Power(Pi,CN1)),C0)),RealValuedNumericQ(n))),
+    // Limit(StruveH(n_,x_),x_Symbol->-Infinity):=If(n>1,(-1)^(n+1)*Infinity,If(n==1,2/Pi,0))/;IntegerQ(n)
+    ISetDelayed(Limit(StruveH(n_,x_),Rule(x_Symbol,Noo)),
+      Condition(If(Greater(n,C1),Times(Power(CN1,Plus(n,C1)),oo),If(Equal(n,C1),Times(C2,Power(Pi,CN1)),C0)),IntegerQ(n))),
     // Limit(StruveH(n_,x_),x_Symbol->Infinity):=ConditionalExpression(Infinity,1<n<5/2)/;FreeQ(n,x)
     ISetDelayed(Limit(StruveH(n_,x_),Rule(x_Symbol,oo)),
       Condition(ConditionalExpression(oo,Less(C1,n,C5D2)),FreeQ(n,x))),

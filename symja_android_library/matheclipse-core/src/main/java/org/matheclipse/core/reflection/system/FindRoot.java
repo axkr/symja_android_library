@@ -19,6 +19,7 @@ import org.hipparchus.exception.MathIllegalStateException;
 import org.hipparchus.exception.MathRuntimeException;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.AssignedSymbols;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
@@ -104,9 +105,10 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * built by finite differences once and then kept up to date with the rank one updates of Broyden's
  * method - one evaluation of the equations per step, where a fresh finite difference matrix would
  * cost one per entry. This matters when evaluating the equations is expensive. Steps are halved
- * until they make the residual smaller. Complex start values keep the differentiated jacobian
- * matrix. The same difference quotient iteration takes over for one variable when the derivative is
- * not a finite number at the start value, where Newton's method could not take a step.
+ * until they make the residual smaller. From complex start values the same iteration runs in
+ * complex arithmetic. The same difference quotient iteration takes over for one variable when the
+ * derivative is not a finite number at the start value, where Newton's method could not take a
+ * step.
  * </p>
  * 
  * <p>
@@ -449,7 +451,8 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       try {
         IAssumptions assum = Assumptions.getInstance(F.Element(xVar, S.Reals));
         engine.setAssumptions(assum);
-        IExpr function = engine.evaluate(originalFunction);
+        IExpr function =
+            AssignedSymbols.replaceIn(engine.evaluate(originalFunction), F.list(xVar));
         if (function.isEqual()) {
           IAST equalAST = (IAST) function;
           function = F.Plus(equalAST.arg1(), F.Negate(equalAST.arg2()));
@@ -513,6 +516,18 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
             if (root != null && (noDerivative || Math.abs(f.value(root[0])) <= accuracy)) {
               return F.num(root[0]);
             }
+            if (root == null && noDerivative && !Double.isFinite(f.value(startValue))) {
+              // no real value at the start
+              IAST found = complexRootSearch(F.list(function), F.list(xVar),
+                  F.list(F.num(startValue)), F.list(variableList), accuracy, maxIterations, engine);
+              if (found.isPresent()) {
+                return found.arg1().second();
+              }
+              if (printNotNumeric(F.list(function), F.list(xVar), F.list(F.num(startValue)),
+                  engine)) {
+                return F.NIL;
+              }
+            }
           }
           // try {
           NewtonRaphsonSolver nrs = new MonitoredNewtonSolver(accuracy, monitor == null ? null
@@ -527,6 +542,9 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
               IExpr root = complexNewton(function, xVar, min.doubleValue());
               if (root.isPresent()) {
                 return root;
+              }
+              if (printNotNumeric(F.list(function), F.list(xVar), F.list(min), engine)) {
+                return F.NIL;
               }
               throw mise;
             }
@@ -990,6 +1008,10 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     if (components.isPresent()) {
       ast = components;
     }
+    IExpr withValues = AssignedSymbols.replaceIn(ast.arg1(), startVariables(ast));
+    if (withValues != ast.arg1()) {
+      ast = ast.setAtCopy(1, withValues);
+    }
     StepMonitor monitor = options.length > 4 && options[4] != S.None //
         ? new StepMonitor(options[4], engine) //
         : null;
@@ -1075,7 +1097,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     final IExpr variable = rules.arg1().first();
     final double start = rules.arg1().second().evalfNaN();
     if (Double.isNaN(start)) {
-      return F.NIL;
+      return complexSecantRefine(function, rules, precision, engine);
     }
     final long digits = precision + 5L;
     final org.apfloat.FixedPrecisionApfloatHelper h =
@@ -1247,6 +1269,64 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     }
     long significant = x.scale() >= 0L ? precision : Math.max(1L, precision + x.scale());
     return F.Rule(variable, F.num(x.precision(significant)));
+  }
+
+  /** {@link #secantRefine} for a complex root. */
+  private static IExpr complexSecantRefine(IExpr function, IAST rules, int precision,
+      EvalEngine engine) {
+    final IExpr variable = rules.arg1().first();
+    final Complex start = rules.arg1().second().evalfc();
+    if (start.isNaN() || start.isInfinite()) {
+      return F.NIL;
+    }
+    final long digits = precision + 5L;
+    final org.apfloat.FixedPrecisionApcomplexHelper h =
+        new org.apfloat.FixedPrecisionApcomplexHelper(digits);
+    org.apfloat.Apcomplex x0 =
+        new org.apfloat.Apcomplex(new org.apfloat.Apfloat(start.getReal()).precision(digits),
+            new org.apfloat.Apfloat(start.getImaginary()).precision(digits));
+    org.apfloat.Apcomplex x1 =
+        h.add(x0, new org.apfloat.Apfloat(1.0e-8 * (1.0 + start.norm())).precision(digits));
+    org.apfloat.Apcomplex f0 = complexSecantValue(function, variable, x0, digits, engine);
+    for (int iteration = 0; iteration < 40; iteration++) {
+      engine.checkTimeLimit();
+      org.apfloat.Apcomplex f1 = complexSecantValue(function, variable, x1, digits, engine);
+      if (f0 == null || f1 == null) {
+        return F.NIL;
+      }
+      org.apfloat.Apcomplex step = org.apfloat.Apcomplex.ZERO;
+      if (!f1.equals(org.apfloat.Apcomplex.ZERO)) {
+        org.apfloat.Apcomplex denominator = h.subtract(f1, f0);
+        if (denominator.equals(org.apfloat.Apcomplex.ZERO)) {
+          return F.NIL;
+        }
+        step = h.divide(h.multiply(f1, h.subtract(x1, x0)), denominator);
+      }
+      x0 = x1;
+      f0 = f1;
+      x1 = h.subtract(x1, step);
+      if (step.equals(org.apfloat.Apcomplex.ZERO)
+          || step.scale() < Math.max(x1.scale(), 1L) - precision - 2) {
+        Complex root = new Complex(x1.real().doubleValue(), x1.imag().doubleValue());
+        return root.subtract(start).norm() <= 1e-6 * (1.0 + start.norm())
+            ? F.list(F.Rule(variable, F.complexNum(x1.precision(precision))))
+            : F.NIL;
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * The value of <code>function</code> at the complex number <code>x</code>, <code>null</code> if
+   * it has none.
+   */
+  private static org.apfloat.Apcomplex complexSecantValue(IExpr function, IExpr variable,
+      org.apfloat.Apcomplex x, long digits, EvalEngine engine) {
+    IExpr value = engine.evalQuiet(
+        F.N(F.subst(function, v -> v.equals(variable) ? F.complexNum(x) : F.NIL), F.ZZ(digits)));
+    return value.isNumber() && !value.isMachineNumber()
+        ? ((org.matheclipse.core.interfaces.INumber) value).apcomplexValue().precision(digits)
+        : null;
   }
 
   /** The real value of <code>function</code> at <code>x</code>, <code>null</code> if it has none. */
@@ -1752,7 +1832,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     try {
       engine.setAssumptions(Assumptions.getInstance(F.Element(xVar, S.Reals)));
       engine.setQuietMode(true);
-      IExpr function = engine.evaluate(equations);
+      IExpr function = AssignedSymbols.replaceIn(engine.evaluate(equations), F.list(xVar));
       if (function.isEqual()) {
         function = F.Subtract(function.first(), function.second());
       } else if (function.isList()) {
@@ -1921,12 +2001,11 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
         needsComplexComputation = true;
       }
     }
-    if (varValuePairs.isList2() && !varValuePairs.isListOfLists()) {
-      if (!needsComplexComputation) {
-        IExpr startValue = varValuePairs.second();
-        if (Double.isNaN(startValue.evalfNaN()) || isComplexStart(startValue)) {
-          needsComplexComputation = true;
-        }
+    if ((varValuePairs.isList2() || varValuePairs.isList3()) && !varValuePairs.isListOfLists()) {
+      for (int i = 2; i < varValuePairs.size() && !needsComplexComputation; i++) {
+        IExpr startValue = varValuePairs.get(i);
+        needsComplexComputation =
+            Double.isNaN(startValue.evalfNaN()) || isComplexStart(startValue);
       }
     }
     return needsComplexComputation;
@@ -1976,7 +2055,7 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
           // a SingularJacobian goes to the caller: the point is no root
           IExpr result = optimizeSupplier.get();
           // engine.evalBlock(optimizeSupplier, list);
-          return F.list(F.Rule(list.arg1(), result));
+          return result.isPresent() ? F.list(F.Rule(list.arg1(), result)) : F.NIL;
         } catch (MathIllegalStateException mise) {
           if (mise.getSpecifier() == LocalizedCoreFormats.CONVERGENCE_FAILED) {
             Object[] parts = mise.getParts();
@@ -2161,6 +2240,14 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
           vectorOfVariables, realInitialGuess, initialStepWidths, tolerance, maxIterations,
           monitor, engine).get();
     }
+    if (result.isNIL() && vectorFunction.isNIL()) {
+      result = complexRootSearch(vectorValuedFunction, vectorOfVariables, initialGuess,
+          matrixOfVarValuePairs, tolerance, maxIterations, engine);
+    }
+    if (result.isNIL()) {
+      printNotNumeric(vectorFunction.isPresent() ? vectorFunction : vectorValuedFunction,
+          vectorOfVariables, initialGuess, engine);
+    }
     if (result.isListOfRules()) {
       for (int i = 1; i < result.size(); i++) {
         double value = result.getAt(i).second().evalfNaN();
@@ -2176,6 +2263,55 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       }
     }
     return result;
+  }
+
+  /**
+   * {@link ComplexRootSearch} for functions without a derivative which can be evaluated.
+   *
+   * @param startSpecifications <code>{{x, x0}, {y, y0, y1}, ...}</code>, a second start value gives
+   *        the width of the first difference quotient
+   * @return {@link F#NIL} if a function has no finite value at the start
+   */
+  private static @AllowNIL IAST complexRootSearch(IAST functions, IAST variables, IAST start,
+      IAST startSpecifications, double tolerance, int maxIterations, EvalEngine engine) {
+    final int n = variables.argSize();
+    Complex[] x = new Complex[n];
+    Complex[] widths = new Complex[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = start.get(i + 1).evalfc();
+      IExpr spec = startSpecifications.get(i + 1);
+      Complex second = spec.isList3() ? engine.evalN(spec.getAt(3)).evalfc() : x[i];
+      widths[i] = second.isNaN() ? Complex.ZERO : second.subtract(x[i]);
+    }
+    ComplexRootSearch search = new ComplexRootSearch(functions, variables, engine);
+    Complex[] root = search.solve(x, widths, maxIterations);
+    if (root == null) {
+      return F.NIL;
+    }
+    if (!(search.residual() <= tolerance)) {
+      // Failed to converge to the requested accuracy or precision within `1` iterations.
+      Errors.printMessage(S.FindRoot, "cvmit", F.list(F.ZZ(maxIterations)), engine);
+    }
+    return F.mapRange(0, n,
+        i -> F.Rule(variables.get(i + 1), ComplexRootSearch.toExpr(root[i])));
+  }
+
+  /**
+   * Print <code>FindRoot::nlnum</code> if a function has no numeric value at the start.
+   *
+   * @return <code>false</code> if all functions have a numeric value
+   */
+  private static boolean printNotNumeric(IAST functions, IAST variables, IAST start,
+      EvalEngine engine) {
+    IExpr value = engine.evalQuiet(F.N(F.subsList(functions, createSubsMap(variables, start))));
+    if (isNumericVector(value, variables.argSize())
+        || !value.isFree(x -> x.isIndeterminate() || x.isDirectedInfinity(), true)) {
+      return false;
+    }
+    // The function value `1` is not a list of numbers with dimensions `2` at `3` = `4`.
+    Errors.printMessage(S.FindRoot, "nlnum",
+        F.List(value, F.list(F.ZZ(variables.argSize())), variables, engine.evalN(start)), engine);
+    return true;
   }
 
   /**

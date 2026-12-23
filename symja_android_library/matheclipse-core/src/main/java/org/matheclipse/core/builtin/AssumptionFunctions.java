@@ -158,25 +158,23 @@ public class AssumptionFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
 
       IExpr oldValue = S.$Assumptions.assignedValue();
-      IExpr value = S.True;
-      if (oldValue == null) {
-        value = ast.arg1().makeList();
-      } else {
-        value = oldValue;
-        if (value.isList()) {
-          value = ((IAST) value).appendClone(ast.arg1());
-        } else {
-          value = F.ListAlloc(value, ast.arg1());
-        }
+      // the assumptions of the inner Assuming() are the first ones of the conjunction
+      IExpr value = OptionArgs.conjunction(ast.arg1(), S.True);
+      if (oldValue != null && !oldValue.equals(value)) {
+        value = OptionArgs.conjunction(value, oldValue);
       }
 
+      final IExpr result;
       try {
         S.$Assumptions.assignValue(value);
-        IExpr temp = engine.evaluate(ast.arg2());
-        return temp;
+        result = engine.evaluate(ast.arg2());
       } finally {
         S.$Assumptions.assignValue(oldValue);
       }
+      // without the assumptions the result must not be evaluated again: an integral which diverges
+      // for a<0 has a value for a general a
+      engine.markEvaluated(result);
+      return result;
     }
 
     @Override
