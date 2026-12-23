@@ -12,8 +12,8 @@ import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.F;
-import org.matheclipse.core.expression.NumStr;
 import org.matheclipse.core.expression.ID;
+import org.matheclipse.core.expression.NumStr;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -395,11 +395,11 @@ public class AST2Expr {
       "GaussianUnitaryMatrixDistribution", "GaussianWindow", "GCD", "GegenbauerC",
       "GeneralizedLinearModelFit", "GenerateAsymmetricKeyPair", "GeneratedAssetFormat",
       "GeneratedAssetLocation", "GenerateDigitalSignature", "GeneratedQuantityMagnitudes",
-      "GenerateSymmetricKey", "GeneratingFunction", "GeneticTranslationTable", "GeoAntipode",
-      "GeoBackground", "GeoBounds", "GeoCenter", "GeoCircle", "GeoDestination", "GeodesyData",
-      "GeoDirection", "GeoDisk", "GeoDistance", "GeoGraphics", "GeogravityModelData",
-      "GeoGridLines", "GeoGridPosition", "GeoHistogram", "GeoLength", "GeomagneticModelData",
-      "GeoMarker", "GeometricBrownianMotionProcess", "GeometricDistribution", "GeometricMean",
+      "GenerateSymmetricKey", "GeneratingFunction", "GeoAntipode", "GeoBackground", "GeoBounds",
+      "GeoCenter", "GeoCircle", "GeoDestination", "GeodesyData", "GeoDirection", "GeoDisk",
+      "GeoDistance", "GeoGraphics", "GeogravityModelData", "GeoGridLines", "GeoGridPosition",
+      "GeoHistogram", "GeoLength", "GeomagneticModelData", "GeoMarker",
+      "GeometricBrownianMotionProcess", "GeometricDistribution", "GeometricMean",
       "GeometricMeanFilter", "GeometricScene", "GeometricTest", "GeometricTransformation",
       "GeoNearest", "GeoPath", "GeoPolygon", "GeoPosition", "GeoPositionENU", "GeoPositionXYZ",
       "GeoProjection", "GeoRange", "GeoRegionValuePlot", "GeoStyling", "Get", "GetEnvironment",
@@ -890,7 +890,8 @@ public class AST2Expr {
       "WordCloud", "WordCount", "WordCounts", "WordFrequency", "WordOrientation",
       "WordSelectionFunction", "WordSpacings", "Write", "WriteLine", "WriteString", "Wronskian",
       "XMLElement", "XMLObject", "XMLTemplate", "Xnor", "Xor", "XYZColor", "Yesterday",
-      "YuleDissimilarity", "ZernikeR", "Zeta", "ZetaZero", "ZipfDistribution", "ZTest", "ZTransform"};
+      "YuleDissimilarity", "ZernikeR", "Zeta", "ZetaZero", "ZipfDistribution", "ZTest",
+      "ZTransform"};
 
   // END_FUNCTION_SYMBOLS
 

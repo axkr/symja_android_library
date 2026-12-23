@@ -13552,16 +13552,6 @@ public class S {
       S.initFinalSymbol("GeneratingFunction", ID.GeneratingFunction);
 
   /**
-   * GeneticTranslationTable(x) - TODO describe `GeneticTranslationTable`.
-   * 
-   * @see <a href=
-   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GeneticTranslationTable.md">GeneticTranslationTable
-   *      documentation</a>
-   */
-  public final static IBuiltInSymbol GeneticTranslationTable =
-      S.initFinalSymbol("GeneticTranslationTable", ID.GeneticTranslationTable);
-
-  /**
    * GeoAntipode(x) - TODO describe `GeoAntipode`.
    * 
    * @see <a href=
@@ -21910,8 +21900,8 @@ public class S {
    *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/MultivariateHypergeometricDistribution.md">MultivariateHypergeometricDistribution
    *      documentation</a>
    */
-  public final static IBuiltInSymbol MultivariateHypergeometricDistribution =
-      S.initFinalSymbol("MultivariateHypergeometricDistribution", ID.MultivariateHypergeometricDistribution);
+  public final static IBuiltInSymbol MultivariateHypergeometricDistribution = S.initFinalSymbol(
+      "MultivariateHypergeometricDistribution", ID.MultivariateHypergeometricDistribution);
 
   public final static IBuiltInSymbol MultivariatePoissonDistribution =
       S.initFinalSymbol("MultivariatePoissonDistribution", ID.MultivariatePoissonDistribution);
@@ -22752,8 +22742,8 @@ public class S {
    *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/NormalizedSquaredEuclideanDistance.md">NormalizedSquaredEuclideanDistance
    *      documentation</a>
    */
-  public final static IBuiltInSymbol NormalizedSquaredEuclideanDistance =
-      S.initFinalSymbol("NormalizedSquaredEuclideanDistance", ID.NormalizedSquaredEuclideanDistance);
+  public final static IBuiltInSymbol NormalizedSquaredEuclideanDistance = S
+      .initFinalSymbol("NormalizedSquaredEuclideanDistance", ID.NormalizedSquaredEuclideanDistance);
 
   public final static IBuiltInSymbol NormalMatrixQ =
       S.initFinalSymbol("NormalMatrixQ", ID.NormalMatrixQ);
