@@ -9776,8 +9776,12 @@ public final class Arithmetic {
               // }
               // }
               IExpr baseMul = F.evalExpand(base1.times(base2));
-              if (baseMul.isRealResult()
-                  || (baseMul.isTimes2() && baseMul.first().isRealResult())) {
+              // a power of -3*E is split into 3^(1/4)*(-E)^(1/4), so the two aren't merged again
+              final boolean splitAgain = exponent1.isFraction() && baseMul.isTimes()
+                  && baseMul.first().isRational() && baseMul.first().isNegative()
+                  && !baseMul.first().isMinusOne();
+              if (!splitAgain && (baseMul.isRealResult()
+                  || (baseMul.isTimes2() && baseMul.first().isRealResult()))) {
                 return F.Power(baseMul, exponent1);
               }
               // return Power(F.Times(base1, base2), exponent1);

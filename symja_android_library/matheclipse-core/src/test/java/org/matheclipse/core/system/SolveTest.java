@@ -632,19 +632,20 @@ public class SolveTest extends ExprEvaluatorTestCase {
   }
 
   /**
-   * An integer condition whose solution set was not proved finite stays unevaluated. Enumerating a
-   * search window answers a different question, and an empty list would be plainly wrong.
+   * An integer condition whose solution set was not proved finite is a family or stays unevaluated.
+   * Enumerating a search window answers a different question, and an empty list would be plainly
+   * wrong.
    */
   @Test
-  public void testSolveIntegersUnboundedStaysUnevaluated() {
+  public void testSolveIntegersUnboundedIsNoList() {
     check("Solve(x >= 0, x, Integers)", //
-        "Solve(x>=0,x,Integers)");
+        "{{x->ConditionalExpression(C(1),C(1)∈Integers&&C(1)>=0)}}");
     // a residue class is the lattice of a congruence
     check("Solve(Mod(x, 3) == 1, x, Integers)", //
         "{{x->ConditionalExpression(1+3*C(1),C(1)∈Integers)}}");
     // finite, but beyond the enumeration budget
     check("Solve(0 <= x <= 1000001, x, Integers)", //
-        "Solve(0<=x<=1000001,x,Integers)");
+        "{{x->ConditionalExpression(C(1),C(1)∈Integers&&C(1)>=0&&C(1)<=1000001)}}");
   }
 
   /** A domain does not change a tautology or a contradiction. */
@@ -2085,9 +2086,8 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{x->4}}");
     check("Solve(x^4 - 2*x^2*y^2 + x == 7 && -5<=x<=5 && -5<=y<=5, {x,y}, Integers)", //
         "{}");
-    // a solution may lie outside the search range of x^3, so no solution is not an answer
     check("Solve(x^3 + y^3 == 300^3 && x>0 && y>0, {x,y}, Integers)", //
-        "Solve(x^3+y^3==27000000&&x>0&&y>0,{x,y},Integers)");
+        "{}");
     // this system used to enumerate a truncated prefix of its infinitely many solutions out of the
     // constraint solver's search box; it is now the parametrized family, in milliseconds.
     // See testSolveIntegersLinearSystem.
@@ -2211,7 +2211,7 @@ public class SolveTest extends ExprEvaluatorTestCase {
   public void testSolveIssue413() {
     // eval quiet without message
     check("Solve({8.0*E - 9 == x0/x1, x0==x1^4.0},{x0, x1}) ", //
-        "{{x0->-14.88721+I*(-25.78541),x1->-1.16797+I*(-2.02298)},{x0->29.77443,x1->2.33594},{x0->-14.88721+I*25.78541,x1->-1.16797+I*2.02298}}");
+        "{{x0->-14.88721+I*(-25.78541),x1->-1.16797+I*(-2.02298)},{x0->-14.88721+I*25.78541,x1->-1.16797+I*2.02298},{x0->29.77443,x1->2.33594}}");
     // eval quiet without message
     // the numerical search finds one of the solutions
     check("Solve({x0^2.0*Sin(x1)==5.0,x1^3.0*Cos(x0)==5.0},{x0,x1}) ", //
@@ -4236,11 +4236,128 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "{{t->-Sqrt(7),v->-3*Sqrt(7)-u}}");
   }
 
+  /**
+   * The second equation gives <code>v</code> as a polynomial in <code>u</code>, and the first one
+   * doesn't have <code>v</code>.
+   */
+  @Test
+  public void testSystemWithHigherRootInPolynomial() {
+    check("Solve({u^3 - 5 == 0, v == u^2 - u}, {u, v})", //
+        "{{u->-(-5)^(1/3),v->(-5)^(1/3)+(-5)^(2/3)},{u->5^(1/3),v->-5^(1/3)+5^(2/3)},{u->(-\n"
+            + "1)^(2/3)*5^(1/3),v->-(-1)^(2/3)*5^(1/3)-(-1)^(1/3)*5^(2/3)}}");
+    check("Solve({u^3 - 5 == 0, v == u^2 - u}, {v, u})", //
+        "{{v->(-5)^(1/3)+(-5)^(2/3),u->-(-5)^(1/3)},{v->-5^(1/3)+5^(2/3),u->5^(1/3)},{v->-(-\n"
+            + "1)^(2/3)*5^(1/3)-(-1)^(1/3)*5^(2/3),u->(-1)^(2/3)*5^(1/3)}}");
+    check("Solve({u^3 - 5 == 0, v == u^2 - u}, {u, v}, Reals)", //
+        "{{u->5^(1/3),v->-5^(1/3)+5^(2/3)}}");
+    // no roots in radicals
+    check("sol = Solve({u^5 - 2*u + 3 == 0, v == u^3 - u}, {u, v}); " //
+        + "{Length(sol), Max(Abs(N({u^5 - 2*u + 3, v - u^3 + u} /. sol))) < 10^(-8)}", //
+        "{5,True}");
+    // no equation in one variable
+    check("sol = Solve({u^2 + v^2 == 2, u^3 - v^3 == 1/3}, {u, v}); " //
+        + "{Length(sol), Max(Abs(N({u^2 + v^2 - 2, u^3 - v^3 - 1/3} /. sol))) < 10^(-8)}", //
+        "{6,True}");
+  }
+
+  /**
+   * The system is solved for every factor of the first equation. The solutions for
+   * <code>u^3-5==0</code> were left out without a message.
+   */
+  @Test
+  public void testSystemWithProductAndHigherRoots() {
+    check("Length(Solve({(u^3 - 5)*(u + 2) == 0, v == u^2 - u}, {u, v}))", //
+        "4");
+    check("Solve({(u^3 - 5)*(u + 2) == 0, v == u^2 - u}, {u, v}, Reals)", //
+        "{{u->-2,v->6},{u->5^(1/3),v->-5^(1/3)+5^(2/3)}}");
+  }
+
+  /**
+   * The integer solutions of a system whose equations have finitely many solutions are complete:
+   * none, or some which are far away from 0.
+   */
+  @Test
+  public void testIntegerSolutionsOfPolynomialSystem() {
+    check("Solve({u^3 - 5 == 0, v == u^2 - u}, {u, v}, Integers)", //
+        "{}");
+    check("Solve({u^3 - 5 == 0, v == u^2 - u}, {u, v}, Primes)", //
+        "{}");
+    check("Solve({u^3 - 5 == 0, v == u^2 - u, v > 3}, {u, v}, Integers)", //
+        "{}");
+    // the values of v and w don't matter without a value for u
+    check("Solve({u^3 - 5 == 0, v + w == u}, {u, v, w}, Integers)", //
+        "{}");
+    // no equation in one variable
+    check("Solve({u^2 + v^2 == 2, u^3 - v^3 == 5}, {u, v}, Integers)", //
+        "{}");
+    check("Solve({(u^3 - 5)*(u + 2) == 0, v == u^2 - u}, {u, v}, Integers)", //
+        "{{u->-2,v->6}}");
+    check("Solve({u^2 == 200000^2, v == 3*u + 1}, {u, v}, Integers)", //
+        "{{u->-200000,v->-599999},{u->200000,v->600001}}");
+    check("Solve({u^2 == 200000^2, v == 3*u + 1, Mod(v, 7) == 1}, {u, v}, Integers)", //
+        "{}");
+    check("Solve({u^2 == 200000^2, v == 3*u + 1, v > 0}, {u, v}, Integers)", //
+        "{{u->200000,v->600001}}");
+    check("FindInstance({u^3 - 5 == 0, v == u^2 - u}, {u, v}, Integers)", //
+        "{}");
+  }
+
+  /**
+   * A constant is no unknown. The coefficients of the powers of a transcendental constant have to
+   * be zero for integers.
+   */
+  @Test
+  public void testIntegerSolutionsWithConstant() {
+    check("Solve({u^3 - 4*E*u + 8 == 0, v == u}, {u, v}, Integers)", //
+        "{}");
+    check("Solve(u^3 - 4*Pi*u + 8 == 0, u, Integers)", //
+        "{}");
+    check("FindInstance({u^3 - 4*E*u + 8 == 0, v == u}, {u, v}, Integers)", //
+        "{}");
+    check("Solve({Pi*(u - 5) + u^2 == 25, v == u + 2}, {u, v}, Integers)", //
+        "{{u->5,v->7}}");
+    check("Solve({u*v == Pi, u + v == 3}, {u, v}, Integers)", //
+        "{}");
+    // v is -u, and the coefficient of E-Pi has to be zero
+    check("Solve({E*u + Pi*v == 0, u + v == 0}, {u, v}, Integers)", //
+        "{{u->0,v->0}}");
+    // it isn't known whether E and Pi are independent
+    check("Solve(E*u + Pi*v == 0, {u, v}, Integers)", //
+        "Solve(E*u+Pi*v==0,{u,v},Integers)");
+    check("Solve({u^2 - EulerGamma*u == 0, v == u + 1}, {u, v}, Integers)", //
+        "{{u->0,v->1}}");
+    // not known to be irrational
+    check("Solve(EulerGamma*u + v == 0, {u, v}, Integers)", //
+        "Solve(EulerGamma*u+v==0,{u,v},Integers)");
+  }
+
+  /**
+   * The first equation is squared by one of the steps, which has more solutions:
+   * <code>u==t^4</code> for the root <code>t==2.59...</code> of <code>t^3+t^2-7*t-6</code> needs
+   * <code>Sqrt(v)==4-t^2</code>, which is negative.
+   */
+  @Test
+  public void testSquaredEquationOfSystem() {
+    check("Solve({Sqrt(u) + Sqrt(v) == 4, u^(1/4) + v == 10}, {u, v})", //
+        "{{u->1,v->9}}");
+  }
+
+  /** The variables of an inequality are real. */
+  @Test
+  public void testSystemWithHigherRootAndInequality() {
+    check("Solve({u^3 - 5 == 0, v == u^2 - u, v > 0}, {u, v})", //
+        "{{u->5^(1/3),v->-5^(1/3)+5^(2/3)}}");
+    check("Solve({u^3 - 5 == 0, v == u - 1, u + v > 0}, {u, v})", //
+        "{{u->5^(1/3),v->-1+5^(1/3)}}");
+    check("Solve({u^3 - 5 == 0, v == u^2 - u, u + v < 0}, {u, v})", //
+        "{}");
+  }
+
   /** Every solution of a system satisfies the inequalities. */
   @Test
   public void testRealSolutionsOfSystemWithInequality() {
     check("N({t, u} /. Solve({t*u == 1, t + u^2 == 4, t > 0}, {t, u}, Reals))", //
-        "{{3.93543,0.254102},{0.537402,1.86081}}");
+        "{{0.537402,1.86081},{3.93543,0.254102}}");
     check("N({t, u} /. Solve({t^3 - 4*t + 1 == 0, u == 2*t - 1, u > -1}, {t, u}, Reals))", //
         "{{0.254102,-0.491797},{1.86081,2.72161}}");
     check("N({t, u} /. Solve({t^3 - 4*t + 1 == 0, u == 2*t - 1, t > 1}, {t, u}))", //
@@ -4691,9 +4808,9 @@ public class SolveTest extends ExprEvaluatorTestCase {
   public void testSolveIntegersFactorWithConstant() {
     // u*Log(3)-Log(81) has the root 4
     check("Solve((u*Log(3)-Log(81))*(v+2)==0, {u,v}, Integers)", //
-        "Solve((2+v)*(u*Log(3)-Log(81))==0,{u,v},Integers)");
+        "{{u->4},{v->-2}}");
     check("Reduce((u*Log(3)-Log(81))*v==0&&v>1, {u,v}, Integers)", //
-        "Reduce(v*(u*Log(3)-Log(81))==0&&v>1,{u,v},Integers)");
+        "v∈Integers&&v>=2&&u==4");
     check("Solve((2*u^2+5)*(v+2)==0, {u,v}, Integers)", //
         "{{v->-2}}");
   }
@@ -4730,5 +4847,49 @@ public class SolveTest extends ExprEvaluatorTestCase {
         "4");
     check("Solve((x-1)^2*(x^2-3)^2==0,x)", //
         "{{x->1},{x->1},{x->-Sqrt(3)},{x->-Sqrt(3)},{x->Sqrt(3)},{x->Sqrt(3)}}");
+  }
+
+  @Test
+  public void testRootsOfNegativeConstants() {
+    // a negative factor of a constant base is no endless splitting
+    check("(-5*E)^(1/4)", //
+        "5^(1/4)*(-E)^(1/4)");
+    check("(-7*Pi)^(2/3)", //
+        "7^(2/3)*(-Pi)^(2/3)");
+    check("Solve(5*E-5*x^4==0,x)", //
+        "{{x->-E^(1/4)},{x->-I*E^(1/4)},{x->I*E^(1/4)},{x->E^(1/4)}}");
+  }
+
+  @Test
+  public void testCompleteSolutionsOfSystems() {
+    // every branch of the eliminated variable, every factor of an equation
+    check("Solve({y^2-3==0,x^2-x*y+1/2==0},{x,y})", //
+        "{{x->1/2*(-1-Sqrt(3)),y->-Sqrt(3)},{x->1/2*(1-Sqrt(3)),y->-Sqrt(3)},{x->1/2*(-1+"
+            + "Sqrt(\n"
+            + "3)),y->Sqrt(3)},{x->1/2*(1+Sqrt(3)),y->Sqrt(3)}}");
+    check("Solve({x*z==0,y^2==x},{x,y,z})", //
+        "{{x->0,y->0},{z->0,x->y^2}}");
+    check("Solve({(x+2)*(y+z)==0,y*z==x+1},{x,y,z})", //
+        "{{x->-2,z->-1/y},{y->-I*Sqrt(1+x),z->I*Sqrt(1+x)},{y->I*Sqrt(1+x),z->-I*Sqrt(1+x)}}");
+  }
+
+  @Test
+  public void testRealRootsByReducedForm() {
+    // radicals, Abs and Floor together
+    check("Solve(x^4-Pi*x+1==0,x,Reals)", //
+        "{{x->Root(1-Pi*#1+#1^4&,1,0)},{x->Root(1-Pi*#1+#1^4&,2,0)}}");
+    check("Solve(Sqrt(2*x+5)+Abs(x)==4,x,Reals)", //
+        "{{x->5-Sqrt(14)}}");
+    check("Solve(Floor(2*x)+Abs(x)==3,x,Reals)", //
+        "{{x->1}}");
+  }
+
+  @Test
+  public void testIntegerSolutionsWithIrrationalCoefficients() {
+    // the rational and the irrational part vanish separately
+    check("Solve(x+Sqrt(3)*y==4+Sqrt(3),{x,y},Integers)", //
+        "{{x->4,y->1}}");
+    check("Solve({x^3-Pi*x+1==0,y==x},{x,y},Integers)", //
+        "{}");
   }
 }

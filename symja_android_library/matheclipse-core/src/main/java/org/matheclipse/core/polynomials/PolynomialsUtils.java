@@ -14,15 +14,21 @@
  */
 package org.matheclipse.core.polynomials;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 
 /**
  * A collection of static methods that operate on or return polynomials.
@@ -290,5 +296,104 @@ public class PolynomialsUtils {
      *         P<sub>k</sub>(X) - a[2] P<sub>k-1</sub>(X)
      */
     BigFraction[] generate(int k);
+  }
+
+  /**
+   * Whether <code>expr</code> is a polynomial in <code>variables</code> with rational coefficients.
+   */
+  public static boolean isRationalPolynomial(IExpr expr, IAST variables) {
+    if (!expr.isPolynomial(variables)) {
+      return false;
+    }
+    // no irrational constant like Sqrt(2), Pi or I and no other symbol
+    return expr.isFree(x -> {
+      if (x.isNumber()) {
+        return !x.isRational();
+      }
+      if (x.isPower()) {
+        return !x.exponent().isInteger();
+      }
+      return x.isAtom() && !variables.contains(x);
+    }, false);
+  }
+
+  /**
+   * The integer roots of a univariate polynomial with rational coefficients in ascending order; a
+   * root of multiplicity <code>k</code> is listed <code>k</code> times.
+   *
+   * <p>
+   * Every non-zero integer root of a polynomial with integer coefficients divides its lowest
+   * non-zero coefficient (rational root theorem), so the candidates can be enumerated exactly and
+   * the result is complete; the complex roots are never computed.
+   *
+   * @return <code>null</code> if <code>polynomial</code> isn't a non-zero polynomial with rational
+   *         coefficients in <code>variable</code> or its lowest coefficient is too large to factor
+   */
+  public static List<IInteger> integerRoots(IExpr polynomial, IExpr variable,
+      EvalEngine engine) {
+    // a rational equation is zero exactly where its numerator is zero; Together() also clears the
+    // denominators of rational coefficients, so the numerator has integer coefficients
+    IExpr numerator = S.Numerator.of(engine, S.Together.of(engine, polynomial));
+    if (numerator.isZero() || !numerator.isPolynomial(F.list(variable))) {
+      return null;
+    }
+    IExpr coefficients = S.CoefficientList.of(engine, numerator, variable);
+    if (!coefficients.isList() || coefficients.argSize() < 2) {
+      return null;
+    }
+    IAST coefficientList = (IAST) coefficients;
+    BigInteger[] integers = new BigInteger[coefficientList.argSize()];
+    for (int i = 1; i < coefficientList.size(); i++) {
+      if (!coefficientList.get(i).isInteger()) {
+        return null;
+      }
+      integers[i - 1] = ((IInteger) coefficientList.get(i)).toBigNumerator();
+    }
+    // everything below the lowest non-zero coefficient is a factored-out power of the variable,
+    // which contributes the root 0
+    int lowest = 0;
+    while (integers[lowest].signum() == 0) {
+      lowest++;
+    }
+    BigInteger constantTerm = integers[lowest].abs();
+    if (constantTerm.bitLength() > 40) {
+      // factoring a huge constant term would cost more than it saves
+      return null;
+    }
+    IExpr divisors = S.Divisors.of(engine, F.ZZ(constantTerm));
+    if (!divisors.isList()) {
+      return null;
+    }
+    List<IInteger> roots = new ArrayList<IInteger>();
+    for (int k = 0; k < lowest; k++) {
+      roots.add(F.C0);
+    }
+    BigInteger[] reduced = Arrays.copyOfRange(integers, lowest, integers.length);
+    IAST divisorList = (IAST) divisors;
+    for (int i = 1; i < divisorList.size(); i++) {
+      BigInteger divisor = ((IInteger) divisorList.get(i)).toBigNumerator();
+      for (BigInteger candidate : new BigInteger[] {divisor,
+          divisor.negate()}) {
+        engine.checkTimeLimit();
+        // divide by (variable - candidate) while the remainder of Horner's rule is zero
+        BigInteger[] quotient = reduced;
+        while (quotient.length > 1) {
+          BigInteger[] next = new BigInteger[quotient.length - 1];
+          BigInteger sum = BigInteger.ZERO;
+          for (int k = quotient.length - 1; k >= 1; k--) {
+            sum = sum.multiply(candidate).add(quotient[k]);
+            next[k - 1] = sum;
+          }
+          if (sum.multiply(candidate).add(quotient[0]).signum() != 0) {
+            break;
+          }
+          roots.add(F.ZZ(candidate));
+          quotient = next;
+        }
+        reduced = quotient;
+      }
+    }
+    Collections.sort(roots);
+    return roots;
   }
 }

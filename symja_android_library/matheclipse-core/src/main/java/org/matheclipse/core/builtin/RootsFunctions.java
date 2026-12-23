@@ -1709,6 +1709,31 @@ public class RootsFunctions {
   }
 
   /**
+   * <code>3*x^4-3*E</code> for <code>3*E-3*x^4</code>, whose roots would be written with roots of
+   * the negative number <code>-E</code>.
+   *
+   * @return <code>expr</code> if the leading coefficient isn't a negative rational number, all
+   *         coefficients are rational or one of them isn't an exact number
+   */
+  private static IExpr withPositiveLeadingCoefficient(IExpr expr, IAST variables,
+      EvalEngine engine) {
+    if (!(expr.isPlus() || expr.isTimes()) || variables.argSize() != 1
+        || !expr.isPolynomial(variables)) {
+      return expr;
+    }
+    final IExpr coefficients = engine.evaluate(F.CoefficientList(expr, variables.arg1()));
+    if (!coefficients.isList() || coefficients.argSize() < 4) {
+      return expr;
+    }
+    final IExpr leading = ((IAST) coefficients).last();
+    final boolean irrational = ((IAST) coefficients).exists(x -> !x.isRational())
+        && ((IAST) coefficients).forAll(x -> x.isNumericFunction(true) && !x.isInexactNumber());
+    return leading.isRational() && leading.isNegative() && irrational
+        ? engine.evaluate(F.Expand(F.Negate(expr)))
+        : expr;
+  }
+
+  /**
    * @param cubicsInRadicals the value of the {@link S#Cubics} option: if <code>false</code>, a
    *        general cubic is represented by inert {@link S#Root} objects instead of the explicit
    *        radicals of the Cardano formula
@@ -1716,10 +1741,12 @@ public class RootsFunctions {
    *        formula
    * @see #rootsOfVariable(IExpr, IExpr, IAST, boolean, boolean, boolean, boolean, EvalEngine)
    */
-  public static IAST rootsOfVariable(final IExpr expr, final IExpr denominator,
+  public static IAST rootsOfVariable(final IExpr term, final IExpr denominator,
       final IAST variables, boolean numericSolutions, boolean createSet, boolean sort,
       boolean allowRootObjects, boolean cubicsInRadicals, boolean quarticsInRadicals,
       EvalEngine engine) {
+    final IExpr expr =
+        numericSolutions ? term : withPositiveLeadingCoefficient(term, variables, engine);
     IASTMutable result = F.NIL;
     // List<IExpr> varList = variables.copyTo();
     try {
