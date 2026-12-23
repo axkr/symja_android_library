@@ -7174,8 +7174,12 @@ public class EvalEngine implements Serializable {
             ? SignificanceArithmetic.unevaluatedAtSpecialPoint(symbol, ast)
             : result;
       }
-      PrecisionLoss.smallValue(this, ast, result,
-          shifted -> functionEvaluator.numericFunction((IAST) shifted, this));
+      if (!ast.isPlusTimesPower()) {
+        // a sum reports its cancelled digits itself: they would count twice, and N(x,p) would
+        // calculate again with too many digits
+        PrecisionLoss.smallValue(this, ast, result,
+            shifted -> functionEvaluator.numericFunction((IAST) shifted, this));
+      }
       return SignificanceArithmetic.conditioned(symbol, ast, result);
     } catch (ValidateException ve) {
       if (Config.SHOW_STACKTRACE) {

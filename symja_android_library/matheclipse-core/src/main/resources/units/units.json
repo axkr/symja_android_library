@@ -5193,6 +5193,7 @@
       "factors": {
         "Seconds": 1
       },
+      "abbrev": "yr",
       "prefixable": true,
       "aliases": ["gregorian_year"]
     }

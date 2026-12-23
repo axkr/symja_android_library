@@ -30,7 +30,6 @@ import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IComplex;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.INum;
-import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.RulesData;
 import org.matheclipse.external.apfloat.ApfloatAccuracy;
@@ -1171,11 +1170,11 @@ public final class N extends AbstractCoreFunctionEvaluator {
     try {
       engine.setQuietMode(true);
       depth[0]++;
-      final IExpr value = engine.evaluate(F.N(F.Abs(expr), F.ZZ(20)));
-      if (value.isReal() && value.isPositive()) {
-        final Apfloat size = ((IReal) value).apfloatValue();
-        // log10 of size = scale + log10 of the mantissa in [0.1, 1)
-        return size.scale() + Math.log10(ApfloatMath.scale(size, -size.scale()).doubleValue());
+      // the absolute value of the number: Abs of an exact complex expression would be rewritten with
+      // the real and imaginary parts of all its terms first
+      final IExpr value = engine.evaluate(F.N(expr, F.ZZ(20)));
+      if (value.isNumber() && !value.isZero()) {
+        return ApfloatAccuracy.log10AbsOfLeadingDigits(((INumber) value).apcomplexValue());
       }
     } catch (RuntimeException rex) {
       Errors.rethrowsInterruptException(rex);
