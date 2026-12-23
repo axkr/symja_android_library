@@ -149,6 +149,8 @@ public class Errors {
       "The specified array dimension `1` should be a positive machine integer, Inherited or a "
           + "list of such elements.", //
       "argtu", "`1` called with 1 argument; `2` or `3` arguments are expected.", //
+      "argmu", "`1` called with 1 argument; `2` or more arguments are expected.", //
+      "argbu", "`1` called with 1 argument; between `2` and `3` arguments are expected.", //
       "argtype",
       "Arguments `1` and `2` of `3` should be either non-negative integers or one-character strings.", //
       "arg1", "The first argument `1` is expected to be `2`.", //
@@ -198,7 +200,7 @@ public class Errors {
       "moptxn", "The option `1` of the method `2` is not one of `3`.", //
       "nsr", "`1` is not a valid specification of an integration strategy or rule.", //
       "bbrac",
-      "`1` is only applicable for univariate real functions and requires two real starting values that bracket the root.", //
+      "`1` is only applicable to univariate real functions and requires two real starting values that bracket the root.", //
       "bdmtd",
       "Value of option `1` is not Automatic, SymbolDefinitionsPresent, OwnValuesPresent or TrialEvaluation.", //
       "bdmtrc", "`1` does not define a metric in `2` dimensions.", //
@@ -256,6 +258,8 @@ public class Errors {
       "bprm",
       "The parameters of distribution `1` are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.", //
       "bdomv", "Warning: `1` is not a valid domain specification.", //
+      "cdelay",
+      "The method currently implemented for delay differential equations does not support delays that depend directly on the time variable or dependent variables.", //
       "bvnc", "The boundary value problem could not be solved by shooting from `1`.", //
       "bvls",
       "Unable to resolve the conditions derived from the given boundary conditions. It is possible there is no solution for the given boundary value problem.", //
@@ -584,6 +588,11 @@ public class Errors {
       "checknumeric", "Parameters `1` cannot have non-numeric values.", //
       "checkretparam", "Check return parameters: `1`.", //
       "iopnf", "Value of option `1` should be a non-negative integer or Infinity.", //
+      "ihist",
+      "Conditions given at `1` = `2` will be interpreted as initial history functions for `1`/;`1`<=`2`.", //
+      "iopnm",
+      "The value of the option `1` -> `2` should be a non-negative machine-sized integer.", //
+      "ioppf", "The value of the option `1` should be a positive integer or Infinity.", //
       "ioppfa",
       "The value of the option MaxIterations -> `1` should be a positive integer, Infinity or Automatic.", //
       "ipnf", "Positive integer or Infinity expected at position `1` in `2`.", //
@@ -695,6 +704,14 @@ public class Errors {
       "ndnco",
       "The number of constraints (`1`) (initial conditions) is not equal to the total differential order of the system plus the number of discrete variables (`2`).", //
       "ndnum", "Encountered non-numerical value for a derivative at `1` == `2`.", //
+      "ndsolve",
+      "The equations could not be solved for the highest derivatives of `1`.", //
+      "ndsss",
+      "Value of StartingStepSize -> `1` is not a positive real number or Automatic.", //
+      "ndsvb",
+      "There are multiple solution branches for the equations, but `1` will return only one. Use `2` to get all of the solution branches.", //
+      "ntdvdae",
+      "Cannot solve to find an explicit formula for the derivatives. `1` will try solving the system as differential-algebraic equations.", //
       "ndsz",
       "At `1` == `2`, step size is effectively zero; singularity or stiff system suspected.", //
       "nlim", "`1` = `2` is not a valid limit of integration.", //
@@ -933,6 +950,10 @@ public class Errors {
       "preclg",
       "Requested precision `1` is larger than $MaxPrecision. Using current $MaxPrecision of `2` instead. $MaxPrecision = Infinity specifies that any precision should be allowed.", //
       "precsm", "Requested precision `1` is smaller than `2`.", //
+      "precg",
+      "The value of the option `1` is not Automatic, Infinity or a positive machine-sized integer or real.", //
+      "precw",
+      "The precision of the argument function (`1`) is less than WorkingPrecision (`2`).", //
       "stop", "Further output of `1` will be suppressed during this calculation.", //
       "precgt", "Requested precision `1` is greater than `2`.", //
       "prng",
@@ -1174,7 +1195,7 @@ public class Errors {
   }
 
   /**
-   * argr, argx, argrx, argt messages
+   * argr, argx, argrx, argt, argb, argm messages, and argtu, argbu, argmu for a single argument
    *
    * <p>
    * <b>Example:</b> &quot;`1` called with 1 argument; `2` arguments are expected.&quot;
@@ -1200,6 +1221,16 @@ public class Errors {
       }
       // `1` called with `2` arguments; `3` arguments are expected.
       return printMessage(topHead, "argrx", F.list(head, F.ZZ(argSize), F.ZZ(expected[0])), engine);
+    }
+    if (argSize == 1) {
+      if (expected[1] == Integer.MAX_VALUE) {
+        // `1` called with 1 argument; `2` or more arguments are expected.
+        return printMessage(topHead, "argmu", F.list(head, F.ZZ(expected[0])), engine);
+      }
+      // `1` called with 1 argument; `2` or `3` arguments are expected.
+      // `1` called with 1 argument; between `2` and `3` arguments are expected.
+      return printMessage(topHead, expected[1] == expected[0] + 1 ? "argtu" : "argbu",
+          F.list(head, F.ZZ(expected[0]), F.ZZ(expected[1])), engine);
     }
     if (expected[1] == Integer.MAX_VALUE) {
       // `1` called with `2` arguments; `3` or more arguments are expected.

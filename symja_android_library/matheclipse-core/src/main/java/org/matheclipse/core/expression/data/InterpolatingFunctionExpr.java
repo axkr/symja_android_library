@@ -1,5 +1,6 @@
 package org.matheclipse.core.expression.data;
 
+import org.apfloat.Apfloat;
 import org.hipparchus.analysis.interpolation.FieldHermiteInterpolator;
 import org.hipparchus.ode.DenseOutputModel;
 import org.hipparchus.stat.regression.SimpleRegression;
@@ -14,7 +15,10 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.INum;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.external.apfloat.ApfloatTaylorModel;
 
 /**
  * Represents an interpolating function stored as data within the expression system.
@@ -827,6 +831,121 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
     }
   }
 
+  /** A component of the solution of differential equations in more than machine precision. */
+  private static final class TaylorFunctionExpr extends InterpolatingFunctionExpr<ApfloatTaylorModel> {
+    private static final long serialVersionUID = 1408735630924410837L;
+
+    private final int component;
+    private final int derivativeOrder;
+
+    TaylorFunctionExpr(ApfloatTaylorModel model, int component, int derivativeOrder, double min,
+        double max) {
+      super(model, min, max);
+      this.component = component;
+      this.derivativeOrder = derivativeOrder;
+    }
+
+    /**
+     * The value at the real number <code>x</code>: with the precision of the solution for an exact
+     * number, with no more than its own precision for an inexact one.
+     */
+    IExpr valueAt(IExpr x) {
+      final ApfloatTaylorModel model = toData();
+      if (x.isMachineNumber()) {
+        return F.num(model.valueAt(new Apfloat(x.evalf(), model.workingDigits()), component,
+            derivativeOrder).doubleValue());
+      }
+      final IExpr number = EvalEngine.get().evalN(x, model.workingDigits());
+      if (!(number instanceof IReal)) {
+        return F.NIL;
+      }
+      long digits = model.precision();
+      if (x instanceof INum) {
+        digits = Math.min(digits, ((INum) x).precision());
+      }
+      return F.num(model.valueAt(((IReal) number).apfloatValue(), component, derivativeOrder)
+          .precision(digits));
+    }
+
+    @Override
+    public IExpr derivative(int n) {
+      return withDomainOf(
+          new TaylorFunctionExpr(toData(), component, derivativeOrder + n, min, max));
+    }
+
+    private IExpr withDomainOf(TaylorFunctionExpr function) {
+      function.exactDomain = exactDomain;
+      return function;
+    }
+
+    /** The ends of the steps as <code>{{t1}, {t2}, ...}</code>. */
+    IAST grid() {
+      IASTAppendable grid = F.ListAlloc();
+      for (double t : toData().stepTimes()) {
+        grid.append(F.list(F.num(t)));
+      }
+      grid.append(F.list(F.num(max)));
+      return grid;
+    }
+
+    @Override
+    public boolean equals(final Object obj) {
+      if (this == obj) {
+        return true;
+      }
+      if (obj == null || obj.getClass() != getClass()) {
+        return false;
+      }
+      TaylorFunctionExpr other = (TaylorFunctionExpr) obj;
+      return toData() == other.toData() && component == other.component
+          && derivativeOrder == other.derivativeOrder && min == other.min && max == other.max;
+    }
+
+    @Override
+    public int hashCode() {
+      return java.util.Objects.hash(System.identityHashCode(toData()), component,
+          derivativeOrder);
+    }
+
+    @Override
+    int compareData(InterpolatingFunctionExpr<?> other) {
+      final TaylorFunctionExpr function = (TaylorFunctionExpr) other;
+      int c = Integer.compare(System.identityHashCode(toData()),
+          System.identityHashCode(function.toData()));
+      if (c == 0) {
+        c = Integer.compare(component, function.component);
+      }
+      return c != 0 ? c : Integer.compare(derivativeOrder, function.derivativeOrder);
+    }
+
+    @Override
+    public IExpr copy() {
+      return withDomainOf(
+          new TaylorFunctionExpr(toData(), component, derivativeOrder, min, max));
+    }
+
+    @Override
+    public String toString() {
+      return "InterpolatingFunction({{" + min + "," + max + "}},<>)";
+    }
+
+    @Override
+    public String fullFormString() {
+      return toString();
+    }
+
+    @Override
+    public String toHTML() {
+      return toString();
+    }
+  }
+
+  /** The component <code>component</code> of a solution in more than machine precision. */
+  public static InterpolatingFunctionExpr<?> newInstance(ApfloatTaylorModel model, int component,
+      double min, double max) {
+    return new TaylorFunctionExpr(model, component, 0, min, max);
+  }
+
   /**
    * A derivative of the derivative of the state between the start and the end of one step of an
    * integrator, as a Chebyshev expansion for every number of the state.
@@ -1044,8 +1163,9 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
       }
       return array;
     }
-    if (function instanceof ODEFunctionExpr) {
-      IExpr grid = ((ODEFunctionExpr) function).grid();
+    if (function instanceof ODEFunctionExpr || function instanceof TaylorFunctionExpr) {
+      IExpr grid = function instanceof ODEFunctionExpr ? ((ODEFunctionExpr) function).grid()
+          : ((TaylorFunctionExpr) function).grid();
       if (!grid.isList() || property.equals("Grid")) {
         return grid;
       }
@@ -1487,6 +1607,10 @@ public class InterpolatingFunctionExpr<T> extends DataExpr<T> {
         }
         // a symbolic argument leaves y(x) -> InterpolatingFunction(...)(x) standing, which is what
         // the caller asked for: the model cannot be written out as an expression
+      } else if (head instanceof TaylorFunctionExpr) {
+        if (evaled) {
+          return ((TaylorFunctionExpr) head).valueAt(arg1);
+        }
       } else if (head instanceof SampledFunctionExpr) {
         if (evaled) {
           return ((SampledFunctionExpr) head).valueAt(value);

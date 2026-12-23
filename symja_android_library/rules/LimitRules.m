@@ -88,6 +88,10 @@
  Limit(SphericalHankelH2(n_, x_), x_Symbol->Infinity)=0
    /; FreeQ(n,x),
    
+ Limit(StruveH(n_, x_), x_Symbol->Infinity):=If(n>1, Infinity, If(n==1, 2/Pi, 0))
+   /; RealValuedNumericQ(n),
+ Limit(StruveH(n_, x_), x_Symbol->-Infinity):=If(n>1, (-1)^(n+1)*Infinity, If(n==1, 2/Pi, 0))
+   /; IntegerQ(n),
  Limit(StruveH(n_, x_), x_Symbol->Infinity):=ConditionalExpression(Infinity, 1<n<5/2)
    /; FreeQ(n,x),
  Limit(StruveH(n_, x_), x_Symbol->-Infinity):=ConditionalExpression(0,Element(n,Integers) && n<1/2)

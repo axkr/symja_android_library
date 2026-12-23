@@ -197,18 +197,18 @@ final class NDSolvePDE {
       IExpr first = application.first();
       IExpr second = application.second();
       if (isApplication(application, velocityHead)) {
-        if (second != x || !first.isNumber() || Math.abs(first.evalfNaN() - t0) > 1e-12) {
+        if (second != x || !first.isNumericFunction(true) || Math.abs(first.evalfNaN() - t0) > 1e-12) {
           return F.NIL;
         }
         velocity = value;
       } else if (!isApplication(application, u)) {
         return F.NIL;
-      } else if (second == x && first.isNumber()) {
+      } else if (second == x && first.isNumericFunction(true)) {
         if (Math.abs(first.evalfNaN() - t0) > 1e-12) {
           return F.NIL;
         }
         initial = value;
-      } else if (first == t && second.isNumber()) {
+      } else if (first == t && second.isNumericFunction(true)) {
         double at = second.evalfNaN();
         if (Math.abs(at - x0) <= 1e-12) {
           lower = value;
@@ -368,8 +368,8 @@ final class NDSolvePDE {
 
   /** Whether <code>u(t, x0) == u(t, x1)</code>, either way round. */
   private static boolean isPeriodic(IExpr left, IExpr right, ISymbol t, double x0, double x1) {
-    if (left.first() != t || right.first() != t || !left.second().isNumber()
-        || !right.second().isNumber()) {
+    if (left.first() != t || right.first() != t || !left.second().isNumericFunction(true)
+        || !right.second().isNumericFunction(true)) {
       return false;
     }
     double a = left.second().evalfNaN();

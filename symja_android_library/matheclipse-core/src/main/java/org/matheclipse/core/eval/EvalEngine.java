@@ -6475,6 +6475,11 @@ public class EvalEngine implements Serializable {
       IAST ast, @Nonnull int[] expected) {
     IBuiltInSymbol[] optionSymbols = optionEvaluator.getOptionSymbols();
     if (optionSymbols != null) {
+      final IAST withoutIgnored = optionEvaluator.withoutIgnoredOptions(ast);
+      if (withoutIgnored != ast) {
+        ast = withoutIgnored;
+        opres.result = ast;
+      }
       opres.options = new IExpr[optionSymbols.length];
       int argSize = AbstractFunctionEvaluator.determineOptions(opres.options, ast, ast.argSize(),
           expected, optionSymbols, optionEvaluator.emptyOptionListPosition(),

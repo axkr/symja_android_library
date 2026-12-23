@@ -873,6 +873,18 @@ public class StatisticsFunctions {
    * </pre>
    */
   /**
+   * The bin edges <code>HistogramList</code> uses for <code>data</code>.
+   *
+   * @param data the real values
+   * @param bspec a number of bins, <code>{dx}</code>, <code>{min, max, dx}</code> or
+   *        <code>{{b1, b2, ...}}</code>
+   * @return {@link F#NIL} if <code>bspec</code> is no such specification
+   */
+  public static @AllowNIL IAST histogramEdges(IAST data, IExpr bspec, EvalEngine engine) {
+    return HistogramList.edges(data, data.argSize(), bspec, engine);
+  }
+
+  /**
    * <code>HistogramList(data, bspec, hspec)</code> - the bin edges and the heights of the
    * histogram of <code>data</code>. The bins are <code>Automatic</code>, <code>n</code> bins of a
    * round width, <code>{dx}</code>, <code>{min, max, dx}</code> or the edges
@@ -996,7 +1008,7 @@ public class StatisticsFunctions {
     }
 
     /** The bin edges of a specification, or {@link F#NIL} if it isn't one. */
-    private static IAST edges(IAST data, int entries, IExpr bspec, EvalEngine engine) {
+    private static @AllowNIL IAST edges(IAST data, int entries, IExpr bspec, EvalEngine engine) {
       if (bspec.isList1() && bspec.first().isList()) {
         // the edges themselves
         IAST list = (IAST) bspec.first();

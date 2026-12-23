@@ -1740,7 +1740,7 @@ public class Algebra {
    *
    * <pre>
    * &gt;&gt; Expand({4 (x + y), 2 (x + y) -&gt; 4 (x + y)})
-   * {4*x+4*y,2*(x+y)-&gt;4*(x+y)}
+   * {4*x+4*y,2*x+2*y-&gt;4*x+4*y}
    * </pre>
    *
    * <p>
@@ -1766,14 +1766,17 @@ public class Algebra {
     public IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
       IExpr arg1 = ast.arg1();
-      IAST tempAST = CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
+      // the right hand side of a delayed rule is held
+      IAST tempAST = arg1.isRule() //
+          ? CompareUtil.threadListLogicEquationRuleOperators(arg1, ast, 1)
+          : CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
       if (tempAST.isPresent()) {
         return tempAST;
       }
       if (arg1.isAST()) {
         IAST ast1 = (IAST) arg1;
         Predicate<IExpr> matcher = null;
-        if (ast.size() > 2 && !ast.arg2().isRule()) {
+        if (argSize > 1) {
           matcher = Predicates.toFreeQ(ast.arg2());
         }
         IExpr result = AlgebraUtil.expand(ast1, matcher, false, true, true).orElse(ast1);
@@ -1928,7 +1931,7 @@ public class Algebra {
         return tempAST;
       }
       Predicate<IExpr> matcher = null;
-      if (ast.size() > 2 && !ast.arg2().isRule()) {
+      if (argSize > 1) {
         matcher = Predicates.toFreeQ(ast.arg2());
       }
       IExpr modulus = options[1];

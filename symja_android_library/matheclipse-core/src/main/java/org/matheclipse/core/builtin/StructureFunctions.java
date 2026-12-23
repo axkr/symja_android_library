@@ -239,7 +239,8 @@ public class StructureFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_4_2;
+      // the second argument is the expression, also if it is the rule Heads->False
+      return ast.argSize() == 2 && ast.head().isSymbol() ? ARGS_2_4 : ARGS_1_4_2;
     }
 
     public static @AllowNIL IExpr evalApply(IExpr f, IExpr expr, IExpr levelExpr, int lastIndex,
@@ -2426,7 +2427,8 @@ public class StructureFunctions {
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_3_2;
+      // the second argument is the expression, also if it is the rule Heads->False
+      return ast.argSize() == 2 && ast.head().isSymbol() ? ARGS_2_3 : ARGS_1_3_2;
     }
 
     @Override

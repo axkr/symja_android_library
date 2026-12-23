@@ -21,6 +21,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.InterpolatingFunctionExpr;
+import org.matheclipse.core.expression.data.ParametricFunctionExpr;
 import org.matheclipse.core.generic.BinaryBindIth1st;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
@@ -391,7 +392,8 @@ public class D extends AbstractFunctionOptionEvaluator {
    * @return
    */
   private static boolean isFunctionHead(IExpr head, IExpr x) {
-    if (head.isSymbol() || head instanceof InterpolatingFunctionExpr) {
+    if (head.isSymbol() || head instanceof InterpolatingFunctionExpr
+        || head instanceof ParametricFunctionExpr) {
       return true;
     }
     // D(f(a)[x], x) -> Derivative(1)[f(a)][x]; an operator Derivative(n)[f] applied to the wrong

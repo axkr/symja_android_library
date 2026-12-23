@@ -1,9 +1,14 @@
 package org.matheclipse.core.expression.data;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.expression.DataExpr;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
@@ -128,6 +133,126 @@ public class ParametricFunctionExpr extends DataExpr<IAST> {
       cache.put(values, solution);
     }
     return solution;
+  }
+
+  /** The most differentiations by parameters. */
+  private static final int MAX_DERIVATIVE_ORDER = 4;
+
+  /**
+   * The derivative of the order <code>orders[i]</code> by every parameter <code>i</code>: a
+   * parametric function whose equations are extended by the equations of the sensitivities
+   * <code>s == dy/dp</code> of the unknown functions, which are the derivatives of the equations by
+   * the parameter.
+   *
+   * @return {@link F#NIL} if the orders don't match the parameters or the equations can't be
+   *         differentiated: they hold events, delays or a parameter in the range
+   */
+  public @AllowNIL IExpr derivative(int[] orders, EvalEngine engine) {
+    if (orders.length != parameters.argSize()) {
+      return F.NIL;
+    }
+    int sum = 0;
+    for (int order : orders) {
+      sum += order;
+    }
+    if (sum > MAX_DERIVATIVE_ORDER) {
+      return F.NIL;
+    }
+    IExpr result = this;
+    for (int i = 0; i < orders.length; i++) {
+      for (int k = 0; k < orders[i] && result.isPresent(); k++) {
+        result = ((ParametricFunctionExpr) result).derivative(parameters.get(i + 1), engine);
+      }
+    }
+    return result;
+  }
+
+  private @AllowNIL IExpr derivative(IExpr parameter, EvalEngine engine) {
+    final IAST definition = toData();
+    final IExpr t = definition.arg3().first();
+    if (!definition.arg3().isFree(parameter)
+        || !definition.arg1().isFree(e -> e.isAST(S.WhenEvent) || e.isAST(S.Condition), true)) {
+      return F.NIL;
+    }
+    // the unknown functions: applied to the variable or differentiated
+    Set<IExpr> functions = new LinkedHashSet<IExpr>();
+    definition.arg1().has(e -> {
+      IExpr head = e.isAST1() ? e.head() : F.NIL;
+      if (head.isAST1() && head.head().isAST(S.Derivative, 2)) {
+        head = head.first();
+      } else if (e.isAST1() && !e.first().equals(t)) {
+        head = F.NIL;
+      }
+      if (head.isSymbol() && !head.isBuiltInSymbol()) {
+        functions.add(head);
+      }
+      return false;
+    }, true);
+    final ISymbol epsilon = F.Dummy("eps");
+    IASTAppendable varied = F.ListAlloc(functions.size());
+    Map<IExpr, ISymbol> sensitivities = new HashMap<IExpr, ISymbol>();
+    int number = 0;
+    for (IExpr function : functions) {
+      ISymbol s = F.Dummy("sensitivity" + sensitivityNumber() + "$" + ++number);
+      sensitivities.put(function, s);
+      varied.append(F.Rule(function, F.Function(F.Plus(F.unaryAST1(function, F.Slot1),
+          F.Times(epsilon, F.unaryAST1(s, F.Slot1))))));
+    }
+    IASTAppendable equations = F.ListAlloc();
+    for (IExpr equation : SolveUtils.toEquationList(definition.arg1()).makeList()) {
+      if (!equation.isEqual() || equation.argSize() != 2) {
+        return F.NIL;
+      }
+      equations.append(equation);
+      equations.append(F.Equal(derivative(F.Subtract(equation.first(), equation.second()),
+          parameter, varied, epsilon, engine), F.C0));
+    }
+    IExpr target = definition.arg2();
+    IExpr targetDerivative = derivative(target, parameter, varied, epsilon, sensitivities, engine);
+    if (targetDerivative.isNIL()) {
+      return F.NIL;
+    }
+    return newInstance(definition.setAtCopy(1, equations).setAtCopy(2, targetDerivative),
+        parameters);
+  }
+
+  /** A number for the names of the new functions, which a further derivative needs others for. */
+  private int sensitivityNumber() {
+    final int[] count = {0};
+    toData().arg1().has(e -> {
+      count[0]++;
+      return false;
+    }, true);
+    return count[0];
+  }
+
+  private static @AllowNIL IExpr derivative(IExpr target, IExpr parameter, IAST varied,
+      ISymbol epsilon, Map<IExpr, ISymbol> sensitivities, EvalEngine engine) {
+    if (target.isSymbol()) {
+      final ISymbol sensitivity = sensitivities.get(target);
+      return sensitivity != null ? sensitivity : F.NIL;
+    }
+    if (target.isList()) {
+      IASTAppendable result = F.ListAlloc(target.argSize());
+      for (IExpr element : (IAST) target) {
+        IExpr derivative =
+            derivative(element, parameter, varied, epsilon, sensitivities, engine);
+        if (derivative.isNIL()) {
+          return F.NIL;
+        }
+        result.append(derivative);
+      }
+      return result;
+    }
+    return derivative(target, parameter, varied, epsilon, engine);
+  }
+
+  /** The derivative by <code>parameter</code>, of the unknown functions too. */
+  private static IExpr derivative(IExpr expr, IExpr parameter, IAST varied, ISymbol epsilon,
+      EvalEngine engine) {
+    IExpr variation = engine.evaluate(F.D(engine.evaluate(F.subst(expr, varied)), epsilon));
+    return engine.evaluate(
+        F.Plus(F.subst(variation, F.Rule(epsilon, F.C0)), F.D(expr, parameter)));
   }
 
   /** The parameter symbols in the order the values are given. */

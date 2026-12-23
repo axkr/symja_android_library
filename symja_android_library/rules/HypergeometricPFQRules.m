@@ -10,8 +10,5 @@
   HypergeometricPFQ({1, 1}, {1/2, 1}, z_) := 1+E^z*Sqrt(Pi)*Sqrt(z)*Erf(Sqrt(z)), 
   HypergeometricPFQ({1/2}, {3/2, 3/2}, z_) := SinhIntegral(2*Sqrt(z))/(2*Sqrt(z)),
   HypergeometricPFQ({1,1}, {2,2,3/2}, z_) := (-EulerGamma+CoshIntegral(2*Sqrt(z))-Log(2*Sqrt(z)))/z,
-  HypergeometricPFQ({1, 1, 1}, {2, 2}, z_) := PolyLog(2,z)/z,
-
- HypergeometricPFQ({1}, {1/2, c_}, z_) := 1+Sqrt(Pi)*z^(1/4*(3-2*c))*Gamma(c)*StruveL(1+1/2*(-3+2*c),2*Sqrt(z)),
- HypergeometricPFQ({1}, {3/2, c_}, z_) := 1/2*Sqrt(Pi)*z^(1/4-c/2)*Gamma(c)*StruveL(-3/2+c,2*Sqrt(z))
+  HypergeometricPFQ({1, 1, 1}, {2, 2}, z_) := PolyLog(2,z)/z
 }

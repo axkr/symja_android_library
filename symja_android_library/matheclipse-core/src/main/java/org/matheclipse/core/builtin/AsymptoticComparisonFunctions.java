@@ -13,6 +13,7 @@ import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.reflection.system.NDSolve;
 
 /**
  * Limits and comparisons at a limit point: <code>MaxLimit</code>, <code>MinLimit</code>,
@@ -39,7 +40,6 @@ public final class AsymptoticComparisonFunctions {
       S.AsymptoticEquivalent.setEvaluator(new AsymptoticComparison(S.AsymptoticEquivalent));
       S.ArcCurvature.setEvaluator(new ArcCurvature());
       S.FrenetSerretSystem.setEvaluator(new FrenetSerretSystem());
-      S.FindMaxValue.setEvaluator(new FindMaxValue());
       S.ParametricNDSolve.setEvaluator(new ParametricNDSolve());
     }
   }
@@ -412,28 +412,7 @@ public final class AsymptoticComparisonFunctions {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // FindMaxValue, ParametricNDSolve
-
-  /**
-   * <code>FindMaxValue(f, {x, x0})</code> - the value of the local maximum
-   * <code>FindMaximum</code> finds.
-   */
-  private static final class FindMaxValue extends AbstractCoreFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr maximum = engine.evaluate(ast.setAtCopy(0, S.FindMaximum));
-      if (maximum.isList2()) {
-        return maximum.first();
-      }
-      return F.NIL;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
-    }
-  }
+  // ParametricNDSolve
 
   /**
    * <code>ParametricNDSolve(eqns, u, {x, xmin, xmax}, pars)</code> - the rules
@@ -443,7 +422,8 @@ public final class AsymptoticComparisonFunctions {
   private static final class ParametricNDSolve extends AbstractFunctionEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST call, EvalEngine engine) {
+      final IAST ast = NDSolve.withSetOptions(call);
       IExpr unknowns = ast.arg2();
       IAST list = unknowns.isList() ? (IAST) unknowns : F.list(unknowns);
       IASTAppendable rules = F.ListAlloc(list.argSize());
@@ -455,6 +435,11 @@ public final class AsymptoticComparisonFunctions {
         rules.append(F.Rule(u, solution));
       }
       return rules;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, NDSolve.optionRules());
     }
 
     @Override

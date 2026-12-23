@@ -10944,9 +10944,9 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "1.498271155142561E-6");
     checkNumeric("10-x /. FindRoot(Sin(x - 10) - x + 10, {x, 0},AccuracyGoal->4)", //
         "1.9439351756744827E-4");
-    // Message FindRoot: interval does not bracket a root: f(NaN) = NaN, f(NaN) = NaN.
-    checkNumeric("10-x /. FindRoot(Sin(x - 10) - x + 10, {x, 0},AccuracyGoal->8)", //
-        "10-x/.FindRoot(Sin(x-10)-x+10,{x,0},AccuracyGoal->8)");
+    // a triple root: the difference x-10 is a multiple of the rounding error of 10
+    check("Abs(10-x /. FindRoot(Sin(x - 10) - x + 10, {x, 0},AccuracyGoal->8)) < 10^-4", //
+        "True");
     // Message FindRoot: Value of option AccuracyGoal->test is not Automatic or a machine-sized
     // integer.
     checkNumeric("10-x /. FindRoot(Sin(x - 10) - x + 10, {x, 0},AccuracyGoal->test)", //
@@ -10978,8 +10978,10 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     // real starting values that bracket the root.
     check("FindRoot(cos(x) + 2, {x, 0, 5}, Method->bisection)", //
         "FindRoot(Cos(x)+2,{x,0,5},Method->bisection)");
+    // FindRoot: Failed to converge to the requested accuracy or precision within 100 iterations.
+    // the two start values are no bounds; at 7*Pi the function is as close to zero as anywhere
     check("FindRoot(cos(x) + 2, {x, 0, 5}, Method->newton)", //
-        "FindRoot(Cos(x)+2,{x,0,5},Method->newton)");
+        "{x->21.99115}");
 
     // github issue #43
     check("findroot(abs(x-1)-2x-3==0, {x, -10, 10})", //

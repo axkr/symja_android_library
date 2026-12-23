@@ -3954,6 +3954,9 @@ public final class NumberTheory {
             }
             return GaussianInteger.factorizeRational((IRational) arg1, F.C0);
           }
+          if (option.isFalse() && arg1.isRational()) {
+            return ((IRational) arg1).factorInteger();
+          }
         }
       }
       return F.NIL;

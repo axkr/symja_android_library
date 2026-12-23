@@ -219,7 +219,7 @@ public class OptionArgs {
       // check the correct option format:
       for (int i = startIndex; i < size; i++) {
         IExpr arg = currentOptionsList.get(i);
-        if (arg.isRule()) {
+        if (arg.isRuleAST()) {
           if (fLastPosition < 0) {
             fLastPosition = i;
           }
@@ -251,7 +251,7 @@ public class OptionArgs {
       for (int i = startIndex; i < size; i++) {
         IExpr arg = currentOptionsList.get(i);
         arg = evaluate ? engine.evaluate(arg) : arg;
-        if (arg.isRule()) {
+        if (arg.isRuleAST()) {
           this.fCurrentOptionsList.append(declaredName((IAST) arg));
         } else if (arg.isListOfRules(false)) {
           IAST listOfRules = (IAST) arg;
@@ -288,7 +288,7 @@ public class OptionArgs {
       this.fCurrentOptionsList = F.ListAlloc(size);
       for (int i = endIndex - 1; i >= startIndex; i--) {
         IExpr opt = currentOptionsList.get(i);
-        if (opt.isRule()) {
+        if (opt.isRuleAST()) {
           fLastPosition = i;
           this.fCurrentOptionsList.append(1, opt);
         } else {

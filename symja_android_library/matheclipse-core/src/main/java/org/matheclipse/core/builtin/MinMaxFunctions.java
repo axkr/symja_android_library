@@ -68,6 +68,7 @@ import org.matheclipse.core.optimization.ILinearOptimizer;
 import org.matheclipse.core.optimization.LinearExtremum;
 import org.matheclipse.core.optimization.OptimizationMethod;
 import org.matheclipse.core.optimization.OptimizationVariables;
+import org.matheclipse.core.optimization.ProblemPrecision;
 import org.matheclipse.core.reflection.system.Maximize;
 import org.matheclipse.core.reflection.system.Minimize;
 import org.matheclipse.core.sympy.calculus.Util;
@@ -1859,21 +1860,18 @@ public class MinMaxFunctions {
       S.NMaximize.setEvaluator(new NMaximize());
       S.NMinimize.setEvaluator(new NMinimize());
 
-      S.NArgMax.setEvaluator(new NArgMax());
-      S.NArgMin.setEvaluator(new NArgMin());
-      S.NMaxValue.setEvaluator(new NMaxValue());
-      S.NMinValue.setEvaluator(new NMinValue());
-      S.FindMinValue.setEvaluator(new FindLocalExtremum(S.FindMinimum, true));
-      S.FindArgMin.setEvaluator(new FindLocalExtremum(S.FindMinimum, false));
-      S.FindArgMax.setEvaluator(new FindLocalExtremum(S.FindMaximum, false));
+      S.NArgMax.setEvaluator(new GlobalExtremum(GoalType.MAXIMIZE, false));
+      S.NArgMin.setEvaluator(new GlobalExtremum(GoalType.MINIMIZE, false));
+      S.NMaxValue.setEvaluator(new GlobalExtremum(GoalType.MAXIMIZE, true));
+      S.NMinValue.setEvaluator(new GlobalExtremum(GoalType.MINIMIZE, true));
+      S.FindMinValue.setEvaluator(new FindLocalExtremum(GoalType.MINIMIZE, true));
+      S.FindArgMin.setEvaluator(new FindLocalExtremum(GoalType.MINIMIZE, false));
+      S.FindMaxValue.setEvaluator(new FindLocalExtremum(GoalType.MAXIMIZE, true));
+      S.FindArgMax.setEvaluator(new FindLocalExtremum(GoalType.MAXIMIZE, false));
     }
   }
 
 
-  /**
-   * The NArgMax function is used to find the values of the variables that maximize the given
-   * function.
-   */
   /**
    * The range <code>{x, a, b}</code> of a single variable <code>x</code> with numeric bounds, which
    * is only the region where a numerical search starts.
@@ -1929,56 +1927,6 @@ public class MinMaxFunctions {
     }
     return false;
   }
-
-  private static class NArgMax extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NArgMax, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
-      return argumentValues(maximize, ast.arg2());
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
-
-  /**
-   * The NArgMin function is used to find the values of the variables that minimize the given
-   * function.
-   */
-  private static class NArgMin extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NArgMin, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
-      return argumentValues(minimize, ast.arg2());
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
 
   /**
    *
@@ -2039,35 +1987,6 @@ public class MinMaxFunctions {
     protected GoalType getGoalType() {
       // override the MINIMIZE goal type from super class NMinimize
       return GoalType.MAXIMIZE;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
-
-  /**
-   * The NMaxValue function is used to find the maximum value for the given function.
-   */
-  private static class NMaxValue extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NMaxValue, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr maximize = engine.evaluate(F.NMaximize(ast.arg1(), ast.arg2()));
-      if (maximize.isList2() && maximize.second().isListOfRules()) {
-        return maximize.first();
-      }
-      return F.NIL;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
     }
 
     @Override
@@ -2200,14 +2119,131 @@ public class MinMaxFunctions {
     }
 
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+      final IAST call = withOptions(ast, engine);
+      if (call.isNIL()) {
+        return F.NIL;
+      }
       // switch to numeric calculation
-      return numericEval(ast, engine);
+      final IExpr optimum = numericEval(call, engine);
+      return optimum.isPresent() ? result(optimum, call.arg2()) : F.NIL;
+    }
+
+    /** The options which are accepted and have no influence on the result. */
+    private static final String[] IGNORED_OPTIONS = {"Compiled", "PerformanceGoal"};
+
+    /** The names of the methods; the method which is used depends on the problem. */
+    private static final java.util.List<String> METHODS =
+        java.util.List.of("NelderMead", "DifferentialEvolution", "SimulatedAnnealing",
+            "RandomSearch", "Couenne", OptimizationMethod.ORTOOLS);
+
+    /** The largest number of arguments in front of the options. */
+    protected int maximalArguments() {
+      return 2;
+    }
+
+    /**
+     * The value of the function for the optimum <code>{value, {x -> x0, ...}}</code> of the
+     * <code>variables</code>.
+     */
+    protected @AllowNIL IExpr result(IExpr optimum, IExpr variables) {
+      return optimum;
+    }
+
+    /**
+     * The call <code>head(problem, variables, options)</code> with one rule for each option:
+     * constraints which are an argument of their own belong to the problem, and an option which
+     * isn't given has its default value.
+     *
+     * @return {@link F#NIL} after a message about an invalid argument or option
+     */
+    private @AllowNIL IAST withOptions(IAST original, EvalEngine engine) {
+      final ISymbol head = original.topHead();
+      final IAST ast = ProblemPrecision.withoutOptions(spliceOptionList(original, 3, engine), 3,
+          IGNORED_OPTIONS);
+      int size = ast.argSize();
+      while (size > 0 && ast.get(size).isRuleAST()) {
+        size--;
+      }
+      final int most = maximalArguments();
+      if (size < 2) {
+        return Errors.printArgMessage(ast, new int[] {2, most}, engine);
+      }
+      if (size > most) {
+        int position = most + 1;
+        while (position < size && ast.get(position).isRuleAST()) {
+          position++;
+        }
+        // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
+        // or a list of rules.
+        return Errors.printNonOption(head, ast, position, most, engine);
+      }
+      final IASTAppendable call = F.ast(head);
+      if (size == 3) {
+        final IASTAppendable problem = F.ListAlloc();
+        problem.appendArgs(ast.arg1().makeList());
+        problem.appendArgs(ast.arg2().makeList());
+        call.append(problem);
+        call.append(ast.arg3());
+      } else {
+        call.append(ast.arg1());
+        call.append(ast.arg2());
+      }
+      final org.matheclipse.core.eval.util.OptionTable names =
+          org.matheclipse.core.eval.util.OptionTable.of(head);
+      final IAST defaults = org.matheclipse.core.expression.OptionsPattern.optionsList(head, false);
+      final IASTAppendable options = F.ListAlloc();
+      for (int i = size + 1; i < ast.size(); i++) {
+        final IExpr rule = ast.get(i);
+        final int position = names.indexOf(rule.first());
+        if (position < 0) {
+          return Errors.printUnknownOption(head, rule, ast, engine);
+        }
+        final IExpr name = names.name(position);
+        if (!options.exists(x -> x.first() == name)) {
+          options.append(((IAST) rule).setAtCopy(1, name));
+        }
+      }
+      if (defaults.isList()) {
+        for (IExpr rule : defaults) {
+          if (rule.isRuleAST() && !options.exists(x -> x.first().equals(rule.first()))) {
+            options.append(rule);
+          }
+        }
+      }
+      for (IExpr rule : options) {
+        if (rule.first() == S.WorkingPrecision
+            && !ProblemPrecision.isValidWorkingPrecision(head, rule.second(), engine)) {
+          return F.NIL;
+        }
+        if (rule.first() == S.Method) {
+          final IExpr method =
+              rule.second().isList() && rule.second().argSize() > 0 ? rule.second().first()
+                  : rule.second();
+          if (method.isString() && !method.isString("Automatic")
+              && METHODS.stream().noneMatch(name -> name.equalsIgnoreCase(method.toString()))) {
+            // The value of the option `1` is not Automatic, ... or ...
+            return Errors.printMessage(head, "bdmtd", F.list(rule), engine);
+          }
+        }
+      }
+      call.appendArgs(options);
+      return call;
     }
 
     @Override
     public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
+      // the arguments are counted without the options
+      return ast.argSize() < 2 ? new int[] {2, maximalArguments()} : ARGS_2_INFINITY;
+    }
+
+    @Override
+    public void setUp(final ISymbol newSymbol) {
+      setOptions(newSymbol, F.List(F.Rule(S.AccuracyGoal, S.Automatic),
+          F.Rule(S.EvaluationMonitor, S.None), F.Rule(S.MaxIterations, S.Automatic),
+          F.Rule(S.Method, S.Automatic), F.Rule(S.PrecisionGoal, S.Automatic),
+          F.Rule(S.StepMonitor, S.None), F.Rule(S.WorkingPrecision, S.MachinePrecision)));
+      ProblemPrecision.putMethodMessage(newSymbol, METHODS.toArray(new String[0]));
     }
 
     protected GoalType getGoalType() {
@@ -2231,11 +2267,60 @@ public class MinMaxFunctions {
       /** a problem was found to have no point which satisfies its constraints */
       boolean infeasible = false;
       int nodes = 0;
+      /** the expression of the option <code>EvaluationMonitor</code>, or <code>None</code> */
+      IExpr evaluationMonitor = S.None;
+      /** the expression of the option <code>StepMonitor</code>, or <code>None</code> */
+      IExpr stepMonitor = S.None;
 
-      Search(IAST listOfVariables, VariablesSet vars, EvalEngine engine) {
+      Search(IAST listOfVariables, VariablesSet vars, IAST ast, EvalEngine engine) {
         this.listOfVariables = listOfVariables;
         this.vars = vars;
         this.engine = engine;
+        for (int i = 3; i < ast.size(); i++) {
+          if (ast.get(i).first() == S.EvaluationMonitor) {
+            evaluationMonitor = ast.get(i).second();
+          } else if (ast.get(i).first() == S.StepMonitor) {
+            stepMonitor = ast.get(i).second();
+          }
+        }
+      }
+
+      /** The objective as a function of the point, which runs the monitors. */
+      MultivariateFunction objective(IExpr function, boolean minimize) {
+        final MultivariateFunction func = new MultiVariateNumerical(function, listOfVariables);
+        if (evaluationMonitor == S.None && stepMonitor == S.None) {
+          return func;
+        }
+        final double[] best = {Double.POSITIVE_INFINITY};
+        return point -> {
+          final double value = func.value(point);
+          monitor(evaluationMonitor, point);
+          final double cost = minimize ? value : -value;
+          if (cost < best[0]) {
+            // the search took a step to a better point
+            best[0] = cost;
+            monitor(stepMonitor, point);
+          }
+          return value;
+        };
+      }
+
+      /** Run the monitors at the point of a result <code>{value, {x -> x0, ...}}</code>. */
+      IExpr monitored(IExpr result) {
+        if (result.isList2() && result.second().isListOfRules()) {
+          for (IExpr monitor : new IExpr[] {evaluationMonitor, stepMonitor}) {
+            if (monitor != S.None) {
+              engine.evaluate(F.subst(monitor, (IAST) result.second()));
+            }
+          }
+        }
+        return result;
+      }
+
+      private void monitor(IExpr monitor, double[] point) {
+        if (monitor != S.None) {
+          engine.evaluate(F.subst(monitor, rules(vars.getArrayList(), point)));
+        }
       }
     }
 
@@ -2269,15 +2354,6 @@ public class MinMaxFunctions {
 
     @Override
     public @AllowNIL IExpr numericEval(final IAST ast, EvalEngine engine) {
-      for (int i = 3; i < ast.size(); i++) {
-        // NMinimize(f, vars, Method -> ..., MaxIterations -> ...): the options are accepted, the
-        // method is chosen from the problem
-        if (!ast.get(i).isRuleAST()) {
-          // Options expected (instead of `1`) beyond position `2` in `3`. An option must be a rule
-          // or a list of rules.
-          return Errors.printNonOption(ast.topHead(), ast, i, 2, engine);
-        }
-      }
       if (singleVariableRange(ast.arg2()).isPresent()) {
         // NMinimize(f, {x, a, b}) is the range of the single variable x
         return numericEval(ast.setAtCopy(2, F.list(ast.arg2())), engine);
@@ -2358,7 +2434,7 @@ public class MinMaxFunctions {
           }).orElse(constraints);
           // the search evaluates the objective at points whose coordinates are in the order of
           // vars, the order its result rules name them in
-          Search search = new Search(F.ListAlloc(vars.getArrayList()), vars, engine);
+          Search search = new Search(F.ListAlloc(vars.getArrayList()), vars, ast, engine);
           List<IExpr> integerVariables = new ArrayList<IExpr>();
           constraints = withoutDomains(constraints, integerVariables, engine);
 
@@ -2395,7 +2471,7 @@ public class MinMaxFunctions {
             Errors.printMessage(ast.topHead(), "ubnd", F.CEmptyList, engine);
             return inGivenOrder(best, listOfVariables, F.list(function, constraints));
           }
-          best = inGivenOrder(best, listOfVariables, F.list(function, constraints));
+          best = search.monitored(inGivenOrder(best, listOfVariables, F.list(function, constraints)));
           return withWorkingPrecision(best, function, constraints, ast, engine);
         }
       } catch (ValidateException ve) {
@@ -2479,8 +2555,8 @@ public class MinMaxFunctions {
      * @param best the machine result <code>{value, {x -> x0, ...}}</code>
      * @return <code>best</code> if there is no such option or the refinement fails
      */
-    private @AllowNIL IExpr withWorkingPrecision(IExpr best, IExpr function, IExpr constraints, IAST ast,
-        EvalEngine engine) {
+    private @AllowNIL IExpr withWorkingPrecision(IExpr best, IExpr machineFunction,
+        IExpr machineConstraints, IAST ast, EvalEngine engine) {
       if (!best.isList2() || !best.second().isListOfRules()) {
         return best;
       }
@@ -2493,6 +2569,11 @@ public class MinMaxFunctions {
       if (digits <= 0L) {
         return best;
       }
+      ProblemPrecision.warn(ast.topHead(), machineConstraints.isTrue() //
+          ? machineFunction
+          : F.list(machineFunction, machineConstraints), (int) digits, engine);
+      final IExpr function = ProblemPrecision.exact(machineFunction, (int) digits, engine);
+      final IExpr constraints = ProblemPrecision.exact(machineConstraints, (int) digits, engine);
       IAST rules = (IAST) best.second();
       // a local search in all variables first: an optimum next to a bound may lie inside
       IExpr all = refineAt(best, function, constraints, F.CEmptyList, digits, engine);
@@ -2556,7 +2637,7 @@ public class MinMaxFunctions {
         refinedFree = (IAST) local.second();
         value = local.first();
       } else {
-        value = engine.evalN(reduced, digits);
+        value = ProblemPrecision.numeric(reduced, (int) digits, engine);
         if (!value.isReal()) {
           return F.NIL;
         }
@@ -2773,9 +2854,9 @@ public class MinMaxFunctions {
      * optimum gets the result it always had.
      */
     private @AllowNIL IExpr unconstrainedOptimum(IExpr function, Search search) {
-      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
       final int dimension = search.vars.size();
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      final MultivariateFunction func = search.objective(function, minimize);
       final MultivariateFunction cost = minimize ? func : point -> -func.value(point);
       double[] init = new double[dimension];
       double[] best = null;
@@ -3096,8 +3177,8 @@ public class MinMaxFunctions {
      */
     private @AllowNIL IExpr sampledSearch(IExpr function, IExpr constraints, Search search) {
       final IExpr variable = search.vars.getArrayList().get(0);
-      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
+      final MultivariateFunction func = search.objective(function, minimize);
       double start = Double.NaN;
       double startCost = Double.POSITIVE_INFINITY;
       for (double magnitude : SAMPLE_MAGNITUDES) {
@@ -3250,7 +3331,7 @@ public class MinMaxFunctions {
       final List<IExpr> variables = search.vars.getArrayList();
       final int dimension = variables.size();
       final boolean minimize = getGoalType() == GoalType.MINIMIZE;
-      final MultivariateFunction func = new MultiVariateNumerical(function, search.listOfVariables);
+      final MultivariateFunction func = search.objective(function, minimize);
       final int perDimension =
           dimension == 1 ? 1000 : dimension == 2 ? 61 : dimension == 3 ? 15 : 0;
       final int samples = perDimension == 0 ? 4000 : (int) Math.pow(perDimension, dimension);
@@ -3704,68 +3785,68 @@ public class MinMaxFunctions {
 
 
   /**
-   * The NMinValue function is used to find the minimum value for the given function.
+   * <code>NMinValue</code>, <code>NMaxValue</code>, <code>NArgMin</code> and <code>NArgMax</code>:
+   * the value or the position of the global extremum which <code>NMinimize</code> or
+   * <code>NMaximize</code> finds with the same arguments and options. The constraints may also be
+   * an argument of their own: <code>NArgMin(f, cons, vars)</code> is
+   * <code>NArgMin({f, cons}, vars)</code>.
    */
-  private static class NMinValue extends AbstractFunctionEvaluator {
-
-    @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      if (invalidVariable(S.NMinValue, ast.arg2(), engine)) {
-        return F.NIL;
-      }
-      IExpr minimize = engine.evaluate(F.NMinimize(ast.arg1(), ast.arg2()));
-      if (minimize.isList2() && minimize.second().isListOfRules()) {
-        return minimize.first();
-      }
-      return F.NIL;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_2;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-  }
-
-
-  /**
-   * <code>FindMinValue</code>, <code>FindArgMin</code> and <code>FindArgMax</code>: the value or
-   * the position of the local extremum which <code>FindMinimum</code> or <code>FindMaximum</code>
-   * finds with the same arguments and options.
-   */
-  private static class FindLocalExtremum extends AbstractFunctionEvaluator {
-    private final IBuiltInSymbol search;
+  private static final class GlobalExtremum extends NMinimize {
+    private final GoalType goal;
     private final boolean value;
 
-    FindLocalExtremum(IBuiltInSymbol search, boolean value) {
-      this.search = search;
+    GlobalExtremum(GoalType goal, boolean value) {
+      this.goal = goal;
       this.value = value;
     }
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
-      IExpr extremum = engine.evaluate(ast.setAtCopy(0, search));
+    protected GoalType getGoalType() {
+      return goal;
+    }
+
+    @Override
+    protected int maximalArguments() {
+      return 3;
+    }
+
+    @Override
+    protected @AllowNIL IExpr result(IExpr optimum, IExpr variables) {
+      if (value) {
+        return optimum.isList2() && optimum.second().isListOfRules() ? optimum.first() : F.NIL;
+      }
+      return argumentValues(optimum, variables);
+    }
+  }
+
+  /**
+   * <code>FindMinValue</code>, <code>FindMaxValue</code>, <code>FindArgMin</code> and
+   * <code>FindArgMax</code>: the value or the position of the local extremum which
+   * <code>FindMinimum</code> or <code>FindMaximum</code> finds with the same arguments and options.
+   */
+  private static final class FindLocalExtremum
+      extends org.matheclipse.core.reflection.system.FindMinimum {
+    private final GoalType goal;
+    private final boolean value;
+
+    FindLocalExtremum(GoalType goal, boolean value) {
+      this.goal = goal;
+      this.value = value;
+    }
+
+    @Override
+    protected GoalType goalType() {
+      return goal;
+    }
+
+    @Override
+    public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
+        IAST originalAST) {
+      IExpr extremum = super.evaluate(ast, argSize, options, engine, originalAST);
       if (extremum.isList2() && extremum.second().isListOfRules()) {
-        if (value) {
-          return extremum.first();
-        }
-        return ((IAST) extremum.second()).map(x -> x.second());
+        return value ? extremum.first() : argumentPart(extremum);
       }
       return F.NIL;
-    }
-
-    @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_2_INFINITY;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      newSymbol.setAttributes(Attribute.HOLDALL);
     }
   }
 
