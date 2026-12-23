@@ -4710,7 +4710,8 @@ public final class StringFunctions {
         String text = TemplateApply.templateText(ast, engine);
         if (text != null) {
           return StringTemplates.templateObject(text, ast,
-              templateHead == S.XMLTemplate ? S.ToString : S.TextString, engine);
+              templateHead == S.XMLTemplate ? F.stringx("HTMLFragment") : S.TextString,
+              engine);
         }
       }
       return F.NIL;
@@ -4963,7 +4964,7 @@ public final class StringFunctions {
       IAST arguments = F.CEmptyList;
       IAST options = F.CEmptyList;
       if (ast.argSize() >= 2) {
-        arguments = ast.arg2().makeList();
+        arguments = StringTemplates.valuesOf(ast.arg2());
         options = ast.subList(3).setAtCopy(0, S.List);
         if (!options.forAll(x -> x.isRuleAST())) {
           return F.NIL;
@@ -4974,7 +4975,7 @@ public final class StringFunctions {
 
     /** An XML slot element <code>&lt;wolfram:slot id="name"/&gt;</code> or with a body. */
     private static final java.util.regex.Pattern XML_SLOT = java.util.regex.Pattern.compile(
-        "<wolfram:slot(?:\\s+id=\"([^\"]*)\")?\\s*(?:/>|>([^<]*)</wolfram:slot>)");
+        "<wolfram:slot(?:\\s+id\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'))?\\s*(?:/>|>([^<]*)</wolfram:slot>)");
 
     /** The XML template with its slot elements written as <code>`name`</code> slots. */
     private static String xmlSlots(String xml) {
@@ -4982,7 +4983,8 @@ public final class StringFunctions {
       StringBuilder buf = new StringBuilder();
       while (slots.find()) {
         String name = slots.group(1) != null ? slots.group(1)
-            : slots.group(2) != null ? slots.group(2).trim() : "";
+            : slots.group(2) != null ? slots.group(2)
+                : slots.group(3) != null ? slots.group(3).trim() : "";
         slots.appendReplacement(buf, java.util.regex.Matcher.quoteReplacement("`" + name + "`"));
       }
       slots.appendTail(buf);
@@ -5130,6 +5132,17 @@ public final class StringFunctions {
       return expr.isSparseArray() || expr.head() == S.Graph || expr instanceof ByteArrayExpr;
     }
 
+    /**
+     * The abbreviation of a unit, or its name if the abbreviation has an exponent, which a plain
+     * text can't show: <code>m</code> and <code>meters per second squared</code>.
+     */
+    private static String unitText(IExpr unit, IExpr magnitude) {
+      final boolean exponents =
+          unit.has(x -> x.isPower() && !x.exponent().isMinusOne(), true);
+      return org.matheclipse.core.units.Units.renderUnit(unit,
+          !exponents ? "Abbreviation" : magnitude.isOne() ? "SingularForm" : "");
+    }
+
     private static void text(IExpr expr, TextFormat format, StringBuilder buf) {
       if (expr.isString()) {
         buf.append(expr.toString());
@@ -5164,8 +5177,7 @@ public final class StringFunctions {
           && org.matheclipse.core.units.Units.isKnownUnit(expr.second())) {
         IExpr magnitude = expr.first();
         text(magnitude.isFraction() ? EvalEngine.get().evalN(magnitude) : magnitude, format, buf);
-        buf.append(' ').append(
-            org.matheclipse.core.units.Units.renderUnit(expr.second(), "Abbreviation"));
+        buf.append(' ').append(unitText(expr.second(), magnitude));
       } else if (format.booleans != null && (expr.isTrue() || expr.isFalse())) {
         buf.append(expr.isTrue() ? format.booleans[0] : format.booleans[1]);
       } else if (expr.isAST(S.Missing)) {
@@ -5220,7 +5232,7 @@ public final class StringFunctions {
         double value = Math.abs(imaginary.evalf());
         text(F.num(value), format, buf);
         buf.append('i');
-      } else if (expr.isInfinity()) {
+      } else if (expr.isInfinity() || expr.isComplexInfinity()) {
         buf.append('\u221E');
       } else if (expr.isSymbol()) {
         buf.append(((ISymbol) expr).getSymbolName().isEmpty() ? expr.toString()

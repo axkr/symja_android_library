@@ -64,4 +64,38 @@ public class StringTemplateTest extends ExprEvaluatorTestCase {
     check("DateString(DateObject({2031,4,9}))", //
         "Wed 9 Apr 2031");
   }
+
+  @Test
+  public void testAssociationAsValue() {
+    check("StringTemplate(\"`1`\")[<|1->\"u\"|>]", //
+        "<|1 -> u|>");
+    check("TemplateApply(\"`1`\",<|1->\"u\"|>)", //
+        "u");
+    check("TemplateApply(\"`1`\",{<|1->\"u\"|>})", //
+        "<|1 -> u|>");
+    check("StringTemplate(\"`a`\")[<|\"a\"->\"u\"|>]", //
+        "u");
+  }
+
+  @Test
+  public void testXmlSlots() {
+    check("XMLTemplate(\"<b><wolfram:slot id='1'/>-<wolfram:slot id = 'k'/></b>\")[\"r\",<|\"k\"->x^2|>]", //
+        "<b>r-x^2</b>");
+    check("XMLTemplate(\"<b>`2`</b>\")", //
+        "TemplateObject({<b>,TemplateSlot(2),</b>},CombinerFunction->StringJoin,InsertionFunction->HTMLFragment,MetaInformation-><||>)");
+  }
+
+  @Test
+  public void testQuantityText() {
+    check("TextString(Quantity(5,\"Years\"))", //
+        "5 yr");
+    check("TextString(Quantity(4,\"Meters\"/\"Seconds\"))", //
+        "4 m/s");
+    check("TextString(Quantity(4,\"Meters\"/\"Seconds\"^2))", //
+        "4 meters per second squared");
+    check("TextString(Quantity(1,\"Meters\"^2))", //
+        "1 meter squared");
+    check("TextString(ComplexInfinity)", //
+        "∞");
+  }
 }

@@ -255,12 +255,15 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
 
   /**
    * Collapse trigonometric functions whose argument is an integer multiple of <code>Pi</code> times
-   * the limit variable. Only valid because the limit variable runs through the integers.
+   * the limit variable, and powers of roots of unity with a constant value. Only valid because the limit variable runs through the integers.
    *
    * @return {@link F#NIL} if nothing was rewritten
    */
   private static IExpr rewriteIntegerPeriodic(IExpr expr, ISymbol variable, EvalEngine engine) {
     return expr.replaceAll(x -> {
+      if (x.isPower() && x.base().isNumber() && !x.exponent().isFree(variable, true)) {
+        return constantPower(x, variable, engine);
+      }
       if (!x.isAST1() || !x.isFunctionID(ID.Sin, ID.Cos, ID.Tan)) {
         return F.NIL;
       }
@@ -284,6 +287,19 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
           return F.NIL;
       }
     });
+  }
+
+  /**
+   * A power <code>base^(a*n+b)</code> with <code>base^a == 1</code> is the constant
+   * <code>base^b</code> for all integers <code>n</code>, like <code>(-1)^(2*n)</code>.
+   */
+  private static @AllowNIL IExpr constantPower(IExpr power, ISymbol variable, EvalEngine engine) {
+    final IExpr slope = engine.evaluate(F.D(power.exponent(), variable));
+    if (!slope.isInteger() || !engine.evaluate(F.Power(power.base(), slope)).isOne()) {
+      return F.NIL;
+    }
+    return engine
+        .evaluate(F.Power(power.base(), F.subst(power.exponent(), variable, F.C0)));
   }
 
   /**

@@ -10320,7 +10320,7 @@ public final class LinearAlgebra {
           break;
         }
       }
-      if (innerKeys.isNIL() || innerKeys.argSize() == 0) {
+      if (innerKeys.isNIL()) {
         // The first two levels of `1` cannot be transposed.
         return Errors.printMessage(ast.topHead(), "nmtx", F.List(assoc), engine);
       }
@@ -10337,10 +10337,14 @@ public final class LinearAlgebra {
       return engine.evaluate(result);
     }
 
-    /** <code>{1, 2, ..., n}</code>, or the rotation of two levels by an even number. */
-    private static boolean isIdentityPermutation(IExpr permutation) {
+    /**
+     * <code>{1, 2, ..., n}</code>, or the rotation of the levels of the association by an even
+     * number for two levels, any number for one level.
+     */
+    private static boolean isIdentityPermutation(IExpr permutation, IAssociation assoc) {
       if (permutation.isInteger()) {
-        return ((IInteger) permutation).isEven();
+        return ((IInteger) permutation).isEven()
+            || !assoc.exists(x -> x.isListOrAssociation());
       }
       if (!permutation.isList() || permutation.argSize() == 0) {
         return false;
@@ -10371,7 +10375,7 @@ public final class LinearAlgebra {
         // a symbolic array carries its own shape, so it must not reach the "not a matrix" message
         return SymbolicArrayFunctions.transposeSymbolic(arg1, arg2, isConjugate(), engine);
       }
-      if (arg1.isAssociation() && isIdentityPermutation(arg2)) {
+      if (arg1.isAssociation() && isIdentityPermutation(arg2, (IAssociation) arg1)) {
         return arg1;
       }
       if (ast.isAST1() && arg1.isAssociation()) {

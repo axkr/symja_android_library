@@ -3551,8 +3551,8 @@ public class IntegerFunctions {
   /**
    * The digits of the real number <code>number</code>.
    *
-   * @param roundLast round the last digit of an arbitrary precision number with the digits stored
-   *        beyond its precision, as it is printed; else they are cut off
+   * @param roundLast take the digits of an arbitrary precision number from its value rounded to
+   *        binary digits; else from its stored decimal digits
    * @return {@link F#NIL} if the digits cannot be determined
    */
   private static @AllowNIL IExpr digitsOfReal(IReal number, int radix, long length, long startDigit,
@@ -3613,8 +3613,8 @@ public class IntegerFunctions {
     } else {
       apfloat = realNumber.apfloatValue();
       if (roundLast && radix == 10) {
-        // the last digit is rounded with the digits stored beyond the precision, as it is printed
-        apfloat = org.matheclipse.external.apfloat.ApfloatRounding.roundToPrecision(apfloat);
+        // the digits of the binary value, cut off at the precision
+        apfloat = org.matheclipse.external.apfloat.ApfloatRounding.binaryDigits(apfloat);
       }
     }
 

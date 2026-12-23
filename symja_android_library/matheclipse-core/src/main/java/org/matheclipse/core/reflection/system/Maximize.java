@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Function;
 import org.hipparchus.fraction.BigFraction;
 import org.matheclipse.core.basic.Config;
+import org.matheclipse.core.builtin.MinMaxFunctions;
 import org.matheclipse.core.eval.AlgebraUtil;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.CompareUtil;
@@ -4527,7 +4528,14 @@ public class Maximize extends AbstractFunctionEvaluator {
     if (Reduce.isTotalRealFunction(numerator, x)) {
       return F.CRealsIntervalData;
     }
-    IExpr domain = engine.evalQuiet(F.FunctionDomain(function, x));
+    final boolean quiet = engine.isQuietMode();
+    final IExpr domain;
+    try {
+      engine.setQuietMode(true);
+      domain = MinMaxFunctions.intervalDomain(function, x, engine);
+    } finally {
+      engine.setQuietMode(quiet);
+    }
     if (domain.isAST(S.FunctionDomain) || domain.isFalse()) {
       return null;
     }
@@ -5170,7 +5178,7 @@ public class Maximize extends AbstractFunctionEvaluator {
           || !isRealTowards(function, x, 1.0e100, engine)) {
         // the limits at +/-Infinity only count where the function is real: optimize over the real
         // domain instead, or leave the problem undecided if that domain isn't known
-        IExpr domain = S.FunctionDomain.of(engine, function, x);
+        IExpr domain = MinMaxFunctions.intervalDomain(function, x, engine);
         if (!domain.isTrue()) {
           if (domain.isFalse() || domain.isAST(S.FunctionDomain)) {
             return F.NIL;

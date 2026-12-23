@@ -63,4 +63,22 @@ public class ElementarySumTest extends ExprEvaluatorTestCase {
     check("Integrate(x*Mod(x,Pi), {x,0,7})", //
         "343/3-49*Pi+5/2*Pi^3");
   }
+
+  @Test
+  public void testLogarithmOfQuotient() {
+    check("Sum(Log((k+2)/(k+1)), {k,1,n})", //
+        "-Log(2)+Log(2+n)");
+    check("Sum(Log(1-1/k^2), {k,2,n})", //
+        "Log((1+n)/(2*n))");
+    check("Sum(Log((k-3)/k), {k,1,n})", //
+        "Sum(Log((-3+k)/k),{k,1,n})");
+  }
+
+  @Test
+  public void testAlternatingQuadratic() {
+    check("Sum((-1)^k*(k+2)/(k^2+4*k+7), {k,1,Infinity})", //
+        "1/4*(PolyGamma(0,3/2-I*1/2*Sqrt(3))-PolyGamma(0,2-I*1/2*Sqrt(3)))+1/4*(PolyGamma(\n0,3/2+I*1/2*Sqrt(3))-PolyGamma(0,2+I*1/2*Sqrt(3)))");
+    check("N(Sum((-1)^k/(k^2+3*k+5), {k,0,Infinity}),20)", //
+        "0.12969405993121942595");
+  }
 }

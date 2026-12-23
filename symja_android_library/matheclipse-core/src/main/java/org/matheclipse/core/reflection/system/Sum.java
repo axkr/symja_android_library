@@ -4321,7 +4321,14 @@ public class Sum extends ListFunctions.Table implements SumRules {
       IExpr tail = alternatingTail(parts, var, from, engine);
       if (tail.isNIL()) {
         IExpr even = evenAlternatingSum(together, var, (IInteger) from, engine);
-        return even.isPresent() ? engine.evaluate(F.Times(sign, even)) : F.NIL;
+        if (even.isPresent()) {
+          return engine.evaluate(F.Times(sign, even));
+        }
+        tail = alternatingTail(withSplitQuadratics(parts, var, engine), var, from, engine);
+        if (tail.isNIL()) {
+          return F.NIL;
+        }
+        return engine.evaluate(F.Times(sign, ((IInteger) from).isEven() ? F.C1 : F.CN1, tail));
       }
       // (-1)^k = (-1)^from (-1)^(k-from)
       IExpr fromSign = ((IInteger) from).isEven() ? F.C1 : F.CN1;
@@ -4330,6 +4337,41 @@ public class Sum extends ListFunctions.Table implements SumRules {
       Errors.rethrowsInterruptException(rex);
       return F.NIL;
     }
+  }
+
+  /**
+   * Split each partial fraction <code>(p*k+q)/(a*k^2+b*k+c)</code> into the two fractions of the
+   * roots of its denominator.
+   */
+  private static IAST withSplitQuadratics(IAST parts, ISymbol var, EvalEngine engine) {
+    IASTAppendable result = F.PlusAlloc(parts.argSize() + 2);
+    for (IExpr part : parts) {
+      final IExpr together = engine.evaluate(F.Together(part));
+      final IExpr numerator = engine.evaluate(F.Numerator(together));
+      final IExpr coefficients =
+          engine.evaluate(F.CoefficientList(F.Denominator(together), var));
+      if (!coefficients.isList() || coefficients.argSize() != 3
+          || !((IAST) coefficients).forAll(x -> x.isRational())) {
+        result.append(part);
+        continue;
+      }
+      final IExpr b = coefficients.second();
+      final IExpr a = ((IAST) coefficients).arg3();
+      final IExpr root = engine.evaluate(
+          F.Sqrt(F.Subtract(F.Sqr(b), F.Times(F.C4, a, coefficients.first()))));
+      if (root.isZero()) {
+        result.append(part);
+        continue;
+      }
+      for (IExpr signedRoot : F.list(root, F.Negate(root))) {
+        final IExpr zero = engine.evaluate(F.Plus(F.Divide(b, F.Times(F.CN2, a)),
+            F.Divide(signedRoot, F.Times(F.C2, a))));
+        final IExpr residue =
+            engine.evaluate(F.Simplify(F.Divide(F.subst(numerator, var, zero), signedRoot)));
+        result.append(F.Divide(residue, F.Subtract(var, zero)));
+      }
+    }
+    return result;
   }
 
   /**
@@ -4376,8 +4418,8 @@ public class Sum extends ListFunctions.Table implements SumRules {
       if (power < 1 || isPolyGammaPole(lower)) {
         return F.NIL;
       }
-      IExpr half = F.Times(F.C1D2, lower);
-      IExpr halfNext = F.Times(F.C1D2, F.Plus(lower, F.C1));
+      IExpr half = F.Expand(F.Times(F.C1D2, lower));
+      IExpr halfNext = F.Expand(F.Times(F.C1D2, F.Plus(lower, F.C1)));
       IExpr value = power == 1
           ? F.Times(F.C1D2, F.Subtract(F.PolyGamma(F.C0, halfNext), F.PolyGamma(F.C0, half)))
           : F.Times(F.Power(F.C2, F.ZZ(-power)),

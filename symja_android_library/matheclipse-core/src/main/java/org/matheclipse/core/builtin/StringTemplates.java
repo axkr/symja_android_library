@@ -169,6 +169,8 @@ final class StringTemplates {
   private static final class Filling {
     /** The arguments by position. */
     private final IAST arguments;
+    /** The only argument is an association, whose keys may be the positions. */
+    private final boolean keyed;
     /** The associations in which a name is looked up, in this order. */
     private final List<IAssociation> associations = new ArrayList<IAssociation>();
     /** Applied to each inserted value, or {@link F#NIL}. */
@@ -176,15 +178,23 @@ final class StringTemplates {
     private final EvalEngine engine;
 
     Filling(IAST defaults, IAST arguments, IExpr insertion, EvalEngine engine) {
-      this.arguments = defaults.isPresent() ? defaults : arguments;
+      this.keyed = defaults.isNIL() && arguments.isAssociation();
+      final IAST values = arguments.isAssociation() ? F.list(arguments) : arguments;
+      this.arguments = defaults.isPresent() ? defaults : values;
       addAssociations(defaults);
-      addAssociations(arguments);
-      this.insertion = insertion;
+      addAssociations(values);
+      this.insertion = insertionFunction(insertion);
       this.engine = engine;
+    }
+
+    /** The names of the text formats stand for <code>ToString</code>. */
+    private static @AllowNIL IExpr insertionFunction(IExpr insertion) {
+      return insertion.isString() ? S.ToString : insertion;
     }
 
     private Filling(Filling filling, IExpr insertion) {
       this.arguments = filling.arguments;
+      this.keyed = filling.keyed;
       this.associations.addAll(filling.associations);
       this.insertion = insertion;
       this.engine = filling.engine;
@@ -205,8 +215,7 @@ final class StringTemplates {
       if (key.isZero()) {
         return arguments.head();
       }
-      if (position > 0 && !(arguments.argSize() == 1 && associations.size() == 1
-          && associations.get(0).isKey(key))) {
+      if (position > 0 && !(keyed && associations.get(0).isKey(key))) {
         return position < arguments.size() ? arguments.get(position) : F.NIL;
       }
       for (IAssociation association : associations) {
@@ -227,7 +236,7 @@ final class StringTemplates {
         }
         IExpr slotInsertion = options.getOption(S.InsertionFunction);
         if (slotInsertion.isPresent()) {
-          function = slotInsertion;
+          function = insertionFunction(slotInsertion);
         }
       }
       if (value.isNIL() && function == S.ToString) {
@@ -277,13 +286,18 @@ final class StringTemplates {
             sequence.append(((IAST) expr).arg3());
           }
           IExpr element = ((IAST) elements).get(i);
-          sequence.append(new Filling(F.NIL, element.makeList(), insertion, engine)
+          sequence.append(new Filling(F.NIL, valuesOf(element), insertion, engine)
               .fill(templateBody(expr.first())));
         }
         return sequence;
       }
       return F.NIL;
     }
+  }
+
+  /** The values given by an association are looked up by key, those of a list by position. */
+  static IAST valuesOf(IExpr arguments) {
+    return arguments.isAssociation() ? (IAST) arguments : arguments.makeList();
   }
 
   private static IExpr templateBody(IExpr template) {
@@ -295,8 +309,8 @@ final class StringTemplates {
    * Apply a template.
    *
    * @param template a <code>TemplateObject</code> or an expression with template slots
-   * @param arguments the values for the slots by position; the names are looked up in the
-   *        associations among them
+   * @param arguments a list of the values for the slots by position; the names are looked up in the
+   *        associations among them. Or one association, in which the positions are looked up too
    * @param options the rules of the call; the options of the template itself take precedence
    */
   static @AllowNIL IExpr apply(IExpr template, IAST arguments, IAST options, EvalEngine engine) {

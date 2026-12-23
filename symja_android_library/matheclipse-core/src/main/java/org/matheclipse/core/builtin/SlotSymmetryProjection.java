@@ -232,6 +232,16 @@ public final class SlotSymmetryProjection {
     return true;
   }
 
+  /** Whether the symmetry maps the element at a 1-based position of the array to its negative. */
+  public boolean isZeroPosition(IExpr position) {
+    int[] index = new int[dims.length];
+    for (int k = 0; k < dims.length; k++) {
+      index[k] = position.getAt(k + 1).toIntDefault() - 1;
+    }
+    return zeroSymmetric
+        || collectOrbit(offset(index), new ArrayList<>()) == SelfRelation.ZERO;
+  }
+
   /**
    * Give the elements of a dense array, which may be smaller than the dimensions.
    *

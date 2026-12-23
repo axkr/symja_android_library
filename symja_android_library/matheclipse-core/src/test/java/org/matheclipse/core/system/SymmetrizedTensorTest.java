@@ -75,4 +75,10 @@ public class SymmetrizedTensorTest extends ExprEvaluatorTestCase {
     check("Normal(DiagonalMatrix({5,6},0,{2,4}))", //
         "{{5,0,0,0},\n {0,6,0,0}}");
   }
+
+  @Test
+  public void testForcedZero() {
+    check("Normal(SymmetrizedArray({{2,2}->7,{1,2}->3}, {2,2}, Antisymmetric({1,2})))", //
+        "{{0,3},{-3,0}}");
+  }
 }

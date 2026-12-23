@@ -41,6 +41,7 @@ import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.IntervalDataSym;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.DateObjectExpr;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -3463,6 +3464,12 @@ public class StatisticsFunctions {
             // Rectangular array expected at position `1` in `2`.
             return Errors.printMessage(S.Mean, "rectn", F.List(F.C1, F.Mean(list)), engine);
           }
+          if (list.arg1().isDateOrTimeObject()) {
+            final IExpr meanDate = DateObjectExpr.mean(list);
+            if (meanDate.isPresent()) {
+              return meanDate;
+            }
+          }
           return F.Times(list.apply(S.Plus), F.Power(F.ZZ(list.argSize()), F.CN1));
         }
 
@@ -4049,7 +4056,7 @@ public class StatisticsFunctions {
           return result.normal(false);
         }
         if (dimensions.size() == 1) {
-          IExpr normal = arg1.normal(false);
+          IExpr normal = dates && arg1.isList() ? arg1 : arg1.normal(false);
           if (normal.isList()) {
             IAST list = (IAST) normal;
             if (list.size() > 1) {
@@ -4089,8 +4096,8 @@ public class StatisticsFunctions {
       final IAST sortedList = EvalAttributes.copySortLess(list);
       int size = sortedList.size();
       if ((size & 1) == 1 && list.forAll(x -> x.isDateOrTimeObject())) {
-        // dates have no sum
-        return F.NIL;
+        // dates have no sum, but a mean
+        return DateObjectExpr.mean(F.list(sortedList.get(size / 2), sortedList.get(size / 2 + 1)));
       }
       if ((size & 0x00000001) == 0x00000001) {
         // odd number of elements

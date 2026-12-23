@@ -280,6 +280,10 @@ public final class MatrixConstructionFunctions {
           if (!projection.put(position, rule.second())) {
             return false;
           }
+          if (!rule.second().isZero() && projection.isZeroPosition(position)) {
+            // The value of rule `1` must be zero by symmetry.
+            Errors.printMessage(S.SymmetrizedArray, "symmval0", F.list(rule), engine);
+          }
         } else {
           for (int i = 0; i < projection.size(); i++) {
             engine.checkTimeLimit();

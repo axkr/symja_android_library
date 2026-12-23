@@ -10,6 +10,7 @@ import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.solvers.AllowedSolution;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.exception.MathRuntimeException;
+import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.polynomials.SparsePolynomials;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.builtin.RootsFunctions;
@@ -155,6 +156,10 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       return repeatedRoots;
     }
     if (precision == SolveUtils.MACHINE_PRECISION_REQUESTED) {
+      IExpr families = realRootsOfExactSolution(options, ast, true, engine);
+      if (families.isPresent()) {
+        return families;
+      }
       IExpr trigonometric = solveTrigonometricSystem(ast, engine);
       if (trigonometric == S.$Failed) {
         // The system cannot be solved with the methods available to NSolve.
@@ -167,7 +172,7 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       if (bounded.isPresent()) {
         return bounded;
       }
-      IExpr exact = realRootsOfExactSolution(options, ast, engine);
+      IExpr exact = realRootsOfExactSolution(options, ast, false, engine);
       if (exact.isPresent()) {
         return exact;
       }
@@ -243,11 +248,13 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
    * solutions. The numerical solver inverts a function by its principal inverse only, which gives
    * one of the two real solutions of <code>Cosh(x)==2</code>.
    *
+   * @param periodic <code>true</code> for an equation with a circular function: its solutions are
+   *        families <code>x0+T*C(1)</code> for all integers <code>C(1)</code>
    * @return {@link F#NIL} if the equation is another one or isn't solved exactly by finitely many
    *         real numbers
    */
   private static @AllowNIL IExpr realRootsOfExactSolution(SolveOptions options, IAST ast,
-      EvalEngine engine) {
+      boolean periodic, EvalEngine engine) {
     if (ast.argSize() != 3 || ast.arg3() != S.Reals
         || !(options.maxRoots().isInfinity() || options.maxRoots().isAutomatic())) {
       return F.NIL;
@@ -257,25 +264,43 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
       return F.NIL;
     }
     IExpr x = variables.arg1();
-    IExpr system = ast.arg1();
+    IExpr system =
+        periodic ? engine.evaluate(F.Rationalize(ast.arg1(), F.C0)) : ast.arg1();
     IExpr equation = system.isList() || system.isAnd() ? system.first() : system;
     if (!equation.isEqual() || equation.argSize() != 2 || !system.isFree(IExpr::isInexactNumber, false)
         || (isAlgebraic(equation.first(), x) && isAlgebraic(equation.second(), x))) {
       return F.NIL;
     }
+    if (periodic && equation.isFree(f -> f.isAST1()
+        && f.isFunctionID(ID.Sin, ID.Cos, ID.Tan, ID.Cot, ID.Sec, ID.Csc) && !f.isFree(x, true),
+        false)) {
+      return F.NIL;
+    }
     IExpr solutions =
-        TimeLimits.evaluateOrNil(F.Solve(system, variables, S.Reals), EXACT_SOLUTION_MILLIS);
+        TimeLimits.callOrNil(engine, () -> engine.evalQuiet(F.Solve(system, variables, S.Reals)),
+            EXACT_SOLUTION_MILLIS);
     if (!solutions.isListOfLists() || solutions.isEmptyList()) {
       return F.NIL;
     }
     for (IExpr solution : (IAST) solutions) {
       if (!solution.isList1() || !solution.first().isRule()
-          || !solution.first().second().isRealResult()) {
+          || !(solution.first().second().isRealResult()
+              || (periodic && isPeriodicFamily(solution.first().second())))) {
         return F.NIL;
       }
     }
+    if (periodic && ((IAST) solutions).forAll(s -> !isPeriodicFamily(s.first().second()))) {
+      return F.NIL;
+    }
     return Solve.sortNumericSolutions(
         Solve.withNumericValues(solutions, value -> engine.evaluate(F.N(value))));
+  }
+
+  /** A value for every integer <code>C(1)</code>. */
+  private static boolean isPeriodicFamily(IExpr value) {
+    return value.isAST(S.ConditionalExpression, 3)
+        && value.second().equals(F.Element(F.C(1), S.Integers))
+        && F.subst(value.first(), F.C(1), F.C1).isRealResult();
   }
 
   /**

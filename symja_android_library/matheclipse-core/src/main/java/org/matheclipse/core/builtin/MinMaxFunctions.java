@@ -569,7 +569,46 @@ public class MinMaxFunctions {
     }
   }
 
+  /**
+   * The intervals in the domain of a function of <code>x</code>: without the integer points of
+   * <code>x^x</code> for negative <code>x</code>, and without families of intervals with an integer
+   * parameter.
+   *
+   * @return a condition for <code>x</code>, or an unevaluated <code>FunctionDomain</code>
+   */
+  public static IExpr intervalDomain(IExpr function, IExpr x, EvalEngine engine) {
+    final IAST call = F.FunctionDomain(function, x);
+    IExpr domain = new FunctionDomain(false).evaluate(call, engine);
+    if (domain.isNIL()) {
+      return call;
+    }
+    domain = engine.evaluate(domain);
+    if (domain.isOr() && !domain.isFree(S.Element, true)) {
+      IASTAppendable intervals = F.OrAlloc(domain.argSize());
+      for (IExpr part : (IAST) domain) {
+        if (!part.makeAST(S.And).exists(condition -> condition.isAST(S.Element))) {
+          intervals.append(part);
+        }
+      }
+      if (!intervals.isAST0()) {
+        return intervals.oneIdentity1();
+      }
+    }
+    return domain;
+  }
+
   private static final class FunctionDomain extends AbstractFunctionEvaluator {
+    /** Write the domain of a periodic function as intervals with an integer parameter. */
+    private final boolean families;
+
+    FunctionDomain() {
+      this(true);
+    }
+
+    FunctionDomain(boolean families) {
+      this.families = families;
+    }
+
     private static final class ComplexesDomain {
       IAST variables;
 
@@ -740,11 +779,14 @@ public class MinMaxFunctions {
             IExpr n = ast.arg2();
             boolean evaled = false;
             if (!isFreeOfVariables(n)) {
-              // Case f(x)^g(x) -> requires f(x) > 0: 0^0 of x^x is Indeterminate
+              // Case f(x)^g(x): 0^0 of x^x is Indeterminate
               if (!isFreeOfVariables(x)) {
                 if (variables.argSize() == 1) {
-                  andConditions.append(F.Greater(x, F.C0));
-                  evaled = true;
+                  IExpr power = powerDomain(x, n, variables.arg1());
+                  if (power.isPresent()) {
+                    andConditions.append(power);
+                    evaled = true;
+                  }
                 }
               } else if (x.isNegativeResult()) {
                 // a power of a negative number
@@ -815,6 +857,103 @@ public class MinMaxFunctions {
           return andConditions;
         }
 
+        return F.NIL;
+      }
+
+      /**
+       * The domain of <code>base^n</code>, if both depend on <code>x</code>: where the base is
+       * positive, or <code>0</code> with a positive exponent, and the points with an integer
+       * exponent elsewhere. For <code>x^x</code> it is
+       * <code>(x&#8712;Integers&amp;&amp;x&lt;=-1)||x&gt;0</code>.
+       *
+       * @return {@link F#NIL} if a condition isn't solved by intervals of <code>x</code>
+       */
+      private @AllowNIL IExpr powerDomain(IExpr base, IExpr n, IExpr x) {
+        final IAST positiveBase = intervals(F.Greater(base, F.C0), x);
+        final IAST zeroBase = intervals(F.Equal(base, F.C0), x);
+        final IAST positiveExponent = intervals(F.Greater(n, F.C0), x);
+        final IAST largeExponent = intervals(F.GreaterEqual(n, F.C1), x);
+        if (positiveBase.isNIL() || zeroBase.isNIL() || positiveExponent.isNIL()
+            || largeExponent.isNIL()) {
+          return F.NIL;
+        }
+        final IAST reals = IntervalDataSym.reals();
+        final IAST always = IntervalDataSym.union(positiveBase,
+            IntervalDataSym.intersection(zeroBase, positiveExponent, engine), engine);
+        final IAST outside = IntervalDataSym.intervalDataComplement(reals, always, engine);
+        final IAST excluded = IntervalDataSym.intersection(zeroBase,
+            IntervalDataSym.intervalDataComplement(reals, largeExponent, engine), engine);
+        IAST integerPart = IntervalDataSym.intersection(outside,
+            IntervalDataSym.intervalDataComplement(reals, excluded, engine), engine);
+        final boolean everywhere = integerPart.equals(outside);
+        if (n.equals(x)) {
+          integerPart = withIntegerBounds(integerPart);
+        }
+        final IExpr alwaysCondition =
+            always.isAST0() ? S.False : IntervalDataSym.intervalToOr(always, x);
+        if (integerPart.isNIL() || alwaysCondition.isNIL()) {
+          return F.NIL;
+        }
+        if (integerPart.isAST0()) {
+          return alwaysCondition;
+        }
+        final IExpr integerExponent = F.Element(n, S.Integers);
+        return F.Or(everywhere ? integerExponent
+            : F.And(integerExponent, IntervalDataSym.intervalToOr(integerPart, x)),
+            alwaysCondition);
+      }
+
+      /** The intervals between the first and the last integer in each of the intervals. */
+      private @AllowNIL IAST withIntegerBounds(IAST intervals) {
+        IASTAppendable result = F.IntervalDataAlloc(intervals.argSize());
+        for (IExpr interval : intervals) {
+          final IAST list = (IAST) interval;
+          IExpr low = list.arg1();
+          IExpr high = list.arg4();
+          IExpr lowType = list.arg2();
+          IExpr highType = list.arg3();
+          if (!low.isNegativeInfinity()) {
+            low = engine.evaluate(lowType == S.Less ? F.Plus(F.Floor(low), F.C1) : F.Ceiling(low));
+            lowType = S.LessEqual;
+          }
+          if (!high.isInfinity()) {
+            high = engine
+                .evaluate(highType == S.Less ? F.Plus(F.Ceiling(high), F.CN1) : F.Floor(high));
+            highType = S.LessEqual;
+          }
+          final IExpr nonEmpty = engine.evaluate(F.LessEqual(low, high));
+          if (nonEmpty.isTrue()) {
+            result.append(F.List(low, lowType, highType, high));
+          } else if (!nonEmpty.isFalse()) {
+            return F.NIL;
+          }
+        }
+        return result;
+      }
+
+      /** The solutions of a relation of <code>x</code> as intervals with constant bounds. */
+      private @AllowNIL IAST intervals(IExpr relation, IExpr x) {
+        IExpr condition = engine.evaluate(relation);
+        for (int i = 0; i < 2; i++) {
+          if (condition.isTrue()) {
+            return IntervalDataSym.reals();
+          }
+          if (condition.isFalse()) {
+            return IntervalDataSym.emptySet();
+          }
+          final IExpr data = i == 0 && condition.isEqual() ? F.NIL
+              : IntervalDataSym.toIntervalData(condition, x, engine, false);
+          final IExpr interval = data.isPresent() ? engine.evaluate(data) : F.NIL;
+          if (interval.isIntervalData() && interval.isFree(x, true)) {
+            return (IAST) interval;
+          }
+          if (i == 0) {
+            condition = reducedCondition(condition, x, false);
+            if (condition.isNIL()) {
+              return F.NIL;
+            }
+          }
+        }
         return F.NIL;
       }
 
@@ -1099,11 +1238,15 @@ public class MinMaxFunctions {
             if (result.isPresent()) {
               result = engine.evaluate(result);
               if (variables.argSize() == 1
-                  && result.isFree(x -> x.isVariable() && !variables.contains(x), false)) {
+                  && result.isFree(x -> x.isVariable() && x != S.Integers
+                      && !variables.contains(x), false)) {
                 IExpr intervals = IntervalDataSym.normalizeExpr(result.makeAST(S.And),
                     variables.arg1(), engine);
                 if (intervals.isNIL()) {
-                  intervals = reducedCondition(result, variables.arg1());
+                  intervals = reducedCondition(result, variables.arg1(), families);
+                }
+                if (intervals.isNIL()) {
+                  intervals = withoutImpliedConditions(result, variables.arg1(), engine);
                 }
                 result = intervals.orElse(result);
               }
@@ -1133,28 +1276,95 @@ public class MinMaxFunctions {
      * The intervals of a condition such as <code>x-Sqrt(x)&gt;=0</code>, which needs its zeros:
      * <code>x==0||x&gt;=1</code>.
      *
+     * @param families accept intervals with an integer parameter
      * @return {@link F#NIL} if the condition isn't reduced to finitely many relations of
      *         <code>x</code> with constants
      */
-    private static @AllowNIL IExpr reducedCondition(IExpr condition, IExpr x) {
+    private static @AllowNIL IExpr reducedCondition(IExpr condition, IExpr x,
+        boolean families) {
       if (condition.isTrue() || condition.isFalse() || !condition.isFree(S.Element, true)) {
         return F.NIL;
       }
       IExpr reduced =
           TimeLimits.evaluateOrNil(F.Reduce(condition, x, S.Reals), REAL_ROOTS_MILLIS);
-      return reduced.isPresent() && isRelationsWithConstants(reduced, x) ? reduced : F.NIL;
+      return reduced.isPresent() && isRelationsWithConstants(reduced, x, families) ? reduced
+          : F.NIL;
     }
 
-    private static boolean isRelationsWithConstants(IExpr expr, IExpr x) {
-      if (expr.isTrue() || expr.isFalse()) {
+    /**
+     * Simplify a conjunction of intervals and of conditions with integer points. A part
+     * <code>n&#8712;Integers&amp;&amp;c</code> is dropped if <code>c</code> doesn't hold in the
+     * intervals, a condition which holds everywhere in them is dropped, and so are the intervals if
+     * they contain all parts of the condition: <code>x&gt;0&amp;&amp;((x&#8712;Integers&amp;&amp;
+     * x&lt;=-1)||x&gt;0)</code> is <code>x&gt;0</code>.
+     *
+     * @return {@link F#NIL} if there is nothing to simplify
+     */
+    private static @AllowNIL IExpr withoutImpliedConditions(IExpr condition, IExpr x,
+        EvalEngine engine) {
+      if (!condition.isAnd() || condition.isFree(S.Element, true)) {
+        return F.NIL;
+      }
+      final IAST and = (IAST) condition;
+      final IASTAppendable plain = F.AndAlloc(and.argSize());
+      final IASTAppendable others = F.AndAlloc(and.argSize());
+      and.forEach(arg -> (arg.isFree(S.Element, true) ? plain : others).append(arg));
+      if (plain.isAST0() || !others.forAll(arg -> arg.isOr())) {
+        return F.NIL;
+      }
+      final IAST window = IntervalDataSym.toIntervalData(plain, x, engine, false);
+      if (!window.isPresent() || !window.isIntervalData()) {
+        return F.NIL;
+      }
+      boolean inside = true;
+      final IASTAppendable result = F.AndAlloc(and.argSize());
+      for (IExpr other : others) {
+        final IASTAppendable parts = F.OrAlloc(other.argSize());
+        boolean implied = false;
+        for (IExpr part : (IAST) other) {
+          final IASTAppendable bounds = F.AndAlloc(2);
+          part.makeAST(S.And).forEach(c -> {
+            if (c.isFree(S.Element, true)) {
+              bounds.append(c);
+            }
+          });
+          final IAST set = bounds.isAST0() ? IntervalDataSym.reals()
+              : IntervalDataSym.toIntervalData(bounds, x, engine, false);
+          if (!set.isPresent() || !set.isIntervalData()) {
+            return F.NIL;
+          }
+          final IAST common = IntervalDataSym.intersection(set, window, engine);
+          if (common.isAST0()) {
+            continue;
+          }
+          if (common.equals(window) && part.isFree(S.Element, true)) {
+            implied = true;
+            break;
+          }
+          inside = inside && common.equals(set);
+          parts.append(part);
+        }
+        if (!implied) {
+          result.append(parts.isAST0() ? S.False : parts.oneIdentity1());
+        }
+      }
+      if (!inside || result.isAST0()) {
+        result.append(IntervalDataSym.intervalToOr(window, x));
+      }
+      return engine.evaluate(result.oneIdentity1());
+    }
+
+    private static boolean isRelationsWithConstants(IExpr expr, IExpr x, boolean families) {
+      if (expr.isTrue() || expr.isFalse()
+          || (families && expr.equals(F.Element(F.C(1), S.Integers)))) {
         return true;
       }
       if (expr.isAnd() || expr.isOr()) {
-        return ((IAST) expr).forAll(arg -> isRelationsWithConstants(arg, x));
+        return ((IAST) expr).forAll(arg -> isRelationsWithConstants(arg, x, families));
       }
       return (expr.isRelational() || expr.isEqual() || expr.isAST(S.Unequal))
           && ((IAST) expr).forAll(arg -> arg.equals(x) || arg.isFree(x))
-          && expr.isFree(arg -> arg.isAST(S.C, 2), false);
+          && (families || expr.isFree(arg -> arg.isAST(S.C, 2), false));
     }
 
     /** A conjunction with each of its conditions only once. */

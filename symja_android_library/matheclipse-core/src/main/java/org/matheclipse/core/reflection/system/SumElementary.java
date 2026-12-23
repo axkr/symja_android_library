@@ -7,6 +7,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -135,8 +136,11 @@ final class SumElementary {
   /** The sum of <code>Log(k+c)</code> over positive arguments is the logarithm of their product. */
   private static @AllowNIL IExpr logSum(IExpr term, ISymbol k, IExpr from, IExpr to,
       EvalEngine engine) {
-    if (!term.isLog() || !from.isInteger()) {
+    if (!term.isLog() || term.argSize() != 1 || !from.isInteger()) {
       return F.NIL;
+    }
+    if (!term.first().isPolynomial(k)) {
+      return logQuotientSum(term.first(), k, (IInteger) from, to, engine);
     }
     IExpr shift = engine.evaluate(F.Subtract(term.first(), k));
     if (!shift.isRational()) {
@@ -145,6 +149,33 @@ final class SumElementary {
     IExpr first = engine.evaluate(F.Plus(from, shift));
     return first.isPositive()
         ? engine.evaluate(F.Log(F.Pochhammer(first, termCount(from, to))))
+        : F.NIL;
+  }
+
+  /**
+   * The logarithms of a quotient of linear factors <code>k+c</code> which are positive from the
+   * first term on: the logarithm of the product, if that has a closed form.
+   */
+  private static @AllowNIL IExpr logQuotientSum(IExpr quotient, ISymbol k, IInteger from, IExpr to,
+      EvalEngine engine) {
+    final IExpr factored = engine.evaluate(F.Factor(quotient));
+    for (IExpr factor : factored.makeAST(S.Times)) {
+      final IExpr base = factor.isPower() && factor.exponent().isInteger() ? factor.base() : factor;
+      if (base.isFree(k, true)) {
+        if (!factor.isPositiveResult()) {
+          return F.NIL;
+        }
+        continue;
+      }
+      final IExpr slope = engine.evaluate(F.D(base, k));
+      if (!slope.isRational() || !slope.isPositive()
+          || !engine.evaluate(F.subst(base, k, from)).isPositive()) {
+        return F.NIL;
+      }
+    }
+    final IExpr product = engine.evaluate(F.Product(factored, F.list(k, from, to)));
+    return product.isFree(S.Product, true) && product.isFree(k, true)
+        ? engine.evaluate(F.Log(product))
         : F.NIL;
   }
 

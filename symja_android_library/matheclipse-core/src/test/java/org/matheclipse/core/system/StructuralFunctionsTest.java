@@ -137,4 +137,38 @@ public class StructuralFunctionsTest extends ExprEvaluatorTestCase {
     check("PDF(NegativeBinomialDistribution(400, 0.01), 39000)", //
         "0.000194369");
   }
+
+  @Test
+  public void testMeanOfDates() {
+    check("Mean({DateObject({2021,3,1}),DateObject({2021,3,8}),DateObject({2021,3,3})})", //
+        "DateObject({2021,3,4},Day)");
+    check("Mean({DateObject({2018}),DateObject({2021})})", //
+        "DateObject({2019},Year)");
+    check("Median({DateObject({2021,3,1}),DateObject({2021,3,8})})", //
+        "DateObject({2021,3,4},Day)");
+  }
+
+  @Test
+  public void testTransposeAssociation() {
+    check("Transpose(<|p->1,q->2|>,1)", //
+        "<|p->1,q->2|>");
+    check("Transpose(<|p-><||>,q-><||>|>)", //
+        "<||>");
+  }
+
+  @Test
+  public void testDigitsOfBinaryValue() {
+    check("RealDigits(N(Pi,20))", //
+        "{{3,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4},1}");
+    check("RealDigits(N(2/3,20))", //
+        "{{6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,7},0}");
+    check("RealDigits(N(1/7,25))", //
+        "{{1,4,2,8,5,7,1,4,2,8,5,7,1,4,2,8,5,7,1,4,2,8,5,7,1},0}");
+    check("RealDigits(9.1`20)", //
+        "{{9,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},1}");
+    check("RealDigits(N(1/8,20))", //
+        "{{1,2,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},0}");
+    check("DigitCount(N(Pi,20))", //
+        "{2,2,4,2,3,1,1,2,3,0}");
+  }
 }

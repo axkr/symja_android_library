@@ -91,6 +91,45 @@ public class ApfloatRounding
         return (real == z.real() && imag == z.imag() ? z : new Apcomplex(real, imag));
     }
 
+    /**
+     * The value whose decimal digits are cut off after its precision <code>p</code>: the number
+     * rounded to the binary digits which hold <code>p</code> decimal digits, plus a quarter of the
+     * last decimal place, so that a rounding down of the binary digits doesn't change the last
+     * decimal digit of a value next to it.
+     *
+     * @param x The number, not negative.
+     *
+     * @return <code>x</code> itself if it is zero, if its precision is infinite, or if its decimal
+     *         digits end before the precision.
+     */
+
+    public static Apfloat binaryDigits(Apfloat x)
+    {
+        final long precision = x.precision();
+        if (x.signum() == 0 || precision == Apfloat.INFINITE || x.size() < precision || x.radix() != 10)
+        {
+            return x;
+        }
+        final long bits = (long) Math.ceil(precision * LOG2_10) + 1;
+        final long working = precision + 15;
+        final Apfloat exact = x.precision(working),
+                two = new Apfloat(2, working);
+        // 2^(exponent-1) <= x < 2^exponent
+        long exponent = (long) Math.floor((exact.scale() - 1) * LOG2_10);
+        Apfloat power = ApfloatMath.pow(two, exponent);
+        while (power.compareTo(exact) <= 0)
+        {
+            power = power.multiply(two);
+            exponent++;
+        }
+        final Apfloat unit = ApfloatMath.pow(two, exponent - bits),
+                rounded = ApfloatMath.roundToInteger(exact.divide(unit), RoundingMode.HALF_EVEN).multiply(unit),
+                quarter = ApfloatMath.scale(new Apfloat("0.25", working), exact.scale() - precision);
+        return rounded.add(quarter).precision(precision);
+    }
+
+    private static final double LOG2_10 = Math.log(10.0) / Math.log(2.0);
+
     /** The largest relative error of a number rounded to 53 bits. */
     private static final double HALF_MACHINE_EPSILON = 0x1.0p-53;
 

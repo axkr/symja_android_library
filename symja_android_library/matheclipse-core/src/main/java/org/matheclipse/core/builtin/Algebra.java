@@ -6948,7 +6948,7 @@ public class Algebra {
             return rational.get()[0];
           }
         }
-        if (arg2.isZero() || notPolynomialMessage(ast, arg1, arg2, engine)) {
+        if (arg2.isZero() || notPolynomialDivision(ast, arg1, arg2, engine)) {
           return F.NIL;
         }
         IExpr option = options[MODULUS_OPTION];
@@ -7320,6 +7320,27 @@ public class Algebra {
     }
 
     /**
+     * Print the &quot;poly&quot; message for the first of <code>p, q</code> which isn't a polynomial
+     * or has the variable in an exponent.
+     *
+     * @return <code>true</code> if a message was printed
+     */
+    static boolean notPolynomialDivision(IAST ast, IExpr p, IExpr q, EvalEngine engine) {
+      if (notPolynomialMessage(ast, p, q, engine)) {
+        return true;
+      }
+      final IExpr x = ast.arg3();
+      for (IExpr polynomial : F.list(p, q)) {
+        if (polynomial.has(e -> e.isPower() && !e.exponent().isFree(x), false)) {
+          // `1` is not a polynomial.
+          Errors.printMessage(ast.topHead(), "poly", F.list(polynomial), engine);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
      * The variable argument <code>ast.arg3()</code> of the polynomial division functions.
      *
      * @return {@link F#NIL} (with a message) if <code>ast.arg3()</code> is neither an AST nor a
@@ -7359,7 +7380,7 @@ public class Algebra {
           return result;
         }
       }
-      if (notPolynomialMessage(ast, arg1, arg2, engine)) {
+      if (notPolynomialDivision(ast, arg1, arg2, engine)) {
         return F.NIL;
       }
       Optional<IExpr[]> modular =
@@ -7535,7 +7556,7 @@ public class Algebra {
           return rational.get()[1];
         }
       }
-      if (arg2.isZero() || notPolynomialMessage(ast, arg1, arg2, engine)) {
+      if (arg2.isZero() || notPolynomialDivision(ast, arg1, arg2, engine)) {
         return F.NIL;
       }
       try {

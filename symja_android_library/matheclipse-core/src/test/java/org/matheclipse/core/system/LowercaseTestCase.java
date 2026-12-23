@@ -20174,7 +20174,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("Reduce(-Infinity<y&&y^2==-4,y)", //
         "False");
     check("Reduce(y+Sqrt(c)<Infinity,y,Reals)", //
-        "Sqrt(c)+y<Infinity");
+        "True");
   }
 
   /** Each factor of an underdetermined product gives its own family of solutions. */
@@ -25469,19 +25469,19 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
   }
 
   /**
-   * A power whose base and exponent both depend on the variable needs a positive base:
-   * <code>0^0</code> of <code>x^x</code> is <code>Indeterminate</code> (issue #1603).
+   * A power whose base and exponent both depend on the variable needs a positive base or an integer
+   * exponent: <code>0^0</code> of <code>x^x</code> is <code>Indeterminate</code> (issue #1603).
    */
   @Test
   public void testFunctionDomainVariableExponent() {
     check("FunctionDomain(x^x, x)", //
-        "x>0");
+        "(x∈Integers&&x<=-1)||x>0");
     check("FunctionDomain(x^(2*x), x)", //
-        "x>0");
+        "(2*x∈Integers&&x<0)||x>0");
     check("FunctionDomain((x-1)^x, x)", //
-        "x>1");
+        "x∈Integers||x>=1");
     check("FunctionDomain(x^Sin(x), x)", //
-        "x>0");
+        "(Sin(x)∈Integers&&x!=0)||(Sin(x)∈Integers&&Sin(x)>=1)||(x>=0&&Sin(x)>0)||x>0");
     check("FunctionDomain(x^y, {x,y})", //
         "(y∈Integers&&x!=0)||(y∈Integers&&y>=1)||(x>=0&&y>0)||x>0");
     check("FunctionDomain(Sqrt(x)+x^x, x)", //

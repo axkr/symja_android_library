@@ -1107,9 +1107,9 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "x>0&&x<2*Pi");
     check("Reduce(x^2 < 1 && Sin(x) > 0, x)", //
         "x>0&&x<1");
-    // a pole is a sign change which isn't a zero, so a pole bearing head isn't decided this way
+    // a pole is a sign change which isn't a zero, and no solution
     check("Reduce(Tan(x) > 1 && 0 < x < 2*Pi, x)", //
-        "x>0&&x<2*Pi&&Tan(x)>1");
+        "(x>Pi/4&&x<Pi/2)||(x>5/4*Pi&&x<3/2*Pi)");
   }
 
   /** An inequality whose two sides never meet is decided by the range of the function. */
@@ -2115,11 +2115,11 @@ public class ReduceTest extends ExprEvaluatorTestCase {
         "x==1&&y==1");
     // x==0 is no point of the domain of E^(1/x)
     check("Reduce(E^(1/x) > -1, x, Reals)", //
-        "E^(1/x)>-1");
+        "x<0||x>0");
     check("Reduce(ArcTan(Sqrt(x)) < 2, x, Reals)", //
-        "ArcTan(Sqrt(x))<2");
+        "x>=0");
     check("Reduce(x*E^(1/x) == 0, x, Reals)", //
-        "E^(1/x)*x==0");
+        "False");
     // x is real, the argument of Abs is not
     check("Reduce(Abs(x - 2*I) <= 3 && x > 0, x)", //
         "Reduce(Abs(-I*2+x)<=3&&x>0,x)");

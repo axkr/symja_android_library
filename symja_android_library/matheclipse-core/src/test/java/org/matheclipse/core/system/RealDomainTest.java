@@ -135,4 +135,78 @@ public class RealDomainTest extends ExprEvaluatorTestCase {
     check("CountRoots(E^x-3*x, {x,0,3})", //
         "2");
   }
+
+  @Test
+  public void testPowerOfTwoFunctions() {
+    check("FunctionDomain(x^x,x)", //
+        "(x∈Integers&&x<=-1)||x>0");
+    check("FunctionDomain((x-2)^x,x)", //
+        "x∈Integers||x>=2");
+    check("FunctionDomain((x^2-2)^x,x)", //
+        "(x∈Integers&&x>=-1&&x<=1)||x<-Sqrt(2)||x>=Sqrt(2)");
+    check("FunctionDomain(x^x*Log(x+4),x)", //
+        "((x∈Integers&&x<=-1)||x>0)&&x>-4");
+    check("FunctionDomain(x^x+Sqrt(x-3),x)", //
+        "x>=3");
+    check("FunctionDomain((x^2+1)^x,x)", //
+        "True");
+    check("Maximize(x^(1/x),x)", //
+        "{E^(1/E),{x->E}}");
+    check("Minimize(x^x,x)", //
+        "{E^(-1/E),{x->1/E}}");
+  }
+
+  @Test
+  public void testPeriodicFamilies() {
+    check("FunctionDomain(Log(Cos(x)-1/2),x)", //
+        "C(1)∈Integers&&x>-Pi/3+2*Pi*C(1)&&x<Pi/3+2*Pi*C(1)");
+    check("Reduce(Tan(x)>1,x,Reals)", //
+        "C(1)∈Integers&&x>Pi/4+Pi*C(1)&&x<Pi/2+Pi*C(1)");
+    check("Reduce(Tan(x)<3&&0<x<Pi,x,Reals)", //
+        "(x>0&&x<ArcTan(3))||(x>Pi/2&&x<Pi)");
+    check("Reduce(Sec(x)>2&&0<x<2*Pi,x,Reals)", //
+        "(x>Pi/3&&x<Pi/2)||(x>3/2*Pi&&x<5/3*Pi)");
+    check("Reduce(Cot(2*x)>=1&&0<=x<=2,x,Reals)", //
+        "(x>0&&x<=Pi/8)||(x>Pi/2&&x<=5/8*Pi)");
+    check("NSolve(Sin(x)==1/5,x,Reals)", //
+        "{{x->ConditionalExpression(2.94023+6.28319*C(1),C(1)∈Integers)},{x->ConditionalExpression(0.201358+6.28319*C(\n1),C(1)∈Integers)}}");
+    check("NSolve(Cos(2*x)==0.4,x,Reals)", //
+        "{{x->ConditionalExpression(-0.57964+3.14159*C(1),C(1)∈Integers)},{x->ConditionalExpression(0.57964+3.14159*C(\n1),C(1)∈Integers)}}");
+    check("NSolve(Cos(x)==3,x,Reals)", //
+        "{}");
+  }
+
+  @Test
+  public void testChainsOfFunctions() {
+    check("Reduce(1/Log(x)>3,x,Reals)", //
+        "x>1&&x<E^(1/3)");
+    check("Reduce(E^(1/x)>5,x,Reals)", //
+        "x>0&&x<1/Log(5)");
+    check("Reduce(E^(1/x)==5,x,Reals)", //
+        "x==1/Log(5)");
+    check("Reduce(1/(E^x-3)<1,x,Reals)", //
+        "x<Log(3)||x>Log(4)");
+    check("Reduce(E^Sech(x)<1,x,Reals)", //
+        "False");
+    check("Reduce(1/Sqrt(1/x+2)<=3,x,Reals)", //
+        "x<=-9/17||x>0");
+  }
+
+  @Test
+  public void testSignsOfProducts() {
+    check("Reduce(Sqrt(x-1)/(x-4)>0,x,Reals)", //
+        "x>4");
+    check("Reduce(Sqrt(x-1)/(x-4)>=0,x,Reals)", //
+        "x==1||x>4");
+    check("Reduce(Sqrt(x-1)/(x-4)==0,x,Reals)", //
+        "x==1");
+    check("Reduce(Log(x)/(x-4)<0,x,Reals)", //
+        "x>1&&x<4");
+    check("Reduce((x-3)*Sqrt(x-2)*Sqrt(4-x)<0,x,Reals)", //
+        "x>2&&x<3");
+    check("Reduce(y+Sqrt(c)<Infinity,y,Reals)", //
+        "True");
+    check("Reduce(y/c<Infinity,y,Reals)", //
+        "y/c<Infinity");
+  }
 }

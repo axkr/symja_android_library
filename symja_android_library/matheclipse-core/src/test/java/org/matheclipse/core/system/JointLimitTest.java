@@ -55,4 +55,14 @@ public class JointLimitTest extends ExprEvaluatorTestCase {
     check("DiscreteLimit((-1)^n, n->Infinity)", //
         "Indeterminate");
   }
+
+  @Test
+  public void testPowersOfRootsOfUnity() {
+    check("DiscreteLimit((-1)^(4*n)+1/n, n->Infinity)", //
+        "1");
+    check("DiscreteLimit(I^(4*n+3)+1/n, n->Infinity)", //
+        "-I");
+    check("DiscreteLimit((-1)^(3*n)/n, n->Infinity)", //
+        "0");
+  }
 }
