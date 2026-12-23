@@ -22,7 +22,7 @@ public class HurwitzLerchPhiRules {
       C1, true),
     // HurwitzLerchPhi(z_,s_,1):=PolyLog(s,z)/z
     ISetDelayed(HurwitzLerchPhi(z_,s_,C1),
-      Times(Power(z,CN1),PolyLog(s,z))),
+      Times(PolyLog(s,z),Power(z,CN1))),
     // HurwitzLerchPhi(z_,0,a_):=1/(1-z)
     ISetDelayed(HurwitzLerchPhi(z_,C0,a_),
       Power(Subtract(C1,z),CN1)),
@@ -31,13 +31,13 @@ public class HurwitzLerchPhiRules {
       Power(a,Negate(s))),
     // HurwitzLerchPhi(z_,1,1):=-Log(1-z)/z
     ISetDelayed(HurwitzLerchPhi(z_,C1,C1),
-      Times(CN1,Power(z,CN1),Log(Subtract(C1,z)))),
+      Times(CN1,Log(Subtract(C1,z)),Power(z,CN1))),
     // HurwitzLerchPhi(-1,s_,1):=(1-2^(1-s))*Zeta(s)/;s!=1
     ISetDelayed(HurwitzLerchPhi(CN1,s_,C1),
       Condition(Times(Subtract(C1,Power(C2,Subtract(C1,s))),Zeta(s)),Unequal(s,C1))),
     // HurwitzLerchPhi(-1,s_,a_):=HurwitzZeta(s,a/2)/2^s-HurwitzZeta(s,1/2*(1+a))/2^s/;s=!=1
     ISetDelayed(HurwitzLerchPhi(CN1,s_,a_),
-      Condition(Plus(Times(Power(Power(C2,s),CN1),HurwitzZeta(s,Times(C1D2,a))),Times(CN1,Power(Power(C2,s),CN1),HurwitzZeta(s,Times(C1D2,Plus(C1,a))))),UnsameQ(s,C1))),
+      Condition(Plus(Times(HurwitzZeta(s,Times(C1D2,a)),Power(Power(C2,s),CN1)),Times(CN1,HurwitzZeta(s,Times(C1D2,Plus(C1,a))),Power(Power(C2,s),CN1))),UnsameQ(s,C1))),
     // HurwitzLerchPhi(0,1,a_):=1/a
     ISetDelayed(HurwitzLerchPhi(C0,C1,a_),
       Power(a,CN1))

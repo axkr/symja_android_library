@@ -7,6 +7,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IRational;
 
 /**
  * The coefficients of a polynomial of total degree <code>2</code> in a list of variables
@@ -224,6 +225,10 @@ public final class QuadraticForm {
    * @return {@link #POSITIVE_DEFINITE}, {@link #POSITIVE_SEMIDEFINITE} or {@link #UNDETERMINED}
    */
   public int sign(EvalEngine engine) {
+    IRational[][] rationalMatrix = rationalBorderedMatrix();
+    if (rationalMatrix != null) {
+      return definiteness(rationalMatrix);
+    }
     IAST borderedMatrix = borderedMatrix();
     if (S.PositiveDefiniteMatrixQ.ofQ(engine, borderedMatrix)) {
       return POSITIVE_DEFINITE;
@@ -232,6 +237,62 @@ public final class QuadraticForm {
       return POSITIVE_SEMIDEFINITE;
     }
     return UNDETERMINED;
+  }
+
+  /**
+   * The bordered matrix <code>M</code>, or <code>null</code> if a coefficient is no rational number.
+   */
+  private IRational[][] rationalBorderedMatrix() {
+    final int n = size();
+    final IRational[][] result = new IRational[n + 1][n + 1];
+    for (int i = 0; i <= n; i++) {
+      for (int j = 0; j <= i; j++) {
+        IExpr entry = i < n ? matrix[i][j] : j < n ? linear[j] : constant;
+        if (!entry.isRational()) {
+          return null;
+        }
+        IRational rational = (IRational) entry;
+        result[i][j] = i == n && j < n ? rational.multiply(F.C1D2) : rational;
+        result[j][i] = result[i][j];
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The definiteness of a symmetric rational matrix by symmetric elimination: the pivots of a
+   * positive definite matrix are positive, and a pivot <code>0</code> of a positive semidefinite
+   * matrix has only zeros in its row.
+   *
+   * @param m the matrix, which is overwritten
+   */
+  private static int definiteness(IRational[][] m) {
+    int sign = POSITIVE_DEFINITE;
+    for (int k = 0; k < m.length; k++) {
+      IRational pivot = m[k][k];
+      if (pivot.isNegative()) {
+        return UNDETERMINED;
+      }
+      if (pivot.isZero()) {
+        for (int j = k + 1; j < m.length; j++) {
+          if (!m[k][j].isZero()) {
+            return UNDETERMINED;
+          }
+        }
+        sign = POSITIVE_SEMIDEFINITE;
+        continue;
+      }
+      for (int i = k + 1; i < m.length; i++) {
+        if (m[i][k].isZero()) {
+          continue;
+        }
+        IRational factor = m[i][k].divideBy(pivot);
+        for (int j = k + 1; j < m.length; j++) {
+          m[i][j] = m[i][j].subtract(factor.multiply(m[k][j]));
+        }
+      }
+    }
+    return sign;
   }
 
   /** The number of variables of the quadratic form. */

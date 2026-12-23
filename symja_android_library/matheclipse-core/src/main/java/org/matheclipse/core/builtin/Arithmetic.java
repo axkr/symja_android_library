@@ -6431,7 +6431,9 @@ public final class Arithmetic {
       IASTAppendable simplifiedTimesArgs = baseTimes.copyHead();
       baseTimes.forEach(x -> {
         if (x.isRealResult()) {
-          if (x.isMinusOne()) {
+          if (x.isMinusOne()
+              || !(x.isNegativeResult() || x.isNonNegativeResult())) {
+            // (x*y)^e is x^e*y^e for a nonnegative x only: the sign of a real x has to be known
             restAST.append(x);
           } else {
             if (x.isNegativeResult()) {
@@ -6452,6 +6454,10 @@ public final class Arithmetic {
         }
       });
       IExpr temp = EvalEngine.get().evaluate(restAST);
+      if (simplifiedTimesArgs.size() == 1 && temp.isPositiveResult()) {
+        // Times() joins the powers of two positive factors again
+        return F.NIL;
+      }
       if (simplifiedTimesArgs.size() > 1 || (filterAST.size() > 1 && !temp.isNumber())) {
         if (filterAST.size() > 1) {
           simplifiedTimesArgs.append(Power(filterAST, exponent));

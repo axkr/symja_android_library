@@ -40,9 +40,9 @@ public class LerchPhiRules {
       Times(CC(1L,1L,1L,1L),PolyLog(C2,CC(1L,2L,-1L,2L))), true),
     // LerchPhi(z_,s_,i_Integer):=Module({n=-i},z^n*PolyLog(s,z)+Sum(z^(n-k)/k^s,{k,1,n}))/;i<0
     ISetDelayed(LerchPhi(z_,s_,$p(i, Integer)),
-      Condition(Module(list(Set(n,Negate(i))),Plus(Times(Power(z,n),PolyLog(s,z)),Sum(Times(Power(Power(k,s),CN1),Power(z,Subtract(n,k))),list(k,C1,n)))),Less(i,C0))),
+      Condition(Module(list(Set(n,Negate(i))),Plus(Times(Power(z,n),PolyLog(s,z)),Sum(Times(Power(z,Subtract(n,k)),Power(Power(k,s),CN1)),list(k,C1,n)))),Less(i,C0))),
     // LerchPhi(z_,s_,n_Integer):=(PolyLog(s,z)-Sum(z^k/k^s,{k,1,n-1}))/z^n/;n>0
     ISetDelayed(LerchPhi(z_,s_,$p(n, Integer)),
-      Condition(Times(Power(Power(z,n),CN1),Subtract(PolyLog(s,z),Sum(Times(Power(Power(k,s),CN1),Power(z,k)),list(k,C1,Plus(n,CN1))))),Greater(n,C0)))
+      Condition(Times(Subtract(PolyLog(s,z),Sum(Times(Power(z,k),Power(Power(k,s),CN1)),list(k,C1,Plus(n,CN1)))),Power(Power(z,n),CN1)),Greater(n,C0)))
   );
 }

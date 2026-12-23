@@ -374,13 +374,21 @@ public class TrigSimplifyFu extends AbstractFunctionEvaluator {
   }
 
   /**
-   * Evaluate the expression. if the expression is an IAST factor and then expand the expression.
+   * The largest leaf count of an expression which {@link #tr0(IExpr)} factors. The rewriting steps
+   * turn products of tangents of sums or multiple angles into expressions of several hundred
+   * leaves, whose factorization takes seconds and doesn't get below the size of the input again.
+   */
+  private static final int MAX_FACTOR_LEAFCOUNT = 150;
+
+  /**
+   * Evaluate the expression. If the expression is an {@link IAST}, factor and then expand the
+   * expression.
    *
    * @param expr
    * @return
    */
   private static IExpr tr0(IExpr expr) {
-    if (expr.isAST()) {
+    if (expr.isAST() && expr.leafCount() <= MAX_FACTOR_LEAFCOUNT) {
       IExpr factor = AlgebraUtil.factor(expr, EvalEngine.get());
       return F.eval(F.Expand(factor));
     }

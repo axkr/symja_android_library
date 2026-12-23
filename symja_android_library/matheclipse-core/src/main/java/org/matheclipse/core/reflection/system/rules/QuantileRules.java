@@ -25,7 +25,7 @@ public class QuantileRules {
       Function(ConditionalExpression(Piecewise(list(list(Plus(a,Times(b,Tan(Times(Plus(CN1D2,Slot1),Pi)))),Less(C0,Slot1,C1)),list(Negate(oo),LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
     // Quantile(ErlangDistribution(k_,l_)):=ConditionalExpression(Piecewise({{InverseGammaRegularized(k,0,#1)/l,0<#1<1},{0,#1<=0}},Infinity),0<=#1<=1)&
     ISetDelayed(Quantile(ErlangDistribution(k_,l_)),
-      Function(ConditionalExpression(Piecewise(list(list(Times(Power(l,CN1),InverseGammaRegularized(k,C0,Slot1)),Less(C0,Slot1,C1)),list(C0,LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
+      Function(ConditionalExpression(Piecewise(list(list(Times(InverseGammaRegularized(k,C0,Slot1),Power(l,CN1)),Less(C0,Slot1,C1)),list(C0,LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
     // Quantile(ExponentialDistribution(n_)):=ConditionalExpression(Piecewise({{-Log(1-#1)/n,#1<1}},Infinity),0<=#1<=1)&
     ISetDelayed(Quantile(ExponentialDistribution(n_)),
       Function(ConditionalExpression(Piecewise(list(list(Times(CN1,Power(n,CN1),Log(Subtract(C1,Slot1))),Less(Slot1,C1))),oo),LessEqual(C0,Slot1,C1)))),
@@ -38,8 +38,8 @@ public class QuantileRules {
     // Quantile(GammaDistribution(a_,b_,g_,d_)):=ConditionalExpression(Piecewise({{d+b*InverseGammaRegularized(a,0,#1)^(1/g),0<#1<1},{d,#1<=0}},Infinity),0<=#1<=1)&
     ISetDelayed(Quantile(GammaDistribution(a_,b_,g_,d_)),
       Function(ConditionalExpression(Piecewise(list(list(Plus(d,Times(b,Power(InverseGammaRegularized(a,C0,Slot1),Power(g,CN1)))),Less(C0,Slot1,C1)),list(d,LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
-    // Quantile(GumbelDistribution())=ConditionalExpression(Piecewise({{Log(-Log(1-#1)),0<#1<1},{-Infinity,#1<=0}},Infinity),0<=#1<=1)&
-    ISet(Quantile(GumbelDistribution()),
+    // Quantile(GumbelDistribution(0,1))=ConditionalExpression(Piecewise({{Log(-Log(1-#1)),0<#1<1},{-Infinity,#1<=0}},Infinity),0<=#1<=1)&
+    ISet(Quantile(GumbelDistribution(C0,C1)),
       Function(ConditionalExpression(Piecewise(list(list(Log(Negate(Log(Subtract(C1,Slot1)))),Less(C0,Slot1,C1)),list(Negate(oo),LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1))), true),
     // Quantile(GumbelDistribution(a_,b_)):=ConditionalExpression(Piecewise({{a+b*Log(-Log(1-#1)),0<#1<1},{-Infinity,#1<=0}},Infinity),0<=#1<=1)&
     ISetDelayed(Quantile(GumbelDistribution(a_,b_)),
@@ -49,7 +49,7 @@ public class QuantileRules {
       Function(ConditionalExpression(Piecewise(list(list(Exp(Plus(m,Times(CN1,CSqrt2,d,InverseErfc(Times(C2,Slot1))))),Less(C0,Slot1,C1)),list(C0,LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
     // Quantile(NakagamiDistribution(m_,w_)):=ConditionalExpression(Piecewise({{Sqrt((w*InverseGammaRegularized(m,0,#1))/m),0<#1<1},{0,#1<=0}},Infinity),0<=#1<=1)&
     ISetDelayed(Quantile(NakagamiDistribution(m_,w_)),
-      Function(ConditionalExpression(Piecewise(list(list(Sqrt(Times(Power(m,CN1),w,InverseGammaRegularized(m,C0,Slot1))),Less(C0,Slot1,C1)),list(C0,LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
+      Function(ConditionalExpression(Piecewise(list(list(Sqrt(Times(w,InverseGammaRegularized(m,C0,Slot1),Power(m,CN1))),Less(C0,Slot1,C1)),list(C0,LessEqual(Slot1,C0))),oo),LessEqual(C0,Slot1,C1)))),
     // Quantile(NormalDistribution(m_,s_)):=ConditionalExpression(m-Sqrt(2)*s*InverseErfc(2*#1),0<=#1<=1)&
     ISetDelayed(Quantile(NormalDistribution(m_,s_)),
       Function(ConditionalExpression(Plus(m,Times(CN1,CSqrt2,s,InverseErfc(Times(C2,Slot1)))),LessEqual(C0,Slot1,C1)))),

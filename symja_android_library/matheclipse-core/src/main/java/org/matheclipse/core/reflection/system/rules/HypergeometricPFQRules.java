@@ -28,21 +28,21 @@ public class HypergeometricPFQRules {
       HypergeometricPFQ(list(a),list(c),z)),
     // HypergeometricPFQ({1/2,b_},{3/2,c_},z_):=b/(2*b-1)*(Sqrt(Pi/z)*Erfi(Sqrt(z))-(Gamma(b)-Gamma(b,-z))/(-z)^b)/;PossibleZeroQ(b+1-c)&&!PossibleZeroQ(2*b-1)
     ISetDelayed(HypergeometricPFQ(list(C1D2,b_),list(C3D2,c_),z_),
-      Condition(Times(Power(Plus(Times(C2,b),CN1),CN1),b,Plus(Times(Sqrt(Times(Pi,Power(z,CN1))),Erfi(Sqrt(z))),Times(CN1,Power(Power(Negate(z),b),CN1),Subtract(Gamma(b),Gamma(b,Negate(z)))))),And(PossibleZeroQ(Plus(b,C1,Negate(c))),Not(PossibleZeroQ(Plus(Times(C2,b),CN1)))))),
+      Condition(Times(b,Power(Plus(Times(C2,b),CN1),CN1),Plus(Times(Sqrt(Times(Pi,Power(z,CN1))),Erfi(Sqrt(z))),Times(CN1,Subtract(Gamma(b),Gamma(b,Negate(z))),Power(Power(Negate(z),b),CN1)))),And(PossibleZeroQ(Plus(b,C1,Negate(c))),Not(PossibleZeroQ(Plus(Times(C2,b),CN1)))))),
     // HypergeometricPFQ({1,1},{2,2},z_):=-(EulerGamma+Gamma(0,-z)+Log(-z))/z/;!PossibleZeroQ(z)
     ISetDelayed(HypergeometricPFQ(list(C1,C1),list(C2,C2),z_),
-      Condition(Times(CN1,Power(z,CN1),Plus(EulerGamma,Gamma(C0,Negate(z)),Log(Negate(z)))),Not(PossibleZeroQ(z)))),
+      Condition(Times(CN1,Plus(EulerGamma,Gamma(C0,Negate(z)),Log(Negate(z))),Power(z,CN1)),Not(PossibleZeroQ(z)))),
     // HypergeometricPFQ({1,1},{1/2,1},z_):=1+E^z*Sqrt(Pi)*Sqrt(z)*Erf(Sqrt(z))
     ISetDelayed(HypergeometricPFQ(list(C1,C1),list(C1D2,C1),z_),
       Plus(C1,Times(Exp(z),CSqrtPi,Sqrt(z),Erf(Sqrt(z))))),
     // HypergeometricPFQ({1/2},{3/2,3/2},z_):=SinhIntegral(2*Sqrt(z))/(2*Sqrt(z))
     ISetDelayed(HypergeometricPFQ(list(C1D2),list(C3D2,C3D2),z_),
-      Times(Power(Times(C2,Sqrt(z)),CN1),SinhIntegral(Times(C2,Sqrt(z))))),
+      Times(SinhIntegral(Times(C2,Sqrt(z))),Power(Times(C2,Sqrt(z)),CN1))),
     // HypergeometricPFQ({1,1},{2,2,3/2},z_):=(-EulerGamma+CoshIntegral(2*Sqrt(z))-Log(2*Sqrt(z)))/z
     ISetDelayed(HypergeometricPFQ(list(C1,C1),list(C2,C2,C3D2),z_),
-      Times(Power(z,CN1),Plus(Negate(EulerGamma),CoshIntegral(Times(C2,Sqrt(z))),Negate(Log(Times(C2,Sqrt(z))))))),
+      Times(Plus(Negate(EulerGamma),CoshIntegral(Times(C2,Sqrt(z))),Negate(Log(Times(C2,Sqrt(z))))),Power(z,CN1))),
     // HypergeometricPFQ({1,1,1},{2,2},z_):=PolyLog(2,z)/z
     ISetDelayed(HypergeometricPFQ(list(C1,C1,C1),list(C2,C2),z_),
-      Times(Power(z,CN1),PolyLog(C2,z)))
+      Times(PolyLog(C2,z),Power(z,CN1)))
   );
 }

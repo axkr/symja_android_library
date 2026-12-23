@@ -131,9 +131,9 @@ public class DerivativeRules {
     // Derivative(1)[ExpIntegralEi]=E^#1/#1&
     ISet($(CDerivative1,ExpIntegralEi),
       Function(Times(Exp(Slot1),Power(Slot1,CN1))), true),
-    // Derivative(1,0)[ExpIntegralE]=-#2^(-1+#1)*MeijerG({{},{1,1}},{{0,0,1-#1},{}},#2)&
+    // Derivative(1,0)[ExpIntegralE]=-1/#2^(1-#1)*MeijerG({{},{1,1}},{{0,0,1-#1},{}},#2)&
     ISet($(Derivative(C1,C0),ExpIntegralE),
-      Function(Times(CN1,Power(Slot2,Plus(CN1,Slot1)),MeijerG(list(CEmptyList,list(C1,C1)),list(list(C0,C0,Subtract(C1,Slot1)),CEmptyList),Slot2))), true),
+      Function(Times(CN1,Power(Slot2,Plus(CN1,Slot1)),MeijerG(list(List(),list(C1,C1)),list(list(C0,C0,Subtract(C1,Slot1)),List()),Slot2))), true),
     // Derivative(0,1)[ExpIntegralE]=-ExpIntegralE(-1+#1,#2)&
     ISet($(Derivative(C0,C1),ExpIntegralE),
       Function(Negate(ExpIntegralE(Plus(CN1,Slot1),Slot2))), true),
@@ -199,16 +199,16 @@ public class DerivativeRules {
       Function(Sec(Slot1)), true),
     // Derivative(1)[KelvinBei]=(2*KelvinBei(1,#1)-2*KelvinBer(1,#1))/(2*Sqrt(2))&
     ISet($(CDerivative1,KelvinBei),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Times(C2,KelvinBei(C1,Slot1)),Times(CN2,KelvinBer(C1,Slot1))))), true),
+      Function(Times(Plus(Times(C2,KelvinBei(C1,Slot1)),Times(CN2,KelvinBer(C1,Slot1))),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(1)[KelvinBer]=(2*KelvinBei(1,#1)+2*KelvinBer(1,#1))/(2*Sqrt(2))&
     ISet($(CDerivative1,KelvinBer),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Times(C2,KelvinBei(C1,Slot1)),Times(C2,KelvinBer(C1,Slot1))))), true),
+      Function(Times(Plus(Times(C2,KelvinBei(C1,Slot1)),Times(C2,KelvinBer(C1,Slot1))),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(1)[KelvinKei]=(2*KelvinKei(1,#1)-2*KelvinKer(1,#1))/(2*Sqrt(2))&
     ISet($(CDerivative1,KelvinKei),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Times(C2,KelvinKei(C1,Slot1)),Times(CN2,KelvinKer(C1,Slot1))))), true),
+      Function(Times(Plus(Times(C2,KelvinKei(C1,Slot1)),Times(CN2,KelvinKer(C1,Slot1))),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(1)[KelvinKer]=(2*KelvinKei(1,#1)+2*KelvinKer(1,#1))/(2*Sqrt(2))&
     ISet($(CDerivative1,KelvinKer),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Times(C2,KelvinKei(C1,Slot1)),Times(C2,KelvinKer(C1,Slot1))))), true),
+      Function(Times(Plus(Times(C2,KelvinKei(C1,Slot1)),Times(C2,KelvinKer(C1,Slot1))),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(1)[Log]=1/#1&
     ISet($(CDerivative1,Log),
       Function(Power(Slot1,CN1)), true),
@@ -256,7 +256,7 @@ public class DerivativeRules {
       Function(Times(CN1,Coth(Slot1),Csch(Slot1))), true),
     // Derivative(1)[RealAbs]=#1/RealAbs(#1)&
     ISet($(CDerivative1,RealAbs),
-      Function(Times(Power(RealAbs(Slot1),CN1),Slot1)), true),
+      Function(Times(Slot1,Power(RealAbs(Slot1),CN1))), true),
     // Derivative(1)[RealSign]=Piecewise({{0,#1!=0}},Indeterminate)&
     ISet($(CDerivative1,RealSign),
       Function(Piecewise(list(list(C0,Unequal(Slot1,C0))),Indeterminate)), true),
@@ -331,7 +331,7 @@ public class DerivativeRules {
       Function(Plus(Times(Binomial(Slot1,Slot2),Subtract(PolyGamma(C0,Plus(C1,Slot1)),PolyGamma(C0,Plus(C1,Slot1,Negate(Slot2)))),Subtract(PolyGamma(C0,Plus(C1,Slot1,Negate(Slot2))),PolyGamma(C0,Plus(C1,Slot2)))),Times(Binomial(Slot1,Slot2),PolyGamma(C1,Plus(C1,Slot1,Negate(Slot2)))))), true),
     // Derivative(1,0)[OwenT]=-1/E^(#1^2/2)*Erf(#1*#2/Sqrt(2))/(2*Sqrt(2*Pi))&
     ISet($(Derivative(C1,C0),OwenT),
-      Function(Times(CN1,Exp(Times(CN1,C1D2,Sqr(Slot1))),Power(Times(C2,Sqrt(C2Pi)),CN1),Erf(Times(Slot1,C1DSqrt2,Slot2)))), true),
+      Function(Times(CN1,Exp(Times(CN1,C1D2,Sqr(Slot1))),Erf(Times(Slot1,Slot2,C1DSqrt2)),Power(Times(C2,Sqrt(C2Pi)),CN1))), true),
     // Derivative(0,1)[OwenT]=E^(-(1+#2^2)*#1^2/2)/(2*Pi*(1+#2^2))&
     ISet($(Derivative(C0,C1),OwenT),
       Function(Times(Exp(Times(CN1,Plus(C1,Sqr(Slot2)),C1D2,Sqr(Slot1))),Power(Times(C2,Pi,Plus(C1,Sqr(Slot2))),CN1))), true),
@@ -347,18 +347,18 @@ public class DerivativeRules {
     // Derivative(0,1)[BesselK]=1/2*(-BesselK(-1+#1,#2)-BesselK(1+#1,#2))&
     ISet($(Derivative(C0,C1),BesselK),
       Function(Times(C1D2,Subtract(Negate(BesselK(Plus(CN1,Slot1),Slot2)),BesselK(Plus(C1,Slot1),Slot2)))), true),
-    // Derivative(0,1)[SphericalBesselJ]=SphericalBesselJ(-1+#1,#2)+(-(1+#1)*SphericalBesselJ(#1,#2))/#2&
+    // Derivative(0,1)[SphericalBesselJ]=SphericalBesselJ(-1+#1,#2)-(1+#1)*SphericalBesselJ(#1,#2)/#2&
     ISet($(Derivative(C0,C1),SphericalBesselJ),
-      Function(Plus(SphericalBesselJ(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),Power(Slot2,CN1),SphericalBesselJ(Slot1,Slot2)))), true),
-    // Derivative(0,1)[SphericalBesselY]=SphericalBesselY(-1+#1,#2)+(-(1+#1)*SphericalBesselY(#1,#2))/#2&
+      Function(Plus(SphericalBesselJ(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),SphericalBesselJ(Slot1,Slot2),Power(Slot2,CN1)))), true),
+    // Derivative(0,1)[SphericalBesselY]=SphericalBesselY(-1+#1,#2)-(1+#1)*SphericalBesselY(#1,#2)/#2&
     ISet($(Derivative(C0,C1),SphericalBesselY),
-      Function(Plus(SphericalBesselY(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),Power(Slot2,CN1),SphericalBesselY(Slot1,Slot2)))), true),
-    // Derivative(0,1)[SphericalHankelH1]=SphericalHankelH1(-1+#1,#2)+(-(1+#1)*SphericalHankelH1(#1,#2))/#2&
+      Function(Plus(SphericalBesselY(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),SphericalBesselY(Slot1,Slot2),Power(Slot2,CN1)))), true),
+    // Derivative(0,1)[SphericalHankelH1]=SphericalHankelH1(-1+#1,#2)-(1+#1)*SphericalHankelH1(#1,#2)/#2&
     ISet($(Derivative(C0,C1),SphericalHankelH1),
-      Function(Plus(SphericalHankelH1(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),Power(Slot2,CN1),SphericalHankelH1(Slot1,Slot2)))), true),
-    // Derivative(0,1)[SphericalHankelH2]=SphericalHankelH2(-1+#1,#2)+(-(1+#1)*SphericalHankelH2(#1,#2))/#2&
+      Function(Plus(SphericalHankelH1(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),SphericalHankelH1(Slot1,Slot2),Power(Slot2,CN1)))), true),
+    // Derivative(0,1)[SphericalHankelH2]=SphericalHankelH2(-1+#1,#2)-(1+#1)*SphericalHankelH2(#1,#2)/#2&
     ISet($(Derivative(C0,C1),SphericalHankelH2),
-      Function(Plus(SphericalHankelH2(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),Power(Slot2,CN1),SphericalHankelH2(Slot1,Slot2)))), true),
+      Function(Plus(SphericalHankelH2(Plus(CN1,Slot1),Slot2),Times(CN1,Plus(C1,Slot1),SphericalHankelH2(Slot1,Slot2),Power(Slot2,CN1)))), true),
     // Derivative(0,1)[ParabolicCylinderD]=1/2*#2*ParabolicCylinderD(#1,#2)-ParabolicCylinderD(1+#1,#2)&
     ISet($(Derivative(C0,C1),ParabolicCylinderD),
       Function(Subtract(Times(C1D2,Slot2,ParabolicCylinderD(Slot1,Slot2)),ParabolicCylinderD(Plus(C1,Slot1),Slot2))), true),
@@ -379,13 +379,13 @@ public class DerivativeRules {
       Function(Times(CN1D6,CarlsonRD(Slot1,Slot2,Slot(C3)))), true),
     // Derivative(1,0,0)[CarlsonRD]=Piecewise({{(CarlsonRD(#2,#3,#1)-CarlsonRD(#1,#2,#3))/(2*(#1-#3)),#1!=#3},{-3/(10*#1^(5/2)),#1==#2}},(3*(-3*CarlsonRF(#2,#1,#1)+Sqrt(#2)*(5*#1-2*#2)/#1^2))/(16*(#1-#2)^2))&
     ISet($(Derivative(C1,C0,C0),CarlsonRD),
-      Function(Piecewise(list(list(Times(Subtract(CarlsonRD(Slot2,Slot(C3),Slot1),CarlsonRD(Slot1,Slot2,Slot(C3))),Power(Times(C2,Subtract(Slot1,Slot(C3))),CN1)),Unequal(Slot1,Slot(C3))),list(Times(CN3,Power(Times(C10,Power(Slot1,C5D2)),CN1)),Equal(Slot1,Slot2))),Times(C3,Plus(Times(CN3,CarlsonRF(Slot2,Slot1,Slot1)),Times(Sqrt(Slot2),Power(Slot1,CN2),Plus(Times(C5,Slot1),Times(CN2,Slot2)))),Power(Times(C16,Sqr(Subtract(Slot1,Slot2))),CN1)))), true),
+      Function(Piecewise(list(list(Times(Subtract(CarlsonRD(Slot2,Slot(C3),Slot1),CarlsonRD(Slot1,Slot2,Slot(C3))),Power(Times(C2,Subtract(Slot1,Slot(C3))),CN1)),Unequal(Slot1,Slot(C3))),list(Times(CN3,Power(Times(C10,Power(Slot1,C5D2)),CN1)),Equal(Slot1,Slot2))),Times(C3,Plus(Times(CN3,CarlsonRF(Slot2,Slot1,Slot1)),Times(Sqrt(Slot2),Plus(Times(C5,Slot1),Times(CN2,Slot2)),Power(Slot1,CN2))),Power(Times(C16,Sqr(Subtract(Slot1,Slot2))),CN1)))), true),
     // Derivative(0,1,0)[CarlsonRD]=Piecewise({{(CarlsonRD(#1,#3,#2)-CarlsonRD(#1,#2,#3))/(2*(#2-#3)),#2!=#3},{-3/(10*#2^(5/2)),#1==#2}},(3*(-3*CarlsonRF(#1,#2,#2)+Sqrt(#1)*(5*#2-2*#1)/#2^2))/(16*(#2-#1)^2))&
     ISet($(Derivative(C0,C1,C0),CarlsonRD),
-      Function(Piecewise(list(list(Times(Subtract(CarlsonRD(Slot1,Slot(C3),Slot2),CarlsonRD(Slot1,Slot2,Slot(C3))),Power(Times(C2,Subtract(Slot2,Slot(C3))),CN1)),Unequal(Slot2,Slot(C3))),list(Times(CN3,Power(Times(C10,Power(Slot2,C5D2)),CN1)),Equal(Slot1,Slot2))),Times(C3,Power(Times(C16,Sqr(Subtract(Slot2,Slot1))),CN1),Plus(Times(CN3,CarlsonRF(Slot1,Slot2,Slot2)),Times(Sqrt(Slot1),Plus(Times(C5,Slot2),Times(CN2,Slot1)),Power(Slot2,CN2)))))), true),
+      Function(Piecewise(list(list(Times(Subtract(CarlsonRD(Slot1,Slot(C3),Slot2),CarlsonRD(Slot1,Slot2,Slot(C3))),Power(Times(C2,Subtract(Slot2,Slot(C3))),CN1)),Unequal(Slot2,Slot(C3))),list(Times(CN3,Power(Times(C10,Power(Slot2,C5D2)),CN1)),Equal(Slot1,Slot2))),Times(C3,Plus(Times(CN3,CarlsonRF(Slot1,Slot2,Slot2)),Times(Sqrt(Slot1),Plus(Times(C5,Slot2),Times(CN2,Slot1)),Power(Slot2,CN2))),Power(Times(C16,Sqr(Subtract(Slot2,Slot1))),CN1)))), true),
     // Derivative(0,0,1)[CarlsonRD]=Piecewise({{(-3*Sqrt(#1)*Sqrt(#2))/(2*#3^(3/2)*(#3-#1)*(#3-#2))-(1/(#3-#1)+1/(#3-#2))*CarlsonRD(#1,#2,#3)+(3*CarlsonRF(#1,#2,#3))/(2*(#3-#1)*(#3-#2)),#1!=#3&&#2!=#3},{-9/(10*#3^(5/2)),#1==#2},{(-9*(3*CarlsonRF(#2,#3,#3)+Sqrt(#2)*(2*#2-5*#3)/#3^2))/(16*(#2-#3)^2),#1==#3}},(-9*(3*CarlsonRF(#1,#3,#3)+Sqrt(#1)*(2*#1-5*#3)/#3^2))/(16*(#1-#3)^2))&
     ISet($(Derivative(C0,C0,C1),CarlsonRD),
-      Function(Piecewise(list(list(Plus(Times(CN3,Sqrt(Slot1),Power(Times(C2,Power(Slot(C3),C3D2),Subtract(Slot(C3),Slot1),Subtract(Slot(C3),Slot2)),CN1),Sqrt(Slot2)),Times(CN1,Plus(Power(Subtract(Slot(C3),Slot1),CN1),Power(Subtract(Slot(C3),Slot2),CN1)),CarlsonRD(Slot1,Slot2,Slot(C3))),Times(C3,CarlsonRF(Slot1,Slot2,Slot(C3)),Power(Times(C2,Subtract(Slot(C3),Slot1),Subtract(Slot(C3),Slot2)),CN1))),And(Unequal(Slot1,Slot(C3)),Unequal(Slot2,Slot(C3)))),list(Times(CN9,Power(Times(C10,Power(Slot(C3),C5D2)),CN1)),Equal(Slot1,Slot2)),list(Times(CN9,Plus(Times(C3,CarlsonRF(Slot2,Slot(C3),Slot(C3))),Times(Sqrt(Slot2),Plus(Times(C2,Slot2),Times(CN5,Slot(C3))),Power(Slot(C3),CN2))),Power(Times(C16,Sqr(Subtract(Slot2,Slot(C3)))),CN1)),Equal(Slot1,Slot(C3)))),Times(CN9,Plus(Times(C3,CarlsonRF(Slot1,Slot(C3),Slot(C3))),Times(Sqrt(Slot1),Plus(Times(C2,Slot1),Times(CN5,Slot(C3))),Power(Slot(C3),CN2))),Power(Times(C16,Sqr(Subtract(Slot1,Slot(C3)))),CN1)))), true),
+      Function(Piecewise(list(list(Plus(Times(CN3,Sqrt(Slot1),Sqrt(Slot2),Power(Times(C2,Power(Slot(C3),C3D2),Subtract(Slot(C3),Slot1),Subtract(Slot(C3),Slot2)),CN1)),Times(CN1,Plus(Power(Subtract(Slot(C3),Slot1),CN1),Power(Subtract(Slot(C3),Slot2),CN1)),CarlsonRD(Slot1,Slot2,Slot(C3))),Times(C3,CarlsonRF(Slot1,Slot2,Slot(C3)),Power(Times(C2,Subtract(Slot(C3),Slot1),Subtract(Slot(C3),Slot2)),CN1))),And(Unequal(Slot1,Slot(C3)),Unequal(Slot2,Slot(C3)))),list(Times(CN9,Power(Times(C10,Power(Slot(C3),C5D2)),CN1)),Equal(Slot1,Slot2)),list(Times(CN9,Plus(Times(C3,CarlsonRF(Slot2,Slot(C3),Slot(C3))),Times(Sqrt(Slot2),Plus(Times(C2,Slot2),Times(CN5,Slot(C3))),Power(Slot(C3),CN2))),Power(Times(C16,Sqr(Subtract(Slot2,Slot(C3)))),CN1)),Equal(Slot1,Slot(C3)))),Times(CN9,Plus(Times(C3,CarlsonRF(Slot1,Slot(C3),Slot(C3))),Times(Sqrt(Slot1),Plus(Times(C2,Slot1),Times(CN5,Slot(C3))),Power(Slot(C3),CN2))),Power(Times(C16,Sqr(Subtract(Slot1,Slot(C3)))),CN1)))), true),
     // Derivative(1,0,0)[CarlsonRG]=CarlsonRF(#1,#2,#3)/4-1/12*CarlsonRD(#2,#3,#1)*#1&
     ISet($(Derivative(C1,C0,C0),CarlsonRG),
       Function(Plus(Times(C1D4,CarlsonRF(Slot1,Slot2,Slot(C3))),Times(QQ(-1L,12L),CarlsonRD(Slot2,Slot(C3),Slot1),Slot1))), true),
@@ -406,7 +406,7 @@ public class DerivativeRules {
       Function(Piecewise(List(list(Times(Subtract(CarlsonRJ(Slot1,Slot2,Slot(C3),Slot(C4)),CarlsonRD(Slot1,Slot2,Slot(C3))),Power(Times(C2,Subtract(Slot(C4),Slot(C3))),CN1)),Unequal(Slot(C3),Slot(C4))),list(Times(CN3,Power(Times(C10,Power(Slot(C3),C5D2)),CN1)),And(Equal(Slot(C3),Slot1),Equal(Slot(C3),Slot2))),list(Times(Plus(Times(CN9,CarlsonRC(Slot2,Slot(C3)),Sqr(Slot(C3))),Times(C3,Sqrt(Slot2),Plus(Times(C5,Slot(C3)),Times(CN2,Slot2)))),Power(Times(C16,Sqr(Slot(C3)),Sqr(Subtract(Slot(C3),Slot2))),CN1)),Equal(Slot(C3),Slot1)),list(Times(Plus(Times(CN9,CarlsonRC(Slot1,Slot(C3)),Sqr(Slot(C3))),Times(C3,Sqrt(Slot1),Plus(Times(C5,Slot(C3)),Times(CN2,Slot1)))),Power(Times(C16,Sqr(Slot(C3)),Sqr(Subtract(Slot(C3),Slot1))),CN1)),Equal(Slot(C3),Slot2))),Times(C1D3,$($(Derivative(C0,C0,C1),CarlsonRD),Slot1,Slot2,Slot(C3))))), true),
     // Derivative(0,0,0,1)[CarlsonRJ]=(-3/2*CarlsonRJ(#1,#2,#3,#4)-#1*Derivative(1,0,0,0)[CarlsonRJ][#1,#2,#3,#4]-#2*Derivative(0,1,0,0)[CarlsonRJ][#1,#2,#3,#4]-#3*Derivative(0,0,1,0)[CarlsonRJ][#1,#2,#3,#4])/#4&
     ISet($(Derivative(C0,C0,C0,C1),CarlsonRJ),
-      Function(Times(Power(Slot(C4),CN1),Plus(Times(CN3D2,CarlsonRJ(Slot1,Slot2,Slot(C3),Slot(C4))),Times(CN1,Slot1,$($(Derivative(C1,C0,C0,C0),CarlsonRJ),Slot1,Slot2,Slot(C3),Slot(C4))),Times(CN1,Slot2,$($(Derivative(C0,C1,C0,C0),CarlsonRJ),Slot1,Slot2,Slot(C3),Slot(C4))),Times(CN1,Slot(C3),$($(Derivative(C0,C0,C1,C0),CarlsonRJ),Slot1,Slot2,Slot(C3),Slot(C4)))))), true),
+      Function(Times(Plus(Times(CN3D2,CarlsonRJ(Slot1,Slot2,Slot(C3),Slot(C4))),Times(CN1,Slot1,$($(Derivative(C1,C0,C0,C0),CarlsonRJ),Slot1,Slot2,Slot(C3),Slot(C4))),Times(CN1,Slot2,$($(Derivative(C0,C1,C0,C0),CarlsonRJ),Slot1,Slot2,Slot(C3),Slot(C4))),Times(CN1,Slot(C3),$($(Derivative(C0,C0,C1,C0),CarlsonRJ),Slot1,Slot2,Slot(C3),Slot(C4)))),Power(Slot(C4),CN1))), true),
     // Derivative(1,0)[EllipticE]=Sqrt(1-Sin(#1)^2*#2)&
     ISet($(Derivative(C1,C0),EllipticE),
       Function(Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot1)),Slot2)))), true),
@@ -421,25 +421,25 @@ public class DerivativeRules {
       Function(Plus(Times(CN1,EllipticF(Slot1,Slot2),Power(Times(C2,Slot2),CN1)),Times(CN1,EllipticE(Slot1,Slot2),Power(Times(C2,Plus(CN1,Slot2),Slot2),CN1)),Times(Sin(Times(C2,Slot1)),Power(Times(C4,Plus(CN1,Slot2),Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot1)),Slot2)))),CN1)))), true),
     // Derivative(1,0)[EllipticPi]=(EllipticE(#2)+(EllipticPi(#1,#2)*(#1^2-#2))/#1+(EllipticK(#2)*(-#1+#2))/#1)/(2*(-1+#1)*(-#1+#2))&
     ISet($(Derivative(C1,C0),EllipticPi),
-      Function(Times(Power(Times(C2,Plus(CN1,Slot1),Plus(Negate(Slot1),Slot2)),CN1),Plus(EllipticE(Slot2),Times(EllipticPi(Slot1,Slot2),Power(Slot1,CN1),Subtract(Sqr(Slot1),Slot2)),Times(EllipticK(Slot2),Power(Slot1,CN1),Plus(Negate(Slot1),Slot2))))), true),
+      Function(Times(Plus(EllipticE(Slot2),Times(EllipticPi(Slot1,Slot2),Subtract(Sqr(Slot1),Slot2),Power(Slot1,CN1)),Times(EllipticK(Slot2),Plus(Negate(Slot1),Slot2),Power(Slot1,CN1))),Power(Times(C2,Plus(CN1,Slot1),Plus(Negate(Slot1),Slot2)),CN1))), true),
     // Derivative(0,1)[EllipticPi]=(EllipticPi(#1,#2)+EllipticE(#2)/(-1+#2))/(2*(#1-#2))&
     ISet($(Derivative(C0,C1),EllipticPi),
       Function(Times(Plus(EllipticPi(Slot1,Slot2),Times(EllipticE(Slot2),Power(Plus(CN1,Slot2),CN1))),Power(Times(C2,Subtract(Slot1,Slot2)),CN1))), true),
     // Derivative(1,0,0)[EllipticPi]=(EllipticE(#2,#3)+(EllipticPi(#1,#2,#3)*(#1^2-#3))/#1+(EllipticF(#2,#3)*(-#1+#3))/#1+(-Sin(2*#2)*#1*Sqrt(1-Sin(#2)^2*#3))/(2*(1-Sin(#2)^2*#1)))/(2*(-1+#1)*(-#1+#3))&
     ISet($(Derivative(C1,C0,C0),EllipticPi),
-      Function(Times(Power(Times(C2,Plus(CN1,Slot1),Plus(Negate(Slot1),Slot(C3))),CN1),Plus(EllipticE(Slot2,Slot(C3)),Times(EllipticPi(Slot1,Slot2,Slot(C3)),Power(Slot1,CN1),Subtract(Sqr(Slot1),Slot(C3))),Times(EllipticF(Slot2,Slot(C3)),Power(Slot1,CN1),Plus(Negate(Slot1),Slot(C3))),Times(CN1,Sin(Times(C2,Slot2)),Slot1,Power(Times(C2,Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot1))),CN1),Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot(C3)))))))), true),
+      Function(Times(Plus(EllipticE(Slot2,Slot(C3)),Times(EllipticPi(Slot1,Slot2,Slot(C3)),Subtract(Sqr(Slot1),Slot(C3)),Power(Slot1,CN1)),Times(EllipticF(Slot2,Slot(C3)),Plus(Negate(Slot1),Slot(C3)),Power(Slot1,CN1)),Times(CN1,Sin(Times(C2,Slot2)),Slot1,Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot(C3)))),Power(Times(C2,Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot1))),CN1))),Power(Times(C2,Plus(CN1,Slot1),Plus(Negate(Slot1),Slot(C3))),CN1))), true),
     // Derivative(0,1,0)[EllipticPi]=1/((1-Sin(#2)^2*#1)*Sqrt(1-Sin(#2)^2*#3))&
     ISet($(Derivative(C0,C1,C0),EllipticPi),
       Function(Power(Times(Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot1)),Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot(C3))))),CN1)), true),
     // Derivative(0,0,1)[EllipticPi]=(EllipticPi(#1,#2,#3)+EllipticE(#2,#3)/(-1+#3)+(-Sin(2*#2)*#3)/(2*(-1+#3)*Sqrt(1-Sin(#2)^2*#3)))/(2*(#1-#3))&
     ISet($(Derivative(C0,C0,C1),EllipticPi),
-      Function(Times(Power(Times(C2,Subtract(Slot1,Slot(C3))),CN1),Plus(EllipticPi(Slot1,Slot2,Slot(C3)),Times(EllipticE(Slot2,Slot(C3)),Power(Plus(CN1,Slot(C3)),CN1)),Times(CN1,Sin(Times(C2,Slot2)),Slot(C3),Power(Times(C2,Plus(CN1,Slot(C3)),Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot(C3))))),CN1))))), true),
+      Function(Times(Plus(EllipticPi(Slot1,Slot2,Slot(C3)),Times(EllipticE(Slot2,Slot(C3)),Power(Plus(CN1,Slot(C3)),CN1)),Times(CN1,Sin(Times(C2,Slot2)),Slot(C3),Power(Times(C2,Plus(CN1,Slot(C3)),Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot2)),Slot(C3))))),CN1))),Power(Times(C2,Subtract(Slot1,Slot(C3))),CN1))), true),
     // Derivative(1,0)[JacobiZeta]=Sqrt(1-Sin(#1)^2*#2)-EllipticE(#2)/(EllipticK(#2)*Sqrt(1-Sin(#1)^2*#2))&
     ISet($(Derivative(C1,C0),JacobiZeta),
       Function(Plus(Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot1)),Slot2))),Times(CN1,EllipticE(Slot2),Power(Times(EllipticK(Slot2),Sqrt(Plus(C1,Times(CN1,Sqr(Sin(Slot1)),Slot2)))),CN1)))), true),
     // Derivative(1)[EllipticNomeQ]=Piecewise({{(Pi^2*EllipticNomeQ(#1))/(4*(1-#1)*#1*EllipticK(#1)^2),#1!=0}},1/16)&
     ISet($(CDerivative1,EllipticNomeQ),
-      Function(Piecewise(list(list(Times(CPiSqr,Power(Times(C4,Subtract(C1,Slot1),Slot1,Sqr(EllipticK(Slot1))),CN1),EllipticNomeQ(Slot1)),Unequal(Slot1,C0))),QQ(1L,16L))), true),
+      Function(Piecewise(list(list(Times(CPiSqr,EllipticNomeQ(Slot1),Power(Times(C4,Subtract(C1,Slot1),Slot1,Sqr(EllipticK(Slot1))),CN1)),Unequal(Slot1,C0))),QQ(1L,16L))), true),
     // Derivative(0,1,0)[EllipticTheta]=EllipticThetaPrime(#1,#2,#3)&
     ISet($(Derivative(C0,C1,C0),EllipticTheta),
       Function(EllipticThetaPrime(Slot1,Slot2,Slot(C3))), true),
@@ -461,27 +461,27 @@ public class DerivativeRules {
     // Derivative(1,0,0)[Beta]=1/((1-#1)^(1-#3)*#1^(1-#2))&
     ISet($(Derivative(C1,C0,C0),Beta),
       Function(Times(Power(Subtract(C1,Slot1),Plus(CN1,Slot(C3))),Power(Slot1,Plus(CN1,Slot2)))), true),
-    // Derivative(1,0,0)[BetaRegularized]=(1/Beta(#2,#3)*#1^(-1+#2))/(1-#1)^(1-#3)&
+    // Derivative(1,0,0)[BetaRegularized]=(#1^(-1+#2)*1/Beta(#2,#3))/(1-#1)^(1-#3)&
     ISet($(Derivative(C1,C0,C0),BetaRegularized),
-      Function(Times(Power(Subtract(C1,Slot1),Plus(CN1,Slot(C3))),Power(Beta(Slot2,Slot(C3)),CN1),Power(Slot1,Plus(CN1,Slot2)))), true),
-    // Derivative(1,0,0,0)[BetaRegularized]=-1/(1-#1)^(1-#4)*1/(Beta(#3,#4)*#1^(1-#3))&
+      Function(Times(Power(Subtract(C1,Slot1),Plus(CN1,Slot(C3))),Power(Slot1,Plus(CN1,Slot2)),Power(Beta(Slot2,Slot(C3)),CN1))), true),
+    // Derivative(1,0,0,0)[BetaRegularized]=-1/(1-#1)^(1-#4)*1/(#1^(1-#3)*Beta(#3,#4))&
     ISet($(Derivative(C1,C0,C0,C0),BetaRegularized),
-      Function(Times(CN1,Power(Subtract(C1,Slot1),Plus(CN1,Slot(C4))),Power(Beta(Slot(C3),Slot(C4)),CN1),Power(Slot1,Plus(CN1,Slot(C3))))), true),
-    // Derivative(0,1,0,0)[BetaRegularized]=(1/Beta(#3,#4)*#2^(-1+#3))/(1-#2)^(1-#4)&
+      Function(Times(CN1,Power(Subtract(C1,Slot1),Plus(CN1,Slot(C4))),Power(Slot1,Plus(CN1,Slot(C3))),Power(Beta(Slot(C3),Slot(C4)),CN1))), true),
+    // Derivative(0,1,0,0)[BetaRegularized]=(#2^(-1+#3)*1/Beta(#3,#4))/(1-#2)^(1-#4)&
     ISet($(Derivative(C0,C1,C0,C0),BetaRegularized),
-      Function(Times(Power(Subtract(C1,Slot2),Plus(CN1,Slot(C4))),Power(Beta(Slot(C3),Slot(C4)),CN1),Power(Slot2,Plus(CN1,Slot(C3))))), true),
+      Function(Times(Power(Subtract(C1,Slot2),Plus(CN1,Slot(C4))),Power(Slot2,Plus(CN1,Slot(C3))),Power(Beta(Slot(C3),Slot(C4)),CN1))), true),
     // Derivative(1,0,0)[InverseBetaRegularized]=Beta(#2,#3)*(1-InverseBetaRegularized(#1,#2,#3))^(1-#3)*InverseBetaRegularized(#1,#2,#3)^(1-#2)&
     ISet($(Derivative(C1,C0,C0),InverseBetaRegularized),
       Function(Times(Beta(Slot2,Slot(C3)),Power(Subtract(C1,InverseBetaRegularized(Slot1,Slot2,Slot(C3))),Subtract(C1,Slot(C3))),Power(InverseBetaRegularized(Slot1,Slot2,Slot(C3)),Subtract(C1,Slot2)))), true),
-    // Derivative(0,1)[GammaRegularized]=-1/E^#2*1/(Gamma(#1)*#2^(1-#1))&
+    // Derivative(0,1)[GammaRegularized]=-1/E^#2*1/(#2^(1-#1)*Gamma(#1))&
     ISet($(Derivative(C0,C1),GammaRegularized),
-      Function(Times(CN1,Exp(Negate(Slot2)),Power(Gamma(Slot1),CN1),Power(Slot2,Plus(CN1,Slot1)))), true),
-    // Derivative(0,1,0)[GammaRegularized]=-1/E^#2*1/(Gamma(#1)*#2^(1-#1))&
+      Function(Times(CN1,Exp(Negate(Slot2)),Power(Slot2,Plus(CN1,Slot1)),Power(Gamma(Slot1),CN1))), true),
+    // Derivative(0,1,0)[GammaRegularized]=-1/E^#2*1/(#2^(1-#1)*Gamma(#1))&
     ISet($(Derivative(C0,C1,C0),GammaRegularized),
-      Function(Times(CN1,Exp(Negate(Slot2)),Power(Gamma(Slot1),CN1),Power(Slot2,Plus(CN1,Slot1)))), true),
-    // Derivative(0,0,1)[GammaRegularized]=1/(E^#3*Gamma(#1)*#3^(1-#1))&
+      Function(Times(CN1,Exp(Negate(Slot2)),Power(Slot2,Plus(CN1,Slot1)),Power(Gamma(Slot1),CN1))), true),
+    // Derivative(0,0,1)[GammaRegularized]=1/(#3^(1-#1)*E^#3*Gamma(#1))&
     ISet($(Derivative(C0,C0,C1),GammaRegularized),
-      Function(Times(Power(Times(Exp(Slot(C3)),Gamma(Slot1)),CN1),Power(Slot(C3),Plus(CN1,Slot1)))), true),
+      Function(Times(Power(Slot(C3),Plus(CN1,Slot1)),Power(Times(Exp(Slot(C3)),Gamma(Slot1)),CN1))), true),
     // Derivative(0,1)[InverseGammaRegularized]=-E^InverseGammaRegularized(#1,#2)*Gamma(#1)*InverseGammaRegularized(#1,#2)^(1-#1)&
     ISet($(Derivative(C0,C1),InverseGammaRegularized),
       Function(Times(CN1,Exp(InverseGammaRegularized(Slot1,Slot2)),Gamma(Slot1),Power(InverseGammaRegularized(Slot1,Slot2),Subtract(C1,Slot1)))), true),
@@ -491,9 +491,9 @@ public class DerivativeRules {
     // Derivative(1,0)[Gamma]=Gamma(#1,#2)*Log(#2)+MeijerG({{},{1,1}},{{0,0,#1},{}},#2)&
     ISet($(Derivative(C1,C0),Gamma),
       Function(Plus(Times(Gamma(Slot1,Slot2),Log(Slot2)),MeijerG(list(List(),list(C1,C1)),list(list(C0,C0,Slot1),List()),Slot2))), true),
-    // Derivative(0,0,1)[Gamma]=1/(E^#3*#3^(1-#1))&
+    // Derivative(0,0,1)[Gamma]=1/(#3^(1-#1)*E^#3)&
     ISet($(Derivative(C0,C0,C1),Gamma),
-      Function(Times(Power(Exp(Slot(C3)),CN1),Power(Slot(C3),Plus(CN1,Slot1)))), true),
+      Function(Times(Power(Slot(C3),Plus(CN1,Slot1)),Power(Exp(Slot(C3)),CN1))), true),
     // Derivative(0,1,0)[Gamma]=-E^(-#2)/#2^(1-#1)&
     ISet($(Derivative(C0,C1,C0),Gamma),
       Function(Times(CN1,Exp(Negate(Slot2)),Power(Slot2,Plus(CN1,Slot1)))), true),
@@ -599,9 +599,9 @@ public class DerivativeRules {
     // Derivative(0,1)[ChebyshevU]=(ChebyshevU(-1+#1,#2)*(-1-#1)+ChebyshevU(#1,#2)*#1*#2)/(-1+#2^2)&
     ISet($(Derivative(C0,C1),ChebyshevU),
       Function(Times(Plus(Times(ChebyshevU(Plus(CN1,Slot1),Slot2),Subtract(CN1,Slot1)),Times(ChebyshevU(Slot1,Slot2),Slot1,Slot2)),Power(Plus(CN1,Sqr(Slot2)),CN1))), true),
-    // Derivative(1,0)[GegenbauerC]=((-1)*2*ChebyshevT(#1,#2))/#1^2+(-2*ArcCos(#2)*ChebyshevU(-1+#1,#2)*Sqrt(1-#2^2))/#1&
+    // Derivative(1,0)[GegenbauerC]=-2*ChebyshevT(#1,#2)/#1^2-2*ArcCos(#2)*ChebyshevU(-1+#1,#2)*Sqrt(1-#2^2)/#1&
     ISet($(Derivative(C1,C0),GegenbauerC),
-      Function(Plus(Times(CN1,C2,ChebyshevT(Slot1,Slot2),Power(Slot1,CN2)),Times(CN2,ArcCos(Slot2),ChebyshevU(Plus(CN1,Slot1),Slot2),Power(Slot1,CN1),Sqrt(Subtract(C1,Sqr(Slot2)))))), true),
+      Function(Plus(Times(CN1,C2,ChebyshevT(Slot1,Slot2),Power(Slot1,CN2)),Times(CN1,C2,ArcCos(Slot2),ChebyshevU(Plus(CN1,Slot1),Slot2),Sqrt(Subtract(C1,Sqr(Slot2))),Power(Slot1,CN1)))), true),
     // Derivative(0,1)[GegenbauerC]=2*ChebyshevU(-1+#1,#2)&
     ISet($(Derivative(C0,C1),GegenbauerC),
       Function(Times(C2,ChebyshevU(Plus(CN1,Slot1),Slot2))), true),
@@ -634,28 +634,28 @@ public class DerivativeRules {
       Function(Times(Plus(Times(LegendreQ(Plus(C1,Slot1),Slot2,Slot(C3)),Plus(C1,Slot1,Negate(Slot2))),Times(LegendreQ(Slot1,Slot2,Slot(C3)),Subtract(CN1,Slot1),Slot(C3))),Power(Plus(CN1,Sqr(Slot(C3))),CN1))), true),
     // Derivative(0,0,1,0)[SphericalHarmonicY]=Cot(#3)*#2*SphericalHarmonicY(#1,#2,#3,#4)+(Sqrt(Gamma(1+#1-#2))*Sqrt(Gamma(2+#1+#2))*SphericalHarmonicY(#1,1+#2,#3,#4))/(E^(I*#4)*Sqrt(Gamma(#1-#2))*Sqrt(Gamma(1+#1+#2)))&
     ISet($(Derivative(C0,C0,C1,C0),SphericalHarmonicY),
-      Function(Plus(Times(Cot(Slot(C3)),Slot2,SphericalHarmonicY(Slot1,Slot2,Slot(C3),Slot(C4))),Times(Sqrt(Gamma(Plus(C1,Slot1,Negate(Slot2)))),Power(Times(Exp(Times(CI,Slot(C4))),Sqrt(Gamma(Subtract(Slot1,Slot2))),Sqrt(Gamma(Plus(C1,Slot1,Slot2)))),CN1),Sqrt(Gamma(Plus(C2,Slot1,Slot2))),SphericalHarmonicY(Slot1,Plus(C1,Slot2),Slot(C3),Slot(C4))))), true),
+      Function(Plus(Times(Cot(Slot(C3)),Slot2,SphericalHarmonicY(Slot1,Slot2,Slot(C3),Slot(C4))),Times(Sqrt(Gamma(Plus(C1,Slot1,Negate(Slot2)))),Sqrt(Gamma(Plus(C2,Slot1,Slot2))),SphericalHarmonicY(Slot1,Plus(C1,Slot2),Slot(C3),Slot(C4)),Power(Times(Exp(Times(CI,Slot(C4))),Sqrt(Gamma(Subtract(Slot1,Slot2))),Sqrt(Gamma(Plus(C1,Slot1,Slot2)))),CN1)))), true),
     // Derivative(0,0,0,1)[SphericalHarmonicY]=I*#2*SphericalHarmonicY(#1,#2,#3,#4)&
     ISet($(Derivative(C0,C0,C0,C1),SphericalHarmonicY),
       Function(Times(CI,Slot2,SphericalHarmonicY(Slot1,Slot2,Slot(C3),Slot(C4)))), true),
     // Derivative(0,1)[StruveH]=1/2*(StruveH(#1-1,#2)-StruveH(#1+1,#2)+(#2/2)^#1/(Sqrt(Pi)*Gamma(#1+3/2)))&
     ISet($(Derivative(C0,C1),StruveH),
-      Function(Times(C1D2,Plus(StruveH(Plus(Slot1,CN1),Slot2),Negate(StruveH(Plus(Slot1,C1),Slot2)),Times(Power(Times(CSqrtPi,Gamma(Plus(Slot1,C3D2))),CN1),Power(Times(C1D2,Slot2),Slot1))))), true),
+      Function(Times(C1D2,Plus(StruveH(Plus(Slot1,CN1),Slot2),Negate(StruveH(Plus(Slot1,C1),Slot2)),Times(Power(Times(C1D2,Slot2),Slot1),Power(Times(CSqrtPi,Gamma(Plus(Slot1,C3D2))),CN1))))), true),
     // Derivative(0,1)[StruveL]=1/2*(StruveL(#1-1,#2)+StruveL(#1+1,#2)+(#2/2)^#1/(Sqrt(Pi)*Gamma(#1+3/2)))&
     ISet($(Derivative(C0,C1),StruveL),
-      Function(Times(C1D2,Plus(StruveL(Plus(Slot1,CN1),Slot2),StruveL(Plus(Slot1,C1),Slot2),Times(Power(Times(CSqrtPi,Gamma(Plus(Slot1,C3D2))),CN1),Power(Times(C1D2,Slot2),Slot1))))), true),
+      Function(Times(C1D2,Plus(StruveL(Plus(Slot1,CN1),Slot2),StruveL(Plus(Slot1,C1),Slot2),Times(Power(Times(C1D2,Slot2),Slot1),Power(Times(CSqrtPi,Gamma(Plus(Slot1,C3D2))),CN1))))), true),
     // Derivative(0,1)[KelvinBer]=(-KelvinBei(-1+#1,#2)+KelvinBei(1+#1,#2)-KelvinBer(-1+#1,#2)+KelvinBer(1+#1,#2))/(2*Sqrt(2))&
     ISet($(Derivative(C0,C1),KelvinBer),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Negate(KelvinBei(Plus(CN1,Slot1),Slot2)),KelvinBei(Plus(C1,Slot1),Slot2),Negate(KelvinBer(Plus(CN1,Slot1),Slot2)),KelvinBer(Plus(C1,Slot1),Slot2)))), true),
+      Function(Times(Plus(Negate(KelvinBei(Plus(CN1,Slot1),Slot2)),KelvinBei(Plus(C1,Slot1),Slot2),Negate(KelvinBer(Plus(CN1,Slot1),Slot2)),KelvinBer(Plus(C1,Slot1),Slot2)),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(0,1)[KelvinBei]=(-KelvinBei(-1+#1,#2)+KelvinBei(1+#1,#2)+KelvinBer(-1+#1,#2)-KelvinBer(1+#1,#2))/(2*Sqrt(2))&
     ISet($(Derivative(C0,C1),KelvinBei),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Negate(KelvinBei(Plus(CN1,Slot1),Slot2)),KelvinBei(Plus(C1,Slot1),Slot2),KelvinBer(Plus(CN1,Slot1),Slot2),Negate(KelvinBer(Plus(C1,Slot1),Slot2))))), true),
+      Function(Times(Plus(Negate(KelvinBei(Plus(CN1,Slot1),Slot2)),KelvinBei(Plus(C1,Slot1),Slot2),KelvinBer(Plus(CN1,Slot1),Slot2),Negate(KelvinBer(Plus(C1,Slot1),Slot2))),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(0,1)[KelvinKer]=(-KelvinKei(-1+#1,#2)+KelvinKei(1+#1,#2)-KelvinKer(-1+#1,#2)+KelvinKer(1+#1,#2))/(2*Sqrt(2))&
     ISet($(Derivative(C0,C1),KelvinKer),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Negate(KelvinKei(Plus(CN1,Slot1),Slot2)),KelvinKei(Plus(C1,Slot1),Slot2),Negate(KelvinKer(Plus(CN1,Slot1),Slot2)),KelvinKer(Plus(C1,Slot1),Slot2)))), true),
+      Function(Times(Plus(Negate(KelvinKei(Plus(CN1,Slot1),Slot2)),KelvinKei(Plus(C1,Slot1),Slot2),Negate(KelvinKer(Plus(CN1,Slot1),Slot2)),KelvinKer(Plus(C1,Slot1),Slot2)),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(0,1)[KelvinKei]=(-KelvinKei(-1+#1,#2)+KelvinKei(1+#1,#2)+KelvinKer(-1+#1,#2)-KelvinKer(1+#1,#2))/(2*Sqrt(2))&
     ISet($(Derivative(C0,C1),KelvinKei),
-      Function(Times(Power(Times(C2,CSqrt2),CN1),Plus(Negate(KelvinKei(Plus(CN1,Slot1),Slot2)),KelvinKei(Plus(C1,Slot1),Slot2),KelvinKer(Plus(CN1,Slot1),Slot2),Negate(KelvinKer(Plus(C1,Slot1),Slot2))))), true),
+      Function(Times(Plus(Negate(KelvinKei(Plus(CN1,Slot1),Slot2)),KelvinKei(Plus(C1,Slot1),Slot2),KelvinKer(Plus(CN1,Slot1),Slot2),Negate(KelvinKer(Plus(C1,Slot1),Slot2))),Power(Times(C2,CSqrt2),CN1))), true),
     // Derivative(0,1)[AngerJ]=AngerJ(-1+#1,#2)/2-AngerJ(1+#1,#2)/2&
     ISet($(Derivative(C0,C1),AngerJ),
       Function(Plus(Times(C1D2,AngerJ(Plus(CN1,Slot1),Slot2)),Times(CN1D2,AngerJ(Plus(C1,Slot1),Slot2)))), true),
@@ -682,7 +682,7 @@ public class DerivativeRules {
       Function(Times(Plus(Negate(Slot1),Times(C2,Slot2,Cos(Times(C2,Slot(C3))))),MathieuS(Slot1,Slot2,Slot(C3)))), true),
     // Derivative(1,0,0)[LerchPhi]=(LerchPhi(#1,-1+#2,#3)-LerchPhi(#1,#2,#3)*#3)/#1&
     ISet($(Derivative(C1,C0,C0),LerchPhi),
-      Function(Times(Power(Slot1,CN1),Plus(LerchPhi(Slot1,Plus(CN1,Slot2),Slot(C3)),Times(CN1,LerchPhi(Slot1,Slot2,Slot(C3)),Slot(C3))))), true),
+      Function(Times(Plus(LerchPhi(Slot1,Plus(CN1,Slot2),Slot(C3)),Times(CN1,LerchPhi(Slot1,Slot2,Slot(C3)),Slot(C3))),Power(Slot1,CN1))), true),
     // Derivative(0,0,1)[LerchPhi]=-LerchPhi(#1,1+#2,#3)*#2&
     ISet($(Derivative(C0,C0,C1),LerchPhi),
       Function(Times(CN1,LerchPhi(Slot1,Plus(C1,Slot2),Slot(C3)),Slot2)), true),
@@ -715,12 +715,12 @@ public class DerivativeRules {
       Function(C0), true),
     // Derivative(1,0,0)[ZTransform]=#3/(-1+#3)&
     ISet($(Derivative(C1,C0,C0),ZTransform),
-      Function(Times(Power(Plus(CN1,Slot(C3)),CN1),Slot(C3))), true),
+      Function(Times(Slot(C3),Power(Plus(CN1,Slot(C3)),CN1))), true),
     // Derivative(0,1,0)[ZTransform]=0&
     ISet($(Derivative(C0,C1,C0),ZTransform),
       Function(C0), true),
     // Derivative(0,0,1)[ZTransform]=#1/(-1+#3)+(-#1*#3)/(-1+#3)^2&
     ISet($(Derivative(C0,C0,C1),ZTransform),
-      Function(Plus(Times(Slot1,Power(Plus(CN1,Slot(C3)),CN1)),Times(CN1,Slot1,Power(Plus(CN1,Slot(C3)),CN2),Slot(C3)))), true)
+      Function(Plus(Times(Slot1,Power(Plus(CN1,Slot(C3)),CN1)),Times(CN1,Slot1,Slot(C3),Power(Plus(CN1,Slot(C3)),CN2)))), true)
   );
 }

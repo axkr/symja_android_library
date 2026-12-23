@@ -11,9 +11,11 @@ import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.PiecewiseFold;
 import org.matheclipse.core.eval.SimplifyUtil;
+import org.matheclipse.core.eval.ZeroIdentity;
 import org.matheclipse.core.eval.exception.LimitException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.util.AbstractAssumptions;
+import org.matheclipse.core.eval.util.Assumptions;
 import org.matheclipse.core.eval.util.IAssumptions;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.eval.util.SolveUtils;
@@ -134,11 +136,6 @@ public class SimplifyFunctions {
   static class Simplify extends AbstractFunctionEvaluator {
 
     /**
-     * The remainder of the polynomial <code>expr</code> modulo the polynomial equations among the
-     * <code>assumptions</code>, <code>x^3+x</code> is <code>4*x</code> for <code>x^2==3</code>, or
-     * {@link F#NIL}.
-     */
-    /**
      * <code>Max(a,b)</code> and <code>Min(a,b)</code> of real <code>a</code>, <code>b</code> as
      * <code>(a+b+Abs(a-b))/2</code> and <code>(a+b-Abs(a-b))/2</code>.
      *
@@ -158,6 +155,11 @@ public class SimplifyFunctions {
       return rewritten.isPresent() ? engine.evaluate(F.Expand(rewritten, S.Abs)) : F.NIL;
     }
 
+    /**
+     * The remainder of the polynomial <code>expr</code> modulo the polynomial equations among the
+     * <code>assumptions</code>, <code>x^3+x</code> is <code>4*x</code> for <code>x^2==3</code>, or
+     * {@link F#NIL}.
+     */
     private static @AllowNIL IExpr reduceByEquations(IExpr expr, IExpr assumptions, EvalEngine engine) {
       if (!expr.isAST()) {
         return F.NIL;
@@ -231,7 +233,10 @@ public class SimplifyFunctions {
             IExpr rest = x.exponent().first().isNegative()
                 ? F.Times(F.CN1, ((IAST) x.exponent()).rest().oneIdentity1())
                 : ((IAST) x.exponent()).rest().oneIdentity1();
-            return F.Power(base.powerRational(n), rest);
+            if (base.isPositive() || rest.isIntegerResult()) {
+              // (-3)^(2*x) is 9^x for an integer x only
+              return F.Power(base.powerRational(n), rest);
+            }
           }
         }
         if (x.isPower() && x.base().isTimes() && x.base().first().isInteger()
@@ -474,8 +479,7 @@ public class SimplifyFunctions {
         defaultResult = arg1;
         long count = 0L;
         if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
-          IAssumptions assumptions =
-              org.matheclipse.core.eval.util.Assumptions.getInstance(assumptionExpr);
+          IAssumptions assumptions = Assumptions.getInstance(assumptionExpr);
           if (assumptions != null) {
             engine.setAssumptions(assumptions);
             arg1 = AssumptionFunctions.refineAssumptions(arg1, assumptions, engine);
@@ -485,7 +489,7 @@ public class SimplifyFunctions {
               arg1 = engine.evaluate(complementary);
               count = complexityFunction.apply(arg1);
             }
-            IExpr halved = halfAngleRadicands(arg1);
+            IExpr halved = halfAngleRadicands(arg1, engine);
             if (halved.isPresent()) {
               // the root of a square can be taken with the assumptions
               IExpr candidate = AssumptionFunctions.refineAssumptions(halved, assumptions, engine);
@@ -519,7 +523,7 @@ public class SimplifyFunctions {
           }
         }
 
-        if (arg1.isPlus() && org.matheclipse.core.eval.ZeroIdentity.isZero((IAST) arg1,
+        if (arg1.isPlus() && ZeroIdentity.isZero((IAST) arg1,
             assumptionExpr.isPresent() && assumptionExpr.isAST() ? assumptionExpr : F.NIL,
             isFullSimplifyMode(), engine)) {
           engine.putCache(ast, F.C0);
@@ -551,6 +555,17 @@ public class SimplifyFunctions {
             isFullSimplifyMode() || isVariableFreeNumber(arg1), isFullSimplifyMode(), false,
             engine);
 
+        if (isFullSimplifyMode()) {
+          // the rewrites of FullSimplify can lead away from the form which Simplify finds
+          IExpr simplified = SimplifyUtil.simplifyStep(arg1, defaultResult, complexityFunction,
+              minCounter, isVariableFreeNumber(arg1), false, false, engine);
+          if (simplified.isPresent() && complexityFunction.apply(simplified) < complexityFunction
+              .apply(temp.orElse(defaultResult))) {
+            temp = SimplifyUtil.simplifyStep(simplified, simplified, complexityFunction,
+                complexityFunction.apply(simplified), true, true, false, engine);
+          }
+        }
+
         IExpr currentResult = temp.isPresent() ? temp : defaultResult;
         if (currentResult.isAST() && assumptionExpr.isPresent() && assumptionExpr.isAST()
             && engine.getAssumptions() != null) {
@@ -566,9 +581,9 @@ public class SimplifyFunctions {
         }
         if (currentResult.isPlus() && assumptionExpr.isPresent() && assumptionExpr.isAST()
             && (currentResult.equals(arg1)
-                ? org.matheclipse.core.eval.ZeroIdentity.isZeroOnInterval((IAST) currentResult,
+                ? ZeroIdentity.isZeroOnInterval((IAST) currentResult,
                     assumptionExpr, engine)
-                : org.matheclipse.core.eval.ZeroIdentity.isZero((IAST) currentResult,
+                : ZeroIdentity.isZero((IAST) currentResult,
                     assumptionExpr, isFullSimplifyMode(), engine))) {
           // the simplified form is a sum which the assumptions show to be 0
           engine.putCache(ast, F.C0);
@@ -857,47 +872,13 @@ public class SimplifyFunctions {
      *
      * @return {@link F#NIL} if there is no such radicand
      */
-    private static @AllowNIL IExpr halfAngleRadicands(IExpr expr) {
+    private static @AllowNIL IExpr halfAngleRadicands(IExpr expr, EvalEngine engine) {
       return expr.replaceAll(x -> {
         if (x.isPower() && x.exponent().isFraction()
-            && ((IFraction) x.exponent()).denominator().isEven() && x.base().isPlus()
-            && x.base().argSize() == 2) {
-          IExpr a = x.base().first();
-          IExpr rest = x.base().second();
-          if (a.isRational() && a.isPositive()) {
-            IExpr cos = rest;
-            IExpr factor = F.C1;
-            if (rest.isTimes() && rest.argSize() == 2 && rest.first().isRational()) {
-              factor = rest.first();
-              cos = rest.second();
-            }
-            if (cos.isCos()) {
-              IExpr half = F.Times(F.C1D2, cos.first());
-              if (factor.equals(a)) {
-                return F.Power(F.Times(F.C2, a, F.Sqr(F.Cos(half))), x.exponent());
-              }
-              if (factor.equals(a.negate())) {
-                return F.Power(F.Times(F.C2, a, F.Sqr(F.Sin(half))), x.exponent());
-              }
-            }
-          }
-          if (a.isRational() && !a.isZero()) {
-            // a + a*Cosh(u) and -a + a*Cosh(u) for a positive a
-            IExpr cosh = rest;
-            IExpr factor = F.C1;
-            if (rest.isTimes() && rest.argSize() == 2 && rest.first().isRational()) {
-              factor = rest.first();
-              cosh = rest.second();
-            }
-            if (cosh.isCosh() && factor.isPositive()) {
-              IExpr half = F.Times(F.C1D2, cosh.first());
-              if (factor.equals(a)) {
-                return F.Power(F.Times(F.C2, factor, F.Sqr(F.Cosh(half))), x.exponent());
-              }
-              if (factor.equals(a.negate())) {
-                return F.Power(F.Times(F.C2, factor, F.Sqr(F.Sinh(half))), x.exponent());
-              }
-            }
+            && ((IFraction) x.exponent()).denominator().isEven() && x.base().isPlus()) {
+          IExpr square = SimplifyUtil.halfAngleSquare((IAST) x.base(), engine);
+          if (square.isPresent()) {
+            return F.Power(square, x.exponent());
           }
         }
         return F.NIL;
@@ -1024,26 +1005,8 @@ public class SimplifyFunctions {
   private static class FullSimplify extends Simplify {
 
     @Override
-    public int[] expectedArgSize(IAST ast) {
-      return ARGS_1_INFINITY;
-    }
-
-    @Override
     public boolean isFullSimplifyMode() {
       return true;
-    }
-
-    @Override
-    public int status() {
-      return ImplementationStatus.PARTIAL_SUPPORT;
-    }
-
-    @Override
-    public void setUp(final ISymbol newSymbol) {
-      setOptions(newSymbol, //
-          F.list(F.Rule(S.Assumptions, S.$Assumptions), //
-              F.Rule(S.ComplexityFunction, S.Automatic), //
-              F.Rule(S.ExcludedForms, F.CEmptyList)));
     }
   }
 

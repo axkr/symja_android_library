@@ -490,7 +490,9 @@ public class SqrtDenest {
     if (sqrtDepth(c) > 1) {
       return F.NIL;
     }
-    IExpr ac = eval(F.Plus(a, c));
+    // expanded, to count its terms: the recursion ends because they get fewer or smaller, while a
+    // product 3*(1+Sqrt(2)+...) has two arguments whatever it is
+    IExpr ac = mexpand(F.Plus(a, c));
     if (ac.argSize() >= expr.base().argSize()) {
       if (ac.leafCount() >= expr.base().leafCount()) {
         return F.NIL;

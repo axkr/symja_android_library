@@ -196,13 +196,13 @@ public class CosRules {
       Sqrt(Subtract(C1,Power(x,CN2)))),
     // Cos(2*ArcCsc(x_)):=(-2+x^2)/x^2
     ISetDelayed(Cos(Times(C2,ArcCsc(x_))),
-      Times(Power(x,CN2),Plus(CN2,Sqr(x)))),
+      Times(Plus(CN2,Sqr(x)),Power(x,CN2))),
     // Cos(ArcSec(x_)):=1/x
     ISetDelayed(Cos(ArcSec(x_)),
       Power(x,CN1)),
     // Cos(2*ArcSec(x_)):=(2-x^2)/x^2
     ISetDelayed(Cos(Times(C2,ArcSec(x_))),
-      Times(Power(x,CN2),Subtract(C2,Sqr(x)))),
+      Times(Subtract(C2,Sqr(x)),Power(x,CN2))),
     // Cos(I*Infinity)=Infinity
     ISet(Cos(CIInfinity),
       oo, true),

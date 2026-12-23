@@ -89,12 +89,6 @@ public abstract class AbstractAssumptions implements IAssumptions {
   }
 
   /**
-   * Determine the sign of <code>ast</code> over the region which the assumptions describe.
-   *
-   * @param ast a {@link S#Plus} expression
-   * @return an {@link S#IntervalData} enclosure or {@link F#NIL}
-   */
-  /**
    * Decide the sign of <code>c + a*x</code> from an assumed bound on the variable <code>x</code>,
    * e.g. <code>x-1</code> is positive for <code>x&gt;1</code>.
    *
@@ -123,6 +117,12 @@ public abstract class AbstractAssumptions implements IAssumptions {
     return strict ? assumeLessThan(x, bound) : assumeLessEqual(x, bound);
   }
 
+  /**
+   * Determine the range of <code>ast</code> over the region which the assumptions describe.
+   *
+   * @param ast a {@link S#Plus} expression
+   * @return an {@link S#IntervalData} enclosure or {@link F#NIL}
+   */
   private static IAST assumedRange(IAST ast) {
     EvalEngine engine = EvalEngine.get();
     if (engine.getAssumptions() == null //

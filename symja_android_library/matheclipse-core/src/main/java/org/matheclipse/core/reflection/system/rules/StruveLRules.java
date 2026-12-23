@@ -28,10 +28,10 @@ public class StruveLRules {
       C0, true),
     // StruveL(-1/2,z_):=(Sqrt(2/Pi)*Sinh(z))/Sqrt(z)
     ISetDelayed(StruveL(CN1D2,z_),
-      Times(CSqrt2DPi,Power(z,CN1D2),Sinh(z))),
-    // StruveL(1/2,z_):=((Cosh(z)-1)*Sqrt(2/Pi))/Sqrt(z)
+      Times(CSqrt2DPi,Sinh(z),Power(z,CN1D2))),
+    // StruveL(1/2,z_):=(Sqrt(2/Pi)*(Cosh(z)-1))/Sqrt(z)
     ISetDelayed(StruveL(C1D2,z_),
-      Times(Plus(Cosh(z),CN1),CSqrt2DPi,Power(z,CN1D2))),
+      Times(CSqrt2DPi,Plus(Cosh(z),CN1),Power(z,CN1D2))),
     // StruveL(Undefined,y_):=Undefined
     ISetDelayed(StruveL(Undefined,y_),
       Undefined),

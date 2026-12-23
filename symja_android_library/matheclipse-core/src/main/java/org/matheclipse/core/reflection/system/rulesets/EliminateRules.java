@@ -13,9 +13,9 @@ public interface EliminateRules {
 
   public final static ISymbol eliminv = Dummy("eliminv");
 public static Matcher init1() {
-  Matcher matcher = new Matcher();    // eliminv(a_^x_*x_*z_.,x_):=ProductLog((x*Log(a))/z)/Log(a)/;FreeQ({a,z},x)
+  Matcher matcher = new Matcher();    // eliminv(a_^x_*x_*z_.,x_):=ProductLog((Log(a)*x)/z)/Log(a)/;FreeQ({a,z},x)
 matcher.caseOf($(eliminv,Times(Power(a_,x_),x_,z_DEFAULT),x_),
-      Condition(Times(Power(Log(a),CN1),ProductLog(Times(x,Power(z,CN1),Log(a)))),FreeQ(list(a,z),x)));
+      Condition(Times(ProductLog(Times(Log(a),x,Power(z,CN1))),Power(Log(a),CN1)),FreeQ(list(a,z),x)));
 return matcher;
 }
 
@@ -23,22 +23,22 @@ return matcher;
 public static Matcher init2() {
   Matcher matcher = new Matcher();    // elimzeroplus(b_.*x_^m_+a_.*x_^n_.,x_):=E^((-I*Pi+Log(a)-Log(b))/(m-n))/;FreeQ(a,x)&&FreeQ(b,x)&&FreeQ(n,x)&&FreeQ(m,x)
 matcher.caseOf($(elimzeroplus,Plus(Times(b_DEFAULT,Power(x_,m_)),Times(a_DEFAULT,Power(x_,n_DEFAULT))),x_),
-      Condition(Exp(Times(Power(Subtract(m,n),CN1),Plus(Times(CNI,Pi),Log(a),Negate(Log(b))))),And(FreeQ(a,x),FreeQ(b,x),FreeQ(n,x),FreeQ(m,x))));
+      Condition(Exp(Times(Plus(Times(CNI,Pi),Log(a),Negate(Log(b))),Power(Subtract(m,n),CN1))),And(FreeQ(a,x),FreeQ(b,x),FreeQ(n,x),FreeQ(m,x))));
     // elimzeroplus(w_.*Sqrt(a_.+b_.*x_)+z_.,x_):=Expand(-a*w^2+z^2)/(b*w^2)/;FreeQ({a,b,w,z},x)
 matcher.caseOf($(elimzeroplus,Plus(Times(w_DEFAULT,Sqrt(Plus(a_DEFAULT,Times(b_DEFAULT,x_)))),z_DEFAULT),x_),
-      Condition(Times(Power(Times(b,Sqr(w)),CN1),Expand(Plus(Times(CN1,a,Sqr(w)),Sqr(z)))),FreeQ(List(a,b,w,z),x)));
-    // elimzeroplus(c_.+Log(b_.*x_)*x_^a_.,x_):=((-a*c)/ProductLog((-a*c)/(1/b)^a))^(1/a)/;FreeQ({a,b,c},x)
+      Condition(Times(Expand(Plus(Times(CN1,a,Sqr(w)),Sqr(z))),Power(Times(b,Sqr(w)),CN1)),FreeQ(List(a,b,w,z),x)));
+    // elimzeroplus(c_.+Log(b_.*x_)*x_^a_.,x_):=(-a*c/ProductLog((-a*c)/(1/b)^a))^(1/a)/;FreeQ({a,b,c},x)
 matcher.caseOf($(elimzeroplus,Plus(c_DEFAULT,Times(Log(Times(b_DEFAULT,x_)),Power(x_,a_DEFAULT))),x_),
-      Condition(Power(Times(CN1,a,c,Power(ProductLog(Times(CN1,a,Power(Power(Power(b,CN1),a),CN1),c)),CN1)),Power(a,CN1)),FreeQ(list(a,b,c),x)));
+      Condition(Power(Times(CN1,a,c,Power(ProductLog(Times(CN1,a,c,Power(Power(Power(b,CN1),a),CN1))),CN1)),Power(a,CN1)),FreeQ(list(a,b,c),x)));
     // elimzeroplus(Log(c_.*x_)*b_.+d_.+a_.*x_^n_.,x_):=((b*ProductLog((a*(1/(E^(d/b)*c))^n*n)/b))/(a*n))^(1/n)/;FreeQ({a,b,c,d,n},x)
 matcher.caseOf($(elimzeroplus,Plus(Times(Log(Times(c_DEFAULT,x_)),b_DEFAULT),d_DEFAULT,Times(a_DEFAULT,Power(x_,n_DEFAULT))),x_),
-      Condition(Power(Times(b,Power(Times(a,n),CN1),ProductLog(Times(a,Power(b,CN1),Power(Power(Times(Exp(Times(Power(b,CN1),d)),c),CN1),n),n))),Power(n,CN1)),FreeQ(List(a,b,c,d,n),x)));
+      Condition(Power(Times(b,ProductLog(Times(a,Power(Power(Times(Exp(Times(d,Power(b,CN1))),c),CN1),n),n,Power(b,CN1))),Power(Times(a,n),CN1)),Power(n,CN1)),FreeQ(List(a,b,c,d,n),x)));
     // elimzeroplus(w_.*Sqrt(a_.+b_.*x_)+x_*y_.+z_.,x_):={(b*w^2-2*y*z-w*Sqrt(b^2*w^2+4*a*y^2-4*b*y*z))/(2*y^2),(b*w^2-2*y*z+w*Sqrt(b^2*w^2+4*a*y^2-4*b*y*z))/(2*y^2)}/;FreeQ({a,b,w,y,z},x)&&!PossibleZeroQ(y)
 matcher.caseOf($(elimzeroplus,Plus(Times(w_DEFAULT,Sqrt(Plus(a_DEFAULT,Times(b_DEFAULT,x_)))),Times(x_,y_DEFAULT),z_DEFAULT),x_),
-      Condition(list(Times(Power(Times(C2,Sqr(y)),CN1),Plus(Times(b,Sqr(w)),Times(CN2,y,z),Times(CN1,w,Sqrt(Plus(Times(Sqr(b),Sqr(w)),Times(C4,a,Sqr(y)),Times(CN4,b,y,z)))))),Times(Power(Times(C2,Sqr(y)),CN1),Plus(Times(b,Sqr(w)),Times(CN2,y,z),Times(w,Sqrt(Plus(Times(Sqr(b),Sqr(w)),Times(C4,a,Sqr(y)),Times(CN4,b,y,z))))))),And(FreeQ(List(a,b,w,y,z),x),Not(PossibleZeroQ(y)))));
+      Condition(list(Times(Plus(Times(b,Sqr(w)),Times(CN2,y,z),Times(CN1,w,Sqrt(Plus(Times(Sqr(b),Sqr(w)),Times(C4,a,Sqr(y)),Times(CN4,b,y,z))))),Power(Times(C2,Sqr(y)),CN1)),Times(Plus(Times(b,Sqr(w)),Times(CN2,y,z),Times(w,Sqrt(Plus(Times(Sqr(b),Sqr(w)),Times(C4,a,Sqr(y)),Times(CN4,b,y,z))))),Power(Times(C2,Sqr(y)),CN1))),And(FreeQ(List(a,b,w,y,z),x),Not(PossibleZeroQ(y)))));
     // elimzeroplus(w_.*Sqrt(a_.+b_.*x_+c_.*x_^2)+x_*y_.+z_.,x_):=If(PossibleZeroQ(c*w^2-y^2),Expand(-w^2*a+z^2)/(w^2*b-2*y*z),{(-b*w^2+2*y*z-Sqrt(b^2*w^4-4*a*c*w^4+4*a*w^2*y^2-4*b*w^2*y*z+4*c*w^2*z^2))/(2*(c*w^2-y^2)),(-b*w^2+2*y*z+Sqrt(b^2*w^4-4*a*c*w^4+4*a*w^2*y^2-4*b*w^2*y*z+4*c*w^2*z^2))/(2*(c*w^2-y^2))})/;FreeQ({a,b,c,w,y,z},x)
 matcher.caseOf($(elimzeroplus,Plus(Times(w_DEFAULT,Sqrt(Plus(a_DEFAULT,Times(b_DEFAULT,x_),Times(c_DEFAULT,Sqr(x_))))),Times(x_,y_DEFAULT),z_DEFAULT),x_),
-      Condition(If(PossibleZeroQ(Subtract(Times(c,Sqr(w)),Sqr(y))),Times(Power(Plus(Times(Sqr(w),b),Times(CN2,y,z)),CN1),Expand(Plus(Times(CN1,Sqr(w),a),Sqr(z)))),list(Times(Power(Times(C2,Subtract(Times(c,Sqr(w)),Sqr(y))),CN1),Plus(Times(CN1,b,Sqr(w)),Times(C2,y,z),Negate(Sqrt(Plus(Times(Sqr(b),Power(w,C4)),Times(CN4,a,c,Power(w,C4)),Times(C4,a,Sqr(w),Sqr(y)),Times(CN4,b,Sqr(w),y,z),Times(C4,c,Sqr(w),Sqr(z))))))),Times(Power(Times(C2,Subtract(Times(c,Sqr(w)),Sqr(y))),CN1),Plus(Times(CN1,b,Sqr(w)),Times(C2,y,z),Sqrt(Plus(Times(Sqr(b),Power(w,C4)),Times(CN4,a,c,Power(w,C4)),Times(C4,a,Sqr(w),Sqr(y)),Times(CN4,b,Sqr(w),y,z),Times(C4,c,Sqr(w),Sqr(z)))))))),FreeQ(List(a,b,c,w,y,z),x)));
+      Condition(If(PossibleZeroQ(Subtract(Times(c,Sqr(w)),Sqr(y))),Times(Expand(Plus(Times(CN1,Sqr(w),a),Sqr(z))),Power(Plus(Times(Sqr(w),b),Times(CN2,y,z)),CN1)),list(Times(Plus(Times(CN1,b,Sqr(w)),Times(C2,y,z),Negate(Sqrt(Plus(Times(Sqr(b),Power(w,C4)),Times(CN4,a,c,Power(w,C4)),Times(C4,a,Sqr(w),Sqr(y)),Times(CN4,b,Sqr(w),y,z),Times(C4,c,Sqr(w),Sqr(z)))))),Power(Times(C2,Subtract(Times(c,Sqr(w)),Sqr(y))),CN1)),Times(Plus(Times(CN1,b,Sqr(w)),Times(C2,y,z),Sqrt(Plus(Times(Sqr(b),Power(w,C4)),Times(CN4,a,c,Power(w,C4)),Times(C4,a,Sqr(w),Sqr(y)),Times(CN4,b,Sqr(w),y,z),Times(C4,c,Sqr(w),Sqr(z))))),Power(Times(C2,Subtract(Times(c,Sqr(w)),Sqr(y))),CN1)))),FreeQ(List(a,b,c,w,y,z),x)));
 return matcher;
 }
 }

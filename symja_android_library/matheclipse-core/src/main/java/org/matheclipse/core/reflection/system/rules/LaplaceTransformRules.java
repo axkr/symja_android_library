@@ -28,16 +28,16 @@ public class LaplaceTransformRules {
       Condition(Times(a,Power(Plus(Sqr(s),Sqr(a)),CN1)),And(FreeQ(list(a,s),t),FreeQ(a,s)))),
     // LaplaceTransform(Cos(a_.*t_),t_,s_):=s/(s^2+a^2)/;FreeQ({a,s},t)&&FreeQ(a,s)
     ISetDelayed(LaplaceTransform(Cos(Times(a_DEFAULT,t_)),t_,s_),
-      Condition(Times(Power(Plus(Sqr(s),Sqr(a)),CN1),s),And(FreeQ(list(a,s),t),FreeQ(a,s)))),
+      Condition(Times(s,Power(Plus(Sqr(s),Sqr(a)),CN1)),And(FreeQ(list(a,s),t),FreeQ(a,s)))),
     // LaplaceTransform(Sinh(a_.*t_),t_,s_):=a/(s^2-a^2)/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(Sinh(Times(a_DEFAULT,t_)),t_,s_),
       Condition(Times(a,Power(Subtract(Sqr(s),Sqr(a)),CN1)),FreeQ(list(a,s),t))),
     // LaplaceTransform(Cosh(a_.*t_),t_,s_):=s/(s^2-a^2)/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(Cosh(Times(a_DEFAULT,t_)),t_,s_),
-      Condition(Times(Power(Subtract(Sqr(s),Sqr(a)),CN1),s),FreeQ(list(a,s),t))),
+      Condition(Times(s,Power(Subtract(Sqr(s),Sqr(a)),CN1)),FreeQ(list(a,s),t))),
     // LaplaceTransform(Tanh(a_.*t_),t_,s_):=(-2*a-s*PolyGamma(s/(4*a))+s*PolyGamma(1/4*(2+s/a)))/(2*a*s)/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(Tanh(Times(a_DEFAULT,t_)),t_,s_),
-      Condition(Times(Power(Times(C2,a,s),CN1),Plus(Times(CN2,a),Times(CN1,s,PolyGamma(Times(Power(Times(C4,a),CN1),s))),Times(s,PolyGamma(Times(C1D4,Plus(C2,Times(Power(a,CN1),s))))))),FreeQ(list(a,s),t))),
+      Condition(Times(Plus(Times(CN2,a),Times(CN1,s,PolyGamma(Times(s,Power(Times(C4,a),CN1)))),Times(s,PolyGamma(Times(C1D4,Plus(C2,Times(s,Power(a,CN1))))))),Power(Times(C2,a,s),CN1)),FreeQ(list(a,s),t))),
     // LaplaceTransform(DiracDelta(a_*t_),t_,s_):=1/Abs(a)/;FreeQ({a,s},t)
     ISetDelayed(LaplaceTransform(DiracDelta(Times(a_,t_)),t_,s_),
       Condition(Power(Abs(a),CN1),FreeQ(list(a,s),t))),
@@ -55,13 +55,13 @@ public class LaplaceTransformRules {
       Condition(Power(Plus(s,CN1),CN1),FreeQ(s,t))),
     // LaplaceTransform(Log(t_),t_,s_):=-(EulerGamma+Log(s))/s/;FreeQ(s,t)
     ISetDelayed(LaplaceTransform(Log(t_),t_,s_),
-      Condition(Times(CN1,Power(s,CN1),Plus(EulerGamma,Log(s))),FreeQ(s,t))),
+      Condition(Times(CN1,Plus(EulerGamma,Log(s)),Power(s,CN1)),FreeQ(s,t))),
     // LaplaceTransform(Log(t_)^2,t_,s_):=(6*EulerGamma^2+Pi^2+6*Log(s)*(2*EulerGamma+Log(s)))/(6*s)/;FreeQ(s,t)
     ISetDelayed(LaplaceTransform(Sqr(Log(t_)),t_,s_),
-      Condition(Times(Power(Times(C6,s),CN1),Plus(Times(C6,Sqr(EulerGamma)),CPiSqr,Times(C6,Log(s),Plus(Times(C2,EulerGamma),Log(s))))),FreeQ(s,t))),
+      Condition(Times(Plus(Times(C6,Sqr(EulerGamma)),CPiSqr,Times(C6,Log(s),Plus(Times(C2,EulerGamma),Log(s)))),Power(Times(C6,s),CN1)),FreeQ(s,t))),
     // LaplaceTransform(Erf(t_),t_,s_):=E^(s^2/4)*Erfc(s/2)/s/;FreeQ(s,t)
     ISetDelayed(LaplaceTransform(Erf(t_),t_,s_),
-      Condition(Times(Exp(Times(C1D4,Sqr(s))),Power(s,CN1),Erfc(Times(C1D2,s))),FreeQ(s,t))),
+      Condition(Times(Exp(Times(C1D4,Sqr(s))),Erfc(Times(C1D2,s)),Power(s,CN1)),FreeQ(s,t))),
     // LaplaceTransform(Erf(Sqrt(t_)),t_,s_):=1/(Sqrt(s+1)*s)/;FreeQ(s,t)
     ISetDelayed(LaplaceTransform(Erf(Sqrt(t_)),t_,s_),
       Condition(Power(Times(Sqrt(Plus(s,C1)),s),CN1),FreeQ(s,t))),

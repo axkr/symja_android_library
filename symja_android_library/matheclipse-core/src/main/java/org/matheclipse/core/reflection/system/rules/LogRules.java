@@ -31,7 +31,7 @@ public class LogRules {
       x),
     // Log(E^x_Complex):=x+2*I*Pi*Floor((Pi-Im(x))/(2*Pi))
     ISetDelayed(Log(Exp($p(x,Complex))),
-      Plus(x,Times(C2,CI,Pi,Floor(Times(Power(C2Pi,CN1),Subtract(Pi,Im(x))))))),
+      Plus(x,Times(C2,CI,Pi,Floor(Times(Subtract(Pi,Im(x)),Power(C2Pi,CN1)))))),
     // Log(E^I)=I
     ISet(Log(Exp(CI)),
       CI, true),
@@ -85,7 +85,7 @@ public class LogRules {
       Times(CN1,oo,Power(Log(a),CN1))),
     // Log(1,1)=Indeterminate
     ISet(Log(C1,C1),
-      Indeterminate),
+      Indeterminate, true),
     // Log(a_,1)=0
     ISet(Log(a_,C1),
       C0),

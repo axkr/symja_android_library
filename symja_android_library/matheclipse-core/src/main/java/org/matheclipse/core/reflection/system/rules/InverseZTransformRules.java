@@ -26,14 +26,14 @@ public class InverseZTransformRules {
     // InverseZTransform(E^(a_./z_),z_?NotListQ,n_?NotListQ):=a^n/Gamma(n+1)/;FreeQ(a,z)&&FreeQ(a,n)
     ISetDelayed(InverseZTransform(Exp(Times(a_DEFAULT,Power(z_,CN1))),PatternTest(z_,NotListQ),PatternTest(n_,NotListQ)),
       Condition(Times(Power(a,n),Power(Gamma(Plus(n,C1)),CN1)),And(FreeQ(a,z),FreeQ(a,n)))),
-    // InverseZTransform(E^(a_./z_^2),z_?NotListQ,n_?NotListQ):=((1+(-1)^n)*a^(n/2))/(2*Gamma(1+n/2))/;FreeQ(a,z)&&FreeQ(a,n)
+    // InverseZTransform(E^(a_./z_^2),z_?NotListQ,n_?NotListQ):=(a^(n/2)*(1+(-1)^n))/(2*Gamma(1+n/2))/;FreeQ(a,z)&&FreeQ(a,n)
     ISetDelayed(InverseZTransform(Exp(Times(a_DEFAULT,Power(z_,CN2))),PatternTest(z_,NotListQ),PatternTest(n_,NotListQ)),
-      Condition(Times(Plus(C1,Power(-1,n)),Power(a,Times(C1D2,n)),Power(Times(C2,Gamma(Plus(C1,Times(C1D2,n)))),CN1)),And(FreeQ(a,z),FreeQ(a,n)))),
+      Condition(Times(Power(a,Times(C1D2,n)),Plus(C1,Power(-1,n)),Power(Times(C2,Gamma(Plus(C1,Times(C1D2,n)))),CN1)),And(FreeQ(a,z),FreeQ(a,n)))),
     // InverseZTransform(E^(a_./z_)*z_^m_Integer,z_?NotListQ,n_?NotListQ):=a^(n+m)/Gamma(n+m+1)/;FreeQ(a,z)&&FreeQ(a,n)&&m<0
     ISetDelayed(InverseZTransform(Times(Exp(Times(a_DEFAULT,Power(z_,CN1))),Power(z_,$p(m, Integer))),PatternTest(z_,NotListQ),PatternTest(n_,NotListQ)),
       Condition(Times(Power(a,Plus(n,m)),Power(Gamma(Plus(n,m,C1)),CN1)),And(FreeQ(a,z),FreeQ(a,n),Less(m,C0)))),
-    // InverseZTransform(E^(a_./z_^2)*z_^m_Integer,z_?NotListQ,n_?NotListQ):=((1+(-1)^(n+m))*a^(1/2*(n+m)))/(2*Gamma(1+1/2*(n+m)))/;FreeQ(a,z)&&FreeQ(a,n)&&m<0
+    // InverseZTransform(E^(a_./z_^2)*z_^m_Integer,z_?NotListQ,n_?NotListQ):=(a^(1/2*(n+m))*(1+(-1)^(n+m)))/(2*Gamma(1+1/2*(n+m)))/;FreeQ(a,z)&&FreeQ(a,n)&&m<0
     ISetDelayed(InverseZTransform(Times(Exp(Times(a_DEFAULT,Power(z_,CN2))),Power(z_,$p(m, Integer))),PatternTest(z_,NotListQ),PatternTest(n_,NotListQ)),
-      Condition(Times(Plus(C1,Power(-1,Plus(n,m))),Power(a,Times(C1D2,Plus(n,m))),Power(Times(C2,Gamma(Plus(C1,Times(C1D2,Plus(n,m))))),CN1)),And(FreeQ(a,z),FreeQ(a,n),Less(m,C0))))
+      Condition(Times(Power(a,Times(C1D2,Plus(n,m))),Plus(C1,Power(-1,Plus(n,m))),Power(Times(C2,Gamma(Plus(C1,Times(C1D2,Plus(n,m))))),CN1)),And(FreeQ(a,z),FreeQ(a,n),Less(m,C0))))
   );
 }

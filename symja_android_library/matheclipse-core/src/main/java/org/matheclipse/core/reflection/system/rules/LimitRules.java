@@ -77,9 +77,9 @@ public class LimitRules {
     // Limit(((a_.+x_)/(b_.+x_))^(c_.+x_),x_Symbol->Infinity):=E^(a-b)/;FreeQ({a,b,c},x)
     ISetDelayed(Limit(Power(Times(Plus(a_DEFAULT,x_),Power(Plus(b_DEFAULT,x_),CN1)),Plus(c_DEFAULT,x_)),Rule(x_Symbol,oo)),
       Condition(Exp(Subtract(a,b)),FreeQ(list(a,b,c),x))),
-    // Limit(HarmonicNumber(y_Symbol,s_Integer),x_Symbol->Infinity):=With({v=s/2},((-1)^(v+1)*(2*Pi)^(2*v)*BernoulliB(2*v))/(2*(2*v)!))/;EvenQ(s)&&Positive(s)
+    // Limit(HarmonicNumber(y_Symbol,s_Integer),x_Symbol->Infinity):=With({v=s/2},((2*Pi)^(2*v)*(-1)^(v+1)*BernoulliB(2*v))/(2*(2*v)!))/;EvenQ(s)&&Positive(s)
     ISetDelayed(Limit(HarmonicNumber(y_Symbol,$p(s, Integer)),Rule(x_Symbol,oo)),
-      Condition(With(list(Set(v,Times(C1D2,s))),Times(Power(-1,Plus(v,C1)),Power(C2Pi,Times(C2,v)),BernoulliB(Times(C2,v)),Power(Times(C2,Factorial(Times(C2,v))),CN1))),And(EvenQ(s),Positive(s)))),
+      Condition(With(list(Set(v,Times(C1D2,s))),Times(Power(C2Pi,Times(C2,v)),Power(-1,Plus(v,C1)),BernoulliB(Times(C2,v)),Power(Times(C2,Factorial(Times(C2,v))),CN1))),And(EvenQ(s),Positive(s)))),
     // Limit(Tan(x_),x_Symbol->Pi/2):=Indeterminate
     ISetDelayed(Limit(Tan(x_),Rule(x_Symbol,CPiHalf)),
       Indeterminate),
@@ -229,10 +229,10 @@ public class LimitRules {
       Condition(C0,FreeQ(n,x))),
     // Limit(StruveH(n_,x_),x_Symbol->Infinity):=If(n>1,Infinity,If(n==1,2/Pi,0))/;RealValuedNumericQ(n)
     ISetDelayed(Limit(StruveH(n_,x_),Rule(x_Symbol,oo)),
-      Condition(If(Greater(n,C1),oo,If(Equal(n,C1),Times(C2,Power(Pi,CN1)),C0)),RealValuedNumericQ(n))),
+      Condition(If(Greater(n,C1),oo,If(Equal(n,C1),Times(C2,C1DPi),C0)),RealValuedNumericQ(n))),
     // Limit(StruveH(n_,x_),x_Symbol->-Infinity):=If(n>1,(-1)^(n+1)*Infinity,If(n==1,2/Pi,0))/;IntegerQ(n)
     ISetDelayed(Limit(StruveH(n_,x_),Rule(x_Symbol,Noo)),
-      Condition(If(Greater(n,C1),Times(Power(CN1,Plus(n,C1)),oo),If(Equal(n,C1),Times(C2,Power(Pi,CN1)),C0)),IntegerQ(n))),
+      Condition(If(Greater(n,C1),Times(Power(-1,Plus(n,C1)),oo),If(Equal(n,C1),Times(C2,C1DPi),C0)),IntegerQ(n))),
     // Limit(StruveH(n_,x_),x_Symbol->Infinity):=ConditionalExpression(Infinity,1<n<5/2)/;FreeQ(n,x)
     ISetDelayed(Limit(StruveH(n_,x_),Rule(x_Symbol,oo)),
       Condition(ConditionalExpression(oo,Less(C1,n,C5D2)),FreeQ(n,x))),

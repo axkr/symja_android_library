@@ -23,35 +23,35 @@ matcher.caseOf(Sum(Power(i_,k_),list(i_Symbol,C1,oo)),
     // Sum(1/i_^k_,{i_Symbol,1,Infinity}):=Zeta(k)/;FreeQ(k,i)&&(!NumericQ(k)||Re(k)>1)
 matcher.caseOf(Sum(Power(Power(i_,k_),CN1),list(i_Symbol,C1,oo)),
       Condition(Zeta(k),And(FreeQ(k,i),Or(Not(NumericQ(k)),Greater(Re(k),C1)))));
-    // Sum(k_^(a_.*i_),{i_Symbol,1,Infinity}):=-k^a/(-1+k^a)/;FreeQ(k,i)&&a<0&&(k>1||k<-1)
+    // Sum(k_^(a_.*i_),{i_Symbol,1,Infinity}):=1/(-1+k^(-a))/;FreeQ(k,i)&&a<0&&(!NumericQ(k)||k>1||k<-1)
 matcher.caseOf(Sum(Power(k_,Times(a_DEFAULT,i_)),list(i_Symbol,C1,oo)),
       Condition(Power(Plus(CN1,Power(k,Negate(a))),CN1),And(FreeQ(k,i),Less(a,C0),Or(Not(NumericQ(k)),Greater(k,C1),Less(k,CN1)))));
     // Sum(i_^k_*c_^(a_.*i_),{i_Symbol,1,Infinity}):=PolyLog(-k,c^a)/;FreeQ({a,c,k},i)&&(!NumericQ(c^a)||(c^a>-1&&c^a<1))
 matcher.caseOf(Sum(Times(Power(i_,k_),Power(c_,Times(a_DEFAULT,i_))),list(i_Symbol,C1,oo)),
       Condition(PolyLog(Negate(k),Power(c,a)),And(FreeQ(list(a,c,k),i),Or(Not(NumericQ(Power(c,a))),And(Greater(Power(c,a),CN1),Less(Power(c,a),C1))))));
     // Sum(x_^(2*i_+1)/(2*i_+1)!,{i_Symbol,0,Infinity}):=Sinh(x)/;FreeQ(x,i)
-matcher.caseOf(Sum(Times(Power(Factorial(Plus(Times(C2,i_),C1)),CN1),Power(x_,Plus(Times(C2,i_),C1))),list(i_Symbol,C0,oo)),
+matcher.caseOf(Sum(Times(Power(x_,Plus(Times(C2,i_),C1)),Power(Factorial(Plus(Times(C2,i_),C1)),CN1)),list(i_Symbol,C0,oo)),
       Condition(Sinh(x),FreeQ(x,i)));
     // Sum((-1)^i_*x_^(2*i_+1)/(2*i_+1)!,{i_Symbol,0,Infinity}):=Sin(x)/;FreeQ(x,i)
-matcher.caseOf(Sum(Times(Power(-1,i_),Power(Factorial(Plus(Times(C2,i_),C1)),CN1),Power(x_,Plus(Times(C2,i_),C1))),list(i_Symbol,C0,oo)),
+matcher.caseOf(Sum(Times(Power(-1,i_),Power(x_,Plus(Times(C2,i_),C1)),Power(Factorial(Plus(Times(C2,i_),C1)),CN1)),list(i_Symbol,C0,oo)),
       Condition(Sin(x),FreeQ(x,i)));
     // Sum(x_^(2*i_)/(2*i_)!,{i_Symbol,0,Infinity}):=Cosh(x)/;FreeQ(x,i)
-matcher.caseOf(Sum(Times(Power(Factorial(Times(C2,i_)),CN1),Power(x_,Times(C2,i_))),list(i_Symbol,C0,oo)),
+matcher.caseOf(Sum(Times(Power(x_,Times(C2,i_)),Power(Factorial(Times(C2,i_)),CN1)),list(i_Symbol,C0,oo)),
       Condition(Cosh(x),FreeQ(x,i)));
     // Sum((-1)^i_*x_^(2*i_)/(2*i_)!,{i_Symbol,0,Infinity}):=Cos(x)/;FreeQ(x,i)
-matcher.caseOf(Sum(Times(Power(-1,i_),Power(Factorial(Times(C2,i_)),CN1),Power(x_,Times(C2,i_))),list(i_Symbol,C0,oo)),
+matcher.caseOf(Sum(Times(Power(-1,i_),Power(x_,Times(C2,i_)),Power(Factorial(Times(C2,i_)),CN1)),list(i_Symbol,C0,oo)),
       Condition(Cos(x),FreeQ(x,i)));
     // Sum((-1)^i_*x_^(2*i_+1)/(2*i_+1),{i_Symbol,0,Infinity}):=ArcTan(x)/;FreeQ(x,i)&&(!NumericQ(x)||(x>=-1&&x<=1))
-matcher.caseOf(Sum(Times(Power(-1,i_),Power(Plus(Times(C2,i_),C1),CN1),Power(x_,Plus(Times(C2,i_),C1))),list(i_Symbol,C0,oo)),
+matcher.caseOf(Sum(Times(Power(-1,i_),Power(x_,Plus(Times(C2,i_),C1)),Power(Plus(Times(C2,i_),C1),CN1)),list(i_Symbol,C0,oo)),
       Condition(ArcTan(x),And(FreeQ(x,i),Or(Not(NumericQ(x)),And(GreaterEqual(x,CN1),LessEqual(x,C1))))));
     // Sum(x_^i_/i_!,{i_Symbol,1,Infinity}):=-1+E^x/;FreeQ(x,i)
-matcher.caseOf(Sum(Times(Power(Factorial(i_),CN1),Power(x_,i_)),list(i_Symbol,C1,oo)),
+matcher.caseOf(Sum(Times(Power(x_,i_),Power(Factorial(i_),CN1)),list(i_Symbol,C1,oo)),
       Condition(Plus(CN1,Exp(x)),FreeQ(x,i)));
     // Sum(a_./i_!,{i_Symbol,1,Infinity}):=a*(-1+E)/;FreeQ(a,i)
-matcher.caseOf(Sum(Times(Power(Factorial(i_),CN1),a_DEFAULT),list(i_Symbol,C1,oo)),
+matcher.caseOf(Sum(Times(a_DEFAULT,Power(Factorial(i_),CN1)),list(i_Symbol,C1,oo)),
       Condition(Times(a,Plus(CN1,E)),FreeQ(a,i)));
-    // Sum((-1+x_)^i_/(i_*(-1)^(1-i_)),{i_Symbol,1,Infinity}):=Log(x)/;FreeQ(x,i)&&(!NumericQ(x)||(x>0&&x<=2))
-matcher.caseOf(Sum(Times(Power(i_,CN1),Power(-1,Plus(CN1,i_)),Power(Plus(CN1,x_),i_)),list(i_Symbol,C1,oo)),
+    // Sum(((-1)^(i_-1)*(x_-1)^i_)/i_,{i_Symbol,1,Infinity}):=Log(x)/;FreeQ(x,i)&&(!NumericQ(x)||(x>0&&x<=2))
+matcher.caseOf(Sum(Times(Power(i_,CN1),Power(-1,Plus(i_,CN1)),Power(Plus(x_,CN1),i_)),list(i_Symbol,C1,oo)),
       Condition(Log(x),And(FreeQ(x,i),Or(Not(NumericQ(x)),And(Greater(x,C0),LessEqual(x,C2))))));
     // Sum(1/((-1)^i_*(2*i_+1)),{i_Symbol,1,Infinity}):=1/4*(-4+Pi)
 matcher.caseOf(Sum(Times(Power(-1,Negate(i_)),Power(Plus(Times(C2,i_),C1),CN1)),list(i_Symbol,C1,oo)),
@@ -70,13 +70,13 @@ matcher.caseOf(Sum(Power(i_,c_),list(i_Symbol,C1,n_Symbol)),
       Condition(HarmonicNumber(n,Negate(c)),FreeQ(list(c,n),i)));
     // Sum(a_.*b_^i_,{i_Symbol,1,n_Symbol}):=(a*b*(-1+b^n))/(-1+b)/;FreeQ({a,b,n},i)
 matcher.caseOf(Sum(Times(a_DEFAULT,Power(b_,i_)),list(i_Symbol,C1,n_Symbol)),
-      Condition(Times(a,Power(Plus(CN1,b),CN1),b,Plus(CN1,Power(b,n))),FreeQ(list(a,b,n),i)));
-    // Sum(Ceiling(Log(i_)),{i_Symbol,1,n_Symbol}):=(Floor(Log(n))*E^(Floor(Log(n))+1)-(Floor(Log(n))+1)*E^Floor(Log(n))+1)/(-1+E)+(-E^Floor(Log(n))+n)*Ceiling(Log(n))/;FreeQ(n,i)
+      Condition(Times(a,b,Plus(CN1,Power(b,n)),Power(Plus(CN1,b),CN1)),FreeQ(list(a,b,n),i)));
+    // Sum(Ceiling(Log(i_)),{i_Symbol,1,n_Symbol}):=(Floor(Log(n))*E^(Floor(Log(n))+1)-(Floor(Log(n))+1)*E^Floor(Log(n))+1)/(E-1)+(n-E^Floor(Log(n)))*Ceiling(Log(n))/;FreeQ(n,i)
 matcher.caseOf(Sum(Ceiling(Log(i_)),list(i_Symbol,C1,n_Symbol)),
-      Condition(Plus(Times(Plus(Times(Floor(Log(n)),Exp(Plus(Floor(Log(n)),C1))),Times(CN1,Plus(Floor(Log(n)),C1),Exp(Floor(Log(n)))),C1),Power(Plus(CN1,E),CN1)),Times(Plus(Negate(Exp(Floor(Log(n)))),n),Ceiling(Log(n)))),FreeQ(n,i)));
-    // Sum(Ceiling(Log(i_)/Log(a_)),{i_Symbol,1,n_Symbol}):=(Floor(Log(a,n))*a^(Floor(Log(a,n))+1)-(Floor(Log(a,n))+1)*a^Floor(Log(a,n))+1)/(-1+a)+(-a^Floor(Log(a,n))+n)*Ceiling(Log(a,n))/;FreeQ(a,i)&&FreeQ(n,i)
-matcher.caseOf(Sum(Ceiling(Times(Power(Log(a_),CN1),Log(i_))),list(i_Symbol,C1,n_Symbol)),
-      Condition(Plus(Times(Plus(Times(Floor(Log(a,n)),Power(a,Plus(Floor(Log(a,n)),C1))),Times(CN1,Plus(Floor(Log(a,n)),C1),Power(a,Floor(Log(a,n)))),C1),Power(Plus(CN1,a),CN1)),Times(Plus(Negate(Power(a,Floor(Log(a,n)))),n),Ceiling(Log(a,n)))),And(FreeQ(a,i),FreeQ(n,i))));
+      Condition(Plus(Times(Plus(Times(Floor(Log(n)),Exp(Plus(Floor(Log(n)),C1))),Times(CN1,Plus(Floor(Log(n)),C1),Exp(Floor(Log(n)))),C1),Power(Plus(E,CN1),CN1)),Times(Subtract(n,Exp(Floor(Log(n)))),Ceiling(Log(n)))),FreeQ(n,i)));
+    // Sum(Ceiling(Log(i_)/Log(a_)),{i_Symbol,1,n_Symbol}):=(Floor(Log(a,n))*a^(Floor(Log(a,n))+1)-(Floor(Log(a,n))+1)*a^Floor(Log(a,n))+1)/(a-1)+(n-a^Floor(Log(a,n)))*Ceiling(Log(a,n))/;FreeQ(a,i)&&FreeQ(n,i)
+matcher.caseOf(Sum(Ceiling(Times(Log(i_),Power(Log(a_),CN1))),list(i_Symbol,C1,n_Symbol)),
+      Condition(Plus(Times(Plus(Times(Floor(Log(a,n)),Power(a,Plus(Floor(Log(a,n)),C1))),Times(CN1,Plus(Floor(Log(a,n)),C1),Power(a,Floor(Log(a,n)))),C1),Power(Plus(a,CN1),CN1)),Times(Subtract(n,Power(a,Floor(Log(a,n)))),Ceiling(Log(a,n)))),And(FreeQ(a,i),FreeQ(n,i))));
     // Sum(1/Binomial(2*i_,i_),{i_Symbol,1,Infinity}):=1/27*(2*Pi*Sqrt(3)+9)
 matcher.caseOf(Sum(Power(Binomial(Times(C2,i_),i_),CN1),list(i_Symbol,C1,oo)),
       Times(QQ(1L,27L),Plus(Times(C2,Pi,CSqrt3),C9)));
@@ -86,12 +86,12 @@ matcher.caseOf(Sum(Times(Power(i_,CN1),Power(Binomial(Times(C2,i_),i_),CN1)),lis
     // Sum(1/(i_^2*Binomial(2*i_,i_)),{i_Symbol,1,Infinity}):=Zeta(2)/3
 matcher.caseOf(Sum(Times(Power(i_,CN2),Power(Binomial(Times(C2,i_),i_),CN1)),list(i_Symbol,C1,oo)),
       Times(C1D3,Zeta(C2)));
-    // Sum(1/((-1)^(1-i_)*i_),{i_Symbol,1,Infinity}):=Log(2)
-matcher.caseOf(Sum(Times(Power(-1,Plus(CN1,i_)),Power(i_,CN1)),list(i_Symbol,C1,oo)),
-      Log(C2));
-    // Sum(Sin(a_.*k_)/k_,{k_Symbol,1,Infinity}):=1/2*(-a+Pi)/;FreeQ(a,k)&&a>0&&a<2*Pi
+    // Sum((-1)^(i_-1)/i_,{i_Symbol,1,Infinity}):=Log(2)
+matcher.caseOf(Sum(Times(Power(-1,Plus(i_,CN1)),Power(i_,CN1)),list(i_Symbol,C1,oo)),
+      CLog2);
+    // Sum(Sin(a_.*k_)/k_,{k_Symbol,1,Infinity}):=1/2*(Pi-a)/;FreeQ(a,k)&&a>0&&a<2*Pi
 matcher.caseOf(Sum(Times(Sin(Times(a_DEFAULT,k_)),Power(k_,CN1)),list(k_Symbol,C1,oo)),
-      Condition(Times(C1D2,Plus(Negate(a),Pi)),And(FreeQ(a,k),Greater(a,C0),Less(a,C2Pi))));
+      Condition(Times(C1D2,Subtract(Pi,a)),And(FreeQ(a,k),Greater(a,C0),Less(a,C2Pi))));
     // Sum(Cos(a_.*k_)/k_,{k_Symbol,1,Infinity}):=-Log(2*Sin(a/2))/;FreeQ(a,k)&&a>0&&a<2*Pi
 matcher.caseOf(Sum(Times(Cos(Times(a_DEFAULT,k_)),Power(k_,CN1)),list(k_Symbol,C1,oo)),
       Condition(Negate(Log(Times(C2,Sin(Times(C1D2,a))))),And(FreeQ(a,k),Greater(a,C0),Less(a,C2Pi))));
@@ -101,9 +101,9 @@ matcher.caseOf(Sum(Times(Sin(Times(a_DEFAULT,k_)),Power(k_,m_)),list(k_Symbol,C1
     // Sum(Cos(a_.*k_)*k_^m_,{k_Symbol,1,Infinity}):=Re(PolyLog(-m,E^(I*a)))/;FreeQ({a,m},k)&&m<-1&&a>0&&a<2*Pi
 matcher.caseOf(Sum(Times(Cos(Times(a_DEFAULT,k_)),Power(k_,m_)),list(k_Symbol,C1,oo)),
       Condition(Re(PolyLog(Negate(m),Exp(Times(CI,a)))),And(FreeQ(list(a,m),k),Less(m,CN1),Greater(a,C0),Less(a,C2Pi))));
-    // Sum(HarmonicNumber(k_)*k_^m_,{k_Symbol,1,Infinity}):=-Sum(Zeta(1+j)*Zeta(-j-m),{j,1,-2-m})/2+(1-m/2)*Zeta(1-m)/;FreeQ(m,k)&&IntegerQ(m)&&m<-1
+    // Sum(HarmonicNumber(k_)*k_^m_,{k_Symbol,1,Infinity}):=(1-m/2)*Zeta(1-m)-Sum(Zeta(1+j)*Zeta(-m-j),{j,1,-m-2})/2/;FreeQ(m,k)&&IntegerQ(m)&&m<-1
 matcher.caseOf(Sum(Times(HarmonicNumber(k_),Power(k_,m_)),list(k_Symbol,C1,oo)),
-      Condition(Plus(Times(CN1D2,Sum(Times(Zeta(Plus(C1,j)),Zeta(Subtract(Negate(j),m))),list(j,C1,Subtract(CN2,m)))),Times(Plus(C1,Times(CN1D2,m)),Zeta(Subtract(C1,m)))),And(FreeQ(m,k),IntegerQ(m),Less(m,CN1))));
+      Condition(Plus(Times(Plus(C1,Times(CN1D2,m)),Zeta(Subtract(C1,m))),Times(CN1D2,Sum(Times(Zeta(Plus(C1,j)),Zeta(Subtract(Negate(m),j))),list(j,C1,Plus(Negate(m),CN2))))),And(FreeQ(m,k),IntegerQ(m),Less(m,CN1))));
     // Sum(HarmonicNumber(k_,2)/k_^3,{k_Symbol,1,Infinity}):=3*Zeta(2)*Zeta(3)-9/2*Zeta(5)
 matcher.caseOf(Sum(Times(HarmonicNumber(k_,C2),Power(k_,CN3)),list(k_Symbol,C1,oo)),
       Plus(Times(C3,Zeta(C2),Zeta(C3)),Times(QQ(-9L,2L),Zeta(C5))));
@@ -121,37 +121,37 @@ matcher.caseOf(Sum(Times(Power(z_,i_),Power(i_,Negate(n_))),list(i_Symbol,C1,oo)
       Condition(PolyLog(n,z),And(FreeQ(list(z,n),i),Or(Not(NumericQ(z)),And(Greater(z,CN1),Less(z,C1))))));
     // Sum(Log(i_)/i_^2,{i_,1,Infinity}):=-1/6*Pi^2*(EulerGamma+Log(2)-12*Log(Glaisher)+Log(Pi))
 matcher.caseOf(Sum(Times(Log(i_),Power(i_,CN2)),list(i_,C1,oo)),
-      Times(QQ(-1L,6L),Sqr(Pi),Plus(EulerGamma,Log(C2),Times(ZZ(-12L),Log(Glaisher)),Log(Pi))));
+      Times(CN1D6,CPiSqr,Plus(EulerGamma,CLog2,Times(ZZ(-12L),Log(Glaisher)),Log(Pi))));
     // Sum(Log(i_)*i_^n_Integer,{i_,1,Infinity}):=-Zeta'(-n)/;n<-2
 matcher.caseOf(Sum(Times(Log(i_),Power(i_,$p(n, Integer))),list(i_,C1,oo)),
-      Condition(Negate($($(Derivative(C1),Zeta),Negate(n))),Less(n,CN2)));
+      Condition(Negate($($(CDerivative1,Zeta),Negate(n))),Less(n,CN2)));
     // Sum(c_^(a_.*i_),{i_Symbol,0,n_}):=(-1+c^(a+a*n))/(-1+c^a)/;FreeQ({a,c},i)&&SpecialsFreeQ(n)
 matcher.caseOf(Sum(Power(c_,Times(a_DEFAULT,i_)),list(i_Symbol,C0,n_)),
-      Condition(Times(Power(Plus(CN1,Power(c,a)),CN1),Plus(CN1,Power(c,Plus(a,Times(a,n))))),And(FreeQ(list(a,c),i),SpecialsFreeQ(n))));
+      Condition(Times(Plus(CN1,Power(c,Plus(a,Times(a,n)))),Power(Plus(CN1,Power(c,a)),CN1)),And(FreeQ(list(a,c),i),SpecialsFreeQ(n))));
     // Sum(c_^(i_+m_.),{i_Symbol,0,n_}):=(c^m*(-1+c^(1+n)))/(-1+c)/;FreeQ({c,n,m},i)&&SpecialsFreeQ(n)
 matcher.caseOf(Sum(Power(c_,Plus(i_,m_DEFAULT)),list(i_Symbol,C0,n_)),
-      Condition(Times(Power(Plus(CN1,c),CN1),Power(c,m),Plus(CN1,Power(c,Plus(C1,n)))),And(FreeQ(list(c,n,m),i),SpecialsFreeQ(n))));
+      Condition(Times(Power(c,m),Plus(CN1,Power(c,Plus(C1,n))),Power(Plus(CN1,c),CN1)),And(FreeQ(list(c,n,m),i),SpecialsFreeQ(n))));
     // Sum(i_*c_^i_,{i_Symbol,0,Infinity}):=c/(-1+c)^2/;FreeQ(c,i)&&(!NumericQ(c)||(c>-1&&c<1))
 matcher.caseOf(Sum(Times(i_,Power(c_,i_)),list(i_Symbol,C0,oo)),
-      Condition(Times(Power(Plus(CN1,c),CN2),c),And(FreeQ(c,i),Or(Not(NumericQ(c)),And(Greater(c,CN1),Less(c,C1))))));
+      Condition(Times(c,Power(Plus(CN1,c),CN2)),And(FreeQ(c,i),Or(Not(NumericQ(c)),And(Greater(c,CN1),Less(c,C1))))));
     // Sum(i_*c_^i_,{i_Symbol,0,n_}):=(c+c^(1+n)*(-1-n+c*n))/(1-c)^2/;FreeQ({c,n},i)&&!IntegerQ(n)&&SpecialsFreeQ(n)
 matcher.caseOf(Sum(Times(i_,Power(c_,i_)),list(i_Symbol,C0,n_)),
-      Condition(Times(Power(Subtract(C1,c),CN2),Plus(c,Times(Power(c,Plus(C1,n)),Plus(CN1,Negate(n),Times(c,n))))),And(FreeQ(list(c,n),i),Not(IntegerQ(n)),SpecialsFreeQ(n))));
+      Condition(Times(Plus(c,Times(Power(c,Plus(C1,n)),Plus(CN1,Negate(n),Times(c,n)))),Power(Subtract(C1,c),CN2)),And(FreeQ(list(c,n),i),Not(IntegerQ(n)),SpecialsFreeQ(n))));
     // Sum(Binomial(n_,i_),{i_Symbol,0,n_}):=2^n/;FreeQ(n,i)
 matcher.caseOf(Sum(Binomial(n_,i_),list(i_Symbol,C0,n_)),
       Condition(Power(C2,n),FreeQ(n,i)));
     // Sum((-1)^i_*Binomial(n_,i_),{i_Symbol,0,n_}):=KroneckerDelta(n)/;FreeQ(n,i)&&!IntegerQ(n)
-matcher.caseOf(Sum(Times(Power(CN1,i_),Binomial(n_,i_)),list(i_Symbol,C0,n_)),
+matcher.caseOf(Sum(Times(Power(-1,i_),Binomial(n_,i_)),list(i_Symbol,C0,n_)),
       Condition(KroneckerDelta(n),And(FreeQ(n,i),Not(IntegerQ(n)))));
-    // Sum((Binomial(n_,i_)*x_^i_)/y_^(i_-n_),{i_Symbol,0,n_}):=(x+y)^n/;FreeQ({n,x,y},i)&&!IntegerQ(n)
-matcher.caseOf(Sum(Times(Binomial(n_,i_),Power(x_,i_),Power(y_,Plus(Negate(i_),n_))),list(i_Symbol,C0,n_)),
+    // Sum(Binomial(n_,i_)*x_^i_*y_^(n_-i_),{i_Symbol,0,n_}):=(x+y)^n/;FreeQ({n,x,y},i)&&!IntegerQ(n)
+matcher.caseOf(Sum(Times(Binomial(n_,i_),Power(x_,i_),Power(y_,Subtract(n_,i_))),list(i_Symbol,C0,n_)),
       Condition(Power(Plus(x,y),n),And(FreeQ(list(n,x,y),i),Not(IntegerQ(n)))));
     // Sum(Binomial(n_,i_)*x_^i_,{i_Symbol,0,n_}):=(1+x)^n/;FreeQ({n,x},i)&&!IntegerQ(n)
 matcher.caseOf(Sum(Times(Binomial(n_,i_),Power(x_,i_)),list(i_Symbol,C0,n_)),
       Condition(Power(Plus(C1,x),n),And(FreeQ(list(n,x),i),Not(IntegerQ(n)))));
-    // Sum(i_*Binomial(n_,i_),{i_Symbol,0,n_}):=n/2^(1-n)/;FreeQ(n,i)
+    // Sum(i_*Binomial(n_,i_),{i_Symbol,0,n_}):=n*2^(n-1)/;FreeQ(n,i)
 matcher.caseOf(Sum(Times(i_,Binomial(n_,i_)),list(i_Symbol,C0,n_)),
-      Condition(Times(n,Power(C2,Plus(CN1,n))),FreeQ(n,i)));
+      Condition(Times(n,Power(C2,Plus(n,CN1))),FreeQ(n,i)));
     // Sum(i_!,{i_Symbol,0,n_?(!ExactNumberQ(#1)&&SpecialsFreeQ(#1)&)}):=-Subfactorial(-1)-(-1)^n*Gamma(2+n)*Subfactorial(-2-n)/;FreeQ(n,i)
 matcher.caseOf(Sum(Factorial(i_),list(i_Symbol,C0,PatternTest(n_,Function(And(Not(ExactNumberQ(Slot1)),SpecialsFreeQ(Slot1)))))),
       Condition(Plus(Negate(Subfactorial(CN1)),Times(CN1,Power(-1,n),Gamma(Plus(C2,n)),Subfactorial(Subtract(CN2,n)))),FreeQ(n,i)));

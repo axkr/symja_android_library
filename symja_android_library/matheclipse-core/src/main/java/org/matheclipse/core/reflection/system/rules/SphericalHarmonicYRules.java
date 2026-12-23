@@ -20,27 +20,27 @@ public class SphericalHarmonicYRules {
     // SphericalHarmonicY(0,0,t_,p_):=1/(2*Sqrt(Pi))
     ISetDelayed(SphericalHarmonicY(C0,C0,t_,p_),
       Power(Times(C2,CSqrtPi),CN1)),
-    // SphericalHarmonicY(1,-1,t_,p_):=(Sqrt(3/(2*Pi))*Sin(t))/(2*E^(I*p))
+    // SphericalHarmonicY(1,-1,t_,p_):=(1/2*Sqrt(3/(2*Pi))*Sin(t))/E^(I*p)
     ISetDelayed(SphericalHarmonicY(C1,CN1,t_,p_),
-      Times(C1D2,Power(Exp(Times(CI,p)),CN1),Sqrt(Times(C3,Power(C2Pi,CN1))),Sin(t))),
+      Times(C1D2,Sqrt(Times(C3,Power(C2Pi,CN1))),Sin(t),Power(Exp(Times(CI,p)),CN1))),
     // SphericalHarmonicY(1,1,t_,p_):=-1/2*E^(I*p)*Sqrt(3/(2*Pi))*Sin(t)
     ISetDelayed(SphericalHarmonicY(C1,C1,t_,p_),
       Times(CN1D2,Exp(Times(CI,p)),Sqrt(Times(C3,Power(C2Pi,CN1))),Sin(t))),
     // SphericalHarmonicY(n_,0,0,p_):=Sqrt(1+2*n)/(2*Sqrt(Pi))
     ISetDelayed(SphericalHarmonicY(n_,C0,C0,p_),
       Times(Sqrt(Plus(C1,Times(C2,n))),Power(Times(C2,CSqrtPi),CN1))),
-    // SphericalHarmonicY(2,-2,t_,p_):=(Sqrt(15/(2*Pi))*Sin(t)^2)/(4*E^(2*I*p))
+    // SphericalHarmonicY(2,-2,t_,p_):=(1/4*Sqrt(15/(2*Pi))*Sin(t)^2)/E^(2*I*p)
     ISetDelayed(SphericalHarmonicY(C2,CN2,t_,p_),
-      Times(C1D4,Power(Exp(Times(C2,CI,p)),CN1),Sqrt(Times(C15,Power(C2Pi,CN1))),Sqr(Sin(t)))),
-    // SphericalHarmonicY(3,-3,t_,p_):=(Sqrt(35/Pi)*Sin(t)^3)/(8*E^(3*I*p))
+      Times(C1D4,Sqrt(Times(C15,Power(C2Pi,CN1))),Sqr(Sin(t)),Power(Exp(Times(C2,CI,p)),CN1))),
+    // SphericalHarmonicY(3,-3,t_,p_):=(1/8*Sqrt(35/Pi)*Sin(t)^3)/E^(3*I*p)
     ISetDelayed(SphericalHarmonicY(C3,CN3,t_,p_),
-      Times(C1D8,Power(Exp(Times(C3,CI,p)),CN1),Sqrt(Times(C35,C1DPi)),Power(Sin(t),C3))),
-    // SphericalHarmonicY(3,-2,t_,p_):=(Sqrt(105/(2*Pi))*Cos(t)*Sin(t)^2)/(4*E^(2*I*p))
+      Times(C1D8,Sqrt(Times(C35,C1DPi)),Power(Sin(t),C3),Power(Exp(Times(C3,CI,p)),CN1))),
+    // SphericalHarmonicY(3,-2,t_,p_):=(1/4*Sqrt(105/(2*Pi))*Cos(t)*Sin(t)^2)/E^(2*I*p)
     ISetDelayed(SphericalHarmonicY(C3,CN2,t_,p_),
-      Times(C1D4,Power(Exp(Times(C2,CI,p)),CN1),Sqrt(Times(ZZ(105L),Power(C2Pi,CN1))),Cos(t),Sqr(Sin(t)))),
-    // SphericalHarmonicY(3,-1,t_,p_):=(Sqrt(21/Pi)*(-1+5*Cos(t)^2)*Sin(t))/(8*E^(I*p))
+      Times(C1D4,Sqrt(Times(ZZ(105L),Power(C2Pi,CN1))),Cos(t),Sqr(Sin(t)),Power(Exp(Times(C2,CI,p)),CN1))),
+    // SphericalHarmonicY(3,-1,t_,p_):=(1/8*Sqrt(21/Pi)*(-1+5*Cos(t)^2)*Sin(t))/E^(I*p)
     ISetDelayed(SphericalHarmonicY(C3,CN1,t_,p_),
-      Times(C1D8,Power(Exp(Times(CI,p)),CN1),Sqrt(Times(ZZ(21L),C1DPi)),Plus(CN1,Times(C5,Sqr(Cos(t)))),Sin(t))),
+      Times(C1D8,Sqrt(Times(ZZ(21L),C1DPi)),Plus(CN1,Times(C5,Sqr(Cos(t)))),Sin(t),Power(Exp(Times(CI,p)),CN1))),
     // SphericalHarmonicY(3,0,t_,p_):=1/4*Sqrt(7/Pi)*(-3*Cos(t)+5*Cos(t)^3)
     ISetDelayed(SphericalHarmonicY(C3,C0,t_,p_),
       Times(C1D4,Sqrt(Times(C7,C1DPi)),Plus(Times(CN3,Cos(t)),Times(C5,Power(Cos(t),C3))))),
@@ -55,7 +55,7 @@ public class SphericalHarmonicYRules {
       Times(CN1D8,Exp(Times(C3,CI,p)),Sqrt(Times(C35,C1DPi)),Power(Sin(t),C3))),
     // SphericalHarmonicY(n_Integer,0,t_,p_):=(Sqrt(1+2*n)*LegendreP(n,Cos(t)))/(2*Sqrt(Pi))
     ISetDelayed(SphericalHarmonicY($p(n, Integer),C0,t_,p_),
-      Times(Sqrt(Plus(C1,Times(C2,n))),Power(Times(C2,CSqrtPi),CN1),LegendreP(n,Cos(t)))),
+      Times(Sqrt(Plus(C1,Times(C2,n))),LegendreP(n,Cos(t)),Power(Times(C2,CSqrtPi),CN1))),
     // SphericalHarmonicY(n_Integer,m_Integer,t_,p_):=0/;n>=0&&m>n
     ISetDelayed(SphericalHarmonicY($p(n, Integer),$p(m, Integer),t_,p_),
       Condition(C0,And(GreaterEqual(n,C0),Greater(m,n))))

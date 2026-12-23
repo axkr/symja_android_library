@@ -1,6 +1,7 @@
 package org.matheclipse.core.eval;
 
 import org.hipparchus.complex.Complex;
+import org.hipparchus.fraction.Fraction;
 import org.matheclipse.core.annotation.AllowNIL;
 import static org.matheclipse.core.expression.F.x_;
 import static org.matheclipse.core.expression.F.y_;
@@ -8,13 +9,17 @@ import static org.matheclipse.core.expression.S.x;
 import static org.matheclipse.core.expression.S.y;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import org.matheclipse.core.basic.Config;
 import org.matheclipse.core.builtin.Algebra;
 import org.matheclipse.core.builtin.AssumptionFunctions;
@@ -28,6 +33,7 @@ import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.EvalFlags.Flag;
+import org.matheclipse.core.integrate.IntegrateTimeBudget;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IASTMutable;
@@ -480,7 +486,7 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   /**
-   * Creata the complexity function which determines the &quot;more simplified&quot; expression.
+   * Create the complexity function which determines the &quot;more simplified&quot; expression.
    *
    * @param complexityFunctionHead
    * @param engine
@@ -592,26 +598,33 @@ public class SimplifyUtil extends VisitorExpr {
     // consult it to skip their own internal simplification while we are already running.
     engine.incSimplifyDepth();
     try {
-      temp = runPass(arg1,
-          new SimplifyUtil(complexityFunction, fullSimplify, fullSimplifyFunction, engine, noApart,
-              transformationCache));
+      final Supplier<SimplifyUtil> visitor = () -> new SimplifyUtil(complexityFunction,
+          fullSimplify, fullSimplifyFunction, engine, noApart, transformationCache);
+      IExpr source = arg1;
+      temp = runPass(source, visitor.get());
       while (temp.isPresent()) {
         // No early exit on an atom: leafCountSimplify() charges an integer by its number of digits,
         // so an atom is not automatically the cheapest result. Returning one unconditionally made
         // Integrate(Sin(x)^3,x) come back unevaluated, where the loop used to keep defaultResult
         // because the atom weighed more.
         count = complexityFunction.apply(temp);
-        if (count == minCounter) {
-          return temp;
-        }
-        if (count < minCounter) {
-          minCounter = count;
-          defaultResult = temp;
-          temp = runPass(defaultResult, new SimplifyUtil(complexityFunction, fullSimplify,
-              fullSimplifyFunction, engine, noApart, transformationCache));
-        } else {
+        if (count > minCounter) {
           return defaultResult;
         }
+        if (count == minCounter) {
+          // another form of the same weight can be the way to a lighter one: 1/(1-Sqrt(2))^2 is
+          // 1/(3-2*Sqrt(2)), which is 3+2*Sqrt(2)
+          IExpr next = temp.equals(source) ? F.NIL : runPass(temp, visitor.get());
+          if (next.isNIL() || complexityFunction.apply(next) >= minCounter) {
+            return temp;
+          }
+          temp = next;
+          count = complexityFunction.apply(next);
+        }
+        minCounter = count;
+        defaultResult = temp;
+        source = temp;
+        temp = runPass(source, visitor.get());
       }
       return defaultResult;
     } finally {
@@ -903,13 +916,9 @@ public class SimplifyUtil extends VisitorExpr {
    * shows up per power of <code>x</code>.
    *
    * <p>
-   * <b>Currently not wired into the pipeline.</b> Passing {@link S#Simplify} as the third argument
-   * of {@link S#Collect} simplifies every coefficient recursively, and because Rubi calls
-   * <code>Simplify</code> from inside <code>Integrate</code> the work multiplies until the integral
-   * gives up: <code>Integrate(x^2/(x^2+Sqrt(1-x^2)),x)</code> came back unevaluated. A safe version
-   * has to collect with the binary {@link S#Collect} and then factor each coefficient directly —
-   * {@link #tryFactorConstantPlusPower(IAST)} plus {@link S#Factor} are all that these cases need —
-   * instead of re-entering the whole simplifier.
+   * The coefficients are factored directly, with {@link #tryFactorConstantPlusPower(IAST)} and
+   * {@link S#Factor}, and not by {@link S#Simplify}: re-entering the whole simplifier for every
+   * coefficient multiplies the work until an integral which calls it gives up.
    *
    * @param plusAST the sum to collect
    * @param sResult collects the candidates, one per variable
@@ -1428,7 +1437,7 @@ public class SimplifyUtil extends VisitorExpr {
 
   final boolean fNoApart;
 
-  /** The current evlaution engine */
+  /** The current evaluation engine */
   final EvalEngine fEngine;
 
   /**
@@ -1571,148 +1580,151 @@ public class SimplifyUtil extends VisitorExpr {
     return eval(refined).isTrue();
   }
 
+  /**
+   * Apply a rewrite which offers its candidates to the result. An expression which the rewrite can
+   * not handle is left as it is.
+   *
+   * @param rewrite returns the expression to go on with
+   */
+  private static IExpr rewriteOrSelf(IExpr expr, UnaryOperator<IExpr> rewrite) {
+    try {
+      return rewrite.apply(expr);
+    } catch (RuntimeException rex) {
+      Errors.rethrowsInterruptException(rex);
+      return expr;
+    }
+  }
+
   private void functionExpand(IExpr expr, SimplifiedResult sResult) {
     if (expr.isBooleanFunction()) {
-      try {
-        IExpr temp = eval(F.BooleanMinimize(expr));
-        if (sResult.checkLessPlusTimesPower(temp)) {
-          expr = temp;
-        }
-        return;
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
-        //
-      }
+      rewriteOrSelf(expr, x -> {
+        sResult.checkLessPlusTimesPower(eval(F.BooleanMinimize(x)));
+        return x;
+      });
+      return;
     }
-    if (fFullSimplify && expr.isLog()) {
-      try {
-        IExpr temp = logOfTrigQuotient(expr);
+    if (!fFullSimplify) {
+      if (expr.isLog() || (expr.isPower() && expr.first().isAbs())) {
+        rewriteOrSelf(expr, x -> {
+          sResult.checkLessEqual(eval(F.FunctionExpand(x)));
+          return x;
+        });
+      }
+      return;
+    }
+    if (expr.isLog()) {
+      rewriteOrSelf(expr, x -> {
+        IExpr temp = logOfTrigQuotient(x);
         if (temp.isPresent()) {
           sResult.checkLessEqual(eval(temp));
         }
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
+        return x;
+      });
+    }
+    expr = rewriteOrSelf(expr, x -> functionExpanded(x, sResult));
+    if (expr.isPower() && SqrtDenest.isSqrt(expr) && SqrtDenest.sqrtDepth(expr) >= 2
+        && SqrtDenest.isAlgebraic(expr)) {
+      // nested square roots, which aren't denested by FunctionExpand
+      expr = rewriteOrSelf(expr, x -> {
+        IExpr temp = SqrtDenest.sqrtdenest(x);
+        return !temp.equals(x) && !denestsInSimplify(x, temp) && offerDenested(temp, sResult) //
+            ? temp
+            : x;
+      });
+    }
+    if ((expr.isTimes() || expr.isPlus()) && GammaSimp.isCandidate(expr)) {
+      // ratios and products of Gamma, Factorial, Binomial, Pochhammer and Beta functions
+      expr = rewriteOrSelf(expr, x -> {
+        IExpr temp = GammaSimp.combsimp(x);
+        return !temp.equals(x) && sResult.checkLessPlusTimesPower(temp) ? temp : x;
+      });
+    }
+    if (expr.isAST(S.Arg, 2)) {
+      rewriteOrSelf(expr, x -> {
+        sResult.checkLessPlusTimesPower(argReXImY(x.first().re(), x.first().im(), fEngine));
+        return x;
+      });
+    } else if (expr.isAST(S.Mod, 3) && expr.first().isPlus()) {
+      IExpr temp = modOfSum((IAST) expr.first(), expr.second());
+      if (temp.isPresent()) {
+        sResult.checkLessPlusTimesPower(temp);
+      }
+    } else if (expr.isTimes()) {
+      rewriteOrSelf(expr, x -> contractFactors(x, sResult));
+    }
+  }
+
+  /**
+   * Offer a candidate which can have a nested square root denested; see
+   * {@link #denestedLoses(IExpr)} for a tie.
+   */
+  private boolean offerDenested(IExpr candidate, SimplifiedResult sResult) {
+    return denestedLoses(candidate) ? sResult.checkLess(candidate)
+        : sResult.checkLessPlusTimesPower(candidate);
+  }
+
+  /** Offer <code>FunctionExpand(expr)</code>, and expanded if it isn't lighter. */
+  private IExpr functionExpanded(IExpr expr, SimplifiedResult sResult) {
+    IExpr temp = eval(F.FunctionExpand(expr));
+    if (denestsInSimplify(expr, temp)) {
+      // keep the nested root
+      return expr;
+    }
+    if (offerDenested(temp, sResult)) {
+      return temp;
+    }
+    if (!temp.equals(expr)) {
+      // FunctionExpand can return a larger intermediate expression which only collapses after
+      // the surrounding factors are expanded. Example: denesting Sqrt(3-Sqrt(5)) in
+      // Sqrt(3-Sqrt(5))*(3+Sqrt(5))*(-Sqrt(2)+Sqrt(10)) grows the expression, but expanding the
+      // denested product reduces it to 8.
+      // Only expand: the full tryTransformations() pipeline would call Apart(), which for a
+      // variable-free Times re-enters simplifyStep() in fullSimplify mode and comes back here,
+      // recursing on an ever larger expression.
+      IExpr expanded = F.evalExpandAll(temp, fEngine);
+      if (offerDenested(expanded, sResult)) {
+        return expanded;
       }
     }
-    if (fFullSimplify) {
-      try {
-        IExpr temp = eval(F.FunctionExpand(expr));
-        if (denestsInSimplify(expr, temp)) {
-          // keep the nested root
-        } else if (denestedLoses(temp) ? sResult.checkLess(temp)
-            : sResult.checkLessPlusTimesPower(temp)) {
-          expr = temp;
-        } else if (!temp.equals(expr)) {
-          // FunctionExpand can return a larger intermediate expression which only collapses after
-          // the surrounding factors are expanded. Example: denesting Sqrt(3-Sqrt(5)) in
-          // Sqrt(3-Sqrt(5))*(3+Sqrt(5))*(-Sqrt(2)+Sqrt(10)) grows the expression, but expanding the
-          // denested product reduces it to 8.
-          // Only expand: the full tryTransformations() pipeline would call Apart(), which for a
-          // variable-free Times re-enters simplifyStep() in fullSimplify mode and comes back here,
-          // recursing on an ever larger expression.
-          IExpr expanded = F.evalExpandAll(temp, fEngine);
-          if (denestedLoses(expanded) ? sResult.checkLess(expanded)
-              : sResult.checkLessPlusTimesPower(expanded)) {
-            expr = expanded;
-          }
-        }
-      } catch (RuntimeException rex) {
-        Errors.rethrowsInterruptException(rex);
-        //
-      }
-      if (expr.isPower() && SqrtDenest.isSqrt(expr) && SqrtDenest.sqrtDepth(expr) >= 2
-          && SqrtDenest.isAlgebraic(expr)) {
-        try {
-          // nested square roots, which aren't denested by FunctionExpand
-          IExpr temp = SqrtDenest.sqrtdenest(expr);
-          if (!temp.equals(expr) && !denestsInSimplify(expr, temp)
-              && (denestedLoses(temp) ? sResult.checkLess(temp)
-              : sResult.checkLessPlusTimesPower(temp))) {
-            expr = temp;
-          }
-        } catch (RuntimeException rex) {
-          Errors.rethrowsInterruptException(rex);
-          //
-        }
-      }
-      if ((expr.isTimes() || expr.isPlus()) && GammaSimp.isCandidate(expr)) {
-        try {
-          // ratios and products of Gamma, Factorial, Binomial, Pochhammer and Beta functions
-          IExpr temp = GammaSimp.combsimp(expr);
-          if (!temp.equals(expr) && sResult.checkLessPlusTimesPower(temp)) {
-            expr = temp;
-          }
-        } catch (RuntimeException rex) {
-          Errors.rethrowsInterruptException(rex);
-          //
-        }
-      }
-      if (expr.isAST(S.Arg, 2)) {
-        try {
-          IExpr re = expr.first().re();
-          IExpr im = expr.first().im();
-          IExpr temp = argReXImY(re, im, fEngine);
-          sResult.checkLessPlusTimesPower(temp);
-        } catch (RuntimeException rex) {
-          Errors.rethrowsInterruptException(rex);
-          //
-        }
-      } else if (expr.isAST(S.Mod, 3) && expr.first().isPlus()) {
-        IAST plusAST = (IAST) expr.first();
-        IExpr arg2Mod = expr.second();
-        int indexOf = plusAST.indexOf(x -> x.isAST(S.Mod, 3) && x.second().equals(arg2Mod));
-        if (indexOf > 0) {
-          // Mod(Mod(a_, m_) + Mod(b_, m_) + x_, m_) := Mod(a + b + x, m)
-          IASTMutable result = plusAST.copy();
-          IExpr indexOfArg = result.get(indexOf);
-          result.set(indexOf, indexOfArg.first());
-          for (int i = indexOf; i < plusAST.size(); i++) {
-            IExpr arg = plusAST.get(i);
-            if (arg.isAST(S.Mod, 3) && arg.second().equals(arg2Mod)) {
-              result.set(i, arg.first());
-            }
-          }
-          sResult.checkLessPlusTimesPower(F.Mod(result, arg2Mod));
-        }
-      } else if (expr.isTimes()) {
-        try {
-          // These rules cannot go into TIMES_ORDERLESS_MATCHER: one side is a bare pattern, and
-          // that matcher indexes its rules by the head of each factor, so it has nothing to hash.
-          // x_ * Conjugate(x_) := Abs(x)^2
-          if (contractArgumentFactor(expr, S.Conjugate, u -> F.Sqr(F.Abs(u)), sResult)) {
-            expr = sResult.result;
-          }
-          // x_ * Gamma(x_) := Gamma(1+x)
-          if (contractArgumentFactor(expr, S.Gamma, u -> F.Gamma(F.Plus(F.C1, u)), sResult)) {
-            expr = sResult.result;
-          }
+    return expr;
+  }
 
-          IAST temp = TIMES_ORDERLESS_MATCHER.evaluateRepeatedNoCache((IAST) expr, fEngine);
-          if (temp.isPresent()) {
-            // The matcher hands back an unevaluated result — Abs(a)*Abs(b) comes out as
-            // Times(Abs(a*b)^1), still carrying the Power(..,1) wrapper and the one-element
-            // Times. Weighing that against the input makes a correct contraction lose on leaf
-            // count, so evaluate it first, exactly as visitPlus() does for the Plus matcher.
-            sResult.checkLessPlusTimesPower(eval(temp));
-          }
-        } catch (RuntimeException rex) {
-          Errors.rethrowsInterruptException(rex);
-          //
-        }
-      }
+  /**
+   * <code>Mod(Mod(a, m)+Mod(b, m)+x, m)</code> is <code>Mod(a+b+x, m)</code>.
+   *
+   * @return {@link F#NIL} if <code>sum</code> has no summand <code>Mod(a, m)</code>
+   */
+  private @AllowNIL IExpr modOfSum(IAST sum, IExpr m) {
+    if (!sum.exists(x -> x.isAST(S.Mod, 3) && x.second().equals(m))) {
+      return F.NIL;
+    }
+    IExpr terms = sum.map(x -> x.isAST(S.Mod, 3) && x.second().equals(m) ? x.first() : x, 1);
+    return eval(F.Mod(terms, m));
+  }
 
-    } else {
-      if (expr.isLog() //
-          || (expr.isPower() && expr.first().isAbs())) {
-        try {
-          expr = eval(F.FunctionExpand(expr));
-          sResult.checkLessEqual(expr);
-        } catch (RuntimeException rex) {
-          Errors.rethrowsInterruptException(rex);
-          //
-        }
+  /** Offer the product with a factor <code>u</code> and a function of <code>u</code> contracted. */
+  private IExpr contractFactors(IExpr expr, SimplifiedResult sResult) {
+    // These rules cannot go into TIMES_ORDERLESS_MATCHER: one side is a bare pattern, and
+    // that matcher indexes its rules by the head of each factor, so it has nothing to hash.
+    // x_ * Conjugate(x_) := Abs(x)^2
+    if (contractArgumentFactor(expr, S.Conjugate, u -> F.Sqr(F.Abs(u)), sResult)) {
+      expr = sResult.result;
+    }
+    // x_ * Gamma(x_) := Gamma(1+x)
+    if (contractArgumentFactor(expr, S.Gamma, u -> F.Gamma(F.Plus(F.C1, u)), sResult)) {
+      expr = sResult.result;
+    }
+    if (expr.isTimes()) {
+      IAST temp = TIMES_ORDERLESS_MATCHER.evaluateRepeatedNoCache((IAST) expr, fEngine);
+      if (temp.isPresent()) {
+        // The matcher hands back an unevaluated result — Abs(a)*Abs(b) comes out as
+        // Times(Abs(a*b)^1), still carrying the Power(..,1) wrapper and the one-element
+        // Times. Weighing that against the input makes a correct contraction lose on leaf
+        // count, so evaluate it first, exactly as visitPlus() does for the Plus matcher.
+        sResult.checkLessPlusTimesPower(eval(temp));
       }
     }
+    return expr;
   }
 
   /**
@@ -1741,6 +1753,12 @@ public class SimplifyUtil extends VisitorExpr {
 
   /** The largest sum of radicals which is tested for zero. */
   private static final int ALGEBRAIC_ZERO_LEAFCOUNT = 120;
+
+  /** The precision in which a sum of radicals is compared with a rational number. */
+  private static final int ALGEBRAIC_ZERO_DIGITS = 40;
+
+  /** The largest difference in that precision, relative to the size of the summands. */
+  private static final double ALGEBRAIC_ZERO_TOLERANCE = 1.0e-30;
 
   /** The largest denominator of a rational number a sum of radicals is tested for. */
   private static final int ALGEBRAIC_RATIONAL_DENOMINATOR = 10000;
@@ -1783,7 +1801,7 @@ public class SimplifyUtil extends VisitorExpr {
       return F.NIL;
     }
     try {
-      org.hipparchus.complex.Complex value = plusAST.evalfc();
+      Complex value = plusAST.evalfc();
       double scale = 0.0;
       for (int i = 1; i < plusAST.size(); i++) {
         scale += plusAST.get(i).evalfc().norm();
@@ -1793,12 +1811,22 @@ public class SimplifyUtil extends VisitorExpr {
         return F.NIL;
       }
       double real = value.getReal();
+      IExpr candidate = F.C0;
       if (!(Math.abs(real) <= tolerance)) {
-        org.hipparchus.fraction.Fraction nearest =
-            new org.hipparchus.fraction.Fraction(real, ALGEBRAIC_RATIONAL_DENOMINATOR);
+        Fraction nearest =
+            new Fraction(real, ALGEBRAIC_RATIONAL_DENOMINATOR);
         if (!(Math.abs(nearest.doubleValue() - real) <= tolerance)) {
           return F.NIL;
         }
+        candidate = F.QQ(nearest.getNumerator(), nearest.getDenominator());
+      }
+      // most sums larger than 100 are that near to a fraction, the proof runs for the few which
+      // agree with it in a higher precision too
+      IExpr difference = fEngine.evaluate(F.Quiet(
+          F.N(F.Subtract(plusAST, candidate), F.ZZ(ALGEBRAIC_ZERO_DIGITS))));
+      if (!difference.isNumber()
+          || !(difference.evalfc().norm() <= ALGEBRAIC_ZERO_TOLERANCE * scale)) {
+        return F.NIL;
       }
       IExpr reduced =
           TimeLimits.evaluateOrNil(F.Quiet(F.RootReduce(plusAST)), ALGEBRAIC_ZERO_MILLIS);
@@ -1826,7 +1854,7 @@ public class SimplifyUtil extends VisitorExpr {
       return F.NIL;
     }
     try {
-      org.hipparchus.complex.Complex radicand = base.evalfc();
+      Complex radicand = base.evalfc();
       if (radicand.getImaginary() != 0.0 || !(radicand.getReal() > 0.0)) {
         return F.NIL;
       }
@@ -1836,7 +1864,7 @@ public class SimplifyUtil extends VisitorExpr {
           || denested.has(SimplifyUtil::isRootAboveSquareRoot, true)) {
         return F.NIL;
       }
-      org.hipparchus.complex.Complex value = powerAST.evalfc();
+      Complex value = powerAST.evalfc();
       if (!(denested.evalfc().subtract(value).norm() <= 1.0e-10 * value.norm())) {
         return F.NIL;
       }
@@ -1852,7 +1880,7 @@ public class SimplifyUtil extends VisitorExpr {
    * roots <code>d^(k/2)</code> of one rational number <code>d</code>?
    */
   private static boolean isInQuadraticField(IExpr expr) {
-    java.util.Set<IExpr> radicands = new java.util.HashSet<IExpr>();
+    Set<IExpr> radicands = new HashSet<IExpr>();
     boolean otherRadical = expr.has(x -> {
       if (!x.isPower()) {
         return false;
@@ -2253,7 +2281,7 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   /**
-   * Try <code>F.PolynomialQuotientRemainder(numerator, denominator, variable)</code> for differnt
+   * Try <code>F.PolynomialQuotientRemainder(numerator, denominator, variable)</code> for different
    * variables and numerator, denominator combinations.
    *
    * @param numerator
@@ -2627,10 +2655,10 @@ public class SimplifyUtil extends VisitorExpr {
    * <code>-Sinh(a)^2</code>.
    *
    * @param plusAST the sum
-   * @param util the simplifier
+   * @param engine the evaluation engine
    * @return the square, or {@link F#NIL}
    */
-  private static @AllowNIL IExpr halfAngleSquare(IAST plusAST, SimplifyUtil util) {
+  public static @AllowNIL IExpr halfAngleSquare(IAST plusAST, EvalEngine engine) {
     if (plusAST.argSize() != 2 || !plusAST.arg1().isRational() || plusAST.arg1().isZero()) {
       return F.NIL;
     }
@@ -2649,7 +2677,7 @@ public class SimplifyUtil extends VisitorExpr {
     if (!sameSign && !c.equals(d.negate())) {
       return F.NIL;
     }
-    IExpr half = util.eval(F.Times(F.C1D2, function.first()));
+    IExpr half = engine.evaluate(F.Times(F.C1D2, function.first()));
     IExpr square;
     if (function.isCos()) {
       square = F.Sqr(sameSign ? F.Cos(half) : F.Sin(half));
@@ -2657,7 +2685,7 @@ public class SimplifyUtil extends VisitorExpr {
       // c-c*Cosh(2*a) == -2*c*Sinh(a)^2
       square = sameSign ? F.Sqr(F.Cosh(half)) : F.Negate(F.Sqr(F.Sinh(half)));
     }
-    return util.eval(F.Times(c.multiply(F.C2), square));
+    return engine.evaluate(F.Times(c.multiply(F.C2), square));
   }
 
   /**
@@ -2811,11 +2839,6 @@ public class SimplifyUtil extends VisitorExpr {
         || (exponent.isTimes() && exponent.first().isNegative());
   }
 
-  /**
-   * {@link S#Together} needs a denominator to combine, and for a product it also needs a sum among
-   * the factors: <code>(x^2+x)/x</code> cancels to <code>1+x</code>, but a product of atoms and
-   * functions is already canonical.
-   */
   /** The largest sum which is tested for being identically 0 by one common denominator. */
   private static final int MAX_ZERO_SUM_LEAFCOUNT = 1000;
 
@@ -2859,6 +2882,11 @@ public class SimplifyUtil extends VisitorExpr {
     return true;
   }
 
+  /**
+   * {@link S#Together} needs a denominator to combine, and for a product it also needs a sum among
+   * the factors: <code>(x^2+x)/x</code> cancels to <code>1+x</code>, but a product of atoms and
+   * functions is already canonical.
+   */
   private static boolean isTogetherCandidate(IExpr expr) {
     if (!hasDenominator(expr)) {
       return false;
@@ -2996,7 +3024,7 @@ public class SimplifyUtil extends VisitorExpr {
   }
 
   /** Collect the rational multiples <code>c</code> of the arguments <code>c*w</code>. */
-  private static void collectAngles(IExpr expr, IExpr[] angle, java.util.Set<IExpr> multiples,
+  private static void collectAngles(IExpr expr, IExpr[] angle, Set<IExpr> multiples,
       boolean[] failed) {
     if (failed[0] || !expr.isAST()) {
       return;
@@ -3032,7 +3060,7 @@ public class SimplifyUtil extends VisitorExpr {
    */
   private static @AllowNIL IExpr commonAngleTrigExpand(IExpr expr, SimplifyUtil util) {
     final IExpr[] angle = new IExpr[] {F.NIL};
-    final java.util.Set<IExpr> multiples = new java.util.HashSet<IExpr>();
+    final Set<IExpr> multiples = new HashSet<IExpr>();
     final boolean[] failed = new boolean[] {false};
     collectAngles(expr, angle, multiples, failed);
     if (failed[0] || angle[0].isNIL() || multiples.size() < 2) {
@@ -3238,7 +3266,7 @@ public class SimplifyUtil extends VisitorExpr {
         if (ctx.expr.isPlus() && ctx.result.minCounter < Config.MAX_SIMPLIFY_TOGETHER_LEAFCOUNT) {
           // powers which every term has: 2^n+2^(n+1) is 3*2^n
           IExpr factored =
-              org.matheclipse.core.builtin.Algebra.Together.commonPowers(ctx.expr, ctx.util.fEngine);
+              Algebra.Together.commonPowers(ctx.expr, ctx.util.fEngine);
           if (factored != ctx.expr) {
             ctx.result.checkLess(factored);
           }
@@ -3264,7 +3292,7 @@ public class SimplifyUtil extends VisitorExpr {
           // derivative of an antiderivative and its integrand
           final IExpr sum = ctx.expr;
           final SimplifyUtil util = ctx.util;
-          IExpr zero = org.matheclipse.core.integrate.IntegrateTimeBudget.runWithin(
+          IExpr zero = IntegrateTimeBudget.runWithin(
               () -> util.eval(AlgebraUtil.togetherExpr(sum, util.fEngine)), ZERO_SUM_MILLIS);
           if (zero.isPresent() && zero.isNumber()) {
             ctx.result.checkLess(zero);
@@ -3278,7 +3306,10 @@ public class SimplifyUtil extends VisitorExpr {
             IExpr denominator = fractionParts[1];
             // common factors in numerator, denominator may be canceled here, so check if we have
             // a new minimal expression
-            ctx.result.checkLessPlusTimesPower(F.Divide(numerator, denominator));
+            // evaluated: 1/(4*a) is the product of 1/4 and 1/a, which weighs more than the
+            // unevaluated quotient
+            ctx.result
+                .checkLessPlusTimesPower(ctx.util.eval(F.Divide(numerator, denominator)));
 
             if (!numerator.isOne() && //
                 !denominator.isOne()) {
@@ -3409,7 +3440,7 @@ public class SimplifyUtil extends VisitorExpr {
           offerCommonSquareRootFactor((IAST) radicalSum, ctx.util, ctx.result);
         }
         if (ctx.input.isPlus()) {
-          IExpr square = halfAngleSquare((IAST) ctx.input, ctx.util);
+          IExpr square = halfAngleSquare((IAST) ctx.input, ctx.util.fEngine);
           if (square.isPresent()) {
             // a tie goes to the square: 1+Cos(2*x) is 2*Cos(x)^2
             ctx.result.checkLessEqual(square);
@@ -3501,6 +3532,8 @@ public class SimplifyUtil extends VisitorExpr {
           IExpr form = UnivariatePolynomialForms.bestQuotientForm(ctx.result.result,
               ctx.util.fComplexityFunction, EvalEngine.get());
           if (form.isPresent()) {
+            // weighed as it is written, with a numeric factor of the denominator inside of it:
+            // (-6+y*(-6+7*y))/(3*(-1+y)*(1+y^2)) is lighter than its evaluated form with 1/3
             ctx.result.checkLess(form);
           }
         }
@@ -4016,9 +4049,9 @@ public class SimplifyUtil extends VisitorExpr {
     if (plusAST.leafCount() > 1000) {
       return F.NIL;
     }
-    final java.util.Set<IExpr> trigArguments = new java.util.HashSet<IExpr>();
+    final Set<IExpr> trigArguments = new HashSet<IExpr>();
     final boolean[] found = new boolean[4];
-    final java.util.Set<IExpr> radicands = new java.util.HashSet<IExpr>();
+    final Set<IExpr> radicands = new HashSet<IExpr>();
     plusAST.isFree(e -> {
       if (e.isPower() && e.exponent().isFraction() && e.base().isPlus()) {
         radicands.add(e.base());
@@ -4040,11 +4073,11 @@ public class SimplifyUtil extends VisitorExpr {
     final boolean sinc = found[0] && !trigArguments.isEmpty();
     final boolean arcHyperbolic = found[1] && found[2];
     // a root whose radicand without its content is the radicand of another root of the sum
-    final java.util.Map<IExpr, IExpr> contents = new java.util.HashMap<IExpr, IExpr>();
+    final Map<IExpr, IExpr> contents = new HashMap<IExpr, IExpr>();
     // every radicand without its content, computed once
-    final java.util.Map<IExpr, IExpr> primitives = new java.util.HashMap<IExpr, IExpr>();
+    final Map<IExpr, IExpr> primitives = new HashMap<IExpr, IExpr>();
     if (radicands.size() >= 2) {
-      final java.util.Map<IExpr, IExpr> radicandContents = new java.util.HashMap<IExpr, IExpr>();
+      final Map<IExpr, IExpr> radicandContents = new HashMap<IExpr, IExpr>();
       for (IExpr base : radicands) {
         IExpr c = radicandContent(base);
         if (c.isPresent()) {
@@ -4054,7 +4087,7 @@ public class SimplifyUtil extends VisitorExpr {
           primitives.put(base, base);
         }
       }
-      for (java.util.Map.Entry<IExpr, IExpr> entry : radicandContents.entrySet()) {
+      for (Map.Entry<IExpr, IExpr> entry : radicandContents.entrySet()) {
         final IExpr base = entry.getKey();
         final IExpr primitive = primitives.get(base);
         if (radicands.contains(primitive) || primitives.entrySet().stream()
@@ -4588,6 +4621,17 @@ public class SimplifyUtil extends VisitorExpr {
       sResult.minCounter = fComplexityFunction.apply(temp);
     }
 
+    if (fFullSimplify && denominator.isTimes() && !denominator.equals(timesAST)) {
+      // the factors of the denominator as one product: 1/(x*Conjugate(x)) is 1/Abs(x)^2
+      temp = denominator.accept(this);
+      if (temp.isPresent() && !temp.equals(denominator)) {
+        temp = eval(F.Divide(F.Numerator(timesAST), temp));
+        if (sResult.checkLess(temp)) {
+          return temp;
+        }
+      }
+    }
+
     // before the denominator is rationalized: (3-Sqrt(10))/(1+Sqrt(13)) weighs less than its
     // rationalized form
     temp = cancelDenominatorRadical(timesAST, this);
@@ -4633,6 +4677,12 @@ public class SimplifyUtil extends VisitorExpr {
     temp = sResult.result.orElse(timesAST);
     sResult.minCounter = fComplexityFunction.apply(temp);
     functionExpand(temp, sResult);
+    // the number factor was moved without a comparison
+    SimplifiedResult original = new SimplifiedResult(timesAST, fComplexityFunction);
+    if (sResult.minCounter > original.minCounter) {
+      sResult.result = timesAST;
+      sResult.minCounter = original.minCounter;
+    }
     return F.NIL;
   }
 }
