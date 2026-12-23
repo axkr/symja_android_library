@@ -3449,6 +3449,45 @@ public class S {
       S.initFinalSymbol("BinormalDistribution", ID.BinormalDistribution);
 
   /**
+   * BioMolecule(x) - TODO describe `BioMolecule`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/BioMolecule.md">BioMolecule
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol BioMolecule = S.initFinalSymbol("BioMolecule", ID.BioMolecule);
+
+  /**
+   * BioMoleculeAlign(x) - TODO describe `BioMoleculeAlign`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/BioMoleculeAlign.md">BioMoleculeAlign
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol BioMoleculeAlign =
+      S.initFinalSymbol("BioMoleculeAlign", ID.BioMoleculeAlign);
+
+  /**
+   * BioMoleculeQ(x) - TODO describe `BioMoleculeQ`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/BioMoleculeQ.md">BioMoleculeQ
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol BioMoleculeQ =
+      S.initFinalSymbol("BioMoleculeQ", ID.BioMoleculeQ);
+
+  /**
+   * BioMoleculeValue(x) - TODO describe `BioMoleculeValue`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/BioMoleculeValue.md">BioMoleculeValue
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol BioMoleculeValue =
+      S.initFinalSymbol("BioMoleculeValue", ID.BioMoleculeValue);
+
+  /**
    * BiorthogonalSplineWavelet(x) - TODO describe `BiorthogonalSplineWavelet`.
    * 
    * @see <a href=
@@ -5401,6 +5440,16 @@ public class S {
   public final static IBuiltInSymbol CloudExport = S.initFinalSymbol("CloudExport", ID.CloudExport);
 
   /**
+   * ClusterClassify(x) - TODO describe `ClusterClassify`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ClusterClassify.md">ClusterClassify
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ClusterClassify =
+      S.initFinalSymbol("ClusterClassify", ID.ClusterClassify);
+
+  /**
    * ClusteringComponents(x) - TODO describe `ClusteringComponents`.
    * 
    * @see <a href=
@@ -5409,6 +5458,16 @@ public class S {
    */
   public final static IBuiltInSymbol ClusteringComponents =
       S.initFinalSymbol("ClusteringComponents", ID.ClusteringComponents);
+
+  /**
+   * ClusteringTree(x) - TODO describe `ClusteringTree`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/ClusteringTree.md">ClusteringTree
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol ClusteringTree =
+      S.initFinalSymbol("ClusteringTree", ID.ClusteringTree);
 
   public final static IBuiltInSymbol CMYKColor = S.initFinalSymbol("CMYKColor", ID.CMYKColor);
 
@@ -13491,6 +13550,16 @@ public class S {
 
   public final static IBuiltInSymbol GeneratingFunction =
       S.initFinalSymbol("GeneratingFunction", ID.GeneratingFunction);
+
+  /**
+   * GeneticTranslationTable(x) - TODO describe `GeneticTranslationTable`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/GeneticTranslationTable.md">GeneticTranslationTable
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol GeneticTranslationTable =
+      S.initFinalSymbol("GeneticTranslationTable", ID.GeneticTranslationTable);
 
   /**
    * GeoAntipode(x) - TODO describe `GeoAntipode`.
@@ -26839,6 +26908,16 @@ public class S {
    *      documentation</a>
    */
   public final static IBuiltInSymbol RandomImage = S.initFinalSymbol("RandomImage", ID.RandomImage);
+
+  /**
+   * RandomInstance(x) - TODO describe `RandomInstance`.
+   * 
+   * @see <a href=
+   *      "https://raw.githubusercontent.com/axkr/symja_android_library/master/symja_android_library/doc/functions/RandomInstance.md">RandomInstance
+   *      documentation</a>
+   */
+  public final static IBuiltInSymbol RandomInstance =
+      S.initFinalSymbol("RandomInstance", ID.RandomInstance);
 
   /**
    * RandomInteger(n) - create a random integer number between `0` and `n`.
