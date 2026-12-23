@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import org.hipparchus.linear.LUDecomposition;
 import org.hipparchus.analysis.MultivariateFunction;
 import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.exception.LocalizedCoreFormats;
@@ -228,6 +229,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   public static final String BOBYQA_METHOD = "BOBYQA";
   public static final String CMAES_METHOD = "CMAES";
   public static final String CONJUGATEGRADIENT_METHOD = "ConjugateGradient";
+
+  /** The conjugate gradient method followed by Newton steps, for a sum of squares only. */
+  private static final String LEVENBERG_MARQUARDT_METHOD = "LevenbergMarquardt";
   public static final String POWELL_METHOD = "Powell";
   public static final String SEQUENTIAL_QUADRATIC_METHOD = "SequentialQuadratic";
 
@@ -641,12 +645,23 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       automaticMethod = false;
     }
     final String methodName = method;
-    method = canonicalMethod(methodName);
+    final boolean leastSquares = LEVENBERG_MARQUARDT_METHOD.equalsIgnoreCase(methodName);
+    if (leastSquares) {
+      if (!isSumOfSquares(function)) {
+        // The objective function for the method LevenbergMarquardt must be in a least-squares form.
+        return Errors.printMessage(head, "notlm", F.CEmptyList, engine);
+      }
+      method = CONJUGATEGRADIENT_METHOD;
+    }
+    method = canonicalMethod(method);
     if (method == null) {
       // `1`.
       return Errors.printMessage(head, "error",
           F.list(F.$str("Method " + methodName + " is not one of " + String.join(", ", METHODS))),
           engine);
+    }
+    if (leastSquares) {
+      method = LEVENBERG_MARQUARDT_METHOD;
     }
 
     // FindMinimum has attribute HoldAll and localizes its variables like Block does
@@ -1663,6 +1678,34 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * Whether every term of the function is a square with a positive factor, or a number which isn't
+   * negative.
+   */
+  private static boolean isSumOfSquares(IExpr function) {
+    final IAST terms = function.isPlus() ? (IAST) function : F.Plus(function);
+    return terms.forAll(term -> {
+      if (term.isReal()) {
+        return !term.isNegative();
+      }
+      if (term.isTimes()) {
+        return ((IAST) term).forAll(factor -> factor.isPositiveResult() || isSquare(factor));
+      }
+      return isSquare(term);
+    });
+  }
+
+  /** <code>x^4</code> is the square of <code>x^2</code>, and <code>E^x</code> the one of <code>E^(x/2)</code>. */
+  private static boolean isSquare(IExpr expr) {
+    if (!expr.isPower()) {
+      return false;
+    }
+    final int exponent = expr.exponent().toIntDefault();
+    return (exponent != Integer.MIN_VALUE && exponent != 0 && (exponent & 1) == 0)
+        || (expr.base().isPositiveResult()
+            && expr.exponent().isFree(x -> x.isComplex() || x.isComplexNumeric(), false));
+  }
+
+  /**
    * The method name in the spelling of the <code>*_METHOD</code> constants or <code>null</code> if
    * there is no such method.
    */
@@ -2350,12 +2393,16 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
       this.variableList = variableList;
       this.initialValues = initialValues;
       this.maxIterations = maxIterations;
-      this.method = method;
+      this.leastSquares = method.equals(LEVENBERG_MARQUARDT_METHOD);
+      this.method = leastSquares ? CONJUGATEGRADIENT_METHOD : method;
       this.simpleBounds = simpleBounds;
       this.optimizationData = optimizationData;
       this.constrained = constrained;
       this.engine = engine;
     }
+
+    /** Is the function a sum of squares, whose minimum is improved by Newton steps? */
+    private final boolean leastSquares;
 
     /** The best point any method evaluated the function at, and its value. */
     private double[] bestPoint = null;
@@ -2545,6 +2592,9 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
             Formula formula = NonLinearConjugateGradientOptimizer.Formula.FLETCHER_REEVES;
             optimum = conjugateGradient(multiVariateVectorGradient, multiVariateNumerical, formula,
                 initialGuess, maxEval, maxIter);
+          }
+          if (optimum != null && leastSquares) {
+            optimum = polished(optimum, multiVariateVectorGradient, multiVariateNumerical);
           }
           if (optimum != null && simpleBounds != null && !inBounds(optimum.getPointRef())) {
             // the conjugate gradient method takes no bounds and left them
@@ -2805,6 +2855,52 @@ public class FindMinimum extends AbstractFunctionOptionEvaluator {
         }
         return checker != null && checker.converged(iteration, previous, current);
       };
+    }
+
+    /**
+     * Newton steps for the zero of the gradient, as long as they shorten it and don't make the value
+     * worse than its rounding errors.
+     */
+    private PointValuePair polished(PointValuePair optimum, MultiVariateVectorGradient gradient,
+        MultivariateFunction function) {
+      final int n = variableList.argSize();
+      final MultiVariateNumerical[][] second = new MultiVariateNumerical[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          final IExpr derivative = engine.evaluate(
+              F.D(F.D(originalFunction, variableList.get(i + 1)), variableList.get(j + 1)));
+          second[i][j] = new MultiVariateNumerical(derivative, variableList);
+        }
+      }
+      double[] point = optimum.getPoint();
+      double value = optimum.getValue();
+      double size = new ArrayRealVector(gradient.value(point), false).getNorm();
+      try {
+        for (int step = 0; step < 20 && size > 0.0; step++) {
+          final double[][] hessian = new double[n][n];
+          for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+              hessian[i][j] = second[i][j].value(point);
+            }
+          }
+          final double[] next = new ArrayRealVector(point, false).subtract(
+              new LUDecomposition(new Array2DRowRealMatrix(hessian, false)).getSolver()
+                  .solve(new ArrayRealVector(gradient.value(point), false)))
+              .toArray();
+          final double nextValue = function.value(next);
+          final double nextSize = new ArrayRealVector(gradient.value(next), false).getNorm();
+          if (!(nextSize < size)
+              || !(nextValue <= value + 1.0e-14 * Math.max(1.0, Math.abs(value)))) {
+            break;
+          }
+          point = next;
+          value = nextValue;
+          size = nextSize;
+        }
+      } catch (MathRuntimeException mre) {
+        // a singular matrix: the point stays as it is
+      }
+      return new PointValuePair(point, value);
     }
 
     private PointValuePair conjugateGradient(MultiVariateVectorGradient multiVariateVectorGradient,

@@ -257,7 +257,7 @@ public class MatrixFunctionTest extends ExprEvaluatorTestCase {
             + " {1-E^t,1,1-E^t},\n"//
             + " {-1+E^t,-1+E^(-t),-1+E^(-t)+E^t}}");
     check("MatrixExp({{0, t}, {-t, 2*t}})", //
-        "{{E^t*(1-t),E^t*t},{-E^t*t,E^t*(1+t)}}");
+        "{{E^t*(1-t),E^t*t},\n {-E^t*t,E^t*(1+t)}}");
     check("MatrixExp[{{a}}]", //
         "{{E^a}}");
     check("MatrixExp({{0,1}, {0,1}})", //

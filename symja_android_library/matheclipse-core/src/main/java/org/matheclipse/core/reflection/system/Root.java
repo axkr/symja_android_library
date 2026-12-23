@@ -23,6 +23,7 @@ import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IRational;
 import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
+import org.matheclipse.core.polynomials.RealRootIsolation;
 import org.matheclipse.core.polynomials.longexponent.ExprMonomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
@@ -446,8 +447,14 @@ public class Root extends AbstractFunctionEvaluator {
         if (k < real.length) {
           separation = Math.min(separation, real[k] - real[k - 1]);
         }
-        IExpr refined = refineToPrecision(coefficients, result, separation,
-            engine.getNumericPrecision(), engine);
+        final long precision = engine.getNumericPrecision();
+        IExpr refined = separation > 4 * Math.ulp(real[k - 1]) //
+            ? refineToPrecision(coefficients, result, separation, precision, engine)
+            // another root has the same machine number
+            : F.NIL;
+        if (refined.isNIL()) {
+          refined = isolatedRoot(coefficients, k, precision);
+        }
         if (refined.isPresent()) {
           return refined;
         }
@@ -508,7 +515,37 @@ public class Root extends AbstractFunctionEvaluator {
     if (cached != null) {
       return cached == NO_ISOLATION ? null : cached;
     }
-    double[] real = null;
+    final java.math.BigInteger[] integers = integerCoefficients(coefficients);
+    final double[] real = integers == null ? null
+        : RealRootIsolation.realRoots(integers);
+    REAL_ROOTS_CACHE.put(key, real == null ? NO_ISOLATION : real);
+    return real;
+  }
+
+  /** The <code>k</code>-th real root by halving its isolating interval. */
+  private static @AllowNIL IExpr isolatedRoot(IExpr[] coefficients, int k, long precision) {
+    final java.math.BigInteger[] integers = integerCoefficients(coefficients);
+    if (integers == null) {
+      return F.NIL;
+    }
+    final java.util.List<RealRootIsolation.RootInterval> intervals =
+        RealRootIsolation.isolate(integers);
+    if (intervals == null || k > intervals.size()) {
+      return F.NIL;
+    }
+    // 10 digits are 33.2 bits
+    final RealRootIsolation.RootInterval interval = RealRootIsolation.refine(integers,
+        intervals.get(k - 1), (int) Math.min(100000L, (precision + 5) * 10 / 3));
+    final Apfloat numerator = new Apfloat(interval.lowerNumerator(), precision + 5);
+    return F.num(numerator.divide(new Apfloat(interval.denominator(), precision + 5))
+        .precision(precision));
+  }
+
+  /**
+   * The coefficients multiplied by their common denominator, or <code>null</code> if one is no
+   * rational or machine number.
+   */
+  private static java.math.BigInteger[] integerCoefficients(IExpr[] coefficients) {
     final int degree = coefficients.length - 1;
     java.math.BigInteger[] numerators = new java.math.BigInteger[degree + 1];
     java.math.BigInteger[] denominators = new java.math.BigInteger[degree + 1];
@@ -544,10 +581,9 @@ public class Root extends AbstractFunctionEvaluator {
       for (int i = 0; i <= degree; i++) {
         integers[i] = numerators[i].multiply(denominator.divide(denominators[i]));
       }
-      real = org.matheclipse.core.polynomials.RealRootIsolation.realRoots(integers);
+      return integers;
     }
-    REAL_ROOTS_CACHE.put(key, real == null ? NO_ISOLATION : real);
-    return real;
+    return null;
   }
 
   /** The ordered machine precision roots of the polynomials which were evaluated last. */
@@ -1103,8 +1139,41 @@ public class Root extends AbstractFunctionEvaluator {
     if (!(approximation instanceof INumber)) {
       return F.NIL;
     }
+    final IExpr refined =
+        refineWithGuard(coefficients, approximation, separation, precision, 0L, engine);
+    if (refined.isPresent()) {
+      // next to other roots the rounded coefficients determine fewer digits
+      final long lost = lostDigits(coefficients, refined, engine);
+      if (lost > 0) {
+        return refineWithGuard(coefficients, approximation, separation, precision, lost, engine)
+            .orElse(refined);
+      }
+    }
+    return refined;
+  }
+
+  /**
+   * The number of digits which the root <code>x</code> of a polynomial <code>p</code> loses to the
+   * rounding of the coefficients: the size of the terms of <code>p(x)</code> divided by
+   * <code>x*p'(x)</code>.
+   */
+  private static long lostDigits(IExpr[] coefficients, IExpr x, EvalEngine engine) {
+    final IASTAppendable terms = F.PlusAlloc(coefficients.length);
+    final IASTAppendable derivative = F.PlusAlloc(coefficients.length);
+    for (int i = 0; i < coefficients.length; i++) {
+      final IExpr term = i == 0 ? coefficients[i] : F.Times(coefficients[i], F.Power(x, F.ZZ(i)));
+      terms.append(F.Abs(term));
+      derivative.append(F.Times(F.ZZ(i), term));
+    }
+    final double digits = engine
+        .evalQuiet(F.Re(F.Log10(F.Divide(terms, F.Abs(derivative))))).evalfNaN();
+    return digits > 1.0 && digits < 10000.0 ? (long) Math.ceil(digits) : 0L;
+  }
+
+  private static IExpr refineWithGuard(IExpr[] coefficients, IExpr approximation,
+      double separation, long precision, long lost, EvalEngine engine) {
     final int degree = coefficients.length - 1;
-    final long workingPrecision = precision + GUARD_DIGITS;
+    final long workingPrecision = precision + GUARD_DIGITS + lost;
     try {
       Apcomplex[] apcomplexCoefficients = new Apcomplex[degree + 1];
       for (int i = 0; i <= degree; i++) {
@@ -1116,7 +1185,10 @@ public class Root extends AbstractFunctionEvaluator {
       }
 
       Apcomplex x = ApcomplexPolynomialMath.root(apcomplexCoefficients,
-          ((INumber) approximation).apcomplexValue(), separation, precision);
+          ((INumber) approximation).apcomplexValue(), separation, precision + lost);
+      if (lost > 0) {
+        x = x.precision(precision);
+      }
       return x.imag().signum() == 0 ? F.num(x.real()) : F.complexNum(x);
     } catch (ArithmeticException | org.apfloat.ApfloatRuntimeException ex) {
       // no convergence, a multiple root, or the iteration left the neighbourhood of the selected

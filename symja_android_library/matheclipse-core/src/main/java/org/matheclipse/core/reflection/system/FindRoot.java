@@ -953,6 +953,23 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
     if (functionRoot.isPresent()) {
       return functionRoot;
     }
+    if (ast.arg1().isAnd()) {
+      // eq1 && eq2 is the system {eq1, eq2}
+      ast = ast.setAtCopy(1, ((IAST) ast.arg1()).setAtCopy(0, S.List));
+    }
+    final java.util.Map<IExpr, IExpr> vectors = new java.util.LinkedHashMap<IExpr, IExpr>();
+    final IAST scalar = withVectorComponents(ast, vectors);
+    if (scalar.isPresent()) {
+      // the monitors refer to the vector too: StepMonitor :> Sow(v)
+      final IExpr result = evaluate((IAST) scalar.setAtCopy(1, engine.evaluate(scalar.arg1())),
+          scalar.argSize(), withReplacedVariables(options, vectors), engine, originalAST);
+      if (!result.isListOfRules()) {
+        return F.NIL;
+      }
+      return ((IAST) ast.arg2()).first().isList()
+          ? ((IAST) ast.arg2()).map(S.List, spec -> vectorRule(spec.first(), vectors, result))
+          : F.list(vectorRule(ast.arg2().first(), vectors, result));
+    }
     ast = threadVectorEquations(ast);
     ast = flattenNestedEquations(ast);
     ast = unwrapSingleResidual(ast);
@@ -965,12 +982,8 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
       }
       IAST withSymbols = (IAST) F.subst(ast, renamed);
       // the monitors refer to the variables too: StepMonitor :> Sow(T(1))
-      IExpr[] withSymbolsOptions = new IExpr[options.length];
-      for (int i = 0; i < options.length; i++) {
-        withSymbolsOptions[i] = options[i] == null ? null : F.subst(options[i], renamed);
-      }
-      IExpr result =
-          evaluate(withSymbols, withSymbols.argSize(), withSymbolsOptions, engine, originalAST);
+      IExpr result = evaluate(withSymbols, withSymbols.argSize(),
+          withReplacedVariables(options, renamed), engine, originalAST);
       return result.isPresent() ? F.subst(result, back) : F.NIL;
     }
     IAST components = vectorEquation(ast);
@@ -1278,6 +1291,58 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
   }
 
   /**
+   * <code>FindRoot(m.v == b, {v, {1, 1}})</code>: a variable whose start value is a vector is
+   * replaced by a list of symbols with the components as their start values.
+   *
+   * @param vectors gets the list of symbols of each such variable
+   * @return {@link F#NIL} if there is no such variable
+   */
+  private static @AllowNIL IAST withVectorComponents(IAST ast,
+      java.util.Map<IExpr, IExpr> vectors) {
+    if (ast.argSize() != 2 || !ast.arg2().isList() || ast.arg2().argSize() == 0) {
+      return F.NIL;
+    }
+    final IAST specs =
+        ast.arg2().first().isList() ? (IAST) ast.arg2() : F.list(ast.arg2());
+    final IASTAppendable components = F.ListAlloc();
+    for (IExpr spec : specs) {
+      if (!spec.isList()) {
+        return F.NIL;
+      }
+      if (spec.isList2() && spec.first().isVariable() && spec.second().isList()
+          && spec.second().argSize() > 0
+          && ((IAST) spec.second()).forAll(x -> x.isNumericFunction(true))) {
+        final IAST start = (IAST) spec.second();
+        final IAST symbols = F.mapRange(1, start.size(), i -> F.Dummy());
+        vectors.put(spec.first(), symbols);
+        for (int i = 1; i < start.size(); i++) {
+          components.append(F.list(symbols.get(i), start.get(i)));
+        }
+      } else {
+        components.append(spec);
+      }
+    }
+    return vectors.isEmpty() ? F.NIL
+        : F.binaryAST2(ast.head(), F.subst(ast.arg1(), vectors), components);
+  }
+
+  /** The options with the expressions which stand for the variables of the search. */
+  private static IExpr[] withReplacedVariables(IExpr[] options,
+      java.util.Map<IExpr, IExpr> variables) {
+    final IExpr[] result = new IExpr[options.length];
+    for (int i = 0; i < options.length; i++) {
+      result[i] = options[i] == null ? null : F.subst(options[i], variables);
+    }
+    return result;
+  }
+
+  private static IExpr vectorRule(IExpr variable, java.util.Map<IExpr, IExpr> vectors,
+      IExpr rules) {
+    final IExpr symbols = vectors.get(variable);
+    return F.Rule(variable, F.subst(symbols == null ? variable : symbols, (IAST) rules));
+  }
+
+  /**
    * The variables of the search specifications which are no symbols, as <code>T(1)</code> or
    * <code>x(1)(0)</code>, each with a new symbol in its place.
    */
@@ -1427,6 +1492,12 @@ public class FindRoot extends AbstractFunctionOptionEvaluator {
   public static int workingPrecision(IExpr option) {
     int precision = option.toIntDefault();
     return precision > 16 ? precision : 0;
+  }
+
+  /** {@link #refine(IAST, IAST, int, EvalEngine)} for the other numeric functions. */
+  public static @AllowNIL IExpr refineRoot(IAST functions, IAST rules, int precision,
+      EvalEngine engine) {
+    return refine(functions, rules, precision, engine);
   }
 
   /**

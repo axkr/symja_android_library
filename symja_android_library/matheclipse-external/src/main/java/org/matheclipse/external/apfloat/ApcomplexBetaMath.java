@@ -158,7 +158,8 @@ public class ApcomplexBetaMath
     {
         int radix = x.radix();
         Apint one = ApfloatHelperShim.ONES[radix];
-        Apfloat tolerance = ApfloatMath.scale(one, -working),
+        // the last digits of the factors are rounding errors
+        Apfloat tolerance = ApfloatMath.scale(one, 3 - working),
                 tiny = ApfloatMath.scale(one, -2 * working);
         Apfloat sum = w.add(a, b),
                 c = one,

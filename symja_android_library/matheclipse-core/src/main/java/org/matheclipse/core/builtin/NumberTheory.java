@@ -76,6 +76,7 @@ import org.matheclipse.external.apfloat.ApcomplexZetaMath;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.Num;
+import org.matheclipse.core.expression.NumStr;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -7321,6 +7322,7 @@ public final class NumberTheory {
      * {@link F#NIL} for any other expression.
      */
     private static @AllowNIL IExpr convergent(IExpr x) {
+      x = withDigits(x);
       if (x instanceof INum && x.isMachineNumber()) {
         double value = ((INum) x).doubleValue();
         return Double.isFinite(value)
@@ -7343,6 +7345,14 @@ public final class NumberTheory {
         return re.isPresent() && im.isPresent() ? F.Complex(re, im) : F.NIL;
       }
       return F.NIL;
+    }
+
+    /**
+     * A literal with more digits than a machine number as an arbitrary precision number, any other
+     * expression as it is.
+     */
+    private static IExpr withDigits(IExpr x) {
+      return x instanceof NumStr && !x.isMachineNumber() ? ((NumStr) x).promoted() : x;
     }
 
     /** The exact value of the decimal digits of an arbitrary precision number. */
@@ -7381,7 +7391,8 @@ public final class NumberTheory {
      * @return {@link F#NIL} if <code>expr</code> contains no arbitrary precision real number
      */
     private static @AllowNIL IExpr simplestWithin(IExpr expr, org.hipparchus.fraction.BigFraction dx) {
-      java.util.function.Function<IExpr, IExpr> function = x -> {
+      java.util.function.Function<IExpr, IExpr> function = number -> {
+        final IExpr x = withDigits(number);
         if (x instanceof ApfloatNum) {
           org.hipparchus.fraction.BigFraction value = exactFraction(((ApfloatNum) x).apfloatValue());
           org.hipparchus.fraction.BigFraction simplest =
@@ -7489,6 +7500,12 @@ public final class NumberTheory {
      *         <code>x</code> is no inexact number
      */
     private static @AllowNIL IExpr nearFraction(IExpr x) {
+      final IExpr number = withDigits(x);
+      if (number != x) {
+        // a literal which is no fraction stays as it was written
+        final IExpr fraction = nearFraction(number);
+        return fraction.isRational() ? fraction : x;
+      }
       if (x instanceof IComplexNum) {
         final IComplexNum z = (IComplexNum) x;
         final IExpr re = nearFraction(z.re());

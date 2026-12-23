@@ -34,13 +34,13 @@ public class ApfloatInverseGammaBetaMath
     // An increasing function on an interval, with its derivative
     private interface Distribution
     {
-        // F(x) - target, times the constant which the derivative is taken of
-        Apfloat residual(Apfloat x, Apfloat target, FixedPrecisionApfloatHelper helper);
-
-        // The derivative of the residual, which is positive
+        // The derivative of F(x), which is positive
         Apfloat density(Apfloat x, FixedPrecisionApfloatHelper helper);
 
-        // F(x)
+        // Does the value increase with x?
+        boolean isIncreasing();
+
+        // F(x), or 1 - F(x) for the upper tail
         Apfloat value(Apfloat x, FixedPrecisionApfloatHelper helper);
 
         // The upper end of the interval, or null if it is infinite
@@ -86,7 +86,12 @@ public class ApfloatInverseGammaBetaMath
         {
             return new Apfloat(1, precision, radix);
         }
-        if (complement.compareTo(p) < 0)
+        Apfloat small = new Apfloat("1e-3", Apfloat.DEFAULT, radix);
+        FixedPrecisionApfloatHelper estimate = new FixedPrecisionApfloatHelper(20);
+        // A root next to 0 or 1 is looked for from there, also if the tail isn't the smaller one
+        boolean nearZero = new Beta(a, b).seed(p, estimate).compareTo(small) < 0,
+                nearOne = new Beta(b, a).seed(complement, estimate).compareTo(small) < 0;
+        if (nearOne != nearZero ? nearOne : complement.compareTo(p) < 0)
         {
             // I_x(a, b) = 1 - I_(1-x)(b, a): the smaller tail keeps its digits
             Apfloat y = inverse(new Beta(b, a), complement, precision, 1.0 - seed);
@@ -244,7 +249,8 @@ public class ApfloatInverseGammaBetaMath
         }
         for (int step = 0; step < MAX_STEPS; step++)
         {
-            Apfloat residual = distribution.residual(x, target, helper);
+            Apfloat value = distribution.value(x, helper),
+                    residual = (distribution.isIncreasing() ? helper.subtract(value, target) : helper.subtract(target, value));
             if (residual.signum() == 0)
             {
                 return x;
@@ -302,20 +308,22 @@ public class ApfloatInverseGammaBetaMath
             this.b = b;
         }
 
-        public Apfloat residual(Apfloat x, Apfloat target, FixedPrecisionApfloatHelper helper)
-        {
-            return helper.subtract(helper.beta(x, this.a, this.b), helper.multiply(target, helper.beta(this.a, this.b)));
-        }
-
         public Apfloat density(Apfloat x, FixedPrecisionApfloatHelper helper)
         {
             Apint one = ApfloatHelperShim.ONES[x.radix()];
-            return helper.multiply(helper.pow(x, helper.subtract(this.a, one)), helper.pow(helper.subtract(one, x), helper.subtract(this.b, one)));
+            Apfloat power = helper.multiply(helper.pow(x, helper.subtract(this.a, one)), helper.pow(helper.subtract(one, x), helper.subtract(this.b, one)));
+            return helper.divide(power, constant(helper));
+        }
+
+        public boolean isIncreasing()
+        {
+            return true;
         }
 
         public Apfloat value(Apfloat x, FixedPrecisionApfloatHelper helper)
         {
-            return helper.divide(helper.beta(x, this.a, this.b), helper.beta(this.a, this.b));
+            Apfloat value = ApcomplexBetaMath.betaRegularized(x, this.a, this.b, helper.precision());
+            return (value != null ? value : helper.divide(helper.beta(x, this.a, this.b), constant(helper)));
         }
 
         public Apfloat upperEnd(int radix)
@@ -328,41 +336,134 @@ public class ApfloatInverseGammaBetaMath
             // I_x(a, b) ~ x^a / (a B(a, b))
             int radix = target.radix();
             Apfloat half = helper.divide(ApfloatHelperShim.ONES[radix], new Apint(2, radix)),
-                    x = helper.exp(helper.divide(helper.log(helper.multiply(helper.multiply(target, this.a), helper.beta(this.a, this.b))), this.a));
+                    x = helper.exp(helper.divide(helper.log(helper.multiply(helper.multiply(target, this.a), constant(helper))), this.a));
             return (x.compareTo(half) < 0 ? x : half);
         }
 
+        // B(a, b)
+        private Apfloat constant(FixedPrecisionApfloatHelper helper)
+        {
+            if (this.constant == null || this.constantPrecision != helper.precision())
+            {
+                this.constant = helper.exp(helper.subtract(helper.add(helper.logGamma(this.a), helper.logGamma(this.b)), helper.logGamma(helper.add(this.a, this.b))));
+                this.constantPrecision = helper.precision();
+            }
+            return this.constant;
+        }
+
         private Apfloat a,
-                        b;
+                        b,
+                        constant;
+        private long constantPrecision;
     }
 
-    // P(a, x) on (0, infinity), or 1 - Q(a, x) with the residual of Q
+    // P(a, x) on (0, infinity), or Q(a, x)
     private static class Gamma
         implements Distribution
     {
+        // The most terms of the series
+        private static final int MAX_TERMS = 200000;
+
         Gamma(Apfloat a, boolean upper)
         {
             this.a = a;
             this.upper = upper;
         }
 
-        public Apfloat residual(Apfloat x, Apfloat target, FixedPrecisionApfloatHelper helper)
-        {
-            Apfloat scaled = helper.multiply(target, helper.gamma(this.a));
-            // The upper function decreases: its residual is taken with the other sign
-            return (this.upper ? helper.subtract(scaled, helper.gamma(this.a, x)) :
-                                 helper.subtract(helper.gamma(this.a, ApfloatHelperShim.ZEROS[x.radix()], x), scaled));
-        }
-
         public Apfloat density(Apfloat x, FixedPrecisionApfloatHelper helper)
         {
-            return helper.multiply(helper.pow(x, helper.subtract(this.a, ApfloatHelperShim.ONES[x.radix()])), helper.exp(x.negate()));
+            return helper.divide(helper.multiply(factor(x, helper), this.a), x);
+        }
+
+        public boolean isIncreasing()
+        {
+            return !this.upper;
         }
 
         public Apfloat value(Apfloat x, FixedPrecisionApfloatHelper helper)
         {
+            Apint one = ApfloatHelperShim.ONES[x.radix()];
+            // More than 7 standard deviations above the mean the upper tail is tiny
+            FixedPrecisionApfloatHelper estimate = new FixedPrecisionApfloatHelper(20);
+            boolean tail = estimate.subtract(x, this.a).compareTo(estimate.multiply(new Apint(10, x.radix()), estimate.sqrt(estimate.add(this.a, one)))) > 0;
+            Apfloat value = (this.upper && tail ? upper(x, helper) : lower(x, helper));
+            if (value != null)
+            {
+                return (this.upper && !tail ? helper.subtract(one, value) : value);
+            }
             Apfloat incomplete = (this.upper ? helper.gamma(this.a, x) : helper.gamma(this.a, ApfloatHelperShim.ZEROS[x.radix()], x));
             return helper.divide(incomplete, helper.gamma(this.a));
+        }
+
+        // P(a, x) = x^a e^(-x) / Gamma(a + 1) (1 + x/(a + 1) + x^2/((a + 1)(a + 2)) + ...), whose terms are positive, or null
+        // if there are too many of them. See https://dlmf.nist.gov/8.11#E4
+        private Apfloat lower(Apfloat x, FixedPrecisionApfloatHelper helper)
+        {
+            Apfloat limit = helper.add(helper.multiply(this.a, new Apint(2, x.radix())), new Apint(1000, x.radix()));
+            if (this.a.scale() > 9 || x.compareTo(limit) > 0)
+            {
+                return null;
+            }
+            Apint one = ApfloatHelperShim.ONES[x.radix()];
+            Apfloat term = one,
+                    sum = one,
+                    shifted = this.a;
+            for (int n = 0; n < MAX_TERMS; n++)
+            {
+                shifted = helper.add(shifted, one);
+                term = helper.divide(helper.multiply(term, x), shifted);
+                sum = helper.add(sum, term);
+                if (x.compareTo(shifted) < 0 && term.scale() < sum.scale() - helper.precision() - Math.max(0, this.a.scale()))
+                {
+                    return helper.multiply(factor(x, helper), sum);
+                }
+            }
+            return null;
+        }
+
+        // The continued fraction of Q(a, x) by the modified Lentz algorithm, or null if it doesn't converge.
+        // See https://dlmf.nist.gov/8.9#E2
+        private Apfloat upper(Apfloat x, FixedPrecisionApfloatHelper helper)
+        {
+            int radix = x.radix();
+            Apint one = ApfloatHelperShim.ONES[radix],
+                  two = new Apint(2, radix);
+            Apfloat tolerance = ApfloatMath.scale(one, 3 - helper.precision()),
+                    tiny = ApfloatMath.scale(one, -2 * helper.precision()),
+                    b = helper.subtract(helper.add(x, one), this.a),
+                    c = helper.divide(one, tiny),
+                    d = helper.divide(one, b),
+                    fraction = d;
+            for (int n = 1; n < MAX_TERMS; n++)
+            {
+                Apint nn = new Apint(n, radix);
+                Apfloat numerator = helper.multiply(nn, helper.subtract(this.a, nn));
+                b = helper.add(b, two);
+                d = helper.add(helper.multiply(numerator, d), b);
+                d = helper.divide(one, (d.signum() == 0 ? tiny : d));
+                c = helper.add(b, helper.divide(numerator, c));
+                c = (c.signum() == 0 ? tiny : c);
+                Apfloat delta = helper.multiply(d, c);
+                fraction = helper.multiply(fraction, delta);
+                if (ApfloatMath.abs(helper.subtract(delta, one)).compareTo(tolerance) <= 0)
+                {
+                    return helper.multiply(helper.multiply(factor(x, helper), this.a), fraction);
+                }
+            }
+            return null;
+        }
+
+        // x^a e^(-x) / Gamma(a + 1)
+        private Apfloat factor(Apfloat x, FixedPrecisionApfloatHelper helper)
+        {
+            // The logarithms cancel in front of the decimal point
+            FixedPrecisionApfloatHelper w = new FixedPrecisionApfloatHelper(helper.precision() + 5 + Math.max(0, Math.max(this.a.scale(), x.scale())));
+            if (this.logConstant == null || this.constantPrecision != helper.precision())
+            {
+                this.logConstant = new FixedPrecisionApfloatHelper(w.precision() + 5).logGamma(w.add(this.a, ApfloatHelperShim.ONES[x.radix()]));
+                this.constantPrecision = helper.precision();
+            }
+            return w.exp(w.subtract(w.subtract(w.multiply(this.a, w.log(x)), x), this.logConstant));
         }
 
         public Apfloat upperEnd(int radix)
@@ -383,7 +484,9 @@ public class ApfloatInverseGammaBetaMath
             return helper.exp(helper.divide(helper.log(helper.multiply(target, helper.gamma(helper.add(this.a, one)))), this.a));
         }
 
-        private Apfloat a;
+        private Apfloat a,
+                        logConstant;
+        private long constantPrecision;
         private boolean upper;
     }
 }

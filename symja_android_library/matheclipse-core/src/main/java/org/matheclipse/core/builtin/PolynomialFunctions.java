@@ -22,6 +22,7 @@ import org.matheclipse.core.convert.JASModular;
 import org.matheclipse.core.convert.VariablesSet;
 import org.matheclipse.core.eval.Errors;
 import org.matheclipse.core.eval.EvalEngine;
+import org.matheclipse.core.eval.TimeLimits;
 import org.matheclipse.core.eval.exception.ASTElementLimitExceeded;
 import org.matheclipse.core.eval.exception.ArgumentTypeException;
 import org.matheclipse.core.eval.exception.JASConversionException;
@@ -565,8 +566,8 @@ public class PolynomialFunctions {
       }
 
       IExpr arg2 = ast.arg2();
-      if (arg2.isRational()) {
-        // x^0 evaluates to 1, which is no variable
+      if (arg2.isNumber()) {
+        // x^0 evaluates to 1, which is no variable, and I is a number too
         return Errors.printMessage(S.Coefficient, "ivar", F.list(arg2), engine);
       }
       // a symbolic kernel - a symbol, a function call like Sin(x), or a power of one like Sin(x)^2 -
@@ -1768,6 +1769,47 @@ public class PolynomialFunctions {
     }
 
     /**
+     * The product of the different primes of <code>n</code>, or -1 if it is no machine integer.
+     */
+    private static int squarefreePart(BigInteger n, EvalEngine engine) {
+      BigInteger rest = n;
+      long part = 1L;
+      // three different primes above 1291 have a product above 2^31
+      for (int p = 2; p <= 1291; p = p == 2 ? 3 : p + 2) {
+        BigInteger[] quotient = rest.divideAndRemainder(BigInteger.valueOf(p));
+        if (quotient[1].signum() == 0) {
+          part *= p;
+          if (part > Integer.MAX_VALUE) {
+            return -1;
+          }
+          while (quotient[1].signum() == 0) {
+            rest = quotient[0];
+            quotient = rest.divideAndRemainder(BigInteger.valueOf(p));
+          }
+        }
+      }
+      if (rest.equals(BigInteger.ONE)) {
+        return (int) part;
+      }
+      // the rest is a power of one prime or a product of powers of two primes, each of them with at
+      // most 31 bits
+      final BigInteger cofactor = rest;
+      final IExpr factors = TimeLimits.callOrNil(engine, () -> F.ZZ(cofactor).factorInteger(),
+          FACTOR_MILLIS);
+      if (factors.isNIL()) {
+        return -1;
+      }
+      BigInteger product = BigInteger.valueOf(part);
+      for (IExpr factor : (IAST) factors) {
+        product = product.multiply(((IInteger) factor.first()).toBigNumerator());
+      }
+      return product.bitLength() <= 31 ? product.intValueExact() : -1;
+    }
+
+    /** The time to factor the large part of an index. */
+    private static final long FACTOR_MILLIS = 1000L;
+
+    /**
      * The value of the <code>n</code>-th cyclotomic polynomial at -1 for <code>n &gt; 2</code>. For
      * an even <code>n</code> it is the value of the <code>n/2</code>-th one at 1.
      */
@@ -1778,6 +1820,15 @@ public class PolynomialFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       int n = ast.arg1().toIntDefault(-1);
+      if (n < 0 && ast.arg1().isInteger() && ast.arg1().isPositive()) {
+        // the polynomial of n is the one of the squarefree part r in x^(n/r)
+        IInteger index = (IInteger) ast.arg1();
+        int squarefree = squarefreePart(index.toBigNumerator(), engine);
+        if (squarefree > 0) {
+          return F.binaryAST2(S.Cyclotomic, F.ZZ(squarefree),
+              F.Power(ast.arg2(), index.quotient(F.ZZ(squarefree))));
+        }
+      }
       if (n >= 0) {
         if (n / 100 > Config.MAX_POLYNOMIAL_DEGREE) {
           PolynomialDegreeLimitExceeded.throwIt(n);

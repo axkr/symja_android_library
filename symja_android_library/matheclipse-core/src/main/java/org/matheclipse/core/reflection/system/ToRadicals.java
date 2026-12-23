@@ -846,11 +846,37 @@ public class ToRadicals extends AbstractFunctionEvaluator {
       order[i] = i;
     }
     sortRootOrder(order, reVals, imVals);
+    orderCloseRealRoots(roots, order, reVals, imVals);
     IExpr[] sorted = new IExpr[n];
     for (int i = 0; i < n; i++) {
       sorted[i] = roots[order[i]];
     }
     return sorted;
+  }
+
+  /**
+   * Put the exact real roots, which are neighbours in <code>order</code> and whose machine values
+   * don't tell which one is smaller, in ascending order by comparing the roots themselves.
+   */
+  private static void orderCloseRealRoots(IExpr[] roots, Integer[] order, final double[] reVals,
+      final double[] imVals) {
+    final EvalEngine engine = EvalEngine.get();
+    for (int i = 1; i < order.length; i++) {
+      for (int j = i; j > 0; j--) {
+        final int lower = order[j - 1];
+        final int upper = order[j];
+        final double tolerance = 1e-12 * Math.max(Math.abs(reVals[lower]), Math.abs(reVals[upper]));
+        if (Math.abs(reVals[upper] - reVals[lower]) > tolerance || imVals[lower] != 0.0
+            || imVals[upper] != 0.0 || roots[lower].equals(roots[upper])
+            || !roots[lower].isFree(IExpr::isInexactNumber, false)
+            || !roots[upper].isFree(IExpr::isInexactNumber, false)
+            || !engine.evalQuiet(F.Less(roots[upper], roots[lower])).isTrue()) {
+          break;
+        }
+        order[j - 1] = upper;
+        order[j] = lower;
+      }
+    }
   }
 
   /**

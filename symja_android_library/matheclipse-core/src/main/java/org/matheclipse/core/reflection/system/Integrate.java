@@ -418,6 +418,93 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /**
+   * An integral inside of the integrals over the ranges at the positions
+   * <code>2,...,position-1</code>. If it stays unevaluated or has a condition, it is tried once more
+   * with these ranges as assumptions about their variables: the inner integral of
+   * <code>Integrate(E^(-x*y), {x,1,2}, {y,0,Infinity})</code> converges, because <code>x</code> is
+   * positive.
+   */
+  private static @AllowNIL IExpr integrateInside(IAST integral, IAST ranges, int position,
+      EvalEngine engine) {
+    final IExpr value = engine.evaluateNIL(integral);
+    if (position <= 2 || (value.isPresent()
+        && value.isFree(x -> x.isAST(S.Integrate) || x.isConditionalExpression(), true))) {
+      return value;
+    }
+    final IASTAppendable assumptions = F.ast(S.And);
+    for (int i = 2; i < position; i++) {
+      final IExpr range = engine.evalQuiet(ranges.get(i));
+      if (range.isList3() && range.first().isVariable()
+          && !integral.arg1().isFree(range.first(), true)) {
+        appendRange(range.first(), range.second(), ((IAST) range).arg3(), assumptions, engine);
+      }
+    }
+    if (assumptions.isEmpty()) {
+      return value;
+    }
+    final IAssumptions oldAssumptions = engine.getAssumptions();
+    try {
+      final IExpr assumption = assumptions.oneIdentity(S.True);
+      engine.setAssumptions(oldAssumptions != null //
+          ? oldAssumptions.copy().addAssumption(assumption) //
+          : org.matheclipse.core.eval.util.Assumptions.getInstance(assumption));
+      final IExpr inRange = engine.evaluateNIL(integral);
+      if (inRange.isPresent()
+          && inRange.isFree(x -> x.isAST(S.Integrate) || x.isConditionalExpression(), true)) {
+        return inRange;
+      }
+    } finally {
+      engine.setAssumptions(oldAssumptions);
+    }
+    return value;
+  }
+
+  /**
+   * Append the condition that <code>x</code> lies between <code>a</code> and <code>b</code>, as far
+   * as the order of the limits is known.
+   */
+  private static void appendRange(IExpr x, IExpr a, IExpr b, IASTAppendable assumptions,
+      EvalEngine engine) {
+    if (a.equals(b)) {
+      // no number lies between equal limits, also not between two equal infinities
+      return;
+    }
+    final boolean finite = !a.isDirectedInfinity() && !b.isDirectedInfinity();
+    if (a.isInfinity() || b.isNegativeInfinity() || (finite && holds(F.Greater(F.Subtract(a, b), F.C0), engine))) {
+      appendRange(x, b, a, assumptions, engine);
+      return;
+    }
+    if (finite && !holds(F.Less(F.Subtract(a, b), F.C0), engine)) {
+      // between two positive limits x is positive, in either order of them
+      if (holds(F.Greater(a, F.C0), engine) && holds(F.Greater(b, F.C0), engine)) {
+        assumptions.append(F.Greater(x, F.C0));
+      } else if (holds(F.Less(a, F.C0), engine) && holds(F.Less(b, F.C0), engine)) {
+        assumptions.append(F.Less(x, F.C0));
+      }
+      return;
+    }
+    if (!a.isNegativeInfinity()) {
+      assumptions.append(F.Greater(x, a));
+      if (!a.isNumericFunction(true) && holds(F.GreaterEqual(a, F.C0), engine)) {
+        assumptions.append(F.Greater(x, F.C0));
+      }
+    }
+    if (!b.isInfinity()) {
+      assumptions.append(F.Less(x, b));
+      if (!b.isNumericFunction(true) && holds(F.LessEqual(b, F.C0), engine)) {
+        assumptions.append(F.Less(x, F.C0));
+      }
+    }
+  }
+
+  /** Whether a relation of two limits holds, for symbolic limits under the assumptions in force. */
+  private static boolean holds(IExpr relation, EvalEngine engine) {
+    final IExpr value = engine.evalQuiet(relation);
+    return value.isTrue() || (!value.isFalse() && engine.getAssumptions() != null
+        && engine.evalQuiet(F.Refine(value)).isTrue());
+  }
+
   /** A real number, also a symbolic one like <code>Sqrt(2)</code>, or a real infinity. */
   private static boolean isRealLimit(IExpr limit) {
     return limit.isInfinity() || limit.isNegativeInfinity()
@@ -1052,12 +1139,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         // The options hold for each of the integrals; the assumptions are in force already.
         final IAST options = holdallAST.removeFromStart(argSize + 1)
             .removeIf(rule -> rule.isRuleAST() && rule.first() == S.Assumptions);
-        return holdallAST.copyUntil(argSize + 1).foldRight((x, y) -> {
+        final IAST ranges = holdallAST.copyUntil(argSize + 1);
+        final int[] position = {argSize};
+        return ranges.foldRight((x, y) -> {
           IASTAppendable integral = F.ast(S.Integrate, options.argSize() + 2);
           integral.append(x);
           integral.append(y);
           integral.appendArgs(options);
-          return engine.evaluateNIL(integral);
+          return integrateInside(integral, ranges, position[0]--, engine);
         }, arg1, 2);
       }
 

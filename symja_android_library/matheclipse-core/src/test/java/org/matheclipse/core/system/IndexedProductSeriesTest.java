@@ -81,6 +81,21 @@ public class IndexedProductSeriesTest extends ExprEvaluatorTestCase {
         "1/(48*x^4)+1/(6*x^3)+45/(112*x^2)+23/(42*x)+873/784+43/294*x+691/2352*x^2+O(x)^3");
   }
 
+  /** An outer value of the index is no value of it in the factors, but it is one in the bounds. */
+  @Test
+  public void testProductIndexWithValue() {
+    check("j=2; Product(5+j, {j,1,m})", //
+        "Gamma(6+m)/120");
+    check("j=2; Product(1+4/j^2, {j,1,Infinity})", //
+        "(Cosh(Pi)*Sinh(Pi))/Pi");
+    check("j=2; Product(7+x^j, {j,1,m})", //
+        "Product(7+x^j,{j,1,m})");
+    check("j=3; Product(j+1, {j,1,j})", //
+        "24");
+    check("j=3; {Product(j, {i,1,m}), j}", //
+        "{3^m,3}");
+  }
+
   @Test
   public void testIndexWithValue() {
     check("k=3; Series(Product(1+x^(k^2)/(k^2+2), {k,-Infinity,Infinity}), {x,0,4})", //

@@ -5707,12 +5707,88 @@ public class Reduce extends AbstractFunctionOptionEvaluator {
         ast = ast.setAtCopy(1, condition);
       }
     }
-    IExpr result = evaluateReduce(ast, argSize, options, engine, originalAST);
+    IExpr result = withoutNonmembers(ast, argSize, engine, originalAST);
+    if (result.isPresent()) {
+      return result;
+    }
+    result = evaluateReduce(ast, argSize, options, engine, originalAST);
+    if (result.isPresent() && !result.isFree(S.NotElement, true)) {
+      result = decideMemberships(result, ast, engine);
+    }
     if (tidy && result.isPresent()) {
       // the families of the factors of a periodic equation as one family
       return mergePeriodicFamilies(SolveUtils.tidyRelations(result), engine);
     }
     return result;
+  }
+
+  /**
+   * A conjunction with conditions <code>x&notin;domain</code> on its variables: the other conditions
+   * are reduced, and the memberships are decided for every value they leave.
+   *
+   * @return {@link F#NIL} if there is no such condition or the rest isn't reduced
+   */
+  private static @AllowNIL IExpr withoutNonmembers(IAST ast, int argSize,
+      final EvalEngine engine, IAST originalAST) {
+    final int size = argSize > 0 ? argSize : ast.argSize();
+    if (size < 2 || !(ast.arg1().isAnd() || ast.arg1().isList())) {
+      return F.NIL;
+    }
+    final IAST variables = ast.arg2().makeList();
+    final IAST statement = (IAST) ast.arg1();
+    final IAST nonmembers =
+        statement.select(x -> x.isAST(S.NotElement, 3) && variables.contains(x.first()));
+    final IAST rest = statement.removeIf(x -> nonmembers.contains(x));
+    if (nonmembers.isEmpty() || rest.isEmpty()) {
+      return F.NIL;
+    }
+    final IExpr reduced = engine
+        .evaluate(originalAST.setAtCopy(1, rest.setAtCopy(0, S.And).oneIdentity(S.True)));
+    if (!reduced.isFree(S.Reduce, true)) {
+      return F.NIL;
+    }
+    final IASTAppendable conjunction = F.ast(S.And, statement.argSize());
+    conjunction.append(reduced);
+    conjunction.appendArgs(nonmembers);
+    return decideMemberships(S.LogicalExpand.of(engine, conjunction), ast, engine);
+  }
+
+  /**
+   * Decide the memberships of a variable in the parts of a disjunction which give its value:
+   * <code>x==I&amp;&amp;x&notin;Reals</code> is <code>x==I</code>.
+   */
+  private static IExpr decideMemberships(IExpr result, IAST ast, EvalEngine engine) {
+    if (ast.argSize() < 2) {
+      return result;
+    }
+    final IAST variables = ast.arg2().makeList();
+    if (result.isOr()) {
+      return engine.evaluate(
+          ((IAST) result).map(S.Or, part -> decideMemberships(part, ast, engine)));
+    }
+    if (!result.isAnd()) {
+      return result;
+    }
+    final IASTAppendable values = F.ListAlloc();
+    for (IExpr part : (IAST) result) {
+      if (part.isAST(S.Equal, 3) && variables.contains(part.first())
+          && part.second().isFree(x -> variables.contains(x), true)) {
+        values.append(F.Rule(part.first(), part.second()));
+      }
+    }
+    if (values.isEmpty()) {
+      return result;
+    }
+    return engine.evaluate(((IAST) result).map(S.And, part -> {
+      if (SolveConditions.isMembership(part)) {
+        final IExpr atValue = F.subst(part, values);
+        if (atValue != part) {
+          final IExpr decided = SolveConditions.decide(atValue, engine);
+          return decided.isTrue() || decided.isFalse() ? decided : part;
+        }
+      }
+      return part;
+    }));
   }
 
   /** The domains a declaration <code>Element(x, domain)</code> in a Reduce statement may name. */

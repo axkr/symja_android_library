@@ -1,5 +1,6 @@
 package org.matheclipse.core.reflection.system;
 
+import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.convert.Convert;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
@@ -271,10 +272,103 @@ public class MatrixExp extends AbstractFunctionEvaluator {
     }
   }
 
+  /**
+   * The exponential of <code>u*B</code> for a matrix <code>B</code> of numbers and one symbolic
+   * factor <code>u</code> of all entries, by the eigenvalues of <code>B</code>. The eigenvalues of
+   * the product itself would have the root <code>Sqrt(u^2)</code>.
+   *
+   * @return {@link F#NIL} if the matrix isn't such a product or its exponential isn't found
+   */
+  private static @AllowNIL IExpr commonFactorExp(IExpr matrix, int n, EvalEngine engine) {
+    if (!matrix.isList()) {
+      return F.NIL;
+    }
+    IExpr factor = F.NIL;
+    final IASTAppendable numbers = F.ListAlloc(n);
+    for (IExpr row : (IAST) matrix) {
+      final IASTAppendable numberRow = F.ListAlloc(n);
+      for (IExpr entry : (IAST) row) {
+        if (entry.isZero()) {
+          numberRow.append(F.C0);
+          continue;
+        }
+        IExpr number = F.C1;
+        IExpr symbolic = entry;
+        if (entry.isTimes()) {
+          final IAST product = (IAST) entry;
+          number = product.select(x -> x.isNumericFunction(true)).oneIdentity1();
+          symbolic = product.select(x -> !x.isNumericFunction(true)).oneIdentity1();
+        }
+        if (symbolic.isNumericFunction(true) || symbolic.isPlus()
+            || (factor.isPresent() && !factor.equals(symbolic))) {
+          return F.NIL;
+        }
+        factor = symbolic;
+        numberRow.append(number);
+      }
+      numbers.append(numberRow);
+    }
+    if (factor.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr u = factor;
+    if (n == 2) {
+      return commonFactorExp2x2(numbers, u, engine);
+    }
+    final IExpr result = applyScalarFunctionViaEigensystem(numbers, n,
+        lambda -> engine.evaluate(F.Exp(F.Times(lambda, u))), engine);
+    if (result.isPresent()) {
+      return result;
+    }
+    // a defective matrix: MatrixFunction uses its Jordan form
+    final IExpr function = engine.evaluate(F.MatrixFunction(F.Function(F.Exp(F.Times(F.Slot1, u))), numbers));
+    return function.isAST(S.MatrixFunction) ? F.NIL : function;
+  }
+
+  /**
+   * The exponential of <code>u*B</code> for a 2x2 matrix <code>B</code> of numbers. With
+   * <code>h=Tr(B)/2</code>, <code>N=B-h*I</code> and <code>w^2=h^2-Det(B)</code> it is
+   * <code>E^(h*u)*(Cosh(w*u)*I+Sinh(w*u)/w*N)</code>.
+   */
+  private static @AllowNIL IExpr commonFactorExp2x2(IAST numbers, IExpr u, EvalEngine engine) {
+    final IExpr a = numbers.getPart(1, 1);
+    final IExpr b = numbers.getPart(1, 2);
+    final IExpr c = numbers.getPart(2, 1);
+    final IExpr d = numbers.getPart(2, 2);
+    final IExpr half = engine.evaluate(F.Times(F.C1D2, F.Plus(a, d)));
+    // ((a-d)/2)^2+b*c
+    final IExpr square = engine.evaluate(
+        F.Plus(F.Sqr(F.Times(F.C1D2, F.Subtract(a, d))), F.Times(b, c)));
+    final IExpr even;
+    final IExpr odd;
+    if (square.isPossibleZero(true)) {
+      even = F.Exp(F.Times(half, u));
+      odd = F.Times(even, u);
+    } else if (square.isNegativeResult()) {
+      final IExpr w = engine.evaluate(F.Sqrt(F.Negate(square)));
+      final IExpr exp = F.Exp(F.Times(half, u));
+      even = F.Times(exp, F.Cos(F.Times(w, u)));
+      odd = F.Times(exp, F.Power(w, F.CN1), F.Sin(F.Times(w, u)));
+    } else {
+      final IExpr w = engine.evaluate(F.Sqrt(square));
+      final IExpr exp1 = F.Exp(F.Times(engine.evaluate(F.Expand(F.Plus(half, w))), u));
+      final IExpr exp2 = F.Exp(F.Times(engine.evaluate(F.Expand(F.Subtract(half, w))), u));
+      even = F.Times(F.C1D2, F.Plus(exp1, exp2));
+      odd = F.Times(F.C1D2, F.Power(w, F.CN1), F.Subtract(exp1, exp2));
+    }
+    return engine.evaluate(F.list( //
+        F.list(F.Plus(even, F.Times(F.Subtract(a, half), odd)), F.Times(b, odd)), //
+        F.list(F.Times(c, odd), F.Plus(even, F.Times(F.Subtract(d, half), odd)))));
+  }
+
   private IExpr computeMatrixExp(ITensorAccess matrix, int n, EvalEngine engine) {
     if (n == 1) {
       IExpr a = matrix.getIndex(1, 1);
       return F.List(F.List(F.Exp(a)));
+    }
+    final IExpr product = commonFactorExp(matrix.normal(false), n, engine);
+    if (product.isPresent()) {
+      return product;
     }
     if (n == 2) {
       IExpr a = matrix.getIndex(1, 1);

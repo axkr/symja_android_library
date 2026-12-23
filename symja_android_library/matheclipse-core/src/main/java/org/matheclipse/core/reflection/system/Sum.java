@@ -864,7 +864,7 @@ public class Sum extends ListFunctions.Table implements SumRules {
    *
    * @return the sum with the evaluated bounds, or {@link F#NIL} if no bound changed
    */
-  private static @AllowNIL IAST evaluateIteratorBounds(IAST ast, EvalEngine engine) {
+  static @AllowNIL IAST evaluateIteratorBounds(IAST ast, EvalEngine engine) {
     IASTMutable result = F.NIL;
     final IASTAppendable outerVariables = F.ListAlloc(ast.argSize());
     for (int i = 2; i < ast.size(); i++) {

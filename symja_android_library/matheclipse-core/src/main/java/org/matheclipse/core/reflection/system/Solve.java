@@ -45,6 +45,7 @@ import org.matheclipse.core.eval.util.InverseFunctionExpander;
 import org.matheclipse.core.eval.util.SolveUtils;
 import org.matheclipse.core.eval.util.TrigEqualFamilies;
 import org.matheclipse.core.expression.ExprAnalyzer;
+import org.matheclipse.core.expression.ASTSeriesData;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.ID;
 import org.matheclipse.core.expression.ImplementationStatus;
@@ -6116,7 +6117,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   }
 
   /** The domains <code>Solve</code> accepts as its last argument. */
-  private static boolean isDomain(IExpr expr) {
+  static boolean isDomain(IExpr expr) {
     return expr == S.Reals || expr == S.Integers || expr == S.Complexes || expr == S.Rationals
         || expr == S.Primes || expr == S.Booleans;
   }
@@ -6165,7 +6166,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
    * @param variablesExpr the variable or the list of variables
    * @return {@link F#NIL} if the conditions don't name one domain for all variables
    */
-  private static IExpr domainOfAllVariables(IExpr system, IExpr variablesExpr) {
+  static IExpr domainOfAllVariables(IExpr system, IExpr variablesExpr) {
     if (!system.isList() && !system.isAnd()) {
       return F.NIL;
     }
@@ -6222,7 +6223,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
       return true;
     }
     if (expr.isTrue() || expr.isFalse() || expr.isRelationalBinary() || expr.isEqual()
-        || expr.isAST(S.Unequal) || expr.isAST(S.Element)
+        || expr.isAST(S.Unequal) || expr.isAST(S.Element) || expr.isAST(S.NotElement)
         || expr.isAST(S.Less) || expr.isAST(S.LessEqual) || expr.isAST(S.Greater)
         || expr.isAST(S.GreaterEqual)) {
       return true;
@@ -7946,6 +7947,14 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     if (ast.argSize() < 2 || argSize == 1) {
       return evaluateSolve(ast, argSize, options, engine, originalAST);
     }
+    if (!ast.arg1().isFree(Solve::isSeriesEquation, true)) {
+      // two power series are equal if their coefficients are
+      final IExpr coefficients = engine.evaluate(F.unaryAST1(S.LogicalExpand,
+          ast.arg1().isList() ? ((IAST) ast.arg1()).apply(S.And) : ast.arg1()));
+      return coefficients.isFree(Solve::isSeriesEquation, true)
+          ? engine.evaluateNIL(originalAST.setAtCopy(1, coefficients))
+          : F.NIL;
+    }
     if (isEveryRootWanted(SolveOptions.of(SolveOptions.SOLVE_KEYS, options))) {
       final IExpr factors = DataPrecision.solveFactors(ast.arg1(), ast.arg2(), engine,
           equation -> engine.evaluate(originalAST.setAtCopy(1, equation)));
@@ -7955,6 +7964,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     return DataPrecision.solve(ast.arg1(), ast.arg2(), engine,
         () -> evaluateSolve(ast, argSize, options, engine, originalAST));
+  }
+
+  private static boolean isSeriesEquation(IExpr x) {
+    return x.isEqual() && (x.first() instanceof ASTSeriesData || x.second() instanceof ASTSeriesData);
   }
 
   /**
@@ -8281,6 +8294,10 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     }
     if (hasUnsatisfiedParameterEquation(ast, engine)) {
       return F.CEmptyList;
+    }
+    IExpr selected = SolveConditions.solve(ast, withOptions, maxRootsOf(withOptions), engine);
+    if (selected.isPresent()) {
+      return selected;
     }
     IExpr withoutSquaredAbs = solveSquaredAbs(ast, engine);
     if (withoutSquaredAbs.isPresent()) {
@@ -8907,7 +8924,7 @@ public class Solve extends AbstractFunctionOptionEvaluator {
   /**
    * The positive integer value of the {@link S#MaxRoots} option of the call, or <code>-1</code>.
    */
-  private static int maxRootsOf(IAST withOptions) {
+  static int maxRootsOf(IAST withOptions) {
     for (int i = withOptions.argSize(); i > 1; i--) {
       IExpr option = withOptions.get(i);
       if (option.isRuleAST() && option.first() == S.MaxRoots) {
@@ -8918,12 +8935,26 @@ public class Solve extends AbstractFunctionOptionEvaluator {
     return -1;
   }
 
-  /** Whether the system of equations has a disjunction of conditions. */
-  private static boolean hasDisjunction(IExpr system) {
+  /**
+   * Whether the system of equations has a disjunction of conditions, or another logical combination
+   * like <code>Implies(x&gt;0, x&gt;5)</code> which is one.
+   */
+  static boolean hasDisjunction(IExpr system) {
     if (system.isOr()) {
       return true;
     }
+    if (system.isNot() || system.isAST(S.Implies) || system.isAST(S.Xor) || system.isAST(S.Nand)
+        || system.isAST(S.Nor) || system.isAST(S.Equivalent)) {
+      // a proposition is no relation: such a system is one for the Booleans
+      return system.isFree(x -> isLogical(x) && ((IAST) x).exists(arg -> arg.isSymbol()), true);
+    }
     return (system.isAnd() || system.isList()) && ((IAST) system).exists(x -> hasDisjunction(x));
+  }
+
+  private static boolean isLogical(IExpr expr) {
+    return expr.isNot() || expr.isAnd() || expr.isOr() || expr.isAST(S.Implies)
+        || expr.isAST(S.Xor) || expr.isAST(S.Nand) || expr.isAST(S.Nor)
+        || expr.isAST(S.Equivalent);
   }
 
   /**

@@ -79,6 +79,7 @@ import org.matheclipse.core.reflection.system.ApartSquareFree;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.reflection.system.TrigExpand;
 import org.matheclipse.core.visit.VisitorExpr;
+import org.matheclipse.parser.client.ParserConfig;
 import edu.jas.arith.BigRational;
 import edu.jas.arith.Modular;
 import edu.jas.poly.GenPolynomial;
@@ -5399,18 +5400,7 @@ public class Algebra {
         return F.NIL;
       }
       IExpr leadingCoefficient = rules.first().second();
-      // machine numbers for the coefficients and not for the exponents: x^2.0 is no polynomial
-      IASTAppendable sum = F.PlusAlloc(rules.argSize());
-      for (IExpr rule : (IAST) rules) {
-        IAST exponents = (IAST) rule.first();
-        IASTAppendable term = F.TimesAlloc(exponents.size());
-        term.append(engine.evalN(F.Divide(rule.second(), leadingCoefficient)));
-        for (int i = 1; i < exponents.size(); i++) {
-          term.append(F.Power(reversed.get(i), exponents.get(i)));
-        }
-        sum.append(term);
-      }
-      return engine.evaluate(sum);
+      return numericPolynomial((IAST) rules, reversed, leadingCoefficient, ast, engine);
     }
 
     @Override
@@ -5604,6 +5594,44 @@ public class Algebra {
       IExpr[] optionValues = new IExpr[] {F.C0, S.None};
       setOptions(newSymbol, optionKeys, optionValues);
     }
+  }
+
+  /**
+   * The polynomial of the given coefficient rules, divided by <code>divisor</code>, with inexact
+   * numbers for the coefficients and not for the exponents: <code>x^2.0</code> is no polynomial.
+   *
+   * @param rules a list of rules <code>{e1, e2, ...} -> c</code>
+   * @param input the polynomials whose lowest precision the coefficients get
+   */
+  private static IExpr numericPolynomial(IAST rules, IAST variables, IExpr divisor, IExpr input,
+      EvalEngine engine) {
+    final long precision = lowestPrecision(input);
+    final IASTAppendable sum = F.PlusAlloc(rules.argSize());
+    for (IExpr rule : rules) {
+      final IAST exponents = (IAST) rule.first();
+      final IASTAppendable term = F.TimesAlloc(exponents.size());
+      final IExpr coefficient = F.Divide(rule.second(), divisor);
+      term.append(precision > ParserConfig.MACHINE_PRECISION ? engine.evalN(coefficient, precision)
+          : engine.evalN(coefficient));
+      for (int i = 1; i < exponents.size(); i++) {
+        term.append(F.Power(variables.get(i), exponents.get(i)));
+      }
+      sum.append(term);
+    }
+    return engine.evaluate(sum);
+  }
+
+  /** The lowest precision of the inexact numbers in <code>expr</code>. */
+  private static long lowestPrecision(IExpr expr) {
+    final long[] precision = {Long.MAX_VALUE};
+    expr.isFree(x -> {
+      if (x.isInexactNumber()) {
+        precision[0] = Math.min(precision[0],
+            x.isMachineNumber() ? ParserConfig.MACHINE_PRECISION : x.determinePrecision(false));
+      }
+      return false;
+    }, false);
+    return precision[0] == Long.MAX_VALUE ? ParserConfig.MACHINE_PRECISION : precision[0];
   }
 
   /**
@@ -6043,6 +6071,46 @@ public class Algebra {
       return engine.evaluate(F.Divide(numerators, denominators));
     }
 
+    /**
+     * The LCM of polynomials with inexact coefficients: the one of the polynomials with rational
+     * coefficients, multiplied out and with inexact coefficients again. Its leading coefficient is
+     * the product of the ones of the arguments, as the one of the product of coprime polynomials.
+     *
+     * @return {@link F#NIL} if no argument has an inexact number or a coefficient has no rational
+     *         form
+     */
+    private static @AllowNIL IExpr inexactLCM(IAST ast, int argSize, EvalEngine engine) {
+      final IAST arguments = ast.copyUntil(argSize + 1);
+      if (arguments.isFree(IExpr::isInexactNumber, false)) {
+        return F.NIL;
+      }
+      final IAST variables = new VariablesSet(arguments).getVarList();
+      if (variables.isEmpty() || !arguments.forAll(x -> x.isPolynomial(variables))) {
+        return F.NIL;
+      }
+      final IAST exact =
+          arguments.map(x -> engine.evalQuiet(F.Rationalize(x, F.C0)), 1);
+      if (!exact.isFree(IExpr::isInexactNumber, false)) {
+        return F.NIL;
+      }
+      final IExpr rules = engine.evaluate(F.CoefficientRules(engine.evaluate(exact), variables));
+      if (!rules.isListOfRules(false)) {
+        return F.NIL;
+      }
+      IExpr divisor = rules.isEmptyList() ? F.C1 : rules.first().second();
+      if (divisor.isZero()) {
+        divisor = F.C1;
+      }
+      for (IExpr polynomial : exact) {
+        final IExpr terms = engine.evaluate(F.CoefficientRules(polynomial, variables));
+        if (terms.isListOfRules(false) && !terms.isEmptyList() && !terms.first().second().isZero()) {
+          divisor = F.Divide(divisor, terms.first().second());
+        }
+      }
+      return numericPolynomial((IAST) rules, variables, engine.evaluate(divisor), arguments,
+          engine);
+    }
+
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, int argSize, IExpr[] options, EvalEngine engine,
         IAST originalAST) {
@@ -6052,6 +6120,13 @@ public class Algebra {
       IExpr withStrings = AlgebraUtil.evaluateWithStringGenerators(originalAST, engine);
       if (withStrings.isPresent()) {
         return withStrings;
+      }
+
+      if (argSize >= 2 && options[MODULUS_OPTION].isZero()) {
+        IExpr inexact = inexactLCM(ast, argSize, engine);
+        if (inexact.isPresent()) {
+          return inexact;
+        }
       }
 
       if (checkPolyStruct(ast, engine)) {

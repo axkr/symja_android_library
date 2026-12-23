@@ -4956,9 +4956,18 @@ public class EvalEngine implements Serializable {
       if (expr.isFreeOfPatterns()) {
         return evalWithoutNumericReset(expr);
       }
-      if (isPatternInHeldPartOnly(expr)) {
-        // the pattern is the value of a computation on held patterns, as in Hold({_Integer})[[1]]
-        IExpr value = evalWithoutNumericReset(expr);
+      final boolean heldPatterns = expr.isAST() && isPatternInHeldPartOnly(expr);
+      if (heldPatterns || (expr.isAST() && isComputedPattern(expr))) {
+        // the pattern is the value of a computation, as in Hold({_Integer})[[1]] or Nest(f, _, 2).
+        // A condition of the pattern doesn't decide about the rule which is evaluated here.
+        final boolean evalRHSMode = fEvalRHSMode;
+        IExpr value;
+        try {
+          fEvalRHSMode = false;
+          value = heldPatterns ? evalWithoutNumericReset(expr) : evalComputedPattern(expr);
+        } finally {
+          fEvalRHSMode = evalRHSMode;
+        }
         if (!value.equals(expr)) {
           return evalPattern(value);
         }
@@ -4987,6 +4996,27 @@ public class EvalEngine implements Serializable {
       setNumericMode(numericMode);
       fEvalPatternMatcherMode = patternMatcherMode;
     }
+  }
+
+  /**
+   * Evaluate an expression with patterns to the pattern it stands for. A function which can't take
+   * the pattern as its argument, like <code>Quantity(_, _)</code>, stays as it is without a message.
+   * The other ones evaluate it as they are defined: <code>_==_</code> is <code>True</code>, and
+   * <code>Max(_, _)</code> is <code>_</code>.
+   */
+  private IExpr evalComputedPattern(IExpr expr) {
+    return withQuietMode(() -> evalWithoutNumericReset(expr));
+  }
+
+  /**
+   * Whether <code>expr</code> is evaluated to get the pattern, as in <code>Nest(f, _, 2)</code>.
+   * A pattern is matched as it is written if it has a head with definitions of the user, which may
+   * match the pattern itself: with <code>f(x_) := 0</code> the pattern <code>f(_)</code> stands for
+   * the calls of <code>f</code>, and not for <code>0</code>.
+   */
+  private static boolean isComputedPattern(IExpr expr) {
+    return expr.isFree(x -> x.isAST() && !x.topHead().isBuiltInSymbol()
+        && x.topHead().getRulesData() != null, true);
   }
 
   /**

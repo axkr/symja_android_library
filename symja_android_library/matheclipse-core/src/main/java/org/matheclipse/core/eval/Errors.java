@@ -389,6 +389,8 @@ public class Errors {
       "badfile", "The specified argument, `1`, should be a valid string or File object.", //
       "nodir", "Directory `1` not found.", //
       "fitc", "The number of coordinates (`1`) is not equal to the number of variables (`2`).", //
+      "fitm",
+      "Unable to solve for the fit parameters; the design matrix or the response vector `1` is nonrectangular or non-numerical.", //
       "flpar", "Parameter specification `1` in `2` should be a symbol or a list of symbols.", //
       "flrl",
       "Level `1` specified in `2` exceeds the levels, `3`, which can be flattened together in `4`.", //
@@ -815,6 +817,9 @@ public class Errors {
       "nps", "The triangle side `1` should be a positive number.", //
       "nquan",
       "The Quantile specification `1` should be a number or a list of numbers between `2` and `3`.",
+      "notlm",
+      "The objective function for the method LevenbergMarquardt must be in a least-squares form: Sum(f(i)[x]^2,{i,1,n}) or Sum(w(i)*f(i)[x]^2,{i,1,n}) with positive w(i).", //
+      "nrlnum", "The function value `1` is not a list of real numbers with dimensions `2`.", //
       "nrnum", "The Function value `1` is not a real number at `2`=`3`.", //
       "nsol", "There are no points that satisfy the constraints `1`.", //
       "nresbc",

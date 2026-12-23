@@ -2828,6 +2828,43 @@ public class MinMaxFunctions {
         }
         return F.NIL;
       }
+      double factor = WIDER_REGION_FACTOR;
+      for (int k = 0; k < MAX_WIDER_REGIONS; k++) {
+        // a local search left the regions: search the region it reached as well, and if this finds
+        // nothing better a much larger one
+        final double reached = norm(best);
+        if (reached <= GLOBAL_START_REGIONS[GLOBAL_START_REGIONS.length - 1]
+            || reached > MAX_WIDER_REGION) {
+          break;
+        }
+        java.util.Arrays.fill(lower, -factor * reached);
+        java.util.Arrays.fill(upper, factor * reached);
+        DifferentialEvolution.Result global = DifferentialEvolution.minimize(cost, lower, upper,
+            true, null, populationSize(dimension), GLOBAL_GENERATIONS,
+            GLOBAL_SEED + GLOBAL_START_REGIONS.length + k);
+        if (global == null) {
+          break;
+        }
+        double[] candidate = global.point;
+        try {
+          double[] polished = powell(func, candidate);
+          if (cost.value(polished) <= cost.value(candidate)) {
+            candidate = polished;
+          }
+        } catch (org.hipparchus.exception.MathRuntimeException mre) {
+          // the point of the population search is the candidate
+        }
+        final double candidateCost = cost.value(candidate);
+        if (isBetter(candidateCost, bestCost)) {
+          best = candidate;
+          bestCost = candidateCost;
+          factor = WIDER_REGION_FACTOR;
+        } else if (factor > WIDER_REGION_FACTOR) {
+          break;
+        } else {
+          factor = 10.0 * WIDER_REGION_FACTOR;
+        }
+      }
       if (isUnbounded(cost, best, bestCost, cost.value(init))) {
         return unboundedResult(search);
       }
@@ -2838,6 +2875,15 @@ public class MinMaxFunctions {
     private static final double[] GLOBAL_START_REGIONS = {3.0, 30.0};
 
     private static final int GLOBAL_GENERATIONS = 300;
+
+    /** The number of searches of regions around an optimum outside of the start regions. */
+    private static final int MAX_WIDER_REGIONS = 6;
+
+    /** The size of the next region as a multiple of the distance of the optimum so far. */
+    private static final double WIDER_REGION_FACTOR = 3.0;
+
+    /** An optimum farther away than this is one of an unbounded search. */
+    private static final double MAX_WIDER_REGION = 1.0e6;
 
     /** The seed of the population searches: the same problem gets the same answer every time. */
     private static final long GLOBAL_SEED = 0x5DEECE66DL;

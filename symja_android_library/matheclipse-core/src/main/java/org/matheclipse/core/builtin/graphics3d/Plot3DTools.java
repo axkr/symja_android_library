@@ -865,6 +865,18 @@ public final class Plot3DTools {
     return explicit.isPresent() ? explicit : GraphicsOptions.plotStyleColorExpr(index, F.NIL);
   }
 
+  /**
+   * The {@code PlotStyle} of a plot with {@code count} surfaces or curves. A list has one entry for
+   * each of them - but for a single one the whole list is its style.
+   */
+  public static IExpr plotStyle(IExpr[] options, int count) {
+    IExpr plotStyle = options[X_PLOT_STYLE];
+    if (count == 1 && plotStyle.isList() && plotStyle.argSize() > 1) {
+      return ((IAST) plotStyle).setAtCopy(0, S.Directive);
+    }
+    return plotStyle;
+  }
+
   /** The style the user asked for, or {@link F#NIL} when they left it automatic. */
   private static IExpr explicitStyle(int index, IExpr plotStyle) {
     if (plotStyle == null || plotStyle.isAutomatic()) {

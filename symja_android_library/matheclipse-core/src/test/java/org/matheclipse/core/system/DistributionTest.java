@@ -2906,7 +2906,7 @@ public class DistributionTest extends ExprEvaluatorTestCase {
     check("Median(MaxwellDistribution(3))", //
         "3*Sqrt(2*InverseGammaRegularized(3/2,1/2))");
     check("Median(BetaPrimeDistribution(2,3))", //
-        "InverseBetaRegularized(1/2,2,3)/InverseBetaRegularized(1/2,3,2)");
+        "Root(-1+12*#1^2-16*#1^3+6*#1^4&,2,0)/Root(1-8*#1^3+6*#1^4&,1,0)");
   }
 
   @Test

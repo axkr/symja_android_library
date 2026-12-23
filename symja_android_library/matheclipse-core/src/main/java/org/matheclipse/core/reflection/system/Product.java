@@ -85,6 +85,25 @@ public class Product extends ListFunctions.Table implements ProductRules {
       IExpr factors = evaluateTableThrow(ast, Times(), Times(), engine);
       return factors.isPresent() ? factors : F.NIL;
     }
+    if (!Sum.hasNumericIterators(ast)) {
+      final IAST locals = NSum.iteratorVariables(ast);
+      if (locals.exists(x -> x.isSymbol() && ((ISymbol) x).hasAssignedSymbolValue())) {
+        // the bounds see an outer value of an index, the factors don't: with j=2 the factor j^2 of
+        // Product(j^2, {j,1,n}) isn't 4
+        final IAST withEvaluatedBounds = Sum.evaluateIteratorBounds(ast, engine);
+        return withEvaluatedBounds.isPresent() ? withEvaluatedBounds
+            : engine.evalBlock(() -> symbolicProduct(ast, engine), locals);
+      }
+    }
+    return symbolicProduct(ast, engine);
+  }
+
+  /**
+   * The product, whose iterator variables have no outer values.
+   *
+   * @return {@link F#NIL} if the product has no closed form
+   */
+  private @AllowNIL IExpr symbolicProduct(final IAST ast, EvalEngine engine) {
     IExpr arg1 = ast.arg1();
     if (arg1.isList()) {
       // Product({f,g},{i,1,n}) is the list of the two products

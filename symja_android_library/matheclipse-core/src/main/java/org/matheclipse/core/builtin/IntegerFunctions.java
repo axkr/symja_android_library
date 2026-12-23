@@ -1932,13 +1932,17 @@ public class IntegerFunctions {
      * arithmetic</a>
      */
     @Override
-    public IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr m = ast.arg1();
       IExpr n = ast.arg2();
       if (n.isZero()) {
         // Indeterminate expression `1` encountered.
         Errors.printMessage(ast.topHead(), "indet", F.list(ast), engine);
         return S.Indeterminate;
+      }
+      if (!ast.isFreeOfPatterns()) {
+        // two equal patterns stand for different numbers: Mod(_, _) isn't 0
+        return F.NIL;
       }
       if (ast.isAST2()) {
         return mod(m, n, engine);

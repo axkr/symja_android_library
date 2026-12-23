@@ -92,11 +92,18 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     if (argSize > 0 && argSize < ast.argSize()) {
       ast = ast.copyUntil(argSize + 1);
     }
-    if (ast.arg1().isAnd() && ((IAST) ast.arg1()).exists(IExpr::isOr)) {
+    if (Solve.hasDisjunction(ast.arg1()) && !ast.arg1().isOr()) {
       // every branch of the disjunctive normal form is solved on its own
       IExpr disjunction = Solve.solveDisjunction(ast, withOptions, engine);
       if (disjunction.isPresent()) {
         return disjunction;
+      }
+    }
+    if (argSize >= 2) {
+      IExpr selected =
+          SolveConditions.solve(ast, withOptions, Solve.maxRootsOf(withOptions), engine);
+      if (selected.isPresent()) {
+        return selected;
       }
     }
     SolveOptions solveOptions = SolveOptions.of(SolveOptions.NSOLVE_KEYS, options);

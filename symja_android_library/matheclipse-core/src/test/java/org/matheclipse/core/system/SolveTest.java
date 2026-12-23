@@ -69,7 +69,12 @@ public class SolveTest extends ExprEvaluatorTestCase {
     check("Solve((z-a)*(z^5+2*z+7-a)==0, z, Reals)", //
         "Solve((-a+z)*(7-a+2*z+z^5)==0,z,Reals)");
     check("Solve((z-a)*(z^5+2*z+7-a)==0&&z>0, z)", //
-        "Solve((-a+z)*(7-a+2*z+z^5)==0&&z>0,z)");
+        "{{z->ConditionalExpression(a,a>0)}," //
+            + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n1,0),Root(7-a+2*#1+#1^5&,1,0)>0)}," //
+            + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n2,0),Root(7-a+2*#1+#1^5&,2,0)>0)}," //
+            + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n3,0),Root(7-a+2*#1+#1^5&,3,0)>0)}," //
+            + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n4,0),Root(7-a+2*#1+#1^5&,4,0)>0)}," //
+            + "{z->ConditionalExpression(Root(7-a+2*#1+#1^5&,\n5,0),Root(7-a+2*#1+#1^5&,5,0)>0)}}");
   }
 
   @Test
