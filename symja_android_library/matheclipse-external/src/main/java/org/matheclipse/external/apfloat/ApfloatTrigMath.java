@@ -82,6 +82,10 @@ public class ApfloatTrigMath
             // tanh(x) = x (1 - x^2/3 + ...)
             return x.precision(precision);
         }
+        if (x.scale() > 0)
+        {
+            return ApcomplexTrigMath.tanh(x, precision).real();
+        }
         Apfloat y = x.precision(ApfloatHelperShim.extendPrecision(precision + cancelledDigits(x)));
         return ApfloatMath.tanh(y).precision(precision);
     }
@@ -111,13 +115,7 @@ public class ApfloatTrigMath
     public static Apfloat cot(Apfloat x)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = x.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return ApfloatMath.cos(x).divide(ApfloatMath.sin(x));
-        }
-        x = x.precision(ApfloatHelperShim.extendPrecision(precision));
-        return ApfloatMath.cos(x).divide(ApfloatMath.sin(x)).precision(precision);
+        return ApcomplexTrigMath.reciprocal(ApcomplexTrigMath.Reciprocal.COT, x).real();
     }
 
     /**
@@ -133,13 +131,7 @@ public class ApfloatTrigMath
     public static Apfloat sec(Apfloat x)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = x.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(x).divide(ApfloatMath.cos(x));
-        }
-        x = x.precision(ApfloatHelperShim.extendPrecision(precision));
-        return one(x).divide(ApfloatMath.cos(x)).precision(precision);
+        return ApcomplexTrigMath.reciprocal(ApcomplexTrigMath.Reciprocal.SEC, x).real();
     }
 
     /**
@@ -155,13 +147,7 @@ public class ApfloatTrigMath
     public static Apfloat csc(Apfloat x)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = x.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(x).divide(ApfloatMath.sin(x));
-        }
-        x = x.precision(ApfloatHelperShim.extendPrecision(precision));
-        return one(x).divide(ApfloatMath.sin(x)).precision(precision);
+        return ApcomplexTrigMath.reciprocal(ApcomplexTrigMath.Reciprocal.CSC, x).real();
     }
 
     /**
@@ -177,18 +163,7 @@ public class ApfloatTrigMath
     public static Apfloat coth(Apfloat x)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = x.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return ApfloatMath.cosh(x).divide(ApfloatMath.sinh(x));
-        }
-        if (ApcomplexTrigMath.isLarge(x))
-        {
-            // cosh and sinh overflow before their quotient does
-            return ApcomplexTrigMath.coth(x).real();
-        }
-        x = x.precision(ApfloatHelperShim.extendPrecision(precision));
-        return ApfloatMath.cosh(x).divide(ApfloatMath.sinh(x)).precision(precision);
+        return ApcomplexTrigMath.reciprocal(ApcomplexTrigMath.Reciprocal.COTH, x).real();
     }
 
     /**
@@ -204,18 +179,7 @@ public class ApfloatTrigMath
     public static Apfloat sech(Apfloat x)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = x.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(x).divide(ApfloatMath.cosh(x));
-        }
-        if (ApcomplexTrigMath.isLarge(x))
-        {
-            // cosh and sinh overflow before their quotient does
-            return ApcomplexTrigMath.sech(x).real();
-        }
-        x = x.precision(ApfloatHelperShim.extendPrecision(precision));
-        return one(x).divide(ApfloatMath.cosh(x)).precision(precision);
+        return ApcomplexTrigMath.reciprocal(ApcomplexTrigMath.Reciprocal.SECH, x).real();
     }
 
     /**
@@ -231,18 +195,7 @@ public class ApfloatTrigMath
     public static Apfloat csch(Apfloat x)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = x.precision();
-        if (precision == Apfloat.INFINITE)
-        {
-            return one(x).divide(ApfloatMath.sinh(x));
-        }
-        if (ApcomplexTrigMath.isLarge(x))
-        {
-            // cosh and sinh overflow before their quotient does
-            return ApcomplexTrigMath.csch(x).real();
-        }
-        x = x.precision(ApfloatHelperShim.extendPrecision(precision));
-        return one(x).divide(ApfloatMath.sinh(x)).precision(precision);
+        return ApcomplexTrigMath.reciprocal(ApcomplexTrigMath.Reciprocal.CSCH, x).real();
     }
 
     /**
@@ -279,9 +232,7 @@ public class ApfloatTrigMath
         {
             return ApcomplexTrigMath.halfPi(precision, x.radix());
         }
-        long targetPrecision = targetPrecision(x, precision);
-        x = x.precision(ApfloatHelperShim.extendPrecision(targetPrecision));
-        return ApfloatMath.atan(one(x).divide(x)).precision(targetPrecision);
+        return ofInverse(ApcomplexTrigMath.Function.ATAN, x, precision);
     }
 
     /**
@@ -324,9 +275,7 @@ public class ApfloatTrigMath
         {
             throw new ArithmeticException("Result would be complex");
         }
-        long targetPrecision = targetPrecision(x, precision);
-        x = x.precision(ApfloatHelperShim.extendPrecision(targetPrecision));
-        return ApfloatMath.acos(one(x).divide(x)).precision(targetPrecision);
+        return ofInverse(ApcomplexTrigMath.Function.ACOS, x, precision);
     }
 
     /**
@@ -369,9 +318,7 @@ public class ApfloatTrigMath
         {
             throw new ArithmeticException("Result would be complex");
         }
-        long targetPrecision = targetPrecision(x, precision);
-        x = x.precision(ApfloatHelperShim.extendPrecision(targetPrecision));
-        return ApfloatMath.asin(one(x).divide(x)).precision(targetPrecision);
+        return ofInverse(ApcomplexTrigMath.Function.ASIN, x, precision);
     }
 
     /**
@@ -414,9 +361,7 @@ public class ApfloatTrigMath
         {
             throw new ArithmeticException("Result would be complex");
         }
-        long targetPrecision = targetPrecision(x, precision);
-        x = x.precision(ApfloatHelperShim.extendPrecision(targetPrecision));
-        return ApfloatMath.atanh(one(x).divide(x)).precision(targetPrecision);
+        return ofInverse(ApcomplexTrigMath.Function.ATANH, x, precision);
     }
 
     /**
@@ -459,9 +404,7 @@ public class ApfloatTrigMath
         {
             throw new ArithmeticException("Result would be complex");
         }
-        long targetPrecision = targetPrecision(x, precision);
-        x = x.precision(ApfloatHelperShim.extendPrecision(targetPrecision));
-        return ApfloatMath.acosh(one(x).divide(x)).precision(targetPrecision);
+        return ofInverse(ApcomplexTrigMath.Function.ACOSH, x, precision);
     }
 
     /**
@@ -500,22 +443,13 @@ public class ApfloatTrigMath
         {
             throw new ArithmeticException("acsch of zero");
         }
-        long targetPrecision = targetPrecision(x, precision);
-        x = x.precision(ApfloatHelperShim.extendPrecision(targetPrecision));
-        return ApfloatMath.asinh(one(x).divide(x)).precision(targetPrecision);
+        return ofInverse(ApcomplexTrigMath.Function.ASINH, x, precision);
     }
 
-    private static long targetPrecision(Apfloat x, long precision)
+    // The precision of the argument decides, the one which is given is for an exact argument
+    private static Apfloat ofInverse(ApcomplexTrigMath.Function function, Apfloat x, long precision)
     {
-        if (x.precision() != Apfloat.INFINITE)
-        {
-            return x.precision();
-        }
-        if (precision == Apfloat.INFINITE)
-        {
-            throw new InfiniteExpansionException("Cannot calculate inverse function to infinite precision");
-        }
-        return precision;
+        return ApcomplexTrigMath.ofInverse(function, x, x.precision() == Apfloat.INFINITE ? precision : x.precision()).real();
     }
 
     private static Apint one(Apfloat x)

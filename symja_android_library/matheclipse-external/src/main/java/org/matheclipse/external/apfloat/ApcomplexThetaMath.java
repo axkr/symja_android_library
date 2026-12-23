@@ -1,22 +1,30 @@
 package org.matheclipse.external.apfloat;
 
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.Apint;
 import org.apfloat.FixedPrecisionApfloatHelper;
 import org.apfloat.InfiniteExpansionException;
+import org.apfloat.LossOfPrecisionException;
 
 /**
  * Jacobi theta functions of the nome <i>q</i>, for {@link Apcomplex} arguments.<p>
  *
  * The functions are the sums of their Fourier series, whose terms fall like
  * <i>q</i><sup><i>n</i><sup>2</sup></sup>. For a nome next to the unit circle the terms
- * cancel - &theta;<sub>4</sub>(0, 9/10) is 7 10<sup>-10</sup> - and the series is summed
- * with the digits which it loses.
+ * cancel - &theta;<sub>4</sub>(0, 9/10) is 7 10<sup>-10</sup> - and there are many of them:
+ * there the functions of &tau; = log(<i>q</i>) / (&pi; <i>i</i>) are taken to the ones of
+ * &tau; - <i>n</i> and -1 / &tau;, until the nome is below 0.07.
  *
  * @see <a href="https://dlmf.nist.gov/20.2#i">DLMF 20.2(i)</a>
+ * @see <a href="https://dlmf.nist.gov/20.7#viii">DLMF 20.7(viii)</a>
  */
 
 public class ApcomplexThetaMath
@@ -24,13 +32,22 @@ public class ApcomplexThetaMath
     // The largest number of factors of an infinite product
     private static final double MAX_FACTORS = 2.0e6;
 
-    // Most extra digits which are added for the cancellation of a series
+    // Most extra digits which are added for a nome near to the unit circle, or a period ratio near to the real axis
     private static final long MAX_EXTRA_PRECISION = 1000;
+
+    // Most extra digits for the periods in the argument or the size of the parameter of the Jacobi elliptic functions
+    private static final long MAX_ARGUMENT_SCALE = 10000;
+
+    // The logarithm of the largest nome whose series is summed as it is
+    private static final double LOG_DIRECT_NOME = Math.log(0.8);
 
     // Most extra digits for a parameter of the Jacobi amplitude near one, unless ten times the precision is more
     private static final long MAXIMUM_CLOSENESS = 1000;
 
     private static final long MAX_TERMS = 100000;
+
+    // The number of digits of the largest exponent of e
+    private static final long MAX_EXPONENT_SCALE = 18;
 
     private ApcomplexThetaMath()
     {
@@ -51,10 +68,44 @@ public class ApcomplexThetaMath
      * @return &theta;<sub><i>k</i></sub>(<i>z</i>, <i>q</i>), to the smaller precision of the argument and the nome.
      *
      * @throws IllegalArgumentException If <i>k</i> is not from 1 to 4.
-     * @throws ArithmeticException If the nome is not inside the unit circle, or so near to it that the series cancels more digits than can be added.
+     * @throws ArithmeticException If the nome is not inside the unit circle to its precision, or so near to it that the series cancels more digits than can be added.
      */
 
     public static Apcomplex ellipticTheta(int k, Apcomplex z, Apcomplex q)
+        throws IllegalArgumentException, ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = thetaPrecision(k, z, q);
+        int radix = q.radix();
+        if (q.isZero())
+        {
+            return (k <= 2 ? Apcomplex.ZERO : new Apfloat(1, precision, radix));
+        }
+        boolean isDirect = (CarlsonHelper.logAbs(q) <= LOG_DIRECT_NOME);
+        long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION / 2;
+        while (true)
+        {
+            FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ApfloatHelperShim.extendPrecision(precision, extraPrecision));
+            long[] loss = { Math.max(0, z.scale()) };
+            Apcomplex result = (isDirect ? directTheta(k, z, q, h, loss) : reducedTheta(k, z, q, h, loss));
+            if (loss[0] + ApfloatHelperShim.getSmallExtraPrecision(radix) <= extraPrecision)
+            {
+                if (z.imag().signum() == 0 && q.imag().signum() == 0 && (k >= 3 || q.real().signum() > 0))
+                {
+                    // Real for a real argument, and a nome with a real fourth root
+                    result = result.real();
+                }
+                return ApfloatHelperShim.limitPrecision(result, precision);
+            }
+            extraPrecision = loss[0] + ApfloatHelperShim.EXTRA_PRECISION / 2;
+            if (extraPrecision > MAX_EXTRA_PRECISION + Math.max(0, z.scale()))
+            {
+                throw new ArithmeticException("Theta series loses " + loss[0] + " digits");
+            }
+        }
+    }
+
+    // The smaller precision of the argument and the nome, after a check of the number of the function and the nome
+    private static long thetaPrecision(int k, Apcomplex z, Apcomplex q)
         throws IllegalArgumentException, ArithmeticException, ApfloatRuntimeException
     {
         if (k < 1 || k > 4)
@@ -66,36 +117,257 @@ public class ApcomplexThetaMath
         {
             throw new InfiniteExpansionException("Cannot calculate theta function to infinite precision", "theta.infinitePrecision");
         }
-        int radix = q.radix();
-        if (q.isZero())
+        Apfloat one = new Apfloat(1, precision, q.radix()),
+                distance = one.subtract(ApcomplexMath.abs(q));
+        // The rounded parts of a nome on the unit circle, as of exp(pi i / 3), can be the ones of a point just inside of it.
+        // A real nome has no such error
+        if (distance.signum() <= 0 || q.imag().signum() != 0 && distance.scale() <= 2 - precision)
         {
-            return (k <= 2 ? Apcomplex.ZERO : new Apfloat(1, precision, radix));
+            throw new ArithmeticException("Nome of the theta function not inside of the unit circle");
         }
-        if (ApcomplexMath.abs(q).compareTo(new Apfloat(1, precision, radix)) >= 0)
+        return precision;
+    }
+
+    /**
+     * Derivative &part;&theta;<sub><i>k</i></sub>(<i>z</i>, <i>q</i>) / &part;<i>z</i> of a Jacobi theta function,
+     * the termwise derivative of the series of {@link #ellipticTheta(int, Apcomplex, Apcomplex)}.
+     *
+     * @param k The number of the function, from 1 to 4.
+     * @param z The argument.
+     * @param q The nome, inside the unit circle.
+     *
+     * @return The derivative, to the smaller precision of the argument and the nome.
+     *
+     * @throws IllegalArgumentException If <i>k</i> is not from 1 to 4.
+     * @throws ArithmeticException If the nome is not inside the unit circle to its precision, or so near to it that the series cancels more digits than can be added.
+     */
+
+    public static Apcomplex ellipticThetaPrime(int k, Apcomplex z, Apcomplex q)
+        throws IllegalArgumentException, ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = thetaPrecision(k, z, q);
+        if (q.isZero() || z.isZero() && k > 1)
         {
-            throw new ArithmeticException("Nome of the theta function outside of the unit circle");
+            // The last three functions are even
+            return Apcomplex.ZERO;
         }
-        long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION / 2;
-        while (true)
+        long argumentScale = Math.max(0, z.scale()),
+             extraPrecision = ApfloatHelperShim.EXTRA_PRECISION / 2;
+        while (extraPrecision <= MAX_EXTRA_PRECISION + argumentScale)
         {
-            long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision);
-            long[] loss = new long[1];
-            Apcomplex result = series(k, z, q, workingPrecision, loss);
-            if (loss[0] + ApfloatHelperShim.getSmallExtraPrecision(radix) <= extraPrecision)
+            FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(ApfloatHelperShim.extendPrecision(precision, extraPrecision));
+            long[] loss = { argumentScale };
+            Apcomplex result = primeSeries(k, h.valueOf(z), h.valueOf(q), h, loss);
+            if (loss[0] + ApfloatHelperShim.getSmallExtraPrecision(q.radix()) <= extraPrecision)
             {
                 if (z.imag().signum() == 0 && q.imag().signum() == 0 && (k >= 3 || q.real().signum() > 0))
                 {
-                    // Real for a real argument, and a nome with a real fourth root
                     result = result.real();
                 }
                 return ApfloatHelperShim.limitPrecision(result, precision);
             }
             extraPrecision = loss[0] + ApfloatHelperShim.EXTRA_PRECISION / 2;
-            if (extraPrecision > MAX_EXTRA_PRECISION)
+        }
+        throw new ArithmeticException("Series of the derivative of a theta function loses too many digits");
+    }
+
+    // The sum of m q^(m^2 / 4) times cos(m z) for the first function, otherwise -sin(m z), times 2, over the odd m
+    // for the first two functions and the even m for the others, with alternating signs for the first and the last one
+    private static Apcomplex primeSeries(int k, Apcomplex z, Apcomplex q, FixedPrecisionApfloatHelper h, long[] loss)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long workingPrecision = h.precision();
+        int radix = q.radix(),
+            first = (k <= 2 ? 1 : 2);
+        boolean alternating = (k == 1 || k == 4);
+        Apfloat two = new Apfloat(2, workingPrecision, radix);
+        // cos(m z) or sin(m z) by the recurrence with 2 cos(2 z), which keeps the digits of a small sine
+        Apcomplex sine = sin(z, workingPrecision),
+                  c = h.subtract(two, h.multiply(h.multiply(two, two), h.multiply(sine, sine))),
+                  wave = (k == 1 ? h.cos(z) : k == 2 ? sine : sin(h.multiply(two, z), workingPrecision)),
+                  previous = (k == 1 ? wave : k == 2 ? sine.negate() : ApfloatHelperShim.ZEROS[radix]),
+                  q2 = h.multiply(q, q),
+                  step = (first == 1 ? q2 : h.multiply(q2, q)),          // the ratio of the next power to this one
+                  power = (first == 1 ? h.root(q, 4) : q),
+                  sum = ApfloatHelperShim.ZEROS[radix];
+        long largest = Long.MIN_VALUE;
+        // The logarithms of bounds of the terms, which fall after the largest one
+        double decay = CarlsonHelper.logAbs(q),
+               growth = Math.abs(z.imag().doubleValue()),
+               limit = -(workingPrecision + 2) * Math.log(radix),
+               largestBound = Double.NEGATIVE_INFINITY;
+        for (long n = 0; ; n++)
+        {
+            ApfloatHelperShim.checkInterrupted();
+            if (n > MAX_TERMS)
             {
-                throw new ArithmeticException("Theta series loses " + loss[0] + " digits");
+                throw new ArithmeticException("Theta series does not converge");
+            }
+            long m = 2 * n + first;
+            double bound = Math.log(m) + 0.25 * m * m * decay + m * growth;
+            largestBound = Math.max(largestBound, bound);
+            if (bound < largestBound + limit)
+            {
+                break;
+            }
+            Apcomplex term = h.multiply(h.multiply(power, wave), new Apfloat(m, workingPrecision, radix));
+            largest = Math.max(largest, scale(term));
+            sum = (alternating && (n & 1) != 0 ? h.subtract(sum, term) : h.add(sum, term));
+            power = h.multiply(power, step);
+            step = h.multiply(step, q2);
+            Apcomplex next = h.subtract(h.multiply(c, wave), previous);
+            previous = wave;
+            wave = next;
+        }
+        // Terms which cancel completely say nothing about the sum
+        loss[0] += (sum.isZero() ? workingPrecision : lost(largest, sum));
+        // The even m start with n = 1, whose sign is the negative one of the last function
+        return h.multiply(sum, k == 2 || k == 3 ? two.negate() : two);
+    }
+
+    private static Apcomplex directTheta(int k, Apcomplex z, Apcomplex q, FixedPrecisionApfloatHelper h, long[] loss)
+        throws ApfloatRuntimeException
+    {
+        Apcomplex sum = series(1 << k, h.valueOf(z), h.valueOf(q), h, loss)[k];
+        // 2 q^(1/4) for the first two functions
+        return (k <= 2 ? h.multiply(sum, h.multiply(h.root(q, 4), new Apfloat(2, h.precision(), q.radix()))) : sum);
+    }
+
+    // The theta function through the one of a nome below 0.07. The period ratio T = log(q) / (pi i) has the principal value of q^(1/4) = exp(pi i T / 4)
+    private static Apcomplex reducedTheta(int k, Apcomplex z, Apcomplex q, FixedPrecisionApfloatHelper h, long[] loss)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long workingPrecision = h.precision();
+        int radix = q.radix();
+        Apfloat one = new Apfloat(1, workingPrecision, radix);
+        Apcomplex i = new Apcomplex(Apfloat.ZERO, one),
+                  πi = h.multiply(i, h.pi(radix)),
+                  factor = one,
+                  exponent = ApfloatHelperShim.ZEROS[radix];
+        z = h.valueOf(z);
+        // The functions do not change with pi, but for the sign of the first two
+        Apint periods = ApfloatMath.roundToInteger(h.divide(z.real(), h.pi(radix)), RoundingMode.HALF_EVEN);
+        if (periods.signum() != 0)
+        {
+            z = h.subtract(z, h.multiply(periods, h.pi(radix)));
+            factor = (k <= 2 && isOdd(periods) ? one.negate() : one);
+        }
+        Apcomplex ratio = h.divide(h.log(h.valueOf(q)), πi);
+        PeriodRatio reduced = new PeriodRatio(ratio, h);
+        // The digits which the ratio loses with its distance from the real axis, and the exponents with their size
+        loss[0] += 2 * Math.max(0, -ratio.imag().scale()) + 2 * Math.max(0, z.scale());
+        long exponentScale = 0;
+        int eighths = 0;        // the factor exp(pi i / 4) of the first two functions for T + 1
+        for (int j = 0; j < reduced.shifts.size(); j++)
+        {
+            if (j > 0)
+            {
+                // theta(z | T) = (-i T)^(-1/2) exp(z^2 / (pi i T)) theta(z / T | -1 / T), with another i for the first function, DLMF 20.7.30 to 20.7.33
+                Apcomplex t = reduced.inverted.get(j - 1);
+                factor = h.divide(factor, h.sqrt(h.multiply(i.negate(), t)));
+                if (!z.isZero())
+                {
+                    Apcomplex term = h.divide(h.multiply(z, z), h.multiply(πi, t));
+                    exponentScale = Math.max(exponentScale, term.scale());
+                    exponent = h.add(exponent, term);
+                    z = h.divide(z, t);
+                }
+                if (k == 1)
+                {
+                    eighths += 2;
+                }
+                else
+                {
+                    k = 6 - k;
+                }
+            }
+            int shift = reduced.shifts.get(j);
+            if (k <= 2)
+            {
+                eighths += shift;
+            }
+            else if ((shift & 1) != 0)
+            {
+                k = 7 - k;
             }
         }
+        loss[0] += exponentScale;
+        if (exponentScale > MAX_EXTRA_PRECISION)
+        {
+            return exponent;        // to be repeated with more digits, which are too many
+        }
+        Apcomplex fourthRoot = h.exp(h.divide(h.multiply(πi, reduced.ratio), new Apfloat(4, workingPrecision, radix))),
+                  nome = h.pow(fourthRoot, 4),
+                  result = h.multiply(factor, series(1 << k, z, nome, h, loss)[k]);
+        if (k <= 2)
+        {
+            result = h.multiply(result, h.multiply(fourthRoot, new Apfloat(2, workingPrecision, radix)));
+        }
+        if (eighths % 8 != 0)
+        {
+            result = h.multiply(result, h.exp(h.divide(h.multiply(πi, new Apfloat(eighths % 8, workingPrecision, radix)), new Apfloat(4, workingPrecision, radix))));
+        }
+        if (!exponent.isZero())
+        {
+            Apcomplex power = (exponentScale > MAX_EXPONENT_SCALE ? ApfloatHelperShim.ZEROS[radix] : h.exp(exponent));
+            if (power.isZero())
+            {
+                throw new ArithmeticException("Theta function beyond the range of the exponents");
+            }
+            result = h.multiply(result, power);
+        }
+        return result;
+    }
+
+    static boolean isOdd(Apint n)
+    {
+        return n.mod(new Apint(2, n.radix())).signum() != 0;
+    }
+
+    // A period ratio T in the upper half plane, taken into the fundamental domain |Re T| <= 1/2, |T| >= 1 of the modular
+    // group: the nome exp(pi i T) is below 0.07 there. T - shift, and then for every inverted point its -1 / T and the
+    // next shift
+    private static class PeriodRatio
+    {
+        public PeriodRatio(Apcomplex t, FixedPrecisionApfloatHelper h)
+            throws ArithmeticException, ApfloatRuntimeException
+        {
+            int radix = t.radix();
+            Apfloat minusOne = new Apfloat(-1, h.precision(), radix);
+            Apint modulus = new Apint(24, radix);
+            while (true)
+            {
+                ApfloatHelperShim.checkInterrupted();
+                Apint shift = ApfloatMath.roundToInteger(t.real(), RoundingMode.HALF_EVEN);
+                if (shift.signum() != 0)
+                {
+                    t = new Apcomplex(h.subtract(t.real(), shift), t.imag());
+                }
+                this.shifts.add(shift.mod(modulus).intValue());
+                // A point just inside of the unit circle is as good, and stays there under the rounding
+                if (Math.hypot(t.real().doubleValue(), t.imag().doubleValue()) >= 0.999)
+                {
+                    break;
+                }
+                this.inverted.add(t);
+                t = h.divide(minusOne, t);
+                if (t.imag().signum() <= 0)
+                {
+                    throw new ArithmeticException("Period ratio too near to the real axis");
+                }
+            }
+            this.ratio = t;
+        }
+
+        // The digits which are lost by the reduction
+        public static long loss(Apcomplex t)
+        {
+            return Math.max(0, t.scale()) + 2 * Math.max(0, -t.imag().scale());
+        }
+
+        public final Apcomplex ratio;
+        public final List<Integer> shifts = new ArrayList<>();
+        public final List<Apcomplex> inverted = new ArrayList<>();
     }
 
     /**
@@ -122,12 +394,12 @@ public class ApcomplexThetaMath
             throw new InfiniteExpansionException("Cannot calculate Jacobi elliptic function to infinite precision", "jacobi.infinitePrecision");
         }
         int radix = (u.isZero() ? m.radix() : u.radix());
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+        // The periods in the argument cost the digits of the size of u sqrt(m)
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, ApfloatHelperShim.EXTRA_PRECISION + argumentDigits(u, m));
         FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
-        Apfloat one = new Apfloat(1, workingPrecision, radix),
-                two = new Apfloat(2, workingPrecision, radix);
-        u = ApfloatHelperShim.ensurePrecision(u, workingPrecision);
-        m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
+        Apfloat one = new Apfloat(1, workingPrecision, radix);
+        u = h.valueOf(u);
+        m = h.valueOf(m);
         Apcomplex sn,
                   cn,
                   dn;
@@ -145,19 +417,125 @@ public class ApcomplexThetaMath
         }
         else
         {
-            Apcomplex k = h.ellipticK(m),
-                      nome = h.exp(h.divide(h.multiply(h.pi(), h.ellipticK(h.subtract(one, m))), k).negate()),
-                      v = h.divide(h.multiply(h.pi(), u), h.multiply(two, k)),
-                      zero = Apcomplex.ZERO,
-                      theta2 = ellipticTheta(2, zero, nome),
-                      theta3 = ellipticTheta(3, zero, nome),
-                      theta4 = ellipticTheta(4, zero, nome),
-                      denominator = ellipticTheta(4, v, nome);
-            sn = h.divide(h.multiply(theta3, ellipticTheta(1, v, nome)), h.multiply(theta2, denominator));
-            cn = h.divide(h.multiply(theta4, ellipticTheta(2, v, nome)), h.multiply(theta2, denominator));
-            dn = h.divide(h.multiply(theta4, ellipticTheta(3, v, nome)), h.multiply(theta3, denominator));
+            Apcomplex[] functions = jacobiByThetas(u, m, h);
+            sn = functions[0];
+            cn = functions[1];
+            dn = functions[2];
+            if (m.imag().signum() == 0 && (u.real().signum() == 0 || u.imag().signum() == 0))
+            {
+                // Real, but for an imaginary sn on the imaginary axis
+                sn = (u.imag().signum() == 0 ? sn.real() : new Apcomplex(Apfloat.ZERO, sn.imag()));
+                cn = cn.real();
+                dn = dn.real();
+            }
         }
         return new Apcomplex[] { ApfloatHelperShim.limitPrecision(sn, precision), ApfloatHelperShim.limitPrecision(cn, precision), ApfloatHelperShim.limitPrecision(dn, precision) };
+    }
+
+    // The digits of z sqrt(e) before the radix point, where e is the largest of the numbers and one
+    static long argumentDigits(Apcomplex z, Apcomplex... numbers)
+        throws LossOfPrecisionException
+    {
+        long scale = 0;
+        for (Apcomplex number : numbers)
+        {
+            scale = Math.max(scale, number.scale());
+        }
+        long digits = Math.max(0, z.scale() + (scale + 1) / 2);
+        if (digits > MAX_ARGUMENT_SCALE)
+        {
+            throw new LossOfPrecisionException("Complete loss of accurate digits", "lossOfPrecision");
+        }
+        return digits;
+    }
+
+    // sn = theta3 theta1(v) / (theta2 theta4(v)), cn = theta4 theta2(v) / (theta2 theta4(v)) and dn = theta4 theta3(v) / (theta3 theta4(v))
+    // with v = pi u / (2 K(m)). The thetas are the ones of the reduced period ratio, whose factors cancel in the quotients
+    private static Apcomplex[] jacobiByThetas(Apcomplex u, Apcomplex m, FixedPrecisionApfloatHelper h)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long workingPrecision = h.precision();
+        int radix = u.radix();
+        Apfloat one = new Apfloat(1, workingPrecision, radix),
+                two = new Apfloat(2, workingPrecision, radix),
+                pi = h.pi(radix);
+        Apcomplex i = new Apcomplex(Apfloat.ZERO, one),
+                  k = ApcomplexEllipticMath.ellipticK(m),
+                  v = h.divide(h.multiply(pi, u), h.multiply(two, k));
+        PeriodRatio reduced = new PeriodRatio(h.divide(h.multiply(i, ApcomplexEllipticMath.ellipticKComplement(m)), k), h);
+        // The functions which take the places of theta2, theta3 and theta4, and the power of i of sn
+        int i2 = 2,
+            i3 = 3,
+            i4 = 4,
+            quarters = 0;
+        for (int j = 0; j < reduced.shifts.size(); j++)
+        {
+            if (j > 0)
+            {
+                v = h.divide(v, reduced.inverted.get(j - 1));
+                quarters++;
+                i2 = 6 - i2;
+                i3 = 6 - i3;
+                i4 = 6 - i4;
+            }
+            int shift = reduced.shifts.get(j);
+            if (i3 == 2)
+            {
+                quarters += shift;
+            }
+            if ((shift & 1) != 0)
+            {
+                i2 = (i2 == 2 ? 2 : 7 - i2);
+                i3 = (i3 == 2 ? 2 : 7 - i3);
+                i4 = (i4 == 2 ? 2 : 7 - i4);
+            }
+        }
+        // v without the periods next to it, pi and pi T, which change some signs only
+        Apfloat πImag = h.multiply(pi, reduced.ratio.imag());
+        Apint n = ApfloatMath.roundToInteger(h.divide(v.imag(), πImag), RoundingMode.HALF_EVEN);
+        if (n.signum() != 0)
+        {
+            v = h.subtract(v, h.multiply(h.multiply(pi, n), reduced.ratio));
+        }
+        Apint l = ApfloatMath.roundToInteger(h.divide(v.real(), pi), RoundingMode.HALF_EVEN);
+        if (l.signum() != 0)
+        {
+            v = h.subtract(v, h.multiply(pi, l));
+        }
+        boolean[] negated = new boolean[5];
+        for (int j = 1; j <= 4; j++)
+        {
+            negated[j] = (isOdd(l) && j <= 2) ^ (isOdd(n) && (j == 1 || j == 4));
+        }
+        Apcomplex fourthRoot = null,
+                  nome;
+        if (i3 == 2)
+        {
+            // sn has the factor q^(1/4) of theta2 and theta1 in the numerator
+            fourthRoot = h.exp(h.divide(h.multiply(h.multiply(i, pi), reduced.ratio), new Apfloat(4, workingPrecision, radix)));
+            nome = h.pow(fourthRoot, 4);
+        }
+        else
+        {
+            nome = h.exp(h.multiply(h.multiply(i, pi), reduced.ratio));
+        }
+        Apcomplex[] constants = series(7 << 2, ApfloatHelperShim.ZEROS[radix], nome, h, new long[1]),
+                    values = series(15 << 1, v, nome, h, new long[1]);
+        Apcomplex denominator = values[i4],
+                  sn = h.divide(h.multiply(constants[i3], values[1]), h.multiply(constants[i2], denominator)),
+                  cn = h.divide(h.multiply(constants[i4], values[i2]), h.multiply(constants[i2], denominator)),
+                  dn = h.divide(h.multiply(constants[i4], values[i3]), h.multiply(constants[i3], denominator));
+        if (i3 == 2)
+        {
+            sn = h.multiply(sn, h.multiply(new Apfloat(4, workingPrecision, radix), h.multiply(fourthRoot, fourthRoot)));
+        }
+        if ((quarters & 1) != 0)
+        {
+            sn = h.multiply(sn, i);
+        }
+        return new Apcomplex[] { negated[1] ^ negated[i4] ^ ((quarters & 2) != 0) ? sn.negate() : sn,
+                                 negated[i2] ^ negated[i4] ? cn.negate() : cn,
+                                 negated[i3] ^ negated[i4] ? dn.negate() : dn };
     }
 
     /**
@@ -173,7 +551,7 @@ public class ApcomplexThetaMath
      * <code>0 &lt; m &lt; 1</code>. The inverse of one of the reciprocal functions
      * <code>ns, cs, ds, nc, dc, nd</code> is the inverse of the function at <code>1 / x</code>.<p>
      *
-     * On the branch cuts the value is the limit from one side, the one which Mathematica takes:
+     * On the branch cuts the value is the limit from one side:
      * on the real axis above 1 the functions are continuous from above. That is not the side of
      * the inverse sine, which the inverse of <code>sn</code> is for <code>m = 0</code>.
      *
@@ -242,12 +620,12 @@ public class ApcomplexThetaMath
                 boolean above = (real && x.real().negate().compareTo(one) > 0);
                 // the value at -x is the integral, the limit from below on (0, Sqrt(1 - m)), not the upper value which dn takes there
                 Apcomplex positive = (above ? mirror(p, q, x.negate(), m, h, one) : real ? integral(p, q, x.negate(), m, h, one) : inverseJacobi(p, q, x.negate(), m, h, one)),
-                          shift = h.multiply(new Apcomplex(Apfloat.ZERO, two), h.ellipticK(h.subtract(one, m)));
+                          shift = h.multiply(new Apcomplex(Apfloat.ZERO, two), ApcomplexEllipticMath.ellipticKComplement(m));
                 return (x.imag().signum() > 0 ? h.subtract(positive, shift) : h.add(positive, shift));
             }
             // cn(2 K - u) = -cn(u) and cd(2 K - u) = -cd(u); on the real axis this is the limit from above with the value at -x from below
             Apcomplex positive = (real ? integral(p, q, x.negate(), m, h, one) : inverseJacobi(p, q, x.negate(), m, h, one));
-            return h.subtract(h.multiply(two, h.ellipticK(m)), positive);
+            return h.subtract(h.multiply(two, ApcomplexEllipticMath.ellipticK(m)), positive);
         }
         if (x.real().signum() == 0 && x.imag().signum() < 0)
         {
@@ -375,7 +753,7 @@ public class ApcomplexThetaMath
         FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
         u = ApfloatHelperShim.ensurePrecision(u, workingPrecision);
         m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
-        Apfloat period = h.multiply(new Apfloat(2, workingPrecision, u.radix()), h.ellipticK(m).real()),
+        Apfloat period = h.multiply(new Apfloat(2, workingPrecision, u.radix()), ApcomplexEllipticMath.ellipticK(m).real()),
                 half = new Apfloat("0.5", workingPrecision, u.radix()),
                 n = h.floor(h.add(h.divide(u, period), half)),
                 rest = h.subtract(u, h.multiply(period, n));
@@ -408,7 +786,7 @@ public class ApcomplexThetaMath
         Apfloat k = h.sqrt(m),
                 reciprocal = h.divide(new Apfloat(1, workingPrecision, u.radix()), m),
                 w = h.multiply(k, t),
-                period = h.multiply(new Apfloat(4, workingPrecision, u.radix()), h.ellipticK(reciprocal).real()),
+                period = h.multiply(new Apfloat(4, workingPrecision, u.radix()), ApcomplexEllipticMath.ellipticK(reciprocal).real()),
                 n = h.floor(h.divide(w, period)),
                 rest = h.subtract(w, h.multiply(period, n));
         Apfloat sn = (rest.signum() == 0 ? Apfloat.ZERO : h.divide(jacobi(rest, reciprocal)[0].real(), k));
@@ -518,7 +896,7 @@ public class ApcomplexThetaMath
             // odd in u, which also settles the ties between pi and -pi on the imaginary axis
             return complexAmplitude(u.negate(), m, h).negate();
         }
-        Apcomplex twoK = h.multiply(two, h.ellipticK(m));
+        Apcomplex twoK = h.multiply(two, ApcomplexEllipticMath.ellipticK(m));
         Apfloat n = h.floor(h.add(h.divide(u, twoK).real(), half));
         Apcomplex rest = h.subtract(u, h.multiply(twoK, n));
         // the amplitude is the angle whose sine and cosine are sn and cn: a shift by an imaginary
@@ -566,7 +944,7 @@ public class ApcomplexThetaMath
                     twoP = h.divide(h.multiply(two, h.ellipticK(h.divide(one, complement)).real()), h.sqrt(complement));
             return h.subtract(alpha, h.divide(u.imag(), twoP));
         }
-        Apcomplex twoIKp = h.multiply(new Apcomplex(Apfloat.ZERO, two), h.ellipticK(h.subtract(one, m)));
+        Apcomplex twoIKp = h.multiply(new Apcomplex(Apfloat.ZERO, two), ApcomplexEllipticMath.ellipticKComplement(m));
         Apfloat det = h.subtract(h.multiply(twoK.real(), twoIKp.imag()), h.multiply(twoK.imag(), twoIKp.real()));
         return h.divide(h.subtract(h.multiply(u.real(), twoIKp.imag()), h.multiply(u.imag(), twoIKp.real())), det);
     }
@@ -629,6 +1007,7 @@ public class ApcomplexThetaMath
                   term = a;
         for (long k = 0; k < (long) factors; k++)
         {
+            ApfloatHelperShim.checkInterrupted();
             if (term.isZero() || term.scale() < -workingPrecision)
             {
                 break;
@@ -666,10 +1045,11 @@ public class ApcomplexThetaMath
         }
         long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
         FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
-        Apfloat one = new Apfloat(1, workingPrecision, m.radix());
         m = ApfloatHelperShim.ensurePrecision(m, workingPrecision);
-        Apcomplex result = h.exp(h.divide(h.multiply(h.pi(), h.ellipticK(h.subtract(one, m))), h.ellipticK(m)).negate());
-        return ApfloatHelperShim.limitPrecision(result, precision);
+        Apcomplex result = h.exp(h.divide(h.multiply(h.pi(m.radix()), ApcomplexEllipticMath.ellipticKComplement(m)), ApcomplexEllipticMath.ellipticK(m)).negate());
+        // Real up to the branch cut from 1 to infinity
+        boolean isReal = (m.imag().signum() == 0 && m.real().compareTo(Apfloat.ONE) < 0);
+        return ApfloatHelperShim.limitPrecision(isReal ? result.real() : result, precision);
     }
 
     /**
@@ -697,16 +1077,57 @@ public class ApcomplexThetaMath
         {
             throw new ArithmeticException("Modular lambda outside of the upper half plane");
         }
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
-        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
-        Apcomplex nome = h.exp(h.multiply(new Apcomplex(Apfloat.ZERO, h.pi()), ApfloatHelperShim.ensurePrecision(τ, workingPrecision))),
-                  result = h.pow(h.divide(ellipticTheta(2, Apcomplex.ZERO, nome), ellipticTheta(3, Apcomplex.ZERO, nome)), 4);
-        return ApfloatHelperShim.limitPrecision(result, precision);
+        FixedPrecisionApfloatHelper h = arithmetic(τ, precision);
+        PeriodRatio reduced = new PeriodRatio(h.valueOf(τ), h);
+        // The fourth powers of theta2, theta3 and theta4 change places, up to a sign and a factor of all of them.
+        // The place of theta2 is the one with the factor 16 q of the fourth power of its series
+        int i2 = 2,
+            i3 = 3;
+        boolean negated = false;
+        for (int j = 0; j < reduced.shifts.size(); j++)
+        {
+            if (j > 0)
+            {
+                i2 = 6 - i2;
+                i3 = 6 - i3;
+            }
+            if ((reduced.shifts.get(j) & 1) != 0)
+            {
+                negated ^= (i2 == 2 || i3 == 2);
+                i2 = (i2 == 2 ? 2 : 7 - i2);
+                i3 = (i3 == 2 ? 2 : 7 - i3);
+            }
+        }
+        Apcomplex nome = nome(reduced.ratio, h);
+        Apcomplex[] thetas = series(1 << i2 | 1 << i3, ApfloatHelperShim.ZEROS[τ.radix()], nome, h, new long[1]);
+        Apcomplex result = h.pow(h.divide(thetas[i2], thetas[i3]), 4),
+                  factor = h.multiply(nome, new Apfloat(16, h.precision(), τ.radix()));
+        result = (i2 == 2 ? h.multiply(result, factor) : i3 == 2 ? h.divide(result, factor) : result);
+        return ApfloatHelperShim.limitPrecision(negated ? result.negate() : result, precision);
+    }
+
+    // The arithmetic with the digits which the reduction of the period ratio T loses
+    static FixedPrecisionApfloatHelper arithmetic(Apcomplex t, long precision)
+        throws ArithmeticException
+    {
+        long loss = PeriodRatio.loss(t);
+        if (loss > MAX_EXTRA_PRECISION + Math.max(0, t.scale()))
+        {
+            throw new ArithmeticException("Period ratio too near to the real axis");
+        }
+        return new FixedPrecisionApfloatHelper(ApfloatHelperShim.extendPrecision(precision, ApfloatHelperShim.EXTRA_PRECISION + loss));
+    }
+
+    // exp(pi i T)
+    private static Apcomplex nome(Apcomplex t, FixedPrecisionApfloatHelper h)
+        throws ApfloatRuntimeException
+    {
+        return h.exp(h.multiply(new Apcomplex(Apfloat.ZERO, h.pi(t.radix())), t));
     }
 
     /**
      * The Dedekind eta function <code>&eta;(&tau;) = exp(i &pi; &tau; / 12) (q; q)<sub>&infin;</sub></code>
-     * with <code>q = exp(2 i &pi; &tau;)</code>.
+     * with <code>q = exp(2 i &pi; &tau;)</code>, from its value in the fundamental domain of the modular group.
      *
      * @param τ The argument, in the upper half plane.
      *
@@ -729,23 +1150,36 @@ public class ApcomplexThetaMath
         {
             throw new ArithmeticException("Dedekind eta outside of the upper half plane");
         }
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
-        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
-        Apcomplex t = ApfloatHelperShim.ensurePrecision(τ, workingPrecision),
-                  angle = h.multiply(new Apcomplex(Apfloat.ZERO, h.pi()), t),
-                  q = h.exp(h.multiply(new Apfloat(2, workingPrecision, τ.radix()), angle)),
-                  result = h.multiply(h.exp(h.divide(angle, new Apfloat(12, workingPrecision, τ.radix()))), qPochhammer(q, q));
-        return ApfloatHelperShim.limitPrecision(result, precision);
+        FixedPrecisionApfloatHelper h = arithmetic(τ, precision);
+        PeriodRatio reduced = new PeriodRatio(h.valueOf(τ), h);
+        int radix = τ.radix(),
+            shift = 0;
+        for (int n : reduced.shifts)
+        {
+            shift += n;
+        }
+        Apfloat one = new Apfloat(1, h.precision(), radix);
+        Apcomplex i = new Apcomplex(Apfloat.ZERO, one),
+                  root = one;
+        // eta(T) = eta(T - n) exp(i pi n / 12) and eta(T) = eta(-1 / T) / sqrt(-i T)
+        for (Apcomplex t : reduced.inverted)
+        {
+            root = h.multiply(root, h.sqrt(h.multiply(i.negate(), t)));
+        }
+        Apcomplex angle = h.multiply(h.multiply(i, h.pi(radix)), h.add(reduced.ratio, new Apfloat(shift % 24, h.precision(), radix))),
+                  q = nome(h.multiply(reduced.ratio, new Apfloat(2, h.precision(), radix)), h),
+                  result = h.multiply(h.exp(h.divide(angle, new Apfloat(12, h.precision(), radix))), qPochhammer(q, q));
+        return ApfloatHelperShim.limitPrecision(h.divide(result, root), precision);
     }
 
     /**
-     * Klein's absolute invariant <i>J</i>(&tau;) = 4 (1 - &lambda; + &lambda;<sup>2</sup>)<sup>3</sup> /
-     * (27 &lambda;<sup>2</sup> (1 - &lambda;)<sup>2</sup>) with the modular function &lambda; =
-     * &theta;<sub>2</sub><sup>4</sup> / &theta;<sub>3</sub><sup>4</sup> of the nome
-     * <i>e</i><sup><i>i</i>&pi;&tau;</sup>.<p>
+     * Klein's absolute invariant <i>J</i>(&tau;) = (1 + 256 <i>f</i>)<sup>3</sup> / (1728 <i>f</i>) with
+     * <i>f</i> = (&eta;(2 &tau;) / &eta;(&tau;))<sup>24</sup>, which is <i>q</i> times the 24th power of the product
+     * of 1 + <i>q</i><sup><i>n</i></sup> for <i>n</i> = 1, 2, ..., where
+     * <i>q</i> = <i>e</i><sup>2 <i>i</i>&pi;&tau;</sup>.<p>
      *
      * The invariant does not change with &tau; + 1 and -1 / &tau;, by which &tau; is moved into the
-     * fundamental domain: the nome is below 0.07 there, whatever it was.
+     * fundamental domain: <i>q</i> is below 0.005 there, whatever it was.
      *
      * @param τ The argument, in the upper half plane.
      *
@@ -753,8 +1187,8 @@ public class ApcomplexThetaMath
      *
      * @throws ArithmeticException If the argument is not in the upper half plane.
      *
-     * @see <a href="https://dlmf.nist.gov/23.15#E6">DLMF 23.15.6</a>, the modular function
      * @see <a href="https://dlmf.nist.gov/23.15#E7">DLMF 23.15.7</a>, the invariant
+     * @see <a href="https://dlmf.nist.gov/23.15#E9">DLMF 23.15.9</a>, the function &eta;
      */
 
     public static Apcomplex kleinInvariantJ(Apcomplex τ)
@@ -777,112 +1211,167 @@ public class ApcomplexThetaMath
             long workingPrecision = precision + extraPrecision;
             FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
             Apfloat one = new Apfloat(1, workingPrecision, radix);
-            Apcomplex t = ApfloatHelperShim.ensurePrecision(τ, workingPrecision);
-            for (int i = 0; i < 100000; i++)
-            {
-                Apfloat shift = ApfloatMath.roundToInteger(t.real(), java.math.RoundingMode.HALF_EVEN);
-                if (shift.signum() != 0)
-                {
-                    t = new Apcomplex(h.subtract(t.real(), shift), t.imag());
-                }
-                if (h.norm(t).compareTo(one) >= 0)
-                {
-                    break;
-                }
-                t = h.divide(one, t).negate();
-                if (t.imag().signum() <= 0)
-                {
-                    throw new ArithmeticException("Klein invariant too near to the real axis");
-                }
-            }
-            Apcomplex nome = h.exp(h.multiply(new Apcomplex(Apfloat.ZERO, h.pi()), t)),
-                      theta2 = ellipticTheta(2, Apcomplex.ZERO, nome),
-                      theta3 = ellipticTheta(3, Apcomplex.ZERO, nome),
-                      lambda = h.pow(h.divide(theta2, theta3), 4),
-                      lambda1 = h.subtract(one, lambda),
-                      numerator = h.pow(h.add(one, h.multiply(lambda, h.negate(lambda1))), 3),
-                      denominator = h.multiply(h.multiply(lambda, lambda), h.multiply(lambda1, lambda1)),
-                      result = h.divide(h.multiply(numerator, new Apfloat(4, workingPrecision, radix)), h.multiply(denominator, new Apfloat(27, workingPrecision, radix)));
+            Apcomplex q = nome(h.multiply(new PeriodRatio(h.valueOf(τ), h).ratio, new Apfloat(2, workingPrecision, radix)), h),
+                      f = h.multiply(q, h.pow(qPochhammer(q.negate(), q), 24)),
+                      cube = h.pow(h.add(one, h.multiply(f, new Apfloat(256, workingPrecision, radix))), 3),
+                      result = h.divide(cube, h.multiply(f, new Apfloat(1728, workingPrecision, radix)));
             if (previous != null && GuardDigitsHelper.agree(previous, result, precision))
             {
-                return ApfloatHelperShim.limitPrecision(result, precision);
+                // Real over 0 and 1/2, where q is real
+                boolean isReal = τ.real().multiply(new Apfloat(2, Apfloat.INFINITE, radix)).isInteger();
+                return ApfloatHelperShim.limitPrecision(isReal ? result.real() : result, precision);
             }
             previous = result;
         }
-        throw new org.apfloat.LossOfPrecisionException("Complete loss of accurate digits");
+        throw new LossOfPrecisionException("Complete loss of accurate digits");
     }
 
-    private static Apcomplex series(int k, Apcomplex z, Apcomplex q, long workingPrecision, long[] loss)
+    // The sums of the theta functions, at their numbers in the array, whose bits are set in the mask:
+    // sin((2n+1) z) (-1)^n q^(n(n+1)) and cos((2n+1) z) q^(n(n+1)) without the factor 2 q^(1/4), and all of theta3 and theta4.
+    // The largest number of digits which one of them loses is added to the loss
+    private static Apcomplex[] series(int mask, Apcomplex z, Apcomplex q, FixedPrecisionApfloatHelper h, long[] loss)
+        throws ArithmeticException, ApfloatRuntimeException
     {
-        FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
+        long workingPrecision = h.precision();
         int radix = q.radix();
-        z = ApfloatHelperShim.ensurePrecision(z, workingPrecision);
-        q = ApfloatHelperShim.ensurePrecision(q, workingPrecision);
-        Apfloat one = new Apfloat(1, workingPrecision, radix);
-        Apcomplex i = new Apcomplex(Apfloat.ZERO, one),
-                  e = h.exp(h.multiply(i, z)),           // e^(i z)
-                  eInverse = h.divide(one, e),
-                  w = h.multiply(e, e),                  // e^(2 i z)
-                  wInverse = h.multiply(eInverse, eInverse),
-                  q2 = h.multiply(q, q);
-        boolean odd = (k <= 2),
-                alternating = (k == 1 || k == 4),
-                sine = (k == 1);
-        // The term of the index n is qn (up +- down), with qn = q^(n(n+1)) or q^(n^2), and up = e^(i (2n+1) z) or e^(2 i n z)
-        Apcomplex qn = one,
-                  step = (odd ? q2 : q),                 // qn of the next index over qn
-                  up = (odd ? e : one),
-                  down = (odd ? eInverse : one),
-                  sum = Apcomplex.ZERO;
-        long largest = Long.MIN_VALUE;
-        int decreasing = 0;
-        long previous = Long.MAX_VALUE;
+        Apfloat one = new Apfloat(1, workingPrecision, radix),
+                two = new Apfloat(2, workingPrecision, radix);
+        Apcomplex zero = ApfloatHelperShim.ZEROS[radix];
+        boolean isConstant = z.isZero(),
+                withSine = ((mask & 1 << 1) != 0 && !isConstant),
+                withCosine = ((mask & 1 << 2) != 0),
+                withEven = ((mask & (1 << 3 | 1 << 4)) != 0);
+        // The sines and cosines of the multiples of z by their recurrence with 2 cos(2 z), which keeps the digits of small sines and cosines
+        Apcomplex sine = (withSine ? sin(z, workingPrecision) : zero),
+                  cosine = (!withCosine || isConstant ? one : h.cos(z)),
+                  c = (isConstant ? two : withSine ? h.subtract(two, h.multiply(h.multiply(two, two), h.multiply(sine, sine)))
+                                                   : withCosine ? h.subtract(h.multiply(h.multiply(two, two), h.multiply(cosine, cosine)), two)
+                                                                : h.multiply(two, h.cos(h.multiply(two, z)))),
+                  even = one,
+                  previousSine = sine.negate(),
+                  previousCosine = cosine,
+                  previousEven = h.divide(c, two),
+                  square = one,                     // q^(n^2)
+                  power = one;                      // q^n
+        // The sums over the even and the odd indices n
+        Apcomplex[] sines = { zero, zero },
+                    cosines = { zero, zero },
+                    evens = { withEven ? h.divide(one, two) : zero, zero };
+        long largestSine = Long.MIN_VALUE,
+             largestCosine = Long.MIN_VALUE,
+             largestEven = 1;
+        // The logarithms of |q| and of the growth of the cosines
+        double decay = CarlsonHelper.logAbs(q),
+               growth = Math.abs(z.imag().doubleValue()),
+               limit = -(workingPrecision + 2) * Math.log(radix),
+               largest = growth;
         for (long n = 0; ; n++)
         {
+            ApfloatHelperShim.checkInterrupted();
             if (n > MAX_TERMS)
             {
                 throw new ArithmeticException("Theta series does not converge");
             }
-            Apcomplex term;
-            if (!odd && n == 0)
+            int parity = (int) (n & 1);
+            if (n > 0)
             {
-                term = one;
+                power = h.multiply(power, q);
+                square = h.multiply(square, power);             // q^(n^2 - n + n)
+                // a bound of the terms from here on, which fall after their largest one
+                double bound = n * n * decay + (2 * n + 1) * growth;
+                largest = Math.max(largest, bound);
+                if (bound < largest + limit || square.isZero())
+                {
+                    break;
+                }
+                if (withEven)
+                {
+                    if (!isConstant)
+                    {
+                        Apcomplex next = h.subtract(h.multiply(c, even), previousEven);
+                        previousEven = even;
+                        even = next;
+                    }
+                    Apcomplex term = h.multiply(square, even);
+                    largestEven = Math.max(largestEven, scale(term));
+                    evens[parity] = h.add(evens[parity], term);
+                }
+                if (!isConstant)
+                {
+                    if (withSine)
+                    {
+                        Apcomplex next = h.subtract(h.multiply(c, sine), previousSine);
+                        previousSine = sine;
+                        sine = next;
+                    }
+                    if (withCosine)
+                    {
+                        Apcomplex next = h.subtract(h.multiply(c, cosine), previousCosine);
+                        previousCosine = cosine;
+                        cosine = next;
+                    }
+                }
             }
-            else
+            Apcomplex product = (withSine || withCosine ? h.multiply(square, power) : null);        // q^(n^2 + n)
+            if (withSine)
             {
-                term = h.multiply(qn, sine ? h.subtract(up, down) : h.add(up, down));
+                Apcomplex term = h.multiply(product, sine);
+                largestSine = Math.max(largestSine, scale(term));
+                sines[parity] = h.add(sines[parity], term);
             }
-            if ((n & 1) == 1 && alternating)
+            if (withCosine)
             {
-                term = term.negate();
+                Apcomplex term = h.multiply(product, cosine);
+                largestCosine = Math.max(largestCosine, scale(term));
+                cosines[parity] = h.add(cosines[parity], term);
             }
-            sum = h.add(sum, term);
-            long scale = (term.isZero() ? Long.MIN_VALUE : term.scale());
-            largest = Math.max(largest, scale);
-            // A term which is zero counts: theta 1 at a multiple of pi is a sum of zeros
-            decreasing = (scale < previous || scale == Long.MIN_VALUE ? decreasing + 1 : 0);
-            previous = scale;
-            if (decreasing >= 3 && (sum.isZero() || scale < sum.scale() - workingPrecision - 2))
-            {
-                break;
-            }
-            qn = h.multiply(qn, step);
-            step = h.multiply(step, q2);
-            up = h.multiply(up, w);
-            down = h.multiply(down, wInverse);
+            square = (product == null ? h.multiply(square, power) : product);
         }
-        if (odd)
+        Apcomplex[] result = new Apcomplex[5];
+        long lost = 0;
+        if ((mask & 1 << 1) != 0)
         {
-            // 2 q^(1/4) sum of q^(n(n+1)) cos or (-1)^n sin of (2n+1) z
-            Apcomplex root = h.root(q, 4);
-            sum = h.multiply(sum, root);
-            if (sine)
-            {
-                // (up - down) / i
-                sum = h.divide(sum, i);
-            }
+            result[1] = (withSine ? h.subtract(sines[0], sines[1]) : zero);
+            lost = lost(largestSine, result[1]);
         }
-        loss[0] = (sum.isZero() || largest == Long.MIN_VALUE ? 0 : Math.max(0, largest - sum.scale()));
-        return sum;
+        if (withCosine)
+        {
+            result[2] = h.add(cosines[0], cosines[1]);
+            lost = Math.max(lost, lost(largestCosine, result[2]));
+        }
+        if ((mask & 1 << 3) != 0)
+        {
+            result[3] = h.multiply(two, h.add(evens[0], evens[1]));
+            lost = Math.max(lost, lost(largestEven, result[3]));
+        }
+        if ((mask & 1 << 4) != 0)
+        {
+            result[4] = h.multiply(two, h.subtract(evens[0], evens[1]));
+            lost = Math.max(lost, lost(largestEven, result[4]));
+        }
+        loss[0] += lost;
+        return result;
+    }
+
+    // The sine with all digits also of a small argument, whose exponential function is a number next to one
+    static Apcomplex sin(Apcomplex z, long precision)
+        throws ApfloatRuntimeException
+    {
+        long small = Math.max(0, -z.scale());
+        if (2 * small > precision)
+        {
+            return ApfloatHelperShim.limitPrecision(z, precision);
+        }
+        return ApfloatHelperShim.limitPrecision(ApcomplexMath.sin(ApfloatHelperShim.ensurePrecision(z, precision + small)), precision);
+    }
+
+    private static long scale(Apcomplex term)
+    {
+        return (term.isZero() ? Long.MIN_VALUE : term.scale());
+    }
+
+    private static long lost(long largest, Apcomplex sum)
+    {
+        return (sum.isZero() || largest == Long.MIN_VALUE ? 0 : Math.max(0, largest - sum.scale()));
     }
 }

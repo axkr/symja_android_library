@@ -38,4 +38,15 @@ public class ApfloatDawsonMathTest
         assertClose("F(-10^7)", "-0.00000005000000000000025000000000000375", ApfloatDawsonMath.dawsonF(new Apfloat(-10000000, 30)), 29);
         assertClose("F(100)", "0.0050002500375093782827273751376423339081627598162479542660049032", ApfloatDawsonMath.dawsonF(new Apfloat(100, 60)), 59);
     }
+
+    @Test
+    public void testAtTheLimitOfTheSeries()
+    {
+        // F(x) of the two methods, from the differential equation F' = 1 - 2 x F
+        Apfloat x = new Apfloat("11.5", 60),
+                h = new Apfloat("1e-20", 60),
+                slope = ApfloatDawsonMath.dawsonF(x.add(h)).subtract(ApfloatDawsonMath.dawsonF(x.subtract(h))).divide(h).divide(new Apfloat(2, 60)),
+                expected = new Apfloat(1, 60).subtract(new Apfloat(23, 60).multiply(ApfloatDawsonMath.dawsonF(x)));
+        assertTrue(slope.subtract(expected).scale() <= expected.scale() - 30, "F'(11.5): expected " + expected + " but was " + slope);
+    }
 }

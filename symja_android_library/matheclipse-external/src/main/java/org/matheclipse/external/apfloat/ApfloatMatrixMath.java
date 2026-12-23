@@ -13,6 +13,9 @@ import org.apfloat.FixedPrecisionApfloatHelper;
  */
 public final class ApfloatMatrixMath {
 
+  /** The number of power iterations with machine numbers in {@link #isLargest}. */
+  private static final int MACHINE_ITERATIONS = 50;
+
   /** The largest number of power iterations for the largest singular value. */
   private static final int MAX_POWER_ITERATIONS = 2000;
 
@@ -79,8 +82,9 @@ public final class ApfloatMatrixMath {
    * @param precision the digits of the result
    * @param digits the digits of the arithmetic, more than <code>precision</code>
    * @param checkpoint see {@link ApfloatMatrixMath}
-   * @return <code>null</code> if the start vector is zero or the iteration converges too slowly;
-   *         then all the singular values give the largest one
+   * @return <code>null</code> if the matrix or the start vector is zero, the iteration converges
+   *         too slowly or to another singular value; then all the singular values give the largest
+   *         one
    */
   public static Apfloat largestSingularValue(Apfloat[][] a, double[] start, long precision,
       long digits, Runnable checkpoint) {
@@ -111,12 +115,12 @@ public final class ApfloatMatrixMath {
         norm2 = h.add(norm2, h.multiply(sum, sum));
       }
       if (norm2.signum() == 0) {
-        return new Apfloat(0, precision);
+        return null;
       }
       if (previous != null) {
         Apfloat newChange = ApfloatMath.abs(h.subtract(norm2, previous));
         if (newChange.signum() == 0) {
-          return h.sqrt(norm2).precision(precision);
+          return isLargest(a, norm2) ? h.sqrt(norm2).precision(precision) : null;
         }
         if (change != null && change.signum() != 0) {
           // the error left after a geometric rate rho is change*rho/(1-rho)
@@ -124,7 +128,7 @@ public final class ApfloatMatrixMath {
           if (rho < 0.99) {
             Apfloat left = h.multiply(newChange, new Apfloat(rho / (1.0 - rho), digits));
             if (left.compareTo(h.multiply(tolerance, norm2)) < 0) {
-              return h.sqrt(norm2).precision(precision);
+              return isLargest(a, norm2) ? h.sqrt(norm2).precision(precision) : null;
             }
           } else if (iteration > 50) {
             break;
@@ -147,6 +151,61 @@ public final class ApfloatMatrixMath {
       }
     }
     return null;
+  }
+
+  /**
+   * Test that a power iteration with machine numbers finds no singular value of <code>a</code> with
+   * a larger square than <code>square</code>: an iteration which starts with the singular vector of
+   * a smaller one never leaves it.
+   */
+  private static boolean isLargest(Apfloat[][] a, Apfloat square) {
+    final int rows = a.length;
+    final int columns = a[0].length;
+    // the entries over a power of ten near to the singular value, also beyond the double range
+    final long scale = square.scale() / 2L;
+    final double limit = ApfloatMath.scale(square, -2L * scale).doubleValue() * (1.0 + 1.0e-10);
+    final double[][] d = new double[rows][columns];
+    for (int i = 0; i < rows; i++) {
+      for (int j = 0; j < columns; j++) {
+        d[i][j] = ApfloatMath.scale(a[i][j], -scale).doubleValue();
+      }
+    }
+    double[] v = new double[columns];
+    for (int j = 0; j < columns; j++) {
+      // multiples of the golden ratio modulo 1, which a singular vector is hardly orthogonal to
+      v[j] = 0.25 + (j + 1) * 0.6180339887498949 % 1.0;
+    }
+    for (int iteration = 0; iteration < MACHINE_ITERATIONS; iteration++) {
+      double length2 = 0.0;
+      for (double x : v) {
+        length2 += x * x;
+      }
+      if (length2 == 0.0) {
+        return true;
+      }
+      double norm2 = 0.0;
+      final double[] next = new double[columns];
+      for (double[] row : d) {
+        double sum = 0.0;
+        for (int j = 0; j < columns; j++) {
+          sum += row[j] * v[j];
+        }
+        norm2 += sum * sum;
+        for (int j = 0; j < columns; j++) {
+          next[j] += row[j] * sum;
+        }
+      }
+      if (!(norm2 <= limit * length2)) {
+        // also if a double overflows
+        return false;
+      }
+      final double length = Math.sqrt(length2);
+      for (int j = 0; j < columns; j++) {
+        next[j] /= length;
+      }
+      v = next;
+    }
+    return true;
   }
 
   /** The vector divided by its length, <code>null</code> for the zero vector. */

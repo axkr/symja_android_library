@@ -1,15 +1,12 @@
-package org.matheclipse.core.numerics.linalg;
+package org.matheclipse.external.apfloat;
 
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.FixedPrecisionApcomplexHelper;
-import org.matheclipse.core.eval.EvalEngine;
-import org.matheclipse.external.apfloat.ApfloatArrays;
 
 /**
  * Newton steps for the stabilizing solution of the discrete-time algebraic Riccati equation in
- * arbitrary precision, see {@link DiscreteRiccatiSolver}. The arithmetic has a fixed number of
- * digits, so the cancellation in the residual doesn't lower the precision of the correction.
+ * arbitrary precision. The arithmetic has a fixed number of digits, so the cancellation in the residual doesn't lower the precision of the correction.
  *
  * <p>
  * A step adds the correction <code>N</code> of
@@ -18,7 +15,7 @@ import org.matheclipse.external.apfloat.ApfloatArrays;
  * <code>W<sub>r</sub> = A - B G<sup>-1</sup> (B<sup>H</sup> X A + S<sup>H</sup>)</code> and
  * <code>G = R + B<sup>H</sup> X B</code>, solved as the linear system of the Kronecker product.
  */
-public final class DiscreteRiccatiRefinement {
+public final class ApcomplexRiccatiRefinement {
 
   /** The refined solution and the number of its correct digits. */
   public static final class Result {
@@ -38,7 +35,7 @@ public final class DiscreteRiccatiRefinement {
 
   private final FixedPrecisionApcomplexHelper h;
 
-  private DiscreteRiccatiRefinement(long working) {
+  private ApcomplexRiccatiRefinement(long working) {
     this.h = new FixedPrecisionApcomplexHelper(working);
   }
 
@@ -48,26 +45,28 @@ public final class DiscreteRiccatiRefinement {
    *
    * @param s the cross weight, a zero matrix if there is none
    * @param hermitian whether the solution is Hermitian, then the result is made Hermitian
+   * @param checkpoint called before every step; it may throw to stop the computation
    * @return <code>null</code> if a step meets a singular matrix
    */
   public static Result refine(Apcomplex[][] a, Apcomplex[][] b, Apcomplex[][] q, Apcomplex[][] r,
-      Apcomplex[][] s, Apcomplex[][] x, long precision, long guardDigits, boolean hermitian) {
+      Apcomplex[][] s, Apcomplex[][] x, long precision, long guardDigits, boolean hermitian,
+      Runnable checkpoint) {
     final long working = precision + guardDigits;
-    return new DiscreteRiccatiRefinement(working).iterate(a, b, q, r, s, x, precision, working,
-        hermitian);
+    return new ApcomplexRiccatiRefinement(working).iterate(a, b, q, r, s, x, precision, working,
+        hermitian, checkpoint);
   }
 
   private Result iterate(Apcomplex[][] a, Apcomplex[][] b, Apcomplex[][] q, Apcomplex[][] r,
-      Apcomplex[][] s, Apcomplex[][] x, long precision, long working, boolean hermitian) {
+      Apcomplex[][] s, Apcomplex[][] x, long precision, long working, boolean hermitian,
+      Runnable checkpoint) {
     final int n = a.length;
-    final EvalEngine engine = EvalEngine.get();
     final Apcomplex[][] ah = conjugateTranspose(a);
     final Apcomplex[][] bh = conjugateTranspose(b);
     final int maxSteps =
         EXTRA_STEPS + (int) Math.ceil(Math.log(Math.max(working, 16) / 15.0) / Math.log(2.0));
     long digits = 0;
     for (int step = 0; step < maxSteps; step++) {
-      engine.checkTimeLimit();
+      checkpoint.run();
       Apcomplex[][] g = add(r, multiply(multiply(bh, x), b));
       Apcomplex[][] rightGain = solve(g, add(multiply(multiply(bh, x), a), conjugateTranspose(s)));
       Apcomplex[][] axbs = add(multiply(multiply(ah, x), b), s);
@@ -229,7 +228,7 @@ public final class DiscreteRiccatiRefinement {
           continue;
         }
         Apcomplex factor = h.divide(lu[i][k], lu[k][k]);
-        for (int j = k; j < size; j++) {
+        for (int j = k + 1; j < size; j++) {
           lu[i][j] = h.subtract(lu[i][j], h.multiply(factor, lu[k][j]));
         }
         for (int j = 0; j < columns; j++) {

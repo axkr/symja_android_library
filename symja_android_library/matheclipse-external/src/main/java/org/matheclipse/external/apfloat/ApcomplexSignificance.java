@@ -538,11 +538,7 @@ public final class ApcomplexSignificance {
 
   /** The stored digits of <code>z</code> as a number of <code>digits</code> digits. */
   public static Apcomplex extended(Apcomplex z, long digits) {
-    return new Apcomplex(extended(z.real(), digits), extended(z.imag(), digits));
-  }
-
-  private static Apfloat extended(Apfloat x, long digits) {
-    return x.signum() == 0 ? x : x.precision(digits);
+    return ApfloatNumbers.precisionOfParts(z, digits);
   }
 
   /**
@@ -576,9 +572,9 @@ public final class ApcomplexSignificance {
       case COSH:
         return ApcomplexMath.cosh(z);
       case TANH:
-        return ApcomplexMath.tanh(z);
+        return ApfloatSignificance.tanh(z);
       case COTH:
-        return inverse(ApcomplexMath.tanh(z));
+        return inverse(ApfloatSignificance.tanh(z));
       case SECH:
         return inverse(ApcomplexMath.cosh(z));
       case CSCH:
@@ -744,9 +740,10 @@ public final class ApcomplexSignificance {
         return one.divide(sinh.multiply(sinh)).negate();
       }
       case SECH:
-        return f.multiply(ApcomplexMath.tanh(z)).negate();
+        // the distance of the factor to 1 doesn't matter
+        return f.multiply(ApcomplexTrigMath.tanh(z, z.precision())).negate();
       case CSCH:
-        return f.divide(ApcomplexMath.tanh(z)).negate();
+        return f.divide(ApcomplexTrigMath.tanh(z, z.precision())).negate();
       case ARCSIN:
         return reciprocalSqrt(oneMinusSquare(one, z));
       case ARCCOS:

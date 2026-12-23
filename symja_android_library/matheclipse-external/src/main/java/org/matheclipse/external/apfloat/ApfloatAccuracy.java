@@ -20,6 +20,9 @@ public final class ApfloatAccuracy {
   /** The most digits of the argument {@link #roundedLog10Abs(Apfloat)} works with. */
   private static final long MAX_LOG_DIGITS = 110;
 
+  /** With more zeros than these in the distance of a number to 1 its logarithm is a series. */
+  private static final long MAX_LOST_LOG_DIGITS = 20;
+
   private ApfloatAccuracy() {}
 
   /**
@@ -74,19 +77,35 @@ public final class ApfloatAccuracy {
   /**
    * <code>Log10(Abs(x))</code> of a nonzero number rounded once to a double: taken from the stored
    * digits with guard digits, not from the logarithm of <code>x</code> already rounded to a machine
-   * number, which can be an ulp off.
+   * number, which can be an ulp off. Next to <code>1</code> the logarithm has the digits of the
+   * distance to <code>1</code> only.
    *
    * @param x a nonzero number
    */
   public static double roundedLog10Abs(final Apfloat x) {
-    // more digits than MAX_LOG_DIGITS change the double only for a number within 10^-90 of 1
+    // an exact number has all its digits
+    final Apfloat size =
+        ApfloatMath.abs(x.precision(Math.max(x.precision(), ZERO_PRECISION_LOG_DIGITS)));
+    final boolean nextToOne = size.scale() == 0L || size.scale() == 1L;
+    final Apfloat distance = nextToOne ? size.subtract(Apfloat.ONE) : size;
+    if (distance.signum() == 0) {
+      return 0.0;
+    }
+    final long lost = nextToOne ? Math.max(0L, -distance.scale()) : 0L;
+    if (lost > MAX_LOST_LOG_DIGITS) {
+      // Log(1+d) = d-d^2/2+..., the next term has the relative size d^2/3
+      final Apfloat d = distance.precision(ZERO_PRECISION_LOG_DIGITS);
+      final Apfloat ln = d.subtract(d.multiply(d).divide(new Apfloat(2)));
+      return ApfloatNumbers
+          .nearestDouble(ln.divide(ApfloatMath.log(new Apfloat(10, ZERO_PRECISION_LOG_DIGITS))));
+    }
     final long precision = x.precision() == Apfloat.INFINITE ? ZERO_PRECISION_LOG_DIGITS
         : Math.min(Math.max(x.precision(), ZERO_PRECISION_LOG_DIGITS), MAX_LOG_DIGITS);
-    final Apfloat value = ApfloatMath.abs(x).precision(precision);
     // the integer part of the logarithm needs digits of its own beyond the ones of the fraction
-    final long digits =
-        precision + Math.max(1L, (long) Math.ceil(Math.log10(Math.abs(value.scale()) + 1.0)));
-    return ApfloatNumbers.nearestDouble(ApfloatMath.log(value.precision(digits), new Apfloat(10, digits)));
+    final long digits = precision + lost
+        + Math.max(1L, (long) Math.ceil(Math.log10(Math.abs(size.scale()) + 1.0)));
+    return ApfloatNumbers
+        .nearestDouble(ApfloatMath.log(size.precision(digits), new Apfloat(10, digits)));
   }
 
   /**
@@ -100,13 +119,14 @@ public final class ApfloatAccuracy {
    */
   public static Apcomplex agreeingEvaluation(LongFunction<Apcomplex> evaluation,
       long digits) {
+    // compared as arbitrary precision numbers: both can be beyond the range of a double
+    final Apfloat tolerance = new Apfloat("1e-17");
     Apcomplex previous = evaluation.apply(digits);
     for (long d = digits + 20; d <= 300; d += 20) {
+      ApfloatHelperShim.checkInterrupted();
       Apcomplex next = evaluation.apply(d);
-      Apfloat size = ApcomplexMath.abs(next);
-      if (size.signum() == 0 ? ApcomplexMath.abs(previous).signum() == 0
-          : ApcomplexMath.abs(next.subtract(previous)).doubleValue() <= 1.0e-17
-              * size.doubleValue()) {
+      if (ApcomplexMath.abs(next.subtract(previous))
+          .compareTo(ApcomplexMath.abs(next).multiply(tolerance)) <= 0) {
         return next;
       }
       previous = next;
@@ -126,10 +146,10 @@ public final class ApfloatAccuracy {
 
   /** <code>Log(Abs(x))</code> as a double, also beyond the range of a double. */
   public static double logAbs(Apfloat x) {
-    Apfloat a = ApfloatMath.abs(x);
-    long scale = a.scale();
-    Apfloat mantissa = a.divide(ApfloatMath.pow(new Apfloat(10, a.precision()), scale));
-    return Math.log(mantissa.doubleValue()) + scale * Math.log(10.0);
+    final long scale = x.scale();
+    // the mantissa in [0.1, 1)
+    final double mantissa = Math.abs(ApfloatMath.scale(x, -scale).doubleValue());
+    return Math.log(mantissa) + scale * Math.log(10.0);
   }
 
   /** Test if the ratio of two magnitudes is below the range of a double. */
@@ -154,9 +174,8 @@ public final class ApfloatAccuracy {
 
   /** The decimal logarithm of the absolute value of a number other than zero. */
   public static double log10AbsOfLeadingDigits(Apcomplex z) {
-    final Apfloat size = ApcomplexMath.abs(z.precision(Math.min(z.precision(), 20L)));
-    // log10 of size = scale + log10 of the mantissa in [0.1, 1)
-    return size.scale() + Math.log10(ApfloatMath.scale(size, -size.scale()).doubleValue());
+    return ApfloatSignificance
+        .log10Abs(ApcomplexMath.abs(z.precision(Math.min(z.precision(), 20L))));
   }
 
   /**

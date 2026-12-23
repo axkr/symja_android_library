@@ -1,5 +1,8 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isNonPositiveInteger;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -26,6 +29,10 @@ public class ApcomplexAppellMath
 
     // The series of hypergeometric functions is summed only in an argument of at most this absolute value
     private static final double SERIES_RADIUS = 0.9;
+
+    // The hypergeometric functions of a series are calculated this many at a time, but not fewer than the second number
+    private static final int BLOCK_SIZE = 32,
+                             MIN_BLOCK_SIZE = 5;
 
     // The sum is repeated with twice the extra digits at most this many times
     private static final int MAX_ATTEMPTS = 5;
@@ -79,25 +86,38 @@ public class ApcomplexAppellMath
         {
             throw new InfiniteExpansionException("Cannot calculate Appell F1 to infinite precision", "appellF1.infinitePrecision");
         }
-        // The sum is accepted when it comes out the same with more digits: this finds the digits which the
-        // terms of the sum cancel as well as those which the recurrence of the coefficients loses
+        return sum(precision, (workingPrecision, tracked) ->
+            appellF1(ApfloatHelperShim.ensurePrecision(a, workingPrecision),
+                     ApfloatHelperShim.ensurePrecision(b1, workingPrecision),
+                     ApfloatHelperShim.ensurePrecision(b2, workingPrecision),
+                     ApfloatHelperShim.ensurePrecision(c, workingPrecision),
+                     ApfloatHelperShim.ensurePrecision(x, workingPrecision),
+                     ApfloatHelperShim.ensurePrecision(y, workingPrecision),
+                     workingPrecision, tracked));
+    }
+
+    // A sum at a working precision, which sets tracked[0] if apfloat keeps track of the digits it loses
+    @FunctionalInterface
+    private interface Sum
+    {
+        Apcomplex value(long workingPrecision, boolean[] tracked);
+    }
+
+    // The sum is accepted when it comes out the same with more digits: this finds the digits which the
+    // terms of the sum cancel as well as those which the recurrence of the coefficients loses
+    private static Apcomplex sum(long precision, Sum sum)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
         long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION;
         Apcomplex previous = null;
         boolean[] tracked = new boolean[1];
         for (int attempt = 0; attempt <= MAX_ATTEMPTS; attempt++)
         {
-            long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision);
-            Apcomplex result = appellF1(ApfloatHelperShim.ensurePrecision(a, workingPrecision),
-                                        ApfloatHelperShim.ensurePrecision(b1, workingPrecision),
-                                        ApfloatHelperShim.ensurePrecision(b2, workingPrecision),
-                                        ApfloatHelperShim.ensurePrecision(c, workingPrecision),
-                                        ApfloatHelperShim.ensurePrecision(x, workingPrecision),
-                                        ApfloatHelperShim.ensurePrecision(y, workingPrecision),
-                                        workingPrecision, tracked);
+            ApfloatHelperShim.checkInterrupted();
+            Apcomplex result = sum.value(ApfloatHelperShim.extendPrecision(precision, extraPrecision), tracked);
             // An exact zero from a sum whose terms cancel completely at this working precision says nothing about the value (it has infinite precision, and two of them agree):
             // it is accepted only if it stays zero up to the largest number of extra digits
-            boolean zero = (result.real().signum() == 0 && result.imag().signum() == 0);
-            if (zero)
+            if (isZero(result))
             {
                 if (attempt == MAX_ATTEMPTS)
                 {
@@ -271,11 +291,6 @@ public class ApcomplexAppellMath
         return rOverT.signum() > 0 && r.compareTo(rOverT) <= 0;
     }
 
-    private static boolean isNonPositiveInteger(Apcomplex z)
-    {
-        return z.imag().signum() == 0 && z.real().signum() <= 0 && z.real().isInteger();
-    }
-
     private static Apcomplex pow(Apcomplex z, Apcomplex w)
     {
         if (isZero(w))
@@ -332,6 +347,10 @@ public class ApcomplexAppellMath
         int smallTerms = 0;
         for (long k = 0; k < maxTerms; k++)
         {
+            if ((k & 0x3F) == 0)
+            {
+                ApfloatHelperShim.checkInterrupted();
+            }
             Apint kInt = new Apint(k, radix);
             Apcomplex term = pochhammer.multiply(p);
             sum = add(sum, term, maxScale);
@@ -382,8 +401,10 @@ public class ApcomplexAppellMath
                   coefficient = one;
         long[] maxScale = { Long.MIN_VALUE };
         int smallTerms = 0;
+        HypergeometricSequence functions = new HypergeometricSequence(a, b2, c, y, (terminates ? maxTerms - 3 : Long.MAX_VALUE), workingPrecision);
         for (long m = 0; m < maxTerms; m++)
         {
+            ApfloatHelperShim.checkInterrupted();
             if (isZero(coefficient))
             {
                 // The series has terminated
@@ -396,7 +417,7 @@ public class ApcomplexAppellMath
             {
                 throw new ArithmeticException("Appell F1 of a nonpositive integer denominator parameter");
             }
-            Apcomplex term = coefficient.multiply(hypergeometric(aM, b2, cM, y));
+            Apcomplex term = coefficient.multiply(functions.get(m));
             sum = add(sum, term, maxScale);
             if (!terminates && isNegligible(term, maxScale, workingPrecision))
             {
@@ -418,6 +439,139 @@ public class ApcomplexAppellMath
         return sum;
     }
 
+    // The functions F(n) = 2F1(a + n, b; c + n; z) for n = 0, 1, 2, ... in blocks. With A = a + n and C = c + n
+    // C (C - 1) F(n - 1) = C (C - 1 + (A - b) z) F(n) - A (C - b) z F(n + 1), which follows from https://dlmf.nist.gov/15.5#E18
+    // The other solution grows like z^-n against F(n), so the recurrence is stable downwards for |z| < 1 and upwards for |z| > 1
+    private static final class HypergeometricSequence
+    {
+        private final Apcomplex a, b, c, z, cMinusB;
+        private final long size,
+                           workingPrecision;
+        private final boolean recurrence,
+                              down;
+        private Apcomplex[] block;
+        // The digits of the values which the recurrence has kept, 0 before the first block
+        private long precision;
+
+        // size is the number of functions which are needed at most
+        HypergeometricSequence(Apcomplex a, Apcomplex b, Apcomplex c, Apcomplex z, long size, long workingPrecision)
+        {
+            this.a = a;
+            this.b = b;
+            this.c = c;
+            this.z = z;
+            this.cMinusB = c.subtract(b);
+            this.size = size;
+            this.workingPrecision = workingPrecision;
+            this.recurrence = !(isZero(z) || isZero(b) || isNonPositiveInteger(a) || isNonPositiveInteger(c) || isNonPositiveInteger(this.cMinusB));
+            this.down = (ApcomplexMath.abs(z).compareTo(ApfloatHelperShim.ONES[z.radix()]) <= 0);
+        }
+
+        // F(n), for n = 0, 1, 2, ... in this order
+        Apcomplex get(long n)
+        {
+            int index = (int) (n % BLOCK_SIZE);
+            if (index == 0)
+            {
+                this.block = nextBlock(n);
+            }
+            return (this.block == null ? direct(n) : ApfloatHelperShim.limitPrecision(this.block[index], this.precision));
+        }
+
+        private Apcomplex direct(long n)
+        {
+            Apint nInt = new Apint(n, this.z.radix());
+            return hypergeometric(this.a.add(nInt), this.b, this.c.add(nInt), this.z);
+        }
+
+        // F(start), F(start + 1), ... or null if they must be calculated one by one
+        private Apcomplex[] nextBlock(long start)
+        {
+            int count = (int) Math.min(BLOCK_SIZE, this.size - start);
+            if (!this.recurrence || count < MIN_BLOCK_SIZE)
+            {
+                return null;
+            }
+            Apcomplex[] f = new Apcomplex[count];
+            if (!this.down && this.block != null)
+            {
+                // Go on from the previous block: a direct value is slow for a large n, and the recurrence only becomes more stable
+                f[0] = up(start - 1, this.block[BLOCK_SIZE - 2], this.block[BLOCK_SIZE - 1]);
+                f[1] = up(start, this.block[BLOCK_SIZE - 1], f[0]);
+                for (int i = 2; i < count; i++)
+                {
+                    f[i] = up(start + i - 1, f[i - 2], f[i - 1]);
+                }
+                return f;
+            }
+            int last;
+            if (this.down)
+            {
+                last = 0;
+                f[count - 1] = direct(start + count - 1);
+                f[count - 2] = direct(start + count - 2);
+                for (int i = count - 3; i >= 0; i--)
+                {
+                    f[i] = down(start + i + 1, f[i + 1], f[i + 2]);
+                }
+            }
+            else
+            {
+                last = count - 1;
+                f[0] = direct(start);
+                f[1] = direct(start + 1);
+                for (int i = 2; i < count; i++)
+                {
+                    f[i] = up(start + i - 1, f[i - 2], f[i - 1]);
+                }
+            }
+            // The last value tells how many digits the recurrence has kept
+            Apcomplex value = direct(start + last);
+            this.precision = Math.min(this.workingPrecision, value.precision()) - 3;
+            return (this.precision > 0 && GuardDigitsHelper.agree(value, f[last], this.precision) ? f : null);
+        }
+
+        // F(n + 1) from F(n - 1) and F(n)
+        private Apcomplex up(long n, Apcomplex previous, Apcomplex current)
+        {
+            return round(middle(n).multiply(current).subtract(lower(n).multiply(previous)).divide(upper(n)));
+        }
+
+        // F(n - 1) from F(n) and F(n + 1)
+        private Apcomplex down(long n, Apcomplex current, Apcomplex next)
+        {
+            return round(middle(n).multiply(current).subtract(upper(n).multiply(next)).divide(lower(n)));
+        }
+
+        // The recurrence is stable: the subtraction doesn't lose the digits which apfloat takes away for it, step after step
+        private Apcomplex round(Apcomplex value)
+        {
+            return ApfloatHelperShim.ensurePrecision(value, this.workingPrecision);
+        }
+
+        // C (C - 1)
+        private Apcomplex lower(long n)
+        {
+            int radix = this.z.radix();
+            return this.c.add(new Apint(n, radix)).multiply(this.c.add(new Apint(n - 1, radix)));
+        }
+
+        // C (C - 1 + (A - b) z)
+        private Apcomplex middle(long n)
+        {
+            int radix = this.z.radix();
+            Apint nInt = new Apint(n, radix);
+            return this.c.add(nInt).multiply(this.c.add(new Apint(n - 1, radix)).add(this.a.add(nInt).subtract(this.b).multiply(this.z)));
+        }
+
+        // A (C - b) z
+        private Apcomplex upper(long n)
+        {
+            Apint nInt = new Apint(n, this.z.radix());
+            return this.a.add(nInt).multiply(this.cMinusB.add(nInt)).multiply(this.z);
+        }
+    }
+
     private static Apcomplex hypergeometric(Apcomplex a, Apcomplex b, Apcomplex c, Apcomplex z)
     {
         if (isZero(z) || isZero(a) || isZero(b))
@@ -425,11 +579,6 @@ public class ApcomplexAppellMath
             return ApfloatHelperShim.ONES[z.radix()];
         }
         return ApcomplexMath.hypergeometric2F1(a, b, c, z);
-    }
-
-    private static boolean isZero(Apcomplex z)
-    {
-        return z.real().signum() == 0 && z.imag().signum() == 0;
     }
 
     /**
@@ -607,26 +756,16 @@ public class ApcomplexAppellMath
         {
             throw new InfiniteExpansionException("Cannot calculate Appell function to infinite precision", "appell.infinitePrecision");
         }
-        long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION;
-        Apcomplex previous = null;
-        for (int attempt = 0; attempt <= MAX_ATTEMPTS; attempt++)
+        return sum(precision, (workingPrecision, tracked) ->
         {
-            long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision);
             Apcomplex[] p = new Apcomplex[parameters.length];
             for (int i = 0; i < p.length; i++)
             {
                 p[i] = ApfloatHelperShim.ensurePrecision(parameters[i], workingPrecision);
             }
-            Apcomplex result = doubleSeries(kind, p, ApfloatHelperShim.ensurePrecision(x, workingPrecision),
-                                            ApfloatHelperShim.ensurePrecision(y, workingPrecision), workingPrecision);
-            if (previous != null && GuardDigitsHelper.agree(previous, result, precision))
-            {
-                return ApfloatHelperShim.limitPrecision(result, precision);
-            }
-            previous = result;
-            extraPrecision *= 2;
-        }
-        throw new LossOfPrecisionException("Complete loss of accurate digits");
+            return doubleSeries(kind, p, ApfloatHelperShim.ensurePrecision(x, workingPrecision),
+                                ApfloatHelperShim.ensurePrecision(y, workingPrecision), workingPrecision);
+        });
     }
 
     // The sum over the rows m of the sums over n; a term is the previous one in its row times the ratio of n, the first term of a row

@@ -1,5 +1,7 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isReal;
+
 import java.math.RoundingMode;
 
 import org.apfloat.Apcomplex;
@@ -122,8 +124,8 @@ class EllipticHelper
         {
             Apcomplex Δ2 = reduction.Δ2(m),
                       sin3 = reduction.sin.multiply(reduction.sin2);
-            result = reduction.sin.multiply(CarlsonHelper.rf(reduction.cos2, Δ2, reduction.one, workingPrecision))
-                              .subtract(m.multiply(sin3).multiply(CarlsonHelper.rd(reduction.cos2, Δ2, reduction.one, workingPrecision)).divide(reduction.three));
+            Apcomplex[] carlson = CarlsonHelper.rfd(reduction.cos2, Δ2, reduction.one, workingPrecision);
+            result = reduction.sin.multiply(carlson[0]).subtract(m.multiply(sin3).multiply(carlson[1]).divide(reduction.three));
             if (reduction.isMirrored())
             {
                 result = reduction.mirror(result, isReal(m) ? null : ellipticE(m, workingPrecision));
@@ -269,8 +271,8 @@ class EllipticHelper
             return result;
         }
         // sin RF + n/3 sin^3 RJ
-        return reduction.sin.multiply(CarlsonHelper.rf(reduction.cos2, Δ2, reduction.one, workingPrecision))
-                            .add(n.multiply(sin3).multiply(CarlsonHelper.rj(reduction.cos2, Δ2, reduction.one, p, workingPrecision)).divide(reduction.three));
+        Apcomplex[] carlson = CarlsonHelper.rfj(reduction.cos2, Δ2, reduction.one, p, workingPrecision);
+        return reduction.sin.multiply(carlson[0]).add(n.multiply(sin3).multiply(carlson[1]).divide(reduction.three));
     }
 
     // The amplitude π/2 - i b with b > 0, the arc sine of s = cosh b > 1, with real parameters m < 1 and n != 1
@@ -319,7 +321,7 @@ class EllipticHelper
     private static Apcomplex ellipticK(Apcomplex m, long workingPrecision)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        return ApcomplexMath.ellipticK(m.precision(workingPrecision));
+        return ApcomplexEllipticMath.ellipticK(m.precision(workingPrecision));
     }
 
     // The complete integral of the second kind, also for an exact zero or a real argument
@@ -327,11 +329,6 @@ class EllipticHelper
         throws ApfloatRuntimeException
     {
         return ApcomplexMath.ellipticE(m.precision(workingPrecision));
-    }
-
-    private static boolean isReal(Apcomplex z)
-    {
-        return z.imag().signum() == 0;
     }
 
     private static boolean isOne(Apcomplex m)
@@ -432,10 +429,15 @@ class EllipticHelper
             }
             r = (r.isZero() ? r : ApfloatHelperShim.ensurePrecision(r, workingPrecision));
             this.sin = (r.isZero() ? r : ApcomplexMath.sin(r));
-            Apcomplex cos = (r.isZero() ? this.one : ApcomplexMath.cos(r));
             this.sin2 = this.sin.multiply(this.sin);
-            // cos^2 and not 1 - sin^2, which would lose digits near ±π/2
-            this.cos2 = cos.multiply(cos);
+            Apcomplex difference = ensure(this.one.subtract(this.sin2), workingPrecision);
+            if (difference.scale() < 0)
+            {
+                // 1 - sin^2 loses digits near ±π/2
+                Apcomplex cos = ApcomplexMath.cos(r);
+                difference = cos.multiply(cos);
+            }
+            this.cos2 = difference;
         }
 
         // 1 - m sin^2

@@ -1,10 +1,14 @@
 package org.matheclipse.external.apfloat;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatInterruptedException;
 import org.apfloat.ApfloatMath;
+import org.apfloat.Apint;
 
 /**
  * Double exponential quadrature in arbitrary precision: tanh-sinh on a finite interval, exp-sinh
@@ -59,19 +63,59 @@ public final class ApfloatDoubleExponential
     // A finite end must carry this many digits more than the precision: the estimates are compared three digits past it, and the samples next to the end round at the end's last digit
     private static final long END_GUARD_DIGITS = 5;
 
+    // sinh(t) from the exponential of a t next to zero loses the digits in front of it: the smallest t is 2^-MAX_LEVELS
+    private static final long NODE_GUARD_DIGITS = 5;
+
+    // The range of the integration variable t is [-8, 8]
+    private static final Apint MAX_T = new Apint(8);
+
+    // The part of an abscissa and its weight which doesn't depend on the interval, the same for t and -t up to signs. With t >= 0 and u = Pi/2 sinh(t)
+    private static final class Node
+    {
+        // Pi/2 cosh(t), the derivative of u
+        final Apfloat du;
+        // E^(2u) on a finite interval, otherwise E^u
+        final Apfloat e;
+
+        Node(Apfloat du, Apfloat e)
+        {
+            this.du = du;
+            this.e = e;
+        }
+    }
+
     private final Sampler f;
+    private final Apfloat a;
+    private final Apfloat b;
     private final long precision;
     private final long workPrecision;
     private final Apfloat halfPi;
     private final Apfloat epsilon;
+    // On a finite interval b - a, otherwise null
+    private final Apfloat length;
+    // The smallest distance of an abscissa to a finite end which is not zero
+    private final Apfloat minDistance;
 
-    private ApfloatDoubleExponential(Sampler f, long precision)
+    private ApfloatDoubleExponential(Sampler f, Apfloat a, Apfloat b, long precision)
     {
         this.f = f;
+        this.a = a;
+        this.b = b;
         this.precision = precision;
         this.workPrecision = precision + 15;
-        this.halfPi = ApfloatMath.pi(this.workPrecision).divide(new Apfloat(2, this.workPrecision));
-        this.epsilon = ApfloatMath.pow(new Apfloat(10, this.workPrecision), -(precision + 3));
+        this.halfPi = ApfloatMath.pi(this.workPrecision + NODE_GUARD_DIGITS).divide(TWO);
+        this.epsilon = powerOf10(-(precision + 3));
+        this.length = (a != null && b != null ? b.subtract(a) : null);
+        this.minDistance = (this.length != null ? this.length.multiply(powerOf10(-2 * this.workPrecision)) :
+                            a != null ? ApfloatMath.abs(a).multiply(powerOf10(-this.workPrecision)) :
+                            b != null ? ApfloatMath.abs(b).multiply(powerOf10(-this.workPrecision)) : null);
+    }
+
+    private static final Apint TWO = new Apint(2);
+
+    private Apfloat powerOf10(long exponent)
+    {
+        return ApfloatMath.scale(new Apfloat(1, this.workPrecision), exponent);
     }
 
     /**
@@ -93,7 +137,11 @@ public final class ApfloatDoubleExponential
     {
         checkEnd(a, precision);
         checkEnd(b, precision);
-        return new ApfloatDoubleExponential(f, precision).integrate(a, b);
+        if (a != null && b != null && a.compareTo(b) > 0)
+        {
+            return new ApfloatDoubleExponential(f, b, a, precision).integrate().negate();
+        }
+        return new ApfloatDoubleExponential(f, a, b, precision).integrate();
     }
 
     private static void checkEnd(Apfloat end, long precision)
@@ -104,7 +152,7 @@ public final class ApfloatDoubleExponential
         }
     }
 
-    private Apcomplex integrate(Apfloat a, Apfloat b)
+    private Apcomplex integrate()
         throws Failure
     {
         Apcomplex previous = null;
@@ -115,8 +163,9 @@ public final class ApfloatDoubleExponential
             // The new abscissas are the odd multiples of h; level 0 takes every integer
             int step = (level == 0 ? 1 : 2),
                 start = (level == 0 ? 0 : 1);
-            sum = sum.add(sweep(a, b, h, start, step, 1));
-            sum = sum.add(sweep(a, b, h, Math.max(start, 1), step, -1));
+            List<Node> nodes = new ArrayList<>();
+            sum = sum.add(sweep(nodes, h, start, step, 1));
+            sum = sum.add(sweep(nodes, h, Math.max(start, 1), step, -1));
             Apcomplex estimate = sum.multiply(h);
             if (previous != null)
             {
@@ -129,13 +178,13 @@ public final class ApfloatDoubleExponential
                 }
             }
             previous = estimate;
-            h = h.divide(new Apfloat(2, this.workPrecision));
+            h = h.divide(TWO);
         }
         throw new Failure("no convergence");
     }
 
-    // The weighted samples at t = sign*k*h, k = start, start+step, ..., until they are negligible
-    private Apcomplex sweep(Apfloat a, Apfloat b, Apfloat h, int start, int step, int sign)
+    // The weighted samples at t = sign*k*h, k = start, start+step, ..., until they are negligible; nodes[k/step] is the node of k*h, if a sweep of this level has reached it
+    private Apcomplex sweep(List<Node> nodes, Apfloat h, int start, int step, int sign)
         throws Failure
     {
         Apcomplex sum = Apcomplex.ZERO;
@@ -147,8 +196,8 @@ public final class ApfloatDoubleExponential
         for (int k = start; ; k += step)
         {
             ApfloatHelperShim.checkInterrupted();
-            Apfloat t = h.multiply(new Apfloat(sign * (long) k, this.workPrecision));
-            if (ApfloatMath.abs(t).compareTo(new Apfloat(8, this.workPrecision)) > 0)
+            Apfloat t = h.multiply(new Apint(k));
+            if (t.compareTo(MAX_T) > 0)
             {
                 if (growing)
                 {
@@ -157,7 +206,12 @@ public final class ApfloatDoubleExponential
                 }
                 return sum;
             }
-            Apcomplex term = weightedSample(a, b, t);
+            if (nodes.size() <= k / step)
+            {
+                // the first sweep of level 0 starts at 0, all the others at the first node which is missing or behind the ones there are
+                nodes.add(node(t));
+            }
+            Apcomplex term = weightedSample(nodes.get(k / step), sign);
             if (term == null)
             {
                 // The abscissa merged with an end of the interval
@@ -194,45 +248,52 @@ public final class ApfloatDoubleExponential
         return this.workPrecision + Math.max(0L, end.scale() - distance.scale());
     }
 
-    // w(t)*f(x(t)), or null if x(t) can't be told apart from a finite end
-    private Apcomplex weightedSample(Apfloat a, Apfloat b, Apfloat t)
+    private Node node(Apfloat t)
+    {
+        long digits = this.workPrecision + NODE_GUARD_DIGITS;
+        // The exponential of 0 is an exact one, and a quotient of exact numbers may have infinitely many digits
+        Apfloat e = ApfloatFastExpLog.exp(t, digits).precision(digits),
+                inverse = Apfloat.ONE.divide(e),
+                u = this.halfPi.multiply(e.subtract(inverse)).divide(TWO),
+                du = this.halfPi.multiply(e.add(inverse)).divide(TWO);
+        return new Node(du, ApfloatFastExpLog.exp(this.length != null ? u.multiply(TWO) : u, digits).precision(digits));
+    }
+
+    // w(t)*f(x(t)) for the node of |t| and the sign of t, or null if x(t) can't be told apart from a finite end
+    private Apcomplex weightedSample(Node node, int sign)
         throws Failure
     {
-        Apfloat two = new Apfloat(2, this.workPrecision),
-                u = this.halfPi.multiply(ApfloatMath.sinh(t)),
-                du = this.halfPi.multiply(ApfloatMath.cosh(t)),
+        Apfloat a = this.a,
+                b = this.b,
                 x,
                 weight;
         long digits = this.workPrecision;
-        if (a != null && b != null)
+        if (this.length != null)
         {
-            // x = (a+b)/2 + (b-a)/2*tanh(u), the distance to the nearer end is (b-a)/(1+E^(2|u|))
-            Apfloat half = b.subtract(a).divide(two),
-                    e = ApfloatMath.exp(ApfloatMath.abs(u).multiply(two)),
-                    distance = b.subtract(a).divide(Apfloat.ONE.add(e));
-            if (distance.signum() == 0 ||
-                distance.compareTo(ApfloatMath.abs(b.subtract(a)).multiply(ApfloatMath.pow(new Apfloat(10, this.workPrecision), -2 * this.workPrecision))) < 0)
+            // x = (a+b)/2 + (b-a)/2*tanh(u), the distance to the nearer end is (b-a)/(1+E^(2|u|)), the weight is (b-a)/2*u'/cosh(u)^2
+            Apfloat onePlusE = Apfloat.ONE.add(node.e),
+                    distance = this.length.divide(onePlusE);
+            Apfloat end = (sign > 0 ? b : a);
+            if (distance.signum() == 0 || end.signum() != 0 && distance.compareTo(this.minDistance) < 0)
             {
+                // Next to zero an abscissa has all its digits at any distance, and a strong singularity needs those which are very close
                 return null;
             }
-            Apfloat nearEnd = (u.signum() >= 0 ? b : a);
-            digits = guardedDigits(nearEnd, distance);
-            x = (u.signum() >= 0 ? b.precision(digits).subtract(distance) : a.precision(digits).add(distance));
+            digits = guardedDigits(end, distance);
+            x = (sign > 0 ? end.precision(digits).subtract(distance) : end.precision(digits).add(distance));
             if (x.compareTo(a) <= 0 || x.compareTo(b) >= 0)
             {
                 // The abscissa rounded onto an end, where the integrand may be singular
                 return null;
             }
-            Apfloat cosh = ApfloatMath.cosh(u);
-            weight = half.multiply(du).divide(cosh.multiply(cosh));
+            weight = distance.multiply(TWO).multiply(node.du).multiply(node.e).divide(onePlusE);
         }
         else if (a != null || b != null)
         {
             // x = a + E^u or x = b - E^u
-            Apfloat e = ApfloatMath.exp(u),
+            Apfloat e = (sign > 0 ? node.e : Apfloat.ONE.divide(node.e)),
                     end = (a != null ? a : b);
-            if (end.signum() != 0 &&
-                e.compareTo(ApfloatMath.abs(end).multiply(ApfloatMath.pow(new Apfloat(10, this.workPrecision), -this.workPrecision))) < 0)
+            if (e.compareTo(this.minDistance) < 0)
             {
                 // The abscissa merged with the finite end
                 return null;
@@ -243,13 +304,15 @@ public final class ApfloatDoubleExponential
             {
                 return null;
             }
-            weight = du.multiply(e);
+            weight = node.du.multiply(e);
         }
         else
         {
             // x = Sinh(u)
-            x = ApfloatMath.sinh(u);
-            weight = du.multiply(ApfloatMath.cosh(u));
+            Apfloat inverse = Apfloat.ONE.divide(node.e);
+            x = node.e.subtract(inverse).divide(TWO);
+            x = (sign > 0 ? x : x.negate());
+            weight = node.du.multiply(node.e.add(inverse)).divide(TWO);
         }
         if (weight.signum() == 0)
         {

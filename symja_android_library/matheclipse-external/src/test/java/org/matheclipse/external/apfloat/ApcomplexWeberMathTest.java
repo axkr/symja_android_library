@@ -61,4 +61,13 @@ public class ApcomplexWeberMathTest
         // the terms of the expansion grow before they reach the precision
         org.junit.jupiter.api.Assertions.assertThrows(ArithmeticException.class, () -> ApcomplexAsymptoticMath.weberELargeArgument(q(1, 2), q(30, 1)));
     }
+
+    @Test
+    public void testExpansionFirst()
+    {
+        assertClose("E(7/2, 1800)", new Apfloat("-0.002601274004041904698009073978555857232977633295"),
+                    ApcomplexWeberMath.weberE(q(7, 2), q(1800, 1)), PRECISION - 1);
+        assertClose("E(1/3, -900)", new Apfloat("0.02570724921233908767169473086665127638915506049"),
+                    ApcomplexWeberMath.weberE(q(1, 3), q(-900, 1)), PRECISION - 1);
+    }
 }

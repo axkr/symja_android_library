@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatInterruptedException;
 import org.apfloat.Apint;
 import org.apfloat.Aprational;
 import org.junit.jupiter.api.Test;
@@ -122,7 +123,6 @@ public class ApcomplexZetaMathTest
     }
 
     @Test
-    @Tag("slow")
     public void testLerchPhiOfSquares()
     {
         // the terms with a negative k + a are real, where those of lerchPhi() are complex
@@ -174,7 +174,6 @@ public class ApcomplexZetaMathTest
     }
 
     @Test
-    @Tag("slow")
     public void testZetaDerivative()
     {
         assertClose("zeta'(2)", new Apfloat("-0.937548254315843753702574094567864977897860289"),
@@ -203,5 +202,103 @@ public class ApcomplexZetaMathTest
         assertClose("Phi(-1, 2, 5/2)", new Apfloat("0.108306821153320504662858504173980887541041942"), ApcomplexZetaMath.lerchPhi(q(-1, 1), q(2, 1), q(5, 2)), PRECISION - 2);
         assertClose("Phi(99/100, 2, 5/2)", new Apfloat("0.458211381536511712892976540077370388899395877"), ApcomplexZetaMath.lerchPhi(q(99, 100), q(2, 1), q(5, 2)), PRECISION - 2);
         assertThrows(ArithmeticException.class, () -> ApcomplexZetaMath.lerchPhi(q(1, 1), q(2, 1), q(5, 2)));
+    }
+
+    @Test
+    public void testZetaDerivativeNextToZero()
+    {
+        // the reflection formula loses the digits of 1/s here
+        assertClose("zeta'(1e-25)", new Apfloat("-0.918938533204672741780329937041263230719883"),
+                    ApcomplexZetaMath.zetaDerivative(new Apfloat("1e-25", 30)), 28);
+    }
+
+    @Test
+    public void testHigherZetaDerivatives()
+    {
+        // the derivative is much smaller than the function
+        assertClose("zeta^(20)(40)", new Apfloat("5.96626777363598452544521992498575993468494e-16"),
+                    ApcomplexZetaMath.zetaDerivative(20, q(40, 1)), PRECISION - 2);
+        assertClose("zeta^(5)(1000)", new Apfloat("-1.49324696679106572850042724633979851710622e-302"),
+                    ApcomplexZetaMath.zetaDerivative(5, q(1000, 1)), PRECISION - 2);
+        assertClose("zeta^(30)(1/2+60i)", c("-27903841808.6797219361286516329720748647224", "41140854152.7851501839906117468699169283611"),
+                    ApcomplexZetaMath.zetaDerivative(30, c("0.5", "60").precision(PRECISION)), PRECISION - 2);
+        assertClose("zeta^(12)(-5/2+4i)", c("0.0259457960897161581053118814994708219072232", "0.191174111343438682183045643037032310329428"),
+                    ApcomplexZetaMath.zetaDerivative(12, c("-2.5", "4").precision(PRECISION)), PRECISION - 2);
+    }
+
+    @Test
+    public void testPrimeZeta()
+    {
+        assertClose("P(1+1e-18)", new Apfloat("41.1308132218389322368053432085780700453175"),
+                    ApcomplexZetaMath.primeZeta(new Apfloat("1.000000000000000001", 40)), 20);
+        assertClose("P(20000)", new Apfloat("2.51238805769874458518013504213361006033363e-6021"),
+                    ApcomplexZetaMath.primeZeta(q(20000, 1)), PRECISION - 2);
+    }
+
+    @Test
+    public void testRiemannSiegelThetaOfSmallArgument()
+    {
+        Apfloat theta = ApcomplexZetaMath.riemannSiegelTheta(new Apfloat("1e-40", PRECISION));
+        assertClose("theta(1e-40)", new Apfloat("-2.68609170961283279111647874872487114450727e-40"), theta, PRECISION - 2);
+        assertTrue(theta.precision() >= PRECISION - 2, "digits of theta(1e-40): " + theta.precision());
+    }
+
+    @Test
+    public void testStieltjesGammaOfHighIndex()
+    {
+        assertClose("gamma(50)", new Apfloat("126.823602651322716596725253648657555538484"),
+                    ApcomplexZetaMath.stieltjesGamma(50, q(1, 1)), PRECISION - 2);
+        assertClose("gamma(3, 1/7)", new Apfloat("-51.5810779798357942575309501970202240388437"),
+                    ApcomplexZetaMath.stieltjesGamma(3, q(1, 7)), PRECISION - 2);
+    }
+
+    @Test
+    public void testLerchPhiWithCancellation()
+    {
+        // the terms (-9/10)^k (k + 3/2)^12 are much larger than the sum
+        assertClose("Phi(-9/10, -12, 3/2)", new Apfloat("-347.744299871433433835210307311959122982728"),
+                    ApcomplexZetaMath.lerchPhi(q(-9, 10), q(-12, 1), q(3, 2)), PRECISION - 2);
+        // three terms, and two sums to the powers of 3
+        assertClose("Phi((-3), -2, -61/2), squares", new Apfloat("244.09375"),
+                    ApcomplexZetaMath.lerchPhiOfSquares(q(-3, 1), q(-2, 1), q(-61, 2)), PRECISION - 2);
+    }
+
+    @Test
+    public void testLerchPhiOfComplexShift()
+    {
+        // on the cut the value is the limit from below, for a shift at both sides of the real axis:
+        // the angle of -a log(z) is the sum of the angles of the two factors, which can leave (-pi, pi]
+        assertClose("Phi(2, 23/10, 1-2i)", c("0.0798674566317060759576852148732752724928", "0.0953047093929033534838967196707670402642"),
+                    ApcomplexZetaMath.lerchPhi(q(2, 1), q(23, 10), c("1", "-2").precision(PRECISION)), PRECISION - 2);
+        assertClose("Phi(2, 23/10, 1+2i)", c("-1.563842236006433025365951310051575662633", "-0.402061065466317540260377434694332526853"),
+                    ApcomplexZetaMath.lerchPhi(q(2, 1), q(23, 10), c("1", "2").precision(PRECISION)), PRECISION - 2);
+    }
+
+    @Test
+    public void testHurwitzZetaOfLargeNegativeShift()
+    {
+        assertClose("zeta(5/2, -41/2)", c("6.24711063456881148528999055736586760935713", "-6.24018553443633196761370192338896885095073"),
+                    ApcomplexZetaMath.hurwitzZeta(q(5, 2), q(-41, 2)), PRECISION - 2);
+    }
+
+    @Test
+    public void testPolylogOfOtherRadix()
+    {
+        assertClose("Li(3, 5)", c("4.80534410296559047335545852397367906149", "-4.06881863619625864550808108921726442748"),
+                    ApcomplexZetaMath.polylogOfLargeArgument(3, new Apfloat("101", 100, 2)).toRadix(10), 27);
+    }
+
+    @Test
+    public void testInterrupted()
+    {
+        Thread.currentThread().interrupt();
+        try
+        {
+            assertThrows(ApfloatInterruptedException.class, () -> ApcomplexZetaMath.stieltjesGamma(20, q(1, 1)));
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
     }
 }

@@ -848,6 +848,12 @@ public class SpecialFunctionsNumericTest extends ExprEvaluatorTestCase {
         "4.63404");
     check("N(RiemannSiegelZ(200001/2),30)", //
         "4.63404259499813240205870441043");
+    check("RiemannSiegelZ(0)", //
+        "Zeta(1/2)");
+    check("N(RiemannSiegelZ(0),30)", //
+        "-1.46035450880958681288949915252");
+    check("RiemannSiegelZ(0.0)", //
+        "-1.46035");
     check("RiemannSiegelZ(t)", //
         "RiemannSiegelZ(t)");
   }
@@ -1574,5 +1580,16 @@ public class SpecialFunctionsNumericTest extends ExprEvaluatorTestCase {
         "2.27332");
     check("{Hypergeometric0F1(1.5,-3000.0),Hypergeometric0F1(1.5,-2000.0)}", //
         "{0.0036491,0.0111324}");
+  }
+
+  @Test
+  public void testEllipticThetaNextToTheUnitCircle() {
+    // the nome is on the unit circle, but for the rounding of its parts
+    check("EllipticTheta(4,0.3,E^(Pi*I*2/7))", //
+        "EllipticTheta(4,0.3,0.62349+I*0.781831)");
+    check("EllipticTheta(3,0.4,E^(Pi*I*1/3))", //
+        "EllipticTheta(3,0.4,0.5+I*0.866025)");
+    check("EllipticTheta(3,0.0,0.99999999999)", //
+        "560499.1");
   }
 }

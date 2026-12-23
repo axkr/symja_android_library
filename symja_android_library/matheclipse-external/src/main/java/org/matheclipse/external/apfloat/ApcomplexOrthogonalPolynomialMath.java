@@ -1,5 +1,9 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+
+import java.util.function.LongFunction;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -7,6 +11,7 @@ import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.Apint;
 import org.apfloat.Aprational;
+import org.apfloat.LossOfPrecisionException;
 
 /**
  * Orthogonal polynomials of an integer degree with {@link Apcomplex} arguments, evaluated with the
@@ -15,7 +20,10 @@ import org.apfloat.Aprational;
  * The explicit sums and the hypergeometric series of these polynomials have alternating terms
  * which are much larger than the result for a large degree: <i>P<sub>1000</sub>(3/10)</i> is about
  * 0.03 while its terms reach 10<sup>450</sup>. The recurrence relation takes <i>n</i> steps
- * without such a cancellation and loses only a few digits, which the guard digits cover.
+ * without such a cancellation and loses only a few digits, which the guard digits cover. Next to
+ * a zero of the polynomial the last value is much smaller than the one before, and for parameters
+ * at which the recurrence relation is not known to be stable two evaluations must agree: the
+ * recurrence is run again with the digits which are missing.
  */
 
 public class ApcomplexOrthogonalPolynomialMath
@@ -23,8 +31,80 @@ public class ApcomplexOrthogonalPolynomialMath
     // digits more than asked for, in addition to the digits of the degree
     private static final long GUARD_DIGITS = 10;
 
+    // The most digits which are added for a value next to a zero or an unstable recurrence
+    private static final long MAX_EXTRA_DIGITS = 5000;
+
+    // A value which is exactly zero with this many extra digits is taken for zero
+    private static final long ZERO_EXTRA_DIGITS = 500;
+
     private ApcomplexOrthogonalPolynomialMath()
     {
+    }
+
+    // A value which is calculated with a recurrence relation, and the digits which its last step has cancelled
+    private static final class Value
+    {
+        final Apcomplex value;
+        final long lostDigits;
+
+        // The last two values of the recurrence
+        Value(Apcomplex previous, Apcomplex current)
+        {
+            this(current, isZero(previous) || isZero(current) ? 0 : previous.scale() - current.scale());
+        }
+
+        private Value(Apcomplex value, long lostDigits)
+        {
+            this.value = value;
+            this.lostDigits = lostDigits;
+        }
+
+        // The factor has the working precision
+        Value multiply(Apcomplex factor)
+        {
+            return new Value(this.value.multiply(factor), this.lostDigits);
+        }
+    }
+
+    // The value of the function of the working precision, which is increased until the value has the precision. For a recurrence which is not stable two values must agree
+    private static Apcomplex evaluate(long degree, long precision, boolean stable, LongFunction<Value> function)
+        throws ApfloatRuntimeException
+    {
+        long guardDigits = GUARD_DIGITS + Long.toString(degree).length(),
+             extraDigits = guardDigits;
+        Apcomplex previous = null;
+        while (extraDigits <= MAX_EXTRA_DIGITS)
+        {
+            Value value = function.apply(precision + extraDigits);
+            if (isZero(value.value))
+            {
+                // All the digits have cancelled, or the value is zero
+                if (extraDigits > ZERO_EXTRA_DIGITS)
+                {
+                    return value.value;
+                }
+                previous = null;
+                extraDigits *= 2;
+            }
+            else if (!stable)
+            {
+                if (previous != null && GuardDigitsHelper.agree(previous, value.value, precision))
+                {
+                    return value.value.precision(precision);
+                }
+                previous = value.value;
+                extraDigits *= 2;
+            }
+            else if (value.lostDigits <= extraDigits - guardDigits + GUARD_DIGITS / 3)
+            {
+                return value.value.precision(precision);
+            }
+            else
+            {
+                extraDigits = guardDigits + value.lostDigits;
+            }
+        }
+        throw new LossOfPrecisionException("Complete loss of accurate digits");
     }
 
     /**
@@ -47,17 +127,30 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             throw new ArithmeticException("Negative degree");
         }
-        long work = workingPrecision(n, precision);
-        Apcomplex l = λ.precision(work);
-        Apcomplex x = z.precision(work);
+        if (n == 0)
+        {
+            return one();
+        }
+        if (isZero(λ) || isZero(z) && (n & 1) == 1)
+        {
+            return Apcomplex.ZERO;
+        }
+        return evaluate(n, precision, λ.imag().signum() == 0 && λ.real().signum() > 0, work -> gegenbauerRecurrence(n, λ, z, work));
+    }
+
+    private static Value gegenbauerRecurrence(long n, Apcomplex λ, Apcomplex z, long work)
+    {
         Apcomplex previous = one();
         if (n == 0)
         {
-            return previous;
+            return new Value(previous, previous);
         }
+        Apcomplex l = λ.precision(work);
+        Apcomplex x = z.precision(work);
         Apcomplex current = l.multiply(x).multiply(new Apint(2));
         for (long k = 2; k <= n; k++)
         {
+            checkInterrupted(k);
             // k*C(k) == 2*(k+λ-1)*z*C(k-1) - (k+2*λ-2)*C(k-2)
             Apcomplex a = l.add(new Apint(k - 1)).multiply(x).multiply(new Apint(2));
             Apcomplex b = l.multiply(new Apint(2)).add(new Apint(k - 2));
@@ -65,10 +158,9 @@ public class ApcomplexOrthogonalPolynomialMath
             previous = current;
             // apfloat counts the digits cancelled in the subtraction as lost, though the
             // recurrence is stable: keep the working precision
-            next = next.precision(work);
-            current = next;
+            current = next.precision(work);
         }
-        return current.precision(precision);
+        return new Value(previous, current);
     }
 
     /**
@@ -86,23 +178,43 @@ public class ApcomplexOrthogonalPolynomialMath
         throws ApfloatRuntimeException
     {
         long degree = Math.abs(n);
-        long work = workingPrecision(degree, precision);
-        Apcomplex x = z.precision(work);
-        Apcomplex previous = one();
         if (degree == 0)
         {
-            return previous;
+            return one();
         }
-        Apcomplex current = x;
-        Apint two = new Apint(2);
-        for (long k = 1; k < degree; k++)
+        if (isZero(z) && (degree & 1) == 1)
         {
-            // T(k+1) == 2*z*T(k) - T(k-1)
-            Apcomplex next = two.multiply(x).multiply(current).subtract(previous).precision(work);
-            previous = current;
-            current = next;
+            return Apcomplex.ZERO;
         }
-        return current.precision(precision);
+        return evaluate(degree, precision, true, work -> chebyshevDoubling(degree, z, work + Long.toString(degree).length()));
+    }
+
+    // T(2k) == 2*T(k)^2 - 1 and T(2k+1) == 2*T(k)*T(k+1) - z take a step for each bit of the degree. An error grows with the square of the degree
+    private static Value chebyshevDoubling(long degree, Apcomplex z, long work)
+    {
+        Apint one = one();
+        Apint two = new Apint(2);
+        Apcomplex x = z.precision(work);
+        // T(k) and T(k+1) for the leading bits k of the degree
+        Apcomplex t0 = one;
+        Apcomplex t1 = x;
+        for (int bit = 63 - Long.numberOfLeadingZeros(degree); bit >= 0; bit--)
+        {
+            // apfloat counts the digits cancelled in the subtraction as lost, though they are not more than the ones the error bound allows for
+            Apcomplex odd = two.multiply(t0).multiply(t1).subtract(x).precision(work);
+            if (((degree >>> bit) & 1) == 0)
+            {
+                t0 = two.multiply(t0).multiply(t0).subtract(one).precision(work);
+                t1 = odd;
+            }
+            else
+            {
+                t1 = two.multiply(t1).multiply(t1).subtract(one).precision(work);
+                t0 = odd;
+            }
+        }
+        // The error is relative to 1, as T(n)^2 + (1-z^2)*U(n-1)^2 == 1
+        return new Value(one, t0);
     }
 
     /**
@@ -126,36 +238,48 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             throw new ArithmeticException("Negative degree");
         }
+        if (n == 0)
+        {
+            return one();
+        }
+        return evaluate(n, precision, isAboveMinusOne(a) && isAboveMinusOne(b), work -> jacobiRecurrence(n, a, b, z, work));
+    }
+
+    // Is a real and greater than -1? The polynomials are orthogonal then, and the recurrence relation is stable
+    private static boolean isAboveMinusOne(Apcomplex a)
+    {
+        return a.imag().signum() == 0 && a.real().compareTo(new Apint(-1)) > 0;
+    }
+
+    private static Value jacobiRecurrence(long n, Apcomplex a, Apcomplex b, Apcomplex z, long work)
+    {
         long ℓ = negativeInteger(a);
         if (0 < ℓ && ℓ <= n)
         {
             // P(n,-l,b,z) == Binomial(n+b,l)/Binomial(n,l)*((z-1)/2)^l*P(n-l,l,b,z): the recurrence
             // relation meets a zero coefficient for a+b a negative integer
-            long work = workingPrecision(n, precision);
-            Apcomplex x = z.precision(work);
-            Apcomplex factor = ApcomplexMath.pow(x.subtract(one()).divide(new Apint(2)), ℓ);
+            Apcomplex factor = ApcomplexMath.pow(z.subtract(one()).precision(work).divide(new Apint(2)), ℓ);
             for (long i = 0; i < ℓ; i++)
             {
                 factor = factor.multiply(b.precision(work).add(new Apint(n - i))).divide(new Apint(n - i));
             }
-            return factor.multiply(jacobiP(n - ℓ, new Apint(ℓ), b, x, work)).precision(precision);
+            return jacobiRecurrence(n - ℓ, new Apint(ℓ), b, z, work).multiply(factor);
         }
-        if (0 < negativeInteger(b) && negativeInteger(b) <= n)
+        long m = negativeInteger(b);
+        if (0 < m && m <= n)
         {
             // P(n,a,b,z) == (-1)^n*P(n,b,a,-z)
-            Apcomplex result = jacobiP(n, b, a, z.negate(), precision);
-            return ((n & 1) == 1 ? result.negate() : result);
+            return jacobiRecurrence(n, b, a, z.negate(), work).multiply(new Apint((n & 1) == 1 ? -1 : 1));
         }
-        long work = workingPrecision(n, precision);
+        Apcomplex previous = one();
+        if (n == 0)
+        {
+            return new Value(previous, previous);
+        }
         Apcomplex x = z.precision(work);
         Apcomplex α = a.precision(work);
         Apcomplex β = b.precision(work);
         Apcomplex αβ = α.add(β);
-        Apcomplex previous = one();
-        if (n == 0)
-        {
-            return previous;
-        }
         Apint two = new Apint(2);
         // P(1) == (a+1) + (a+b+2)*(z-1)/2
         Apcomplex current = α.add(one()).add(αβ.add(two).multiply(x.subtract(one())).divide(two));
@@ -164,6 +288,7 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             // 2k(k+a+b)(2k+a+b-2)*P(k) ==
             // (2k+a+b-1)*((2k+a+b)(2k+a+b-2)*z + a^2-b^2)*P(k-1) - 2(k+a-1)(k+b-1)(2k+a+b)*P(k-2)
+            checkInterrupted(k);
             Apcomplex c = αβ.add(new Apint(2 * k));
             Apcomplex cMinus2 = c.subtract(two);
             Apcomplex denominator = new Apint(2 * k).multiply(αβ.add(new Apint(k))).multiply(cMinus2);
@@ -177,10 +302,9 @@ public class ApcomplexOrthogonalPolynomialMath
             previous = current;
             // apfloat counts the digits cancelled in the subtraction as lost, though the
             // recurrence is stable: keep the working precision
-            next = next.precision(work);
-            current = next;
+            current = next.precision(work);
         }
-        return current.precision(precision);
+        return new Value(previous, current);
     }
 
     /**
@@ -198,14 +322,15 @@ public class ApcomplexOrthogonalPolynomialMath
         throws ApfloatRuntimeException
     {
         long degree = (n < 0 ? -n - 1 : n);
-        long work = workingPrecision(degree, precision);
-        Apcomplex x = z.precision(work);
-        Apcomplex previous = one();
         if (degree == 0)
         {
-            return previous;
+            return one();
         }
-        return legendreRecurrence(degree, x, previous, x, work).precision(precision);
+        if (isZero(z) && (degree & 1) == 1)
+        {
+            return Apcomplex.ZERO;
+        }
+        return evaluate(degree, precision, true, work -> legendreRecurrence(degree, z.precision(work), one(), z.precision(work), work));
     }
 
     /**
@@ -214,19 +339,20 @@ public class ApcomplexOrthogonalPolynomialMath
      * which <i>P<sub>n</sub></i> and <i>Q<sub>n</sub></i> share.
      */
 
-    private static Apcomplex legendreRecurrence(long n, Apcomplex x, Apcomplex f0, Apcomplex f1, long work)
+    private static Value legendreRecurrence(long n, Apcomplex x, Apcomplex f0, Apcomplex f1, long work)
     {
         Apcomplex previous = f0;
         Apcomplex current = f1;
         for (long k = 1; k < n; k++)
         {
+            checkInterrupted(k);
             Apcomplex next = new Apint(2 * k + 1).multiply(x).multiply(current).subtract(new Apint(k).multiply(previous)).divide(new Apint(k + 1));
             previous = current;
             // apfloat counts the digits cancelled in the subtraction as lost, though the
             // recurrence is stable: keep the working precision
             current = next.precision(work);
         }
-        return current;
+        return new Value(previous, current);
     }
 
     /**
@@ -257,24 +383,18 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             return Apcomplex.ZERO;
         }
-        long work = workingPrecision(degree, precision);
-        Apcomplex x = z.precision(work);
-        Apcomplex derivative = gegenbauerC(degree - order, new Aprational(new Apint(2 * order + 1), new Apint(2)), x, work).multiply(doubleFactorial(2 * order - 1));
-        Apcomplex result = typeFactor(type, order, x, work).multiply(derivative);
-        if ((order & 1) == 1)
+        // P^-m = (-1)^m (n-m)!/(n+m)! P^m for the types 1 and 2, and without the (-1)^m for type 3, whose factor already changes its sign with m
+        boolean negate = (order & 1) == 1 && !(m < 0 && type != 3);
+        Aprational λ = new Aprational(new Apint(2 * order + 1), new Apint(2));
+        return evaluate(degree, precision, true, work ->
         {
-            result = result.negate();
-        }
-        if (m < 0)
-        {
-            // P^-m = (-1)^m (n-m)!/(n+m)! P^m for the types 1 and 2, and without the (-1)^m for type 3, whose factor already changes its sign with m
-            result = result.multiply(factorialRatio(degree - order, degree + order));
-            if ((order & 1) == 1 && type != 3)
+            Apcomplex factor = typeFactor(type, order, z, work).multiply(doubleFactorial(2 * order - 1, work));
+            if (m < 0)
             {
-                result = result.negate();
+                factor = factor.multiply(factorialRatio(degree - order, degree + order, work));
             }
-        }
-        return result.precision(precision);
+            return gegenbauerRecurrence(degree - order, λ, z, work).multiply(negate ? factor.negate() : factor);
+        });
     }
 
     /**
@@ -285,7 +405,7 @@ public class ApcomplexOrthogonalPolynomialMath
      *
      * The forward recurrence is stable for <i>z</i> on the cut <i>(-1, 1)</i>; away from it <i>Q<sub>n</sub></i>
      * is the minimal solution, smaller than <i>P<sub>n</sub></i> by about |<i>z</i> + &radic;(<i>z</i><sup>2</sup> - 1)|<sup>2<i>n</i></sup>,
-     * and the recurrence is run with that many more digits.
+     * and the recurrence is run with that many more digits, and the ones which the difference of the two logarithms cancels.
      *
      * @param n The degree.
      * @param type The type 2 or 3.
@@ -304,15 +424,20 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             throw new ArithmeticException("Negative degree");
         }
-        long work = workingPrecision(n, precision) + minimalSolutionDigits(n, z);
+        long minimalSolutionDigits = minimalSolutionDigits(n, z);
+        return evaluate(n, precision, true, digits -> legendreQRecurrence(n, type, z, digits + minimalSolutionDigits));
+    }
+
+    private static Value legendreQRecurrence(long n, int type, Apcomplex z, long work)
+    {
         Apcomplex x = z.precision(work);
-        Apcomplex logTerm = ApcomplexMath.log(one().add(x)).subtract(ApcomplexMath.log(type == 3 ? x.subtract(one()) : one().subtract(x)));
+        Apcomplex logTerm = ApcomplexMath.log(one().add(z).precision(work)).subtract(ApcomplexMath.log((type == 3 ? z.subtract(one()) : one().subtract(z)).precision(work)));
         Apcomplex previous = logTerm.divide(new Apint(2));
         if (n == 0)
         {
-            return previous.precision(precision);
+            return new Value(previous, previous);
         }
-        return legendreRecurrence(n, x, previous, x.multiply(previous).subtract(one()), work).precision(precision);
+        return legendreRecurrence(n, x, previous, x.multiply(previous).subtract(one()).precision(work), work);
     }
 
     /**
@@ -337,29 +462,34 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             return Apcomplex.ZERO;
         }
-        long work = workingPrecision(degree, precision);
-        Apcomplex t = θ.precision(work);
-        Apcomplex p = φ.precision(work);
         // P_l^m(cos θ) with the factor sin(θ)^m, the analytic function of θ; the type 1 factor (1 - cos^2 θ)^(m/2) is |sin θ|^m for a real θ
-        // and changes the sign for θ outside of [0, π]
+        // and changes the sign for θ outside of [0, π].
+        // The factors (-1)^m (l-m)!/(l+m)! of P_l^-m and Sqrt((l+m)!/(l-m)!) of the norm leave the value of the order |m| without its (-1)^m
         long order = Math.abs(m);
-        Apcomplex legendre = gegenbauerC(degree - order, new Aprational(new Apint(2 * order + 1), new Apint(2)), ApcomplexMath.cos(t), work)
-                             .multiply(doubleFactorial(2 * order - 1)).multiply(ApcomplexMath.pow(ApcomplexMath.sin(t), order));
-        if ((order & 1) == 1)
+        Aprational λ = new Aprational(new Apint(2 * order + 1), new Apint(2));
+        return evaluate(degree, precision, true, work ->
         {
-            legendre = legendre.negate();
-        }
-        if (m < 0)
-        {
-            legendre = legendre.multiply(factorialRatio(degree - order, degree + order));
-            if ((order & 1) == 1)
+            Apcomplex t = θ.precision(work);
+            Apfloat norm = factorialRatio(degree - order, degree + order, work).multiply(new Apint(2 * degree + 1)).divide(ApfloatMath.pi(work).multiply(new Apint(4)));
+            Apcomplex phase = ApcomplexMath.exp(Apcomplex.I.multiply(new Apint(m)).multiply(φ.precision(work))),
+                      factor = ApfloatMath.sqrt(norm).multiply(doubleFactorial(2 * order - 1, work)).multiply(phase);
+            if (order > 0)
             {
-                legendre = legendre.negate();
+                factor = factor.multiply(ApcomplexMath.pow(sin(θ, work), order));
             }
+            return gegenbauerRecurrence(degree - order, λ, ApcomplexMath.cos(t), work).multiply(m > 0 && (order & 1) == 1 ? factor.negate() : factor);
+        });
+    }
+
+    // sin(z) with the precision, also next to a multiple of π
+    private static Apcomplex sin(Apcomplex z, long precision)
+    {
+        Apcomplex result = ApcomplexMath.sin(z.precision(precision));
+        if (!isZero(z) && result.precision() < precision)
+        {
+            result = ApcomplexMath.sin(z.precision(2 * precision - result.precision() + 5));
         }
-        Apfloat norm = factorialRatio(degree - m, degree + m).multiply(new Apint(2 * degree + 1)).precision(work).divide(ApfloatMath.pi(work).multiply(new Apint(4)));
-        Apcomplex phase = ApcomplexMath.exp(Apcomplex.I.multiply(new Apint(m)).multiply(p));
-        return ApfloatMath.sqrt(norm).multiply(legendre).multiply(phase).precision(precision);
+        return result;
     }
 
     /**
@@ -389,15 +519,18 @@ public class ApcomplexOrthogonalPolynomialMath
             return Apcomplex.ZERO;
         }
         long k = (n - m) / 2;
-        long work = workingPrecision(n, precision);
-        Apcomplex x = r.precision(work);
-        Apcomplex argument = one().subtract(x.multiply(x).multiply(new Apint(2)));
-        Apcomplex result = jacobiP(k, new Apint(m), Apcomplex.ZERO, argument, work).multiply(ApcomplexMath.pow(x, m));
-        if ((k & 1) == 1)
+        if (isZero(r))
         {
-            result = result.negate();
+            // The constant term, (-1)^k for m = 0
+            return (m > 0 ? Apcomplex.ZERO : new Apint((k & 1) == 1 ? -1 : 1));
         }
-        return result.precision(precision);
+        return evaluate(n, precision, true, work ->
+        {
+            Apcomplex x = r.precision(work);
+            Apcomplex argument = one().subtract(x.multiply(x).multiply(new Apint(2)));
+            Apcomplex factor = (m == 0 ? one() : ApcomplexMath.pow(x, m));
+            return jacobiRecurrence(k, new Apint(m), Apcomplex.ZERO, argument, work).multiply((k & 1) == 1 ? factor.negate() : factor);
+        });
     }
 
     // l for a parameter -l which is a negative integer, otherwise 0
@@ -410,13 +543,17 @@ public class ApcomplexOrthogonalPolynomialMath
         return -a.real().longValue();
     }
 
-    private static long workingPrecision(long degree, long precision)
+    // An interrupted recurrence stops at the next check
+    private static void checkInterrupted(long k)
     {
-        return precision + GUARD_DIGITS + Long.toString(degree).length();
+        if ((k & 0xFF) == 0)
+        {
+            ApfloatHelperShim.checkInterrupted();
+        }
     }
 
     // The digits which the forward recurrence loses to the minimal solution Q_n: the dominant solution P_n grows like |ζ|^n
-    // and Q_n falls like |ζ|^-n, with ζ = z + sqrt(z^2 - 1) taken outside of the unit circle; 0 on the cut (-1, 1), where |ζ| = 1
+    // and Q_n falls like |ζ|^-(n+1), from the difference of two logarithms which is Q_0, with ζ = z + sqrt(z^2 - 1) taken outside of the unit circle; 0 on the cut (-1, 1), where |ζ| = 1
     private static long minimalSolutionDigits(long n, Apcomplex z)
     {
         double re = z.real().doubleValue(),
@@ -431,9 +568,9 @@ public class ApcomplexOrthogonalPolynomialMath
                size = Math.max(Math.hypot(re + sr, im + si), Math.hypot(re - sr, im - si));
         if (!(size > 1.0) || !Double.isFinite(size))
         {
-            return (Double.isFinite(size) ? 0 : (long) Math.ceil(2.0 * n * Math.log10(Math.max(Math.abs(re), Math.abs(im)) * 2.0)));
+            return (Double.isFinite(size) ? 0 : (long) Math.ceil((2.0 * n + 2.0) * Math.log10(Math.max(Math.abs(re), Math.abs(im)) * 2.0)));
         }
-        return (long) Math.ceil(2.0 * n * Math.log10(size));
+        return (long) Math.ceil((2.0 * n + 2.0) * Math.log10(size));
     }
 
     private static Apint one()
@@ -451,42 +588,41 @@ public class ApcomplexOrthogonalPolynomialMath
         {
             return one();
         }
-        Apcomplex x = z.precision(precision);
+        // 1 - z and 1 + z have all their digits next to z = 1 and z = -1
+        Apcomplex onePlusZ = one().add(z).precision(precision),
+                  oneMinusZ = one().subtract(z).precision(precision);
         switch (type)
         {
             case 2:
-                return ApcomplexMath.pow(ApcomplexMath.sqrt(one().add(x)).multiply(ApcomplexMath.sqrt(one().subtract(x))), m);
+                return ApcomplexMath.pow(ApcomplexMath.sqrt(onePlusZ).multiply(ApcomplexMath.sqrt(oneMinusZ)), m);
             case 3:
-                return ApcomplexMath.pow(one().subtract(x), m).multiply(ApcomplexMath.pow(ApcomplexMath.sqrt(one().add(x)).divide(ApcomplexMath.sqrt(x.subtract(one()))), m));
+                return ApcomplexMath.pow(oneMinusZ, m).multiply(ApcomplexMath.pow(ApcomplexMath.sqrt(onePlusZ).divide(ApcomplexMath.sqrt(oneMinusZ.negate())), m));
             default:
-                return ApcomplexMath.pow(ApcomplexMath.sqrt(one().subtract(x.multiply(x))), m);
+                return ApcomplexMath.pow(ApcomplexMath.sqrt(onePlusZ.multiply(oneMinusZ)), m);
         }
     }
 
-    // (2m-1)!! == 1*3*5*...*(2m-1), 1 for m == 0
-    private static Apint doubleFactorial(long n)
+    // (2m-1)!! == 1*3*5*...*(2m-1) for n == 2m-1, 1 for m == 0, with the precision
+    private static Apfloat doubleFactorial(long n, long precision)
     {
-        Apint result = one();
+        Apfloat result = new Apfloat(1, precision);
         for (long k = 3; k <= n; k += 2)
         {
+            checkInterrupted(k / 2);
             result = result.multiply(new Apint(k));
         }
         return result;
     }
 
-    // a!/b! for 0 <= a, 0 <= b
-    private static Aprational factorialRatio(long a, long b)
+    // a!/b! for 0 <= a <= b, with the precision
+    private static Apfloat factorialRatio(long a, long b, long precision)
     {
-        Apint numerator = one();
-        Apint denominator = one();
-        for (long k = b + 1; k <= a; k++)
-        {
-            numerator = numerator.multiply(new Apint(k));
-        }
+        Apfloat denominator = new Apfloat(1, precision);
         for (long k = a + 1; k <= b; k++)
         {
+            checkInterrupted(k);
             denominator = denominator.multiply(new Apint(k));
         }
-        return new Aprational(numerator, denominator);
+        return new Apint(1).divide(denominator);
     }
 }

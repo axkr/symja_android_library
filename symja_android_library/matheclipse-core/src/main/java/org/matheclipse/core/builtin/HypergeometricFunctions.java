@@ -14,9 +14,7 @@ import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
-import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
-import org.apfloat.FixedPrecisionApcomplexHelper;
 import org.apfloat.Aprational;
 import org.apfloat.NumericComputationException;
 import org.hipparchus.complex.Complex;
@@ -34,7 +32,6 @@ import org.matheclipse.core.eval.exception.ThrowException;
 import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
-import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.AbstractIntegerSym;
 import org.matheclipse.core.expression.ApcomplexNum;
 import org.matheclipse.core.expression.ApfloatNum;
@@ -2414,96 +2411,20 @@ public class HypergeometricFunctions {
       return F.complexNum(real, HypergeometricFunctions.roundToDouble(numerator[1], norm));
     }
 
-    /** The most digits beyond the working precision spent on the cancellation of a sum. */
-    private static final long MAX_GUARD_DIGITS = 20000L;
-
     /**
-     * The terminating series of {@link #inexactTerminating} with arbitrary precision arguments,
-     * summed with Horner's scheme in floating point: exact fractions with denominators of
-     * <code>10^precision</code> grow by that many digits with every term. The working precision is
-     * the precision of the result, plus the digits of the largest term which the sum cancels, plus
-     * guard digits; the size of the sum is not known before it is summed, so a sum smaller than
-     * assumed is summed once more.
+     * The terminating series of {@link #inexactTerminating} with arbitrary precision arguments.
      *
-     * @param re the real parts of the numerators of <code>a, b, c, z</code>
-     * @param im the imaginary parts of the numerators
-     * @param den the denominators
-     * @param m the degree of the series
      * @return {@link F#NIL} if a pole of the terms comes before the end or the cancellation needs
-     *         more than {@link #MAX_GUARD_DIGITS} digits
+     *         too many digits
      */
     private static @AllowNIL IExpr arbitraryTerminating(BigInteger[] re, BigInteger[] im,
         BigInteger[] den, int m, boolean complex, EvalEngine engine) {
-      // a pole of c+k before the end
-      if (im[2].signum() == 0) {
-        BigInteger[] qr = re[2].negate().divideAndRemainder(den[2]);
-        if (qr[1].signum() == 0 && qr[0].signum() >= 0
-            && qr[0].compareTo(BigInteger.valueOf(m)) < 0) {
-          return F.NIL;
-        }
-      }
-      final long precision = EvalEngine.getApfloat().precision();
-      // log10 of the largest term, at low precision
-      Apcomplex[] low = ApfloatNumbers.gaussianRationals(re, im, den, 20L);
-      double logTerm = 0.0;
-      double logMax = 0.0;
-      for (int k = 0; k < m; k++) {
-        if ((k & 63) == 0) {
-          engine.checkTimeLimit();
-        }
-        Apint kk = new Apint(k);
-        logTerm += ApfloatNumbers.log10Abs(low[0].add(kk))
-            + ApfloatNumbers.log10Abs(low[1].add(kk)) + ApfloatNumbers.log10Abs(low[3])
-            - ApfloatNumbers.log10Abs(low[2].add(kk)) - Math.log10(k + 1.0);
-        if (Double.isNaN(logTerm) || logTerm == Double.NEGATIVE_INFINITY) {
-          break;
-        }
-        logMax = Math.max(logMax, logTerm);
-      }
-      // first assume a sum of size 1
-      double logSum = 0.0;
-      long working = 0L;
-      Apcomplex sum = null;
-      for (int pass = 0; pass < 3; pass++) {
-        double cancelled = Math.max(0.0, logMax - logSum);
-        if (cancelled > MAX_GUARD_DIGITS) {
-          return F.NIL;
-        }
-        long needed = precision + (long) Math.ceil(cancelled) + 10L;
-        if (sum != null && needed <= working) {
-          break;
-        }
-        working = needed;
-        sum = horner(ApfloatNumbers.gaussianRationals(re, im, den, working), m, working, engine);
-        logSum =
-            sum.equals(Apcomplex.ZERO) ? Double.NEGATIVE_INFINITY : ApfloatNumbers.log10Abs(sum);
-      }
-      if (logSum == Double.NEGATIVE_INFINITY) {
-        // cancelled to the last digit of the largest working precision
+      Apcomplex sum = ApcomplexHypergeometricMath.terminating2F1(re, im, den, m,
+          EvalEngine.getApfloat().precision(), engine::checkTimeLimit);
+      if (sum == null) {
         return F.NIL;
       }
-      Apfloat real = sum.real().precision(precision);
-      if (!complex) {
-        return F.num(real);
-      }
-      return F.complexNum(real, sum.imag().precision(precision));
-    }
-
-    /** <code>Hypergeometric2F1(a, b, c, z)</code> of degree <code>m</code> by Horner's scheme. */
-    private static Apcomplex horner(Apcomplex[] x, int m, long precision, EvalEngine engine) {
-      FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(precision);
-      Apcomplex one = new Apfloat(1L, precision);
-      Apcomplex v = one;
-      for (int k = m - 1; k >= 0; k--) {
-        if ((k & 63) == 0) {
-          engine.checkTimeLimit();
-        }
-        Apint kk = new Apint(k);
-        Apcomplex numerator = h.multiply(h.multiply(h.add(x[0], kk), h.add(x[1], kk)), x[3]);
-        Apcomplex denominator = h.multiply(h.add(x[2], kk), new Apint(k + 1L));
-        v = h.add(one, h.multiply(h.divide(numerator, denominator), v));
-      }
-      return v;
+      return complex ? F.complexNum(sum) : F.num(sum.real());
     }
 
     /** The product of the Gaussian integers <code>x[0]+I*x[1]</code> and <code>y[0]+I*y[1]</code>. */

@@ -1,5 +1,8 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isNonPositiveInteger;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -113,6 +116,7 @@ public class ApcomplexHypercombMath
         Apcomplex perturbedReference = null;
         while (true)
         {
+            ApfloatHelperShim.checkInterrupted();
             workingPrecision += 3;
             if (workingPrecision - precision > MAX_EXTRA_PRECISION + 2 * precision)
             {
@@ -237,18 +241,6 @@ public class ApcomplexHypercombMath
             return x;
         }
         return ApfloatMath.roundToPrecision(x, precision, java.math.RoundingMode.HALF_EVEN);
-    }
-
-    // Is the value exactly a non-positive integer?
-    static boolean isNonPositiveInteger(Apcomplex x)
-    {
-        return x.imag().signum() == 0 && x.real().signum() <= 0 && x.real().isInteger();
-    }
-
-    // Is the value exactly zero?
-    static boolean isZero(Apcomplex x)
-    {
-        return x.real().signum() == 0 && x.imag().signum() == 0;
     }
 
     // The value of one term

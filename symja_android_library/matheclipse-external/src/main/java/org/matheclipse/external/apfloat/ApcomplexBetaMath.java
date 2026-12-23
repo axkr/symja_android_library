@@ -1,5 +1,7 @@
 package org.matheclipse.external.apfloat;
 
+import java.util.function.LongFunction;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -51,6 +53,7 @@ public class ApcomplexBetaMath
         Apcomplex previous = null;
         for (long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION; extraPrecision <= 32 * ApfloatHelperShim.EXTRA_PRECISION; extraPrecision *= 2)
         {
+            ApfloatHelperShim.checkInterrupted();
             long workingPrecision = ApfloatHelperShim.extendPrecision(precision, extraPrecision);
             Apcomplex result;
             try
@@ -99,6 +102,22 @@ public class ApcomplexBetaMath
     public static Apfloat betaRegularized(Apfloat x, Apfloat a, Apfloat b, long precision)
         throws ApfloatRuntimeException
     {
+        Apfloat[] values = betaRegularized(x, a, b, precision, p -> logBeta(a, b, p));
+        return (values == null ? null : values[0]);
+    }
+
+    // log(B(a, b)) with the precision of the logarithms of the gamma functions
+    static Apfloat logBeta(Apfloat a, Apfloat b, long precision)
+    {
+        FixedPrecisionApfloatHelper w = new FixedPrecisionApfloatHelper(precision);
+        return w.subtract(w.add(w.logGamma(a), w.logGamma(b)), w.logGamma(w.add(a, b)));
+    }
+
+    // { I_x(a, b), x^a (1 - x)^b / B(a, b) } or null, where the second one is x (1 - x) times the derivative of the first one;
+    // the function gives log(B(a, b)), calculated with at least as many digits as its argument
+    static Apfloat[] betaRegularized(Apfloat x, Apfloat a, Apfloat b, long precision, LongFunction<Apfloat> logBeta)
+        throws ApfloatRuntimeException
+    {
         int radix = x.radix();
         Apint one = ApfloatHelperShim.ONES[radix];
         if (x.signum() <= 0 || x.compareTo(one) >= 0 || a.signum() <= 0 || b.signum() <= 0)
@@ -127,14 +146,13 @@ public class ApcomplexBetaMath
         {
             return null;
         }
-        Apfloat logBeta = w.subtract(w.add(w.logGamma(p), w.logGamma(q)), w.logGamma(w.add(p, q)));
-        Apfloat logFactor = w.subtract(w.add(w.multiply(p, w.log(y)), w.multiply(q, w.log(w.subtract(one, y)))), logBeta);
-        Apfloat value = w.divide(w.multiply(w.exp(logFactor), fraction), p);
+        Apfloat factor = w.exp(w.subtract(w.add(w.multiply(p, w.log(y)), w.multiply(q, w.log(w.subtract(one, y)))), logBeta.apply(working))),
+                value = w.divide(w.multiply(factor, fraction), p);
         if (complement)
         {
             value = w.subtract(one, value);
         }
-        return value.precision(Math.min(precision, value.precision()));
+        return new Apfloat[] { ApfloatHelperShim.limitPrecision(value, precision), ApfloatHelperShim.limitPrecision(factor, precision) };
     }
 
     // Beyond this many digits in front of the decimal point of its logarithm a value is out of range
@@ -170,10 +188,7 @@ public class ApcomplexBetaMath
         long maxTerms = 10 * working + 20 * (long) Math.pow(10.0, Math.min(Math.max(largestScale, 0), 24) / 2.0) + 1000;
         for (long m = 1; m <= maxTerms; m++)
         {
-            if (Thread.currentThread().isInterrupted())
-            {
-                return null;
-            }
+            ApfloatHelperShim.checkInterrupted();
             Apint mm = new Apint(m, radix),
                   m2 = new Apint(2 * m, radix);
             Apfloat am2 = w.add(a, m2);

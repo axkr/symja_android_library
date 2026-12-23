@@ -71,13 +71,7 @@ public class ApfloatNum implements INum {
   public static final Apint TWO = new Apint(2);
 
   public static Apfloat apfloatRint(Apfloat fApfloat) {
-    if (fApfloat.scale() > 0) {
-      return ApfloatMath.roundToPrecision(fApfloat, fApfloat.scale(), Config.ROUNDING_MODE);
-    }
-    if (ApfloatMath.abs(fApfloat).compareTo(new Apfloat("0.5")) <= 0) {
-      return Apfloat.ZERO;
-    }
-    return ApfloatMath.copySign(Apfloat.ONE, fApfloat);
+    return ApfloatRounding.roundToInteger(fApfloat, Config.ROUNDING_MODE);
   }
 
   public static String fullFormString(Apfloat apfloat) {

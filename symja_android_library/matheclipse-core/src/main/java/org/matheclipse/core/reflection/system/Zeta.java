@@ -7,7 +7,6 @@ import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.interfaces.INumber;
 import org.apfloat.ApfloatRuntimeException;
 import org.matheclipse.core.basic.Config;
-import org.matheclipse.external.apfloat.ZetaWorkaround;
 import org.matheclipse.core.interfaces.Attribute;
 import static org.matheclipse.core.expression.F.BernoulliB;
 import static org.matheclipse.core.expression.F.C1;
@@ -69,30 +68,14 @@ public class Zeta extends AbstractArg12 {
   private static final int MAX_REDUCED_INTEGER = 1000;
 
   /**
-   * <code>Zeta(s)</code> for an <code>s</code> next to the pole at <code>1</code>. The value is
-   * <code>1/(s-1)+EulerGamma+...</code>, so it has only as many digits as <code>s-1</code> has,
-   * which are fewer than those of <code>s</code> by the number of zeros after the <code>1</code>.
-   * A number of fixed precision would show the missing digits filled up with noise:
-   * <code>N(Zeta(1+10^-10),30)</code> was wrong from the 21st digit on. The argument is taken as
-   * the decimal number it shows, and the digits which are lost are added to it first.
+   * <code>Zeta(s)</code> for an <code>s</code> next to the pole at <code>1</code>, where
+   * <code>s-1</code> has fewer digits than <code>s</code>: <code>N(Zeta(1+10^-10),30)</code> needs
+   * them added.
    *
-   * @param s the argument
-   * @param precision the precision of the result
    * @return <code>null</code> if <code>s</code> is not near to the pole
    */
   private static Apcomplex zetaNearPole(Apcomplex s, long precision) {
-    Apcomplex distance = s.subtract(Apcomplex.ONE);
-    if (distance.real().signum() == 0 && distance.imag().signum() == 0) {
-      return null;
-    }
-    long lostDigits = 1 - distance.scale();
-    if (lostDigits <= 1 || lostDigits > Config.MAX_PRECISION_APFLOAT) {
-      return null;
-    }
-    long workingPrecision = precision + lostDigits + 5;
-    Apcomplex extended =
-        new Apcomplex(s.real().precision(workingPrecision), s.imag().precision(workingPrecision));
-    return ZetaWorkaround.zeta(extended);
+    return ApcomplexZetaMath.zetaNearPole(s, precision, Config.MAX_PRECISION_APFLOAT);
   }
 
   @Override

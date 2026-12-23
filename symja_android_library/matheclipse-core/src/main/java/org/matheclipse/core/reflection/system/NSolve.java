@@ -37,6 +37,7 @@ import org.matheclipse.core.reduce.SparseRealRoots;
 import org.matheclipse.core.reflection.system.Solve.SolveData;
 import org.matheclipse.core.eval.util.DataPrecision;
 import org.matheclipse.core.eval.util.SolveUtils;
+import org.matheclipse.external.apfloat.ApcomplexPolynomialRoots;
 import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApfloatPolynomials;
 
@@ -811,9 +812,6 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
   /** The time limit of the refinement of the roots of an exact polynomial in milliseconds. */
   private static final long REFINEMENT_MILLIS = 5000;
 
-  /** The most steps of the simultaneous iteration in {@link #ROOT_PRECISION} digits. */
-  private static final int MAX_ABERTH_ITERATIONS = 1000;
-
   /**
    * A polynomial in one variable with rational coefficients can be ill-conditioned, like
    * <code>Product(x-k, {k,1,20})</code> expanded: its machine roots are then off in many digits,
@@ -968,104 +966,8 @@ public class NSolve extends AbstractFunctionOptionEvaluator {
     // converge: the machine roots are kept
     final Apcomplex[] start = z;
     return TimeLimits.call(engine,
-        () -> aberthRoots(a, start, a.length - 1, h, fromStart, engine), REFINEMENT_MILLIS,
-        () -> null);
-  }
-
-  /**
-   * All roots of the polynomial with the coefficients <code>a</code> by the simultaneous iteration
-   * of Aberth and Ehrlich. The start values are the approximations <code>start</code>, each moved
-   * in another direction so that a pair of complex roots can split from two real approximations;
-   * if the iteration doesn't converge from them, or there are none, it starts on a circle around
-   * all roots.
-   *
-   * @param fromStart receives at index 0 whether the roots come from the start values in their
-   *        order
-   * @return <code>null</code> if the iteration doesn't converge to half of the working precision
-   */
-  private static Apcomplex[] aberthRoots(Apcomplex[] a, Apcomplex[] start, int degree,
-      FixedPrecisionApfloatHelper h, boolean[] fromStart, EvalEngine engine) {
-    Apcomplex[] z = new Apcomplex[degree];
-    for (int i = 0; start != null && i < degree; i++) {
-      // a different direction for every start value, so that equal approximations of a cluster
-      // move apart
-      double shift = 1.0e-3 * Math.max(1.0, h.abs(start[i]).doubleValue());
-      double angle = 2.0 * Math.PI * i / degree + 0.4;
-      z[i] = h.add(start[i], new Apcomplex(new Apfloat(shift * Math.cos(angle), ROOT_PRECISION),
-          new Apfloat(shift * Math.sin(angle), ROOT_PRECISION)));
-    }
-    if (start != null) {
-      Apcomplex[] roots = aberthIteration(a, z, h, engine);
-      if (roots != null) {
-        fromStart[0] = true;
-        return roots;
-      }
-    }
-    // start on a circle which encloses all roots instead
-    double radius = 1.0e-3;
-    final double leading = h.abs(a[degree]).doubleValue();
-    for (int k = 0; k < degree; k++) {
-      radius = Math.max(radius,
-          2.0 * Math.pow(h.abs(a[k]).doubleValue() / leading, 1.0 / (degree - k)));
-    }
-    for (int i = 0; i < degree; i++) {
-      double angle = 2.0 * Math.PI * i / degree + 0.4;
-      z[i] = new Apcomplex(new Apfloat(radius * Math.cos(angle), ROOT_PRECISION),
-          new Apfloat(radius * Math.sin(angle), ROOT_PRECISION));
-    }
-    return aberthIteration(a, z, h, engine);
-  }
-
-  /**
-   * The simultaneous iteration of Aberth and Ehrlich from the start values <code>z</code>, which
-   * it overwrites.
-   *
-   * @return the roots, or <code>null</code> if the iteration doesn't converge
-   */
-  private static Apcomplex[] aberthIteration(Apcomplex[] a, Apcomplex[] z,
-      FixedPrecisionApfloatHelper h, EvalEngine engine) {
-    final int degree = z.length;
-    // half of the working digits: the rounding errors of an ill-conditioned polynomial's value
-    // keep the last steps from getting smaller, and machine numbers need far fewer digits
-    final double tolerance = Math.pow(10.0, -(ROOT_PRECISION / 2));
-    for (int iteration = 0; iteration < MAX_ABERTH_ITERATIONS; iteration++) {
-      engine.checkTimeLimit();
-      boolean converged = true;
-      for (int i = 0; i < degree; i++) {
-        Apcomplex[] value = ApfloatPolynomials.valueWithDerivative(a, z[i], h);
-        if (ApfloatNumbers.isZeroValue(value[0])) {
-          continue;
-        }
-        if (ApfloatNumbers.isZeroValue(value[1])) {
-          return null;
-        }
-        Apcomplex ratio = h.divide(value[0], value[1]);
-        Apcomplex sum = Apcomplex.ZERO;
-        for (int j = 0; j < degree; j++) {
-          if (j != i) {
-            Apcomplex difference = h.subtract(z[i], z[j]);
-            if (ApfloatNumbers.isZeroValue(difference)) {
-              return null;
-            }
-            sum = h.add(sum, h.divide(Apcomplex.ONE, difference));
-          }
-        }
-        Apcomplex denominator = h.subtract(Apcomplex.ONE, h.multiply(ratio, sum));
-        if (ApfloatNumbers.isZeroValue(denominator)) {
-          return null;
-        }
-        Apcomplex step = h.divide(ratio, denominator);
-        z[i] = h.subtract(z[i], step);
-        if (!(h.abs(step).doubleValue() <= tolerance
-            * Math.max(1.0, h.abs(z[i]).doubleValue()))) {
-          converged = false;
-        }
-      }
-      if (converged) {
-        return z;
-      }
-    }
-    return null;
+        () -> ApcomplexPolynomialRoots.roots(a, start, h, fromStart, engine::checkTimeLimit),
+        REFINEMENT_MILLIS, () -> null);
   }
 
   /** The number of start points per variable of {@link #multiStartRealRoots}. */

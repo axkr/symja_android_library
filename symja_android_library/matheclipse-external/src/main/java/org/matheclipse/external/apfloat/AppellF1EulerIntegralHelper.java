@@ -1,5 +1,7 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleFunction;
@@ -34,8 +36,8 @@ import org.apfloat.ApfloatRuntimeException;
 
 class AppellF1EulerIntegralHelper
 {
-    // Digits beyond the requested precision for the parameters
-    private static final long GUARD_DIGITS = 10;
+    // Digits beyond the requested precision for the parameters: as many as the quadrature carries, whose estimates don't settle on samples with fewer
+    private static final long GUARD_DIGITS = 20;
 
     // The step of the machine precision quadrature is halved at most this many times
     private static final int MACHINE_LEVELS = 8;
@@ -208,7 +210,7 @@ class AppellF1EulerIntegralHelper
         }
         try
         {
-            Apcomplex gammas = ApcomplexMath.gamma(c).divide(ApcomplexMath.gamma(a).multiply(ApcomplexMath.gamma(cMinusA)));
+            Apcomplex gammas = gamma(c, working).divide(gamma(a, working).multiply(gamma(cMinusA, working)));
             Apcomplex sum = (machine ? integral.machineSum(points) : null);
             if (sum != null)
             {
@@ -248,6 +250,12 @@ class AppellF1EulerIntegralHelper
         {
             throw new ArithmeticException("Euler integral of the Appell function doesn't converge");
         }
+    }
+
+    // The gamma function of a number which may be exact
+    private static Apcomplex gamma(Apcomplex z, long precision)
+    {
+        return ApcomplexMath.gamma(ApfloatHelperShim.limitPrecision(z, precision));
     }
 
     // The points 0, 1/z for a real argument z > 1, and 1 in increasing order, or null if the integral doesn't exist
@@ -306,7 +314,9 @@ class AppellF1EulerIntegralHelper
         boolean atZero = (near.t.signum() == 0),
                 atOne = (near.t.compareTo(this.one) == 0);
         Apfloat sign = (side > 0 ? this.one : this.one.negate());
-        ApfloatDoubleExponential.Sampler integrand = u ->
+        long working = this.one.precision();
+        // The product of the powers, whose arguments are computed from the distance u, times the factor; logU is null or the logarithm of u
+        Integrand integrand = (u, logU, factor) ->
         {
             try
             {
@@ -317,7 +327,12 @@ class AppellF1EulerIntegralHelper
                 // 1 - z t = -z (t - 1/z) next to t = 1/z
                 Apcomplex xBase = (near.x ? this.x.multiply(signedU).negate() : this.one.subtract(this.x.multiply(t))),
                           yBase = (near.y ? this.y.multiply(signedU).negate() : this.one.subtract(this.y.multiply(t)));
-                return pow(tBase, this.aMinus1).multiply(pow(oneMinusT, this.cMinusAMinus1)).multiply(pow(xBase, this.minusB1)).multiply(pow(yBase, this.minusB2));
+                Power product = new Power(factor, working);
+                product.multiply(tBase, atZero ? logU : null, this.aMinus1);
+                product.multiply(oneMinusT, atOne ? logU : null, this.cMinusAMinus1);
+                product.multiply(xBase, null, this.minusB1);
+                product.multiply(yBase, null, this.minusB2);
+                return product.value();
             }
             catch (ApfloatInterruptedException aie)
             {
@@ -334,16 +349,16 @@ class AppellF1EulerIntegralHelper
         Apfloat ePlus1 = near.exponent.real().add(this.one);
         if (ePlus1.compareTo(this.one) >= 0)
         {
-            return ApfloatDoubleExponential.integrate(integrand, this.zero, endWithDigits(length, digits), digits);
+            return ApfloatDoubleExponential.integrate(u -> integrand.value(u, null, this.one), this.zero, endWithDigits(length, digits), digits);
         }
         // u = s^k with k = 1/(e+1) turns u^e du into k s^0 ds: the quadrature can't sample close enough to the end to integrate a strong singularity u^e, -1 < e < 0
         Apfloat k = this.one.divide(ePlus1);
         ApfloatDoubleExponential.Sampler smooth = s ->
         {
-            Apfloat u = ApfloatMath.pow(s, k);
-            Apcomplex value = integrand.value(u);
+            Apfloat logU = k.multiply(ApfloatFastExpLog.log(s, working).real()),
+                    u = ApfloatFastExpLog.exp(logU, working);
             // du = k s^(k-1) ds = k u/s ds
-            return (value == null ? null : value.multiply(k.multiply(u).divide(s)));
+            return integrand.value(u, logU, k.multiply(u).divide(s));
         };
         return ApfloatDoubleExponential.integrate(smooth, this.zero, endWithDigits(ApfloatMath.pow(length, ePlus1), digits), digits);
     }
@@ -489,17 +504,48 @@ class AppellF1EulerIntegralHelper
         return null;
     }
 
-    private static boolean isZero(Apcomplex z)
+    @FunctionalInterface
+    private interface Integrand
     {
-        return z.real().signum() == 0 && z.imag().signum() == 0;
+        Apcomplex value(Apfloat u, Apfloat logU, Apcomplex factor);
     }
 
-    private static Apcomplex pow(Apcomplex z, Apcomplex w)
+    // A product of principal powers: the exponential of the sum of w log(z), so that it takes one exponential however many factors there are
+    private static final class Power
     {
-        if (isZero(w))
+        // An integer power up to this one is multiplied out
+        private static final int MAX_INTEGER_POWER = 100;
+
+        private long precision;
+        private Apcomplex factor;
+        private Apcomplex logarithm = Apcomplex.ZERO;
+
+        Power(Apcomplex factor, long precision)
         {
-            return Apcomplex.ONE;
+            this.factor = factor;
+            this.precision = precision;
         }
-        return ApcomplexMath.pow(z, w);
+
+        // logZ is log(z) if that is known, otherwise null
+        void multiply(Apcomplex z, Apcomplex logZ, Apcomplex w)
+        {
+            if (isZero(w))
+            {
+                return;
+            }
+            if (w.imag().signum() == 0 && w.real().isInteger() && Math.abs(w.real().doubleValue()) <= MAX_INTEGER_POWER)
+            {
+                this.factor = this.factor.multiply(ApcomplexMath.pow(z, w.real().longValue()));
+                return;
+            }
+            // A base which lost digits, 1 - x t for an x next to the interval, gives a power with as few digits
+            this.precision = Math.min(this.precision, z.precision());
+            this.logarithm = this.logarithm.add(w.multiply(logZ == null ? ApfloatFastExpLog.log(z, this.precision) : logZ));
+        }
+
+        Apcomplex value()
+        {
+            return (isZero(this.logarithm) ? this.factor : this.factor.multiply(ApfloatFastExpLog.exp(this.logarithm, this.precision)));
+        }
     }
 }

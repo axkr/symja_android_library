@@ -21,9 +21,7 @@ public final class ApfloatExceptions {
    * message.
    */
   public static boolean isDivisionByZero(RuntimeException ex) {
-    if (ex instanceof ApfloatArithmeticException) {
-      return "divide.byZero".equals(((ApfloatArithmeticException) ex).getLocalizationKey());
-    }
-    return "Division by zero".equals(ex.getMessage());
+    return ex instanceof ApfloatArithmeticException ? hasKey(ex, "divide.byZero")
+        : "Division by zero".equals(ex.getMessage());
   }
 }

@@ -1,5 +1,7 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isInteger;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -7,6 +9,7 @@ import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.Apint;
 import org.apfloat.FixedPrecisionApfloatHelper;
+import org.apfloat.InfiniteExpansionException;
 
 /**
  * Asymptotic expansions of special functions for {@link Apcomplex} arguments, for the
@@ -28,6 +31,9 @@ public class ApcomplexAsymptoticMath
 
     // The asymptotic series are summed to their smallest term, but at most to this many terms
     private static final int MAX_TERMS = 200;
+
+    // The digits which are added next to a zero of a Bessel function are at most this many times the ones asked for
+    private static final long MAX_BESSEL_CANCELLATION = 4;
 
     /**
      * Bessel functions <i>J</i><sub>&nu;</sub>(<i>z</i>) and <i>Y</i><sub>&nu;</sub>(<i>z</i>) for a large argument,
@@ -53,14 +59,34 @@ public class ApcomplexAsymptoticMath
     public static Apcomplex[] besselJY(Apcomplex ν, Apcomplex z)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        long precision = finitePrecision(ν, z);
+        return besselJY(ν, z, finitePrecision(ν, z));
+    }
+
+    // The two functions to a precision which can be lower than the one of the arguments
+    static Apcomplex[] besselJY(Apcomplex ν, Apcomplex z, long precision)
+    {
         if (z.real().signum() <= 0)
         {
             throw new ArithmeticException("Bessel expansion needs a positive real part of the argument");
         }
         requireLargeArgument(ν, z, "Bessel");
+        // Next to a zero of one of the functions the two terms of its sum cancel: then once more, with the digits which they cancel
+        for (long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION; extraPrecision <= MAX_BESSEL_CANCELLATION * (precision + ApfloatHelperShim.EXTRA_PRECISION);)
+        {
+            long[] loss = new long[1];
+            Apcomplex[] result = besselJY(ν, z, precision, precision + extraPrecision + Math.max(0, z.scale()), loss);
+            if (loss[0] <= extraPrecision - ApfloatHelperShim.EXTRA_PRECISION / 2)
+            {
+                return result;
+            }
+            extraPrecision = loss[0] + ApfloatHelperShim.EXTRA_PRECISION;
+        }
+        throw new ArithmeticException("Bessel expansion loses the precision to cancellation");
+    }
+
+    private static Apcomplex[] besselJY(Apcomplex ν, Apcomplex z, long precision, long workingPrecision, long[] loss)
+    {
         int radix = z.radix();
-        long workingPrecision = ApfloatHelperShim.extendPrecision(precision) + Math.max(0, z.scale());
         FixedPrecisionApfloatHelper h = new FixedPrecisionApfloatHelper(workingPrecision);
         Apint one = ApfloatHelperShim.ONES[radix],
               two = new Apint(2, radix),
@@ -74,8 +100,7 @@ public class ApcomplexAsymptoticMath
                 error = null;
         for (int k = 1; ; k++)
         {
-            Apint odd = new Apint(2L * k - 1, radix);
-            term = h.divide(h.multiply(term, h.subtract(μ, odd.multiply(odd))), h.multiply(z, eight.multiply(new Apint(k, radix))));
+            term = nextBesselTerm(h, term, μ, z, eight, k);
             Apfloat size = ApcomplexMath.abs(term);
             if (size.signum() == 0)
             {
@@ -83,7 +108,7 @@ public class ApcomplexAsymptoticMath
                 error = size;
                 break;
             }
-            if ((previous != null && size.compareTo(previous) > 0) || k > MAX_TERMS)
+            if ((previous != null && size.compareTo(previous) > 0) || k > 4 * workingPrecision)
             {
                 // An asymptotic series says nothing past its smallest term
                 error = previous;
@@ -106,18 +131,73 @@ public class ApcomplexAsymptoticMath
                 break;
             }
         }
-        if (error.signum() != 0 && error.scale() > -precision - 2)
-        {
-            throw new ArithmeticException("Bessel expansion doesn't reach the precision");
-        }
-        Apfloat π = h.pi(),
+        requireBesselPrecision(error, precision, 0);
+        Apfloat π = h.pi(radix),
                 quarter = h.divide(one, four);
         Apcomplex χ = h.subtract(z, h.multiply(h.add(h.divide(ν, two), quarter), π)),
                   cos = h.cos(χ),
                   sin = h.sin(χ),
+                  j = h.subtract(h.multiply(p, cos), h.multiply(q, sin)),
+                  y = h.add(h.multiply(p, sin), h.multiply(q, cos)),
                   factor = h.sqrt(h.divide(two, h.multiply(π, z)));
-        return new Apcomplex[] { ApfloatHelperShim.limitPrecision(h.multiply(factor, h.subtract(h.multiply(p, cos), h.multiply(q, sin))), precision),
-                                 ApfloatHelperShim.limitPrecision(h.multiply(factor, h.add(h.multiply(p, sin), h.multiply(q, cos))), precision) };
+        long scale = Math.max(cos.scale(), sin.scale());
+        loss[0] = (j.isZero() || y.isZero() ? workingPrecision : scale - Math.min(j.scale(), y.scale()));
+        requireBesselPrecision(error, precision, loss[0]);
+        return new Apcomplex[] { ApfloatHelperShim.limitPrecision(h.multiply(factor, j), precision),
+                                 ApfloatHelperShim.limitPrecision(h.multiply(factor, y), precision) };
+    }
+
+    private static void requireBesselPrecision(Apfloat error, long precision, long loss)
+    {
+        if (error.signum() != 0 && error.scale() > -precision - loss - 2)
+        {
+            throw new ArithmeticException("Bessel expansion doesn't reach the precision");
+        }
+    }
+
+    /*
+     * K(nu, z) = Sqrt(Pi/(2 z)) e^(-z) Sum((mu - 1^2) (mu - 3^2) ... (mu - (2k-1)^2) / (k! (8 z)^k), k >= 0) with
+     * mu = 4 nu^2, DLMF 10.40.2, for a large argument with a positive real part.
+     */
+    static Apcomplex besselK(Apcomplex ν, Apcomplex z, long precision)
+    {
+        requireLargeArgument(ν, z, "Bessel");
+        int radix = z.radix();
+        FixedPrecisionApfloatHelper h = helper(precision);
+        Apint one = ApfloatHelperShim.ONES[radix],
+              eight = new Apint(8, radix);
+        Apcomplex μ = h.multiply(h.multiply(ν, ν), new Apint(4, radix)),
+                  sum = one,
+                  term = one;
+        Apfloat previous = null;
+        for (int k = 1; ; k++)
+        {
+            term = nextBesselTerm(h, term, μ, z, eight, k);
+            Apfloat size = ApcomplexMath.abs(term);
+            if (previous != null && size.compareTo(previous) > 0)
+            {
+                throw new ArithmeticException("Bessel expansion doesn't reach the precision");
+            }
+            sum = h.add(sum, term);
+            previous = size;
+            if (size.signum() == 0 || size.scale() < -h.precision())
+            {
+                break;
+            }
+        }
+        if (sum.isZero() || sum.scale() < -ApfloatHelperShim.EXTRA_PRECISION / 2)
+        {
+            throw new ArithmeticException("Bessel expansion loses the precision to cancellation");
+        }
+        Apcomplex factor = h.multiply(h.sqrt(h.divide(h.pi(radix), h.multiply(z, new Apint(2, radix)))), h.exp(z.negate()));
+        return ApfloatHelperShim.limitPrecision(h.multiply(factor, sum), precision);
+    }
+
+    // The term k of Hankel's expansions from the one before it
+    private static Apcomplex nextBesselTerm(FixedPrecisionApfloatHelper h, Apcomplex term, Apcomplex μ, Apcomplex z, Apint eight, int k)
+    {
+        Apint odd = new Apint(2L * k - 1, z.radix());
+        return h.divide(h.multiply(term, h.subtract(μ, odd.multiply(odd))), h.multiply(z, eight.multiply(new Apint(k, z.radix()))));
     }
 
     /**
@@ -132,7 +212,7 @@ public class ApcomplexAsymptoticMath
      * @throws ArithmeticException If the expansion doesn't reach the precision for these arguments.
      *
      * @see <a href="https://dlmf.nist.gov/11.6#E1">DLMF 11.6.1</a>, the expansion of <b>H</b> - <i>Y</i> which is summed here
-     * @see <a href="https://functions.wolfram.com/Bessel-TypeFunctions/StruveH/26/01/02/">The hypergeometric representation</a>, which mpmath and apfloat sum for any argument
+     * @see <a href="https://functions.wolfram.com/Bessel-TypeFunctions/StruveH/26/01/02/">The hypergeometric representation</a>, which serves for any argument
      */
 
     public static Apcomplex struveH(Apcomplex ν, Apcomplex z)
@@ -175,7 +255,7 @@ public class ApcomplexAsymptoticMath
      * @throws ArithmeticException If the expansion doesn't reach the precision for these arguments.
      *
      * @see <a href="https://dlmf.nist.gov/11.6#E2">DLMF 11.6.2</a>, the expansion of <b>L</b> - <i>I</i> which is summed here
-     * @see <a href="https://functions.wolfram.com/Bessel-TypeFunctions/StruveL/26/01/02/">The hypergeometric representation</a>, which mpmath and apfloat sum for any argument
+     * @see <a href="https://functions.wolfram.com/Bessel-TypeFunctions/StruveL/26/01/02/">The hypergeometric representation</a>, which serves for any argument
      */
 
     public static Apcomplex struveL(Apcomplex ν, Apcomplex z)
@@ -219,7 +299,7 @@ public class ApcomplexAsymptoticMath
             step = step.negate();
         }
         // k = 0: Gamma(1/2) / Gamma(nu + 1/2) (z/2)^(nu-1)
-        Apcomplex term = h.multiply(h.divide(h.sqrt(h.pi()), h.gamma(νPlusHalf)),
+        Apcomplex term = h.multiply(h.divide(h.sqrt(h.pi(z.radix())), h.gamma(νPlusHalf)),
                                     h.exp(h.multiply(h.subtract(ν, one), h.log(halfZ)))),
                   sum = ApfloatHelperShim.ZEROS[radix];
         Apfloat previous = null,
@@ -243,8 +323,8 @@ public class ApcomplexAsymptoticMath
             Apint kInt = new Apint(k, radix);
             term = h.multiply(h.multiply(h.multiply(term, h.add(kInt, half)), h.subtract(h.subtract(ν, half), kInt)), step);
         }
-        error[0] = h.divide(smallest, h.pi());
-        return h.divide(sum, h.pi());
+        error[0] = h.divide(smallest, h.pi(z.radix()));
+        return h.divide(sum, h.pi(z.radix()));
     }
 
     /**
@@ -275,7 +355,7 @@ public class ApcomplexAsymptoticMath
              precision = Math.min(fractionPrecision, z.precision());
         if (precision == Apfloat.INFINITE)
         {
-            throw new org.apfloat.InfiniteExpansionException("Cannot calculate Anger function to infinite precision", "angerJ.infinitePrecision");
+            throw new InfiniteExpansionException("Cannot calculate Anger function to infinite precision", "angerJ.infinitePrecision");
         }
         if (precision <= 0)
         {
@@ -297,7 +377,7 @@ public class ApcomplexAsymptoticMath
         Apfloat[] error = new Apfloat[2];
         Apcomplex forward = angerEndpointSum(ν, νModTwo, z, h, error, 0),
                   backward = angerEndpointSum(ν.negate(), νModTwo.negate(), z.negate(), h, error, 1);
-        Apfloat twoPi = h.multiply(h.pi(), new Apint(2, z.radix()));
+        Apfloat twoPi = h.multiply(h.pi(z.radix()), new Apint(2, z.radix()));
         Apcomplex result = h.divide(h.add(forward, backward), twoPi);
         return accept(result, h.divide(h.add(error[0], error[1]), twoPi), precision, "Anger");
     }
@@ -309,7 +389,7 @@ public class ApcomplexAsymptoticMath
             maxTerms = 24;
         Apint one = ApfloatHelperShim.ONES[radix];
         Apcomplex i = new Apcomplex(ApfloatHelperShim.ZEROS[radix], one),
-                  expIPiν = h.exp(h.multiply(h.multiply(i, h.pi()), νModTwo)),
+                  expIPiν = h.exp(h.multiply(h.multiply(i, h.pi(z.radix())), νModTwo)),
                   iν = h.multiply(i, ν),
                   sum = ApfloatHelperShim.ZEROS[radix],
                   power = one;
@@ -397,12 +477,19 @@ public class ApcomplexAsymptoticMath
             throw new ArithmeticException("Hermite expansion needs a positive real part of the argument");
         }
         FixedPrecisionApfloatHelper h = helper(precision);
-        int radix = z.radix();
+        Apfloat[] smallest = new Apfloat[1];
+        Apcomplex sum = hermiteSum(ν, h.divide(ApfloatHelperShim.ONES[z.radix()], h.multiply(z, z)).negate(), h, smallest),
+                  power = h.exp(h.multiply(ν, h.log(h.multiply(new Apint(2, z.radix()), z))));
+        return accept(h.multiply(power, sum), h.multiply(ApcomplexMath.abs(power), smallest[0]), precision, "Hermite");
+    }
+
+    // Sum((-nu/2)_k ((1-nu)/2)_k / k! x^k), summed to its smallest term, whose size goes to error[0]
+    private static Apcomplex hermiteSum(Apcomplex ν, Apcomplex argument, FixedPrecisionApfloatHelper h, Apfloat[] error)
+    {
+        int radix = argument.radix();
         Apint one = ApfloatHelperShim.ONES[radix],
               two = new Apint(2, radix);
-        // -1/z^2, the variable of the series
-        Apcomplex argument = h.divide(one, h.multiply(z, z)).negate(),
-                  a = h.divide(ν, two).negate(),
+        Apcomplex a = h.divide(ν, two).negate(),
                   b = h.divide(h.subtract(one, ν), two),
                   sum = one,
                   term = one;
@@ -426,13 +513,152 @@ public class ApcomplexAsymptoticMath
                 break;
             }
         }
-        Apcomplex power = h.exp(h.multiply(ν, h.log(h.multiply(two, z))));
-        return accept(h.multiply(power, sum), h.multiply(ApcomplexMath.abs(power), smallest), precision, "Hermite");
+        error[0] = smallest;
+        return sum;
     }
 
-    // The expansions in 1/z are not uniform in the order: up to it, and a little above it, the smallest term of the
-    // series says nothing about the error
-/**
+    /**
+     * Parabolic cylinder function <i>D</i><sub>&nu;</sub>(<i>z</i>) for a large argument, by
+     * <i>D</i><sub>&nu;</sub>(<i>z</i>) = <i>z</i><sup>&nu;</sup> <i>e</i><sup>-z<sup>2</sup>/4</sup> &sum; (-&nu;/2)<sub>k</sub> ((1 - &nu;)/2)<sub>k</sub> / <i>k</i>! (-2/<i>z</i><sup>2</sup>)<sup>k</sup>
+     * in the right half plane, and by the connection formula in the left one.
+     *
+     * @param ν The order.
+     * @param z The argument.
+     *
+     * @return <i>D</i><sub>&nu;</sub>(<i>z</i>)
+     *
+     * @throws ArithmeticException If the expansion doesn't reach the precision for these arguments.
+     *
+     * @see <a href="https://dlmf.nist.gov/12.9#E1">DLMF 12.9.1</a>
+     * @see <a href="https://dlmf.nist.gov/12.2#E17">DLMF 12.2.17</a>, the connection formula
+     */
+
+    static Apcomplex parabolicCylinderD(Apcomplex ν, Apcomplex z)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = finitePrecision(ν, z);
+        requireParabolicCylinder(ν, z, precision);
+        if (z.real().signum() >= 0)
+        {
+            return parabolicCylinderDRight(ν, z, precision);
+        }
+        // D(nu, z) = e^(+-i pi nu) D(nu, -z) + sqrt(2 pi) / Gamma(-nu) e^(+-i pi (nu+1) / 2) D(-nu-1, -+i z), with the upper signs for Im(z) >= 0
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision, ApfloatHelperShim.EXTRA_PRECISION / 2);
+        FixedPrecisionApfloatHelper h = helper(workingPrecision);
+        int radix = z.radix();
+        boolean upper = z.imag().signum() >= 0;
+        Apint one = ApfloatHelperShim.ONES[radix],
+              two = new Apint(2, radix);
+        Apcomplex order = ApfloatHelperShim.ensurePrecision(ν, h.precision()),
+                  x = ApfloatHelperShim.ensurePrecision(z, h.precision()),
+                  minusOrder = order.negate(),
+                  iπ = new Apcomplex(ApfloatHelperShim.ZEROS[radix], upper ? h.pi(radix) : h.pi(radix).negate()),
+                  first = h.multiply(h.exp(h.multiply(iπ, order)), parabolicCylinderDRight(order, x.negate(), workingPrecision)),
+                  gamma = ApcomplexHypercombMath.reciprocalGamma(h, minusOrder),
+                  result = first;
+        if (!gamma.isZero())
+        {
+            Apcomplex second = h.multiply(h.multiply(h.multiply(h.sqrt(h.multiply(two, h.pi(radix))), gamma), h.exp(h.divide(h.multiply(iπ, h.add(order, one)), two))),
+                                          parabolicCylinderDRight(h.subtract(minusOrder, one), upper ? new Apcomplex(x.imag(), x.real().negate()) : new Apcomplex(x.imag().negate(), x.real()), workingPrecision));
+            result = h.add(first, second);
+            requireNoCancellation(result, first, second, "Parabolic cylinder");
+        }
+        // Real on the real axis: the imaginary parts of the two terms cancel
+        return ApfloatHelperShim.limitPrecision(ν.imag().signum() == 0 && z.imag().signum() == 0 ? result.real() : result, precision);
+    }
+
+    // The expansion for a real part of the argument which is not negative
+    private static Apcomplex parabolicCylinderDRight(Apcomplex ν, Apcomplex z, long precision)
+    {
+        FixedPrecisionApfloatHelper h = helper(precision + Math.max(0, 2 * z.scale()));
+        int radix = z.radix();
+        Apfloat[] smallest = new Apfloat[1];
+        Apcomplex z2 = h.multiply(z, z),
+                  sum = hermiteSum(ν, h.divide(new Apint(-2, radix), z2), h, smallest),
+                  factor = h.exp(h.subtract(h.multiply(ν, h.log(z)), h.divide(z2, new Apint(4, radix))));
+        return accept(h.multiply(factor, sum), h.multiply(ApcomplexMath.abs(factor), smallest[0]), precision, "Parabolic cylinder");
+    }
+
+    // The smallest term of the expansion is about e^(-|z|^2 / 2), and the bound of its error in terms of it needs an order which isn't large against the argument
+    private static void requireParabolicCylinder(Apcomplex ν, Apcomplex z, long precision)
+    {
+        double size = ApcomplexMath.abs(z).doubleValue(),
+               order = ApcomplexMath.abs(ν).doubleValue();
+        if (!(size * size / 2.0 >= (precision + 3) * Math.log(z.radix()) && order + 1.0 <= 2.0 * size))
+        {
+            throw new ArithmeticException("Parabolic cylinder expansion needs a larger argument");
+        }
+    }
+
+    /**
+     * Scorer functions Gi(<i>z</i>) or Hi(<i>z</i>) for a large argument, by Gi(<i>z</i>) = <i>s</i>(<i>z</i>)
+     * next to the positive real axis and Hi(<i>z</i>) = -<i>s</i>(<i>z</i>) in the rest of the plane with <i>s</i>(<i>z</i>) = 1 / (&pi; <i>z</i>) &sum; (3<i>k</i>)! / (<i>k</i>! (3 <i>z</i><sup>3</sup>)<sup>k</sup>),
+     * and by Gi(<i>z</i>) + Hi(<i>z</i>) = Bi(<i>z</i>).
+     *
+     * @param z The argument.
+     * @param gi Whether the function is Gi, and not Hi.
+     *
+     * @return The value.
+     *
+     * @throws ArithmeticException If the expansion doesn't reach the precision for this argument.
+     *
+     * @see <a href="https://dlmf.nist.gov/9.12#E25">DLMF 9.12.25</a>
+     * @see <a href="https://dlmf.nist.gov/9.12#E27">DLMF 9.12.27</a>
+     */
+
+    static Apcomplex scorer(Apcomplex z, boolean gi)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = finitePrecision(z, z);
+        double x = z.real().doubleValue(),
+               y = z.imag().doubleValue(),
+               angle = Math.abs(Math.atan2(y, x)),
+               exponent = 2.0 / 3.0 * Math.pow(Math.hypot(x, y), 1.5),
+               digits = (precision + 5) * Math.log(z.radix());
+        // The one of the two functions which the expansion is for: it leaves out a term of the size exp(-2/3 z^(3/2)) next to the positive real axis,
+        // and one of the size exp(2/3 z^(3/2)) in the rest of the plane
+        double recessive = exponent * (angle < 2.0 * Math.PI / 3.0 ? Math.abs(Math.cos(1.5 * angle)) : 1.0);
+        boolean right = angle < Math.PI / 3.0;
+        if (!(recessive >= digits) || Double.isInfinite(exponent))
+        {
+            throw new ArithmeticException("Scorer expansion needs a larger argument");
+        }
+        FixedPrecisionApfloatHelper h = helper(precision);
+        int radix = z.radix();
+        Apcomplex z3 = h.multiply(z, h.multiply(z, z)),
+                  sum = new Apfloat(1, h.precision(), radix),
+                  term = sum;
+        for (long k = 0; term.scale() >= -h.precision(); k++)
+        {
+            Apcomplex next = h.divide(h.multiply(term, new Apint((3 * k + 1) * (3 * k + 2), radix)), z3);
+            if (k > 0 && next.scale() > term.scale())
+            {
+                // An asymptotic series says nothing past its smallest term
+                break;
+            }
+            term = next;
+            sum = h.add(sum, term);
+        }
+        if (term.scale() > -precision - 2)
+        {
+            throw new ArithmeticException("Scorer expansion doesn't reach the precision");
+        }
+        Apcomplex value = h.divide(sum, h.multiply(h.pi(radix), z));
+        if (!right)
+        {
+            value = value.negate();
+        }
+        if (gi != right)
+        {
+            Apcomplex bi = ApcomplexMath.airyBi(ApfloatHelperShim.ensurePrecision(z, h.precision())),
+                      result = h.subtract(bi, value);
+            requireNoCancellation(result, bi, value, "Scorer");
+            value = result;
+        }
+        return ApfloatHelperShim.limitPrecision(value, precision);
+    }
+
+    /**
      * Anger function <b>J</b><sub>&nu;</sub>(<i>z</i>) for an argument with a positive real part
      * which is large against the order, from its difference to the Bessel function
      * <i>J</i><sub>&nu;</sub>(<i>z</i>).
@@ -488,7 +714,7 @@ public class ApcomplexAsymptoticMath
         ν = h.valueOf(ν);
         z = h.valueOf(z);
         Apfloat one = new Apfloat(1, workingPrecision, z.radix()),
-                pi = h.pi();
+                pi = h.pi(z.radix());
         // The sums of F(k) / z^(2k) and G(k) / z^(2k) with F(k) = (nu^2 - 1^2)(nu^2 - 3^2)...(nu^2 - (2k-1)^2)
         // and G(k) = (nu^2 - 2^2)(nu^2 - 4^2)...(nu^2 - (2k)^2)
         Apcomplex ν2 = h.multiply(ν, ν),
@@ -551,7 +777,9 @@ public class ApcomplexAsymptoticMath
         return accept(result, error, precision, name);
     }
 
-        private static void requireLargeArgument(Apcomplex ν, Apcomplex z, String name)
+    // The expansions in 1/z are not uniform in the order: up to it, and a little above it, the smallest term of the
+    // series says nothing about the error
+    private static void requireLargeArgument(Apcomplex ν, Apcomplex z, String name)
     {
         int radix = z.radix();
         if (ApcomplexMath.abs(z).multiply(new Apint(4, radix)).compareTo(ApcomplexMath.abs(ν).multiply(new Apint(5, radix))) <= 0)
@@ -575,7 +803,7 @@ public class ApcomplexAsymptoticMath
         long precision = Math.min(ν.precision(), z.precision());
         if (precision == Apfloat.INFINITE)
         {
-            throw new org.apfloat.InfiniteExpansionException("Cannot calculate asymptotic expansion to infinite precision", "asymptotic.infinitePrecision");
+            throw new InfiniteExpansionException("Cannot calculate asymptotic expansion to infinite precision", "asymptotic.infinitePrecision");
         }
         return precision;
     }
@@ -583,11 +811,6 @@ public class ApcomplexAsymptoticMath
     private static FixedPrecisionApfloatHelper helper(long precision)
     {
         return new FixedPrecisionApfloatHelper(ApfloatHelperShim.extendPrecision(precision));
-    }
-
-    private static boolean isInteger(Apcomplex z)
-    {
-        return z.imag().signum() == 0 && z.real().isInteger();
     }
 
     // The result with the precision, if the smallest term of the series is below its last digit
