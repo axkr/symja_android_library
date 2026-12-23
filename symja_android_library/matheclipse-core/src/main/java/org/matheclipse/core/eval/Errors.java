@@ -451,6 +451,8 @@ public class Errors {
       "invd", "The arguments `1` and `2` in `3` have incompatible dimensions.", //
       "invhash", "`1` is not a valid Hash specification.", //
       "ibase", "Base `1` is not an integer greater than `2`.", //
+      "imxrds",
+      "The mixed radix specification `1` must contain a list of positive machine integers.", //
       "idim", "`1` and `2` must have the same length.", //
       "idir", "Direction vector `1` has zero magnitude.", //
       "idiv", "Integral of `1` does not converge on `2`.", //

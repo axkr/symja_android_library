@@ -114,6 +114,25 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
 
   public RecurrenceTable() {}
 
+  /** Write a chain like <code>a(0)==a(1)==1</code> as <code>a(0)==a(1), a(1)==1</code>. */
+  private static IAST withoutEquationChains(IAST equations) {
+    if (!equations.exists(x -> x.isAST(S.Equal) && x.argSize() > 2)) {
+      return equations;
+    }
+    IASTAppendable result = F.ListAlloc(equations.argSize() + 4);
+    for (IExpr equation : equations) {
+      if (equation.isAST(S.Equal) && equation.argSize() > 2) {
+        IAST chain = (IAST) equation;
+        for (int i = 2; i < chain.size(); i++) {
+          result.append(F.Equal(chain.get(i - 1), chain.get(i)));
+        }
+      } else {
+        result.append(equation);
+      }
+    }
+    return result;
+  }
+
   private static int headIndex(IExpr expr, IAST heads) {
     if (expr.isAST1()) {
       for (int i = 1; i < heads.size(); i++) {
@@ -643,6 +662,7 @@ public class RecurrenceTable extends AbstractFunctionEvaluator {
     } else {
       equations = F.List(arg1);
     }
+    equations = withoutEquationChains(equations);
     IExpr function = ast.arg2();
     if (!ast.arg3().isList()) {
       return F.NIL;

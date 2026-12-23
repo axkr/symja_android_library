@@ -2299,8 +2299,9 @@ public class SimplifyUtil extends VisitorExpr {
    *         sum in a denominator
    */
   private static @AllowNIL IExpr polynomialQuotient(IExpr dividend, IExpr divisor, IExpr variable) {
+    // quiet: the parts of the simplified expression needn't be polynomials
     IExpr temp =
-        EvalEngine.get().evaluate(F.PolynomialQuotientRemainder(dividend, divisor, variable));
+        EvalEngine.get().evalQuiet(F.PolynomialQuotientRemainder(dividend, divisor, variable));
     if (temp.isList2() && temp.second().isZero() && !temp.first()
         .has(x -> x.isPower() && x.base().isPlus() && isNegativeExponent(x.exponent()), true)) {
       return temp.first();

@@ -3532,7 +3532,19 @@ public class PolynomialFunctions {
       if (a.isZero() && b.isZero()) {
         return F.LegendreP(n, z);
       }
-      IExpr negZ = AbstractFunctionEvaluator.getNormalizedNegativeExpression(z);
+      if (n.isFraction() && ast.isFree(x -> x.isInexactNumber(), false)) {
+        IExpr m = engine.evaluate(F.Plus(n, a, b, F.C1));
+        if (m.isInteger() && !m.isPositive() && !(a.isInteger() && a.isNegative())) {
+          // the hypergeometric series ends: Binomial(n+a,n)*Hypergeometric2F1(-n,m,a+1,(1-z)/2)
+          return F.Together(
+              F.Times(F.Binomial(F.Plus(n, a), n), F.Hypergeometric2F1(n.negate(), m,
+                  F.Plus(a, F.C1), F.Times(F.C1D2, F.Subtract(F.C1, z)))));
+        }
+      }
+      // the parity holds only for an integer degree, a symbolic one may stand for 1/2
+      IExpr negZ = n.isIntegerResult()
+          ? AbstractFunctionEvaluator.getNormalizedNegativeExpression(z)
+          : F.NIL;
       if (negZ.isPresent()) {
         // (-1)^n*JacobiP(n,b,a,z)
         return F.Times(F.Power(-1, n), F.JacobiP(n, b, a, negZ));

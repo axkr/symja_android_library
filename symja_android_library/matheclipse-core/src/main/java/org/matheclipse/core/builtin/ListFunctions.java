@@ -253,9 +253,17 @@ public final class ListFunctions {
      * <code>Product</code> and <code>Do</code> constructs in <code>expr</code>. Such a construct
      * binds its variable again: <code>Table(Table(i, {i, 3}), {i, 2})</code> is
      * <code>{{1,2,3},{1,2,3}}</code>. Block and the internal block variants also bind
-     * their locals again, so substituting iterator values into their declarations is invalid.
+     * their locals again, so substituting iterator values into their declarations is invalid, as
+     * it is for the name of a pattern.
      */
     private static void collectDynamicLocals(IExpr expr, Set<ISymbol> variables) {
+      if (expr instanceof IPatternObject) {
+        // a pattern binds its name: k_:>k+1 in a Table over k isn't 1_:>1+1
+        ISymbol name = ((IPatternObject) expr).getSymbol();
+        if (name != null) {
+          variables.add(name);
+        }
+      }
       if (!expr.isAST()) {
         return;
       }
@@ -3329,7 +3337,7 @@ public final class ListFunctions {
             final IASTAppendable result = list.copyHead(size);
             for (int i = 1; i < size; i++) {
               IExpr listElement = list.get(i);
-              IExpr x = engine.evaluate(F.unaryAST1(test, listElement));
+              IExpr x = StructureFunctions.sortKey(test, listElement, engine);
               if (!set.contains(x)) {
                 result.append(listElement);
                 set.add(x);
@@ -3342,7 +3350,7 @@ public final class ListFunctions {
             final IASTAppendable result = assoc.copyHead(size);
             for (int i = 1; i < size; i++) {
               IExpr assocRule = assoc.getRule(i);
-              IExpr x = engine.evaluate(F.unaryAST1(test, assocRule.second()));
+              IExpr x = StructureFunctions.sortKey(test, assocRule.second(), engine);
               if (!set.contains(x)) {
                 result.append(assocRule);
                 set.add(x);
@@ -10180,9 +10188,18 @@ public final class ListFunctions {
             IAST cleanedList = cleanList((IAST) ast.arg1());
             int n = takeCount(ast, 3, cleanedList.argSize(), engine);
             if (n >= 0) {
+              if (StructureFunctions.isFunctionList(ast.arg2())) {
+                // the first function whose values differ decides
+                IAST keys = F.mapRange(1, cleanedList.size(),
+                    i -> StructureFunctions.sortKey(ast.arg2(), cleanedList.get(i), engine));
+                return takeByOrdering(cleanedList, keys, n,
+                    ast.isAST3() ? Comparators.CANONICAL_COMPARATOR
+                        : new Predicates.IsBinaryFalse(ast.arg4(), engine));
+              }
               IAST list = cleanedList.mapThread(F.unary(ast.arg2(), F.Slot1), 1);
               if (ast.argSize() == 4) {
-                return takeByOrdering(cleanedList, engine.evaluate(list), n, ast.arg4(), engine);
+                return takeByOrdering(cleanedList, engine.evaluate(list), n,
+                    new Predicates.IsBinaryFalse(ast.arg4(), engine));
               }
               IExpr temp = engine.evalN(list);
               if (temp.isListOrAssociation()) {
@@ -10209,15 +10226,15 @@ public final class ListFunctions {
     /**
      * <code>TakeLargestBy(list, f, n, p)</code> and <code>TakeSmallestBy(list, f, n, p)</code>:
      * the elements of <code>list</code> with the <code>n</code> last (or first) <code>values</code>
-     * in the ordering <code>p</code>, the largest (or smallest) first. Elements with equal values
+     * in the <code>ordering</code>, the largest (or smallest) first. Elements with equal values
      * keep their order.
      */
-    private @AllowNIL IExpr takeByOrdering(IAST list, IExpr values, int n, IExpr p, EvalEngine engine) {
+    private @AllowNIL IExpr takeByOrdering(IAST list, IExpr values, int n,
+        Comparator<IExpr> ordering) {
       if (!values.isListOrAssociation() || values.argSize() != list.argSize()) {
         return F.NIL;
       }
       final IAST valueList = (IAST) values;
-      final Comparator<IExpr> ordering = new Predicates.IsBinaryFalse(p, engine);
       int[] firstIndexes = Comparators.firstIndexes(valueList.argSize(), n,
           (i, j) -> smallest ? ordering.compare(valueList.get(i + 1), valueList.get(j + 1))
               : ordering.compare(valueList.get(j + 1), valueList.get(i + 1)));

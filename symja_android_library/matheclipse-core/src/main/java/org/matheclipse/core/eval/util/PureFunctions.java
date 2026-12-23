@@ -13,6 +13,7 @@ import org.matheclipse.core.generic.UnaryNumerical;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IPatternObject;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.patternmatching.CaptureAvoidance;
@@ -276,8 +277,10 @@ public final class PureFunctions {
     // build the parameter map once, not once per visited subexpression
     final Map<IExpr, IExpr> rulesMap = parameterMap(parameters, application);
     IExpr result;
-    if (!locals.isEmpty() && parameters.exists(p -> locals.contains(p))) {
-      // an inner Module, With, Block or Function binds a parameter again
+    final IExpr functionBody = body;
+    if ((!locals.isEmpty() && parameters.exists(p -> locals.contains(p)))
+        || parameters.exists(p -> isPatternName(functionBody, p))) {
+      // an inner Module, With, Block or Function or a pattern binds a parameter again
       Map<IExpr, IExpr> scopedMap = new HashMap<IExpr, IExpr>();
       for (int i = 1; i <= parameters.argSize(); i++) {
         scopedMap.put(parameters.get(i), application.get(i));
@@ -306,7 +309,8 @@ public final class PureFunctions {
    * Substitute the parameters in <code>expr</code>, but not where an inner scoping construct binds
    * one of them again: in <code>Module({x = x + 1}, x)</code> the parameter <code>x</code> is
    * substituted in the initializer, which belongs to the outer scope, but neither in the local
-   * list nor in the body. <code>Function(x, Module({x = x + 1}, x))(5)</code> is <code>6</code>.
+   * list nor in the body. <code>Function(x, Module({x = x + 1}, x))(5)</code> is <code>6</code>. A
+   * rule or a definition binds the names of the patterns of its left-hand side.
    */
   private static IExpr substituteScoped(IExpr expr, Map<IExpr, IExpr> rulesMap) {
     if (rulesMap.isEmpty()) {
@@ -317,6 +321,14 @@ public final class PureFunctions {
       return temp != null ? temp : expr;
     }
     IAST ast = (IAST) expr;
+    if (ast.isAST(S.RuleDelayed, 3) || ast.isAST(S.Rule, 3) || ast.isAST(S.Condition, 3)
+        || ast.isAST(S.SetDelayed, 3) || ast.isAST(S.Set, 3)) {
+      // k_:>k+1 and k_/;k>7 bind k again
+      Map<IExpr, IExpr> inner = new HashMap<IExpr, IExpr>(rulesMap);
+      if (inner.keySet().removeIf(name -> isPatternName(ast.arg1(), name))) {
+        rulesMap = inner;
+      }
+    }
     // Block localizes values, not names: its local list receives the parameters
     final boolean scoping =
         (ast.isAST(S.Module, 3) || ast.isAST(S.With, 3)) && ast.arg1().isList();
@@ -363,6 +375,15 @@ public final class PureFunctions {
       }
     }
     return result.isPresent() ? result : ast;
+  }
+
+  /** Whether <code>expr</code> has a pattern <code>name_</code>. */
+  private static boolean isPatternName(IExpr expr, IExpr name) {
+    if (expr.isAST() && expr.isFreeOfPatterns()) {
+      return false;
+    }
+    return !expr.isFree(
+        x -> x instanceof IPatternObject && ((IPatternObject) x).getSymbol() == name, true);
   }
 
   /** Maps each bound parameter to the argument in the same position. */

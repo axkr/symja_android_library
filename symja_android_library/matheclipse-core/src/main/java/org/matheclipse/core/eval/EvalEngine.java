@@ -2290,6 +2290,22 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Evaluate the right-hand side of an assignment. A <code>Return(value)</code> which leaves it
+   * assigns the value on its way: <code>f(n_) := f(n) = (If(n>3, Return(0)); n)</code> remembers
+   * <code>f(4)</code> too.
+   */
+  private IASTMutable evalSetArgs(final IAST ast, final int attributes) {
+    try {
+      return evalArgs(ast, attributes, false);
+    } catch (ReturnException re) {
+      if (re.getClass() == ReturnException.class && re.getForm().isNIL() && ast.isAST2()) {
+        evaluate(F.Set(ast.arg1(), re.getValue()));
+      }
+      throw re;
+    }
+  }
+
+  /**
    * Evaluate the arguments of the given ast, taking the attributes <code>
    * HoldFirst, NHoldFirst, HoldRest, NHoldRest, NumericFunction</code> into account.
    *
@@ -3061,7 +3077,8 @@ public class EvalEngine implements Serializable {
       }
     }
 
-    IASTMutable resultList = evalArgs(mutableAST, attributes, false);
+    IASTMutable resultList = symbol == S.Set ? evalSetArgs(mutableAST, attributes)
+        : evalArgs(mutableAST, attributes, false);
     if (resultList.isPresent()) {
       return resultList;
     }
@@ -7453,6 +7470,22 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * Whether the scalar dummies of the symbols in <code>expr</code> may have changed its value: a
+   * symbol or a function <code>f(x)</code> with a definition, whose value can be a list, together
+   * with a list.
+   *
+   * @param expr the summand of a sum or the factor of a product
+   * @param preevaluated <code>expr</code> evaluated with dummies for its symbols
+   */
+  private static boolean hidesListValue(IExpr expr, IExpr preevaluated) {
+    if (expr.isFree(S.List, true) && preevaluated.isFree(S.List, true)) {
+      return false;
+    }
+    return !expr.isFree(x -> x.isSymbol() && !x.isBuiltInSymbol()
+        && (((ISymbol) x).hasAssignedSymbolValue() || ((ISymbol) x).getRulesData() != null), true);
+  }
+
+  /**
    * Pre-evaluate each argument of the <code>ast</code> by first (forward-) substituting all
    * variables with dummy variables, evaluating the new expression and (backward-) substituting all
    * dummy variables with the original variables.
@@ -7505,6 +7538,12 @@ public class EvalEngine implements Serializable {
       IExpr arg = ast.get(i);
       if (arg.isAST()) {
         arg = preevalForwardBackward((IAST) arg, iteratorVariables);
+        if (i == 1 && iteratorVariables == null && arg.isPresent()
+            && hidesListValue(ast.arg1(), arg)) {
+          // the dummy of a symbol or a function whose value is a list stands for a scalar: with
+          // v={1,2} the sum v+{0,k} threads into {v,k+v}
+          continue;
+        }
         if (arg.isPresent() && i > 2 && arg.isList()
             && org.matheclipse.core.eval.util.Iterator.losesVariable(ast.get(i), arg,
                 org.matheclipse.core.eval.util.Iterator.iteratorVariables(ast, i))) {

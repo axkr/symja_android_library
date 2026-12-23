@@ -254,8 +254,9 @@ public class IndexedProductSeriesTest extends ExprEvaluatorTestCase {
         "x+O(x)^(5/2)");
     check("Series(ArcSin(1-x^7), {x,0,3})", //
         "Pi/2+O(x)^(7/2)");
+    // the product ends as the one of Sqrt(x^7)*x^4
     check("Series(ArcCos(1-x^7)*x^4, {x,0,7})", //
-        "O(x)^(15/2)");
+        "(Sqrt(2)*Sqrt(x^7)*x^(15/2))/x^(7/2)+O(x)^8");
     check("Series(ProductLog(-1/E+x^7), {x,0,3})", //
         "-1+O(x)^(7/2)");
     check("Limit((Pi/2-ArcSin(1-x^20))^2/x^20, x->0)", //

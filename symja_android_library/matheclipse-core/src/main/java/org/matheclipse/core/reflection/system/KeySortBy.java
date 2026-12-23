@@ -1,6 +1,7 @@
 package org.matheclipse.core.reflection.system;
 
 import java.util.Arrays;
+import org.matheclipse.core.builtin.StructureFunctions;
 import org.matheclipse.core.eval.EvalEngine;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
@@ -37,7 +38,7 @@ public class KeySortBy extends AbstractFunctionEvaluator {
     for (int i = 1; i <= size; i++) {
       IAST rule = (IAST) rules.get(i);
       IExpr key = rule.arg1();
-      IExpr evaluatedKey = engine.evaluate(F.unaryAST1(f, key));
+      IExpr evaluatedKey = StructureFunctions.sortKey(f, key, engine);
       evals[i - 1] = new KeyEvaluation(rule, evaluatedKey, i);
     }
 

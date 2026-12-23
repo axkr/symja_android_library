@@ -37,6 +37,9 @@ public class Product extends ListFunctions.Table implements ProductRules {
   /** The time limit of factoring a polynomial factor of an indefinite product. */
   private static final long FACTOR_MILLIS = 2000L;
 
+  /** The number of indices for which an evaluated factor is compared with the original one. */
+  private static final int CHECKED_INDICES = 5;
+
   private static com.google.common.base.Supplier<Matcher> MATCHER1;
 
   private static Matcher matcher1() {
@@ -150,7 +153,7 @@ public class Product extends ListFunctions.Table implements ProductRules {
       }
       return resultTimes;
     }
-    IAST preevaledProduct = engine.preevalForwardBackwardAST(ast, 1);
+    IAST preevaledProduct = preevaluateFactor(ast, engine);
     if (preevaledProduct != ast && !preevaledProduct.equals(ast)) {
       // continue with the evaluated arguments, so that a product which can't be computed is
       // returned with them
@@ -158,6 +161,62 @@ public class Product extends ListFunctions.Table implements ProductRules {
     }
     arg1 = preevaledProduct.arg1();
     return evaluateProduct(preevaledProduct, arg1, false, engine);
+  }
+
+  /**
+   * Evaluate the arguments of the product with dummies for the symbols of the factor. If the values
+   * of the symbols make the factor of a symbolic product a list, as <code>v+{0,k}</code> with
+   * <code>v={3,5}</code>, it is evaluated with these values.
+   */
+  private static IAST preevaluateFactor(IAST ast, EvalEngine engine) {
+    final IExpr factor = ast.arg1();
+    if (factor.isAST() && !Sum.hasNumericIterators(ast)
+        && !factor.isFree(x -> x.isSymbol() && !x.isBuiltInSymbol()
+            && (((ISymbol) x).hasAssignedSymbolValue() || ((ISymbol) x).getRulesData() != null),
+            true)) {
+      IAST withValues = engine.preevalForwardBackwardAST(ast, 1, true);
+      IExpr evaluated = withValues.arg1();
+      if (!evaluated.isFree(S.List, true) && !evaluated.equals(factor)
+          && agreesAtFirstIndices(ast, evaluated, engine)) {
+        return withValues;
+      }
+    }
+    return engine.preevalForwardBackwardAST(ast, 1);
+  }
+
+  /**
+   * Whether the factor evaluated with symbolic iterator variables has the values of the original
+   * factor at the first indices. It doesn't if a test like <code>PrimeQ(k)</code> was decided for
+   * the symbol <code>k</code>.
+   *
+   * @param ast the product with the original factor
+   * @param evaluated the factor evaluated with symbolic iterator variables
+   */
+  private static boolean agreesAtFirstIndices(IAST ast, IExpr evaluated, EvalEngine engine) {
+    final int[] from = new int[ast.size()];
+    for (int i = 2; i < ast.size(); i++) {
+      IExpr spec = ast.get(i);
+      int start = spec.isList() && spec.argSize() >= 3 ? spec.second().toIntDefault() : 1;
+      from[i] = F.isPresent(start) ? start : 1;
+    }
+    return TimeLimits.callOrNil(engine, () -> {
+      for (int i = 0; i < CHECKED_INDICES; i++) {
+        IASTAppendable rules = F.ListAlloc(ast.argSize());
+        for (int j = 2; j < ast.size(); j++) {
+          IExpr spec = ast.get(j);
+          if (spec.isList() && spec.first().isVariable()) {
+            // different values for different variables
+            rules.append(F.Rule(spec.first(), F.ZZ(from[j] + (i * (j - 1)) % CHECKED_INDICES)));
+          }
+        }
+        IExpr expected = engine.evalQuiet(ast.arg1().replaceAll(rules).orElse(ast.arg1()));
+        IExpr actual = engine.evalQuiet(evaluated.replaceAll(rules).orElse(evaluated));
+        if (!expected.equals(actual) && !engine.evalQuiet(F.Equal(expected, actual)).isTrue()) {
+          return S.False;
+        }
+      }
+      return S.True;
+    }, org.matheclipse.core.basic.MachineProfile.millis(PARTIAL_PRODUCT_MILLIS)).isTrue();
   }
 
   protected static IExpr evaluateProduct(final IAST preevaledProduct, IExpr arg1,

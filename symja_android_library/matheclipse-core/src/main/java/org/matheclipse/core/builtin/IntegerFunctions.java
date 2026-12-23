@@ -1024,10 +1024,10 @@ public class IntegerFunctions {
       java.math.BigInteger[] bases = new java.math.BigInteger[radices.argSize()];
       for (int i = 1; i < radices.size(); i++) {
         IExpr radix = radices.get(i);
-        if (!radix.isInteger() || ((IInteger) radix).toBigNumerator().compareTo(
-            java.math.BigInteger.ONE) <= 0) {
-          // Base `1` is not an integer greater than `2`.
-          return Errors.printMessage(S.IntegerDigits, "ibase", F.List(radix, F.C1), engine);
+        // the digit of a radix 1 is always 0
+        if (!radix.isInteger() || !radix.isPositive()) {
+          // The mixed radix specification `1` must contain a list of positive machine integers.
+          return Errors.printMessage(S.IntegerDigits, "imxrds", F.List(ast.arg2()), engine);
         }
         bases[i - 1] = ((IInteger) radix).toBigNumerator();
       }
