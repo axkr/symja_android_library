@@ -138,8 +138,26 @@ public class RubiRuleCorrectionsTest extends ExprEvaluatorTestCase {
 
   /** The difference between the derivative of the antiderivative and the integrand at x=7/5. */
   private void checkDerivative(String integrand) {
-    check("Chop(N(D(Integrate(" + integrand + ", x), x)-(" + integrand + ") /. x->7/5, 30), 10^-12)", //
+    checkDerivative(integrand, "x->7/5");
+  }
+
+  /** The difference between the derivative of the antiderivative and the integrand at a point. */
+  private void checkDerivative(String integrand, String point) {
+    check("Chop(N(D(Integrate(" + integrand + ", x), x)-(" + integrand + ") /. " + point
+        + ", 30), 10^-12)", //
         "0");
+  }
+
+  @Test
+  @Tag(TestTags.SLOW)
+  public void testConstantFactorInPower() {
+    // the free factor -1 of -Cot(x) stays inside the fractional power
+    checkDerivative("Sqrt(Cot(x))*(2+Cos(x)^6)");
+    checkDerivative("Cot(x)^(1/3)*(3-Cos(x)^6)");
+    // the factor f of the power (f*x)^m
+    checkDerivative("Sqrt(f*x)*ArcTanh(2*x)/(1-4*x^2)^(7/4)", "{f->3,x->1/5}");
+    checkDerivative("ArcTanh(x)/((f*x)^(3/2)*(1-x^2)^(3/4))", "{f->3,x->1/5}");
+    checkDerivative("ArcCoth(x)/((f*x)^(3/2)*(1-x^2)^(3/4))", "{f->3,x->1/5}");
   }
 
   @Test
