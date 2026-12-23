@@ -713,28 +713,6 @@ public final class PrecisionSum {
     return termScale < scale - work;
   }
 
-  /**
-   * The Cohen-Rodriguez Villegas-Zagier acceleration with <code>n</code> terms of
-   * <code>Sum((-1)^k a(k), {k, 0, Infinity})</code>, <code>a(k) = (-1)^k t(lower + k)</code>.
-   */
-  private Apfloat cvz(Apfloat[] a, int n) {
-    FixedPrecisionApfloatHelper h = realHelper;
-    Apfloat d = h.pow(h.add(new Apfloat(3, work), h.sqrt(new Apfloat(8, work))), n);
-    d = h.divide(h.add(d, h.divide(Apfloat.ONE, d)), new Apfloat(2, work));
-    Apfloat b = new Apfloat(-1, work);
-    Apfloat c = h.negate(d);
-    Apfloat s = Apfloat.ZERO;
-    for (int k = 0; k < n; k++) {
-      c = h.subtract(b, c);
-      s = h.add(s, h.multiply(c, a[k]));
-      // b = (k + n) (k - n) b / ((k + 1/2) (k + 1))
-      b = h.divide(h.multiply(b, new Apfloat((long) (k + n) * (long) (k - n), work)),
-          h.multiply(new Apfloat(2 * k + 1, work), new Apfloat(k + 1, work)));
-      b = h.multiply(b, new Apfloat(2, work));
-    }
-    return h.divide(s, d);
-  }
-
   private Apcomplex alternating(long lower) {
     int n1 = (int) Math.ceil(1.31 * work) + 4;
     int n2 = n1 + 12;
@@ -749,8 +727,8 @@ public final class PrecisionSum {
       }
       a[k] = (k & 1) == 0 ? t.real() : realHelper.negate(t.real());
     }
-    Apfloat s1 = cvz(a, n1);
-    Apfloat s2 = cvz(a, n2);
+    Apfloat s1 = ApfloatSeriesAcceleration.alternatingSum(a, n1, realHelper);
+    Apfloat s2 = ApfloatSeriesAcceleration.alternatingSum(a, n2, realHelper);
     if (!agree(s1, s2)) {
       return null;
     }

@@ -153,4 +153,26 @@ public class ApcomplexWeierstrassMathTest
             }
         }
     }
+
+    @Test
+    public void testArgumentOfManyPeriods()
+    {
+        Apfloat z = new Apfloat("1e25", PRECISION);
+        assertClose("P(10^25)", new Apfloat("1.002898572064127206008544774868344983329266872"),
+                    ApcomplexWeierstrassMath.weierstrassP(z, q(1, 1), q(1, 2), q(-3, 2)), PRECISION - 2);
+        assertClose("zeta(10^25)", new Apfloat("3.05253348382438791741964547609105704673268752e24"),
+                    ApcomplexWeierstrassMath.weierstrassZeta(z, q(1, 1), q(1, 2), q(-3, 2)), PRECISION - 2);
+        // many periods for large roots too
+        assertClose("P(1/10) of large roots", new Apfloat("1.609793155510320110914090400002362387358871989e80"),
+                    ApcomplexWeierstrassMath.weierstrassP(q(1, 10), new Apfloat("1e80", PRECISION), q(1, 1), new Apfloat("-1e80", PRECISION)), PRECISION - 2);
+    }
+
+    @Test
+    public void testHalfPeriodsOfRootsOfDifferentSize()
+    {
+        Apcomplex[] halfPeriods = ApcomplexWeierstrassMath.weierstrassHalfPeriods(new Apfloat("1e200", PRECISION), new Apcomplex(Apfloat.ZERO, q(1, 1)), q(-1, 1));
+        assertClose("w1", new Apfloat("1.570796326794896619231321691639751442099e-100"), halfPeriods[0], PRECISION - 2);
+        assertClose("w3", new Apcomplex(new Apfloat("3.92699081698724154807830422909937860525e-101"), new Apfloat("2.314715168653844726932793016809882297542e-98")),
+                    halfPeriods[1], PRECISION - 2);
+    }
 }

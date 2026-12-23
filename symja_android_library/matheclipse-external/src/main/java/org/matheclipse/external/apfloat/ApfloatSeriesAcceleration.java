@@ -122,4 +122,25 @@ public final class ApfloatSeriesAcceleration {
     }
     return numerator.divide(denominator);
   }
+
+  /**
+   * The Cohen-Rodriguez Villegas-Zagier acceleration with the first <code>n</code> terms of
+   * <code>Sum((-1)^k*a[k], {k, 0, Infinity})</code>. The error is about <code>5.8^(-n)</code>.
+   */
+  public static Apfloat alternatingSum(Apfloat[] a, int n, FixedPrecisionApfloatHelper h) {
+    final long precision = h.precision();
+    Apfloat d = h.pow(h.add(new Apfloat(3, precision), h.sqrt(new Apfloat(8, precision))), n);
+    d = h.divide(h.add(d, h.divide(Apfloat.ONE, d)), new Apfloat(2, precision));
+    Apfloat b = new Apfloat(-1, precision);
+    Apfloat c = h.negate(d);
+    Apfloat s = Apfloat.ZERO;
+    for (int k = 0; k < n; k++) {
+      c = h.subtract(b, c);
+      s = h.add(s, h.multiply(c, a[k]));
+      // b = 2 (k + n) (k - n) b / ((2 k + 1) (k + 1))
+      b = h.divide(h.multiply(b, new Apfloat(2L * (k + n) * (k - n), precision)),
+          new Apfloat((2L * k + 1L) * (k + 1L), precision));
+    }
+    return h.divide(s, d);
+  }
 }

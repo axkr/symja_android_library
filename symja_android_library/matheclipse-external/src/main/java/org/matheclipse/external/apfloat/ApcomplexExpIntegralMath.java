@@ -189,6 +189,7 @@ public class ApcomplexExpIntegralMath
         long maxTerms = 10 * working + 1000;
         for (long k = 1; k <= maxTerms; k++)
         {
+            ApfloatHelperShim.checkInterrupted();
             Apfloat kk = new Apfloat(k, Apfloat.INFINITE, x.radix());
             Apfloat a = w.multiply(kk, w.add(n, w.subtract(kk, one))).negate();
             b = w.add(b, two);

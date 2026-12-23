@@ -97,10 +97,31 @@ public class ApcomplexHypergeometricMathTest
     @Test
     public void testNonPositiveIntegerAboveAndBelow()
     {
-        // the series ends before the term 0/0, as in Mathematica and mpmath: 1F1(-2; -2; 3) = 1 + 3 + 9/2
+        // the series ends before the term 0/0: 1F1(-2; -2; 3) = 1 + 3 + 9/2
         assertClose("1F1(-2; -2; 3)", new Apfloat("8.5"), ApcomplexHypergeometricMath.hypergeometricPFQ(new Apcomplex[] { r(-2, 1) }, new Apcomplex[] { r(-2, 1) }, r(3, 1)), 28);
         assertClose("2F1(2, -1; -1; 3)", new Apfloat("7"), ApcomplexHypergeometricMath.hypergeometricPFQ(new Apcomplex[] { r(2, 1), r(-1, 1) }, new Apcomplex[] { r(-1, 1) }, r(3, 1)), 28);
         // the pole below comes first
         assertThrows(ArithmeticException.class, () -> ApcomplexHypergeometricMath.hypergeometricPFQ(new Apcomplex[] { r(-3, 1) }, new Apcomplex[] { r(-2, 1) }, r(3, 1)));
+    }
+
+    @Test
+    public void testNextToOne()
+    {
+        // The Levin transform fails here, the series itself converges in thousands of terms
+        Apcomplex[] a = { r(1, 3), r(5, 2), r(3, 2) },
+                    b = { r(29, 10), r(11, 5) };
+        assertClose("3F2(199/200)", new Apfloat("1.563514723078985682420337129622588990009965211"), ApcomplexHypergeometricMath.hypergeometricPFQ(a, b, r(199, 200)), 28);
+        assertThrows(ArithmeticException.class, () -> ApcomplexHypergeometricMath.hypergeometricPFQ(a, b, r(9999999, 10000000)));
+    }
+
+    @Test
+    public void testOneParameterAbove()
+    {
+        // e^z 1F1(b-a; b; -z): the series in z would cancel 2171 digits
+        assertClose("1F1(1/3; 29/10; -5000)", new Apfloat("0.07661691461679632899643991688423689468995303094"),
+                    ApcomplexHypergeometricMath.hypergeometricPFQ(new Apcomplex[] { r(1, 3) }, new Apcomplex[] { r(29, 10) }, r(-5000, 1)), 27);
+        // (1-z)^(-a)
+        assertClose("1F0(1/2; ; 999999/1000000)", new Apfloat(1000), ApcomplexHypergeometricMath.hypergeometricPFQ(new Apcomplex[] { r(1, 2) }, new Apcomplex[0], r(999999, 1000000)), 28);
+        assertTrue(ApcomplexHypergeometricMath.hypergeometricPFQ(new Apcomplex[] { r(-3, 2) }, new Apcomplex[0], r(1, 1)).isZero());
     }
 }

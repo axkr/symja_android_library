@@ -21466,6 +21466,11 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
         "True");
     check("EllipticThetaPrime(2, q)", //
         "EllipticThetaPrime(2,q)");
+    // the terms of the size 1 cancel 137 digits
+    check("EllipticThetaPrime(1, 1.0, 0.999)", //
+        "2.39723*10^-137");
+    check("N(EllipticThetaPrime(1, 1, 999/1000), 20)", //
+        "2.3972310591574086100*10^-137");
   }
 
   @Test

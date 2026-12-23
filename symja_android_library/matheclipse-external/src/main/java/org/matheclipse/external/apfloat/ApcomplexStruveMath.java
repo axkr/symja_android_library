@@ -4,6 +4,8 @@ import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.InfiniteExpansionException;
+import org.apfloat.LossOfPrecisionException;
 
 /**
  * Struve functions for {@link Apcomplex} arguments, to the precision of the arguments.<p>
@@ -44,7 +46,7 @@ public class ApcomplexStruveMath
         {
             return ApcomplexAsymptoticMath.struveH(ν, z);
         }
-        catch (ArithmeticException ae)
+        catch (ArithmeticException | LossOfPrecisionException e)
         {
             // The expansion doesn't apply
         }
@@ -71,7 +73,7 @@ public class ApcomplexStruveMath
         {
             return ApcomplexAsymptoticMath.struveL(ν, z);
         }
-        catch (ArithmeticException ae)
+        catch (ArithmeticException | LossOfPrecisionException e)
         {
             // The expansion doesn't apply
         }
@@ -83,7 +85,7 @@ public class ApcomplexStruveMath
         long precision = Math.min(ν.precision(), z.precision());
         if (precision == Apfloat.INFINITE)
         {
-            throw new org.apfloat.InfiniteExpansionException("Cannot calculate Struve function to infinite precision", "struve.infinitePrecision");
+            throw new InfiniteExpansionException("Cannot calculate Struve function to infinite precision", "struve.infinitePrecision");
         }
         double size = ApcomplexMath.abs(z).doubleValue();
         if (!(size <= MAX_SERIES_ARGUMENT))

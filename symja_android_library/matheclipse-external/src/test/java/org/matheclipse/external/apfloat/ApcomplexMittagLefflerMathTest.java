@@ -71,4 +71,17 @@ public class ApcomplexMittagLefflerMathTest
         // the cancellation needs more than the largest number of extra digits
         assertThrows(ArithmeticException.class, () -> ApcomplexMittagLefflerMath.mittagLefflerE(q(1, 2), q(1, 1), q(-100, 1)));
     }
+
+    @Test
+    public void testParameterNextToRational()
+    {
+        // 1/3 + 1e-350 is not 1/3: the difference is about z times the derivative of 1/Gamma(1 + a)
+        long precision = 400;
+        Apfloat third = new Aprational(new org.apfloat.Apint(1), new org.apfloat.Apint(3)).precision(precision),
+                one = new Apfloat(1, precision),
+                z = new Apfloat("1e-20", precision);
+        Apcomplex difference = ApcomplexMittagLefflerMath.mittagLefflerE(third.add(new Apfloat("1e-350", precision)), one, z)
+                               .subtract(ApcomplexMittagLefflerMath.mittagLefflerE(third, one, z));
+        assertClose("dE(1/3, 1, 1e-20)", new Apfloat("0.147857569306132174287041540483998434624519e-370"), difference, 18);
+    }
 }

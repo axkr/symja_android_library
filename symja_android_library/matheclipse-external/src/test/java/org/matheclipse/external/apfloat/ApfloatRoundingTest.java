@@ -2,6 +2,7 @@ package org.matheclipse.external.apfloat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import java.math.RoundingMode;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.FixedPrecisionApfloatHelper;
@@ -82,5 +83,16 @@ public class ApfloatRoundingTest
         // a true tie, also with zeros after it
         assertEquals("1.234e-1", ApfloatRounding.roundToPrecision(new Apfloat("0.12345", 16).precision(4)).toString());
         assertEquals("1.234e-1", ApfloatRounding.roundToPrecision(new Apfloat("0.123450000000000", 16).precision(4)).toString());
+    }
+
+    @Test
+    public void testRoundToInteger()
+    {
+        String[][] values = { { "2.5", "2" }, { "3.5", "4" }, { "-2.5", "-2" }, { "9.7", "10" }, { "0.5", "0" }, { "0.51", "1" },
+                              { "-0.51", "-1" }, { "-0.5", "0" }, { "0.001", "0" }, { "0", "0" }, { "123456789012345678901.4", "123456789012345678901" } };
+        for (String[] value : values)
+        {
+            assertEquals(0, new Apfloat(value[1], 30).compareTo(ApfloatRounding.roundToInteger(new Apfloat(value[0], 30), RoundingMode.HALF_EVEN)), value[0]);
+        }
     }
 }

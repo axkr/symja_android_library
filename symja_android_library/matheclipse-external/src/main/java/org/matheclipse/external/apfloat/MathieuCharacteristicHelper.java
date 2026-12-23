@@ -1,5 +1,10 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isInteger;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isReal;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.magnitude;
+
 import java.util.Arrays;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
@@ -57,6 +62,9 @@ final class MathieuCharacteristicHelper
     private static final long STEP_PRECISION = 25L;
 
     private static final int MAX_NEWTON = 80;
+
+    /** Most digits which are added for a characteristic value next to zero. */
+    private static final long MAX_EXTRA_DIGITS = 10000L;
 
     /** Largest order of a characteristic value: the squares of the frequencies are held in a long. */
     private static final long MAX_ORDER = 1000000000L;
@@ -201,26 +209,16 @@ final class MathieuCharacteristicHelper
             }
             problem = new Problem(Kind.FLOQUET, r, 0, 0, 0);
         }
-        problem = truncated(problem, magnitude(r), magnitude(q), precision);
-
-        final FixedPrecisionApfloatHelper wh =
-                new FixedPrecisionApfloatHelper(precision + GUARD_DIGITS);
         Apcomplex a;
         try
         {
-            if (isReal(r) && isReal(q))
+            a = characteristic(problem, r, q, precision);
+            long missing = a == null || isZero(a) ? 0 : -a.scale();
+            if (missing > 0)
             {
-                a = fromSymmetricEigenvalues(problem, r, q);
+                // the error is relative to 1 or more: a small value needs more digits
+                a = missing > MAX_EXTRA_DIGITS ? null : characteristic(problem, r, q, precision + missing);
             }
-            else
-            {
-                a = continuation(problem, r, q);
-            }
-            if (a == null)
-            {
-                return null;
-            }
-            a = newton(problem, q, wh.valueOf(a), precision, wh);
         }
         catch (ArithmeticException ex)
         {
@@ -238,6 +236,24 @@ final class MathieuCharacteristicHelper
         return h.valueOf(a);
     }
 
+    /** The characteristic value with an error of <code>10^-digits</code> relative to the larger one of its size and 1. */
+    private static Apcomplex characteristic(Problem problem, Apcomplex r, Apcomplex q, long digits)
+    {
+        final Problem kept = truncated(problem, magnitude(r), magnitude(q), digits);
+        final FixedPrecisionApfloatHelper wh = new FixedPrecisionApfloatHelper(digits + GUARD_DIGITS);
+        final boolean real = isReal(r) && isReal(q);
+        Apcomplex a = real ? fromSymmetricEigenvalues(kept, q) : continuation(kept, r, q);
+        if (a != null)
+        {
+            a = newton(kept, q, wh.valueOf(a), digits, wh);
+        }
+        if (a != null && real && kept.kind == Kind.FLOQUET)
+        {
+            a = ofRank(kept, q, floquetRank(kept), a, digits, wh);
+        }
+        return a;
+    }
+
     /**
      * The equations kept: the eigenvector is concentrated around the rank asked for, and
      * <code>Sqrt(|q|)</code> indices away from it its coefficients fall like
@@ -247,14 +263,7 @@ final class MathieuCharacteristicHelper
     private static Problem truncated(Problem problem, double r, double q, long precision)
     {
         double qSize = Math.max(1.0, q);
-        int m = 0;
-        double digits = 0.0;
-        while (digits < precision + 2 * GUARD_DIGITS)
-        {
-            m++;
-            digits += Math.max(0.0, Math.log10(4.0 * m * m / qSize));
-        }
-        int tail = (int) Math.ceil(Math.sqrt(qSize)) + m + 5;
+        int tail = (int) Math.ceil(Math.sqrt(qSize)) + MathieuFunctionHelper.decayLength(qSize, precision, 0) + 5;
         if (problem.kind == Kind.FLOQUET)
         {
             // the frequencies r + 2*k for k from -reach to reach: with the opposite frequency -r
@@ -271,7 +280,7 @@ final class MathieuCharacteristicHelper
     }
 
     /** The eigenvalue of rank <code>target</code> of the real symmetric truncated system. */
-    private static Apcomplex fromSymmetricEigenvalues(Problem problem, Apcomplex r, Apcomplex q)
+    private static Apcomplex fromSymmetricEigenvalues(Problem problem, Apcomplex q)
     {
         final int n = problem.size;
         final double qd = q.real().doubleValue();
@@ -289,23 +298,108 @@ final class MathieuCharacteristicHelper
         int target = problem.target;
         if (problem.kind == Kind.FLOQUET)
         {
-            // the rank of r^2 among the (r+2k)^2
-            double rd = r.real().doubleValue();
-            target = 0;
-            for (int j = 0; j < n; j++)
-            {
-                double frequency = rd + 2.0 * (j - problem.offset());
-                if (frequency * frequency < rd * rd)
-                {
-                    target++;
-                }
-            }
+            target = floquetRank(problem);
         }
         if (target >= n)
         {
             return null;
         }
         return new Apcomplex(new Apfloat(eigenvalue(main, secondarySquared, target)));
+    }
+
+    /**
+     * The rank of <code>r^2</code> among the <code>(r+2*k)^2</code> which are kept, for a real order
+     * <code>r</code> which is not an integer: the smaller ones are those with <code>-r < k < 0</code>.
+     */
+    private static int floquetRank(Problem problem)
+    {
+        return (int) Math.min(problem.offset(), problem.r.real().truncate().longValue());
+    }
+
+    /**
+     * The eigenvalue of rank <code>target</code>, from the eigenvalue <code>a</code> which Newton's
+     * method has found. For an order next to an integer two eigenvalues are closer to each other
+     * than double values can tell, and <code>a</code> may be the wrong one of them.
+     */
+    private static Apcomplex ofRank(Problem problem, Apcomplex q, int target, Apcomplex a, long digits,
+            FixedPrecisionApfloatHelper h)
+    {
+        Apfloat scale = h.abs(a);
+        if (scale.compareTo(Apfloat.ONE) < 0)
+        {
+            scale = Apfloat.ONE;
+        }
+        final Apfloat error = h.multiply(new Apfloat("1e-" + digits, h.precision()), scale);
+        Apfloat low = h.subtract(a.real(), error);
+        Apfloat high = h.add(a.real(), error);
+        boolean tooHigh = eigenvaluesBelow(problem, q, low, h) > target;
+        boolean tooLow = !tooHigh && eigenvaluesBelow(problem, q, high, h) <= target;
+        if (!tooHigh && !tooLow)
+        {
+            return a;
+        }
+        // enclose the eigenvalue
+        Apfloat width = error;
+        do
+        {
+            width = h.multiply(width, new Apfloat(16, h.precision()));
+            if (tooHigh)
+            {
+                high = low;
+                low = h.subtract(low, width);
+            }
+            else
+            {
+                low = high;
+                high = h.add(high, width);
+            }
+        }
+        while (tooHigh ? eigenvaluesBelow(problem, q, low, h) > target : eigenvaluesBelow(problem, q, high, h) <= target);
+        final Apfloat half = new Apfloat("0.5", h.precision());
+        while (h.subtract(high, low).compareTo(error) > 0)
+        {
+            Apfloat middle = h.multiply(half, h.add(low, high));
+            if (eigenvaluesBelow(problem, q, middle, h) > target)
+            {
+                high = middle;
+            }
+            else
+            {
+                low = middle;
+            }
+        }
+        return new Apcomplex(h.multiply(half, h.add(low, high)));
+    }
+
+    /** {@link #eigenvaluesBelow(double[], double[], double)} with the precision of the helper. */
+    private static int eigenvaluesBelow(Problem problem, Apcomplex q, Apfloat x, FixedPrecisionApfloatHelper h)
+    {
+        final Apcomplex qSquared = h.multiply(q, q);
+        int count = 0;
+        Apfloat pivot = null;
+        for (int j = 0; j < problem.size; j++)
+        {
+            if ((j & 255) == 0)
+            {
+                ApfloatHelperShim.checkInterrupted();
+            }
+            Apfloat next = h.subtract(problem.diagonal(j, q, h).real(), x);
+            if (j > 0)
+            {
+                next = h.subtract(next, h.divide(problem.coupling(j, qSquared, h).real(), pivot));
+            }
+            if (next.signum() == 0)
+            {
+                // on an eigenvalue of the leading block: step off it
+                next = new Apfloat("1e-" + h.precision(), h.precision());
+            }
+            if (next.signum() < 0)
+            {
+                count++;
+            }
+            pivot = next;
+        }
+        return count;
     }
 
     /**
@@ -379,7 +473,7 @@ final class MathieuCharacteristicHelper
                 : problem.diagonal(problem.target, Apcomplex.ZERO, sh);
         for (int i = 1; i <= steps; i++)
         {
-            MathieuFunctionHelper.checkInterrupt();
+            ApfloatHelperShim.checkInterrupted();
             Apcomplex t = new Apcomplex(sh.divide(new Apfloat(i, STEP_PRECISION),
                     new Apfloat(steps, STEP_PRECISION)));
             Apcomplex qt = sh.multiply(t, q);
@@ -419,8 +513,14 @@ final class MathieuCharacteristicHelper
         final Apfloat tolerance = new Apfloat("1e-" + (digits + 2), precision);
         for (int iteration = 0; iteration < MAX_NEWTON; iteration++)
         {
-            MathieuFunctionHelper.checkInterrupt();
+            ApfloatHelperShim.checkInterrupted();
             Apcomplex u = h.subtract(a, diagonal[0]);
+            if (isZero(u))
+            {
+                // the first step from q == 0 of the lowest value: the logarithmic derivative has a pole there
+                a = h.add(a, new Apcomplex(new Apfloat("1e-" + Math.max(1L, precision / 4), precision)));
+                continue;
+            }
             Apcomplex du = one;
             Apcomplex logDerivative = h.divide(du, u);
             for (int j = 1; j < n; j++)
@@ -495,7 +595,7 @@ final class MathieuCharacteristicHelper
             return null;
         }
         Apcomplex reduced = h.divide(h.acos(cosine), new Apcomplex(h.pi()));
-        int below = countCharacteristicValuesBelow(a.real().doubleValue(), q.real().doubleValue());
+        int below = countCharacteristicValuesBelow(a.real(), q, h);
         if (below < 0)
         {
             return null;
@@ -529,6 +629,28 @@ final class MathieuCharacteristicHelper
      * How many of <code>a(0), b(1), a(1), b(2), ...</code> are smaller than <code>a</code>, or
      * <code>-1</code> if the systems would be too large.
      */
+    private static int countCharacteristicValuesBelow(Apfloat a, Apcomplex q, FixedPrecisionApfloatHelper h)
+    {
+        final double ad = a.doubleValue();
+        final double qd = q.real().doubleValue();
+        // double values do not tell on which side of a characteristic value next to it a is
+        final double error = 1e-13 * (Math.abs(ad) + 2.0 * Math.abs(qd) + 1.0);
+        final int below = countCharacteristicValuesBelow(ad - error, qd);
+        if (below < 0 || below == countCharacteristicValuesBelow(ad + error, qd))
+        {
+            return below;
+        }
+        final double qSize = Math.max(1.0, Math.abs(qd));
+        final int size = (int) (Math.ceil(0.5 * Math.sqrt(Math.max(ad, 0.0) + 2.0 * qSize)) + Math.ceil(Math.sqrt(qSize)))
+                + MathieuFunctionHelper.decayLength(qSize, h.precision(), 0) + 5;
+        int count = 0;
+        for (Kind kind : new Kind[] {Kind.A_EVEN, Kind.A_ODD, Kind.B_ODD, Kind.B_EVEN})
+        {
+            count += eigenvaluesBelow(new Problem(kind, null, 0, size, 0), q, a, h);
+        }
+        return count;
+    }
+
     private static int countCharacteristicValuesBelow(double a, double q)
     {
         double reach = Math.sqrt(Math.max(a, 0.0) + 2.0 * Math.abs(q));
@@ -631,25 +753,4 @@ final class MathieuCharacteristicHelper
     {
         return new Apcomplex(new Apfloat(k * k, precision));
     }
-
-    private static boolean isInteger(Apcomplex x)
-    {
-        return x.imag().signum() == 0 && x.real().equals(x.real().truncate());
-    }
-
-    private static boolean isZero(Apcomplex x)
-    {
-        return x.real().signum() == 0 && x.imag().signum() == 0;
-    }
-
-    private static boolean isReal(Apcomplex x)
-    {
-        return x.imag().signum() == 0;
-    }
-
-    private static double magnitude(Apcomplex x)
-    {
-        return Math.hypot(x.real().doubleValue(), x.imag().doubleValue());
-    }
 }
-

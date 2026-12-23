@@ -1,5 +1,13 @@
 package org.matheclipse.external.apfloat;
 
+import org.apfloat.FixedPrecisionApcomplexHelper;
+import org.apfloat.Apint;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.List;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
@@ -125,6 +133,10 @@ public class ApcomplexHypergeometricMath
                 epsilon = ApfloatMath.scale(new Apfloat(1, workingPrecision, radix), -workingPrecision);
         for (long k = 1; ; k++)
         {
+            if ((k & 63) == 0)
+            {
+                ApfloatHelperShim.checkInterrupted();
+            }
             if (k > maxIterations)
             {
                 throw new ArithmeticException("Hypergeometric series does not converge");
@@ -151,6 +163,12 @@ public class ApcomplexHypergeometricMath
 
     // Most terms of a series
     private static final long MAX_TERMS = 200000;
+
+    // Most terms of the series next to the unit circle, where its Levin transform doesn't converge
+    private static final double MAX_SLOW_TERMS = 50000.0;
+
+    // The transformation of 1F1 from the left half plane is taken from this distance of the imaginary axis on
+    private static final double MIN_KUMMER_ARGUMENT = 5.0;
 
     // The series in z is summed up to this size of z, and the series in 1/z from the inverse of it
     private static final double SERIES_RADIUS = 0.99;
@@ -200,13 +218,13 @@ public class ApcomplexHypergeometricMath
             return one;
         }
         // Parameters which are both above and below cancel, except a non-positive integer -n: then the series ends
-        // with the term of z^n, before the term 0/0 (the convention of Mathematica and mpmath: 1F1(-2; -2; z) = 1 + z + z^2/2)
-        java.util.List<Apcomplex> upper = new java.util.ArrayList<Apcomplex>(java.util.Arrays.asList(a)),
-                                  lower = new java.util.ArrayList<Apcomplex>(java.util.Arrays.asList(b));
-        for (java.util.Iterator<Apcomplex> i = upper.iterator(); i.hasNext();)
+        // with the term of z^n, before the term 0/0: 1F1(-2; -2; z) = 1 + z + z^2/2
+        List<Apcomplex> upper = new ArrayList<Apcomplex>(Arrays.asList(a)),
+                        lower = new ArrayList<Apcomplex>(Arrays.asList(b));
+        for (Iterator<Apcomplex> i = upper.iterator(); i.hasNext();)
         {
             Apcomplex x = i.next();
-            if (!isNonPositiveInteger(x) && lower.remove(x))
+            if (!ApfloatNumbers.isNonPositiveInteger(x) && lower.remove(x))
             {
                 i.remove();
             }
@@ -222,7 +240,7 @@ public class ApcomplexHypergeometricMath
             {
                 return one;
             }
-            if (isNonPositiveInteger(x))
+            if (ApfloatNumbers.isNonPositiveInteger(x))
             {
                 long n = x.real().negate().longValue();
                 last = (last < 0 ? n : Math.min(last, n));
@@ -230,7 +248,7 @@ public class ApcomplexHypergeometricMath
         }
         for (Apcomplex x : b)
         {
-            if (isNonPositiveInteger(x) && (last < 0 || x.real().negate().longValue() < last))
+            if (ApfloatNumbers.isNonPositiveInteger(x) && (last < 0 || x.real().negate().longValue() < last))
             {
                 throw new ArithmeticException("Hypergeometric function is infinite");
             }
@@ -238,6 +256,22 @@ public class ApcomplexHypergeometricMath
         double size = ApcomplexMath.abs(z).doubleValue();
         if (last < 0)
         {
+            if (a.length == 1 && b.length == 0)
+            {
+                // 1F0(a; ; z) = (1 - z)^(-a)
+                long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+                Apcomplex difference = ApfloatHelperShim.ONES[radix].subtract(z),
+                          exponent = ApfloatHelperShim.ensurePrecision(a[0], workingPrecision).negate();
+                if (!difference.isZero())
+                {
+                    return ApfloatHelperShim.limitPrecision(ApcomplexMath.pow(ApfloatHelperShim.ensurePrecision(difference, workingPrecision), exponent), precision);
+                }
+                if (exponent.real().signum() > 0)
+                {
+                    return Apcomplex.ZERO;
+                }
+                throw new ArithmeticException("Hypergeometric function is infinite");
+            }
             if (a.length > b.length + 1)
             {
                 throw new ArithmeticException("Hypergeometric series diverges");
@@ -246,9 +280,30 @@ public class ApcomplexHypergeometricMath
             {
                 if (size < 1.0 / SERIES_RADIUS)
                 {
-                    return unitCircle(a, b, z, precision);
+                    Apcomplex result = unitCircle(a, b, z, precision);
+                    if (result != null)
+                    {
+                        return result;
+                    }
+                    if (!(ApfloatHelperShim.extendPrecision(precision) * Math.log(radix) <= MAX_SLOW_TERMS * Math.abs(Math.log(size))))
+                    {
+                        throw new ArithmeticException("Hypergeometric series next to the unit circle");
+                    }
                 }
-                return inverseArgument(a, b, z, precision);
+                if (size > 1.0)
+                {
+                    return inverseArgument(a, b, z, precision);
+                }
+            }
+            if (a.length == 1 && b.length == 1 && z.real().doubleValue() < -MIN_KUMMER_ARGUMENT)
+            {
+                // 1F1(a; b; z) = e^z 1F1(b-a; b; -z), whose terms don't cancel
+                long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+                Apcomplex difference = b[0].subtract(a[0]),
+                          x = ApfloatHelperShim.ensurePrecision(z, workingPrecision);
+                a = ensurePrecision(new Apcomplex[] { difference }, workingPrecision);
+                b = ensurePrecision(b, workingPrecision);
+                return ApfloatHelperShim.limitPrecision(ApcomplexMath.exp(x).multiply(hypergeometricPFQ(a, b, x.negate())), precision);
             }
         }
         if (last < 0 && a.length <= b.length)
@@ -279,7 +334,8 @@ public class ApcomplexHypergeometricMath
     }
 
     // Next to the unit circle the series converges slowly, or diverges: its Levin u transform converges there, and it gives
-    // the continuation of the function beyond the circle. At 1 the series has a sum for a positive real part of sum(b) - sum(a)
+    // the continuation of the function beyond the circle. At 1 the series has a sum for a positive real part of sum(b) - sum(a).
+    // Returns null where the transform doesn't converge, as next to 1
     private static Apcomplex unitCircle(Apcomplex[] a, Apcomplex[] b, Apcomplex z, long precision)
     {
         int radix = z.radix();
@@ -310,7 +366,7 @@ public class ApcomplexHypergeometricMath
             }
             previous = result;
         }
-        throw new ArithmeticException("Hypergeometric series next to the unit circle");
+        return null;
     }
 
     // The Levin u transform of the first n+1 partial sums S(j) with the terms t(j): the quotient of the n-th differences of
@@ -359,11 +415,6 @@ public class ApcomplexHypergeometricMath
         return h.divide(numerator[0], denominator[0]);
     }
 
-    private static boolean isNonPositiveInteger(Apcomplex x)
-    {
-        return x.imag().signum() == 0 && x.real().signum() <= 0 && x.real().isInteger();
-    }
-
     // The sum of the series, and the number of digits which the largest term has in front of the sum
     private static Apcomplex series(Apcomplex[] a, Apcomplex[] b, Apcomplex z, long workingPrecision, long[] loss)
     {
@@ -392,6 +443,10 @@ public class ApcomplexHypergeometricMath
         }
         for (long k = 0; ; k++)
         {
+            if ((k & 63) == 0)
+            {
+                ApfloatHelperShim.checkInterrupted();
+            }
             if (k > MAX_TERMS)
             {
                 throw new ArithmeticException("Hypergeometric series does not converge");
@@ -487,10 +542,15 @@ public class ApcomplexHypergeometricMath
                       minusZ = zw.negate(),
                       one = new Apfloat(1, workingPrecision, radix),
                       sum = Apcomplex.ZERO;
+            Apcomplex[] gammas = new Apcomplex[p];
+            for (int j = 0; j < p; j++)
+            {
+                gammas[j] = h.gamma(aw[j]);
+            }
             for (int j = 0; j < p; j++)
             {
                 // Gamma(a_j) prod Gamma(a_k - a_j) / prod Gamma(b_k - a_j) (-z)^(-a_j)
-                Apcomplex factor = h.gamma(aw[j]);
+                Apcomplex factor = gammas[j];
                 boolean zero = false;
                 Apcomplex[] upper = new Apcomplex[p],
                             lower = new Apcomplex[p - 1];
@@ -507,7 +567,7 @@ public class ApcomplexHypergeometricMath
                 for (int k = 0; k < bw.length; k++)
                 {
                     Apcomplex difference = h.subtract(bw[k], aw[j]);
-                    if (isNonPositiveInteger(difference))
+                    if (ApfloatNumbers.isNonPositiveInteger(difference))
                     {
                         zero = true;
                         break;
@@ -528,9 +588,9 @@ public class ApcomplexHypergeometricMath
             {
                 sum = h.multiply(sum, h.gamma(x));
             }
-            for (Apcomplex x : aw)
+            for (Apcomplex gamma : gammas)
             {
-                sum = h.divide(sum, h.gamma(x));
+                sum = h.divide(sum, gamma);
             }
             if (previous != null && GuardDigitsHelper.agree(previous, sum, precision))
             {
@@ -539,5 +599,104 @@ public class ApcomplexHypergeometricMath
             previous = sum;
         }
         throw new LossOfPrecisionException("Complete loss of accurate digits");
+    }
+
+    // The most digits beyond the target precision spent on the cancellation of a terminating series
+    private static final long MAX_TERMINATING_GUARD_DIGITS = 20000L;
+
+    /**
+     * Terminating series <sub>2</sub><i>F</i><sub>1</sub>(<i>a</i>, <i>b</i>; <i>c</i>; <i>z</i>) of a
+     * degree <i>m</i>, for exact Gaussian rational parameters. Its terms are summed with Horner's
+     * scheme in floating point: exact fractions with denominators of 10<sup>precision</sup> grow by that
+     * many digits with every term. The working precision is the target precision, plus the digits of the
+     * largest term which the sum cancels, plus guard digits; the size of the sum is not known before it
+     * is summed, so a sum smaller than assumed is summed once more.
+     *
+     * @param re The real parts of the numerators of <i>a</i>, <i>b</i>, <i>c</i> and <i>z</i>.
+     * @param im The imaginary parts of the numerators.
+     * @param den The denominators.
+     * @param m The degree of the series.
+     * @param precision The target precision.
+     * @param checkpoint Called regularly; it may throw to stop the calculation.
+     *
+     * @return The sum, or <code>null</code> if a pole of the terms comes before the end or the cancellation needs too many digits.
+     */
+
+    public static Apcomplex terminating2F1(BigInteger[] re, BigInteger[] im, BigInteger[] den, int m, long precision, Runnable checkpoint)
+    {
+        // A pole of c + k before the end
+        if (im[2].signum() == 0)
+        {
+            BigInteger[] qr = re[2].negate().divideAndRemainder(den[2]);
+            if (qr[1].signum() == 0 && qr[0].signum() >= 0 && qr[0].compareTo(BigInteger.valueOf(m)) < 0)
+            {
+                return null;
+            }
+        }
+        // log10 of the largest term, at low precision
+        Apcomplex[] low = ApfloatNumbers.gaussianRationals(re, im, den, 20L);
+        double logTerm = 0.0,
+               logMax = 0.0;
+        for (int k = 0; k < m; k++)
+        {
+            if ((k & 63) == 0)
+            {
+                checkpoint.run();
+            }
+            Apint kk = new Apint(k);
+            logTerm += ApfloatNumbers.log10Abs(low[0].add(kk)) + ApfloatNumbers.log10Abs(low[1].add(kk)) + ApfloatNumbers.log10Abs(low[3])
+                     - ApfloatNumbers.log10Abs(low[2].add(kk)) - Math.log10(k + 1.0);
+            if (Double.isNaN(logTerm) || logTerm == Double.NEGATIVE_INFINITY)
+            {
+                break;
+            }
+            logMax = Math.max(logMax, logTerm);
+        }
+        // First assume a sum of size 1
+        double logSum = 0.0;
+        long working = 0;
+        Apcomplex sum = null;
+        for (int pass = 0; pass < 3; pass++)
+        {
+            double cancelled = Math.max(0.0, logMax - logSum);
+            if (cancelled > MAX_TERMINATING_GUARD_DIGITS)
+            {
+                return null;
+            }
+            long needed = precision + (long) Math.ceil(cancelled) + 10L;
+            if (sum != null && needed <= working)
+            {
+                break;
+            }
+            working = needed;
+            sum = horner2F1(ApfloatNumbers.gaussianRationals(re, im, den, working), m, working, checkpoint);
+            logSum = (sum.isZero() ? Double.NEGATIVE_INFINITY : ApfloatNumbers.log10Abs(sum));
+        }
+        if (logSum == Double.NEGATIVE_INFINITY)
+        {
+            // Cancelled to the last digit of the largest working precision
+            return null;
+        }
+        return new Apcomplex(sum.real().precision(precision), sum.imag().precision(precision));
+    }
+
+    // 2F1(x[0], x[1]; x[2]; x[3]) of the degree m by Horner's scheme
+    private static Apcomplex horner2F1(Apcomplex[] x, int m, long precision, Runnable checkpoint)
+    {
+        FixedPrecisionApcomplexHelper h = new FixedPrecisionApcomplexHelper(precision);
+        Apcomplex one = new Apfloat(1L, precision),
+                  v = one;
+        for (int k = m - 1; k >= 0; k--)
+        {
+            if ((k & 63) == 0)
+            {
+                checkpoint.run();
+            }
+            Apint kk = new Apint(k);
+            Apcomplex numerator = h.multiply(h.multiply(h.add(x[0], kk), h.add(x[1], kk)), x[3]),
+                      denominator = h.multiply(h.add(x[2], kk), new Apint(k + 1L));
+            v = h.add(one, h.multiply(h.divide(numerator, denominator), v));
+        }
+        return v;
     }
 }

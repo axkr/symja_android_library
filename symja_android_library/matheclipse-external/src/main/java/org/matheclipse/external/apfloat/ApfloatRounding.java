@@ -159,4 +159,29 @@ public class ApfloatRounding
         }
         return value.precision(machinePrecision + 2);
     }
+
+    /**
+     * The nearest integer.
+     *
+     * @param x The number.
+     * @param mode The rounding of a number halfway between two integers. A number of the size up to 1/2 is rounded to zero.
+     *
+     * @return <code>x</code> rounded to an integer.
+     *
+     * @throws ApfloatRuntimeException
+     */
+
+    public static Apfloat roundToInteger(Apfloat x, RoundingMode mode)
+        throws ApfloatRuntimeException
+    {
+        if (x.scale() > 0)
+        {
+            return ApfloatMath.roundToPrecision(x, x.scale(), mode);
+        }
+        if (ApfloatMath.abs(x).compareTo(new Apfloat("0.5")) <= 0)
+        {
+            return Apfloat.ZERO;
+        }
+        return ApfloatMath.copySign(Apfloat.ONE, x);
+    }
 }

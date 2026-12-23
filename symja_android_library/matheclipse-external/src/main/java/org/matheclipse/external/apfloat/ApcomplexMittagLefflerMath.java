@@ -1,8 +1,11 @@
 package org.matheclipse.external.apfloat;
 
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isNonPositiveInteger;
+
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.Apint;
 import org.apfloat.InfiniteExpansionException;
@@ -181,7 +184,7 @@ public class ApcomplexMittagLefflerMath
                 }
                 else
                 {
-                    gamma = ApcomplexMath.gamma(argument);
+                    gamma = gamma(argument, workingPrecision);
                 }
                 if (gammas != null)
                 {
@@ -214,6 +217,29 @@ public class ApcomplexMittagLefflerMath
         throw new ArithmeticException("The series of the Mittag-Leffler function doesn't converge within the largest number of terms");
     }
 
+    // Gamma(z) from the series of Stirling for z + m, divided by z (z + 1) ... (z + m - 1)
+    private static Apcomplex gamma(Apcomplex z, long precision)
+    {
+        int radix = z.radix();
+        double x = z.real().doubleValue(),
+               y = z.imag().doubleValue(),
+               radius = ApcomplexZetaMath.STIRLING_RADIUS * precision * Math.log(radix) + 5.0,
+               steps = Math.max(x < 1.0 ? Math.ceil(1.0 - x) : 0.0,
+                                Math.abs(y) >= radius ? 0.0 : Math.ceil(Math.sqrt(radius * radius - y * y) - x));
+        if (!(steps <= 10000.0) || !(Math.abs(x) + Math.abs(y) <= 1.0e9))
+        {
+            return ApcomplexMath.gamma(z);
+        }
+        Apcomplex product = ApfloatHelperShim.ONES[radix];
+        for (long k = 0; k < (long) steps; k++)
+        {
+            product = product.multiply(z);
+            z = z.add(ApfloatHelperShim.ONES[radix]);
+        }
+        Apfloat twoPi = ApfloatMath.pi(precision, radix).multiply(new Apint(2, radix));
+        return ApfloatFastExpLog.exp(ApcomplexZetaMath.stirlingSeries(z, precision), precision).multiply(ApfloatMath.sqrt(twoPi)).divide(product);
+    }
+
     // The natural logarithm of the ratio of the exponential z^((1-β)/α) exp(z^(1/α)) / α of z > 0 to the rest of
     // E(α, β, z), or a negative number if the rest isn't small. For every α the rest contains the algebraic terms
     // -Σ z^(-k)/Γ(β-α k); while β < z^(1/α) they decrease from the first one, and |1/Γ(β-α)| <= Γ(α+2)/π.
@@ -226,28 +252,13 @@ public class ApcomplexMittagLefflerMath
         }
         double logZ = Math.log(absZ),
                logExponential = peak + (1.0 - beta) / alpha * logZ - Math.log(alpha),
-               logRest = -logZ + Math.max(0.2, logGamma(alpha + 2.0) - Math.log(Math.PI)),
+               logRest = -logZ + Math.max(0.2, ApfloatRiemannSiegelMath.logGamma(alpha + 2.0) - Math.log(Math.PI)),
                gap = logExponential - logRest;
         if (alpha >= 2.0)
         {
             gap = Math.min(gap, peak * (1.0 - Math.cos(2.0 * Math.PI / alpha)));
         }
         return Double.isNaN(gap) ? -1.0 : gap;
-    }
-
-    // The natural logarithm of Γ(x) for x > 0, to a few digits: the bound above needs no more
-    private static double logGamma(double x)
-    {
-        double shift = 0.0;
-        // shift x up to at least 8 with the recurrence Γ(x) = Γ(x + 1) / x
-        int steps = x < 8.0 ? (int) Math.ceil(8.0 - x) : 0;
-        for (int k = 0; k < steps; k++)
-        {
-            shift -= Math.log(x);
-            x += 1.0;
-        }
-        // Stirling's series
-        return shift + (x - 0.5) * Math.log(x) - x + 0.5 * Math.log(2.0 * Math.PI) + 1.0 / (12.0 * x) - 1.0 / (360.0 * x * x * x);
     }
 
     // {p, q} if the real α is p/q within the last digit of its precision for a small q, otherwise null
@@ -258,8 +269,6 @@ public class ApcomplexMittagLefflerMath
             return null;
         }
         int radix = α.radix();
-        // within one unit of the last digit: a machine 0.2 is 1/5, but 0.2000000000000001 is not
-        double tolerance = Math.pow(radix, -Math.max(1.0, precision - 1.0));
         for (int q = 1; q <= MAX_DENOMINATOR; q++)
         {
             Apfloat multiple = α.real().multiply(new Apint(q, radix));
@@ -269,7 +278,7 @@ public class ApcomplexMittagLefflerMath
                 rounded = multiple.ceil();
             }
             if (rounded.signum() > 0 && rounded.compareTo(new Apint(MAX_NUMERATOR, radix)) <= 0
-                && Math.abs(multiple.subtract(rounded).doubleValue()) <= tolerance * multiple.doubleValue())
+                && isWithinLastDigit(multiple.subtract(rounded), multiple, precision))
             {
                 return new long[] { rounded.longValue(), q };
             }
@@ -277,8 +286,10 @@ public class ApcomplexMittagLefflerMath
         return null;
     }
 
-    private static boolean isNonPositiveInteger(Apcomplex z)
+    // Whether the difference is at most one unit of the last digit of x: a machine 0.2 is 1/5, but 0.2000000000000001 is not
+    private static boolean isWithinLastDigit(Apfloat difference, Apfloat x, long precision)
     {
-        return z.imag().signum() == 0 && z.real().signum() <= 0 && z.real().isInteger();
+        return difference.signum() == 0 ||
+               ApfloatMath.abs(difference).compareTo(ApfloatMath.scale(x, -Math.max(1, precision - 1))) <= 0;
     }
 }

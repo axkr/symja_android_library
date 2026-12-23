@@ -6,6 +6,8 @@ import org.apfloat.FixedPrecisionApfloatHelper;
 /** Gauss-Legendre rules in arbitrary precision. */
 public final class ApfloatGaussLegendre {
 
+  private static final long GUARD_DIGITS = 5;
+
   private ApfloatGaussLegendre() {
     // static methods only
   }
@@ -20,13 +22,27 @@ public final class ApfloatGaussLegendre {
    * @return <code>{nodes, weights}</code>, the nodes in increasing order
    */
   public static Apfloat[][] rule(int m, long precision) {
+    Apfloat[][] rule = guardedRule(m, precision + GUARD_DIGITS + 2 * Integer.toString(m).length());
+    for (Apfloat[] values : rule) {
+      for (int i = 0; i < m; i++) {
+        values[i] = values[i].precision(precision);
+      }
+    }
+    return rule;
+  }
+
+  // The last digits are lost: next to the ends 1 - z^2 is small and P_m' is large
+  private static Apfloat[][] guardedRule(int m, long precision) {
     final FixedPrecisionApfloatHelper helper = new FixedPrecisionApfloatHelper(precision);
     Apfloat[] x = new Apfloat[m];
     Apfloat[] w = new Apfloat[m];
     Apfloat one = new Apfloat(1, precision);
     Apfloat two = new Apfloat(2, precision);
     for (int i = 0; i < (m + 1) / 2; i++) {
-      Apfloat z = new Apfloat(Math.cos(Math.PI * (i + 0.75) / (m + 0.5)), precision);
+      ApfloatHelperShim.checkInterrupted();
+      // the middle one of an odd number of nodes is 0
+      Apfloat z = 2 * i + 1 == m ? new Apfloat(0, precision)
+          : new Apfloat(Math.cos(Math.PI * (i + 0.75) / (m + 0.5)), precision);
       Apfloat derivative = one;
       for (int iteration = 0; iteration < 100; iteration++) {
         // P_m(z) and P_m'(z) by the three-term recurrence

@@ -110,7 +110,7 @@ public class ApcomplexMeijerGMath
                 }
             }
         }
-        boolean zero = ApcomplexHypercombMath.isZero(z);
+        boolean zero = ApfloatNumbers.isZero(z);
         boolean inverse;
         if (p < q)
         {
@@ -133,7 +133,7 @@ public class ApcomplexMeijerGMath
         final boolean[] keep = new boolean[m];
         for (int k = 0; k < m; k++)
         {
-            keep[k] = !zero || ApcomplexHypercombMath.isZero(bm[k]);
+            keep[k] = !zero || ApfloatNumbers.isZero(bm[k]);
             if (zero && !keep[k] && bm[k].real().signum() <= 0)
             {
                 throw new ArithmeticException("Meijer G-function is infinite at zero");

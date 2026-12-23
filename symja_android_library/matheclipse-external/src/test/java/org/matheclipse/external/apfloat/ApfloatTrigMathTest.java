@@ -138,4 +138,51 @@ public class ApfloatTrigMathTest
         assertClose("sinh(1000)", reference, ApfloatTrigMath.sinh(x, 30), 28);
         assertClose("tanh(-1000)", new Apfloat(-1), ApfloatTrigMath.tanh(new Apfloat(-1000, 30), 30), 28);
     }
+
+    @Test
+    public void testAllDigitsNextToZerosAndPoles()
+    {
+        // the distance to a multiple of pi / 2 has fewer digits than the argument
+        Apfloat x = new Apfloat("3.14159265358979323846264338327950288", PRECISION);
+        assertClose("cot(~pi)", new Apfloat("-238255811201922102438603910509311673.158520037"), ApfloatTrigMath.cot(x), PRECISION - 1);
+        assertClose("csc(~pi)", new Apfloat("238255811201922102438603910509311673.158520037"), ApfloatTrigMath.csc(x), PRECISION - 1);
+        // as have the digits of a large one which are behind the decimal point
+        x = new Apfloat("2.5e30", PRECISION);
+        assertClose("cot(2.5e30)", new Apfloat("-0.229505108082160035407057799633668790585347359"), ApfloatTrigMath.cot(x), PRECISION - 1);
+        assertClose("sec(2.5e30)", new Apfloat("-4.47048150273480776348558073246055165635524131"), ApfloatTrigMath.sec(x), PRECISION - 1);
+        // the branch points
+        x = new Apfloat("1.000000000000000000000000000001", PRECISION);
+        assertClose("asec(1+1e-30)", new Apfloat("1.41421356237309504880168872420910882291868309e-15"), ApfloatTrigMath.asec(x), PRECISION - 1);
+        assertClose("acoth(1+1e-30)", new Apfloat("34.8853499851906579149784878809948013980542724"), ApfloatTrigMath.acoth(x), PRECISION - 1);
+        assertClose("asech(1-1e-30)", new Apfloat("1.41421356237309504880168872421028733422066066e-15"),
+                    ApfloatTrigMath.asech(new Apfloat("0.999999999999999999999999999999", PRECISION)), PRECISION - 1);
+    }
+
+    @Test
+    public void testHyperbolicFunctionsOfLargeArguments()
+    {
+        // 1 + e^(-2 x) with all its digits would need 10^10 of them
+        Apfloat x = new Apfloat("1e10", PRECISION);
+        assertClose("coth(10^10)", new Apfloat(1), ApfloatTrigMath.coth(x), PRECISION);
+        assertClose("tanh(-10^10)", new Apfloat(-1), ApfloatTrigMath.tanh(x.negate(), PRECISION), PRECISION);
+        assertEquals(PRECISION, ApfloatTrigMath.coth(x).precision());
+        x = new Apfloat("1e8", PRECISION);
+        assertClose("sech(10^8)", new Apfloat("1.29034193856435320176873096542712664793958949e-43429448"), ApfloatTrigMath.sech(x), PRECISION - 1);
+        assertClose("csch(-10^8)", new Apfloat("-1.29034193856435320176873096542712664793958949e-43429448"), ApfloatTrigMath.csch(x.negate()), PRECISION - 1);
+    }
+
+    @Test
+    public void testInverseFunctionsOfLargeArguments()
+    {
+        // the first terms of the series, without the logarithm of a number next to 1 to 10^6 digits
+        Apfloat x = new Apfloat("3e500000", PRECISION),
+                third = new Apfloat("0.333333333333333333333333333333333333333333e-500000"),
+                halfPi = ApfloatMath.pi(PRECISION).divide(new Apfloat(2));
+        assertClose("acot", third, ApfloatTrigMath.acot(x), PRECISION - 1);
+        assertClose("acsc", third, ApfloatTrigMath.acsc(x), PRECISION - 1);
+        assertClose("acoth", third.negate(), ApfloatTrigMath.acoth(x.negate()), PRECISION - 1);
+        assertClose("acsch", third, ApfloatTrigMath.acsch(x), PRECISION - 1);
+        assertClose("asec", halfPi, ApfloatTrigMath.asec(x), PRECISION - 1);
+        assertClose("asec(3e30)", new Apfloat("1.5707963267948966192313216916394181087652513663542"), ApfloatTrigMath.asec(new Apfloat("3e30", PRECISION)), PRECISION - 1);
+    }
 }

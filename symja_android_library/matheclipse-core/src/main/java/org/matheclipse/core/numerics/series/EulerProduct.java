@@ -8,7 +8,6 @@ import org.apfloat.ApfloatMath;
 import org.hipparchus.util.ArithmeticUtils;
 import org.matheclipse.core.annotation.AllowNIL;
 import org.matheclipse.core.eval.EvalEngine;
-import org.matheclipse.core.expression.AbstractFractionSym;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
@@ -650,95 +649,14 @@ public final class EulerProduct {
           }
         }
         if (f.root > 1) {
-          return zetaRootLogSum(weights, f, workingPrecision, engine);
+          return ApcomplexZetaMath.zetaRootLogSum(weights, f.root, f.primes, workingPrecision,
+              engine::checkTimeLimit);
         }
         return ApcomplexZetaMath.zetaLogSum(weights, f.primes, workingPrecision, 10);
       }
       terms *= 2;
     }
     return null;
-  }
-
-  /**
-   * <code>Sum(w(n)*Log(zetaQ(n/m)), {n, m+1, ...})</code> for the roots <code>p^(1/m)</code>. The
-   * zeta functions are computed by the Euler-Maclaurin formula with the same number of terms for
-   * all orders, so the powers <code>j^(-n/m)</code> of an order follow from those of the order
-   * before.
-   */
-  private static Apfloat zetaRootLogSum(Apfloat[] weights, PrimeFunction f, long precision,
-      EvalEngine engine) {
-    final long digits = precision + 5L;
-    final int m = f.root;
-    final Apfloat one = new Apfloat(1, digits);
-    final double largestOrder = (double) weights.length / m;
-    // the corrections decrease at least like (1/Pi)^(2*i) for 2*i <= N
-    final int bigN = (int) Math.max(10, digits + (long) Math.ceil(largestOrder));
-    final Apfloat n = new Apfloat(bigN, digits);
-    // j^(-1/m) and j^(-i/m) for the integers j <= N and for the primes below Q
-    Apfloat[] steps = new Apfloat[bigN + 1];
-    Apfloat[] powers = new Apfloat[bigN + 1];
-    for (int j = 1; j <= bigN; j++) {
-      steps[j] = one.divide(ApfloatMath.root(new Apfloat(j, digits), m));
-      powers[j] = one;
-    }
-    Apfloat[] primeSteps = new Apfloat[f.primes.length];
-    Apfloat[] primePowers = new Apfloat[f.primes.length];
-    for (int j = 0; j < primeSteps.length; j++) {
-      long p = f.primes[j];
-      primeSteps[j] = p <= bigN ? steps[(int) p]
-          : one.divide(ApfloatMath.root(new Apfloat(p, digits), m));
-      primePowers[j] = one;
-    }
-    // BernoulliB(2*i)/((2*i)!*N^(2*i-1))
-    List<Apfloat> corrections = new ArrayList<>();
-    Apfloat scale = n;
-    final Apfloat n2 = n.multiply(n);
-    for (int i = 1; 2 * i <= bigN; i++) {
-      scale = scale.divide(n2).divide(new Apfloat((2L * i - 1L) * (2L * i), digits));
-      corrections.add(apfloat(AbstractFractionSym.bernoulliNumber(2 * i), digits).multiply(scale));
-    }
-    final Apfloat epsilon = ApfloatMath.scale(one, -digits);
-    Apfloat logSum = Apfloat.ZERO;
-    for (int i = 1; i < weights.length; i++) {
-      engine.checkTimeLimit();
-      for (int j = 2; j <= bigN; j++) {
-        powers[j] = powers[j].multiply(steps[j]);
-      }
-      for (int j = 0; j < primePowers.length; j++) {
-        primePowers[j] = primePowers[j].multiply(primeSteps[j]);
-      }
-      if (i <= m || weights[i] == null) {
-        continue;
-      }
-      final Apfloat s = new Apfloat(i, digits).divide(new Apfloat(m, digits));
-      Apfloat zeta = one;
-      for (int j = 2; j < bigN; j++) {
-        zeta = zeta.add(powers[j]);
-      }
-      Apfloat last = powers[bigN];
-      zeta = zeta.add(last.multiply(n).divide(s.subtract(one)))
-          .add(last.divide(new Apfloat(2, digits)));
-      Apfloat rising = s.multiply(last);
-      boolean converged = false;
-      for (int c = 0; c < corrections.size(); c++) {
-        Apfloat term = corrections.get(c).multiply(rising);
-        zeta = zeta.add(term);
-        if (ApfloatMath.abs(term).compareTo(epsilon) < 0) {
-          converged = true;
-          break;
-        }
-        rising = rising.multiply(s.add(new Apfloat(2L * c + 1L, digits)))
-            .multiply(s.add(new Apfloat(2L * c + 2L, digits)));
-      }
-      if (!converged) {
-        return null;
-      }
-      for (Apfloat power : primePowers) {
-        zeta = zeta.multiply(one.subtract(power));
-      }
-      logSum = logSum.add(weights[i].precision(digits).multiply(ApfloatMath.log(zeta)));
-    }
-    return logSum;
   }
 
   /** <code>Log10(|r|)</code> of a rational number which isn't zero. */

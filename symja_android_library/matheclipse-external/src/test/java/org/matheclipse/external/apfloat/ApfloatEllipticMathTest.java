@@ -345,4 +345,43 @@ public class ApfloatEllipticMathTest
         assertClose("Pi(3+1e-20i; 1 | 1/2)", new Apcomplex(number("0.271530518823830515778553325669"), number("1.21673360279208356908411914408")),
                     ApcomplexEllipticMath.ellipticPi(new Apcomplex(number("3"), number("1e-20")), number("1"), number("0.5")), 28);
     }
+
+    @Test
+    public void testCarlsonRGOfArgumentsOfDifferentSize()
+    {
+        // the parts of the integral cancel for a small argument in the wrong place
+        Apfloat large = number("1e60"),
+                small = number("1e-60"),
+                expected = number("7.853981633974483096156608458198757210493e29");
+        assertClose("RG(10^60, 10^60, 10^-60)", expected, ApcomplexEllipticMath.carlsonRG(large, large, small));
+        assertClose("RG(10^-60, 10^60, 10^60)", expected, ApcomplexEllipticMath.carlsonRG(small, large, large));
+    }
+
+    @Test
+    public void testCarlsonRJWithThePoleBesideThePath()
+    {
+        // did not end: the pole is very near to the straight path
+        assertClose("RJ of distant arguments", new Apcomplex(number("6.65638232848910942623838993132e-2"), number("3.55399396692208633072806031620e-2")),
+                    ApcomplexEllipticMath.carlsonRJ(new Apcomplex(number("-2949.29837144"), number("-0.63061194085")), new Apcomplex(number("-2.647289302761"), number("2.253205465411")),
+                                                    number("2.503057879476"), number("-0.001485851386321")), 28);
+    }
+
+    @Test
+    public void testEllipticPiOfLargeArguments()
+    {
+        assertClose("Pi(3/10; 7/10 | 10^30)", new Apcomplex(number("1.570796326794896619231321691640379760629e-15"), number("-3.499285553604391895272578044604718083811e-14")),
+                    ApcomplexEllipticMath.ellipticPi(number("0.3"), number("0.7"), number("1e30")));
+        Apcomplex value = ApcomplexEllipticMath.ellipticPi(number("1e100"), new Apcomplex(number("0.7"), number("1")), number("0.4"));
+        // i pi / (2 sqrt(n)) for a large n
+        assertClose("Pi(10^100; 7/10+i | 2/5)", new Apcomplex(number("1.710353054536793264522022420555382946452e-101"), number("1.570796326794896619231321691639751442099e-50")), value);
+    }
+
+    @Test
+    public void testEllipticFOfAHugeParameter()
+    {
+        // the real part is small, and has a multiple of the one of K
+        Apcomplex value = ApcomplexEllipticMath.ellipticF(new Apfloat("12.5", 25), new Apfloat("1e300", 25));
+        assertClose("Re F(12.5 | 10^300)", number("1.099557428756427633461925184147826009469e-149"), value.real(), 23);
+        assertClose("Im F(12.5 | 10^300)", number("-2.430823689044873876044598895899140553706e-147"), value.imag(), 23);
+    }
 }

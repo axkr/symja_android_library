@@ -1,7 +1,6 @@
 package org.matheclipse.external.apfloat;
 
 import org.apfloat.Apcomplex;
-import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatRuntimeException;
 import org.apfloat.FixedPrecisionApfloatHelper;
@@ -11,7 +10,8 @@ import org.apfloat.InfiniteExpansionException;
  * Parabolic cylinder function and Scorer functions.<p>
  *
  * Both are entire functions which are computed from series whose terms cancel for a large
- * argument: the working precision is raised until two results agree.
+ * argument: the working precision is raised until two results agree. For a large argument the
+ * expansions of {@link ApcomplexAsymptoticMath} are used where they reach the precision.
  */
 
 public class ApcomplexParabolicCylinderMath
@@ -45,10 +45,22 @@ public class ApcomplexParabolicCylinderMath
         {
             throw new InfiniteExpansionException("Cannot calculate parabolic cylinder function to infinite precision", "parabolicCylinder.infinitePrecision");
         }
+        try
+        {
+            return ApcomplexAsymptoticMath.parabolicCylinderD(ν, z);
+        }
+        catch (ArithmeticException ae)
+        {
+            // The expansion doesn't apply
+        }
         // The two series are of the size exp(|z|^2 / 4), the function is as small as exp(-Re(z^2) / 4)
         double x = z.real().doubleValue(),
                y = z.imag().doubleValue();
         long loss = (long) Math.ceil((x * x + y * y) / 2.0 / Math.log(z.radix()));
+        if (loss > MAX_EXTRA_PRECISION)
+        {
+            throw new ArithmeticException("Parabolic cylinder function of a too large argument");
+        }
         Apcomplex previous = null;
         for (long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION + loss; extraPrecision <= MAX_EXTRA_PRECISION + loss; extraPrecision += ApfloatHelperShim.EXTRA_PRECISION + extraPrecision / 2)
         {
@@ -58,10 +70,6 @@ public class ApcomplexParabolicCylinderMath
                 return ApfloatHelperShim.limitPrecision(result, precision);
             }
             previous = result;
-            if (loss > MAX_EXTRA_PRECISION)
-            {
-                break;
-            }
         }
         throw new ArithmeticException("Parabolic cylinder function does not reach the precision");
     }
@@ -96,7 +104,7 @@ public class ApcomplexParabolicCylinderMath
             return Apcomplex.ZERO;
         }
         // 2^(ν/2) exp(-z^2/4) sqrt(pi)
-        Apcomplex factor = h.multiply(h.multiply(h.exp(h.multiply(h.multiply(ν, half), h.log(two))), h.exp(h.multiply(z2, new Apfloat("-0.25", workingPrecision, radix)))), h.sqrt(h.pi()));
+        Apcomplex factor = h.multiply(h.multiply(h.exp(h.multiply(h.multiply(ν, half), h.log(two))), h.exp(h.multiply(z2, new Apfloat("-0.25", workingPrecision, radix)))), h.sqrt(h.pi(radix)));
         return h.multiply(factor, sum);
     }
 
@@ -110,8 +118,12 @@ public class ApcomplexParabolicCylinderMath
         long workingPrecision = h.precision();
         Apcomplex sum = one,
                   term = one;
-        for (long k = 0; k < 10000000; k++)
+        for (long k = 0; ; k++)
         {
+            if ((k & 63) == 0)
+            {
+                ApfloatHelperShim.checkInterrupted();
+            }
             Apfloat index = new Apfloat(k, workingPrecision, x.radix());
             Apcomplex numerator = (a.isZero() ? index : h.add(a, index));
             if (numerator.isZero())
@@ -180,6 +192,14 @@ public class ApcomplexParabolicCylinderMath
         {
             throw new InfiniteExpansionException("Cannot calculate Scorer function to infinite precision", "scorer.infinitePrecision");
         }
+        try
+        {
+            return ApcomplexAsymptoticMath.scorer(z, gi);
+        }
+        catch (ArithmeticException ae)
+        {
+            // The expansion doesn't apply
+        }
         // The terms are of the size exp(2/3 |z|^(3/2))
         double size = Math.hypot(z.real().doubleValue(), z.imag().doubleValue());
         long loss = (long) Math.ceil(2.0 / 3.0 * Math.pow(size, 1.5) / Math.log(z.radix()));
@@ -217,8 +237,9 @@ public class ApcomplexParabolicCylinderMath
         Apcomplex[] terms = { h.gamma(third), h.multiply(h.gamma(h.multiply(new Apfloat(2, workingPrecision, radix), third)), w), h.multiply(h.multiply(w, w), half) };
         Apfloat[] weights = (gi ? new Apfloat[] { half, half, one.negate() } : new Apfloat[] { one, one, one });
         Apcomplex sum = Apcomplex.ZERO;
-        for (long k = 0; k < 30000000; k += 3)
+        for (long k = 0; ; k += 3)
         {
+            ApfloatHelperShim.checkInterrupted();
             boolean done = true;
             for (int j = 0; j < 3; j++)
             {
@@ -239,6 +260,6 @@ public class ApcomplexParabolicCylinderMath
             }
         }
         // 3^(-2/3) / pi
-        return h.divide(sum, h.multiply(h.multiply(root, root), h.pi()));
+        return h.divide(sum, h.multiply(h.multiply(root, root), h.pi(radix)));
     }
 }

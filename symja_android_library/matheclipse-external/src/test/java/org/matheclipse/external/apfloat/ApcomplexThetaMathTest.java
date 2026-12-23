@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
+import org.apfloat.ApfloatMath;
 import org.apfloat.Apint;
 import org.apfloat.Aprational;
 import org.junit.jupiter.api.Tag;
@@ -254,5 +255,87 @@ public class ApcomplexThetaMathTest
         assertClose("q(-2)", new Apfloat("-0.0682378277453383330883815168277460604619053795"), ApcomplexThetaMath.ellipticNomeQ(q(-2, 1)), PRECISION - 2);
         assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.modularLambda(q(1, 3)));
         assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.dedekindEta(new Apcomplex(q(1, 3), q(-1, 1))));
+    }
+
+    private static Apfloat number(String value)
+    {
+        return new Apfloat(value, PRECISION);
+    }
+
+    @Test
+    public void testThetaOfANomeNextToTheUnitCircle()
+    {
+        assertClose("theta3(1/2, 999/1000)", new Apfloat("1.69489072937010717173265036495283299291640599e-107"),
+                    ApcomplexThetaMath.ellipticTheta(3, q(1, 2), q(999, 1000)), PRECISION - 2);
+        Apcomplex z = new Apcomplex(q(7, 10), q(1, 5)),
+                  nome = new Apcomplex(q(-7, 10), q(3, 5));
+        assertClose("theta2 of a complex nome", new Apcomplex(new Apfloat("3.18807445625752464368762212782015121674918261"), new Apfloat("-1.91060000436511965220566940025973946141705851")),
+                    ApcomplexThetaMath.ellipticTheta(2, z, nome), PRECISION - 2);
+        assertClose("theta3 of a complex nome", new Apcomplex(new Apfloat("1.62747861367031659355221830217314067997787574"), new Apfloat("1.14530918372903534144068706735373749081387242")),
+                    ApcomplexThetaMath.ellipticTheta(3, z, nome), PRECISION - 2);
+    }
+
+    @Test
+    public void testThetaAndJacobiOfASmallArgument()
+    {
+        assertClose("theta1(10^-25, 3/10)", new Apfloat("1.08591059232313369450699264892795604559440153e-25"),
+                    ApcomplexThetaMath.ellipticTheta(1, number("1e-25"), q(3, 10)), PRECISION - 2);
+        assertClose("sn(10^-30 | 7/10)", number("1e-30"), ApcomplexThetaMath.jacobi(number("1e-30"), q(7, 10))[0], PRECISION - 2);
+    }
+
+    @Test
+    public void testJacobiOfASmallParameter()
+    {
+        // 1 - m has not the digits of m
+        Apcomplex[] functions = ApcomplexThetaMath.jacobi(q(1, 2), number("1e-60"));
+        assertClose("sn(1/2 | 10^-60)", new Apfloat("0.479425538604203000273287935215571388081803368"), functions[0], PRECISION - 2);
+        assertClose("cn(1/2 | 10^-60)", new Apfloat("0.877582561890372716116281582603829651991645197"), functions[1], PRECISION - 2);
+        assertClose("dn(1/2 | 10^-60)", new Apfloat(1, PRECISION), functions[2], PRECISION - 2);
+        assertClose("q(10^-60)", new Apfloat("6.25e-62", PRECISION), ApcomplexThetaMath.ellipticNomeQ(number("1e-60")), PRECISION - 2);
+        assertClose("arcdn(-1/2, 10^-60)", new Apcomplex(new Apfloat("1.570796326794896619231321691639751442099"), new Apfloat("71.0131532952753159850718305019085422165")),
+                    ApcomplexThetaMath.inverseJacobi('d', 'n', q(-1, 2), number("1e-60")), PRECISION - 2);
+    }
+
+    @Test
+    public void testJacobiOfLargeArguments()
+    {
+        Apcomplex[] functions = ApcomplexThetaMath.jacobi(number("1e40"), q(3, 10));
+        assertClose("sn(10^40 | 3/10)", new Apfloat("0.999998176406121091770896118953708584477135113"), functions[0], PRECISION - 2);
+        assertClose("cn(10^40 | 3/10)", new Apfloat("0.00190976030755742303342636705087634156038075307"), functions[1], PRECISION - 2);
+        assertClose("dn(10^40 | 3/10)", new Apfloat("0.836660680416696585032099761378004579560098839"), functions[2], PRECISION - 2);
+        functions = ApcomplexThetaMath.jacobi(q(1, 1), number("-1e200"));
+        assertClose("sn(1 | -10^200)", new Apfloat("-2.06311313499456918074752719144396846749013629e-35"), functions[0], PRECISION - 2);
+        assertClose("dn(1 | -10^200)", new Apfloat("2.06311313499456918074752719144396846749013629e65"), functions[2], PRECISION - 2);
+    }
+
+    @Test
+    public void testDedekindEtaNextToTheRealAxis()
+    {
+        assertClose("eta(1/2 + i/10^6)", new Apcomplex(new Apfloat("2.1796254153556059371806421933113217094164501e-28422"), new Apfloat("2.86953129736530595678893183197892012386614824e-28423")),
+                    ApcomplexThetaMath.dedekindEta(new Apcomplex(q(1, 2), number("1e-6"))), PRECISION - 2);
+    }
+
+    @Test
+    public void testNomeNextToTheUnitCircle()
+    {
+        // exp(i pi n / 7) rounded to the precision is on either side of the circle, where the functions do not exist
+        for (long precision : new long[] { 16, 17, 30, 50 })
+        {
+            for (int n = 1; n < 7; n++)
+            {
+                Apfloat angle = ApfloatMath.pi(precision + 10).multiply(new Apfloat(n)).divide(new Apfloat(7));
+                Apcomplex q = new Apcomplex(ApfloatMath.cos(angle).precision(precision), ApfloatMath.sin(angle).precision(precision));
+                for (int k = 1; k <= 4; k++)
+                {
+                    int function = k;
+                    assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.ellipticTheta(function, new Apfloat("0.4", precision), q));
+                    assertThrows(ArithmeticException.class, () -> ApcomplexThetaMath.ellipticThetaPrime(function, new Apfloat("0.4", precision), q));
+                }
+            }
+        }
+        // theta3(0, q) is Sqrt(pi / -log(q)) up to exp(pi^2 / log(q))
+        Apfloat q = new Apfloat("0.99999999999999", 30);
+        Apfloat expected = ApfloatMath.sqrt(ApfloatMath.pi(40).divide(ApfloatMath.log(q.precision(60)).negate())).precision(28);
+        assertClose("theta3(0, 1 - 10^-14)", expected, ApcomplexThetaMath.ellipticTheta(3, Apcomplex.ZERO, q), 26);
     }
 }

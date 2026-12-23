@@ -2,6 +2,7 @@ package org.matheclipse.external.apfloat;
 
 import java.math.RoundingMode;
 
+import org.apfloat.Apcomplex;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
 import org.apfloat.ApfloatRuntimeException;
@@ -117,6 +118,10 @@ public class ApfloatOwenMath
         {
             throw new ArithmeticException("Owen T of a too large first argument");
         }
+        if (xd > 1000.0 + 20.0 * precision)
+        {
+            return integral(h, a, precision);
+        }
         // The series cancels to a result of the size e^(-x): that many extra digits
         long workingPrecision = ApfloatHelperShim.extendPrecision(precision, ApfloatHelperShim.EXTRA_PRECISION / 2 + (long) (xd / Math.log(radix)));
         FixedPrecisionApfloatHelper helper = new FixedPrecisionApfloatHelper(workingPrecision);
@@ -132,6 +137,10 @@ public class ApfloatOwenMath
                 epsilon = ApfloatMath.scale(new Apfloat(1, workingPrecision, radix), -workingPrecision);
         for (long j = 0; ; j++)
         {
+            if ((j & 0x3F) == 0)
+            {
+                ApfloatHelperShim.checkInterrupted();
+            }
             Apfloat term = helper.multiply(helper.divide(helper.subtract(one, poissonSum), new Apint(2 * j + 1, radix)), aPower);
             sum = ((j & 1) == 0 ? helper.add(sum, term) : helper.subtract(sum, term));
             if (j > xd && ApfloatMath.abs(term).compareTo(epsilon) < 0)
@@ -143,5 +152,37 @@ public class ApfloatOwenMath
             aPower = helper.multiply(aPower, a2);
         }
         return helper.divide(helper.subtract(helper.atan(a), sum), helper.multiply(two, helper.pi()));
+    }
+
+    // e^(-x) / (2 pi) times the integral of e^(-x t^2) / (1 + t^2) from 0 to a, x = h^2/2: nothing cancels, however large x is
+    private static Apfloat integral(Apfloat h, Apfloat a, long precision)
+    {
+        int radix = h.radix();
+        // The quadrature asks for ends with some more digits
+        long workingPrecision = ApfloatHelperShim.extendPrecision(precision);
+        FixedPrecisionApfloatHelper helper = new FixedPrecisionApfloatHelper(workingPrecision);
+        Apint one = ApfloatHelperShim.ONES[radix],
+              two = new Apint(2, radix);
+        // The digits in front of the decimal point of x are lost in the exponential
+        FixedPrecisionApfloatHelper extended = new FixedPrecisionApfloatHelper(workingPrecision + 2 * Math.max(0, h.scale()));
+        Apfloat x = extended.divide(extended.multiply(h, h), two),
+                minusX = x.negate(),
+                // The integrand is below the precision above this one
+                end = helper.sqrt(helper.divide(new Apfloat((workingPrecision + 2) * Math.log(radix), Apfloat.DEFAULT, radix), x));
+        end = helper.valueOf(end.compareTo(a) < 0 ? end : a);
+        Apcomplex value;
+        try
+        {
+            value = ApfloatDoubleExponential.integrate(t ->
+            {
+                Apfloat t2 = helper.multiply(t, t);
+                return helper.divide(ApfloatFastExpLog.exp(helper.multiply(minusX, t2), workingPrecision), helper.add(one, t2));
+            }, ApfloatHelperShim.ZEROS[radix], end, precision + 5);
+        }
+        catch (ApfloatDoubleExponential.Failure f)
+        {
+            throw new ArithmeticException("Integral of Owen T doesn't converge");
+        }
+        return helper.divide(helper.multiply(ApfloatFastExpLog.exp(minusX, workingPrecision), value.real()), helper.multiply(two, helper.pi()));
     }
 }

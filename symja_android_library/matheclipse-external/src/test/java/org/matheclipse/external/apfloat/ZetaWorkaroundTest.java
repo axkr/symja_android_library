@@ -6,7 +6,6 @@ import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
 import org.apfloat.Apfloat;
 import org.apfloat.ApfloatMath;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -26,7 +25,6 @@ public class ZetaWorkaroundTest
     }
 
     @Test
-    @Tag("slow")
     public void testNextToThePole()
     {
         // zeta(1 + x) = 1 / x + euler - stieltjes(1) x + ..., and stieltjes(1) x is below the precision here
@@ -42,7 +40,6 @@ public class ZetaWorkaroundTest
     }
 
     @Test
-    @Tag("slow")
     public void testAgreesWithApfloat()
     {
         // where apfloat itself works, at both sides of the limit of this class
