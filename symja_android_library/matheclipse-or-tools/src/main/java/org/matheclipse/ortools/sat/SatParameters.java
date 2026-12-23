@@ -20,7 +20,7 @@ package org.matheclipse.ortools.sat;
  * Contains the definitions for all the sat algorithm parameters and their
  * default values.
  *
- * NEXT TAG: 388
+ * NEXT TAG: 389
  * </pre>
  *
  * <p>
@@ -1493,6 +1493,8 @@ public class SatParameters implements ProtoMessage {
   boolean hasUseTightUpperImpliedBoundsInCuts_;
   boolean isPrimalLpWorker_ = false;
   boolean hasIsPrimalLpWorker_;
+  boolean mipAllowRationalPostsolve_ = true;
+  boolean hasMipAllowRationalPostsolve_;
   double sharedTreeWorkerMinDtimeBeforeSync_ = 6.0;
   boolean hasSharedTreeWorkerMinDtimeBeforeSync_;
   double lnsInitialPresolveDeterministicLimit_ = 1.5;
@@ -4754,18 +4756,22 @@ public class SatParameters implements ProtoMessage {
     return useObjectiveShavingSearch_;
   }
 
-  /** Returns true if {@code variables_shaving_level} is set. */
+  /**
+   * Returns true if {@code variables_shaving_level} is set.
+   *
+   * @deprecated the parameter is ignored
+   */
+  @Deprecated
   public boolean hasVariablesShavingLevel() {
     return hasVariablesShavingLevel_;
   }
 
   /**
-   * <pre>
-   * This search takes all Boolean or integer variables, and maximize or
-   * minimize them in order to reduce their domain. -1 is automatic, otherwise
-   * value 0 disables it, and 1, 2, or 3 changes something.
-   * </pre>
+   * Not used any more, the solver ignores this parameter.
+   *
+   * @deprecated the parameter is ignored
    */
+  @Deprecated
   public int getVariablesShavingLevel() {
     return variablesShavingLevel_;
   }
@@ -6681,6 +6687,22 @@ public class SatParameters implements ProtoMessage {
     return isPrimalLpWorker_;
   }
 
+  /** Returns true if {@code mip_allow_rational_postsolve} is set. */
+  public boolean hasMipAllowRationalPostsolve() {
+    return hasMipAllowRationalPostsolve_;
+  }
+
+  /**
+   * If true, the MIP presolve may use reductions whose postsolve is only guaranteed in exact
+   * rational arithmetic instead of double arithmetic. The objective bounds and the status keep
+   * their meaning, but a postsolved solution may slightly violate a constraint tolerance.
+   *
+   * <p> The solver of this package stores this parameter but does not read it.
+   */
+  public boolean getMipAllowRationalPostsolve() {
+    return mipAllowRationalPostsolve_;
+  }
+
   /** Returns true if {@code shared_tree_worker_min_dtime_before_sync} is set. */
   public boolean hasSharedTreeWorkerMinDtimeBeforeSync() {
     return hasSharedTreeWorkerMinDtimeBeforeSync_;
@@ -7618,6 +7640,8 @@ public class SatParameters implements ProtoMessage {
     hasUseTightUpperImpliedBoundsInCuts_ = src.hasUseTightUpperImpliedBoundsInCuts_;
     isPrimalLpWorker_ = src.isPrimalLpWorker_;
     hasIsPrimalLpWorker_ = src.hasIsPrimalLpWorker_;
+    mipAllowRationalPostsolve_ = src.mipAllowRationalPostsolve_;
+    hasMipAllowRationalPostsolve_ = src.hasMipAllowRationalPostsolve_;
     sharedTreeWorkerMinDtimeBeforeSync_ = src.sharedTreeWorkerMinDtimeBeforeSync_;
     hasSharedTreeWorkerMinDtimeBeforeSync_ = src.hasSharedTreeWorkerMinDtimeBeforeSync_;
     lnsInitialPresolveDeterministicLimit_ = src.lnsInitialPresolveDeterministicLimit_;
@@ -8686,6 +8710,9 @@ public class SatParameters implements ProtoMessage {
     if (hasIsPrimalLpWorker_) {
       printer.printScalar("is_primal_lp_worker", isPrimalLpWorker_);
     }
+    if (hasMipAllowRationalPostsolve_) {
+      printer.printScalar("mip_allow_rational_postsolve", mipAllowRationalPostsolve_);
+    }
     if (hasFeasibilityJumpIgnoreRedundantConstraints_) {
       printer.printScalar("feasibility_jump_ignore_redundant_constraints", feasibilityJumpIgnoreRedundantConstraints_);
     }
@@ -9329,6 +9356,8 @@ public class SatParameters implements ProtoMessage {
         && hasUseTightUpperImpliedBoundsInCuts_ == other.hasUseTightUpperImpliedBoundsInCuts_
         && isPrimalLpWorker_ == other.isPrimalLpWorker_
         && hasIsPrimalLpWorker_ == other.hasIsPrimalLpWorker_
+        && mipAllowRationalPostsolve_ == other.mipAllowRationalPostsolve_
+        && hasMipAllowRationalPostsolve_ == other.hasMipAllowRationalPostsolve_
         && Double.compare(sharedTreeWorkerMinDtimeBeforeSync_, other.sharedTreeWorkerMinDtimeBeforeSync_) == 0
         && hasSharedTreeWorkerMinDtimeBeforeSync_ == other.hasSharedTreeWorkerMinDtimeBeforeSync_
         && Double.compare(lnsInitialPresolveDeterministicLimit_, other.lnsInitialPresolveDeterministicLimit_) == 0
@@ -9684,6 +9713,7 @@ public class SatParameters implements ProtoMessage {
     h = 31 * h + Boolean.hashCode(useBooleanEquivalencesInLp_);
     h = 31 * h + Boolean.hashCode(useTightUpperImpliedBoundsInCuts_);
     h = 31 * h + Boolean.hashCode(isPrimalLpWorker_);
+    h = 31 * h + Boolean.hashCode(mipAllowRationalPostsolve_);
     h = 31 * h + Double.hashCode(sharedTreeWorkerMinDtimeBeforeSync_);
     h = 31 * h + Double.hashCode(lnsInitialPresolveDeterministicLimit_);
     h = 31 * h + Double.hashCode(lnsMaxPresolveDeterministicLimit_);
@@ -10706,6 +10736,9 @@ public class SatParameters implements ProtoMessage {
     }
     if (hasIsPrimalLpWorker_) {
       w.bool(387, isPrimalLpWorker_);
+    }
+    if (hasMipAllowRationalPostsolve_) {
+      w.bool(388, mipAllowRationalPostsolve_);
     }
     if (hasFeasibilityJumpIgnoreRedundantConstraints_) {
       w.bool(715, feasibilityJumpIgnoreRedundantConstraints_);
@@ -11735,6 +11768,9 @@ public class SatParameters implements ProtoMessage {
       }
       if (other.hasIsPrimalLpWorker_) {
         setIsPrimalLpWorker(other.isPrimalLpWorker_);
+      }
+      if (other.hasMipAllowRationalPostsolve_) {
+        setMipAllowRationalPostsolve(other.mipAllowRationalPostsolve_);
       }
       if (other.hasSharedTreeWorkerMinDtimeBeforeSync_) {
         setSharedTreeWorkerMinDtimeBeforeSync(other.sharedTreeWorkerMinDtimeBeforeSync_);
@@ -12836,6 +12872,9 @@ public class SatParameters implements ProtoMessage {
             break;
           case 3096:
             setIsPrimalLpWorker(r.varint() != 0);
+            break;
+          case 3104:
+            setMipAllowRationalPostsolve(r.varint() != 0);
             break;
           case 3017:
             setSharedTreeWorkerMinDtimeBeforeSync(r.dbl());
@@ -15402,6 +15441,14 @@ public class SatParameters implements ProtoMessage {
             }
             t.consume(":");
             setIsPrimalLpWorker(t.bool());
+            break;
+          }
+          case "mip_allow_rational_postsolve": {
+            if (strict && hasMipAllowRationalPostsolve_) {
+              throw ProtoWire.duplicate(t, "mip_allow_rational_postsolve");
+            }
+            t.consume(":");
+            setMipAllowRationalPostsolve(t.bool());
             break;
           }
           case "shared_tree_worker_min_dtime_before_sync": {
@@ -18554,14 +18601,24 @@ public class SatParameters implements ProtoMessage {
       return this;
     }
 
-    /** Sets {@code variables_shaving_level}. */
+    /**
+     * Sets {@code variables_shaving_level}.
+     *
+     * @deprecated the parameter is ignored
+     */
+    @Deprecated
     public Builder setVariablesShavingLevel(int value) {
       variablesShavingLevel_ = value;
       hasVariablesShavingLevel_ = true;
       return this;
     }
 
-    /** Resets {@code variables_shaving_level} to its default value. */
+    /**
+     * Resets {@code variables_shaving_level} to its default value.
+     *
+     * @deprecated the parameter is ignored
+     */
+    @Deprecated
     public Builder clearVariablesShavingLevel() {
       variablesShavingLevel_ = -1;
       hasVariablesShavingLevel_ = false;
@@ -20251,6 +20308,20 @@ public class SatParameters implements ProtoMessage {
     public Builder clearIsPrimalLpWorker() {
       isPrimalLpWorker_ = false;
       hasIsPrimalLpWorker_ = false;
+      return this;
+    }
+
+    /** Sets {@code mip_allow_rational_postsolve}. */
+    public Builder setMipAllowRationalPostsolve(boolean value) {
+      mipAllowRationalPostsolve_ = value;
+      hasMipAllowRationalPostsolve_ = true;
+      return this;
+    }
+
+    /** Resets {@code mip_allow_rational_postsolve} to its default value. */
+    public Builder clearMipAllowRationalPostsolve() {
+      mipAllowRationalPostsolve_ = true;
+      hasMipAllowRationalPostsolve_ = false;
       return this;
     }
 

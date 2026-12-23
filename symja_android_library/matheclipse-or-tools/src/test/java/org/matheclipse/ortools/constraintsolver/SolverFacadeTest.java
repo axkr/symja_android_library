@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -198,5 +199,193 @@ public class SolverFacadeTest {
     assertEquals(3, x.min());
     IntVar c = solver.makeIntConst(5, "c");
     assertEquals("c(5)", c.toString());
+  }
+
+  /**
+   * All solutions of random cumulative constraints against enumeration. The start variables may be
+   * shared by several tasks and the capacity may be the start of a task.
+   */
+  @Test
+  public void testCumulativeRandom() {
+    Random r = new Random(20261223);
+    for (int run = 0; run < 400; run++) {
+      Solver solver = new Solver("cumulative");
+      int numVars = 1 + r.nextInt(3);
+      IntVar[] x = new IntVar[2 * numVars + 1];
+      for (int k = 0; k < numVars; k++) {
+        int lo = r.nextInt(4);
+        x[k] = solver.makeIntVar(lo, lo + r.nextInt(5), "x" + k);
+      }
+      // performed variables of the tasks, the last variable is the capacity
+      int n = numVars + 1 + r.nextInt(2);
+      IntVar[] performed = new IntVar[n];
+      for (int k = 0; k < n; k++) {
+        performed[k] = solver.makeIntVar(k < numVars && r.nextBoolean() ? 0 : 1, 1, "p" + k);
+      }
+      for (int k = 0; k < numVars; k++) {
+        x[numVars + k] = performed[k];
+      }
+      int cap = r.nextInt(5) - 1;
+      IntVar capacity = r.nextInt(3) == 0 ? x[0]
+          : solver.makeIntVar(cap - r.nextInt(3), cap, "capacity");
+      x[2 * numVars] = capacity;
+      IntervalVar[] tasks = new IntervalVar[n];
+      long[] demand = new long[n];
+      int[] duration = new int[n];
+      int[] startVar = new int[n];
+      for (int k = 0; k < n; k++) {
+        startVar[k] = k < numVars ? k : r.nextInt(numVars);
+        duration[k] = r.nextInt(5);
+        demand[k] = r.nextInt(4);
+        tasks[k] = solver.makeFixedDurationIntervalVar(x[startVar[k]], duration[k], performed[k],
+            "t" + k);
+      }
+      int[] lo = new int[x.length];
+      int[] hi = new int[x.length];
+      for (int k = 0; k < x.length; k++) {
+        lo[k] = (int) x[k].min();
+        hi[k] = (int) x[k].max();
+      }
+      solver.addConstraint(solver.makeCumulative(tasks, demand, capacity, "resource"));
+      int expected = 0;
+      int[] v = lo.clone();
+      while (true) {
+        boolean ok = v[2 * numVars] >= 0 && (capacity != x[0] || v[2 * numVars] == v[0]);
+        for (int t = 0; t < 14 && ok; t++) {
+          long usage = 0;
+          for (int k = 0; k < n; k++) {
+            int s = v[startVar[k]];
+            if ((k >= numVars || v[numVars + k] == 1) && s <= t && t < s + duration[k]) {
+              usage += demand[k];
+            }
+          }
+          ok = usage <= v[2 * numVars];
+        }
+        if (ok) {
+          expected++;
+        }
+        int k = 0;
+        while (k < v.length && v[k] == hi[k]) {
+          v[k] = lo[k];
+          k++;
+        }
+        if (k == v.length) {
+          break;
+        }
+        v[k]++;
+      }
+      assertEquals(expected, countSolutions(solver, x), "run " + run);
+    }
+  }
+
+  /** A task with a demand above the capacity is removed without a search. */
+  @Test
+  public void testCumulativeDemandAboveCapacity() {
+    Solver solver = new Solver("cumulative");
+    IntVar start = solver.makeIntVar(0, 50, "start");
+    IntVar performed = solver.makeBoolVar("performed");
+    IntVar capacity = solver.makeIntVar(1, 3, "capacity");
+    IntervalVar[] tasks =
+        {solver.makeFixedDurationIntervalVar(start, 4, performed, "large"),
+            solver.makeFixedDurationIntervalVar(10, 10, 2, false, "small")};
+    solver.addConstraint(solver.makeCumulative(tasks, new long[] {5, 2}, capacity, "resource"));
+    solver.newSearch(solver.makePhase(performed, Solver.CHOOSE_FIRST_UNBOUND,
+        Solver.ASSIGN_MAX_VALUE));
+    assertTrue(solver.nextSolution());
+    assertEquals(0, performed.max());
+    assertEquals(2, capacity.min());
+    // no failed branch: the root propagation excludes the task
+    assertEquals(0, solver.failures());
+    solver.endSearch();
+  }
+
+  /** Constraints in which a variable occurs more than once, against enumeration. */
+  @Test
+  public void testRepeatedVariables() {
+    Random r = new Random(99);
+    for (int run = 0; run < 1500; run++) {
+      Solver solver = new Solver("repeated");
+      IntVar[] x = new IntVar[3];
+      int[] lo = new int[3];
+      int[] hi = new int[3];
+      for (int k = 0; k < 3; k++) {
+        lo[k] = r.nextInt(7) - 3;
+        hi[k] = lo[k] + r.nextInt(5);
+        x[k] = solver.makeIntVar(lo[k], hi[k], "x" + k);
+      }
+      int a = r.nextInt(3);
+      int b = r.nextInt(3);
+      int c = r.nextInt(3);
+      int d = r.nextInt(3);
+      int kind = r.nextInt(7);
+      int shift = r.nextInt(5) - 2;
+      long[] table = {2, -1, 0, 3, 1};
+      switch (kind) {
+        case 0:
+          solver.addConstraint(solver.makeEquality(
+              solver.makeSum(solver.makeProd(x[a], x[b]), shift), x[c]));
+          break;
+        case 1:
+          solver.addConstraint(solver.makeEquality(
+              solver.makeSum(solver.makeProd(x[a], 2), solver.makeDifference(x[b], x[c])), x[d]));
+          break;
+        case 2:
+          solver.addConstraint(solver.makeEquality(
+              solver.makeMax(solver.makeSum(x[a], shift), x[b]), solver.makeSum(x[c], x[d])));
+          break;
+        case 3:
+          solver.addConstraint(solver.makeEquality(solver.makeElement(table, x[a]), x[b]));
+          break;
+        case 4:
+          solver.addConstraint(solver.makeEquality(solver.makeAbs(x[a]),
+              solver.makeSum(x[b], shift)));
+          break;
+        case 5:
+          solver.addConstraint(solver.makeLessOrEqual(
+              solver.makeSum(solver.makeSquare(x[a]), x[b]), solver.makeProd(x[c], x[d])));
+          break;
+        default:
+          solver.addConstraint(solver.makeEquality(solver.makeMin(x[a], x[b]),
+              solver.makeDifference(x[c], x[a])));
+          break;
+      }
+      int expected = 0;
+      int[] v = new int[3];
+      for (v[0] = lo[0]; v[0] <= hi[0]; v[0]++) {
+        for (v[1] = lo[1]; v[1] <= hi[1]; v[1]++) {
+          for (v[2] = lo[2]; v[2] <= hi[2]; v[2]++) {
+            boolean ok;
+            switch (kind) {
+              case 0:
+                ok = v[a] * v[b] + shift == v[c];
+                break;
+              case 1:
+                ok = 2 * v[a] + v[b] - v[c] == v[d];
+                break;
+              case 2:
+                ok = Math.max(v[a] + shift, v[b]) == v[c] + v[d];
+                break;
+              case 3:
+                ok = v[a] >= 0 && v[a] < 5 && table[v[a]] == v[b];
+                break;
+              case 4:
+                ok = Math.abs(v[a]) == v[b] + shift;
+                break;
+              case 5:
+                ok = v[a] * v[a] + v[b] <= v[c] * v[d];
+                break;
+              default:
+                ok = Math.min(v[a], v[b]) == v[c] - v[a];
+                break;
+            }
+            if (ok) {
+              expected++;
+            }
+          }
+        }
+      }
+      assertEquals(expected, countSolutions(solver, x),
+          "run " + run + ", kind " + kind + ", variables " + a + b + c + d);
+    }
   }
 }

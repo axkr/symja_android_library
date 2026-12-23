@@ -233,12 +233,19 @@ public class DiscreteLimit extends AbstractFunctionEvaluator {
       if (!limit.isFree(S.Limit, true)) {
         return F.NIL;
       }
-      if (result.isPresent() && !result.equals(limit)) {
-        return S.Indeterminate;
+      if (result.isPresent() && !Limit.isSameLimit(result, limit, engine)) {
+        // infinities with symbolic directions may be the same
+        return hasUnknownDirection(result) || hasUnknownDirection(limit) ? F.NIL : S.Indeterminate;
       }
       result = limit;
     }
     return result;
+  }
+
+  /** Whether the limit is an infinity with a symbol in its direction, like <code>a*Infinity</code>. */
+  private static boolean hasUnknownDirection(IExpr limit) {
+    return !limit.isFree(x -> x.isDirectedInfinity(), false)
+        && !limit.isFree(x -> x.isVariable(), false);
   }
 
   private static final int MAX_RESIDUE_CLASSES = 60;

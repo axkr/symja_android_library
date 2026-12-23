@@ -15,6 +15,7 @@ import org.matheclipse.core.expression.S;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
+import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.ISymbol;
 
 /**
@@ -873,19 +874,31 @@ final class JointLimit {
 
   private boolean hasDefiniteFactors(IExpr product) {
     for (IExpr[] parts : factors(product)) {
-      if (!isConstant(parts[0]) && definiteSign(parts[0]) == 0) {
+      if (!isConstant(parts[0]) && !isEvenInteger(parts[1]) && definiteSign(parts[0]) == 0) {
         return false;
       }
     }
     return true;
   }
 
+  private static boolean isEvenInteger(IExpr exponent) {
+    return exponent.isInteger() && ((IInteger) exponent).isEven();
+  }
+
   /**
    * A reduced quotient of polynomials, whose denominator has a factor with both signs next to the
-   * origin: the numerator doesn't vanish on all zeros of the factor.
+   * origin: the numerator doesn't vanish on all zeros of the factor. An even power of a factor
+   * doesn't change the sign of the quotient.
    */
   private boolean isUnboundedWithBothSigns(IExpr quotient) {
-    boolean result = false;
+    final int count = countSignChangingPoles(quotient);
+    // factors with a common zero may make an even power: x*(x+x^3)
+    return count == 1 || count > 1 && countSignChangingPoles(eval(F.Factor(quotient))) > 0;
+  }
+
+  /** The number of such factors, 0 if the expression isn't a quotient of polynomials. */
+  private int countSignChangingPoles(IExpr quotient) {
+    int count = 0;
     for (IExpr[] parts : factors(quotient)) {
       if (isConstant(parts[0]) && isConstant(parts[1])) {
         continue;
@@ -893,11 +906,13 @@ final class JointLimit {
       List<Monomial> monomials = monomials(parts[0]);
       if (monomials == null || !parts[1].isInteger()
           || !monomials.stream().allMatch(m -> m.polynomial)) {
-        return false;
+        return 0;
       }
-      result |= parts[1].isNegative() && changesSign(parts[0]);
+      if (parts[1].isNegative() && !isEvenInteger(parts[1]) && changesSign(parts[0])) {
+        count++;
+      }
     }
-    return result;
+    return count;
   }
 
   /**

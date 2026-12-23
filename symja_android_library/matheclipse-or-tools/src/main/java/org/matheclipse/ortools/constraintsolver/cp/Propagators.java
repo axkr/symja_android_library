@@ -928,7 +928,8 @@ public final class Propagators {
 
   /**
    * Time-table propagation of a cumulative resource: at every time the sum of the demands of the
-   * performed tasks <code>[start, start + duration)</code> covering it is at most the capacity.
+   * performed tasks <code>[start, start + duration)</code> covering it is at most the capacity. The
+   * capacity is never negative, also at times without a task.
    */
   public static final class Cumulative extends Propagator {
     private final CpVar[] start;
@@ -955,6 +956,13 @@ public final class Propagators {
     @Override
     public void propagate() {
       final int n = start.length;
+      capacity.setMin(0);
+      // a task with a demand above the capacity can't be performed
+      for (int i = 0; i < n; i++) {
+        if (performed[i].max == 1 && duration[i].min > 0 && demand[i].min > capacity.max) {
+          performed[i].setValue(0);
+        }
+      }
       for (int iteration = 0; iteration < 32; iteration++) {
         // compulsory parts of the tasks which must be performed
         long[] times = new long[2 * n];

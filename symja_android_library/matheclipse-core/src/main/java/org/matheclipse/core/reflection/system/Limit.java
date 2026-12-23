@@ -1395,7 +1395,7 @@ public final class Limit extends AbstractFunctionOptionEvaluator {
    * Whether the limits from both sides are equal. Finite limits can have the same value in different
    * forms, like <code>5*(1-x)</code> and <code>-5*(-1+x)</code>.
    */
-  private static boolean isSameLimit(IExpr below, IExpr above, EvalEngine engine) {
+  static boolean isSameLimit(IExpr below, IExpr above, EvalEngine engine) {
     if (below.equals(above)) {
       return true;
     }

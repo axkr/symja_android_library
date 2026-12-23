@@ -223,4 +223,43 @@ public class CpModelValidatorTest {
     assertStartsWith("vars and coeffs sizes do not match in objective: ",
         CpModelValidator.validate(m.build()));
   }
+
+  private static CpModelProto objective(long scaling, long before, long after, long... coeffs) {
+    Domain[] domains = new Domain[coeffs.length];
+    java.util.Arrays.fill(domains, new Domain(0, 1L << 40));
+    CpModelProto.Builder m = vars(domains);
+    CpObjectiveProto.Builder obj = m.getObjectiveBuilder().addDomain(-1000).addDomain(1000)
+        .setIntegerScalingFactor(scaling).setIntegerBeforeOffset(before)
+        .setIntegerAfterOffset(after);
+    for (int i = 0; i < coeffs.length; i++) {
+      obj.addVars(i).addCoeffs(coeffs[i]);
+    }
+    return m.build();
+  }
+
+  /** The integer scaling fields of the objective. */
+  @Test
+  public void testObjectiveIntegerScaling() {
+    assertEquals("", CpModelValidator.validate(objective(0, 0, 0, 3)));
+    assertEquals("", CpModelValidator.validate(objective(6, 11, 5, 3)));
+    assertEquals("", CpModelValidator.validate(objective(6, -11, -5, 3)));
+    assertStartsWith("Objective integer_scaling_factor must be non-negative: ",
+        CpModelValidator.validate(objective(-2, 0, 0, 3)));
+    final String afterOffset = "Objective integer_after_offset must be strictly between "
+        + "-effective_scaling_factor and effective_scaling_factor: ";
+    assertStartsWith(afterOffset, CpModelValidator.validate(objective(6, 0, 6, 3)));
+    assertStartsWith(afterOffset, CpModelValidator.validate(objective(6, 0, -6, 3)));
+    // a factor of 0 counts as 1
+    assertStartsWith(afterOffset, CpModelValidator.validate(objective(0, 0, 1, 3)));
+    assertStartsWith(afterOffset, CpModelValidator.validate(objective(0, 0, Long.MIN_VALUE, 3)));
+  }
+
+  /** The offset is part of the sum which must not overflow. */
+  @Test
+  public void testObjectiveOverflowWithIntegerOffset() {
+    // the coefficients alone reach 3 * 2^60
+    assertEquals("", CpModelValidator.validate(objective(1, 0, 0, 3L << 20)));
+    assertStartsWith("Possible integer overflow in objective: ",
+        CpModelValidator.validate(objective(1, 3L << 61, 0, 3L << 20)));
+  }
 }
