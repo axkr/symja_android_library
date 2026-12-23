@@ -41,15 +41,15 @@ public class SimplifySoundnessTest extends ExprEvaluatorTestCase {
     check("Refine((x/y)^(1/4),x<0&&y<0)", //
         "(x/y)^(1/4)");
     check("FullSimplify(Sqrt(1-x)*Sqrt(1/x),x<0)", //
-        "I*Sqrt(1-1/x)");
+        "Sqrt(-1+1/x)");
   }
 
   @Test
   public void testNestedRadicalRecursion() {
     check("FullSimplify(Sqrt(3+3*Sqrt(2)-Sqrt(5)-Sqrt(10)))", //
-        "Sqrt(3+3*Sqrt(2)-Sqrt(5)-Sqrt(10))");
+        "Sqrt((1+Sqrt(2))*(3-Sqrt(5)))");
     check("FullSimplify(Sqrt(12+12*Sqrt(2)+6*Sqrt(3)+6*Sqrt(6)))", //
-        "Sqrt(6*(2+2*Sqrt(2)+Sqrt(3)+Sqrt(6)))");
+        "Sqrt(6*(1+Sqrt(2))*(2+Sqrt(3)))");
   }
 
   @Test
@@ -85,7 +85,53 @@ public class SimplifySoundnessTest extends ExprEvaluatorTestCase {
   @Test
   public void testDenominatorProduct() {
     check("FullSimplify(Abs(x*y)/(x*Conjugate(x)))", //
-        "Abs(x*y)/Abs(x)^2");
+        "Abs(y)/Abs(x)");
+    check("FullSimplify(Abs(x*y*z)/(Abs(x)*Abs(y)))", //
+        "Abs(z)");
+  }
+
+  @Test
+  public void testExpandedDenominators() {
+    check("FullSimplify((2-y^2)/((-2-x)*(-1+x+3*x^2)))", //
+        "(-2+y^2)/(-2+x+7*x^2+3*x^3)");
+    check("FullSimplify(-6*x^2+1/((-4-2*x)*(-5+3*x)*(2+10*x)^2))", //
+        "-6*x^2-1/(8*(1+5*x)^2*(-10+x+3*x^2))");
+    // heavier if it is expanded
+    check("FullSimplify(1/((a+b)*(c+d)))", //
+        "1/((a+b)*(c+d))");
+  }
+
+  @Test
+  public void testFactorSquareRootSum() {
+    check("FullSimplify(6-3*Sqrt(2)+2*Sqrt(3)-Sqrt(6))", //
+        "(2-Sqrt(2))*(3+Sqrt(3))");
+    // 3*Sqrt(2)*Sqrt(10)/3 is 2*Sqrt(5)
+    check("FullSimplify(3-Sqrt(10)+3*Sqrt(2)-2*Sqrt(5))", //
+        "(1+Sqrt(2))*(3-Sqrt(10))");
+    check("FullSimplify(Expand((1+Sqrt(2))*(2-Sqrt(3))*(1+3*Sqrt(5))))", //
+        "(1+Sqrt(2))*(2-Sqrt(3))*(1+3*Sqrt(5))");
+    // no product
+    check("FullSimplify(7+Sqrt(2)+Sqrt(3)+Sqrt(6))", //
+        "7+Sqrt(2)+Sqrt(3)+Sqrt(6)");
+  }
+
+  @Test
+  public void testArcTanhJoinsLogarithms() {
+    check("FullSimplify((-1+3/4*E)/(ArcTanh(1/2)*Log(6)))", //
+        "(-4+3*E)/(Log(6)*Log(9))");
+    check("FullSimplify(4*ArcCoth(3)*Log(6))", //
+        "Log(4)*Log(6)");
+    check("FullSimplify(ArcTanh(1/3)*Log(6))", //
+        "ArcTanh(1/3)*Log(6)");
+  }
+
+  @Test
+  public void testFormHiddenByAssumptions() {
+    // the evaluation with x>1 splits the logarithm of a negative number
+    check("FullSimplify(Log((1+x)/(1-x))*ArcSin(1/x),x>1)", //
+        "ArcCsc(x)*Log((1+x)/(1-x))");
+    check("FullSimplify(I*Sqrt(1+x^2),Element(x,Reals))", //
+        "I*Sqrt(1+x^2)");
   }
 
   @Test

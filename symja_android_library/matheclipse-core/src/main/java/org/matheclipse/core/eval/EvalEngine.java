@@ -863,6 +863,22 @@ public class EvalEngine implements Serializable {
   }
 
   /**
+   * A unique name like {@link #uniqueName(String)}, but names with the same prefix sort in the
+   * order of their creation. <code>x$10</code> sorts before <code>x$9</code>, so that a result
+   * which depends on the order of the symbols would depend on the number of the evaluations before
+   * it. A number with more than one digit follows a letter for its length:
+   * <code>x$9, x$a10, x$b100</code>.
+   *
+   * @param prefix the prefix of the name
+   * @return the unique name
+   */
+  public static String uniqueOrderedName(String prefix) {
+    String number = Long.toString(MODULE_COUNTER.incrementAndGet());
+    int length = number.length();
+    return length == 1 ? prefix + number : prefix + (char) ('a' + length - 2) + number;
+  }
+
+  /**
    * In computing, memoization or memoisation is an optimization technique used primarily to speed
    * up computer programs by storing the results of expensive function calls and returning the
    * cached result when the same inputs occur again.

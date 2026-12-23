@@ -7,6 +7,7 @@ import static org.matheclipse.core.expression.F.x_;
 import static org.matheclipse.core.expression.F.y_;
 import static org.matheclipse.core.expression.S.x;
 import static org.matheclipse.core.expression.S.y;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1437,6 +1438,9 @@ public class SimplifyUtil extends VisitorExpr {
 
   final boolean fNoApart;
 
+  /** <code>true</code> inside of {@link #logarithmicArcTanh(IAST)} */
+  private boolean fInLogarithmicForm = false;
+
   /** The current evaluation engine */
   final EvalEngine fEngine;
 
@@ -1700,6 +1704,27 @@ public class SimplifyUtil extends VisitorExpr {
     }
     IExpr terms = sum.map(x -> x.isAST(S.Mod, 3) && x.second().equals(m) ? x.first() : x, 1);
     return eval(F.Mod(terms, m));
+  }
+
+  /**
+   * Split <code>Abs(x*y)</code> in a quotient of {@link S#Abs}, where the parts can cancel:
+   * <code>Abs(x*y)/Abs(x)^2</code> is <code>Abs(y)/Abs(x)</code>.
+   *
+   * @return {@link F#NIL} if there are no such factors
+   */
+  private @AllowNIL IExpr splitAbsOfProduct(IAST timesAST) {
+    if (!timesAST.exists(x -> x.isPower() && x.base().isAbs() && x.exponent().isNegative())) {
+      return F.NIL;
+    }
+    IExpr split = timesAST.map(x -> {
+      IExpr abs = x.isPower() && x.exponent().isInteger() ? x.base() : x;
+      if (!abs.isAbs() || !abs.first().isTimes()) {
+        return x;
+      }
+      IExpr product = ((IAST) abs.first()).mapThread(F.Abs(F.Slot1), 1);
+      return abs == x ? product : F.Power(product, x.exponent());
+    }, 1);
+    return split.equals(timesAST) ? F.NIL : eval(split);
   }
 
   /** Offer the product with a factor <code>u</code> and a function of <code>u</code> contracted. */
@@ -2405,6 +2430,125 @@ public class SimplifyUtil extends VisitorExpr {
   /** The largest sum of square roots whose common factor is searched. */
   private static final int MAX_RADICAL_SUM_TERMS = 16;
 
+  /** The number <code>coefficient*Sqrt(radicand)</code> with a positive integer radicand. */
+  private record SquareRootTerm(IRational coefficient, IInteger radicand) {
+
+    SquareRootTerm {
+      // equal numbers have to be equal terms: an integer and not a fraction n/1
+      coefficient = coefficient.normalize();
+    }
+
+    /**
+     * @return <code>null</code> if <code>term</code> is neither a rational number nor a rational
+     *         multiple of the square root of one
+     */
+    static SquareRootTerm of(IExpr term) {
+      IRational coefficient = F.C1;
+      IExpr radical = term;
+      if (term.isTimes2() && term.first().isRational()) {
+        coefficient = (IRational) term.first();
+        radical = term.second();
+      }
+      if (radical.isRational()) {
+        return new SquareRootTerm(coefficient.multiply((IRational) radical), F.C1);
+      }
+      if (radical.isPower() && radical.exponent().equals(F.C1D2) && radical.base().isRational()
+          && ((IRational) radical.base()).isPositive()) {
+        // c*Sqrt(p/q) == c/q*Sqrt(p*q)
+        IRational radicand = (IRational) radical.base();
+        IInteger denominator = radicand.denominator();
+        return new SquareRootTerm(coefficient.divideBy(denominator),
+            radicand.numerator().multiply(denominator));
+      }
+      return null;
+    }
+
+    /** The product, with the common divisor of the radicands taken out of the root. */
+    SquareRootTerm times(SquareRootTerm other) {
+      IInteger gcd = radicand.gcd(other.radicand);
+      return new SquareRootTerm(coefficient.multiply(other.coefficient).multiply(gcd),
+          radicand.div(gcd).multiply(other.radicand.div(gcd)));
+    }
+
+    /** <code>1/(c*Sqrt(n))</code> is <code>1/(c*n)*Sqrt(n)</code>. */
+    SquareRootTerm inverse() {
+      return new SquareRootTerm(coefficient.multiply(radicand).inverse(), radicand);
+    }
+
+    IExpr toExpr() {
+      return F.Times(coefficient, F.Sqrt(radicand));
+    }
+  }
+
+  /**
+   * Factor a sum of square roots with a rational term, whose terms are the products of the terms of
+   * two shorter sums: <code>2+2*Sqrt(2)+Sqrt(3)+Sqrt(6)</code> is
+   * <code>(1+Sqrt(2))*(2+Sqrt(3))</code>. {@link S#Factor} takes the roots for constants.
+   *
+   * @return {@link F#NIL} if the sum is no such product
+   */
+  private static @AllowNIL IExpr factorSquareRootSum(IAST plusAST, EvalEngine engine) {
+    final int n = plusAST.argSize();
+    if (n < 4 || (n & 1) == 1 || n > MAX_RADICAL_SUM_TERMS || !plusAST.arg1().isRational()) {
+      return F.NIL;
+    }
+    List<SquareRootTerm> terms = new ArrayList<>(n);
+    for (IExpr term : plusAST) {
+      SquareRootTerm rootTerm = SquareRootTerm.of(term);
+      if (rootTerm == null) {
+        return F.NIL;
+      }
+      terms.add(rootTerm);
+    }
+    SquareRootTerm inverse = terms.get(0).inverse();
+    for (int i = 1; i < n; i++) {
+      // sum == cofactor*(1+ratio), if the terms are pairs {t, t*ratio}
+      SquareRootTerm ratio = terms.get(i).times(inverse);
+      List<SquareRootTerm> cofactor = halfOfPairs(terms, ratio);
+      if (cofactor != null) {
+        IASTAppendable rest = F.PlusAlloc(n / 2);
+        IRational content = F.C0;
+        for (SquareRootTerm term : cofactor) {
+          content = content.gcd(term.coefficient.abs());
+        }
+        for (SquareRootTerm term : cofactor) {
+          rest.append(
+              new SquareRootTerm(term.coefficient.divideBy(content), term.radicand).toExpr());
+        }
+        IExpr first = engine.evaluate(rest);
+        IExpr second = engine.evaluate(F.Plus(content, F.Times(content, ratio.toExpr())));
+        IExpr factored = first.isPlus() ? factorSquareRootSum((IAST) first, engine) : F.NIL;
+        return engine.evaluate(F.Times(factored.orElse(first), second));
+      }
+    }
+    return F.NIL;
+  }
+
+  /**
+   * Split the terms into pairs <code>{t, t*ratio}</code>.
+   *
+   * @return the first members of the pairs or <code>null</code>
+   */
+  private static List<SquareRootTerm> halfOfPairs(List<SquareRootTerm> terms,
+      SquareRootTerm ratio) {
+    List<SquareRootTerm> unused = new ArrayList<>(terms);
+    List<SquareRootTerm> result = new ArrayList<>(terms.size() / 2);
+    SquareRootTerm inverse = ratio.inverse();
+    while (!unused.isEmpty()) {
+      SquareRootTerm term = unused.remove(0);
+      if (unused.remove(term.times(ratio))) {
+        result.add(term);
+      } else {
+        SquareRootTerm first = term.times(inverse);
+        if (!unused.remove(first)) {
+          return null;
+        }
+        result.add(first);
+      }
+    }
+    return result;
+  }
+
   /**
    * Offer the sum of rational multiples of square roots of rationals with its common square root
    * factor and its rational content pulled out: <code>-12*Sqrt(2)-4*Sqrt(6)</code> is
@@ -2442,27 +2586,13 @@ public class SimplifyUtil extends VisitorExpr {
     boolean hasRationalTerm = false;
     for (int i = 0; i < n; i++) {
       IExpr term = plusAST.get(i + 1);
-      IRational coefficient = F.C1;
-      IExpr radical = term;
-      if (term.isTimes2() && term.first().isRational()) {
-        coefficient = (IRational) term.first();
-        radical = term.second();
-      }
-      IRational radicand;
-      if (radical.isRational()) {
-        coefficient = coefficient.multiply((IRational) radical);
-        radicand = F.C1;
-        hasRationalTerm = true;
-      } else if (radical.isPower() && radical.exponent().equals(F.C1D2)
-          && radical.base().isRational() && ((IRational) radical.base()).isPositive()) {
-        radicand = (IRational) radical.base();
-      } else {
+      SquareRootTerm rootTerm = SquareRootTerm.of(term);
+      if (rootTerm == null) {
         return;
       }
-      // c*Sqrt(p/q) == c/q*Sqrt(p*q)
-      IInteger denominator = radicand.denominator();
-      coefficients[i] = coefficient.divideBy(denominator);
-      radicands[i] = radicand.numerator().multiply(denominator);
+      hasRationalTerm |= term.isRational();
+      coefficients[i] = rootTerm.coefficient;
+      radicands[i] = rootTerm.radicand;
       radicandGCD = radicandGCD.gcd(radicands[i]);
       content = content.gcd(coefficients[i].abs());
     }
@@ -3439,6 +3569,12 @@ public class SimplifyUtil extends VisitorExpr {
           // a tie goes to the product: 3*Sqrt(2)+8*Sqrt(6) is Sqrt(2)*(3+8*Sqrt(3))
           offerCommonSquareRootFactor((IAST) radicalSum, ctx.util, ctx.result);
         }
+        if (ctx.util.fFullSimplify && radicalSum.isPlus()) {
+          IExpr factored = factorSquareRootSum((IAST) radicalSum, ctx.util.fEngine);
+          if (factored.isPresent()) {
+            ctx.result.checkLess(factored);
+          }
+        }
         if (ctx.input.isPlus()) {
           IExpr square = halfAngleSquare((IAST) ctx.input, ctx.util.fEngine);
           if (square.isPresent()) {
@@ -3534,6 +3670,13 @@ public class SimplifyUtil extends VisitorExpr {
           if (form.isPresent()) {
             // weighed as it is written, with a numeric factor of the denominator inside of it:
             // (-6+y*(-6+7*y))/(3*(-1+y)*(1+y^2)) is lighter than its evaluated form with 1/3
+            IExpr evaluated = ctx.util.eval(form);
+            SimplifiedResult expanded =
+                new SimplifiedResult(evaluated, ctx.util.fComplexityFunction);
+            if (evaluated.isTimes()
+                && ctx.util.offerExpandedDenominators((IAST) evaluated, expanded)) {
+              form = expanded.result;
+            }
             ctx.result.checkLess(form);
           }
         }
@@ -4592,6 +4735,83 @@ public class SimplifyUtil extends VisitorExpr {
     }
   }
 
+  /** The largest product of two sums in a denominator which is expanded. */
+  private static final int MAX_DENOMINATOR_PAIR_LEAFCOUNT = 60;
+
+  /**
+   * Offer the product with two sums of the denominator multiplied out: the expanded product can
+   * weigh less than two reciprocals, <code>(-2+y^2)/((2+x)*(-1+x+3*x^2))</code> is
+   * <code>(-2+y^2)/(-2+x+7*x^2+3*x^3)</code>.
+   *
+   * @return <code>true</code> if a candidate won
+   */
+  private boolean offerExpandedDenominators(IAST timesAST, SimplifiedResult sResult) {
+    boolean won = false;
+    for (int i = 1; i < timesAST.size(); i++) {
+      if (!isReciprocalOfPrimitiveSum(timesAST.get(i))) {
+        continue;
+      }
+      for (int j = i + 1; j < timesAST.size(); j++) {
+        if (!isReciprocalOfPrimitiveSum(timesAST.get(j))) {
+          continue;
+        }
+        IExpr pair = F.Times(timesAST.get(i).base(), timesAST.get(j).base());
+        if (pair.leafCount() <= MAX_DENOMINATOR_PAIR_LEAFCOUNT) {
+          IASTAppendable rest = timesAST.removePositionsAtCopy(new int[] {i, j}, 2);
+          rest.append(F.Power(F.evalExpand(pair), F.CN1));
+          won |= sResult.checkLess(eval(rest));
+        }
+      }
+    }
+    return won;
+  }
+
+  /**
+   * Test for <code>1/sum</code> whose terms have no common numeric factor. With one,
+   * <code>1/((4+2*x)*(5-3*x))</code> has a form with smaller numbers.
+   */
+  private boolean isReciprocalOfPrimitiveSum(IExpr factor) {
+    return factor.isPower() && factor.exponent().isMinusOne() && factor.base().isPlus()
+        && AlgebraUtil.factorTermsPlus((IAST) factor.base(), fEngine).isNIL();
+  }
+
+  /**
+   * Write the factors <code>ArcTanh(q)</code> and <code>ArcCoth(q)</code> of a rational
+   * <code>q</code> as logarithms, which take up a number of the product and join its other
+   * logarithms: <code>1/(4*ArcTanh(1/2)*Log(6))</code> is <code>1/(Log(6)*Log(9))</code>.
+   *
+   * @return the simplified product or {@link F#NIL}
+   */
+  private @AllowNIL IExpr logarithmicArcTanh(IAST timesAST) {
+    if (fInLogarithmicForm) {
+      return F.NIL;
+    }
+    IExpr logarithms = timesAST.map(x -> {
+      IExpr function = x.isPower() && x.exponent().isInteger() ? x.base() : x;
+      if ((function.isArcTanh() || function.isAST(S.ArcCoth, 2)) && function.first().isRational()) {
+        IRational q = (IRational) function.first();
+        if (function.isArcTanh() ? q.abs().isLT(F.C1) : F.C1.isLT(q.abs())) {
+          IExpr log = F.Times(F.C1D2,
+              F.Log(F.Divide(F.Plus(q, F.C1), function.isArcTanh() ? F.Subtract(F.C1, q)
+                  : F.Subtract(q, F.C1))));
+          return function == x ? log : F.Power(log, x.exponent());
+        }
+      }
+      return x;
+    }, 1);
+    if (logarithms.equals(timesAST)) {
+      return F.NIL;
+    }
+    fInLogarithmicForm = true;
+    try {
+      // one denominator: the factor 2 of 1/(Log(3)/2) and a fraction in a sum have to meet
+      IExpr product = eval(AlgebraUtil.togetherExpr(eval(logarithms), fEngine));
+      return product.accept(this).orElse(product);
+    } finally {
+      fInLogarithmicForm = false;
+    }
+  }
+
   private @AllowNIL IExpr visitTimes(IASTMutable timesAST, SimplifiedResult sResult) {
     final IExpr denominator = eval(F.Denominator(timesAST));
     if (!denominator.isNumber()) {
@@ -4621,6 +4841,12 @@ public class SimplifyUtil extends VisitorExpr {
       sResult.minCounter = fComplexityFunction.apply(temp);
     }
 
+    if (fFullSimplify) {
+      temp = splitAbsOfProduct(timesAST);
+      if (temp.isPresent() && sResult.checkLess(temp)) {
+        return temp;
+      }
+    }
     if (fFullSimplify && denominator.isTimes() && !denominator.equals(timesAST)) {
       // the factors of the denominator as one product: 1/(x*Conjugate(x)) is 1/Abs(x)^2
       temp = denominator.accept(this);
@@ -4629,6 +4855,16 @@ public class SimplifyUtil extends VisitorExpr {
         if (sResult.checkLess(temp)) {
           return temp;
         }
+      }
+    }
+
+    if (fFullSimplify) {
+      if (offerExpandedDenominators(timesAST, sResult)) {
+        return sResult.result;
+      }
+      temp = logarithmicArcTanh(timesAST);
+      if (temp.isPresent() && sResult.checkLess(temp)) {
+        return temp;
       }
     }
 

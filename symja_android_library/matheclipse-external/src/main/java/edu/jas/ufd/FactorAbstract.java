@@ -550,7 +550,9 @@ public abstract class FactorAbstract<C extends GcdRingElem<C>> implements Factor
                 a.doPutToMap(e.subst(variable, 0L), m.getValue());
             }
         }
-        return b.isZERO() ? a : engine.gcd(a, b);
+        GenPolynomial<C> content = b.isZERO() ? a : engine.gcd(a, b);
+        // the unit of the gcd depends on the engine of the GCDProxy which answers first
+        return pfac.coFac.isField() ? content.monic() : content;
     }
 
 
@@ -599,6 +601,16 @@ public abstract class FactorAbstract<C extends GcdRingElem<C>> implements Factor
         logger.info("base primitive part P = {}", P);
         GenPolynomial<C>[] cpp = engine.contentPrimitivePart(P);
         GenPolynomial<C> pc = cpp[0];
+        if (pfac.coFac.isField() && !pc.isZERO()) {
+            // Symja: over a field the content is unique up to a unit only, which depends on the
+            // engine of the GCDProxy that answers first: b - I*a and z + I, or I*b + a and
+            // -I*z + 1. With a monic content the factors are the same in every call.
+            C u = pc.leadingBaseCoefficient();
+            if (!u.isONE()) {
+                pc = pc.monic();
+                cpp[1] = cpp[1].multiply(u);
+            }
+        }
         if (!pc.isONE()) {
             SortedMap<GenPolynomial<C>, Long> rec = factors(pc); // recursion
             for (Map.Entry<GenPolynomial<C>, Long> me : rec.entrySet()) {

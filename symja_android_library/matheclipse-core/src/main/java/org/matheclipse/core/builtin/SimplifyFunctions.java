@@ -478,6 +478,8 @@ public class SimplifyFunctions {
         long minCounter = complexityFunction.apply(arg1);
         defaultResult = arg1;
         long count = 0L;
+        // the input, if the assumptions made it heavier
+        IExpr unrefined = F.NIL;
         if (assumptionExpr.isPresent() && assumptionExpr.isAST()) {
           IAssumptions assumptions = Assumptions.getInstance(assumptionExpr);
           if (assumptions != null) {
@@ -510,6 +512,8 @@ public class SimplifyFunctions {
             if (count <= minCounter) {
               minCounter = count;
               defaultResult = arg1;
+            } else {
+              unrefined = defaultResult;
             }
           }
           IExpr reduced = reduceByEquations(arg1, assumptionExpr, engine);
@@ -619,6 +623,31 @@ public class SimplifyFunctions {
         if (powers.isPresent()
             && complexityFunction.apply(powers) <= complexityFunction.apply(best)) {
           temp = powers;
+        }
+
+        if (assumptionExpr.isPresent() && engine.getAssumptions() != null) {
+          best = temp.orElse(defaultResult);
+          IExpr negated = imaginaryRootAsNegativeRadicand(best);
+          // With the assumptions the evaluation splits these forms again: Sqrt(1-x) is
+          // I*Sqrt(-1+x) and Log(1-x) is I*Pi+Log(-1+x) for x>1.
+          engine.setAssumptions(null);
+          if (negated.isPresent()) {
+            negated = engine.evaluate(negated);
+            if (complexityFunction.apply(negated) < complexityFunction.apply(best)) {
+              temp = negated;
+              best = negated;
+            }
+          }
+          if (unrefined.isPresent()) {
+            IExpr candidate = SimplifyUtil.simplifyStep(unrefined, unrefined, complexityFunction,
+                complexityFunction.apply(unrefined),
+                isFullSimplifyMode() || isVariableFreeNumber(unrefined), isFullSimplifyMode(),
+                false, engine);
+            if (candidate.isPresent()
+                && complexityFunction.apply(candidate) < complexityFunction.apply(best)) {
+              temp = candidate;
+            }
+          }
         }
 
         if (temp.isPresent()) {
@@ -883,6 +912,27 @@ public class SimplifyFunctions {
         }
         return F.NIL;
       });
+    }
+
+    /**
+     * Write <code>I*c*Sqrt(u)</code> as <code>c*Sqrt(-u)</code> for a <code>u</code> which is
+     * nonnegative with the assumptions.
+     *
+     * @return the unevaluated product or {@link F#NIL}
+     */
+    private static @AllowNIL IExpr imaginaryRootAsNegativeRadicand(IExpr expr) {
+      if (!expr.isTimes() || !expr.first().isComplex() || !expr.first().re().isZero()) {
+        return F.NIL;
+      }
+      IAST times = (IAST) expr;
+      int root = times.indexOf(x -> x.isSqrt() && x.base().isPlus()
+          && (x.base().isNonNegativeResult()
+              || AbstractAssumptions.assumeNonNegative(x.base())));
+      if (root <= 0) {
+        return F.NIL;
+      }
+      return times.setAtCopy(1, times.arg1().im()).setAtCopy(root,
+          F.Sqrt(F.Expand(F.Negate(times.get(root).base()))));
     }
 
     /**
