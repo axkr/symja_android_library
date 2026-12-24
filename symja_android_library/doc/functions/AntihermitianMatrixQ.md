@@ -12,7 +12,7 @@ See:
 ### Examples
 
 ```
->> AntihermitianMatrixQ({{42, 7 + 11*I}, {-7 + 11*I, 21}}) 
+>> AntihermitianMatrixQ({{42*I, 7 + 11*I}, {-7 + 11*I, 0}}) 
 True 
 ```
 

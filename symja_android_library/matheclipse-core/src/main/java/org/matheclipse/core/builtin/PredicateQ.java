@@ -22,6 +22,7 @@ import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.generic.Predicates;
 import org.matheclipse.core.interfaces.Attribute;
 import org.matheclipse.core.interfaces.IAST;
@@ -295,10 +296,7 @@ public class PredicateQ {
     @Override
     protected boolean compareElements(IExpr expr1, IExpr expr2, EvalEngine engine) {
       if (expr1.isNumber() && expr2.isNumber()) {
-        if (expr1.conjugate().negate().equals(expr2)) {
-          return true;
-        }
-        return false;
+        return isSameNumber(expr1.conjugate().negate(), expr2, engine);
       }
       return S.Equal.ofQ(engine, F.Times(F.CN1, F.Conjugate(expr1)), expr2);
     }
@@ -336,10 +334,7 @@ public class PredicateQ {
     @Override
     protected boolean compareElements(IExpr expr1, IExpr expr2, EvalEngine engine) {
       if (expr1.isNumber() && expr2.isNumber()) {
-        if (expr1.negate().equals(expr2)) {
-          return true;
-        }
-        return false;
+        return isSameNumber(expr1.negate(), expr2, engine);
       }
       return S.Equal.ofQ(engine, F.Times(F.CN1, expr1), expr2);
     }
@@ -559,7 +554,7 @@ public class PredicateQ {
 
     @Override
     protected boolean isZeroPosition(int row, int column, int diagonal) {
-      return row + diagonal != column;
+      return (long) row + diagonal != column;
     }
   }
 
@@ -864,17 +859,8 @@ public class PredicateQ {
 
     @Override
     protected boolean compareElements(IExpr expr1, IExpr expr2, EvalEngine engine) {
-      if (expr1.isReal() && expr2.isReal()) {
-        if (expr1.equals(expr2)) {
-          return true;
-        }
-        return false;
-      }
       if (expr1.isNumber() && expr2.isNumber()) {
-        if (expr1.conjugate().equals(expr2)) {
-          return true;
-        }
-        return false;
+        return isSameNumber(expr1.conjugate(), expr2, engine);
       }
       return S.Equal.ofQ(engine, F.Conjugate(expr1), expr2);
     }
@@ -909,6 +895,11 @@ public class PredicateQ {
       if (options == null) {
         return F.NIL;
       }
+      if (arg1 instanceof SparseArrayExpr) {
+        final int k = diagonal;
+        return F.booleSymbol(((SparseArrayExpr) arg1).forAllMatrixPositions(
+            (i, j) -> isZeroPosition(i, j, k), x -> options.isZero(x, engine)));
+      }
       IAST matrix = (IAST) arg1.normal(false);
       for (int i = 1; i <= dims[0]; i++) {
         IAST row = matrix.getAST(i);
@@ -923,7 +914,7 @@ public class PredicateQ {
 
     /** Test if the element at the given position has to be zero. */
     protected boolean isZeroPosition(int row, int column, int diagonal) {
-      return row + diagonal < column;
+      return (long) row + diagonal < column;
     }
 
     @Override
@@ -1054,19 +1045,10 @@ public class PredicateQ {
           IAST matrix = (IAST) arg1;
           return F.booleSymbol(matrix.forAll(row -> allElementsTrue((IAST) row, temp, engine)));
         } else {
-          FieldMatrix<IExpr> matrix = Convert.list2Matrix(arg1);
-          if (matrix != null) {
-            for (int i = 0; i < dims[0]; i++) {
-              for (int j = 0; j < dims[1]; j++) {
-                IExpr expr = matrix.getEntry(i, j);
-                temp.set(1, expr);
-                if (!engine.evalTrue(temp)) {
-                  return S.False;
-                }
-              }
-            }
-            return S.True;
-          }
+          return F.booleSymbol(((ISparseArray) arg1).forAll(x -> {
+            temp.set(1, x);
+            return engine.evalTrue(temp);
+          }));
         }
       }
       return S.False;
@@ -1985,13 +1967,19 @@ public class PredicateQ {
       return expr;
     }
 
+    /**
+     * Compare two numbers, the inexact ones numerically: a conjugated or negated number may have
+     * the part <code>-0.0</code>, which isn't the same object as <code>0.0</code>.
+     */
+    protected static boolean isSameNumber(IExpr number1, IExpr number2, EvalEngine engine) {
+      return number1.equals(number2) || ((number1.isInexactNumber() || number2.isInexactNumber())
+          && S.Equal.ofQ(engine, number1, number2));
+    }
+
     /** The comparison of the elements without an option. */
     protected boolean compareElements(IExpr expr1, IExpr expr2, EvalEngine engine) {
       if (expr1.isNumber() && expr2.isNumber()) {
-        if (expr1.equals(expr2)) {
-          return true;
-        }
-        return false;
+        return isSameNumber(expr1, expr2, engine);
       }
       return S.Equal.ofQ(engine, expr1, expr2);
     }
@@ -2013,7 +2001,8 @@ public class PredicateQ {
         final IAST matrix = (IAST) arg1;
         for (int i = 1; i <= dims[0]; i++) {
           IAST row = matrix.getAST(i);
-          for (int j = i + 1; j <= dims[1]; j++) {
+          // an element on the diagonal is its own mirrored element
+          for (int j = i; j <= dims[1]; j++) {
             IExpr expr = row.get(j);
             IExpr symmetricExpr = matrix.getPart(j, i);
             if (!isMirrored(expr, symmetricExpr, options, engine)) {
@@ -2023,25 +2012,17 @@ public class PredicateQ {
         }
         return S.True;
       } else {
-        FieldMatrix<IExpr> matrix = Convert.list2Matrix(arg1);
-        if (matrix != null) {
-          for (int i = 0; i < dims[0]; i++) {
-            for (int j = i + 1; j < dims[1]; j++) {
-              IExpr expr = matrix.getEntry(i, j);
-              IExpr symmetricExpr = matrix.getEntry(j, i);
-              if (!isMirrored(expr, symmetricExpr, options, engine)) {
-                return S.False;
-              }
-            }
-          }
-          return S.True;
-        }
+        return F.booleSymbol(((SparseArrayExpr) arg1).forAllMirrored(
+            (x, y) -> isMirrored(x, y, options, engine)));
       }
-      return S.False;
     }
 
     private boolean isMirrored(IExpr expr, IExpr symmetricExpr, MatrixQOptions options,
         EvalEngine engine) {
+      if (expr == symmetricExpr && mirrored(expr) == expr) {
+        // the diagonal of a symmetric matrix is arbitrary
+        return true;
+      }
       return options.isDefault() ? compareElements(expr, symmetricExpr, engine)
           : options.isSame(engine.evaluate(mirrored(expr)), symmetricExpr, engine);
     }
@@ -2172,7 +2153,7 @@ public class PredicateQ {
 
     @Override
     protected boolean isZeroPosition(int row, int column, int diagonal) {
-      return row + diagonal > column;
+      return (long) row + diagonal > column;
     }
   }
 

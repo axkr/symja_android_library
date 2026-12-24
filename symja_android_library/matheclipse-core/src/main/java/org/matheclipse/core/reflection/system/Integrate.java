@@ -421,6 +421,17 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     }
   }
 
+  /** Integrate every element of a sparse array over the same range. */
+  private static SparseArrayExpr integrateElements(SparseArrayExpr array, IAST originalAST,
+      IExpr range, EvalEngine engine) {
+    return array.map(element -> {
+      IASTMutable integral = originalAST.copy();
+      integral.set(1, element);
+      integral.set(2, range);
+      return engine.evaluate(integral);
+    });
+  }
+
   /**
    * An integral inside of the integrals over the ranges at the positions
    * <code>2,...,position-1</code>. If it stays unevaluated or has a condition, it is tried once more
@@ -1178,13 +1189,21 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           }
         }
       }
-      if (argSize == 2 && arg1Holdall.isFree(IExpr::isInexactNumber, true)) {
+      if (argSize == 2 && (arg1Holdall.isFree(IExpr::isInexactNumber, true)
+          || !arg1Holdall.isFreeAST(S.SparseArray))) {
         // The integrand is evaluated before the methods are tried, as the limits above: an
         // integral which stays unevaluated shows its evaluated integrand, and the methods run once,
         // on the evaluated integral. An inexact integrand is rationalized first, below.
         final IExpr integrand = engine.evaluateNIL(arg1Holdall);
         if (integrand.isPresent()) {
           return holdallAST.setAtCopy(1, integrand);
+        }
+      }
+      if (argSize == 2 && arg1Holdall.isSparseArray()) {
+        // each element is rationalized on its own, and gives an inexact integral
+        final IExpr range = engine.evaluate(holdallAST.arg2());
+        if (range.isVariable() || range.isList3()) {
+          return integrateElements((SparseArrayExpr) arg1Holdall, originalAST, range, engine);
         }
       }
       final IExpr a1 = AbstractFractionSym.rationalize(arg1Holdall, false).orElse(arg1Holdall);
@@ -1295,13 +1314,7 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
         return engine.evaluate(sum);
       }
       if (arg1.isSparseArray() && (arg2.isVariable() || arg2.isList3())) {
-        final IExpr range = arg2;
-        return ((SparseArrayExpr) arg1).map(element -> {
-          IASTMutable integral = originalAST.copy();
-          integral.set(1, element);
-          integral.set(2, range);
-          return engine.evaluate(integral);
-        });
+        return integrateElements((SparseArrayExpr) arg1, originalAST, arg2, engine);
       }
       if (arg1 instanceof ASTSeriesData && arg2.isList3()
           && ((ASTSeriesData) arg1).expansionVariable().equals(arg2.first())) {

@@ -1597,6 +1597,9 @@ public class StatisticsFunctions {
             return new ASTRealMatrix(pc.getCorrelationMatrix(), false);
           }
           int[] dim = ast.arg1().isMatrix();
+          if (dim != null && ast.arg1().isSparseArray()) {
+            return F.unaryAST1(S.Correlation, ast.arg1().normal(false));
+          }
           if (dim != null && dim[0] > 1 && dim[1] > 1) {
             if (engine.isDoubleMode() || ast.arg1().has(IExpr::isInexactNumber, false)) {
               RealMatrix matrix = ast.arg1().toRealMatrix();
@@ -1990,6 +1993,22 @@ public class StatisticsFunctions {
       if (arg1Length == 2) {
         return F.Times(F.C1D2, F.Subtract(arg1.arg1(), arg1.arg2()),
             F.Subtract(F.Conjugate(arg2.arg1()), F.Conjugate(arg2.arg2())));
+      }
+      if (arg1.forAll(IExpr::isRational) && arg2.forAll(IExpr::isRational)) {
+        // (n*Sum(x*y) - Sum(x)*Sum(y)) / (n*(n-1)); most elements of sparse data are zero
+        IRational sumX = F.C0;
+        IRational sumY = F.C0;
+        IRational sumXY = F.C0;
+        for (int i = 1; i < arg1.size(); i++) {
+          final IRational x = (IRational) arg1.get(i);
+          final IRational y = (IRational) arg2.get(i);
+          sumX = x.isZero() ? sumX : sumX.add(x);
+          sumY = y.isZero() ? sumY : sumY.add(y);
+          sumXY = x.isZero() || y.isZero() ? sumXY : sumXY.add(x.multiply(y));
+        }
+        final IInteger n = F.ZZ(arg1.argSize());
+        return n.multiply(sumXY).subtract(sumX.multiply(sumY))
+            .divideBy(n.multiply(F.ZZ(arg1.argSize() - 1)));
       }
       IAST num1 = arg1.apply(S.Plus);
       IInteger factor = F.ZZ(-1 * (arg1.size() - 2));
@@ -3505,6 +3524,9 @@ public class StatisticsFunctions {
         }
         final IntList dimensions =
             LinearAlgebraUtil.dimensions(arg1, S.List, Integer.MAX_VALUE, false);
+        if (arg1.isSparseArray() && dimensions.size() >= 2) {
+          return F.Times(F.QQ(1, dimensions.getInt(0)), F.Total(arg1));
+        }
         if (dimensions.size() >= 2) {
           return F.ArrayReduce(S.Mean, arg1, F.C1);
         }

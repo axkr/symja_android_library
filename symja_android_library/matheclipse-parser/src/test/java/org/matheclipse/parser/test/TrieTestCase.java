@@ -327,4 +327,70 @@ public class TrieTestCase {
     assertEquals("[[2, 1, 1]=c]", prefix(trie, 2).toString());
     assertEquals("[[1, 2, 3]=b]", prefix(trie, 1, 2).toString());
   }
+
+  @Test
+  public void testFarApartIndices() {
+    Trie<int[], String> trie = newTrie();
+    // the storage must not grow with the distance of the indices
+    int[] keys = {2_000_000_000, 5, -7, 1_000_000_000, 0, 6, Integer.MAX_VALUE, Integer.MIN_VALUE};
+    for (int key : keys) {
+      trie.put(new int[] {key, 3}, "v" + key);
+    }
+    for (int key : keys) {
+      assertEquals("v" + key, trie.get(new int[] {key, 3}));
+    }
+    assertEquals(null, trie.get(new int[] {999_999_999, 3}));
+    int[] sorted = keys.clone();
+    Arrays.sort(sorted);
+    List<Integer> iterated = new ArrayList<Integer>();
+    trie.keySet().forEach(key -> iterated.add(key[0]));
+    assertEquals(Arrays.toString(sorted), iterated.toString());
+  }
+
+  @Test
+  public void testRandomIndicesAgainstTreeMap() {
+    Random random = new Random(20261224L);
+    for (int range : new int[] {20, 1000, 1_000_000_000}) {
+      Trie<int[], String> trie = newTrie();
+      java.util.TreeMap<Integer, String> expected = new java.util.TreeMap<Integer, String>();
+      for (int i = 0; i < 3000; i++) {
+        int key = 1 + random.nextInt(range);
+        if (random.nextInt(3) == 0) {
+          assertEquals(expected.remove(key), trie.remove(new int[] {key}));
+        } else {
+          assertEquals(expected.put(key, "v" + i), trie.put(new int[] {key}, "v" + i));
+        }
+      }
+      assertEquals(expected.size(), trie.size());
+      java.util.TreeMap<Integer, String> actual = new java.util.TreeMap<Integer, String>();
+      List<Integer> order = new ArrayList<Integer>();
+      for (TrieNode<int[], String> node : trie.nodeSet()) {
+        actual.put(node.getKey()[0], node.getValue());
+        order.add(node.getKey()[0]);
+      }
+      assertEquals(expected, actual);
+      assertEquals(new ArrayList<Integer>(expected.keySet()), order);
+    }
+  }
+
+  @Test
+  public void testRemoveDuringIterationVisitsEveryEntry() {
+    for (int step : new int[] {1, 100_000}) {
+      Trie<int[], String> trie = newTrie();
+      for (int i = 1; i <= 6; i++) {
+        for (int j = 1; j <= 3; j++) {
+          trie.put(new int[] {i * step, j}, i == 4 ? "keep" : "remove");
+        }
+      }
+      int visited = 0;
+      for (TrieNode<int[], String> node : trie.nodeSet()) {
+        visited++;
+        if ("remove".equals(node.getValue())) {
+          trie.remove(node.getKey());
+        }
+      }
+      assertEquals(18, visited);
+      assertEquals(3, trie.size());
+    }
+  }
 }

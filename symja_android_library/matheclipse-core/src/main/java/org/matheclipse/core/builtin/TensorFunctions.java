@@ -34,6 +34,7 @@ import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IArraySymbol;
 import org.matheclipse.core.interfaces.IBuiltInSymbol;
+import org.matheclipse.core.interfaces.IASTMutable;
 import org.matheclipse.core.interfaces.IExpr;
 import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.IReal;
@@ -775,7 +776,22 @@ public class TensorFunctions {
   private static class KroneckerProduct extends AbstractEvaluator {
 
     @Override
-    public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
+    public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
+      if (ast.argSize() >= 2 && ast.exists(IExpr::isSparseArray)
+          && ast.forAll(x -> x.isSparseArray() || (x.isList() && x.isMatrix(false) != null))) {
+        // the lists of a product with a sparse matrix are sparse matrices too
+        final IASTMutable factors = ast.copy();
+        for (int i = 1; i < ast.size(); i++) {
+          if (ast.get(i).isList()) {
+            final IExpr factor = org.matheclipse.core.expression.data.SparseArrayExpr
+                .newDenseList((IAST) ast.get(i), F.C0);
+            if (factor != null) {
+              factors.set(i, factor);
+            }
+          }
+        }
+        ast = factors;
+      }
       if (ast.argSize() >= 2 && ast.forAll(
           x -> x instanceof org.matheclipse.core.expression.data.SparseArrayExpr)) {
         // sparse matrices: the products of the stored entries only

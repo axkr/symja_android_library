@@ -2225,7 +2225,7 @@ public final class BooleanFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr special = undefinedOrSparse(ast, engine);
-      if (special.isPresent()) {
+      if (special.isPresent() || isSparseComparison(ast)) {
         return special;
       }
 
@@ -2282,11 +2282,26 @@ public final class BooleanFunctions {
       }
       IExpr a1 = ast.arg1();
       IExpr a2 = ast.arg2();
-      if ((a1.isSparseArray() && (a2.isList() || a2.isSparseArray()))
-          || (a2.isSparseArray() && a1.isList())) {
-        return engine.evaluate(F.binaryAST2(ast.head(), a1.normal(false), a2.normal(false)));
+      if (isSparseComparison(ast)) {
+        if (a1 instanceof SparseArrayExpr && a2 instanceof SparseArrayExpr) {
+          final IExpr.COMPARE_TERNARY equal = ((SparseArrayExpr) a1).equalNumbers(
+              (SparseArrayExpr) a2, (x, y) -> engine.evalTrue(F.Equal(x, y)));
+          if (equal != IExpr.COMPARE_TERNARY.UNDECIDABLE) {
+            return F.booleSymbol((equal == IExpr.COMPARE_TERNARY.TRUE) == (ast.head() == S.Equal));
+          }
+        }
+        final IExpr result =
+            engine.evaluate(F.binaryAST2(ast.head(), a1.normal(false), a2.normal(false)));
+        // an undecided comparison keeps the sparse arrays
+        return result.isTrue() || result.isFalse() ? result : F.NIL;
       }
       return F.NIL;
+    }
+
+    /** Whether <code>ast</code> compares a sparse array with a list or another sparse array. */
+    static boolean isSparseComparison(final IAST ast) {
+      return ast.isAST2() && ast.exists(IExpr::isSparseArray)
+          && ast.forAll(x -> x.isSparseArray() || x.isList());
     }
 
     private static IExpr equalNIL(final IExpr a1, final IExpr a2, EvalEngine engine) {
@@ -5454,7 +5469,7 @@ public final class BooleanFunctions {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr special = undefinedOrSparse(ast, engine);
-      if (special.isPresent()) {
+      if (special.isPresent() || isSparseComparison(ast)) {
         return special;
       }
       if (ast.size() > 2) {

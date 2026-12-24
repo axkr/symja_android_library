@@ -64,6 +64,7 @@ import org.matheclipse.core.interfaces.IInteger;
 import org.matheclipse.core.interfaces.INumber;
 import org.matheclipse.core.interfaces.IPatternSequence;
 import org.matheclipse.core.interfaces.IRational;
+import org.matheclipse.core.interfaces.ISparseArray;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.core.patternmatching.IPatternMatcher;
 import org.matheclipse.core.polynomials.SparsePolynomials;
@@ -1772,6 +1773,9 @@ public class Algebra {
           : CompareUtil.threadListLogicEquationOperators(arg1, ast, 1);
       if (tempAST.isPresent()) {
         return tempAST;
+      }
+      if (arg1.isSparseArray()) {
+        return ((ISparseArray) arg1).map(x -> engine.evaluate(originalAST.setAtCopy(1, x)));
       }
       if (arg1.isAST()) {
         IAST ast1 = (IAST) arg1;

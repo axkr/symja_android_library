@@ -308,12 +308,16 @@ public class PiecewiseFunctions {
       if (x.isSparseArray()) {
         // a sparse array stays sparse, with the clipped background value
         IExpr background = evaluate(ast.setAtCopy(1, ((ISparseArray) x).getDefaultValue()), engine);
-        IExpr dense = evaluate(ast.setAtCopy(1, x.normal(false)), engine);
-        if (background.isNIL() || background.isAST(S.Clip) || !dense.isList()) {
+        if (background.isNIL() || background.isAST(S.Clip)) {
           return withoutDefaultRange(ast);
         }
-        SparseArrayExpr sparseArray = SparseArrayExpr.newDenseList((IAST) dense, background);
-        return sparseArray != null ? sparseArray : dense;
+        final boolean[] unclipped = new boolean[1];
+        final ISparseArray clipped = ((ISparseArray) x).map(element -> {
+          IExpr temp = evaluate(ast.setAtCopy(1, element), engine);
+          unclipped[0] |= temp.isNIL() || temp.isAST(S.Clip);
+          return temp;
+        });
+        return unclipped[0] ? withoutDefaultRange(ast) : clipped;
       }
       if (x.isList()) {
         // Clip maps over a list in its first argument, but only when every element can be

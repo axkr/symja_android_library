@@ -873,7 +873,10 @@ public class Trie<S, T> implements Map<S, T>, Serializable {
     private TrieNode<S, T> previous;
     private TrieNode<S, T> current;
     private int depth;
-    private int[] indices = new int[32];
+    /** The keys of the last visited child on each level of the path to the current node. */
+    private int[] keys = new int[32];
+    /** The first {@link #started} levels of the path have a visited child. */
+    private int started;
     private boolean usedAsIterable = false;
     /** `true` if {@link #nextNode()} was called and the returned node wasn't removed yet. */
     private boolean removable = false;
@@ -885,7 +888,7 @@ public class Trie<S, T> implements Map<S, T>, Serializable {
 
     public AbstractIterator<K> reset() {
       depth = 0;
-      indices[0] = -1;
+      started = 0;
       removable = false;
 
       if (root.value == null) {
@@ -936,9 +939,6 @@ public class Trie<S, T> implements Map<S, T>, Serializable {
         // which don't match the searched sequence.
         return null;
       }
-      if (indices[0] >= root.children.capacity()) {
-        return null;
-      }
 
       TrieNode<S, T> node = previous;
       boolean foundValue = false;
@@ -951,17 +951,13 @@ public class Trie<S, T> implements Map<S, T>, Serializable {
 
       while (!foundValue) {
         final PerfectHashMap<TrieNode<S, T>> children = node.children;
-        final int childCapacity = children.capacity();
-        int id = indices[depth] + 1;
+        // the keys and not the indices of the children are remembered: removing entries moves the
+        // following ones to other indices
+        final int id = started > depth ? children.indexAfter(keys[depth]) : 0;
 
-        while (id < childCapacity && children.valueAt(id) == null) {
-          id++;
-        }
-
-        // `>=` instead of `==`: removing entries shrinks the table, so the remembered index can be
-        // behind its end
-        if (id >= childCapacity) {
+        if (id >= children.capacity()) {
           node = node.parent;
+          started = depth;
           depth--;
 
           if (depth == -1) {
@@ -969,15 +965,16 @@ public class Trie<S, T> implements Map<S, T>, Serializable {
             foundValue = true;
           }
         } else {
-          indices[depth] = id;
+          if (depth == keys.length) {
+            // the depth of the Trie isn't bounded, so the stack of the keys has to grow
+            keys = Arrays.copyOf(keys, keys.length << 1);
+          }
+          keys[depth] = children.keyAt(id);
+          started = depth + 1;
           node = children.valueAt(id);
 
           if (node.hasChildren()) {
-            if (++depth == indices.length) {
-              // the depth of the Trie isn't bounded, so the stack of child indices has to grow
-              indices = Arrays.copyOf(indices, indices.length << 1);
-            }
-            indices[depth] = -1;
+            depth++;
           }
 
           if (node.value != null || isAnyNode()) {

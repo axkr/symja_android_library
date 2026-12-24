@@ -13,6 +13,7 @@ import org.matheclipse.core.eval.LinearAlgebraUtil;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.expression.F;
 import org.matheclipse.core.expression.S;
+import org.matheclipse.core.expression.data.SparseArrayExpr;
 import org.matheclipse.core.interfaces.IAST;
 import org.matheclipse.core.interfaces.IASTAppendable;
 import org.matheclipse.core.interfaces.IExpr;
@@ -119,6 +120,20 @@ public final class MatrixConstructionFunctions {
         }
         rows += dims[0];
         columns += dims[1];
+      }
+      if (blocks.exists(IExpr::isSparseArray)) {
+        final int n = blocks.argSize();
+        final int[] sizes = new int[n];
+        final IExpr[][] diagonalBlocks = new IExpr[n][n];
+        for (int i = 0; i < n; i++) {
+          java.util.Arrays.fill(diagonalBlocks[i], F.C0);
+          diagonalBlocks[i][i] = blocks.get(i + 1);
+          sizes[i] = blocks.get(i + 1).isMatrix(false)[0];
+        }
+        final SparseArrayExpr result = SparseArrayExpr.blockMatrix(diagonalBlocks, sizes, sizes);
+        if (result != null) {
+          return result;
+        }
       }
       IExpr[][] m = zeros(rows, columns);
       int r = 0;

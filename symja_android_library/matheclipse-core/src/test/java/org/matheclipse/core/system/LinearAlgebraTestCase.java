@@ -403,7 +403,12 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
   @Test
   public void testAntihermitianMatrixQ() {
+    // the diagonal of an antihermitian matrix is imaginary
     check("AntihermitianMatrixQ({{42, 7 + 11*I}, {-7 + 11*I, 21}})", //
+        "False");
+    check("AntihermitianMatrixQ({{42*I, 7 + 11*I}, {-7 + 11*I, 0}})", //
+        "True");
+    check("AntihermitianMatrixQ({{1.0*I, 2.5}, {-2.5, 0.0}})", //
         "True");
     check("AntihermitianMatrixQ({{I, 3 + 4*I}, {-3 + 4*I, 0}})", //
         "True");
@@ -419,6 +424,11 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("AntisymmetricMatrixQ({{42, 7 + 11*I}, {-7 + 11*I, 21}})", //
         "False");
     check("AntisymmetricMatrixQ({{0, -2, 3}, {2, 0, -4}, {-3, 4, 0}})", //
+        "True");
+    // the diagonal of an antisymmetric matrix is 0
+    check("AntisymmetricMatrixQ({{0, -2}, {2, 6}})", //
+        "False");
+    check("AntisymmetricMatrixQ(N({{0, -2}, {2, 0}}))", //
         "True");
   }
 
@@ -868,10 +878,12 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
   public void testDiagonal() {
 
     check("Diagonal(SparseArray({{1,2,3},{4,5,6},{7,8,9}}))", //
+        "SparseArray(Number of elements: 3 Dimensions: {3} Default value: 0)");
+    check("Normal(Diagonal(SparseArray({{1,2,3},{4,5,6},{7,8,9}})))", //
         "{1,5,9}");
-    check("Diagonal(SparseArray({{1,2,3},{4,5,6},{7,8,9}}), 1)", //
+    check("Normal(Diagonal(SparseArray({{1,2,3},{4,5,6},{7,8,9}}), 1))", //
         "{2,6}");
-    check("Diagonal(SparseArray({{1,2,3},{4,5,6},{7,8,9}}), -1)", //
+    check("Normal(Diagonal(SparseArray({{1,2,3},{4,5,6},{7,8,9}}), -1))", //
         "{4,8}");
 
     check("Diagonal({{{0}, 1}, {2, 3}, {4, 5}})", //
@@ -1798,6 +1810,13 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
 
     check("HermitianMatrixQ({{1, 3 + 4*I}, {3 - 4*I, 2}})", //
         "True");
+    // the diagonal of a Hermitian matrix is real
+    check("HermitianMatrixQ({{7*I, 6}, {6, 2}})", //
+        "False");
+    check("HermitianMatrixQ({{1.0, 2.0*I}, {-2.0*I, 1.0}})", //
+        "True");
+    check("m = {{0.5 + 2*I, 3}, {I, 4.5}}; HermitianMatrixQ(m.ConjugateTranspose(m))", //
+        "True");
     check("HermitianMatrixQ({{1, 3 + 3*I}, {3 - 4*I, 2}})", //
         "False");
     check("HermitianMatrixQ(Table(Re(i)*Re(j), {i, 10}, {j, 10}))", //
@@ -1920,11 +1939,11 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("Inverse({{1,2},{3,4}})", "{{-2,1},\n" + " {3/2,-1/2}}");
     check("Inverse({{1,2.0},{3,4}})", "{{-2.0,1.0},\n" + " {1.5,-0.5}}");
 
-    // the inverse of a sparse array is a sparse array
+    // the inverse of a sparse array is a list
     check("Head(Inverse(SparseArray({{1, 2, 0}, {2, 3, 0}, {3, 4, 1}})))", //
-        "SparseArray");
+        "List");
     check("Normal(Inverse(SparseArray({{1, 2, 0}, {2, 3, 0}, {3, 4, 1}})))", //
-        "{{-3,2,0},{2,-1,0},{1,-2,1}}");
+        "{{-3,2,0},\n" + " {2,-1,0},\n" + " {1,-2,1}}");
 
     check("Inverse(-2)", //
         "Inverse(-2)");
@@ -2137,8 +2156,8 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
     check("LowerTriangularize({{1,0},{{1,0},{0,1}}})", //
         "LowerTriangularize({{1,0},{{1,0},{0,1}}})");
 
-    check("LowerTriangularize(SparseArray({{a,b,c,d}, {d,e,f,g}, {h,i,j,k}, {l,m,n,o}}))", //
-        "{{a,0,0,0},\n" + " {d,e,0,0},\n" + " {h,i,j,0},\n" + " {l,m,n,o}}");
+    check("Normal(LowerTriangularize(SparseArray({{a,b,c,d}, {d,e,f,g}, {h,i,j,k}, {l,m,n,o}})))", //
+        "{{a,0,0,0},{d,e,0,0},{h,i,j,0},{l,m,n,o}}");
     check("LowerTriangularize({{1,0}, {0,1}},{})", //
         "LowerTriangularize({{1,0},{0,1}},{})");
     check("LowerTriangularize({{a,b,c,d}, {d,e,f,g}, {h,i,j,k}, {l,m,n,o}}, -1)", //
@@ -4372,11 +4391,8 @@ public class LinearAlgebraTestCase extends ExprEvaluatorTestCase {
         + "{UpperTriangularize(t3, -2^70) == t3, Total(LowerTriangularize(t3, -2^70), 2), "
         + "UpperTriangularize(t3, -2147483647) == t3, Total(UpperTriangularize(t3, 2147483647), 2)}", //
         "{True,0,True,0}");
-    check("UpperTriangularize(SparseArray({{a,b,c,d}, {d,e,f,g}, {h,i,j,k}, {l,m,n,o}}))", //
-        "{{a,b,c,d},\n" + //
-            " {0,e,f,g},\n" + //
-            " {0,0,j,k},\n" + //
-            " {0,0,0,o}}");
+    check("Normal(UpperTriangularize(SparseArray({{a,b,c,d}, {d,e,f,g}, {h,i,j,k}, {l,m,n,o}})))", //
+        "{{a,b,c,d},{0,e,f,g},{0,0,j,k},{0,0,0,o}}");
     check("UpperTriangularize({{1,0}, {0,1}},{})", //
         "UpperTriangularize({{1,0},{0,1}},{})");
     check("UpperTriangularize({{a,b,c,d}, {d,e,f,g}, {h,i,j,k}, {l,m,n,o}}, 1)", //

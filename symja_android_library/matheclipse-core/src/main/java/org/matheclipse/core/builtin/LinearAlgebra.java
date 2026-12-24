@@ -68,6 +68,7 @@ import org.matheclipse.core.eval.interfaces.AbstractMatrix1Expr;
 import org.matheclipse.core.eval.interfaces.AbstractMatrix1Matrix;
 import org.matheclipse.core.eval.interfaces.AbstractNonOrderlessArgMultiple;
 import org.matheclipse.core.eval.util.FractionFreeElimination;
+import org.matheclipse.core.eval.util.SparseExactElimination;
 import org.matheclipse.core.eval.util.IndexFunctionDiagonal;
 import org.matheclipse.core.eval.util.IndexTableGenerator;
 import org.matheclipse.core.eval.util.PivotedLU;
@@ -155,7 +156,7 @@ public final class LinearAlgebra {
       }
       matrix = engine.evaluate(matrix);
       int[] dim = matrix.isMatrix(false);
-      if (dim == null) {
+      if (dim == null || matrix.isSparseArray()) {
         return matrix;
       }
       final IAST rows = (IAST) matrix.normal(false);
@@ -597,6 +598,12 @@ public final class LinearAlgebra {
             engine);
       }
       boolean sparseArray = false;
+      if (arg1.isList() && !arg1.isFree(x -> x.isSparseArray(), false)) {
+        final SparseArrayExpr blocks = sparseBlocks((IAST) arg1);
+        if (blocks != null) {
+          return blocks;
+        }
+      }
       if (!arg1.isFree(x -> x.isSparseArray(), false)) {
         arg1 = arg1.normal(false);
         sparseArray = true;
@@ -673,6 +680,50 @@ public final class LinearAlgebra {
     @Override
     public int[] expectedArgSize(IAST ast) {
       return ARGS_1_2;
+    }
+
+    /**
+     * Flatten a matrix of matrices and scalars without the dense form of the sparse ones.
+     *
+     * @return <code>null</code> if a block is of another kind or the dimensions don't fit together
+     */
+    private static SparseArrayExpr sparseBlocks(IAST list) {
+      final int rowSize = list.argSize();
+      if (rowSize == 0 || !list.arg1().isList() || list.arg1().argSize() == 0) {
+        return null;
+      }
+      final int columnSize = list.arg1().argSize();
+      final int[] rows = new int[rowSize];
+      final int[] columns = new int[columnSize];
+      final IExpr[][] blocks = new IExpr[rowSize][columnSize];
+      for (int i = 0; i < rowSize; i++) {
+        final IExpr row = list.get(i + 1);
+        if (!row.isList() || row.argSize() != columnSize) {
+          return null;
+        }
+        for (int j = 0; j < columnSize; j++) {
+          final IExpr block = ((IAST) row).get(j + 1);
+          blocks[i][j] = block;
+          if (!block.isList() && !block.isSparseArray()) {
+            continue;
+          }
+          final int[] dims = block.isMatrix(false);
+          if (dims == null || dims[0] == 0 || dims[1] == 0 //
+              || (rows[i] != 0 && rows[i] != dims[0])
+              || (columns[j] != 0 && columns[j] != dims[1])) {
+            return null;
+          }
+          rows[i] = dims[0];
+          columns[j] = dims[1];
+        }
+      }
+      for (int i = 0; i < rowSize; i++) {
+        rows[i] = Math.max(1, rows[i]);
+      }
+      for (int j = 0; j < columnSize; j++) {
+        columns[j] = Math.max(1, columns[j]);
+      }
+      return SparseArrayExpr.blockMatrix(blocks, rows, columns);
     }
 
     /**
@@ -844,7 +895,7 @@ public final class LinearAlgebra {
         int[] dimension = arg1.isMatrix(false);
         if (dimension != null) {
           if (dimension[0] == dimension[1]) {
-            if (dimension[0] == 2 || dimension[0] == 3) {
+            if (dimension[0] == 2 || dimension[0] == 3 || arg1.isSparseArray()) {
               arg1 = arg1.normal(false);
             }
             if (arg1.isList() && arg1.isFree(IExpr::isInexactNumber, false)
@@ -1364,6 +1415,13 @@ public final class LinearAlgebra {
         }
         return F.NIL;
       }
+      if (arg1 instanceof SparseArrayExpr && ast.isAST1()) {
+        final IExpr determinant =
+            SparseExactElimination.determinant((SparseArrayExpr) arg1, engine);
+        if (determinant != null) {
+          return determinant;
+        }
+      }
       return super.evaluate(ast, engine);
     }
 
@@ -1384,11 +1442,28 @@ public final class LinearAlgebra {
       final int[] exponents = columnExponents(matrix);
       final org.hipparchus.linear.LUDecomposition lu =
           new org.hipparchus.linear.LUDecomposition(scaleColumns(matrix, exponents));
-      int exponent = 0;
+      if (!lu.getSolver().isNonSingular()) {
+        return F.CD0;
+      }
+      // the product of the pivots may leave the range of the machine numbers in between
+      long exponent = 0;
       for (int e : exponents) {
         exponent += e;
       }
-      return F.num(Math.scalb(lu.getDeterminant(), exponent));
+      double product = SparseExactElimination.isOddPermutation(lu.getPivot()) ? -1.0 : 1.0;
+      final RealMatrix u = lu.getU();
+      for (int i = 0; i < exponents.length; i++) {
+        product *= u.getEntry(i, i);
+        final int e = Math.getExponent(product);
+        product = Math.scalb(product, -e);
+        exponent += e;
+      }
+      final double determinant =
+          Math.scalb(product, (int) Math.max(-5000L, Math.min(5000L, exponent)));
+      if (Double.isFinite(determinant) && (determinant != 0.0 || product == 0.0)) {
+        return F.num(determinant);
+      }
+      return F.Times(F.num(product), F.Power(F.num(2.0), F.ZZ(exponent)));
     }
   }
 
@@ -1419,28 +1494,8 @@ public final class LinearAlgebra {
             return F.NIL;
           });
         } else if (arg1.isSparseArray()) {
-          ISparseArray sparseArray = (ISparseArray) arg1;
-          int[] dims = sparseArray.getDimension();
-          if (dims.length == 1) {
-            return F.CEmptyList;
-          } else if (dims.length >= 2) {
-            int rowLength = dims[0];
-            int colLength = dims[1];
-            IASTAppendable result = F.ListAlloc(rowLength);
-            for (int i = 1; i <= rowLength; i++) {
-              IExpr arg = sparseArray.get(i);
-              if (arg.isSparseArray()) {
-                ISparseArray subList = (ISparseArray) arg;
-                int indx = i + diff;
-                if (indx > 0 && indx <= colLength) {
-                  result.append(subList.get(indx));
-                }
-              } else {
-                break;
-              }
-            }
-            return result;
-          }
+          final SparseArrayExpr sparseArray = (SparseArrayExpr) arg1;
+          return sparseArray.getDimension().length == 1 ? F.CEmptyList : sparseArray.diagonal(diff);
         }
       }
       return F.NIL;
@@ -1571,10 +1626,8 @@ public final class LinearAlgebra {
           ISparseArray sparseArray = (ISparseArray) arg1;
           final int length = sparseArray.getDimension()[0];
           int[] size = matrixSize(ast, length, offset);
-          return F.sparseMatrix((i, j) -> {
-            int index = diagonalIndex(i, j, offset, length);
-            return index < 0 ? F.C0 : sparseArray.get(index);
-          }, size[0], size[1]);
+          return SparseArrayExpr.diagonalMatrix(i -> sparseArray.getIndex(i), length, offset,
+              size[0], size[1]);
         }
         IExpr normal = arg1.normal(false);
         if (normal.isAST()) {
@@ -1861,13 +1914,18 @@ public final class LinearAlgebra {
           if (matrix0 != null) {
             if (dims2Size == 2) {
               FieldMatrix<IExpr> matrix1 = Convert.list2Matrix(arg2);
+              if (matrix1 instanceof SparseArrayExpr.SparseExprMatrix
+                  && !(matrix0 instanceof SparseArrayExpr.SparseExprMatrix)) {
+                return Convert.matrix2Expr(
+                    ((SparseArrayExpr.SparseExprMatrix) matrix1).preMultiply(matrix0));
+              }
               if (matrix1 != null) {
-                return Convert.matrix2Expr(matrix0.multiply(matrix1));
+                return sparseIfBoth(Convert.matrix2Expr(matrix0.multiply(matrix1)), arg1, arg2);
               }
             } else if (dims2Size == 1) {
               FieldVector<IExpr> vector1 = Convert.list2Vector(arg2);
               if (vector1 != null) {
-                return Convert.vector2Expr(matrix0.operate(vector1));
+                return sparseIfBoth(Convert.vector2Expr(matrix0.operate(vector1)), arg1, arg2);
               }
             }
           }
@@ -1884,7 +1942,8 @@ public final class LinearAlgebra {
                 if (dims2Size == 2) {
                   FieldMatrix<IExpr> matrix1 = Convert.list2Matrix(arg2);
                   if (matrix1 != null) {
-                    return Convert.vector2Expr(matrix1.preMultiply(vector0));
+                    return sparseIfBoth(Convert.vector2Expr(matrix1.preMultiply(vector0)), arg1,
+                        arg2);
                   }
                 } else if (dims2Size == 1) {
                   FieldVector<IExpr> vector1 = Convert.list2Vector(arg2);
@@ -1908,6 +1967,17 @@ public final class LinearAlgebra {
       } finally {
         engine.setTogetherMode(togetherMode);
       }
+    }
+
+    /** The product is a sparse array only if both factors are sparse arrays, otherwise a list. */
+    private static IExpr sparseIfBoth(IExpr product, IExpr arg1, IExpr arg2) {
+      if (!product.isSparseArray() || (arg1.isSparseArray() && arg2.isSparseArray())) {
+        return product;
+      }
+      final IExpr list = product.normal(false);
+      // sets the flag for the output as a matrix
+      list.isMatrix(true);
+      return list;
     }
 
     @Override
@@ -2338,7 +2408,12 @@ public final class LinearAlgebra {
         return F.NIL;
       }
       IExpr result = evaluateForms(ast, engine);
-      return result.isPresent() ? result : evaluateMatrix(ast, engine);
+      if (result.isPresent()) {
+        return result;
+      }
+      return evaluateMatrix(ast.arg1().isSparseArray() && ast.arg1().isMatrix() != null
+          ? ast.setAtCopy(1, ast.arg1().normal(false))
+          : ast, engine);
     }
 
     @Override
@@ -3064,7 +3139,7 @@ public final class LinearAlgebra {
         }
       }
       if (ToggleFeature.EIGENSYSTEM_SYMBOLIC) {
-        if (!engine.isNumericMode() && !arg1.isNumericArgument(true) && !arg1.isSparseArray()) {
+        if (!engine.isNumericMode() && !arg1.isNumericArgument(true)) {
           int maxValues = -1;
           if (ast.isAST2()) {
             maxValues = ast.arg2().toIntDefault(-1);
@@ -3611,8 +3686,7 @@ public final class LinearAlgebra {
               return F.list(F.list(C1));
             }
             if (ToggleFeature.EIGENSYSTEM_SYMBOLIC) {
-              if (!engine.isNumericMode() && !arg1.isNumericArgument(true)
-                  && !arg1.isSparseArray()) {
+              if (!engine.isNumericMode() && !arg1.isNumericArgument(true)) {
                 int maxValues = eigenvalueCount(ast, engine);
                 if (F.isNotPresent(maxValues)) {
                   return F.NIL;
@@ -5089,7 +5163,8 @@ public final class LinearAlgebra {
           }
         }
         if (structure == S.SparseArray) {
-          return F.sparseMatrix((i, j) -> i == j ? F.C1 : F.C0, dimension[0], dimension[1]);
+          return SparseArrayExpr.diagonalMatrix(i -> F.C1, Math.min(dimension[0], dimension[1]), 0,
+              dimension[0], dimension[1]);
         }
         if (structure != S.List) {
           // Argument `1` at position `2` is not List or SparseArray.
@@ -5417,16 +5492,7 @@ public final class LinearAlgebra {
       if (modulus != null) {
         return inverseModulus(arg1, modulus, engine);
       }
-      IExpr inverse = super.evaluate(ast, argSize, options, engine, originalAST);
-      if (arg1.isSparseArray() && inverse.isList()) {
-        // the inverse of a sparse matrix is sparse too
-        IExpr sparse =
-            org.matheclipse.core.expression.data.SparseArrayExpr.newDenseList((IAST) inverse, F.C0);
-        if (sparse != null) {
-          return sparse;
-        }
-      }
-      return inverse;
+      return super.evaluate(ast, argSize, options, engine, originalAST);
     }
 
     /**
@@ -6291,6 +6357,13 @@ public final class LinearAlgebra {
         if (argSize == 2 && matrixDims[0] == matrixDims[1] && matrixDims[0] > 3
             && zeroChecker instanceof AbstractMatrix1Expr.PossibleZeroQTest
             && ast.arg2().isVector() == matrixDims[0]) {
+          if (ast.arg1() instanceof SparseArrayExpr) {
+            final IExpr[] solution = SparseExactElimination.solve((SparseArrayExpr) ast.arg1(),
+                Convert.list2Vector(ast.arg2()).toArray(), engine);
+            if (solution != null) {
+              return F.List(solution);
+            }
+          }
           IExpr exact = exactRationalSolve(ast.arg1(), ast.arg2());
           if (exact.isPresent()) {
             return exact;
@@ -6530,6 +6603,10 @@ public final class LinearAlgebra {
     }
     int m = dim[0];
     int n = dim[1];
+    if (ast.arg1() instanceof SparseArrayExpr) {
+      return ((SparseArrayExpr) ast.arg1()).selectMatrixPositions(
+          (i, j) -> lower ? i >= (long) j - k : i <= (long) j - k);
+    }
     FieldMatrix<IExpr> matrix = Convert.list2Matrix(ast.arg1());
     // in long arithmetic: j - k overflows for an offset near the int range
     if (lower) {
@@ -6753,7 +6830,7 @@ public final class LinearAlgebra {
       int[] dimensions = ast.arg1().isMatrix(false);
       if (dimensions != null && dimensions[0] == dimensions[1] && dimensions[0] > 0) {
         // a matrix with square dimensions
-        IExpr matrix = ast.arg1();
+        IExpr matrix = ast.arg1().normal(false);
         IExpr variable = ast.arg2();
         if (!variable.isVariable()) {
           // `1` is not a valid variable.
@@ -6863,8 +6940,14 @@ public final class LinearAlgebra {
             return matrixPowerApply(matrix, p, ast, engine);
           }
           if (p == 1) {
-            ((IAST) arg1).addFlag(Flag.IS_MATRIX);
+            if (arg1.isList()) {
+              ((IAST) arg1).addFlag(Flag.IS_MATRIX);
+            }
             return arg1;
+          }
+          if (p == 0 && arg1.isSparseArray()) {
+            return SparseArrayExpr.diagonalMatrix(i -> F.C1, dimensions[0], 0, dimensions[0],
+                dimensions[1]);
           }
           if (p == 0) {
             resultMatrix = new BlockFieldMatrix<IExpr>(F.EXPR_FIELD, matrix.getRowDimension(),
@@ -6937,7 +7020,7 @@ public final class LinearAlgebra {
           square = square.multiply(square);
         }
       }
-      return Convert.matrix2List(result);
+      return Convert.matrix2Expr(result);
     }
 
     /**
@@ -7541,6 +7624,10 @@ public final class LinearAlgebra {
             return Errors.printMessage(S.Norm, "ptype", F.List(arg2));
           }
         }
+        if (matrixNorm != F.C2 && arg1 instanceof SparseArrayExpr
+            && ((SparseArrayExpr) arg1).getDefaultValue().isZero()) {
+          return sparseMatrixNorm((SparseArrayExpr) arg1, matrixNorm, engine);
+        }
         final boolean arbitraryPrecision = ApfloatMatrices.precision(arg1) > 0;
         if (arbitraryPrecision) {
           // the precision of the entries, not machine precision
@@ -7694,6 +7781,25 @@ public final class LinearAlgebra {
         max.append(sum.oneIdentity0());
       }
       return max;
+    }
+
+    /**
+     * The Frobenius norm, the 1-norm or the infinity-norm of a sparse matrix with the default value
+     * <code>0</code> from its stored entries.
+     */
+    private static IExpr sparseMatrixNorm(SparseArrayExpr matrix, IExpr matrixNorm,
+        EvalEngine engine) {
+      if (matrixNorm.isString("Frobenius")) {
+        final IASTAppendable values = F.ListAlloc(matrix.toData().size());
+        matrix.toData().values().forEach(values::append);
+        return values.argSize() == 0 ? F.C0 : F.Norm(values);
+      }
+      final int level = matrixNorm == F.C1 ? 1 : 2;
+      final IExpr norm = F.Max(matrix.map(x -> engine.evaluate(F.Abs(x))).totalLevels(level, level,
+          list -> engine.evaluate(list.setAtCopy(0, S.Plus))));
+      return matrix.exists(IExpr::isInexactNumber) && matrix.forAll(x -> x.isNumericFunction(true))
+          ? F.N(norm)
+          : norm;
     }
 
     /** The time for the closed form of the norm of a symbolic 2x2 matrix. */
@@ -8230,6 +8336,9 @@ public final class LinearAlgebra {
     @Override
     public @AllowNIL IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr arg1 = ast.arg1();
+      if (arg1.isSparseArray()) {
+        arg1 = arg1.normal(false);
+      }
       if (ast.isAST2() && !ast.arg2().isRuleAST() && arg1.isList()) {
         // an inner product function
         return gramSchmidt((IAST) arg1, ast.arg2(), engine);
@@ -9600,9 +9709,11 @@ public final class LinearAlgebra {
       int[] dims = arg1.isMatrix();
       if (dims != null) {
 
-        if (!ToggleFeature.EIGENSYSTEM_SYMBOLIC
-            || ((engine.isNumericMode() || arg1.isNumericArgument(true))
-                && !arg1.isSparseArray())) {
+        if (arg1.isSparseArray()) {
+          arg1 = arg1.normal(false);
+        }
+        if (!ToggleFeature.EIGENSYSTEM_SYMBOLIC || engine.isNumericMode()
+            || arg1.isNumericArgument(true)) {
           try {
             // arbitrary-precision numbers keep their precision
             IAST precise = ApfloatMatrices.singularValueDecomposition(arg1);
@@ -10177,6 +10288,17 @@ public final class LinearAlgebra {
         if (arg1.isSparseArray()) {
           final ISparseArray tensor = (ISparseArray) arg1;
           int[] part = new int[traceDepth];
+          if (header == S.Plus && traceDepth == dimsSize && tensor.getDefaultValue().equals(F.C0)) {
+            final IASTAppendable sum = F.PlusAlloc(16);
+            for (int d = 1; d <= minLength; d++) {
+              Arrays.fill(part, d);
+              final IExpr value = tensor.getIndex(part);
+              if (!value.equals(F.C0)) {
+                sum.append(value);
+              }
+            }
+            return sum.oneIdentity0();
+          }
           IASTMutable tr = F.astMutable(header, minLength++);
           for (int d = 1; d < minLength; d++) {
             for (int i = 0; i < traceDepth; i++) {
@@ -10277,12 +10399,9 @@ public final class LinearAlgebra {
       }
 
       private ITensorAccess transposeRecursive() {
-        IAST transposed = transposeRecursive(0, null);
-        if (tensor.isSparseArray()) {
-          return ((ISparseArray) tensor).transpose(permutation, function);
-        } else {
-          return transposed;
-        }
+        return tensor.isSparseArray() //
+            ? ((ISparseArray) tensor).transpose(permutation, function)
+            : transposeRecursive(0, null);
       }
 
       /**

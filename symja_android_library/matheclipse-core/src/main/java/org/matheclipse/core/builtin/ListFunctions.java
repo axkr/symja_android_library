@@ -3163,7 +3163,7 @@ public final class ListFunctions {
     @Override
     public @AllowNIL IExpr evaluate(IAST ast, EvalEngine engine) {
       final IExpr arg1 = engine.evaluate(ast.arg1());
-      if (isPlainAtom(arg1)) {
+      if (isPlainAtom(arg1) || arg1.isSparseArray()) {
         // an atom has no parts to delete; it is deleted itself if the levels include level 0
         IAST spliced = AbstractFunctionEvaluator.spliceOptionList(ast, 3, engine);
         if (spliced.argSize() >= 3 && !spliced.arg3().isRuleAST()
@@ -5401,6 +5401,14 @@ public final class ListFunctions {
      */
     private static IExpr joinArrays(IAST ast, int level, EvalEngine engine) {
       IAST arrays = ast.most();
+      if (arrays.forAll(x -> x instanceof SparseArrayExpr)) {
+        final java.util.List<SparseArrayExpr> sparseArrays = new java.util.ArrayList<>();
+        arrays.forEach(x -> sparseArrays.add((SparseArrayExpr) x));
+        final SparseArrayExpr joinedArray = SparseArrayExpr.join(sparseArrays, level);
+        if (joinedArray != null) {
+          return joinedArray;
+        }
+      }
       boolean sparse = arrays.forAll(x -> x.isSparseArray() && ((ISparseArray) x).getDefaultValue()
           .equals(((ISparseArray) ast.arg1()).getDefaultValue()));
       IExpr joined = joinAtLevel(F.mapList(arrays, x -> x.isSparseArray() ? x.normal(false) : x), level, engine);
@@ -8418,6 +8426,11 @@ public final class ListFunctions {
       }
       if (arg1.isSparseArray()) {
         // reverse the array and keep it sparse, with the same background
+        final int[] levels = ast.isAST1() ? new int[] {1} : reversedLevels(ast.arg2());
+        final int depth = ((SparseArrayExpr) arg1).getDimension().length;
+        if (levels != null && Arrays.stream(levels).allMatch(n -> n <= depth)) {
+          return ((SparseArrayExpr) arg1).reverse(levels);
+        }
         return SparseArrayExpr.evalNormal(ast, true, engine);
       }
       if (!arg1.isASTOrAssociation()) {
@@ -8446,6 +8459,19 @@ public final class ListFunctions {
       }
       // Single or list of positive machine-sized integers expected at position `1` of `2`.
       return Errors.printPositionMessage(S.Reverse, "ilsmp", ast, 2, engine);
+    }
+
+    /** The positive levels of the second argument, or <code>null</code> for another argument. */
+    private static int[] reversedLevels(IExpr arg2) {
+      final IAST levels = arg2.isList() ? (IAST) arg2 : F.list(arg2);
+      if (!levels.forAll(x -> x.isInteger() && x.toIntDefault() > 0)) {
+        return null;
+      }
+      final int[] result = new int[levels.argSize()];
+      for (int i = 0; i < result.length; i++) {
+        result[i] = levels.get(i + 1).toIntDefault();
+      }
+      return result;
     }
 
     private static IExpr reverseAtLevel(IExpr expr, int n) {
@@ -8825,6 +8851,10 @@ public final class ListFunctions {
     final ISymbol head = left ? S.RotateLeft : S.RotateRight;
     IExpr arg1 = ast.arg1();
     if (arg1.isSparseArray()) {
+      final int[] shifts = rotationShifts(ast, left);
+      if (shifts != null && shifts.length <= ((SparseArrayExpr) arg1).getDimension().length) {
+        return ((SparseArrayExpr) arg1).rotateLeft(shifts);
+      }
       return SparseArrayExpr.evalNormal(ast, true, engine);
     }
     if (arg1.isASTOrAssociation()) {
@@ -8846,6 +8876,26 @@ public final class ListFunctions {
     }
     // Nonatomic expression expected at position `1` in `2`.
     return Errors.printPositionMessage(head, "normal", ast, 1, engine);
+  }
+
+  /**
+   * The rotations to the left for the first levels, or <code>null</code> if the second argument is
+   * neither a machine-sized integer nor a list of them.
+   */
+  private static int[] rotationShifts(IAST ast, boolean left) {
+    if (ast.isAST1()) {
+      return new int[] {left ? 1 : -1};
+    }
+    final IAST rotations = ast.arg2().isList() ? (IAST) ast.arg2() : F.list(ast.arg2());
+    final int[] shifts = new int[rotations.argSize()];
+    for (int i = 0; i < shifts.length; i++) {
+      final int n = rotations.get(i + 1).toIntDefault();
+      if (n == Integer.MIN_VALUE) {
+        return null;
+      }
+      shifts[i] = left ? n : -n;
+    }
+    return shifts;
   }
 
   /**
@@ -10617,21 +10667,13 @@ public final class ListFunctions {
       }
       if (arg1.isSparseArray()) {
         ISparseArray sparseArray = (ISparseArray) arg1;
-        int[] dims = sparseArray.getDimension();
-        IExpr defaultValue = sparseArray.getDefaultValue();
-        if (defaultValue.isZero()) {
-          if (ast.isAST2()) {
-            IExpr arg2 = ast.arg2();
-            if (arg2.isInfinity() || arg2.toMachineInt() >= dims.length) {
-              return sparseArray.total(S.Plus);
-            }
-          } else if (ast.isAST1()) {
-            if (dims.length == 1) {
-              return sparseArray.total(S.Plus);
-            }
-          }
-        } else if (arg1.isNumericFunction()) {
-          arg1 = arg1.makeList();
+        final int depth = sparseArray.getDimension().length;
+        final int[] levels = totalLevels(ast, depth);
+        if (levels != null) {
+          final IExpr total = ((SparseArrayExpr) sparseArray).totalLevels(levels[0], levels[1],
+              terms -> compensatedSum(terms, engine)
+                  .orElseGet(() -> engine.evaluate(terms.setAtCopy(0, S.Plus))));
+          return total.isSparseArray() ? total.normal(false) : total;
         }
         arg1 = sparseArray.normal(false);
       }
@@ -10697,6 +10739,28 @@ public final class ListFunctions {
       }
 
       return F.NIL;
+    }
+
+    /**
+     * The first and the last level of a <code>Total</code> of an array with <code>depth</code>
+     * levels.
+     *
+     * @return <code>null</code> if the second argument is another level specification
+     */
+    private static int[] totalLevels(IAST ast, int depth) {
+      if (ast.isAST1()) {
+        return new int[] {1, 1};
+      }
+      final IExpr arg2 = ast.arg2();
+      if (arg2.isInfinity()) {
+        return new int[] {1, depth};
+      }
+      final boolean single = arg2.isList1();
+      final int n = (single ? arg2.first() : arg2).toIntDefault();
+      if (n < 1 || (single && n > depth)) {
+        return null;
+      }
+      return new int[] {single ? n : 1, Math.min(n, depth)};
     }
 
     /**

@@ -126,10 +126,11 @@ public class SparseArrayTest extends ExprEvaluatorTestCase {
         "32.0");
     check("{{1, 2}, {3, 4}, {5, 6}}.SparseArray({{1},{1}}) ", //
         "{{3},\n" + " {7},\n" + " {11}}");
+    // the product with a list is a list
     check("s=SparseArray({{1, 2}, {3, 4}, {5, 6}}).{{1},{1}}", //
-        "SparseArray(Number of elements: 3 Dimensions: {3,1} Default value: 0)");
+        "{{3},\n" + " {7},\n" + " {11}}");
     check("s // Normal", //
-        "{{3},{7},{11}}");
+        "{{3},\n" + " {7},\n" + " {11}}");
     check("s=SparseArray({{1, 2}, {3.0, 4}, {5, 6}}).SparseArray({1,1})", //
         "SparseArray(Number of elements: 3 Dimensions: {3} Default value: 0)");
     check("s // Normal", //

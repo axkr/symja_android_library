@@ -14501,7 +14501,7 @@ public class LowercaseTestCase extends ExprEvaluatorTestCase {
     check("m = SparseArray({{1, 2}, {3, 4}}); m[[2, 1]] = 0; {Head(m), Normal(m)}", //
         "{SparseArray,{{1,2},{0,4}}}");
     check("s = Inverse(SparseArray({{2, 0}, {0, 4}})); {Head(s), Normal(s)}", //
-        "{SparseArray,{{1/2,0},{0,1/4}}}");
+        "{List,\n" + "{{1/2,0},\n" + " {0,1/4}}}");
   }
 
   @Test
