@@ -2072,6 +2072,14 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
           if (result.isPresent()) {
             return result;
           }
+          // K*(a+b*Log(u))^n with K and u algebraic, like x*Sqrt(3+x)*Log(2+x): by parts, if the
+          // antiderivative of K is algebraic. The rules have this step for a few forms of K only.
+          result = quietStage(engine, fx, x, "integration by parts of a logarithm",
+              () -> IntegrateTimeBudget.runWithin(() -> logarithmByParts(fx, x, engine),
+                  MachineProfile.millis(LOGARITHM_BY_PARTS_TIMELIMIT_MILLIS)));
+          if (result.isPresent()) {
+            return result;
+          }
           // Parallel integration over a tower of Log, Exp or Tan kernels, with at most one radical
           // in it, such as the derivative of Log(x)*Log(x+Sqrt(x^2+1)) or of
           // Log(1+E^(2*x))+Log(1+x): a class the rules measurably leave unanswered.
@@ -3219,6 +3227,96 @@ public class Integrate extends AbstractFunctionOptionEvaluator {
     // the terms of a small W combine: ExpIntegralEi(2*Log(x))*(1-Log(x))+ExpIntegralEi(2*Log(x))*Log(x)
     final IExpr wTerms = w.leafCount() < 200 ? engine.evaluate(F.Expand(w)) : w;
     return engine.evaluate(F.Subtract(F.Times(special, v), wTerms));
+  }
+
+  /** The time the two integrals of {@link #logarithmByParts} may take together. */
+  private static final long LOGARITHM_BY_PARTS_TIMELIMIT_MILLIS = 5000L;
+
+  /**
+   * <code>Integrate(K*L^n, x)</code> for <code>L = a+b*Log(u)</code> with a positive integer
+   * <code>n</code>, where <code>K</code> and <code>u</code> are algebraic functions of
+   * <code>x</code> and the antiderivative <code>V</code> of <code>K</code> is algebraic, too:
+   * <code>V*L^n - Integrate(V*D(L^n, x), x)</code>. The integral left has the power
+   * <code>n-1</code> of the logarithm, so it is algebraic for <code>n == 1</code>. For
+   * <code>x*Sqrt(3+x)*Log(2+x)</code> or <code>x*Log(2+x^2)/Sqrt(3+x)</code>.
+   *
+   * @return the antiderivative, or {@link F#NIL} if <code>fx</code> has not this shape or one of
+   *         the two integrals is not found
+   */
+  private static @AllowNIL IExpr logarithmByParts(IExpr fx, IExpr x, EvalEngine engine) {
+    if (!fx.isTimes()) {
+      return F.NIL;
+    }
+    IExpr logarithm = F.NIL;
+    final IASTAppendable rest = F.TimesAlloc(fx.argSize());
+    for (IExpr factor : (IAST) fx) {
+      if (isAlgebraicFunction(factor, x)) {
+        rest.append(factor);
+      } else if (logarithm.isNIL() && isPowerOfLinearLogarithm(factor, x)) {
+        logarithm = factor;
+      } else {
+        return F.NIL;
+      }
+    }
+    if (logarithm.isNIL()) {
+      return F.NIL;
+    }
+    final IExpr v = engine.evaluate(F.Integrate(rest.oneIdentity1(), x));
+    if (!isAlgebraicFunction(v, x)) {
+      return F.NIL;
+    }
+    final IExpr derivative = engine.evaluate(F.D(logarithm, x));
+    final IExpr w;
+    if (logarithm.isLog() || !v.isPlus()) {
+      w = engine.evaluate(F.Integrate(engine.evaluate(F.Together(F.Times(v, derivative))), x));
+    } else {
+      // (3+x)^(3/2)*Log(2+x)/(2+x) has a rule, the terms of V over one denominator have none
+      w = engine.evaluate(
+          ((IAST) v).mapThread(term -> F.Integrate(F.Times(term, derivative), x)));
+    }
+    if (!w.isFree(S.Integrate, true) || !isFiniteAntiderivative(w) || containsRubiInternals(w)) {
+      return F.NIL;
+    }
+    final IExpr result = engine.evaluate(F.Subtract(F.Times(v, logarithm), w));
+    return AntiderivativeCheck.contradicts(result, fx, x, engine) ? F.NIL : result;
+  }
+
+  /** Whether <code>f</code> is <code>(a+b*Log(u))^n</code>, see {@link #logarithmByParts}. */
+  private static boolean isPowerOfLinearLogarithm(IExpr f, IExpr x) {
+    if (f.isPower()) {
+      return f.exponent().isInteger() && f.exponent().isPositive()
+          && isPowerOfLinearLogarithm(f.base(), x);
+    }
+    if (f.isPlus() || f.isTimes()) {
+      // exactly one argument holds x
+      IExpr dependent = F.NIL;
+      for (IExpr arg : (IAST) f) {
+        if (!arg.isFree(x, true)) {
+          if (dependent.isPresent()) {
+            return false;
+          }
+          dependent = arg;
+        }
+      }
+      return dependent.isPresent() && !dependent.isPower()
+          && isPowerOfLinearLogarithm(dependent, x);
+    }
+    return f.isLog() && isAlgebraicFunction(f.first(), x);
+  }
+
+  /**
+   * Whether <code>f</code> is built from <code>x</code> and expressions free of <code>x</code> by
+   * sums, products and powers with rational exponents.
+   */
+  private static boolean isAlgebraicFunction(IExpr f, IExpr x) {
+    if (f.isFree(x, true) || f.equals(x)) {
+      return true;
+    }
+    if (f.isPower()) {
+      return f.exponent().isRational() && isAlgebraicFunction(f.base(), x);
+    }
+    return (f.isPlus() || f.isTimes())
+        && ((IAST) f).forAll(arg -> isAlgebraicFunction(arg, x));
   }
 
   /** The time of the Meijer G antiderivative stage. */
