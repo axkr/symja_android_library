@@ -1,6 +1,7 @@
 package org.matheclipse.external.apfloat;
 
 import java.util.function.BinaryOperator;
+import java.util.function.LongFunction;
 
 import org.apfloat.Apcomplex;
 import org.apfloat.ApfloatRuntimeException;
@@ -53,6 +54,27 @@ class GuardDigitsHelper
     static Apcomplex evaluate(BinaryOperator<Apcomplex> function, Apcomplex x, Apcomplex y, long precision, long extraPrecision, long maxExtraPrecision)
         throws ApfloatRuntimeException
     {
+        return evaluate(workingPrecision -> function.apply(ApfloatHelperShim.ensurePrecision(x, workingPrecision),
+                                                           ApfloatHelperShim.ensurePrecision(y, workingPrecision)),
+                        precision, extraPrecision, maxExtraPrecision);
+    }
+
+    /**
+     * The value to the precision.
+     *
+     * @param function The value for a working precision.
+     * @param precision The precision of the result.
+     * @param extraPrecision The extra digits of the first attempt, which are doubled with every attempt.
+     * @param maxExtraPrecision The largest number of extra digits which is tried.
+     *
+     * @return The value, when two successive working precisions give the same one.
+     *
+     * @throws LossOfPrecisionException If the results don't agree up to the largest number of extra digits.
+     */
+
+    static Apcomplex evaluate(LongFunction<Apcomplex> function, long precision, long extraPrecision, long maxExtraPrecision)
+        throws ApfloatRuntimeException
+    {
         Apcomplex previous = null;
         for (; extraPrecision <= maxExtraPrecision; extraPrecision *= 2)
         {
@@ -62,8 +84,7 @@ class GuardDigitsHelper
             Apcomplex result;
             try
             {
-                result = function.apply(ApfloatHelperShim.ensurePrecision(x, workingPrecision),
-                                        ApfloatHelperShim.ensurePrecision(y, workingPrecision));
+                result = function.apply(workingPrecision);
             }
             catch (LossOfPrecisionException lope)
             {

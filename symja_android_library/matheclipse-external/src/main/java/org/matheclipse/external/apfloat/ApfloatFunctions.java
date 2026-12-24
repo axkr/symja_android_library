@@ -1,5 +1,9 @@
 package org.matheclipse.external.apfloat;
 
+import org.apfloat.ApfloatRuntimeException;
+import org.apfloat.LossOfPrecisionException;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isZero;
+import static org.matheclipse.external.apfloat.ApfloatNumbers.isInteger;
 import java.math.BigDecimal;
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
@@ -217,6 +221,9 @@ public final class ApfloatFunctions {
     return h.divide(h.multiply(degrees, h.pi()), new Apfloat(180));
   }
 
+  /** The most digits which are added for the terms that cancel. */
+  private static final long MAX_GAMMA_GUARD_DIGITS = 5000;
+
   /**
    * The upper incomplete gamma function with the precision of the <code>helper</code>.
    * <code>E^(-z)</code> of a large <code>z</code> loses as many digits as <code>z</code> has before
@@ -225,6 +232,21 @@ public final class ApfloatFunctions {
    */
   public static Apcomplex incompleteGamma(Apcomplex a, Apcomplex z,
       FixedPrecisionApfloatHelper helper) {
+    if (isInteger(a) && a.real().signum() < 0 && !isZero(z)) {
+      // the finite sum and the exponential integral cancel
+      return GuardDigitsHelper.evaluate(digits -> {
+        try {
+          return new FixedPrecisionApfloatHelper(digits)
+              .gamma(ApfloatHelperShim.ensurePrecision(a, digits),
+                  ApfloatHelperShim.ensurePrecision(z, digits));
+        } catch (ApfloatRuntimeException are) {
+          throw are;
+        } catch (ArithmeticException ae) {
+          // a division by a difference without a correct digit
+          throw new LossOfPrecisionException(ae.getMessage(), "lossOfPrecision");
+        }
+      }, helper.precision(), ApfloatHelperShim.EXTRA_PRECISION, MAX_GAMMA_GUARD_DIGITS);
+    }
     final double magnitude =
         Math.max(Math.abs(z.real().doubleValue()), Math.abs(z.imag().doubleValue()));
     if (magnitude > 100.0 && Double.isFinite(magnitude)) {

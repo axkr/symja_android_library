@@ -1216,6 +1216,7 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
 
   /** Define the messages whose texts are the ones of a differential equation solver. */
   static void putMessages(ISymbol symbol) {
+    symbol.putMessage(IPatternMatcher.SET, "accg", F.stringx(Errors.NDSOLVE_ACCG));
     symbol.putMessage(IPatternMatcher.SET, "bdmtd", F.stringx(
         "The value of the option `1` is not a known built-in method, a symbol that could be a user-defined method or a list with a name followed by method options."));
     symbol.putMessage(IPatternMatcher.SET, "underdet", F.stringx(
@@ -5026,6 +5027,13 @@ public class NDSolve extends AbstractFunctionOptionEvaluator {
         // bounded by it.
         if (!isGoal(S.AccuracyGoal, options[ACCURACY_GOAL], ast, engine)
             || !isGoal(S.PrecisionGoal, options[PRECISION_GOAL], ast, engine)) {
+          return null;
+        }
+        if (options[ACCURACY_GOAL] != null && options[ACCURACY_GOAL].isInfinity()
+            && options[PRECISION_GOAL] != null && options[PRECISION_GOAL].isInfinity()) {
+          // Both Accuracy and Precision goals are sufficiently large to allow effectively zero
+          // tolerance.
+          Errors.printMessage(ast.topHead(), "agpginf", F.CEmptyList, engine);
           return null;
         }
         double accuracy = digitsToTolerance(options[ACCURACY_GOAL]);

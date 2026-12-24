@@ -558,8 +558,12 @@ public class HypergeometricFunctions {
           // 1/(n-1)
           return F.Power(F.Plus(n, F.CN1), -1);
         }
-        if (nRe.lessThan(F.C1).isTrue()) {
+        if (nRe.lessThan(F.C1).isTrue() || n.isOne()) {
           return F.CComplexInfinity;
+        }
+        if (n.isNumber() && nRe.isOne()) {
+          // z^(n-1) turns around 0
+          return S.Indeterminate;
         }
       }
       // if (engine.isDoubleMode()) {
@@ -598,6 +602,9 @@ public class HypergeometricFunctions {
         IExpr temp = basicRewrite(n, z).eval(engine);
         if (temp.isPresent()) {
           return temp;
+        }
+        if (n.isOne() && ApfloatNumbers.isZeroValue(z.apcomplexValue())) {
+          return F.CComplexInfinity;
         }
         return n.expIntegralE(z);
       }

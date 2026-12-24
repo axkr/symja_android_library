@@ -49,6 +49,7 @@ import org.matheclipse.core.numerics.functions.FresnelIntegrals;
 import org.matheclipse.core.numerics.functions.HurwitzZetaKernel;
 import org.matheclipse.core.numerics.functions.GammaJS;
 import org.matheclipse.core.numerics.functions.HypergeometricJS;
+import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.numerics.functions.PolyLog;
 import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
@@ -1547,9 +1548,11 @@ public class ComplexNum implements IComplexNum {
     // CPD-OFF numeric special-function dispatch per number type
     if (arg2 instanceof INumber && arg3 instanceof INumber && arg4 instanceof INumber) {
       try {
-        Apcomplex hypergeometric2F1Regularized = EvalEngine.getApfloatDouble()
-            .hypergeometric2F1Regularized(apcomplexValue(), ((INumber) arg2).apcomplexValue(),
-                ((INumber) arg3).apcomplexValue(), ((INumber) arg4).apcomplexValue());
+        Apcomplex hypergeometric2F1Regularized =
+            ApcomplexHypergeometricMath.hypergeometric2F1Regularized(
+                apcomplexValue(), ((INumber) arg2).apcomplexValue(),
+                ((INumber) arg3).apcomplexValue(), ((INumber) arg4).apcomplexValue(),
+                EvalEngine.getApfloatDouble().precision());
         return machine(hypergeometric2F1Regularized);
       } catch (NumericComputationException ex) {
         // org.apfloat.OverflowException: Apfloat disk file storage is disabled
@@ -1801,59 +1804,23 @@ public class ComplexNum implements IComplexNum {
   }
 
   @Override
-  public IExpr legendreP(IExpr arg2) {
-    if (arg2 instanceof INumber) {
-      try {
-        Apcomplex legendreP = EvalEngine.getApfloatDouble().legendreP(apcomplexValue(),
-            ((INumber) arg2).apcomplexValue());
-        return machine(legendreP);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return IComplexNum.super.legendreP(arg2);
+  public IExpr legendreP(IExpr z) {
+    return LegendreFunctions.legendreP(this, F.C0, 1, z);
   }
 
   @Override
-  public IExpr legendreP(IExpr arg2, IExpr arg3) {
-    if (arg2 instanceof INumber && arg3 instanceof INumber) {
-      try {
-        Apcomplex legendreP = EvalEngine.getApfloatDouble().legendreP(apcomplexValue(),
-            ((INumber) arg2).apcomplexValue(), ((INumber) arg3).apcomplexValue());
-        return machine(legendreP);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return IComplexNum.super.legendreP(arg2, arg3);
+  public IExpr legendreP(IExpr m, IExpr z) {
+    return LegendreFunctions.legendreP(this, m, 1, z);
   }
 
   @Override
-  public IExpr legendreQ(IExpr arg2) {
-    if (arg2 instanceof INumber) {
-      try {
-        Apcomplex legendreQ = EvalEngine.getApfloatDouble().legendreQ(apcomplexValue(),
-            ((INumber) arg2).apcomplexValue());
-        return machine(legendreQ);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return IComplexNum.super.legendreQ(arg2);
+  public IExpr legendreQ(IExpr z) {
+    return LegendreFunctions.legendreQ(this, F.C0, 1, z);
   }
 
   @Override
-  public IExpr legendreQ(IExpr arg2, IExpr arg3) {
-    if (arg2 instanceof INumber && arg3 instanceof INumber) {
-      try {
-        Apcomplex legendreQ = EvalEngine.getApfloatDouble().legendreQ(apcomplexValue(),
-            ((INumber) arg2).apcomplexValue(), ((INumber) arg3).apcomplexValue());
-        return machine(legendreQ);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return IComplexNum.super.legendreQ(arg2, arg3);
+  public IExpr legendreQ(IExpr m, IExpr z) {
+    return LegendreFunctions.legendreQ(this, m, 1, z);
   }
 
   @Override

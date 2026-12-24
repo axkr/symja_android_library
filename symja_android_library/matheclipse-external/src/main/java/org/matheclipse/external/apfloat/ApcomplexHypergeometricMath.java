@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.Function;
 
 import org.apfloat.Apcomplex;
 import org.apfloat.ApcomplexMath;
@@ -26,6 +27,12 @@ public class ApcomplexHypergeometricMath
 {
     /** The most guard digits of a machine-precision Gauss hypergeometric function. */
     private static final long MAX_MACHINE_GUARD_DIGITS = 60;
+
+    /** The largest parameter with which the library loses no more than a few digits. */
+    private static final double MAX_TRUSTED_PARAMETER = 8.0;
+
+    /** The most digits which are added for terms that cancel. */
+    private static final double MAX_EXTRA_DIGITS = 5000.0;
 
     private ApcomplexHypergeometricMath()
     {
@@ -48,7 +55,113 @@ public class ApcomplexHypergeometricMath
     public static Apfloat hypergeometric2F1Machine(Apfloat a, Apfloat b, Apfloat c, Apfloat z, long precision)
         throws ArithmeticException, ApfloatRuntimeException
     {
-        return new FixedPrecisionApfloatHelper(precision + nearOneGuardDigits(z)).hypergeometric2F1(a, b, c, z);
+        return hypergeometric2F1(a, b, c, z, precision + nearOneGuardDigits(z));
+    }
+
+    /**
+     * The Gauss hypergeometric function of real arguments.
+     *
+     * @param a The first parameter.
+     * @param b The second parameter.
+     * @param c The third parameter.
+     * @param z The argument.
+     * @param precision The precision of the result.
+     *
+     * @return The value.
+     *
+     * @throws ArithmeticException If the value is not real or not finite.
+     */
+
+    public static Apfloat hypergeometric2F1(Apfloat a, Apfloat b, Apfloat c, Apfloat z, long precision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        return checked(h -> h.hypergeometric2F1(a, b, c, z), precision, a, b, c).real();
+    }
+
+    /**
+     * The Gauss hypergeometric function. The library sums the series at the precision of its result, which has no
+     * correct digit where the terms for large parameters cancel. With such parameters two working precisions have to
+     * give the same value.
+     *
+     * @param a The first parameter.
+     * @param b The second parameter.
+     * @param c The third parameter.
+     * @param z The argument.
+     * @param precision The precision of the result.
+     *
+     * @return The value.
+     */
+
+    public static Apcomplex hypergeometric2F1(Apcomplex a, Apcomplex b, Apcomplex c, Apcomplex z, long precision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        return checked(h -> h.hypergeometric2F1(a, b, c, z), precision, a, b, c);
+    }
+
+    /**
+     * The regularized Gauss hypergeometric function of real arguments.
+     *
+     * @param a The first parameter.
+     * @param b The second parameter.
+     * @param c The third parameter.
+     * @param z The argument.
+     * @param precision The precision of the result.
+     *
+     * @return The value.
+     *
+     * @throws ArithmeticException If the value is not real or not finite.
+     */
+
+    public static Apfloat hypergeometric2F1Regularized(Apfloat a, Apfloat b, Apfloat c, Apfloat z, long precision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        return checked(h -> h.hypergeometric2F1Regularized(a, b, c, z), precision, a, b, c).real();
+    }
+
+    /**
+     * The regularized Gauss hypergeometric function.
+     *
+     * @param a The first parameter.
+     * @param b The second parameter.
+     * @param c The third parameter.
+     * @param z The argument.
+     * @param precision The precision of the result.
+     *
+     * @return The value.
+     */
+
+    public static Apcomplex hypergeometric2F1Regularized(Apcomplex a, Apcomplex b, Apcomplex c, Apcomplex z, long precision)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        return checked(h -> h.hypergeometric2F1Regularized(a, b, c, z), precision, a, b, c);
+    }
+
+    /**
+     * The value of a function of the library, which is trusted for small parameters. For larger ones the working
+     * precision is raised until two of them give the same value.
+     */
+    static Apcomplex checked(Function<FixedPrecisionApfloatHelper, Apcomplex> function, long precision, Apcomplex... parameters)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        double size = 0.0;
+        for (Apcomplex parameter : parameters)
+        {
+            size = Math.max(size, ApcomplexMath.abs(parameter).doubleValue());
+        }
+        if (size <= MAX_TRUSTED_PARAMETER)
+        {
+            try
+            {
+                return function.apply(new FixedPrecisionApfloatHelper(precision));
+            }
+            catch (LossOfPrecisionException lope)
+            {
+                // Take more digits
+            }
+        }
+        long maxExtraPrecision = (long) Math.min(MAX_EXTRA_DIGITS, 16.0 * (ApfloatHelperShim.EXTRA_PRECISION + size));
+        return GuardDigitsHelper.evaluate(workingPrecision -> function.apply(new FixedPrecisionApfloatHelper(workingPrecision)),
+                                          precision, ApfloatHelperShim.EXTRA_PRECISION, maxExtraPrecision);
     }
 
     /**
@@ -70,14 +183,14 @@ public class ApcomplexHypergeometricMath
         throws ArithmeticException, ApfloatRuntimeException
     {
         long workingPrecision = precision + nearOneGuardDigits(z);
-        Apcomplex result = new FixedPrecisionApfloatHelper(workingPrecision).hypergeometric2F1(a, b, c, z);
+        Apcomplex result = hypergeometric2F1(a, b, c, z, workingPrecision);
         if (result.real().signum() != 0 && result.imag().signum() != 0)
         {
             double difference = Math.abs(ApfloatNumbers.log10Abs(result.real()) - ApfloatNumbers.log10Abs(result.imag()));
             if (difference > 3)
             {
                 long partDigits = Math.min(MAX_MACHINE_GUARD_DIGITS, (long) Math.ceil(difference));
-                result = new FixedPrecisionApfloatHelper(workingPrecision + partDigits).hypergeometric2F1(a, b, c, z);
+                result = hypergeometric2F1(a, b, c, z, workingPrecision + partDigits);
             }
         }
         return result;

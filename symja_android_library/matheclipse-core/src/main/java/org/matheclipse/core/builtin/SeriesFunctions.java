@@ -41,6 +41,7 @@ import org.matheclipse.core.polynomials.TruncatedPowerSeries;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomial;
 import org.matheclipse.core.polynomials.longexponent.ExprPolynomialRing;
 import org.matheclipse.core.reflection.system.rulesets.SeriesCoefficientRules;
+import org.matheclipse.core.series.BesselSeriesAtInfinity;
 import org.matheclipse.core.series.IndexedSumSeries;
 import com.google.common.base.Suppliers;
 import edu.jas.arith.BigRational;
@@ -1745,6 +1746,11 @@ public class SeriesFunctions {
         IExpr arg = astFunc.get(j);
         if (!arg.isFree(x)) {
           IExpr argSeries = engine.evaluate(F.Series(arg, iterator));
+          if (astFunc.isTimes() && !(argSeries instanceof ASTSeriesData)
+              && iterator.isList3() && iterator.arg3().isZero()) {
+            // the argument of an essential factor like Cos(x) at Infinity
+            argSeries = engine.evaluate(F.Series(arg, iterator.setAtCopy(3, F.C1)));
+          }
           if (argSeries.isPresent() && !argSeries.equals(arg)) {
             resultAST.append(argSeries);
             changed = true;
@@ -1753,7 +1759,51 @@ public class SeriesFunctions {
         }
         resultAST.append(arg);
       }
+      if (changed && astFunc.isTimes()) {
+        for (int j = 1; j <= astFunc.argSize(); j++) {
+          if (astFunc.get(j).isPlus() && !astFunc.get(j).isFree(x)
+              && !(resultAST.get(j) instanceof ASTSeriesData)) {
+            // (Sin(x)-x*Cos(x))/x^(3/2): the terms have factors without a series, and the error
+            // term of the common factor 1/x^(3/2) would be multiplied by the powers in them
+            IAST rest = astFunc.removeAtCopy(j);
+            IExpr terms =
+                engine.evaluate(((IAST) astFunc.get(j)).map(t -> F.Times(rest.oneIdentity1(), t)));
+            IExpr sum = terms.isPlus() ? seriesOfTerms((IAST) terms, iterator, engine) : F.NIL;
+            if (sum.isPresent()) {
+              return sum;
+            }
+          }
+        }
+      }
+      if (changed && resultAST.isTimes()
+          && resultAST.exists(y -> !(y instanceof ASTSeriesData) && !y.isFree(x))) {
+        // next to a factor without a series, like Cos(x) at Infinity, the others have their leading
+        // terms
+        for (int j = 1; j <= astFunc.argSize(); j++) {
+          resultAST.set(j, withLeadingTerm(resultAST.get(j), astFunc.get(j), iterator, engine));
+        }
+      }
       return changed ? engine.evaluate(resultAST) : F.NIL;
+    }
+
+    /**
+     * The <code>series</code> of <code>function</code>, or its leading term if that is of a higher
+     * order than the <code>iterator</code> asks for and <code>series</code> has no term.
+     */
+    private static IExpr withLeadingTerm(IExpr series, IExpr function, IAST iterator,
+        EvalEngine engine) {
+      if (series instanceof ASTSeriesData && iterator.isList3()
+          && ((ASTSeriesData) series).arg3().argSize() == 0) {
+        ASTSeriesData empty = (ASTSeriesData) series;
+        int order = Math.floorDiv(empty.minExponent() + empty.puiseuxDenominator() - 1,
+            empty.puiseuxDenominator());
+        IExpr leading =
+            engine.evaluate(F.Series(function, iterator.setAtCopy(3, F.ZZ(order))));
+        if (leading instanceof ASTSeriesData && ((ASTSeriesData) leading).arg3().argSize() > 0) {
+          return leading;
+        }
+      }
+      return series;
     }
 
     /**
@@ -2338,6 +2388,10 @@ public class SeriesFunctions {
      */
     private static @AllowNIL IExpr asymptoticAtInfinity(IExpr function, IExpr x, int n, EvalEngine engine) {
       final IAST iterator = F.List(x, F.CInfinity, F.ZZ(n));
+      IExpr bessel = BesselSeriesAtInfinity.series(function, x, n, engine);
+      if (bessel.isPresent()) {
+        return engine.evaluate(bessel);
+      }
       if (function.isAST(S.HypergeometricU, 4) && ((IAST) function).arg3().equals(x)
           && function.first().isFree(x) && function.second().isFree(x)
           && n < MAX_ASYMPTOTIC_TERMS) {
@@ -2458,8 +2512,10 @@ public class SeriesFunctions {
             if (rest.has(y -> y.isPower() && y.base().isE() && !y.isFree(x), true)) {
               return F.NIL;
             }
-            IExpr series = engine.evaluate(F.Series(rest, iterator));
-            IExpr exponent = engine.evaluate(F.Series(factor.exponent(), iterator));
+            IExpr series =
+                withLeadingTerm(engine.evaluate(F.Series(rest, iterator)), rest, iterator, engine);
+            IExpr exponent = engine.evaluate(
+                F.Series(factor.exponent(), iterator.setAtCopy(3, F.ZZ(Math.max(n, 1)))));
             if (!(series instanceof ASTSeriesData) || !(exponent instanceof ASTSeriesData)) {
               return F.NIL;
             }
@@ -2706,7 +2762,8 @@ public class SeriesFunctions {
             }
           }
           if (x0.isInfinity() && currentExpr.isPlus()
-              && currentExpr.has(y -> isGammaAtInfinity(y, x), true)) {
+              && currentExpr.has(y -> isGammaAtInfinity(y, x)
+                  || BesselSeriesAtInfinity.isBessel(y, x), true)) {
             // the asymptotic series of the terms one by one: PolyGamma(x) + Log(1/x)
             IExpr sum = seriesOfTerms((IAST) currentExpr, (IAST) iterator, engine);
             if (sum.isPresent()) {

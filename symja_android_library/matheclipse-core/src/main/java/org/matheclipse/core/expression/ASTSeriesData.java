@@ -4674,7 +4674,8 @@ public class ASTSeriesData extends AbstractAST implements Externalizable {
         } else {
           exp = F.QQ(i, denominator).normalize();
         }
-        IExpr pow = base.power(exp);
+        // for x -> Infinity a root is written as 1/Sqrt(x), not as Sqrt(1/x)
+        IExpr pow = x0.isInfinity() && !exp.isInteger() ? x.power(exp.negate()) : base.power(exp);
 
         if (expr instanceof ASTSeriesData) {
           expr = ((ASTSeriesData) expr).normal(false);

@@ -110,6 +110,13 @@ public class Errors {
       "The matrix equation has no stabilizing solution.";
 
   /**
+   * The template of <code>NDSolve::accg</code>; the <code>General::accg</code> of {@link #MESSAGES}
+   * has another text.
+   */
+  public static final String NDSOLVE_ACCG =
+      "The value of the option `1` is not Automatic, Infinity or a machine-sized real or integer.";
+
+  /**
    * The template of <code>NIntegrate::reg</code>; the <code>General::reg</code> of
    * {@link #MESSAGES} has another text.
    */
@@ -125,6 +132,8 @@ public class Errors {
       "accg", "Value of option `1` is not Automatic or a machine-sized integer.", //
       "affind", "`1` should be a list of `2` or more affinely independent points.", //
       "aord", "Approximation order specification `1` should be a positive integer.", //
+      "agpginf",
+      "Both Accuracy and Precision goals are sufficiently large to allow effectively zero tolerance. The numerical algorithm cannot solve the problem exactly.", //
       "aggspec", "`1` is not a known aggregator.", //
       "argillegal", "Illegal arguments: \"`1`\" in `2`", //
       "argl",
@@ -658,7 +667,7 @@ public class Errors {
       "lsa", "List or association expected instead of `1`.", //
       "lslc", "Coefficient matrix and target vector or matrix do not have the same dimensions.", //
       "lstpat", "List or pattern matching a list expected at position `1` in `2`.", //
-      "ltype", "Legendre type `1` is expected to be 1, 2, 3.", //
+      "ltype", "Legendre type `1` is expected to be 1, 2 or 3.", //
       "lvlist", "Local variable specification `1` is not a List.", //
       "lvws", "Variable `1` in local variable specification `2` requires assigning a value", //
       "lvset",

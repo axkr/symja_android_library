@@ -211,6 +211,47 @@ public class ApcomplexBesselMath
         return (series != null ? series : evaluate(ApcomplexMath::besselK, ν, z, precision, 0, MAX_CANCELLED_DIGITS_SECOND_KIND));
     }
 
+    /**
+     * Hankel function <i>H</i><sub>&nu;</sub><sup>(1)</sup>(<i>z</i>) or <i>H</i><sub>&nu;</sub><sup>(2)</sup>(<i>z</i>),
+     * the sum or the difference of <i>J</i><sub>&nu;</sub>(<i>z</i>) and <i>i Y</i><sub>&nu;</sub>(<i>z</i>).<p>
+     *
+     * The two can cancel to a tiny value for a complex order or argument:
+     * <i>J</i><sub>-57-20<i>i</i></sub>(153) is about 3 10<sup>15</sup> and the Hankel function 8 10<sup>-19</sup>. They
+     * are calculated with the digits which cancel.
+     *
+     * @param ν The order.
+     * @param z The argument.
+     * @param second If the function is the one of the second kind.
+     *
+     * @return The Hankel function.
+     *
+     * @see <a href="https://dlmf.nist.gov/10.4#E3">DLMF 10.4.3</a>
+     */
+
+    public static Apcomplex hankel(Apcomplex ν, Apcomplex z, boolean second)
+        throws ArithmeticException, ApfloatRuntimeException
+    {
+        long precision = precision(ν, z);
+        for (long extraPrecision = ApfloatHelperShim.EXTRA_PRECISION; extraPrecision <= MAX_SERIES_LOSS;)
+        {
+            ApfloatHelperShim.checkInterrupted();
+            long workingPrecision = precision + extraPrecision;
+            Apcomplex order = ApfloatHelperShim.ensurePrecision(ν, workingPrecision),
+                      argument = ApfloatHelperShim.ensurePrecision(z, workingPrecision),
+                      first = besselJ(order, argument),
+                      y = besselY(order, argument),
+                      secondTimesI = new Apcomplex(y.imag().negate(), y.real()),
+                      result = (second ? first.subtract(secondTimesI) : first.add(secondTimesI));
+            long cancelled = (result.isZero() ? 2 * workingPrecision : Math.max(first.scale(), secondTimesI.scale()) - result.scale());
+            if (cancelled <= extraPrecision - ApfloatHelperShim.EXTRA_PRECISION / 2)
+            {
+                return ApfloatHelperShim.limitPrecision(result, precision);
+            }
+            extraPrecision = cancelled + ApfloatHelperShim.EXTRA_PRECISION;
+        }
+        throw new LossOfPrecisionException("Complete loss of accurate digits", "lossOfPrecision");
+    }
+
     // The function of the first kind at z, whose real part is negative, from its value at -z
     private static Apcomplex reflect(Apcomplex ν, Apcomplex z, Apcomplex value, long precision)
     {
@@ -259,7 +300,7 @@ public class ApcomplexBesselMath
     }
 
     // e^(i pi nu), or e^(-i pi nu)
-    private static Apcomplex expPi(Apcomplex ν, boolean positive, long precision)
+    static Apcomplex expPi(Apcomplex ν, boolean positive, long precision)
     {
         Apfloat[] cosSin = cosSinPi(ν.real(), precision);
         Apcomplex phase = new Apcomplex(cosSin[0], positive ? cosSin[1] : cosSin[1].negate());

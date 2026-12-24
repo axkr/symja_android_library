@@ -257,4 +257,15 @@ public class NDSolveMethodsTest extends ExprEvaluatorTestCase {
         + "WorkingPrecision->30)-4/9)<10^-28", //
         "True");
   }
+
+  /** One infinite goal leaves the other one to control the steps, two of them leave no tolerance. */
+  @Test
+  public void testInfiniteGoals() {
+    check("Head(Quiet(NDSolve({y'(t)==3-y(t),y(0)==0},y,{t,0,1},"
+        + "AccuracyGoal->Infinity,PrecisionGoal->Infinity)))", //
+        "NDSolve");
+    check("Abs(NDSolveValue({y'(t)==3-y(t),y(0)==0},y(1),{t,0,1},AccuracyGoal->Infinity)"
+        + "-3*(1-Exp(-1)))<10^(-6)", //
+        "True");
+  }
 }

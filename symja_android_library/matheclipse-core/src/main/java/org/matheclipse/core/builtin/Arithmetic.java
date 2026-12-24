@@ -1914,6 +1914,27 @@ public final class Arithmetic {
       return false;
     }
 
+    /**
+     * <code>Gamma(0,from,to)</code>, the integral of <code>E^(-t)/t</code>, if one of its limits is
+     * <code>0</code>: the direction of the infinity is known for a number as the other limit.
+     */
+    private static @AllowNIL IExpr exponentialIntegralFromZero(IExpr a, IExpr from, IExpr to) {
+      final boolean isLower = isZeroNumber(from);
+      if (!isZeroNumber(a) || isLower == isZeroNumber(to)) {
+        return F.NIL;
+      }
+      final IExpr limit = isLower ? to : from;
+      if (limit.isNumericFunction()) {
+        return isLower ? F.CInfinity : F.CNInfinity;
+      }
+      return limit.isDirectedInfinity() ? F.NIL : F.CComplexInfinity;
+    }
+
+    /** Is <code>x</code> an exact or an inexact zero, but not a tiny number? */
+    private static boolean isZeroNumber(IExpr x) {
+      return x.isNumber() && ApfloatNumbers.isZeroValue(((INumber) x).apcomplexValue());
+    }
+
     private static @AllowNIL IExpr basicRewrite2(final IExpr o0, final IExpr z) {
       if (F.isExactZero(z)) {
         if (F.isExactZero(o0)) {
@@ -2125,6 +2146,7 @@ public final class Arithmetic {
             // the integral from z to z
             return F.C0;
           }
+          return exponentialIntegralFromZero(a, ast.arg2(), ast.arg3());
         }
       } catch (NumericComputationException | ValidateException e) {
 
@@ -2222,7 +2244,8 @@ public final class Arithmetic {
           IInexactNumber z1 = (IInexactNumber) ast.arg1();
           IInexactNumber z2 = (IInexactNumber) ast.arg2();
           IInexactNumber z3 = (IInexactNumber) ast.arg3();
-          return z1.gamma(z2, z3);
+          IExpr infinite = exponentialIntegralFromZero(z1, z2, z3);
+          return infinite.isPresent() ? infinite : z1.gamma(z2, z3);
         }
         default:
           break;

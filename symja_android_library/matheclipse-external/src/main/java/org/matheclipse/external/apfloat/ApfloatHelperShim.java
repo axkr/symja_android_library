@@ -96,6 +96,10 @@ class ApfloatHelperShim
     static Apcomplex limitPrecision(Apcomplex z, long precision)
         throws ApfloatRuntimeException
     {
+        if (z instanceof Apfloat)
+        {
+            return limitPrecision((Apfloat) z, precision);
+        }
         return new Apcomplex(limitPrecision(z.real(), precision),
                              limitPrecision(z.imag(), precision));
     }

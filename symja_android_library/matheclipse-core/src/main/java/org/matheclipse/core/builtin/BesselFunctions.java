@@ -27,6 +27,7 @@ import org.matheclipse.core.eval.exception.ValidateException;
 import org.matheclipse.core.eval.interfaces.AbstractFunctionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.expression.ApfloatNum;
+import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.numerics.functions.BesselJY;
 import org.matheclipse.core.expression.Num;
 import org.matheclipse.core.expression.F;
@@ -47,6 +48,7 @@ import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.interfaces.ISymbol;
 import org.matheclipse.external.apfloat.ApcomplexAsymptoticMath;
 import org.matheclipse.external.apfloat.ApfloatAiryMath;
+import org.matheclipse.external.apfloat.ApfloatNumbers;
 import org.matheclipse.external.apfloat.ApcomplexWeberMath;
 import org.matheclipse.core.numerics.functions.BesselJS;
 import org.matheclipse.core.numerics.functions.WorkingPrecision;
@@ -642,7 +644,7 @@ public class BesselFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
       IExpr z = ast.arg2();
-      return besselJ(n, z, engine.isNumericMode()).eval(engine);
+      return besselJ(realOrder(n), z, engine.isNumericMode()).eval(engine);
     }
 
     /**
@@ -881,7 +883,7 @@ public class BesselFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
       IExpr z = ast.arg2();
-      return besselI(n, z, engine.isNumericMode()).eval(engine);
+      return besselI(realOrder(n), z, engine.isNumericMode()).eval(engine);
     }
 
 
@@ -1012,7 +1014,7 @@ public class BesselFunctions {
     public IExpr evaluate(final IAST ast, EvalEngine engine) {
       IExpr n = ast.arg1();
       IExpr z = ast.arg2();
-      return besselK(engine, n, z).eval(engine);
+      return besselK(engine, realOrder(n), z).eval(engine);
     }
 
 
@@ -1187,7 +1189,7 @@ public class BesselFunctions {
         // so a million takes seconds and 2147483647 would take hours.
         return F.NIL;
       }
-      return besselY(n, z, engine.isNumericMode()).eval(engine);
+      return besselY(realOrder(n), z, engine.isNumericMode()).eval(engine);
     }
 
 
@@ -1355,6 +1357,68 @@ public class BesselFunctions {
     return F.NIL;
   }
 
+  /**
+   * <code>HankelH1(n, z)</code> or <code>HankelH2(n, z)</code> for numbers.
+   *
+   * @param second is it the function of the second kind?
+   * @return {@link F#NIL} if an argument is not a finite number
+   */
+  private static @AllowNIL IExpr hankelNumber(IBuiltInSymbol hankel, IExpr n, IExpr z,
+      boolean second, EvalEngine engine) {
+    if (!n.isNumber() || !z.isNumber() || isNonFiniteNumber(n) || isNonFiniteNumber(z)) {
+      // apfloat has no representation for infinite numbers
+      return F.NIL;
+    }
+    try {
+      IExpr decaying = hankelOfBesselK(n, z, second, engine);
+      if (decaying.isPresent()) {
+        return decaying;
+      }
+      IExpr besselJ = n.besselJ(z);
+      IExpr besselY = n.besselY(z);
+      if (besselJ.isNumber() && besselY.isNumber()) {
+        // BesselJ(n,z) +- I*BesselY(n,z)
+        IExpr sum = besselJ.plus((second ? F.CNI : F.CI).multiply(besselY));
+        if (sum.isNumber() && (n.isInexactNumber() || z.isInexactNumber())
+            && isCancelled((INumber) sum, (INumber) besselJ)) {
+          return hankelWithMoreDigits((INumber) n, (INumber) z, second);
+        }
+        return sum;
+      }
+    } catch (LossOfPrecisionException lpe) {
+      // Complete loss of accurate digits (apfloat).
+      return Errors.printMessage(hankel, "zzapfloatcld", F.List());
+    } catch (OverflowException ofe) {
+      // Overflow occurred in apfloat computation.
+      return Errors.printMessage(hankel, "ovfl", F.List());
+    }
+    return F.NIL;
+  }
+
+  /** Has the sum lost more than a digit of its first term? */
+  private static boolean isCancelled(INumber sum, INumber term) {
+    if (term.isZero()) {
+      return false;
+    }
+    if (sum.isZero()) {
+      return true;
+    }
+    return ApfloatNumbers.log10Abs(term.apcomplexValue())
+        - ApfloatNumbers.log10Abs(sum.apcomplexValue()) > 1.0;
+  }
+
+  private static IExpr hankelWithMoreDigits(INumber n, INumber z, boolean second) {
+    final boolean machine = n.isMachineNumber() || z.isMachineNumber();
+    if (machine) {
+      final long precision = EvalEngine.getApfloatDouble().precision();
+      return ComplexNum.machine(ApcomplexBesselMath.hankel(
+          ApfloatNumbers.precisionOfParts(n.apcomplexValue(), precision),
+          ApfloatNumbers.precisionOfParts(z.apcomplexValue(), precision), second));
+    }
+    return F.complexNum(
+        ApcomplexBesselMath.hankel(n.apcomplexValue(), z.apcomplexValue(), second));
+  }
+
   private static final class HankelH1 extends AbstractFunctionEvaluator implements IFunctionExpand {
 
     @Override
@@ -1377,56 +1441,7 @@ public class BesselFunctions {
       if (reflected.isPresent()) {
         return reflected;
       }
-      if (n.isNumber() && z.isNumber()) {
-        // if (engine.isDoubleMode()) {
-        // try {
-        // double nDouble = Double.NaN;
-        // double zDouble = Double.NaN;
-        // try {
-        // nDouble = n.evalf();
-        // zDouble = z.evalf();
-        // } catch (ValidateException ve) {
-        // }
-        // if (Double.isNaN(nDouble) || Double.isNaN(zDouble)) {
-        // Complex nc = n.evalfc();
-        // Complex zc = z.evalfc();
-        // return F.complexNum(BesselJS.hankelH1(nc, zc));
-        // } else {
-        // Complex hankelH1 = BesselJS.hankelH1(nDouble, zDouble);
-        // if (F.isZero(hankelH1.getImaginary())) {
-        // return F.num(hankelH1.getReal());
-        // }
-        // return F.complexNum(hankelH1);
-        // }
-        //
-        // } catch (RuntimeException rex) {
-        // return Errors.printMessage(S.HankelH1, rex, engine);
-        // }
-        // } else if (engine.isArbitraryMode()) {
-
-        // if (n.isNumber() && z.isNumber()) {
-        try {
-          IExpr decaying = hankelOfBesselK(n, z, false, engine);
-          if (decaying.isPresent()) {
-            return decaying;
-          }
-          IExpr besselJ = n.besselJ(z);
-          IExpr besselY = n.besselY(z);
-          if (besselJ.isNumber() && besselY.isNumber()) {
-            // BesselJ(n,z)+I*BesselY(n,z)
-            return besselJ.plus(F.CI.multiply(besselY));
-          }
-        } catch (LossOfPrecisionException lpe) {
-          // Complete loss of accurate digits (apfloat).
-          return Errors.printMessage(S.HankelH1, "zzapfloatcld", F.List());
-        } catch (OverflowException ofe) {
-          // Overflow occurred in apfloat computation.
-          return Errors.printMessage(S.HankelH1, "ovfl", F.List());
-        }
-        // }
-        // }
-      }
-      return F.NIL;
+      return hankelNumber(S.HankelH1, n, z, false, engine);
     }
 
     @Override
@@ -1438,6 +1453,11 @@ public class BesselFunctions {
     public void setUp(final ISymbol newSymbol) {
       newSymbol.setAttributes(Attribute.LISTABLE, Attribute.NUMERICFUNCTION);
     }
+  }
+
+  /** The order <code>2.0</code> for <code>2.0+I*0.0</code>: the value can be a real number. */
+  private static IExpr realOrder(IExpr n) {
+    return n instanceof IComplexNum && ((IComplexNum) n).imDoubleValue() == 0.0 ? n.re() : n;
   }
 
   /**
@@ -1476,60 +1496,7 @@ public class BesselFunctions {
       if (reflected.isPresent()) {
         return reflected;
       }
-      if (isNonFiniteNumber(n) || isNonFiniteNumber(z)) {
-        // apfloat has no representation for these and answers a NumberFormatException from its
-        // constructor, which is not one of the failures caught below. WMA leaves
-        // HankelH2[2, Infinity] unevaluated.
-        return F.NIL;
-      }
-      if (n.isNumber() && z.isNumber()) {
-        // if (engine.isDoubleMode()) {
-        // try {
-        // double nDouble = Double.NaN;
-        // double zDouble = Double.NaN;
-        // try {
-        // nDouble = n.evalf();
-        // zDouble = z.evalf();
-        // } catch (ValidateException ve) {
-        // }
-        // if (Double.isNaN(nDouble) || Double.isNaN(zDouble)) {
-        // Complex nc = n.evalfc();
-        // Complex zc = z.evalfc();
-        // return F.complexNum(BesselJS.hankelH2(nc, zc));
-        // } else {
-        // Complex hankelH2 = BesselJS.hankelH2(nDouble, zDouble);
-        // if (F.isZero(hankelH2.getImaginary())) {
-        // return F.num(hankelH2.getReal());
-        // }
-        // return F.complexNum(hankelH2);
-        // }
-        //
-        // } catch (RuntimeException rex) {
-        // return Errors.printMessage(S.HankelH2, rex, engine);
-        // }
-        // } else if (engine.isArbitraryMode()) {
-        // return F.Plus(F.BesselJ(n, z), F.Times(F.CNI, F.BesselY(n, z)));
-        // }
-        try {
-          IExpr decaying = hankelOfBesselK(n, z, true, engine);
-          if (decaying.isPresent()) {
-            return decaying;
-          }
-          IExpr besselJ = n.besselJ(z);
-          IExpr besselY = n.besselY(z);
-          if (besselJ.isNumber() && besselY.isNumber()) {
-            // BesselJ(n,z)-I*BesselY(n,z)
-            return besselJ.plus(F.CNI.multiply(besselY));
-          }
-        } catch (LossOfPrecisionException lpe) {
-          // Complete loss of accurate digits (apfloat).
-          return Errors.printMessage(S.HankelH2, "zzapfloatcld", F.List());
-        } catch (org.apfloat.OverflowException ofe) {
-          // Overflow occurred in computation.
-          return Errors.printMessage(S.HankelH2, "ovfl", F.List());
-        }
-      }
-      return F.NIL;
+      return hankelNumber(S.HankelH2, n, z, true, engine);
     }
 
     @Override

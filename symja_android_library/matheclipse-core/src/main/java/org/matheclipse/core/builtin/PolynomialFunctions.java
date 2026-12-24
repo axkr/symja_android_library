@@ -10,6 +10,7 @@ import org.matheclipse.core.expression.ApfloatNum;
 import org.matheclipse.core.expression.ComplexNum;
 import org.matheclipse.core.expression.Num;
 import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -35,7 +36,11 @@ import org.matheclipse.core.eval.interfaces.AbstractFunctionOptionEvaluator;
 import org.matheclipse.core.eval.interfaces.IFunctionExpand;
 import org.matheclipse.core.eval.util.OptionArgs;
 import org.matheclipse.core.expression.ASTSeriesData;
+import org.hipparchus.fraction.BigFraction;
+import org.matheclipse.core.expression.AbstractIntegerSym;
+import org.matheclipse.core.interfaces.IReal;
 import org.matheclipse.core.expression.F;
+import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.expression.ImplementationStatus;
 import org.matheclipse.core.expression.S;
 import org.matheclipse.core.expression.data.SparseArrayExpr;
@@ -4300,7 +4305,7 @@ public class PolynomialFunctions {
           return F.C1;
         }
 
-        if (n.isRationalValue(F.CN1D2)) {
+        if (n.isRationalValue(F.CN1D2) && !isExactlyOne(z.negate())) {
           // LegendreP(-(1/2), z_) := (2*EllipticK(1/2*(1-z)))/Pi
           return F.Times(F.C2, F.Power(F.Pi, F.CN1),
               F.EllipticK(F.Times(F.C1D2, F.Subtract(F.C1, z))));
@@ -4311,12 +4316,19 @@ public class PolynomialFunctions {
               F.Gamma(F.Plus(F.C1, F.Times(F.C1D2, n)))), F.CN1));
 
         }
-      } else if (argSize == 3) {
+      } else {
+        if (argSize == 4 && isWrongLegendreType(ast.arg3())) {
+          // Legendre type `1` is expected to be 1, 2, 3.
+          return Errors.printMessage(S.LegendreP, "ltype", F.List(ast.arg3()), engine);
+        }
         // LegendreP(x_, 0, z_) = LegendreP(x, z)
         if (ast.arg2().isZero()) {
-          return F.LegendreP(ast.arg1(), ast.arg3());
+          return F.LegendreP(ast.arg1(), ast.last());
         }
-
+      }
+      IExpr endPoint = legendrePEndPoint(ast);
+      if (endPoint.isPresent()) {
+        return endPoint;
       }
       int degree = arg1.toIntDefault();
       final IExpr arg2 = ast.arg2();
@@ -4348,11 +4360,69 @@ public class PolynomialFunctions {
       if (arg3.isNumEqualInteger(F.C3)) {
         return legendreP(arg1, arg2, z, 3, engine);
       }
-      if (arg3.isNumber()) {
-        // Legendre type `1` is expected to be 1, 2, 3.
-        return Errors.printMessage(S.LegendreP, "ltype", F.List());
-      }
       return F.NIL;
+    }
+
+    /**
+     * The value at the singular points <code>z == 1</code> and <code>z == -1</code> for a real
+     * number as the order, and at <code>-1</code> as the degree, too.
+     *
+     * @return {@link F#NIL} at another point, and for an integer degree with an integer order, whose
+     *         function is a polynomial or an algebraic function
+     */
+    private static @AllowNIL IExpr legendrePEndPoint(IAST ast) {
+      final IExpr z = ast.last();
+      final boolean isOne = isExactlyOne(z);
+      if (!isOne && !isExactlyOne(z.negate())) {
+        return F.NIL;
+      }
+      final IExpr n = ast.arg1();
+      final IExpr m = ast.argSize() == 2 ? F.C0 : ast.arg2();
+      final boolean isInexact = n.isInexactNumber() || m.isInexactNumber() || z.isInexactNumber();
+      final IExpr zero = isInexact ? F.CD0 : F.C0;
+      if (m.isZero()) {
+        if (isOne) {
+          return isInexact ? F.CD1 : F.C1;
+        }
+        if (!n.isNumericFunction()) {
+          return F.NIL;
+        }
+        final IReal degree = n.evalReal();
+        // P(n,z) is about Sin(n*Pi)/Pi*Log((1+z)/2)
+        if (degree == null) {
+          return F.DirectedInfinity(F.Negate(F.Sin(F.Times(n, S.Pi))));
+        }
+        if (isWholeNumber(degree)) {
+          return F.NIL;
+        }
+        final double turns = degree.evalf();
+        final boolean isNegative = Math.floorMod((long) Math.floor(turns), 2L) != 0;
+        return isNegative ? F.CInfinity : F.CNInfinity;
+      }
+      if (!n.isNumber() || !m.isReal()) {
+        return F.NIL;
+      }
+      final IReal order = (IReal) m;
+      final IReal degree = n.evalReal();
+      final boolean isIntegerDegree = degree != null && isWholeNumber(degree);
+      final boolean isIntegerOrder = isWholeNumber(order);
+      if (isIntegerDegree && isIntegerOrder && !isInexact) {
+        return F.NIL;
+      }
+      if (isOne) {
+        // ((1+z)/(1-z))^(m/2)/Gamma(1-m)
+        return order.isNegative() || isIntegerOrder ? zero : F.CComplexInfinity;
+      }
+      if (degree == null) {
+        return F.NIL;
+      }
+      if (order.isPositive()) {
+        return isIntegerDegree ? zero : F.CComplexInfinity;
+      }
+      // Gamma(-m)/(Gamma(-m-n)*Gamma(1-m+n))*(2/(1+z))^(-m/2)
+      final double p = -order.evalf() - degree.evalf();
+      final double q = 1.0 - order.evalf() + degree.evalf();
+      return isPoleOfGamma(p) || isPoleOfGamma(q) ? zero : F.CComplexInfinity;
     }
 
 
@@ -4364,15 +4434,40 @@ public class PolynomialFunctions {
     @Override
     public @AllowNIL IExpr functionExpand(IAST ast, EvalEngine engine) {
       if (ast.argSize() == 4 //
-          && ast.arg3().isNumEqualInteger(F.C2)) {
-        IExpr m = ast.arg1();
-        IExpr n = ast.arg2();
+          && (ast.arg3().isNumEqualInteger(F.C2) || ast.arg3().isNumEqualInteger(F.C3))) {
+        IExpr n = ast.arg1();
+        IExpr m = ast.arg2();
         IExpr z = ast.arg4();
-        // ((1+z)^(m/2)*Hypergeometric2F1(-n,1+n,1-m,1/2*(1-z)))/((1-z)^(m/2)*Gamma(1-m))
+        final boolean isType3 = ast.arg3().isNumEqualInteger(F.C3);
+        // 1-z for the type 2, z-1 for the type 3
+        final IExpr base = isType3 ? F.Plus(F.CN1, z) : F.Subtract(F.C1, z);
+        if (m.isInteger() && m.isPositive()) {
+          // 1/Gamma(1-m) is zero and the function has a pole: their product is
+          // ((1-z)/2)^m*Pochhammer(-n,m)*Pochhammer(1+n,m)/m!
+          // *Hypergeometric2F1(m-n,1+m+n,1+m,(1-z)/2)
+          final int order = m.toIntDefault();
+          if (order < 0 || order > Config.MAX_POLYNOMIAL_DEGREE) {
+            return F.NIL;
+          }
+          IASTAppendable product = F.TimesAlloc(2 * order + 4);
+          for (int k = 0; k < order; k++) {
+            product.append(F.Subtract(n, F.ZZ(k)));
+            product.append(F.Plus(F.ZZ(k + 1), n));
+          }
+          final IExpr half = F.QQ(order, 2);
+          product.append(F.QQ(F.ZZ(isType3 || (order & 1) == 0 ? 1 : -1),
+              AbstractIntegerSym.factorial(order).multiply(F.C2.powerRational(order).numerator())));
+          product.append(F.Power(base, half));
+          product.append(F.Power(F.Plus(F.C1, z), half));
+          product.append(F.Hypergeometric2F1(F.Subtract(m, n), F.Plus(F.C1, m, n),
+              F.Plus(F.C1, m), F.Times(F.C1D2, F.Subtract(F.C1, z))));
+          return product;
+        }
+        // ((1+z)^(m/2)*Hypergeometric2F1(-n,1+n,1-m,1/2*(1-z)))/(base^(m/2)*Gamma(1-m))
         IExpr v3 = F.Subtract(F.C1, z);
         IExpr v2 = F.Times(F.C1D2, m);
         IExpr v1 = F.Subtract(F.C1, m);
-        return F.Times(F.Power(v3, F.Times(F.CN1D2, m)), F.Power(F.Plus(F.C1, z), v2),
+        return F.Times(F.Power(base, F.Times(F.CN1D2, m)), F.Power(F.Plus(F.C1, z), v2),
             F.Power(F.Gamma(v1), F.CN1),
             F.Hypergeometric2F1(F.Negate(n), F.Plus(F.C1, n), v1, F.Times(F.C1D2, v3)));
 
@@ -4386,32 +4481,7 @@ public class PolynomialFunctions {
       if (exactArguments.isPresent()) {
         return exactArguments;
       }
-      int argSize = ast.argSize();
-      if (argSize == 4) {
-        if (ast.arg3().isNumEqualInteger(F.C2)) {
-          return functionExpand(ast, engine);
-        }
-      } else if (argSize == 2 || argSize == 3) {
-        final IInexactNumber n = (IInexactNumber) ast.arg1();
-        final IInexactNumber z;
-        IExpr temp = F.NIL;
-        if (ast.isAST2()) {
-          z = (IInexactNumber) ast.arg2();
-          temp = n.legendreP(z);
-        } else {
-          final IInexactNumber m = (IInexactNumber) ast.arg2();
-          z = (IInexactNumber) ast.arg3();
-          if (m.isZero()) {
-            temp = n.legendreQ(z);
-          } else {
-            temp = n.legendreP(m, z);
-          }
-        }
-        if (temp.isPresent()) {
-          return temp;
-        }
-      }
-      return F.NIL;
+      return legendreNumeric(ast, false);
     }
 
     @Override
@@ -4499,31 +4569,171 @@ public class PolynomialFunctions {
       return false;
     }
 
-    private static @AllowNIL IExpr legendreQ(IExpr n, final IExpr m, IExpr z, int type, EvalEngine engine) {
-      int ni = n.toIntDefault();
-      if (F.isPresent(ni)) {
-        int mi = m.toIntDefault();
-        if (F.isPresent(mi) && mi >= 0) {
-          if (mi == 0) {
-            return legendreQ(ni, z, type);
-          }
-          ISymbol dummyZ = F.Dummy("$z");
-          // Pass the type down to ensure the correct Log terms are differentiated
-          IExpr legendreQ = engine.evaluate(legendreQ(ni, dummyZ, type));
-          IInteger mAbs = F.ZZ(mi);
-          IExpr diff = engine.evaluate(F.D(legendreQ, F.list(dummyZ, mAbs)));
-          IExpr typeFactor = getTypeFactor(type, mi, dummyZ, engine);
-          IExpr result = F.Times(F.Power(-1, mAbs), typeFactor, diff);
-          result = F.subst(result, dummyZ, z);
-          return result;
-        }
+    /**
+     * <code>LegendreQ(n, m, type, z)</code> for an integer degree and order in terms of
+     * <code>Log(1+z)</code>.
+     */
+    private static @AllowNIL IExpr legendreQ(IExpr n, final IExpr m, IExpr z, int type,
+        EvalEngine engine) {
+      final int ni = n.toIntDefault();
+      final int mi = m.toIntDefault();
+      if (F.isNotPresent(ni) || F.isNotPresent(mi)) {
+        return F.NIL;
       }
-      return F.NIL;
+      final int degree = ni < 0 ? -ni - 1 : ni;
+      final int order = Math.abs(mi);
+      if (ni + mi < 0) {
+        // Gamma(1+n+m) has a pole
+        return F.CComplexInfinity;
+      }
+      if (Math.max(degree, order) > Config.MAX_POLYNOMIAL_DEGREE) {
+        PolynomialDegreeLimitExceeded.throwIt(Math.max(degree, order));
+      }
+      if (ni < 0) {
+        if (type == 3) {
+          return F.NIL;
+        }
+        // Q(-n-1,m,z) = Q(n,m,z) + (-1)^n*(n+m)!*(m-n-1)!*P(n,-m,z) for m > n
+        IExpr factor = F.Times(F.ZZ((degree & 1) == 0 ? 1 : -1), F.Factorial(F.ZZ(degree + order)),
+            F.Factorial(F.ZZ(order - degree - 1)));
+        return F.Plus(associatedLegendreQ(degree, order, z, type, engine),
+            F.Times(factor, F.LegendreP(F.ZZ(degree), F.ZZ(-order), z)));
+      }
+      if (mi == 0) {
+        return legendreQ(ni, z, type);
+      }
+      IExpr legendreQ = associatedLegendreQ(degree, order, z, type, engine);
+      if (mi > 0) {
+        return legendreQ;
+      }
+      // (n-|m|)!/(n+|m|)!, with the sign (-1)^m for the types 1 and 2
+      IInteger sign = F.ZZ(type != 3 && (order & 1) == 1 ? -1 : 1);
+      return F.Times(F.QQ(sign.multiply(AbstractIntegerSym.factorial(degree - order)),
+          AbstractIntegerSym.factorial(degree + order)), legendreQ);
     }
 
     /**
-     * Legendre function of the 2nd kind for integer n and m==0 (Christoffels 2nd formula für m==0)
+     * <code>Q(n,m,z)</code> for <code>n &gt;= 0</code> and <code>m &gt; 0</code>: with
+     * <code>Q(n,z) = P*L - W</code>, <code>L' = 1/(1-z^2)</code> the derivative
+     * <code>D(Q(n,z),{z,m})</code> is <code>D(P,{z,m})*L + R/(1-z^2)^m</code> with a polynomial
+     * <code>R</code>. The types 1 and 2 have the factor <code>(-1)^m*(1-z^2)^(m/2)</code> and the
+     * type 3 has the factor <code>(z^2-1)^(m/2)</code>.
      */
+    private static IExpr associatedLegendreQ(int n, int m, IExpr z, int type, EvalEngine engine) {
+      // (k+1)*P(k+1) = (2*k+1)*z*P(k) - k*P(k-1), and the same for W
+      BigFraction[] p0 = new BigFraction[] {BigFraction.ONE};
+      BigFraction[] w0 = new BigFraction[0];
+      BigFraction[] p = p0;
+      BigFraction[] w = w0;
+      for (int k = 0; k < n; k++) {
+        BigFraction[] p1 = k == 0 ? new BigFraction[] {BigFraction.ZERO, BigFraction.ONE}
+            : legendreStep(p, p0, k);
+        BigFraction[] w1 = k == 0 ? new BigFraction[] {BigFraction.ONE} : legendreStep(w, w0, k);
+        p0 = p;
+        w0 = w;
+        p = p1;
+        w = w1;
+      }
+      // R(0) = -W, R(j+1) = D(P,{z,j})*(1-z^2)^j + R(j)'*(1-z^2) + 2*j*z*R(j)
+      BigFraction[] r = add(new BigFraction[0], w, BigFraction.MINUS_ONE, 0);
+      BigFraction[] power = new BigFraction[] {BigFraction.ONE};
+      for (int j = 0; j < m; j++) {
+        engine.checkTimeLimit();
+        BigFraction[] next = multiply(p, power);
+        BigFraction[] derivative = derivative(r);
+        next = add(next, derivative, BigFraction.ONE, 0);
+        next = add(next, derivative, BigFraction.MINUS_ONE, 2);
+        next = add(next, r, new BigFraction(2 * j), 1);
+        r = next;
+        p = derivative(p);
+        power = add(power, power, BigFraction.MINUS_ONE, 2);
+      }
+      final IExpr sign = F.ZZ((m & 1) == 0 ? 1 : -1);
+      final IRational half = F.QQ(m, 2);
+      final IExpr factor;
+      final IExpr reciprocal;
+      if (type == 1) {
+        IExpr square = F.Subtract(F.C1, F.Sqr(z));
+        factor = F.Power(square, half);
+        reciprocal = F.Power(square, half.negate());
+      } else {
+        IExpr plus = F.Plus(F.C1, z);
+        IExpr minus = type == 3 ? F.Plus(F.CN1, z) : F.Subtract(F.C1, z);
+        factor = F.Times(F.Power(minus, half), F.Power(plus, half));
+        reciprocal = F.Times(F.Power(minus, half.negate()), F.Power(plus, half.negate()));
+      }
+      IExpr rational = F.Times(sign, polynomial(r, z), reciprocal);
+      if (p.length == 0) {
+        return rational;
+      }
+      IExpr log = F.Subtract(F.Log(F.Plus(F.C1, z)),
+          F.Log(type == 3 ? F.Plus(F.CN1, z) : F.Subtract(F.C1, z)));
+      return F.Plus(rational,
+          F.Times(type == 3 ? F.C1 : sign, F.C1D2, factor, polynomial(p, z), log));
+    }
+
+    /** <code>((2*k+1)*z*p - k*p0)/(k+1)</code> */
+    private static BigFraction[] legendreStep(BigFraction[] p, BigFraction[] p0, int k) {
+      BigFraction[] result = add(new BigFraction[0], p, new BigFraction(2 * k + 1, k + 1), 1);
+      return add(result, p0, new BigFraction(-k, k + 1), 0);
+    }
+
+    /** <code>a + factor*z^shift*b</code>, without leading zeros. */
+    private static BigFraction[] add(BigFraction[] a, BigFraction[] b, BigFraction factor,
+        int shift) {
+      BigFraction[] sum = new BigFraction[Math.max(a.length, b.length == 0 ? 0 : b.length + shift)];
+      Arrays.fill(sum, BigFraction.ZERO);
+      System.arraycopy(a, 0, sum, 0, a.length);
+      for (int i = 0; i < b.length; i++) {
+        sum[i + shift] = sum[i + shift].add(b[i].multiply(factor));
+      }
+      int length = sum.length;
+      while (length > 0 && sum[length - 1].isZero()) {
+        length--;
+      }
+      return length == sum.length ? sum : Arrays.copyOf(sum, length);
+    }
+
+    private static BigFraction[] multiply(BigFraction[] a, BigFraction[] b) {
+      BigFraction[] product = new BigFraction[0];
+      for (int i = 0; i < b.length; i++) {
+        if (!b[i].isZero()) {
+          product = add(product, a, b[i], i);
+        }
+      }
+      return product;
+    }
+
+    private static BigFraction[] derivative(BigFraction[] a) {
+      if (a.length <= 1) {
+        return new BigFraction[0];
+      }
+      BigFraction[] result = new BigFraction[a.length - 1];
+      for (int i = 1; i < a.length; i++) {
+        result[i - 1] = a[i].multiply(i);
+      }
+      return result;
+    }
+
+    /** The polynomial at <code>z</code> with its rational content in front. */
+    private static IExpr polynomial(BigFraction[] p, IExpr z) {
+      BigInteger gcd = BigInteger.ZERO;
+      BigInteger lcm = BigInteger.ONE;
+      for (BigFraction c : p) {
+        gcd = gcd.gcd(c.getNumerator());
+        lcm = lcm.multiply(c.getDenominator()).divide(lcm.gcd(c.getDenominator()));
+      }
+      BigFraction content = new BigFraction(gcd.signum() == 0 ? BigInteger.ONE : gcd, lcm);
+      IASTAppendable sum = F.PlusAlloc(p.length);
+      for (int i = 0; i < p.length; i++) {
+        if (!p[i].isZero()) {
+          IExpr coefficient = F.QQ(p[i].divide(content));
+          sum.append(i == 0 ? coefficient : F.Times(coefficient, F.Power(z, F.ZZ(i))));
+        }
+      }
+      return F.Times(F.QQ(content), sum.oneIdentity0());
+    }
+
     /**
      * Legendre function of the 2nd kind for integer n and m==0 (Christoffels 2nd formula für m==0)
      */
@@ -4600,14 +4810,18 @@ public class PolynomialFunctions {
       }
       int argSize = ast.argSize();
       IExpr n = ast.arg1();
+      if (argSize > 2 && !(argSize == 4 && isWrongLegendreType(ast.arg3()))
+          && isPoleOfLegendreQ(n, ast.arg2())) {
+        return F.CComplexInfinity;
+      }
 
       if (argSize == 2) {
         IExpr z = ast.arg2();
-        if (z.isOne()) {
+        if (isExactlyOne(z)) {
           // LegendreQ(x_, 1) = ComplexInfinity,
           return F.CComplexInfinity;
         }
-        if (z.isMinusOne()) {
+        if (isExactlyOne(z.negate())) {
           if (isHalfInteger(n)) {
             // Q(n,-z) = -Cos(n*Pi)*Q(n,z) - Pi/2*Sin(n*Pi)*P(n,z): the logarithmic singularity of
             // Q(n,z) at z == 1 drops out for Cos(n*Pi) == 0
@@ -4631,39 +4845,81 @@ public class PolynomialFunctions {
           // LegendreQ(x_, 0, z_) = LegendreQ(x, z)
           return F.LegendreQ(n, z);
         }
-        int ni = n.toIntDefault();
-        if (ni >= 0) {
-          return legendreQ(n, m, z, 1, engine);
+        IExpr endPoint = legendreQEndPoint(n, m, z);
+        if (endPoint.isPresent()) {
+          return endPoint;
         }
+        return legendreQInteger(ast, n, m, z, 1, engine);
       }
       if (argSize == 4) {
         IExpr m = ast.arg2();
         IExpr arg3 = ast.arg3();
         IExpr z = ast.arg4();
-        return legendreQ4(n, m, arg3, z, engine);
+        return legendreQ4(ast, n, m, arg3, z, engine);
       }
       return F.NIL;
     }
 
-    private @AllowNIL IExpr legendreQ4(IExpr n, IExpr m, IExpr arg3, IExpr z, EvalEngine engine) {
+    private @AllowNIL IExpr legendreQ4(IAST ast, IExpr n, IExpr m, IExpr arg3, IExpr z,
+        EvalEngine engine) {
       if (arg3.isOne()) {
         // the type of the form with three arguments
         return F.ternaryAST3(S.LegendreQ, n, m, z);
       }
-      int ni = n.toIntDefault();
-      if (ni >= 0) {
+      if (isWrongLegendreType(arg3)) {
+        // Legendre type `1` is expected to be 1, 2, 3.
+        return Errors.printMessage(S.LegendreQ, "ltype", F.List(arg3), engine);
+      }
+      IExpr endPoint = arg3.isNumber() ? legendreQEndPoint(n, m, z) : F.NIL;
+      if (endPoint.isPresent()) {
+        return endPoint;
+      }
+      if (m.isZero()) {
         if (arg3.isNumEqualInteger(F.C2)) {
-          return legendreQ(n, m, z, 2, engine);
+          return F.LegendreQ(n, z);
         }
-        // if (arg3.isNumEqualInteger(F.C3)) {
-        // return legendreQ(n, m, z, 3, engine);
-        // }
-        if (arg3.isNumber()) {
-          // Legendre type `1` is expected to be 1, 2, 3.
-          return Errors.printMessage(S.LegendreQ, "ltype", F.List());
+        if (arg3.isNumEqualInteger(F.C3)) {
+          return legendreQInteger(ast, n, m, z, 3, engine);
         }
       }
+      // FunctionExpand gives the closed form of an integer order
       return F.NIL;
+    }
+
+    /** Has the factor <code>Gamma(1+n+m)</code> a pole at the numbers <code>n</code> and m? */
+    private static boolean isPoleOfLegendreQ(IExpr n, IExpr m) {
+      return n.isReal() && m.isReal() && isPoleOfGamma(n.evalf() + m.evalf() + 1.0);
+    }
+
+    /** The closed form, which is not evaluated at inexact numbers: its terms may cancel. */
+    private static @AllowNIL IExpr legendreQInteger(IAST ast, IExpr n, IExpr m, IExpr z, int type,
+        EvalEngine engine) {
+      if (ast.forAll(x -> x.isNumber()) && ast.exists(x -> x.isInexactNumber())) {
+        return F.NIL;
+      }
+      return legendreQ(n, m, z, type, engine);
+    }
+
+    /**
+     * The value at the singular points <code>z == 1</code> and <code>z == -1</code> for a real
+     * number as the degree and an order which is not zero.
+     *
+     * @return {@link F#NIL} at another point, or for a negative order which isn't an integer
+     */
+    private static @AllowNIL IExpr legendreQEndPoint(IExpr n, IExpr m, IExpr z) {
+      final boolean isOne = isExactlyOne(z);
+      if (!isOne && !isExactlyOne(z.negate())) {
+        return F.NIL;
+      }
+      if (!n.isReal() || !m.isReal() || m.isNegative() && !isWholeNumber((IReal) m)) {
+        return F.NIL;
+      }
+      final IReal degree = (IReal) n;
+      final IReal order = (IReal) m;
+      final boolean isInexact = n.isInexactNumber() || m.isInexactNumber() || z.isInexactNumber();
+      // the coefficient of the pole is Cos(m*Pi) at 1 and Cos(n*Pi) at -1
+      return isHalfInteger(isOne ? order : degree) ? (isInexact ? F.CD0 : F.C0)
+          : F.CComplexInfinity;
     }
 
     @Override
@@ -4713,9 +4969,9 @@ public class PolynomialFunctions {
         IExpr m = ast.arg2();
         IExpr t = ast.arg3();
         IExpr z = ast.arg4();
-        if (t.isNumEqualInteger(F.C3)) {
+        if (t.isNumEqualInteger(F.C2) || t.isNumEqualInteger(F.C3)) {
           // CPD-OFF numeric dispatch and argument checks per polynomial function
-          return legendreQ(l, m, z, 3, engine);
+          return legendreQ(l, m, z, t.isNumEqualInteger(F.C2) ? 2 : 3, engine);
         }
         // The analytical expansion uses Csc(m*Pi), which is ComplexInfinity for integer m.
         // if (m.isInteger()) {
@@ -4744,38 +5000,14 @@ public class PolynomialFunctions {
       if (exactArguments.isPresent()) {
         return exactArguments;
       }
-      if (ast.isAST2() || ast.isAST3()) {
-        final IInexactNumber n = (IInexactNumber) ast.arg1();
-        final IInexactNumber z;
-        IExpr temp = F.NIL;
-        if (ast.isAST2()) {
-          z = (IInexactNumber) ast.arg2();
-          // CPD-ON
-          if (z.isZero() && isEvenLegendreDegree(n)) {
-            // Q(n, 0) is zero for an even n, which the exact path already answers for
-            // LegendreQ(2, 0). The arbitrary precision routine does not converge at exactly this
-            // point for an even degree - LegendreQ(2, 0.0), (4, 0.0) and (6, 0.0) never returned -
-            // although either side of it is fine: Q(2, +/-10^-7) is -/+2*10^-7.
-            return F.CD0;
-          }
-          temp = n.legendreQ(z);
-        } else {
-          final IInexactNumber m = (IInexactNumber) ast.arg2();
-          z = (IInexactNumber) ast.arg3();
-          if (m.isZero()) {
-            if (z.isZero() && isEvenLegendreDegree(n)) {
-              return F.CD0;
-            }
-            temp = n.legendreQ(z);
-          } else {
-            temp = n.legendreQ(m, z);
-          }
-        }
-        if (temp.isPresent()) {
-          return temp;
-        }
+      if (ast.last().isZero() && isEvenLegendreDegree((IInexactNumber) ast.arg1())
+          && (ast.isAST2() || ast.arg2().isZero())) {
+        // Q(n, 0) is zero for an even n. The arbitrary precision routine does not converge at
+        // exactly this point for an even degree, although either side of it is fine:
+        // Q(2, +/-10^-7) is -/+2*10^-7.
+        return F.CD0;
       }
-      return F.NIL;
+      return legendreNumeric(ast, true);
     }
 
     @Override
@@ -5708,6 +5940,55 @@ public class PolynomialFunctions {
    * @param engine the evaluation engine
    * @return the type factor
    */
+  /** Is this a number which isn't the type 1, 2 or 3 of a Legendre function? */
+  private static boolean isWrongLegendreType(IExpr type) {
+    return type.isNumber() && !type.isNumEqualInteger(F.C1) && !type.isNumEqualInteger(F.C2)
+        && !type.isNumEqualInteger(F.C3);
+  }
+
+  /** Is this the number one without a tolerance? */
+  private static boolean isExactlyOne(IExpr z) {
+    return z.isExactNumber() ? z.isOne()
+        : z instanceof INumber
+            && ((INumber) z).apcomplexValue().equals(ApcomplexNum.ONE.apcomplexValue());
+  }
+
+  private static boolean isWholeNumber(IReal x) {
+    final double d = x.evalf();
+    return x.isInteger() || d == Math.rint(d) && x.isNumIntValue();
+  }
+
+  private static boolean isPoleOfGamma(double x) {
+    return x < 0.5 && Math.abs(x - Math.rint(x)) < 1.0e-13 * Math.max(1.0, Math.abs(x));
+  }
+
+  /**
+   * <code>LegendreP</code> or <code>LegendreQ</code> with two to four inexact arguments.
+   *
+   * @param secondKind is it <code>LegendreQ</code>?
+   * @return {@link F#NIL} if the function has no finite value
+   */
+  private static @AllowNIL IExpr legendreNumeric(IAST ast, boolean secondKind) {
+    if (!ast.forAll(x -> x.isNumber())) {
+      return F.NIL;
+    }
+    final INumber n = (INumber) ast.arg1();
+    final IExpr m = ast.argSize() == 2 ? F.C0 : ast.arg2();
+    final int type = ast.argSize() == 4 ? inexactIntegerDegree(ast.arg3()) : 1;
+    if (type < 1 || type > 3) {
+      return F.NIL;
+    }
+    if (secondKind && n.isReal() && m.isReal()) {
+      final double degree = n.evalf();
+      final double order = m.evalf();
+      if (isPoleOfGamma(degree + order + 1.0)) {
+        return F.CComplexInfinity;
+      }
+    }
+    return secondKind ? LegendreFunctions.legendreQ(n, m, type, ast.last())
+        : LegendreFunctions.legendreP(n, m, type, ast.last());
+  }
+
   /**
    * Get the type factor for the associated Legendre polynomial.
    *

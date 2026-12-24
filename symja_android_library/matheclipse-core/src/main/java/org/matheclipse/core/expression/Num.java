@@ -51,6 +51,7 @@ import org.matheclipse.core.numerics.functions.PolyLog;
 import org.matheclipse.core.numerics.functions.TricomiU;
 import org.matheclipse.core.numerics.functions.ZetaJS;
 import org.matheclipse.core.numerics.functions.HypergeometricJS;
+import org.matheclipse.core.numerics.functions.LegendreFunctions;
 import org.matheclipse.core.visit.IVisitor;
 import org.matheclipse.core.visit.IVisitorBoolean;
 import org.matheclipse.core.visit.IVisitorInt;
@@ -1876,9 +1877,11 @@ public class Num implements INum {
   public IExpr hypergeometric2F1Regularized(IExpr arg2, IExpr arg3, IExpr arg4) {
     if (arg2 instanceof IReal && arg3 instanceof IReal && arg4 instanceof IReal) {
       try {
-        Apfloat hypergeometric2F1Regularized = EvalEngine.getApfloatDouble()
-            .hypergeometric2F1Regularized(apfloatValue(), ((IReal) arg2).apfloatValue(),
-                ((IReal) arg3).apfloatValue(), ((IReal) arg4).apfloatValue());
+        Apfloat hypergeometric2F1Regularized =
+            ApcomplexHypergeometricMath.hypergeometric2F1Regularized(
+                apfloatValue(), ((IReal) arg2).apfloatValue(),
+                ((IReal) arg3).apfloatValue(), ((IReal) arg4).apfloatValue(),
+                EvalEngine.getApfloatDouble().precision());
         return F.num(hypergeometric2F1Regularized.doubleValue());
       } catch (ArithmeticException | NumericComputationException ex) {
         if (ApfloatExceptions.isDivisionByZero(ex)) {
@@ -1890,9 +1893,11 @@ public class Num implements INum {
     // CPD-OFF numeric special-function dispatch per number type
     if (arg2 instanceof INumber && arg3 instanceof INumber && arg4 instanceof INumber) {
       try {
-        Apcomplex hypergeometric2F1Regularized = EvalEngine.getApfloatDouble()
-            .hypergeometric2F1Regularized(apcomplexValue(), ((INumber) arg2).apcomplexValue(),
-                ((INumber) arg3).apcomplexValue(), ((INumber) arg4).apcomplexValue());
+        Apcomplex hypergeometric2F1Regularized =
+            ApcomplexHypergeometricMath.hypergeometric2F1Regularized(
+                apcomplexValue(), ((INumber) arg2).apcomplexValue(),
+                ((INumber) arg3).apcomplexValue(), ((INumber) arg4).apcomplexValue(),
+                EvalEngine.getApfloatDouble().precision());
         return ComplexNum.machine(hypergeometric2F1Regularized);
       } catch (NumericComputationException ex) {
         // org.apfloat.OverflowException: Apfloat disk file storage is disabled
@@ -2239,94 +2244,23 @@ public class Num implements INum {
   }
 
   @Override
-  public IExpr legendreP(IExpr arg2) {
-    if (arg2 instanceof IReal) {
-      try {
-        return valueOf(EvalEngine.getApfloatDouble()
-            .legendreP(apfloatValue(), ((IReal) arg2).apfloatValue()).doubleValue());
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    if (arg2 instanceof INumber) {
-      try {
-        Apcomplex legendreP = EvalEngine.getApfloatDouble().legendreP(apfloatValue(),
-            ((INumber) arg2).apcomplexValue());
-        return ComplexNum.machine(legendreP);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return INum.super.legendreP(arg2);
+  public IExpr legendreP(IExpr z) {
+    return LegendreFunctions.legendreP(this, F.C0, 1, z);
   }
 
   @Override
-  public IExpr legendreP(IExpr arg2, IExpr arg3) {
-    if (arg2 instanceof IReal && arg3 instanceof IReal) {
-      try {
-        return valueOf(EvalEngine.getApfloatDouble()
-            .legendreP(apfloatValue(), ((IReal) arg2).apfloatValue(), ((IReal) arg3).apfloatValue())
-            .doubleValue());
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    if (arg2 instanceof INumber && arg3 instanceof INumber) {
-      try {
-        Apcomplex legendreP = EvalEngine.getApfloatDouble().legendreP(apfloatValue(),
-            ((INumber) arg2).apcomplexValue(), ((INumber) arg3).apcomplexValue());
-        return ComplexNum.machine(legendreP);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return INum.super.legendreP(arg2, arg3);
+  public IExpr legendreP(IExpr m, IExpr z) {
+    return LegendreFunctions.legendreP(this, m, 1, z);
   }
 
   @Override
-  public IExpr legendreQ(IExpr arg2) {
-    if (arg2 instanceof IReal) {
-      try {
-        return valueOf(EvalEngine.getApfloatDouble()
-            .legendreQ(apfloatValue(), ((IReal) arg2).apfloatValue()).doubleValue());
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    if (arg2 instanceof INumber) {
-      try {
-        Apcomplex legendreQ = EvalEngine.getApfloatDouble().legendreQ(apfloatValue(),
-            ((INumber) arg2).apcomplexValue());
-        return ComplexNum.machine(legendreQ);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return INum.super.legendreQ(arg2);
+  public IExpr legendreQ(IExpr z) {
+    return LegendreFunctions.legendreQ(this, F.C0, 1, z);
   }
 
-
   @Override
-  public IExpr legendreQ(IExpr arg2, IExpr arg3) {
-    if (arg2 instanceof IReal && arg3 instanceof IReal) {
-      try {
-        return valueOf(EvalEngine.getApfloatDouble()
-            .legendreQ(apfloatValue(), ((IReal) arg2).apfloatValue(), ((IReal) arg3).apfloatValue())
-            .doubleValue());
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    if (arg2 instanceof INumber && arg3 instanceof INumber) {
-      try {
-        Apcomplex legendreQ = EvalEngine.getApfloatDouble().legendreQ(apfloatValue(),
-            ((INumber) arg2).apcomplexValue(), ((INumber) arg3).apcomplexValue());
-        return ComplexNum.machine(legendreQ);
-      } catch (ArithmeticException | NumericComputationException e) {
-        // try as computation with complex numbers
-      }
-    }
-    return INum.super.legendreQ(arg2, arg3);
+  public IExpr legendreQ(IExpr m, IExpr z) {
+    return LegendreFunctions.legendreQ(this, m, 1, z);
   }
 
   @Override

@@ -447,15 +447,17 @@ public class PolynomialFunctionsTest extends ExprEvaluatorTestCase {
 
   @Test
   public void testLegendreQ() {
-    check("LegendreQ[3,2,3, z]// FunctionExpand", //
-        "((1-z)^2*(1+z)*(-5+1/2*(-3/2*z+5/2*z^3)*(1/(1-z)^2-1/(1+z)^2)+(-3/2+15/2*z^2)*(-\n"
-            + "1/(-1+z)+1/(1+z))+15/2*z*(-Log(-1+z)+Log(1+z))))/(-1+z)");
+    check("FunctionExpand(LegendreQ(3,2,3,z))", //
+        "(-8+25*z^2-15*z^4)/((-1+z)*(1+z))+15/2*(-1+z)*z*(1+z)*(-Log(-1+z)+Log(1+z))");
 
-    check("LegendreQ(3,2,2,z)", //
-        "(1-z)*(1+z)*(-5+1/2*(-3/2*z+5/2*z^3)*(1/(1-z)^2-1/(1+z)^2)+(-3/2+15/2*z^2)*(1/(1-z)+1/(\n" //
-            + "1+z))+15/2*z*(-Log(1-z)+Log(1+z)))");
-    check("LegendreQ(1,1,2,z)", //
-        "-Sqrt(1-z)*Sqrt(1+z)*(1/2*z*(1/(1-z)+1/(1+z))+1/2*(-Log(1-z)+Log(1+z)))");
+    check("{LegendreQ(3,2,2,z),LegendreQ(3,2,3,z)}", //
+        "{LegendreQ(3,2,2,z),LegendreQ(3,2,3,z)}");
+    check("FunctionExpand(LegendreQ(3,2,2,z))", //
+        "(-8+25*z^2-15*z^4)/((1-z)*(1+z))+15/2*(1-z)*z*(1+z)*(-Log(1-z)+Log(1+z))");
+    check("LegendreQ(1,0,3,z)", //
+        "-1+1/2*z*(-Log(-1+z)+Log(1+z))");
+    check("FunctionExpand(LegendreQ(1,1,2,z))", //
+        "-z/(Sqrt(1-z)*Sqrt(1+z))+1/2*Sqrt(1-z)*Sqrt(1+z)*(Log(1-z)-Log(1+z))");
 
 
     check("LegendreQ(n,0,z)", //
@@ -478,11 +480,9 @@ public class PolynomialFunctionsTest extends ExprEvaluatorTestCase {
             + "5)*(-Log(1-x)+Log(1+x))");
 
     check("LegendreQ(3,1,z)", //
-        "-Sqrt(1-z^2)*(-5*z+1/2*(-3/2*z+5/2*z^3)*(1/(1-z)+1/(1+z))+1/2*(-3/2+15/2*z^2)*(-Log(\n" //
-            + "1-z)+Log(1+z)))");
+        "(13*z-15*z^3)/(2*Sqrt(1-z^2))+3/4*(1-5*z^2)*Sqrt(1-z^2)*(-Log(1-z)+Log(1+z))");
     check("LegendreQ(3,2,z)", //
-        "(1-z^2)*(-5+1/2*(-3/2*z+5/2*z^3)*(1/(1-z)^2-1/(1+z)^2)+(-3/2+15/2*z^2)*(1/(1-z)+1/(\n"
-            + "1+z))+15/2*z*(-Log(1-z)+Log(1+z)))");
+        "(-8+25*z^2-15*z^4)/(1-z^2)+15/2*z*(1-z^2)*(-Log(1-z)+Log(1+z))");
 
     // check("LegendreQ(1/2, 2/3, 4/10)", //
     // "");
@@ -514,6 +514,25 @@ public class PolynomialFunctionsTest extends ExprEvaluatorTestCase {
 
     // check("LegendreQ(-(1/2), 2*z - 1)", //
     // "EllipticK(z)");
+    check("LegendreQ(1,3,z)", //
+        "(-8*z)/(1-z^2)^(3/2)");
+    check("LegendreQ(3,-2,z)", //
+        "1/120*((-8+25*z^2-15*z^4)/(1-z^2)+15/2*z*(1-z^2)*(-Log(1-z)+Log(1+z)))");
+    check("LegendreQ(-2,4,z)", //
+        "(-2*(1-z)^2*(4+z))/(1+z)^2+(8*(1+5*z^2))/(1-z^2)^2");
+    check("FunctionExpand(LegendreP(n,m,2,z))", //
+        "((1+z)^(m/2)*Hypergeometric2F1(-n,1+n,1-m,1/2*(1-z)))/((1-z)^(m/2)*Gamma(1-m))");
+    check("FunctionExpand(LegendreP(n,m,3,z))", //
+        "((1+z)^(m/2)*Hypergeometric2F1(-n,1+n,1-m,1/2*(1-z)))/((-1+z)^(m/2)*Gamma(1-m))");
+    check("FunctionExpand(LegendreP(n,2,2,z))", //
+        "1/8*(-1+n)*n*(1+n)*(2+n)*(1-z)*(1+z)*Hypergeometric2F1(2-n,3+n,3,1/2*(1-z))");
+    check("Table(Abs((FunctionExpand(LegendreP(n,m,t,z))/.{n->2.6,z->2.3+0.4*I})/"
+        + "LegendreP(2.6,m,t,2.3+0.4*I)-1)<10^-12,{m,3},{t,2,3})", //
+        "{{True,True},{True,True},{True,True}}");
+    check("LegendreP(n,0,3,z)", //
+        "LegendreP(n,z)");
+    check("LegendreQ(3,1,4/5)", //
+        "34/15+99/100*(-Log(9/5)-Log(5))");
     check("LegendreQ(-3,z)", //
         "ComplexInfinity");
   }
